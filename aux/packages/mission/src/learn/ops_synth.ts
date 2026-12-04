@@ -56,6 +56,8 @@ export interface SynthInput {
   steps?: SynthStep[];
   /** Blob reference of the raw capture (provenance only). */
   capture_ref?: string;
+  /** R117: approved public outside feed origins (e.g. https://feed.example.test) permitted alongside the app's own origin. */
+  approvedOrigins?: string[];
 }
 
 export interface SlotInfo {
@@ -79,6 +81,8 @@ export interface OpCandidate {
   op: Record<string, unknown>;
   /** The Watch-me step the first call followed, when there was one. */
   step?: number;
+  /** R117: plain name of the control (e.g. layer switch) that turned this read on. */
+  control?: string;
 }
 
 export interface SeenWrite {
@@ -447,14 +451,20 @@ function buildCandidate(
     const sl = slotOf.get(k);
     query[p.name] = sl ? placeholder(sl.arg) : p.value;
   }
-  // the app's own host is a path (the pane's origin supplies it); any other host stays absolute, so the save-time check can refuse it
   let appHost = "";
+  let appOrigin = "";
   try {
-    appHost = new URL(input.app.origin).host;
+    const au = new URL(input.app.origin);
+    appHost = au.host;
+    appOrigin = au.origin;
   } catch {
     appHost = "";
   }
-  const request: Record<string, unknown> = { method: first.c.method, url: new URL(first.c.url).host === appHost ? path : `${new URL(first.c.url).origin}${path}` };
+  const callUrl = new URL(first.c.url);
+  const sameAppHost = callUrl.host === appHost;
+  const sameSiteApp = sameAppHost || (appHost !== "" && (callUrl.host.endsWith(`.${appHost}`) || appHost.endsWith(`.${callUrl.host}`)));
+  const isOutsidePublic = appOrigin !== "" && !sameSiteApp;
+  const request: Record<string, unknown> = { method: first.c.method, url: sameAppHost ? path : `${callUrl.origin}${path}` };
   if (Object.keys(query).length) request["query"] = query;
   if (first.c.method === "POST" && isObj(last.body)) {
     const body = JSON.parse(JSON.stringify(last.body)) as unknown;
@@ -502,13 +512,17 @@ function buildCandidate(
   const checks: unknown[] = [{ status: last.c.status }];
   for (const a of shape?.anchors ?? []) checks.push({ path: a, exists: true });
 
+  const step = reads.map((p) => p.c.step?.index).find((x) => typeof x === "number");
+  const stepWords = step !== undefined ? input.steps?.find((s) => s.index === step)?.words : undefined;
+  const control = stepWords ? stepWords.replace(/^(?:Click|Press|Toggle|Select|Open)\s+(?:button|link|switch|checkbox|tab|menu|menuitem)?\s*"?/i, "").replace(/"$/, "").trim().slice(0, 80) : undefined;
+
   const raw: Record<string, unknown> = {
     kind: "http",
     name: id,
     description: `${title}. Reads the app's own data; it never changes anything.`,
     version: "1",
     readOnly: true,
-    auth: "pane-profile",
+    auth: isOutsidePublic ? "none" : "pane-profile",
     params,
     request,
     response: { format: "json", ...(shape && Object.keys(shape.fields).length ? { extract: shape.fields } : {}) },
@@ -518,15 +532,16 @@ function buildCandidate(
       ...(input.capture_ref ? { capture_ref: input.capture_ref } : {}),
       source_sha256: sha(`${first.c.method} ${first.c.host}${path}`).slice(0, 32),
       calls: g.length,
+      ...(step !== undefined ? { step } : {}),
+      ...(control ? { control } : {}),
     },
-    learnedLoggedIn: true,
+    learnedLoggedIn: !isOutsidePublic,
     volatile: false,
   };
   const noExample = { ...raw };
   raw["example"] = { args, ...(shape?.sample !== undefined ? { result: trimSample(shape.sample) } : {}) };
 
-  const step = reads.map((p) => p.c.step?.index).find((x) => typeof x === "number");
-  return { cand: { id, title, slots, calls: g.length, op: raw, ...(step !== undefined ? { step } : {}) }, raw, noExample };
+  return { cand: { id, title, slots, calls: g.length, op: raw, ...(step !== undefined ? { step } : {}), ...(control ? { control } : {}) }, raw, noExample };
 }
 
 /* ------------------------------------------------------------------------------------------------- entry */
@@ -567,7 +582,7 @@ export function synthesizeOps(input: SynthInput): SynthResult {
     reads.push(p);
   }
 
-  const own = { isOwnOrigin: ownOriginCheck([input.app.origin]) };
+  const own = { isOwnOrigin: ownOriginCheck([input.app.origin, ...(input.approvedOrigins ?? [])]) };
   const used = new Set<string>();
   const candidates: OpCandidate[] = [];
   const refused: RefusedCandidate[] = [];

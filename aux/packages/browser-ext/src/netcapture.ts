@@ -168,9 +168,41 @@ function decodeBase64Utf8(b64: string): string {
   return dec.decode(bytes);
 }
 
+function shrinkJsonValue(v: unknown, maxItems: number, maxStr: number, maxDepth: number, depth = 0): unknown {
+  if (typeof v === "string") return v.length > maxStr ? `${v.slice(0, Math.max(0, maxStr - 3))}...` : v;
+  if (Array.isArray(v)) {
+    if (depth >= maxDepth) return [];
+    return v.slice(0, maxItems).map((x) => shrinkJsonValue(x, maxItems, maxStr, maxDepth, depth + 1));
+  }
+  if (v && typeof v === "object") {
+    if (depth >= maxDepth) return {};
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      out[k] = shrinkJsonValue(x, maxItems, maxStr, maxDepth, depth + 1);
+    }
+    return out;
+  }
+  return v;
+}
+
 function cutUtf8(s: string, maxBytes: number): { text: string; cut: boolean } {
   const bytes = enc.encode(s);
   if (bytes.byteLength <= maxBytes) return { text: s, cut: false };
+  const stripped = stripXssi(s).trimStart();
+  if (stripped[0] === "{" || stripped[0] === "[") {
+    try {
+      const parsed = JSON.parse(stripped) as unknown;
+      for (const [items, strLen, depth] of [
+        [2, 200, 5],
+        [1, 60, 3],
+      ] as const) {
+        const next = JSON.stringify(shrinkJsonValue(parsed, items, strLen, depth));
+        if (enc.encode(next).byteLength <= maxBytes) return { text: next, cut: true };
+      }
+    } catch {
+      // not valid JSON: fall back to raw byte cut
+    }
+  }
   return { text: dec.decode(bytes.subarray(0, maxBytes)), cut: true };
 }
 

@@ -82,7 +82,7 @@ export interface ApiLearnPorts {
   /** One approval, decided on this machine. Resolves when the owner decides; rejects/resolves approved:false on abort. */
   approve(req: ApiLearnApproval): Promise<{ approved: boolean; message?: string }>;
   /** Starts the Network capture on the pane's existing pipe. `onClosed` fires when the pane goes away. */
-  openCapture(p: { pane_id: string; origin: string; onCall: (c: ApiCall) => void; onClosed: () => void }): Promise<ApiCaptureHandle>;
+  openCapture(p: { pane_id: string; origin: string; anyMode?: boolean; onApprovedOrigin?: (origin: string) => void; onCall: (c: ApiCall) => void; onClosed: () => void }): Promise<ApiCaptureHandle>;
   /** Stores the raw masked capture (blob store); keeps it 7 days. */
   saveCapture(id: string, doc: unknown): Promise<{ ref: string; sha256: string; bytes: number; expires_at: string }>;
   /** Ledger events learn_api_started / _capture / _stopped. Best effort: a failure never ends the session. */
@@ -98,10 +98,19 @@ export interface ApiStoppedEvent {
   calls: ApiCall[];
   steps: ApiStepRef[];
   capture: { ref: string; sha256: string; expires_at: string } | null;
+  /** R117: true when this capture ran as part of an explore session. */
+  explore?: boolean;
+  /** R117: outside public feed origins approved by the owner during this session. */
+  approvedOrigins?: string[];
 }
 
 /** The synthesis hook (set by the node wiring): answers one plain sentence for the owner, or nothing. */
-export type ApiSynthesizer = (e: ApiStoppedEvent) => Promise<{ message: string; review_id?: string } | void>;
+export type ApiSynthesizer = (e: ApiStoppedEvent) => Promise<{
+  message: string;
+  review_id?: string;
+  kept?: Array<{ name: string; title: string; control?: string }>;
+  opsTotal?: number;
+} | void>;
 
 export interface ApiLearnDeps {
   ports: ApiLearnPorts;
@@ -150,16 +159,25 @@ export interface ApiLearnResult {
   message: string;
   /** R75-3: the review card the ops were put on (Agent Chat); absent when nothing was reviewed. */
   review_id?: string;
+  /** R117: tested-working read ops saved during an explore session. */
+  kept?: Array<{ name: string; title: string; control?: string }>;
+  opsTotal?: number;
 }
 
 interface Live {
   /** D104: no name was given, so the app's name follows the page's title as it is when the capture ends */
   autoName?: boolean;
+  explore?: boolean;
+  approvedOrigins: Set<string>;
   info: ApiLearnSession;
   handle: ApiCaptureHandle;
   cancelTimer: () => void;
   startedMs: number;
   links: Map<number, { index: number; kind: string; at: number }>;
+  /** R117: first step that triggered a read endpoint, so timer-driven polls stay linked to the control that turned them on. */
+  firstLinkByEndpoint: Map<string, { index: number; kind: string; at: number }>;
+  /** R117: captured calls seen in this live session (used to wire ObjectiveSurface.read during explore). */
+  liveCalls: ApiCall[];
   flushed: number;
   batch: ApiCall[];
   /** The last non-empty Watch-me timeline seen (the recording may already be over when the session stops). */
@@ -252,6 +270,8 @@ export class ApiLearnService {
       const handle = await ports.openCapture({
         pane_id: paneId,
         origin: app.origin,
+        ...(p.anyMode === true ? { anyMode: true } : {}),
+        onApprovedOrigin: (orig) => rec.live?.approvedOrigins.add(orig),
         onCall: (c) => this.onCall(rec.live, c),
         onClosed: () => {
           if (rec.live) void this.endLive(rec.live, "pane_closed").catch(() => {});
@@ -260,7 +280,7 @@ export class ApiLearnService {
         throw new LearnError("E_NOT_FOUND", `cannot look at the app's network: ${(e as Error).message}`);
       });
       const info: ApiLearnSession = { id, pane_id: paneId, app, state: "learning", started_at: new Date(startedMs).toISOString(), ends_at: new Date(startedMs + capMs).toISOString(), seen: 0, calls: 0, writes: 0, dropped: {} };
-      const live: Live = { autoName: custom === "", info, handle, cancelTimer: () => {}, startedMs, links, flushed: 0, batch: [], lastSteps: [], holds: [] };
+      const live: Live = { autoName: custom === "", explore: p.anyMode === true, approvedOrigins: new Set(), info, handle, cancelTimer: () => {}, startedMs, links, firstLinkByEndpoint: new Map(), liveCalls: [], flushed: 0, batch: [], lastSteps: [], holds: [] };
       rec.live = live;
       this.live.set(id, live);
       live.cancelTimer = (this.deps.timer ?? defaultTimer)(() => void this.endLive(live, "cap").catch(() => {}), capMs);
@@ -289,6 +309,18 @@ export class ApiLearnService {
     throw new LearnError("E_BAD_REQUEST", `more than one app is being learned: name the pane (${all.map((l) => l.info.pane_id).join(", ")})`);
   }
 
+  /** R117: snapshot of calls and steps captured so far on a live pane (for ObjectiveSurface.read during explore). */
+  snapshot(paneId: string): { app: LearnedApp; calls: Array<ApiCall & { step: { index: number; kind: string; at: number } | null }>; steps: ApiStepRef[] } | null {
+    const l = this.liveForPane(paneId);
+    if (!l) return null;
+    const steps = this.deps.ports.steps?.(l.info.pane_id) ?? l.lastSteps;
+    return {
+      app: l.info.app,
+      calls: l.liveCalls.map((c) => ({ ...c, step: l.links.get(c.n) ?? null })),
+      steps,
+    };
+  }
+
   private view(l: Live): ApiLearnSession {
     const c = l.handle.counts();
     return { ...l.info, seen: c.seen, calls: c.kept, writes: c.writes, dropped: c.dropped };
@@ -297,13 +329,23 @@ export class ApiLearnService {
   private onCall(l: Live | undefined, c: ApiCall): void {
     if (!l) return;
     if (l.holds.length && heldAt(l, c.t)) return; // D97: the test run's own calls
-    // link to the Watch-me step the owner took just before this call (the last step recorded at or before it)
+    l.liveCalls.push(c);
+    // link to the Watch-me step the owner took just before this call, keeping timer-driven read polls linked to the control that turned them on
     try {
       const steps = this.deps.ports.steps?.(l.info.pane_id) ?? [];
       if (steps.length) l.lastSteps = steps;
       let hit: ApiStepRef | undefined;
       for (const s of steps) if (s.at <= c.t && (!hit || s.at >= hit.at)) hit = s;
-      if (hit) l.links.set(c.n, { index: hit.index, kind: hit.kind, at: hit.at });
+      const epKey = `${c.method} ${c.host}${c.path}`;
+      const isReadPoll = !c.write && (c.method === "GET" || c.method === "HEAD");
+      const first = l.firstLinkByEndpoint.get(epKey);
+      if (isReadPoll && first && hit?.kind !== "type") {
+        l.links.set(c.n, first);
+      } else if (hit) {
+        const link = { index: hit.index, kind: hit.kind, at: hit.at };
+        l.links.set(c.n, link);
+        if (isReadPoll && !first) l.firstLinkByEndpoint.set(epKey, link);
+      }
     } catch {
       // a recording that is gone links nothing
     }
@@ -412,6 +454,7 @@ export class ApiLearnService {
       }
     })();
     const steps = stepRefs.map((s) => ({ index: s.index, kind: s.kind, at: s.at }));
+    const linkedCalls = calls.map((c) => ({ ...c, step: l.links.get(c.n) ?? null }));
     const doc = {
       v: 1,
       kind: "learn_api_capture",
@@ -423,7 +466,7 @@ export class ApiLearnService {
       seen: sum.seen,
       dropped: sum.dropped,
       steps,
-      calls: calls.map((c) => ({ ...c, step: l.links.get(c.n) ?? null })),
+      calls: linkedCalls,
     };
     let capture: ApiLearnResult["capture"] = null;
     let warning: string | undefined;
@@ -463,7 +506,16 @@ export class ApiLearnService {
     // R75-3: candidate ops, one check each, one review card. A node Stop saves nothing (proposal 3.6: "nothing saved"); a
     // failure here never fails the stop. The wait is bounded: a slow check goes on in the background and the card shows up.
     if (this.synth && reason !== "node_stop" && calls.length > 0) {
-      const run = Promise.resolve(this.synth({ session: this.view2(l), reason, calls, steps: stepRefs, capture }));
+      const approvedOrigins = [...l.approvedOrigins];
+      const run = Promise.resolve(this.synth({
+        session: this.view2(l),
+        reason,
+        calls: linkedCalls,
+        steps: stepRefs,
+        capture,
+        ...(l.explore ? { explore: true } : {}),
+        ...(approvedOrigins.length > 0 ? { approvedOrigins } : {}),
+      }));
       const note = await Promise.race([
         run.catch(() => undefined),
         new Promise<"late">((resolve) => {
@@ -476,6 +528,8 @@ export class ApiLearnService {
       else if (note) {
         result.message += ` ${note.message}`;
         if (note.review_id) result.review_id = note.review_id;
+        if (note.kept) result.kept = note.kept;
+        if (note.opsTotal !== undefined) result.opsTotal = note.opsTotal;
       }
     }
     return result;

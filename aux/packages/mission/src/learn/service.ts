@@ -176,11 +176,11 @@ export class LearnService {
   }
 
   /** The owner's input events for a recording; resolves once they were looked at (the canvas then delivers them). */
-  async events(id: string, events: unknown): Promise<LearnSession> {
+  async events(id: string, events: unknown, at?: number): Promise<LearnSession> {
     const l = this.session(id);
     if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is ${l.info.state}`);
     if (!Array.isArray(events)) throw new LearnError("E_BAD_REQUEST", "events must be a list");
-    await l.rec.feed(events.filter(validEvent) as RecInputEvent[]);
+    await l.rec.feed(events.filter(validEvent) as RecInputEvent[], at);
     return this.status(id);
   }
 

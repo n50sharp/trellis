@@ -88,7 +88,7 @@ export function buildSkillText(data: LearnedSkillData, opts: { version?: string 
     "app_origins:",
     `  - ${q(data.app.origin)}`,
     "app_kind: web",
-    "read_ops: []",
+    `read_ops: ${data.read_ops?.length ? JSON.stringify(data.read_ops) : "[]"}`,
     "---",
     "",
     `# ${title}`,

@@ -120,10 +120,17 @@ export class Recorder {
   }
 
   /** Feeds one batch; resolves when every event of it was looked at (so the canvas may deliver the batch). */
-  feed(events: RecInputEvent[]): Promise<void> {
+  private overrideAt: number | undefined;
+
+  feed(events: RecInputEvent[], at?: number): Promise<void> {
     const run = this.chain.then(async () => {
-      for (const ev of events.slice(0, MAX_EVENTS_PER_BATCH)) await this.one(ev);
-      if (events.length > MAX_EVENTS_PER_BATCH) this.dropped += events.length - MAX_EVENTS_PER_BATCH;
+      this.overrideAt = at;
+      try {
+        for (const ev of events.slice(0, MAX_EVENTS_PER_BATCH)) await this.one(ev);
+        if (events.length > MAX_EVENTS_PER_BATCH) this.dropped += events.length - MAX_EVENTS_PER_BATCH;
+      } finally {
+        this.overrideAt = undefined;
+      }
     });
     this.chain = run.catch(() => undefined);
     return run;
@@ -144,7 +151,7 @@ export class Recorder {
       return;
     }
     this.steps.push(step);
-    this.times.push(this.now());
+    this.times.push(this.overrideAt ?? this.now());
   }
 
   /**

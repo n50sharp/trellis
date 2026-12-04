@@ -62,15 +62,17 @@ export interface CaptureSummary {
 }
 
 export interface NetCaptureOptions {
-  /** The app's origin (scheme://host:port). Only calls to the same site are kept. */
+  /** The app's origin (scheme://host:port). Only calls to the same site are kept unless approveHost permits a public outside feed. */
   origin: string;
   now?: () => number;
   /** Most calls kept; the rest count as over_cap. */
   maxCalls?: number;
-  /** Longest response / request body kept (bytes of text); a longer one is cut and flagged. */
+  /** Longest response / request body kept (bytes of text); a longer JSON body is trimmed to a sample + field list. */
   maxBodyBytes?: number;
   /** Called for every kept call (already masked). Never throws into the capture. */
   onCall?: (c: CapturedCall) => void;
+  /** R117: optional per-host approval for public outside GET/HEAD JSON feeds during exploring. */
+  approveHost?: (info: { host: string; origin: string; url: string; method: string }) => Promise<boolean> | boolean;
 }
 
 const DEFAULT_MAX_CALLS = 400;
@@ -242,6 +244,7 @@ interface Pending {
   headers: unknown;
   postData?: string;
   hasPostData: boolean;
+  crossSite?: boolean;
   status?: number;
   mime?: string;
   resHeaders?: unknown;
@@ -258,6 +261,44 @@ function emptyDrops(): Record<DropReason, number> {
 /** Strips the anti-XSSI prefixes some JSON APIs send ()]}', for(;;);, while(1);). */
 function stripXssi(s: string): string {
   return s.replace(/^\)\]\}',?\n?/, "").replace(/^(for\s*\(;;\);|while\s*\(1\);)/, "");
+}
+
+function shrinkJsonValue(v: unknown, maxItems: number, maxStr: number, maxDepth: number, depth = 0): unknown {
+  if (typeof v === "string") return v.length > maxStr ? `${v.slice(0, Math.max(0, maxStr - 3))}...` : v;
+  if (Array.isArray(v)) {
+    if (depth >= maxDepth) return [];
+    return v.slice(0, maxItems).map((x) => shrinkJsonValue(x, maxItems, maxStr, maxDepth, depth + 1));
+  }
+  if (v && typeof v === "object") {
+    if (depth >= maxDepth) return {};
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      out[k] = shrinkJsonValue(x, maxItems, maxStr, maxDepth, depth + 1);
+    }
+    return out;
+  }
+  return v;
+}
+
+/** R117: trims a large JSON answer to valid JSON keeping a sample and the full field list, falling back to raw byte cut only if needed. */
+export function trimJsonBody(maskedText: string, maxBytes: number): { text: string; cut: boolean } {
+  if (Buffer.byteLength(maskedText, "utf8") <= maxBytes) return { text: maskedText, cut: false };
+  const stripped = stripXssi(maskedText).trimStart();
+  if (stripped[0] === "{" || stripped[0] === "[") {
+    try {
+      const parsed = JSON.parse(stripped) as unknown;
+      for (const [items, strLen, depth] of [
+        [2, 200, 5],
+        [1, 60, 3],
+      ] as const) {
+        const next = JSON.stringify(shrinkJsonValue(parsed, items, strLen, depth));
+        if (Buffer.byteLength(next, "utf8") <= maxBytes) return { text: next, cut: true };
+      }
+    } catch {
+      // not valid JSON: fall back to raw byte cut
+    }
+  }
+  return { text: Buffer.from(maskedText, "utf8").subarray(0, maxBytes).toString("utf8"), cut: true };
 }
 
 function jsonLike(body: string, mime: string): boolean {
@@ -302,6 +343,7 @@ export class NetCapture {
   private readonly maxCalls: number;
   private readonly maxBody: number;
   private readonly onCall: ((c: CapturedCall) => void) | undefined;
+  private readonly approveHost: NetCaptureOptions["approveHost"];
   private readonly originHost: string;
   private readonly origin: string;
   private readonly pending = new Map<string, Pending>();
@@ -321,6 +363,7 @@ export class NetCapture {
     this.maxCalls = o.maxCalls ?? DEFAULT_MAX_CALLS;
     this.maxBody = o.maxBodyBytes ?? DEFAULT_MAX_BODY;
     this.onCall = o.onCall;
+    this.approveHost = o.approveHost;
     let host = "";
     try {
       host = new URL(o.origin).hostname;
@@ -415,7 +458,11 @@ export class NetCapture {
     } catch {
       return this.drop("not_data");
     }
-    if (!sameSite(host, this.originHost)) return this.drop("cross_site");
+    const crossSite = !sameSite(host, this.originHost);
+    if (crossSite) {
+      const m = method.toUpperCase();
+      if (!this.approveHost || (m !== "GET" && m !== "HEAD")) return this.drop("cross_site");
+    }
     this.pending.set(id, {
       t: this.now(),
       method: method.toUpperCase(),
@@ -424,6 +471,7 @@ export class NetCapture {
       headers: req["headers"],
       ...(typeof req["postData"] === "string" ? { postData: req["postData"] as string } : {}),
       hasPostData: req["hasPostData"] === true || typeof req["postData"] === "string",
+      ...(crossSite ? { crossSite: true } : {}),
     });
   }
 
@@ -462,6 +510,16 @@ export class NetCapture {
       return this.drop("failed"); // body evicted or the page went away
     }
     if (!jsonLike(raw, mime)) return this.drop("not_json");
+    if (e.crossSite && this.approveHost) {
+      let allowed = false;
+      try {
+        const u = new URL(e.url);
+        allowed = await this.approveHost({ host: u.hostname, origin: u.origin, url: maskUrl(e.url), method: e.method });
+      } catch {
+        allowed = false;
+      }
+      if (!allowed) return this.drop("cross_site");
+    }
     let post = e.postData;
     if (post === undefined && e.hasPostData) {
       try {
@@ -479,9 +537,8 @@ export class NetCapture {
     const reqHeaders = maskHeaders(e.headers);
     const ctype = reqHeaders["content-type"] ?? "";
     const gql = graphqlOf(u, e.method, post);
-    const cut = (s: string): { text: string; cut: boolean } => (Buffer.byteLength(s, "utf8") > this.maxBody ? { text: Buffer.from(s, "utf8").subarray(0, this.maxBody).toString("utf8"), cut: true } : { text: s, cut: false });
-    const resBody = cut(maskBody(stripXssi(rawBody), mime));
-    const reqBody = post !== undefined && post !== "" ? cut(maskBody(post, ctype)) : undefined;
+    const resBody = trimJsonBody(maskBody(stripXssi(rawBody), mime), this.maxBody);
+    const reqBody = post !== undefined && post !== "" ? trimJsonBody(maskBody(post, ctype), this.maxBody) : undefined;
     const write = !["GET", "HEAD"].includes(e.method) && !(gql && gql.query_kind === "query");
     const call: CapturedCall = {
       n: this.calls.length + 1,

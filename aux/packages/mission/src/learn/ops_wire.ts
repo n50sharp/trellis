@@ -9,6 +9,8 @@ import { handleLearnReviewHttp } from "../assist/learn_review.ts";
 import type { ApiLearnService, ApiStoppedEvent } from "./apilearn.ts";
 import { LearnOpsService, type LearnOpsPorts, type StoppedSession } from "./ops_review.ts";
 import type { PageSession } from "./ops_verify.ts";
+import type { OpFetch } from "../../../pane/src/driver/op_call.ts";
+import { nodeLearnedOps } from "../../../pane/src/controller/app_ops.ts";
 import type { SynthCall, SynthStep } from "./ops_synth.ts";
 
 export interface LearnOpsWireDeps {
@@ -23,6 +25,7 @@ export interface LearnOpsWireDeps {
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
   paceMs?: number;
+  egressFetch?: OpFetch;
 }
 
 export interface LearnOpsWiring {
@@ -58,6 +61,8 @@ export function bindLearnOps(d: LearnOpsWireDeps): LearnOpsWiring {
     ...(d.sleep ? { sleep: d.sleep } : {}),
     ...(d.random ? { random: d.random } : {}),
     ...(d.paceMs !== undefined ? { paceMs: d.paceMs } : {}),
+    ...(d.egressFetch ? { egressFetch: d.egressFetch } : {}),
+    resolveEgressFetch: () => d.egressFetch ?? nodeLearnedOps()?.egressFetch,
   });
   d.api.setSynthesizer(async (e: ApiStoppedEvent) => {
     const s: StoppedSession = {
@@ -68,9 +73,30 @@ export function bindLearnOps(d: LearnOpsWireDeps): LearnOpsWiring {
       calls: e.calls as unknown as SynthCall[],
       steps: e.steps.map((x): SynthStep => ({ index: x.index, kind: x.kind, at: x.at, ...(x.text !== undefined ? { text: x.text } : {}), ...(x.words !== undefined ? { words: x.words } : {}) })),
       ...(e.capture ? { capture_ref: e.capture.ref } : {}),
+      ...(e.approvedOrigins?.length ? { approvedOrigins: e.approvedOrigins } : {}),
     };
     const r = await ops.begin(s);
-    return { message: synthSummary(e.session.app.name, r), review_id: r.id };
+    const works = r.ops.filter((o) => o.verify.state === "works");
+    // R117 review 2: say "kept" only when the save really went through, and pass its own words (saved / waiting for the owner's OK)
+    let savedOk = false;
+    let savedMessage: string | undefined;
+    if (e.explore && works.length > 0) {
+      for (const o of works) ops.decide(r.id, o.id, { action: "keep" });
+      try {
+        const v = await ops.save(r.id);
+        savedOk = true;
+        savedMessage = v.saved?.message;
+      } catch {
+        savedOk = false;
+      }
+    }
+    return {
+      message: synthSummary(e.session.app.name, r),
+      review_id: r.id,
+      ...(e.explore
+        ? { kept: savedOk ? works.map((o) => ({ name: o.id, title: o.title, ...(o.control ? { control: o.control } : {}) })) : [], opsTotal: r.ops.length, ...(savedMessage ? { savedMessage } : {}), ...(works.length > 0 && !savedOk ? { saveFailed: true } : {}) }
+        : {}),
+    };
   });
   return {
     ops,

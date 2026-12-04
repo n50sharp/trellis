@@ -8,7 +8,7 @@
 // Pacing is R75-4's OpPacer (about 1 s +-30% per host; the idea is from API-Anything's pacing, MIT, commit 5787947, see
 // THIRD_PARTY_NOTICES.md). A 429 stops the rest ("the app asked us to slow down"); a challenge page is never solved.
 
-import { callOp, OpPacer, type OpCallResult, type OpLike, type OpSend } from "../../../pane/src/driver/op_call.ts";
+import { callOp, OpPacer, type OpCallResult, type OpFetch, type OpLike, type OpSend } from "../../../pane/src/driver/op_call.ts";
 import type { AppOp } from "../../../skills/src/driver.ts";
 
 export type VerifyState = "works" | "failed" | "unchecked";
@@ -79,6 +79,8 @@ export interface VerifyAllOptions {
   paceMs?: number;
   now?: () => number;
   signal?: AbortSignal;
+  /** R117: egress fetch for public (auth: "none") ops. */
+  egressFetch?: OpFetch;
 }
 
 /**
@@ -108,7 +110,7 @@ export async function verifyAll(ops: { id: string; op: AppOp }[], origin: string
     }
     let r: OpCallResult;
     try {
-      r = await callOp({ send: page.send, paneUrl: `${new URL(origin).origin}/`, pacer, ...(o.signal ? { signal: o.signal } : {}) }, op as unknown as OpLike, exampleArgs(op));
+      r = await callOp({ send: page.send, paneUrl: `${new URL(origin).origin}/`, ...(o.egressFetch ? { egressFetch: o.egressFetch } : {}), pacer, ...(o.signal ? { signal: o.signal } : {}) }, op as unknown as OpLike, exampleArgs(op));
     } catch (e) {
       out.set(id, { state: "failed", detail: `could not ask the app (${(e as Error).message})` });
       continue;

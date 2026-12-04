@@ -19,7 +19,7 @@ import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type http from "node:http";
-import { SkillStore, SKILL_FILE } from "@trellis/skills";
+import { SkillStore, SKILL_FILE, SHARED_SKILLS_ENV, type AppOp } from "@trellis/skills";
 import {
   ApiLearnService,
   API_CAPTURE_KEEP_MS,
@@ -63,11 +63,18 @@ import { EXPLORE_DEFAULT_MS, FeatureList, type SweepResult, type SweepSurface } 
 import { exploreObjectives, type ObjectiveSurface } from "../../mission/src/learn/objective.ts";
 import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted, SkillTestRun } from "../../mission/src/assist/explore_chat.ts";
 import { NetCapture, type NetSession } from "../../pane/src/driver/netcapture.ts";
+import { callOp, type OpFetch, type OpLike } from "../../pane/src/driver/op_call.ts";
+import { synthesizeOps, type SynthCall, type SynthStep } from "../../mission/src/learn/ops_synth.ts";
+import { exampleArgs } from "../../mission/src/learn/ops_verify.ts";
+import { LearnOpsService, type LearnOpsPorts } from "../../mission/src/learn/ops_review.ts";
+import { learnedOpsFromSkills } from "./panes.ts";
 import { denyDownloads, type DownloadGuard } from "../../pane/src/driver/downloads.ts";
 import type { BrowserExtService } from "../../mission/src/browserext/service.ts";
 import { runApprovals as nodeRunApprovals, type RunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { toCdp } from "../../pane/src/live/input.ts";
 import { setSkillRunner, type SkillRunIO, type SkillRunResult } from "../../pane/src/controller/act.ts";
+import { nodeLearnedOps } from "../../pane/src/controller/app_ops.ts";
+import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
 import type { InputEvent } from "../../pane/src/index.ts";
 import { validateAppUrl } from "../../mission/src/openapp/url.ts";
 import { normRef } from "../../mission/src/browserext/service.ts";
@@ -410,9 +417,37 @@ export interface LearnWiringOptions {
   agentApprovalWaitMs?: number;
   /** D93: where an error of the agent's app_learn call is written, with its cause (default: one JSON line on stderr, the aux log). */
   log?: (line: string) => void;
+  /** R117: egress fetch for verifying and calling public (auth: "none") read ops. */
+  egressFetch?: OpFetch;
+  /** R117: optional T1 change-proposal port when wire_learn runs without bindLearnOps. */
+  propose?: LearnOpsPorts["propose"];
 }
 
 const sha256 = (b: Uint8Array | string): string => createHash("sha256").update(b).digest("hex");
+
+function skillsRootDir(stateDir: string): string {
+  return process.env[SHARED_SKILLS_ENV] || sharedSkillsDir(stateDir);
+}
+
+let cachedEnvEgress: { endpoint: string; fetch: OpFetch } | null = null;
+function resolveEgressFetch(override?: OpFetch): OpFetch | undefined {
+  if (override) return override;
+  const fromNode = nodeLearnedOps()?.egressFetch;
+  if (fromNode) return fromNode;
+  const endpoint = process.env.TRELLIS_CORE_SOCKET?.trim();
+  if (!endpoint) return undefined;
+  if (!cachedEnvEgress || cachedEnvEgress.endpoint !== endpoint) {
+    const f = makeCoreFetch(endpoint, "web", "tool");
+    cachedEnvEgress = {
+      endpoint,
+      fetch: async (url, init) => {
+        const r = await f(url, { method: init.method, ...(init.headers ? { headers: init.headers } : {}), ...(init.signal ? { signal: init.signal } : {}) } as never);
+        return { status: r.status, headers: { get: (n: string) => r.headers.get(n) }, text: () => r.text() };
+      },
+    };
+  }
+  return cachedEnvEgress.fetch;
+}
 
 /** The one approval of a Learn API session: a run approval on THIS machine (Agent Chat on the overlord, the page on a minion). */
 export function apiLearnApprove(approvals: RunApprovals, o: { minion: string; mission: () => string | undefined }): ApiLearnPorts["approve"] {
@@ -600,6 +635,43 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   void purgeCaptures(dir, now());
 
   const preapprovedApi = new Set<string>();
+  const approvedOriginsByPane = new Map<string, Set<string>>();
+  const hostApprovalsByPane = new Map<string, Map<string, Promise<boolean>>>();
+  let hostAsk = 0;
+  const approveHostFor = (paneId: string, onApproved?: (origin: string) => void) => {
+    let byHost = hostApprovalsByPane.get(paneId);
+    if (!byHost) hostApprovalsByPane.set(paneId, (byHost = new Map()));
+    let origins = approvedOriginsByPane.get(paneId);
+    if (!origins) approvedOriginsByPane.set(paneId, (origins = new Set()));
+    return (info: { host: string; origin: string; url: string; method: string }): Promise<boolean> => {
+      const key = info.host.toLowerCase();
+      const cached = byHost!.get(key);
+      if (cached) return cached;
+      const appName = panes.app(paneId)?.name ?? info.host;
+      const task = `learn-host:${key}:${++hostAsk}`;
+      const p = (async () => {
+        const { decision } = approvals.request({
+          mission_id: approvals.currentMode()?.mission_id ?? "learn-api",
+          task_id: task,
+          minion: (o.machine ?? (() => "this machine"))(),
+          what: `Allow reading public data from ${info.host} while exploring ${appName}?`,
+        });
+        const d = await Promise.race([
+          decision,
+          new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), o.agentApprovalWaitMs ?? 170_000).unref?.()),
+        ]);
+        if (d === "timeout") approvals.cancelTask(task);
+        if (d === "approve") {
+          origins!.add(info.origin);
+          onApproved?.(info.origin);
+          return true;
+        }
+        return false;
+      })();
+      byHost!.set(key, p);
+      return p;
+    };
+  };
   const baseApiApprove = apiLearnApprove(approvals, { minion: (o.machine ?? (() => "this machine"))(), mission: () => approvals.currentMode()?.mission_id });
   const ports: ApiLearnPorts = {
     mode: o.mode ?? (() => approvals.currentMode()?.mode),
@@ -643,7 +715,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       const pane = ctl.get(p.pane_id);
       if (!pane) throw new Error("pane is closed");
       if (typeof pane.page.on !== "function") throw new Error("this pane cannot be listened to");
-      const cap = new NetCapture(pane.page as NetSession, { origin: p.origin, now, onCall: (c) => p.onCall(c as unknown as ApiCall) });
+      const approveHost = p.anyMode === true ? approveHostFor(p.pane_id, p.onApprovedOrigin) : undefined;
+      const cap = new NetCapture(pane.page as NetSession, { origin: p.origin, now, ...(approveHost ? { approveHost } : {}), onCall: (c) => p.onCall(c as unknown as ApiCall) });
       await cap.start();
       // the pane controller has no close event for a pane: look now and then, so a closed app ends the session
       const poll = setInterval(() => {
@@ -798,6 +871,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         }
       }
       const blockedBefore = live.blocked;
+      const actAt = now();
       const out = await orig(request, opts);
       if (live.explore && live.blocked === blockedBefore) await new Promise((r) => setTimeout(r, o.downloadWaitMs ?? 150)); // the browser says a blocked download a moment late
       if (live.explore && live.blocked > blockedBefore) {
@@ -819,7 +893,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         }
       }
       const events = agentEvents(request, view);
-      if (events.length > 0) await service.events(live.sessionId, events).catch(() => undefined);
+      if (events.length > 0) await service.events(live.sessionId, events, actAt).catch(() => undefined);
       return out;
     };
     actor.act = wrapped;
@@ -835,9 +909,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   };
 
   /** Ends one agent session: the data calls first (they link to the steps), then the steps, saved as a skill under `skill`. */
-  const endWatch = async (w: AgentWatch, o: { skill?: string; save: boolean; reason: "owner" | "time_limit" | "node_stop" | "kheira" }): Promise<Record<string, unknown>> => {
-    let skill = o.skill?.trim() || undefined;
-    if (o.save && o.reason === "owner" && skill && (await nameTaken(w.app.origin, skill))) {
+  const endWatch = async (w: AgentWatch, eo: { skill?: string; save: boolean; reason: "owner" | "time_limit" | "node_stop" | "kheira" }): Promise<Record<string, unknown>> => {
+    let skill = eo.skill?.trim() || undefined;
+    if (eo.save && eo.reason === "owner" && skill && (await nameTaken(w.app.origin, skill))) {
       throw new LearnError("E_CONFLICT", `"${skill}" already exists in this app: pick another name`);
     }
     clearTimeout(w.timer);
@@ -845,17 +919,22 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     watches.delete(w.paneId);
     ownSessions.delete(w.sessionId);
     let apiRes: Record<string, unknown>;
+    const liveSnap = w.explore && eo.save && eo.reason !== "node_stop" ? api.snapshot(w.paneId) : null;
+    const approvedOrigins = [...(approvedOriginsByPane.get(w.paneId) ?? [])];
     try {
-      apiRes = (await api.stop(w.paneId, o.reason === "owner" || o.reason === "kheira" ? "owner" : o.reason === "node_stop" ? "node_stop" : "cap")) as unknown as Record<string, unknown>;
+      apiRes = (await api.stop(w.paneId, eo.reason === "owner" || eo.reason === "kheira" ? "owner" : eo.reason === "node_stop" ? "node_stop" : "cap")) as unknown as Record<string, unknown>;
     } catch {
       apiRes = { session: { id: "", pane_id: w.paneId, app: w.app, state: "stopped", started_at: "", ends_at: w.endsAt, seen: 0, calls: 0, writes: 0, dropped: {} }, reason: "cap", duration_ms: 0, endpoints: [], linked: 0, capture: null, message: `Stopped watching ${w.app.name}.` };
+    } finally {
+      approvedOriginsByPane.delete(w.paneId);
+      hostApprovalsByPane.delete(w.paneId);
     }
     const saved: LearnedSkillInfo[] = [];
     let steps = 0;
     try {
       steps = service.status(w.sessionId).steps;
-      if (o.reason !== "owner" && skill) skill = await uniqueName(w.app.origin, skill);
-      const res = await service.stop(w.sessionId, o.save && steps > 0, skill);
+      if (eo.reason !== "owner" && skill) skill = await uniqueName(w.app.origin, skill);
+      const res = await service.stop(w.sessionId, eo.save && steps > 0, skill);
       if (res.skill) saved.push(res.skill);
     } catch (e) {
       await service.stop(w.sessionId, false).catch(() => undefined);
@@ -864,14 +943,89 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     endedPane.set(w.sessionId, w.paneId);
     // D96: a Watch/Learn that is not exploring (the agent's own) tests what it saved now; an exploring session is tested by the chat
     // after its sweep, in the time that is left (explorePort.verify)
-    if (!w.explore && o.save && o.reason !== "node_stop") {
+    if (!w.explore && eo.save && eo.reason !== "node_stop") {
       for (const sk of [...w.kept, ...saved]) {
         const t = await service.verify(sk.id, w.paneId, { limitMs: TEST_RUN_MS }).catch(() => undefined);
         if (t) Object.assign(sk, { test: t, test_words: testWords(t) });
       }
     }
+    // R117: tested read ops captured while exploring become kept read ops via LearnOpsService (change/review save path + merge + version bump).
+    // When bindLearnOps is active (wire_services.ts), api.stop already ran it and returned `kept` / `review_id` / `opsTotal`.
+    let keptOps: ExploreEnded["ops"] | undefined;
+    if (w.explore && eo.save && eo.reason !== "node_stop") {
+      if (Array.isArray(apiRes["kept"])) {
+        keptOps = {
+          kept: apiRes["kept"] as Array<{ name: string; title: string; control?: string }>,
+          ...(typeof apiRes["review_id"] === "string" ? { review_id: apiRes["review_id"] } : {}),
+          ...(typeof apiRes["opsTotal"] === "number" ? { total: apiRes["opsTotal"] } : {}),
+          ...(typeof apiRes["savedMessage"] === "string" ? { savedMessage: apiRes["savedMessage"] } : {}),
+          ...(apiRes["saveFailed"] === true ? { saveFailed: true } : {}),
+        };
+      } else if (liveSnap && liveSnap.calls.length > 0) {
+        const egress = resolveEgressFetch(o.egressFetch);
+        const fallbackOps = new LearnOpsService({
+          paceMs: o.settleMs === 0 ? 0 : undefined,
+          ...(egress ? { egressFetch: egress } : {}),
+          now,
+          ports: {
+            page: (id) => (ctl.get(id)?.page as never) ?? null,
+            existing: async (name) => {
+              const dirPath = path.join(skillsRootDir(stateDir), name);
+              const files: Array<{ path: string; content: string }> = [];
+              try {
+                files.push({ path: SKILL_FILE, content: await fs.readFile(path.join(dirPath, SKILL_FILE), "utf8") });
+              } catch {
+                return null;
+              }
+              try {
+                for (const f of (await fs.readdir(path.join(dirPath, "ops"))).sort()) {
+                  if (f.endsWith(".json")) files.push({ path: `ops/${f}`, content: await fs.readFile(path.join(dirPath, "ops", f), "utf8") });
+                }
+              } catch {
+                // no ops yet
+              }
+              return { files };
+            },
+            propose:
+              o.propose ??
+              (async () => ({ ok: false, message: "this machine has no change check to send it to", via: "change_proposal" })),
+            audit: async (kind, payload) => {
+              await o.append([{ kind, payload, sensitivity: "internal" } as never]);
+            },
+          },
+        });
+        const rev = await fallbackOps.begin({
+          session_id: w.sessionId,
+          pane_id: w.paneId,
+          app: w.app,
+          reason: "kheira",
+          calls: liveSnap.calls as unknown as SynthCall[],
+          steps: liveSnap.steps.map((x): SynthStep => ({ index: x.index, kind: x.kind, at: x.at, ...(x.text !== undefined ? { text: x.text } : {}), ...(x.words !== undefined ? { words: x.words } : {}) })),
+          ...(approvedOrigins.length > 0 ? { approvedOrigins } : {}),
+        });
+        const working = rev.ops.filter((op) => op.verify.state === "works");
+        let savedOk = false;
+        let savedMessage: string | undefined;
+        if (working.length > 0) {
+          for (const op of working) fallbackOps.decide(rev.id, op.id, { action: "keep" });
+          try {
+            savedMessage = (await fallbackOps.save(rev.id)).saved?.message;
+            savedOk = true;
+          } catch {
+            savedOk = false;
+          }
+        }
+        keptOps = {
+          kept: savedOk ? working.map((op) => ({ name: op.id, title: op.title, ...(op.control ? { control: op.control } : {}) })) : [],
+          review_id: rev.id,
+          total: rev.ops.length,
+          ...(savedMessage ? { savedMessage } : {}),
+          ...(working.length > 0 && !savedOk ? { saveFailed: true } : {}),
+        };
+      }
+    }
     const watch = { saved, steps, explore: w.explore, refused: w.refused };
-    ended.set(w.sessionId, { saved: [...w.kept, ...saved].map((x) => ({ id: x.id, title: x.title, name: x.name, steps: x.steps })), steps: w.kept.reduce((n, x) => n + x.steps, 0) + steps, refused: w.refused });
+    ended.set(w.sessionId, { saved: [...w.kept, ...saved].map((x) => ({ id: x.id, title: x.title, name: x.name, steps: x.steps })), steps: w.kept.reduce((n, x) => n + x.steps, 0) + steps, refused: w.refused, ...(keptOps ? { ops: keptOps } : {}) });
     const said = saved.length ? ` Saved ${saved.length === 1 ? "one skill" : `${saved.length} skills`}: ${saved.map((x) => `${x.title}${x.test_words ? ` (${x.test_words})` : ""}`).join("; ")}.` : " No steps were saved.";
     return { ...apiRes, message: `${String(apiRes["message"] ?? "")}${said}`.trim(), watch };
   };
@@ -1363,6 +1517,55 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       objectives.tool = async (item) => {
         const client = toolClientFor(w.app.origin, w.paneId);
         return client ? tryTool(client, item) : undefined;
+      };
+      // R115 review / R117: wire ObjectiveSurface.read to kept read ops (and the app's own safe reads)
+      const opsLoader = learnedOpsFromSkills({ skillsDir: skillsRootDir(stateDir), ...(resolveEgressFetch(o.egressFetch) ? { egressFetch: resolveEgressFetch(o.egressFetch) } : {}), ttlMs: 0 });
+      objectives.read = async (item) => {
+        const page = isExt ? undefined : ctl.get(w.paneId)?.page;
+        if (!page) return undefined;
+        const paneUrl = `${new URL(w.app.origin).origin}/`;
+        await opsLoader.refresh();
+        const storedOps = opsLoader.ops(w.app.origin);
+        const snap = api.snapshot(w.paneId);
+        const liveOps = snap && snap.calls.length > 0
+          ? synthesizeOps({
+              app: w.app,
+              session_id: w.sessionId,
+              calls: snap.calls as unknown as SynthCall[],
+              steps: snap.steps.map((x): SynthStep => ({ index: x.index, kind: x.kind, at: x.at, ...(x.text !== undefined ? { text: x.text } : {}), ...(x.words !== undefined ? { words: x.words } : {}) })),
+              approvedOrigins: [...(approvedOriginsByPane.get(w.paneId) ?? [])],
+            }).candidates.map((c) => c.op as unknown as OpLike)
+          : [];
+        const allOps = [...storedOps, ...liveOps];
+        const needle = `${item.name} ${item.detail ?? ""} ${item.evidence ?? ""}`.toLowerCase();
+        const tokens = needle.split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+        const matched = allOps.find((op) => {
+          const hay = `${op.name} ${op.description ?? ""} ${op.request?.url ?? ""}`.toLowerCase();
+          return tokens.some((tok) => hay.includes(tok));
+        });
+        if (matched) {
+          const egress = resolveEgressFetch(o.egressFetch);
+          const r = await callOp({ send: page.send, paneUrl, ...(egress ? { egressFetch: egress } : {}) }, matched, exampleArgs(matched as unknown as AppOp));
+          if (r.ok && r.data !== undefined) return { data: r.data };
+        }
+        // App's own safe read from seed evidence (same-origin GET path, no {{slots}})
+        const ev = item.evidence ?? "";
+        const m = /(?:GET\s+)?(\/[A-Za-z0-9_./-]+(?:\?[A-Za-z0-9_=&.-]+)?)/.exec(ev);
+        if (m?.[1] && !m[1].includes("{{")) {
+          const tempOp: OpLike = {
+            kind: "http",
+            name: item.name.replace(/[^a-z0-9_-]+/gi, "_").toLowerCase(),
+            description: item.detail ?? item.name,
+            auth: "pane-profile",
+            params: {},
+            request: { method: "GET", url: m[1] },
+            response: { format: "json" },
+            checks: [{ status: 200 }],
+          };
+          const r = await callOp({ send: page.send, paneUrl }, tempOp, {});
+          if (r.ok && r.data !== undefined) return { data: r.data };
+        }
+        return undefined;
       };
       return exploreObjectives({ seed: seedsNow.get(w.app.origin) ?? seedStore.load(w.app.origin), features: w.features, surface: objectives, limitMs, now });
     },

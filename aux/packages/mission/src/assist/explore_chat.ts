@@ -166,6 +166,16 @@ export interface ExploreEnded {
   saved: ExploreSkillInfo[];
   steps: number;
   refused: number;
+  /** R117: kept read operations and ops review info for the closing message. */
+  ops?: {
+    kept: Array<{ name: string; title: string; control?: string }>;
+    review_id?: string;
+    total?: number;
+    /** The save's own words (saved, or waiting for the owner's OK in the change review). */
+    savedMessage?: string;
+    /** Working read operations were found but saving them failed: they are still in the ops review. */
+    saveFailed?: boolean;
+  };
 }
 
 export interface ExploreSessionPort {
@@ -301,6 +311,18 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
     lines.push(left ? `${left} Ask me to explore again to cover them.` : "I went through every clickable feature I found; nothing skipped.");
   }
   if (tests && tests.length > 0) lines.push(testsMessage(tests));
+  if (end.ops) {
+    if (end.ops.kept.length > 0) {
+      const n = end.ops.kept.length;
+      // R117 review 2: the ops review is already saved at this point, so do not offer it; say what the save itself said
+      const said = end.ops.savedMessage ? ` ${end.ops.savedMessage.replace(/\s*$/, "").replace(/([^.!?])$/, "$1.")}` : "";
+      lines.push(`I also kept ${n === 1 ? "one read operation" : `${n} read operations`} (${end.ops.kept.map((o) => o.title).join(", ")}) for plans and watches.${said}`);
+    } else if (end.ops.saveFailed) {
+      lines.push("I found data calls that work, but I could not save them; you can keep, drop, or rename them in the ops review.");
+    } else if (end.ops.review_id || (end.ops.total ?? 0) > 0) {
+      lines.push("I found data calls while exploring; you can keep, drop, or rename them in the ops review.");
+    }
+  }
   if (failed) lines.push(`The agent stopped with a problem (${failed.slice(0, 200)}), so I ended the exploring there.`);
   if (end.refused > 0) lines.push(`I refused ${end.refused} action${end.refused === 1 ? "" : "s"} that were not safe while exploring.`);
   return lines.join("\n\n");

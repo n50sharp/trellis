@@ -5,7 +5,7 @@ import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
 
 import { CdpClient } from "./cdp.ts";
-import { looksSecret, maskBody, maskHeaders, maskUrl, NetCapture, requestNoise, SEED_PROBE_HEADER, sameSite, siteOf } from "./netcapture.ts";
+import { looksSecret, maskBody, maskHeaders, maskUrl, NetCapture, requestNoise, SEED_PROBE_HEADER, sameSite, siteOf, trimJsonBody } from "./netcapture.ts";
 import { seedFetchExpression } from "./seed_probe.ts";
 
 interface Body {
@@ -232,5 +232,35 @@ describe("netcapture: Kheira's own seed read (R115 fix of the R114 review)", () 
     const e = seedFetchExpression(`${ORIGIN}/mcp`, { method: "POST", body: '{"method":"tools/list"}', headers: { Accept: "application/json" } }, 1000, 1000);
     assert.ok(e.toLowerCase().includes(SEED_PROBE_HEADER), "the header is set on every probe request");
     assert.ok(e.includes("Accept"), "the caller's own headers stay");
+  });
+});
+
+describe("netcapture: R117 trimJsonBody and approveHost", () => {
+  test("trimJsonBody trims a large JSON array to valid JSON keeping a sample + all fields", () => {
+    const big = JSON.stringify(
+      Array.from({ length: 50 }, (_, i) => ({ id: i, name: `item-${i}`, detail: "x".repeat(50) })),
+    );
+    const trimmed = trimJsonBody(big, 400);
+    assert.equal(trimmed.cut, true);
+    assert.ok(Buffer.byteLength(trimmed.text, "utf8") <= 400);
+    const parsed = JSON.parse(trimmed.text) as Array<Record<string, unknown>>;
+    assert.ok(Array.isArray(parsed) && parsed.length >= 1 && parsed.length < 50);
+    assert.deepEqual(Object.keys(parsed[0]!).sort(), ["detail", "id", "name"]);
+  });
+
+  test("approveHost allows approved GET cross-site JSON calls and drops denied or POST cross-site calls", async () => {
+    const b = fakeBrowser();
+    const cap = new NetCapture(b.client, {
+      origin: ORIGIN,
+      approveHost: ({ host }) => host === "feed.public.test",
+    });
+    await cap.start();
+    b.request({ type: "Fetch", url: "https://feed.public.test/data.json", method: "GET", body: JSON.stringify({ items: [1, 2] }) });
+    b.request({ type: "Fetch", url: "https://denied.other.test/data.json", method: "GET", body: JSON.stringify({ items: [3] }) });
+    b.request({ type: "Fetch", url: "https://feed.public.test/submit", method: "POST", postData: '{"x":1}', body: JSON.stringify({ ok: true }) });
+    await settle();
+    const out = await cap.stop();
+    assert.deepEqual(out.calls.map((c) => c.host), ["feed.public.test"]);
+    assert.equal(out.dropped.cross_site, 2);
   });
 });

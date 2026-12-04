@@ -161,3 +161,27 @@ test("an app on a port (http://host:8080): the capture's host has no port, the o
   assert.deepEqual(r.refused, []);
   assert.equal((r.candidates[0]!.op as { request: { url: string } }).request.url, "/api/places");
 });
+
+test("approvedOrigins allows an outside public GET op with auth: 'none' and records control in provenance", () => {
+  const c: SynthCall = {
+    ...call({ path: "/v1/positions.json", host: "feed.public.test", res: { aircraft: [{ hex: "a1", callsign: "UAL1" }] } }),
+    step: { index: 0, kind: "click", at: 1_700_000_000_000 },
+  };
+  const r = synthesizeOps({
+    app: APP,
+    session_id: "la-outside",
+    approvedOrigins: ["https://feed.public.test"],
+    steps: [{ index: 0, kind: "click", at: 1_700_000_000_000, words: 'Click switch "Flights layer"' }],
+    calls: [c],
+  });
+  assert.deepEqual(r.refused, []);
+  assert.equal(r.candidates.length, 1);
+  const cand = r.candidates[0]!;
+  assert.equal(cand.control, "Flights layer");
+  assert.equal(cand.step, 0);
+  const op = cand.op as { auth: string; learnedLoggedIn: boolean; request: { url: string }; provenance: { control?: string } };
+  assert.equal(op.auth, "none");
+  assert.equal(op.learnedLoggedIn, false);
+  assert.equal(op.request.url, "https://feed.public.test/v1/positions.json");
+  assert.equal(op.provenance.control, "Flights layer");
+});

@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { LearnOpsService, reviewText, bumpPatch, type LearnOpsPorts, type StoppedSession } from "./ops_review.ts";
+import { bindLearnOps } from "./ops_wire.ts";
+import type { ApiSynthesizer } from "./apilearn.ts";
 import { exampleArgs, outcomeOf, verifyAll, type PageSession } from "./ops_verify.ts";
 import { synthesizeOps, type SynthCall } from "./ops_synth.ts";
 import { loadAppOps, parseDriverSkill, ownOriginCheck } from "../../../skills/src/driver.ts";
@@ -271,4 +273,160 @@ test("the check runs inside the page over the pane's own CDP session: Runtime.ev
   const none = await verifyAll([{ id: "f", op: foreign as never }], APP.origin, spy, { sleep: async () => {} });
   assert.equal(none.get("f")!.state, "unchecked");
   assert.equal(sent.length, 1, "nothing was sent for another address");
+});
+
+test("save with approvedOrigins merges new ops into existing app-driver-* while keeping existing ops, old steps, old description, and bumping version", async () => {
+  const FEED_ORIGIN = "https://feed.example.test";
+  const log = { audit: [] as Array<[string, Record<string, unknown>]>, proposed: [] as Array<{ name: string; files: { path: string; content: string }[] }> };
+  const old = synthesizeOps({ app: APP, session_id: "old", calls: [call("/api/gate", { flightNumber: "UA1" }, { gate: "A1" })] }).candidates[0]!;
+  const existing = {
+    files: [
+      {
+        path: "SKILL.md",
+        content:
+          "---\n" +
+          "name: app-driver-flights-example-test\n" +
+          "description: Flight board driver\n" +
+          "version: 0.1.4\n" +
+          "app_origins:\n" +
+          "  - https://flights.example.test\n" +
+          "app_kind: web\n" +
+          `read_ops: ["${old.id}"]\n` +
+          "---\n\n# x\n\n## Steps\n\n1. Open the board.\n",
+      },
+      { path: `ops/${old.id}.json`, content: JSON.stringify(old.op) },
+    ],
+  };
+  const feedCall: SynthCall = {
+    n: ++n,
+    t: 1_700_000_000_000 + n * 1000,
+    method: "GET",
+    url: `${FEED_ORIGIN}/quakes.json`,
+    host: "feed.example.test",
+    path: "/quakes.json",
+    write: false,
+    status: 200,
+    request: {},
+    response: { body: JSON.stringify({ items: [{ id: "q1" }] }) },
+  };
+  const egressFetch = async (url: string) => {
+    if (url.startsWith(FEED_ORIGIN)) return { status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify({ items: [{ id: "q1" }] }) };
+    return { status: 404, headers: { get: () => "text/plain" }, text: async () => "" };
+  };
+  const { p } = ports({ existing: async () => existing }, log);
+  const s = new LearnOpsService({ ports: p, sleep: async () => {}, newId: () => "rv-feed", now: () => 1_700_000_100_000, egressFetch: egressFetch as never });
+  const r0 = await s.begin(stopped({ calls: [feedCall], steps: [{ index: 1, kind: "click", at: 1000, words: "Click About" }], approvedOrigins: [FEED_ORIGIN] }));
+  assert.equal(r0.ops.length, 1);
+  assert.equal(r0.ops[0]!.verify.state, "works");
+  s.decide("rv-feed", r0.ops[0]!.id, { action: "keep" });
+  await s.save("rv-feed");
+  assert.equal(log.proposed.length, 1);
+  const c = log.proposed[0]!;
+  const md = c.files.find((f) => f.path === "SKILL.md")!.content;
+  assert.match(md, /^version: 0\.1\.5$/m);
+  assert.match(md, /^description: Flight board driver$/m);
+  assert.match(md, /1\. Open the board\./);
+  assert.doesNotMatch(md, /Click About/);
+  assert.match(md, /https:\/\/flights\.example\.test/);
+  assert.match(md, /https:\/\/feed\.example\.test/);
+  assert.deepEqual(c.files.map((f) => f.path).sort(), ["SKILL.md", `ops/${old.id}.json`, `ops/${r0.ops[0]!.id}.json`].sort());
+});
+
+test("bindLearnOps with explore: true and approvedOrigins auto-keeps works ops and calls propose via the normal save path", async () => {
+  const FEED_ORIGIN = "https://feed.example.test";
+  let synth: ApiSynthesizer | null = null;
+  const proposed: Array<{ name: string; files: { path: string; content: string }[] }> = [];
+  const wiring = bindLearnOps({
+    api: { setSynthesizer: (fn) => { synth = fn; } },
+    page: () => fakePage(fixtureAnswer),
+    propose: async (c) => {
+      proposed.push({ name: c.name, files: c.files });
+      return { ok: true, message: "Proposed.", proposal_id: "pr-explore", via: "change_proposal" };
+    },
+    append: async () => {},
+    sleep: async () => {},
+    egressFetch: (async (url: string) => {
+      if (url.startsWith(FEED_ORIGIN)) return { status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify({ items: [{ id: "q1" }] }) };
+      return { status: 404, headers: { get: () => "text/plain" }, text: async () => "" };
+    }) as never,
+  });
+  try {
+    assert.ok(synth);
+    const feedCall: SynthCall = {
+      n: ++n,
+      t: 1_700_000_000_000 + n * 1000,
+      method: "GET",
+      url: `${FEED_ORIGIN}/quakes.json`,
+      host: "feed.example.test",
+      path: "/quakes.json",
+      write: false,
+      status: 200,
+      request: {},
+      response: { body: JSON.stringify({ items: [{ id: "q1" }] }) },
+    };
+    const out = await synth!({
+      session: { id: "la-exp", pane_id: "p1", app: APP, agent_id: "coder", started_at: new Date().toISOString(), status: "stopped", counts: { seen: 1, kept: 1, writes: 0 } } as never,
+      reason: "kheira",
+      calls: [feedCall as never],
+      steps: [],
+      capture: null,
+      explore: true,
+      approvedOrigins: [FEED_ORIGIN],
+    });
+    assert.equal(out.opsTotal, 1);
+    assert.equal(out.kept?.length, 1);
+    assert.equal(out.savedMessage, "Proposed.");
+    assert.equal(out.saveFailed, undefined);
+    assert.equal(proposed.length, 1);
+    const md = proposed[0]!.files.find((f) => f.path === "SKILL.md")!.content;
+    assert.match(md, /https:\/\/feed\.example\.test/);
+  } finally {
+    wiring.close();
+  }
+});
+
+test("bindLearnOps with explore: true when propose fails returns kept: [] and saveFailed: true", async () => {
+  const FEED_ORIGIN = "https://feed.example.test";
+  let synth: ApiSynthesizer | null = null;
+  const wiring = bindLearnOps({
+    api: { setSynthesizer: (fn) => { synth = fn; } },
+    page: () => fakePage(fixtureAnswer),
+    propose: async () => ({ ok: false, message: "denied", via: "change_proposal" }),
+    append: async () => {},
+    sleep: async () => {},
+    egressFetch: (async (url: string) => {
+      if (url.startsWith(FEED_ORIGIN)) return { status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify({ items: [{ id: "q1" }] }) };
+      return { status: 404, headers: { get: () => "text/plain" }, text: async () => "" };
+    }) as never,
+  });
+  try {
+    assert.ok(synth);
+    const feedCall: SynthCall = {
+      n: ++n,
+      t: 1_700_000_000_000 + n * 1000,
+      method: "GET",
+      url: `${FEED_ORIGIN}/quakes.json`,
+      host: "feed.example.test",
+      path: "/quakes.json",
+      write: false,
+      status: 200,
+      request: {},
+      response: { body: JSON.stringify({ items: [{ id: "q1" }] }) },
+    };
+    const out = await synth!({
+      session: { id: "la-exp-fail", pane_id: "p1", app: APP, agent_id: "coder", started_at: new Date().toISOString(), status: "stopped", counts: { seen: 1, kept: 1, writes: 0 } } as never,
+      reason: "kheira",
+      calls: [feedCall as never],
+      steps: [],
+      capture: null,
+      explore: true,
+      approvedOrigins: [FEED_ORIGIN],
+    });
+    assert.equal(out.opsTotal, 1);
+    assert.deepEqual(out.kept, []);
+    assert.equal(out.saveFailed, true);
+    assert.equal(out.savedMessage, undefined);
+  } finally {
+    wiring.close();
+  }
 });

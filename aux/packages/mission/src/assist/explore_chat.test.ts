@@ -1,7 +1,7 @@
 // D73 (Kheira v1.0.2): Kheira starts the safe exploring session itself, by time, saved to Learned skills.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canvasHint, chooseExplorePane, createExploreChat, matchExplore, splitCanvasHint, type ExplorePaneRow, type ExploreSessionPort } from "./explore_chat.ts";
+import { canvasHint, chooseExplorePane, createExploreChat, exploreClosing, matchExplore, splitCanvasHint, type ExplorePaneRow, type ExploreSessionPort } from "./explore_chat.ts";
 
 const MC: ExplorePaneRow = { pane_id: "p1", app: "https://mc.test", title: "Mission Control", owner_opened: true, in_canvas: true };
 const OTHER: ExplorePaneRow = { pane_id: "p2", app: "https://other.test", title: "Other app", owner_opened: true, in_canvas: false };
@@ -205,4 +205,37 @@ test("the first prompt starts with the runtime marker, says the session is alrea
   const again = explorePrompt({ ...i, kind: "again", minutes_left: 4 });
   assert.deepEqual(parseExploreMark(again.split("\n")[0]), { id: "s7", until: 1_900_000_000_000 });
   assert.match(again, /Keep exploring, 4 minutes left/);
+});
+
+test("exploreClosing reports kept read operations and savedMessage without offering ops review", () => {
+  const msg = exploreClosing("Flight Board", {
+    saved: [{ title: "Flight Board", steps: 3 }],
+    steps: 3,
+    refused: 0,
+    ops: {
+      kept: [{ name: "list-positions", title: "List positions", control: "Flights layer" }],
+      review_id: "rev-1",
+      total: 1,
+      savedMessage: "Sent for the usual check.",
+    },
+  });
+  assert.match(msg, /one read operation/i);
+  assert.ok(msg.includes("List positions"));
+  assert.ok(msg.includes("Sent for the usual check."));
+  assert.doesNotMatch(msg, /keep, drop, or rename/i);
+});
+
+test("exploreClosing offers the ops review when end.ops.saveFailed is true", () => {
+  const msg = exploreClosing("Flight Board", {
+    saved: [{ title: "Flight Board", steps: 3 }],
+    steps: 3,
+    refused: 0,
+    ops: {
+      kept: [],
+      review_id: "rev-2",
+      total: 1,
+      saveFailed: true,
+    },
+  });
+  assert.match(msg, /keep, drop, or rename them in the ops review/i);
 });

@@ -10,10 +10,11 @@
 // Ledger (counts and hashes, no bodies, no values): op_proposed, op_verified, op_saved.
 
 import { createHash } from "node:crypto";
-import { proposeDriverChange, validateAppOp, ownOriginCheck, parseAppOpFile, type AppOp } from "../../../skills/src/driver.ts";
+import { proposeDriverChange, validateAppOp, ownOriginCheck, parseAppOpFile, serializeAppOp, type AppOp } from "../../../skills/src/driver.ts";
 import { LearnError, type LearnedApp } from "./types.ts";
 import { synthesizeOps, renameCandidate, type OpCandidate, type RefusedCandidate, type SeenWrite, type SynthCall, type SynthStep } from "./ops_synth.ts";
 import { verifyAll, type PageSession, type VerifyOutcome } from "./ops_verify.ts";
+import type { OpFetch } from "../../../pane/src/driver/op_call.ts";
 
 export interface ChangeFileLike {
   path: string;
@@ -40,6 +41,10 @@ export interface LearnOpsDeps {
   paceMs?: number;
   /** Most ops checked in one review (default 12); the rest are shown as not checked. */
   maxChecked?: number;
+  /** R117: egress fetch for verifying public (auth: "none") ops. */
+  egressFetch?: OpFetch;
+  /** R117: lazy egress fetch resolver (used by ops_wire when wire_services does not pass egressFetch directly). */
+  resolveEgressFetch?: () => OpFetch | undefined;
 }
 
 export interface StoppedSession {
@@ -50,6 +55,8 @@ export interface StoppedSession {
   calls: SynthCall[];
   steps: SynthStep[];
   capture_ref?: string;
+  /** R117: approved public outside feed origins for this session. */
+  approvedOrigins?: string[];
 }
 
 export interface ReviewOp {
@@ -62,6 +69,8 @@ export interface ReviewOp {
   verify: VerifyOutcome;
   /** null until the owner decides. */
   choice: "keep" | "drop" | null;
+  /** R117: plain name of the control (e.g. layer switch) that turned this read on. */
+  control?: string;
 }
 
 export type ReviewState = "open" | "saved" | "closed";
@@ -137,15 +146,16 @@ export class LearnOpsService {
 
   /** Synthesises, checks once each and opens the review. Never throws for a bad capture: an empty review says so. */
   async begin(s: StoppedSession): Promise<LearnReview> {
-    const synth = synthesizeOps({ app: s.app, session_id: s.session_id, calls: s.calls, steps: s.steps, ...(s.capture_ref ? { capture_ref: s.capture_ref } : {}) });
+    const synth = synthesizeOps({ app: s.app, session_id: s.session_id, calls: s.calls, steps: s.steps, ...(s.capture_ref ? { capture_ref: s.capture_ref } : {}), ...(s.approvedOrigins ? { approvedOrigins: s.approvedOrigins } : {}) });
     const max = this.deps.maxChecked ?? 12;
     const checkNow = synth.candidates.slice(0, max);
     const page = this.deps.ports.page(s.pane_id);
+    const egressFetch = this.deps.egressFetch ?? this.deps.resolveEgressFetch?.();
     const checked = await verifyAll(
       checkNow.map((c) => ({ id: c.id, op: c.op as unknown as AppOp })),
       s.app.origin,
       page,
-      { ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}), ...(this.deps.random ? { random: this.deps.random } : {}), ...(this.deps.paceMs !== undefined ? { paceMs: this.deps.paceMs } : {}), now: () => this.now() },
+      { ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}), ...(this.deps.random ? { random: this.deps.random } : {}), ...(this.deps.paceMs !== undefined ? { paceMs: this.deps.paceMs } : {}), ...(egressFetch ? { egressFetch } : {}), now: () => this.now() },
     );
     const id = this.deps.newId?.() ?? `lr-${this.now().toString(36)}-${(++this.seq).toString(36)}`;
     const ops: ReviewOp[] = synth.candidates.map((c) => ({
@@ -155,6 +165,7 @@ export class LearnOpsService {
       calls: c.calls,
       verify: checked.get(c.id) ?? { state: "unchecked", detail: "too many to check in one go; this one was not tried" },
       choice: null,
+      ...(c.control ? { control: c.control } : {}),
     }));
     const wordsOf = s.steps.map((x) => x.words).filter((w): w is string => typeof w === "string" && w.trim() !== "");
     const r: Inside = {
@@ -268,21 +279,43 @@ export class LearnOpsService {
     let oldVersion: string | null = null;
     let oldSteps: string[] = [];
     let oldDescription: string | undefined;
+    const allOrigins = new Set<string>([r.app.origin, ...(r.stopped.approvedOrigins ?? [])]);
     if (existing) {
-      const own = { isOwnOrigin: ownOriginCheck([r.app.origin]) };
       for (const f of existing.files) {
-        if (/^ops\/[^/]+\.json$/.test(f.path)) {
-          const p = parseAppOpFile(f.content, own);
-          if (p.ok) byName.set(p.op.name, p.op);
-        } else if (f.path === "SKILL.md") {
+        if (f.path === "SKILL.md") {
           oldVersion = f.content.match(/^version:\s*(\S+)/m)?.[1] ?? null;
-          oldDescription = f.content.match(/^description:\s*(.+)$/m)?.[1]?.trim();
+          const rawDesc = f.content.match(/^description:\s*(.+)$/m)?.[1]?.trim();
+          if (rawDesc) oldDescription = rawDesc.replace(/^["']|["']$/g, "");
+          const originBlock = f.content.match(/^app_origins:\s*\n((?:\s+-\s+.+\n?)*)/m);
+          if (originBlock?.[1]) {
+            for (const line of originBlock[1].split("\n")) {
+              const m = /^\s+-\s+(.+)$/.exec(line);
+              if (m?.[1]) allOrigins.add(m[1].trim().replace(/^["']|["']$/g, ""));
+            }
+          }
           const body = f.content.split(/^## Steps\s*$/m)[1];
           if (body) oldSteps = body.split("\n").filter((l) => /^\d+\.\s/.test(l)).map((l) => l.replace(/^\d+\.\s+/, ""));
         }
       }
+      const own = { isOwnOrigin: ownOriginCheck([...allOrigins]) };
+      for (const f of existing.files) {
+        if (/^ops\/[^/]+\.json$/.test(f.path)) {
+          const p = parseAppOpFile(f.content, own);
+          if (p.ok) byName.set(p.op.name, p.op);
+        }
+      }
     }
     for (const o of keptOps) byName.set(String(o["name"]), o);
+
+    const own = { isOwnOrigin: ownOriginCheck([...allOrigins]) };
+    const opFiles: ChangeFileLike[] = [];
+    const opNames: string[] = [];
+    for (const rawOp of byName.values()) {
+      const v = validateAppOp(rawOp, own);
+      if (!v.ok) throw new LearnError("E_BAD_REQUEST", `I could not save these: ${v.reason}`);
+      opNames.push(v.op.name);
+      opFiles.push({ path: `ops/${v.op.name}.json`, content: serializeAppOp(v.op) });
+    }
 
     let cand: Awaited<ReturnType<typeof proposeDriverChange>>;
     try {
@@ -291,15 +324,27 @@ export class LearnOpsService {
         name,
         description: oldDescription ?? `Driver skill for ${r.app.name}`,
         app_kind: "web",
-        steps: r.stepWords.length ? r.stepWords : oldSteps.length ? oldSteps : ["Open the app."],
-        ops: [...byName.values()],
+        // R117 review 2: an existing driver keeps its learned steps (a new session only merges ops into it); new steps only for a new driver
+        steps: oldSteps.length ? oldSteps : r.stepWords.length ? r.stepWords : ["Open the app."],
+        ops: [],
       });
     } catch (e) {
       throw new LearnError("E_BAD_REQUEST", `I could not save these: ${(e as Error).message.replace(/^E_[A-Z_]+:\s*/, "")}`);
     }
     // a NEW VERSION of the skill: one patch step above the one already there
     const version = bumpPatch(oldVersion);
-    const files = cand.files.map((f) => (f.path === "SKILL.md" ? { ...f, content: f.content.replace(/^version:\s*\S+/m, `version: ${version}`) } : f));
+    const originsYaml = [...allOrigins].map((orig) => `  - ${orig}`).join("\n");
+    const files: ChangeFileLike[] = [
+      ...cand.files.map((f) => {
+        if (f.path !== "SKILL.md") return f;
+        const content = f.content
+          .replace(/^version:\s*\S+/m, `version: ${version}`)
+          .replace(/^app_origins:\s*\n(?:\s+-\s+.+\n?)*/m, `app_origins:\n${originsYaml}\n`)
+          .replace(/^read_ops:\s*.*$/m, `read_ops: ${JSON.stringify(opNames)}`);
+        return { ...f, content };
+      }),
+      ...opFiles,
+    ];
     const res = await this.deps.ports.propose({
       kind: "skill",
       name,
