@@ -4,6 +4,7 @@ import { type AttachedTabInfo, parseConnectInput } from "./protocol.ts";
 import {
   type AssistChatMessage,
   type AssistMission,
+  type ChatItem,
   type ExtLearnStatus,
   type PermissionsApiLike,
   applyApprovalDecision,
@@ -266,18 +267,42 @@ async function refreshLearnStatus(): Promise<void> {
   }
 }
 
-/** D79: the node sends an approval's timeout as `deadline`, while sidepanel_api's `approvalNote` reads `expires_at`. */
+/** D79: the node sends an approval's timeout as `deadline` (epoch ms or ISO string), while sidepanel_api's `approvalNote` reads `expires_at`. */
 export function withApprovalDeadlines(messages: AssistChatMessage[]): AssistChatMessage[] {
   return messages.map((m) => {
-    const a = m.approval as (AssistChatMessage["approval"] & { deadline?: string }) | undefined;
-    if (!a || a.expires_at || !a.deadline) return m;
-    return { ...m, approval: { ...a, expires_at: a.deadline } };
+    const a = m.approval as (AssistChatMessage["approval"] & { deadline?: string | number }) | undefined;
+    if (!a || a.expires_at || a.deadline == null || a.deadline === "") return m;
+    const expiresAt =
+      typeof a.deadline === "number"
+        ? Number.isFinite(a.deadline)
+          ? new Date(a.deadline).toISOString()
+          : undefined
+        : a.deadline;
+    if (!expiresAt) return m;
+    return { ...m, approval: { ...a, expires_at: expiresAt } };
   });
 }
 
-function renderChat(): void {
+let lastRenderedKey = "";
+let lastRenderedMsgIds = new Set<string>();
+
+function isNearBottom(node: { scrollHeight: number; clientHeight: number; scrollTop: number }): boolean {
+  const sh = node.scrollHeight;
+  const ch = node.clientHeight;
+  if (typeof sh !== "number" || typeof ch !== "number") return true;
+  if (sh <= ch) return true;
+  const st = typeof node.scrollTop === "number" ? node.scrollTop : 0;
+  return sh - ch - st <= 24;
+}
+
+export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): void {
+  const items = prebuiltItems ?? buildChatItems(withApprovalDeadlines(chatMessages), { thinking: waiting || remoteWorking, deciding });
+  const key = prebuiltKey ?? JSON.stringify(items);
+  const wasAtBottom = isNearBottom(chatLog);
+  const prevScrollTop = chatLog.scrollTop;
+  const hasNewMessage = chatMessages.some((m) => !lastRenderedMsgIds.has(m.msg_id));
+
   chatLog.textContent = "";
-  const items = buildChatItems(withApprovalDeadlines(chatMessages), { thinking: waiting || remoteWorking, deciding });
   if (items.length === 0) {
     const welcome = el("div", "assist-msg assist-msg-agent");
     welcome.append(el("p", "assist-msg-text", "Attach a tab and ask me to read or act on it."));
@@ -306,7 +331,13 @@ function renderChat(): void {
       chatLog.append(bubble);
     }
   }
-  chatLog.scrollTop = chatLog.scrollHeight;
+  lastRenderedKey = key;
+  lastRenderedMsgIds = new Set(chatMessages.map((m) => m.msg_id));
+  if (wasAtBottom || hasNewMessage) {
+    chatLog.scrollTop = chatLog.scrollHeight;
+  } else {
+    chatLog.scrollTop = prevScrollTop;
+  }
 }
 
 /** D76: Approve / Deny of an approval message, decided through the node's own approval route with the add-on's session token. */
@@ -328,13 +359,15 @@ async function decideApprovalInChat(requestId: string, decision: "approve" | "de
 }
 
 /** Takes what the node says into the chat: approvals that wait or were answered elsewhere, and whether the agent works. */
-function applyPoll(view: { messages: AssistChatMessage[]; working: boolean }): void {
+export function applyPoll(view: { messages: AssistChatMessage[]; working: boolean }): void {
   const r = mergeAssistPoll(chatMessages, view, waiting);
   chatMessages = r.messages;
-  const hasPending = chatMessages.some((m) => m.approval?.state === "pending");
-  if (r.changed || r.working !== remoteWorking || hasPending) {
-    remoteWorking = r.working;
-    renderChat();
+  const workingChanged = r.working !== remoteWorking;
+  remoteWorking = r.working;
+  const items = buildChatItems(withApprovalDeadlines(chatMessages), { thinking: waiting || remoteWorking, deciding });
+  const key = JSON.stringify(items);
+  if (r.changed || workingChanged || key !== lastRenderedKey) {
+    renderChat(items, key);
   }
 }
 
