@@ -227,8 +227,9 @@ CARDS = [
   title="v1.0.4 follow-ups: attach keeps its 20 s limit; explore turns under JEV; agent sees add-on tabs; flaky pane test",
   owns=[f"{P}/mission/src/openapp/browser_app.ts", f"{P}/mission/src/openapp/browser_app*.test.ts", f"{P}/aux-node/src/wire_ui_minion.ts",
         f"{P}/aux-node/src/wire_ui_minion*.test.ts", f"{P}/aux-node/src/panes.ts", f"{P}/aux-node/src/panes*.test.ts", f"{P}/tools/src/pane.ts",
-        f"{P}/tools/src/pane*.test.ts", f"{P}/pane/src/**/*.test.ts", LEARN],
-  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/tools --filter @trellis/pane test && echo accept-ok",
+        f"{P}/tools/src/pane*.test.ts", f"{P}/pane/src/**/*.test.ts", f"{P}/aux-node/src/wire_ui_overlord.ts",
+        f"{P}/aux-node/src/wire_ui_overlord*.test.ts", f"{P}/browser-ext/static/sidepanel.html", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/tools --filter @trellis/pane --filter @trellis/browser-ext test && echo accept-ok",
   steps=["Why (the owner, 4 Dec: 'Fix all new discovery and dont push anything to the next batch'): these are the non-blocking findings and "
          "side discoveries of the v1.0.4 reviews and merges, fixed now. " + ROW.format(ids="D90|O9|D85") + " Find code with Trail: trail "
          "callers openBrowserApp, trail ask 'explore ask turn minion chat', trail ask 'agent pane_list add-on tab'.",
@@ -240,9 +241,12 @@ CARDS = [
          "while the add-on tab was attached: make sure the agent's pane list always includes add-on tabs (also while the add-on link is "
          "reconnecting: say 'reconnecting' rather than 'gone'). (4) the pane package has a flaky test: the merge checks saw 'pane: pass 312 "
          "fail 1' twice, passing on retry. Run the pane tests 5 times under load (e.g. two runs in parallel), find the flaky test and make it "
-         "deterministic (no real timers or wall-clock races).",
+         "deterministic (no real timers or wall-clock races). (5) R110b review: the overlord waits at most 20 minutes for a minion's agent "
+         "turn (createAgentTurnRemote timeoutMs in aux-node/src/wire_ui_overlord.ts) while exploring may now run 30: an explore turn sent "
+         "from the overlord chat waits up to the explore max plus 5 minutes. (6) R110b review: the add-on side panel label '10 min cap' "
+         "(browser-ext/static/sidepanel.html) says 15 min now.",
          "Tests first for (1)-(3); for (4) name the test and the cause in your notes. Run the unit tests in a subagent as your brief says."],
-  test="attach attempts never pass the total limit; explore turns from minion/add-on chat record one fast_decision; pane_list includes add-on tabs (reconnecting state); pane tests pass 5/5 under load",
+  test="attach attempts never pass the total limit; explore turns from minion/add-on chat record one fast_decision; pane_list includes add-on tabs (reconnecting state); pane tests pass 5/5 under load; overlord waits explore max + 5 min for a minion explore turn; side panel says 15 min",
   out="everything else; any change on effibit01 or ryzen."),
 ]
 
