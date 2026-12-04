@@ -101,7 +101,7 @@ interface RpcResponse<T> {
   error?: { code?: number; message?: string; data?: { code?: string; message?: string } };
 }
 
-class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
+export class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
   private readonly endpoint: string;
   private readonly onError?: (err: unknown) => void;
   private readonly bridge: SocketCoreBridge;
@@ -254,7 +254,22 @@ class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
     });
   }
 
-  publish(header: LivePublishHeader, body: Uint8Array): Promise<LivePublishResult> {
+  /**
+   * D86: every publish is its own short connection to the core. When the core closes one before it has taken the request (EPIPE /
+   * ECONNRESET: the "read EPIPE" the add-on's frames, nav items and action items logged about 20 times a minute), the same message is
+   * sent once more on a fresh connection, so one dropped connection costs nothing; a second failure is the caller's to count.
+   */
+  async publish(header: LivePublishHeader, body: Uint8Array): Promise<LivePublishResult> {
+    try {
+      return await this.publishOnce(header, body);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (this.closed || (code !== "EPIPE" && code !== "ECONNRESET")) throw err;
+      return this.publishOnce(header, body);
+    }
+  }
+
+  private publishOnce(header: LivePublishHeader, body: Uint8Array): Promise<LivePublishResult> {
     return new Promise((resolve, reject) => {
       const req = http.request(
         {

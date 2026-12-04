@@ -970,7 +970,9 @@ export class BrowserExtService {
     } catch (e) {
       const be = e as { code?: unknown; message?: unknown };
       const code = typeof be.code === "string" ? be.code : "E_INTERNAL";
-      error = { code, message: typeof be.message === "string" ? be.message : String(e) };
+      // D83: a socket error word (EPIPE, ECONNRESET) never reaches the agent or the owner as it is: it says what happened in plain words
+      const raw = typeof be.message === "string" ? be.message : String(e);
+      error = { code, message: /\b(EPIPE|ECONNRESET|ECONNABORTED|socket hang up)\b/i.test(raw) ? "the link to the browser dropped while this ran; the page may or may not have changed, so read it again before the next step" : raw };
       result = code === "E_FORBIDDEN" || code === "approval_denied" ? "denied" : "failed";
     }
     const view: ExtActView = { ok, step, kind, summary: outSummary, result, ...(error ? { error } : {}), ...(snapshot ? { snapshot } : {}) };

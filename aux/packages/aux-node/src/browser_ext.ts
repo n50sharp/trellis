@@ -2,6 +2,7 @@
 // the node: attached tabs become panes in the pane tools (list, snapshot, act answered over the extension session),
 // their screencast frames and nav items go to the canvas through live.publish like any pane, every act is a
 // pane_action in the ledger, and the HTTP routes and WebSocket upgrade are what panes.ts / minion pages mount.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -199,6 +200,12 @@ export interface BrowserExtWiringOptions {
   pairingStore?: PairingStore;
   /** D67 test seam: the OS, environment and file check startRealBrowser uses to find the browser's program file. */
   launchEnv?: Pick<StartRealBrowserOptions, "platform" | "env" | "exists">;
+  /** D80: the longest an AGENT's pane_open waits for the real browser's add-on before it falls back to the Trellis pane (default 8 s). */
+  agentOpenWaitMs?: number;
+  /** D83: the longest an act waits for its ledger row (default 10 s); the act's own answer is never held back by the record. */
+  ledgerTimeoutMs?: number;
+  /** D86: while the link to the core is down, a screencast frame is sent only this often as a probe (default 2 s). */
+  linkProbeMs?: number;
 }
 
 function originOf(url: string): string {
@@ -212,10 +219,38 @@ function originOf(url: string): string {
 export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   const t0 = performance.now();
   const clock = (): number => performance.now() - t0;
-  const fail = (what: string) => (err: unknown): void => o.onError?.(new Error(`browser extension: ${what}: ${err instanceof Error ? err.message : String(err)}`));
-  const overlay = (paneId: string): OverlayPublisher => new OverlayPublisher({ publisher: o.publisher, paneId, paneClock: clock });
+  // D86: frames, nav items and action items all go to the core through one link. A failure of that link (EPIPE and the like) is said ONCE
+  // when it goes down and ONCE when it is back, never one line per frame (about 20 a minute on effibit01). While it is down a frame is
+  // only tried as a probe every linkProbeMs, so a dead link is not hammered.
+  let linkDown = false;
+  let lastTry = 0;
+  const probeMs = o.linkProbeMs ?? 2000;
+  const linkFailed = (what: string, err: unknown): void => {
+    if (linkDown) return;
+    linkDown = true;
+    o.onError?.(new Error(`browser extension: the link to Trellis on this machine is down (${what}: ${err instanceof Error ? err.message : String(err)}); the canvas stops updating until it recovers`));
+  };
+  const linkWorked = (): void => {
+    if (!linkDown) return;
+    linkDown = false;
+    o.onError?.(new Error("browser extension: the link to Trellis on this machine is back; the canvas updates again"));
+  };
+  const linkPublisher = {
+    publish: (fields: Parameters<SerialPublisher["publish"]>[0], body: Uint8Array) =>
+      o.publisher.publish(fields, body).then(
+        (r) => (linkWorked(), r),
+        (err: unknown) => {
+          linkFailed(fields.kind.replace(/^live\./, ""), err);
+          throw err;
+        },
+      ),
+  } as unknown as SerialPublisher;
+  const fail = (_what: string) => (_err: unknown): void => {
+    /* already counted by the link note above: one line down, one line back */
+  };
+  const overlay = (paneId: string): OverlayPublisher => new OverlayPublisher({ publisher: linkPublisher, paneId, paneClock: clock });
   const bare = (paneId: string, item: Record<string, unknown>): Promise<unknown> =>
-    o.publisher.publish({ kind: "live.overlay", pane_id: paneId, body_type: "application/json" }, Buffer.from(canonicalJson({ ...item, t_ms: Math.round(clock()) }), "utf8"));
+    linkPublisher.publish({ kind: "live.overlay", pane_id: paneId, body_type: "application/json" }, Buffer.from(canonicalJson({ ...item, t_ms: Math.round(clock()) }), "utf8"));
 
   // D34: the newest picture of each tab, and the newest one small enough for the fleet (a big one is skipped, not re-encoded)
   const frames = new Map<string, { last: Uint8Array; fit?: Uint8Array }>();
@@ -236,16 +271,34 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     store: o.pairingStore ?? createFilePairingStore(path.join(resolveAuxStateDir(o.stateDir), PAIRING_FILE)),
     ...(o.requestTimeoutMs ? { requestTimeoutMs: o.requestTimeoutMs } : {}),
     // one pane_action per act, like the pane controller writes (ledger.append, kind pane_action)
+    // D83: the record never holds the act: a core that does not answer in ledgerTimeoutMs ends the wait (the act's own answer stands)
     audit: async (agentId, payload) => {
-      const r = await o.core.call<Array<{ event_id?: string }>>("ledger.append", {
-        events: [{ agent_id: agentId, kind: "pane_action", sensitivity: "internal", payload }],
-      });
-      return Array.isArray(r) ? r[0]?.event_id : undefined;
+      const waitMs = o.ledgerTimeoutMs ?? 10_000;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const r = await Promise.race([
+          o.core.call<Array<{ event_id?: string }>>("ledger.append", {
+            events: [{ agent_id: agentId, kind: "pane_action", sensitivity: "internal", payload }],
+          }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`the core did not answer the action record in ${Math.round(waitMs / 1000)} s`)), waitMs);
+            timer.unref?.();
+          }),
+        ]);
+        return Array.isArray(r) ? r[0]?.event_id : undefined;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     },
     onFrame: (paneId, f) => {
       const prev = frames.get(paneId);
       frames.set(paneId, { last: f.jpeg, ...(fits(f.jpeg) ? { fit: f.jpeg } : prev?.fit ? { fit: prev.fit } : {}) });
-      void o.publisher
+      if (linkDown) {
+        const t = Date.now();
+        if (t - lastTry < probeMs) return; // the link is down: one frame in a while finds out whether it is back
+        lastTry = t;
+      }
+      void linkPublisher
         .publish(
           {
             kind: "live.frame",
@@ -354,6 +407,17 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     },
     panes<T extends object>(base: T | null): T {
       const b = (base ?? {}) as Panes;
+      // D80: the opener the base had when it was wrapped. If anything later puts a function on the base that calls this proxy's open
+      // again (wire_learn's guard did, through the merged object), the second entry goes to this one instead of round again.
+      const origOpen = typeof b.open === "function" ? b.open : undefined;
+      const inOpen = new AsyncLocalStorage<true>();
+      const openBase = (rest: Record<string, unknown>): Promise<unknown> => {
+        if (inOpen.getStore()) {
+          if (!origOpen) throw unavailable("pane_open");
+          return origOpen.call(b, rest);
+        }
+        return inOpen.run(true, () => b.open!(rest));
+      };
       const own: Panes = {
         // R103: the agent's pane_open opens web addresses in Trellis's own browser by default; the real browser only when
         // real_browser is explicitly true.
@@ -364,7 +428,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
           if (p.trellisOnly === true) {
             if (!b.open) throw unavailable("pane_open");
             const { trellisOnly: _own, real_browser: _rb, ...rest } = p;
-            return b.open(rest);
+            return openBase(rest);
           }
           const url = typeof p.url === "string" ? p.url.trim() : "";
           let note = "";
@@ -372,7 +436,8 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
             const machine = os.hostname();
             if (service.isPaired()) {
               try {
-                const v = await openRealTab(url);
+                // D80: an agent waits for the add-on only a short while, then the Trellis pane opens with a plain note
+                const v = await openRealTab(url, { waitMs: Math.min(o.openTabWaitMs ?? 45_000, o.agentOpenWaitMs ?? 8_000) });
                 if (p.canvas === "main") service.setCanvas({ main: v.pane_id });
                 else if (p.canvas === "canvas2") service.setCanvas({ second: v.pane_id });
                 const snap = await service.snapshot(v.pane_id).then((r) => fenceUntrustedPageText(r.text), () => undefined);
@@ -385,7 +450,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
           }
           if (!b.open) throw unavailable("pane_open");
           const { real_browser: _rb, ...rest } = p;
-          const r = (await b.open(rest)) as { snapshot?: string };
+          const r = (await openBase(rest)) as { snapshot?: string };
           return note ? { ...r, snapshot: r.snapshot ? `${note}\n\n${r.snapshot}` : note } : r;
         },
         list: (agentId) => [...(b.list ? b.list(agentId) : []), ...service.list()],
@@ -421,11 +486,31 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
           b.setCanvas?.(slots);
         },
       };
+      // D80: code that replaces one of these methods on the merged object (ctl.open = guarded, and delete ctl.open to undo it) must
+      // change what a caller of the proxy gets, and must NOT land on the base: there it would sit under this proxy's own open, which
+      // calls it, and the guard's "call the old open" would call this proxy again, forever (Maximum call stack size exceeded).
+      const overrides = new Map<PropertyKey, unknown>();
+      const isOwn = (p: PropertyKey): boolean => Object.prototype.hasOwnProperty.call(own, p);
       return new Proxy((base ?? {}) as object, {
         get(t, p) {
-          if (Object.prototype.hasOwnProperty.call(own, p)) return (own as Record<PropertyKey, unknown>)[p];
+          if (overrides.has(p)) return overrides.get(p);
+          if (isOwn(p)) return (own as Record<PropertyKey, unknown>)[p];
           const v = Reflect.get(t, p, t);
           return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+        },
+        set(t, p, v) {
+          if (isOwn(p)) {
+            overrides.set(p, v);
+            return true;
+          }
+          return Reflect.set(t, p, v);
+        },
+        deleteProperty(t, p) {
+          if (isOwn(p)) {
+            overrides.delete(p);
+            return true;
+          }
+          return Reflect.deleteProperty(t, p);
         },
       }) as T;
     },
