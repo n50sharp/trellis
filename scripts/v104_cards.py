@@ -248,6 +248,27 @@ CARDS = [
          "Tests first for (1)-(3); for (4) name the test and the cause in your notes. Run the unit tests in a subagent as your brief says."],
   test="attach attempts never pass the total limit; explore turns from minion/add-on chat record one fast_decision; pane_list includes add-on tabs (reconnecting state); pane tests pass 5/5 under load; overlord waits explore max + 5 min for a minion explore turn; side panel says 15 min",
   out="everything else; any change on effibit01 or ryzen."),
+ dict(key="cleanup2", who="t3-claude", pts=3, after=["cleanup"],
+  title="R111b (Kheira v1.0.4): clean-up also finds and clears dead canvas slots, stuck sessions, ended approvals, stuck chats",
+  owns=[f"{P}/mission/src/cleanup/**", f"{P}/aux-node/src/missions.ts", f"{P}/aux-node/src/cleanup*.ts", f"{P}/aux-node/src/cleanup*.test.ts",
+        f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", f"{P}/aux-node/src/wire_ui_minion.ts",
+        f"{P}/aux-node/src/wire_ui_overlord.ts", f"{P}/aux-node/src/wire_services.ts", f"{P}/mission/src/canvasstate/**",
+        f"{P}/mission/src/assist/approvals.ts", f"{P}/mission/src/assist/approvals*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why: review of the merged v1.0.4 clean-up card (R111, cycle 3): only kanban card panes and live mission apps are bound on the "
+         "node; the other kinds the owner's request covers ('cleanup all the residue') list and clear nothing in the product. "
+         + ROW.format(ids="R111") + " Read the learnings 2026-12-04-r111-clean-up-*.md first. Find code with Trail: trail callers "
+         "createNodeCleanup, trail callers bindCleanup, trail ask 'canvas slots pane gone', trail ask 'learn session active list', trail ask "
+         "'chat approval pending list', trail ask 'assist working flag'.",
+         "Bind a real source and clearer on the node (overlord and minion) for each remaining kind: canvas slots on gone panes "
+         "(canvasstate slots), minion pane rows a machine no longer has, exploring/watch sessions with no live pane or past their limit "
+         "(wire_learn sessions), pending approvals whose request ended (approvals store), a chat marked working with no running turn. Dead "
+         "references clear automatically through the existing sweeper (recorded once each); never close a live app automatically (R68); "
+         "the agent tool lists them. Same agent-first rule: no page buttons.",
+         "Tests first, through the real node wiring (startMissions / the agent bus, not only fakes): each kind found and cleared, live "
+         "things untouched. Run the unit tests in a subagent as your brief says."],
+  test="each leftover kind (canvas slot, minion pane row, stuck session, ended approval, stuck chat) is found and cleared through the real node wiring; live things untouched",
+  out="page buttons; any change on effibit01 or ryzen."),
 ]
 
 def body(c):
