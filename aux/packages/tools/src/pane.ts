@@ -33,6 +33,8 @@ export interface PaneView {
   stamp?: Record<string, string>;
   lease: PaneLeaseView;
   next_step?: number;
+  /** D85: "reconnecting" = the owner's browser add-on link is down for a moment; the tab is not lost. */
+  link?: "reconnecting";
 }
 export interface PaneStepView {
   ok: boolean;
@@ -253,13 +255,14 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
           in_canvas: inCanvas,
           lease: p.lease,
           ...(p.next_step !== undefined ? { next_step: p.next_step } : {}),
+          ...(p.link === "reconnecting" ? { link: "reconnecting" as const } : {}),
         };
       });
       const text = ps.length
         ? ps
             .map(
               (p) =>
-                `${p.pane_id} ${p.app} ${p.url} title=${JSON.stringify(p.title)} source=${p.source} opened_by=${p.opened_by || "-"} opened_at=${p.opened_at || "-"} in_canvas=${p.in_canvas} (${leaseLine(p.lease)})`,
+                `${p.pane_id} ${p.app} ${p.url} title=${JSON.stringify(p.title)} source=${p.source} opened_by=${p.opened_by || "-"} opened_at=${p.opened_at || "-"} in_canvas=${p.in_canvas} (${leaseLine(p.lease)})${p.link === "reconnecting" ? " [the browser add-on is reconnecting: this tab is not lost and works again in a moment; tell the owner it is reconnecting]" : ""}`,
             )
             .join("\n")
         : "no open panes";

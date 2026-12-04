@@ -785,6 +785,88 @@ async function desktopShotRpc(desktop: NodeDesktop, paneId: string | undefined):
   }
 }
 
+// D85 (Kheira v1.0.4 follow-up): the agent's pane list always carries the owner's add-on tabs. While the add-on link is down (right after a
+// restart, or a dropped connection the add-on is about to redo) the tabs it had are still listed, marked link "reconnecting", and a
+// paired add-on that has not come back yet shows as one "reconnecting" row, so the agent says "reconnecting", never "gone".
+const ADDON_RECONNECT_WINDOW_MS = 90_000;
+export const ADDON_RECONNECTING_PANE_ID = "x-addon-reconnecting";
+const ADDON_RECONNECTING_MESSAGE = "the browser add-on is reconnecting; this tab will work again in a moment, try again shortly (the tab is not lost)";
+type LinkRow = { pane_id: string; source?: unknown; link?: unknown } & Record<string, unknown>;
+
+export interface AddonLinkOptions {
+  isExtId: (paneId: string) => boolean;
+  /** true while the add-on has a live session with this node */
+  connected: () => boolean;
+  /** true while its pairing is still good (connected or not) */
+  paired: () => boolean;
+  missionOfAgent: (agentId: string) => string | undefined;
+  now?: () => number;
+  windowMs?: number;
+}
+
+/** One shared memory for the node's pane controllers; `wrap` puts it in front of any pane controller (already merged with the add-on's tabs). */
+export function createAddonLink(o: AddonLinkOptions): { wrap: <T extends object>(base: T) => T } {
+  const now = o.now ?? Date.now;
+  const windowMs = o.windowMs ?? ADDON_RECONNECT_WINDOW_MS;
+  const startedAt = now();
+  let lastConnectedAt = o.connected() ? startedAt : 0;
+  const lastRows = new Map<string, { rows: LinkRow[]; at: number }>();
+  const placeholder = (): LinkRow => ({
+    pane_id: ADDON_RECONNECTING_PANE_ID,
+    app: "browser add-on",
+    url: "",
+    title: "Browser add-on reconnecting: the owner's attached tabs show again here when it is back",
+    source: "browser_ext",
+    opened_by: "",
+    opened_at: "",
+    in_canvas: "none",
+    link: "reconnecting",
+    lease: { state: "human", holder: "owner" },
+  });
+  const refuse = (paneId: string): void => {
+    if (paneId === ADDON_RECONNECTING_PANE_ID) throw Object.assign(new Error(ADDON_RECONNECTING_MESSAGE), { code: "E_UNAVAILABLE" });
+  };
+  const list = (base: { list?: (agentId?: string) => unknown }, agentId?: string): unknown => {
+    const all = base.list ? base.list(agentId) : [];
+    if (!Array.isArray(all)) return all;
+    const t = now();
+    const connected = o.connected();
+    if (connected) lastConnectedAt = t;
+    const rows = all as LinkRow[];
+    const ext = rows.filter((r) => r.source === "browser_ext" && o.isExtId(r.pane_id));
+    const key = agentId ?? "";
+    if (connected || ext.length > 0) {
+      if (ext.length > 0) lastRows.set(key, { rows: ext, at: t });
+      else lastRows.delete(key);
+      return rows;
+    }
+    // the add-on link is down and no tab is listed
+    const seen = lastRows.get(key);
+    if (seen && t - seen.at <= windowMs) return [...rows, ...seen.rows.map((r) => ({ ...r, link: "reconnecting" }))];
+    if (!o.paired() || t - Math.max(startedAt, lastConnectedAt) > windowMs) return rows;
+    if (agentId !== undefined && o.missionOfAgent(agentId) !== undefined) return rows; // a mission's agent meets only its mission's tabs
+    return [...rows, placeholder()];
+  };
+  return {
+    wrap<T extends object>(base: T): T {
+      type Ctl = { list?: (a?: string) => unknown; snapshot?: (...a: unknown[]) => Promise<unknown>; act?: (...a: unknown[]) => Promise<unknown> };
+      const b = base as Ctl;
+      const over: Record<string, unknown> = {
+        list: (agentId?: string) => list(b, agentId),
+        ...(b.snapshot ? { snapshot: async (paneId: string, ...rest: unknown[]) => (refuse(paneId), b.snapshot!(paneId, ...rest)) } : {}),
+        ...(b.act ? { act: async (paneId: string, ...rest: unknown[]) => (refuse(paneId), b.act!(paneId, ...rest)) } : {}),
+      };
+      return new Proxy(base as object, {
+        get(t, p) {
+          if (typeof p === "string" && Object.prototype.hasOwnProperty.call(over, p)) return over[p];
+          const v = Reflect.get(t, p, t);
+          return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+        },
+      }) as T;
+    },
+  };
+}
+
 /**
  * R100a: the controller's pane list plus the windows Open app started on this node's desktop (source "desktop", app "desktop:<name>"), so
  * pane_list, the minion page and the canvas see them like any pane. The rows are the last look at the desktop (list is sync); a window
@@ -1051,8 +1133,15 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   // D71: the pairing file goes in the folder given with --aux-state (ctx.stateDir), like the skills do
   const browserExt = createBrowserExt({ nodeId: () => nodeId, core: coreApi, publisher, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), ...(ctx.onError ? { onError: ctx.onError } : {}) });
   // Attached tabs belong to a mission (card t_88ec307b): a mission's agent meets only its mission's tabs.
+  // D85: one memory of the add-on link for every controller of this node
+  const addonLink = createAddonLink({
+    isExtId: (id) => browserExt.service.isExtId(id),
+    connected: () => browserExt.service.status().connected,
+    paired: () => browserExt.service.isPaired(),
+    missionOfAgent: (a) => browserExt.service.missionOfAgent(a),
+  });
   const withTabs = <T extends object>(base: T | null): T =>
-    scopePanesToMission(browserExt.panes<T>(base), { missionOfAgent: (a) => browserExt.service.missionOfAgent(a), isExtId: (id) => browserExt.service.isExtId(id) });
+    addonLink.wrap(scopePanesToMission(browserExt.panes<T>(base), { missionOfAgent: (a) => browserExt.service.missionOfAgent(a), isExtId: (id) => browserExt.service.isExtId(id) }));
   // The extension session upgrades on the overlord canvas server (a minion mounts it on its loopback page server).
   // R77: the voice socket (/mission/api/voice) shares the one upgrade handler: the browser extension first, then voice.
   canvas?.mountUpgrade((req, socket, head) => browserExt.http.upgrade(req, socket, head) || overlordVoiceUpgrade(req, socket, head));

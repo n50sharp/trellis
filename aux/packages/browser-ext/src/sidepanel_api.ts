@@ -567,7 +567,8 @@ export async function decideLearnApproval(
   );
 }
 
-export const WATCH_LEARN_CAP_MS = 10 * 60 * 1000;
+// R110b: Watch/Learn stops after 15 minutes (the node sends cap_ms; this is the fallback)
+export const WATCH_LEARN_CAP_MS = 15 * 60 * 1000;
 
 function errMessage(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);

@@ -9,14 +9,16 @@ import { PaneDriver } from "./actions.ts";
 /** A CDP stand-in: Page.navigate answers with or without a loaderId; the load event is fired only when `fireLoad` says so. */
 function fakeCdp(o: { sameDocument: boolean; fireLoad: boolean }) {
   const calls: string[] = [];
+  let loadFired = false;
   let waiters: Array<{ resolve: () => void; reject: (e: unknown) => void }> = [];
   return {
     calls,
+    loadFired: () => loadFired,
     cdp: {
       async send(method: string): Promise<unknown> {
         calls.push(method);
         if (method === "Page.navigate") {
-          if (o.fireLoad) setTimeout(() => waiters.forEach((w) => w.resolve()), 30);
+          if (o.fireLoad) setTimeout(() => ((loadFired = true), waiters.forEach((w) => w.resolve())), 30);
           return o.sameDocument ? { frameId: "main" } : { frameId: "main", loaderId: "L1" };
         }
         return {};
@@ -40,18 +42,18 @@ function driverFor(cdp: unknown): PaneDriver {
 
 test("a hash-only navigate answers at once and does not wait for the load event", async () => {
   const f = fakeCdp({ sameDocument: true, fireLoad: false });
-  const t0 = Date.now();
   const r = await driverFor(f.cdp).act({ kind: "navigate", url: "https://shop.example/orders#details" });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.navigated, true);
-  assert.ok(Date.now() - t0 < 1_000, `took ${Date.now() - t0} ms`);
+  // no wall clock: had it waited for a load event that never comes, it would have run into its 2 s limit and failed above
+  assert.equal(f.loadFired(), false);
 });
 
 test("a full navigate still waits for the load event", async () => {
   const f = fakeCdp({ sameDocument: false, fireLoad: true });
-  const t0 = Date.now();
   const r = await driverFor(f.cdp).act({ kind: "navigate", url: "https://shop.example/cart" });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.ok(f.calls.includes("wait:Page.loadEventFired"));
-  assert.ok(Date.now() - t0 >= 25, "it waited for the load event");
+  // not "took >= 25 ms": timers can fire a few ms early against Date.now() (22 ms seen under load). The load event itself is the proof.
+  assert.equal(f.loadFired(), true, "it waited for the load event");
 });

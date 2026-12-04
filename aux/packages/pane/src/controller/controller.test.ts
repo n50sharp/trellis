@@ -1,7 +1,7 @@
 // A10 controller tests (card T093): fake core, driver over recorded fixtures. Event order ledger-before-CDP,
 // approvals approve/deny/expire, consume once, lease transitions, refs invalid after take over, BLOCKED password.
 import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { describe, mock, test } from "node:test";
 import { PaneController } from "./pane.ts";
 import { Lease } from "./lease.ts";
 import { type Decision, fakeCore } from "./fake.ts";
@@ -448,17 +448,27 @@ describe("lease state machine (architecture A10 lease table, design 10.5)", () =
   });
 
   test("a silent human lease goes to paused, never to agent", async () => {
-    // 10x wider timings: 40/25/25/60 ms flaked under machine load (load avg ~17)
-    const { lease, rec } = mk(400);
-    await lease.apply(human("p-1", "take_over"));
-    await new Promise((r) => setTimeout(r, 250));
-    lease.humanInput(); // input restarts the timer
-    await new Promise((r) => setTimeout(r, 250));
-    assert.equal(lease.state().state, "human");
-    await new Promise((r) => setTimeout(r, 600));
-    assert.equal(lease.state().state, "paused");
-    assert.equal(rec[rec.length - 1]!.by, "a10:input_silent");
-    lease.close();
+    // D85 follow-up: the flaky one ("pane: pass 312 fail 1" twice in the merge checks). It slept real 250/250/600 ms around a 400 ms
+    // silence timer, so a loaded machine could overshoot the 150 ms slack and see "paused" too early. The timer is now a mock one:
+    // the clock moves only when the test says so.
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const { lease, rec } = mk(400);
+      await lease.apply(human("p-1", "take_over"));
+      mock.timers.tick(250);
+      lease.humanInput(); // input restarts the timer
+      mock.timers.tick(250);
+      assert.equal(lease.state().state, "human", "500 ms after take-over but 250 ms after the last input: still human");
+      mock.timers.tick(149);
+      assert.equal(lease.state().state, "human", "1 ms short of the silence limit");
+      mock.timers.tick(1);
+      for (let i = 0; i < 20 && lease.state().state !== "paused"; i++) await new Promise<void>((r) => setImmediate(r));
+      assert.equal(lease.state().state, "paused");
+      assert.equal(rec[rec.length - 1]!.by, "a10:input_silent");
+      lease.close();
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   test("every change mints a new lease_id", async () => {

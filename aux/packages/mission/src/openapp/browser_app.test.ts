@@ -141,3 +141,73 @@ test("D90: installed app window still not reported after 20 s -> stops waiting w
   assert.equal(out.pane_id, undefined);
   assert.equal(out.note, appWindowNotIdentified("build-box"));
 });
+
+// D90 review: an attach that starts just before the cut-off must not run past it (the add-on's own look/load wait is told only the time left).
+function timedRig(o: { attachWaitMs: number; totalMs?: number; attach: (a: { waitMs?: number }, clock: { t: number }) => Promise<AttachedApp> }) {
+  const clock = { t: 1_000 };
+  const waits: number[] = [];
+  return {
+    clock,
+    waits,
+    run: () =>
+      openBrowserApp({
+        start: async () => ({ app: "Edge app" }),
+        appId: "idA",
+        startUrl: START,
+        paired: () => true,
+        attach: async (a) => {
+          waits.push(a.waitMs ?? -1);
+          return o.attach(a, clock);
+        },
+        now: () => clock.t,
+        sleep: async (ms: number) => {
+          clock.t += ms;
+        },
+        attachWaitMs: o.attachWaitMs,
+        ...(o.totalMs !== undefined ? { totalMs: o.totalMs } : {}),
+        machine: "build-box",
+      }),
+  };
+}
+const notFound = () => Object.assign(new Error("no app window yet"), { code: "E_NOT_FOUND" });
+
+test("D90 review: each attach attempt is given only the time that is left; the run never passes its limit", async () => {
+  // limit = since 1000 + 16000 = 17000; the first look uses 15000, so a last look may only have what is left (600), not a 2 s floor
+  const r = timedRig({
+    attachWaitMs: 16_000,
+    attach: async (a, c) => {
+      c.t += a.waitMs ?? 15_000; // the add-on uses all the time it is given
+      throw notFound();
+    },
+  });
+  const out = await r.run();
+  assert.equal(out.pane_id, undefined);
+  assert.equal(out.note, appWindowNotIdentified("build-box"));
+  assert.ok(r.clock.t <= 17_000, `the run ended at ${r.clock.t}, past the limit 17000`);
+  assert.ok(r.waits.length >= 2, "it did look again");
+  assert.ok(r.waits.every((w) => w >= 1), "never told to wait 0 or less");
+  assert.ok(r.waits[r.waits.length - 1]! <= 600, `the last look was given ${r.waits[r.waits.length - 1]} ms`);
+});
+
+test("D90 review: the limit used up exactly -> no more attach attempt is started", async () => {
+  const r = timedRig({
+    attachWaitMs: 15_000,
+    attach: async (a, c) => {
+      c.t += a.waitMs ?? 15_000;
+      throw notFound();
+    },
+  });
+  const out = await r.run();
+  assert.equal(r.waits.length, 1, "no second look after the limit");
+  assert.equal(out.note, appWindowNotIdentified("build-box"));
+  assert.ok(r.clock.t <= 16_000);
+});
+
+test("D90 review: an attach that ignores the time it was given and hangs is cut off at the limit (plain 'did not answer' note)", async () => {
+  const r = timedRig({ attachWaitMs: 60, totalMs: 60, attach: () => new Promise<AttachedApp>(() => {}) });
+  const t0 = Date.now();
+  const out = await r.run();
+  assert.ok(Date.now() - t0 < 2_000, "it did not hang");
+  assert.equal(out.pane_id, undefined);
+  assert.equal(out.note, appNotReachableNoAnswer("build-box"));
+});

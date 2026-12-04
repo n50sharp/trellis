@@ -27,6 +27,8 @@ import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
 import { createAgentTurnRemote, createAgentTurnRouter } from "./agent_chat_route.ts";
+import { matchExplore, splitCanvasHint } from "../../mission/src/assist/explore_chat.ts";
+import { EXPLORE_MAX_MS } from "../../mission/src/learn/explore.ts";
 import { cleanupOutHook } from "./cleanup_hook.ts";
 import { createPaneRouter, paneOpCarrier, type PaneOpPanes, type PaneOpResult } from "./pane_route.ts";
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
@@ -36,6 +38,30 @@ import { createCandidateSource, createFastRoute, createRouteFast, FAST_SHADOW_FI
 import { observeSessionEvents } from "./wire_turns.ts";
 import { sharedSkillsDir } from "./skills_home.ts";
 import { resolveAuxStateDir } from "./memory.ts";
+
+/** How long the overlord waits for a minion's ordinary agent turn. */
+export const AGENT_TURN_WAIT_MS = 20 * 60_000;
+/** R110b review: an explore turn runs the whole exploring session on the minion (up to the explore maximum, plus the owner's approval): the wait is that plus 5 minutes. */
+export const EXPLORE_TURN_WAIT_MS = EXPLORE_MAX_MS + 5 * 60_000;
+
+/** The overlord's side of Agent Chat to a minion: an explore request gets the longer wait, every other turn the ordinary one. */
+export function createChatAgentTurns(d: { sendRun: (node: string, payload: Record<string, unknown>) => Promise<unknown> }): ReturnType<typeof createAgentTurnRemote> {
+  const normal = createAgentTurnRemote({ sendRun: d.sendRun, timeoutMs: AGENT_TURN_WAIT_MS });
+  const explore = createAgentTurnRemote({ sendRun: d.sendRun, timeoutMs: EXPLORE_TURN_WAIT_MS });
+  return {
+    // the same test the minion makes (wire_ui_minion exploringTurn): a work task's turn is never an explore turn
+    remote: (node, req) => (!req.session_id.startsWith("work:") && matchExplore(splitCanvasHint(req.prompt).text) ? explore.remote(node, req) : normal.remote(node, req)),
+    onOut: (payload, from) => {
+      const a = normal.onOut(payload, from);
+      const b = explore.onOut(payload, from);
+      return a || b;
+    },
+    dispose: () => {
+      normal.dispose();
+      explore.dispose();
+    },
+  };
+}
 
 export interface UiOverlordDeps {
   port: FleetCorePort;
@@ -237,8 +263,8 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   disposers.push(() => { for (const w of paneOpPending.values()) w.resolve({ error: { code: "E_UNAVAILABLE", message: "the overlord is shutting down" } }); paneOpPending.clear(); });
 
   // R49/R55: Agent Chat talks to a machine's own agent over the same terminal.run / terminal.out path (agent_turn).
-  // D73: an exploring turn on a minion runs up to 15 minutes (plus the owner's approval), so the wait is longer than the 10 minutes of an ordinary turn
-  const agentTurn = createAgentTurnRemote({ sendRun: (node, payload) => Promise.resolve(port.call("fleet.send", { kind: "terminal.run", to: node, payload })), timeoutMs: 20 * 60_000 });
+  // D73: an exploring turn on a minion runs up to the explore maximum (plus the owner's approval), so it waits longer (EXPLORE_TURN_WAIT_MS) than an ordinary turn (AGENT_TURN_WAIT_MS)
+  const agentTurn = createChatAgentTurns({ sendRun: (node, payload) => Promise.resolve(port.call("fleet.send", { kind: "terminal.run", to: node, payload })) });
   disposers.push(() => agentTurn.dispose());
   const talkMachines = async (): Promise<Array<{ node: string; name?: string; online: boolean }>> => {
     const st = ((await Promise.resolve(deps.fleetStatus()).catch(() => undefined)) ?? {}) as { nodes?: Array<{ node_id?: string; state?: string; name?: string }>; health?: Array<{ node_id?: string; state?: string }> };

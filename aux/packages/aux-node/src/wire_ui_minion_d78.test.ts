@@ -11,7 +11,7 @@ const TAB: ExplorePaneRow = { pane_id: "x-7-abcdef", app: "127.0.0.1", title: "G
 const CANVAS: ExplorePaneRow = { pane_id: "p1", app: "http://box", title: "Mission Control", owner_opened: true, in_canvas: true };
 const CTX: AddonMessageContext = { active_tab: { tab_id: 7, title: "God's Eye View", url: "http://127.0.0.1:42003/" }, attached_tabs: [{ tab_id: 7, title: "God's Eye View", url: "http://127.0.0.1:42003/" }] };
 
-function rig(o: { deny?: boolean; explore?: boolean } = {}) {
+function rig(o: { deny?: boolean; explore?: boolean; fast?: boolean } = {}) {
   const log: string[] = [];
   const starts: Array<{ pane_id: string; agent?: string }> = [];
   let active = false;
@@ -35,7 +35,19 @@ function rig(o: { deny?: boolean; explore?: boolean } = {}) {
   const prompts: Array<[string, string]> = [];
   let begins = 0;
   let ends = 0;
+  const watched: Array<{ prompt: string; session_id: string }> = [];
   const chat = createMinionChat({
+    ...(o.fast
+      ? {
+          // O9 review: a stand-in for the node's JEV watch (the real one records one fast_decision per finished turn it wraps)
+          fast: {
+            wrap: (turn: (req: { prompt: string; session_id: string }) => Promise<string>) => async (req: { prompt: string; session_id: string }) => {
+              watched.push(req);
+              return turn(req);
+            },
+          },
+        }
+      : {}),
     turns: async () => ({
       turn: async (a: string, t: string) => {
         log.push("turn");
@@ -56,7 +68,7 @@ function rig(o: { deny?: boolean; explore?: boolean } = {}) {
           },
         }),
   });
-  return { chat, log, starts, prompts, counts: () => ({ begins, ends, panesCalls }) };
+  return { chat, log, starts, prompts, watched, counts: () => ({ begins, ends, panesCalls }) };
 }
 
 const ASK = "use exploring skill to explore the god eye view";
@@ -161,4 +173,22 @@ test("D78 add-on context sniffer: keeps the add-on's tabs for the chat, the rout
   } finally {
     await s.close();
   }
+});
+
+test("O9 review: every turn of an explore request in the minion chat goes through the JEV watch (once each), the answer is unchanged", async () => {
+  const plain = rig();
+  const expected = await plain.chat.ask(ASK);
+  const r = rig({ fast: true });
+  const out = await r.chat.ask(ASK);
+  assert.equal(out, expected, "watch only: the answer is the same");
+  assert.ok(r.prompts.length >= 1);
+  assert.equal(r.watched.length, r.prompts.length, "one watched turn per agent turn");
+  assert.ok(r.watched[0]!.prompt.includes("[kheira-explore"));
+  assert.equal(r.watched[0]!.session_id, "minion-page");
+  assert.equal(r.counts().begins, r.prompts.length, "the owner's turn still counts as the owner's");
+  assert.equal(r.counts().ends, r.prompts.length);
+  // a normal message is still watched once
+  const n = rig({ fast: true });
+  await n.chat.ask("what is my disk space");
+  assert.equal(n.watched.length, 1);
 });

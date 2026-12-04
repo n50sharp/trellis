@@ -462,37 +462,10 @@ export function createMinionChat(deps: {
     log.push({ msg_id: `c${log.length}-${Date.now()}`, role, text, at: now().toISOString() });
     if (log.length > max) log.splice(0, log.length - max);
   };
-  const exploreAsk = async (agent: string, text: string): Promise<string> => {
-    const ex = deps.explore!;
-    const session = ex.session();
-    if (!session) return "This machine cannot explore an app right now (its learning service is not running), so I did not start.";
-    const ctx = ex.incoming?.(text);
-    const rows = await Promise.resolve(session.panes()).catch(() => [] as ExplorePaneRow[]);
-    const addonPane = ctx ? attachedTabPane(rows, ctx) : undefined;
-    const ask = createExploreChat({
-      session,
-      turn: async (t) => {
-        // every turn is the owner's own request: the agent's pane actions pass the trust-mode gate (as in a normal chat turn)
-        const turn = deps.ownerTurns?.begin(agent);
-        try {
-          const note = deps.taskContext ? await deps.taskContext().catch(() => "") : "";
-          const out = await (await deps.turns()).turn(agent, withTaskContext(t.prompt, note, t.session_id, { plain: false }), { session_id: t.session_id });
-          return { text: cleanReply(out.text ?? "").trim(), ...(out.stop_reason !== undefined ? { stop_reason: out.stop_reason } : {}) };
-        } finally {
-          turn?.end();
-        }
-      },
-      ...(ex.skillText ? { skillText: ex.skillText } : {}),
-      ...(ex.now ? { now: ex.now } : {}),
-      ...(ex.setTimer ? { setTimer: ex.setTimer } : {}),
-    });
-    const said = await ask({ text, session_id: sessionId, agent, ...(addonPane ? { addonPane } : {}) });
-    return said ?? "I could not tell what to explore.";
-  };
   // O9: the owner's turn, watched by the node's JEV (watch mode records one fast_decision per finished turn and never changes the
-  // answer). The router sees the owner's own words; the note of this machine's work is added inside, as it always was.
-  const ownerTurn = async (agent: string, text: string): Promise<Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>>> => {
-    const sid = sessionId;
+  // answer; O9 review: explore requests' turns go through here too). The router sees the owner's own words; the note of this machine's work is added inside, as it always was.
+  const ownerTurn = async (agent: string, text: string, forSession?: string): Promise<Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>>> => {
+    const sid = forSession ?? sessionId;
     let out: Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>> | undefined;
     const run = async (req: { prompt: string; session_id: string }): Promise<string> => {
       const note = deps.taskContext ? await deps.taskContext().catch(() => "") : "";
@@ -507,6 +480,32 @@ export function createMinionChat(deps: {
     const reply = await deps.fast.wrap(run)({ prompt: text, session_id: sid });
     // the turn's own result; only a reply the fast path itself gave (mode "on") has no turn behind it
     return out ?? { stop_reason: "end", text: reply };
+  };
+  const exploreAsk = async (agent: string, text: string): Promise<string> => {
+    const ex = deps.explore!;
+    const session = ex.session();
+    if (!session) return "This machine cannot explore an app right now (its learning service is not running), so I did not start.";
+    const ctx = ex.incoming?.(text);
+    const rows = await Promise.resolve(session.panes()).catch(() => [] as ExplorePaneRow[]);
+    const addonPane = ctx ? attachedTabPane(rows, ctx) : undefined;
+    const ask = createExploreChat({
+      session,
+      turn: async (t) => {
+        // every turn is the owner's own request: the agent's pane actions pass the trust-mode gate (as in a normal chat turn)
+        const turn = deps.ownerTurns?.begin(agent);
+        try {
+          const out = await ownerTurn(agent, t.prompt, t.session_id);
+          return { text: cleanReply(out.text ?? "").trim(), ...(out.stop_reason !== undefined ? { stop_reason: out.stop_reason } : {}) };
+        } finally {
+          turn?.end();
+        }
+      },
+      ...(ex.skillText ? { skillText: ex.skillText } : {}),
+      ...(ex.now ? { now: ex.now } : {}),
+      ...(ex.setTimer ? { setTimer: ex.setTimer } : {}),
+    });
+    const said = await ask({ text, session_id: sessionId, agent, ...(addonPane ? { addonPane } : {}) });
+    return said ?? "I could not tell what to explore.";
   };
   return {
     reset() {

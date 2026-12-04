@@ -22,7 +22,7 @@ test("R84: sidepanel.html has one Watch/Learn button, one skill-name input, one 
   assert.match(html, /id="rec-name-input"/);
   assert.match(html, /id="watch-learn-btn"[^>]*>Watch\/Learn<\/button>/);
   assert.match(html, /id="learn-timer"/);
-  assert.match(html, /id="learn-cap"[^>]*>10 min cap</);
+  assert.match(html, /id="learn-cap"[^>]*>15 min cap</);
   assert.match(html, /id="learn-approvals"/);
 
   assert.doesNotMatch(html, /id="rec-btn"/);

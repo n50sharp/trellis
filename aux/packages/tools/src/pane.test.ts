@@ -208,6 +208,23 @@ test("pane_list keeps source browser_ext for a tab the owner attached from his o
   s.done();
 });
 
+test("D85: pane_list marks a tab of the reconnecting add-on as reconnecting, in the text and the details, and never calls it gone", async () => {
+  const s = setup();
+  s.f.host.list = () => [
+    { pane_id: "x-7-abcdef", app: "127.0.0.1", url: "http://127.0.0.1:42003/", title: "God's Eye View", source: "browser_ext", opened_by: "owner", link: "reconnecting", lease: { state: "human", holder: "owner" } },
+    { pane_id: "p1", app: "http://box", url: "http://box/", title: "Box", source: "owner_open_app", lease: { state: "agent", holder: "agent" } },
+  ] as never;
+  const r = await s.call("pane_list", {});
+  const panes = (r.details.data as { panes: Array<Record<string, unknown>> }).panes;
+  assert.equal(panes[0]!.link, "reconnecting");
+  assert.equal(panes[1]!.link, undefined);
+  const lines = text(r).split("\n");
+  assert.match(lines[0]!, /x-7-abcdef .*reconnecting/i);
+  assert.doesNotMatch(lines[1]!, /reconnecting/);
+  assert.doesNotMatch(text(r), /\bgone\b/i);
+  s.done();
+});
+
 test("R25: pane_act takes a click by text and by x/y, and the description tells the agent how", async () => {
   const t = setup();
   const act = t.reg.get?.("pane_act") ?? paneTools(() => t.f.host).find((x) => x.name === "pane_act")!;

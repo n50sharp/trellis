@@ -65,6 +65,18 @@ export interface OpenBrowserAppInput {
   totalMs?: number;
 }
 
+/** D90 review: the add-on is told the time left; if it overruns that by more than this, the attempt is cut off here. */
+const ATTACH_GRACE_MS = 250;
+
+/** Settles with `p`, or rejects (no error code) when `ms` pass first. The timer is cleared once `p` settles. */
+function withinMs<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("the add-on did not answer in time")), ms);
+  });
+  return Promise.race([p, cut]).finally(() => clearTimeout(timer));
+}
+
 export async function openBrowserApp(i: OpenBrowserAppInput): Promise<Record<string, unknown>> {
   const now = i.now ?? Date.now;
   const sleep = i.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -76,10 +88,15 @@ export async function openBrowserApp(i: OpenBrowserAppInput): Promise<Record<str
   if (!paired || !i.attach) return { ...started, note: appNotReachableNotSetUp(i.machine) };
   const deadline = Math.min(since + (i.totalMs ?? AUTO_OPEN_TAB_TOTAL_MS), now() + attachCap);
   while (true) {
-    const remaining = Math.max(0, deadline - now());
-    const waitMs = Math.max(2_000, Math.min(AUTO_OPEN_TAB_WAIT_MS, remaining || AUTO_OPEN_TAB_WAIT_MS));
+    // D90 review: each attempt gets only the time that is left (no floor, no "full wait when nothing is left"); none starts after the limit.
+    const remaining = deadline - now();
+    if (remaining <= 0) return { ...started, note: appWindowNotIdentified(i.machine) };
+    const waitMs = Math.max(1, Math.min(AUTO_OPEN_TAB_WAIT_MS, Math.floor(remaining)));
     try {
-      const tab = await i.attach({ since, ...(i.appId ? { appId: i.appId } : {}), ...(i.startUrl ? { startUrl: i.startUrl } : {}), waitMs });
+      const tab = await withinMs(
+        i.attach({ since, ...(i.appId ? { appId: i.appId } : {}), ...(i.startUrl ? { startUrl: i.startUrl } : {}), waitMs }),
+        waitMs + ATTACH_GRACE_MS,
+      );
       // D72: the add-on answered with a window; if it is another app's (the newest one, say), attach nothing and say so plainly
       if (appWindowMatches(tab, { startUrl: i.startUrl ?? null }) === "mismatch") {
         try {

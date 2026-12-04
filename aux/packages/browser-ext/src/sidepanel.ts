@@ -454,7 +454,7 @@ setInterval(() => {
     renderLearn();
     if (!capStopping && isLearnCapReached(learnStatus)) {
       capStopping = true;
-      void stopActiveWatchLearn("10 min cap reached. Stopped.").finally(() => {
+      void stopActiveWatchLearn("15 min cap reached. Stopped.").finally(() => {
         capStopping = false;
       });
       return;
