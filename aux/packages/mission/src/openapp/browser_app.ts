@@ -40,6 +40,10 @@ export function appWindowMatches(tab: AttachedApp, want: { startUrl: string | nu
   return same === null ? "unknown" : same ? "match" : "mismatch";
 }
 
+/** D90: wait up to 20 s for the add-on to report the newly opened app window on the first open. */
+export const APP_ATTACH_WAIT_MS = 20_000;
+const APP_ATTACH_POLL_MS = 400;
+
 export interface OpenBrowserAppInput {
   /** Starts the line as given (the desktop helper) and answers what a desktop app answers. Failures propagate (the app did not open). */
   start: () => Promise<Record<string, unknown>>;
@@ -53,41 +57,57 @@ export interface OpenBrowserAppInput {
   attach: AttachApp | null;
   machine: string;
   by?: string;
-  /** test hook: the clock and the whole attempt's cut-off */
+  /** test hook: the clock, pause, poll interval, attach cap, and the whole attempt's cut-off */
   now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  pollMs?: number;
+  attachWaitMs?: number;
   totalMs?: number;
 }
 
 export async function openBrowserApp(i: OpenBrowserAppInput): Promise<Record<string, unknown>> {
   const now = i.now ?? Date.now;
+  const sleep = i.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const pollMs = Math.max(1, i.pollMs ?? APP_ATTACH_POLL_MS);
+  const attachCap = i.attachWaitMs ?? APP_ATTACH_WAIT_MS;
   const since = now();
   const started = await i.start();
   const paired = await Promise.resolve(i.paired()).catch(() => false);
   if (!paired || !i.attach) return { ...started, note: appNotReachableNotSetUp(i.machine) };
-  const left = (i.totalMs ?? AUTO_OPEN_TAB_TOTAL_MS) - (now() - since);
-  const waitMs = Math.max(2_000, Math.min(AUTO_OPEN_TAB_WAIT_MS, left));
-  try {
-    const tab = await i.attach({ since, ...(i.appId ? { appId: i.appId } : {}), ...(i.startUrl ? { startUrl: i.startUrl } : {}), waitMs });
-    // D72: the add-on answered with a window; if it is another app's (the newest one, say), attach nothing and say so plainly
-    if (appWindowMatches(tab, { startUrl: i.startUrl ?? null }) === "mismatch") {
-      try {
-        await i.detach?.(tab.pane_id);
-      } catch {
-        /* best effort */
+  const deadline = Math.min(since + (i.totalMs ?? AUTO_OPEN_TAB_TOTAL_MS), now() + attachCap);
+  while (true) {
+    const remaining = Math.max(0, deadline - now());
+    const waitMs = Math.max(2_000, Math.min(AUTO_OPEN_TAB_WAIT_MS, remaining || AUTO_OPEN_TAB_WAIT_MS));
+    try {
+      const tab = await i.attach({ since, ...(i.appId ? { appId: i.appId } : {}), ...(i.startUrl ? { startUrl: i.startUrl } : {}), waitMs });
+      // D72: the add-on answered with a window; if it is another app's (the newest one, say), attach nothing and say so plainly
+      if (appWindowMatches(tab, { startUrl: i.startUrl ?? null }) === "mismatch") {
+        try {
+          await i.detach?.(tab.pane_id);
+        } catch {
+          /* best effort */
+        }
+        return { ...started, note: appWindowNotIdentified(i.machine) };
       }
-      return { ...started, note: appWindowNotIdentified(i.machine) };
+      return {
+        pane_id: tab.pane_id,
+        ...(tab.url ? { url: tab.url } : {}),
+        ...(tab.title ? { title: tab.title } : {}),
+        source: tab.source || "browser_ext",
+        opened_in: "real_browser",
+        ...(i.by ? { opened_by: i.by } : tab.opened_by ? { opened_by: tab.opened_by } : {}),
+      };
+    } catch (err) {
+      // D90: the add-on may not see/report the newly opened app window on the first check; keep trying up to 20 s
+      if ((err as { code?: unknown } | null)?.code === "E_NOT_FOUND") {
+        const leftNow = deadline - now();
+        if (leftNow > 0) {
+          await sleep(Math.min(pollMs, leftNow));
+          continue;
+        }
+        return { ...started, note: appWindowNotIdentified(i.machine) };
+      }
+      return { ...started, note: appNotReachableNoAnswer(i.machine) };
     }
-    return {
-      pane_id: tab.pane_id,
-      ...(tab.url ? { url: tab.url } : {}),
-      ...(tab.title ? { title: tab.title } : {}),
-      source: tab.source || "browser_ext",
-      opened_in: "real_browser",
-      ...(i.by ? { opened_by: i.by } : tab.opened_by ? { opened_by: tab.opened_by } : {}),
-    };
-  } catch (err) {
-    // D72: the add-on looked and found no window it could tell to be this app's: plain words, nothing attached
-    if ((err as { code?: unknown } | null)?.code === "E_NOT_FOUND") return { ...started, note: appWindowNotIdentified(i.machine) };
-    return { ...started, note: appNotReachableNoAnswer(i.machine) };
   }
 }

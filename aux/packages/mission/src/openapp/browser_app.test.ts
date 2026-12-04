@@ -10,9 +10,11 @@ const START = "https://gods-eye.example/";
 const A: AttachedApp = { pane_id: "p-a", url: "https://gods-eye.example/home", title: "Gods Eye", source: "browser_ext", opened_by: "ngom" };
 const B: AttachedApp = { pane_id: "p-b", url: "https://other.example/", title: "Other app", source: "browser_ext", opened_by: "ngom" };
 
-function rig(o: { appId?: string | null; startUrl?: string | null; answer: AttachedApp | (() => Promise<AttachedApp>); detach?: (id: string) => Promise<unknown> | void }) {
+function rig(o: { appId?: string | null; startUrl?: string | null; answer: AttachedApp | ((attempt: number, elapsedMs: number) => Promise<AttachedApp>); detach?: (id: string) => Promise<unknown> | void }) {
   const detached: string[] = [];
   const asked: Array<Record<string, unknown>> = [];
+  let clock = 1_000;
+  const startClock = clock;
   return {
     detached,
     asked,
@@ -24,11 +26,15 @@ function rig(o: { appId?: string | null; startUrl?: string | null; answer: Attac
         paired: () => true,
         attach: async (a) => {
           asked.push(a);
-          return typeof o.answer === "function" ? o.answer() : o.answer;
+          return typeof o.answer === "function" ? o.answer(asked.length, clock - startClock) : o.answer;
         },
         detach: async (id: string) => {
           detached.push(id);
           await o.detach?.(id);
+        },
+        now: () => clock,
+        sleep: async (ms: number) => {
+          clock += ms;
         },
         machine: "build-box",
       }),
@@ -105,4 +111,33 @@ test("D72: the plain message names the machine and says the app opened", () => {
   assert.match(m, /build-box/);
   assert.match(m, /opened/);
   assert.doesNotMatch(m, /newest|E_[A-Z]+|pane/i);
+});
+
+test("D90: installed app window reported after 8 s -> attached on the first try", async () => {
+  const r = rig({
+    startUrl: START,
+    answer: async (_attempt, elapsedMs) => {
+      if (elapsedMs < 8_000) throw Object.assign(new Error("no app window yet"), { code: "E_NOT_FOUND" });
+      return A;
+    },
+  });
+  const out = await r.run();
+  assert.equal(out.pane_id, "p-a");
+  assert.equal(out.opened_in, "real_browser");
+  assert.equal(out.note, undefined);
+  assert.ok(r.asked.length > 1, "retried until the add-on reported the window");
+  assert.deepEqual(r.detached, []);
+});
+
+test("D90: installed app window still not reported after 20 s -> stops waiting with plain note", async () => {
+  const r = rig({
+    startUrl: START,
+    answer: async (_attempt, elapsedMs) => {
+      if (elapsedMs < 25_000) throw Object.assign(new Error("no app window yet"), { code: "E_NOT_FOUND" });
+      return A;
+    },
+  });
+  const out = await r.run();
+  assert.equal(out.pane_id, undefined);
+  assert.equal(out.note, appWindowNotIdentified("build-box"));
 });
