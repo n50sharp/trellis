@@ -53,6 +53,8 @@ interface PaneRecord {
   cssH?: number;
   lastTMs?: number;
   lastSeq?: number;
+  /** D92: the newest frame (header and picture), replayed to a page that opens the stream later. */
+  lastFrame?: LiveMessage;
   updatedAt: string;
   stepsByEventId: Map<string, PaneActionStep>;
   stepOrder: string[];
@@ -111,6 +113,7 @@ export class PaneOverlayCache {
     }
 
     if (msg.header.kind === "live.frame") {
+      rec.lastFrame = msg;
       if (typeof msg.header.t_ms === "number") rec.lastTMs = msg.header.t_ms;
       if (typeof msg.header.w === "number") rec.w = msg.header.w;
       if (typeof msg.header.h === "number") rec.h = msg.header.h;
@@ -244,6 +247,21 @@ export class PaneOverlayCache {
   /** True when the pane was closed (pane_closed overlay) and has not shown up again. */
   isClosed(nodeId: string, paneId: string): boolean {
     return this.#closedPanes.has(this.#key(nodeId, paneId));
+  }
+
+  /** D92: the newest frame seen for this pane, or undefined (none yet, or the pane closed). */
+  lastFrame(nodeId: string, paneId: string): LiveMessage | undefined {
+    return this.#panes.get(this.#key(nodeId, paneId))?.lastFrame;
+  }
+
+  /** D92: the node that has this pane (listed first, else closed), or undefined. For a canvas that carries one machine's panes. */
+  nodeOfPane(paneId: string): string | undefined {
+    for (const rec of this.#panes.values()) if (rec.paneId === paneId) return rec.nodeId;
+    for (const key of this.#closedPanes) {
+      const [node, pane] = key.split("\0");
+      if (pane === paneId) return node;
+    }
+    return undefined;
   }
 
   listPanes(): PaneSummary[] {

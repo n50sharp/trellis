@@ -141,8 +141,12 @@ export class ViewerRegistry {
     knownPane?: () => boolean;
     /** D66: a pane nobody has heard of gets this long to show a frame or overlay, then the stream ends with pane_closed. */
     unknownPaneGraceMs?: number;
+    /** D92: the newest frame of the pane, sent to this stream as soon as it is open (a page that comes after the last frame). */
+    latestFrame?: () => LiveMessage | undefined;
+    /** D92: a canvas of one machine (a minion page): frames are matched to the pane, whatever node name the address used. */
+    anyNode?: boolean;
   }): ViewerSession {
-    const { nodeId, paneId, profile, req, res, core, watchIntervalMs, watchTtlMs, onError, knownPane, unknownPaneGraceMs } = opts;
+    const { nodeId, paneId, profile, req, res, core, watchIntervalMs, watchTtlMs, onError, knownPane, unknownPaneGraceMs, latestFrame, anyNode } = opts;
     const viewerId = generateUlid();
 
     res.writeHead(200, {
@@ -200,7 +204,7 @@ export class ViewerRegistry {
       deliver(msg: LiveMessage) {
         if (closed) return;
         const msgNode = msg.from || msg.header.sender || "";
-        if (msgNode !== nodeId || msg.header.pane_id !== paneId) return;
+        if ((!anyNode && msgNode !== nodeId) || msg.header.pane_id !== paneId) return;
         delivered = true;
 
         if (msg.header.kind === "live.frame") {
@@ -241,6 +245,9 @@ export class ViewerRegistry {
     req.on("close", close);
     res.on("close", close);
     res.on("error", close);
+
+    const first = latestFrame?.();
+    if (first) session.deliver(first);
 
     sendWatch();
     timer = setInterval(sendWatch, watchIntervalMs);

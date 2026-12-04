@@ -183,6 +183,11 @@ export interface CanvasServerOptions {
   maxStepsPerPane?: number;
   /** Reconnect delay for live.subscribe on core disconnect in ms (default 500). */
   reconnectDelayMs?: number;
+  /**
+   * D92: this canvas carries ONE machine's panes (a minion's own page). The node part of a stream address is then not matched to a
+   * node name (the page may say the real node id or 'local'); frames are matched to the pane.
+   */
+  singleNode?: boolean;
   /** Optional logger. */
   log?: CanvasLogger;
   /** Optional injected core bridge (primarily for tests). */

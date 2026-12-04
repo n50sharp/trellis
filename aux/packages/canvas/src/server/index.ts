@@ -232,6 +232,13 @@ export function createCanvasRoutes(options: CanvasServerOptions = {}): CanvasRou
   void connectLiveSubscribe();
 
 
+  // D92: a minion's page canvas holds this machine's panes only, so the node part of an address is not a key there: the page may
+  // say the real node id or 'local' (when the id could not be read for a moment). The node the cache holds the pane under is used for the lookups, and frames are matched to the pane.
+  const canonicalNode = (given: string, paneId: string): string => {
+    if (!options.singleNode) return given;
+    return cache.nodeOfPane(paneId) ?? given;
+  };
+
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> => {
       const parsedUrl = new URL(req.url || "/", "http://canvas.local");
       const pathname = normalizeCanvasPath(parsedUrl.pathname);
@@ -256,8 +263,8 @@ export function createCanvasRoutes(options: CanvasServerOptions = {}): CanvasRou
 
       const stepsMatch = /^\/api\/([^/]+)\/([^/]+)\/steps$/.exec(pathname);
       if (stepsMatch) {
-        const nodeId = decodeURIComponent(stepsMatch[1]);
         const paneId = decodeURIComponent(stepsMatch[2]);
+        const nodeId = canonicalNode(decodeURIComponent(stepsMatch[1]), paneId);
         sendJson(res, 200, {
           node_id: nodeId,
           pane_id: paneId,
@@ -268,8 +275,8 @@ export function createCanvasRoutes(options: CanvasServerOptions = {}): CanvasRou
 
       const streamMatch = /^\/([^/]+)\/([^/]+)\/stream$/.exec(pathname);
       if (streamMatch && streamMatch[1] !== "api" && streamMatch[1] !== "lib") {
-        const nodeId = decodeURIComponent(streamMatch[1]);
         const paneId = decodeURIComponent(streamMatch[2]);
+        const nodeId = canonicalNode(decodeURIComponent(streamMatch[1]), paneId);
         const profile = parseWatchProfile(parsedUrl.searchParams.get("profile"), defaultProfile);
         // D66: a pane that was closed answers at once; a browser holds only 6 connections to the site.
         if (cache.isClosed(nodeId, paneId)) {
@@ -285,6 +292,8 @@ export function createCanvasRoutes(options: CanvasServerOptions = {}): CanvasRou
           core,
           watchIntervalMs,
           watchTtlMs,
+          latestFrame: () => cache.lastFrame(nodeId, paneId),
+          ...(options.singleNode ? { anyNode: true } : {}),
           knownPane: () => cache.hasPane(nodeId, paneId),
           unknownPaneGraceMs,
           onError: (err) => log("warn", "live.watch failed", { node_id: nodeId, pane_id: paneId, error: err.message }),

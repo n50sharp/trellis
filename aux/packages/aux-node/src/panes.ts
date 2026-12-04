@@ -110,10 +110,14 @@ export class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
   private closed = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(endpoint: string, onError?: (err: unknown) => void) {
+  private readonly publishTimeoutMs: number;
+
+  /** D92: `publishTimeoutMs` is how long one live.publish may wait for the core's answer (default 8 s). */
+  constructor(endpoint: string, onError?: (err: unknown) => void, opts: { publishTimeoutMs?: number } = {}) {
     this.endpoint = endpoint;
     this.onError = onError;
     this.bridge = new SocketCoreBridge(endpoint);
+    this.publishTimeoutMs = opts.publishTimeoutMs ?? 8000;
   }
 
   call<T = unknown>(
@@ -304,11 +308,18 @@ export class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
         },
       );
       req.on("error", reject);
+      // D92: a core that took the connection and never answers must not hold the line (every later frame of the pane waits behind it in
+      // the serial publisher); the request ends with an error the caller counts like any other link failure
+      req.setTimeout(this.publishTimeoutMs, () => req.destroy(Object.assign(new Error(`live.publish timed out after ${Math.round(this.publishTimeoutMs / 1000)} s`), { code: "ETIMEDOUT" })));
       req.end(body);
     });
   }
 
-  async connectLive(kinds: string[]): Promise<boolean> {
+  /**
+   * `retry` is set by the reconnect timer: a try that fails for a reason that may pass (the core is not back yet) is tried again
+   * (D92: before, one failed try after a close ended the subscription for good and watch / lease / input never came again).
+   */
+  async connectLive(kinds: string[], retry = false): Promise<boolean> {
     if (this.closed) return false;
     try {
       this.subHandle = await this.bridge.subscribeLive(
@@ -337,10 +348,13 @@ export class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("Method not found") || msg.includes("E_NOT_FOUND") || msg.includes("E_UNAVAILABLE")) {
+      // a core without live.subscribe never gets it; E_UNAVAILABLE on the first try means the same, but on a retry it is a core that is
+      // not back yet
+      if (msg.includes("Method not found") || msg.includes("E_NOT_FOUND") || (!retry && msg.includes("E_UNAVAILABLE"))) {
         return false;
       }
       this.onError?.(err);
+      if (retry) this.scheduleReconnect(kinds);
       return false;
     }
   }
@@ -349,7 +363,7 @@ export class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
     if (this.closed || this.reconnectTimer) return;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      void this.connectLive(kinds);
+      void this.connectLive(kinds, true);
     }, 500);
     this.reconnectTimer.unref?.();
   }

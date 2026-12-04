@@ -235,6 +235,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     linkDown = false;
     o.onError?.(new Error("browser extension: the link to Trellis on this machine is back; the canvas updates again"));
   };
+  const framesInFlight = new Set<string>(); // panes whose last picture the core has not answered yet
   const linkPublisher = {
     publish: (fields: Parameters<SerialPublisher["publish"]>[0], body: Uint8Array) =>
       o.publisher.publish(fields, body).then(
@@ -247,6 +248,14 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   } as unknown as SerialPublisher;
   const fail = (_what: string) => (_err: unknown): void => {
     /* already counted by the link note above: one line down, one line back */
+  };
+  // D92: hands a frame to the local viewers (the tap of the publisher) without the core: used while the link to the core is down.
+  const localFrame = (fields: Parameters<SerialPublisher["publish"]>[0], body: Uint8Array): void => {
+    try {
+      o.publisher.tap?.({ ...fields, v: 1, origin: "aux", ts: new Date().toISOString(), corr_id: null, body_len: body.byteLength } as never, body);
+    } catch {
+      /* a broken local viewer never stops the add-on */
+    }
   };
   const overlay = (paneId: string): OverlayPublisher => new OverlayPublisher({ publisher: linkPublisher, paneId, paneClock: clock });
   const bare = (paneId: string, item: Record<string, unknown>): Promise<unknown> =>
@@ -293,35 +302,48 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     onFrame: (paneId, f) => {
       const prev = frames.get(paneId);
       frames.set(paneId, { last: f.jpeg, ...(fits(f.jpeg) ? { fit: f.jpeg } : prev?.fit ? { fit: prev.fit } : {}) });
+      const fields = {
+        kind: "live.frame" as const,
+        pane_id: paneId,
+        body_type: "image/jpeg" as const,
+        t_ms: Math.round(clock()),
+        profile: "full",
+        source: "cdp",
+        w: f.w,
+        h: f.h,
+        css_w: f.w,
+        css_h: f.h,
+        scale: 1,
+        scroll_x: 0,
+        scroll_y: 0,
+        quality: 70,
+        step: Math.max(0, f.step),
+        masked: 0,
+        lease: { state: "agent", holder: "agent" },
+      };
+      if (framesInFlight.has(paneId)) {
+        // D92: the core has not answered the last picture yet (slow, or silent): this one goes to the page only, so the page's
+        // canvas never waits on the core, and the serial publisher does not queue pictures behind a stuck one
+        localFrame(fields, f.jpeg);
+        return;
+      }
       if (linkDown) {
         const t = Date.now();
-        if (t - lastTry < probeMs) return; // the link is down: one frame in a while finds out whether it is back
+        if (t - lastTry < probeMs) {
+          // D92: the link to the core is down, but the page of this machine does not need the core: it still gets the picture
+          // (the publisher's tap is what feeds the page's canvas; a frame sent to the core would have passed it on the way)
+          localFrame(fields, f.jpeg);
+          return; // one frame in a while finds out whether the link is back
+        }
         lastTry = t;
       }
+      framesInFlight.add(paneId);
       void linkPublisher
-        .publish(
-          {
-            kind: "live.frame",
-            pane_id: paneId,
-            body_type: "image/jpeg",
-            t_ms: Math.round(clock()),
-            profile: "full",
-            source: "cdp",
-            w: f.w,
-            h: f.h,
-            css_w: f.w,
-            css_h: f.h,
-            scale: 1,
-            scroll_x: 0,
-            scroll_y: 0,
-            quality: 70,
-            step: Math.max(0, f.step),
-            masked: 0,
-            lease: { state: "agent", holder: "agent" },
-          },
-          f.jpeg,
-        )
-        .catch(fail("frame"));
+        .publish(fields, f.jpeg)
+        .catch(fail("frame"))
+        .finally(() => {
+          framesInFlight.delete(paneId);
+        });
     },
     onPane,
     onAction: (paneId, item) => {

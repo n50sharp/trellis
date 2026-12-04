@@ -766,15 +766,19 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
   const tracker = createTaskTracker({ port: w.port, state: (id) => w.runner?.state(id) });
   // The canvas box: the page's own pane host and the canvas routes fed by the local core's live frames.
   const paneHost = w.panes ? createMinionPaneHost({ panes: w.panes, core: w.port, agent, desktop: w.desktop ?? nodeDesktop, machine: () => os.hostname() }) : null;
+  // D92: ONE node id for the page's pane list and for the frames the page's canvas gets. It is remembered once fleet.status has
+  // said it: a fleet.status that fails while the core link is down no longer turns the id into "local" (the list said "local" while
+  // the frames carried the real id, so the page's stream matched nothing and stayed empty).
+  let localId = "local";
   const nodeId = async (): Promise<string> => {
     const st = await w.port.call<{ node_id?: string }>("fleet.status", {}).catch(() => ({}) as { node_id?: string });
-    return st.node_id || "local";
+    if (st.node_id) localId = st.node_id;
+    return localId;
   };
   // Frames come from the local pane controller: a minion core does not allow live.subscribe(frame) and never loops a
   // watch to itself (card t_c814f8a1). The socket bridge stays for a controller that cannot do it.
-  let localId = "local";
-  const canvasCore = w.canvasCore ?? (w.panes?.canvasBridge ? (localId = await nodeId(), w.panes.canvasBridge(() => localId)) : w.coreEndpoint ? new SocketCoreBridge(w.coreEndpoint) : null);
-  const canvas = paneHost && canvasCore ? createCanvasRoutes({ core: canvasCore, configDir: w.configDir }) : null;
+  const canvasCore = w.canvasCore ?? (w.panes?.canvasBridge ? (await nodeId(), w.panes.canvasBridge(() => localId)) : w.coreEndpoint ? new SocketCoreBridge(w.coreEndpoint) : null);
+  const canvas = paneHost && canvasCore ? createCanvasRoutes({ core: canvasCore, configDir: w.configDir, singleNode: true }) : null;
   const endpoint = w.coreEndpoint ?? process.env.TRELLIS_CORE_SOCKET?.trim() ?? "";
   const modelsGet: ModelsGet | null = w.modelsGet ?? (endpoint ? egressModelsGet(endpoint) : null);
   const models = createModelsCatalog({
@@ -818,7 +822,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
     },
   };
   // R38: this machine's agent tool calls (ledger.read), Approve/Deny through the same ChatApprovals.decide as Agent Chat
-  void nodeId().then((id) => { localId = id; }).catch(() => {});
+  void nodeId().catch(() => {});
   const toolFeed = createToolFeed({
     read: (p) => Promise.resolve(w.port.call("ledger.read", p)) as never,
     ...(w.control ? { decide: (id: string, d: "approve" | "deny") => w.control!.approvals.decide(id, d) } : {}),
