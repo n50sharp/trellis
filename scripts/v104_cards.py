@@ -78,20 +78,25 @@ CARDS = [
   test="send once, poll 3x -> exactly one agent line; POST reply id == history id; side panel shows time-out from deadline",
   out="polling rate and Close app (card pageui); any change on effibit01 or ryzen."),
  dict(key="pageui", who="t3-agy", pts=3, after=["chat"],
-  title="D86 D88 (Kheira v1.0.4): pages poll lightly again; Close app for add-on tabs on minion and overlord pages",
+  title="D86 D88 D91 (Kheira v1.0.4): pages poll lightly; Close app for add-on tabs; no dead pane in the picker",
   owns=[f"{S}/operate.mjs", f"{S}/minion-operate.mjs", f"{S}/learn.mjs", f"{S}/live-feed.mjs", f"{S}/canvas-slots.mjs", f"{S}/*.test.mjs",
         f"{P}/mission/src/ui/**", f"{P}/mission/src/canvasstate/**", UX, LEARN],
   accept=MTEST,
   steps=["Why (the owner, 4 Dec): 'close app button missing for minion kheira when using the browser extension to attach the apps' (also "
          "for an installed Edge app). The test measured 2.5 requests/s on effibit01's page and 3.4/s on the overlord page (D51 brought it "
-         "to ~1.4/s; D75 added Watch/Learn polls every 1-2 s). " + EFF + " " + ROW.format(ids="D86|D88|D51|D75") + " Find code with Trail: "
+         "to ~1.4/s; D75 added Watch/Learn polls every 1-2 s). " + EFF + " " + ROW.format(ids="D86|D88|D91|D51|D75") + " Find code with Trail: "
          "trail ask 'pane close button canvas picker', trail ask 'learn status poll interval'.",
          "Fix: (a) a tab attached by the add-on (source browser_ext) shows Close app on the minion page and on the overlord for that minion; "
          "it detaches the tab from Kheira (the tab stays open in Edge) and says so. (b) total polling per open page back under 1.5 "
-         "requests/s: Watch/Learn status only while a session is running or starting, otherwise every 15 s; no poll while the page is hidden.",
+         "requests/s: Watch/Learn status only while a session is running or starting, otherwise every 15 s; no poll while the page is hidden. "
+         "(c) D91 (the owner, 4 Dec, picture of the overlord Operation page, mission testrun 13 [done]): the Main Canvas picker lists "
+         "'m-01M8VC4BHN8R3EZQ8Y1HB6306J steps ...' that he cannot select or close. It comes from the finished mission's kanban card, which "
+         "still carries pane_id p-01M8VCE0H4H3NA8PAM37Y0RD3D (closed long ago; canvas-state has no such pane). Fix: board panes that are not "
+         "live (not in the machine's pane list / canvas-state) are not listed in the pickers, or are listed greyed as 'closed' with a Remove "
+         "that hides them; never a dead entry that does nothing.",
          "Tests first with a fake API: add-on tab row has Close app -> detach call; idle page request count over 60 s < 90. Screenshots at "
          "1440x900 under docs/ux/v104/. " + BRIDGE + " Run the unit tests in a subagent as your brief says."],
-  test="add-on tab shows Close app and calls detach; idle page under 1.5 req/s; hidden page makes no learn polls",
+  test="add-on tab shows Close app and calls detach; idle page under 1.5 req/s; hidden page makes no learn polls; a done mission card whose pane is gone adds no picker entry",
   out="chat (card chat); the detach route on the node if missing: use the existing pane close route; any change on effibit01 or ryzen."),
  dict(key="learnrun", who="t3-claude", pts=5, after=[],
   title="D86 R110 D89 (Kheira v1.0.4): skills fail plainly when a button is gone; explore covers features; add-on Watch/Learn",
