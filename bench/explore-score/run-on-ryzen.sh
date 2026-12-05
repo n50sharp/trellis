@@ -6,6 +6,9 @@
 # Last line: EXPLORE_SCORE covers=X working=Y   (or: EXPLORE_SCORE failed: <why>).
 # --save keeps the result as bench/explore-score/results/<date>-<commit>.json.  --dry-run prints the plan and touches nothing.
 set -u
+# Cheng 5 Dec: copies to Ryzen cost CPU on this box; the whole run (pack, copy, wait) runs capped in heavy.slice
+if ! grep -q heavy.slice /proc/self/cgroup && [ -z "${RT_CAPPED:-}" ]; then
+  RT_CAPPED=1 exec systemd-run --user --scope -q --slice=heavy.slice -E RT_CAPPED=1 -- bash "$0" "$@"; fi
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 MIN=15; GEV=/home/ngom/fleet-workspaces/gods-eye-view/src; SAVE=0; DRY=0
