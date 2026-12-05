@@ -13,6 +13,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { formatCoverageReport, type SeedCoverageItem } from "./coverage.ts";
 
 export type SeedKind = "read" | "change";
 export type SeedSource = "tool" | "api" | "global" | "script" | "address" | "route" | "storage";
@@ -48,6 +49,8 @@ export interface SeedList {
   origin: string;
   taken_at: string;
   items: SeedItem[];
+  /** R121: coverage from the latest explore run for this app. */
+  coverage?: SeedCoverageItem[];
   /** Plain-words notes about what was left out or cut (size, time, other sites, private names). */
   notes: string[];
   looked: { scripts: number; tool_lists: number };
@@ -569,6 +572,7 @@ export function seedText(list: SeedList, max = 40): string {
   const parts = [`${head} I found ${list.items.length} thing${list.items.length === 1 ? "" : "s"} it may be able to do (${reads.length} that only look, ${changes.length} that change something).`];
   if (reads.length > 0) parts.push(`Look only:\n${shown(reads, rShown)}${reads.length > rShown ? `\n…and ${reads.length - rShown} more.` : ""}`);
   if (changes.length > 0) parts.push(`Change something (never done without your approval):\n${shown(changes, cShown)}${changes.length > cShown ? `\n…and ${changes.length - cShown} more.` : ""}`);
+  if (list.coverage && list.coverage.length > 0) parts.push(formatCoverageReport(list.coverage, list.items));
   if (list.notes.length > 0) parts.push(list.notes.join(" "));
   return parts.join("\n\n");
 }

@@ -11,6 +11,7 @@
 
 import { exploreMark } from "../../../agent-runtime/src/types.ts";
 import { looksLikeAddress } from "../learn/app_name.ts";
+import { applyTestRunsToCoverage, formatCoverageReport } from "../learn/coverage.ts";
 import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, skippedMessage, type SweepResult } from "../learn/explore.ts";
 
 /** The minutes asked for; default 15, at most 30 (R110b: the same limits as every explore path, learn/explore.ts exploreLimitMs). */
@@ -312,6 +313,10 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
     lines.push(left ? `${left} Ask me to explore again to cover them.` : "I went through every clickable feature I found; nothing skipped.");
   }
   if (tests && tests.length > 0) lines.push(testsMessage(tests));
+  if (sweep?.coverage && sweep.coverage.length > 0) {
+    const covText = formatCoverageReport(applyTestRunsToCoverage(sweep.coverage, tests ?? [], end.saved));
+    if (covText) lines.push(covText);
+  }
   if (end.ops) {
     if (end.ops.kept.length > 0) {
       const n = end.ops.kept.length;

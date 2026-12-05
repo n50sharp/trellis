@@ -12,6 +12,7 @@ import { secretField, secretText } from "./redact.ts";
 import { elementAt, type RecInputEvent } from "./recorder.ts";
 import { findItemLists, itemRefs, type ItemList } from "./items.ts";
 import { isRiskyByVerbAndObject } from "./risk.ts";
+import type { SeedCoverageItem } from "./coverage.ts";
 import type { PaneView } from "./types.ts";
 
 /** The longest an exploring session runs when the agent does not say: 15 minutes (R110: 10 was too short to cover an app's features). */
@@ -325,6 +326,8 @@ export interface SweepResult {
   saved: string[];
   skipped: SweepSkip[];
   timeUp: boolean;
+  /** R121: coverage of each seed ability (covered, failed with why, not reached). */
+  coverage?: SeedCoverageItem[];
   /** Set (in plain words) when the sweep could not run at all, for example the session had already ended: then nothing was gone through. */
   notRun?: string;
   /** The plain last message for the owner: how many skills were saved, and what was skipped and why. */

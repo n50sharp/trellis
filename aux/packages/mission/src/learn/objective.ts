@@ -8,6 +8,7 @@
 // The D96 test run (service.verify -> replay.ts) confirms the done-check on the page, so "working" means the objective was reached.
 // Generic by rule: nothing here names an app. Wiring: aux-node/src/wire_learn.ts (explore sweep); the check lives in LearnGoal (types.ts).
 
+import { classifyNotReached, looksSelectionDependent, sortCoverageMostUsefulFirst, type SeedCoverageItem } from "./coverage.ts";
 import { isDriftingKey } from "./direct.ts";
 import { skippedMessage, sweepMessage, type ExploreView, type Feature, type FeatureList, type SweepResult, type SweepSkip, type SweepSurface } from "./explore.ts";
 import { featureSkillName } from "./explore.ts";
@@ -305,6 +306,16 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   const updated: string[] = [];
   const viaTool: Array<{ name: string; words: string }> = [];
   const skipped: SweepSkip[] = [];
+  const coverage: SeedCoverageItem[] = [];
+  const cardSavedStart = (): number => saved.length + updated.length;
+  const recordMiss = (item: SeedItem, skillName: string | undefined, rawWhy: string, forceNotReached?: string): void => {
+    const nr = forceNotReached ?? classifyNotReached(rawWhy);
+    if (nr) {
+      coverage.push({ name: item.name, ...(skillName ? { skillName } : {}), kind: item.kind, status: "not_reached", notReached: nr, why: rawWhy });
+    } else {
+      coverage.push({ name: item.name, ...(skillName ? { skillName } : {}), kind: item.kind, status: "failed", why: rawWhy });
+    }
+  };
   let timeUp = false;
   const over = (): boolean => {
     if (o.now() - t0 >= o.limitMs) timeUp = true;
@@ -362,23 +373,28 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     const obj = seedObjectiveName(item);
     if ("skip" in obj) {
       skipped.push({ name: item.name, why: obj.skip });
+      coverage.push({ name: item.name, kind: item.kind, status: "not_reached", notReached: obj.skip, why: obj.skip });
       continue;
     }
     const name = obj.name;
     if (over()) {
       skipped.push({ name, why: "the time was up" });
+      coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: "time ran out", why: "the time was up" });
       continue;
     }
     const vague = vagueTitle(name);
     if (vague) {
       skipped.push({ name, why: vague });
+      coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "failed", why: vague });
       continue;
     }
     let toolNote = "";
+    let toolWhy = "";
     try {
       // R116: the app's own tool is the first way (tool > address > clicks). A read is tried once; a change is saved untested and asks at a run.
       if (item.tool && s.tool) {
         const t = await s.tool(item).catch(() => undefined);
+        if (t?.why) toolWhy = t.why;
         if (t?.way) {
           const fields = t.data !== undefined ? dataFields(t.data) : [];
           if (item.kind === "read" && fields.length === 0) {
@@ -388,8 +404,13 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
           const way: ToolWay = fields.length > 0 ? { ...t.way, fields } : t.way;
           await s.drop?.().catch(() => undefined);
           const bad = await save(name, { objective: name, ...(item.kind === "read" ? { check: { kind: "data", op: name, fields } as DoneCheck } : {}), tool: way });
-          if (bad) skipped.push({ name, why: bad.skip });
-          else viaTool.push({ name, words: toolWords(way) });
+          if (bad) {
+            skipped.push({ name, why: bad.skip });
+            recordMiss(item, name, bad.skip);
+          } else {
+            viaTool.push({ name, words: toolWords(way) });
+            coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "covered", via: "tool" });
+          }
           continue;
           }
         }
@@ -398,7 +419,9 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
           // the control that names it is marked done too, so the later pass over the visible features never presses it
           const ctl = pending().map((f) => ({ f, n: overlap(item, f) })).filter((x) => x.n > 0).sort((x, y) => y.n - x.n)[0]?.f;
           if (ctl) o.features.markDone(ctl);
-          skipped.push({ name, why: t?.why ? `it would change something and ${t.why}` : "it would change something, so it needs your approval" });
+          const why = t?.why ? `it would change something and ${t.why}` : "it would change something, so it needs your approval";
+          skipped.push({ name, why });
+          recordMiss(item, name, why, classifyNotReached(t?.why ?? "") ?? "refused by the guard");
           continue;
         }
       }
@@ -407,12 +430,19 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
         const r = await s.read(item).catch(() => undefined);
         const fields = r ? dataFields(r.data) : [];
         if (r && fields.length === 0) {
-          skipped.push({ name, why: "I called it read-only and nothing came back" });
+          const why = "I called it read-only and nothing came back";
+          skipped.push({ name, why });
+          recordMiss(item, name, why);
           continue;
         }
         if (r) {
           const bad = await save(name, { objective: name, check: { kind: "data", op: name, fields } });
-          if (bad) skipped.push({ name, why: bad.skip });
+          if (bad) {
+            skipped.push({ name, why: bad.skip });
+            recordMiss(item, name, bad.skip);
+          } else {
+            coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "covered", via: "read" });
+          }
           continue;
         }
       }
@@ -422,14 +452,37 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
         .filter((x) => x.n > 0)
         .sort((x, y) => y.n - x.n)[0]?.f;
       if (!match) {
-        skipped.push({ name, why: item.kind === "change" ? "it would change something, so it needs your approval, and I found no safe control on the screen for it" : `${toolNote}I found no control on the screen that reaches it${toolNote ? "" : ", and no way to ask the app for it directly"}` });
+        const toolNr = toolWhy ? classifyNotReached(toolWhy) : undefined;
+        if (toolNr) {
+          skipped.push({ name, why: toolWhy });
+          coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: toolNr, why: toolWhy });
+        } else if (item.kind === "change") {
+          const why = "it would change something, so it needs your approval, and I found no safe control on the screen for it";
+          skipped.push({ name, why });
+          coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: "refused by the guard", why });
+        } else if (looksSelectionDependent(item)) {
+          const why = "needs a selection: no control on the main screen, it may appear after selecting an item";
+          skipped.push({ name, why });
+          coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: "needs a selection", why });
+        } else {
+          const why = `${toolNote}I found no control on the screen that reaches it${toolNote ? "" : ", and no way to ask the app for it directly"}`;
+          skipped.push({ name, why });
+          recordMiss(item, name, why);
+        }
         continue;
       }
       o.features.markDone(match);
       const bad = await press(match, name, addressKeyOf(item));
-      if (bad) skipped.push({ name, why: bad.skip });
+      if (bad) {
+        skipped.push({ name, why: bad.skip });
+        recordMiss(item, name, bad.skip);
+      } else {
+        coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "covered", via: "screen" });
+      }
     } catch (e) {
-      skipped.push({ name, why: (e as Error)?.message ?? String(e) });
+      const why = (e as Error)?.message ?? String(e);
+      skipped.push({ name, why });
+      recordMiss(item, name, why);
     }
   }
 
@@ -455,12 +508,29 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   for (const f of pending()) skipped.push({ name: f.name, why: "the time was up" });
 
   // 3. R119: past a selection: the buttons that only show on a selected item's card, reached by picking an item from the app's own lists
+  const beforeCards = cardSavedStart();
   await exploreItemCards(o, { over, save, skipped, onTimeUp: (n) => skipped.push({ name: n, why: "the time was up" }) });
+  const cardSaved = [...saved, ...updated].slice(beforeCards);
+  if (cardSaved.length > 0) {
+    for (const c of coverage) {
+      if (c.status === "covered") continue;
+      const seedItem = seedItems.find((si) => si.name === c.name);
+      if (!seedItem) continue;
+      const matchedCard = cardSaved.find((cs) => overlap(seedItem, { name: cs, role: "button", ref: "", url: "" }) > 0);
+      if (matchedCard) {
+        c.status = "covered";
+        c.skillName = matchedCard;
+        c.via = "screen";
+        delete c.why;
+        delete c.notReached;
+      }
+    }
+  }
 
   const head = objectiveMessage(saved, updated);
   const tail = skipped.length === 0 ? "I went through every objective I found; nothing skipped." : `${skippedMessage(skipped, timeUp)} Ask me to explore again to cover them.`;
   const toolLine = viaTool.length === 0 ? "" : ` ${viaTool.length === 1 ? "One skill uses" : `${viaTool.length} skills use`} the app's own tools, not clicks: ${viaTool.map((v) => `${v.name} (${v.words.replace(/^uses the app's own tools? /, "")})`).join("; ")}.`;
-  return { saved, updated, viaTool, skipped, timeUp, message: `${head}${toolLine} ${tail}` };
+  return { saved, updated, viaTool, skipped, timeUp, coverage: sortCoverageMostUsefulFirst(coverage, seedItems), message: `${head}${toolLine} ${tail}` };
 }
 
 const MAX_LISTS = 4;

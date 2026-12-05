@@ -61,6 +61,7 @@ import {
   type SkillTest,
   type StoredSkill,
 } from "../../mission/src/learn/index.ts";
+import { applyTestRunsToCoverage } from "../../mission/src/learn/coverage.ts";
 import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedPromptLine, seedText, type SeedList } from "../../mission/src/learn/seed.ts";
 import { cdpSeedProbe, cdpToolFetch, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
 import { toolClient, tryTool, type ToolClient, type ToolFetch } from "../../mission/src/learn/tool_way.ts";
@@ -1404,6 +1405,18 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   // page that cannot be read never stops exploring. Kept in memory for this run (even when empty, so the owner is told) and stored with the app.
   const seedStore = seedFileStore(path.join(stateDir, "learn-seeds"));
   const seedsNow = new Map<string, SeedList>();
+  const sessionOrigin = new Map<string, string>();
+  const saveSeedCoverage = (origin: string, coverage: NonNullable<SeedList["coverage"]>): void => {
+    const cur = seedsNow.get(origin) ?? seedStore.load(origin);
+    if (!cur) return;
+    const next: SeedList = { ...cur, coverage };
+    seedsNow.set(origin, next);
+    try {
+      seedStore.save(next);
+    } catch {
+      // best effort
+    }
+  };
   const readShippedApp = async (paneId: string, isExt: boolean, origin: string, pageUrl: string): Promise<SeedList | undefined> => {
     try {
       const pane = isExt ? undefined : ctl.get(paneId);
@@ -1598,7 +1611,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           // best effort
         }
       };
-      return exploreObjectives({ seed: seedsNow.get(w.app.origin) ?? seedStore.load(w.app.origin), features: w.features, surface: objectives, limitMs, now });
+      sessionOrigin.set(sessionId, w.app.origin);
+      const seed = seedsNow.get(w.app.origin) ?? seedStore.load(w.app.origin);
+      const res = await exploreObjectives({ seed, features: w.features, surface: objectives, limitMs, now });
+      if (res.coverage && res.coverage.length > 0) saveSeedCoverage(w.app.origin, res.coverage);
+      return res;
     },
     status(sessionId) {
       const w = [...watches.values()].find((x) => x.sessionId === sessionId);
@@ -1648,6 +1665,13 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         }
         const t = await service.verify(sk.id, paneId, { limitMs: Math.max(1, left) }).catch((e: unknown) => ({ status: "untested" as const, reason: `the test run could not start (${(e as Error)?.message ?? String(e)})` }));
         out.push(row(t));
+      }
+      const origin = sessionOrigin.get(sessionId);
+      if (origin) {
+        const cur = seedsNow.get(origin) ?? seedStore.load(origin);
+        if (cur?.coverage && cur.coverage.length > 0) {
+          saveSeedCoverage(origin, applyTestRunsToCoverage(cur.coverage, out, saved));
+        }
       }
       return out;
     },
