@@ -1,0 +1,178 @@
+#!/usr/bin/env node
+// D108b (Kheira v1.0.7): run Kheira's own exploring pass against a running app, in Kheira's own headless browser, and score what it saved.
+//   node run-explore.mjs --url http://127.0.0.1:4173/ --minutes 15 --out /tmp/run [--chrome PATH] [--commit SHA]
+// What runs is the product's own code, not a copy: the seed list read (collectSeed), then exploreObjectives (one objective per feature,
+// the same pass the explore session runs after the agent's turn), saving through the real LearnService, then one test run per skill
+// (LearnService.verify). No model, no tokens: the agent's free-roam turn is not part of this bench (it needs a model).
+// This bench imports from aux/; nothing in aux/ imports or names this folder (test/no-product-import.test.mjs).
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { exploreScoreLine, fileSkillStore, findBrowser, parseArgs, scorerSkill } from "./explore-lib.mjs";
+import { scoreSkills } from "./score-lib.mjs";
+import { readFileSync } from "node:fs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const opts = parseArgs(process.argv.slice(2));
+const auxRoot = resolve(opts.aux ?? join(here, "../../aux/packages"));
+const imp = (rel) => import(pathToFileURL(join(auxRoot, rel)).href);
+const log = (m) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const chrome = findBrowser(opts.chrome);
+if (!chrome) {
+  console.log("EXPLORE_SCORE failed: no Chrome found (set CHROME=/path/to/chrome)");
+  process.exit(3);
+}
+
+const { CdpClient } = await imp("pane/src/driver/cdp.ts");
+const { PaneDriver } = await imp("pane/src/driver/actions.ts");
+const { cdpSeedProbe } = await imp("pane/src/driver/seed_probe.ts");
+const { collectSeed } = await imp("mission/src/learn/seed.ts");
+const { exploreObjectives } = await imp("mission/src/learn/objective.ts");
+const { FeatureList, agentEvents, exploreCheck } = await imp("mission/src/learn/explore.ts");
+const { LearnService } = await imp("mission/src/learn/service.ts");
+const { learnPanePort } = await imp("aux-node/src/wire_learn.ts");
+
+mkdirSync(opts.out, { recursive: true });
+const profile = mkdtempSync(join(tmpdir(), "explore-score-"));
+const child = spawn(
+  chrome,
+  ["--headless", "--no-sandbox", "--disable-gpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--no-first-run", `--user-data-dir=${profile}`, "--window-size=1440,900", "--remote-debugging-pipe", "about:blank"],
+  { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"] },
+);
+let client;
+const finish = async (code) => {
+  try {
+    client?.close();
+  } catch {
+    // closing
+  }
+  child.kill("SIGKILL");
+  rmSync(profile, { recursive: true, force: true });
+  process.exit(code);
+};
+process.on("SIGTERM", () => void finish(143));
+
+try {
+  client = new CdpClient({ readable: child.stdio[4], writable: child.stdio[3] }, { defaultTimeoutMs: 20_000 });
+  const created = await client.send("Target.createTarget", { url: "about:blank" });
+  const attached = await client.send("Target.attachToTarget", { targetId: created.targetId, flatten: true });
+  const page = client.session(attached.sessionId);
+  for (const m of ["Page.enable", "DOM.enable", "Accessibility.enable", "Runtime.enable"]) await page.send(m);
+  await client.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => undefined);
+  const paneId = "p-bench";
+  const driver = new PaneDriver({ cdp: page, paneId, leaseId: "lease-bench", currentUrl: "about:blank" });
+  const origin = new URL(opts.url).origin;
+
+  // the page's own look at itself; each look feeds the feature list, as the explore session's hook does
+  const features = new FeatureList(origin);
+  const snap = async () => driver.snapshot();
+  const look = async () => {
+    const v = await snap();
+    features.add(v);
+    return v;
+  };
+  let refused = 0;
+  // like the explore session's hook on the pane's act: look first, refuse unsafe acts, stay on the app's site, record what ran as steps
+  let service;
+  let sessionId = "";
+  const rawAct = async (request) => {
+    const r = await driver.act(request, { intent: "explore every feature" });
+    return { ok: r?.ok === true, summary: r?.ok === true ? "done" : (r?.error?.message ?? "did not work"), ...(r?.error ? { error: r.error } : {}) };
+  };
+  const act = async (request) => {
+    let view;
+    try {
+      view = await snap();
+    } catch {
+      view = undefined;
+    }
+    if (view) features.add(view);
+    const verdict = view ? exploreCheck(request, { view, appOrigin: origin }) : { ok: false, reason: "I cannot look at the page right now, so I do not act" };
+    if (!verdict.ok) {
+      refused++;
+      return { ok: false, summary: verdict.reason };
+    }
+    const actAt = Date.now();
+    const out = await rawAct(request);
+    if (!out.ok || !view) return out;
+    const after = await snap().catch(() => undefined);
+    if (after && new URL(after.url, origin).origin !== origin) {
+      refused++;
+      await rawAct({ kind: "navigate", url: view.url.startsWith(origin) ? view.url : opts.url }).catch(() => undefined);
+      return { ok: false, summary: "that led off the app's site, so I went back" };
+    }
+    const events = agentEvents(request, view);
+    if (events.length > 0 && sessionId) await service.events(sessionId, events, actAt).catch(() => undefined);
+    return out;
+  };
+
+  // the controller the learn wiring talks to: one pane
+  let lastTitle = "";
+  const ctl = {
+    list: () => [{ pane_id: paneId, title: lastTitle, app: origin, url: opts.url }],
+    get: (id) => (id === paneId ? { app: origin, actor: { driver: { snapshot: async () => { const v = await snap(); lastTitle = v.title ?? lastTitle; return v; } }, act: async (req) => { const r = await act(req); return { ok: r.ok, summary: r.summary, ...(r.ok ? {} : { error: { code: "E_ACT", message: r.summary } }) }; } }, page } : undefined),
+  };
+  const store = fileSkillStore(join(opts.out, "skills"));
+  service = new LearnService({ panes: learnPanePort(ctl), store, settleMs: 400 });
+
+  log(`opening ${opts.url}`);
+  const nav = await driver.act({ kind: "navigate", url: opts.url });
+  if (!nav.ok) throw new Error(`could not open ${opts.url}: ${nav.error?.message ?? "navigate failed"}`);
+  await sleep(8000); // a WebGL app needs a moment to draw its first screen
+  await look();
+  log(`page title: ${lastTitle || "(none)"}`);
+
+  const seed = await collectSeed(cdpSeedProbe(page, origin), { now: Date.now });
+  log(`seed list: ${seed.items.length} items`);
+  sessionId = (await service.start({ name: "", pane_id: paneId })).id;
+
+  // the objective pass: the same save path as the explore session (an objective found again updates its skill)
+  const objectives = {
+    look,
+    act,
+    save: async (name, goal) => {
+      const r = await service.cut(sessionId, name, goal);
+      return { name: r.skill.name, updated: r.updated === true };
+    },
+    drop: () => service.drop(sessionId),
+  };
+  const limitMs = Math.round(opts.minutes * 60_000);
+  log(`exploring for ${opts.minutes} min`);
+  const t0 = Date.now();
+  const res = await exploreObjectives({ seed, features, surface: objectives, limitMs, now: Date.now });
+  log(`explore pass ended after ${Math.round((Date.now() - t0) / 1000)} s: saved ${res.saved.length}, skipped ${res.skipped.length}, time up ${res.timeUp}`);
+  await service.stop(sessionId, false).catch(() => undefined);
+
+  // one test run per saved skill
+  const all = await service.listWithData();
+  log(`saved skills: ${all.length}; one test run each`);
+  let n = 0;
+  for (const s of all) {
+    n++;
+    try {
+      const t = await service.verify(s.info.id, paneId, { limitMs: opts.testMs });
+      log(`test ${n}/${all.length} ${t.status}: ${s.info.name}`);
+    } catch (e) {
+      log(`test ${n}/${all.length} not run: ${s.info.name} (${e?.message ?? e})`);
+    }
+  }
+  const final = (await service.listWithData()).map(scorerSkill);
+  writeFileSync(join(opts.out, "skills.json"), `${JSON.stringify({ skills: final }, null, 1)}\n`);
+  const key = JSON.parse(readFileSync(join(here, "answer-key.json"), "utf8"));
+  const score = scoreSkills(final, key);
+  const result = {
+    ...score,
+    run: { url: opts.url, minutes: opts.minutes, commit: opts.commit ?? "", label: opts.label ?? "", seedItems: seed.items.length, saved: res.saved.length, updatedSkills: res.updated.length, skipped: res.skipped.length, refusedActs: refused, timeUp: res.timeUp, message: res.message ?? "", coverage: res.coverage ?? [], notWired: ["app tool calls (tool, read)", "the agent's free-roam turn"] },
+  };
+  writeFileSync(join(opts.out, "result.json"), `${JSON.stringify(result, null, 1)}\n`);
+  log(score.line);
+  console.log(exploreScoreLine(score));
+  await finish(0);
+} catch (e) {
+  console.log(`EXPLORE_SCORE failed: ${String(e?.message ?? e).split("\n")[0]}`);
+  await finish(1);
+}

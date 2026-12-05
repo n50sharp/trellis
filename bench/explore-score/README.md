@@ -1,0 +1,28 @@
+# Exploring score (D108b, Kheira v1.0.7)
+
+Question it answers: when Kheira explores a real app on its own, how much of what the app can do does it find, and does what it saved work?
+
+- **App**: a copy of God's Eye View (`/home/ngom/fleet-workspaces/gods-eye-view/src`), served on Ryzen's WSL at `127.0.0.1:42003`.
+- **What runs**: Kheira's own exploring pass (the seed list read, then one objective per feature: `collectSeed` + `exploreObjectives`, saved through the real `LearnService`) in Kheira's own headless browser, for 15 minutes by default, then one test run per saved skill. No model, no tokens.
+- **Answer key**: `answer-key.json`, the 44 abilities of `docs/66-gods-eye-view-objectives.md`.
+- **Score**: `score.mjs` places each saved skill under at most one ability and prints `covers X of 44, Y working, Z duplicates, W misfiled`, then the JSON.
+  - *covers*: abilities with at least one skill. A skill that clearly names a second, different ability in other words ("visual presets **and** map source") also covers that one, but is a duplicate only under its first.
+  - *working*: covered abilities with a skill whose test run said working.
+  - *duplicates*: abilities that hold more than one skill (groups). `duplicateExtras` in the JSON is the number of extra skills.
+  - *misfiled*: skills filed under an address (`127.0.0.1:42003`) instead of the app's name.
+  - The 24 skills of doc 67 give `covers 15 of 44, 1 working, 8 duplicates, 3 misfiled` (test: `test/score.test.mjs`).
+
+## Run
+
+```
+bash run-on-ryzen.sh [--minutes 15] [--save]     # copies, runs on Ryzen, ends with: EXPLORE_SCORE covers=X working=Y
+bash run-on-ryzen.sh --dry-run                    # prints the plan, touches nothing
+node score.mjs some-skills.json                   # score any saved skill list
+cd bench/explore-score && nice -n 19 node --test  # the tests (local, small)
+```
+
+`--save` keeps the result as `results/<date>-<commit>.json`. Progress lines go to `~/trellis-demo/ryzen-tests-live.log`.
+
+## Not covered
+
+The agent's own free-roam turn (needs a model) and the app's own tool calls (`tool`, `read` of the objective pass) are not wired in this bench, so it measures the floor Kheira's own pass reaches on its own. The product never reads this folder; a test fails if anything under `aux/` names it.

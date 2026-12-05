@@ -1,0 +1,296 @@
+{
+ "skills": [
+  {
+   "id": "learned-127-0-0-1-42003-enable-a-live-data-layer-like-live-fligh",
+   "title": "127.0.0.1:42003: Enable a live data layer like Live Flights",
+   "name": "Enable a live data layer like Live Flights",
+   "app": {
+    "name": "127.0.0.1:42003",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 3,
+   "read_ops": [],
+   "updated_at": "2026-12-03T08:57:13.573Z"
+  },
+  {
+   "id": "learned-127-0-0-1-42003-look-around",
+   "title": "127.0.0.1:42003: Look around",
+   "name": "Look around",
+   "app": {
+    "name": "127.0.0.1:42003",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 3,
+   "read_ops": [],
+   "updated_at": "2026-12-03T09:06:19.103Z"
+  },
+  {
+   "id": "learned-127-0-0-1-42003-start-gev-from-first-launch",
+   "title": "127.0.0.1:42003: Start GEV from first launch",
+   "name": "Start GEV from first launch",
+   "app": {
+    "name": "127.0.0.1:42003",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 3,
+   "read_ops": [],
+   "updated_at": "2026-12-03T08:51:55.649Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-adjust-visual-presets-and-map-source-visu",
+   "title": "God's Eye View: Adjust visual presets and map source (VISUAL)",
+   "name": "Adjust visual presets and map source (VISUAL)",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 1,
+   "read_ops": [],
+   "updated_at": "2026-12-04T00:26:14.306Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-browse-and-play-gev-stories",
+   "title": "God's Eye View: Browse and play GEV stories",
+   "name": "Browse and play GEV stories",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 2,
+   "read_ops": [],
+   "updated_at": "2026-12-04T01:36:56.580Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-browse-and-toggle-data-layers",
+   "title": "God's Eye View: Browse and toggle data layers",
+   "name": "Browse and toggle data layers",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 2,
+   "read_ops": [],
+   "updated_at": "2026-12-04T01:36:03.953Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-browse-the-data-library",
+   "title": "God's Eye View: Browse the data library",
+   "name": "Browse the data library",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 2,
+   "read_ops": [],
+   "updated_at": "2026-12-04T13:08:47.155Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-build-and-edit-a-scene-story",
+   "title": "God's Eye View: Build and edit a scene story",
+   "name": "Build and edit a scene story",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 1,
+   "read_ops": [],
+   "updated_at": "2026-12-04T01:33:07.544Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-change-visual-presets-and-map-source",
+   "title": "God's Eye View: Change visual presets and map source",
+   "name": "Change visual presets and map source",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 1,
+   "read_ops": [],
+   "updated_at": "2026-12-04T01:33:16.261Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-draw-shapes-and-pins-on-the-globe",
+   "title": "God's Eye View: Draw shapes and pins on the globe",
+   "name": "Draw shapes and pins on the globe",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 2,
+   "read_ops": [],
+   "updated_at": "2026-12-04T01:33:00.102Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-draw-shapes-and-pins-on-the-map",
+   "title": "God's Eye View: Draw shapes and pins on the map",
+   "name": "Draw shapes and pins on the map",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 2,
+   "read_ops": [],
+   "updated_at": "2026-12-04T00:25:44.069Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-get-directions-between-two-points",
+   "title": "God's Eye View: Get directions between two points",
+   "name": "Get directions between two points",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 4,
+   "read_ops": [],
+   "updated_at": "2026-12-04T13:06:44.626Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-login-to-god-eye-view",
+   "title": "God's Eye View: Move Pass God Eye View Welcome page",
+   "name": "Move Pass God Eye View Welcome page",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 3,
+   "read_ops": [],
+   "updated_at": "2026-12-04T00:17:21.031Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-open-the-scene-and-story-editor-authoring",
+   "title": "God's Eye View: Open the scene and story editor (AUTHORING)",
+   "name": "Open the scene and story editor (AUTHORING)",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 3,
+   "read_ops": [],
+   "updated_at": "2026-12-04T00:26:08.345Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-open-the-stories-library",
+   "title": "God's Eye View: Open the stories library",
+   "name": "Open the stories library",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 3,
+   "read_ops": [],
+   "updated_at": "2026-12-04T13:07:43.206Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-search-and-fly-to-a-place",
+   "title": "God's Eye View: Search and fly to a place",
+   "name": "Search and fly to a place",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 4,
+   "read_ops": [],
+   "updated_at": "2026-12-04T01:35:43.182Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-search-for-a-place-and-fly-to-it",
+   "title": "God's Eye View: Search for a place and fly to it",
+   "name": "Search for a place and fly to it",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 3,
+   "read_ops": [],
+   "updated_at": "2026-12-04T00:25:36.340Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-search-nearby-contact-sites",
+   "title": "God's Eye View: Search nearby contact sites",
+   "name": "Search nearby contact sites",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 2,
+   "read_ops": [],
+   "updated_at": "2026-12-04T13:08:11.971Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-search-what-is-in-the-current-view-contex",
+   "title": "God's Eye View: Search what is in the current view (CONTEXT)",
+   "name": "Search what is in the current view (CONTEXT)",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 3,
+   "read_ops": [],
+   "updated_at": "2026-12-04T00:30:34.148Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-search-what-is-in-view",
+   "title": "God's Eye View: Search what is in view",
+   "name": "Search what is in view",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 1,
+   "read_ops": [],
+   "updated_at": "2026-12-04T01:35:55.349Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-show-osm-places-layer",
+   "title": "God's Eye View: Show OSM places layer",
+   "name": "Show OSM places layer",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 2,
+   "read_ops": [],
+   "updated_at": "2026-12-04T13:07:08.357Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-turn-on-live-flight",
+   "title": "God's Eye View: Turn on live flight",
+   "name": "Turn on live flight",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 4,
+   "read_ops": [],
+   "updated_at": "2026-12-01T05:22:13.217Z",
+   "test": {
+    "status": "working",
+    "reason": "A10: tested working by the owner (A10)"
+   }
+  },
+  {
+   "id": "learned-god-s-eye-view-turn-on-off-satellites",
+   "title": "God's Eye View: Turn on/off Satellites",
+   "name": "Turn on/off Satellites",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 5,
+   "read_ops": [],
+   "updated_at": "2026-12-01T05:24:27.157Z"
+  },
+  {
+   "id": "learned-god-s-eye-view-use-a-tracked-contact-card",
+   "title": "God's Eye View: Use a tracked contact card",
+   "name": "Use a tracked contact card",
+   "app": {
+    "name": "God's Eye View",
+    "origin": "http://127.0.0.1:42003"
+   },
+   "steps": 2,
+   "read_ops": [],
+   "updated_at": "2026-12-04T13:09:13.236Z"
+  }
+ ]
+}

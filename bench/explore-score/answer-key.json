@@ -1,0 +1,693 @@
+{
+ "app": "God's Eye View",
+ "source": "docs/66-gods-eye-view-objectives.md",
+ "note": "words are phrases of plain words (lower case; a trailing s is ignored). A skill matches an ability when its name, objective or done-check holds one of them. done = what a reader can see when the ability works.",
+ "abilities": [
+  {
+   "id": "C1",
+   "name": "Go to a place",
+   "words": [
+    "go to",
+    "fly to",
+    "fly",
+    "place name",
+    "airport",
+    "travel to",
+    "coordinates",
+    "go to place"
+   ],
+   "done": [
+    "address: lat and lon change",
+    "the place name shows on screen"
+   ]
+  },
+  {
+   "id": "C2",
+   "name": "Zoom in or out, back to the whole globe",
+   "words": [
+    "zoom",
+    "whole globe",
+    "full globe",
+    "reset view",
+    "altitude",
+    "back to globe",
+    "zoom out"
+   ],
+   "done": [
+    "address: alt changes"
+   ]
+  },
+  {
+   "id": "C3",
+   "name": "Turn, tilt and orbit the camera",
+   "words": [
+    "tilt",
+    "orbit",
+    "rotate",
+    "heading",
+    "pitch",
+    "turn camera",
+    "look down",
+    "look straight"
+   ],
+   "done": [
+    "address: heading or pitch changes"
+   ]
+  },
+  {
+   "id": "C4",
+   "name": "Frame the aircraft, ships or satellites nearby",
+   "words": [
+    "frame",
+    "overhead",
+    "planes overhead",
+    "fit in view",
+    "frame nearby"
+   ],
+   "done": [
+    "the camera moves"
+   ]
+  },
+  {
+   "id": "C5",
+   "name": "Go back in time and replay",
+   "words": [
+    "replay",
+    "time travel",
+    "back in time",
+    "history",
+    "timeline",
+    "hours ago",
+    "time bar"
+   ],
+   "done": [
+    "the bar shows Live or a time"
+   ]
+  },
+  {
+   "id": "C6",
+   "name": "Show live flights",
+   "words": [
+    "live flight",
+    "flight",
+    "aircraft",
+    "plane",
+    "data layer",
+    "toggle",
+    "opensky",
+    "adsb"
+   ],
+   "done": [
+    "row reads Live Flights: ON",
+    "address l= has f",
+    "the OpenSky credit shows"
+   ]
+  },
+  {
+   "id": "C7",
+   "name": "Show only some flights",
+   "words": [
+    "filter flight",
+    "airline",
+    "aircraft type",
+    "only some",
+    "hide flight",
+    "airliner",
+    "flight filter"
+   ],
+   "done": [
+    "chips and the shown count change",
+    "address lo="
+   ]
+  },
+  {
+   "id": "C8",
+   "name": "Find and follow one aircraft",
+   "words": [
+    "follow",
+    "track",
+    "contact card",
+    "lock on",
+    "callsign",
+    "follow plane",
+    "follow aircraft"
+   ],
+   "done": [
+    "card shows Following",
+    "address lo=f.t.<id>"
+   ]
+  },
+  {
+   "id": "C9",
+   "name": "List and count aircraft in an area",
+   "words": [
+    "list aircraft",
+    "count aircraft",
+    "aircraft in area",
+    "climb",
+    "how many planes",
+    "climb rate",
+    "aircraft list"
+   ],
+   "done": [
+    "it returns data"
+   ]
+  },
+  {
+   "id": "C10",
+   "name": "Aircraft details: type, registration, from and to",
+   "words": [
+    "registration",
+    "aircraft detail",
+    "where from",
+    "where to",
+    "origin",
+    "destination",
+    "plane detail",
+    "aircraft type"
+   ],
+   "done": [
+    "card text shows From and To"
+   ]
+  },
+  {
+   "id": "C11",
+   "name": "An aircraft's recent path",
+   "words": [
+    "recent path",
+    "flight path",
+    "track history",
+    "trail",
+    "past path"
+   ],
+   "done": [
+    "data returned"
+   ]
+  },
+  {
+   "id": "C12",
+   "name": "Ride in the cockpit",
+   "words": [
+    "cockpit",
+    "pilot view",
+    "ride in"
+   ],
+   "done": [
+    "Cockpit view shows"
+   ]
+  },
+  {
+   "id": "C13",
+   "name": "Military flights and the military picture",
+   "words": [
+    "military",
+    "military flight",
+    "military aircraft"
+   ],
+   "done": [
+    "row label and l= change"
+   ]
+  },
+  {
+   "id": "C14",
+   "name": "Live ships (AIS)",
+   "words": [
+    "ship",
+    "vessel",
+    "ais",
+    "mmsi",
+    "marine",
+    "maritime"
+   ],
+   "done": [
+    "ships layer on"
+   ]
+  },
+  {
+   "id": "C15",
+   "name": "Satellites",
+   "words": [
+    "satellite",
+    "iss",
+    "next pass",
+    "satellite pass",
+    "orbiting"
+   ],
+   "done": [
+    "satellites layer on"
+   ]
+  },
+  {
+   "id": "C16",
+   "name": "Space missions and launches",
+   "words": [
+    "rocket launch",
+    "space launch",
+    "upcoming launch",
+    "space mission",
+    "launch schedule",
+    "rocket"
+   ],
+   "done": [
+    "launches layer on"
+   ]
+  },
+  {
+   "id": "C17",
+   "name": "Earthquakes in the last 24 hours",
+   "words": [
+    "earthquake",
+    "quake",
+    "seismic",
+    "magnitude"
+   ],
+   "done": [
+    "earthquakes layer on"
+   ]
+  },
+  {
+   "id": "C18",
+   "name": "Wildfires and fire outlines",
+   "words": [
+    "wildfire",
+    "fire",
+    "burn area",
+    "fire outline"
+   ],
+   "done": [
+    "fires layer on"
+   ]
+  },
+  {
+   "id": "C19",
+   "name": "Weather",
+   "words": [
+    "weather",
+    "rain radar",
+    "cloud",
+    "lightning",
+    "wind",
+    "cyclone",
+    "storm",
+    "air quality",
+    "forecast"
+   ],
+   "done": [
+    "weather layer on"
+   ]
+  },
+  {
+   "id": "C20",
+   "name": "Public cameras (CCTV)",
+   "words": [
+    "cctv",
+    "public camera",
+    "traffic camera",
+    "camera feed",
+    "webcam"
+   ],
+   "done": [
+    "camera picture shows"
+   ]
+  },
+  {
+   "id": "C21",
+   "name": "Licence-plate reader camera locations",
+   "words": [
+    "licence plate",
+    "license plate",
+    "alpr",
+    "plate reader"
+   ],
+   "done": [
+    "layer on"
+   ]
+  },
+  {
+   "id": "C22",
+   "name": "Infrastructure: datacenters, dams, cables, bases",
+   "words": [
+    "infrastructure",
+    "datacenter",
+    "data center",
+    "dam",
+    "undersea cable",
+    "military base",
+    "submarine cable"
+   ],
+   "done": [
+    "layer on"
+   ]
+  },
+  {
+   "id": "C23",
+   "name": "City movement: buses, trains, bike share, traffic",
+   "words": [
+    "bus",
+    "train",
+    "rail",
+    "bike share",
+    "road traffic",
+    "transit",
+    "city movement",
+    "metro"
+   ],
+   "done": [
+    "layer on"
+   ]
+  },
+  {
+   "id": "C24",
+   "name": "Radio: world internet radio, your own receiver",
+   "words": [
+    "radio",
+    "radio station",
+    "receiver",
+    "kiwisdr",
+    "listen"
+   ],
+   "done": [
+    "a station plays"
+   ]
+  },
+  {
+   "id": "C25",
+   "name": "Other layers",
+   "words": [
+    "other layer",
+    "more layer",
+    "extra layer",
+    "airspace",
+    "layer list",
+    "all layer"
+   ],
+   "done": [
+    "layer on"
+   ]
+  },
+  {
+   "id": "C26",
+   "name": "Recent satellite pictures of an area",
+   "words": [
+    "satellite picture",
+    "satellite image",
+    "imagery",
+    "recent picture",
+    "cloud free",
+    "latest image"
+   ],
+   "done": [
+    "the picture appears"
+   ]
+  },
+  {
+   "id": "C27",
+   "name": "Street-level photos",
+   "words": [
+    "street level",
+    "street view",
+    "mapillary",
+    "street photo",
+    "street picture"
+   ],
+   "done": [
+    "a photo shows"
+   ]
+  },
+  {
+   "id": "C28",
+   "name": "Search places and kinds of places",
+   "words": [
+    "search place",
+    "kinds of place",
+    "find hospital",
+    "osm place",
+    "place layer",
+    "points of interest",
+    "poi",
+    "search kind"
+   ],
+   "done": [
+    "results list shows"
+   ]
+  },
+  {
+   "id": "C29",
+   "name": "What is in view, or what is this",
+   "words": [
+    "in view",
+    "in the current view",
+    "current view",
+    "what is here",
+    "what am i looking at",
+    "context",
+    "what is this"
+   ],
+   "done": [
+    "an answer about the view shows"
+   ]
+  },
+  {
+   "id": "C30",
+   "name": "Ask counting and ranking questions",
+   "words": [
+    "count",
+    "rank",
+    "how many",
+    "fastest",
+    "highest",
+    "most",
+    "top"
+   ],
+   "done": [
+    "data returned"
+   ]
+  },
+  {
+   "id": "C31",
+   "name": "Nearby things around a selected item",
+   "words": [
+    "nearby",
+    "near me",
+    "around selected",
+    "close to",
+    "nearest"
+   ],
+   "done": [
+    "a nearby list shows"
+   ]
+  },
+  {
+   "id": "C32",
+   "name": "A short brief on an area",
+   "words": [
+    "brief",
+    "summary",
+    "situation",
+    "area brief",
+    "overview"
+   ],
+   "done": [
+    "a short brief shows"
+   ]
+  },
+  {
+   "id": "C33",
+   "name": "Directions and routes",
+   "words": [
+    "direction",
+    "route",
+    "navigate",
+    "driving",
+    "directions",
+    "walk route"
+   ],
+   "done": [
+    "a route shows with a distance"
+   ]
+  },
+  {
+   "id": "C34",
+   "name": "Draw and mark on the map",
+   "words": [
+    "draw",
+    "pin",
+    "shape",
+    "outline",
+    "mark",
+    "arrow",
+    "drawing",
+    "annotate"
+   ],
+   "done": [
+    "a shape or pin shows"
+   ]
+  },
+  {
+   "id": "C35",
+   "name": "Bring in your own map files",
+   "words": [
+    "import",
+    "own map",
+    "kml",
+    "geojson",
+    "upload",
+    "map file",
+    "gpx",
+    "shapefile"
+   ],
+   "done": [
+    "the imported layer shows"
+   ]
+  },
+  {
+   "id": "C36",
+   "name": "Watch stories and saved scenes",
+   "words": [
+    "story",
+    "play",
+    "stories library",
+    "story library",
+    "saved scene",
+    "flood story",
+    "watch story",
+    "browse stories"
+   ],
+   "done": [
+    "a story plays"
+   ]
+  },
+  {
+   "id": "C37",
+   "name": "Make scenes and stories",
+   "words": [
+    "scene",
+    "build",
+    "edit",
+    "editor",
+    "author",
+    "authoring",
+    "create story",
+    "scene editor"
+   ],
+   "done": [
+    "the editor shows a new scene"
+   ]
+  },
+  {
+   "id": "C38",
+   "name": "Visual style and overlays",
+   "words": [
+    "visual",
+    "preset",
+    "style",
+    "overlay",
+    "crt",
+    "nvg",
+    "flir",
+    "thermal",
+    "anime",
+    "noir",
+    "hud",
+    "sonar"
+   ],
+   "done": [
+    "the style label changes",
+    "address style="
+   ]
+  },
+  {
+   "id": "C39",
+   "name": "Map source",
+   "words": [
+    "map source",
+    "basemap",
+    "base map",
+    "google 3d",
+    "bing",
+    "esri",
+    "openstreetmap",
+    "imagery source"
+   ],
+   "done": [
+    "address map= changes"
+   ]
+  },
+  {
+   "id": "C40",
+   "name": "Data Library: add more sources",
+   "words": [
+    "data library",
+    "add source",
+    "data source",
+    "source library",
+    "add more source"
+   ],
+   "done": [
+    "a source is added to the list"
+   ]
+  },
+  {
+   "id": "C41",
+   "name": "Share or open an exact view",
+   "words": [
+    "share",
+    "exact view",
+    "share link",
+    "copy link",
+    "view link",
+    "permalink"
+   ],
+   "done": [
+    "a link is shown or copied"
+   ]
+  },
+  {
+   "id": "C42",
+   "name": "Talk or type to the app's own agent",
+   "words": [
+    "talk",
+    "chat",
+    "ask gev",
+    "voice",
+    "agent chat",
+    "ask agent"
+   ],
+   "done": [
+    "a reply shows"
+   ]
+  },
+  {
+   "id": "C43",
+   "name": "Outside-agent tools (MCP)",
+   "words": [
+    "mcp",
+    "tool list",
+    "outside agent",
+    "tools list",
+    "agent tool"
+   ],
+   "done": [
+    "data returned"
+   ]
+  },
+  {
+   "id": "C44",
+   "name": "First launch and settings",
+   "words": [
+    "first launch",
+    "welcome",
+    "setting",
+    "provider",
+    "api key",
+    "skip",
+    "intro",
+    "keyhole",
+    "explore manually"
+   ],
+   "done": [
+    "the welcome steps or settings show"
+   ]
+  }
+ ]
+}
