@@ -14,7 +14,7 @@ import { CoreClient } from "@trellis/aux-sdk";
 import { startAuxApiServer } from "./api.ts";
 import type { AuxApiServerHandle } from "./api.ts";
 import { DEFAULT_INTERVAL_MS, startNode, writeLogLine } from "./node.ts";
-import { socketFleetCore } from "./fleet.ts";
+import { quietWhileStopping, socketFleetCore } from "./fleet.ts";
 import { announceMinionPageUrl, wrapMissionsCoreWithPageUrls } from "./fleet_status.ts";
 import { socketMissionsCore } from "./missions.ts";
 import { startServices } from "./wire_services.ts";
@@ -174,8 +174,17 @@ async function main(): Promise<void> {
   // socket (wire_turns.ts); the /mission/ routes live on the overlord canvas server (the front door proxies
   // /mission/ and /canvas/ to it). Handles: see wire_services.ts.
   const auxSocketForTurns = auxApiServer?.socketPath;
-  const onServiceErr = (err: unknown): void =>
-    writeLogLine({ level: "warn", msg: "fleet/missions", error: err instanceof Error ? err.message : String(err) });
+  // R113i (F5): calls failing while aux itself shuts down (a restart stopped core first) are not worth a log line.
+  const onServiceErr = quietWhileStopping(
+    () => shuttingDown || fatalExited,
+    (err: unknown): void =>
+      writeLogLine({ level: "warn", msg: "fleet/missions", error: err instanceof Error ? err.message : String(err) }),
+  );
+  const onServiceErrFor = (msg: string) =>
+    quietWhileStopping(
+      () => shuttingDown || fatalExited,
+      (err: unknown): void => writeLogLine({ level: "warn", msg, error: err instanceof Error ? err.message : String(err) }),
+    );
   const wrappedMissionsCore = auxCoreClient
     ? wrapMissionsCoreWithPageUrls(socketMissionsCore(auxCoreClient, onServiceErr), {
         stateDir: auxApiServer?.stateDir,
@@ -208,9 +217,7 @@ async function main(): Promise<void> {
   if (fleetHandle && fleetHandle.role === "minion" && auxCoreClient && auxSocketForTurns) {
     let pageTurns: Promise<AuxTurns> | null = null;
     minionPages = await wireMinionPages({
-      port: socketFleetCore(auxCoreClient, (err) =>
-        writeLogLine({ level: "warn", msg: "minion pages", error: err instanceof Error ? err.message : String(err) }),
-      ),
+      port: socketFleetCore(auxCoreClient, onServiceErrFor("minion pages")),
       runner: fleetHandle.runner ?? null,
       control: agentControl,
       ...(panes ? { browserExt: panes.browserExt.http } : {}),
@@ -230,9 +237,7 @@ async function main(): Promise<void> {
       });
       if (served.url) {
         writeLogLine({ level: "info", msg: served.configured ? "minion pages on tailnet (configured)" : "minion pages on tailnet", url: served.url });
-        const fleetPort = socketFleetCore(auxCoreClient, (err) =>
-          writeLogLine({ level: "warn", msg: "minion page announce", error: err instanceof Error ? err.message : String(err) }),
-        );
+        const fleetPort = socketFleetCore(auxCoreClient, onServiceErrFor("minion page announce"));
         pageAnnouncer = await announceMinionPageUrl({
           url: served.url,
           call: (m, p) => fleetPort.call(m, p),

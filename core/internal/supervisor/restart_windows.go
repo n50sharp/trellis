@@ -38,13 +38,7 @@ func (m *osServiceManager) Restart(ctx context.Context, target RestartTarget) er
 		return detached("cmd.exe", "/c", script)
 	case RestartTargetAll:
 		// Detached so TrellisBoot stopping trellisd.exe does not kill the restart script mid-way.
-		script := fmt.Sprintf(
-			"sc.exe stop %s & timeout /t 2 /nobreak >nul & sc.exe start %s",
-			m.cfg.WinServiceBoot, m.cfg.WinServiceBoot,
-		)
-		if m.cfg.AuxKeeper == nil && strings.TrimSpace(m.cfg.WinTaskAux) != "" {
-			script += fmt.Sprintf(" & schtasks.exe /End /TN %s & schtasks.exe /Run /TN %s", m.cfg.WinTaskAux, m.cfg.WinTaskAux)
-		}
+		script := windowsRestartAllScript(m.cfg.WinServiceBoot, m.cfg.WinTaskAux, m.cfg.AuxKeeper == nil && strings.TrimSpace(m.cfg.WinTaskAux) != "")
 		return detached("cmd.exe", "/c", script)
 	default:
 		return fmt.Errorf("unsupported restart target %q", target)

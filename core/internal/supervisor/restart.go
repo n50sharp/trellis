@@ -75,3 +75,24 @@ func NewServiceManager(cfg ServiceManagerConfig) ServiceManager {
 	}
 	return &osServiceManager{cfg: cfg}
 }
+
+// windowsRestartAllScript builds the cmd.exe line for "restart everything" on Windows (R113i, F5).
+// Aux is ended first and core stopped after it, so aux never keeps calling a core that is already gone
+// (that logged "read EPIPE" about ten times, test A23); then core starts, then aux. With a core-kept aux
+// (auxTask false) stopping the service ends aux with it, so only the service is touched.
+// It lives here, not in restart_windows.go, so its order is unit-tested on every OS.
+func windowsRestartAllScript(serviceBoot, taskAux string, auxTask bool) string {
+	var parts []string
+	if auxTask {
+		parts = append(parts, fmt.Sprintf("schtasks.exe /End /TN %s", taskAux))
+	}
+	parts = append(parts,
+		fmt.Sprintf("sc.exe stop %s", serviceBoot),
+		"timeout /t 2 /nobreak >nul",
+		fmt.Sprintf("sc.exe start %s", serviceBoot),
+	)
+	if auxTask {
+		parts = append(parts, fmt.Sprintf("schtasks.exe /Run /TN %s", taskAux))
+	}
+	return strings.Join(parts, " & ")
+}

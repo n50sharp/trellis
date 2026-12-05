@@ -26,6 +26,7 @@ import { MissionStore, Missions, missionHandlers } from "../../mission/src/index
 import type { ApprovalNoticeIn } from "../../mission/src/assist/index.ts";
 import { fanoutHandlers, onlineMinions, planMission, planToolHandlers, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import { loadChangesConfig, loadTailConfig, parseTomlSubset } from "./config.ts";
+import { computeBackoffMs } from "./node.ts";
 import { resolveAgentHome } from "./passthrough.ts";
 import { wireFleetMemory } from "./wire_fleetmem.ts";
 import { wireChangesMinion } from "./wire_changes_minion.ts";
@@ -547,7 +548,11 @@ function rpcError(method: string, msg: { error?: { message?: string; data?: { co
 }
 
 /** Calls and fleet.subscribe streams on the local core socket, one connection each (as panes.ts SocketCoreApi). */
-export function socketFleetCore(core: CoreClient, onError?: (err: unknown) => void): FleetCorePort {
+export function socketFleetCore(
+  core: CoreClient,
+  onError?: (err: unknown) => void,
+  opts: { initialBackoffMs?: number; maxBackoffMs?: number; onLink?: (state: "down" | "up") => void } = {},
+): FleetCorePort {
   const endpoint = core.endpoint;
   const call = <T>(method: string, params?: unknown): Promise<T> =>
     new Promise<T>((resolve, reject) => {
@@ -585,33 +590,94 @@ export function socketFleetCore(core: CoreClient, onError?: (err: unknown) => vo
     // pane equivalent. Tried as fleet.reply so a later core card can add it without an aux change.
     reply: (corrId, payload) => call<void>("fleet.reply", { corr_id: corrId, payload }).then(() => {}),
     subscribe(kinds, cb) {
-      const socket = net.createConnection({ path: endpoint });
-      let buf = "";
-      let acked = false;
-      socket.on("error", (err) => onError?.(err));
-      socket.on("connect", () => socket.write(rpcLine("fleet.subscribe", { kinds })));
-      socket.on("data", (chunk) => {
-        buf += chunk.toString("utf8");
-        let nl: number;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (!line) continue;
-          try {
-            const msg = JSON.parse(line);
-            if (!acked) {
-              acked = true;
-              if (msg.error) onError?.(rpcError("fleet.subscribe", msg));
-              continue;
-            }
-            if (msg?.envelope?.kind) cb(msg as FleetDelivery);
-          } catch (err) {
-            onError?.(err);
-          }
+      // R113i (F4): the stream is one socket to the core. When the core restarts alone that socket closes, and
+      // before this nothing opened it again, so a minion stopped getting task.assign/cancel until aux restarted.
+      // Now a close or error brings it back with the heartbeat's backoff (node.ts computeBackoffMs). One failed
+      // outage reports one error and one "down"/"up" pair to onLink, not a line per failed try.
+      let stopped = false;
+      let socket: net.Socket | null = null;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let failures = 0;
+      let down = false;
+      const goDown = (err?: unknown): void => {
+        if (stopped) return;
+        failures += 1;
+        if (!down) {
+          down = true;
+          if (err !== undefined) onError?.(err);
+          opts.onLink?.("down");
         }
-      });
-      return () => socket.destroy();
+        if (timer) return;
+        timer = setTimeout(() => {
+          timer = null;
+          open();
+        }, computeBackoffMs(failures, opts.initialBackoffMs, opts.maxBackoffMs));
+        timer.unref?.();
+      };
+      const open = (): void => {
+        if (stopped) return;
+        const sock = net.createConnection({ path: endpoint });
+        socket = sock;
+        let buf = "";
+        let acked = false;
+        let ended = false;
+        const lost = (err?: unknown): void => {
+          if (ended || socket !== sock) return;
+          ended = true;
+          sock.destroy();
+          goDown(err);
+        };
+        sock.on("error", (err) => lost(err));
+        sock.on("close", () => lost());
+        sock.on("connect", () => sock.write(rpcLine("fleet.subscribe", { kinds })));
+        sock.on("data", (chunk) => {
+          buf += chunk.toString("utf8");
+          let nl: number;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (!line) continue;
+            try {
+              const msg = JSON.parse(line);
+              if (!acked) {
+                acked = true;
+                if (msg.error) {
+                  onError?.(rpcError("fleet.subscribe", msg));
+                  lost();
+                  return;
+                }
+                failures = 0;
+                if (down) {
+                  down = false;
+                  opts.onLink?.("up");
+                }
+                continue;
+              }
+              if (msg?.envelope?.kind) cb(msg as FleetDelivery);
+            } catch (err) {
+              onError?.(err);
+            }
+          }
+        });
+      };
+      open();
+      return () => {
+        stopped = true;
+        if (timer) clearTimeout(timer);
+        timer = null;
+        socket?.destroy();
+      };
     },
+  };
+}
+
+/**
+ * R113i (F5): wraps an error logger so it says nothing once shutdown began. Calls to a core that is already going
+ * down fail with "read EPIPE" and the like; during a restart that was ten lines of noise (test A23).
+ */
+export function quietWhileStopping(isStopping: () => boolean, log: (err: unknown) => void): (err: unknown) => void {
+  return (err) => {
+    if (!isStopping()) log(err);
   };
 }
 
