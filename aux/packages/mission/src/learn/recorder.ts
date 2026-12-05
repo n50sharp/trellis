@@ -18,7 +18,13 @@ export interface RecTargetHint {
   /** D94: the on/off state the page shows for a switch (aria-checked / aria-pressed) */
   checked?: boolean | "mixed";
   pressed?: boolean;
+  /** D108d: the page showed the control closed (aria-expanded false), and the role|name of everything on the page before the click */
+  expanded?: boolean;
+  seen?: string[];
 }
+
+/** D108d: how a control is told apart from the others on a page (role and name, lower case). */
+export const controlKey = (role: string | undefined, name: string | undefined): string => `${(role ?? "").toLowerCase()}|${(name ?? "").trim().toLowerCase()}`;
 
 /** The pane's input event shape (pane/src/index.ts InputEvent), structurally, plus optional page-listener hints (R79). */
 export type RecInputEvent =
@@ -92,6 +98,8 @@ export class Recorder {
   /** R118: address vocabulary entries learned from control steps, by step index. */
   readonly vocab = new Map<number, AddressVocabEntry[]>();
   /** D95 + R118: a control step just recorded: the address before it, looked at again when the next input arrives (the pane has not yet received that one). */
+  /** D108d: the last click that opened a popover (the page showed it closed): its step index and what the page held before it */
+  private opener: { index: number; seen: Set<string> } | undefined;
   private pending: { index: number; before: string; plan: SwitchPlan | null; target: LearnTarget; at: number } | undefined;
 
   private readonly port: LearnPanePort;
@@ -228,16 +236,18 @@ export class Recorder {
       prev.clicks = clicks;
       return;
     }
-    let hit: { role?: string; name?: string; sensitive?: boolean; checked?: boolean | "mixed"; pressed?: boolean } | undefined;
+    let hit: { role?: string; name?: string; sensitive?: boolean; checked?: boolean | "mixed"; pressed?: boolean; expanded?: boolean } | undefined;
     let vw = 0;
     let vh = 0;
     let seenUrl: string | undefined;
+    let seenKeys: Set<string> | undefined;
     if (ev.target) {
       if (ev.url) {
         this.noteUrl(ev.url, true);
         seenUrl = ev.url;
       }
       hit = ev.target;
+      if (ev.target.seen) seenKeys = new Set(ev.target.seen);
       vw = ev.vw ?? 0;
       vh = ev.vh ?? 0;
     } else {
@@ -252,6 +262,7 @@ export class Recorder {
         seenUrl = view.url;
       }
       hit = view ? elementAt(view.refs, ev.x, ev.y) : undefined;
+      if (view) seenKeys = new Set(view.refs.map((r) => controlKey(r.role, r.name)));
       vw = view?.viewport.w ?? 0;
       vh = view?.viewport.h ?? 0;
     }
@@ -278,8 +289,16 @@ export class Recorder {
     this.mayNavigate = true;
     const button = ev.button && ev.button !== "left" ? ev.button : undefined;
     const had = this.steps.length;
+    // D108d: the step right after a popover opener that was already on the page before the opener was clicked: the opener led nowhere
+    const op = this.opener;
+    this.opener = undefined;
+    if (op && had === op.index + 1 && target.name && op.seen.has(controlKey(target.role, target.name))) {
+      const prevStep = this.steps[op.index];
+      if (prevStep && (prevStep.kind === "click" || prevStep.kind === "select")) prevStep.target.idleOpener = true;
+    }
     if (CHOICE_ROLES.has(target.role) && target.name) this.push({ kind: "select", target });
     else this.push({ kind: "click", target, ...(button ? { button } : {}), ...(clicks > 1 ? { clicks } : {}) });
+    if (hit?.expanded === false && target.name && seenKeys && this.steps.length > had) this.opener = { index: had, seen: seenKeys };
     if (!secret && target.name && before && this.steps.length > had) this.pending = { index: had, before, plan, target, at: this.now() };
   }
 

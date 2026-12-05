@@ -192,8 +192,9 @@ test("D93b: through the chat, 'explore https://example.com' opens a NEW example.
     const said = (await running)!;
     assert.deepEqual(t.shell.opened.map((p) => p["url"]), ["https://example.com/"]);
     assert.equal((t.shell.opened[0]!["stamp"] as Record<string, unknown>)["source"], "owner_open_app", "opened as the owner's Open app");
-    assert.equal(stops.length, 1);
-    assert.ok(!stops[0]!.startsWith("ERR"), stops[0]);
+    // D108d: an agent that stops at once is asked again while the given time is not used up, so it may stop more than once
+    assert.ok(stops.length >= 1, "the agent was asked at least once");
+    for (const st of stops) assert.ok(!st.startsWith("ERR"), st);
     // the sweep pressed the new page's feature, not the attached tab's
     assert.ok(t.shell.acts.some((a) => a.pane === "p2" && a.req["kind"] === "click"), JSON.stringify(t.shell.acts));
     assert.ok(!t.shell.acts.some((a) => a.pane === "p1"), "the attached God's Eye View tab was not touched");

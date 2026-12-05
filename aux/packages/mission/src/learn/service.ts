@@ -12,6 +12,7 @@ import { sameObjective } from "./objective.ts";
 import { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, keptStepsText, repairedSteps, repairedWords } from "./repair.ts";
 import { aliasPatches, buildSkillText, cleanName, legacyBlankPatches, parseSkillText, refilePatches, renamePatches, repairedText, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
 import { outcomeOfReplay, testWords, unsafeReason } from "./skilltest.ts";
+import { dropIdleOpeners } from "./idle_opener.ts";
 import type { VocabStore } from "./vocab.ts";
 import {
   LearnError,
@@ -192,7 +193,9 @@ export class LearnService {
   }
 
   /** Saves one skill from the steps recorded and not yet taken, keeps the recording running for the next. */
-  private async saveSteps(l: Live, steps: LearnStep[], nameRaw: unknown, objective?: ObjectiveGoal): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated?: boolean }> {
+  private async saveSteps(l: Live, stepsIn: LearnStep[], nameRaw: unknown, objective?: ObjectiveGoal): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated?: boolean }> {
+    // D108d: a skill never starts with a click that only opened a popover or menu its next step did not use
+    const { steps, lead } = dropIdleOpeners(stepsIn);
     const name = cleanName(nameRaw);
     // D104 (B8): a title that arrived after the watch began names the app now, so the skill is filed under it
     if (l.autoName) {
@@ -206,17 +209,17 @@ export class LearnService {
     const gi = goalStepIndex(steps);
     const cutDirects: DirectWay[] = [];
     for (let idx = 0; idx < steps.length; idx++) {
-      const d = l.rec.direct.get(l.cutAt + idx);
+      const d = l.rec.direct.get(l.cutAt + lead + idx);
       if (d) cutDirects.push(d);
     }
     const direct =
       (goal.end || (goal.check && goal.check.kind !== "data")) && cutDirects.length > 0
-        ? mergeDirectWays(cutDirects) ?? (gi >= 0 ? l.rec.direct.get(l.cutAt + gi) : undefined)
+        ? mergeDirectWays(cutDirects) ?? (gi >= 0 ? l.rec.direct.get(l.cutAt + lead + gi) : undefined)
         : undefined;
     if (this.deps.vocab) {
       const entries: AddressVocabEntry[] = [];
       for (let idx = 0; idx < steps.length; idx++) {
-        const es = l.rec.vocab.get(l.cutAt + idx);
+        const es = l.rec.vocab.get(l.cutAt + lead + idx);
         if (es) entries.push(...es);
       }
       if (entries.length > 0) this.deps.vocab.merge(l.info.app.origin, l.info.app.name, entries);

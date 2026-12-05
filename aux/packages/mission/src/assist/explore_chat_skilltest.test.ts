@@ -33,7 +33,8 @@ function rig(o: { sweep?: boolean; verify?: "ok" | "throw" | "none"; saved?: Arr
     session.sweep = async (_id, limitMs) => {
       log.push("sweep");
       calls.sweep = limitMs;
-      return { saved: [], skipped: [], timeUp: false } as never;
+      // D108d: a pass that ran out of time ends the rounds (a pass with time left starts another round)
+      return { saved: [], skipped: [], timeUp: true } as never;
     };
   }
   if (o.verify === "ok" || o.verify === "throw") {

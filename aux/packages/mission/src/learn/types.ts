@@ -21,6 +21,11 @@ export interface LearnTarget {
   vh: number;
   /** D94: for a switch (the page showed an on/off state): true = it was ON just before the owner clicked it. Old skills do not have it. */
   on?: boolean;
+  /**
+   * D108d: set by the recorder on a click that only opened a popover or menu (the page showed it closed) when the very next step was a
+   * control that was already on the page before it, so the click led nowhere the skill needs. Dropped (when leading) before saving.
+   */
+  idleOpener?: boolean;
 }
 
 export type LearnStep =

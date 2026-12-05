@@ -942,7 +942,16 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   };
 
   /** Ends one agent session: the data calls first (they link to the steps), then the steps, saved as a skill under `skill`. */
-  const endWatch = async (w: AgentWatch, eo: { skill?: string; save: boolean; reason: "owner" | "time_limit" | "node_stop" | "kheira" }): Promise<Record<string, unknown>> => {
+  // D108d: the watch is out of `watches` as soon as its end begins, but what it saved is only in `ended` when the save is done: finish() waits for it
+  const endingNow = new Map<string, Promise<unknown>>();
+  const endWatch = (w: AgentWatch, eo: { skill?: string; save: boolean; reason: "owner" | "time_limit" | "node_stop" | "kheira" }): Promise<Record<string, unknown>> => {
+    const p = endWatchNow(w, eo);
+    endingNow.set(w.sessionId, p);
+    const clear = (): void => void (endingNow.get(w.sessionId) === p && endingNow.delete(w.sessionId));
+    p.then(clear, clear);
+    return p;
+  };
+  const endWatchNow = async (w: AgentWatch, eo: { skill?: string; save: boolean; reason: "owner" | "time_limit" | "node_stop" | "kheira" }): Promise<Record<string, unknown>> => {
     let skill = eo.skill?.trim() || undefined;
     if (eo.save && eo.reason === "owner" && skill && (await nameTaken(w.app.origin, skill))) {
       throw new LearnError("E_CONFLICT", `"${skill}" already exists in this app: pick another name`);
@@ -1475,6 +1484,30 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     const pick = pickSeed(lists, ask);
     return pick ? seedText(pick) : "I have not read any app's own files yet. Ask me to explore an app and I will read its scripts, address keys and tool list first, then show you what I found.";
   };
+  /**
+   * D108d: the address an approved explore starts on: the address the app was opened on when it is on the app's own site (its hash dropped,
+   * so the load is a real one), else the app's home.
+   */
+  const startAddress = (origin: string, openedOn?: string): string => {
+    try {
+      const home = `${new URL(origin).origin}/`;
+      if (!openedOn) return home;
+      const u = new URL(openedOn);
+      if (u.origin !== new URL(origin).origin) return home;
+      u.hash = "";
+      return u.toString();
+    } catch {
+      return origin;
+    }
+  };
+  const loadStartView = async (w: AgentWatch, openedOn?: string): Promise<void> => {
+    const req = { kind: "navigate", url: startAddress(w.app.origin, openedOn) };
+    const opts = { intent: "start from the app's start view" };
+    if (ext?.isExtId(w.paneId)) await ext.act(w.paneId, w.agent, req, opts);
+    else await ctl.get(w.paneId)?.actor.act(req, opts);
+    // what the overlay showed (looked at while the session started) is not on the start view: the list begins again from it
+    w.features = new FeatureList(w.app.origin);
+  };
   const explorePort: ExploreSessionPort = {
     seedList: seedAnswer,
     panes() {
@@ -1492,7 +1525,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       const tabs = ext
         ? ext.list().map((t): ExplorePaneRow => ({ pane_id: t.pane_id, app: t.app, ...(t.title ? { title: t.title } : {}), url: t.url, owner_opened: true, in_canvas: t.in_canvas !== "none", via_addon: true }))
         : [];
-      return [...rows, ...tabs];
+      // D108d: the pane list can already hold an add-on tab (ctl.list()); each tab is listed once, as the add-on row
+      const tabIds = new Set(tabs.map((t) => t.pane_id));
+      return [...rows.filter((r) => !tabIds.has(r.pane_id)), ...tabs];
     },
     /**
      * D93: "explore <url>": the address is opened in a NEW pane the way the owner's Open app does it (the owner stamp, Trellis's own browser),
@@ -1512,13 +1547,18 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       return { pane_id: paneId, app: row?.app ?? v.value.origin, title: title || v.value.host, url: row?.url ?? v.value.url, owner_opened: true, in_canvas: false };
     },
     async start({ pane_id, minutes, signal, agent }): Promise<ExploreStarted> {
-      const row = ctl.list().find((p) => p.pane_id === pane_id);
-      const tab = row ? undefined : ext?.list().find((t) => t.pane_id === pane_id);
+      // D108d: an add-on tab is an add-on tab even when the pane list also holds a row for it
+      const tab = ext?.list().find((t) => t.pane_id === pane_id);
+      const ctlRow = ctl.list().find((p) => p.pane_id === pane_id);
+      const row = tab ? undefined : ctlRow;
       if (!row && !tab) throw new LearnError("E_NOT_FOUND", `no open pane ${pane_id}`);
-      const who = agent?.trim() || row?.agent_id || "overlord";
+      const who = agent?.trim() || ctlRow?.agent_id || "overlord";
       // the skill is named after the app's real name (the name given at Open app, else the page title, else the host), resolved by startWatch
-      const r = (await startWatch(who, pane_id, { explore: true, minutes }, undefined, signal, { kheira: true, agents: [...(agent ? [agent] : []), ...(row?.agent_id ? [row.agent_id] : [])] })) as { watch: { id: string; ends_at: string } };
+      const r = (await startWatch(who, pane_id, { explore: true, minutes }, undefined, signal, { kheira: true, agents: [...(agent ? [agent] : []), ...(ctlRow?.agent_id ? [ctlRow.agent_id] : [])] })) as { watch: { id: string; ends_at: string } };
       const w = [...watches.values()].find((x) => x.sessionId === r.watch.id);
+      // D108d: the agent and Kheira's pass start from the same view: the app's start address is loaded fresh (a tab left on an overlay or a
+      // panel is not where exploring starts). Through the guarded act, so it is the first step of the recording too.
+      if (w) await loadStartView(w, row?.url ?? tab?.url).catch(() => undefined);
       // R114: read the shipped app first (the session's own guard is already on; this only reads)
       const seed = w ? await readShippedApp(pane_id, !row, w.app.origin, row?.url ?? tab?.url ?? w.app.origin) : undefined;
       const seedLine = seed ? seedPromptLine(seed) : "";
@@ -1529,7 +1569,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
      * clickable feature of the list gets its own skill: it is pressed through the same guarded and recorded act the agent uses, the
      * new screen's features join the list, and the steps are cut as one skill. Until the list is done or `limitMs` is used up.
      */
-    async sweep(sessionId, limitMs): Promise<SweepResult> {
+    async sweep(sessionId, limitMs, pass = 1): Promise<SweepResult> {
       const w = [...watches.values()].find((x) => x.sessionId === sessionId && x.explore);
       if (!w) return { saved: [], skipped: [], timeUp: false, notRun: "the exploring had already ended, so there was no session left to press them in", message: "" };
       const isExt = ext?.isExtId(w.paneId) === true;
@@ -1635,7 +1675,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         }
       };
       sessionOrigin.set(sessionId, w.app.origin);
-      const seed = seedsNow.get(w.app.origin) ?? seedStore.load(w.app.origin);
+      // D108d: a later pass of the same session works only on what is new (the abilities of the list were tried in the first pass)
+      const seed = pass > 1 ? undefined : seedsNow.get(w.app.origin) ?? seedStore.load(w.app.origin);
       // D108: the skills this app already has and how their test went: an ability or feature a WORKING one covers is skipped, the rest comes first
       const known: KnownSkill[] = (await service.listWithData().catch(() => []))
         .filter((x) => x.info.app.origin === w.app.origin && !w.kept.some((k) => k.id === x.info.id))
@@ -1649,8 +1690,12 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       // D108: an agent that stopped at once never looked at the page: the pass waits for the page to be ready, then reads its controls itself
       await pageReady({ surface: objectives, now, ...readyGap })().then((v) => w.features.add(v), () => 0);
       const res = await exploreObjectives({ seed, features: w.features, surface: objectives, limitMs, now, known, ...readyGap });
-      if (res.coverage && res.coverage.length > 0) saveSeedCoverage(w.app.origin, res.coverage);
+      if (pass <= 1 && res.coverage && res.coverage.length > 0) saveSeedCoverage(w.app.origin, res.coverage);
       return res;
+    },
+    resume(sessionId) {
+      const w = [...watches.values()].find((x) => x.sessionId === sessionId);
+      if (w) w.wrapUp = false;
     },
     status(sessionId) {
       const w = [...watches.values()].find((x) => x.sessionId === sessionId);
@@ -1667,6 +1712,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         refreshAppName(w);
         await endWatch(w, { skill: w.app.name, save: true, reason: "kheira" });
       }
+      await endingNow.get(sessionId)?.catch(() => undefined);
       return ended.get(sessionId) ?? { saved: [], steps: 0, refused: 0 };
     },
     /**

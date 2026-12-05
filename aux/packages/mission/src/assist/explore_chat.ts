@@ -199,7 +199,12 @@ export interface ExploreSessionPort {
    * R110b: goes through the clickable features the session saw (menus, panels, toggles, tabs), one saved skill per feature, until the
    * list is done or `limitMs` is used up. Kheira calls it when the agent has mapped what it can. Never throws for one feature.
    */
-  sweep?(session_id: string, limitMs: number): Promise<SweepResult>;
+  sweep?(session_id: string, limitMs: number, pass?: number): Promise<SweepResult>;
+  /**
+   * D108d: lets the agent look around again after it said stop (the session stays open; only its own "I am done" is cleared), so the time
+   * the owner gave can still be used. A port without it simply runs the agent's next turn as it is.
+   */
+  resume?(session_id: string): void;
   /** Ends it when it still runs (saving what was recorded as a skill named after the app) and says what it saved. */
   finish(session_id: string): Promise<ExploreEnded>;
   /**
@@ -246,6 +251,10 @@ export interface ExploreChatDeps {
   maxTurns?: number;
   /** After this many turns in a row that ended by themselves with no new step, the agent is done (default 3). */
   stallTurns?: number;
+  /** D108d: the most rounds (agent looks, then Kheira's pass) in one session (default 6). */
+  maxRounds?: number;
+  /** D108d: a new round starts only when at least this much time is left (default 45 s). */
+  minRoundMs?: number;
 }
 
 /** D96: the share of the time left after the agent's half that the feature sweep may use; the rest is kept for the skills' test runs. */
@@ -289,7 +298,17 @@ export function testsMessage(tests: readonly SkillTestRun[]): string {
 }
 
 /** The plain closing message: what was saved, by name. */
-export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: Pick<SweepResult, "skipped" | "timeUp"> & Partial<SweepResult> & { updated?: readonly string[]; alreadyCovered?: ReadonlyArray<{ name: string; skill: string }>; viaTool?: ReadonlyArray<{ name: string; words: string }> }, tests?: readonly SkillTestRun[]): string {
+export type SweepSummary = Pick<SweepResult, "skipped" | "timeUp"> & Partial<SweepResult> & { updated?: readonly string[]; alreadyCovered?: ReadonlyArray<{ name: string; skill: string }>; viaTool?: ReadonlyArray<{ name: string; words: string }> };
+
+/** D108d: "I used 3 of the 8 minutes you gave me." (rounded to whole minutes; under half a minute is said as such). */
+export function usedMessage(usedMs: number, givenMinutes: number): string {
+  const given = `${givenMinutes} minute${givenMinutes === 1 ? "" : "s"}`;
+  const m = Math.round(Math.max(0, usedMs) / 60_000);
+  if (m <= 0) return `I used less than a minute of the ${given} you gave me.`;
+  return `I used ${m} of the ${given} you gave me.`;
+}
+
+export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: SweepSummary, tests?: readonly SkillTestRun[], used?: { ms: number; minutes: number }): string {
   const lines: string[] = [];
   const said = agentSaid.trim();
   if (said) lines.push(said);
@@ -333,7 +352,28 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
   }
   if (failed) lines.push(`The agent stopped with a problem (${failed.slice(0, 200)}), so I ended the exploring there.`);
   if (end.refused > 0) lines.push(`I refused ${end.refused} action${end.refused === 1 ? "" : "s"} that were not safe while exploring.`);
+  if (used) lines.push(usedMessage(used.ms, used.minutes));
   return lines.join("\n\n");
+}
+
+/** D108d: the passes of one session in one result (what each pass saved, updated, left alone or skipped); the coverage keeps the first answer per name. */
+export function mergeSweeps(a: SweepSummary | undefined, b: SweepSummary): SweepSummary {
+  if (!a) return b;
+  const cov = [...(a.coverage ?? [])];
+  for (const c of b.coverage ?? []) if (!cov.some((x) => x.name === c.name)) cov.push(c);
+  const saved = [...a.saved, ...b.saved];
+  const names = new Set([...saved, ...(a.updated ?? []), ...(b.updated ?? [])]);
+  return {
+    saved,
+    updated: [...(a.updated ?? []), ...(b.updated ?? [])],
+    viaTool: [...(a.viaTool ?? []), ...(b.viaTool ?? [])],
+    alreadyCovered: [...(a.alreadyCovered ?? []), ...(b.alreadyCovered ?? [])],
+    // a feature skipped in an earlier pass that a later pass saved is not skipped any more
+    skipped: [...a.skipped.filter((x) => !names.has(x.name)), ...b.skipped],
+    timeUp: b.timeUp,
+    ...(cov.length > 0 ? { coverage: cov } : {}),
+    message: b.message || a.message,
+  };
 }
 
 /**
@@ -378,63 +418,84 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     }
     // (c) only now the agent runs
     const until = Date.parse(s.ends_at);
-    // R110b: the agent maps the app in the first half of the time (more when it stops sooner); the rest goes to the feature sweep, which
-    // saves one skill per clickable feature it saw. A port without a sweep gives the agent all of the time, as before.
-    const agentUntil = deps.session.sweep ? Math.min(until, now() + Math.floor((until - now()) / 2)) : until;
-    const base = { session_id: s.session_id, pane_id: s.pane_id, app: s.app, until: agentUntil, minutes: s.minutes, ask, ...(s.seed ? { seed: s.seed } : {}) };
+    const startedAt = now();
+    const base = { session_id: s.session_id, pane_id: s.pane_id, app: s.app, until, minutes: s.minutes, ask, ...(s.seed ? { seed: s.seed } : {}) };
     const skill = (await Promise.resolve(deps.skillText?.()).catch(() => undefined)) || undefined;
-    const left = (): number => Math.max(1, Math.ceil((agentUntil - now()) / 60_000));
-    let stopped = false;
-    let stopTimer: (() => void) | undefined;
-    const hardStop = new Promise<"limit">((resolve) => {
-      stopTimer = timer(() => {
-        stopped = true;
-        resolve("limit");
-      }, agentUntil - now());
-    });
     let said = "";
-    let kind: ExplorePromptInput["kind"] = "first";
-    let turns = 0;
-    let still = 0;
-    let lastSteps = 0;
     let failed: string | undefined;
-    try {
-      for (;;) {
-        const input: ExplorePromptInput = { ...base, kind, minutes_left: left() };
-        const prompt = deps.prompt ? deps.prompt(input) : explorePrompt(input, skill);
-        const running = deps.turn({ prompt, session_id: i.session_id });
-        running.catch(() => undefined);
-        const got = await Promise.race([running, hardStop]);
-        turns++;
-        if (got === "limit") {
-          await Promise.resolve(deps.cancel?.(i.session_id)).catch(() => undefined);
-          break;
-        }
-        said = got.text?.trim() ? got.text : said;
-        const st = deps.session.status(s.session_id);
-        if (!st.active || stopped || now() >= agentUntil) break;
-        if (turns > (deps.maxTurns ?? 60)) break;
-        // the turn ended by itself (not by a cap) with nothing new recorded: after a few of those the agent has nothing more to find
-        still = (got.stop_reason === undefined || got.stop_reason === "end") && st.steps === lastSteps ? still + 1 : 0;
-        lastSteps = st.steps;
-        if (still >= (deps.stallTurns ?? 3)) break;
-        kind = "again";
-      }
-    } catch (e) {
-      failed = (e as Error)?.message ?? String(e);
-    } finally {
-      stopTimer?.();
-    }
-    // R110b: the agent has mapped what it can (or its half of the time is up): Kheira sweeps the features it saw, one skill each, in the time left
-    let sweep: SweepResult | undefined;
+    let sweep: SweepSummary | undefined;
     let sweepFailed: string | undefined;
-    if (deps.session.sweep && !failed) {
+    let kind: ExplorePromptInput["kind"] = "first";
+    let reserveMs = 0;
+    const hasSweep = typeof deps.session.sweep === "function";
+    const maxRounds = hasSweep ? Math.max(1, deps.maxRounds ?? 6) : 1;
+    // D108d: rounds. Each round is the agent looking around (until it says stop, stalls, or its share of the time is used) and then Kheira's
+    // pass over the features seen. When the agent ended early and the pass has gone through everything, the time the owner gave is still
+    // there: another round starts, until it is used, a round finds nothing new, or the rounds are used up.
+    for (let round = 1; round <= maxRounds; round++) {
+      // R110b: the agent maps the app in the first half of the time (more when it stops sooner); the rest goes to the feature sweep, which
+      // saves one skill per clickable feature it saw. A port without a sweep gives the agent all of the time, as before.
+      const roomEnd = until - reserveMs;
+      const agentUntil = hasSweep ? Math.min(roomEnd, now() + Math.floor((roomEnd - now()) / 2)) : until;
+      if (round > 1) deps.session.resume?.(s.session_id);
+      const stepsBefore = deps.session.status(s.session_id).steps;
+      const left = (): number => Math.max(1, Math.ceil((agentUntil - now()) / 60_000));
+      let stopped = false;
+      let stopTimer: (() => void) | undefined;
+      const hardStop = new Promise<"limit">((resolve) => {
+        stopTimer = timer(() => {
+          stopped = true;
+          resolve("limit");
+        }, agentUntil - now());
+      });
+      let turns = 0;
+      let still = 0;
+      let lastSteps = stepsBefore;
       try {
-        // D96: the sweep gets most of the time left; the last part is kept for the one test run of each saved skill
-        const left = Math.max(0, until - now());
-        sweep = await deps.session.sweep(s.session_id, deps.session.verify ? Math.floor(left * TEST_RESERVE_SHARE) : left);
+        for (;;) {
+          const input: ExplorePromptInput = { ...base, until: agentUntil, kind, minutes_left: left() };
+          const prompt = deps.prompt ? deps.prompt(input) : explorePrompt(input, skill);
+          const running = deps.turn({ prompt, session_id: i.session_id });
+          running.catch(() => undefined);
+          const got = await Promise.race([running, hardStop]);
+          turns++;
+          if (got === "limit") {
+            await Promise.resolve(deps.cancel?.(i.session_id)).catch(() => undefined);
+            break;
+          }
+          said = got.text?.trim() ? got.text : said;
+          const st = deps.session.status(s.session_id);
+          if (!st.active || stopped || now() >= agentUntil) break;
+          if (turns > (deps.maxTurns ?? 60)) break;
+          // the turn ended by itself (not by a cap) with nothing new recorded: after a few of those the agent has nothing more to find
+          still = (got.stop_reason === undefined || got.stop_reason === "end") && st.steps === lastSteps ? still + 1 : 0;
+          lastSteps = st.steps;
+          if (still >= (round > 1 ? 1 : (deps.stallTurns ?? 3))) break;
+          kind = "again";
+        }
+      } catch (e) {
+        failed = (e as Error)?.message ?? String(e);
+      } finally {
+        stopTimer?.();
+      }
+      kind = "again";
+      if (failed || !hasSweep) break;
+      // R110b: the agent has mapped what it can (or its half of the time is up): Kheira sweeps the features it saw, one skill each, in the time left
+      try {
+        if (round === 1) {
+          // D96: the sweep gets most of the time left; the last part is kept for the one test run of each saved skill
+          const all = Math.max(0, until - now());
+          reserveMs = deps.session.verify ? all - Math.floor(all * TEST_RESERVE_SHARE) : 0;
+        }
+        const r = await deps.session.sweep!(s.session_id, Math.max(0, until - reserveMs - now()), round);
+        const progressed = r.saved.length > 0 || r.skipped.length > 0 || (r as SweepSummary).updated?.length || (r as SweepSummary).alreadyCovered?.length || (r as SweepSummary).viaTool?.length || deps.session.status(s.session_id).steps > stepsBefore;
+        sweep = mergeSweeps(sweep, r);
+        if (r.timeUp || r.notRun) break;
+        if (until - reserveMs - now() < (deps.minRoundMs ?? 45_000)) break;
+        if (round > 1 && !progressed) break;
       } catch (e) {
         sweepFailed = (e as Error)?.message ?? String(e);
+        break;
       }
     }
     // Kheira ends it when the agent did not, and saves what was recorded as a Learned skill named after the app
@@ -444,7 +505,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     if (deps.session.verify && end.saved.length > 0) {
       tests = await Promise.resolve(deps.session.verify(s.session_id, Math.max(0, until - now()))).catch(() => undefined);
     }
-    const closing = exploreClosing(s.app, end, said, failed, sweep, tests);
+    const closing = exploreClosing(s.app, end, said, failed, sweep, tests, { ms: now() - startedAt, minutes: s.minutes });
     return sweepFailed ? `${closing}\n\nI could not go through the list of clickable features (${sweepFailed.slice(0, 200)}), so some features may not have their own skill.` : closing;
   };
 }

@@ -10,7 +10,7 @@
 
 import { switchBase, switchLabels } from "./goal.ts";
 import { secretField, secretText } from "./redact.ts";
-import { elementAt, type RecInputEvent } from "./recorder.ts";
+import { controlKey, elementAt, type RecInputEvent, type RecTargetHint } from "./recorder.ts";
 import { findItemLists, itemRefs, type ItemList } from "./items.ts";
 import { isRiskyByVerbAndObject } from "./risk.ts";
 import type { SeedCoverageItem } from "./coverage.ts";
@@ -201,9 +201,21 @@ export function exploreCheck(req: unknown, ctx: { view: ExploreView; appOrigin: 
 
 const mid = (b: { x: number; y: number; w: number; h: number }): { x: number; y: number } => ({ x: Math.round(b.x + b.w / 2), y: Math.round(b.y + b.h / 2) });
 
-function hint(r: Ref | undefined): { role?: string; name?: string; sensitive?: boolean; box?: { x: number; y: number; w: number; h: number }; checked?: boolean; pressed?: boolean } | undefined {
+function hint(r: Ref | undefined, view?: ExploreView): RecTargetHint | undefined {
   // D97: the on/off state the page showed before the action (a switch with no ON/OFF in its name is still a switch)
-  return r ? { role: r.role, name: r.name, ...(r.sensitive ? { sensitive: true } : {}), ...(r.box ? { box: r.box } : {}), ...(r.checked === true || r.checked === false ? { checked: r.checked } : {}), ...(typeof r.pressed === "boolean" ? { pressed: r.pressed } : {}) } : undefined;
+  // D108d: a control the page showed closed (a popover or menu opener) also carries what was on the page before the click
+  const closed = r && view && (r as { expanded?: boolean }).expanded === false;
+  return r
+    ? {
+        role: r.role,
+        name: r.name,
+        ...(r.sensitive ? { sensitive: true } : {}),
+        ...(r.box ? { box: r.box } : {}),
+        ...(r.checked === true || r.checked === false ? { checked: r.checked } : {}),
+        ...(typeof r.pressed === "boolean" ? { pressed: r.pressed } : {}),
+        ...(closed && view ? { expanded: false, seen: view.refs.slice(0, 300).map((x) => controlKey(x.role, x.name)) } : {}),
+      }
+    : undefined;
 }
 
 function pointOf(r: Ref | undefined, view: ExploreView, a: Record<string, unknown>): { x: number; y: number } {
@@ -225,7 +237,7 @@ export function agentEvents(req: unknown, view: ExploreView): RecInputEvent[] {
       const el = target(view, a);
       if (!el && !(typeof a["x"] === "number")) return []; // nothing to name: not a step a replay could find
       const p = pointOf(el, view, a);
-      const t = hint(el);
+      const t = hint(el, view);
       const clicks = typeof a["clickCount"] === "number" && a["clickCount"] > 1 ? a["clickCount"] : undefined;
       return [{ type: "tap", ...p, ...(clicks ? { clicks } : {}), ...(t ? { target: t } : {}), ...ctx }];
     }

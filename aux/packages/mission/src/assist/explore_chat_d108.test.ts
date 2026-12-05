@@ -28,9 +28,10 @@ test("D108: an agent that stops in its first turn still gets Kheira's pass, with
     start: async () => ({ session_id: "es-1", pane_id: "p1", app: "Fake map", minutes: 10, ends_at: new Date(nowMs + 600_000).toISOString() }),
     // the agent said stop in its first turn: the session is no longer active for the agent
     status: () => ({ active: false, steps: 0 }),
-    sweep: async (_id, limit) => {
+    sweep: async (_id, limit, pass) => {
+      if (!swept) sweepLimit = limit; // the first pass (D108d: later rounds run too, while time is left)
       swept = true;
-      sweepLimit = limit;
+      if ((pass ?? 1) > 1) return { saved: [], skipped: [], timeUp: false, message: "" } as never; // D108d: a later round finds nothing new
       return { saved: ["Turn Weather on"], skipped: [], timeUp: false, message: "", alreadyCovered: [{ name: "Live Flights: OFF", skill: "Turn Live Flights on" }] } as never;
     },
     finish: async () => ({ saved: [{ title: "Fake map: Turn Weather on", steps: 2 }], steps: 2, refused: 0 }),
@@ -45,7 +46,7 @@ test("D108: an agent that stops in its first turn still gets Kheira's pass, with
     now: () => nowMs,
   });
   const reply = await chat({ text: "explore the Fake map app for 10 minutes", session_id: "chat-1" });
-  assert.equal(turns, 1);
+  assert.ok(turns >= 1, "the agent ran (D108d: one turn per round, more rounds while time is left)");
   assert.ok(swept, "Kheira's own pass ran");
   // 10 minutes in all, 45 s used: the pass gets (almost) all the rest, not a share of the agent's half
   assert.ok(sweepLimit >= 8 * 60_000, `the pass got ${sweepLimit} ms`);
