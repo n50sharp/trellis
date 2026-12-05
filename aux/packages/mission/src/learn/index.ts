@@ -4,7 +4,7 @@ export { secretField, secretText } from "./redact.ts";
 export { Recorder, elementAt, modNames, MAX_STEPS, type RecInputEvent, type RecorderState } from "./recorder.ts";
 export { appDisplayName, looksLikeAddress, siteName } from "./app_name.ts";
 export { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, FeatureList, agentEvents, exploreCheck, exploreLimitMs, exploreViewFromText, noteAct, sweepFeatures, sweepMessage, type Feature, type SweepResult, type ExploreVerdict, type ExploreView } from "./explore.ts";
-export { deriveGoal, endWords, switchLabels, switchPlan } from "./goal.ts";
+export { deriveGoal, switchLabels, switchPlan } from "./goal.ts";
 export { applySkillBlanks, plannerSkillCard, resolveSkillInputs, substituteDirect, substituteText, substituteUrl, unblankName } from "./params.ts";
 export { findTarget, replaySkill, type Found, type ReplayOptions, type Via } from "./replay.ts";
 export { outcomeOfReplay, testAdvice, testWords, unsafeReason } from "./skilltest.ts";
@@ -67,8 +67,8 @@ export { applyTestRunsToCoverage, classifyNotReached, formatCoverageReport, look
 
 export { checkWords, dataFields, deriveCheck, evaluateCheck, exploreObjectives, objectiveKey, pageReady, sameObjective, seedObjectiveName, vagueTitle, type KnownSkill, type ObjectiveOptions, type ObjectiveResult, type ObjectiveSurface } from "./objective.ts";
 export type { DoneCheck, ObjectiveGoal } from "./types.ts";
-export { toolClient, tryTool, runToolWay, toolWords, toolStepWords, hasChange, exampleToolArgs, wayFor, parseToolAnswer, type ToolClient, type ToolFetch, type ToolCallResult, type ToolApproval, type ToolRunResult, type ToolTried } from "./tool_way.ts";
+export { toolClient, tryTool, runToolWay, toolWords, toolStepWords, exampleToolArgs, wayFor, parseToolAnswer, type ToolClient, type ToolFetch, type ToolCallResult, type ToolApproval, type ToolRunResult, type ToolTried } from "./tool_way.ts";
 export type { LearnToolsPort } from "./service.ts";
 export type { ToolWay, ToolStep } from "./types.ts";
 export { DIRECT_MAX_KEYS, applyDirect, directChange, directParams, directWords, isDriftingKey, isSecretOrUnstable, mergeDirectWays, packDirectWay } from "./direct.ts";
-export { applyVocab, cleanControlMeaning, diffAddressChanges, extractAddedTokens, learnVocabFromChange, learnVocabFromSeed, mergeVocabEntries, pickVocab, vocabFileStore, vocabText, type AddressDiff, type VocabStore } from "./vocab.ts";
+export { cleanControlMeaning, diffAddressChanges, extractAddedTokens, learnVocabFromChange, learnVocabFromSeed, mergeVocabEntries, pickVocab, vocabFileStore, vocabText, type AddressDiff, type VocabStore } from "./vocab.ts";

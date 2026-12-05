@@ -4,10 +4,6 @@
 // - docs/spec/05-design.md section 8 (context.toml handover.daily = "03:00")
 // - schema/v1/aux-api.json bus context.handover, transport.aux_state.test_hooks (TRELLIS_AUX_HANDOVER_EVERY_S)
 
-import fs from "node:fs";
-import path from "node:path";
-
-import type { LedgerAppendEventInput, LedgerAppendReceipt } from "@trellis/aux-sdk";
 import {
   Scheduler,
   validateTimeZone,
@@ -34,21 +30,6 @@ export interface HandoverTarget {
   };
 }
 
-export interface HandoverTimerOptions {
-  /** Local wall-clock time "HH:MM" from context.toml handover.daily. */
-  daily: string;
-  /** Override for env TRELLIS_AUX_HANDOVER_EVERY_S (test hook). */
-  everySeconds?: number;
-  /** Optional path to persist scheduler job state across restarts when used standalone. */
-  stateFile?: string;
-  /** Returns currently running agent bus targets. */
-  getRunningAgents: () => HandoverTarget[];
-  /** Injectable clock for unit tests; defaults to Date.now + unref'd setTimeout. */
-  clock?: HandoverClock;
-  /** Structured logger; errors from agents are logged, never fatal. */
-  log?: MemLog;
-}
-
 export interface RegisterHandoverOptions {
   scheduler: Scheduler;
   daily: string;
@@ -58,21 +39,8 @@ export interface RegisterHandoverOptions {
   log?: MemLog;
 }
 
-const DEFAULT_CLOCK: HandoverClock = {
-  now: () => Date.now(),
-  setTimeout: (fn, ms) => {
-    const t = setTimeout(fn, ms);
-    t.unref();
-    return t;
-  },
-  clearTimeout: (handle) => {
-    clearTimeout(handle as NodeJS.Timeout);
-  },
-};
-
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const HANDOVER_GRACE_S = 86_400; // 24 hours catch-up window matching sprint-4 semantics
-const MAX_TIMER_MS = 2_147_483_647;
 
 export function parseDailyTime(daily: string): { hour: number; minute: number } {
   const m = HHMM_RE.exec(daily);
@@ -254,151 +222,4 @@ export async function registerHandoverJobs(
       }
     }
   };
-}
-
-function readJobsState(stateFile?: string): CronJob[] {
-  if (!stateFile) return [];
-  try {
-    const raw = fs.readFileSync(stateFile, "utf8");
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as CronJob[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeJobsState(stateFile: string | undefined, jobs: CronJob[], log: MemLog): void {
-  if (!stateFile) return;
-  try {
-    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-    fs.writeFileSync(stateFile, JSON.stringify(jobs) + "\n", { mode: 0o600 });
-  } catch (err: unknown) {
-    log("warn", "failed to persist handover state", {
-      state_file: stateFile,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
-}
-
-/**
- * Standalone scheduler-backed handover runner (used by sprint-4 unit tests).
- * In production, `CronService` hosts the same built-in `system:handover:day` and
- * `system:handover:week` jobs on the shared node `Scheduler`.
- */
-export class HandoverTimer {
-  readonly #opts: HandoverTimerOptions;
-  readonly #clock: HandoverClock;
-  readonly #log: MemLog;
-  readonly #scheduler: Scheduler;
-  #handoverDispatch: ((job: Readonly<CronJob>, run: Readonly<CronRun>) => Promise<DispatchResult>) | null = null;
-  #wakeupTimer: unknown = null;
-  #started = false;
-  #stopped = false;
-  #startPromise: Promise<void> | null = null;
-  #tickChain: Promise<void> = Promise.resolve();
-  #seq = 0;
-
-  constructor(opts: HandoverTimerOptions) {
-    parseDailyTime(opts.daily);
-    const everyS = opts.everySeconds ?? parseHandoverEverySeconds();
-    if (everyS !== undefined && (!Number.isFinite(everyS) || everyS <= 0)) {
-      throw new Error(`everySeconds must be a positive number, got ${everyS}`);
-    }
-    this.#opts = opts;
-    this.#clock = opts.clock ?? DEFAULT_CLOCK;
-    this.#log = opts.log ?? (() => {});
-
-    const persistedJobs = readJobsState(opts.stateFile);
-    const ledger = async (events: ReadonlyArray<LedgerAppendEventInput>): Promise<LedgerAppendReceipt[]> => {
-      const nowIso = new Date(this.#clock.now()).toISOString();
-      const receipts = events.map(() => {
-        const s = ++this.#seq;
-        return {
-          event_id: `handover-${s}`,
-          seq: s,
-          hash: `sha256:${String(s).padStart(64, "0")}`,
-          ts: nowIso,
-        };
-      });
-      return receipts;
-    };
-
-    this.#scheduler = new Scheduler({
-      clock: this.#clock,
-      ledger,
-      jobs: persistedJobs,
-      dispatch: async (job, run) => {
-        if (!this.#handoverDispatch) return { ok: true };
-        return this.#handoverDispatch(job, run);
-      },
-    });
-  }
-
-  start(): Promise<void> {
-    if (this.#started || this.#stopped) {
-      return this.#startPromise ?? Promise.resolve();
-    }
-    this.#started = true;
-    this.#startPromise = (async () => {
-      this.#handoverDispatch = await registerHandoverJobs({
-        scheduler: this.#scheduler,
-        daily: this.#opts.daily,
-        everySeconds: this.#opts.everySeconds,
-        getRunningAgents: this.#opts.getRunningAgents,
-        clock: this.#clock,
-        log: this.#log,
-      });
-      await this.#scheduler.start();
-      writeJobsState(this.#opts.stateFile, this.#scheduler.listJobs(), this.#log);
-      this.#armWakeup();
-    })();
-    return this.#startPromise;
-  }
-
-  async stop(): Promise<void> {
-    if (this.#stopped) return;
-    if (this.#startPromise) {
-      await this.#startPromise.catch(() => {});
-    }
-    this.#stopped = true;
-    if (this.#wakeupTimer !== null) {
-      this.#clock.clearTimeout(this.#wakeupTimer);
-      this.#wakeupTimer = null;
-    }
-    await this.#scheduler.stop();
-    await this.#tickChain.catch(() => {});
-    writeJobsState(this.#opts.stateFile, this.#scheduler.listJobs(), this.#log);
-  }
-
-  #armWakeup(): void {
-    if (this.#wakeupTimer !== null) {
-      this.#clock.clearTimeout(this.#wakeupTimer);
-      this.#wakeupTimer = null;
-    }
-    if (this.#stopped) return;
-
-    const nowMs = this.#clock.now();
-    let earliestMs: number | null = null;
-    for (const job of this.#scheduler.listJobs()) {
-      if (!job.enabled || !job.next_run_at) continue;
-      const ms = Date.parse(job.next_run_at);
-      if (!Number.isFinite(ms)) continue;
-      if (earliestMs === null || ms < earliestMs) {
-        earliestMs = ms;
-      }
-    }
-    if (earliestMs === null) return;
-
-    const delayMs = Math.max(0, Math.min(MAX_TIMER_MS, earliestMs - nowMs));
-    this.#wakeupTimer = this.#clock.setTimeout(() => {
-      this.#wakeupTimer = null;
-      if (this.#stopped) return;
-      const p = (async () => {
-        await this.#scheduler.tick();
-        writeJobsState(this.#opts.stateFile, this.#scheduler.listJobs(), this.#log);
-        this.#armWakeup();
-      })();
-      this.#tickChain = this.#tickChain.then(() => p, () => p);
-    }, delayMs);
-  }
 }

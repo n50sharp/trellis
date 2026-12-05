@@ -61,9 +61,4 @@ export function deriveGoal(name: string, steps: LearnStep[]): LearnGoal {
   return { text, end: { name: s.target.name.trim(), label: plan.endLabel || `${s.target.name.trim()} (${plan.endWord})`, state: plan.endWord } };
 }
 
-/** The end state in words, for a message. */
-export function endWords(goal: LearnGoal | undefined): string {
-  return goal?.end ? goal.end.label : "";
-}
-
 export type { LearnTarget };

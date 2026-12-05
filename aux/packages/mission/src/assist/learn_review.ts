@@ -15,11 +15,6 @@ const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_NOT_FOUND: 404, E
 
 export type LearnReviews = Pick<LearnOpsService, "messages" | "decide" | "save" | "close" | "review">;
 
-/** The review messages for the chat list (merge them with the approval messages by `at`). */
-export function learnReviewMessages(reviews: Pick<LearnOpsService, "messages">): LearnReviewMessage[] {
-  return reviews.messages();
-}
-
 /** False when the request is not one of this route's. */
 export async function handleLearnReviewHttp(reviews: LearnReviews, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
   const url = new URL(req.url || "/", "http://mission.local");

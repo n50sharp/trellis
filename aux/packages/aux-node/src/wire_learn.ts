@@ -2143,11 +2143,6 @@ export async function nodeLearnSkillCard(appOrigin?: string): Promise<Array<{ na
   return (await nodeWiring?.skillCard(appOrigin)) ?? [];
 }
 
-/** R118: this node's learned address vocabulary for one app (or every app). */
-export function nodeLearnVocab(appOrigin?: string): AppAddressVocab[] {
-  return nodeWiring?.addressVocab(appOrigin) ?? [];
-}
-
 /**
  * R112d: what the mission runner needs to run a planned once step on this node: run a learned skill by name with its inputs (replay with
  * its goal check; its direct way is part of it) and look at the page structure. Looks the node's learning service up at call time,

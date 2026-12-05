@@ -102,18 +102,6 @@ export interface PlanContext {
   app_abilities?: AppAbilities[];
 }
 
-/** Tool descriptor for the overlord agent (E04 tool surface). */
-export const MISSION_PLAN_TOOL = {
-  name: "mission.plan",
-  description:
-    "Return a mission's goal fields and the online minions with their capabilities and pane apps, to plan the mission into steps.",
-  parameters: {
-    type: "object",
-    required: ["mission_id"],
-    properties: { mission_id: { type: "string", description: "m-<ulid>" } },
-  },
-} as const;
-
 /** Normalised http(s) origin, or null when `s` is not one. */
 export function originOf(s: string): string | null {
   try {

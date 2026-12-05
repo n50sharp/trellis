@@ -58,24 +58,6 @@ export interface FindingResult {
   event_id: string;
 }
 
-/** Agent-facing tool description (parameters as JSON Schema). */
-export const FINDING_TOOL_SPEC = {
-  name: FINDING_TOOL,
-  description:
-    "Report something you found while doing your mission task. Ask for evidence (a screenshot of the app, the page text) and it is stored and linked to the finding. Set matched_interest when it matches what the mission watches for, goal_at_risk when a success criterion is at risk.",
-  parameters: {
-    type: "object",
-    required: ["text"],
-    properties: {
-      text: { type: "string", description: "What you found, in plain words." },
-      evidence: { type: "array", items: { type: "string", enum: [...EVIDENCE_KINDS] } },
-      matched_interest: { type: ["string", "boolean"], description: "The mission interest it matches." },
-      goal_at_risk: { type: ["string", "boolean"], description: "The success criterion at risk." },
-      pane_id: { type: "string", description: "The pane to capture from; default the task's pane." },
-    },
-  },
-} as const;
-
 async function putBlob(core: FindingCore, bytes: Uint8Array, contentType: string): Promise<string> {
   const r = await core.call<{ sha256?: string }>("blob.put", {
     content_type: contentType,

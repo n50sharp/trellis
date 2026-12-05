@@ -11,7 +11,6 @@ import type { WsConn } from "./ws.ts";
 export const TICKET_TTL_MS = 30_000;
 /** D64: a pairing ends only when the owner unpairs or after this long with no connection (it was 12 hours and lived in memory only). */
 export const SESSION_IDLE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const SESSION_TTL_MS = SESSION_IDLE_TTL_MS;
 /** How often a busy session's "last seen" is written to disk (a restart then loses at most this much of it). */
 const PERSIST_EVERY_MS = 60 * 60 * 1000;
 export const REQUEST_TIMEOUT_MS = 30_000;

@@ -274,9 +274,6 @@ export function toolWords(way: ToolWay): string {
   return `uses the app's own tool${way.steps.length === 1 ? "" : "s"} ${names}: ${what}`;
 }
 
-/** True when any step changes something. */
-export const hasChange = (way: ToolWay | undefined): boolean => !!way && way.steps.some((s) => s.kind !== "read");
-
 /**
  * Runs the steps in order. A read runs free. A change asks first (`approve`); no approver, a refusal or a failed ask means it is NOT called,
  * and nothing after it runs. Stops at the first call that does not work. Never throws.
