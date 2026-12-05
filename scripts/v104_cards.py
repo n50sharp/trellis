@@ -1167,6 +1167,61 @@ CARDS = [
          "taken at the start; another site's state is untouched. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="a fake app saving panel/layer state: after exploring its saved state is exactly the starting copy",
   out="Kheira's install on Ryzen; effibit01; the exploring score bench."),
+ dict(key="stepcheck", who="t3-agy", pts=3, after=[],
+  title="D109a (Kheira v1.0.8): a mission step is confirmed by what it achieved, not by exact numbers the planner made up",
+  owns=[f"{P}/mission/src/runner/steps.ts", f"{P}/mission/src/runner/steps*.test.ts", f"{P}/mission/src/plan/turn.ts", f"{P}/mission/src/plan/turn*.test.ts", LEARN],
+  accept=MTEST,
+  steps=["Why: the v1.0.8 gate (Cheng 5 Dec 23:4x: 'The final test of 5 mins to track aircraft leaving changi airport is the gate to stop or continue to improve it and roll out v1.0.8') FAILED on v1.0.7, effibit01, 6 Dec 04:46: plan 0:15, approved 0:15, first step 0:29, then step 2 of 7 paused three times and tracking never started. Read the whole chat: docs/e2e-effibit01/2026-12-06/M1-chat.txt and the M1 rows of docs/e2e-effibit01/2026-12-06/report.md. " + "Step 2 was 'move the view to Changi at lat=1.3500 lon=103.9900 using the app's search or the URL hash'; the "
+         "minion did it (search 'Go to Changi SINGAPORE' clicked, the app's panel read 'What's here? SERANGOON, SINGAPORE', the address had "
+         "lat=1.3644&lon=103.9915) but confirmDoneWhen (runner/steps.ts wordsOf/confirmDoneWhen) makes every number a MUST word, so "
+         "'1.3500' and '103.9900' never matched and the step paused. Find code with Trail: trail skeleton aux/packages/mission/src/runner/steps.ts.",
+         "Fix both ends. (a) Planner prompt (plan/turn.ts ~line 147): done_when names what the page SHOWS when done (a place name, a panel "
+         "title, a switch ON), never coordinates, ids or values the planner invented; numbers only when the owner gave them. (b) The check: "
+         "the page's address (URL) counts as page text; a number in done_when matches a number on the page within a tolerance "
+         "(coordinates: same to 1 decimal place, i.e. within 0.1; other numbers: same leading digits) instead of exact text; a done_when "
+         "whose names all show (e.g. Changi or Singapore) confirms even when a number differs, with the evidence saying so.",
+         "Tests first: the real step 2 done_when from M1-chat.txt against a page with 'What's here? SERANGOON, SINGAPORE' and address "
+         "lat=1.3644&lon=103.9915 -> confirmed; a page still showing London -> not confirmed; the planner prompt text forbids invented "
+         "coordinates (string test). Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="the real M1 step 2 is confirmed on the real page text; a wrong place is not",
+  out="the e2e scripts; Kheira's install on Ryzen; effibit01; runner/run.ts (D109b owns it)."),
+ dict(key="steprecover", who="t3-claude", pts=3, after=["stepcheck"],
+  title="D109b (Kheira v1.0.8): a stuck mission step tries the advisers' way once by itself before asking the owner",
+  owns=[f"{P}/mission/src/runner/run.ts", f"{P}/mission/src/runner/run*.test.ts", f"{P}/mission/src/runner/steps.ts", f"{P}/mission/src/runner/steps*.test.ts", LEARN],
+  accept=MTEST,
+  steps=["Why: the v1.0.8 gate (Cheng 5 Dec 23:4x: 'The final test of 5 mins to track aircraft leaving changi airport is the gate to stop or continue to improve it and roll out v1.0.8') FAILED on v1.0.7, effibit01, 6 Dec 04:46: plan 0:15, approved 0:15, first step 0:29, then step 2 of 7 paused three times and tracking never started. Read the whole chat: docs/e2e-effibit01/2026-12-06/M1-chat.txt and the M1 rows of docs/e2e-effibit01/2026-12-06/report.md. " + "After the pauses, the missioner and the minion both posted the right way out (4:33 and 5:23: 'the search "
+         "route already worked, stop re-proving the URL hash', 'get the aircraft as text from the feed'), but the runner (runner/run.ts "
+         "~line 760-790, #pause) only waits for Retry / Skip / Stop; Retry repeats the same try. With no owner the task sat paused and "
+         "steps 3-7 never ran. Find code with Trail: trail ask 'pausedQuestion pause retry skip', trail skeleton aux/packages/mission/src/runner/run.ts.",
+         "Fix: (a) when a once step is not confirmed, before pausing the runner makes ONE more try that is given what was tried, the page "
+         "evidence and any recommendation lines posted for this mission since the step began (missioner or minion), and asks for a "
+         "DIFFERENT way; (b) the owner's Retry also passes those; (c) a step whose instruction was clearly done (the try reports success "
+         "and the page shows the step's place / panel) but whose check still fails goes on with 'confirmed with doubt: <evidence>' in "
+         "chat instead of stopping the whole mission; the owner can still Stop. Never more than one extra try per step (no loops).",
+         "Tests first with a fake step port: a step failing its check, then a recommendation line, the extra try receives it and "
+         "confirms -> next step runs with no owner reply; a step that fails twice with no success signal still pauses with the same "
+         "question; Retry passes the recommendation. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="a stuck step uses the posted recommendation once and the mission goes on without the owner",
+  out="the planner (plan/**); the e2e scripts; Kheira's install on Ryzen; effibit01."),
+ dict(key="missionapi", who="t3-claude", pts=3, after=["apiway", "stepcheck"],
+  title="D109c (Kheira v1.0.8): mission steps use the app's own commands (find, follow and watch an aircraft by command)",
+  owns=[f"{P}/mission/src/plan/**", f"{P}/mission/src/runner/steps.ts", f"{P}/mission/src/runner/steps*.test.ts", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", LEARN],
+  accept=LTEST,
+  steps=["Why: the v1.0.8 gate (Cheng 5 Dec 23:4x: 'The final test of 5 mins to track aircraft leaving changi airport is the gate to stop or continue to improve it and roll out v1.0.8') FAILED on v1.0.7, effibit01, 6 Dec 04:46: plan 0:15, approved 0:15, first step 0:29, then step 2 of 7 paused three times and tracking never started. Read the whole chat: docs/e2e-effibit01/2026-12-06/M1-chat.txt and the M1 rows of docs/e2e-effibit01/2026-12-06/report.md. " + "The plan worked the globe by clicks and screenshots (find an aircraft by looking, a 10-min 'track' by "
+         "watching the map); the advisers fell back to an outside feed (OpenSky). God's Eye View has its own commands for exactly this "
+         "(MCP at /mcp on the app: aircraft_in_area, get_aircraft_info, get_aircraft_track; D108h/apiway saves them as skills). "
+         "Read docs/66 and the God's Eye View codemap ~/Obsidian-vaults/note-vault/Apps/Gods-Eye-View.md (MCP tools section). "
+         "Find code with Trail: trail ask 'plan prompt skills of the app way_hint', trail ask 'direct way step'.",
+         "Fix: (a) the planner is given the app's command skills (name + one line + inputs) and prefers them for a step they fit; a "
+         "step carries way_hint 'command:<name>' and the runner's direct way calls it (read-only commands only; a change command still "
+         "asks); (b) a watch step ('track for 10 min') can be a repeated read command (get_aircraft_track every every_s seconds) whose "
+         "check line is the answer (callsign, position, altitude) instead of a page look; (c) the open lead from D108h: aircraft_in_area "
+         "with a place name failed while lat/lon/radius_km answered: when a place-name area fails, retry once with the place's "
+         "lat/lon + radius (Changi 1.36,103.99, 30 km).",
+         "Tests first with a fake app command set: the Changi objective plans find-by-command then watch-by-command; the watch step "
+         "posts a check line from each command answer; a change command is never called without approval. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="the Changi objective is planned and watched through the app's own commands, read-only",
+  out="the e2e scripts; Kheira's install on Ryzen; effibit01; runner/run.ts (D109b owns it)."),
  dict(key="scorefix", who="t3-claude", pts=3, after=["apiway"],
   title="D108k (Kheira v1.0.7): the exploring score files app-command skills under the right ability and test-runs them",
   owns=["bench/explore-score/**", LEARN],
