@@ -25,7 +25,13 @@ export interface AppHost {
     /** Stamped on every pane_action appended for this canvas (decision 9). */
     mission_id: string;
     task_id: string;
-  }): Promise<{ pane_id: string }>;
+  }): Promise<{
+    pane_id: string;
+    /** R113l: a desktop app's window, as desktop_snapshot / desktop_act take it. */
+    window_query?: { name: string; process?: string };
+    /** R113l: the pane is a tab the owner attached in their own browser (used, not copied; never closed by the mission). */
+    attached?: boolean;
+  }>;
   close(pane_id: string): Promise<void>;
   /**
    * R68: a clean-up step the owner wrote closes every app THIS mission opened on this machine (the panes its tasks opened and

@@ -11,7 +11,7 @@
 
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { asCleanupStep, isCleanupStep } from "./cleanup.ts";
-import { appFor, missionPlan, originOf, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
+import { appFor, missionPlan, originOf, type AppRecord, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
 
 /**
  * R112a: how a step is likely done: a working skill with its blanks filled from typed values, the app's direct way
@@ -139,6 +139,7 @@ export function planningPrompt(ctx: PlanContext): string {
     "",
     "Answer with JSON only, no prose:",
     PLAN_SHAPE,
+    "A desktop app (an app in the list above that is a desktop app, not a web address) goes only to a machine whose capabilities include desktop; a web app step may use the tab the owner attached on that machine, which the machine decides when it runs.",
     "At least one step. A step no minion can do yet is still planned, assigned by the capability it needs.",
     "If the objective or sub-objectives name an online machine (by name), assign those steps to that machine (minion:<id>).",
     'If the owner wrote a clean-up step (for example "clean up" or "close the apps"), plan it as the LAST step with "cleanup":true. It closes the apps this mission opened on every machine. Never add a clean-up step the owner did not write.',
@@ -280,6 +281,8 @@ export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; step
     if (typeof s.app_origin !== "string") return { ok: false, error: `step ${n}: app_origin is required` };
     const app = appFor(ctx.mission.apps, s.app_origin);
     if (!app) return { ok: false, error: `step ${n}: app_origin ${s.app_origin} is not one of the mission's apps` };
+    const noDesktop = desktopRefusal(app, s.assignee, ctx);
+    if (noDesktop) return { ok: false, error: `step ${n}: ${noDesktop}` };
     const refs = Array.isArray(s.criterion_refs) ? s.criterion_refs : [];
     if (!refs.every((r) => Number.isInteger(r))) return { ok: false, error: `step ${n}: criterion_refs must be integers` };
     const step: PlanStep = { step_no: n, instruction: s.instruction, assignee: s.assignee, app_origin: s.app_origin, criterion_refs: refs as number[] };
@@ -290,6 +293,29 @@ export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; step
     steps.push(step);
   }
   return { ok: true, steps };
+}
+
+/** R113l: the marker that makes a desktop refusal readable as the owner's one plain line (plainPlanFailure). */
+const NO_DESKTOP = "no desktop: ";
+
+/**
+ * R113l: a step on a desktop app is checked at plan time (never first at run time): the machine it goes to must support desktop apps
+ * (its capabilities say "desktop"; a machine that lists none is unknown and is let through, as lackReason does). The sentence is plain
+ * words: the owner reads it as the reason the plan was refused; the planner reads the rest after " | ".
+ */
+export function desktopRefusal(app: AppRecord | undefined, assignee: string, ctx: PlanContext): string | null {
+  if (!app || typeof app !== "object" || app.source !== "desktop") return null;
+  const what = app.name ?? app.app_id;
+  const supports = (m: MinionInfo): boolean => m.capabilities.length === 0 || m.capabilities.includes("desktop");
+  if (assignee.startsWith("minion:")) {
+    const m = ctx.minions.find((x) => `minion:${x.node_id}` === assignee);
+    if (!m || supports(m)) return null;
+    const who = m.name ?? m.node_id;
+    const other = ctx.minions.filter(supports).map((x) => x.name ?? x.node_id);
+    return `${NO_DESKTOP}${who} cannot run desktop apps, so it cannot open ${what}. | Give this step to a machine with the desktop capability${other.length ? ` (${other.join(", ")})` : ""}.`;
+  }
+  // a capability: step no machine can do yet stays a planned step: the capability gap asks the owner in Agent Chat (T148), as before
+  return null;
 }
 
 /** R48: online minions whose plain name appears in the objective or sub-objectives. */
@@ -390,6 +416,8 @@ export function plainPlanFailure(reason: string): string {
   if (reason.startsWith("planner_unavailable")) {
     return "I could not plan this mission: the planner is not ready, so restart Kheira.";
   }
+  const nd = new RegExp(`step (\\d+): ${NO_DESKTOP}([^|]+?)\\s*(?:\\||$)`).exec(reason);
+  if (nd) return `I could not plan this mission: step ${nd[1]}: ${nd[2]}`;
   if (/is not an online minion/.test(reason)) {
     return "I could not plan this mission: a step needs a machine that is not online.";
   }

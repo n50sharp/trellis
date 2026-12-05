@@ -35,6 +35,9 @@ import type { AgentStep, AppHost, MissionAgentPort, MissionTurnOutcome, RunnerAp
 /** Tools a mission agent gets (registry names): the five pane tools plus mission_finding (T108). */
 export const MISSION_TOOLS = ["pane_open", "pane_snapshot", "pane_act", "pane_lease", "pane_list", "mission_finding"] as const;
 
+/** R113l: a step on a desktop app also gets these two tools (they take the window the app host handed over). */
+export const DESKTOP_TOOLS = ["desktop_snapshot", "desktop_act"] as const;
+
 export const BLOCK_ORIGIN_NOT_ALLOWED = "origin_not_allowed";
 export const BLOCK_APP_UNAVAILABLE = "app_unavailable";
 export const BLOCK_APP_CRASH = "app_crash";
@@ -135,6 +138,10 @@ interface Run {
   mission_id: string;
   app: RunnerApp;
   pane_id: string;
+  /** R113l: the desktop window the host gave this step (desktop_snapshot / desktop_act take it as `window`). */
+  window_query?: { name: string; process?: string };
+  /** R113l: the pane is a tab the owner attached in their own browser: the step works in it and nothing here closes it. */
+  attached?: boolean;
   running: boolean;
   steps: number;
   steers: Steer[];
@@ -237,6 +244,28 @@ export function taskNeedsStepApproval(body: Body): boolean {
   return texts.some((t) => SENSITIVE_STEP_RE.test(t));
 }
 
+/** R113l: the tools for one turn of this run: the pane tools, plus the two desktop tools when the step's app is a desktop app. */
+function missionToolsFor(run: Run): string[] {
+  return run.app.source === "desktop" ? [...MISSION_TOOLS, ...DESKTOP_TOOLS] : [...MISSION_TOOLS];
+}
+
+/** R113l: where the step's app is, in the words the agent is told. */
+function whereOf(run: Run): string {
+  if (run.app.source === "web") return run.attached ? `web app at ${run.app.origin}, in the tab the owner attached in their own browser` : `web app at ${run.app.origin}`;
+  const w = run.window_query;
+  return w ? `desktop app (${run.app.command}), its window "${w.name}"${w.process ? ` of ${w.process}` : ""}` : `desktop app (${run.app.command}) on the virtual desktop`;
+}
+
+/** R113l: the extra rules for a desktop window and for the owner's attached tab. */
+function appRuleLines(run: Run): string[] {
+  const out: string[] = [];
+  if (run.app.source === "desktop" && run.window_query) {
+    out.push(`Work in that window with desktop_snapshot and desktop_act, giving window {"name": ${JSON.stringify(run.window_query.name)}${run.window_query.process ? `, "process": ${JSON.stringify(run.window_query.process)}` : ""}}. Do not start the app again, and do not close it.`);
+  }
+  if (run.attached) out.push("This tab is the owner's own: work in it, but never close it and never leave the app's pages for another site.");
+  return out;
+}
+
 export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Array<{ pane_id: string; app: string }> = []): string {
   const lines = [`Mission ${run.mission_id}, task ${run.task.task_id}.`];
   const objective = str(body["objective"]) ?? str(run.task["objective"]);
@@ -244,9 +273,8 @@ export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Ar
   const interests = strList(body["interests"] ?? run.task["interests"]);
   if (interests.length > 0) lines.push(`Report anything about: ${interests.join("; ")}`);
   if (run.pane_id) {
-    const where =
-      run.app.source === "web" ? `web app at ${run.app.origin}` : `desktop app (${run.app.command}) on the virtual desktop`;
-    lines.push(`Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${where}, pane ${run.pane_id}.`);
+    lines.push(`Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${whereOf(run)}, pane ${run.pane_id}.`);
+    lines.push(...appRuleLines(run));
   }
   const others = openPanes.filter((p) => p.pane_id !== run.pane_id);
   if (others.length > 0) {
@@ -286,8 +314,8 @@ function stepTurnText(run: Run, body: Body, spec: StepSpec): string {
   const lines = [`Mission ${run.mission_id}, task ${run.task.task_id}.`];
   const objective = str(body["objective"]) ?? str(run.task["objective"]);
   if (objective) lines.push(`Mission objective: ${objective}`);
-  const where = run.app.source === "web" ? `web app at ${run.app.origin}` : `desktop app (${run.app.command}) on the virtual desktop`;
-  lines.push(`Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${where}, pane ${run.pane_id}. Use that pane (pane_snapshot, pane_act); never open the same app a second time.`);
+  lines.push(`Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${whereOf(run)}, pane ${run.pane_id}. ${run.window_query ? "Use that window (desktop_snapshot, desktop_act)" : "Use that pane (pane_snapshot, pane_act)"}; never open the same app a second time.`);
+  lines.push(...appRuleLines(run));
   lines.push(`Do ONLY this step now: ${spec.instruction}`);
   if (spec.goal !== spec.instruction) lines.push(`Its goal: ${spec.goal}`);
   lines.push(`Done when: ${spec.done_when}. Look at the page (pane_snapshot) after your last action; stop when the page shows this, and say what it shows. If it cannot be reached, say what the page shows instead.`);
@@ -314,6 +342,8 @@ export class MissionRunner {
   readonly #asking = new Map<string, Promise<"approve" | "deny">>();
   /** D48: the panes this runner opened per mission and app (web origin or desktop command): every step of the mission reuses them. */
   readonly #panes = new Map<string, Map<string, string>>();
+  /** R113l: what the host said about a pane (a desktop window, an attached tab), kept so a later step that reuses the pane (D48) is told the same. */
+  readonly #hints = new Map<string, { window_query?: { name: string; process?: string }; attached?: boolean }>();
   #onError: (err: unknown) => void;
   /** The inner agents port's turn.steer (agents()): a steer reaches the running turn at once, not after the batch. */
   #steerTurn?: (agent: string, session_id: string, text: string, by: string) => Promise<void>;
@@ -377,6 +407,7 @@ export class MissionRunner {
             task_id: task.task_id,
           });
           pane_id = opened.pane_id;
+          if (opened.window_query || opened.attached) this.#hints.set(pane_id, { ...(opened.window_query ? { window_query: opened.window_query } : {}), ...(opened.attached ? { attached: true } : {}) });
           const mine = this.#panes.get(mission_id) ?? new Map<string, string>();
           mine.set(key, pane_id);
           this.#panes.set(mission_id, mine);
@@ -388,7 +419,8 @@ export class MissionRunner {
     }
     const prev = this.#byTask.get(task.task_id);
     if (prev) this.#forget(prev);
-    const run: Run = { task, mission_id, app, pane_id, running: false, steps: 0, steers: [], ...(chatBodyOf(task).chat_work === true && chatBodyOf(task).watch ? { watch: true } : {}), ...(cleanup ? { cleanup: true } : {}), ...(!cleanup && body["cleanup_last"] === true ? { cleanupLast: true } : {}) };
+    const hint = pane_id ? this.#hints.get(pane_id) : undefined;
+    const run: Run = { task, mission_id, app, pane_id, ...(hint?.window_query ? { window_query: hint.window_query } : {}), ...(hint?.attached ? { attached: true } : {}), running: false, steps: 0, steers: [], ...(chatBodyOf(task).chat_work === true && chatBodyOf(task).watch ? { watch: true } : {}), ...(cleanup ? { cleanup: true } : {}), ...(!cleanup && body["cleanup_last"] === true ? { cleanupLast: true } : {}) };
     const mine = this.#sessions.get(mission_id) ?? new Map();
     mine.set(`${ctx.agent}\0${ctx.session_id}`, { agent: ctx.agent, session_id: ctx.session_id });
     this.#sessions.set(mission_id, mine);
@@ -641,7 +673,7 @@ export class MissionRunner {
               {
                 ...req,
                 ...(wall_s !== undefined ? { wall_s } : {}),
-                tools: [...MISSION_TOOLS],
+                tools: missionToolsFor(run),
                 pane_id: run.pane_id,
                 mission_id: run.mission_id,
                 task_id: run.task.task_id,
@@ -697,7 +729,7 @@ export class MissionRunner {
       ...req,
       text,
       ...(wall_s !== undefined ? { wall_s } : {}),
-      tools: [...MISSION_TOOLS],
+      tools: missionToolsFor(run),
       pane_id: run.pane_id,
       mission_id: run.mission_id,
       task_id: run.task.task_id,
