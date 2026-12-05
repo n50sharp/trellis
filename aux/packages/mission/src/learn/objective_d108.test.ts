@@ -191,11 +191,11 @@ test("D108: a panel that cannot be opened again is said, not pressed blindly", a
   assert.equal(out.saved.length, 0, out.message);
 });
 
-test("D108: a list of languages is pressed once; the other languages are named as repeats", async () => {
+test("D108: a list of languages is not pressed one by one; with no way to put the app back none is pressed (D108e)", async () => {
   const t = await setup(new LateApp(0, [{ role: "button", name: "English", heading: "Language" }, { role: "button", name: "Français", heading: "Language" }, { role: "button", name: "Deutsch", heading: "Language" }]));
   const out = await t.go();
-  assert.ok(!t.app.clicked.includes("Français") && !t.app.clicked.includes("Deutsch"), t.app.clicked.join(","));
-  assert.ok(out.skipped.some((s) => /other languages/.test(s.name) && /repeat English/.test(s.why)), JSON.stringify(out.skipped));
+  assert.ok(!t.app.clicked.includes("English") && !t.app.clicked.includes("Français") && !t.app.clicked.includes("Deutsch"), t.app.clicked.join(","));
+  assert.ok(out.skipped.some((s) => /languages/.test(s.name) && /put it back/.test(s.why)), JSON.stringify(out.skipped));
 });
 
 // ---- the pure parts --------------------------------------------------------------------------------------------------------------

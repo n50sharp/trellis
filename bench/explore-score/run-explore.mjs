@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { exploreScoreLine, fileSkillStore, findBrowser, parseArgs, resolveBrowserWs, scorerSkill, untilAnswers, wsCdpStream } from "./explore-lib.mjs";
+import { clearSiteStorage, exploreScoreLine, fileSkillStore, findBrowser, parseArgs, readSiteStorage, resetSiteStorage, resolveBrowserWs, scorerSkill, storageChanges, untilAnswers, wsCdpStream } from "./explore-lib.mjs";
 import { scoreSkills } from "./score-lib.mjs";
 import { readFileSync } from "node:fs";
 
@@ -54,8 +54,12 @@ const child = opts.connect ? undefined : spawn(
   { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"] },
 );
 let client;
+let startCopy; // D108e: the app's saved settings as they were before exploring (restored before every test run, and at the end)
+let siteCdp;
 let ownTarget; // with --connect: the one tab we opened in someone else's browser (we close only that, never the browser)
 const finish = async (code) => {
+  // D108e: a browser that is someone else's gets the app's saved settings back as they were
+  if (opts.connect && startCopy && siteCdp) await resetSiteStorage(siteCdp, new URL(opts.url).origin, startCopy).catch(() => undefined);
   if (opts.connect && client && ownTarget) await client.send("Target.closeTarget", { targetId: ownTarget }, { timeoutMs: 3000 }).catch(() => undefined);
   try {
     client?.close();
@@ -83,6 +87,7 @@ try {
   for (const m of ["Page.enable", "DOM.enable", "Accessibility.enable", "Runtime.enable"]) await page.send(m);
   await client.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => undefined);
   const paneId = "p-bench";
+  siteCdp = { send: (m, p) => page.send(m, p) };
   const driver = new PaneDriver({ cdp: page, paneId, leaseId: "lease-bench", currentUrl: "about:blank" });
   const origin = new URL(opts.url).origin;
 
@@ -146,6 +151,20 @@ try {
   await untilAnswers(look, { tries: 6, waitMs: 5000, onRetry: (i, e) => log(`the page is not answering yet (${String(e?.message ?? e).split("\n")[0]}); trying again`) });
   log(`page title: ${lastTitle || "(none)"}`);
 
+  // D108e: keep a copy of the app's saved settings, clear them, and start the explore pass from the app's own defaults; every test run
+  // starts from the copy again, so a setting that exploring changes shows as a finding below, not as 24 failed tests
+  startCopy = await readSiteStorage(siteCdp, origin).catch(() => ({ local: {}, session: {}, cookies: [] }));
+  await clearSiteStorage(siteCdp, origin);
+  const startOver = async () => {
+    const n = await driver.act({ kind: "navigate", url: opts.url });
+    if (!n.ok) throw new Error(`could not open ${opts.url}: ${n.error?.message ?? "navigate failed"}`);
+  };
+  await startOver();
+  await sleep(8000);
+  await untilAnswers(look, { tries: 6, waitMs: 5000, onRetry: (i, e) => log(`the page is not answering yet (${String(e?.message ?? e).split("\n")[0]}); trying again`) });
+  const baseline = await readSiteStorage(siteCdp, origin).catch(() => undefined);
+  log(`saved settings copied (${Object.keys(startCopy.local).length} in local storage, ${Object.keys(startCopy.session).length} in session storage, ${startCopy.cookies.length} cookies) and cleared`);
+
   const seed = await collectSeed(cdpSeedProbe(page, origin), { now: Date.now });
   log(`seed list: ${seed.items.length} items`);
   sessionId = (await service.start({ name: "Explore the app", pane_id: paneId })).id; // a session needs a name (cleanName refuses "")
@@ -166,6 +185,10 @@ try {
   const res = await exploreObjectives({ seed, features, surface: objectives, limitMs, now: Date.now });
   log(`explore pass ended after ${Math.round((Date.now() - t0) / 1000)} s: saved ${res.saved.length}, skipped ${res.skipped.length}, time up ${res.timeUp}`);
   await service.stop(sessionId, false).catch(() => undefined);
+  // D108e: what exploring changed in the app's saved settings is a finding (names only)
+  const afterStore = await readSiteStorage(siteCdp, origin).catch(() => undefined);
+  const settingsChanged = baseline && afterStore ? storageChanges(baseline, afterStore) : [];
+  log(settingsChanged.length > 0 ? `FINDING: exploring changed the app's saved settings: ${settingsChanged.join(", ")}` : "exploring left the app's saved settings as they were");
 
   // one test run per saved skill
   const all = await service.listWithData();
@@ -174,6 +197,11 @@ try {
   for (const s of all) {
     n++;
     try {
+      // D108e: the app's saved settings as they were before exploring, and the app's start address
+      await startOver().catch(() => undefined);
+      await resetSiteStorage(siteCdp, origin, startCopy);
+      await startOver();
+      await sleep(3000);
       const t = await service.verify(s.info.id, paneId, { limitMs: opts.testMs });
       log(`test ${n}/${all.length} ${t.status}: ${s.info.name}`);
     } catch (e) {
@@ -186,7 +214,7 @@ try {
   const score = scoreSkills(final, key);
   const result = {
     ...score,
-    run: { url: opts.url, minutes: opts.minutes, commit: opts.commit ?? "", label: opts.label ?? "", seedItems: seed.items.length, saved: res.saved.length, updatedSkills: res.updated.length, skipped: res.skipped.length, refusedActs: refused, timeUp: res.timeUp, message: res.message ?? "", coverage: res.coverage ?? [], notWired: ["app tool calls (tool, read)", "the agent's free-roam turn"] },
+    run: { url: opts.url, minutes: opts.minutes, commit: opts.commit ?? "", label: opts.label ?? "", seedItems: seed.items.length, saved: res.saved.length, updatedSkills: res.updated.length, skipped: res.skipped.length, settingsChanged, refusedActs: refused, timeUp: res.timeUp, message: res.message ?? "", coverage: res.coverage ?? [], notWired: ["app tool calls (tool, read)", "the agent's free-roam turn"] },
   };
   writeFileSync(join(opts.out, "result.json"), `${JSON.stringify(result, null, 1)}\n`);
   log(score.line);

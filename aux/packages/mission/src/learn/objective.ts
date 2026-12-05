@@ -9,6 +9,7 @@
 // Generic by rule: nothing here names an app. Wiring: aux-node/src/wire_learn.ts (explore sweep); the check lives in LearnGoal (types.ts).
 
 import { classifyNotReached, looksSelectionDependent, sortCoverageMostUsefulFirst, type SeedCoverageItem } from "./coverage.ts";
+import { APP_WIDE_WORDS, appWideKind, planPutBack, stateOf, type AppWideKind } from "./appwide.ts";
 import { isDriftingKey } from "./direct.ts";
 import { FEATURE_ROLES, sameControl, skippedMessage, sweepMessage, type ExploreView, type Feature, type FeatureList, type SweepResult, type SweepSkip, type SweepSurface } from "./explore.ts";
 import { featureSkillName } from "./explore.ts";
@@ -98,10 +99,6 @@ function routeOf(url: string): string {
     return "";
   }
 }
-
-/** D108: the state the page shows for a control: pressed, checked, expanded or selected (the first it shows). */
-const stateOf = (r: { checked?: boolean | "mixed"; pressed?: boolean; expanded?: boolean; selected?: boolean } | undefined): boolean | undefined =>
-  !r ? undefined : typeof r.pressed === "boolean" ? r.pressed : typeof r.checked === "boolean" ? r.checked : typeof r.expanded === "boolean" ? r.expanded : typeof r.selected === "boolean" ? r.selected : undefined;
 
 /** The first record of a read's answer: the answer itself, or its first list of objects. */
 function firstRecord(data: unknown, depth = 0): Record<string, unknown> | undefined {
@@ -326,9 +323,17 @@ export interface ObjectiveResult extends SweepResult {
   viaTool: Array<{ name: string; words: string }>;
   /** D108: what was left alone because a working skill already covers it (the feature, and the skill's name). */
   alreadyCovered: Array<{ name: string; skill: string }>;
+  /** D108e: presses that change the whole app (language, layout, theme, units, panel size): tried once per kind, and whether each was put back. */
+  appWide: Array<{ kind: AppWideKind; name: string; restored: boolean }>;
+  /** D108e: the presses that could not be put back (the app may still be changed). Exploring stops at the first. */
+  appChanged: string[];
+  /** D108e: names the start view showed at the start that it does not show at the end. */
+  startViewMissing: string[];
 }
 
 const key1 = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
+/** D108e: why a press of a whole-app control was not kept as a skill: repeats the first of its kind, no way back known, the choice in use, tried and put back, or could not be put back. */
+type AppWideSkip = { kind: AppWideKind; how: "repeat" | "noway" | "current" | "tried" | "failed" | "other"; first?: string };
 const findOn = (view: ExploreView, f: Feature): boolean => view.refs.some((r) => sameControl(r.name, f.name) && (r.role === "link") === (f.role === "link"));
 /** D108: the control as the page names it now (a switch that carries its state in its name may be in the other state than when it was first seen). */
 const controlOn = (view: ExploreView, f: Feature): ExploreView["refs"][number] | undefined => view.refs.find((r) => sameControl(r.name, f.name) && (r.role === "link") === (f.role === "link"));
@@ -340,11 +345,6 @@ const lookSignature = (v: ExploreView): string =>
     .map((r) => `${r.role}|${key1(r.name)}|${stateOf(r) ?? ""}`)
     .sort()
     .join("\n");
-
-// D108: languages a page lists as choices: pressing the second and third one adds nothing the first did not show
-const LANGUAGE_NAMES = new Set(["english", "español", "espanol", "spanish", "français", "francais", "french", "deutsch", "german", "italiano", "italian", "português", "portugues", "portuguese", "nederlands", "dutch", "svenska", "norsk", "dansk", "suomi", "polski", "polish", "čeština", "česky", "türkçe", "turkce", "turkish", "русский", "russian", "українська", "ελληνικά", "العربية", "arabic", "עברית", "हिन्दी", "hindi", "日本語", "japanese", "한국어", "korean", "中文", "简体中文", "繁體中文", "chinese", "tiếng việt", "bahasa indonesia", "bahasa melayu", "ไทย"]);
-const LANGUAGE_HEADING = /\b(languages?|locales?|langue|idioma|sprache|lingua)\b/i;
-const isLanguageOption = (f: Feature): boolean => (f.group !== undefined && LANGUAGE_HEADING.test(f.group)) || LANGUAGE_NAMES.has(key1(f.name));
 
 /**
  * D108: looks at the page until it is ready: the controls Kheira can see (names, roles, states) are the same in two looks at least `readyGapMs`
@@ -395,10 +395,19 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     }
   };
   let timeUp = false;
+  // D108e: a press that changed the whole app and could not be put back ends exploring (what comes next would look for names that are gone)
+  let stopped = false;
   const over = (): boolean => {
+    if (stopped) return true;
     if (o.now() - t0 >= o.limitMs) timeUp = true;
     return timeUp;
   };
+  // D108e: the names the start view shows now, to be checked again at the end
+  const startPage = o.features.pending().find((f) => (f.path ?? []).length === 0)?.url;
+  const startNames = startPage === undefined ? [] : o.features.pending().filter((f) => (f.path ?? []).length === 0 && f.url === startPage);
+  const appWide: Array<{ kind: AppWideKind; name: string; restored: boolean }> = [];
+  const appChanged: string[] = [];
+  const appWideFirst = new Map<AppWideKind, string>();
   const keep = (r: string | { name: string; updated: boolean }): void => {
     if (typeof r === "string") saved.push(r);
     else (r.updated ? updated : saved).push(r.name);
@@ -449,8 +458,67 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     return { view };
   };
 
+  /**
+   * D108e: a control that changes how the whole app looks or reads is tried ONCE per kind, and put back at once: the choice the page shows as
+   * in use is pressed again (or the switch is pressed a second time). A control that cannot be put back is not pressed. No skill is kept: a
+   * test run of it would change the whole app again. What was tried is told in the closing message.
+   */
+  const pressAppWide = async (f: Feature, kind: AppWideKind): Promise<{ skip: string; app: AppWideSkip }> => {
+    const first = appWideFirst.get(kind);
+    if (first !== undefined) return { skip: `it repeats ${first}`, app: { kind, how: "repeat", first } };
+    const loaded = await fresh(f);
+    if ("skip" in loaded) return { ...loaded, app: { kind, how: "other" } };
+    const view = loaded.view;
+    const at = controlOn(view, f);
+    const target = at ?? { name: f.name, role: f.role };
+    const plan = planPutBack(view.refs, target, kind);
+    if (plan.how === "none") return { skip: plan.skip, app: { kind, how: plan.current ? "current" : "noway" } };
+    appWideFirst.set(kind, f.name);
+    const pressed = await s.act({ kind: "click", text: target.name });
+    if (!pressed.ok) {
+      await s.drop?.().catch(() => undefined);
+      return { skip: pressed.summary?.trim() || "it could not be pressed", app: { kind, how: "other" } };
+    }
+    const after = await ready().catch(() => undefined);
+    let restored = false;
+    try {
+      if (plan.how === "original") {
+        const back = await s.act({ kind: "click", text: plan.control });
+        if (back.ok) {
+          const look = await ready();
+          const orig = look.refs.find((r) => sameControl(r.name, plan.control));
+          restored = orig !== undefined && stateOf(orig) === true;
+        }
+      } else {
+        // a switch or toggle: press it again, by the name it shows now
+        const now = after?.refs.find((r) => sameControl(r.name, target.name));
+        const back = await s.act({ kind: "click", text: now?.name ?? target.name });
+        if (back.ok) {
+          const look = await ready();
+          const r = look.refs.find((x) => sameControl(x.name, target.name));
+          const cur = r ? (switchBase(r.name) !== null ? switchLabels(r.name)!.start : stateOf(r)) : undefined;
+          restored = cur !== undefined && cur === plan.was;
+        }
+      }
+    } catch {
+      restored = false;
+    }
+    // what led here is dropped: the next skill starts clean; and the next look starts the feature list's paths over
+    await s.drop?.().catch(() => undefined);
+    o.features.loaded();
+    appWide.push({ kind, name: f.name, restored });
+    if (!restored) {
+      appChanged.push(f.name);
+      stopped = true;
+      return { skip: `I pressed it and could not put it back, so the app may still look different`, app: { kind, how: "failed" } };
+    }
+    return { skip: "I pressed it once to see that it works and put it back; I did not keep a skill for it, because a test run of it would change the whole app again", app: { kind, how: "tried" } };
+  };
+
   /** Tries to reach one objective by pressing a feature; saves it when the page shows a done-check. */
-  const press = async (f: Feature, name: string, hintKey?: string): Promise<{ skip: string } | undefined> => {
+  const press = async (f: Feature, name: string, hintKey?: string): Promise<{ skip: string; app?: AppWideSkip } | undefined> => {
+    const kind = appWideKind(f);
+    if (kind !== null) return pressAppWide(f, kind);
     const loaded = await fresh(f);
     if ("skip" in loaded) return loaded;
     const view = loaded.view;
@@ -608,7 +676,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
       const bad = await press(match, name, addressKeyOf(item));
       if (bad) {
         skipped.push({ name, why: bad.skip });
-        recordMiss(item, name, bad.skip);
+        recordMiss(item, name, bad.skip, bad.app ? "refused by the guard" : undefined);
       } else {
         coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "covered", via: "screen" });
       }
@@ -620,7 +688,8 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   }
 
   // 2. the visible features no seed item named: first the ones with no working skill; a feature a working skill covers is left alone
-  const doneLanguage: string[] = [];
+  // D108e: choices that repeat the first of their kind, or that could not be put back and so were not pressed, are told once per kind
+  const grouped = new Map<string, { kind: AppWideKind; how: "repeat" | "noway"; first?: string; names: string[] }>();
   for (;;) {
     const f = pending()[0];
     if (!f) break;
@@ -632,14 +701,6 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
       alreadyCovered.push({ name: f.name, skill: has2 });
       continue;
     }
-    // D108: a list of languages is one feature: the first language is tried, the others add nothing
-    if (isLanguageOption(f)) {
-      if (doneLanguage.length > 0) {
-        doneLanguage.push(f.name);
-        continue;
-      }
-      doneLanguage.push(f.name);
-    }
     const vague = vagueTitle(name);
     if (vague) {
       skipped.push({ name: f.name, why: vague });
@@ -647,13 +708,22 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     }
     try {
       const bad = await press(f, name);
-      if (bad) skipped.push({ name: f.name, why: bad.skip });
+      if (bad?.app && (bad.app.how === "repeat" || bad.app.how === "noway")) {
+        const k = `${bad.app.kind}|${bad.app.how}`;
+        const g = grouped.get(k) ?? { kind: bad.app.kind, how: bad.app.how, ...(bad.app.first ? { first: bad.app.first } : {}), names: [] };
+        g.names.push(f.name);
+        grouped.set(k, g);
+      } else if (bad) skipped.push({ name: f.name, why: bad.skip });
     } catch (e) {
       skipped.push({ name: f.name, why: (e as Error)?.message ?? String(e) });
     }
   }
   for (const f of pending()) skipped.push({ name: f.name, why: "the time was up" });
-  if (doneLanguage.length > 1) skipped.push({ name: `the other languages (${doneLanguage.slice(1, 4).join(", ")}${doneLanguage.length > 4 ? ", ..." : ""})`, why: `they repeat ${doneLanguage[0]}, so I did not press each one` });
+  for (const g of grouped.values()) {
+    const list = `${g.names.slice(0, 3).join(", ")}${g.names.length > 3 ? ", ..." : ""}`;
+    if (g.how === "repeat") skipped.push({ name: `the other ${APP_WIDE_WORDS[g.kind].many} (${list})`, why: `they repeat ${g.first ?? "the first"}, so I did not press each one` });
+    else skipped.push({ name: `the ${APP_WIDE_WORDS[g.kind].many} (${list})`, why: "they change how the whole app looks or reads and I could not tell how to put it back, so I did not press them" });
+  }
 
   // 3. R119: past a selection: the buttons that only show on a selected item's card, reached by picking an item from the app's own lists
   const beforeCards = cardSavedStart();
@@ -675,11 +745,29 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     }
   }
 
+  // D108e: the start view must still show the names it showed at the start (a press may have changed the app for good)
+  const startViewMissing: string[] = [];
+  if (startNames.length > 0 && startPage !== undefined) {
+    try {
+      o.features.loaded();
+      await s.act({ kind: "navigate", url: startPage }).catch(() => undefined);
+      await s.drop?.().catch(() => undefined);
+      const v = await ready();
+      for (const f of startNames) if (!/\d{2,}/.test(f.name) && !findOn(v, f)) startViewMissing.push(f.name);
+    } catch {
+      // a look that fails says nothing about the app
+    }
+  }
+
+  if (startViewMissing.length > 0) skipped.push({ name: "the app's start view", why: `at the end it no longer shows ${startViewMissing.slice(0, 5).join(", ")}${startViewMissing.length > 5 ? ", ..." : ""}: something I pressed may have changed the app (for example its language or layout); please check it` });
+
   const head = objectiveMessage(saved, updated);
   const tail = skipped.length === 0 ? "I went through every objective I found; nothing skipped." : `${skippedMessage(skipped, timeUp)} Ask me to explore again to cover them.`;
   const toolLine = viaTool.length === 0 ? "" : ` ${viaTool.length === 1 ? "One skill uses" : `${viaTool.length} skills use`} the app's own tools, not clicks: ${viaTool.map((v) => `${v.name} (${v.words.replace(/^uses the app's own tools? /, "")})`).join("; ")}.`;
   const coveredLine = alreadyCovered.length === 0 ? "" : ` Already covered by a working skill, so I left ${alreadyCovered.length === 1 ? "it" : "them"} alone: ${alreadyCovered.slice(0, 8).map((a) => `${a.name} (by ${a.skill})`).join("; ")}${alreadyCovered.length > 8 ? `; and ${alreadyCovered.length - 8} more` : ""}.`;
-  return { saved, updated, viaTool, alreadyCovered, skipped, timeUp, coverage: sortCoverageMostUsefulFirst(coverage, seedItems), message: `${head}${toolLine}${coveredLine} ${tail}` };
+  const appLine = appWide.length === 0 ? "" : ` I tried ${appWide.length === 1 ? "one choice" : `${appWide.length} choices`} that change how the whole app looks or reads, once per kind, and ${appWide.every((a) => a.restored) ? `put ${appWide.length === 1 ? "it" : "them"} back` : "put back what I could"}: ${appWide.map((a) => `${APP_WIDE_WORDS[a.kind].choice} (${a.name})`).join("; ")}. I kept no skill for ${appWide.length === 1 ? "it" : "them"}, because a test run would change the app again.`;
+  const changedLine = appChanged.length === 0 ? "" : ` I could not put ${appChanged.join(", ")} back, so the app may still look or read differently: please check it. I stopped exploring there.`;
+  return { saved, updated, viaTool, alreadyCovered, appWide, appChanged, startViewMissing, skipped, timeUp, coverage: sortCoverageMostUsefulFirst(coverage, seedItems), message: `${head}${toolLine}${coveredLine}${appLine}${changedLine} ${tail}` };
 }
 
 const MAX_LISTS = 4;

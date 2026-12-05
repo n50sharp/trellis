@@ -187,3 +187,61 @@ export async function untilAnswers(fn, { tries = 6, waitMs = 5000, onRetry } = {
   }
   throw last;
 }
+
+// ---- D108e: each test run starts from the app's saved settings as they were BEFORE exploring ---------------------------------------
+// The 5 Dec run (15 min) pressed "Deutsch DE": the app saved German, kept it after a reload, and all 24 test runs failed to find an English
+// button. The bench now clears the test browser's site storage (what the app saved: local and session storage, cookies) before exploring,
+// keeps a copy, and puts the copy back before every test run, so a setting that exploring changed shows as a finding, not as failed tests.
+// `cdp` is anything with send(method, params) -> result (a page session). Nothing here names an app.
+
+/** What the app saved in the browser for its own site: local storage, session storage and cookies. */
+export async function readSiteStorage(cdp, origin) {
+  const r = await cdp.send("Runtime.evaluate", {
+    expression: "JSON.stringify({ local: Object.fromEntries(Object.entries(localStorage)), session: Object.fromEntries(Object.entries(sessionStorage)) })",
+    returnByValue: true,
+  });
+  let box = { local: {}, session: {} };
+  try {
+    box = JSON.parse(r?.result?.value ?? "{}");
+  } catch {
+    // a page that cannot answer has saved nothing we can read
+  }
+  const c = await cdp.send("Network.getCookies", { urls: [origin] }).catch(() => undefined);
+  return { local: box.local ?? {}, session: box.session ?? {}, cookies: Array.isArray(c?.cookies) ? c.cookies : [] };
+}
+
+/** Clears everything the app saved for its site (local and session storage, cookies, databases, caches). */
+export async function clearSiteStorage(cdp, origin) {
+  await cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" }).catch(() => undefined);
+  await cdp.send("Network.clearBrowserCookies", {}).catch(() => undefined);
+  await cdp.send("Runtime.evaluate", { expression: "localStorage.clear(); sessionStorage.clear(); 0", returnByValue: true }).catch(() => undefined);
+}
+
+/** Writes a copy made by readSiteStorage back. */
+export async function writeSiteStorage(cdp, copy) {
+  const expr = `(() => { const c = ${JSON.stringify({ local: copy.local ?? {}, session: copy.session ?? {} })}; for (const [k, v] of Object.entries(c.local)) localStorage.setItem(k, v); for (const [k, v] of Object.entries(c.session)) sessionStorage.setItem(k, v); return 0; })()`;
+  await cdp.send("Runtime.evaluate", { expression: expr, returnByValue: true });
+  const cookies = (copy.cookies ?? []).map((k) => ({ name: k.name, value: k.value, domain: k.domain, path: k.path, secure: k.secure, httpOnly: k.httpOnly, ...(k.sameSite ? { sameSite: k.sameSite } : {}), ...(k.expires > 0 ? { expires: k.expires } : {}) }));
+  if (cookies.length > 0) await cdp.send("Network.setCookies", { cookies }).catch(() => undefined);
+}
+
+/** The app's saved settings as they were: clear, then write the copy. The caller loads the start address again afterwards. */
+export async function resetSiteStorage(cdp, origin, copy) {
+  await clearSiteStorage(cdp, origin);
+  await writeSiteStorage(cdp, copy);
+}
+
+/** What changed between two copies, in plain words (names only, never values): "local storage: language". Empty = nothing changed. */
+export function storageChanges(before, now) {
+  const out = [];
+  for (const [area, label] of [["local", "local storage"], ["session", "session storage"]]) {
+    const a = before?.[area] ?? {};
+    const b = now?.[area] ?? {};
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (a[k] !== b[k]) out.push(`${label}: ${k}`);
+  }
+  const ck = (l) => new Map((l ?? []).map((c) => [`${c.name}@${c.domain}`, c.value]));
+  const ca = ck(before?.cookies);
+  const cb = ck(now?.cookies);
+  for (const k of new Set([...ca.keys(), ...cb.keys()])) if (ca.get(k) !== cb.get(k)) out.push(`cookie: ${k.split("@")[0]}`);
+  return out;
+}
