@@ -1014,6 +1014,11 @@ CARDS = [
 ]
 
 
+# v1.0.7: tests run on Ryzen via ryzen-test.sh / kheira-accept (allowed); nothing else touches Ryzen or effibit01
+TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never Kheira's own install there.\n"
+         "Commit after each step.")
+
+
 def body(c):
     head = [f"repo: {REPO}", "owns: " + ", ".join(c["owns"]), "accept: " + c["accept"]]
     steps = "\n".join(f"{i}. {s}" for i, s in enumerate(c["steps"], 1))
@@ -1021,7 +1026,7 @@ def body(c):
     brief = ('Approved Kheira batch v1.0.3 (Cheng 3 Dec: "go"). '
              'Find code with Trail first (trail ask / callers / skeleton). Tests first. Add a Trail learning. No deploy.')
     return ("\n".join(head) + "\n\n" + brief + "\n\n" + c["title"] + "\n\n" + after + COMMON + "\n\nSteps, in order:\n" + steps +
-            "\n\nTest to write first: " + c["test"] + "\n\nOut of scope: " + c["out"] + "\n\n" + m.TAIL + "\n")
+            "\n\nTest to write first: " + c["test"] + "\n\nOut of scope: " + c["out"] + "\n\n" + TAIL7 + "\n")
 
 
 def check():
