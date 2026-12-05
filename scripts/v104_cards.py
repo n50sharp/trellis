@@ -1098,6 +1098,35 @@ CARDS = [
          "again; a reload happens only after a press the close step cannot undo. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="a fake app: real features before chrome, no reload between presses that close cleanly, a reload only when the start view does not come back",
   out="the agent's free-roam turn; anything app specific; Kheira's install on Ryzen; effibit01."),
+ dict(key="apiway", who="t3-claude", pts=5, after=["exploresafe"],
+  title="D108h (Kheira v1.0.7): exploring saves skills that call the app's own tools and data calls, not only clicks",
+  owns=[f"{P}/mission/src/learn/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", "bench/explore-score/**", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && cd bench/explore-score && nice -n 19 node --test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec: 'Are there any skills created with api to be used beside clicking? These will ensure more actually activation of "
+         "command.' Answer today: none. In the 15-min score (5 Dec 18:25) all 22 saved skills are screen clicks (via screen); 0 via the "
+         "app's tools, 0 via kept read operations. Yet the seed pass found the app's own agent tools (63 read, 46 change in the seed list, "
+         "e.g. 'Find aircraft', 'Aircraft in area', 'Get aircraft track', 'Get aircraft info', 'Vessels in area', 'Get earthquakes') and "
+         "every one ended 'I found no control on the screen that reaches it, and no way to ask the app for it directly': no tool client was "
+         "there (the bench's run-explore.mjs never wired one: its D108b result says 'Not wired: app tool calls (tool/read)'), and no data "
+         "call was kept as a read operation. " + ROW.format(ids="D108|R116|R117") + " Read the R116 (app tools as first way) and R117 (kept "
+         "read operations) learnings. Find code with Trail: trail ask 'tool channel seed mcp tools/list', trail skeleton "
+         "aux/packages/mission/src/learn/tool_way.ts, trail callers of the tool client in wire_learn.ts.",
+         "THIS CARD MAY use ssh ryzen and Ryzen's WSL through bench/explore-score/run-on-ryzen.sh to measure; never Kheira's install on Ryzen, "
+         "never effibit01.",
+         "Bench: wire the same tool client and read-operation capture the live explore session uses (wire_learn.ts), so the bench measures "
+         "what the product does. Then find why the app's tools were not reached on the God's Eye View copy (the app serves an agent tool "
+         "endpoint that only answers local, same-origin requests; check how Kheira's tool client reaches it from the node and from the "
+         "page, without naming the app in product code) and fix the generic cause in product code.",
+         "Exploring then saves, for each READ tool that answers, a skill whose first way is the tool call (reads run without asking; change "
+         "tools ask the owner every run, never called in a test run), and keeps the app's useful data calls seen while exploring as read "
+         "operations. A skill made from a tool call is tested by calling it once.",
+         "Measure: bash bench/explore-score/run-on-ryzen.sh --minutes 15 --save; target at least 10 skills via tool or read, the tool-backed "
+         "abilities counted (find and follow an aircraft, aircraft in an area, aircraft details); put the EXPLORE_SCORE line and the via "
+         "counts in the card result.",
+         "Tests first with a fake app serving a local tool endpoint (tools/list + tools/call, same-origin only): exploring saves a tool-backed "
+         "skill per read tool, asks before any change tool, and a test run calls the read tool once. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="a fake app with a same-origin tool endpoint: exploring saves one tool-backed skill per read tool and never calls a change tool in a test run",
+  out="anything that names God's Eye View in product code; Kheira's install on Ryzen; effibit01."),
 ]
 
 
