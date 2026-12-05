@@ -741,6 +741,130 @@ CARDS = [
          "subagent, one at a time under nice -n 19."],
   test="fake app with late controls and 'Layer: OFF' switches in a closed panel: the pass saves one skill per switch (panel path, state check) even when the agent stops at once",
   out="anything that names God's Eye View or any one app in product code; the bench (card D108b); any change on effibit01 or ryzen."),
+ dict(key="rmpages", who="t3-agy", pts=3, after=[],
+  title="R113a (Kheira v1.0.7): remove the old mission page and the old setup page (replaced by Operation and Welcome)",
+  owns=[f"{P}/mission/static/**", f"{P}/mission/src/web/**", "core/e2e/e2e009/**", LEARN],
+  accept=MTEST,
+  steps=["Why: Cheng 5 Dec approved these removals from the R113 review (his yes per item is in docs/review/2026-12-05-stocktake/removal-list.md; items 1 and 2). Each item names the files, lines, evidence and tests; the evidence sections are in docs/review/2026-12-05-stocktake/code-review.md. Move the R48 checks in mission/static/mission.test.mjs to the mission-setup tests first. Before deleting anything, prove it is unused again on today's main with Trail (trail callers <symbol>, trail ask) and grep; if something turns out to be used, keep it and say so in the result.",
+         "Delete what items 1 and 2 list (old mission page files, the mountChat part of chat.mjs, the /<id>/plan route, setup.html and the "
+         "setup.css rules mission-setup.html does not use). Old addresses keep redirecting to the current pages (no 404 for a saved link).",
+         "Tests: update the static-page tests and core/e2e/e2e009/rig_test.go:168 so they check the redirect instead of the old page. "
+         "Unit tests in a subagent, one at a time under nice -n 19."],
+  test="GET /mission/ and the old setup address redirect to the current pages; the deleted files are no longer served",
+  out="any page that is still linked; Operation, Team, Welcome, mission-setup behaviour; any change on effibit01 or ryzen."),
+ dict(key="rmshell", who="t3-claude", pts=5, after=["rmpages"],
+  title="R113b (Kheira v1.0.7): remove hidden old tabs, approval cards and the Approvals drawer tab (approvals live in chat)",
+  owns=[f"{P}/mission/static/**", f"{P}/mission/src/**", f"{P}/aux-node/src/wire_tail_overlord.ts", f"{P}/aux-node/src/wire_tail_overlord*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec approved these removals from the R113 review (his yes per item is in docs/review/2026-12-05-stocktake/removal-list.md; items 3, 4, 6, 7 and 8). Each item names the files, lines, evidence and tests; the evidence sections are in docs/review/2026-12-05-stocktake/code-review.md. Item 7: Cheng chose to remove the Approvals tab in the Operation page drawer so approvals live only in Agent Chat (R80); the approval badge goes with it, Alerts, Audit and Findings stay. F11 (the stale 2-minute approval countdown) goes away with it. Item 5 (rules editor) is NOT removed: card R113c puts it back on a page. Before deleting anything, prove it is unused again on today's main with Trail (trail callers <symbol>, trail ask) and grep; if something turns out to be used, keep it and say so in the result.",
+         "Delete what items 3, 4, 6, 7 and 8 list; keep changes/rollout.ts and trust/recommend.ts (live). Approvals still reach the owner "
+         "in Agent Chat on every page they did before.",
+         "Tests: remove the tests of deleted code; keep a test that a pending approval shows in Agent Chat and nowhere else. Unit tests in a "
+         "subagent, one at a time under nice -n 19."],
+  test="a pending approval shows in Agent Chat; the Operation page drawer has Alerts, Audit and Findings but no Approvals tab or badge",
+  out="the rules editor (R113c); chat approval behaviour; any change on effibit01 or ryzen."),
+ dict(key="rulespage", who="t3-agy", pts=3, after=["rmshell"],
+  title="R113c (Kheira v1.0.7): the policy rules editor comes back as a Rules tab in the Operation page drawer",
+  owns=[f"{P}/mission/static/**", f"{P}/mission/src/rules/**", f"{P}/mission/src/ui/**", LEARN],
+  accept=MTEST,
+  steps=["Why: R113 review item 5 (docs/review/2026-12-05-stocktake/removal-list.md): the policy rules editor (rules-tab.mjs, rules.css, mission/src/rules/api.ts) is the only screen "
+         "to edit policy rules and no page shows it. Cheng 5 Dec chose to put it back on a page, not delete it. " + ROW.format(ids="R113") +
+         " Find code with Trail: trail skeleton aux/packages/mission/static/rules-tab.mjs, trail ask 'operation page drawer tabs'.",
+         "Mount the existing rules editor as a Rules tab in the Operation page drawer, next to Alerts, Audit and Findings, styled like them. "
+         "It loads only when opened (no polling while closed).",
+         "Tests first: the drawer lists a Rules tab; opening it shows the rules from the API; saving a rule still works. " + BRIDGE +
+         " Unit tests in a subagent, one at a time under nice -n 19."],
+  test="the Operation page drawer has a Rules tab that shows and saves policy rules, and makes no requests while closed",
+  out="changing how rules work; any change on effibit01 or ryzen."),
+ dict(key="rmlearn", who="t3-agy", pts=2, after=[],
+  title="R113d (Kheira v1.0.7): remove the old Learn API / Watch me starters and the add-on's own Watch/Learn approve cards",
+  owns=[f"{P}/browser-ext/src/**", f"{P}/browser-ext/test/**", f"{P}/mission/src/browserext/http.ts", f"{P}/mission/src/browserext/http*.test.ts",
+        f"{P}/mission/static/learn.css", f"{P}/mission/static/learn*.test.mjs", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/browser-ext test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec approved these removals from the R113 review (his yes per item is in docs/review/2026-12-05-stocktake/removal-list.md; items 9 and 10). Each item names the files, lines, evidence and tests; the evidence sections are in docs/review/2026-12-05-stocktake/code-review.md. Item 10: Cheng chose to drop the add-on side panel own Watch/Learn Approve/Deny cards and keep only the chat buttons. Before deleting anything, prove it is unused again on today's main with Trail (trail callers <symbol>, trail ask) and grep; if something turns out to be used, keep it and say so in the result.",
+         "Delete what items 9 and 10 list. The stop routes stay. A Watch/Learn approval in the add-on is answered with the chat buttons only.",
+         "Tests: a Watch/Learn approval in the add-on side panel shows once (chat buttons) and approving it starts the one Watch/Learn. "
+         "Unit tests in a subagent, one at a time under nice -n 19."],
+  test="the add-on side panel shows one Watch/Learn approval (chat buttons) and approving it starts Watch/Learn",
+  out="Watch/Learn itself; any change on effibit01 or ryzen."),
+ dict(key="rmserver", who="t3-claude", pts=3, after=["rmshell", "exploredrive"],
+  title="R113e (Kheira v1.0.7): remove unused server code: old handover timer, clean-up route, voice benchmark, unused exports",
+  owns=[f"{P}/aux-node/src/handover.ts", f"{P}/aux-node/src/handover*.test.ts", f"{P}/mission/src/**", f"{P}/aux-node/src/wire_learn.ts",
+        f"{P}/aux-node/src/index.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec approved these removals from the R113 review (his yes per item is in docs/review/2026-12-05-stocktake/removal-list.md; items 11, 12, 14 and 16). Each item names the files, lines, evidence and tests; the evidence sections are in docs/review/2026-12-05-stocktake/code-review.md. Cheng said NO to item 13 (keep JEV slot filling, mission/src/fast/slots.ts) and NO to item 15 (keep the Electron path): do not touch them. Before deleting anything, prove it is unused again on today's main with Trail (trail callers <symbol>, trail ask) and grep; if something turns out to be used, keep it and say so in the result.",
+         "Delete what items 11, 12, 14 and 16 list (the speaking flag goes with its tests). The daily/weekly handover still runs on cron; "
+         "the agent's clean-up tool still works.",
+         "Tests: remove tests of deleted code only. Unit tests in a subagent, one at a time under nice -n 19."],
+  test="the cron handover and the agent clean-up tool still pass their tests after the removals",
+  out="items 13, 15, 17; any change on effibit01 or ryzen."),
+ dict(key="rmspikes", who="t3-agy", pts=2, after=[],
+  title="R113f (Kheira v1.0.7): remove the old experiments (spikes) and their CI and workspace entries",
+  owns=["aux/spikes/**", "core/spikes/**", "aux/pnpm-workspace.yaml", "aux/pnpm-lock.yaml", f"{P}/memory/src/model-files.ts",
+        f"{P}/memory/src/model-files*.test.ts", ".github/**", "scripts/go-tags.sh", "core/go.mod", "core/go.sum", LEARN],
+  accept=f"{F} --filter @trellis/memory --filter @trellis/mission test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec approved these removals from the R113 review (his yes per item is in docs/review/2026-12-05-stocktake/removal-list.md; items 18 to 21). Each item names the files, lines, evidence and tests; the evidence sections are in docs/review/2026-12-05-stocktake/code-review.md. Before deleting anything, prove it is unused again on today's main with Trail (trail callers <symbol>, trail ask) and grep; if something turns out to be used, keep it and say so in the result.",
+         "Delete the spike folders items 18-21 list, the pi-socket workspace line and its lockfile entry (pnpm install --lockfile-only, no "
+         "other dependency changes), the embedding fallback folder line, and any CI or build step that runs a deleted spike.",
+         "Check: go vet and go test for core still pass without the core spikes; pnpm install --frozen-lockfile works. Unit tests in a "
+         "subagent, one at a time under nice -n 19."],
+  test="pnpm install --frozen-lockfile passes and core builds and tests without the spike folders",
+  out="R75 desktop code in the product (item 17 waits); any change on effibit01 or ryzen."),
+ dict(key="helpers", who="t3-claude", pts=3, after=["rmserver"],
+  title="R113g (Kheira v1.0.7): one safe JSON save helper for all state files; one id and one flow-nav helper",
+  owns=[f"{P}/mission/src/**", f"{P}/mission/static/flow-nav.mjs", f"{P}/skills/src/**", f"{P}/tools/src/**", f"{P}/fleet/src/**",
+        f"{P}/aux-node/src/handover.ts", f"{P}/aux-node/src/handover*.test.ts", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/skills --filter @trellis/tools --filter @trellis/fleet test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec approved these removals from the R113 review (his yes per item is in docs/review/2026-12-05-stocktake/removal-list.md; items 22). Each item names the files, lines, evidence and tests; the evidence sections are in docs/review/2026-12-05-stocktake/code-review.md. This card also fixes the review defects F8 (state files written in place: fleet/src/minion/update.ts:49 first, aux-node/src/handover.ts:274, the rest listed in F8), F9 (chat-work.json saved twice at once) and F10 (maps never pruned in wire_learn.ts). Before deleting anything, prove it is unused again on today's main with Trail (trail callers <symbol>, trail ask) and grep; if something turns out to be used, keep it and say so in the result.",
+         "One shared atomic JSON save (temp file + rename, the way assist.ts does it since ed2c0d20/277187fc) used by every state file the "
+         "review lists; one UUIDv7 helper instead of 3; one flow-nav instead of 2. chat-work.json saves chain on one promise. Prune the two "
+         "wire_learn maps on detach / with a size cap.",
+         "Tests first: two saves at once leave a valid file for each state file; a read during a save never sees half a file. Unit tests in "
+         "a subagent, one at a time under nice -n 19."],
+  test="concurrent saves of each state file leave valid JSON and a read mid-save never sees half a file",
+  out="changing what the files hold; any change on effibit01 or ryzen."),
+ dict(key="onestart", who="t3-claude", pts=3, after=["rmshell"],
+  title="R113h (Kheira v1.0.7): one start rule: the Start button approves the plan once, the same way chat does",
+  owns=[f"{P}/aux-node/src/missions.ts", f"{P}/aux-node/src/missions*.test.ts", f"{P}/mission/src/runner/**", f"{P}/mission/src/plan/**",
+        f"{P}/mission/static/operate*.mjs", f"{P}/mission/static/operate*.test.mjs", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why: R113 review defect F2 (Cheng 5 Dec: the review's changes go into v1.0.7). The row in docs/review/2026-12-05-stocktake/code-review.md section 3 gives the file:line, evidence and a fix sketch; prove the cause again on today's main with Trail (trail callers, trail ask) before changing anything. Start (aux-node/src/missions.ts startMission) starts without plan_approved, so in Apprentice mode each machine "
+         "asks again, while chat approves the plan once (R112c).",
+         "Pressing Start shows the plan and asks for the one plan approval the chat uses; once approved, the run starts with plan_approved "
+         "and no machine asks again for the same plan. Starting from chat is unchanged.",
+         "Tests first: Start on a planned mission asks once and runs without per-machine asks; chat start still asks once. Unit tests in a "
+         "subagent, one at a time under nice -n 19."],
+  test="Start on a planned mission asks for one plan approval and no machine asks again",
+  out="new buttons; mode rules beyond the plan approval; any change on effibit01 or ryzen."),
+ dict(key="restartfix", who="t3-claude", pts=3, after=[],
+  title="R113i (Kheira v1.0.7): a minion keeps its task link after a core restart; restart makes no EPIPE noise",
+  owns=[f"{P}/aux-node/src/fleet.ts", f"{P}/aux-node/src/fleet*.test.ts", f"{P}/aux-node/src/main.ts", f"{P}/aux-node/src/main*.test.ts",
+        "core/internal/supervisor/**", LEARN],
+  accept=f"{F} --filter @trellis/aux-node --filter go test && echo accept-ok",
+  steps=["Why: R113 review defect F4 and F5 (Cheng 5 Dec: the review's changes go into v1.0.7). The row in docs/review/2026-12-05-stocktake/code-review.md section 3 gives the file:line, evidence and a fix sketch; prove the cause again on today's main with Trail (trail callers, trail ask) before changing anything. F4: fleet.subscribe never reconnects after a core-only restart, so a minion stops getting task.assign/cancel "
+         "until aux restarts. F5: a Windows restart stops core first and aux ~10 s later, and aux logs every failed call ('read EPIPE' x10, "
+         "test A23).",
+         "F4: on close or error the subscription comes back by itself (same backoff as the heartbeat) and a test task reaches the minion "
+         "after a core restart. F5: restart stops aux before core (or aux treats calls failing during a shutdown as quiet), so a restart "
+         "logs no EPIPE lines.",
+         "Tests first: fake core closes the subscription socket -> aux resubscribes and receives the next task.assign; shutdown with calls in "
+         "flight logs nothing at error level. Go supervisor test for the stop order. Unit tests in a subagent, one at a time under nice -n 19."],
+  test="after the core socket closes, aux resubscribes and gets the next task; a shutdown logs no EPIPE errors",
+  out="any change on effibit01 or ryzen."),
+ dict(key="addonok", who="t3-agy", pts=2, after=["rmlearn"],
+  title="R113j (Kheira v1.0.7): the add-on says Done only when the tab really reached the page; it says Kheira, not Trellis",
+  owns=[f"{P}/mission/src/browserext/service.ts", f"{P}/mission/src/browserext/service*.test.ts", f"{P}/aux-node/src/browser_ext.ts",
+        f"{P}/aux-node/src/browser_ext*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why: R113 review defect F6 and F12 (Cheng 5 Dec: the review's changes go into v1.0.7). The row in docs/review/2026-12-05-stocktake/code-review.md section 3 gives the file:line, evidence and a fix sketch; prove the cause again on today's main with Trail (trail callers, trail ask) before changing anything. F6: add-on navigate reports ok on a bare ack (mission/src/browserext/service.ts:997-999), so the agent "
+         "said 'Done, opened in your real Edge' when nothing opened (test B9). F12: two add-on link messages still say 'Trellis' "
+         "(aux-node/src/browser_ext.ts:280,286).",
+         "Navigate is ok only when the tab's address reached the asked site within its time limit; otherwise ok:false with a plain reason "
+         "the agent repeats. The two messages say Kheira.",
+         "Tests first: a fake add-on that acks but never changes the tab address -> ok:false and the agent's tool result says it did not "
+         "open; the names test finds no visible 'Trellis'. Unit tests in a subagent, one at a time under nice -n 19."],
+  test="a navigate that is acked but never reaches the page returns ok:false with a plain reason",
+  out="inside names (R105); any change on effibit01 or ryzen."),
 ]
 
 
