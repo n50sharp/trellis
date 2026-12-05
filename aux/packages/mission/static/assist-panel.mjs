@@ -95,16 +95,39 @@ function whoWords(by) {
   return !v || v === "owner" || v === "me" ? "you" : v.replace(/^human:/, "");
 }
 
-/** R80: the line under an approval message: the choice with who and when, or that the request ran out of time (same message). */
-function approvalNote(a, nowMs) {
+/** R113k: an approval waits at most 15 minutes. Open = still waiting and its end time (expires_at) has not passed on this page's clock. */
+export function approvalIsOpen(a, nowMs) {
+  if (!a || a.state !== "pending") return false;
+  if (a.expires_at) {
+    const ms = Date.parse(a.expires_at);
+    if (Number.isFinite(ms) && nowMs >= ms) return false;
+  }
+  return true;
+}
+
+/** R113k: "14 minutes", "1 minute", "less than a minute": what is left, in plain words. */
+function leftWords(ms) {
+  if (ms < 60_000) return "less than a minute";
+  const min = Math.ceil(ms / 60_000);
+  return `${min} minute${min === 1 ? "" : "s"}`;
+}
+
+/** R113k: how long an approval may be open before the panel slows its poll (1 minute), and the slowest it then polls (every 5 s). */
+const APPROVAL_SLOW_AFTER_MS = 60_000;
+const APPROVAL_SLOW_POLL_MS = 5000;
+
+/** R80 / R113k: the line under an approval message: the choice with who and when, the countdown while it waits, or that it ran out of time or was stopped. */
+export function approvalNote(a, nowMs) {
   if (a.state === "approved" || a.state === "denied" || a.state === "changed" || (a.state === "cancelled" && a.decided_at)) {
     const t = clock(a.decided_at);
     const verb = a.state === "approved" ? "Approved" : a.state === "changed" ? "Change requested" : a.state === "cancelled" ? "Cancelled" : "Denied";
     return t ? `${verb} by ${whoWords(a.decided_by)} at ${t}` : "";
   }
-  if (a.state === "pending" && !a.late && a.expires_at) {
+  if (a.state === "expired" || a.state === "timeout") return "Ran out of time. Nothing was done.";
+  if (a.state === "cancelled" && a.stopped) return "Stopped. Nothing was done.";
+  if (a.state === "pending" && a.expires_at) {
     const ms = Date.parse(a.expires_at);
-    if (Number.isFinite(ms) && nowMs >= ms) return "This request ran out of time. You can still answer it; I will be told.";
+    if (Number.isFinite(ms)) return nowMs >= ms ? "This request ran out of time. Nothing was done." : `Runs out of time in ${leftWords(ms - nowMs)}.`;
   }
   return "";
 }
@@ -156,6 +179,7 @@ export function mountAssist(el, opts = {}) {
   let unsubPoll = null;
   let pollTimer = null;
   let pollInFlight = false;
+  let lastNoteSig = "";
   let closed = false;
   // D24: another screen's agent turn is running (the server says so with the history)
   let remoteWorking = false;
@@ -428,9 +452,9 @@ export function mountAssist(el, opts = {}) {
     if (role === "agent" && msg.approval && typeof msg.approval === "object") {
       item.classList.add("assist-msg-approval");
       item.dataset.approval = String(msg.approval.state ?? "");
-      const note = approvalNote(msg.approval, Date.now());
+      const note = approvalNote(msg.approval, nowMs());
       if (note) item.append(node(doc, "p", "assist-approval-note", note));
-      if (msg.approval.state === "pending") {
+      if (approvalIsOpen(msg.approval, nowMs())) {
         const row = node(doc, "div", "assist-approval-actions");
         const busy = deciding.has(msg.approval.request_id);
         if (msg.approval.kind === "plan") {
@@ -960,6 +984,12 @@ export function mountAssist(el, opts = {}) {
         }
       }
       if (await pollAgent(chatData)) changed = true;
+      // R113k: the countdown under an open approval changes by itself; redraw when its words (or the end of it) change
+      const noteSig = messages.filter((m) => m?.approval).map((m) => approvalNote(m.approval, nowMs())).join("|");
+      if (noteSig !== lastNoteSig) {
+        lastNoteSig = noteSig;
+        changed = true;
+      }
       if (changed) draw();
     } catch {
       // the next poll tries again
@@ -985,9 +1015,15 @@ export function mountAssist(el, opts = {}) {
 
   function currentPollIntervalMs() {
     if (closed || !pollMs || !doFetch) return 0;
-    const pending = messages.some((m) => m?.approval?.state === "pending");
+    const now = nowMs();
+    // R113k: an approval that ended (answered, ran out of time, stopped) keeps nothing polling fast
+    const open = messages.filter((m) => approvalIsOpen(m?.approval, now));
+    const pending = open.length > 0;
     if (!waiting && !remoteWorking && !pending && !talkTo && !idlePollMs) return 0;
-    return waiting || remoteWorking || pending || talkTo ? pollMs : idlePollMs;
+    const ms = waiting || remoteWorking || pending || talkTo ? pollMs : idlePollMs;
+    // R113k: with an approval open longer than 1 minute the panel asks at most every 5 s
+    const longOpen = open.some((m) => now - Date.parse(m.at) > APPROVAL_SLOW_AFTER_MS);
+    return longOpen ? Math.max(ms, APPROVAL_SLOW_POLL_MS) : ms;
   }
 
   const onVisibility = () => {
@@ -1028,15 +1064,16 @@ export function mountAssist(el, opts = {}) {
   /** The message text right after the owner's click (the next poll brings the server's own wording). */
   function decidedText(msg, state) {
     if (msg.approval?.late) return msg.text;
-    return orderText(state, msg.approval?.summary || msg.approval?.label || "this");
+    return orderText(state, msg.approval?.summary || msg.approval?.label || "this", msg.approval?.stopped === true);
   }
 
-  function orderText(state, what) {
+  function orderText(state, what, stopped = false) {
     return state === "pending" ? `I need your approval to do this: ${what}.`
       : state === "approved" ? `Approved: ${what}.`
       : state === "denied" ? `Denied: ${what}. I did not run it.`
       : state === "changed" ? `Changing the plan: ${what}.` // R112c review: a plan the owner asked to change
-      : state === "cancelled" ? `Cancelled: ${what}. Nothing was run.`
+      : state === "cancelled" ? (stopped ? `Stopped: ${what}. I did not run it.` : `Cancelled: ${what}. Nothing was run.`)
+      : state === "expired" || state === "timeout" ? `Ran out of time: ${what}. Nobody answered, so I did not do it.`
       : `The approval expired before it was used, so I did not run: ${what}.`;
   }
 

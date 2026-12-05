@@ -32,8 +32,9 @@ test("a run approval and a Learn API approval are chat messages with their own k
   assert.equal(msgs[0]!.role, "agent");
   assert.equal(msgs[0]!.approval.summary, "Open the price list on effibit01");
   assert.match(msgs[0]!.text, /Open the price list on effibit01/);
-  assert.equal(msgs[0]!.approval.expires_at, undefined, "a run approval never times out");
-  assert.doesNotMatch(msgs[0]!.text, /Timed out|I will wait/);
+  assert.ok(msgs[0]!.approval.expires_at, "R113k: a run approval has an end time too (15 minutes)");
+  assert.doesNotMatch(msgs[0]!.text, /Timed out/);
+  assert.match(msgs[0]!.text, /15 minutes/);
 });
 
 test("the owner decides a run approval from the chat: the waiting task is released and the message says who and when", async () => {
@@ -88,16 +89,15 @@ test("terminal and pane approvals keep their kind, get expires_at and record who
   assert.equal(after.approval.decided_by, "sam");
 });
 
-test("a late request says so in the same message and stays open", async () => {
+test("a request the agent gave up on ends as 'ran out of time' in the same message", async () => {
   const { chat } = setup();
   chat.notice(notice());
   chat.notice(notice({ state: "timeout" }));
   const m = chat.messages()[0]!;
-  assert.equal(m.approval.state, "pending");
-  assert.equal(m.approval.late, true);
-  assert.match(m.text, /I stopped waiting/);
+  assert.equal(m.approval.state, "expired");
+  assert.match(m.text, /^Ran out of time/);
   assert.equal(chat.messages().length, 1, "no separate line, no Timed out row");
-  assert.match(approvalText({ ...m.approval, state: "approved" }), /had stopped waiting/);
+  assert.match(approvalText({ ...m.approval, state: "approved" }), /^Approved:/);
 });
 
 test("POST /mission/api/assist/approval decides a run approval", async () => {

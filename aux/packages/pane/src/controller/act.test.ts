@@ -114,6 +114,9 @@ test("D41: with no decision at all the action gives up when the hold runs out (a
   assert.equal(out.error?.code, "approval_timeout");
   assert.ok(took >= 450, `waited the whole hold (${took} ms)`);
   assert.equal(notices.at(-1)!.state, "timeout");
+  // R113k: the agent is told in plain words that the approval ran out of time (not a "no"); the click was not done
+  assert.match(out.error?.message ?? "", /ran out of time/);
+  assert.match(out.error?.message ?? "", /not a no/);
 });
 
 test("D41: where this node has no local decisions the action still gives up when the core request runs out", async () => {

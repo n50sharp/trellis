@@ -1640,28 +1640,29 @@ test("R80 an expired request says so in the same message, with no buttons and no
   assert.equal(host.querySelectorAll(".assist-msg").length, 1);
 });
 
-test("R80 a request whose time ran out while the page was open says it is late in the same message and can still be answered", async () => {
+test("R113k a request whose 15 minutes ran out while the page was open says so in the same message and has no buttons", async () => {
   const { doc, host } = makeHost();
   const past = new Date(Date.now() - 60_000).toISOString();
-  const m = { ...approvalMsg("pending", "I need your approval to do this: Clicked link. I will wait 120 s."), msg_id: "ap-req-late" };
+  const m = { ...approvalMsg("pending", "I need your approval to do this: Clicked link. I will wait 2 minutes."), msg_id: "ap-req-late" };
   m.approval = { ...m.approval, expires_at: past };
   const { fetch } = makeFakeFetch({ "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [m] } }) });
   const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
   await panel.ready;
   const msg = host.querySelector(".assist-msg-approval");
   assert.match(msg.querySelector(".assist-approval-note").textContent, /ran out of time/i);
-  assert.ok(msg.querySelector(".assist-approve"), "the owner can still answer");
+  assert.equal(msg.querySelector(".assist-approve"), null, "nothing can be approved after it ran out of time");
   assert.equal(host.querySelectorAll(".assist-msg").length, 1);
 });
 
-test("R80 a request still inside its time shows no late note", async () => {
+test("R113k a request still inside its time shows how long is left", async () => {
   const { doc, host } = makeHost();
   const m = approvalMsg("pending", "I need your approval to do this.");
-  m.approval = { ...m.approval, expires_at: new Date(Date.now() + 60_000).toISOString() };
+  m.approval = { ...m.approval, expires_at: new Date(Date.now() + 5 * 60_000 - 1000).toISOString() };
   const { fetch } = makeFakeFetch({ "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [m] } }) });
   const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
   await panel.ready;
-  assert.equal(host.querySelector(".assist-approval-note"), null);
+  assert.match(host.querySelector(".assist-approval-note").textContent, /Runs out of time in 5 minutes/);
+  assert.ok(host.querySelector(".assist-approve"));
 });
 
 test("R80 a terminal command approval is a chat message with the same inline buttons", async () => {

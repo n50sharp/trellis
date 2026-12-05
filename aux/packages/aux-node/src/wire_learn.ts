@@ -77,6 +77,7 @@ import { learnedOpsFromSkills } from "./panes.ts";
 import { denyDownloads, type DownloadGuard } from "../../pane/src/driver/downloads.ts";
 import type { BrowserExtService } from "../../mission/src/browserext/service.ts";
 import { runApprovals as nodeRunApprovals, type RunApprovals } from "../../mission/src/trust/run_approvals.ts";
+import { limitRunApprovals, runApprovalRanOut } from "../../mission/src/assist/approvals.ts";
 import { toCdp } from "../../pane/src/live/input.ts";
 import { setSkillRunner, type SkillRunIO, type SkillRunResult } from "../../pane/src/controller/act.ts";
 import { nodeLearnedOps } from "../../pane/src/controller/app_ops.ts";
@@ -467,12 +468,16 @@ function resolveEgressFetch(override?: OpFetch): OpFetch | undefined {
   return cachedEnvEgress.fetch;
 }
 
+/** R113k: what the agent is told when nobody answered an approval in 15 minutes (plain words; it is not a "no" from the owner). */
+export const RAN_OUT_MESSAGE = "the approval ran out of time (the owner did not answer within 15 minutes), so nothing was recorded. This is not a no: ask the owner again when they are at the screen.";
+
 /** The one approval of a Learn API session: a run approval on THIS machine (Agent Chat on the overlord, the page on a minion). */
 export function apiLearnApprove(approvals: RunApprovals, o: { minion: string; mission: () => string | undefined }): ApiLearnPorts["approve"] {
   let n = 0;
+  limitRunApprovals(approvals); // R113k: this approval runs out after 15 minutes
   return async (req: ApiLearnApproval) => {
     const task = `learn-api:${req.pane_id}:${++n}`;
-    const { decision } = approvals.request({ mission_id: o.mission() ?? "learn-api", task_id: task, minion: o.minion, what: req.what });
+    const { decision, approval } = approvals.request({ mission_id: o.mission() ?? "learn-api", task_id: task, minion: o.minion, what: req.what });
     const aborted = new Promise<"abort">((resolve) => {
       if (req.signal?.aborted) resolve("abort");
       else req.signal?.addEventListener("abort", () => resolve("abort"), { once: true });
@@ -482,6 +487,7 @@ export function apiLearnApprove(approvals: RunApprovals, o: { minion: string; mi
       approvals.cancelTask(task);
       return { approved: false, message: "stopped waiting for the owner's approval; nothing was recorded" };
     }
+    if (d !== "approve" && runApprovalRanOut(approval)) return { approved: false, message: RAN_OUT_MESSAGE };
     return d === "approve" ? { approved: true } : { approved: false, message: "the owner did not approve learning this app's API; nothing was recorded. Do not ask again for the same thing." };
   };
 }
@@ -627,6 +633,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   });
 
   const approvals = o.approvals ?? nodeRunApprovals;
+  limitRunApprovals(approvals); // R113k: every explore / Watch / Learn / skill approval of this node runs out after 15 minutes
   const now = o.now ?? Date.now;
   // R116: the app's own tools. The fetcher sends NO sign-in: a node fetch has no cookies (and does not follow a redirect to another site), the
   // pane's own fetch is told credentials "omit". A change step asks the owner on this machine's run approvals, like the one learning approval.
@@ -1200,7 +1207,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     const minutes = Math.max(1, Math.round(limit / 60_000));
     const machine = (o.machine ?? (() => "this machine"))();
     const task = `learn-rec:${paneId}:${++watchSeq}`;
-    const { decision } = watchApprovalsAgent.request({
+    const { decision, approval } = watchApprovalsAgent.request({
       mission_id: approvals.currentMode()?.mission_id ?? "learn-rec",
       task_id: task,
       minion: machine,
@@ -1227,6 +1234,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (d === "timeout") throw new LearnError("E_TIMEOUT", "the owner did not answer in time, so I withdrew the approval request and nothing was recorded. Ask the owner again when they are at the screen");
       if (d !== "approve") {
         decided = true;
+        if (runApprovalRanOut(approval)) throw new LearnError("E_TIMEOUT", RAN_OUT_MESSAGE);
         throw new LearnError("E_DENIED", "the owner did not approve learning this app; nothing was recorded. Do not ask again for the same thing.");
       }
       decided = true;
@@ -1817,7 +1825,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         const appLabel = ((appName && !looksLikeAddress(appName) ? appName.trim() : "") || found.name || found.origin).slice(0, 60);
         const minutes = Math.max(1, Math.round(capMs / 60_000));
         const task = `learn-rec:${paneId}:${++recApprovalSeq}`;
-        const { decision } = approvals.request({
+        const { decision, approval } = approvals.request({
           mission_id: approvals.currentMode()?.mission_id ?? "learn-rec",
           task_id: task,
           minion: machineName,
@@ -1830,6 +1838,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           if (watchApprovals.get(paneId) === entry) watchApprovals.delete(paneId);
         });
         if (d !== "approve") {
+          if (runApprovalRanOut(approval)) throw new LearnError("E_TIMEOUT", RAN_OUT_MESSAGE);
           throw new LearnError("E_DENIED", "the owner did not approve watching and learning this tab; nothing was recorded");
         }
         if (ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);

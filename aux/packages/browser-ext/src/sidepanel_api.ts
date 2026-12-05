@@ -9,6 +9,8 @@ export interface ChatApprovalInfo {
   summary?: string;
   label?: string;
   late?: boolean;
+  /** R113k: closed by Stop (state "cancelled"). */
+  stopped?: boolean;
   decided_by?: string;
   decided_at?: string;
   expires_at?: string;
@@ -249,17 +251,53 @@ function whoWords(by: string | undefined): string {
   return !v || v === "owner" || v === "me" ? "you" : v.replace(/^human:/, "");
 }
 
-/** The line under an approval message: who answered and when, or that the request ran out of time (same words as the pages). */
+/** R113k: an approval waits at most 15 minutes. Open = still waiting and its end time (expires_at) has not passed. */
+export function approvalIsOpen(a: ChatApprovalInfo | undefined, nowMs: number): boolean {
+  if (!a || a.state !== "pending") return false;
+  if (a.expires_at) {
+    const ms = Date.parse(a.expires_at);
+    if (Number.isFinite(ms) && nowMs >= ms) return false;
+  }
+  return true;
+}
+
+/** R113k: "14 minutes", "1 minute", "less than a minute": what is left, in plain words. */
+function leftWords(ms: number): string {
+  if (ms < 60_000) return "less than a minute";
+  const min = Math.ceil(ms / 60_000);
+  return `${min} minute${min === 1 ? "" : "s"}`;
+}
+
+/** The line under an approval message: who answered and when, how long is left, or that it ran out of time or was stopped (same words as the pages). */
 export function approvalNote(a: ChatApprovalInfo, nowMs: number): string {
   if (a.state === "approved" || a.state === "denied") {
     const t = clockOf(a.decided_at);
     return t ? `${a.state === "approved" ? "Approved" : "Denied"} by ${whoWords(a.decided_by)} at ${t}` : "";
   }
-  if (a.state === "pending" && !a.late && a.expires_at) {
+  if (a.state === "expired" || a.state === "timeout") return "Ran out of time. Nothing was done.";
+  if (a.state === "cancelled" && a.stopped) return "Stopped. Nothing was done.";
+  if (a.state === "pending" && a.expires_at) {
     const ms = Date.parse(a.expires_at);
-    if (Number.isFinite(ms) && nowMs >= ms) return "This request ran out of time. You can still answer it; I will be told.";
+    if (Number.isFinite(ms)) return nowMs >= ms ? "This request ran out of time. Nothing was done." : `Runs out of time in ${leftWords(ms - nowMs)}.`;
   }
   return "";
+}
+
+/** R113k: how long an approval may be open before the side panel slows its poll, and the slowest it then polls. */
+export const CHAT_POLL_FAST_MS = 1500;
+export const CHAT_POLL_SLOW_AFTER_MS = 60_000;
+export const CHAT_POLL_SLOW_MS = 5000;
+
+/**
+ * R113k: how often the side panel asks the node for the chat right now; 0 = not at all. Fast (1.5 s) while the agent works or an
+ * approval is open, but at most every 5 s once an approval has been open for more than a minute. An approval that ended (answered,
+ * ran out of time, stopped) keeps nothing polling.
+ */
+export function chatPollDelayMs(messages: AssistChatMessage[], o: { waiting: boolean; remoteWorking: boolean; nowMs: number }): number {
+  const open = messages.filter((m) => approvalIsOpen(m.approval, o.nowMs));
+  if (!o.waiting && !o.remoteWorking && open.length === 0) return 0;
+  const longOpen = open.some((m) => o.nowMs - Date.parse(m.at) > CHAT_POLL_SLOW_AFTER_MS);
+  return longOpen ? CHAT_POLL_SLOW_MS : CHAT_POLL_FAST_MS;
 }
 
 /** One line of the chat, ready to draw. */
@@ -287,7 +325,7 @@ export function buildChatItems(
     if (a && typeof a === "object") {
       const note = approvalNote(a, now);
       if (note) item.note = note;
-      if (a.state === "pending") {
+      if (approvalIsOpen(a, now)) {
         item.approval = {
           request_id: a.request_id,
           busy: opts.deciding?.has(a.request_id) ?? false,

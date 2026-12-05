@@ -98,7 +98,7 @@ test("D79: withApprovalDeadlines normalizes deadline so buildChatItems shows tim
     thinking: false,
     nowMs: Date.parse("2026-12-03T10:00:30.000Z"),
   });
-  assert.equal(active[0]!.note, undefined);
+  assert.match(active[0]!.note ?? "", /Runs out of time in less than a minute/, "R113k: while it waits the line shows how long is left");
 });
 
 test("D79b: withApprovalDeadlines accepts epoch-ms deadline and shows timeout note after deadline", () => {
@@ -129,7 +129,7 @@ test("D79b: withApprovalDeadlines accepts epoch-ms deadline and shows timeout no
     thinking: false,
     nowMs: deadlineMs - 30_000,
   });
-  assert.equal(active[0]!.note, undefined);
+  assert.match(active[0]!.note ?? "", /Runs out of time in less than a minute/, "R113k: while it waits the line shows how long is left");
 });
 
 test("D79b: unchanged poll with pending approval does not re-render or reset owner scroll", () => {

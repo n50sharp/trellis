@@ -10,10 +10,18 @@
 // R80 (v0.11.1): EVERY approval of the node is one of these messages, nothing sits over the page. Besides the pane and terminal
 // requests above, the node's Apprentice run approvals and Learn API approvals (trust/run_approvals.ts) are listed here with
 // kind "run" / "learn_api" and decided here (request ids `run:<n>`). Each message carries state, decided_by, decided_at and
-// expires_at (absent for a run approval: it never times out), so the page can say who answered and when, or that it ran late.
+// expires_at, so the page can say who answered and when, or that it ran out of time.
+// R113k (v1.0.7, Cheng 5 Dec: "approval should run out after 15 mins"): EVERY approval (pane, terminal, run, explore, Watch/Learn,
+// plan) has ONE limit of 15 minutes (APPROVAL_LIMIT_MS). When it runs out the card ends as "expired" and says "ran out of time", the
+// waiting action is refused (a run / Learn approval is cancelled so its task hears "no"; the pane controller does the same for its
+// own wait), and it is never reopened (R73's "late" reopening is gone). Stop (chat word "stop", the page's Stop, POST cancel) closes
+// every open approval of the chat, run and Learn ones too, as "cancelled" with stopped: true ("Stopped: ...").
 import type http from "node:http";
 
 import { runApprovals as nodeRunApprovals, type RunApproval, type RunApprovals } from "../trust/run_approvals.ts";
+
+/** R113k: how long ANY approval waits for the owner, in total. The pane controller (APPROVAL_HOLD_MS) and the run approvals use the same 15 minutes. */
+export const APPROVAL_LIMIT_MS = 15 * 60_000;
 
 export type ChatApprovalState = "pending" | "approved" | "denied" | "changed" | "expired" | "timeout" | "cancelled";
 export type ChatApprovalDecision = "approve" | "deny" | "change" | "cancel";
@@ -74,12 +82,14 @@ export interface ChatApproval {
   deadline: number;
   /** The minion the approval waits on (absent: this node). The panel sends it with the canvas decision. */
   node?: string;
-  /** The agent stopped waiting (its wait ran out); the request stays open until the owner answers or the run is stopped. */
+  /** Old (R73): the agent stopped waiting and the request stayed open. R113k never sets it; kept so older messages still read. */
   late?: boolean;
+  /** R113k: closed by Stop (state "cancelled"); the text says "Stopped". */
+  stopped?: boolean;
   /** R80: who answered (the owner's login) and when (ISO time); set once the owner decided. */
   decided_by?: string;
   decided_at?: string;
-  /** R80: ISO time the agent stops waiting; absent for a run / Learn API approval (it waits until the owner answers). */
+  /** R80 / R113k: ISO time the request runs out of time (every kind has one). */
   expires_at?: string;
   /** R112c: mission and plan revision for a plan approval message. */
   mission_id?: string;
@@ -132,12 +142,16 @@ export interface ChatApprovalsDeps {
   /** Records the owner's decision where the waiting action can see it (a minion page: the pane controller, LocalDecisions). */
   decide: (requestId: string, decision: "approve" | "deny") => Promise<unknown>;
   watch?: (requestId: string) => { done: Promise<"approve" | "deny">; stop(): void };
-  /** The owner answered a request the agent had stopped waiting for: tell the agent (for example to try again). Never throws into the chat. */
+  /** Old (R73): the owner answered a request the agent had stopped waiting for. R113k never calls it: a request that ran out of time is closed. */
   onLate?: (a: ChatApproval, decision: "approve" | "deny") => void | Promise<void>;
   /** R112c: called when the owner clicks Approve / Change / Cancel on a plan approval message. */
   onPlanDecision?: PlanDecisionHandler;
   now?: () => Date;
   max?: number;
+  /** R113k: the one limit (default APPROVAL_LIMIT_MS). */
+  limitMs?: number;
+  /** R113k: a timer (default setTimeout, unref'd); answers the way to stop it. A test passes a fake clock's. */
+  timer?: (fn: () => void, ms: number) => () => void;
 }
 
 function machineWords(assignee: string): string {
@@ -167,6 +181,11 @@ export function formatPlanSummary(p: PlanApprovalInput): string {
   return [head, ...lines].join("\n");
 }
 
+/** The plain reason a closed approval cannot be answered any more. */
+function closedWords(state: ChatApprovalState): string {
+  return state === "expired" || state === "timeout" ? "this approval ran out of time, so it can not be answered any more" : `this approval is already ${state}`;
+}
+
 function words(a: ChatApproval): string {
   return a.summary || a.label || a.kind || "an action";
 }
@@ -186,7 +205,10 @@ export function approvalText(a: ChatApproval): string {
         return `Change requested: ${title} Re-planning.`;
       case "cancelled":
       case "denied":
-        return `Cancelled: ${title} Mission ended.`;
+        return a.stopped ? `Stopped: ${title} Not started.` : `Cancelled: ${title} Mission ended.`;
+      case "expired":
+      case "timeout":
+        return `Ran out of time: ${title} Nobody answered, so I did not start it. Ask me to plan it again.`;
       default:
         return what;
     }
@@ -194,8 +216,7 @@ export function approvalText(a: ChatApproval): string {
   switch (a.state) {
     case "pending":
       if (a.late) return `I still need your approval to do this: ${what}. I stopped waiting, so nothing has run. This stays open until you answer or the run is stopped.`;
-      if (a.kind === "run" || a.kind === "learn_api") return `I need your approval to do this: ${what}. It waits until you answer.`;
-      return `I need your approval to do this: ${what}. I will wait ${a.wait_s} s.`;
+      return `I need your approval to do this: ${what}. ${a.wait_s > 0 ? `I will wait ${waitWords(a.wait_s)}` : "You have 15 minutes to answer"}.`;
     case "approved":
       return a.late ? `Approved: ${what}. I had stopped waiting, so it has not run yet. Ask me to try again.` : `Approved: ${what}.`;
     case "denied":
@@ -203,12 +224,19 @@ export function approvalText(a: ChatApproval): string {
     case "changed":
       return `Change requested: ${what}.`;
     case "cancelled":
+      // Stop (stopped: true) and an owner Cancel read the same; agent_control.test.ts pins "Cancelled". The panels' note line says "Stopped."
       return `Cancelled: the run was stopped, so I did not run: ${what}.`;
-    // never shown as an ending: createChatApprovals keeps these open (late); kept for a message built by older callers
+    // R113k: every approval ends here when nobody answered in time; the action was refused, never done
     case "timeout":
     case "expired":
-      return `I still need your approval to do this: ${what}. This stays open until you answer or the run is stopped.`;
+      return `Ran out of time: ${what}. Nobody answered, so I did not do it.`;
   }
+}
+
+/** "15 minutes", "2 minutes", "45 s": the wait in plain words. */
+export function waitWords(sec: number): string {
+  if (sec >= 60 && sec % 60 === 0) return `${sec / 60} minute${sec === 60 ? "" : "s"}`;
+  return `${sec} s`;
 }
 
 /** run (an Apprentice task) or learn_api (Learn API / Watch me): told apart by the task id the request was made for. */
@@ -216,27 +244,104 @@ export function runApprovalKind(taskId: string): "run" | "learn_api" {
   return /^learn-(api|rec):/.test(taskId) ? "learn_api" : "run";
 }
 
+/** R113k: run / Learn rows that ran out of time or were closed by Stop (the row itself says only "cancelled"; keyed by the row, so ids that restart never mix). */
+const ranOutRows = new WeakSet<RunApproval>();
+const stoppedRows = new WeakSet<RunApproval>();
+
+/** R113k: true when this run / Learn approval ended because nobody answered in 15 minutes. The waiting task got "deny"; say "ran out of time" to the agent. */
+export function runApprovalRanOut(r: RunApproval | undefined): boolean {
+  return !!r && ranOutRows.has(r);
+}
+
 /** One run approval of this node as a chat message (the same shape a pane approval has). */
-export function runApprovalMessage(r: RunApproval): ChatApprovalMessage {
+export function runApprovalMessage(r: RunApproval, limitMs: number = APPROVAL_LIMIT_MS): ChatApprovalMessage {
+  const at = Date.parse(r.requested_at);
+  const deadline = Number.isFinite(at) ? at + limitMs : 0;
+  const state: ChatApprovalState = r.state === "cancelled" && ranOutRows.has(r) ? "expired" : r.state;
   const a: ChatApproval = {
     request_id: r.id,
-    state: r.state,
+    state,
     label: "",
     summary: r.what,
     kind: runApprovalKind(r.task_id),
-    wait_s: 0,
-    deadline: 0,
+    wait_s: Math.round(limitMs / 1000),
+    deadline,
+    ...(deadline ? { expires_at: new Date(deadline).toISOString() } : {}),
+    ...(state === "cancelled" && stoppedRows.has(r) ? { stopped: true } : {}),
     ...(r.decided_by ? { decided_by: r.decided_by } : {}),
     ...(r.decided_at ? { decided_at: r.decided_at } : {}),
   };
   return { msg_id: `ap-${r.id}`, role: "agent", text: approvalText(a), at: r.requested_at, approval: a };
 }
 
+const realTimer = (fn: () => void, ms: number): (() => void) => {
+  const t = setTimeout(fn, Math.min(Math.max(0, ms), 2_000_000_000));
+  t.unref?.();
+  return () => clearTimeout(t);
+};
+
+const limitedRuns = new WeakMap<RunApprovals, () => void>();
+
+/**
+ * R113k: gives every run / explore / Watch / Learn approval of `runs` the one limit. When it is reached the row is closed (its waiting
+ * task hears "deny" at once) and runApprovalRanOut(row) is true, so the card says "ran out of time". Armed once per RunApprovals.
+ * Answers a sweep that closes the rows already past the limit (the chat calls it on every read, so a stopped timer never leaves one open).
+ */
+export function limitRunApprovals(runs: RunApprovals, o: { now?: () => Date; limitMs?: number; timer?: (fn: () => void, ms: number) => () => void } = {}): () => void {
+  const armed = limitedRuns.get(runs);
+  if (armed) {
+    armed();
+    return armed;
+  }
+  const now = o.now ?? (() => new Date());
+  const limit = o.limitMs ?? APPROVAL_LIMIT_MS;
+  const timer = o.timer ?? realTimer;
+  const live = new Map<RunApproval, () => void>();
+  const expire = (r: RunApproval): void => {
+    live.get(r)?.();
+    live.delete(r);
+    if (r.state !== "pending") return;
+    ranOutRows.add(r);
+    runs.cancelTask(r.task_id);
+  };
+  const sweep = (): void => {
+    for (const [r, stop] of [...live]) {
+      if (r.state !== "pending") {
+        stop();
+        live.delete(r);
+      }
+    }
+    for (const r of runs.pending()) {
+      const at = Date.parse(r.requested_at);
+      const left = (Number.isFinite(at) ? at : now().getTime()) + limit - now().getTime();
+      if (left <= 0) expire(r);
+      else if (!live.has(r)) live.set(r, timer(() => expire(r), left));
+    }
+  };
+  limitedRuns.set(runs, sweep);
+  runs.onChange(sweep);
+  sweep();
+  return sweep;
+}
+
 export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
   const runs = deps.runApprovals === null ? undefined : (deps.runApprovals ?? nodeRunApprovals);
   const now = deps.now ?? (() => new Date());
   const max = deps.max ?? 50;
+  const limit = deps.limitMs ?? APPROVAL_LIMIT_MS;
   const items = new Map<string, { at: string; a: ChatApproval; pane_id?: string }>();
+  // R113k: the run / Learn rows get the one limit too (closed by a timer, and again by every read below)
+  const sweepRuns = runs ? limitRunApprovals(runs, { now, limitMs: limit, ...(deps.timer ? { timer: deps.timer } : {}) }) : () => {};
+  // R113k: a pane / terminal / plan request still pending after the limit is closed here, so a lost controller never leaves it open
+  const sweep = (): void => {
+    sweepRuns();
+    const t = now().getTime();
+    for (const e of items.values()) {
+      if (e.a.state !== "pending") continue;
+      const at = Date.parse(e.at);
+      if (Number.isFinite(at) && t - at >= limit) e.a = { ...e.a, state: "expired" };
+    }
+  };
   const subs = new Set<(n: ApprovalNoticeIn) => void>();
   let planHandler: PlanDecisionHandler | undefined = deps.onPlanDecision;
 
@@ -251,10 +356,12 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       // The agent gave up waiting (timeout, expired): the request stays open for the owner. A decision already given stays.
       const gaveUp = n.state === "timeout" || n.state === "expired";
       const closed = cur && cur.a.state !== "pending";
+      // R113k: the wait ran out: the card ends as "expired" (ran out of time) and stays ended; nothing reopens it
+      if (cur && cur.a.state === "expired") return;
       const a: ChatApproval = {
         request_id: n.request_id,
-        state: gaveUp ? (closed ? cur!.a.state : "pending") : n.state,
-        ...(gaveUp && !closed ? { late: true } : cur?.a.late ? { late: true } : {}),
+        state: gaveUp ? (closed ? cur!.a.state : "expired") : n.state,
+        ...(cur?.a.stopped ? { stopped: true } : {}),
         label: n.label ?? "",
         summary: n.summary ?? "",
         kind: n.kind ?? "",
@@ -282,12 +389,14 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       return () => void subs.delete(fn);
     },
     messages() {
+      sweep();
       const own = [...items].map(([id, e]) => message(id, e));
       if (!runs) return own;
       const rows = runs.list().filter((r) => !items.has(r.id));
-      return rows.length === 0 ? own : [...own, ...rows.map(runApprovalMessage)].sort((x, y) => x.at.localeCompare(y.at));
+      return rows.length === 0 ? own : [...own, ...rows.map((r) => runApprovalMessage(r, limit))].sort((x, y) => x.at.localeCompare(y.at));
     },
     open() {
+      sweep();
       const own = [...items].filter(([, e]) => e.a.state === "pending").map(([request_id, e]) => ({ request_id, ...(e.pane_id ? { pane_id: e.pane_id } : {}), ...(e.a.node ? { node: e.a.node } : {}) }));
       const runRows = (runs?.pending() ?? []).filter((r) => !items.has(r.id)).map((r) => ({ request_id: r.id, mission_id: r.mission_id }));
       return [...own, ...runRows];
@@ -297,18 +406,27 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       if (!e && runs) {
         const row = runs.get(requestId);
         if (row?.state !== "pending") return false;
+        stoppedRows.add(row);
         runs.cancelTask(row.task_id);
         return true;
       }
       if (!e || e.a.state !== "pending") return false;
-      e.a = { ...e.a, state: "cancelled" };
+      e.a = { ...e.a, state: "cancelled", stopped: true };
       return true;
     },
     cancelAll() {
+      sweep();
       let n = 0;
       for (const e of items.values()) {
         if (e.a.state !== "pending") continue;
-        e.a = { ...e.a, state: "cancelled" };
+        e.a = { ...e.a, state: "cancelled", stopped: true };
+        n++;
+      }
+      // R113k: Stop closes the run, explore and Watch / Learn approvals of the chat too (their tasks hear "no")
+      for (const r of runs?.pending() ?? []) {
+        if (items.has(r.id)) continue;
+        stoppedRows.add(r);
+        runs!.cancelTask(r.task_id);
         n++;
       }
       return n;
@@ -329,8 +447,9 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
         label: "",
         summary: formatPlanSummary(p),
         kind: "plan",
-        wait_s: 0,
-        deadline: 0,
+        wait_s: Math.round(limit / 1000),
+        deadline: now().getTime() + limit,
+        expires_at: new Date(now().getTime() + limit).toISOString(),
         mission_id: p.mission_id,
         revision: p.revision,
       };
@@ -343,17 +462,18 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       if (decision !== "approve" && decision !== "deny" && decision !== "change" && decision !== "cancel") {
         throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve, deny, change or cancel");
       }
+      sweep();
       const e = items.get(requestId);
       const run = !e && runs ? runs.get(requestId) : undefined;
       if (run && runs) {
         if (decision !== "approve" && decision !== "deny") throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve or deny");
         // a run / Learn API approval of this node: deciding releases the task that waits on it
-        if (run.state !== "pending") throw new ChatApprovalError("E_CONFLICT", `this approval is already ${run.state}`);
+        if (run.state !== "pending") throw new ChatApprovalError("E_CONFLICT", closedWords(runApprovalMessage(run, limit).approval.state));
         if (!runs.decide(requestId, decision, by)) throw new ChatApprovalError("E_CONFLICT", "this approval is not waiting any more");
         return { request_id: requestId, state: runs.get(requestId)!.state };
       }
       if (!e) throw new ChatApprovalError("E_NOT_FOUND", "no such approval in this chat");
-      if (e.a.state !== "pending") throw new ChatApprovalError("E_CONFLICT", `this approval is already ${e.a.state}`);
+      if (e.a.state !== "pending") throw new ChatApprovalError("E_CONFLICT", closedWords(e.a.state));
       if (e.a.kind === "plan") {
         const planDecision = decision === "deny" ? "cancel" : decision;
         const trimmed = typeof note === "string" ? note.trim() : "";
@@ -376,18 +496,6 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       }
       if (decision !== "approve" && decision !== "deny") {
         throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve or deny");
-      }
-      if (e.a.late) {
-        // the waiting action is gone, so there is nothing to release: record the answer and tell the agent
-        await Promise.resolve(deps.decide(requestId, decision)).catch(() => undefined);
-        const cur = items.get(requestId)!;
-        cur.a = { ...cur.a, state: decision === "approve" ? "approved" : "denied", ...decidedNow(by) };
-        try {
-          await deps.onLate?.({ ...cur.a }, decision);
-        } catch {
-          // telling the agent never breaks the chat
-        }
-        return { request_id: requestId, state: cur.a.state };
       }
       await deps.decide(requestId, decision);
       // The agent's own notice follows; show the decision now so the buttons go away.

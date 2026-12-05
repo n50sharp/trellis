@@ -52,6 +52,16 @@ export function setApprovalHoldMs(ms: number | null): void {
   holdMsDefault = ms === null ? APPROVAL_HOLD_MS : Math.max(0, ms);
 }
 
+/**
+ * R113k: what the agent is told when an approval ran out of time (every approval has one limit, 15 minutes). Plain words: the action was
+ * NOT done, and this is not a "no" from the owner.
+ */
+export function ranOutMessage(waitMs: number): string {
+  const sec = Math.round(waitMs / 1000);
+  const span = sec >= 60 && sec % 60 === 0 ? `${sec / 60} minute${sec === 60 ? "" : "s"}` : `${sec} s`;
+  return `the approval ran out of time: the owner did not answer within ${span}, so I did not do this. This is not a no: ask the owner again when they are at the screen`;
+}
+
 /** Approval requests whose waiting action ends because the owner pressed Stop: request id -> wake the waiter. */
 const stopWake = new Map<string, () => void>();
 
@@ -965,12 +975,12 @@ export class PaneActor {
       ctx.approvalState = "expired";
       ctx.approvalError = "approval_timeout";
       this.notice(ctx, "timeout", waitMs, deadline);
-      return { approved: false, reason: "timeout", message: `no decision within ${Math.round(waitMs / 1000)} s` };
+      return { approved: false, reason: "timeout", message: ranOutMessage(held ? Math.max(waitMs, this.o.approvalHoldMs ?? holdMsDefault) : waitMs) };
     }
     if (state === "expired") {
       ctx.approvalState = "expired";
       this.notice(ctx, "expired", waitMs, deadline);
-      return { approved: false, reason: "expired", message: "approval expired" };
+      return { approved: false, reason: "expired", message: ranOutMessage(held ? Math.max(waitMs, this.o.approvalHoldMs ?? holdMsDefault) : waitMs) };
     }
     if (state !== "approved") {
       ctx.approvalState = "denied";

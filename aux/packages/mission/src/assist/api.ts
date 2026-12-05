@@ -23,6 +23,9 @@ function canvasOf(raw: unknown[]): CanvasPane[] {
   });
 }
 
+/** "stop", "please stop it", "cancel everything": the chat words that stop the work (assist.ts STOP_RE decides what else they mean). */
+const STOP_WORD = /^\s*(please\s+)?(stop|cancel|end|quit|abort)(\s+(the\s+)?(watch|watching|monitoring|checking|job|work|mission|it|this|that|everything|all|now))?[\s.!]*$/i;
+
 const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_UNAVAILABLE: 503 };
 
 function send(res: http.ServerResponse, status: number, body: unknown): void {
@@ -117,6 +120,8 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const b = await readBody(req);
       // R50: a message to a machine's agent works in the selected mission too (a job given there is that mission's work)
       const mission = (b.screen === "browser" || (typeof b.to === "string" && b.to)) && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
+      // R113k: the owner says "stop" in the chat: every open approval of this chat closes as stopped, run and Learn ones too
+      if (deps.approvals && typeof b.text === "string" && STOP_WORD.test(b.text)) deps.approvals.cancelAll();
       const out = await deps.assist.ask({
         screen: b.screen as AssistScreen,
         text: b.text as string,

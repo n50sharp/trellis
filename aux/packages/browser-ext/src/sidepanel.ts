@@ -9,6 +9,7 @@ import {
   type PermissionsApiLike,
   applyApprovalDecision,
   buildChatItems,
+  chatPollDelayMs,
   decideChatApproval,
   fetchAssistView,
   fetchLearnStatus,
@@ -364,8 +365,15 @@ async function pollChat(): Promise<void> {
 }
 
 // While the agent works or an approval waits, ask the node every 1.5 s so Approve / Deny show up before the answer arrives.
+// R113k: an approval open longer than a minute is asked about at most every 5 s; an ended one keeps nothing polling.
+let lastChatPollAt = 0;
 setInterval(() => {
-  if (waiting || remoteWorking || chatMessages.some((m) => m.approval?.state === "pending")) void pollChat();
+  const now = Date.now();
+  const every = chatPollDelayMs(chatMessages, { waiting, remoteWorking, nowMs: now });
+  if (every > 0 && now - lastChatPollAt >= every - 100) {
+    lastChatPollAt = now;
+    void pollChat();
+  }
 }, 1500);
 
 async function refreshActiveTab(): Promise<void> {

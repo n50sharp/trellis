@@ -667,7 +667,7 @@ test("R106: Watch/Learn on a browser_ext tab asks for ONE approval, not two, and
     assert.match(ap1.what, /Watch your steps and record this app's data calls on Inbox, ryzen, for up to 15 minutes/);
     assert.ok(ap1.task_id.startsWith("learn-rec:x-11:"), `expected task_id to start with learn-rec:x-11:, got ${ap1.task_id}`);
     assert.equal(runApprovalKind(ap1.task_id), "learn_api");
-    assert.ok(runApprovalMessage(ap1).text.includes("It waits until you answer"));
+    assert.ok(runApprovalMessage(ap1).text.includes("15 minutes")); // R113k: the old text said it waits until you answer, with no limit
 
     assert.equal(h.decideApproval(ap1.id, "approve"), true);
     await Promise.all([recP, apiP]);
