@@ -1077,6 +1077,11 @@ CARDS = [
 ]
 
 
+# a static page test (mission/static/*.test.mjs) runs through a bridge file in mission/src/ui/: a card that owns one owns the bridges too
+for _c in CARDS:
+    if any(o.startswith(f"{P}/mission/static/") and (o.endswith(".test.mjs") or o.endswith("/**")) for o in _c["owns"]) and f"{P}/mission/src/ui/**" not in _c["owns"] and f"{P}/mission/src/**" not in _c["owns"]:
+        _c["owns"].insert(len(_c["owns"]) - 1, f"{P}/mission/src/ui/**")
+
 # v1.0.7: tests run on Ryzen via ryzen-test.sh / kheira-accept (allowed); nothing else touches Ryzen or effibit01
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never Kheira's own install there.\n"
          "Commit after each step.")
