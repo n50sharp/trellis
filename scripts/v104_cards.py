@@ -712,7 +712,7 @@ CARDS = [
          "Baseline: run it once on main as it is and commit the result as bench/explore-score/results/<date>-<commit>.json with the score "
          "line in the card result.",
          "Tests first (run here, small): the scorer on fixed skill lists (doc 67's 24 skills give 15 of 44 and the duplicates it lists), the "
-         "no-product-import check. Unit tests in a subagent, one at a time under nice -n 19."],
+         "no-product-import check. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="score.mjs on doc 67's 24 saved skills prints covers 15 of 44 with its 8 duplicate groups; no aux package names bench/explore-score",
   out="changes to Kheira's exploring itself (card D108 does that); the agent's free-roam turn (needs a model); any change on effibit01."),
  dict(key="exploredrive", who="t3-claude", pts=5, after=[],
@@ -749,7 +749,7 @@ CARDS = [
          "Delete what items 1 and 2 list (old mission page files, the mountChat part of chat.mjs, the /<id>/plan route, setup.html and the "
          "setup.css rules mission-setup.html does not use). Old addresses keep redirecting to the current pages (no 404 for a saved link).",
          "Tests: update the static-page tests and core/e2e/e2e009/rig_test.go:168 so they check the redirect instead of the old page. "
-         "Unit tests in a subagent, one at a time under nice -n 19."],
+         "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="GET /mission/ and the old setup address redirect to the current pages; the deleted files are no longer served",
   out="any page that is still linked; Operation, Team, Welcome, mission-setup behaviour; any change on effibit01 or ryzen."),
  dict(key="rmshell", who="t3-claude", pts=5, after=["rmpages"],
@@ -773,7 +773,7 @@ CARDS = [
          "Mount the existing rules editor as a Rules tab in the Operation page drawer, next to Alerts, Audit and Findings, styled like them. "
          "It loads only when opened (no polling while closed).",
          "Tests first: the drawer lists a Rules tab; opening it shows the rules from the API; saving a rule still works. " + BRIDGE +
-         " Unit tests in a subagent, one at a time under nice -n 19."],
+         " Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="the Operation page drawer has a Rules tab that shows and saves policy rules, and makes no requests while closed",
   out="changing how rules work; any change on effibit01 or ryzen."),
  dict(key="rmlearn", who="t3-agy", pts=2, after=[],
@@ -784,7 +784,7 @@ CARDS = [
   steps=["Why: Cheng 5 Dec approved these removals from the R113 review (his yes per item is in docs/review/2026-12-05-stocktake/removal-list.md; items 9 and 10). Each item names the files, lines, evidence and tests; the evidence sections are in docs/review/2026-12-05-stocktake/code-review.md. Item 10: Cheng chose to drop the add-on side panel own Watch/Learn Approve/Deny cards and keep only the chat buttons. Before deleting anything, prove it is unused again on today's main with Trail (trail callers <symbol>, trail ask) and grep; if something turns out to be used, keep it and say so in the result.",
          "Delete what items 9 and 10 list. The stop routes stay. A Watch/Learn approval in the add-on is answered with the chat buttons only.",
          "Tests: a Watch/Learn approval in the add-on side panel shows once (chat buttons) and approving it starts the one Watch/Learn. "
-         "Unit tests in a subagent, one at a time under nice -n 19."],
+         "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="the add-on side panel shows one Watch/Learn approval (chat buttons) and approving it starts Watch/Learn",
   out="Watch/Learn itself; any change on effibit01 or ryzen."),
  dict(key="rmserver", who="t3-claude", pts=3, after=["rmshell", "exploredrive"],
@@ -795,7 +795,7 @@ CARDS = [
   steps=["Why: Cheng 5 Dec approved these removals from the R113 review (his yes per item is in docs/review/2026-12-05-stocktake/removal-list.md; items 11, 12, 14 and 16). Each item names the files, lines, evidence and tests; the evidence sections are in docs/review/2026-12-05-stocktake/code-review.md. Cheng said NO to item 13 (keep JEV slot filling, mission/src/fast/slots.ts) and NO to item 15 (keep the Electron path): do not touch them. Before deleting anything, prove it is unused again on today's main with Trail (trail callers <symbol>, trail ask) and grep; if something turns out to be used, keep it and say so in the result.",
          "Delete what items 11, 12, 14 and 16 list (the speaking flag goes with its tests). The daily/weekly handover still runs on cron; "
          "the agent's clean-up tool still works.",
-         "Tests: remove tests of deleted code only. Unit tests in a subagent, one at a time under nice -n 19."],
+         "Tests: remove tests of deleted code only. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="the cron handover and the agent clean-up tool still pass their tests after the removals",
   out="items 13, 15, 17; any change on effibit01 or ryzen."),
  dict(key="rmspikes", who="t3-agy", pts=2, after=[],
@@ -848,7 +848,7 @@ CARDS = [
          "after a core restart. F5: restart stops aux before core (or aux treats calls failing during a shutdown as quiet), so a restart "
          "logs no EPIPE lines.",
          "Tests first: fake core closes the subscription socket -> aux resubscribes and receives the next task.assign; shutdown with calls in "
-         "flight logs nothing at error level. Go supervisor test for the stop order. Unit tests in a subagent, one at a time under nice -n 19."],
+         "flight logs nothing at error level. Go supervisor test for the stop order. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="after the core socket closes, aux resubscribes and gets the next task; a shutdown logs no EPIPE errors",
   out="any change on effibit01 or ryzen."),
  dict(key="addonok", who="t3-agy", pts=2, after=["rmlearn"],
@@ -862,9 +862,49 @@ CARDS = [
          "Navigate is ok only when the tab's address reached the asked site within its time limit; otherwise ok:false with a plain reason "
          "the agent repeats. The two messages say Kheira.",
          "Tests first: a fake add-on that acks but never changes the tab address -> ok:false and the agent's tool result says it did not "
-         "open; the names test finds no visible 'Trellis'. Unit tests in a subagent, one at a time under nice -n 19."],
+         "open; the names test finds no visible 'Trellis'. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="a navigate that is acked but never reaches the page returns ok:false with a plain reason",
   out="inside names (R105); any change on effibit01 or ryzen."),
+ dict(key="approvalttl", who="t3-claude", pts=3, after=["rmshell", "exploredrive"],
+  title="R113k (Kheira v1.0.7): every approval runs out after 15 minutes ('ran out of time'); Stop closes open approvals",
+  owns=[f"{P}/mission/src/assist/**", f"{P}/mission/static/assist-panel*.mjs", f"{P}/mission/static/assist-panel*.test.mjs", f"{P}/aux-node/src/wire_learn.ts",
+        f"{P}/aux-node/src/wire_learn*.test.ts", f"{P}/pane/src/**", f"{P}/browser-ext/src/sidepanel*.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/pane --filter @trellis/browser-ext test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec: 'approval should run out after 15 mins' (R113 review defect F3, and F13 which follows from it; rows in docs/review/2026-12-05-stocktake/code-review.md"
+         " section 3). Today explore/run approvals never expire (mission/src/assist/approvals.ts deadline 0) and pane approvals end as "
+         "'pending+late'; a pending approval keeps the chat panel polling every 1.5 s (assist-panel.mjs:986-990). Find code with Trail: "
+         "trail ask 'approval deadline expires pending', trail callers of the approval create function.",
+         "Every approval (explore, run, plan, pane, Watch/Learn, add-on) has one 15-minute limit. When it runs out, the card says "
+         "'ran out of time' in plain words, the waiting action is refused (not done), and the agent is told so. 'stop' in chat (and Stop on "
+         "the page) closes every open approval for that chat as 'stopped'. The add-on side panel shows the same countdown and end.",
+         "Polling: after an approval ends nothing keeps the fast poll; with an approval open longer than 1 minute the panel polls at most "
+         "every 5 s.",
+         "Tests first with a fake clock: each kind of approval ends at 15 min with 'ran out of time' and its action is not done; stop closes "
+         "open approvals; the panel slows its poll. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="with a fake clock every kind of approval ends at 15 minutes as 'ran out of time' and its action is not done; stop closes open approvals",
+  out="new approval screens; any change on effibit01 or ryzen."),
+ dict(key="missionapps", who="t3-claude", pts=8, after=["onestart"],
+  title="R113l (Kheira v1.0.7): mission steps can use desktop apps and the owner's attached tabs, not only web apps",
+  owns=[f"{P}/aux-node/src/wire_services.ts", f"{P}/aux-node/src/wire_services*.test.ts", f"{P}/aux-node/src/missions.ts", f"{P}/aux-node/src/missions*.test.ts",
+        f"{P}/mission/src/runner/**", f"{P}/mission/src/plan/**", f"{P}/pane/src/desktop/**", f"{P}/aux-node/src/panes.ts", f"{P}/aux-node/src/panes*.test.ts",
+        f"{P}/aux-node/src/browser_ext.ts", f"{P}/aux-node/src/browser_ext*.test.ts", "docs/69-mission-apps.md", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/pane test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec: 'mission should be able to use desktop apps and your attached apps' (R113 review defect F7, docs/review/2026-12-05-stocktake/code-review.md"
+         " section 3: aux-node/src/wire_services.ts paneAppHost.open throws 'no <source> app host on this node' for anything but web, and "
+         "owner-attached add-on tabs are never used by a mission). Read the R68, D48 and R112 learnings first. Find code with Trail: trail "
+         "ask 'mission app host open pane task', trail skeleton aux-node/src/wire_services.ts, trail ask 'desktop app launch locate uia'.",
+         "Design first (commit docs/69-mission-apps.md, one page, plain words): how a mission step names its app (web address, desktop app "
+         "by name, or 'the tab the owner attached for X'), how the planner picks among them, and what the owner sees and approves.",
+         "Desktop apps: the app host opens or finds the desktop app on the step's machine (pane/src/desktop launch/locate, the R100a desktop "
+         "picture) and gives the step's agent that window to work in, with the same one-window-per-app-per-mission rule as web (D48) and "
+         "the same closing rules (R68). A machine without desktop support says so plainly in the plan, before the run.",
+         "Attached tabs: when the owner has attached a tab of the step's app in the add-on, the step uses that tab (after the plan approval) "
+         "instead of opening its own copy; the mission never closes the owner's tab.",
+         "Tests first with fake hosts: a plan with a desktop step and a step on an attached tab runs both; the attached tab is used, not "
+         "copied, and stays open after the mission; a node without desktop support fails the plan check with a plain reason. Unit tests "
+         "in a subagent, one at a time under nice -n 19."],
+  test="a mission with a desktop-app step and an attached-tab step runs both; the owner's tab is used and left open; no desktop support is refused at plan time",
+  out="desktop Watch me (R75-8 waits); any change on effibit01 or ryzen."),
 ]
 
 
