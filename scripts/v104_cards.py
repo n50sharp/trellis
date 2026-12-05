@@ -947,6 +947,26 @@ CARDS = [
          "tab -> one row and one approval. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="a tab left on an overlay starts exploring from the start view, an early agent stop still uses the given time, and one add-on tab gives one row",
   out="anything that names one app; any change on effibit01 or ryzen."),
+ dict(key="slashcmd", who="t3-claude", pts=5, after=["approvalttl"],
+  title="R123 (Kheira v1.0.7): chat commands /new, /stop, /steer and /btw in every Agent Chat",
+  owns=[f"{P}/mission/src/assist/**", f"{P}/mission/static/assist-panel*.mjs", f"{P}/mission/static/assist-panel*.test.mjs", f"{P}/mission/src/minionui/**",
+        f"{P}/agent-runtime/src/**", f"{P}/browser-ext/src/sidepanel*.ts", f"{P}/browser-ext/static/**", f"{P}/browser-ext/test/**", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/agent-runtime --filter @trellis/browser-ext test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec: 'see if can add to the current build some chat command like /new, /stop /steer and /btw'. " + ROW.format(ids="R123") +
+         " Parts exist already: a new chat (POST /mission/api/assist/new, the New chat button), 'stop' ending a turn, and turn.steer in "
+         "agent-runtime/src/loop.ts (steerQueue: owner text waiting for the next model call of the running turn). Find code with Trail: "
+         "trail ask 'assist new chat session', trail ask 'stop ends turn', trail callers steer.",
+         "Commands, typed at the start of a chat message, the same in the overlord and minion pages' Agent Chat and the add-on side panel: "
+         "/new starts a fresh chat (same as New chat); /stop ends the running turn (same as stop) and closes its open approvals; "
+         "/steer <text> adds the text to the RUNNING turn without stopping it (turn.steer; with no turn running it is kept for the next "
+         "turn) and shows 'steering: <text>' in the chat; /btw <question> gets a short side answer from the same agent with the current "
+         "chat as context, without stopping, changing or adding to the running task, shown as a side note.",
+         "Typing '/' in the chat box shows the four commands with one plain line each. An unknown /word is sent as normal text. Commands "
+         "work while the agent is busy (that is their point): they never wait behind the running turn.",
+         "Tests first: each command on each chat surface with a fake agent; /steer during a running turn reaches the next model call of "
+         "that same turn; /btw answers while a turn runs and the turn's history does not include it; /stop and /new while busy. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="/steer during a running turn reaches that turn's next model call; /btw answers while it runs and stays out of its history",
+  out="new buttons beyond the '/' hint; any change on effibit01 or ryzen."),
 ]
 
 
