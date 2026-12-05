@@ -39,6 +39,12 @@ export interface StepResult {
   skipped?: boolean;
   /** R112e: a timed watch step: every check's line and the pictures, kept for the report. */
   watch?: WatchResult;
+  /** R122: seconds the step took (all ways tried), for the "what improved" line of the next run's report. */
+  secs?: number;
+  /** R122: the skill that did the step (way "skill"). */
+  skill?: string;
+  /** R122: the skill saved from this step the agent worked out live (way "agent", confirmed). */
+  learned?: string;
 }
 
 /** R112e: what one check of a watch step read from the page. */
@@ -107,6 +113,18 @@ export interface StepPort {
   watchRead?(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
   /** R112e: a small picture of the page now (a stored reference), kept for the report. Absent: no pictures. */
   snap?(pane_id: string): Promise<string | undefined>;
+  /**
+   * R122: the agent is about to work a step out live on the pane: start following what it does, so the step can become a skill.
+   * Returns a token for learnEnd, or undefined when nothing is followed (no learning here, the pane is already followed, a skill is being repaired).
+   */
+  learnBegin?(p: { pane_id: string; step: StepSpec }): Promise<string | undefined>;
+  /**
+   * R122: the agent's try is over and the done-when was checked. confirmed: what it did is saved as a skill for the app (blanks from the typed
+   * values) and the skill's name comes back; not confirmed: nothing is saved. Always called once for a token learnBegin gave.
+   */
+  learnEnd?(p: { pane_id: string; token: string; step: StepSpec; confirmed: boolean }): Promise<{ skill?: string } | undefined>;
+  /** R122: a step tried a learned skill: confirmed keeps its test result (it works), not confirmed hands it to the skill repair. */
+  skillResult?(p: { pane_id: string; name: string; confirmed: boolean; message: string }): Promise<void>;
 }
 
 /** m:ss of a number of seconds. */

@@ -24,6 +24,12 @@ export interface ReportStep {
   confirmed: boolean;
   skipped?: boolean;
   evidence: string;
+  /** R122: seconds the step took. */
+  secs?: number;
+  /** R122: the skill that did the step. */
+  skill?: string;
+  /** R122: the skill saved from this step (worked out live, confirmed). */
+  learned?: string;
   targets?: ReportTarget[];
   pictures?: ReportPicture[];
 }
@@ -38,6 +44,12 @@ export interface MissionReport {
   pictures: ReportPicture[];
   text: string;
   at: string;
+  /** R122: which run this report is (2 and up for a rerun; absent for the first). */
+  run?: number;
+  /** R122: seconds all timed steps took together. */
+  secs?: number;
+  /** R122: a rerun's one plain line on what improved since the last run. */
+  improved?: string;
 }
 
 export interface BuildReportInput {
@@ -49,6 +61,35 @@ export interface BuildReportInput {
   stepResults?: StepResult[];
   fallbackSteps?: Array<{ title: string; state: string; detail?: string }>;
   at?: string;
+  /** R122: the run number of a rerun (2 and up). */
+  run?: number;
+  /** R122: the last run's report, to say what improved. */
+  previous?: Pick<MissionReport, "steps" | "secs">;
+}
+
+export function clockOfSecs(sec: number): string {
+  return clockText(sec);
+}
+
+const byASkill = (steps: ReportStep[]): number => steps.filter((s) => s.way === "skill" && s.confirmed && !s.skipped).length;
+const timed = (steps: ReportStep[]): number => steps.reduce((n, s) => n + (typeof s.secs === "number" ? s.secs : 0), 0);
+
+/** R122: one plain line on what improved since the last run: steps done by a skill, the time taken, the skills saved. */
+function improvedLine(prev: Pick<MissionReport, "steps" | "secs">, steps: ReportStep[], secs: number | undefined): string {
+  const parts: string[] = [`${byASkill(steps)} of ${steps.length} steps ran by a skill (before: ${byASkill(prev.steps)} of ${prev.steps.length}).`];
+  if (secs !== undefined && prev.secs !== undefined && secs > 0 && prev.secs > 0) {
+    const d = prev.secs - secs;
+    parts.push(
+      d === 0
+        ? `It took ${clockText(secs)}, the same as the ${clockText(prev.secs)} before.`
+        : d > 0
+          ? `It took ${clockText(secs)}, which is ${clockText(d)} faster than the ${clockText(prev.secs)} before.`
+          : `It took ${clockText(secs)}, which is ${clockText(-d)} slower than the ${clockText(prev.secs)} before.`,
+    );
+  }
+  const learned = steps.flatMap((s) => (s.learned ? [s.learned] : []));
+  if (learned.length > 0) parts.push(`${learned.length} new skill${learned.length === 1 ? "" : "s"} saved: ${learned.join("; ")}.`);
+  return `Since the last run: ${parts.join(" ")}`;
 }
 
 function picLabel(why: "start" | "change" | "end", at_s: number): string {
@@ -88,6 +129,9 @@ function stepFromResult(r: StepResult): ReportStep {
     confirmed: r.confirmed,
     ...(r.skipped ? { skipped: true } : {}),
     evidence: r.evidence,
+    ...(typeof r.secs === "number" ? { secs: r.secs } : {}),
+    ...(r.skill ? { skill: r.skill } : {}),
+    ...(r.learned ? { learned: r.learned } : {}),
     ...(targets.length > 0 ? { targets } : {}),
     ...(pictures.length > 0 ? { pictures } : {}),
   };
@@ -112,8 +156,12 @@ export function buildMissionReport(input: BuildReportInput): MissionReport {
     if (s.pictures) pictures.push(...s.pictures);
   }
 
+  const secsAll = timed(steps);
+  const secs = secsAll > 0 ? secsAll : undefined;
+  const run = input.run && input.run > 1 ? input.run : undefined;
+  const improved = run && input.previous ? improvedLine(input.previous, steps, secs) : undefined;
   const lines: string[] = [
-    `Mission report (${input.state}): ${input.verdict}`,
+    `Mission report (${input.state}${run ? `, run ${run}` : ""}): ${input.verdict}`,
     `Objective: ${input.objective || "None"}`,
     `Result: ${input.verdict}`,
   ];
@@ -123,12 +171,14 @@ export function buildMissionReport(input: BuildReportInput): MissionReport {
       const status = s.skipped ? "skipped" : s.confirmed ? "confirmed" : "not confirmed";
       const ev = s.evidence ? ` (${s.evidence})` : "";
       lines.push(`${s.step}. ${s.instruction} — way: ${s.way}, ${status}${ev}`);
+      if (s.learned) lines.push(`   Saved as a skill: ${s.learned}`);
       if (s.targets && s.targets.length > 0) {
         const ts = s.targets.map((t) => `${t.target} (${t.from} to ${t.to}): ${t.summary}`).join("; ");
         lines.push(`   Targets followed: ${ts}`);
       }
     }
   }
+  if (improved) lines.push(improved);
   if (pictures.length > 0) {
     lines.push("Pictures:");
     for (const p of pictures) {
@@ -146,5 +196,8 @@ export function buildMissionReport(input: BuildReportInput): MissionReport {
     pictures,
     text: lines.join("\n"),
     at,
+    ...(run ? { run } : {}),
+    ...(secs !== undefined ? { secs } : {}),
+    ...(improved ? { improved } : {}),
   };
 }

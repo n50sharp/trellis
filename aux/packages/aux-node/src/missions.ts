@@ -26,7 +26,7 @@ import { createMissionRunner, type AppHost, type MissionAgentPort, type MissionR
 import { FindingsConsumer, findingToolHandlers, type FindingContext, type FindingPane } from "../../mission/src/findings/index.ts";
 import { isDesktopPaneId } from "../../mission/src/openapp/minion.ts";
 import { KanbanProjection } from "../../mission/src/kanban/project.ts";
-import { buildMissionReport } from "../../mission/src/kanban/report.ts";
+import { buildMissionReport, type MissionReport } from "../../mission/src/kanban/report.ts";
 import { createKanbanHandler, type KanbanHandler } from "../../mission/src/kanban/api.ts";
 import { Alerts, memoryNotifications, type NotificationsPort } from "../../mission/src/chat/alerts.ts";
 import { MissionChat, handleChatHttp, type ChatTask } from "../../mission/src/chat/api.ts";
@@ -719,7 +719,15 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   // ctx.minionSkills overrides it (tests). The handle is bound late: wireUiOverlord runs further down.
   let uiAskSkills: AskSkills | null = null;
   const askSkills: AskSkills = ctx.minionSkills ?? ((node, app) => (uiAskSkills ? uiAskSkills(node, app) : Promise.reject(new Error("the fleet is not ready"))));
+  // R122: which run of each mission this is (1 = the first; each set-up-again adds one), counted from the ledger's done|failed -> draft moves, so a
+  // restart that replays the ledger gets the same numbers. The tasks of a run and the step results they send carry their run, so a rerun's
+  // report holds only its own steps and its tasks never reuse the first run's keys.
+  const runsOf = new Map<string, number>();
+  const runNow = (mission_id: string): number => runsOf.get(mission_id) ?? 1;
+  const taskRun = new Map<string, number>();
+  const preCounted = new Map<string, number>(); // reruns counted by startRerun whose ledger move the poll has not seen yet
   const planDeps = {
+    runOf: runNow,
     missions: missions as never,
     get modes() {
       return trustModes;
@@ -817,6 +825,17 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         steps: [...rows].sort((a, b) => a.step_no - b.step_no),
       });
     }
+  };
+  /**
+   * R122: set an ended mission (done, or stopped) up again: the SAME mission goes back to draft (no copy), keeping its objective, apps and
+   * earlier reports. The run is counted at once, so the next plan and its task keys already know it.
+   */
+  const startRerun = async (missionId: string, by: string): Promise<{ mission: unknown }> => {
+    const r = await missions.rerun({ mission_id: missionId, by });
+    // counted now (the next plan and its task keys need the new run at once); the poll will see the same move on the ledger and must not count it again
+    runsOf.set(missionId, runNow(missionId) + 1);
+    preCounted.set(missionId, (preCounted.get(missionId) ?? 0) + 1);
+    return r;
   };
   ctx.chatApprovals?.setPlanHandler?.(async ({ mission_id, decision, by, note }) => {
     const actor = by ? (by.startsWith("human:") ? by : `human:${by}`) : "owner";
@@ -1013,9 +1032,22 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         return webErr(err);
       }
     },
+    /** R122: set an ended mission up again and plan it again for a new run (the owner approves the new plan once, in chat). */
+    async rerunMission(missionId, actor) {
+      try {
+        const r = await startRerun(missionId, actor);
+        planAndPost(missionId).catch(onError);
+        return r as never;
+      } catch (err) {
+        return webErr(err);
+      }
+    },
     async updateMission(missionId, input, actor) {
       // D29: save the setup page's edits. A planned mission goes back to draft, so the planner runs again (as after create).
+      // R122: saving the setup of an ended mission sets it up again first (the same mission, a new run).
       try {
+        const cur = missions.get({ mission_id: missionId }).mission as { state?: string };
+        if (cur.state === "done" || cur.state === "failed") await startRerun(missionId, actor);
         const updated = await missions.update({ mission_id: missionId, ...input, by: actor } as never);
         if ((updated as { mission?: { state?: string } }).mission?.state === "draft") {
           planAndPost(missionId).catch(onError);
@@ -1063,6 +1095,53 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         return webErr(err);
       }
     },
+  };
+
+  /**
+   * R122: the owner said "run mission X again" in chat; the agent's tool put mission_rerun_requested on the ledger (its own, or a machine's
+   * replicated one). Each request is answered once (mission_rerun_done goes on the ledger first, so a restart that replays it does not
+   * set the mission up twice). The mission is found by id, else by name or objective (exactly, else when only one contains the words).
+   */
+  const handleRerunRequests = async (): Promise<void> => {
+    const requests = rerunRequests;
+    rerunRequests = [];
+    for (const r of requests) {
+      if (rerunHandled.has(r.request_id)) continue;
+      rerunHandled.add(r.request_id);
+      await append([{ kind: "mission_rerun_done" as LedgerAppendEventInput["kind"], payload: { request_id: r.request_id }, sensitivity: "internal" }]).catch(onError);
+      const say = async (mission_id: string | undefined, text: string): Promise<void> => {
+        if (mission_id && ctx.stateDir) await postMissionChatLine(ctx.stateDir, mission_id, text).catch(onError);
+      };
+      const want = r.mission.trim().toLowerCase();
+      const all = missions.list({}).missions as Array<{ mission_id: string; name?: string; objective?: string; text?: string; state: string }>;
+      const label = (m: { name?: string; objective?: string; text?: string }): string => (m.name || m.objective || m.text || "this mission").slice(0, 80);
+      const same = (v: string | undefined): boolean => !!v && v.trim().toLowerCase() === want;
+      let hits = all.filter((m) => m.mission_id === r.mission.trim() || same(m.name));
+      if (hits.length === 0) hits = all.filter((m) => same(m.objective) || same(m.text));
+      if (hits.length === 0) hits = all.filter((m) => want.length >= 3 && [m.name, m.objective].some((v) => !!v && v.toLowerCase().includes(want)));
+      if (hits.length > 1) {
+        // an ended one wins when only one of them has ended; otherwise the owner is asked to name it
+        const ended = hits.filter((m) => m.state === "done" || m.state === "failed");
+        if (ended.length === 1) hits = ended;
+      }
+      if (hits.length !== 1) {
+        await say(r.in_mission, hits.length === 0 ? `I could not find a mission called "${r.mission}" to run again.` : `More than one mission fits "${r.mission}", so I did not run any again. Tell me which one by its full name.`);
+        continue;
+      }
+      const m = hits[0]!;
+      if (m.state !== "done" && m.state !== "failed") {
+        await say(m.mission_id, `I cannot run "${label(m)}" again: it is not finished (it is ${m.state === "blocked" ? "waiting" : m.state}). Only a finished or stopped mission can be run again.`);
+        continue;
+      }
+      try {
+        await startRerun(m.mission_id, "overlord");
+        await say(m.mission_id, `Setting "${label(m)}" up again for a new run. I plan it with the skills learned last time and ask you to approve the plan once.`);
+        planAndPost(m.mission_id).catch(onError);
+      } catch (err) {
+        onError(err);
+        await say(m.mission_id, `I could not set "${label(m)}" up again: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
   };
 
   // R111: the leftovers finder, the clean-up service behind GET /mission/api/leftovers and POST .../clean, the agent bus
@@ -1147,12 +1226,15 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   };
 
   // R112f: per-mission step results, judge outcome and ended-mission deduplication for the single end report.
-  const reportedMissions = new Set<string>();
-  const stepResultsByMission = new Map<string, Map<string, StepResult[]>>();
+  const reportedMissions = new Set<string>(); // msg_ids of the reports already in the ledger or posted: `report:<mission>` (run 1), `report:<mission>:<run>`
+  const reportIdOf = (mission_id: string, run: number): string => (run > 1 ? `report:${mission_id}:${run}` : `report:${mission_id}`);
+  const lastReports = new Map<string, MissionReport>(); // R122: the latest report of each mission, for the next run's "what improved" line
+  const stepResultsByMission = new Map<string, Map<string, StepResult[]>>(); // keyed `<mission>#<run>`
   const recordStepResults = (missionId: string, taskId: string, stepResults: StepResult[], persist: boolean): void => {
     if (!missionId || !taskId || stepResults.length === 0) return;
-    let byTask = stepResultsByMission.get(missionId);
-    if (!byTask) stepResultsByMission.set(missionId, (byTask = new Map()));
+    const key = `${missionId}#${taskRun.get(taskId) ?? runNow(missionId)}`;
+    let byTask = stepResultsByMission.get(key);
+    if (!byTask) stepResultsByMission.set(key, (byTask = new Map()));
     byTask.set(taskId, stepResults);
     if (persist) {
       void append([
@@ -1166,7 +1248,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   };
   onLocalStepResults = (mid, tid, sr) => recordStepResults(mid, tid, sr, true);
   const lastOutcomeByMission = new Map<string, { met: boolean; verdict: string }>();
-  let endedCandidates: Array<{ mission_id: string; state: "done" | "failed" | "stopped"; reason?: string; at?: string }> = [];
+  let endedCandidates: Array<{ mission_id: string; state: "done" | "failed" | "stopped"; run: number; reason?: string; at?: string }> = [];
+  // R122: "run mission X again" asked by an agent (its tool puts mission_rerun_requested on the ledger); each request is answered once (mission_rerun_done)
+  let rerunRequests: Array<{ request_id: string; mission: string; in_mission?: string }> = [];
+  const rerunHandled = new Set<string>();
 
   const applyEvent = async (ev: MissionLedgerEvent) => {
     {
@@ -1191,6 +1276,21 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         }
       }
     }
+    {
+      const q = (ev.payload ?? {}) as Record<string, unknown>;
+      const mid = typeof q.mission_id === "string" ? q.mission_id : "";
+      // R122: an ended mission set up again starts its next run
+      if (ev.kind === "mission_state_change" && mid && q.to === "draft" && (q.from === "done" || q.from === "failed")) {
+        const pre = preCounted.get(mid) ?? 0;
+        if (pre > 0) preCounted.set(mid, pre - 1);
+        else runsOf.set(mid, runNow(mid) + 1);
+      }
+      if ((ev.kind === "task_assigned" || ev.kind === "task_created") && mid && typeof q.task_id === "string" && !taskRun.has(q.task_id)) taskRun.set(q.task_id, runNow(mid));
+      if (ev.kind === "mission_rerun_requested" && typeof q.request_id === "string" && typeof q.mission === "string") {
+        rerunRequests.push({ request_id: q.request_id, mission: q.mission, ...(typeof q.in_mission === "string" ? { in_mission: q.in_mission } : {}) });
+      }
+      if (ev.kind === "mission_rerun_done" && typeof q.request_id === "string") rerunHandled.add(q.request_id);
+    }
     const res = consumer.apply(ev as never);
     if (res.mission_id && res.changes?.length) {
       // The consumer moved the mission in the store from a task event; put each move on the ledger (idempotent).
@@ -1208,7 +1308,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       if (mid) recordStepResults(mid, p.task_id, p.step_results as StepResult[], false);
     }
     if (ev.kind === "mission_msg" && typeof p.msg_id === "string" && p.msg_id.startsWith("report:") && typeof p.mission_id === "string") {
-      reportedMissions.add(p.mission_id);
+      reportedMissions.add(p.msg_id);
+      if (p.report && typeof p.report === "object") lastReports.set(p.mission_id, p.report as MissionReport);
     }
     if (ev.kind === "mission_goal_confirmed" && typeof p.mission_id === "string") {
       const met = p.outcome === "done";
@@ -1271,7 +1372,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
           : p.to === "done"
             ? "done"
             : "failed";
-      endedCandidates.push({ mission_id: ended, state, ...(reason ? { reason } : {}), ...(ev.ts ? { at: ev.ts } : {}) });
+      endedCandidates.push({ mission_id: ended, state, run: runNow(ended), ...(reason ? { reason } : {}), ...(ev.ts ? { at: ev.ts } : {}) });
     }
     if ((JUDGE_EVENT_KINDS as readonly string[]).includes(ev.kind)) {
       judge.book.apply({ kind: ev.kind, event_id: ev.event_id, seq: ev.seq, payload: (ev.payload ?? {}) as Record<string, unknown> });
@@ -1308,8 +1409,9 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     const endedBatch = endedCandidates;
     endedCandidates = [];
     for (const c of endedBatch) {
-      if (reportedMissions.has(c.mission_id)) continue;
-      reportedMissions.add(c.mission_id);
+      const msgId = reportIdOf(c.mission_id, c.run);
+      if (reportedMissions.has(msgId)) continue;
+      reportedMissions.add(msgId);
       let objective = "";
       try {
         const m = missions.get({ mission_id: c.mission_id }).mission;
@@ -1317,8 +1419,12 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       } catch {
         /* mission may not exist in store */
       }
-      const stepResults = [...(stepResultsByMission.get(c.mission_id)?.values() ?? [])].flat();
-      const fallbackSteps = stepResults.length === 0 ? taskStore.list({ mission_id: c.mission_id }).map((t) => ({ title: t.title, state: t.state })) : [];
+      const stepResults = [...(stepResultsByMission.get(`${c.mission_id}#${c.run}`)?.values() ?? [])].flat();
+      const fallbackSteps =
+        stepResults.length === 0
+          ? taskStore.list({ mission_id: c.mission_id }).filter((t) => (taskRun.get(t.task_id) ?? 1) === c.run).map((t) => ({ title: t.title, state: t.state }))
+          : [];
+      const previous = c.run > 1 ? lastReports.get(c.mission_id) : undefined;
       const outcome =
         c.state === "done"
           ? (lastOutcomeByMission.get(c.mission_id) ?? { met: true, verdict: "Objective met." })
@@ -1333,28 +1439,33 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         verdict: outcome.verdict,
         stepResults,
         fallbackSteps,
+        ...(c.run > 1 ? { run: c.run } : {}),
+        ...(previous ? { previous } : {}),
         ...(c.at ? { at: c.at } : {}),
       });
-      const payload = { mission_id: c.mission_id, msg_id: `report:${c.mission_id}`, from: "overlord", text: report.text, report, at: report.at };
+      const payload = { mission_id: c.mission_id, msg_id: msgId, from: "overlord", text: report.text, report, at: report.at };
       try {
         const [r] = await append([{ kind: "mission_msg", payload, sensitivity: "internal" }]);
-        const ev = { event_id: r?.event_id ?? `report-${c.mission_id}`, seq: r?.seq ?? cursor + 1, kind: "mission_msg", ts: report.at, payload };
+        const ev = { event_id: r?.event_id ?? `report-${msgId}`, seq: r?.seq ?? cursor + 1, kind: "mission_msg", ts: report.at, payload };
+        lastReports.set(c.mission_id, report);
         await chat.apply(ev as never);
         projection.apply(ev as never);
       } catch (err) {
         onError(err);
       }
     }
-    if (!port.ledgerReadImported) return;
-    for (;;) {
-      const batch = await port.ledgerReadImported(importCursor + 1, READ_BATCH);
-      for (const ev of batch) {
-        importCursor = Math.max(importCursor, ev.import_seq ?? 0);
-        unwireTail.feed(ev as never);
-        if (!skipImported(ev.kind)) await applyEvent(ev);
+    if (port.ledgerReadImported) {
+      for (;;) {
+        const batch = await port.ledgerReadImported(importCursor + 1, READ_BATCH);
+        for (const ev of batch) {
+          importCursor = Math.max(importCursor, ev.import_seq ?? 0);
+          unwireTail.feed(ev as never);
+          if (!skipImported(ev.kind)) await applyEvent(ev);
+        }
+        if (batch.length < READ_BATCH) break;
       }
-      if (batch.length < READ_BATCH) return;
     }
+    await handleRerunRequests();
   };
   // D45/D48: a mission left in judging with every goal met (or no goals) ends done. Runs once, after the first read of the
   // ledger has filled the judgement book; later judgements end themselves in judgeMission.

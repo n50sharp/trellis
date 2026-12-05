@@ -53,8 +53,9 @@ export interface StartedStep {
 }
 
 /** The idempotency key of a mission step's E31 task. */
-export function stepKey(mission_id: string, step_no: number): string {
-  return `${mission_id}/${step_no}`;
+export function stepKey(mission_id: string, step_no: number, run = 1): string {
+  // R122: a rerun is a new run with its own tasks, so its keys differ from the first run's (run 1 keeps the old key)
+  return run > 1 ? `${mission_id}/r${run}/${step_no}` : `${mission_id}/${step_no}`;
 }
 
 /** mission.plan_edit: replace the steps of a planned mission (a new mission_planned revision). */
@@ -103,6 +104,7 @@ async function cleanupMachines(deps: FanoutDeps, groups: Map<string, MissionStep
  */
 export async function missionStart(deps: FanoutDeps, params: StartParams): Promise<{ state: string; steps: StartedStep[] }> {
   const mission_id = params.mission_id;
+  const run = deps.runOf?.(mission_id) ?? 1;
   const { mission, tasks: rows } = deps.missions.get({ mission_id });
   if (mission.state !== "planned" && mission.state !== "running") {
     throw new Error(`mission ${mission_id} is ${mission.state}; only a planned mission can start`);
@@ -143,7 +145,7 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
     const hasCleanup = list.some((r) => isCleanupStep(r.instruction));
     const hasWork = list.some((r) => !isCleanupStep(r.instruction));
     if (hasCleanup) cleaned.add(assignee);
-    const key = stepKey(mission_id, Math.min(...list.map((r) => r.step_no)));
+    const key = stepKey(mission_id, Math.min(...list.map((r) => r.step_no)), run);
     const hasMeta = list.some(
       (r) =>
         r.goal !== undefined ||
@@ -180,7 +182,7 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
   const cleanupRow = ordered.find((r) => isCleanupStep(r.instruction));
   if (cleanupRow) {
     for (const assignee of await cleanupMachines(deps, groups, cleaned)) {
-      await create(`${mission_id} step ${cleanupRow.step_no}: ${cleanupRow.instruction.slice(0, 80)}`, { mission_id, app_origin: cleanupRow.app_origin ?? cleanupRow.app_id ?? "", instruction: cleanupRow.instruction, cleanup: true, ...trustOf(assignee) }, assignee, `${stepKey(mission_id, cleanupRow.step_no)}/${assignee}`, cleanupRow.app_origin ?? cleanupRow.app_id ?? "");
+      await create(`${mission_id} step ${cleanupRow.step_no}: ${cleanupRow.instruction.slice(0, 80)}`, { mission_id, app_origin: cleanupRow.app_origin ?? cleanupRow.app_id ?? "", instruction: cleanupRow.instruction, cleanup: true, ...trustOf(assignee) }, assignee, `${stepKey(mission_id, cleanupRow.step_no, run)}/${assignee}`, cleanupRow.app_origin ?? cleanupRow.app_id ?? "");
     }
   }
   const started: StartedStep[] = ordered.map((r) => ({ step_no: r.step_no, task_id: taskOf.get(r.step_no)!.task_id, created: taskOf.get(r.step_no)!.created }));

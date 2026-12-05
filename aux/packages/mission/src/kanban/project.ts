@@ -57,6 +57,8 @@ export interface KanbanBoard {
   minions: MinionStatus[];
   /** R112f: one plain report kept on the mission's board card once the mission ends. */
   report?: MissionReport;
+  /** R122: every run's report, oldest first, when the mission has run more than once (`report` is the latest). */
+  reports?: MissionReport[];
 }
 
 /** The part of a ledger event the projection reads (a LedgerEvent from @trellis/aux-sdk fits). */
@@ -124,6 +126,7 @@ export class KanbanProjection {
   private readonly approvalTask = new Map<string, string>();
   private readonly endedMissions = new Set<string>();
   private readonly reports = new Map<string, MissionReport>();
+  private readonly reportHistory = new Map<string, Map<string, MissionReport>>();
   private readonly listeners = new Set<(missionId: string) => void>();
   private readonly now: () => number;
   readonly heartbeatTimeoutMs: number;
@@ -146,6 +149,7 @@ export class KanbanProjection {
     this.approvalTask.clear();
     this.endedMissions.clear();
     this.reports.clear();
+    this.reportHistory.clear();
     const sorted = [...events].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
     for (const ev of sorted) this.apply(ev);
   }
@@ -314,6 +318,10 @@ export class KanbanProjection {
         if (!mission_id || !msg_id?.startsWith("report:")) return null;
         if (p.report && typeof p.report === "object" && !Array.isArray(p.report)) {
           this.reports.set(mission_id, p.report as MissionReport);
+          // R122: every run's report stays (a rerun posts its own, under its own msg_id)
+          let h = this.reportHistory.get(mission_id);
+          if (!h) this.reportHistory.set(mission_id, (h = new Map()));
+          h.set(msg_id, p.report as MissionReport);
           return mission_id;
         }
         return null;
@@ -401,7 +409,8 @@ export class KanbanProjection {
   /** Every task of one mission in exactly one column, plus its minions. */
   board(missionId: string): KanbanBoard {
     const report = this.reports.get(missionId);
-    return { mission_id: missionId, ...this.boardOf([...this.tasks.values()].filter((t) => t.mission_id === missionId)), ...(report ? { report } : {}) };
+    const all = [...(this.reportHistory.get(missionId)?.values() ?? [])].sort((a, b) => (a.run ?? 1) - (b.run ?? 1) || a.at.localeCompare(b.at));
+    return { mission_id: missionId, ...this.boardOf([...this.tasks.values()].filter((t) => t.mission_id === missionId)), ...(report ? { report } : {}), ...(all.length > 1 ? { reports: all } : {}) };
   }
 
   /** One minion's cards across missions (the side panel); minion is a node id or the assignee form minion:<id>. */

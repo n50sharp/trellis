@@ -133,9 +133,9 @@ export function mountStageBar(el, opts = {}) {
   root.append(bar, sampleTag, errEl);
   el.replaceChildren(root);
 
-  /** Setting-up can be reopened only while the selected mission is a draft or planned. */
+  /** Setting-up can be reopened while the selected mission is a draft or planned, or has ended (R122: set it up again to rerun). */
   function setupOpen() {
-    return !!missionId && (missionState === "draft" || missionState === "planned");
+    return !!missionId && ["draft", "planned", "done", "failed"].includes(missionState);
   }
 
   function openSetup() {

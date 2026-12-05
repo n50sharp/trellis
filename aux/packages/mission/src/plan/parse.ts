@@ -79,6 +79,8 @@ export interface AppAbilities {
 
 /** The mission.plan tool result. */
 export interface PlanContext {
+  /** R122: the run number of a rerun (2 and up); absent for the first run. */
+  run?: number;
   mission: {
     mission_id: string;
     objective: string;
@@ -199,6 +201,8 @@ export interface PlanToolDeps {
   fleetStatus: FleetStatusFn;
   /** R112a: the working skills and feature list of the mission's apps on the online machines (optional; planning works without). */
   appAbilities?: (p: { apps: AppRecord[]; minions: MinionInfo[]; mission_id?: string }) => Promise<AppAbilities[]> | AppAbilities[];
+  /** R122: which run of the mission this is (1 = the first; each set-up-again adds one). Plans a rerun with the last run's skills, and keys its tasks apart. */
+  runOf?(mission_id: string): number;
 }
 
 /** mission.plan {mission_id}: the planning context for one mission. */
@@ -231,6 +235,7 @@ export async function missionPlan(deps: PlanToolDeps, params: { mission_id: stri
     allowed_apps: allowedApps(m.apps ?? []),
     minions,
     app_abilities,
+    ...((deps.runOf?.(id) ?? 1) > 1 ? { run: deps.runOf!(id) } : {}),
   };
 }
 

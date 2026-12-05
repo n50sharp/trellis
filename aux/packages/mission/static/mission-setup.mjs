@@ -576,7 +576,7 @@ export function mountMissionSetup({
     }
   }
 
-  /** D29: open one mission's setup. Only a draft or planned mission can be changed. */
+  /** D29: open one mission's setup. Only a draft or planned mission can be changed; R122: a finished or stopped one can be set up again. */
   async function loadForEdit(id, flowPromise) {
     const flow = await flowPromise;
     state.setupComplete = Boolean(flow?.setup_complete);
@@ -590,7 +590,8 @@ export function mountMissionSetup({
       setFeedback(el.setupFeedback, "I could not open this mission's setup.", "error");
       return;
     }
-    if (!mission || (mission.state !== "draft" && mission.state !== "planned")) {
+    const ended = Boolean(mission) && (mission.state === "done" || mission.state === "failed");
+    if (!mission || (mission.state !== "draft" && mission.state !== "planned" && !ended)) {
       state.locked = true;
       syncActionButtons();
       setFeedback(el.setupFeedback, "This mission has already started, so its setup cannot be changed.", "error");
@@ -601,7 +602,8 @@ export function mountMissionSetup({
     storage?.setItem?.(MISSION_ID_STORAGE_KEY, mission.mission_id);
     prefillFromMission(mission);
     syncActionButtons();
-    if (mission.plan_error) setFeedback(el.setupFeedback, mission.plan_error, "error");
+    if (ended) setFeedback(el.setupFeedback, "This mission has finished. Saving sets it up again for a new run: it keeps its objective, its apps and the earlier reports, and the plan is made again.", "");
+    else if (mission.plan_error) setFeedback(el.setupFeedback, mission.plan_error, "error");
     else if (mission.state === "planned") setFeedback(el.setupFeedback, "Saving changes sends this mission back to planning.", "");
   }
 

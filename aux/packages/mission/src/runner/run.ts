@@ -952,7 +952,11 @@ export class MissionRunner {
   async #tryStep(run: Run, req: minion.TurnRequest, io: TurnIO, port: StepPort, spec: StepSpec, wall_s: number | undefined): Promise<{ result: StepResult } | { out: MissionTurnOutcome }> {
     const tried: StepWay[] = [];
     const hint = spec.way_hint;
-    const result = (way: StepWay | "none", confirmed: boolean, evidence: string): { result: StepResult } => ({ result: { step: spec.n, instruction: spec.instruction, way, tried: [...tried], confirmed, evidence: clip(evidence, 160) } });
+    const clock = this.#o.watchClock?.now ?? (() => Date.now());
+    const t0 = clock();
+    const result = (way: StepWay | "none", confirmed: boolean, evidence: string, extra: Partial<StepResult> = {}): { result: StepResult } => ({
+      result: { step: spec.n, instruction: spec.instruction, way, tried: [...tried], confirmed, evidence: clip(evidence, 160), secs: Math.max(0, Math.round((clock() - t0) / 1000)), ...extra },
+    });
     const check = async (res?: StepSkillResult): Promise<{ confirmed: boolean; evidence: string }> => {
       let page: string[] = [];
       try {
@@ -982,10 +986,22 @@ export class MissionRunner {
         this.#onError(err);
         res = { status: "failed", message: err instanceof Error ? err.message : String(err) };
       }
+      let ok = false;
+      let evidence = "";
       if (res.status === "done") {
         const c = await check(res);
-        if (c.confirmed) return result("skill", true, c.evidence);
+        ok = c.confirmed;
+        evidence = c.evidence;
       }
+      // R122: the skill's test result is kept when it worked here, and it goes to the skill repair when it did not
+      if (port.skillResult) {
+        try {
+          await port.skillResult({ pane_id: run.pane_id, name: hint.skill, confirmed: ok, message: res.message });
+        } catch (err) {
+          this.#onError(err);
+        }
+      }
+      if (ok) return result("skill", true, evidence, { skill: hint.skill });
     }
     if (hint === "direct" && port.direct) {
       tried.push("direct");
@@ -1002,6 +1018,26 @@ export class MissionRunner {
       }
     }
     tried.push("agent");
+    // R122: what the agent does on the page is followed, so a step it worked out live can become a skill (only when it is confirmed below)
+    let token: string | undefined;
+    if (port.learnBegin) {
+      try {
+        token = await port.learnBegin({ pane_id: run.pane_id, step: spec });
+      } catch (err) {
+        this.#onError(err);
+      }
+    }
+    const endLearn = async (confirmed: boolean): Promise<string | undefined> => {
+      if (token === undefined || !port.learnEnd) return undefined;
+      const t = token;
+      token = undefined;
+      try {
+        return (await port.learnEnd({ pane_id: run.pane_id, token: t, step: spec, confirmed }))?.skill;
+      } catch (err) {
+        this.#onError(err);
+        return undefined;
+      }
+    };
     let out: MissionTurnOutcome;
     try {
       out = await this.#o.agent.runTurn(this.#turnOf(run, req, stepTurnText(run, chatBodyOf(run.task), spec), wall_s), io);
@@ -1009,9 +1045,13 @@ export class MissionRunner {
       this.#onError(err);
       out = { stop_reason: BLOCK_AGENT_CRASH, detail: err instanceof Error ? err.message : String(err) };
     }
-    if (out.capability_gap || out.stop_reason !== "end") return { out };
+    if (out.capability_gap || out.stop_reason !== "end") {
+      await endLearn(false);
+      return { out };
+    }
     const c = await check();
-    return result("agent", c.confirmed, c.evidence);
+    const learned = await endLearn(c.confirmed);
+    return result("agent", c.confirmed, c.evidence, learned ? { learned } : {});
   }
 
   /** R112d: the task is paused: ONE chat message with the question, then it waits for the owner's Retry / Skip / Stop (steer), or the wait runs out. */

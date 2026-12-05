@@ -326,6 +326,27 @@ export class Missions {
   }
 
   /**
+   * R122: set an ended mission (done, or failed/stopped) up again. It goes back to draft (appends mission_state_change {from, to: draft}),
+   * keeping its text, objective, apps and plan history, so the planner can plan it again and the owner can approve a new run. The
+   * same mission: no copy is made. Anything not ended, or archived, is refused (E_CONFLICT) and nothing is appended.
+   */
+  rerun(params: { mission_id: string; by?: string; reason?: string }): Promise<{ mission: Mission }> {
+    const p = obj(params);
+    const id = p.mission_id;
+    if (typeof id !== "string" || id === "") return Promise.reject(bad("mission_id is required"));
+    return this.serial(async () => {
+      const m = this.store.get(id);
+      if (!m) throw new CoreError({ code: "E_NOT_FOUND", message: `mission ${id} not found` });
+      if (m.archived) throw new CoreError({ code: "E_CONFLICT", message: `cannot set up an archived mission again: restore it first` });
+      if (m.state !== "done" && m.state !== "failed") throw new CoreError({ code: "E_CONFLICT", message: `cannot set up a ${m.state} mission again: only a finished or stopped mission can be run again` });
+      const payload: Record<string, unknown> = { mission_id: id, from: m.state, to: "draft", reason: typeof p.reason === "string" && p.reason !== "" ? p.reason : "set up again" };
+      if (typeof p.by === "string" && p.by !== "") payload.by = p.by;
+      await this.recordLocked("mission_state_change", payload);
+      return { mission: this.store.get(id)! };
+    });
+  }
+
+  /**
    * State moves the findings consumer already made in the store (FindingsConsumer.drive calls store.setState straight
    * from task events) get their mission_state_change here, from/to as moved, reason and at. Idempotent: a move is
    * keyed by its cause event and from>to, so a replay of the same ledger event appends nothing twice. The store is

@@ -737,6 +737,24 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         return true;
       }
 
+      // R122: set an ended mission up again (the same mission, a new run). Owner login only.
+      const rerunMatch = /^\/mission\/api\/([^/]+)\/rerun$/.exec(pathname);
+      if (rerunMatch) {
+        if (method !== "POST") {
+          sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+          return true;
+        }
+        if (!login) {
+          sendError(res, 401, "E_UNAUTHENTICATED", "Sign in as the owner to do this.");
+          return true;
+        }
+        const svc = resolveService();
+        if (!svc.rerunMission) throw new MissionWebError("E_UNAVAILABLE", "mission rerun not supported", false);
+        await readJsonBody(req, true);
+        sendJson(res, 200, await svc.rerunMission(decodeSegment(rerunMatch[1]), actor));
+        return true;
+      }
+
       const startMatch = /^\/mission\/api\/([^/]+)\/start$/.exec(pathname);
       if (startMatch) {
         if (method !== "POST") {

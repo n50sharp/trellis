@@ -652,6 +652,22 @@ export class LearnService {
     return result;
   }
 
+  /**
+   * R122: keep a test result that a mission run proved: the skill ran in a mission step and the step's done-when was confirmed (working), or
+   * it ran and did not get there (not working yet; the repair of D97 can turn it back to working). Written into the skill's file like
+   * verify() does, without a test run of its own. Never throws; a skill that is gone changes nothing.
+   */
+  async markTest(id: string, result: SkillTest): Promise<SkillTest> {
+    try {
+      const s = await this.get(id);
+      for (const p of testPatches(s.data, result)) await this.deps.store.patch(id, p.from, p.to);
+      this.deps.audit?.("learn_tested", { skill: id, status: result.status });
+    } catch {
+      // the skill is gone or its file cannot be written: the run's result is not kept
+    }
+    return result;
+  }
+
   /** D96: the words for a test result, for a message or a list ("working", "not working yet: ...", "untested: ..."). */
   testWords(t: SkillTest | undefined): string {
     return testWords(t);

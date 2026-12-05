@@ -341,7 +341,7 @@ test("D23: active mode button (Apprentice / Operator / Supervisor) is highlighte
   mounted.close();
 });
 
-test("D29: Setting-up is clickable only for a draft or planned mission, and opens THAT mission's setup page", async () => {
+test("D29/R122: Setting-up is clickable for a draft, planned or ended mission, and opens THAT mission's setup page", async () => {
   const doc = new FakeDocument();
   const slot = doc.createElement("div");
   doc.body.append(slot);
@@ -366,7 +366,14 @@ test("D29: Setting-up is clickable only for a draft or planned mission, and open
   await mounted.refresh();
   assert.equal(btn.disabled, false, "planned: enabled");
 
-  for (const st of ["running", "blocked", "judging", "done", "failed"]) {
+  // R122: an ended mission can be set up again to rerun
+  for (const st of ["done", "failed"]) {
+    missionState = st;
+    await mounted.refresh();
+    assert.equal(btn.disabled, false, `${st}: enabled (set up again)`);
+  }
+
+  for (const st of ["running", "blocked", "judging"]) {
     missionState = st;
     await mounted.refresh();
     assert.equal(btn.disabled, true, `${st}: disabled`);

@@ -390,6 +390,16 @@ export interface LearnWiring {
   skillCard(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string; status: "working" | "not_working" | "untested" }>>;
   /** R118: the address vocabulary stored for one app (or every app). */
   addressVocab(appOrigin?: string): AppAddressVocab[];
+  /**
+   * R122: what the mission runner needs to learn from a run. begin follows what the agent does on a pane while it works one step out live
+   * (undefined when the pane is already followed, or not a pane this node can follow); end saves it as a skill for the app when the step was
+   * confirmed (blanks from typed values) and keeps the skill's test result as working; used keeps or fails the test result of a skill a step ran.
+   */
+  stepLearn: {
+    begin(paneId: string, title: string): Promise<string | undefined>;
+    end(token: string, confirmed: boolean): Promise<{ skill?: string } | undefined>;
+    used(paneId: string, name: string, confirmed: boolean, message: string): Promise<void>;
+  };
   close(): void;
 }
 
@@ -1983,6 +1993,84 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return toSkillRunResult(res);
   };
 
+  // R122: a mission step the agent works out live on a pane is followed (the same recording the agent's own Watch/Learn makes, without its
+  // owner approval card: the owner approved the plan, R112c) and, when the step is confirmed, saved as a skill for the app, with its test
+  // result kept as working. A skill a step ran keeps its result (working) or fails it and goes to the repair of D97.
+  interface StepRec {
+    paneId: string;
+    sessionId: string;
+    restore: () => void;
+    app: { name: string; origin: string };
+    title: string;
+  }
+  const stepRecs = new Map<string, StepRec>();
+  let stepSeq = 0;
+  const proven = (reason: string, status: "working" | "not_working"): SkillTest => ({ status, reason: reason.slice(0, 300), at: new Date(now()).toISOString() });
+  const stepLearn: LearnWiring["stepLearn"] = {
+    async begin(paneId, title) {
+      try {
+        if (ext?.isExtId(paneId) || watches.has(paneId) || service.recordingOn(paneId) || service.repairing(paneId) || api.status(paneId).learning) return undefined;
+        if ([...stepRecs.values()].some((r) => r.paneId === paneId)) return undefined;
+        const found = panes.app(paneId);
+        if (!found || !ctl.get(paneId)) return undefined;
+        const app = { name: found.name, origin: originOfUrl(found.origin) || found.origin };
+        const session = await service.start({ name: title, pane_id: paneId });
+        const live = { sessionId: session.id, explore: false, refused: 0, blocked: 0, features: new FeatureList(app.origin) } as unknown as AgentWatch;
+        let restore: () => void;
+        try {
+          restore = hookActor(paneId, () => live);
+        } catch (e) {
+          await service.stop(session.id, false).catch(() => undefined);
+          throw e;
+        }
+        const token = `steprec:${paneId}:${++stepSeq}`;
+        stepRecs.set(token, { paneId, sessionId: session.id, restore, app, title });
+        return token;
+      } catch {
+        return undefined; // nothing is followed: the step still runs, it just cannot become a skill
+      }
+    },
+    async end(token, confirmed) {
+      const rec = stepRecs.get(token);
+      if (!rec) return undefined;
+      stepRecs.delete(token);
+      rec.restore();
+      let steps = 0;
+      try {
+        steps = service.status(rec.sessionId).steps;
+      } catch {
+        // gone
+      }
+      // nothing was done, the step was not confirmed, or the app already has a skill by this name (the planner can use it): nothing is saved
+      if (!confirmed || steps === 0 || (await nameTaken(rec.app.origin, rec.title))) {
+        await service.stop(rec.sessionId, false).catch(() => undefined);
+        return undefined;
+      }
+      try {
+        const res = await service.stop(rec.sessionId, true, rec.title);
+        if (!res.skill) return undefined;
+        await service.markTest(res.skill.id, proven("it worked in a mission run and the step's done-when was confirmed", "working"));
+        return { skill: res.skill.name };
+      } catch {
+        await service.stop(rec.sessionId, false).catch(() => undefined);
+        return undefined;
+      }
+    },
+    async used(paneId, name, confirmed, message) {
+      try {
+        const s = await service.find(name, paneId);
+        if (confirmed) {
+          await service.markTest(s.info.id, proven("it worked in a mission run and the step's done-when was confirmed", "working"));
+        } else {
+          await service.markTest(s.info.id, proven(`a mission run could not finish it: ${message}`, "not_working"));
+          if (service.repairing(paneId)) hookRepair(paneId); // the agent's own finish of the step repairs it (D97)
+        }
+      } catch {
+        // the skill is gone: nothing to keep
+      }
+    },
+  };
+
   const wiring: LearnWiring = {
     service,
     api,
@@ -1990,6 +2078,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     abilities: (appOrigin?: string) => service.abilities(appOrigin),
     skillCard: (appOrigin?: string) => service.skillCard(appOrigin),
     addressVocab: (appOrigin?: string) => service.addressVocab(appOrigin),
+    stepLearn,
     http: { handle: (req, res) => handleLearnHttp(service, req, res, api) },
     close() {
       if (agentLearnHandler === handler) agentLearnHandler = null;
@@ -2059,5 +2148,21 @@ export function nodeStepPort(): StepPort {
       const w = nodeWiring;
       return w ? w.service.look(paneId) : [];
     },
+    // R122: the agent's live step becomes a skill; a skill a step ran keeps or fails its test result (nothing without a learning service)
+    async learnBegin(p) {
+      return nodeWiring?.stepLearn.begin(p.pane_id, stepSkillTitle(p.step));
+    },
+    async learnEnd(p) {
+      return nodeWiring?.stepLearn.end(p.token, p.confirmed);
+    },
+    async skillResult(p) {
+      await nodeWiring?.stepLearn.used(p.pane_id, p.name, p.confirmed, p.message);
+    },
   };
+}
+
+/** R122: the spoken name of a skill saved from a step the agent worked out live: the step's own words, short. */
+export function stepSkillTitle(step: { instruction: string; goal?: string }): string {
+  const t = step.instruction.replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "");
+  return t.length > 80 ? `${t.slice(0, 77).trimEnd()}...` : t;
 }

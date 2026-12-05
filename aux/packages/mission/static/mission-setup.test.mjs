@@ -742,3 +742,39 @@ test("R71: a delete the server refuses stays on the page with the message", asyn
   assert.equal(navigated, "");
   assert.equal(doc.getElementById("setup-feedback").textContent, "cannot delete a running mission");
 });
+
+// ---- R122: a finished or stopped mission can be set up again from its Setting-up page ----
+
+test("R122: a done mission opens for setup, says it will be set up again, and Save changes PATCHes it (never a second mission)", async () => {
+  const { doc } = makeMissionSetupDom();
+  const { fetchFn, calls } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: { setup_complete: true } }),
+    "GET /mission/api/missions/m-done": () => ({ status: 200, body: { mission: { ...PLANNED, mission_id: "m-done", state: "done" } } }),
+    "PATCH /mission/api/missions/m-done": () => ({ status: 200, body: { mission: { ...PLANNED, mission_id: "m-done", state: "draft" } } }),
+  });
+  let navigated = "";
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), location: { search: "?mission=m-done" }, navigate: (u) => { navigated = u; } });
+  await api.ready;
+  assert.equal(doc.getElementById("btn-next").hidden, false, "the owner can save: the mission is not locked");
+  assert.equal(doc.getElementById("field-objective").value, "Watch the harbour", "it keeps its objective");
+  assert.deepEqual(api.getForm().systems, ["https://harbour.example.test"], "and its apps");
+  assert.match(doc.getElementById("setup-feedback").textContent, /has finished\. Saving sets it up again for a new run/);
+  assert.match(doc.getElementById("setup-feedback").textContent, /earlier reports/);
+  await api.handleNext();
+  assert.ok(calls.some((c) => c.method === "PATCH" && c.url === "/mission/api/missions/m-done"));
+  assert.equal(calls.some((c) => c.method === "POST"), false);
+  assert.equal(navigated, "./operate.html?mission=m-done");
+});
+
+test("R122: a stopped (failed) mission can be set up again too; a running one still cannot", async () => {
+  for (const [state, locked] of [["failed", false], ["running", true], ["blocked", true]]) {
+    const { doc } = makeMissionSetupDom();
+    const { fetchFn } = makeFakeFetch({
+      "GET /mission/api/flow": () => ({ status: 200, body: { setup_complete: true } }),
+      "GET /mission/api/missions/m-x": () => ({ status: 200, body: { mission: { ...PLANNED, mission_id: "m-x", state } } }),
+    });
+    const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), location: { search: "?mission=m-x" }, navigate: () => {} });
+    await api.ready;
+    assert.equal(doc.getElementById("btn-next").hidden, locked, state);
+  }
+});

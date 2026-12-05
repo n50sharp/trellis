@@ -174,6 +174,11 @@ export interface MissionWebService {
   continueMission?(missionId: string, actor: string): Promise<ContinueMissionResult> | ContinueMissionResult;
   /** R87: stop a blocked mission (owner login): it ends failed with "stopped by <login>: <block text>". */
   stopMission?(missionId: string, actor: string): Promise<StopMissionResult> | StopMissionResult;
+  /**
+   * R122: set an ended mission (done, or stopped) up again: the same mission goes back to draft and is planned again for a new run, with the
+   * skills learned last time (owner login). Anything not ended answers E_CONFLICT.
+   */
+  rerunMission?(missionId: string, actor: string): Promise<{ mission: MissionRecord }> | { mission: MissionRecord };
   archiveMission?(
     missionId: string,
     actor?: string,

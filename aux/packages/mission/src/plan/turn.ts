@@ -127,6 +127,9 @@ export function planningPrompt(ctx: PlanContext): string {
         )
       : ["  (none online; assign by capability:<c>)"]),
     ...abilityLines(ctx),
+    ...(ctx.run && ctx.run > 1
+      ? ["This mission ran before and is being run again. Prefer the working skills listed above: they were learned from the last run, so use one for every step it fits and keep the agent on the page for the steps no skill covers."]
+      : []),
     "",
     "Work backwards from the result the objective wants: say what must be true on the page before the last step can happen, then what must be true before that, and so on back to the start. Write the steps in time order.",
     "Put the objective's place, target, duration and wanted result into the steps themselves (for example: go to the place, find the target, follow it for the duration, report the result).",
