@@ -62,8 +62,10 @@ stop_win_chrome() {
 }
 CONNECT=""
 if [ -n "$WINCHROME" ] && [ -n "$WINTMP" ]; then
-  say "starting a separate Chrome on Windows (own temporary profile, debugging port $DPORT)"
-  "$WINCHROME" --user-data-dir="$WINPROFILE" --remote-debugging-port=$DPORT --no-first-run --no-default-browser-check --window-size=1440,900 about:blank >/dev/null 2>&1 &
+  # Cheng 6 Dec: the score Chrome popped up over his own Edge/Chrome on Ryzen ("it like overlapping each other"); it now opens
+  # off the visible screen and keeps drawing there (no background throttling), so the owner's windows are left alone.
+  say "starting a separate Chrome on Windows, off screen (own temporary profile, debugging port $DPORT)"
+  "$WINCHROME" --user-data-dir="$WINPROFILE" --remote-debugging-port=$DPORT --no-first-run --no-default-browser-check --window-size=1440,900 --window-position=-2400,0 --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling about:blank >/dev/null 2>&1 &
   GATEWAY=$(ip route 2>/dev/null | awk '/^default/{print $3; exit}')
   for host in 127.0.0.1 $GATEWAY; do
     [ -n "$host" ] || continue
