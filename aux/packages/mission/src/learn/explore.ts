@@ -8,6 +8,7 @@
 //     action (a hint on the event), because the page has already changed when the recorder would look.
 // Design: docs/learn-mode.md. Wiring: aux-node/src/wire_learn.ts (agent Watch/Learn).
 
+import { switchBase, switchLabels } from "./goal.ts";
 import { secretField, secretText } from "./redact.ts";
 import { elementAt, type RecInputEvent } from "./recorder.ts";
 import { findItemLists, itemRefs, type ItemList } from "./items.ts";
@@ -97,6 +98,24 @@ function target(view: ExploreView, a: Record<string, unknown>): Ref | undefined 
   }
   if (typeof a["x"] === "number" && typeof a["y"] === "number") return elementAt(view.refs, a["x"], a["y"]) as Ref | undefined;
   return undefined;
+}
+
+/**
+ * D108: tells the feature list what an act did, BEFORE it runs: a click of a named control (what the page shows next that was not there is
+ * credited to it, as the presses that reveal those controls), or an address load (the page starts over). `view` is the page the act was made on.
+ */
+export function noteAct(list: FeatureList, req: unknown, view: ExploreView): void {
+  if (!req || typeof req !== "object") return;
+  const a = req as Record<string, unknown>;
+  if (a["kind"] === "batch" && Array.isArray(a["actions"])) {
+    for (const x of a["actions"]) noteAct(list, x, view);
+    return;
+  }
+  if (a["kind"] === "navigate") list.loaded();
+  else if (a["kind"] === "click") {
+    const name = target(view, a)?.name?.trim();
+    if (name) list.pressed(name, view.url);
+  }
 }
 
 function leavesSite(href: string, view: ExploreView, appOrigin: string): boolean {
@@ -255,7 +274,7 @@ export function agentEvents(req: unknown, view: ExploreView): RecInputEvent[] {
 // saved skill; the chat's last message (assist/explore_chat.ts exploreClosing) lists what was saved and skipped.
 
 /** The roles of the things that change what the app shows when pressed. */
-const FEATURE_ROLES = new Set(["button", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "switch", "checkbox", "radio", "option", "treeitem", "link", "combobox"]);
+export const FEATURE_ROLES = new Set(["button", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "switch", "checkbox", "radio", "option", "treeitem", "link", "combobox"]);
 const MAX_FEATURES = 200;
 
 export interface Feature {
@@ -266,6 +285,13 @@ export interface Feature {
   ref: string;
   /** The page address it was first seen on. */
   url: string;
+  /**
+   * D108: the presses (names, in order) that revealed it from the page's start view, for example opening a side panel before its switches
+   * appear. A visit loads the page fresh and replays them before it looks for the feature; the saved skill starts with those steps.
+   */
+  path?: string[];
+  /** D108: the heading of the group it was listed under on the page (a "Language" list), when the page names one. */
+  group?: string;
 }
 
 export class FeatureList {
@@ -273,14 +299,41 @@ export class FeatureList {
   private readonly seen = new Set<string>();
   private readonly done = new Set<string>();
   private readonly lists: ItemList[] = [];
+  /** D108: the press just made on this page, so what the next look shows that was not there before is credited to it (its path) */
+  private via: { name: string; url: string; path: string[] } | undefined;
+  /** D108: what the last look showed (names and roles), so a look that shows the same page again does not use up the press it follows */
+  private lastSig = "";
   private readonly appOrigin: string;
   constructor(appOrigin: string) {
     this.appOrigin = appOrigin;
   }
 
+  /**
+   * D108: a press of `name` worked on the page at `url`: controls the next look shows for the first time were revealed by it, so each keeps
+   * the presses that led there (the pressed control's own path, then its name). A press that moved the page to another address starts over.
+   */
+  pressed(name: string, url: string): void {
+    const n = name.replace(/\s+/g, " ").trim().toLowerCase();
+    const base = (x: string): string => (switchBase(x) ?? x).toLowerCase();
+    const known = this.items.find((f) => base(f.name) === base(n) && f.url === url);
+    this.via = { name: name.replace(/\s+/g, " ").trim(), url, path: known?.path ?? [] };
+  }
+
+  /** D108: the page was loaded fresh (or moved by an address): what shows next is the page's start view, with no path. */
+  loaded(): void {
+    this.via = undefined;
+  }
+
   /** Adds the safe, named, new clickable features of this screen; returns how many were new. */
   add(view: ExploreView): number {
     let added = 0;
+    // a look that shows what the last look showed (a look made before the press took effect) leaves the press waiting for the one that shows what it did
+    const sig = view.refs.map((r) => `${r.role}|${r.name}`).join("\n");
+    const changed = sig !== this.lastSig;
+    this.lastSig = sig;
+    const via = changed ? this.via : undefined;
+    if (changed) this.via = undefined;
+    const path = via && via.url === view.url && via.name !== "" ? [...via.path, via.name] : [];
     // R119: the entries of the app's own lists are items to open (itemLists), not features to press one by one
     const entries = itemRefs(view);
     for (const l of findItemLists(view, this.appOrigin)) if (!this.lists.some((x) => x.heading.toLowerCase() === l.heading.toLowerCase() && x.url === l.url)) this.lists.push(l);
@@ -289,12 +342,14 @@ export class FeatureList {
       if (entries.has(r.ref)) continue;
       const name = r.name.replace(/\s+/g, " ").trim();
       if (name === "" || name.length > 80 || !FEATURE_ROLES.has(r.role) || r.sensitive) continue;
-      const key = `${r.role === "link" ? "link" : "ctl"}:${name.toLowerCase()}`;
+      // D108: a switch that carries its state in its name ("Layer: OFF", then "Layer: ON" once pressed) is one feature, not two
+      const key = `${r.role === "link" ? "link" : "ctl"}:${(switchBase(name) ?? name).toLowerCase()}`;
       if (this.seen.has(key)) continue;
       // only what exploring may press is a feature: no save / delete / download, no link that leaves the site
       if (!exploreCheck({ kind: "click", ref: r.ref }, { view, appOrigin: this.appOrigin }).ok) continue;
       this.seen.add(key);
-      this.items.push({ name, role: r.role, ref: r.ref, url: view.url });
+      const group = typeof r.heading === "string" && r.heading.trim() !== "" ? r.heading.replace(/\s+/g, " ").trim().slice(0, 60) : undefined;
+      this.items.push({ name, role: r.role, ref: r.ref, url: view.url, ...(path.length > 0 ? { path } : {}), ...(group ? { group } : {}) });
       added++;
     }
     return added;
@@ -401,13 +456,19 @@ export interface SweepSurface {
 
 /** The plain name of the skill a feature gets. */
 export function featureSkillName(f: Feature): string {
+  // D108: a control that carries its state in its name ("Live Flights: OFF") is named for what pressing it does
+  const sw = switchLabels(f.name);
+  const base = switchBase(f.name);
+  if (sw && base) return `Turn ${base} ${sw.start === "on" ? "off" : "on"}`;
   if (f.role === "switch" || f.role === "checkbox") return `Turn ${f.name} on and off`;
   if (f.role === "tab") return `Open the ${f.name} tab`;
   return `Use ${f.name}`;
 }
 
 const key = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
-const findOn = (view: ExploreView, f: Feature): boolean => view.refs.some((r) => key(r.name) === key(f.name) && (r.role === "link") === (f.role === "link"));
+/** D108: the same control by its words; a switch that carries its state in its name is the same control in either state. */
+export const sameControl = (a: string, b: string): boolean => key(a) === key(b) || (switchBase(a) !== null && switchBase(b) !== null && key(switchBase(a)!) === key(switchBase(b)!));
+const findOn = (view: ExploreView, f: Feature): boolean => view.refs.some((r) => sameControl(r.name, f.name) && (r.role === "link") === (f.role === "link"));
 
 /**
  * The `visit` of a sweep over a running app. For one feature: find it on the page as it is now (else open the page it was first seen

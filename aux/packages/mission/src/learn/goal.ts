@@ -19,6 +19,12 @@ export function switchLabels(name: string): { start: "on" | "off"; end: string }
   return { start: word.toLowerCase() as "on" | "off", end: `${m[1]}${m[2]}${cased}` };
 }
 
+/** D108: the name of a switch whose state is part of its name, without the state ("Live Flights: OFF" -> "Live Flights"); null when the name carries no ON/OFF. */
+export function switchBase(name: string): string | null {
+  const m = /^(.*?)[\s:\-\u2013\u2014]+(on|off)$/i.exec(name.trim());
+  return m && switchLabels(name) ? m[1]!.trim() : null;
+}
+
 export interface SwitchPlan {
   /** the label of the end state ("Live Flights: ON"), or "" when the switch only has an on/off state */
   endLabel: string;

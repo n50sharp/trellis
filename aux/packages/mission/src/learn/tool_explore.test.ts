@@ -48,7 +48,7 @@ function setup(toolFn: ObjectiveSurface["tool"], controls: string[] = []) {
   };
   const features = new FeatureList(ORIGIN);
   features.add(view);
-  const run = (items: SeedItem[]) => exploreObjectives({ seed: seed(items), features, surface, limitMs: 60_000, now: Date.now });
+  const run = (items: SeedItem[]) => exploreObjectives({ readyGapMs: 0, seed: seed(items), features, surface, limitMs: 60_000, now: Date.now });
   return { run, saved, acts, drops: () => drops };
 }
 

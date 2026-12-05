@@ -211,6 +211,9 @@ export interface PaneRef {
   /** D94: the on/off state the page shows for a switch or toggle button (aria-checked / aria-pressed), when it shows one. */
   checked?: boolean | "mixed";
   pressed?: boolean;
+  /** D108: the page's own open/closed and picked state (aria-expanded / aria-selected), when it shows one. */
+  expanded?: boolean;
+  selected?: boolean;
 }
 
 /** What a snapshot of the pane tells (the pane driver's SnapshotResult, narrowed). */

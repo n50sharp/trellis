@@ -78,7 +78,7 @@ function fakeApp(o: FakeOpts = {}) {
 
 const run = (app: ReturnType<typeof fakeApp>, features = new FeatureList(APP)) => {
   features.add(app.view());
-  return exploreObjectives({ features, surface: app.surface, limitMs: 60_000, now: () => 0 });
+  return exploreObjectives({ readyGapMs: 0, features, surface: app.surface, limitMs: 60_000, now: () => 0 });
 };
 
 test("R119: a Follow button that only shows on a selected list item: exploring opens the item and saves 'Follow [item]'", async () => {

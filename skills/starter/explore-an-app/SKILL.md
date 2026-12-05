@@ -11,6 +11,8 @@ Use this when the owner says something like "explore this app for 10 minutes". Y
 
 If Kheira could not start it (the owner said no, or no single app was open), she tells the owner herself and you are not asked to explore. If you are ever asked to explore an app and no session was started for you, do not start one: tell the owner to ask again in Agent Chat.
 
+Always explore when asked, even if you or an earlier session explored the same app before: what you remember does not count, the owner asked again, and the app may have changed. Never answer that the app is "already mapped" and stop. Your `app_learn` stop ends only your own looking around; Kheira then goes through every feature that has no working skill yet, and skips the ones a working skill already covers.
+
 The session runs by time, not by steps: Kheira keeps you going ("keep exploring, N minutes left") until the time limit or until you stop. Your own skill tool is switched off for this session, so do not write skills yourself: save them with `app_learn` `save`, and they land in the owner's Learned skills.
 
 1. The app pane and its `pane_id` are in your instructions (`pane_list` lists it too; a browser tab the owner attached shows there as well). The time limit is the one in your instructions and in each "keep exploring, N minutes left" message from Kheira: go by that number, never one you assume. Plan the list so the most useful features are saved first.

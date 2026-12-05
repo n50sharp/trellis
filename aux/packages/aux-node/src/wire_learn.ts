@@ -65,8 +65,8 @@ import { applyTestRunsToCoverage } from "../../mission/src/learn/coverage.ts";
 import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedPromptLine, seedText, type SeedList } from "../../mission/src/learn/seed.ts";
 import { cdpSeedProbe, cdpToolFetch, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
 import { toolClient, tryTool, type ToolClient, type ToolFetch } from "../../mission/src/learn/tool_way.ts";
-import { EXPLORE_DEFAULT_MS, FeatureList, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
-import { exploreObjectives, type ObjectiveSurface } from "../../mission/src/learn/objective.ts";
+import { EXPLORE_DEFAULT_MS, FeatureList, noteAct, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
+import { exploreObjectives, pageReady, type KnownSkill, type ObjectiveSurface } from "../../mission/src/learn/objective.ts";
 import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted, SkillTestRun } from "../../mission/src/assist/explore_chat.ts";
 import { NetCapture, type NetSession } from "../../pane/src/driver/netcapture.ts";
 import { callOp, type OpFetch, type OpLike } from "../../pane/src/driver/op_call.ts";
@@ -895,7 +895,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       }
       const blockedBefore = live.blocked;
       const actAt = now();
+      // D108: what the next look shows that was not there is credited to this press (the presses that reveal a control from the page's start view)
+      if (live.explore && view) noteAct(live.features, request, view);
       const out = await orig(request, opts);
+      if (live.explore && !out.ok) live.features.loaded();
       if (live.explore && live.blocked === blockedBefore) await new Promise((r) => setTimeout(r, o.downloadWaitMs ?? 150)); // the browser says a blocked download a moment late
       if (live.explore && live.blocked > blockedBefore) {
         // the browser itself refused a file download (explore-an-app): the step did not do what it meant, so it is not recorded
@@ -1104,7 +1107,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           }
         }
         last = undefined; // the page changes with the act: look again before the next one unless the answer brings the new page
+        if (live.explore && view) noteAct(live.features, request, view); // D108: what shows next that was not there is credited to this press
         const out = (await run(request)) as { ok?: boolean; snapshot?: { text?: string } };
+        if (live.explore && !out?.ok) live.features.loaded();
         if (typeof out?.snapshot?.text === "string") remember(out.snapshot.text);
         if (!out?.ok || !view) return out;
         if (live.explore) {
@@ -1623,7 +1628,19 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       };
       sessionOrigin.set(sessionId, w.app.origin);
       const seed = seedsNow.get(w.app.origin) ?? seedStore.load(w.app.origin);
-      const res = await exploreObjectives({ seed, features: w.features, surface: objectives, limitMs, now });
+      // D108: the skills this app already has and how their test went: an ability or feature a WORKING one covers is skipped, the rest comes first
+      const known: KnownSkill[] = (await service.listWithData().catch(() => []))
+        .filter((x) => x.info.app.origin === w.app.origin && !w.kept.some((k) => k.id === x.info.id))
+        .map((x) => ({
+          name: x.data.name,
+          ...(x.data.goal?.objective ? { objective: x.data.goal.objective } : {}),
+          status: x.data.test?.status ?? ("untested" as const),
+          controls: x.data.steps.flatMap((st) => ((st.kind === "click" || st.kind === "select") && st.target.name ? [st.target.name] : [])),
+        }));
+      const readyGap = o.settleMs === 0 ? { readyGapMs: 0 } : {};
+      // D108: an agent that stopped at once never looked at the page: the pass waits for the page to be ready, then reads its controls itself
+      await pageReady({ surface: objectives, now, ...readyGap })().then((v) => w.features.add(v), () => 0);
+      const res = await exploreObjectives({ seed, features: w.features, surface: objectives, limitMs, now, known, ...readyGap });
       if (res.coverage && res.coverage.length > 0) saveSeedCoverage(w.app.origin, res.coverage);
       return res;
     },

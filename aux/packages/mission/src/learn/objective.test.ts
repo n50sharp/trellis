@@ -110,7 +110,7 @@ async function setup() {
   return { app, store, svc, sid, surface, features };
 }
 
-const run = (t: Awaited<ReturnType<typeof setup>>, items: typeof ITEMS, features: FeatureList) => exploreObjectives({ seed: seed(items), features, surface: t.surface, limitMs: 60_000, now: Date.now });
+const run = (t: Awaited<ReturnType<typeof setup>>, items: typeof ITEMS, features: FeatureList) => exploreObjectives({ readyGapMs: 0, seed: seed(items), features, surface: t.surface, limitMs: 60_000, now: Date.now });
 
 test("R115: exploring a fake app saves one skill per seed objective with a non-switch done-check, and the test run confirms each", async () => {
   const t = await setup();
@@ -187,7 +187,7 @@ test("R115: visible features that no seed names get their own objective too; one
 test("R115: the time limit stops the run and says which objectives were not reached", async () => {
   const t = await setup();
   let now = 0;
-  const out = await exploreObjectives({ seed: seed(ITEMS.slice(0, 2)), features: await t.features(), surface: { ...t.surface, look: async () => { now += 40_000; return t.surface.look(); } }, limitMs: 50_000, now: () => now });
+  const out = await exploreObjectives({ readyGapMs: 0, seed: seed(ITEMS.slice(0, 2)), features: await t.features(), surface: { ...t.surface, look: async () => { now += 40_000; return t.surface.look(); } }, limitMs: 50_000, now: () => now });
   assert.equal(out.timeUp, true);
   assert.ok(out.skipped.some((s) => /time was up/.test(s.why)));
 });
@@ -203,13 +203,13 @@ test("R115: a read through a tool gives a data done-check (the fields that came 
       return name;
     },
   };
-  const out = await exploreObjectives({ seed: seed([ITEMS[0]!, { name: "Get stock", kind: "read", evidence: [{ source: "tool", text: "get_stock (Get the stock)" }] }]), features: new FeatureList(ORIGIN), surface, limitMs: 60_000, now: Date.now });
+  const out = await exploreObjectives({ readyGapMs: 0, seed: seed([ITEMS[0]!, { name: "Get stock", kind: "read", evidence: [{ source: "tool", text: "get_stock (Get the stock)" }] }]), features: new FeatureList(ORIGIN), surface, limitMs: 60_000, now: Date.now });
   assert.deepEqual(out.saved, ["List orders"]);
   assert.deepEqual(saved[0]!.check, { kind: "data", op: "List orders", fields: ["id", "total"] });
   assert.ok(out.skipped.some((s) => s.name === "Get stock" && /nothing came back/i.test(s.why)), JSON.stringify(out.skipped));
   // a tool that changes data is never called for its objective
   const calls: string[] = [];
-  const out2 = await exploreObjectives({ seed: seed([ITEMS[2]!]), features: new FeatureList(ORIGIN), surface: { ...surface, read: async (i) => { calls.push(i.name); return { data: { ok: 1 } }; } }, limitMs: 1000, now: Date.now });
+  const out2 = await exploreObjectives({ readyGapMs: 0, seed: seed([ITEMS[2]!]), features: new FeatureList(ORIGIN), surface: { ...surface, read: async (i) => { calls.push(i.name); return { data: { ok: 1 } }; } }, limitMs: 1000, now: Date.now });
   assert.deepEqual(calls, []);
   assert.match(out2.skipped[0]!.why, /approval/i);
 });

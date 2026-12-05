@@ -260,9 +260,9 @@ const BUILT_IN_SKILL =
  */
 export function explorePrompt(i: ExplorePromptInput, skill = BUILT_IN_SKILL): string {
   const mark = exploreMark(i.session_id, i.until);
-  const head = `Kheira has already started a safe exploring session (${i.session_id}) on pane ${i.pane_id}, the app ${i.app}. The owner asked for it and approved it once. Every action you take on that pane is checked: only looking around is allowed. Do NOT call app_learn start. Save each useful path with app_learn save (a plain skill_name); your own skill tool is switched off for this session, because what you find is kept as Learned skills. Call app_learn stop when you have mapped the app; if you do not, Kheira stops it when the time is up (${i.minutes_left} minute${i.minutes_left === 1 ? "" : "s"} left). When you stop, Kheira goes through every clickable feature you came across (menus, panels, toggles, tabs) and saves one skill for each, so spend your time finding the features, not saving each one.`;
+  const head = `Kheira has already started a safe exploring session (${i.session_id}) on pane ${i.pane_id}, the app ${i.app}. The owner asked for it and approved it once. Every action you take on that pane is checked: only looking around is allowed. Do NOT call app_learn start. Save each useful path with app_learn save (a plain skill_name); your own skill tool is switched off for this session, because what you find is kept as Learned skills. Explore the app NOW, from the first screen, even if you or an earlier session explored this app before: what you remember does not count, the owner asked for it again, and the app may have changed. Never answer that the app is already mapped. Call app_learn stop only when you have looked through everything you can reach in this session; if you do not, Kheira stops it when the time is up (${i.minutes_left} minute${i.minutes_left === 1 ? "" : "s"} left). Your stop ends only your own looking around: Kheira then goes through every feature that has no working skill yet (menus, panels, toggles, tabs) and saves one skill for each, and she skips the ones a working skill already covers, so spend your time finding the features, not saving each one.`;
   if (i.kind === "again") {
-    return `${mark}\n${head}\n\nKeep exploring, ${i.minutes_left} minute${i.minutes_left === 1 ? "" : "s"} left. Go on from where you stopped: areas you have not seen yet first. When you have nothing new to find, call app_learn stop.`;
+    return `${mark}\n${head}\n\nKeep exploring, ${i.minutes_left} minute${i.minutes_left === 1 ? "" : "s"} left. Go on from where you stopped: areas you have not seen yet first. When you have nothing new to find in this session, call app_learn stop.`;
   }
   const seed = i.seed?.trim() ? `\n\n${i.seed.trim()}` : "";
   return `${mark}\n${head}${seed}\n\nHow to explore (the explore-an-app skill):\n${skill.trim()}\n\nThe owner asked: ${i.ask}`;
@@ -289,7 +289,7 @@ export function testsMessage(tests: readonly SkillTestRun[]): string {
 }
 
 /** The plain closing message: what was saved, by name. */
-export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: Pick<SweepResult, "skipped" | "timeUp"> & Partial<SweepResult> & { updated?: readonly string[]; viaTool?: ReadonlyArray<{ name: string; words: string }> }, tests?: readonly SkillTestRun[]): string {
+export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: Pick<SweepResult, "skipped" | "timeUp"> & Partial<SweepResult> & { updated?: readonly string[]; alreadyCovered?: ReadonlyArray<{ name: string; skill: string }>; viaTool?: ReadonlyArray<{ name: string; words: string }> }, tests?: readonly SkillTestRun[]): string {
   const lines: string[] = [];
   const said = agentSaid.trim();
   if (said) lines.push(said);
@@ -305,6 +305,8 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
     const left = skippedMessage(sweep.skipped, sweep.timeUp);
     // R115: an objective the app already had a skill for is updated, not added again
     if (sweep.updated && sweep.updated.length > 0) lines.push(`I updated ${sweep.updated.length === 1 ? "one skill I already had" : `${sweep.updated.length} skills I already had`} (same objective, so no copy): ${sweep.updated.join(", ")}.`);
+    // D108: what a working skill already covers is left alone, and said
+    if (sweep.alreadyCovered && sweep.alreadyCovered.length > 0) lines.push(`Already covered by a working skill, so I left ${sweep.alreadyCovered.length === 1 ? "it" : "them"} alone: ${sweep.alreadyCovered.slice(0, 8).map((a) => `${a.name} (by ${a.skill})`).join("; ")}${sweep.alreadyCovered.length > 8 ? `; and ${sweep.alreadyCovered.length - 8} more` : ""}.`);
     // R116: which skills reach the app through its own tools (not clicks), and that a change always asks first
     if (sweep.viaTool && sweep.viaTool.length > 0) {
       const asks = sweep.viaTool.filter((v) => /changes something|asks the owner/.test(v.words)).length;

@@ -117,7 +117,7 @@ test("R121: exploreObjectives records coverage for covered, failed, and not_reac
     { name: "List invoices", kind: "read", evidence: [{ source: "tool", text: "list_invoices (List invoices)" }] },
   ];
 
-  const out = await exploreObjectives({
+  const out = await exploreObjectives({ readyGapMs: 0,
     seed: makeSeed(items),
     features,
     surface,
