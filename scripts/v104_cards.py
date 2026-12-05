@@ -905,6 +905,26 @@ CARDS = [
          "in a subagent, one at a time under nice -n 19."],
   test="a mission with a desktop-app step and an attached-tab step runs both; the owner's tab is used and left open; no desktop support is refused at plan time",
   out="desktop Watch me (R75-8 waits); any change on effibit01 or ryzen."),
+ dict(key="gevbench2", who="t3-claude", pts=3, after=["gevbench"],
+  title="D108c (Kheira v1.0.7): the exploring score really runs on Ryzen and saves the first baseline result",
+  owns=["bench/explore-score/**", LEARN],
+  accept="cd bench/explore-score && nice -n 19 node --test && ls results/*.json && echo accept-ok",
+  steps=["Why: the D108b bench (bench/explore-score, merged) failed on its first real run on Ryzen (5 Dec 13:56): right after opening the "
+         "God's Eye View copy, 'CDP call Accessibility.getFullAXTree timed out after 15000ms'. The app is a 3D globe; in WSL the headless "
+         "browser draws it with software graphics (--disable-gpu, swiftshader) and the page is too busy to answer. See the run in "
+         "/home/ngom/trellis-demo/ryzen-tests-live.log (lines with ac50ff97cb). " + ROW.format(ids="D108"),
+         "THIS CARD MAY use ssh ryzen and Ryzen's WSL (as run-on-ryzen.sh does) to run and debug the bench. Never touch Kheira's own install "
+         "on Ryzen (nothing under C:\\ProgramData\\Trellis, no service changes, no restarts) and never connect to effibit01.",
+         "Make the run work, best option first: (a) use Ryzen's real graphics: start a separate Chrome on the Windows side of Ryzen with "
+         "its own temporary profile and a remote-debugging port reachable from WSL, and have run-explore.mjs connect to it instead of "
+         "launching its own; or (b) WSL GPU (/dev/dxg) with a GPU-backed angle; or (c) slow the page's drawing for the bench only (smaller "
+         "window, background-tab throttling) plus waiting until the page answers before the first read. Close the bench's browser at the end.",
+         "Run run-on-ryzen.sh --minutes 15 --save on today's main and commit results/<date>-<commit>.json; put the EXPLORE_SCORE line in "
+         "the card result.",
+         "Tests: keep the bench's node tests passing; add one for the connect-to-existing-browser option. Run them with "
+         "/home/ngom/.local/bin/heavy node --test (one file at a time), never as parallel suites on this box."],
+  test="run-explore.mjs can connect to an already running browser by its debugging address instead of launching one",
+  out="Kheira product code; Kheira's install on Ryzen; effibit01."),
 ]
 
 
