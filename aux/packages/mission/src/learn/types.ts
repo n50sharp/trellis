@@ -94,14 +94,41 @@ export interface LearnGoal {
   end?: { name: string; label: string; state: "on" | "off" };
 }
 
-/** D95: the app's direct way: the one address parameter (query or hash) a run sets first; the clicks are the fallback. */
-export interface DirectWay {
+/** R118: one address parameter change (query or hash). */
+export interface DirectParam {
   in: "query" | "hash";
   key: string;
   /** the raw value after "=" ("" = a bare key); null = the parameter is removed */
   value: string | null;
   /** hash only: how the hash starts ("#" or "#/route?"), used when the page has no hash yet */
   prefix?: string;
+}
+
+/** D95 + R118: the app's direct way: 1 to 3 address parameters (query or hash) a run sets first; the clicks are the fallback. */
+export interface DirectWay extends DirectParam {
+  /** R118: up to 2 more parameters that changed together (so 2-3 keys total can be set at once). */
+  also?: DirectParam[];
+}
+
+/** R118: one address key the app uses and what its known values mean in plain words. */
+export interface AddressVocabEntry {
+  in: "query" | "hash";
+  key: string;
+  /** hash only: how the hash starts ("#" or "#/route?") */
+  prefix?: string;
+  /** Known raw value -> plain-English meaning (e.g. "f" -> "Live Flights", "night" -> "Night style") */
+  values: Record<string, string>;
+  /** Plain-English note about the key itself, when known */
+  meaning?: string;
+}
+
+/** R118: the address vocabulary stored with an app so a plan can set a value never shown in exploring. */
+export interface AppAddressVocab {
+  v: 1;
+  origin: string;
+  app: string;
+  updated_at: string;
+  keys: AddressVocabEntry[];
 }
 
 /** D96: the one test run a saved skill gets. working = the goal was met; not_working = it ran and did not (the reason says where); untested = never run (unsafe, or no time left). */

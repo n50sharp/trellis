@@ -42,6 +42,11 @@ import {
   type ApiLearnApproval,
   type ApiLearnPorts,
   type ExecAction,
+  learnVocabFromSeed,
+  pickVocab,
+  vocabFileStore,
+  vocabText,
+  type AppAddressVocab,
   type ExecNote,
   type ExecResult,
   type ExploreView,
@@ -382,6 +387,8 @@ export interface LearnWiring {
   abilities(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string }>>;
   /** R112d: the same list with each skill's test status, for the overlord's planner (it is told only the working ones). */
   skillCard(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string; status: "working" | "not_working" | "untested" }>>;
+  /** R118: the address vocabulary stored for one app (or every app). */
+  addressVocab(appOrigin?: string): AppAddressVocab[];
   close(): void;
 }
 
@@ -491,6 +498,8 @@ export interface LearnHint {
   merge?: boolean;
   /** R114: the agent shows the owner the feature seed list (app = which app); reads nothing new, changes nothing */
   seed_list?: boolean;
+  /** R118: the agent shows the app's learned address vocabulary (app = which app); reads nothing new, changes nothing */
+  address_vocab?: boolean;
 }
 
 export function decodeLearnHint(appName: string | undefined): { hint?: LearnHint; app_name?: string } {
@@ -512,6 +521,7 @@ export function decodeLearnHint(appName: string | undefined): { hint?: LearnHint
     ...(r["checkup"] === true ? { checkup: true } : {}),
     ...(r["merge"] === false ? { merge: false } : {}),
     ...(r["seed_list"] === true ? { seed_list: true } : {}),
+    ...(r["address_vocab"] === true ? { address_vocab: true } : {}),
   };
   return { hint, ...(typeof r["app"] === "string" && r["app"].trim() ? { app_name: r["app"] } : {}) };
 }
@@ -597,9 +607,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         },
       }
     : basePanes;
+  const vocabStore = vocabFileStore(path.join(stateDir, "learn-vocab"));
   const service = new LearnService({
     panes,
     store: learnStorePort({ stateDir, append: o.append }),
+    vocab: vocabStore,
     ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}),
   });
 
@@ -1313,6 +1325,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (d.hint?.checkup) return runCheckup(c, d.app_name, d.hint.merge !== false);
       // R114: "show me the feature list" is the agent's tool call (any chat path): what was read in the app's own files, stored with the app
       if (d.hint?.seed_list) return { seed_list: true, text: seedAnswer(d.app_name ?? "") };
+      if (d.hint?.address_vocab) return { address_vocab: true, text: vocabAnswer(d.app_name ?? "") };
     }
     const own = mine(c.agent_id);
     const want = c.pane_id && c.pane_id !== "*" ? c.pane_id : undefined;
@@ -1401,6 +1414,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (list.items.length > 0) {
         try {
           seedStore.save(list);
+          const vEntries = learnVocabFromSeed(list);
+          if (vEntries.length > 0) vocabStore.merge(origin, list.app, vEntries);
         } catch {
           // the list is still used for this session
         }
@@ -1409,6 +1424,15 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     } catch {
       return undefined;
     }
+  };
+  const vocabAnswer = (ask: string): string => {
+    const vocabs = vocabStore.all();
+    const pick = pickVocab(vocabs, ask);
+    if (pick) return vocabText(pick);
+    if (vocabs.length === 0) return "I have not learned any address settings yet. Explore or teach me an app first.";
+    // R118 review: the ask names an app I have no settings for; say so and name the apps I do know, never another app's keys
+    const known = vocabs.map((v) => v.app || v.origin).join(", ");
+    return `I have not learned the address settings of that app yet. I know them for: ${known}. Explore that app and I will learn its settings.`;
   };
   const seedAnswer = (ask: string): string => {
     const lists = [...seedsNow.values(), ...seedStore.all().filter((l) => !seedsNow.has(l.origin))].sort((a, b) => String(b.taken_at).localeCompare(String(a.taken_at)));
@@ -1566,6 +1590,13 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           if (r.ok && r.data !== undefined) return { data: r.data };
         }
         return undefined;
+      };
+      objectives.onVocab = (entries) => {
+        try {
+          vocabStore.merge(w.app.origin, w.app.name, entries);
+        } catch {
+          // best effort
+        }
       };
       return exploreObjectives({ seed: seedsNow.get(w.app.origin) ?? seedStore.load(w.app.origin), features: w.features, surface: objectives, limitMs, now });
     },
@@ -1934,6 +1965,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     runSkill,
     abilities: (appOrigin?: string) => service.abilities(appOrigin),
     skillCard: (appOrigin?: string) => service.skillCard(appOrigin),
+    addressVocab: (appOrigin?: string) => service.addressVocab(appOrigin),
     http: { handle: (req, res) => handleLearnHttp(service, req, res, api) },
     close() {
       if (agentLearnHandler === handler) agentLearnHandler = null;
@@ -1979,6 +2011,11 @@ export async function nodeLearnAbilities(appOrigin?: string): Promise<Array<{ na
 /** R112d: this node's learned skills with their test status (working / not_working / untested); empty when the learning service is off. */
 export async function nodeLearnSkillCard(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string; status: "working" | "not_working" | "untested" }>> {
   return (await nodeWiring?.skillCard(appOrigin)) ?? [];
+}
+
+/** R118: this node's learned address vocabulary for one app (or every app). */
+export function nodeLearnVocab(appOrigin?: string): AppAddressVocab[] {
+  return nodeWiring?.addressVocab(appOrigin) ?? [];
 }
 
 /**

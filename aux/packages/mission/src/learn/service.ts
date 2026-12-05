@@ -2,6 +2,7 @@
 // Skills live in the existing skills store (LearnStorePort), tied to the app's origin like any app driver skill.
 
 import { looksLikeAddress } from "./app_name.ts";
+import { mergeDirectWays } from "./direct.ts";
 import { Recorder, type RecInputEvent } from "./recorder.ts";
 import { replaySkill } from "./replay.ts";
 import { deriveGoal, goalStepIndex } from "./goal.ts";
@@ -11,8 +12,12 @@ import { sameObjective } from "./objective.ts";
 import { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, keptStepsText, repairedSteps, repairedWords } from "./repair.ts";
 import { aliasPatches, buildSkillText, cleanName, legacyBlankPatches, parseSkillText, refilePatches, renamePatches, repairedText, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
 import { outcomeOfReplay, testWords, unsafeReason } from "./skilltest.ts";
+import type { VocabStore } from "./vocab.ts";
 import {
   LearnError,
+  type AddressVocabEntry,
+  type AppAddressVocab,
+  type DirectWay,
   type LearnedApp,
   type LearnGoal,
   type LearnedSkillData,
@@ -55,6 +60,8 @@ export interface LearnServiceDeps {
   sleep?: (ms: number) => Promise<void>;
   /** Ledger note for a saved, renamed, deleted or replayed skill (best effort). */
   audit?: (what: string, detail: Record<string, unknown>) => void;
+  /** R118: per-app address vocabulary store (keys and value meanings). */
+  vocab?: VocabStore;
 }
 
 interface Live {
@@ -195,9 +202,25 @@ export class LearnService {
     const derived = deriveGoal(name, steps);
     // R115: an exploring objective keeps its plain words and (unless the goal is a switch end state) its done-check
     const goal: LearnGoal = objective ? { ...derived, objective: objective.objective, ...(objective.check && !derived.end ? { check: objective.check } : {}) } : derived;
-    // D95: the direct way (an address change) of the step that reaches the goal's end state, when the recording saw it work
+    // D95 + R118: the direct way (1 to 3 address parameters) of the control step(s) in this skill, when the recording saw them work
     const gi = goalStepIndex(steps);
-    const direct = goal.end && gi >= 0 ? l.rec.direct.get(l.cutAt + gi) : undefined;
+    const cutDirects: DirectWay[] = [];
+    for (let idx = 0; idx < steps.length; idx++) {
+      const d = l.rec.direct.get(l.cutAt + idx);
+      if (d) cutDirects.push(d);
+    }
+    const direct =
+      (goal.end || (goal.check && goal.check.kind !== "data")) && cutDirects.length > 0
+        ? mergeDirectWays(cutDirects) ?? (gi >= 0 ? l.rec.direct.get(l.cutAt + gi) : undefined)
+        : undefined;
+    if (this.deps.vocab) {
+      const entries: AddressVocabEntry[] = [];
+      for (let idx = 0; idx < steps.length; idx++) {
+        const es = l.rec.vocab.get(l.cutAt + idx);
+        if (es) entries.push(...es);
+      }
+      if (entries.length > 0) this.deps.vocab.merge(l.info.app.origin, l.info.app.name, entries);
+    }
     // R112b: extract inputs (blanks) from typed values and address values; update the skill title with [blank]
     const data = applySkillBlanks({ v: 1, app: l.info.app, name, start_url: l.cutUrl ?? l.rec.startUrl, steps, goal, ...(direct ? { direct } : {}), ...(objective?.tool ? { tool: objective.tool } : {}) });
     const everything = await this.all();
@@ -345,6 +368,16 @@ export class LearnService {
     const all = (await this.all()).filter((s) => !appOrigin || s.info.app.origin === appOrigin);
     const card = plannerSkillCard(all);
     return card.map((c, i) => ({ ...c, status: all[i]!.data.test?.status ?? "untested" }));
+  }
+
+  /** R118: the address vocabulary stored for one app (or every app). */
+  addressVocab(appOrigin?: string): AppAddressVocab[] {
+    if (!this.deps.vocab) return [];
+    if (appOrigin) {
+      const v = this.deps.vocab.load(originOf(appOrigin));
+      return v ? [v] : [];
+    }
+    return this.deps.vocab.all();
   }
 
   /**

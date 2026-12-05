@@ -7,7 +7,8 @@ import { secretField, secretText } from "./redact.ts";
 import { directChange } from "./direct.ts";
 import { switchPlan, type SwitchPlan } from "./goal.ts";
 import { showsEnd } from "./replay.ts";
-import type { Box, DirectWay, LearnPanePort, LearnStep, LearnTarget, PaneRef, PaneView } from "./types.ts";
+import { learnVocabFromChange } from "./vocab.ts";
+import type { AddressVocabEntry, Box, DirectWay, LearnPanePort, LearnStep, LearnTarget, PaneRef, PaneView } from "./types.ts";
 
 export interface RecTargetHint {
   role?: string;
@@ -86,10 +87,12 @@ export class Recorder {
   /** What the previous step could have done to the address: a click or an Enter leads to a new page by itself. */
   private mayNavigate = false;
   dropped = 0;
-  /** D95: the direct way (one address parameter) of a switch step whose end state showed afterwards, by step index. */
+  /** D95 + R118: the direct way (1 to 3 address parameters) of a control step whose end state showed afterwards, by step index. */
   readonly direct = new Map<number, DirectWay>();
-  /** D95: a switch step just recorded: the address before it, looked at again when the next input arrives (the pane has not yet received that one). */
-  private pending: { index: number; before: string; plan: SwitchPlan; target: LearnTarget; at: number } | undefined;
+  /** R118: address vocabulary entries learned from control steps, by step index. */
+  readonly vocab = new Map<number, AddressVocabEntry[]>();
+  /** D95 + R118: a control step just recorded: the address before it, looked at again when the next input arrives (the pane has not yet received that one). */
+  private pending: { index: number; before: string; plan: SwitchPlan | null; target: LearnTarget; at: number } | undefined;
 
   private readonly port: LearnPanePort;
   private readonly paneId: string;
@@ -165,7 +168,8 @@ export class Recorder {
     // D96 (D95 review): an app may change its address a moment after the click, and the next input can come right away. So the
     // looking goes on for up to DIRECT_LOOK_WINDOW_MS after the click (a few short looks) before deciding there is no direct way.
     // A look count caps it as well, so a frozen clock cannot spin.
-    for (let n = 0; n < DIRECT_LOOK_MAX; n++) {
+    const maxLooks = p.plan ? DIRECT_LOOK_MAX : 1;
+    for (let n = 0; n < maxLooks; n++) {
       if (n > 0) {
         if (this.now() - p.at >= DIRECT_LOOK_WINDOW_MS) return;
         await this.sleep(DIRECT_LOOK_EVERY_MS);
@@ -176,12 +180,15 @@ export class Recorder {
       } catch {
         return;
       }
-      if (!showsEnd(p.plan, p.target, v)) continue;
+      if (p.plan && !showsEnd(p.plan, p.target, v)) continue;
+      const entries = learnVocabFromChange(p.before, v.url, p.target.name);
+      if (entries.length > 0) this.vocab.set(p.index, entries);
       const way = directChange(p.before, v.url);
       if (way) {
         this.direct.set(p.index, way);
         return;
       }
+      if (!p.plan) return;
     }
   }
 
@@ -224,8 +231,12 @@ export class Recorder {
     let hit: { role?: string; name?: string; sensitive?: boolean; checked?: boolean | "mixed"; pressed?: boolean } | undefined;
     let vw = 0;
     let vh = 0;
+    let seenUrl: string | undefined;
     if (ev.target) {
-      if (ev.url) this.noteUrl(ev.url, true);
+      if (ev.url) {
+        this.noteUrl(ev.url, true);
+        seenUrl = ev.url;
+      }
       hit = ev.target;
       vw = ev.vw ?? 0;
       vh = ev.vh ?? 0;
@@ -236,7 +247,10 @@ export class Recorder {
       } catch {
         view = undefined;
       }
-      if (view) this.noteUrl(view.url, true);
+      if (view) {
+        this.noteUrl(view.url, true);
+        seenUrl = view.url;
+      }
       hit = view ? elementAt(view.refs, ev.x, ev.y) : undefined;
       vw = view?.viewport.w ?? 0;
       vh = view?.viewport.h ?? 0;
@@ -250,10 +264,10 @@ export class Recorder {
       ...(typeof hit?.pressed === "boolean" ? { on: hit.pressed } : typeof hit?.checked === "boolean" ? { on: hit.checked } : {}),
     };
     const secret = hit ? secretField(hit) : false;
-    // D95: a switch: remember the address it was clicked on, to see after the click whether the address moved
-    let before: string | undefined;
+    // D95 + R118: remember the address before a control click to see after the click whether the address moved
+    let before: string | undefined = seenUrl;
     const plan = !secret && target.name ? switchPlan(target) : null;
-    if (plan) {
+    if (plan && !before) {
       try {
         before = (await this.port.view(this.paneId)).url;
       } catch {
@@ -266,7 +280,7 @@ export class Recorder {
     const had = this.steps.length;
     if (CHOICE_ROLES.has(target.role) && target.name) this.push({ kind: "select", target });
     else this.push({ kind: "click", target, ...(button ? { button } : {}), ...(clicks > 1 ? { clicks } : {}) });
-    if (plan && before && this.steps.length > had) this.pending = { index: had, before, plan, target, at: this.now() };
+    if (!secret && target.name && before && this.steps.length > had) this.pending = { index: had, before, plan, target, at: this.now() };
   }
 
   private select(ev: Extract<RecInputEvent, { type: "select" }>): void {

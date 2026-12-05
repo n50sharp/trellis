@@ -69,3 +69,5 @@ export type { DoneCheck, ObjectiveGoal } from "./types.ts";
 export { toolClient, tryTool, runToolWay, toolWords, toolStepWords, hasChange, exampleToolArgs, wayFor, parseToolAnswer, type ToolClient, type ToolFetch, type ToolCallResult, type ToolApproval, type ToolRunResult, type ToolTried } from "./tool_way.ts";
 export type { LearnToolsPort } from "./service.ts";
 export type { ToolWay, ToolStep } from "./types.ts";
+export { DIRECT_MAX_KEYS, applyDirect, directChange, directParams, directWords, isDriftingKey, isSecretOrUnstable, mergeDirectWays, packDirectWay } from "./direct.ts";
+export { applyVocab, cleanControlMeaning, diffAddressChanges, extractAddedTokens, learnVocabFromChange, learnVocabFromSeed, mergeVocabEntries, pickVocab, vocabFileStore, vocabText, type AddressDiff, type VocabStore } from "./vocab.ts";

@@ -288,17 +288,39 @@ export async function replaySkill(
   }
 
   const steps = skill.data.steps;
-  // D95: the direct way first (only an address change; never a recorded data call)
+  // D95 + R118: the direct way first (1 to 3 address parameters; never a recorded data call)
   const rawWay = skill.data.direct;
   const way = rawWay ? substituteDirect(rawWay, skill.data.inputs, inputValues) : undefined;
   const gi = way && goal.end ? goalStepIndex(steps) : -1;
-  if (way && gi >= 0) {
-    const gs = steps[gi] as Extract<LearnStep, { kind: "click" | "select" }>;
-    const dplan = switchPlan(gs.target);
-    if (dplan && !o.signal?.aborted) {
+  const switchChecks = way
+    ? steps
+        .filter((s): s is Extract<LearnStep, { kind: "click" | "select" }> => s.kind === "click" || s.kind === "select")
+        .map((s) => ({ step: s, plan: switchPlan(s.target) }))
+        .filter((x): x is { step: Extract<LearnStep, { kind: "click" | "select" }>; plan: SwitchPlan } => x.plan !== null)
+    : [];
+  const check = goal.check && !goal.end && goal.check.kind !== "data" ? goal.check : undefined;
+  const wayChangedByInput = Boolean(rawWay && way && JSON.stringify(rawWay) !== JSON.stringify(way));
+
+  if (way && ((gi >= 0 && switchChecks.length > 0) || check)) {
+    const gs = gi >= 0 ? (steps[gi] as Extract<LearnStep, { kind: "click" | "select" }>) : undefined;
+    const dplan = gs ? switchPlan(gs.target) : undefined;
+    const directMatches = (v: PaneView): boolean => {
+      if (wayChangedByInput) {
+        return evaluateCheck({ kind: "address", key: way.key, ...(way.value !== null ? { value: way.value } : {}) }, v).ok;
+      }
+      if (switchChecks.length > 0 && gi >= 0) return switchChecks.every((c) => showsEnd(c.plan, c.step.target, v));
+      if (check) return evaluateCheck(check, v).ok;
+      return false;
+    };
+    const confirmLabel = (): string => {
+      if (wayChangedByInput) return `${way.key}=${way.value ?? ""}`;
+      if (dplan && gs) return dplan.endLabel || `${label0(gs.target)} (${dplan.endWord})`;
+      return check ? checkWords(check) : directWords(way);
+    };
+    if (!o.signal?.aborted) {
       try {
         const v0 = await port.view(paneId, { refs: true });
-        const next = showsEnd(dplan, gs.target, v0) ? null : applyDirect(v0.url, way);
+        const next = directMatches(v0) ? null : applyDirect(v0.url, way);
         if (next && next !== v0.url) {
           const ex = await port.exec(paneId, { kind: "navigate", url: next }, o.as, { skill: skill.id, title: skill.title, step: -1, steps: steps.length });
           if (ex.ok) {
@@ -306,13 +328,13 @@ export async function replaySkill(
             for (let waited = 0; waited <= (o.directWaitMs ?? 5000) && !seen; waited += DIRECT_LOOK_MS) {
               if (waited > 0) await sleep(DIRECT_LOOK_MS);
               try {
-                seen = showsEnd(dplan, gs.target, await port.view(paneId, { refs: true }));
+                seen = directMatches(await port.view(paneId, { refs: true }));
               } catch {
                 break;
               }
             }
             if (seen) {
-              confirmed = dplan.endLabel || `${label0(gs.target)} (${dplan.endWord})`;
+              confirmed = confirmLabel();
               results.push({ index: -1, kind: "navigate", ok: true, via: "address", note: `${directWords(way)}; ${confirmed} shows on the page` });
               return done("done", `Ran ${skill.title} by changing the address (${directWords(way)}), without clicking. Confirmed: ${confirmed}.${exampleNote}`);
             }

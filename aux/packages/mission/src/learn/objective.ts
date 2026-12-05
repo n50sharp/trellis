@@ -8,12 +8,14 @@
 // The D96 test run (service.verify -> replay.ts) confirms the done-check on the page, so "working" means the objective was reached.
 // Generic by rule: nothing here names an app. Wiring: aux-node/src/wire_learn.ts (explore sweep); the check lives in LearnGoal (types.ts).
 
+import { isDriftingKey } from "./direct.ts";
 import { skippedMessage, sweepMessage, type ExploreView, type Feature, type FeatureList, type SweepResult, type SweepSkip, type SweepSurface } from "./explore.ts";
 import { featureSkillName } from "./explore.ts";
 import { switchLabels } from "./goal.ts";
 import type { SeedItem, SeedList } from "./seed.ts";
 import { toolWords } from "./tool_way.ts";
-import type { DoneCheck, ObjectiveGoal, ToolWay } from "./types.ts";
+import { learnVocabFromChange } from "./vocab.ts";
+import type { AddressVocabEntry, DoneCheck, ObjectiveGoal, ToolWay } from "./types.ts";
 
 export type { DoneCheck, ObjectiveGoal };
 
@@ -52,7 +54,7 @@ export function vagueTitle(name: string): string | null {
 /** What the page shows, as far as a check reads it (the pane's own look); `data` is what a read answered with, for a data check. */
 export type CheckView = Pick<ExploreView, "url" | "refs"> & { title?: string };
 
-const DRIFT = /^(lat|lng|lon|long|latitude|longitude|zoom|x|y|z|t|ts|time|timestamp|center|centre|pos|position|camera|heading|pitch|bearing|rotation|scroll|offset|_|cb|nonce|rand|random|seed|cache)$/i;
+// Parameter keys that drift on their own (camera position, time, scroll) are ignored via isDriftingKey in direct.ts.
 
 function addrParams(url: string): Map<string, string> {
   const out = new Map<string, string>();
@@ -185,7 +187,7 @@ export function evaluateCheck(c: DoneCheck, view: CheckView, data?: unknown): { 
 export function deriveCheck(before: CheckView, after: CheckView, f: Pick<Feature, "name" | "role">, hintKey?: string): DoneCheck | null {
   const a = addrParams(before.url);
   const b = addrParams(after.url);
-  const changed = [...b.keys()].filter((k) => a.get(k) !== b.get(k) && !DRIFT.test(k));
+  const changed = [...b.keys()].filter((k) => a.get(k) !== b.get(k) && !isDriftingKey(k));
   const pick = hintKey !== undefined ? changed.find((k) => k.toLowerCase() === hintKey.toLowerCase()) : undefined;
   const key = pick ?? changed[0];
   if (key !== undefined) return { kind: "address", key, value: b.get(key)! };
@@ -271,6 +273,8 @@ export interface ObjectiveSurface extends Omit<SweepSurface, "save"> {
   tool?(item: SeedItem): Promise<{ way?: ToolWay; data?: unknown; why?: string } | undefined>;
   /** A read-only call of the tool or API the seed item names; undefined when this session cannot make one. Never called for an item that changes data. */
   read?(item: SeedItem): Promise<{ data?: unknown } | undefined>;
+  /** R118: receives address vocabulary entries learned when pressing a control changed the address. */
+  onVocab?(entries: AddressVocabEntry[]): void;
 }
 
 export interface ObjectiveOptions {
@@ -331,7 +335,13 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     const pressed = await s.act({ kind: "click", text: f.name });
     if (!pressed.ok) return { skip: pressed.summary?.trim() || "it could not be pressed" };
     const after = await s.look().catch(() => undefined);
-    if (after) o.features.add(after);
+    if (after) {
+      o.features.add(after);
+      if (s.onVocab && after.url !== before.url) {
+        const entries = learnVocabFromChange(before.url, after.url, f.name || name);
+        if (entries.length > 0) s.onVocab(entries);
+      }
+    }
     const isSwitch = f.role === "switch" || f.role === "checkbox";
     if (isSwitch) await s.act({ kind: "click", text: f.name }).catch(() => undefined); // put it back: the skill covers on and off
     const check = after ? deriveCheck(before, after, f, hintKey) : null;

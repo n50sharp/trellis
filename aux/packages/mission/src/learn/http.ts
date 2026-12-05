@@ -76,6 +76,8 @@ export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessa
         const b = await body(req);
         return send(200, await api.stop(b.session_id ?? b.pane_id)), true;
       }
+    } else if (parts[0] === "vocab" && parts.length === 1 && m === "GET") {
+      return send(200, { vocab: svc.addressVocab(url.searchParams.get("app") ?? undefined) }), true;
     } else if (parts[0] === "skills") {
       if (parts.length === 1 && m === "GET") return send(200, { skills: await svc.list() }), true;
       const id = parts[1];
@@ -93,7 +95,7 @@ export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessa
       const b = await body(req);
       const as = b.as === "agent" ? "agent" : "owner";
       return send(200, await svc.replay(String(b.name ?? ""), String(b.pane_id ?? ""), as, undefined, undefined, parseInputs(b.inputs))), true;
-    } else if (parts[0] && parts[0] !== "skills" && parts[0] !== "start" && parts[0] !== "run" && parts[0] !== "api") {
+    } else if (parts[0] && parts[0] !== "skills" && parts[0] !== "vocab" && parts[0] !== "start" && parts[0] !== "run" && parts[0] !== "api") {
       const id = parts[0];
       if (parts.length === 1 && m === "GET") return send(200, { session: svc.status(id) }), true;
       if (parts[1] === "events" && parts.length === 2 && m === "POST") return send(200, { session: await svc.events(id, (await body(req)).events) }), true;

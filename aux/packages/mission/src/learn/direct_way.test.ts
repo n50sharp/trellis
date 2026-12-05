@@ -145,11 +145,16 @@ test("D95: record keeps the direct way when the switch changed one hash paramete
   assert.match([...store.files.values()][0]!, /flights/);
 });
 
-test("D95: record keeps no direct way when the address did not change, or changed in two places", () => {
+test("D95 + R118: directChange returns null when unchanged, path differs, or 4+ keys change; keeps 2-3 keys together", () => {
   assert.equal(directChange(START, START), null);
-  assert.equal(directChange(START, "http://x.test/app?view=b&zoom=3#pane=left&flights=1"), null);
   assert.equal(directChange(START, "http://x.test/other?view=a&zoom=3#pane=left&flights=1"), null);
-  assert.equal(directChange(START, "http://x.test/app?view=a&zoom=3#pane=right&flights=1"), null);
+  assert.equal(directChange(START, "http://x.test/app?view=b&zoom=4&extra=1#pane=right&flights=1"), null);
+  assert.deepEqual(directChange(START, "http://x.test/app?view=b&zoom=3#pane=left&flights=1"), {
+    in: "query",
+    key: "view",
+    value: "b",
+    also: [{ in: "hash", key: "flights", value: "1", prefix: "#" }],
+  });
 });
 
 test("D95: record keeps no direct way when the end state was not confirmed", async () => {

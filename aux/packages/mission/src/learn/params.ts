@@ -1,8 +1,9 @@
 // R112b (Kheira v1.0.4, CHANGELOG R112): skills get blanks automatically from recorded typed values and address
 // values (never passwords or secrets); runs fill them by name, or fall back to the recorded example and say so.
 
+import { directParams, isSecretOrUnstable } from "./direct.ts";
 import { secretField, secretText } from "./redact.ts";
-import type { DirectWay, LearnedSkillData, LearnedSkillInfo, SkillInput } from "./types.ts";
+import type { DirectParam, DirectWay, LearnedSkillData, LearnedSkillInfo, SkillInput } from "./types.ts";
 
 const TOGGLE_VALUE = /^(1|0|true|false|on|off|yes|no)$/i;
 const SECRET_PARAM_KEY = /token|secret|passw|auth|session|signature|apikey|api_key|[_-]key$|^key$|^sig$|^t$|^ts$|^_$|nonce|csrf/i;
@@ -125,11 +126,14 @@ export function applySkillBlanks(data: LearnedSkillData): LearnedSkillData {
   }
 
   // Address values from direct way (only if not a boolean/toggle switch)
-  if (data.direct && data.direct.value !== null && data.direct.value.trim() !== "") {
-    const val = safeDecode(data.direct.value);
-    const isToggle = Boolean(data.goal?.end) && TOGGLE_VALUE.test(val.trim());
-    if (!isToggle && !SECRET_PARAM_KEY.test(data.direct.key) && !UNSTABLE_VAL(val)) {
-      addCandidate(val, "address", { paramKey: data.direct.key });
+  if (data.direct) {
+    for (const p of directParams(data.direct)) {
+      if (p.value === null || p.value.trim() === "") continue;
+      const val = safeDecode(p.value);
+      const isToggle = Boolean(data.goal?.end) && TOGGLE_VALUE.test(val.trim());
+      if (!isToggle && !SECRET_PARAM_KEY.test(p.key) && !isSecretOrUnstable(p.key, val) && !UNSTABLE_VAL(val)) {
+        addCandidate(val, "address", { paramKey: p.key });
+      }
     }
   }
 
@@ -182,18 +186,24 @@ export function substituteText(text: string, inputs: SkillInput[] | undefined, v
   return text;
 }
 
-/** Substitutes a direct-way value when it matches an input's example. */
-export function substituteDirect(way: DirectWay, inputs: SkillInput[] | undefined, values: Map<string, string>): DirectWay {
-  if (way.value === null) return way;
-  const decoded = safeDecode(way.value);
+function substituteDirectParam(p: DirectParam, inputs: SkillInput[] | undefined, values: Map<string, string>): DirectParam {
+  if (p.value === null) return p;
+  const decoded = safeDecode(p.value);
   for (const inp of inputs ?? []) {
-    if (inp.example === way.value || inp.example === decoded) {
+    if (inp.example === p.value || inp.example === decoded) {
       const next = values.get(inp.name) ?? inp.example;
-      const encoded = /[&#=?%\s]/.test(next) || way.value !== decoded ? encodeURIComponent(next) : next;
-      return { ...way, value: encoded };
+      const encoded = /[&#=?%\s]/.test(next) || p.value !== decoded ? encodeURIComponent(next) : next;
+      return { ...p, value: encoded };
     }
   }
-  return way;
+  return p;
+}
+
+/** Substitutes direct-way values (primary and any `also` params) when they match an input's example. */
+export function substituteDirect(way: DirectWay, inputs: SkillInput[] | undefined, values: Map<string, string>): DirectWay {
+  const first = substituteDirectParam(way, inputs, values);
+  if (!way.also?.length) return first;
+  return { ...first, also: way.also.map((p) => substituteDirectParam(p, inputs, values)) };
 }
 
 /** Substitutes query/hash parameter values in a navigate URL when they match an input's example. */
