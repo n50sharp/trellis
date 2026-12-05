@@ -10,7 +10,7 @@
 # --save keeps the result as bench/explore-score/results/<date>-<commit>.json (with --agent: <date>-<commit>-agent.json).  --dry-run prints the plan and touches nothing.
 set -u
 # Cheng 5 Dec: copies to Ryzen cost CPU on this box; the whole run (pack, copy, wait) runs capped in heavy.slice
-if ! grep -q heavy.slice /proc/self/cgroup && [ -z "${RT_CAPPED:-}" ]; then
+if ! grep -q heavy.slice /proc/self/cgroup && [ -z "${RT_CAPPED:-}" ] && systemd-run --user --scope -q --slice=heavy.slice true 2>/dev/null; then  # no user systemd (tests, ssh): run uncapped
   RT_CAPPED=1 exec systemd-run --user --scope -q --slice=heavy.slice -E RT_CAPPED=1 -- bash "$0" "$@"; fi
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
