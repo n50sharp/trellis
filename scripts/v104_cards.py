@@ -1053,6 +1053,27 @@ CARDS = [
          "Run them with /home/ngom/.local/bin/heavy node --test (one file at a time)."],
   test="--agent refuses to start without a model key and never prints the key",
   out="Kheira product code; Kheira's install on Ryzen; effibit01."),
+ dict(key="missionctl", who="t3-claude", pts=3, after=["missionapps"],
+  title="R113m (Kheira v1.0.7): a mission keeps the machine and app the owner picked; the owner can stop a running mission",
+  owns=[f"{P}/aux-node/src/missions.ts", f"{P}/aux-node/src/missions*.test.ts", f"{P}/mission/src/plan/**", f"{P}/mission/src/runner/**",
+        f"{P}/mission/src/web/**", f"{P}/mission/src/store/**", f"{P}/mission/static/mission-setup*.mjs", f"{P}/mission/static/operate*.mjs",
+        f"{P}/mission/static/operate*.test.mjs", f"{P}/mission/src/chat/**", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why: writing the Changi mission acceptance check (R127, ~/trellis-demo/e2e-effibit01.py M1) found two gaps that R113l did not cover. "
+         + ROW.format(ids="R127|R113l") + " Read the R113l learning and docs/69-mission-apps.md first. Find code with Trail: trail ask "
+         "'planner named machine objective', trail ask 'mission stop blocked archive'.",
+         "Pin: the machine(s) and app(s) the owner picks in mission setup (or names when creating a mission through the API: fields.machines, "
+         "fields.systems, an attached tab) are kept on the mission and the planner puts every step there, without the owner writing the "
+         "machine's name in the objective (today the planner only reads names in the text: mission/src/plan/turn.ts:143, 296-346).",
+         "Stop: the owner can stop a RUNNING mission (today POST /mission/api/<id>/stop works only on a blocked mission, aux-node/src/"
+         "missions.ts:962-975, and archiving a running one closes its panes, maybe the owner's attached tab): 'stop mission' in chat, the "
+         "Operation page's Stop and the stop route end every running step on every machine at once, keep the owner's attached tabs and "
+         "opened apps, and write the end report (R112f) saying it was stopped and what was done.",
+         "Tests first with a fake fleet: a mission created with machines:[effibit01] and an attached-tab app plans every step there with an "
+         "objective that never names the machine; stopping a running mission ends its steps, keeps the attached tab, and writes the end "
+         "report. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="a mission pinned to one machine plans there without naming it; stopping a running mission ends its steps, keeps the attached tab and writes the report",
+  out="any change on effibit01 or ryzen."),
 ]
 
 
