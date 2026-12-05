@@ -25,6 +25,16 @@ export interface AssistChatMessage {
   approval?: ChatApprovalInfo;
   /** R123: a /btw question or its answer: drawn as a side note. */
   side?: boolean;
+  /** R124: what the agent did to give this answer, step by step; the panel folds it into one "N steps" line. */
+  steps?: ChatStepLine[];
+}
+
+/** R124: one plain line of what the agent is doing (the node's assist/steps.ts ChatStep). */
+export interface ChatStepLine {
+  kind?: string;
+  text: string;
+  ok?: boolean;
+  at?: string;
 }
 
 export interface AssistMission {
@@ -37,6 +47,8 @@ export interface AssistReply {
   say: string;
   patch: Record<string, unknown> | null;
   mission?: AssistMission | null;
+  /** R124: the steps the agent took for this answer. */
+  steps?: ChatStepLine[];
 }
 
 export interface PermissionsApiLike {
@@ -139,7 +151,7 @@ export function resetAssistSessionId(storage: StorageLike | null | undefined, mi
 export async function fetchAssistView(
   opts: { nodeOrigin: string; sessionToken?: string; missionId?: string | null; sessionId?: string | null },
   fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<{ messages: AssistChatMessage[]; mission: AssistMission | null; working: boolean; session_id?: string }> {
+): Promise<{ messages: AssistChatMessage[]; mission: AssistMission | null; working: boolean; session_id?: string; steps?: ChatStepLine[] }> {
   const origin = normalizeNodeOrigin(opts.nodeOrigin);
   const qs = new URLSearchParams({ screen: "browser" });
   if (opts.missionId) qs.set("mission_id", opts.missionId);
@@ -153,12 +165,14 @@ export async function fetchAssistView(
     mission?: AssistMission | null;
     working?: boolean;
     session_id?: string;
+    steps?: ChatStepLine[];
     error?: { code?: string; message?: string };
   };
   if (!res.ok) {
     throw new ExtError(data.error?.code ?? "E_INTERNAL", data.error?.message ?? `Assist history failed (${res.status})`);
   }
   return {
+    ...(Array.isArray(data.steps) && data.steps.length ? { steps: data.steps } : {}),
     messages: Array.isArray(data.messages) ? data.messages : [],
     mission: data.mission && typeof data.mission.id === "string" && data.mission.id ? data.mission : null,
     working: data.working === true,
@@ -178,13 +192,13 @@ export async function pollAssistMission(
     storage?: StorageLike | null;
   },
   fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<{ mission: AssistMission | null; changed: boolean; messages?: AssistChatMessage[]; view: { messages: AssistChatMessage[]; working: boolean; session_id?: string } }> {
+): Promise<{ mission: AssistMission | null; changed: boolean; messages?: AssistChatMessage[]; view: { messages: AssistChatMessage[]; working: boolean; session_id?: string; steps?: ChatStepLine[] } }> {
   const v = await fetchAssistView(
     { nodeOrigin: opts.nodeOrigin, sessionToken: opts.sessionToken },
     fetchImpl,
   );
   // D76/R109: the same read tells the chat which approvals wait and whether the agent works
-  const view = { messages: v.messages, working: v.working, ...(v.session_id ? { session_id: v.session_id } : {}) };
+  const view = { messages: v.messages, working: v.working, ...(v.session_id ? { session_id: v.session_id } : {}), ...(v.steps ? { steps: v.steps } : {}) };
   const changed = (v.mission?.id ?? "") !== (opts.currentMission?.id ?? "");
   if (!changed) return { mission: v.mission, changed: false, view };
   const nextSid = getAssistSessionId(opts.storage, v.mission?.id ?? null);
@@ -205,7 +219,7 @@ export async function pollAssistMission(
 
 // ---- R123 (Kheira v1.0.7): chat commands /new, /stop, /steer and /btw ----
 
-export type ChatCommandName = "new" | "stop" | "steer" | "btw";
+export type ChatCommandName = "new" | "stop" | "steer" | "btw" | "verbose";
 
 /** The four commands with one plain line each: what typing "/" in the chat box lists. */
 export const CHAT_COMMANDS: ReadonlyArray<{ name: ChatCommandName; usage: string; line: string }> = [
@@ -213,6 +227,7 @@ export const CHAT_COMMANDS: ReadonlyArray<{ name: ChatCommandName; usage: string
   { name: "stop", usage: "/stop", line: "End the running turn and close its open approvals." },
   { name: "steer", usage: "/steer <text>", line: "Add guidance to the running turn without stopping it." },
   { name: "btw", usage: "/btw <question>", line: "Ask a short side question; the running task is not touched." },
+  { name: "verbose", usage: "/verbose on|off", line: "Show or hide the agent's step-by-step lines while it works." },
 ];
 
 /** {name, arg} for "/stop" or "/steer use the blue one"; null for plain text and for an unknown /word (sent as normal text). */
@@ -222,6 +237,39 @@ export function parseChatCommand(text: string): { name: ChatCommandName; arg: st
   const name = m[1]!.toLowerCase();
   if (!CHAT_COMMANDS.some((c) => c.name === name)) return null;
   return { name: name as ChatCommandName, arg: (m[2] ?? "").trim() };
+}
+
+// ---- R124 (Kheira v1.0.7): verbose. One short line per step the agent takes; on by default; remembered per mission ----
+
+function verboseStorageKey(missionId?: string | null): string {
+  return `trellis.assist.verbose:browser:${missionId || "_"}`;
+}
+
+/** Is verbose on (the default) for this chat. */
+export function getVerbose(storage: StorageLike | null | undefined, missionId?: string | null): boolean {
+  if (!storage) return true;
+  try {
+    return storage.getItem(verboseStorageKey(missionId)) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function setVerbose(storage: StorageLike | null | undefined, missionId: string | null | undefined, on: boolean): void {
+  if (!storage) return;
+  try {
+    storage.setItem(verboseStorageKey(missionId), on ? "on" : "off");
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+/** What "/verbose", "/verbose on" and "/verbose off" answer; `next` is set when the setting changes. */
+export function verboseAnswer(arg: string, current: boolean): { say: string; next?: boolean } {
+  const w = String(arg ?? "").trim().toLowerCase();
+  if (w === "on") return { say: "Steps are on. You will see what I am doing while I work.", next: true };
+  if (w === "off") return { say: "Steps are off. You will only see my answers.", next: false };
+  return { say: `Steps are ${current ? "on" : "off"}. Type /verbose on or /verbose off to change it.` };
 }
 
 /** The commands whose name starts with what was typed after "/" (none when the box does not hold just "/word"). */
@@ -368,6 +416,13 @@ export interface ChatItem {
   side?: boolean;
   /** Present only on a pending approval: the buttons to draw. */
   approval?: { request_id: string; busy: boolean; actions: Array<{ decision: "approve" | "deny"; label: string }> };
+  /** R124: the folded "N steps" line of a finished answer (its lines show when the owner opens it). */
+  steps?: { count: number; label: string; lines: Array<{ text: string; kind: string; failed: boolean }>; open: boolean };
+}
+
+/** R124: the lines of a live or finished step list, text only. */
+function stepLines(steps: ChatStepLine[]): Array<{ text: string; kind: string; failed: boolean }> {
+  return steps.map((st) => ({ text: String(st?.text ?? ""), kind: String(st?.kind ?? "action"), failed: st?.ok === false }));
 }
 
 /**
@@ -376,7 +431,7 @@ export interface ChatItem {
  */
 export function buildChatItems(
   messages: AssistChatMessage[],
-  opts: { thinking: boolean; deciding?: ReadonlySet<string>; nowMs?: number },
+  opts: { thinking: boolean; deciding?: ReadonlySet<string>; nowMs?: number; verbose?: boolean; liveSteps?: ChatStepLine[]; openFolds?: ReadonlySet<string> },
 ): ChatItem[] {
   const now = opts.nowMs ?? Date.now();
   const items: ChatItem[] = messages.map((m) => {
@@ -396,9 +451,21 @@ export function buildChatItems(
         };
       }
     }
+    // R124: a finished answer carries its steps folded into one "N steps" line (nothing extra when verbose is off)
+    if (opts.verbose !== false && m.role === "agent" && !m.approval && Array.isArray(m.steps) && m.steps.length > 0) {
+      const n = m.steps.length;
+      const open = opts.openFolds?.has(m.msg_id) ?? false;
+      item.steps = { count: n, label: `${open ? "▾" : "▸"} ${n} ${n === 1 ? "step" : "steps"}`, lines: open ? stepLines(m.steps) : [], open };
+    }
     return item;
   });
-  if (opts.thinking) items.push({ key: "thinking", role: "thinking", text: "Thinking…" });
+  if (opts.thinking) {
+    items.push({ key: "thinking", role: "thinking", text: "Thinking…" });
+    // R124: the live lines sit right under the Thinking line
+    if (opts.verbose !== false && opts.liveSteps && opts.liveSteps.length > 0) {
+      items.push({ key: "steps-live", role: "thinking", text: "", steps: { count: opts.liveSteps.length, label: "", lines: stepLines(opts.liveSteps), open: true } });
+    }
+  }
   return items;
 }
 
@@ -465,13 +532,14 @@ export function mergeAssistPoll(
  */
 export function applyChatPoll(
   state: { messages: AssistChatMessage[]; seen: string | null },
-  view: { messages?: AssistChatMessage[]; working?: boolean; session_id?: string },
+  view: { messages?: AssistChatMessage[]; working?: boolean; session_id?: string; steps?: ChatStepLine[] },
   waiting = false,
-): { messages: AssistChatMessage[]; changed: boolean; working: boolean; seen: string | null } {
+): { messages: AssistChatMessage[]; changed: boolean; working: boolean; seen: string | null; steps: ChatStepLine[] } {
   const sid = typeof view.session_id === "string" && view.session_id ? view.session_id : null;
   const cleared = sid !== null && state.seen !== null && state.seen !== sid && state.messages.length > 0;
   const r = mergeAssistPoll(cleared ? [] : state.messages, view, waiting);
-  return { messages: r.messages, changed: r.changed || cleared, working: r.working, seen: sid ?? state.seen };
+  // R124: the live step lines of the poll (the node sends them only while the agent works)
+  return { messages: r.messages, changed: r.changed || cleared, working: r.working, seen: sid ?? state.seen, steps: Array.isArray(view.steps) ? view.steps : [] };
 }
 
 /**

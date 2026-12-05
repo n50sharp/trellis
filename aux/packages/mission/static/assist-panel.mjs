@@ -102,6 +102,7 @@ export const CHAT_COMMANDS = [
   { name: "stop", usage: "/stop", line: "End the running turn and close its open approvals." },
   { name: "steer", usage: "/steer <text>", line: "Add guidance to the running turn without stopping it." },
   { name: "btw", usage: "/btw <question>", line: "Ask a short side question; the running task is not touched." },
+  { name: "verbose", usage: "/verbose on|off", line: "Show or hide the agent's step-by-step lines while it works." },
 ];
 
 /** {name, arg} for "/stop", "/steer use the blue one"; null for plain text and for an unknown /word. */
@@ -205,6 +206,36 @@ export function mountAssist(el, opts = {}) {
   // window or in the browser add-on) this window starts empty too; a node that names none (the overlord) never clears anything.
   let seenChatSession = null;
   const deciding = new Set();
+  // R124 (Kheira v1.0.7): verbose. One short line per step the agent takes, under "Thinking…", then folded into one "N steps" line.
+  // On by default; the choice is remembered per chat (this screen and mission) in the browser.
+  let liveSteps = [];
+  const openFolds = new Set();
+  const memStore = new Map();
+  function verboseKey() {
+    return `trellis.assist.verbose:${screen || "mission"}:${missionId || ""}`;
+  }
+  function storeGet(k) {
+    try {
+      const st = opts.storage ?? win?.localStorage;
+      if (st && typeof st.getItem === "function") return st.getItem(k);
+    } catch {}
+    return memStore.get(k) ?? null;
+  }
+  function storeSet(k, v) {
+    memStore.set(k, v);
+    try {
+      const st = opts.storage ?? win?.localStorage;
+      if (st && typeof st.setItem === "function") st.setItem(k, v);
+    } catch {}
+  }
+  function isVerbose() {
+    return storeGet(verboseKey()) !== "off";
+  }
+  function setVerbose(on) {
+    storeSet(verboseKey(), on ? "on" : "off");
+    syncVerboseBtn();
+    draw();
+  }
 
   function isApplied(msg) {
     return appliedMsgs.has(msg) || (Boolean(msg?.msg_id) && appliedIds.has(msg.msg_id));
@@ -231,7 +262,21 @@ export function mountAssist(el, opts = {}) {
   newChatBtn.setAttribute("title", "Start a new chat");
   newChatBtn.type = "button";
   newChatBtn.setAttribute("aria-label", "New chat");
-  header.append(titleWrap, sampleTag, newChatBtn);
+  const verboseBtn = node(doc, "button", "btn assist-verbose-toggle", "Steps");
+  verboseBtn.type = "button";
+  verboseBtn.setAttribute("title", "Show or hide what the agent is doing, step by step");
+  function syncVerboseBtn() {
+    const on = isVerbose();
+    verboseBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    verboseBtn.setAttribute("aria-label", on ? "Steps are shown. Press to hide them" : "Steps are hidden. Press to show them");
+    verboseBtn.textContent = on ? "Steps: on" : "Steps: off";
+  }
+  verboseBtn.addEventListener("click", (ev) => {
+    ev.preventDefault?.();
+    setVerbose(!isVerbose());
+  });
+  header.append(titleWrap, sampleTag, verboseBtn, newChatBtn);
+  syncVerboseBtn();
 
   // R45: "Talk to" picker: the chat helper (default) or a task agent of the selected mission.
   const talkRow = node(doc, "div", "assist-talk at-talk");
@@ -451,6 +496,36 @@ export function mountAssist(el, opts = {}) {
     return row;
   }
 
+  /** R124: the step lines as a list, one plain line each. Text only (textContent), never markup. */
+  function stepsList(steps, cls) {
+    const ul = node(doc, "ul", cls);
+    ul.setAttribute("aria-label", "What the agent is doing");
+    for (const st of steps) {
+      const li = node(doc, "li", `assist-step assist-step-${st?.kind ?? "action"}${st?.ok === false ? " assist-step-failed" : ""}`, String(st?.text ?? ""));
+      ul.append(li);
+    }
+    return ul;
+  }
+
+  /** R124: "N steps" button that opens the folded lines of a finished answer; stays open across redraws. */
+  function stepsFold(msg) {
+    const wrap = node(doc, "div", "assist-steps-fold");
+    const n = msg.steps.length;
+    const open = openFolds.has(msg.msg_id);
+    const btn = node(doc, "button", "assist-steps-toggle", `${open ? "▾" : "▸"} ${n} ${n === 1 ? "step" : "steps"}`);
+    btn.type = "button";
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault?.();
+      if (openFolds.has(msg.msg_id)) openFolds.delete(msg.msg_id);
+      else openFolds.add(msg.msg_id);
+      draw();
+    });
+    wrap.append(btn);
+    if (open) wrap.append(stepsList(msg.steps, "assist-steps"));
+    return wrap;
+  }
+
   function renderMessage(msg) {
     const role = msg.role === "owner" ? "owner" : "agent";
     const item = node(doc, "div", `assist-msg assist-msg-${role}`);
@@ -473,6 +548,8 @@ export function mountAssist(el, opts = {}) {
       link.href = "welcome.html";
       textEl.append(link);
     }
+    // R124: what the agent did for this answer, folded into one "N steps" line the owner can open again
+    if (role === "agent" && !msg.approval && Array.isArray(msg.steps) && msg.steps.length > 0 && isVerbose()) item.append(stepsFold(msg));
     item.append(textEl);
 
     if (role === "agent" && msg.approval && typeof msg.approval === "object") {
@@ -583,13 +660,15 @@ export function mountAssist(el, opts = {}) {
 
   function draw(forceScroll = false) {
     const wasAtBottom = !userScrolledUp && isNearBottom();
-    const sig = `${messages.length}:${messages[messages.length - 1]?.msg_id ?? ""}:${waiting ? 1 : 0}:${remoteWorking ? 1 : 0}`;
+    const sig = `${messages.length}:${messages[messages.length - 1]?.msg_id ?? ""}:${waiting ? 1 : 0}:${remoteWorking ? 1 : 0}:${liveSteps.length}`;
     const hasNew = sig !== lastMsgSignature;
     lastMsgSignature = sig;
 
     const nodes = messages.map(renderMessage);
     if (waiting || remoteWorking) {
       nodes.push(node(doc, "div", "assist-thinking", "Thinking…"));
+      // R124: one short line per step under the Thinking line (hidden when the owner turned verbose off)
+      if (liveSteps.length > 0 && isVerbose()) nodes.push(stepsList(liveSteps, "assist-steps assist-steps-live"));
     }
     bannerShown = selectedOffline();
     if (bannerShown) nodes.push(offlineBanner());
@@ -963,6 +1042,12 @@ export function mountAssist(el, opts = {}) {
         remoteWorking = rw;
         changed = true;
       }
+      // R124: the live step lines come on this same poll (the server sends them only while the agent works)
+      const nextSteps = Array.isArray(data?.steps) ? data.steps : [];
+      if (nextSteps.length !== liveSteps.length || nextSteps[nextSteps.length - 1]?.text !== liveSteps[liveSteps.length - 1]?.text) {
+        liveSteps = nextSteps;
+        changed = true;
+      }
       emitAgentBusy(waiting || remoteWorking);
       if (data && "tool" in data) emitToolStatus(data.tool);
       // R44: lines another screen (or the agent) added show here without a reload; ours keep their place
@@ -970,7 +1055,15 @@ export function mountAssist(el, opts = {}) {
       let lastOwner = null;
       for (const m of rest) {
         if (m.role === "owner") lastOwner = m;
-        if (messages.some((x) => x.msg_id === m.msg_id)) continue;
+        const known = messages.find((x) => x.msg_id === m.msg_id);
+        if (known) {
+          // R124: the steps of a finished answer arrive with the history; the line folds as soon as they do
+          if (Array.isArray(m.steps) && m.steps.length > 0 && !(known.steps?.length >= m.steps.length)) {
+            known.steps = m.steps;
+            changed = true;
+          }
+          continue;
+        }
         const mine = m.role === "owner" ? messages.find((x) => String(x.msg_id).startsWith("local-") && x.text === m.text) : null;
         if (mine) {
           mine.msg_id = m.msg_id;
@@ -981,6 +1074,8 @@ export function mountAssist(el, opts = {}) {
           const dup = findAgentReplyForQuestion(messages, m.text, lastOwner);
           if (dup) {
             dup.msg_id = m.msg_id;
+            if (Array.isArray(m.steps) && m.steps.length > 0) dup.steps = m.steps;
+            changed = true;
             continue;
           }
         }
@@ -1681,6 +1776,23 @@ export function mountAssist(el, opts = {}) {
       await newChat();
       return;
     }
+    if (cmd.name === "verbose") {
+      // R124: a local setting, never sent to the agent
+      input.value = "";
+      resizeInput();
+      const word = cmd.arg.toLowerCase();
+      let say;
+      if (word === "on" || word === "off") {
+        say = word === "on" ? "Steps are on. You will see what I am doing while I work." : "Steps are off. You will only see my answers.";
+        storeSet(verboseKey(), word);
+        syncVerboseBtn();
+      } else {
+        say = `Steps are ${isVerbose() ? "on" : "off"}. Type /verbose on or /verbose off to change it.`;
+      }
+      messages.push({ msg_id: `cmd-${Date.now()}`, role: "agent", text: say, at: new Date().toISOString() });
+      draw();
+      return;
+    }
     const typed = `/${cmd.name}${cmd.arg ? ` ${cmd.arg}` : ""}`;
     if ((cmd.name === "steer" || cmd.name === "btw") && !cmd.arg) {
       input.value = "";
@@ -1815,6 +1927,8 @@ export function mountAssist(el, opts = {}) {
       const data = await res.json();
       waiting = false;
       sending = false;
+      const turnSteps = liveSteps;
+      liveSteps = [];
       if (gen !== chatGeneration) { emitAgentBusy(remoteWorking); return; } // D101 review: New chat was pressed while this turn ran
       emitAgentBusy(remoteWorking);
       if (data && "tool" in data) emitToolStatus(data.tool);
@@ -1835,6 +1949,7 @@ export function mountAssist(el, opts = {}) {
           ...(toAssist?.to ? { to: toAssist.to } : {}),
           text: replyText,
           patch: data?.patch ?? null,
+          ...(Array.isArray(data?.steps) && data.steps.length > 0 ? { steps: data.steps } : turnSteps.length > 0 ? { steps: turnSteps } : {}),
           at: new Date().toISOString(),
         });
         if (replyText) {
@@ -1920,6 +2035,7 @@ export function mountAssist(el, opts = {}) {
 
   async function newChat() {
     chatGeneration += 1; // D101 review: a reply still on its way from before New chat is dropped
+    liveSteps = []; // R124: the old chat's step lines go too
     let nextMessages = [];
     if (doFetch) {
       try {

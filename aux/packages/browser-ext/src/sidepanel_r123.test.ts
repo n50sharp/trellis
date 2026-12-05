@@ -12,8 +12,8 @@ import {
   slashMatches,
 } from "./sidepanel_api.ts";
 
-test("CHAT_COMMANDS: new, stop, steer, btw, each with a plain line", () => {
-  assert.deepEqual(CHAT_COMMANDS.map((c) => c.name), ["new", "stop", "steer", "btw"]);
+test("CHAT_COMMANDS: new, stop, steer, btw, verbose, each with a plain line", () => {
+  assert.deepEqual(CHAT_COMMANDS.map((c) => c.name), ["new", "stop", "steer", "btw", "verbose"]);
   for (const c of CHAT_COMMANDS) {
     assert.ok(c.usage.startsWith(`/${c.name}`));
     assert.ok(c.line.length > 10);
@@ -31,7 +31,7 @@ test("parseChatCommand", () => {
 });
 
 test("slashMatches", () => {
-  assert.deepEqual(slashMatches("/").map((c) => c.name), ["new", "stop", "steer", "btw"]);
+  assert.deepEqual(slashMatches("/").map((c) => c.name), ["new", "stop", "steer", "btw", "verbose"]);
   assert.deepEqual(slashMatches("/s").map((c) => c.name), ["stop", "steer"]);
   assert.deepEqual(slashMatches("/x"), []);
   assert.deepEqual(slashMatches("hi"), []);

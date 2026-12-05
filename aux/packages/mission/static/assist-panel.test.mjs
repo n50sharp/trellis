@@ -37,7 +37,9 @@ function makeFakeFetch(routes) {
 
 test("assist-panel.mjs uses textContent only and assist-panel.css uses ember tokens", () => {
   const js = readFileSync(new URL("./assist-panel.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML|localStorage/);
+  assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML/);
+  // R124: the one thing the panel keeps in the browser is the verbose choice (storeGet / storeSet), nothing else
+  assert.ok(js.split("\n").filter((l) => /localStorage/.test(l)).every((l) => /opts\.storage \?\? win\?\.localStorage/.test(l)));
   assert.doesNotMatch(js, /ryzen/i);
 
   const css = readFileSync(new URL("./assist-panel.css", import.meta.url), "utf8");

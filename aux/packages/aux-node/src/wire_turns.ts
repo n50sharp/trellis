@@ -52,13 +52,35 @@ export function observeSessionEvents(session_id: string, cb: (ev: TurnEvent) => 
   };
 }
 
+// R124: watchers of a whole chat: its runtime session (`sid`) and every roll of it (`sid~r2`), so Agent Chat's step lines go on after a roll.
+const chatWatchers = new Map<string, Set<(ev: TurnEvent) => void>>();
+
+/** Sees every event of every turn of chat `chat` (its session and its rolled sessions `chat~rN`) until the returned function is called. */
+export function observeChatEvents(chat: string, cb: (ev: TurnEvent) => void): () => void {
+  let set = chatWatchers.get(chat);
+  if (!set) chatWatchers.set(chat, (set = new Set()));
+  set.add(cb);
+  return () => {
+    const cur = chatWatchers.get(chat);
+    cur?.delete(cb);
+    if (cur && cur.size === 0) chatWatchers.delete(chat);
+  };
+}
+
+function watchersOf(session_id: string | undefined): Array<(ev: TurnEvent) => void> {
+  if (!session_id) return [];
+  const out = [...(sessionObservers.get(session_id) ?? [])];
+  const chat = session_id.replace(/~r\d+$/, "");
+  out.push(...(chatWatchers.get(chat) ?? []));
+  return out;
+}
+
 /** The onEvent that feeds the session's observers, or none when nobody watches (the turn's options are then exactly as before). */
 function sessionOnEvent(session_id: string | undefined): { onEvent: (ev: TurnEvent) => void } | undefined {
-  const set = session_id ? sessionObservers.get(session_id) : undefined;
-  if (!set || set.size === 0) return undefined;
+  if (watchersOf(session_id).length === 0) return undefined;
   return {
     onEvent: (ev) => {
-      for (const cb of [...set]) {
+      for (const cb of watchersOf(session_id)) {
         try {
           cb(ev);
         } catch {

@@ -5,6 +5,10 @@ import {
   type AssistChatMessage,
   type AssistMission,
   type ChatItem,
+  type ChatStepLine,
+  getVerbose,
+  setVerbose,
+  verboseAnswer,
   type ExtLearnStatus,
   type PermissionsApiLike,
   applyApprovalDecision,
@@ -98,6 +102,7 @@ const chatInput = $<HTMLTextAreaElement>("chat-input");
 const chatSend = $<HTMLButtonElement>("chat-send");
 const chatSlash = document.getElementById("chat-slash") as HTMLUListElement | null;
 const extStorage = typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null;
+const verboseBtn = document.getElementById("verbose-btn") as HTMLButtonElement | null;
 const newChatBtn = (() => {
   const existing = document.getElementById("new-chat-btn") as HTMLButtonElement | null;
   if (existing) return existing;
@@ -128,6 +133,9 @@ let seenChatSession: string | null = null;
 let waiting = false;
 /** R109: the node says the agent works on something this panel does not wait on (an approval asked, a second window). */
 let remoteWorking = false;
+/** R124: the step lines of the running turn (from the poll), and which folded "N steps" lines the owner opened. */
+let liveSteps: ChatStepLine[] = [];
+const openFolds = new Set<string>();
 /** D76: approvals this panel is sending an answer for (their buttons are off meanwhile). */
 const deciding = new Set<string>();
 let historyLoadedFor = "";
@@ -272,8 +280,29 @@ function isNearBottom(node: { scrollHeight: number; clientHeight: number; scroll
   return sh - ch - st <= 24;
 }
 
+/** R124: the chat lines to draw now, with the steps when verbose is on. */
+function chatItems(): ChatItem[] {
+  const verbose = getVerbose(extStorage, currentMission?.id ?? null);
+  syncVerboseBtn(verbose);
+  return buildChatItems(withApprovalDeadlines(chatMessages), { thinking: waiting || remoteWorking, deciding, verbose, liveSteps, openFolds });
+}
+
+function syncVerboseBtn(on: boolean): void {
+  if (!verboseBtn) return;
+  verboseBtn.textContent = on ? "Steps: on" : "Steps: off";
+  verboseBtn.setAttribute?.("aria-pressed", on ? "true" : "false");
+}
+
+/** R124: the step lines, text only. */
+function stepList(lines: NonNullable<ChatItem["steps"]>["lines"]): HTMLUListElement {
+  const ul = el("ul", "assist-steps");
+  ul.setAttribute("aria-label", "What the agent is doing");
+  for (const l of lines) ul.append(el("li", `assist-step assist-step-${l.kind}${l.failed ? " assist-step-failed" : ""}`, l.text));
+  return ul;
+}
+
 export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): void {
-  const items = prebuiltItems ?? buildChatItems(withApprovalDeadlines(chatMessages), { thinking: waiting || remoteWorking, deciding });
+  const items = prebuiltItems ?? chatItems();
   const key = prebuiltKey ?? JSON.stringify(items);
   const wasAtBottom = isNearBottom(chatLog);
   const prevScrollTop = chatLog.scrollTop;
@@ -287,11 +316,24 @@ export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): vo
   } else {
     for (const it of items) {
       if (it.role === "thinking") {
-        chatLog.append(el("div", "assist-thinking", it.text));
+        chatLog.append(it.steps ? stepList(it.steps.lines) : el("div", "assist-thinking", it.text));
         continue;
       }
       const bubble = el("div", `assist-msg assist-msg-${it.role}${it.approval || it.note ? " assist-msg-approval" : ""}${it.side ? " assist-msg-side" : ""}`);
       if (it.side) bubble.append(el("span", "assist-msg-side-tag", "side note"));
+      if (it.steps) {
+        const toggle = el("button", "assist-steps-toggle", it.steps.label);
+        toggle.type = "button";
+        toggle.setAttribute("aria-expanded", it.steps.open ? "true" : "false");
+        const key = it.key;
+        toggle.addEventListener("click", () => {
+          if (openFolds.has(key)) openFolds.delete(key);
+          else openFolds.add(key);
+          renderChat();
+        });
+        bubble.append(toggle);
+        if (it.steps.open) bubble.append(stepList(it.steps.lines));
+      }
       bubble.append(el("p", "assist-msg-text", it.text));
       if (it.note) bubble.append(el("p", "assist-approval-note", it.note));
       if (it.approval) {
@@ -337,13 +379,14 @@ async function decideApprovalInChat(requestId: string, decision: "approve" | "de
 }
 
 /** Takes what the node says into the chat: approvals that wait or were answered elsewhere, and whether the agent works. */
-export function applyPoll(view: { messages: AssistChatMessage[]; working: boolean; session_id?: string }): void {
+export function applyPoll(view: { messages: AssistChatMessage[]; working: boolean; session_id?: string; steps?: ChatStepLine[] }): void {
   const r = applyChatPoll({ messages: chatMessages, seen: seenChatSession }, view, waiting);
   chatMessages = r.messages;
   seenChatSession = r.seen;
   const workingChanged = r.working !== remoteWorking;
   remoteWorking = r.working;
-  const items = buildChatItems(withApprovalDeadlines(chatMessages), { thinking: waiting || remoteWorking, deciding });
+  liveSteps = r.steps; // R124: the live lines ride on this same poll
+  const items = chatItems();
   const key = JSON.stringify(items);
   if (r.changed || workingChanged || key !== lastRenderedKey) {
     renderChat(items, key);
@@ -543,17 +586,30 @@ async function startNewChat(): Promise<void> {
     resetAssistSessionId(extStorage, currentMission?.id ?? null);
   }
   chatMessages = [];
+  liveSteps = [];
   chatError.textContent = "";
   renderChat();
 }
 newChatBtn?.addEventListener("click", () => void startNewChat());
+verboseBtn?.addEventListener("click", () => {
+  setVerbose(extStorage, currentMission?.id ?? null, !getVerbose(extStorage, currentMission?.id ?? null));
+  renderChat();
+});
 
 /** R123: /stop, /steer and /btw (and /new): their own requests, so they work while the agent is busy and never wait for its turn. */
-async function runChatCommandInPanel(cmd: { name: "new" | "stop" | "steer" | "btw"; arg: string }): Promise<void> {
+async function runChatCommandInPanel(cmd: { name: "new" | "stop" | "steer" | "btw" | "verbose"; arg: string }): Promise<void> {
   closeSlash();
   chatError.textContent = "";
   chatInput.value = "";
   if (cmd.name === "new") return startNewChat();
+  if (cmd.name === "verbose") {
+    // R124: a local setting, never sent to the node
+    const answer = verboseAnswer(cmd.arg, getVerbose(extStorage, currentMission?.id ?? null));
+    if (answer.next !== undefined) setVerbose(extStorage, currentMission?.id ?? null, answer.next);
+    chatMessages.push({ msg_id: `cmd-${Date.now()}`, role: "agent", text: answer.say, at: new Date().toISOString() });
+    renderChat();
+    return;
+  }
   if ((cmd.name === "steer" || cmd.name === "btw") && !cmd.arg) {
     chatMessages.push({ msg_id: `cmd-${Date.now()}`, role: "agent", text: commandUsage(cmd.name), at: new Date().toISOString() });
     renderChat();
@@ -653,6 +709,7 @@ disconnectBtn.addEventListener("click", async () => {
   historyLoadedFor = "";
   chatMessages = [];
   remoteWorking = false;
+  liveSteps = [];
   renderState();
   renderChat();
 });
@@ -717,9 +774,12 @@ chatForm.addEventListener("submit", async (e) => {
       renderMission();
     }
     if (gen !== chatGeneration) return; // D101 review: New chat was pressed while this turn ran
+    // R124: the answer keeps its steps (the node's full list, else the last lines this panel saw)
+    const steps = reply.steps?.length ? reply.steps : liveSteps;
     chatMessages.push({
       msg_id: reply.msg_id,
       role: "agent",
+      ...(steps.length ? { steps } : {}),
       text: reply.say,
       at: new Date().toISOString(),
     });
@@ -727,6 +787,7 @@ chatForm.addEventListener("submit", async (e) => {
     chatError.textContent = (err as Error).message;
   } finally {
     waiting = false;
+    liveSteps = [];
     chatSend.disabled = false;
     renderChat();
   }

@@ -97,8 +97,8 @@ test("parseChatCommand", () => {
   assert.equal(parseChatCommand(undefined), null);
 });
 
-test("CHAT_COMMANDS lists new, stop, steer, btw each with a plain line", () => {
-  assert.deepEqual(CHAT_COMMANDS.map((c) => c.name), ["new", "stop", "steer", "btw"]);
+test("CHAT_COMMANDS lists new, stop, steer, btw, verbose each with a plain line", () => {
+  assert.deepEqual(CHAT_COMMANDS.map((c) => c.name), ["new", "stop", "steer", "btw", "verbose"]);
   for (const c of CHAT_COMMANDS) {
     assert.ok(c.usage.startsWith(`/${c.name}`));
     assert.ok(c.line.length > 10);
@@ -106,7 +106,7 @@ test("CHAT_COMMANDS lists new, stop, steer, btw each with a plain line", () => {
 });
 
 for (const m of MOUNTS) {
-  test(`${m.label}: typing "/" shows the four commands, "/s" shows stop and steer`, async () => {
+  test(`${m.label}: typing "/" shows the five commands, "/s" shows stop and steer`, async () => {
     const t = await mount(m);
     try {
       t.type("/");
@@ -114,7 +114,7 @@ for (const m of MOUNTS) {
       assert.ok(list);
       assert.equal(list.hidden, false);
       const items = list.querySelectorAll("li");
-      assert.equal(items.length, 4);
+      assert.equal(items.length, 5);
       for (const [i, c] of CHAT_COMMANDS.entries()) {
         assert.ok(items[i].textContent.includes(c.usage));
         assert.ok(items[i].textContent.includes(c.line));

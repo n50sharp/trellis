@@ -3,6 +3,7 @@
 // atomic tmp+rename), answers GET /mission/api/flow and POST /mission/api/flow/{finish,reset} in the contract's shape
 // with role "minion", and serves the join page, the assigned-task list and the Agent Chat of the minion page.
 // Steps on a minion: welcome -> join -> operate. Secrets never go in the record (the AI key stays in the vault).
+import type { ChatStep } from "../assist/steps.ts";
 import { minionCanvas } from "../canvasstate/minion.ts";
 import type { ToolFeed } from "../terminal/toolfeed.ts";
 import fs from "node:fs";
@@ -72,6 +73,8 @@ export interface ChatMessage {
   approval?: object;
   /** R123: a /btw side note (the question or its answer); the page draws it apart from the running task. */
   side?: boolean;
+  /** R124: what the agent did to give this reply, step by step; the page folds it into one "N steps" line. */
+  steps?: ChatStep[];
 }
 
 export interface MinionChat {
@@ -84,6 +87,8 @@ export interface MinionChat {
   session?(): string;
   /** R109: true while the agent answers something this page does not wait on itself (shown as "Thinking…" in the chat). */
   working?(): boolean;
+  /** R124: the step lines of the turn running now (assist/steps.ts); GET assist carries them while `working`. */
+  steps?(): ChatStep[];
   /** R123: /stop, /steer and /btw. Never waits behind the running turn; the line it returns is already in `history()`. */
   command?(name: "stop" | "steer" | "btw", text: string, by: string): Promise<ChatCommandResult & { msg_id?: string }>;
 }
@@ -483,7 +488,9 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         // R109: `working` makes the shared Agent Chat panel draw its "Thinking…" line (a message of this page, or of another window, is being answered)
         const working = asking > 0 || deps.chat?.working?.() === true;
         const session_id = deps.chat?.session?.() ?? chatSession;
-        return json(res, 200, { messages: runs.length === 0 ? have : [...have, ...runs].sort((a, b) => a.at.localeCompare(b.at)), session_id, ...(working ? { working: true } : {}) }), true;
+        // R124: the live step lines ride on this poll (no route of their own)
+        const liveSteps = working ? deps.chat?.steps?.() ?? [] : [];
+        return json(res, 200, { messages: runs.length === 0 ? have : [...have, ...runs].sort((a, b) => a.at.localeCompare(b.at)), session_id, ...(working ? { working: true } : {}), ...(liveSteps.length ? { steps: liveSteps } : {}) }), true;
       }
       // R80: Approve / Deny of a run approval message (a page without agent control; with it, minion_pages answers this route first).
       if (p === "/mission/api/assist/approval" && m === "POST") {
@@ -531,14 +538,16 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         // D85: return the history row's msg_id so the panel's poll matches the POST reply instead of adding it twice.
         const hist = deps.chat.history();
         let msgId = `m-${Date.now()}`;
+        let steps: ChatStep[] = [];
         for (let i = hist.length - 1; i >= 0; i--) {
           const row = hist[i]!;
           if (row.role === "agent" && row.text === say && !row.approval) {
             msgId = row.msg_id;
+            steps = row.steps ?? [];
             break;
           }
         }
-        return json(res, 200, { msg_id: msgId, say, patch: null }), true;
+        return json(res, 200, { msg_id: msgId, say, patch: null, ...(steps.length ? { steps } : {}) }), true;
       }
       if (p === "/ops/setup/provider" && m === "GET") {
         const reqProvider = new URL(req.url ?? "/", "http://x").searchParams.get("provider")?.trim() ?? "";

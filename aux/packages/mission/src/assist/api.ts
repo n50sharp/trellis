@@ -143,7 +143,9 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       // Approvals the agent waits on are chat messages too (Approve / Deny); oldest first among the history.
       const withApprovals = deps.approvals ? [...messages, ...deps.approvals.messages()].sort((x, y) => String(x.at).localeCompare(String(y.at))) : messages;
       const working = deps.assist.working ? await deps.assist.working(screen, asked ?? mission?.id, sid) : false;
-      send(res, 200, { messages: withApprovals, ...(working ? { working: true } : {}), ...(screen === "browser" ? { mission: mission ?? null } : {}) });
+      // R124: the live step lines of the turn that runs now ride on this poll (no route of their own)
+      const steps = working && deps.assist.steps ? await deps.assist.steps(screen, asked ?? mission?.id, sid) : [];
+      send(res, 200, { messages: withApprovals, ...(working ? { working: true } : {}), ...(steps.length ? { steps } : {}), ...(screen === "browser" ? { mission: mission ?? null } : {}) });
     } else {
       const b = await readBody(req);
       // R50: a message to a machine's agent works in the selected mission too (a job given there is that mission's work)

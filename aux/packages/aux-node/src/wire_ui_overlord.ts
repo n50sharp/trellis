@@ -10,6 +10,7 @@ import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, typ
 import { getRegisteredBrowserStatus, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
 import { createExploreChat } from "../../mission/src/assist/explore_chat.ts";
+import { createStepFeed, chatKey } from "../../mission/src/assist/steps.ts";
 import { exploreSkillText, nodeExploreSession } from "./wire_learn.ts";
 import { applyNamePrefix } from "../../agent-runtime/src/default_rules.ts";
 import { ChatWork, fileWorkStore, type QuickPort, type QuickSettings, type WorkJob, type WorkStore } from "../../mission/src/chat/work.ts";
@@ -38,7 +39,7 @@ import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_c
 import { ASSIST_PROFILE, WORKER_PROFILE, ensureOverlordAgentProfiles } from "./agent_profiles.ts";
 import { createRestartHttpHandler } from "./restart.ts";
 import { createCandidateSource, createFastRoute, createRouteFast, FAST_SHADOW_FILE, readShadowCounts } from "./fast_route.ts";
-import { observeSessionEvents } from "./wire_turns.ts";
+import { observeChatEvents, observeSessionEvents } from "./wire_turns.ts";
 import { sharedSkillsDir } from "./skills_home.ts";
 import { resolveAuxStateDir } from "./memory.ts";
 
@@ -568,9 +569,15 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         status: (mission_id, node) => cw.status(mission_id, node),
       };
     }
+    // R124: the step lines of Agent Chat ("verbose"): the turn's tool events, approvals and steers, per chat.
+    const stepFeed = createStepFeed();
+    if (deps.approvals?.subscribe) disposers.push(deps.approvals.subscribe((n) => stepFeed.notice(n)));
+    const stepControl = deps.control
+      ? { ...deps.control, ...(deps.control.steer ? { steer: async (session_id: string, text: string, by: string) => { const r = await deps.control!.steer!(session_id, text, by); if (r === "steer") stepFeed.steer(chatKey(session_id), text); return r; } } : {}) }
+      : undefined;
     const baseAssist = createAssist({
       ...(work ? { work } : {}),
-      ...(deps.control ? { control: deps.control } : {}),
+      ...(stepControl ? { control: stepControl } : {}),
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       machines: talkMachines,
       machineTurn,
@@ -609,15 +616,34 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
           if (!chatTurns.has(sid)) chatTurns.set(sid, new Map());
           chatTurns.get(sid)!.set(token, (deps.work?.now ?? Date.now)());
         }
+        // R124: the turn's tool events become step lines of this chat while it runs
+        if (sid) stepFeed.begin(sid);
+        const unwatch = sid ? observeChatEvents(sid, stepFeed.observer(sid)) : undefined;
+        let ended = false;
         try {
-          return await baseAssist.ask(input);
+          const out = await baseAssist.ask(input);
+          unwatch?.();
+          ended = true;
+          const steps = sid ? stepFeed.end(sid) : [];
+          return steps.length ? { ...out, steps } : out;
         } finally {
+          unwatch?.();
+          if (sid && !ended) stepFeed.end(sid);
           const turns = chatTurns.get(sid);
           if (turns) {
             turns.delete(token);
             if (turns.size === 0) chatTurns.delete(sid);
           }
         }
+      },
+      async history(screen, mission, session) {
+        const list = await baseAssist.history(screen, mission, session);
+        const sid = await sidOf(screen, mission, session);
+        return sid ? stepFeed.attach(sid, list) : list;
+      },
+      async steps(screen, mission, session) {
+        const sid = await sidOf(screen, mission, session);
+        return sid ? stepFeed.live(sid) : [];
       },
       async working(screen, mission, session) {
         const on = (await baseAssist.working?.(screen, mission, session)) ?? false;

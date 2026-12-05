@@ -15,6 +15,7 @@ import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { CANVAS_APP_RULE } from "../runner/canvas_rule.ts";
 import { canvasHint, matchExplore } from "./explore_chat.ts";
 import { isCleanupStep } from "../plan/cleanup.ts";
+import type { ChatStep } from "./steps.ts";
 import { PendingSteers, runChatCommand, type ChatCommandName, type ChatCommandResult, type TranscriptLine } from "./commands.ts";
 
 export type AssistScreen = "mission" | "team" | "operate" | "browser";
@@ -27,6 +28,8 @@ export interface AssistMessage {
   at: string;
   /** R123: a /btw question or its answer: drawn as a side note, never part of the agent's own conversation. */
   side?: boolean;
+  /** R124: what the agent did to give this reply, step by step (steps.ts); the page folds it into one "N steps" line. */
+  steps?: ChatStep[];
 }
 
 /** The turn runner: one prompt in, the agent's final text out. The agent has the pane toolset (profile overlord-assist). */
@@ -234,6 +237,8 @@ export interface AssistAnswer {
   patch: Record<string, unknown> | null;
   /** The pane action taken for this answer, with its outcome (card t_9ecd4077). */
   acted?: { op: PaneOp; ok: boolean; result: string };
+  /** R124: what the agent did for this answer, step by step (steps.ts). */
+  steps?: ChatStep[];
 }
 
 export interface NewChatResult {
@@ -249,6 +254,8 @@ export interface Assist {
   history(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<AssistMessage[]>;
   /** D24: true while an agent turn for this chat is running (the owner's message is already in the history). */
   working?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<boolean>;
+  /** R124: the step lines of the turn running now for this chat (steps.ts); GET assist carries them while `working`. */
+  steps?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<ChatStep[]>;
   /** R49/R55: who the owner can talk to besides the helper (online machines' agents, the mission agent). */
   talkTargets?(missionId?: string): Promise<TalkTarget[]>;
   /** R57: the machines that are down right now (shown dimmed in the picker, never selectable). */

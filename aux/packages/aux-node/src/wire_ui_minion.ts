@@ -5,6 +5,8 @@ import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
 import { createExploreChat, matchExplore, splitCanvasHint, type ExplorePaneRow, type ExploreSessionPort } from "../../mission/src/assist/explore_chat.ts";
 import { exploreSkillText, nodeExploreSession } from "./wire_learn.ts";
 import { createFindingsFeed, createTaskContext, machineWork, withTaskContext, type WorkRecorder, type WorkTask } from "../../mission/src/chat/task_context.ts";
+import { createStepFeed, chatKey } from "../../mission/src/assist/steps.ts";
+import type { ChatStep } from "../../mission/src/assist/steps.ts";
 import { observeMissionSessions } from "../../mission/src/terminal/sessions.ts";
 import { createToolFeed } from "../../mission/src/terminal/toolfeed.ts";
 import { createTerminalHandler, type TerminalOutPayload } from "../../fleet/src/minion/terminal.ts";
@@ -445,7 +447,7 @@ export function createMinionChat(deps: {
   /** Agent control (agent_control.ts): while the owner's message runs, the agent's pane actions count as the owner's. */
   ownerTurns?: Pick<OwnerTurns, "begin">;
   /** Approvals the agent waits on, shown in the chat with Approve / Deny. */
-  approvals?: Pick<ChatApprovals, "messages"> & Partial<Pick<ChatApprovals, "cancelAll">>;
+  approvals?: Pick<ChatApprovals, "messages"> & Partial<Pick<ChatApprovals, "cancelAll" | "subscribe">>;
   /** R31 rule 4: the agent's own name (Welcome page); replies shown to the owner start with "<Name>: ". Omitted = no prefix. */
   agentName?: () => string;
   /** R47: owner login / display names to strip from the start of a reply. */
@@ -478,9 +480,12 @@ export function createMinionChat(deps: {
   let sessionId = "minion-page";
   // D101: approvals asked before New chat are not part of the new chat (an answered one never comes back; one still waiting stays)
   let since = "";
-  const push = (role: ChatMessage["role"], text: string, side = false): string => {
+  // R124: the step lines of Agent Chat ("verbose"): the turn's tool events, approvals and steers of this chat's running message
+  const stepFeed = createStepFeed({ now });
+  deps.approvals?.subscribe?.((n) => stepFeed.notice(n));
+  const push = (role: ChatMessage["role"], text: string, side = false, steps: ChatStep[] = []): string => {
     const msg_id = `c${log.length}-${Date.now()}`;
-    log.push({ msg_id, role, text, ...(side ? { side: true } : {}), at: now().toISOString() });
+    log.push({ msg_id, role, text, ...(side ? { side: true } : {}), ...(steps.length ? { steps } : {}), at: now().toISOString() });
     if (log.length > max) log.splice(0, log.length - max);
     return msg_id;
   };
@@ -498,7 +503,12 @@ export function createMinionChat(deps: {
       const fullNote = extNotice
         ? `${note ? `${note}\n\n` : ""}Browser add-on update notice (if the owner asks about the browser add-on or why it did not work, tell them this exact line): ${extNotice}`
         : note;
-      const onEvent = deps.fast ? chatOnEvent(req.session_id) : undefined;
+      const fastEvent = deps.fast ? chatOnEvent(req.session_id) : undefined;
+      const stepEvent = stepFeed.observer(chatKey(req.session_id));
+      const onEvent = (ev: TurnEvent): void => {
+        stepEvent(ev);
+        fastEvent?.(ev);
+      };
       out = await (await deps.turns()).turn(agent, withTaskContext(req.prompt, fullNote, req.session_id, { plain: false }), { session_id: req.session_id, ...(onEvent ? { onEvent } : {}) });
       return out.text ?? "";
     };
@@ -536,7 +546,7 @@ export function createMinionChat(deps: {
     const said = await ask({ text, session_id: sessionId, agent, ...(addonPane ? { addonPane } : {}) });
     return said ?? "I could not tell what to explore.";
   };
-  const askInner = async (text: string): Promise<string> => {
+  const askInner = async (text: string, key: string): Promise<string> => {
       const agent = await deps.agent();
       if (!agent) throw new CoreError({ code: "E_UNAVAILABLE", message: "No agent is running on this machine yet." });
       const asked = generation; // D101: an answer that arrives after New chat belongs to the old chat and is not put in the new one
@@ -568,9 +578,18 @@ export function createMinionChat(deps: {
       if (extNotice && turn && turn.reports.some((r) => !r.ok) && !say.includes(extNotice)) {
         say += `\n\n${extNotice}`;
       }
-      if (asked === generation) push("agent", say);
+      if (asked === generation) push("agent", say, false, stepFeed.live(key));
       return say;
   };
+  const runCommand = createMinionChatCommand({
+    agent: deps.agent,
+    sessionId: () => sessionId,
+    running: () => running > 0,
+    push: (role, text, side) => void push(role, text, side === true),
+    history: () => log,
+    ...(deps.approvals?.cancelAll ? { closeApprovals: () => void deps.approvals!.cancelAll!() } : {}),
+    turns: async () => agentControlOf((await deps.turns()) as never),
+  });
   return {
     reset() {
       generation += 1;
@@ -586,22 +605,23 @@ export function createMinionChat(deps: {
         : log.slice(),
     async ask(text) {
       running++;
+      const key = chatKey(sessionId);
+      stepFeed.begin(key);
       try {
-        return await askInner(text);
+        return await askInner(text, key);
       } finally {
+        stepFeed.end(key);
         running--;
       }
     },
+    steps: () => stepFeed.live(chatKey(sessionId)),
     /** R123: /stop, /steer and /btw of this page's Agent Chat and of the add-on's side panel. Never waits behind the running turn. */
-    command: createMinionChatCommand({
-      agent: deps.agent,
-      sessionId: () => sessionId,
-      running: () => running > 0,
-      push: (role, text, side) => void push(role, text, side === true),
-      history: () => log,
-      ...(deps.approvals?.cancelAll ? { closeApprovals: () => void deps.approvals!.cancelAll!() } : {}),
-      turns: async () => agentControlOf((await deps.turns()) as never),
-    }),
+    command: async (name, text, by) => {
+      const r = await runCommand(name, text, by);
+      // R124: guidance that reached the running turn shows as a step line
+      if (name === "steer" && r.kind === "steer" && r.queued === "steer") stepFeed.steer(chatKey(sessionId), text);
+      return r;
+    },
   };
 }
 

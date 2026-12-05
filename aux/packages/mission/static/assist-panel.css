@@ -632,3 +632,46 @@
   opacity: 0.7;
   margin-bottom: 2px;
 }
+
+/* R124 (Kheira v1.0.7): the agent's step-by-step lines ("verbose"): live under Thinking, folded into "N steps" on a finished answer */
+.assist-verbose-toggle {
+  font-size: 12px;
+  padding: 2px 8px;
+}
+.assist-verbose-toggle[aria-pressed="false"] {
+  opacity: 0.7;
+}
+.assist-steps {
+  list-style: none;
+  margin: 2px 0 4px 6px;
+  padding: 0 0 0 10px;
+  border-left: 2px solid var(--border, rgba(128, 128, 128, 0.35));
+  font-size: 12px;
+  color: var(--text-dim, var(--muted));
+  align-self: flex-start;
+  max-width: 100%;
+}
+.assist-step {
+  padding: 1px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.assist-step-failed {
+  color: var(--danger, #c0392b);
+}
+.assist-step-skill {
+  font-weight: 600;
+}
+.assist-steps-fold {
+  margin: 0 0 4px;
+}
+.assist-steps-toggle {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-dim, var(--muted));
+  cursor: pointer;
+}
