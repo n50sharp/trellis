@@ -1076,7 +1076,7 @@ CARDS = [
   out="any change on effibit01 or ryzen."),
  dict(key="exploreorder", who="t3-claude", pts=5, after=["exploresafe"],
   title="D108g (Kheira v1.0.7): exploring tries real features first and fast (no app reload before every button)",
-  owns=[f"{P}/mission/src/learn/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", LEARN],
+  owns=[f"{P}/mission/src/learn/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", "bench/explore-score/results/**", LEARN],
   accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
   steps=["Why: Cheng 5 Dec: 'How is 12 ability out of 44 is good? that is less than 50%.' The exploring score on Ryzen after D108, D108d "
          "and D108e (5 Dec 18:25, 15 min): covers 12 of 44, 11 working - skills now work, but coverage did not move: of 109 features in "
