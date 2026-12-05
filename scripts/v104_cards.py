@@ -1074,6 +1074,30 @@ CARDS = [
          "report. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="a mission pinned to one machine plans there without naming it; stopping a running mission ends its steps, keeps the attached tab and writes the report",
   out="any change on effibit01 or ryzen."),
+ dict(key="exploreorder", who="t3-claude", pts=5, after=["exploresafe"],
+  title="D108g (Kheira v1.0.7): exploring tries real features first and fast (no app reload before every button)",
+  owns=[f"{P}/mission/src/learn/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec: 'How is 12 ability out of 44 is good? that is less than 50%.' The exploring score on Ryzen after D108, D108d "
+         "and D108e (5 Dec 18:25, 15 min): covers 12 of 44, 11 working - skills now work, but coverage did not move: of 109 features in "
+         "the seed list only ~22 were tried before time ran out; Satellites, Live Flights, Military Flights, Live Vessels, Street Traffic, "
+         "Transit, Rail, Bike Share, Directions, OSM Places, Draw, Import, Scene and more were never reached while time went to app chrome. "
+         "Each press reloads the whole app first (objective.ts press(): navigate f.url, wait for ready), ~40 s per feature on a 3D app. "
+         + ROW.format(ids="D108") + " Read the D108, D108d, D108e learnings. Find code with Trail: trail skeleton aux/packages/mission/"
+         "src/learn/objective.ts, trail ask 'seed list order pending features'.",
+         "Order: features that do something in the app (layers and switches, search, item lists, tools, routes) before app chrome (language, "
+         "layout, docking, panel size, attribution, help, sign-in or keys, share links); chrome last. Within each group, the seed list's own "
+         "order (what the app's files list as its abilities).",
+         "Speed: no full reload before each press. After a press: close what it opened (Escape, the same toggle again for a switch, the "
+         "panel's close/collapse button) and check the start view is back; reload the app only when that check fails. Replay the panel path "
+         "only when the feature's control is not on screen.",
+         "Measure on the bench before handing off (allowed for THIS card: ssh ryzen / WSL through bench/explore-score/run-on-ryzen.sh only): "
+         "bash bench/explore-score/run-on-ryzen.sh --minutes 15; target at least 60 features tried, at least 25 of 44 covered, at least 20 "
+         "working; put the EXPLORE_SCORE line and features-tried count in the card result.",
+         "Tests first with a fake app: chrome features are tried after real ones; ten presses in a row with no reload when each is closed "
+         "again; a reload happens only after a press the close step cannot undo. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="a fake app: real features before chrome, no reload between presses that close cleanly, a reload only when the start view does not come back",
+  out="the agent's free-roam turn; anything app specific; Kheira's install on Ryzen; effibit01."),
 ]
 
 
