@@ -1069,7 +1069,9 @@ test("D73: Kheira starts exploring in operator mode with ONE card; the guard is 
 });
 
 test("D73: denied -> E_DENIED, nothing recorded, the pane's act is untouched; finish after the time limit still reports what the limit saved", async () => {
-  const t = exploreSetup({ capMs: 150 });
+  // 1 s, not 150 ms: on a busy box the approval round trip alone took longer than 150 ms, so the limit ended before the click
+  // and nothing was saved (flaked on Ryzen 5 Dec, saved [] instead of ["Shop: Shop"])
+  const t = exploreSetup({ capMs: 1000 });
   const s = nodeExploreSession()!;
   const no = s.start({ pane_id: "p1", minutes: 5 });
   await decide(t.approvals, "deny");
@@ -1079,8 +1081,8 @@ test("D73: denied -> E_DENIED, nothing recorded, the pane's act is untouched; fi
   await decide(t.approvals, "approve");
   const st = await go;
   await t.pane.actor.act({ kind: "click", ref: "e1" });
-  // the 150 ms limit ends and saves it by itself; wait for that (up to 5 s) instead of a fixed 450 ms, which flaked on a busy box
-  for (let i = 0; i < 100 && s.status(st.session_id).active; i++) await new Promise((r) => setTimeout(r, 50));
+  // the 1 s limit ends and saves it by itself; wait for that (up to 8 s) instead of a fixed wait, which flaked on a busy box
+  for (let i = 0; i < 160 && s.status(st.session_id).active; i++) await new Promise((r) => setTimeout(r, 50));
   assert.equal(s.status(st.session_id).active, false);
   const end = await s.finish(st.session_id);
   assert.deepEqual(end.saved.map((x) => x.title), ["Shop: Shop"]);
