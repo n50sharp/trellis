@@ -55,6 +55,8 @@ import { createExecuteCodeTool } from "../../tools/src/code_exec.ts";
 import { createDelegateTaskTool } from "../../tools/src/delegate.ts";
 import { NO_VISION_DETAILS_KEY } from "../../tools/src/vision.ts";
 import { isWaitCall } from "../../tools/src/pane.ts";
+import { PageViews } from "../../tools/src/page_view.ts";
+import { trimPageHistory } from "./page_history.ts";
 import { CARRY_ON_TIMES, isGoAhead, keepGoingLine, ownerAsk, stillWorkingLine } from "./carry_on.ts";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
 import { runDelegatedChildren } from "./delegate.ts";
@@ -252,6 +254,8 @@ interface SessionEntry {
   sessionModelOverride?: CatalogModel;
   activeTurn?: ActiveTurnState;
   toolCtxState: {
+    /** D108i: what this conversation last saw of each pane. */
+    pageViews: PageViews;
     turnId: string;
     onGuardNotice?: (n: GuardNotice) => void;
     pendingGuardPromises: Promise<void>[];
@@ -473,7 +477,7 @@ export class AgentRuntime {
               parentToolsets: this.resolved.toolsets,
               model: active.effectiveModel,
               caps: this.profile.caps,
-              inputCap: this.turnInputCapOf(active.effectiveModel),
+              inputCap: this.limitsOf(active).input,
               parentTurn: {
                 turnId: active.turnId,
                 sessionId: active.sessionId,
@@ -483,7 +487,7 @@ export class AgentRuntime {
                 turnUsage: active.turnUsage,
                 childAborts: active.childAborts,
                 // R125: a child's steps are the parent turn's steps, with the same limit, carry-on and free waits
-                stepLimit: () => this.stepLimitOf(active),
+                stepLimit: () => this.limitsOf(active).steps,
                 getToolCallsStarted: () => active.toolCallsStarted,
                 countStep: () => this.countStep(active),
                 setCapHit: (c) => {
@@ -873,6 +877,7 @@ export class AgentRuntime {
     const activeModel = rebuilt.sessionModelOverride ?? this.defaultModel;
 
     const toolCtxState: SessionEntry["toolCtxState"] = {
+      pageViews: new PageViews(),
       turnId: "",
       pendingGuardPromises: [],
       ...(mission ? { mission } : {}),
@@ -894,6 +899,7 @@ export class AgentRuntime {
       get mission() {
         return toolCtxState.mission;
       },
+      pageViews: toolCtxState.pageViews,
       workspace: this.workspace,
       home: this.home,
       ...(hasToolFetch ? { fetch: makeCoreFetch(this.coreEndpoint, "web", "tool") as ToolContext["fetch"] } : {}),
@@ -942,7 +948,10 @@ export class AgentRuntime {
       convertToLlm: async () => {
         // Owner steers queued during this turn become user messages before this model call.
         if (entry.steerQueue.length > 0) await this.injectSteers(entry);
+        // D108i: older page views go as one line each; a pane whose view left the history (compaction) is read in full again
+        this.trimPageViewsOf(entry);
         await this.preflight(entry);
+        toolCtxState.pageViews.keepOnly(this.trimPageViewsOf(entry));
         const turnInput = entry.activeTurn?.currentTurnInput ?? { turn_id: entry.lastTurnId ?? "" };
         const built = this.compiler.build(entry.ctxState, turnInput);
         if (built.length > 0 && built[0]!.role === "system") {
@@ -1037,7 +1046,7 @@ export class AgentRuntime {
           if (toolCall.name === "skill_manage") return { block: true, reason: EXPLORE_SKILL_REFUSAL };
         }
         const wait = isWaitCall(toolCall.name, args);
-        const limit = this.stepLimitOf(turn);
+        const limit = this.limitsOf(turn).steps;
         if (!wait && limit !== undefined && turn.toolCallsStarted >= limit) {
           turn.capHit = {
             reason: "tool_cap",
@@ -1076,7 +1085,7 @@ export class AgentRuntime {
           turn.capHit = { reason: "wall_cap", detail: `wall time cap (${turn.wallS}s) reached` };
           return { action: "end" };
         }
-        const inputCap = this.turnInputCapOf(turn.effectiveModel);
+        const { input: inputCap, turns: turnsCap } = this.limitsOf(turn);
         if (turn.turnUsage.input >= inputCap) {
           turn.capHit = {
             reason: "token_cap",
@@ -1084,8 +1093,8 @@ export class AgentRuntime {
           };
           return { action: "end" };
         }
-        if (caps?.turns !== undefined && turnCtx.toolResults.length > 0 && turn.turnsUsed >= caps.turns) {
-          turn.capHit = { reason: "turn_cap", detail: `turns cap (${caps.turns}) reached` };
+        if (turnsCap !== undefined && turnCtx.toolResults.length > 0 && turn.turnsUsed >= turnsCap) {
+          turn.capHit = { reason: "turn_cap", detail: `turns cap (${turnsCap}) reached` };
           return { action: "end" };
         }
         return undefined;
@@ -1830,11 +1839,29 @@ export class AgentRuntime {
 
   // --- R125: a long task does not stop at the step limit -------------------------------------------------------
 
-  /** The most steps (tool calls, waits not counted) this turn may start; none while exploring or without a cap. */
-  private stepLimitOf(turn: ActiveTurnState): number | undefined {
-    const cap = this.profile.caps?.tool_calls;
-    if (cap === undefined || turn.explore) return undefined;
-    return turn.ownerChat ? cap * CARRY_ON_TIMES : cap;
+  /**
+   * The one rule of a long task (R125, D108i): an owner chat turn may use CARRY_ON_TIMES of each of caps.tool_calls, caps.turns
+   * and the input-token cap; any other turn gets each once. An exploring turn has no step limit (D73: it runs by time).
+   */
+  private limitsOf(turn: ActiveTurnState): { steps: number | undefined; turns: number | undefined; input: number } {
+    const caps = this.profile.caps;
+    const times = turn.ownerChat ? CARRY_ON_TIMES : 1;
+    return {
+      steps: caps?.tool_calls === undefined || turn.explore ? undefined : caps.tool_calls * times,
+      turns: caps?.turns === undefined ? undefined : caps.turns * times,
+      input: this.turnInputCapOf(turn.effectiveModel) * times,
+    };
+  }
+
+  /** D108i: puts older page views of the session in one line each; returns the ids of the views still readable. */
+  private trimPageViewsOf(session: SessionEntry): Set<string> {
+    const items = session.ctxState.items;
+    const { replaced, present } = trimPageHistory(items.map((i) => i.message));
+    for (const [i, message] of replaced) {
+      const text = (message as ToolResultMessage).content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+      items[i] = { ...items[i]!, message, tokens: this.compiler.config.countTokens(text) };
+    }
+    return present;
   }
 
   /**

@@ -9,6 +9,8 @@ import type { AssistantMessage, TextContent } from "@earendil-works/pi-ai";
 import { stream as anthropicStream } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { stream as openaiStream } from "@earendil-works/pi-ai/api/openai-completions";
 import type { Registry, RunContext, ToolContext } from "@trellis/tools";
+import { PageViews } from "../../tools/src/page_view.ts";
+import { trimPageHistory } from "./page_history.ts";
 import type { DelegateChildResult, DelegateSubTask } from "../../tools/src/delegate.ts";
 import { isWaitCall } from "../../tools/src/pane.ts";
 import { makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
@@ -129,6 +131,7 @@ async function runOneChild(
     ...(opts.ctx.env ? { env: opts.ctx.env } : {}),
     ...(opts.ctx.fetch ? { fetch: opts.ctx.fetch } : {}),
     ...(opts.ctx.core ? { core: opts.ctx.core } : {}),
+    pageViews: new PageViews(), // D108i: a child has its own conversation, so its own last-seen pages
   };
 
   const childAc = new AbortController();
@@ -196,6 +199,11 @@ async function runOneChild(
       },
       getApiKey: () => PLACEHOLDER_API_KEY,
       toolExecution: "parallel",
+      transformContext: async (messages) => {
+        const { replaced, present } = trimPageHistory(messages);
+        childToolCtx.pageViews!.keepOnly(present);
+        return messages.map((m, i) => replaced.get(i) ?? m);
+      },
       streamFn: (_model, context, options) => {
         const model = resolveCatalogModel([deps.model], _model.id) ?? deps.model;
         lastEstimatedInputChars = estimateMessagesChars(context.messages);

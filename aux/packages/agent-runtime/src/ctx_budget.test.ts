@@ -173,21 +173,22 @@ describe("A1b: context budget at 70% of the model's real window", () => {
     assert.equal(u.budget, Math.floor(0.7 * (32_000 - 1_000)), "B is the smaller model's, not the first model's");
   });
 
-  test("per-turn input cap scales: 0.70 x window x model calls per turn (turns = 3, window 10k -> 21,000)", async () => {
+  test("per-turn input cap scales: 0.70 x window x model calls per turn, 3x for an owner turn (turns = 3, window 10k -> 21,000 x 3)", async () => {
     const h = await harness({ model: "mini", caps: { turns: 3, tool_calls: 40, wall_s: 60 } });
     cleanups.push(h.cleanup);
     for (let i = 1; i <= 3; i++) {
       h.fake.enqueueStep({
         type: "anthropic_tool_calls",
         calls: [{ id: `tc-${i}`, name: "write_file", input: { path: `f${i}.txt`, content: "x" } }],
-        usage: { input_tokens: 12_000, output_tokens: 10 },
+        usage: { input_tokens: 22_000, output_tokens: 10 },
       });
     }
+    // D108i: 22k, 44k, then 66k: over 3 x 21,000 only on the 3rd call.
     const res = await h.run("t1");
     assert.equal(res.stop_reason, "token_cap");
     const guard = h.auxBus.notifications.find((n) => n.method === "event" && n.params.type === "guard_notice" && JSON.stringify(n.params).includes("input_tokens cap"));
     assert.ok(guard, "guard notice recorded");
-    assert.match(JSON.stringify(guard!.params), /input_tokens cap \(21000\)/);
+    assert.match(JSON.stringify(guard!.params), /input_tokens cap \(63000\)/);
   });
 
   test("an explicit owner cap above the new default stays; the old 2,000,000 preset scales up with a 1M window", async () => {

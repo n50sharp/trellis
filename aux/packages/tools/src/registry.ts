@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { compile, type Validator } from "@earendil-works/pi-schema";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { LoopGuard, type GuardNotice } from "./guard.ts";
+import type { PageViews } from "./page_view.ts";
 import { decideToolCall, type PolicyAnswer, type PolicyRequest, type ToolPolicy } from "./policy.ts";
 
 export type JsonSchema = Record<string, unknown>;
@@ -61,6 +62,8 @@ export interface ToolContext {
   /** The agent's socket fetch (spike X1). web_fetch is hidden without it; global fetch is never used. */
   fetch?: AgentFetch;
   core?: ToolCore;
+  /** D108i: what this conversation last saw of each pane; with it the pane tools answer with page changes (page_view.ts). */
+  pageViews?: PageViews;
   /** Present only while a mission task turn runs; mission_finding is offered only then. */
   mission?: MissionTurnContext;
   /** Called with a `guard_notice` payload (schema/v1/events.json) when the loop guard refuses a call. */

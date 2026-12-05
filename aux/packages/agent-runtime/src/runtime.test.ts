@@ -542,12 +542,14 @@ describe("@trellis/agent-runtime", () => {
     const h = await createHarness({ caps: { turns: 1, tool_calls: 10, input_tokens: 1_000_000, wall_s: 60 } });
     cleanups.push(h.cleanup);
 
-    h.fake.enqueueStep({
-      type: "anthropic_tool_calls",
-      calls: [{ id: "tc-1", name: "list_dir", input: { path: "." } }],
-    });
-    // Would need a 2nd turn after tool_result, which hits caps.turns = 1
-    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Should not reach turn 2"] });
+    // D108i: an owner chat turn may use 3x caps.turns = 1, so the 3rd model call is the last.
+    for (let i = 1; i <= 3; i++) {
+      h.fake.enqueueStep({
+        type: "anthropic_tool_calls",
+        calls: [{ id: `tc-${i}`, name: "write_file", input: { path: `t${i}.txt`, content: "x" } }],
+      });
+    }
+    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Should not reach model call 4"] });
 
     const res = await h.auxBus.call<{ stop_reason: string }>("turn.run", {
       session_id: "sess-tcap",
@@ -556,7 +558,7 @@ describe("@trellis/agent-runtime", () => {
     });
 
     assert.equal(res.stop_reason, "turn_cap");
-    assert.equal(h.fake.upstreamRequests.length, 1);
+    assert.equal(h.fake.upstreamRequests.length, 3);
     const guard = h.fake.ledgerEvents.find((e) => e.kind === "guard_notice");
     assert.ok(guard);
     assert.equal((guard.payload as { kind: string }).kind, "cap");
@@ -594,17 +596,21 @@ describe("@trellis/agent-runtime", () => {
     {
       const h = await createHarness({ caps: { turns: 10, tool_calls: 10, input_tokens: 50, wall_s: 60 } });
       cleanups.push(h.cleanup);
-      h.fake.enqueueStep({
-        type: "anthropic_tool_calls",
-        calls: [{ id: "tc-1", name: "list_dir", input: { path: "." } }],
-        usage: { input_tokens: 60, output_tokens: 10 },
-      });
+      // D108i: an owner chat turn may use 3x caps.input_tokens = 150; 60, 120, then 180 on the 3rd call.
+      for (let i = 1; i <= 4; i++) {
+        h.fake.enqueueStep({
+          type: "anthropic_tool_calls",
+          calls: [{ id: `tc-${i}`, name: "write_file", input: { path: `k${i}.txt`, content: "x" } }],
+          usage: { input_tokens: 60, output_tokens: 10 },
+        });
+      }
       const res = await h.auxBus.call<{ stop_reason: string }>("turn.run", {
         session_id: "sess-tokcap",
         turn_id: "turn-1",
         text: "Too many tokens",
       });
       assert.equal(res.stop_reason, "token_cap");
+      assert.equal(h.fake.upstreamRequests.length, 3);
     }
 
     // 3. wall_cap

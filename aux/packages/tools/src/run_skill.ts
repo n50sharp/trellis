@@ -83,7 +83,8 @@ export function runSkillTool(
         .act(a.pane_id, ctx.agentId, { kind: "run_skill", name: wireName, ...(inputs ? { inputs } : {}) }, { ...(a.intent ? { intent: a.intent } : {}), signal })
         .catch(err);
       const lines = [r.summary, ...(r.steps ?? []).map(stepLine), ...(r.error && !(r.steps ?? []).some((s) => s.error?.code === r.error!.code) ? [`error ${r.error.code}: ${r.error.message}`] : [])];
-      if (r.snapshot) lines.push("", r.snapshot.text);
+      // D108i: the page after a skill run goes in as what changed since the agent's last read
+      if (r.snapshot) lines.push("", ctx.pageViews ? ctx.pageViews.read(a.pane_id, { text: r.snapshot.text, url: r.snapshot.url, title: r.snapshot.title }).text : r.snapshot.text);
       return { text: lines.join("\n"), isError: !r.ok, details: { ok: r.ok, step: r.step, ...(r.error ? { error: r.error } : {}) } };
     },
   };
