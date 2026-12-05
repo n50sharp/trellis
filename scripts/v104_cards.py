@@ -1167,6 +1167,25 @@ CARDS = [
          "taken at the start; another site's state is untouched. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="a fake app saving panel/layer state: after exploring its saved state is exactly the starting copy",
   out="Kheira's install on Ryzen; effibit01; the exploring score bench."),
+ dict(key="scorefix", who="t3-claude", pts=3, after=["apiway"],
+  title="D108k (Kheira v1.0.7): the exploring score files app-command skills under the right ability and test-runs them",
+  owns=["bench/explore-score/**", LEARN],
+  accept="cd bench/explore-score && nice -n 19 node --test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec 23:3x approved ('Yes, fix it now in v1.0.7'). In results/2026-12-05-f0e32a87c7.json the scorer files the new "
+         "app-command skills wrongly and never counts them working: 'Find aircraft' -> C2 (zoom), 'Get aircraft info' and 'Get aircraft "
+         "track' -> C6, 'Get recent launches' -> C3, each a 1-word match with working false, steps 0; 'Get traffic flow' unmatched. They "
+         "belong to C9/C8, C10, C11, C16, C23. " + ROW.format(ids="D108b|D108h") + " Find code with Trail: trail skeleton "
+         "bench/explore-score/score-lib.mjs, trail ask 'matchAbility placements working'.",
+         "Placement: match an ability on the skill's whole text (name, description, the app command's name and description, its inputs), "
+         "not the name alone. The answer key (answer-key.json, docs/66) is FROZEN: do not add words to it to make skills fit.",
+         "Working: a skill whose first way is an app command or a kept read is test-run by calling it once (read-only commands only; never a "
+         "change command); it counts as working only if the call returns data that meets the ability's 'done' text (e.g. 'data returned', "
+         "'card text shows From and To' -> the answer has origin and destination). Click skills keep today's test run.",
+         "Tests first, with the real f0e32a87c7 result as a fixture: the five skills above land on C9/C8, C10, C11, C16, C23; a command "
+         "skill whose call fails or returns nothing is covered but not working; the answer key file is unchanged (hash test). "
+         "Do NOT run the 15-min score: the orchestrator runs it after merge. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="the f0e32a87c7 result re-scored: command skills land on the right abilities; working only when the call returns data",
+  out="the answer key; product code under aux/; Kheira's install on Ryzen; effibit01."),
 ]
 
 
