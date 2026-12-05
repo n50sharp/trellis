@@ -106,7 +106,7 @@ test("startup.mjs never uses innerHTML, startup.css meets contrast/bar/reduced-m
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
   assert.match(css, /img\/startup\.jpg/);
 
-  for (const page of ["operate.html", "welcome.html", "minion-operate.html", "index.html", "join.html"]) {
+  for (const page of ["operate.html", "welcome.html", "minion-operate.html", "join.html"]) {
     const html = readFileSync(new URL(`./${page}`, import.meta.url), "utf8");
     assert.match(html, /startup\.css/, `${page} should link startup.css`);
     assert.match(html, /startup\.mjs/, `${page} should load startup.mjs`);
@@ -123,11 +123,9 @@ test("startup.mjs never uses innerHTML, startup.css meets contrast/bar/reduced-m
     "operate.html",
     "welcome.html",
     "minion-operate.html",
-    "index.html",
     "join.html",
     "mission-setup.html",
     "team.html",
-    "setup.html",
   ]) {
     const html = readFileSync(new URL(`./${page}`, import.meta.url), "utf8");
     assert.match(html, /background\.css/, `${page} should include shared background.css`);

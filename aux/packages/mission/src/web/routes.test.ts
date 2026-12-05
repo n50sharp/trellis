@@ -148,15 +148,19 @@ async function startTestServer(
   return { baseUrl: `http://127.0.0.1:${addr.port}`, server };
 }
 
-test("GET /mission/ serves static HTML and ember.css theme asset without breaking canvas routes", async () => {
+test("GET /mission/ redirects to operate.html and ember.css theme asset serves without breaking canvas routes", async () => {
   const svc = new FakeMissionService();
   const { baseUrl } = await startTestServer(svc, true);
+
+  const redirRes = await fetch(`${baseUrl}/mission/`, { redirect: "manual" });
+  assert.equal(redirRes.status, 302);
+  assert.equal(redirRes.headers.get("location"), "/mission/static/operate.html");
 
   const pageRes = await fetch(`${baseUrl}/mission/`);
   assert.equal(pageRes.status, 200);
   assert.match(pageRes.headers.get("content-type") ?? "", /text\/html/);
   const html = await pageRes.text();
-  assert.match(html, /Kheira beta Mission/);
+  assert.match(html, /Kheira beta · Operation/);
 
   const themeRes = await fetch(`${baseUrl}/mission/theme/ember.css`);
   assert.equal(themeRes.status, 200);
@@ -206,7 +210,7 @@ test("GET /mission/api/missions passes Trellis-Login as display text only and li
   assert.equal(anonBody.login, null);
 });
 
-test("POST /mission/api/missions creates mission, GET/PUT /plan reviews and edits, POST /start launches", async () => {
+test("POST /mission/api/missions creates mission, retired /plan returns 404, POST /start launches", async () => {
   const svc = new FakeMissionService();
   const { baseUrl } = await startTestServer(svc, true);
 
@@ -240,55 +244,41 @@ test("POST /mission/api/missions creates mission, GET/PUT /plan reviews and edit
 
   const id = created.mission.mission_id;
 
-  // GET /plan before planning
-  const getPlanRes = await fetch(`${baseUrl}/mission/api/${id}/plan`);
-  assert.equal(getPlanRes.status, 200);
-  const planView = (await getPlanRes.json()) as { mission: MissionRecord; plan: MissionPlan | null };
-  assert.equal(planView.mission.mission_id, id);
-  assert.equal(planView.plan, null);
+  // R113a: retired GET/PUT /plan route returns 404
+  assert.equal((await fetch(`${baseUrl}/mission/api/${id}/plan`)).status, 404);
+  assert.equal(
+    (
+      await fetch(`${baseUrl}/mission/api/${id}/plan`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "Trellis-Login": "cheng" },
+        body: JSON.stringify({ revision: 0, steps: [{ step_no: 1, instruction: "x", assignee: "capability:web" }] }),
+      })
+    ).status,
+    404,
+  );
 
-  // PUT /plan edits steps at revision 0 -> 1
-  const putPlanRes = await fetch(`${baseUrl}/mission/api/${id}/plan`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", "Trellis-Login": "cheng" },
-    body: JSON.stringify({
-      revision: 0,
-      steps: [
-        {
-          step_no: 1,
-          instruction: "Open tracker and filter sector-7",
-          assignee: "minion:m-alpha",
-          app_id: "tracker",
-          app_origin: "https://tracker.example.test",
-          criterion_refs: [0],
-        },
-        {
-          step_no: 2,
-          instruction: "Report any intrusion alerts",
-          assignee: "capability:web",
-          app: { app_id: "tracker", source: "web", origin: "https://tracker.example.test" },
-          criterion_refs: [1],
-        },
-      ],
-    }),
+  // Seed planned steps via service and launch with POST /start
+  await svc.editPlan({
+    mission_id: id,
+    revision: 0,
+    steps: [
+      {
+        step_no: 1,
+        instruction: "Open tracker and filter sector-7",
+        assignee: "minion:m-alpha",
+        app_id: "tracker",
+        app_origin: "https://tracker.example.test",
+        criterion_refs: [0],
+      },
+      {
+        step_no: 2,
+        instruction: "Report any intrusion alerts",
+        assignee: "capability:web",
+        app: { app_id: "tracker", source: "web", origin: "https://tracker.example.test" },
+        criterion_refs: [1],
+      },
+    ],
   });
-  assert.equal(putPlanRes.status, 200);
-  const putBody = (await putPlanRes.json()) as { mission_id: string; revision: number; plan: MissionPlan };
-  assert.equal(putBody.revision, 1);
-  assert.equal(putBody.plan.steps.length, 2);
-
-  // Stale revision returns 409 E_CONFLICT
-  const staleRes = await fetch(`${baseUrl}/mission/api/${id}/plan`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      revision: 0,
-      steps: [{ step_no: 1, instruction: "stale", assignee: "minion:m-alpha" }],
-    }),
-  });
-  assert.equal(staleRes.status, 409);
-  const staleErr = (await staleRes.json()) as { error: { code: string } };
-  assert.equal(staleErr.error.code, "E_CONFLICT");
 
   // POST /start starts the mission
   const startRes = await fetch(`${baseUrl}/mission/api/${id}/start`, {

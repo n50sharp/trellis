@@ -1346,8 +1346,6 @@ test("R39: all Trellis, minion, canvas, and extension buttons share one rounded-
     ["./mission-setup.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
     ["./team.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
     ["./join.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
-    ["./setup.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
-    ["./mission.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
     ["../../canvas/static/app.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
     ["../../browser-ext/static/sidepanel.css", /\.sp-btn\s*\{[^}]*border-radius:\s*8px/s],
   ];

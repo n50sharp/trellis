@@ -77,24 +77,10 @@ function makeFakeFetch(routes) {
   return { fetch, calls };
 }
 
-test("setup.mjs and setup.html never use innerHTML or hard-code demo host names", () => {
+test("setup.mjs never uses innerHTML or hard-codes demo host names", () => {
   const js = readFileSync(new URL("./setup.mjs", import.meta.url), "utf8");
   assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML/);
-  const html = readFileSync(new URL("./setup.html", import.meta.url), "utf8");
-  assert.doesNotMatch(html, /ryzen/i);
   assert.doesNotMatch(js, /ryzen/i);
-});
-
-test("setup.html links theme/ember.css first, includes #stop-slot, stop.mjs and Open the mission page", () => {
-  const html = readFileSync(new URL("./setup.html", import.meta.url), "utf8");
-  const emberIdx = html.indexOf("./theme/ember.css");
-  const setupCssIdx = html.indexOf("./setup.css");
-  assert.notEqual(emberIdx, -1, "must link ./theme/ember.css");
-  assert.notEqual(setupCssIdx, -1, "must link ./setup.css");
-  assert.ok(emberIdx < setupCssIdx, "theme/ember.css must come before setup.css");
-  assert.match(html, /<div\s+id="stop-slot"\s*><\/div>/);
-  assert.match(html, /src="\/mission\/static\/stop\.mjs"/);
-  assert.match(html, /href="\/mission\/"[^>]*>Open the mission page</);
 });
 
 test("deriveStepModel reflects owner login, authkey visibility, install line, and 501 fallback", () => {

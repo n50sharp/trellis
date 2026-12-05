@@ -17,7 +17,6 @@ import {
   type MissionFields,
   type MissionRecord,
   type MissionWebService,
-  type PlanStep,
   type TimeWindow,
 } from "./types.ts";
 
@@ -380,49 +379,6 @@ function parseUpdateInput(body: Record<string, unknown>): UpdateMissionInput {
   return out;
 }
 
-function parsePlanSteps(raw: unknown): PlanStep[] {
-  if (!Array.isArray(raw) || raw.length === 0) {
-    throw new MissionWebError("E_BAD_REQUEST", "steps must be a non-empty array");
-  }
-  return raw.map((item, idx) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) {
-      throw new MissionWebError("E_BAD_REQUEST", `step ${idx + 1} must be an object`);
-    }
-    const obj = item as Record<string, unknown>;
-    const instruction = asOptionalString(obj.instruction);
-    if (!instruction) {
-      throw new MissionWebError("E_BAD_REQUEST", `step ${idx + 1} requires instruction`);
-    }
-    const assignee = asOptionalString(obj.assignee);
-    if (!assignee || !/^(minion|capability):.+$/.test(assignee)) {
-      throw new MissionWebError(
-        "E_BAD_REQUEST",
-        `step ${idx + 1} assignee must match minion:<id> or capability:<c>`,
-      );
-    }
-    const rawStepNo = obj.step_no;
-    const stepNo =
-      typeof rawStepNo === "number" && Number.isInteger(rawStepNo) && rawStepNo >= 1 ? rawStepNo : idx + 1;
-    const step: PlanStep = { step_no: stepNo, instruction, assignee };
-    const appId = asOptionalString(obj.app_id);
-    if (appId) step.app_id = appId;
-    const appOrigin = asOptionalString(obj.app_origin);
-    if (appOrigin) step.app_origin = appOrigin;
-    if (obj.app !== undefined) {
-      const parsed = parseAppRefs([obj.app]);
-      if (parsed && parsed[0]) step.app = parsed[0];
-    }
-    if (Array.isArray(obj.criterion_refs)) {
-      step.criterion_refs = obj.criterion_refs.filter(
-        (n): n is number => typeof n === "number" && Number.isInteger(n),
-      );
-    }
-    const taskId = asOptionalString(obj.task_id);
-    if (taskId) step.task_id = taskId;
-    return step;
-  });
-}
-
 function decodeSegment(raw: string): string {
   try {
     return decodeURIComponent(raw);
@@ -487,10 +443,17 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         if (await handleWelcome(welcome, req, res)) return true;
       }
 
-      if (welcome && (pathname === "/mission/" || pathname === "/mission/static/setup.html") && (method === "GET" || method === "HEAD")) {
-        // Owner 26 Nov: the new flow is the UI; once set up, /mission/ opens the Operation page (old index.html retired as the landing page).
-        const flow = await welcome.flow.get(welcome.owner(req) ?? "");
-        res.writeHead(302, { Location: FLOW_PAGES[flow.step] ?? FLOW_PAGES.welcome });
+      const isLegacyPage =
+        pathname === "/mission/" ||
+        pathname === "/mission/index.html" ||
+        pathname === "/mission/static/index.html" ||
+        pathname === "/mission/static/setup.html";
+      if (isLegacyPage && (method === "GET" || method === "HEAD")) {
+        // R113a: old index.html and setup.html are retired; keep saved links redirecting to the current flow page.
+        const location = welcome
+          ? FLOW_PAGES[(await welcome.flow.get(welcome.owner(req) ?? "")).step] ?? FLOW_PAGES.welcome
+          : FLOW_PAGES.operate;
+        res.writeHead(302, { Location: location });
         res.end();
         return true;
       }
@@ -681,39 +644,6 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
           }
           sendJson(res, 200, await svc.unarchiveMission(missionId, actor));
         }
-        return true;
-      }
-
-      const planMatch = /^\/mission\/api\/([^/]+)\/plan$/.exec(pathname);
-      if (planMatch) {
-        const missionId = decodeSegment(planMatch[1]);
-        if (method === "GET") {
-          const svc = resolveService();
-          const found = await svc.getPlan(missionId);
-          if (!found) {
-            sendError(res, 404, "E_NOT_FOUND", `mission ${missionId} not found`);
-            return true;
-          }
-          sendJson(res, 200, found);
-          return true;
-        }
-        if (method === "PUT") {
-          const svc = resolveService();
-          const body = await readJsonBody(req);
-          const revision = body.revision;
-          if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 0) {
-            throw new MissionWebError("E_BAD_REQUEST", "revision must be a non-negative integer");
-          }
-          const steps = parsePlanSteps(body.steps);
-          const updated = await svc.editPlan({ mission_id: missionId, revision, steps }, actor);
-          sendJson(res, 200, {
-            mission_id: missionId,
-            revision: updated.revision,
-            plan: updated.plan,
-          });
-          return true;
-        }
-        sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
         return true;
       }
 

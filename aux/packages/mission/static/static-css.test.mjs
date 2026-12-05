@@ -19,7 +19,6 @@ test("R67: setup flow CSS files use R67 tokens, serif headings, and sans UI with
   const pages = [
     "./welcome.css",
     "./team.css",
-    "./setup.css",
     "./join.css",
     "./mission-setup.css",
   ];

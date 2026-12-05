@@ -541,36 +541,3 @@ export function mountChat(el, ctx = {}) {
     },
   };
 }
-
-function missionFromLocation(loc) {
-  const q = new URLSearchParams(loc?.search || "").get("mission");
-  if (q) return q;
-  const m = /^\/mission\/([^/]+)\/?$/.exec(loc?.pathname || "");
-  return m && m[1] !== "static" && m[1] !== "api" && !m[1].includes(".") ? decodeURIComponent(m[1]) : "";
-}
-
-// On the /mission/ page: mount into #chat unless already mounted.
-if (typeof document !== "undefined" && typeof window !== "undefined") {
-  const el = document.getElementById("chat");
-  if (el && !el.dataset.chatMounted) {
-    const initial = missionFromLocation(window.location);
-    const chat = mountChat(el, { missionId: initial });
-    const picker = document.getElementById("mission-picker");
-    if (picker) {
-      picker.addEventListener("change", () => {
-        void chat.setMission(picker.value);
-      });
-    }
-    if (!initial && typeof fetch === "function") {
-      void fetch(`${API_BASE}/missions`, { headers: { Accept: "application/json" } })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          const firstId = d?.missions?.[0]?.mission_id;
-          if (firstId && (!picker || !picker.value || picker.value === firstId)) {
-            void chat.setMission(firstId, d?.missions?.[0]?.state ?? "");
-          }
-        })
-        .catch(() => {});
-    }
-  }
-}

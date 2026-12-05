@@ -90,12 +90,10 @@ test("initVersionLabel fetches /mission/api/version and leaves plain title on fa
 
 test("every Kheira mission HTML page and canvas index.html loads version-label.mjs", () => {
   const missionPages = [
-    "index.html",
     "welcome.html",
     "mission-setup.html",
     "team.html",
     "operate.html",
-    "setup.html",
     "join.html",
     "minion-operate.html",
   ];

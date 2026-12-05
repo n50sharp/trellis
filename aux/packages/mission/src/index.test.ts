@@ -7,12 +7,6 @@ import { test } from "node:test";
 
 import { MISSION_STATES, MISSION_STATIC_DIR } from "./index.ts";
 
-test("static/index.html loads board.mjs and board.mjs exists", () => {
-  const html = fs.readFileSync(path.join(MISSION_STATIC_DIR, "index.html"), "utf8");
-  assert.match(html, /<script type="module" src="\.\/board\.mjs"><\/script>/);
-  assert.ok(fs.existsSync(path.join(MISSION_STATIC_DIR, "board.mjs")));
-});
-
 test("mission states match schema/v1/events.json mission_state_change", () => {
   const events = JSON.parse(
     fs.readFileSync(new URL("../../../../schema/v1/events.json", import.meta.url), "utf8"),

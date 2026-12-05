@@ -165,7 +165,7 @@ func setupE9Rig(t *testing.T) *e9Rig {
 func stageAuxBundle009(t *testing.T, auxDir, dst, version string, priv ed25519.PrivateKey, nodeExe string) (string, []byte) {
 	t.Helper()
 	dir, sig := stageAuxBundle009Base(t, auxDir, dst, version, priv, nodeExe)
-	for _, rel := range []string{"packages/mission/static/index.html", "packages/canvas/static/index.html"} {
+	for _, rel := range []string{"packages/mission/static/operate.html", "packages/canvas/static/index.html"} {
 		requireNonEmptyFile(t, "aux bundle "+rel, filepath.Join(dir, rel))
 	}
 	return dir, sig
