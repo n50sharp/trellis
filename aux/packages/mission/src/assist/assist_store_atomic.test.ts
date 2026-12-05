@@ -36,3 +36,29 @@ test("assist.json is never seen half-written while the chat is saved, so the his
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("postMissionChatLine also replaces assist.json whole, so a reader never sees half a file", async () => {
+  const { postMissionChatLine } = await import("./assist.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "assist-atomic-post-"));
+  try {
+    let reading = true;
+    let bad = 0;
+    const reader = (async () => {
+      while (reading) {
+        try {
+          JSON.parse(fs.readFileSync(path.join(dir, "assist.json"), "utf8"));
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "ENOENT") bad++;
+        }
+        await new Promise((r) => setImmediate(r));
+      }
+    })();
+    for (let i = 0; i < 30; i++) await postMissionChatLine(dir, "m1", `line ${i} ` + "y".repeat(20000));
+    reading = false;
+    await reader;
+    assert.equal(bad, 0, "no half-written reads");
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".tmp")), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

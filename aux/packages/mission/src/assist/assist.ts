@@ -651,7 +651,10 @@ export async function postMissionChatLine(stateDir: string, missionId: string, t
     list.push({ msg_id: `am_${randomUUID().slice(0, 8)}`, role: "agent", text, patch: null, at: now().toISOString() });
     data[sid] = list.slice(-KEEP);
     await fs.mkdir(stateDir, { recursive: true });
-    await fs.writeFile(histFile, JSON.stringify(data));
+    // temp file + rename, like fileStore.write: a reader must never see half a file (it reads as {} and the history is lost)
+    const tmp = `${histFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(data));
+    await fs.rename(tmp, histFile);
     return true;
   });
 }
@@ -683,7 +686,10 @@ export function createAssist(deps: AssistDeps): Assist {
       return;
     }
     await fs.mkdir(deps.stateDir!, { recursive: true });
-    await fs.writeFile(sessionsFile, JSON.stringify(d));
+    // temp file + rename: a half-read sessions map reads as {} and every chat would open its default (empty-looking) session
+    const tmp = `${sessionsFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(d));
+    await fs.rename(tmp, sessionsFile);
   };
   // per chat session: the estimated size of its runtime session and how many times it rolled
   let memUsage: Record<string, { size: number; run: number }> = {};
@@ -702,7 +708,9 @@ export function createAssist(deps: AssistDeps): Assist {
       return;
     }
     await fs.mkdir(deps.stateDir!, { recursive: true });
-    await fs.writeFile(usageFile, JSON.stringify(d));
+    const tmp = `${usageFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(d));
+    await fs.rename(tmp, usageFile);
   };
   const currentSessionId = async (screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<string> => {
     const clean = explicitSessionId?.trim();
