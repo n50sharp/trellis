@@ -165,8 +165,18 @@ try {
   service = new LearnService({ panes: learnPanePort(ctl), store, settleMs: 400 });
 
   log(`opening ${opts.url}`);
-  const nav = await driver.act({ kind: "navigate", url: opts.url });
-  if (!nav.ok) throw new Error(`could not open ${opts.url}: ${nav.error?.message ?? "navigate failed"}`);
+  // a fresh Chrome profile on a 3D app can take longer than the 15 s page-load wait on the first open (5 Dec 22:09): try 3 times
+  const openApp = async () => {
+    let n;
+    for (let i = 1; i <= 3; i++) {
+      n = await driver.act({ kind: "navigate", url: opts.url });
+      if (n.ok) return;
+      log(`opening the app took too long (${String(n.error?.message ?? "navigate failed").split("\n")[0]}); try ${i} of 3`);
+      await sleep(5000);
+    }
+    throw new Error(`could not open ${opts.url}: ${n.error?.message ?? "navigate failed"}`);
+  };
+  await openApp();
   await sleep(8000); // a WebGL app needs a moment to draw its first screen
   // wait until the page answers before the first read: a busy 3D page can miss the first call
   await untilAnswers(look, { tries: 6, waitMs: 5000, onRetry: (i, e) => log(`the page is not answering yet (${String(e?.message ?? e).split("\n")[0]}); trying again`) });
@@ -177,8 +187,7 @@ try {
   startCopy = await readSiteStorage(siteCdp, origin).catch(() => ({ local: {}, session: {}, cookies: [] }));
   await clearSiteStorage(siteCdp, origin);
   const startOver = async () => {
-    const n = await driver.act({ kind: "navigate", url: opts.url });
-    if (!n.ok) throw new Error(`could not open ${opts.url}: ${n.error?.message ?? "navigate failed"}`);
+    await openApp();
   };
   await startOver();
   await sleep(8000);
