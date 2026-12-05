@@ -949,7 +949,7 @@ CARDS = [
   out="anything that names one app; any change on effibit01 or ryzen."),
  dict(key="slashcmd", who="t3-claude", pts=5, after=["approvalttl"],
   title="R123 (Kheira v1.0.7): chat commands /new, /stop, /steer and /btw in every Agent Chat",
-  owns=[f"{P}/mission/src/assist/**", f"{P}/mission/static/assist-panel*.mjs", f"{P}/mission/static/assist-panel*.test.mjs", f"{P}/mission/src/minionui/**",
+  owns=[f"{P}/mission/src/assist/**", f"{P}/mission/static/assist-panel*.mjs", f"{P}/mission/static/assist-panel*.test.mjs", f"{P}/mission/static/assist-panel*.css", f"{P}/mission/src/minionui/**",
         f"{P}/agent-runtime/src/**", f"{P}/browser-ext/src/sidepanel*.ts", f"{P}/browser-ext/static/**", f"{P}/browser-ext/test/**", LEARN],
   accept=f"{F} --filter @trellis/mission --filter @trellis/agent-runtime --filter @trellis/browser-ext test && echo accept-ok",
   steps=["Why: Cheng 5 Dec: 'see if can add to the current build some chat command like /new, /stop /steer and /btw'. " + ROW.format(ids="R123") +
