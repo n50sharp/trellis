@@ -42,6 +42,8 @@ export interface MissionFields {
   interests?: string[];
   sub_objectives?: string[];
   roles?: MissionRole[];
+  /** R113m: the machines the owner picked (name or node id); the plan keeps every step on them. */
+  machines?: string[];
   /** Mission setup systems; mapped to apps and appended to `apps`. */
   systems?: string[];
 }
@@ -99,7 +101,14 @@ export function ulid(now = Date.now()): string {
 
 export const MISSION_NAME_MAX = 80;
 
-const FIELD_KEYS = ["objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "sub_objectives", "roles"] as const;
+/** R113m: the picked machines are plain names or ids: trimmed, blanks and repeats dropped (a list of anything else is left for the projection to refuse). */
+function cleanMachines(payload: Record<string, unknown>): void {
+  const m = payload.machines;
+  if (!Array.isArray(m) || !m.every((x) => typeof x === "string")) return;
+  payload.machines = [...new Set((m as string[]).map((x) => x.trim()).filter(Boolean))];
+}
+
+const FIELD_KEYS = ["objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "sub_objectives", "roles", "machines"] as const;
 
 function codeFor(reason: string): ErrorCode {
   if (/not found/.test(reason)) return "E_NOT_FOUND";
@@ -147,6 +156,7 @@ export class Missions {
       if (name !== "") payload.name = name;
     }
     for (const k of FIELD_KEYS) if (fields[k] !== undefined) payload[k] = fields[k];
+    cleanMachines(payload);
     if (Array.isArray(fields.systems) && fields.systems.length > 0) {
       const extra = systemsToApps(fields.systems as string[]);
       payload.apps = [...(Array.isArray(payload.apps) ? (payload.apps as unknown[]) : []), ...extra];
@@ -208,6 +218,7 @@ export class Missions {
         payload.name = name;
       }
       for (const k of FIELD_KEYS) if (fields[k] !== undefined) payload[k] = fields[k];
+    cleanMachines(payload);
       if (Array.isArray(fields.systems)) {
         payload.apps = [...(Array.isArray(payload.apps) ? (payload.apps as unknown[]) : []), ...systemsToApps(fields.systems as string[])];
       }

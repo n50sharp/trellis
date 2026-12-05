@@ -20,6 +20,8 @@ export interface MissionRecord {
   scope?: string | null;
   sub_objectives?: string[];
   roles?: { name: string; does: string }[];
+  /** R113m: the machines the owner picked (name or node id). */
+  machines?: string[];
   apps: AppRecord[];
   time_window?: { from?: string; to?: string; tz?: string } | null;
   constraints: string[];
@@ -92,6 +94,8 @@ export interface PlanContext {
     interests: string[];
     sub_objectives?: string[];
     roles?: Array<{ name: string; does: string }>;
+    /** R113m: the machines the owner picked (name or node id); absent or empty: the planner chooses. */
+    machines?: string[];
     state: string;
     plan_revision: number;
   };
@@ -217,6 +221,7 @@ export async function missionPlan(deps: PlanToolDeps, params: { mission_id: stri
       interests: m.interests ?? [],
       sub_objectives: m.sub_objectives ?? [],
       roles: m.roles ?? [],
+      ...(m.machines?.length ? { machines: m.machines } : {}),
       state: m.state,
       plan_revision: m.plan_revision ?? 0,
     },

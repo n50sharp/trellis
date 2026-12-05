@@ -238,7 +238,8 @@ export function startAvailability(mission, { sampleMode = false, judgement = nul
     case "planned":
       return { word, canStart: true, reason: "", hint: "The plan is ready." };
     case "running":
-      return { word, canStart: false, reason: "It is already running.", hint: "" };
+      // R113m: the owner can stop a running mission (every step on every machine; their attached tabs and opened apps stay)
+      return { word, canStart: false, reason: "It is already running.", hint: "", canContinue: false, canStop: true, continueHint: "" };
     case "blocked": {
       const block = mission.block;
       if (!block || block.kind === "approval") {

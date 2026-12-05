@@ -224,7 +224,7 @@ export class MissionProjection {
       const v = str(p, k);
       if (v !== undefined) row[k] = v;
     }
-    for (const k of ["success_criteria", "constraints", "interests", "sub_objectives"] as const) {
+    for (const k of ["success_criteria", "constraints", "interests", "sub_objectives", "machines"] as const) {
       const v = strList(p, k);
       if (v !== undefined) row[k] = v;
     }
@@ -296,7 +296,7 @@ export class MissionProjection {
       if (v !== undefined) f[k] = k === "name" ? v.trim().slice(0, 80) : v;
     }
     if (f.text !== undefined && f.text.trim() === "") throw new Reject("text must not be empty");
-    for (const k of ["success_criteria", "constraints", "interests", "sub_objectives"] as const) {
+    for (const k of ["success_criteria", "constraints", "interests", "sub_objectives", "machines"] as const) {
       const v = strList(p, k);
       if (v !== undefined) f[k] = v;
     }

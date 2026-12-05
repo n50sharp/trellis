@@ -74,7 +74,15 @@ export interface MissionChatOptions {
   agentName?: (task: ChatTask) => string | undefined;
   /** R45: steer a task running on the main machine (its own runner; the core cannot send to itself). */
   localSteer?: (p: { task_id: string; text: string; by: string }) => Promise<unknown>;
+  /**
+   * R113m: "stop mission" in chat. Ends every running step of the mission on every machine at once (the owner's attached tabs and
+   * opened apps stay) and returns the plain line to say back. Throws a plain E_CONFLICT when the mission is not running.
+   */
+  stopMission?: (mission_id: string, by: string) => Promise<{ said: string }>;
 }
+
+/** R113m: the owner asks to stop the whole mission ("stop mission", "please stop the mission now"). A bare "stop" is not it: it may mean one step. */
+export const STOP_MISSION_RE = /^\s*(?:please\s+)?(?:stop|end|cancel|abort)\s+(?:the\s+|this\s+|my\s+)?(?:whole\s+)?mission(?:\s+now)?\s*[.!]?\s*$/i;
 
 /** One agent the owner can talk to (R45): a task of the mission, on the main machine or a minion. */
 export interface ChatAgent {
@@ -256,6 +264,16 @@ export class MissionChat {
         }
       }
       const msg_id = await this.say(mission_id, by, text, to);
+      if (!to && STOP_MISSION_RE.test(text) && this.o.stopMission) {
+        let said: string;
+        try {
+          said = (await this.o.stopMission(mission_id, by)).said;
+        } catch (err) {
+          said = err instanceof Error && err.message ? err.message : "I could not stop the mission.";
+        }
+        await this.say(mission_id, "overlord", said);
+        return this.list(mission_id).find((m) => m.msg_id === msg_id)!;
+      }
       if (steer) await this.steerTask(steer, text, by);
       if (restart) {
         const created = await this.newTask(mission_id, `resume/${msg_id}`, restart.assignee, text, restart.app);

@@ -235,7 +235,7 @@ function makeOperateDom() {
   stopDialogBackdrop.hidden = true;
   const stopDialog = make("section", "stop-mission-dialog", "card confirm-dialog");
   const stopDialogMessage = make("p", "stop-mission-dialog-message");
-  stopDialogMessage.textContent = "Stop this mission? It ends as failed and its apps close.";
+  stopDialogMessage.textContent = "Stop this mission? Its steps end and you get its report. Your own tabs and apps stay open.";
   const stopDialogCancelBtn = make("button", "stop-mission-cancel-btn");
   const stopDialogConfirmBtn = make("button", "stop-mission-confirm-btn");
   stopDialog.append(stopDialogMessage, stopDialogCancelBtn, stopDialogConfirmBtn);
@@ -2761,7 +2761,7 @@ test("R87: approval block hides Continue/Stop; cap block shows plain line, Conti
   stopBtn.click();
   const backdrop = doc.getElementById("stop-mission-dialog-backdrop");
   assert.equal(backdrop.hidden, false, "Stop asks once in dialog");
-  assert.match(doc.getElementById("stop-mission-dialog-message").textContent, /Stop this mission\? It ends as failed and its apps close\./);
+  assert.match(doc.getElementById("stop-mission-dialog-message").textContent, /Stop this mission\? Its steps end and you get its report\. Your own tabs and apps stay open\./);
   doc.getElementById("stop-mission-cancel-btn").click();
   assert.equal(backdrop.hidden, true);
   assert.equal(calls.includes("stop"), false, "Cancel does not post /stop");

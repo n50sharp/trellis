@@ -360,6 +360,23 @@ test("pre-fills existing draft mission and Next moves on without saving a new mi
   assert.equal(navigated, "./team.html");
 });
 
+test("R113m: saving the setup of a mission pinned to a machine sends the pin back, so editing never drops the machine", async () => {
+  const { doc } = makeMissionSetupDom();
+  const { fetchFn, calls } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({
+      status: 200,
+      body: { missions: [{ mission_id: "mis_pin_1", state: "draft", objective: "Track aircraft", machines: ["effibit01"], apps: ["https://map.example.test"] }] },
+    }),
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "team" } }),
+    "PATCH /mission/api/missions/mis_pin_1": () => ({ status: 200, body: { mission: { mission_id: "mis_pin_1", state: "draft" } } }),
+  });
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), navigate: () => {} });
+  await api.ready;
+  doc.getElementById("field-objective").value = "Track aircraft, edited";
+  await api.handleNext();
+  assert.deepEqual(calls.filter((c) => c.method === "PATCH")[0].body.fields.machines, ["effibit01"]);
+});
+
 test("readSubObjectives/readRoles/readSystems handle NodeList-like querySelectorAll without .map", async () => {
   const { doc } = makeMissionSetupDom();
   const toNodeList = (arr) => ({

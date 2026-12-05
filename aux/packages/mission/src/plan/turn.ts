@@ -101,6 +101,16 @@ function abilityLines(ctx: PlanContext): string[] {
   return out;
 }
 
+/** R113m: the machines the owner picked, said to the planner (empty when none were picked). */
+function pinLines(ctx: PlanContext): string[] {
+  const picked = pinnedMinions(ctx);
+  if (picked.length === 0) return [];
+  const names = picked.map((n) => `minion:${n.node_id} (${n.name ?? n.node_id})`).join(", ");
+  return [
+    `The owner picked ${picked.length === 1 ? "this machine" : "these machines"} for the whole mission: ${names}. Give EVERY step to ${picked.length === 1 ? "it" : "one of them"} (assignee minion:<id>), even though the objective does not name ${picked.length === 1 ? "it" : "them"}. Do not use any other machine.`,
+  ];
+}
+
 export function planningPrompt(ctx: PlanContext): string {
   const m = ctx.mission;
   const lines = [
@@ -126,6 +136,7 @@ export function planningPrompt(ctx: PlanContext): string {
             `  minion:${n.node_id}${n.name ? ` name=${n.name}` : ""} capabilities=[${n.capabilities.join(", ")}] pane_apps=[${n.pane_apps.join(", ")}]`,
         )
       : ["  (none online; assign by capability:<c>)"]),
+    ...pinLines(ctx),
     ...abilityLines(ctx),
     ...(ctx.run && ctx.run > 1
       ? ["This mission ran before and is being run again. Prefer the working skills listed above: they were learned from the last run, so use one for every step it fits and keep the agent on the page for the steps no skill covers."]
@@ -318,6 +329,56 @@ export function desktopRefusal(app: AppRecord | undefined, assignee: string, ctx
   return null;
 }
 
+/** True when `want` (a machine name or node id, any letter case) is this minion. */
+function isMachine(n: MinionInfo, want: string): boolean {
+  const w = want.trim().toLowerCase();
+  return w !== "" && (n.node_id.toLowerCase() === w || (n.name ?? "").toLowerCase() === w);
+}
+
+/** R113m: the online machines among the ones the owner picked for the mission, in the order the owner picked them. */
+export function pinnedMinions(ctx: PlanContext): MinionInfo[] {
+  const out: MinionInfo[] = [];
+  for (const want of ctx.mission.machines ?? []) {
+    const n = ctx.minions.find((m) => isMachine(m, want));
+    if (n && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+/** R113m: the machines the owner picked that are not online now (as the owner wrote them). */
+export function pinnedOffline(ctx: PlanContext): string[] {
+  return (ctx.mission.machines ?? []).filter((want) => want.trim() !== "" && !ctx.minions.some((m) => isMachine(m, want)));
+}
+
+/**
+ * R113m: the owner picked the machine(s) in the mission's setup (or named them through the API). Every step goes there, whatever the
+ * planner chose and whether or not the objective names them: a step on a picked machine stays; any other goes to the first picked
+ * machine that can do it. A step none of them can do stays where it was and records a plan gap (the owner is asked in Agent Chat).
+ */
+export function applyPinnedMachines(
+  steps: PlanStep[],
+  ctx: PlanContext,
+): { steps: PlanStep[]; gaps: Array<{ step?: number; need: string }> } {
+  const picked = pinnedMinions(ctx);
+  if (picked.length === 0) return { steps, gaps: [] };
+  const gaps: Array<{ step?: number; need: string }> = [];
+  const out = steps.map((step) => {
+    if (picked.some((n) => step.assignee === `minion:${n.node_id}`)) {
+      // on a picked machine already: it must still be able to do the step
+      const own = picked.find((n) => step.assignee === `minion:${n.node_id}`)!;
+      if (!lackReason(own, step, ctx)) return step;
+    }
+    let reason: string | null = null;
+    for (const target of picked) {
+      reason = lackReason(target, step, ctx);
+      if (!reason) return { ...step, assignee: `minion:${target.node_id}` };
+    }
+    gaps.push({ step: step.step_no, need: reason ?? "no machine you picked can do this step" });
+    return step;
+  });
+  return { steps: out, gaps };
+}
+
 /** R48: online minions whose plain name appears in the objective or sub-objectives. */
 export function namedOnlineMinions(ctx: PlanContext): MinionInfo[] {
   const texts = [ctx.mission.objective, ...(ctx.mission.sub_objectives ?? [])].filter(Boolean);
@@ -354,6 +415,8 @@ export function applyNamedMachine(
   steps: PlanStep[],
   ctx: PlanContext,
 ): { steps: PlanStep[]; gaps: Array<{ step?: number; need: string }> } {
+  // R113m: the machines the owner picked win over a name in the text
+  if (pinnedMinions(ctx).length > 0) return applyPinnedMachines(steps, ctx);
   const named = namedOnlineMinions(ctx);
   if (named.length !== 1) return { steps, gaps: [] };
   const target = named[0]!;
@@ -418,6 +481,11 @@ export function plainPlanFailure(reason: string): string {
   }
   const nd = new RegExp(`step (\\d+): ${NO_DESKTOP}([^|]+?)\\s*(?:\\||$)`).exec(reason);
   if (nd) return `I could not plan this mission: step ${nd[1]}: ${nd[2]}`;
+  const off = /^pinned_offline: (.+)$/.exec(reason);
+  if (off) {
+    const names = off[1]!.split(", ");
+    return `I could not plan this mission: ${names.join(" and ")} ${names.length === 1 ? "is" : "are"} not online, and you picked ${names.length === 1 ? "it" : "them"} for this mission.`;
+  }
   if (/is not an online minion/.test(reason)) {
     return "I could not plan this mission: a step needs a machine that is not online.";
   }
@@ -475,6 +543,10 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
       await deps.missions.record("mission_updated", { mission_id, apps: addr, by: "overlord" });
       ctx = await missionPlan(deps, { mission_id });
     }
+  }
+  // R113m: a machine the owner picked that is not there: say so now, never plan the mission onto another machine
+  if ((ctx.mission.machines?.length ?? 0) > 0 && pinnedMinions(ctx).length === 0) {
+    return fail(deps, mission_id, `pinned_offline: ${pinnedOffline(ctx).join(", ")}`);
   }
   let prompt = planningPrompt(ctx);
   let error = "";

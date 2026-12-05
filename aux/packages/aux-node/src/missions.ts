@@ -706,6 +706,11 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       if (!local) throw new Error("this machine has no mission runner for its own tasks");
       await local.runner.steer(p as never);
     },
+    // R113m: "stop mission" in chat ends every running step on every machine (the same stop as the Operation page's Stop button)
+    stopMission: async (mission_id, by) => {
+      const r = await stopRunningMission(mission_id, by);
+      return { said: r.said };
+    },
   });
   const judge = new GoalJudge({ missions: missions as never, append });
   // Operations pages (spec 010 T121): machines and approvals, routed before the mission handlers.
@@ -872,6 +877,49 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
     await missions.archive({ mission_id, by: actor, reason: "cancelled by owner" });
   });
+  /** R113m: an attached tab of the owner's own browser (the add-on names its panes x-<n>-...): a mission's stop or archive never closes one. */
+  const isAttachedTabPane = (pane_id: string): boolean => /^x-\d+-/.test(pane_id);
+  /** R113m: a way to cancel each task of a mission once, on the machine that runs it (this machine's own runner, or a task.cancel over the fleet). */
+  const taskCanceller = async (reason: string) => {
+    const selfId = await getSelfId();
+    const isSelf = (node: string | null | undefined): boolean => !node || node === "overlord" || (selfId !== "" && node === selfId);
+    const cancelled = new Set<string>();
+    const cancelTask = async (taskId: string, node: string | null | undefined) => {
+      if (!node || cancelled.has(taskId)) return;
+      cancelled.add(taskId);
+      if (isSelf(node)) await local?.cancelTask(taskId).catch(onError);
+      else await port.call("fleet.send", { kind: "task.cancel", to: node, payload: { task_id: taskId, reason } }).catch(onError);
+    };
+    /** Every task of the mission that is not finished, on every machine. */
+    const cancelAll = async (missionId: string) => {
+      for (const t of taskStore.list({ mission_id: missionId })) {
+        if (t.state === "done" || t.state === "accepted" || t.state === "blocked") continue;
+        const activeRun = taskStore.runs(t.task_id).find((r) => r.state === "running" || r.state === "claimed");
+        const node = activeRun?.claimed_by ?? (t.assignee.startsWith("minion:") ? t.assignee.slice("minion:".length) : null);
+        await cancelTask(t.task_id, node);
+      }
+      for (const [col, cards] of Object.entries(projection.board(missionId).columns)) {
+        for (const card of cards) if (col !== "done" && card.minion) await cancelTask(card.task_id, card.minion);
+      }
+    };
+    return { isSelf, cancelTask, cancelAll };
+  };
+  /**
+   * R113m: the owner stops a RUNNING mission (chat "stop mission", the Operation page's Stop, POST /mission/api/<id>/stop). Every step that is
+   * not finished is cancelled on every machine at once; the mission ends failed with a "stopped by" reason, which ends it for the machines
+   * (D48: each closes only the windows THIS mission opened: the owner's attached tabs and opened apps stay) and makes the single end report
+   * (R112f) say it was stopped and what was done.
+   */
+  const stopRunningMission = async (missionId: string, actor: string): Promise<{ mission_id: string; state: "failed"; reason: string; said: string }> => {
+    const { mission } = missions.get({ mission_id: missionId });
+    if (mission.state !== "running") throw new MissionWebError("E_CONFLICT", "The mission is not running, so there is nothing to stop.");
+    const login = actor.replace(/^human:/, "") || "the owner";
+    const reason = stopReason(login, "the mission was stopped while it was running");
+    const { cancelAll } = await taskCanceller(reason);
+    await cancelAll(missionId);
+    await missions.transition({ mission_id: missionId, to: "failed", reason, by: actor });
+    return { mission_id: missionId, state: "failed", reason, said: "I stopped the mission on every machine. Your attached tabs and the apps you opened are still open. The end report says what was done." };
+  };
   const web: MissionWebService = {
     listMissions: (opts) => missions.list(opts?.includeArchived ? { includeArchived: true } : {}).missions.map((m) => withBlock(m as never)) as never,
     async createMission(input, actor) {
@@ -986,8 +1034,12 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     async stopMission(missionId, actor) {
       try {
         const { mission } = missions.get({ mission_id: missionId });
+        if (mission.state === "running") {
+          const r = await stopRunningMission(missionId, actor);
+          return { mission_id: r.mission_id, state: r.state as never, reason: r.reason };
+        }
         const block = blockFor(mission as never);
-        if (!block) throw new MissionWebError("E_CONFLICT", "This mission is not blocked: there is nothing to stop.");
+        if (!block) throw new MissionWebError("E_CONFLICT", "This mission is not running or blocked: there is nothing to stop.");
         if (block.kind === "approval") throw new MissionWebError("E_CONFLICT", APPROVAL_REFUSAL);
         const login = actor.replace(/^human:/, "") || "the owner";
         const reason = stopReason(login, block.text);
@@ -1003,34 +1055,16 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         const { mission } = missions.get({ mission_id: missionId });
         if (mission.state === "running") {
           const reason = `archived by ${by}`;
-          const selfId = await getSelfId();
-          const isSelf = (node: string | null | undefined): boolean => !node || node === "overlord" || (selfId !== "" && node === selfId);
-          const cancelledTasks = new Set<string>();
-          const cancelTask = async (taskId: string, node: string | null | undefined) => {
-            if (!node || cancelledTasks.has(taskId)) return;
-            cancelledTasks.add(taskId);
-            if (isSelf(node)) {
-              await local?.cancelTask(taskId).catch(onError);
-            } else {
-              await port.call("fleet.send", { kind: "task.cancel", to: node, payload: { task_id: taskId, reason } }).catch(onError);
-            }
-          };
-          const mTasks = taskStore.list({ mission_id: missionId });
-          for (const t of mTasks) {
-            if (t.state === "done" || t.state === "accepted" || t.state === "blocked") continue;
-            const activeRun = taskStore.runs(t.task_id).find((r) => r.state === "running" || r.state === "claimed");
-            const node = activeRun?.claimed_by ?? (t.assignee.startsWith("minion:") ? t.assignee.slice("minion:".length) : null);
-            await cancelTask(t.task_id, node);
-          }
+          const { isSelf, cancelAll } = await taskCanceller(reason);
+          await cancelAll(missionId);
           const board = projection.board(missionId);
           const closedPanes = new Set<string>();
-          for (const [col, cards] of Object.entries(board.columns)) {
+          for (const cards of Object.values(board.columns)) {
             for (const card of cards) {
-              if (col !== "done" && card.minion) {
-                await cancelTask(card.task_id, card.minion);
-              }
               if (!card.pane_id || closedPanes.has(card.pane_id)) continue;
               closedPanes.add(card.pane_id);
+              // R113m: a tab the owner attached is theirs: archiving never closes it (the mission's own windows close with the end push, D48)
+              if (isAttachedTabPane(card.pane_id)) continue;
               const minion = card.minion;
               if (isSelf(minion)) {
                 await ctx.localPanes?.close(card.pane_id, "mission_archived").catch(onError);
@@ -1391,7 +1425,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       void unwireTrust.missionEnded(ended).catch(onError);
       const reason = typeof p.reason === "string" ? p.reason : undefined;
       const state: "done" | "failed" | "stopped" =
-        ev.kind === "mission_archived" || (reason && /\b(archiv|stop|cancel)\b/i.test(reason))
+        ev.kind === "mission_archived" || (reason && (/\b(archiv|stop|cancel)\b/i.test(reason) || /^stopped by /i.test(reason)))
           ? "stopped"
           : p.to === "done"
             ? "done"

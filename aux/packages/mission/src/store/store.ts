@@ -59,6 +59,8 @@ export interface Mission {
   interests: string[];
   sub_objectives: string[];
   roles: MissionRole[];
+  /** R113m: the machines the owner picked (a machine's name or node id); every step of the plan goes to one of them. Empty: the planner chooses. */
+  machines: string[];
   state: MissionState;
   mode: TrustMode | null;
   sops: ModeSop[];
@@ -132,6 +134,7 @@ CREATE TABLE IF NOT EXISTS missions (
   interests TEXT NOT NULL DEFAULT '[]',
   sub_objectives TEXT NOT NULL DEFAULT '[]',
   roles TEXT NOT NULL DEFAULT '[]',
+  machines TEXT NOT NULL DEFAULT '[]',
   state TEXT NOT NULL CHECK (state IN (${STATE_CHECK})),
   mode TEXT,
   sops_json TEXT NOT NULL DEFAULT '[]',
@@ -202,6 +205,7 @@ function toMission(r: Row): Mission {
     interests: json(r.interests, []),
     sub_objectives: json(r.sub_objectives, []),
     roles: json(r.roles, []),
+    machines: json(r.machines, []),
     state: String(r.state) as MissionState,
     mode: (strOrNull(r.mode) as TrustMode | null),
     sops: json(r.sops_json, []),
@@ -264,6 +268,7 @@ export interface MissionEdit {
   interests?: string[];
   sub_objectives?: string[];
   roles?: MissionRole[];
+  machines?: string[];
   /** "" clears the note. */
   plan_error?: string;
   toDraft?: boolean;
@@ -283,6 +288,7 @@ export interface NewMissionRow {
   interests?: string[];
   sub_objectives?: string[];
   roles?: MissionRole[];
+  machines?: string[];
   created_by?: string;
   at: string;
 }
@@ -314,6 +320,7 @@ export class MissionStore {
       ["plan_error", "TEXT"],
       ["sub_objectives", "TEXT NOT NULL DEFAULT '[]'"],
       ["roles", "TEXT NOT NULL DEFAULT '[]'"],
+      ["machines", "TEXT NOT NULL DEFAULT '[]'"],
       ["mode", "TEXT"],
       ["sops_json", "TEXT NOT NULL DEFAULT '[]'"],
       ["mode_by", "TEXT"],
@@ -422,7 +429,7 @@ export class MissionStore {
   insertMission(m: NewMissionRow): void {
     this.stmt(
       `INSERT INTO missions(mission_id, text, name, objective, success_criteria, scope, area_asset, apps, time_window, constraints,
-         interests, sub_objectives, roles, state, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`,
+         interests, sub_objectives, roles, machines, state, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`,
     ).run(
       m.mission_id,
       m.text,
@@ -437,6 +444,7 @@ export class MissionStore {
       JSON.stringify(m.interests ?? []),
       JSON.stringify(m.sub_objectives ?? []),
       JSON.stringify(m.roles ?? []),
+      JSON.stringify(m.machines ?? []),
       m.created_by ?? null,
       m.at,
       m.at,
@@ -462,7 +470,7 @@ export class MissionStore {
     if (f.name !== undefined) put("name", f.name === "" ? null : f.name);
     if (f.objective !== undefined) put("objective", f.objective);
     if (f.scope !== undefined) put("scope", f.scope);
-    for (const k of ["success_criteria", "apps", "constraints", "interests", "sub_objectives", "roles"] as const) {
+    for (const k of ["success_criteria", "apps", "constraints", "interests", "sub_objectives", "roles", "machines"] as const) {
       if (f[k] !== undefined) put(k, JSON.stringify(f[k]));
     }
     if (f.time_window !== undefined) put("time_window", f.time_window ? JSON.stringify(f.time_window) : null);

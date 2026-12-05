@@ -131,6 +131,9 @@ export function mountMissionSetup({
     btnAddRole: doc.getElementById("btn-add-role"),
     systemsList: doc.getElementById("systems-list"),
     btnAddSystem: doc.getElementById("btn-add-system"),
+    // R113m: the machines the mission is pinned to (the page may leave this list out: the mission then keeps the machines it has)
+    machinesList: doc.getElementById("machines-list"),
+    btnAddMachine: doc.getElementById("btn-add-machine"),
     fieldAreaAsset: doc.getElementById("field-area-asset"),
     fieldScope: doc.getElementById("field-scope"),
     fieldWindowFrom: doc.getElementById("field-window-from"),
@@ -167,6 +170,8 @@ export function mountMissionSetup({
     draftCriteria: [],
     draftConstraints: [],
     draftInterests: [],
+    /** R113m: the machines the open mission is pinned to; kept and sent back when the page has no machines list to edit them in. */
+    machines: [],
   };
   const pageLoader = createPageLoader(doc);
 
@@ -292,6 +297,18 @@ export function mountMissionSetup({
     el.systemsList.appendChild(row);
   }
 
+  function addMachineRow(value = "") {
+    if (!el.machinesList) return;
+    const row = makeEl(doc, "div", "dyn-row");
+    const input = makeEl(doc, "input", "row-grow machine-input");
+    input.type = "text";
+    input.placeholder = "Machine name (every step goes there)";
+    input.value = value ?? "";
+    const rm = createRemoveButton(() => row.remove(), "Remove machine");
+    row.append(input, rm);
+    el.machinesList.appendChild(row);
+  }
+
   function renderMoreDetailLists() {
     renderChipList(doc, el.criteriaList, state.draftCriteria, (idx) => {
       state.draftCriteria.splice(idx, 1);
@@ -329,6 +346,22 @@ export function mountMissionSetup({
     return Array.from(el.systemsList.querySelectorAll(".system-input"))
       .map((input) => (input.value ?? "").trim())
       .filter(Boolean);
+  }
+
+  /** R113m: the machines the owner picked, as written in the list, else the ones the open mission already has. */
+  function readMachines() {
+    if (!el.machinesList) return [...state.machines];
+    return Array.from(el.machinesList.querySelectorAll(".machine-input"))
+      .map((input) => (input.value ?? "").trim())
+      .filter(Boolean);
+  }
+
+  function setMachines(items) {
+    state.machines = Array.isArray(items) ? items.filter((x) => typeof x === "string" && x.trim() !== "") : [];
+    if (!el.machinesList) return;
+    el.machinesList.textContent = "";
+    const list = state.machines.length > 0 ? state.machines : [""];
+    for (const item of list) addMachineRow(String(item ?? ""));
   }
 
   function getForm() {
@@ -381,6 +414,9 @@ export function mountMissionSetup({
     if ("systems" in patch && Array.isArray(patch.systems)) {
       setSystems(patch.systems);
     }
+    if ("machines" in patch && Array.isArray(patch.machines)) {
+      setMachines(patch.machines);
+    }
   }
 
   function buildCreatePayload() {
@@ -395,6 +431,8 @@ export function mountMissionSetup({
       roles: readRoles(),
       systems: readSystems(),
     };
+    const machines = readMachines();
+    if (machines.length > 0) fields.machines = machines;
 
     const areaAsset = (el.fieldAreaAsset?.value ?? "").trim();
     const scope = (el.fieldScope?.value ?? "").trim();
@@ -438,6 +476,8 @@ export function mountMissionSetup({
         sub_objectives: readSubObjectives(),
         roles: readRoles(),
         systems: readSystems(),
+        // R113m: sent whenever the page can edit the pin or the mission has one (an emptied list unpins); otherwise left out
+        ...(el.machinesList || state.machines.length > 0 ? { machines: readMachines() } : {}),
         scope: (el.fieldScope?.value ?? "").trim(),
         time_window:
           winFrom || winTo || winTz
@@ -462,6 +502,7 @@ export function mountMissionSetup({
         ? mission.apps.map(systemLabelFromApp).filter(Boolean)
         : [];
     setSystems(systems);
+    setMachines(mission.machines);
 
     if (el.fieldAreaAsset) el.fieldAreaAsset.value = mission.area_asset || "";
     if (el.fieldScope) el.fieldScope.value = mission.scope || "";
@@ -682,6 +723,7 @@ export function mountMissionSetup({
   el.btnAddSubObjective?.addEventListener("click", () => addSubObjectiveRow());
   el.btnAddRole?.addEventListener("click", () => addRoleRow());
   el.btnAddSystem?.addEventListener("click", () => addSystemRow());
+  el.btnAddMachine?.addEventListener("click", () => addMachineRow());
   el.btnAddCriterion?.addEventListener("click", () =>
     addStringDraftItem(el.criteriaInput, state.draftCriteria, renderMoreDetailLists),
   );
