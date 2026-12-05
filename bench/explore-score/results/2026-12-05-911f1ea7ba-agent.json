@@ -1,0 +1,839 @@
+{
+ "covers": 16,
+ "of": 44,
+ "working": 7,
+ "duplicates": 4,
+ "duplicateExtras": 5,
+ "misfiled": 0,
+ "skills": 31,
+ "duplicateGroups": [
+  {
+   "ability": "C6",
+   "name": "Show live flights",
+   "skills": [
+    "Turn Live Flights on",
+    "Use Voice control — activate to toggle voice; hold Space to speak"
+   ]
+  },
+  {
+   "ability": "C19",
+   "name": "Weather",
+   "skills": [
+    "Get cyclones",
+    "Use Jump to Audio"
+   ]
+  },
+  {
+   "ability": "C22",
+   "name": "Infrastructure: datacenters, dams, cables, bases",
+   "skills": [
+    "Find submarine cables",
+    "On outline event",
+    "Turn Data Centers on"
+   ]
+  },
+  {
+   "ability": "C23",
+   "name": "City movement: buses, trains, bike share, traffic",
+   "skills": [
+    "Turn Transit on",
+    "Use UTILITIES"
+   ]
+  }
+ ],
+ "misfiledSkills": [],
+ "unmatched": [
+  "Add vertex",
+  "Get bhote koshi flood",
+  "Get traffic flow",
+  "God's Eye View",
+  "Notify map event",
+  "Show in gods eye view",
+  "Turn Local ADS-B on",
+  "Use Data attribution",
+  "Use Language: English",
+  "Use Project keys: POWER UP · 12 KEYS WAITING"
+ ],
+ "placements": [
+  {
+   "skill": "Add vertex",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 4
+  },
+  {
+   "skill": "Change the map setting",
+   "ability": "C44",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 3
+  },
+  {
+   "skill": "Find cctv cameras",
+   "ability": "C20",
+   "also": null,
+   "score": 1,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Find submarine cables",
+   "ability": "C22",
+   "also": null,
+   "score": 2,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 3
+  },
+  {
+   "skill": "Get bhote koshi flood",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Get cyclones",
+   "ability": "C19",
+   "also": null,
+   "score": 2,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 0
+  },
+  {
+   "skill": "Get earthquakes",
+   "ability": "C17",
+   "also": null,
+   "score": 2,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 0
+  },
+  {
+   "skill": "Get traffic flow",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Get vessel track",
+   "ability": "C8",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "God's Eye View",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 4
+  },
+  {
+   "skill": "Notify map event",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "On outline event",
+   "ability": "C22",
+   "also": null,
+   "score": 2,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  },
+  {
+   "skill": "Satellites overhead",
+   "ability": "C4",
+   "also": null,
+   "score": 1,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  },
+  {
+   "skill": "Show in gods eye view",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Turn Data Centers on",
+   "ability": "C22",
+   "also": null,
+   "score": 2,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 3
+  },
+  {
+   "skill": "Turn Live Flights on",
+   "ability": "C6",
+   "also": null,
+   "score": 3,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  },
+  {
+   "skill": "Turn Local ADS-B on",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  },
+  {
+   "skill": "Turn Transit on",
+   "ability": "C23",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  },
+  {
+   "skill": "Use AUTHORING",
+   "ability": "C37",
+   "also": null,
+   "score": 2,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use CONTEXT",
+   "ability": "C29",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use Data attribution",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use Jump to Audio",
+   "ability": "C19",
+   "also": null,
+   "score": 2,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  },
+  {
+   "skill": "Use Jump to Wildlife",
+   "ability": "C18",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  },
+  {
+   "skill": "Use Language: English",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use Open AI chat",
+   "ability": "C1",
+   "also": null,
+   "score": 3,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use Project keys: POWER UP · 12 KEYS WAITING",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use STORIES",
+   "ability": "C36",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use STREET LEVEL",
+   "ability": "C27",
+   "also": null,
+   "score": 2,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use UTILITIES",
+   "ability": "C23",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use VISUAL",
+   "ability": "C38",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use Voice control — activate to toggle voice; hold Space to speak",
+   "ability": "C6",
+   "also": null,
+   "score": 1,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  }
+ ],
+ "abilities": [
+  {
+   "id": "C1",
+   "name": "Go to a place",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Use Open AI chat"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C2",
+   "name": "Zoom in or out, back to the whole globe",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C3",
+   "name": "Turn, tilt and orbit the camera",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C4",
+   "name": "Frame the aircraft, ships or satellites nearby",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Satellites overhead"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C5",
+   "name": "Go back in time and replay",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C6",
+   "name": "Show live flights",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Turn Live Flights on",
+    "Use Voice control — activate to toggle voice; hold Space to speak"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C7",
+   "name": "Show only some flights",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C8",
+   "name": "Find and follow one aircraft",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Get vessel track"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C9",
+   "name": "List and count aircraft in an area",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C10",
+   "name": "Aircraft details: type, registration, from and to",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C11",
+   "name": "An aircraft's recent path",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C12",
+   "name": "Ride in the cockpit",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C13",
+   "name": "Military flights and the military picture",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C14",
+   "name": "Live ships (AIS)",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C15",
+   "name": "Satellites",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C16",
+   "name": "Space missions and launches",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C17",
+   "name": "Earthquakes in the last 24 hours",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Get earthquakes"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C18",
+   "name": "Wildfires and fire outlines",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Use Jump to Wildlife"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C19",
+   "name": "Weather",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Get cyclones",
+    "Use Jump to Audio"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C20",
+   "name": "Public cameras (CCTV)",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Find cctv cameras"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C21",
+   "name": "Licence-plate reader camera locations",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C22",
+   "name": "Infrastructure: datacenters, dams, cables, bases",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Find submarine cables",
+    "On outline event",
+    "Turn Data Centers on"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C23",
+   "name": "City movement: buses, trains, bike share, traffic",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Turn Transit on",
+    "Use UTILITIES"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C24",
+   "name": "Radio: world internet radio, your own receiver",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C25",
+   "name": "Other layers",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C26",
+   "name": "Recent satellite pictures of an area",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C27",
+   "name": "Street-level photos",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Use STREET LEVEL"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C28",
+   "name": "Search places and kinds of places",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C29",
+   "name": "What is in view, or what is this",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Use CONTEXT"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C30",
+   "name": "Ask counting and ranking questions",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C31",
+   "name": "Nearby things around a selected item",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C32",
+   "name": "A short brief on an area",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C33",
+   "name": "Directions and routes",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C34",
+   "name": "Draw and mark on the map",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C35",
+   "name": "Bring in your own map files",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C36",
+   "name": "Watch stories and saved scenes",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Use STORIES"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C37",
+   "name": "Make scenes and stories",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Use AUTHORING"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C38",
+   "name": "Visual style and overlays",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Use VISUAL"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C39",
+   "name": "Map source",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C40",
+   "name": "Data Library: add more sources",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C41",
+   "name": "Share or open an exact view",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C42",
+   "name": "Talk or type to the app's own agent",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C43",
+   "name": "Outside-agent tools (MCP)",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C44",
+   "name": "First launch and settings",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Change the map setting"
+   ],
+   "alsoSkills": []
+  }
+ ],
+ "missed": [
+  "C2",
+  "C3",
+  "C5",
+  "C7",
+  "C9",
+  "C10",
+  "C11",
+  "C12",
+  "C13",
+  "C14",
+  "C15",
+  "C16",
+  "C21",
+  "C24",
+  "C25",
+  "C26",
+  "C28",
+  "C30",
+  "C31",
+  "C32",
+  "C33",
+  "C34",
+  "C35",
+  "C39",
+  "C40",
+  "C41",
+  "C42",
+  "C43"
+ ],
+ "line": "covers 16 of 44, 7 working, 4 duplicates, 0 misfiled",
+ "run": {
+  "url": "http://127.0.0.1:42003/",
+  "minutes": 15,
+  "commit": "911f1ea7ba",
+  "label": "",
+  "mode": "agent",
+  "settingsChanged": [
+   "local storage: godsEyeView.v6.panelCollapsed.pp-toggles",
+   "local storage: gev:layer-state:v2",
+   "local storage: godsEyeView.v6.panelCollapsed.scene-panel",
+   "local storage: godsEyeView.v6.panelCollapsed.street-level-panel",
+   "local storage: gev-realtime-errors",
+   "local storage: godsEyeView.v6.panelCollapsed.cctv-panel",
+   "local storage: godsEyeView.v6.panelCollapsed.global-context-panel",
+   "local storage: gevStoriesPopSeen",
+   "local storage: godsEyeView.v6.panelCollapsed.utilities-panel",
+   "local storage: godsEyeView.v6.panelCollapsed.data-panel",
+   "session storage: gev:first-run-mission-session:v1"
+  ],
+  "agent": {
+   "provider": "nous",
+   "model": "deepseek/deepseek-v4-flash-0731",
+   "api": "openai-completions",
+   "tokens": {
+    "input": 32030,
+    "output": 4127,
+    "cacheRead": 390677,
+    "cacheWrite": 0,
+    "total": 426834,
+    "cap": 400000,
+    "capHit": true
+   },
+   "turns": 1,
+   "modelCalls": 27,
+   "toolCalls": 26,
+   "byTool": {
+    "pane_snapshot": 5,
+    "pane_act": 20,
+    "app_learn": 1
+   },
+   "modelErrors": 0,
+   "steps": 19
+  },
+  "closing": "I stopped looking around myself: the run's token limit (400000) is used.\n\nExploring God's Eye View is finished. I saved 31 skills to Learned skills: \"God's Eye View: Get earthquakes\" (9 steps, working), \"God's Eye View: God's Eye View\" (4 steps, not working yet: I could not see Live Flights: ON on the page at the end, so I cannot confirm it.), \"God's Eye View: Get vessel track\" (1 step, not working yet: I ran every step but never saw that \"Get vessel track\" answers with data that has configured), \"God's Eye View: Satellites overhead\" (2 steps, working), \"God's Eye View: Find cctv cameras\" (1 step, working), \"God's Eye View: Get traffic flow\" (1 step, not working yet: I ran every step but never saw that \"Get traffic flow\" answers with data that has configured), \"God's Eye View: Find submarine cables\" (3 steps, not working yet: Step 3: I clicked Submarine Cables: OFF, but the page still shows it as it was, not Submarine Cables: ON. The page shows: button \"Clear selected data layers\", button \"Copy share link\", button \"Tilt map to oblique view\", button \"Reset map to north up. Current heading 0 degrees\", button \"Reset to full), \"God's Eye View: Get bhote koshi flood\" (1 step, not working yet: I ran every step but never saw that \"Get bhote koshi flood\" answers with data that has configured), \"God's Eye View: Get cyclones\" (0 steps, working), \"God's Eye View: Show in gods eye view\" (1 step, working), \"God's Eye View: On outline event\" (2 steps, working), \"God's Eye View: Add vertex\" (4 steps, not working yet: Step 2: Jump to Events not found on the page, so I stopped here and clicked nothing. The page shows: button \"Clear selected data layers\", button \"Copy share link\", button \"Tilt map to oblique view\", button \"Reset map to north up. Current heading 0 degrees\", button \"Reset to full globe view\", button ), \"God's Eye View: Notify map event\" (1 step, working), \"God's Eye View: Change the map setting\" (3 steps, not working yet: Step 3: I clicked S2 GhostMaps: OFF, but the page still shows it as it was, not S2 GhostMaps: ON. The page shows: button \"Clear selected data layers\", button \"Copy share link\", button \"Tilt map to oblique view\", button \"Reset map to north up. Current heading 0 degrees\", button \"Reset to full globe v), \"God's Eye View: Use Project keys: POWER UP · 12 KEYS WAITING\" (1 step, working), \"God's Eye View: Use Voice control — activate to toggle voice; hold Space to speak\" (1 step, working), \"God's Eye View: Use Open AI chat\" (1 step, working), \"God's Eye View: Use Language: English\" (1 step, working), \"God's Eye View: Use STORIES\" (1 step, not working yet: I ran every step but never saw that \"Share\" shows on the page), \"God's Eye View: Use Data attribution\" (1 step, untested: the time was up), \"God's Eye View: Use UTILITIES\" (1 step, untested: the time was up), \"God's Eye View: Use AUTHORING\" (1 step, untested: the time was up), \"God's Eye View: Use VISUAL\" (1 step, untested: the time was up), \"God's Eye View: Use CONTEXT\" (1 step, untested: the time was up), \"God's Eye View: Use STREET LEVEL\" (1 step, untested: the time was up), \"God's Eye View: Turn Live Flights on\" (2 steps, untested: the time was up), \"God's Eye View: Turn Local ADS-B on\" (2 steps, untested: the time was up), \"God's Eye View: Turn Transit on\" (2 steps, untested: the time was up), \"God's Eye View: Use Jump to Wildlife\" (2 steps, untested: the time was up), \"God's Eye View: Use Jump to Audio\" (2 steps, untested: the time was up), \"God's Eye View: Turn Data Centers on\" (3 steps, untested: the time was up). You can keep or delete each one in Watch/Learn's Learned skills list.\n\nI updated one skill I already had (same objective, so no copy): Get earthquakes.\n\n2 skills use the app's own tools instead of clicks: Get earthquakes, Get cyclones. Skills that only look run without asking.\n\nThe time was up before 143 features: Dams: OFF, Ski Pistes: OFF, Space Missions (30d): OFF, Earthquakes (24h): OFF, Fire Perimeters: OFF, GNSS Integrity: OFF, Shipwrecks: OFF, News: OFF, Earthquakes (24h): ENABLING, Zoom to M4.6 · 55 km NNE of Tocopilla, Chile, Zoom to M4.7 · 40 km SSE of San Mateo del Mar, Mexico, Zoom to M4.5 · 23 km W of Palora, Ecuador, Zoom to M4.5 · 131 km S of Severo-Kuril’sk, Russia, NOMINAL+, HIGH, Zoom to M3.3 · 62 km NNE of Punta Cana, Dominican Repu…, Live Flights: ENABLING, Satellites: ENABLING, Play, Play speed, Live, STATIONS, IMAGING, TELECOM, STARLINK, PROBES, DEBRIS, Collapse CCTV, NEAREST, PREV, CCTV camera, FOCUS, COVERAGE ON, AUTO HOP OFF, PROJECTION ON, ADJUST, HDG --, FOV --, RANGE --, HGT --, ΔN --, ΔE --, Mapped ALPR Cameras: OFF, Mapped Installations: OFF, Prohibited & Restricted Airspace: OFF, Return map to straight-down view, Active Fires: OFF. Needs FIRMS_MAP_KEY — add it in Provider Settings, What's here? ANDERSON, UNITED STATES, Turn on Live Flights here LAYER, Turn on Live AIS Vessels here LAYER, Wildlife Sightings: OFF, Air quality: OFF, Wind: OFF, Close key setup, USE CHATGPT OAUTH, Close voice panel, DISMISS, Settings, Dock to the right, Minimize panel, Fly to Tokyo, Show live flights, Reset to globe view, Add attachment, Close chat, Search languages, English EN, Deutsch DE, Español ES, Français FR, Italiano IT, Português (Brasil) PT, Svenska SV, Русский RU, Українська UK, Share, BACK TO GEV, Back to the globe, GLOBE, Preview Nepal Flood Incident, Preview Global Flights Radar, Sort stories, Filters, STORY 5:19 Play Nepal Flood Incident Nepal Flood Incident GEV · GEV scene, Floods, Earthquakes, Flights, Space, Infrastructure, Play Nepal Flood Incident, Play Global Flights Radar, Close data attribution, Collapse UTILITIES, Directions: OFF, OSM Places: OFF, Draw, Import, Scene, NEW SCENE, + CAPTURE SHOT, UPDATE SHOT, STOP, Collapse AUTHORING, Wildfires, Storms, Maritime, Conflict, Climate, Global Incident Context, Move up, Move down, DEL, Nepal-Focused Globe Rotation, Bhote Koshi Regional Approach, Bhote Koshi Nearby Cities, Bhote Koshi Incident Corridor, Collapse VISUAL, ◎ HUD, Detection overlay: dense, Normal 1, CRT 2, NVG 3, FLIR 4, Anime 5, Noir 6, HUD layout, Sonar contact scanner, Bing Aerial unavailable: Needs CESIUM_ION_TOKEN — add it in Provider Settings, Bing Labels unavailable: Needs CESIUM_ION_TOKEN — add it in Provider Settings, Esri Satellite, OSM, Search in Context, Expand Context to a full-height column, Collapse CONTEXT, CONTACTS, Expand Radio section, Off LIVE FLIGHTS, Off LIVE AIS VESSELS, Off SATELLITES, Off EARTHQUAKES (24H), OFF, Collapse STREET LEVEL, MAPILLARY. I skipped Get active fires (pressing it changed nothing I could record), Get recent launches (pressing it changed nothing I could record), Aircraft in area (pressing it changed nothing I could record), Find aircraft (pressing it changed nothing I could record), Get aircraft track (pressing it changed nothing I could record), Get aircraft info (pressing it changed nothing I could record), Vessels in area (I could not find it again on the page after opening DATA LAYERS), Find vessel (I found no control on the screen that reaches it, and no way to ask the app for it directly), Next satellite pass (I could not find it again on the page), Get cctv snapshot (pressing it changed nothing I could record), Find alpr cameras (I could not find it again on the page after opening DATA LAYERS), Get weather map (pressing it changed nothing I could record), Get recent imagery (pressing it changed nothing I could record), Find infrastructure (I could not find it again on the page after opening DATA LAYERS), Get fire perimeters (pressing it changed nothing I could record), Get terrain height (I called it read-only and nothing came back), Find military installations (I called it read-only and nothing came back), Get map features (pressing it changed nothing I could record), Situation brief (I found no control on the screen that reaches it, and no way to ask the app for it directly), Military awareness (I called it read-only and nothing came back), Panel request (click failed (ambiguous_target)), Writer (\"Writer\" is too vague to be an objective: say what it does), Buffer writer (it would change something, so it needs your approval, and I found no safe control on the screen for it), Reader (\"Reader\" is too vague to be an objective: say what it does), Buffer reader (it would change something, so it needs your approval, and I found no safe control on the screen for it), Configure (\"Configure\" is too vague to be an objective: say what it does), Get diagnostics (I found no control on the screen that reaches it, and no way to ask the app for it directly), Annotate (\"Annotate\" is too vague to be an objective: say what it does), Clear (\"Clear\" is too vague to be an objective: say what it does), Remove (\"Remove\" is too vague to be an objective: say what it does), Set hidden (it would change something, so it needs your approval, and I found no safe control on the screen for it), Restyle (\"Restyle\" is too vague to be an objective: say what it does), Frame (\"Frame\" is too vague to be an objective: say what it does), On change (\"On change\" is too vague to be an objective: say what it does), Destroy (\"Destroy\" is too vague to be an objective: say what it does), Fade out all (I could not open Jump to Events again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Count (\"Count\" is too vague to be an objective: say what it does), Generation (\"Generation\" is too vague to be an objective: say what it does), List (\"List\" is too vague to be an objective: say what it does), Demo (\"Demo\" is too vague to be an objective: say what it does), Tour (\"Tour\" is too vague to be an objective: say what it does), Set active (I could not open NEXT again to reach it (click failed (action_disabled))), Set shape (it would change something, so it needs your approval, and I found no safe control on the screen for it), Marks (\"Marks\" is too vague to be an objective: say what it does), Set color (it would change something, so it needs your approval, and I found no safe control on the screen for it), Fly to mark (I could not open Jump to Events again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Run mark action (it would change something, so it needs your approval, and I found no safe control on the screen for it), Finish (\"Finish\" is too vague to be an objective: say what it does), Cancel (\"Cancel\" is too vague to be an objective: say what it does), Clear all (it would change something, so it needs your approval, and I found no safe control on the screen for it), Diagnostics (\"Diagnostics\" is too vague to be an objective: say what it does), When settled (it would change something, so it needs your approval, and I found no safe control on the screen for it), Import files (it would change something, so it needs your approval, and I found no safe control on the screen for it), Set visible (it would change something, so it needs your approval, and I found no safe control on the screen for it), Fly to (\"Fly to\" is too vague to be an objective: say what it does), Drawn (\"Drawn\" is too vague to be an objective: say what it does), Build share link (click denied (no approval handler)), Get render governor diagnostics (I found no control on the screen that reaches it, and no way to ask the app for it directly), Request render (it would change something, so it needs your approval, and I found no safe control on the screen for it), Runner (\"Runner\" is too vague to be an objective: say what it does), Start (\"Start\" is too vague to be an objective: say what it does), Stop (\"Stop\" is too vague to be an objective: say what it does), Is active (I could not open Jump to Events again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Send text command (it would change something, so it needs your approval, and I found no safe control on the screen for it), Send text (it would change something, so it needs your approval, and I found no safe control on the screen for it), Change the v setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the lat setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the lon setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the alt setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the heading setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the pitch setting (I could not find it again on the page after opening CCTV), Change the roll setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the style setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the bloom setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the sharpen setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the bi setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the bv setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the si setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the hud setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the hv setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the dm setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the dd setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the da setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the kf setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the ko setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the cr setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the sc setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the scf setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the l setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the lo setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the ui setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the direct setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Remembered setting \"godsEyeView.sceneProject.v2\" (it is a setting the page remembers, not an ability on its own), Remembered setting \"godsEyeView.sceneProject.checkpoint.v1\" (it is a setting the page remembers, not an ability on its own), Remembered setting \"godsEyeView.v8.layoutResetNotified\" (it is a setting the page remembers, not an ability on its own), Remembered setting \"gev:library:v1\" (it is a setting the page remembers, not an ability on its own), Reset to full globe view (click denied (no approval handler)), Back to live at the starting view (pressing it changed nothing I could confirm on the page), SKIP · ESC (I could not find it again on the page), Don't show this again (I could not find it again on the page), DATA LAYERS (pressing it changed nothing I could confirm on the page), BACK (I could not open NEXT again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), SPACE MISSIONS Launches, spacecraft and orbital context (I could not open NEXT again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), EXPLORE MANUALLY Begin with a clean globe (I could not open NEXT again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), ENTER GOD MODE (I could not open NEXT again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), BROWSE STORIES (I could not open NEXT again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), NOT NOW (I could not open NEXT again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Search layers (pressing it changed nothing I could confirm on the page), Filter layers (I could not find it again on the page after opening DATA LAYERS), Collapse DATA LAYERS (pressing it changed nothing I could confirm on the page), Military Flights: OFF (I could not find it again on the page after opening DATA LAYERS), Street Traffic: OFF (I could not find it again on the page after opening DATA LAYERS), Rail: OFF (I could not find it again on the page after opening DATA LAYERS), Bike Share: OFF (click denied (no approval handler)), Jump to Movement (I could not find it again on the page after opening DATA LAYERS), Jump to Weather (I could not find it again on the page after opening DATA LAYERS), BROWSE DATA LIBRARY (I could not find it again on the page after opening DATA LAYERS), the app's start view (at the end it no longer shows NEXT, SKIP · ESC, Don't show this again: something I pressed may have changed the app (for example its language or layout); please check it). Ask me to explore again to cover them.\n\nI ran each skill once to test it: 11 working, 8 not working yet, 12 untested. Not working yet: \"God's Eye View: God's Eye View\": I could not see Live Flights: ON on the page at the end, so I cannot confirm it.; \"God's Eye View: Get vessel track\": I ran every step but never saw that \"Get vessel track\" answers with data that has configured; \"God's Eye View: Get traffic flow\": I ran every step but never saw that \"Get traffic flow\" answers with data that has configured; \"God's Eye View: Find submarine cables\": Step 3: I clicked Submarine Cables: OFF, but the page still shows it as it was, not Submarine Cables: ON. The page shows: button \"Clear selected data layers\", button \"Copy share link\", button \"Tilt map to oblique view\", button \"Reset map to north up. Current heading 0 degrees\", button \"Reset to full; \"God's Eye View: Get bhote koshi flood\": I ran every step but never saw that \"Get bhote koshi flood\" answers with data that has configured; \"God's Eye View: Add vertex\": Step 2: Jump to Events not found on the page, so I stopped here and clicked nothing. The page shows: button \"Clear selected data layers\", button \"Copy share link\", button \"Tilt map to oblique view\", button \"Reset map to north up. Current heading 0 degrees\", button \"Reset to full globe view\", button ; \"God's Eye View: Change the map setting\": Step 3: I clicked S2 GhostMaps: OFF, but the page still shows it as it was, not S2 GhostMaps: ON. The page shows: button \"Clear selected data layers\", button \"Copy share link\", button \"Tilt map to oblique view\", button \"Reset map to north up. Current heading 0 degrees\", button \"Reset to full globe v; \"God's Eye View: Use STORIES\": I ran every step but never saw that \"Share\" shows on the page. I only use the working ones without asking.\n\nCoverage:\n- Get earthquakes — covered\n- Get cyclones — covered\n- Satellites overhead — covered\n- Find cctv cameras — covered\n- Show in gods eye view — covered\n- On outline event — covered\n- Notify map event — covered\n- Get vessel track — failed: I ran every step but never saw that \"Get vessel track\" answers with data that has configured\n- Get traffic flow — failed: I ran every step but never saw that \"Get traffic flow\" answers with data that has configured\n- Get bhote koshi flood — failed: I ran every step but never saw that \"Get bhote koshi flood\" answers with data that has configured\n- Find submarine cables — failed: Step 3: I clicked Submarine Cables: OFF, but the page still shows it as it was, not Submarine Cables: ON. The page shows: button \"Clear selected data layers\", button \"Copy share link\", button \"Tilt map to oblique view\", button \"Reset map to north up. Current heading 0 degrees\", button \"Reset to full\n- The \"map\" setting in the address — failed: Step 3: I clicked S2 GhostMaps: OFF, but the page still shows it as it was, not S2 GhostMaps: ON. The page shows: button \"Clear selected data layers\", button \"Copy share link\", button \"Tilt map to oblique view\", button \"Reset map to north up. Current heading 0 degrees\", button \"Reset to full globe v\n- Get active fires — failed: pressing it changed nothing I could record\n- Get recent launches — failed: pressing it changed nothing I could record\n- Aircraft in area — failed: pressing it changed nothing I could record\n- Find aircraft — failed: pressing it changed nothing I could record\n- Get aircraft track — failed: pressing it changed nothing I could record\n- Get aircraft info — failed: pressing it changed nothing I could record\n- Vessels in area — failed: I could not find it again on the page after opening DATA LAYERS\n- Find vessel — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- Next satellite pass — failed: I could not find it again on the page\n- Get cctv snapshot — failed: pressing it changed nothing I could record\n- Find alpr cameras — failed: I could not find it again on the page after opening DATA LAYERS\n- Get weather map — failed: pressing it changed nothing I could record\n- Get recent imagery — failed: pressing it changed nothing I could record\n- Find infrastructure — failed: I could not find it again on the page after opening DATA LAYERS\n- Get fire perimeters — failed: pressing it changed nothing I could record\n- Get terrain height — failed: I called it read-only and nothing came back\n- Find military installations — failed: I called it read-only and nothing came back\n- Get map features — failed: pressing it changed nothing I could record\n- Situation brief — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- Military awareness — failed: I called it read-only and nothing came back\n- Panel request — failed: click failed (ambiguous_target)\n- Get diagnostics — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- Count — failed: \"Count\" is too vague to be an objective: say what it does\n- List — failed: \"List\" is too vague to be an objective: say what it does\n- Get render governor diagnostics — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- Is active — failed: I could not open Jump to Events again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)\n- The \"v\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"lat\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"lon\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"alt\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"heading\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"pitch\" setting in the address — failed: I could not find it again on the page after opening CCTV\n- The \"roll\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"style\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"bloom\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"sharpen\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"bi\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"bv\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"si\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"hud\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"hv\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"dm\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"dd\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"da\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"kf\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"ko\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"cr\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"sc\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"scf\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"l\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"lo\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"ui\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- The \"direct\" setting in the address — failed: I found no control on the screen that reaches it, and no way to ask the app for it directly\n- Add vertex — failed: Step 2: Jump to Events not found on the page, so I stopped here and clicked nothing. The page shows: button \"Clear selected data layers\", button \"Copy share link\", button \"Tilt map to oblique view\", button \"Reset map to north up. Current heading 0 degrees\", button \"Reset to full globe view\", button\n- Writer — failed: \"Writer\" is too vague to be an objective: say what it does\n- Reader — failed: \"Reader\" is too vague to be an objective: say what it does\n- Configure — failed: \"Configure\" is too vague to be an objective: say what it does\n- Annotate — failed: \"Annotate\" is too vague to be an objective: say what it does\n- Clear — failed: \"Clear\" is too vague to be an objective: say what it does\n- Remove — failed: \"Remove\" is too vague to be an objective: say what it does\n- Restyle — failed: \"Restyle\" is too vague to be an objective: say what it does\n- Frame — failed: \"Frame\" is too vague to be an objective: say what it does\n- On change — failed: \"On change\" is too vague to be an objective: say what it does\n- Destroy — failed: \"Destroy\" is too vague to be an objective: say what it does\n- Fade out all — failed: I could not open Jump to Events again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)\n- Generation — failed: \"Generation\" is too vague to be an objective: say what it does\n- Demo — failed: \"Demo\" is too vague to be an objective: say what it does\n- Tour — failed: \"Tour\" is too vague to be an objective: say what it does\n- Set active — failed: I could not open NEXT again to reach it (click failed (action_disabled))\n- Marks — failed: \"Marks\" is too vague to be an objective: say what it does\n- Fly to mark — failed: I could not open Jump to Events again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)\n- Finish — failed: \"Finish\" is too vague to be an objective: say what it does\n- Cancel — failed: \"Cancel\" is too vague to be an objective: say what it does\n- Diagnostics — failed: \"Diagnostics\" is too vague to be an objective: say what it does\n- Fly to — failed: \"Fly to\" is too vague to be an objective: say what it does\n- Drawn — failed: \"Drawn\" is too vague to be an objective: say what it does\n- Build share link — failed: click denied (no approval handler)\n- Runner — failed: \"Runner\" is too vague to be an objective: say what it does\n- Start — failed: \"Start\" is too vague to be an objective: say what it does\n- Stop — failed: \"Stop\" is too vague to be an objective: say what it does\n- Buffer writer — not reached: refused by the guard\n- Buffer reader — not reached: refused by the guard\n- Set hidden — not reached: refused by the guard\n- Set shape — not reached: refused by the guard\n- Set color — not reached: refused by the guard\n- Run mark action — not reached: refused by the guard\n- Clear all — not reached: refused by the guard\n- When settled — not reached: refused by the guard\n- Import files — not reached: refused by the guard\n- Set visible — not reached: refused by the guard\n- Request render — not reached: refused by the guard\n- Send text command — not reached: refused by the guard\n- Send text — not reached: refused by the guard\n- Remembered setting \"godsEyeView.sceneProject.v2\" — not reached: it is a setting the page remembers, not an ability on its own\n- Remembered setting \"godsEyeView.sceneProject.checkpoint.v1\" — not reached: it is a setting the page remembers, not an ability on its own\n- Remembered setting \"godsEyeView.v8.layoutResetNotified\" — not reached: it is a setting the page remembers, not an ability on its own\n- Remembered setting \"gev:library:v1\" — not reached: it is a setting the page remembers, not an ability on its own\n\nI found data calls that work, but I could not save them; you can keep, drop, or rename them in the ops review.\n\nI refused 10 actions that were not safe while exploring.\n\nI used 15 of the 15 minutes you gave me.",
+  "notWired": [
+   "the owner's own typed words (the bench asks the plain \"explore the app for N minutes\")"
+  ]
+ }
+}
