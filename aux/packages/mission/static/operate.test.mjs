@@ -51,9 +51,6 @@ function makeOperateDom() {
   modeSlot.hidden = true;
   const drawerToggleBtn = make("button", "drawer-toggle-btn");
   drawerToggleBtn.setAttribute("aria-expanded", "false");
-  const approvalsBadge = make("span", "approvals-badge", "count-pill");
-  approvalsBadge.hidden = true;
-  drawerToggleBtn.append(approvalsBadge);
   const ownerLogin = make("span", "owner-login");
   const menuWrap = make("div", "menu-wrap", "menu-wrap");
   const menuToggleBtn = make("button", "menu-toggle-btn");
@@ -289,7 +286,6 @@ test("operate.html and operate.mjs follow ember.css, textContent-only, mockup gr
     "#stage-bar",
     "#mode-slot",
     "#drawer-toggle-btn",
-    "#approvals-badge",
     "#ops-drawer",
     "#drawer-close-btn",
     "#owner-login",
@@ -304,7 +300,8 @@ test("operate.html and operate.mjs follow ember.css, textContent-only, mockup gr
     assert.ok(html.includes(`id="${id.slice(1)}"`), `missing ${id}`);
   }
   assert.ok(html.includes('href="./mission-setup.html"'), "New mission must link to mission-setup.html");
-  assert.ok(html.includes("Plan &amp; approvals") || html.includes("Plan & approvals"), "drawer button label");
+  assert.ok(html.includes("Plan &amp; alerts"), "drawer button label");
+  assert.ok(!/approvals/i.test(html), "R113b: the Operation page html has no approvals tab, badge or label (approvals are in Agent Chat)");
 
   // Grid order: Main Canvas, Terminal, Canvas 2 in left column; Agent Chat right; Plan & tabs in drawer
   const mainIdx = html.indexOf('id="canvas-main"');
@@ -409,10 +406,10 @@ test("mission picker reads ?mission= first, mounts Stop, drawer tabs, and loads 
   assert.equal(secondFrame.src, embedCanvasHref("n2\0p2"));
   assert.notEqual(mainFrame.src, secondFrame.src);
 
-  // Stop and drawer tabs (Approvals, Alerts, Audit, Findings) are mounted
+  // Stop and drawer tabs (Alerts, Audit, Findings; R113b: no Approvals) are mounted
   assert.equal(doc.getElementById("stop-slot").dataset.stopMounted, "1");
   const tabIds = op.drawerTabs().ids;
-  assert.deepEqual(tabIds, ["approvals", "alerts", "audit", "findings"]);
+  assert.deepEqual(tabIds, ["alerts", "audit", "findings"]);
   assert.ok(op.drawerTabs().open("audit"));
   assert.equal(op.drawerTabs().current(), "audit");
 
@@ -434,10 +431,10 @@ test("mission picker reads ?mission= first, mounts Stop, drawer tabs, and loads 
   op.close();
 });
 
-test("side drawer is closed by default, opens on button click, closes on close button and Escape, and shows pending approvals badge", async () => {
+test("R113b: side drawer is closed by default, opens and closes, has Alerts, Audit and Findings but no Approvals tab or badge, and never asks for approvals", async () => {
   const doc = makeOperateDom();
   const storage = makeMemoryStorage();
-  const { fetch } = makeFakeFetch({
+  const { fetch, calls } = makeFakeFetch({
     "GET /mission/api/missions": () => ({
       status: 200,
       body: { login: "owner@example.test", missions: [{ mission_id: "m-1", objective: "First", state: "running" }] },
@@ -476,12 +473,14 @@ test("side drawer is closed by default, opens on button click, closes on close b
   const drawer = doc.getElementById("ops-drawer");
   const toggleBtn = doc.getElementById("drawer-toggle-btn");
   const closeBtn = doc.getElementById("drawer-close-btn");
-  const badge = doc.getElementById("approvals-badge");
 
   assert.equal(drawer.hidden, true);
   assert.equal(toggleBtn.getAttribute("aria-expanded"), "false");
-  assert.equal(badge.hidden, false);
-  assert.equal(badge.textContent, "2");
+  // R113b: approvals live in Agent Chat only: two pending approvals leave no tab, no badge and no request from this page.
+  assert.deepEqual(op.drawerTabs().ids, ["alerts", "audit", "findings"]);
+  assert.equal(doc.getElementById("approvals-badge"), null, "no approvals badge on the drawer button");
+  assert.equal(doc.getElementById("menu-approvals-badge"), null, "no approvals badge in the menu");
+  assert.deepEqual(calls.filter((c) => /\/approvals/.test(c.url)), [], "the page never asks for approvals itself");
 
   toggleBtn.dispatch("click");
   assert.equal(drawer.hidden, false);
@@ -577,7 +576,7 @@ test("sample-data mode shows only Sample data tag, no HTTP 404 banners, and clea
   op.close();
 });
 
-test("approvals tab works when HTMLCollection lacks .some", async () => {
+test("drawer tabs work when HTMLCollection lacks .some", async () => {
   class FakeHTMLCollection {
     #items;
     constructor(items) {
@@ -639,8 +638,6 @@ test("approvals tab works when HTMLCollection lacks .some", async () => {
       "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
       "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
       "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
-      "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
-      "GET /mission/api/approvals?state=all": () => ({ status: 200, body: { approvals: [] } }),
     });
 
     const op = mountOperate(doc, {
@@ -651,7 +648,7 @@ test("approvals tab works when HTMLCollection lacks .some", async () => {
     });
     await op.ready;
 
-    assert.ok(op.drawerTabs().open("approvals"));
+    assert.ok(op.drawerTabs().open("alerts"));
     await new Promise((r) => setTimeout(r, 10));
     assert.doesNotMatch(doc.getElementById("ops-tabs").textContent, /This tab failed/);
 
@@ -2193,7 +2190,7 @@ test("R70: Start bar shows the selected mission's state and a reason; it follows
   assert.equal(stateEl.textContent, "Blocked");
   assert.equal(btn.disabled, true);
   assert.match(doc.getElementById("start-reason").textContent, /Approve or deny it in Agent Chat/, "R80: approvals are Agent Chat messages, not a drawer to open");
-  assert.doesNotMatch(doc.getElementById("start-reason").textContent, /Plan & approvals/);
+  assert.doesNotMatch(doc.getElementById("start-reason").textContent, /Plan & (approvals|alerts)/);
   op.close();
 });
 
@@ -2661,26 +2658,18 @@ test("D52(c): stale-pane strip is placed under the canvas header, never inside .
   op.close();
 });
 
-test("D52(b): narrow-screen menu includes Plan & approvals button and opens the drawer", async () => {
+test("D52(b): narrow-screen menu includes Plan & alerts button and opens the drawer", async () => {
   const doc = makeOperateDom();
   const menu = doc.getElementById("operate-menu");
   const menuDrawerBtn = doc.createElement("button");
   menuDrawerBtn.id = "menu-drawer-btn";
   menuDrawerBtn.className = "menu-item menu-drawer-item";
-  const menuBadge = doc.createElement("span");
-  menuBadge.id = "menu-approvals-badge";
-  menuBadge.className = "count-pill";
-  menuBadge.hidden = true;
-  menuDrawerBtn.append(menuBadge);
   menu.append(menuDrawerBtn);
 
   const { op } = mountWith(doc, {
     "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions: [] } }),
-    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [{ id: "a1", state: "pending" }] } }),
   });
   await op.ready;
-  assert.equal(menuBadge.hidden, false);
-  assert.equal(menuBadge.textContent, "1");
   menuDrawerBtn.click();
   assert.equal(doc.getElementById("ops-drawer").hidden, false);
   op.close();

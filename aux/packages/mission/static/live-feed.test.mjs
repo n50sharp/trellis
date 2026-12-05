@@ -6,7 +6,6 @@ import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { mountOperate } from "./operate.mjs";
 import { mountAssist } from "./assist-panel.mjs";
 import { mountLearn } from "./learn.mjs";
-import { renderMachines } from "./tabs-machines.mjs";
 import { createLiveFeed, getPageFeed } from "./live-feed.mjs";
 import "./restart.test.mjs";
 
@@ -205,21 +204,11 @@ test("Operation page request count in 16s stays within shared-feed budget (<= 25
     });
     await op.ready;
 
-    // Also mount the Machines tab as it runs on the page
-    const machinesTab = renderMachines(opsTabs, {
-      fetch: countingFetch,
-      setInterval: timers.setInterval,
-      clearInterval: timers.clearInterval,
-      now: timers.now,
-    });
-    await machinesTab.ready;
-
     // Reset counts after initial mount, then measure 16 seconds of idle polling
     counts.clear();
     total = 0;
     await timers.advanceBy(16_000);
 
-    machinesTab.stop();
     op.close();
 
     assert.equal(reloads, 0, "freshly opened page must never reload by itself");

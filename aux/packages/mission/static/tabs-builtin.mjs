@@ -1,8 +1,8 @@
 // Built-in tabs of the /mission/ page (T109, E36-S04), registered through the tab registry like any plugin would.
 // Specification references:
-// - specs/010-ops-setup/spec.md design decision 1 (operations pages only: Mission, Live, Findings, Machines, Approvals)
+// - specs/010-ops-setup/spec.md design decision 1 (operations pages only: Mission, Live, Findings; R113b removed the unused Machines and Approvals placeholders)
 // - specs/009-missions/spec.md design decision 6 (tabs)
-// - Live, Findings, Machines, Approvals are placeholders filled by replaceTab.
+// - Live and Findings are placeholders filled by replaceTab.
 //   later() and LATER are kept exported for sprint 14, unused in sprint 11.
 
 import { mountKanban } from "./kanban.mjs";
@@ -12,7 +12,7 @@ export const LATER = "Coming in a later sprint";
 
 /**
  * Support screens that exist today, by tab id. None is served yet (the old dashboard screens move in with E17 in
- * sprint 13); a host can pass ctx.routes = {approvals: "/approvals/", ...} to link the ones it has.
+ * sprint 13); a host can pass ctx.routes = {findings: "/findings/", ...} to link the ones it has.
  */
 export const SUPPORT_ROUTES = {};
 
@@ -67,8 +67,6 @@ export const PAGE_TABS = [
   { id: "mission", label: "Mission", surfaces: ["page"], order: 10, render: renderMission },
   { id: "live", label: "Live", surfaces: ["page", "overlord_panel", "minion_panel"], order: 20, render: placeholder },
   { id: "findings", label: "Findings", surfaces: ["page", "overlord_panel"], order: 30, render: placeholder },
-  { id: "machines", label: "Machines", surfaces: ["page"], order: 40, render: placeholder },
-  { id: "approvals", label: "Approvals", surfaces: ["page", "overlord_panel"], order: 50, render: placeholder },
 ];
 
 /** Register the page tabs on a registry (default: the shared one in tabs.mjs). */

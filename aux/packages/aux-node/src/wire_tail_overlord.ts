@@ -131,11 +131,6 @@ export function wireTailOverlord(deps: TailOverlordDeps): TailOverlordHandle {
         (await handleUpdates(updatesDeps, req, res)) ||
         (await handleBackup(backupDeps, req, res))
       ) return true;
-      if (p.startsWith("/mission/api/backup")) { // backup handler not available (T185 stub): answer, never fall through to a 404
-        res.writeHead(503, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: false, error: "E_UNAVAILABLE" }));
-        return true;
-      }
       return false;
     },
   });

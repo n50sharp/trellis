@@ -123,7 +123,7 @@ function makeDoc() {
     "canvas-shot-note-main", "canvas-shot-note-second", "open-app-slot-main", "open-app-slot-second",
     "learn-slot-main", "learn-slot-second", "assist-slot", "stage-bar",
     "mode-slot", "flow-slot", "terminal-slot", "ops-drawer", "ops-tabs",
-    "approvals-badge", "menu-approvals-badge", "context-meter",
+    "context-meter",
   ];
   for (const id of ids) byId.set(id, makeEl(id));
 

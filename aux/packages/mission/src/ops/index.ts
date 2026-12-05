@@ -1,11 +1,10 @@
 // Operations pages API (specs/010-ops-setup/tasks.md "HTTP shapes", wave 0 item 6): GET /mission/api/machines (T125)
-// and GET /mission/api/approvals (T126) behind the /mission/ proxy (owner-only by the core). T121: routing + 501 stubs.
+// behind the /mission/ proxy (owner-only by the core). R113b removed GET /mission/api/approvals: approvals live in Agent Chat only.
 
 import type http from "node:http";
 
 import type { MissionChat } from "../chat/api.ts";
 import type { KanbanProjection } from "../kanban/project.ts";
-import { handleApprovals } from "./approvals.ts";
 import { handleMachines } from "./machines.ts";
 
 /** What the ops handlers read: the core's fleet.status, the kanban projection and the mission chat. */
@@ -33,10 +32,6 @@ export function createOps(deps: OpsDeps): Ops {
       const path = new URL(req.url ?? "/", "http://ops").pathname;
       if (path === "/mission/api/machines") {
         await handleMachines(deps, req, res);
-        return true;
-      }
-      if (path === "/mission/api/approvals") {
-        await handleApprovals(deps, req, res);
         return true;
       }
       return false;

@@ -42,17 +42,17 @@ test("audit-tab.mjs never uses innerHTML or HTML sinks, and audit.css uses ember
   assert.equal(/\b(?:html|body)[^{]*\{[^}]*\bbackground(?:-color|-image)?\s*:/i.test(css), false);
 });
 
-test("registerAuditTab registers Audit on page after Approvals", () => {
+test("registerAuditTab registers Audit on page after Findings", () => {
   const r = createTabRegistry();
   registerBuiltinTabs(r.registerTab);
   registerAuditTab(r.registerTab);
 
   const pageTabs = r.tabsFor("page");
   const ids = pageTabs.map((t) => t.id);
-  const apIdx = ids.indexOf("approvals");
+  const apIdx = ids.indexOf("findings");
   const auIdx = ids.indexOf("audit");
-  assert.ok(apIdx >= 0, "approvals tab present");
-  assert.ok(auIdx > apIdx, "audit tab ordered after approvals");
+  assert.ok(apIdx >= 0, "findings tab present");
+  assert.ok(auIdx > apIdx, "audit tab ordered after findings");
   assert.equal(pageTabs[auIdx].label, "Audit");
   assert.deepEqual(pageTabs[auIdx].surfaces, ["page"]);
 });

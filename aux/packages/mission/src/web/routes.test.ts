@@ -126,7 +126,6 @@ afterEach(async () => {
 async function startTestServer(
   service: MissionWebService | null,
   withCanvasFallback = false,
-  changes?: import("../changes/api.ts").ChangesDeps,
 ): Promise<{ baseUrl: string; server: http.Server }> {
   const server = http.createServer(
     withCanvasFallback
@@ -141,7 +140,7 @@ async function startTestServer(
         }
       : undefined,
   );
-  mountMissionRoutes(server, { service, changes });
+  mountMissionRoutes(server, { service });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   openServers.push(server);
   const addr = server.address() as { port: number };
@@ -309,18 +308,9 @@ test("Validation errors return 400 E_BAD_REQUEST and missing mission returns 404
   assert.equal(missingBody.error.code, "E_NOT_FOUND");
 });
 
-test("GET /mission/api/changes serves the T149 shape; unknown /mission/api/* stays 404", async () => {
-  const row = (id: string, state: "pending" | "approved", at: string) => ({
-    proposal_id: id, minion: "m1", tier: "T1", what: "w", summary: { files: 1, added: 2, removed: 0 },
-    gate: { result: "pass" as const, checks: [] }, rationale: "r", state, requested_at: at,
-  });
-  const { baseUrl } = await startTestServer(new FakeMissionService(), false, {
-    list: () => [row("a", "pending", "2026-01-01"), row("b", "approved", "2026-01-02"), row("c", "pending", "2026-01-03")],
-  });
-  const r = await fetch(`${baseUrl}/mission/api/changes?state=pending`);
-  assert.equal(r.status, 200);
-  const body = (await r.json()) as { changes: { proposal_id: string }[] };
-  assert.deepEqual(body.changes.map((c) => c.proposal_id), ["c", "a"]);
+test("R113b: the old /mission/api/changes route is gone; unknown /mission/api/* stays 404", async () => {
+  const { baseUrl } = await startTestServer(new FakeMissionService());
+  assert.equal((await fetch(`${baseUrl}/mission/api/changes?state=pending`)).status, 404);
   assert.equal((await fetch(`${baseUrl}/mission/api/nope`)).status, 404);
 });
 

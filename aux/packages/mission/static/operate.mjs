@@ -19,7 +19,6 @@ import { renderModeControl } from "./mode.mjs";
 import "./ops.mjs";
 import { mountStop } from "./stop.mjs";
 import { createRestartController } from "./restart.mjs";
-import { renderApprovals } from "./tabs-approvals.mjs";
 import { renderFindings, renderFindingsList } from "./tabs-findings.mjs";
 import { filterPanelPanes } from "./tabs-live.mjs";
 import { paneLabel } from "./pane-label.mjs";
@@ -31,7 +30,7 @@ const MISSION_STORAGE_KEY = "trellis.operate.mission";
 
 export const EMPTY_PANE_TEXT = "No pane is open for this mission yet";
 
-/** Ensure HTMLCollection supports .some() for modules (tabs-approvals.mjs) that call children.some(). */
+/** Ensure HTMLCollection supports .some() for modules that call children.some(). */
 function ensureHtmlCollectionSome() {
   if (typeof HTMLCollection !== "undefined" && typeof HTMLCollection.prototype?.some !== "function") {
     Object.defineProperty(HTMLCollection.prototype, "some", {
@@ -184,9 +183,6 @@ function makeSampleFetch(board) {
     }
     if (path.includes("/ops/stop")) {
       return { ok: true, status: 200, json: async () => ({ stopped: false }) };
-    }
-    if (path.includes("/approvals")) {
-      return { ok: true, status: 200, json: async () => ({ approvals: [] }) };
     }
     if (path.includes("/audit")) {
       return { ok: true, status: 200, json: async () => ({ rows: [], verified: { ok: true, count: 0 } }) };
@@ -443,7 +439,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
     stageSlot: getById("stage-bar") ?? getById("stage-slot"),
     modeSlot: getById("mode-slot"),
     drawerToggleBtn: getById("drawer-toggle-btn"),
-    approvalsBadge: getById("approvals-badge"),
     opsDrawer: getById("ops-drawer"),
     drawerCloseBtn: getById("drawer-close-btn"),
     ownerLogin: getById("owner-login"),
@@ -451,7 +446,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
     menuToggleBtn: getById("menu-toggle-btn"),
     operateMenu: getById("operate-menu"),
     menuDrawerBtn: getById("menu-drawer-btn"),
-    menuApprovalsBadge: getById("menu-approvals-badge"),
     menuArchiveBtn: getById("menu-archive-mission-btn"),
     menuCleanupBtn: getById("menu-cleanup-missions-btn"),
     menuDeleteBtn: getById("menu-delete-mission-btn"),
@@ -1791,36 +1785,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
     el.missionPicker.value = state.selectedId;
   }
 
-  async function refreshApprovalsBadge() {
-    if (!el.approvalsBadge && !el.menuApprovalsBadge) return;
-    const setBadge = (count) => {
-      for (const badge of [el.approvalsBadge, el.menuApprovalsBadge]) {
-        if (!badge) continue;
-        badge.textContent = String(count);
-        badge.hidden = count === 0;
-      }
-    };
-    if (state.sampleMode || !doFetch) {
-      setBadge(0);
-      return;
-    }
-    try {
-      const data = await apiJson(doFetch, `${apiBase}/approvals`, { headers: { Accept: "application/json" } });
-      const rows = Array.isArray(data?.approvals) ? data.approvals : [];
-      const pendingCount = rows.filter((r) => r && r.state === "pending").length;
-      setBadge(pendingCount);
-    } catch {
-      setBadge(0);
-    }
-  }
-
   function mountDrawerTabs() {
     if (!el.opsTabs) return;
     el.opsTabs.textContent = "";
     const tabFetch = activeFetch();
     const tabES = activeES();
     const reg = createTabRegistry();
-    reg.registerTab({ id: "approvals", label: "Approvals", surfaces: ["page"], order: 10, render: renderApprovals });
     reg.registerTab({ id: "alerts", label: "Alerts", surfaces: ["page"], order: 20, render: renderAlertsTab });
     reg.registerTab({ id: "audit", label: "Audit", surfaces: ["page"], order: 30, render: renderAudit });
     reg.registerTab({ id: "findings", label: "Findings", surfaces: ["page"], order: 40, render: renderFindings });
@@ -2011,7 +1981,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
     await mountDynamicSlots();
     mountStaticControls();
     mountDrawerTabs();
-    await refreshApprovalsBadge();
   }
 
   async function refresh(preferId = "") {

@@ -82,12 +82,12 @@ test("a throwing render shows its error in that tab only", () => {
   assert.equal(el.querySelector("#tab-good").textContent, "fine");
 });
 
-test("the page tab list is the five operations tabs in order, Mission first", () => {
-  const want = ["mission", "live", "findings", "machines", "approvals"];
+test("the page tab list is the three operations tabs in order, Mission first (R113b: no Machines or Approvals)", () => {
+  const want = ["mission", "live", "findings"];
   assert.deepEqual(tabsFor("page").map((t) => t.id), want); // the shared registry, filled on import
   const r = createTabRegistry();
   registerBuiltinTabs(r.registerTab);
-  assert.deepEqual(r.tabsFor("page").map((t) => t.label), ["Mission", "Live", "Findings", "Machines", "Approvals"]);
+  assert.deepEqual(r.tabsFor("page").map((t) => t.label), ["Mission", "Live", "Findings"]);
 });
 
 test("Mission tab mounts the kanban above the chat; placeholder tabs do not render LATER", () => {

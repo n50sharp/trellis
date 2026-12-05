@@ -16,5 +16,5 @@ test("contract names are exported", () => {
   has(fleet.fleetmem, ["FleetMemoryStore", "intakeMemoryProposal", "serveMemoryPull", "pushToNodes"]);
   has(fleet, ["proposeT1Change", "changeToolSpec"]);
   has(fleet.changes, ["createChanges", "intakeChange", "decideChange"]);
-  has(mission, ["createGapHandler", "handleChanges", "createRollout", "createNotifier", "createTelegramChannel", "parseNotifyConfig"]);
+  has(mission, ["createGapHandler", "createRollout", "createNotifier", "createTelegramChannel", "parseNotifyConfig"]);
 });

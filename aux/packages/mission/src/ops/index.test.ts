@@ -19,8 +19,8 @@ test("GET /mission/api/machines answers 501 through createOps; other paths fall 
     const m = await fetch(`${base}/mission/api/machines`);
     assert.equal(m.status, 501);
     assert.deepEqual(await m.json(), { error: "E_UNAVAILABLE" });
-    const a = await fetch(`${base}/mission/api/approvals?state=all`);
-    assert.equal(a.status, 501);
+    const a = await fetch(`${base}/mission/api/approvals?state=all`); // R113b: approvals live in Agent Chat, no ops route
+    assert.equal(a.status, 404);
     await a.body?.cancel();
     const k = await fetch(`${base}/mission/api/x/kanban`);
     assert.equal(k.status, 404);

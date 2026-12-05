@@ -50,9 +50,8 @@ const ERROR_STATUS_MAP: Record<string, number> = {
   E_TIMEOUT: 504,
 };
 
-import { handleChanges, type ChangesDeps } from "../changes/api.ts";
 import { handleMode, type ModeApiDeps } from "../trust/api.ts";
-import { handleRecommendation } from "../trust/recommend.ts";
+import type { handleRecommendation } from "../trust/recommend.ts";
 import { handleAudit, type AuditDeps } from "../trust/audit.ts";
 import { handleWelcome, type WelcomeApiDeps } from "../welcome/api.ts";
 import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "./version.ts";
@@ -69,6 +68,7 @@ const FLOW_PAGES: Record<string, string> = {
 };
 
 /** Trust service the mission service may carry (spec 012); the trust routes answer 503 without it. */
+/** R113b: `recommendations` is still set by wire_trust_overlord; the done/dismiss route is gone (its card was never drawn). */
 type TrustService = { mode?: ModeApiDeps; recommendations?: Parameters<typeof handleRecommendation>[0]; audit?: AuditDeps };
 
 /** The node's selected mission (what an attached browser tab joins); bound late on the service by wire_services. */
@@ -88,8 +88,6 @@ export interface MountMissionRoutesOptions {
   getService?: () => MissionWebService | null | undefined;
   staticDir?: string;
   themeDir?: string;
-  /** change_proposals store port (T149); GET /mission/api/changes answers 503 without it. */
-  changes?: ChangesDeps;
   /** Welcome and flow ports (spec 015): serves GET /mission/api/flow and /mission/api/welcome and forwards /mission by step. */
   welcome?: WelcomeApiDeps;
   /** Release version resolver override for GET /mission/api/version (tests). */
@@ -698,14 +696,13 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         return true;
       }
 
-      const trustMatch = /^\/mission\/api\/(?:sops|([^/]+)\/(mode|audit|recommendations\/[^/]+\/(?:done|dismiss)))$/.exec(pathname);
+      const trustMatch = /^\/mission\/api\/(?:sops|([^/]+)\/(mode|audit))$/.exec(pathname);
       if (trustMatch) {
         const trust = (resolveService() as MissionWebService & { trust?: TrustService }).trust;
         const part = trustMatch[2] ?? "mode"; // /mission/api/sops is answered by handleMode too
-        const deps = part === "audit" ? trust?.audit : part.startsWith("recommendations") ? trust?.recommendations : trust?.mode;
+        const deps = part === "audit" ? trust?.audit : trust?.mode;
         if (!deps) throw new MissionWebError("E_UNAVAILABLE", "trust service not configured", true);
         if (part === "audit") await handleAudit(deps as AuditDeps, req, res);
-        else if (part.startsWith("recommendations")) await handleRecommendation(deps as Parameters<typeof handleRecommendation>[0], req, res);
         else await handleMode(deps as ModeApiDeps, req, res);
         return true;
       }
@@ -717,16 +714,6 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         }
         const info = typeof options.version === "function" ? await options.version() : await resolveReleaseVersion(options.version);
         sendJson(res, 200, info);
-        return true;
-      }
-
-      if (pathname === "/mission/api/changes") {
-        if (method !== "GET") {
-          sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
-          return true;
-        }
-        if (!options.changes) throw new MissionWebError("E_UNAVAILABLE", "changes store not configured", true);
-        await handleChanges(options.changes, req, res);
         return true;
       }
 

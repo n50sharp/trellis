@@ -5,8 +5,8 @@
 //   pages never render their own totals; a zero badge is hidden; one accent colour;
 //   red only for Stop and expired; no blinking; numbers right-aligned.
 // - specs/010-ops-setup/tasks.md "HTTP shapes":
-//   GET /mission/api/<id>/kanban, GET /mission/api/approvals, GET /mission/api/machines,
-//   and SSE /mission/api/stream event `kanban`.
+//   GET /mission/api/<id>/kanban, GET /mission/api/machines, and SSE /mission/api/stream event `kanban`.
+// - R113b: no approvals count here any more: approvals live in Agent Chat only.
 //
 // Plain ES module, no build step. All DOM text goes through textContent; never innerHTML.
 import { pageEventSource } from "./shared-es.mjs";
@@ -54,22 +54,19 @@ export function ensureCalmStylesheet(doc) {
   return link;
 }
 
-/** Pure function to compute {needs_you, approvals_pending, machines_online, machines_total} from HTTP answers. */
+/** Pure function to compute {needs_you, machines_online, machines_total} from HTTP answers. */
 export function computeCounts(answers = {}) {
   let kanban = null;
-  let approvals = null;
   let machines = null;
 
   if (Array.isArray(answers)) {
-    [kanban, approvals, machines] = answers;
+    [kanban, machines] = answers;
   } else if (answers && typeof answers === "object") {
-    if ("kanban" in answers || "approvals" in answers || "machines" in answers) {
+    if ("kanban" in answers || "machines" in answers) {
       kanban = answers.kanban;
-      approvals = answers.approvals;
       machines = answers.machines;
     } else {
       if ("columns" in answers) kanban = answers;
-      if ("approvals" in answers) approvals = answers;
       if ("machines" in answers) machines = answers;
     }
   }
@@ -92,26 +89,7 @@ export function computeCounts(answers = {}) {
     }
   }
 
-  // 2. approvals_pending
-  let approvals_pending = 0;
-  if (approvals) {
-    const list = Array.isArray(approvals)
-      ? approvals
-      : Array.isArray(approvals.approvals)
-        ? approvals.approvals
-        : null;
-    if (list) {
-      approvals_pending = list.filter((a) => !a.state || a.state === "pending").length;
-    } else if (typeof approvals.approvals_pending === "number") {
-      approvals_pending = approvals.approvals_pending;
-    } else if (typeof approvals.pending === "number") {
-      approvals_pending = approvals.pending;
-    } else if (typeof approvals.count === "number") {
-      approvals_pending = approvals.count;
-    }
-  }
-
-  // 3. machines_online and machines_total
+  // 2. machines_online and machines_total
   let machines_online = 0;
   let machines_total = 0;
   if (machines) {
@@ -133,7 +111,6 @@ export function computeCounts(answers = {}) {
 
   return {
     needs_you: Math.max(0, Math.floor(Number(needs_you) || 0)),
-    approvals_pending: Math.max(0, Math.floor(Number(approvals_pending) || 0)),
     machines_online: Math.max(0, Math.floor(Number(machines_online) || 0)),
     machines_total: Math.max(0, Math.floor(Number(machines_total) || 0)),
   };
@@ -141,9 +118,8 @@ export function computeCounts(answers = {}) {
 
 export function formatSummary(counts) {
   const needs = `${counts.needs_you} needs you`;
-  const approvals = `${counts.approvals_pending} pending approval${counts.approvals_pending === 1 ? "" : "s"}`;
   const machines = `${counts.machines_online} machine${counts.machines_online === 1 ? "" : "s"} online`;
-  return `${needs} · ${approvals} · ${machines}`;
+  return `${needs} · ${machines}`;
 }
 
 export function writeTabBadge(btn, count, doc = btn.ownerDocument) {
@@ -209,11 +185,6 @@ export function writeBadges(rootOrDoc, counts) {
     writeTabBadge(btn, counts.needs_you, doc);
   }
 
-  const approvalsBtns = findTabButtons(rootOrDoc, "approvals");
-  for (const btn of approvalsBtns) {
-    writeTabBadge(btn, counts.approvals_pending, doc);
-  }
-
   const machinesBtns = findTabButtons(rootOrDoc, "machines");
   for (const btn of machinesBtns) {
     writeTabBadge(btn, counts.machines_online, doc);
@@ -223,7 +194,6 @@ export function writeBadges(rootOrDoc, counts) {
 export function renderSummary(summaryEl, counts, doc = summaryEl.ownerDocument) {
   if (!summaryEl) return;
   summaryEl.dataset.needsYou = String(counts.needs_you);
-  summaryEl.dataset.approvalsPending = String(counts.approvals_pending);
   summaryEl.dataset.machinesOnline = String(counts.machines_online);
   summaryEl.dataset.machinesTotal = String(counts.machines_total);
 
@@ -242,21 +212,6 @@ export function renderSummary(summaryEl, counts, doc = summaryEl.ownerDocument) 
   sep1.setAttribute("class", "summary-sep");
   sep1.textContent = " · ";
 
-  const itemApprovals = doc.createElement("span");
-  itemApprovals.className = "summary-item summary-item-approvals";
-  itemApprovals.setAttribute("class", "summary-item summary-item-approvals");
-  itemApprovals.setAttribute("data-count", "approvals");
-  const numApprovals = doc.createElement("span");
-  numApprovals.className = "count-num";
-  numApprovals.setAttribute("class", "count-num");
-  numApprovals.textContent = String(counts.approvals_pending);
-  itemApprovals.append(numApprovals, ` pending approval${counts.approvals_pending === 1 ? "" : "s"}`);
-
-  const sep2 = doc.createElement("span");
-  sep2.className = "summary-sep";
-  sep2.setAttribute("class", "summary-sep");
-  sep2.textContent = " · ";
-
   const itemMachines = doc.createElement("span");
   itemMachines.className = "summary-item summary-item-machines";
   itemMachines.setAttribute("class", "summary-item summary-item-machines");
@@ -267,7 +222,7 @@ export function renderSummary(summaryEl, counts, doc = summaryEl.ownerDocument) 
   numMachines.textContent = String(counts.machines_online);
   itemMachines.append(numMachines, ` machine${counts.machines_online === 1 ? "" : "s"} online`);
 
-  summaryEl.replaceChildren(itemNeeds, sep1, itemApprovals, sep2, itemMachines);
+  summaryEl.replaceChildren(itemNeeds, sep1, itemMachines);
 }
 
 export function writeTopBarSummary(rootOrDoc, counts) {
@@ -342,16 +297,12 @@ export async function fetchAnswers({ apiBase = API_BASE, missionId = "", fetch =
         .catch(() => null)
     : Promise.resolve(null);
 
-  const approvalsPromise = fetch(`${apiBase}/approvals`, { headers })
-    .then((r) => (r.ok ? r.json() : null))
-    .catch(() => null);
-
   const machinesPromise = fetch(`${apiBase}/machines`, { headers })
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
 
-  const [kanban, approvals, machines] = await Promise.all([kanbanPromise, approvalsPromise, machinesPromise]);
-  return { kanban, approvals, machines };
+  const [kanban, machines] = await Promise.all([kanbanPromise, machinesPromise]);
+  return { kanban, machines };
 }
 
 export function createCountsController(opts = {}) {
@@ -363,7 +314,7 @@ export function createCountsController(opts = {}) {
   let closed = false;
   let timer = null;
   let es = null;
-  let currentCounts = { needs_you: 0, approvals_pending: 0, machines_online: 0, machines_total: 0 };
+  let currentCounts = { needs_you: 0, machines_online: 0, machines_total: 0 };
 
   async function refresh() {
     if (closed || !doFetch) return currentCounts;
