@@ -80,6 +80,8 @@ export interface ObjectiveGoal {
   check?: DoneCheck;
   /** R116: the app's own tool that reaches the objective directly (saved as the skill's first way). */
   tool?: ToolWay;
+  /** R119: blanks the objective brings itself (the [item] picked from a list), kept with the skill beside the blanks found in typed text. */
+  inputs?: SkillInput[];
 }
 
 /** D94: what the skill is for, in plain words, and the end state a run must confirm. Old skills have none (replay works one out). */
@@ -147,7 +149,8 @@ export interface SkillInput {
   /** Recorded value used as example and fallback when a run omits this input. */
   example: string;
   /** Where the value came from in the recording: "type" (a type step's text) or "address" (a direct-way / navigate URL value). */
-  source?: "type" | "address";
+  source?: "type" | "address" | "item";
+  // R119: "item" = the item picked from one of the app's lists (a click step whose target is named like the example; a run clicks the item it is given)
 }
 
 /** What a learned skill holds (the JSON block of its SKILL.md). */

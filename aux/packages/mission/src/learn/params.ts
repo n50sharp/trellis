@@ -3,7 +3,7 @@
 
 import { directParams, isSecretOrUnstable } from "./direct.ts";
 import { secretField, secretText } from "./redact.ts";
-import type { DirectParam, DirectWay, LearnedSkillData, LearnedSkillInfo, SkillInput } from "./types.ts";
+import type { DirectParam, DirectWay, LearnedSkillData, LearnedSkillInfo, LearnStep, SkillInput } from "./types.ts";
 
 const TOGGLE_VALUE = /^(1|0|true|false|on|off|yes|no)$/i;
 const SECRET_PARAM_KEY = /token|secret|passw|auth|session|signature|apikey|api_key|[_-]key$|^key$|^sig$|^t$|^ts$|^_$|nonce|csrf/i;
@@ -157,6 +157,25 @@ export function applySkillBlanks(data: LearnedSkillData): LearnedSkillData {
     ...(nextGoal ? { goal: nextGoal } : {}),
     ...(inputs.length > 0 ? { inputs } : {}),
   };
+}
+
+/** R119: puts the blanks an objective brings itself (the [item] picked from a list) in front of the blanks found in typed text and addresses. */
+export function withObjectiveInputs(data: LearnedSkillData, own: SkillInput[] | undefined): LearnedSkillData {
+  if (!own?.length) return data;
+  const mine = new Set(own.map((i) => i.name));
+  const rest = (data.inputs ?? []).filter((i) => !mine.has(i.name) && !own.some((m) => m.example === i.example));
+  return { ...data, inputs: [...own, ...rest] };
+}
+
+/**
+ * R119: a click that picks an item by its name clicks the item a run is given: the step's target takes the input's value
+ * (the recorded point is dropped, so a missing item is reported, never clicked at its old spot).
+ */
+export function substituteTarget(step: LearnStep, inputs: SkillInput[] | undefined, values: Map<string, string>): LearnStep {
+  if ((step.kind !== "click" && step.kind !== "select") || !inputs?.length) return step;
+  const inp = inputs.find((i) => i.source === "item" && i.example.trim() !== "" && i.example.trim().toLowerCase() === step.target.name.trim().toLowerCase());
+  const next = inp ? values.get(inp.name) : undefined;
+  return next === undefined || next === inp!.example ? step : { ...step, target: { ...step.target, name: next } };
 }
 
 /** Resolves run-time inputs by name; missing inputs fall back to the skill's recorded example. */

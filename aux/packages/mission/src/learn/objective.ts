@@ -14,8 +14,9 @@ import { featureSkillName } from "./explore.ts";
 import { switchLabels } from "./goal.ts";
 import type { SeedItem, SeedList } from "./seed.ts";
 import { toolWords } from "./tool_way.ts";
+import { cardButtons, itemSkillName } from "./items.ts";
 import { learnVocabFromChange } from "./vocab.ts";
-import type { AddressVocabEntry, DoneCheck, ObjectiveGoal, ToolWay } from "./types.ts";
+import type { AddressVocabEntry, DoneCheck, ObjectiveGoal, SkillInput, ToolWay } from "./types.ts";
 
 export type { DoneCheck, ObjectiveGoal };
 
@@ -184,13 +185,14 @@ export function evaluateCheck(c: DoneCheck, view: CheckView, data?: unknown): { 
 }
 
 /** The check a press shows: an address change (not a drifting key) > a switch that flipped > a label or text that appeared. null = nothing the page can confirm. */
-export function deriveCheck(before: CheckView, after: CheckView, f: Pick<Feature, "name" | "role">, hintKey?: string): DoneCheck | null {
+export function deriveCheck(before: CheckView, after: CheckView, f: Pick<Feature, "name" | "role">, hintKey?: string, item?: string): DoneCheck | null {
   const a = addrParams(before.url);
   const b = addrParams(after.url);
   const changed = [...b.keys()].filter((k) => a.get(k) !== b.get(k) && !isDriftingKey(k));
   const pick = hintKey !== undefined ? changed.find((k) => k.toLowerCase() === hintKey.toLowerCase()) : undefined;
   const key = pick ?? changed[0];
-  if (key !== undefined) return { kind: "address", key, value: b.get(key)! };
+  // R119: a value that is the picked item's own (its name or id) is not kept: the check must hold for any item
+  if (key !== undefined) return item !== undefined && norm(b.get(key)!).includes(norm(item)) ? { kind: "address", key } : { kind: "address", key, value: b.get(key)! };
   const ra = routeOf(before.url);
   const rb = routeOf(after.url);
   if (ra !== rb && rb !== "") return { kind: "address", key: "", value: rb };
@@ -202,7 +204,7 @@ export function deriveCheck(before: CheckView, after: CheckView, f: Pick<Feature
   const old = new Set(before.refs.map((r) => norm(r.name)));
   const fresh = after.refs.filter((r) => {
     const n = r.name.replace(/\s+/g, " ").trim();
-    return n.length >= 2 && n.length <= 60 && !old.has(norm(n)) && norm(n) !== norm(f.name) && !(r as { sensitive?: boolean }).sensitive;
+    return n.length >= 2 && n.length <= 60 && !old.has(norm(n)) && norm(n) !== norm(f.name) && !(r as { sensitive?: boolean }).sensitive && !(item !== undefined && norm(n).includes(norm(item)));
   });
   const best = fresh.find((r) => r.role === "heading") ?? fresh[0];
   return best ? { kind: "text", text: best.name.replace(/\s+/g, " ").trim() } : null;
@@ -452,10 +454,115 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   }
   for (const f of pending()) skipped.push({ name: f.name, why: "the time was up" });
 
+  // 3. R119: past a selection: the buttons that only show on a selected item's card, reached by picking an item from the app's own lists
+  await exploreItemCards(o, { over, save, skipped, onTimeUp: (n) => skipped.push({ name: n, why: "the time was up" }) });
+
   const head = objectiveMessage(saved, updated);
   const tail = skipped.length === 0 ? "I went through every objective I found; nothing skipped." : `${skippedMessage(skipped, timeUp)} Ask me to explore again to cover them.`;
   const toolLine = viaTool.length === 0 ? "" : ` ${viaTool.length === 1 ? "One skill uses" : `${viaTool.length} skills use`} the app's own tools, not clicks: ${viaTool.map((v) => `${v.name} (${v.words.replace(/^uses the app's own tools? /, "")})`).join("; ")}.`;
   return { saved, updated, viaTool, skipped, timeUp, message: `${head}${toolLine} ${tail}` };
+}
+
+const MAX_LISTS = 4;
+const MAX_TRIES = 3;
+const MAX_CARD_BUTTONS = 12;
+
+interface ItemPassCtx {
+  over: () => boolean;
+  save: (name: string, goal: ObjectiveGoal) => Promise<{ skip: string } | undefined>;
+  skipped: SweepSkip[];
+  onTimeUp: (name: string) => void;
+}
+
+/**
+ * R119 (docs 68, item 6): for each list of items the app showed (search results, "items in view"): pick an item by its name, look at the
+ * card it opens, and explore the card's new buttons the way a plain feature is explored (press, find what the page shows, save one skill).
+ * The skill starts on the list's page, picks the item by name and presses the button, and has an [item] blank: a run picks the item it is
+ * given. A card shows the same buttons for every item, so one item's card is enough: the next item is tried only when a card shows nothing new.
+ */
+async function exploreItemCards(o: ObjectiveOptions, c: ItemPassCtx): Promise<void> {
+  const s = o.surface;
+  const origin = ((): string => {
+    try {
+      return new URL(o.features.itemLists()[0]?.url ?? "").origin;
+    } catch {
+      return "";
+    }
+  })();
+  const open = async (url: string, item: string): Promise<{ list: ExploreView; card: ExploreView } | { skip: string }> => {
+    await s.act({ kind: "navigate", url }).catch(() => undefined);
+    await s.drop?.().catch(() => undefined);
+    const list = await s.look();
+    if (!list.refs.some((r) => key1(r.name) === key1(item))) return { skip: `I could not find ${item} on the page again` };
+    const picked = await s.act({ kind: "click", text: item });
+    if (!picked.ok) return { skip: picked.summary?.trim() || `${item} could not be opened` };
+    return { list, card: await s.look() };
+  };
+  for (const list of o.features.itemLists().slice(0, MAX_LISTS)) {
+    if (c.over()) {
+      c.onTimeUp(`the items under "${list.heading}"`);
+      continue;
+    }
+    let found: { item: string; card: ExploreView; buttons: ReturnType<typeof cardButtons> } | undefined;
+    let why = "no item could be opened";
+    for (const item of list.items.slice(0, MAX_TRIES)) {
+      try {
+        const r = await open(list.url, item);
+        if ("skip" in r) {
+          why = r.skip;
+          continue;
+        }
+        const buttons = cardButtons(r.list, r.card, item, origin);
+        if (buttons.length > 0) {
+          found = { item, card: r.card, buttons };
+          break;
+        }
+        why = `opening ${item} showed no new buttons`;
+      } catch (e) {
+        why = (e as Error)?.message ?? String(e);
+      }
+    }
+    if (!found) {
+      c.skipped.push({ name: `the items under "${list.heading}"`, why });
+      continue;
+    }
+    const input: SkillInput = { name: "item", example: found.item, source: "item" };
+    for (const b of found.buttons.slice(0, MAX_CARD_BUTTONS)) {
+      if (c.over()) {
+        c.onTimeUp(b.name);
+        continue;
+      }
+      const name = itemSkillName(b.name);
+      const vague = vagueTitle(name);
+      if (vague) {
+        c.skipped.push({ name: b.name, why: vague });
+        continue;
+      }
+      try {
+        const r = await open(list.url, found.item);
+        if ("skip" in r) {
+          c.skipped.push({ name: b.name, why: r.skip });
+          continue;
+        }
+        const pressed = await s.act({ kind: "click", text: b.name });
+        if (!pressed.ok) {
+          c.skipped.push({ name: b.name, why: pressed.summary?.trim() || "it could not be pressed" });
+          continue;
+        }
+        const after = await s.look().catch(() => undefined);
+        const check = after ? deriveCheck(r.card, after, { name: b.name, role: b.role }, undefined, found.item) : null;
+        if (!check) {
+          await s.drop?.().catch(() => undefined);
+          c.skipped.push({ name: b.name, why: "pressing it changed nothing I could confirm on the page" });
+          continue;
+        }
+        const bad = await c.save(name, { objective: name, check, inputs: [input] });
+        if (bad) c.skipped.push({ name: b.name, why: bad.skip });
+      } catch (e) {
+        c.skipped.push({ name: b.name, why: (e as Error)?.message ?? String(e) });
+      }
+    }
+  }
 }
 
 function objectiveMessage(saved: readonly string[], updated: readonly string[]): string {

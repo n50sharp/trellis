@@ -10,6 +10,7 @@
 
 import { secretField, secretText } from "./redact.ts";
 import { elementAt, type RecInputEvent } from "./recorder.ts";
+import { findItemLists, itemRefs, type ItemList } from "./items.ts";
 import type { PaneView } from "./types.ts";
 
 /** The longest an exploring session runs when the agent does not say: 15 minutes (R110: 10 was too short to cover an app's features). */
@@ -24,7 +25,7 @@ export function exploreLimitMs(minutes: unknown): number {
 }
 
 /** A pane view; a link's ref says where it goes (href: absolute http/https), as the pane driver's snapshot gives it (pane/src/driver/snapshot.ts linkTarget). */
-export type ExploreView = Omit<PaneView, "refs"> & { refs: Array<PaneView["refs"][number] & { href?: string }> };
+export type ExploreView = Omit<PaneView, "refs"> & { refs: Array<PaneView["refs"][number] & { href?: string; heading?: string }> };
 
 export type ExploreVerdict = { ok: true } | { ok: false; reason: string };
 
@@ -269,6 +270,7 @@ export class FeatureList {
   private readonly items: Feature[] = [];
   private readonly seen = new Set<string>();
   private readonly done = new Set<string>();
+  private readonly lists: ItemList[] = [];
   private readonly appOrigin: string;
   constructor(appOrigin: string) {
     this.appOrigin = appOrigin;
@@ -277,8 +279,12 @@ export class FeatureList {
   /** Adds the safe, named, new clickable features of this screen; returns how many were new. */
   add(view: ExploreView): number {
     let added = 0;
+    // R119: the entries of the app's own lists are items to open (itemLists), not features to press one by one
+    const entries = itemRefs(view);
+    for (const l of findItemLists(view, this.appOrigin)) if (!this.lists.some((x) => x.heading.toLowerCase() === l.heading.toLowerCase() && x.url === l.url)) this.lists.push(l);
     for (const r of view.refs) {
       if (this.items.length >= MAX_FEATURES) break;
+      if (entries.has(r.ref)) continue;
       const name = r.name.replace(/\s+/g, " ").trim();
       if (name === "" || name.length > 80 || !FEATURE_ROLES.has(r.role) || r.sensitive) continue;
       const key = `${r.role === "link" ? "link" : "ctl"}:${name.toLowerCase()}`;
@@ -290,6 +296,11 @@ export class FeatureList {
       added++;
     }
     return added;
+  }
+
+  /** R119: the lists of items (search results, "items in view") seen so far, with the page each was seen on. */
+  itemLists(): readonly ItemList[] {
+    return this.lists;
   }
 
   get total(): number {

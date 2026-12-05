@@ -12,7 +12,7 @@ import { switchLabels, switchPlan, deriveGoal, goalStepIndex, type SwitchPlan } 
 import { checkWords, evaluateCheck } from "./objective.ts";
 import { applyDirect, directWords } from "./direct.ts";
 import { runToolWay, toolWords, type ToolApproval, type ToolClient } from "./tool_way.ts";
-import { resolveSkillInputs, substituteDirect, substituteText, substituteUrl } from "./params.ts";
+import { resolveSkillInputs, substituteDirect, substituteTarget, substituteText, substituteUrl } from "./params.ts";
 import type { ExecAction, LearnPanePort, LearnStep, LearnTarget, LearnedSkillData, PaneRef, PaneView, ReplayAs, ReplayResult, ReplayStepResult } from "./types.ts";
 
 const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
@@ -367,7 +367,7 @@ export async function replaySkill(
         ? { ...rawStep, text: substituteText(rawStep.text, skill.data.inputs, inputValues) }
         : rawStep.kind === "navigate"
           ? { ...rawStep, url: substituteUrl(rawStep.url, skill.data.inputs, inputValues) }
-          : rawStep;
+          : substituteTarget(rawStep, skill.data.inputs, inputValues);
     if (step.kind === "type" && step.secret) {
       results.push({ index: i, kind: "type", ok: false, via: "", error: "needs a secret", note: "The recording did not keep what was typed here." });
       return done("needs_input", `Step ${i + 1} types a secret, which was never stored. Do that one by hand, then replay the rest.`);

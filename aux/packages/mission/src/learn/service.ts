@@ -6,7 +6,7 @@ import { mergeDirectWays } from "./direct.ts";
 import { Recorder, type RecInputEvent } from "./recorder.ts";
 import { replaySkill } from "./replay.ts";
 import { deriveGoal, goalStepIndex } from "./goal.ts";
-import { applySkillBlanks, plannerSkillCard, unblankName } from "./params.ts";
+import { applySkillBlanks, plannerSkillCard, unblankName, withObjectiveInputs } from "./params.ts";
 import type { ToolApproval, ToolClient } from "./tool_way.ts";
 import { sameObjective } from "./objective.ts";
 import { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, keptStepsText, repairedSteps, repairedWords } from "./repair.ts";
@@ -222,7 +222,7 @@ export class LearnService {
       if (entries.length > 0) this.deps.vocab.merge(l.info.app.origin, l.info.app.name, entries);
     }
     // R112b: extract inputs (blanks) from typed values and address values; update the skill title with [blank]
-    const data = applySkillBlanks({ v: 1, app: l.info.app, name, start_url: l.cutUrl ?? l.rec.startUrl, steps, goal, ...(direct ? { direct } : {}), ...(objective?.tool ? { tool: objective.tool } : {}) });
+    const data = withObjectiveInputs(applySkillBlanks({ v: 1, app: l.info.app, name, start_url: l.cutUrl ?? l.rec.startUrl, steps, goal, ...(direct ? { direct } : {}), ...(objective?.tool ? { tool: objective.tool } : {}) }), objective?.inputs);
     const everything = await this.all();
     // R115 (docs 68, item 7): the same objective in the same app is updated, never saved twice
     if (objective) {
@@ -298,7 +298,7 @@ export class LearnService {
     const version = was.steps_version ?? 1;
     const { direct: _d, test: _t, inputs: _i, tool: _tw, ...rest } = was;
     const goal: LearnGoal = { ...fresh.goal!, text: was.goal?.text ?? was.name, objective: was.goal?.objective ?? fresh.goal?.objective ?? was.name };
-    const next = applySkillBlanks({ ...rest, ...(fresh.tool ? { tool: fresh.tool } : {}), start_url: fresh.start_url || startUrl, steps: fresh.steps, goal, steps_version: version + 1, repaired: { at: this.now().toISOString(), why: "exploring found the same objective again" } });
+    const next = withObjectiveInputs(applySkillBlanks({ ...rest, ...(fresh.tool ? { tool: fresh.tool } : {}), start_url: fresh.start_url || startUrl, steps: fresh.steps, goal, steps_version: version + 1, repaired: { at: this.now().toISOString(), why: "exploring found the same objective again" } }), fresh.inputs?.filter((i) => i.source === "item"));
     await write.call(this.deps.store, dup.info.id, keptStepsPath(version), keptStepsText(was));
     const stored = (await this.deps.store.list()).find((x) => x.id === dup.info.id);
     if (!stored) throw new LearnError("E_NOT_FOUND", "the skill is gone");
