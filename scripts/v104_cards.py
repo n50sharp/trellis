@@ -670,7 +670,27 @@ CARDS = [
          "refreshes. Unit tests in a subagent, one at a time under nice -n 19."],
   test="the Operation page idles under 2 requests a second over 60 s with a fake server; the shown canvas picture still refreshes every 1-2 s",
   out="page redesign; any change on effibit01 or ryzen."),
+ dict(key="rerun", who="t3-claude", pts=5, after=["coverage"],
+  title="R122 (Kheira v1.0.6): an ended mission can be set up again and rerun; its steps become skills",
+  owns=[f"{P}/mission/src/**", f"{P}/mission/static/mission-setup.mjs", f"{P}/mission/static/mission-setup*.test.mjs", f"{P}/aux-node/src/missions.ts",
+        f"{P}/aux-node/src/missions*.test.ts", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", f"{P}/tools/src/**", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/tools test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec: a completed mission can be set up again and rerun, so the system improves and turns all the steps into skills. " +
+         ROW.format(ids="R122|R112|D29") + " Read the R112 (objective to steps, report) and D29 (Setting-up reopens setup) learnings first. "
+         "Find code with Trail: trail ask 'mission ended report plan steps way', trail ask 'setting up reopens mission setup'.",
+         "An ended mission (done or stopped) can be set up again and rerun: from chat (the agent does it through a tool when the owner says "
+         "'run mission X again' or 'set up mission X again') and from Setting-up on its page (D29). It keeps its objective, apps and the earlier "
+         "run reports; the rerun is a new run with its own plan, approval (R112c: approve once) and report. No duplicate mission.",
+         "The planner plans the rerun again and prefers the skills learned last time (R112 order: skill, app's direct way, agent on the page).",
+         "When the rerun ends: every step the agent worked out live is saved as a skill (blanks from typed values, R112b) for that app; every "
+         "step that used a skill confirms it (test result kept) or, when it failed, hands it to the skill repair. The run report (R112f) adds "
+         "one plain line on what improved since the last run (steps done by a skill before and now, time taken).",
+         "Tests first with fake apps and a fake fleet: run a mission, rerun it, the second plan uses the skills saved from the first; the report "
+         "says what improved; both run reports stay. Unit tests in a subagent, one at a time under nice -n 19."],
+  test="a done mission rerun from chat plans with the skills its first run saved; new live steps become skills; the second report names what improved",
+  out="any change on effibit01 or ryzen; anything app specific; page buttons where chat can do it (Setting-up already exists)."),
 ]
+
 
 def body(c):
     head = [f"repo: {REPO}", "owns: " + ", ".join(c["owns"]), "accept: " + c["accept"]]
