@@ -967,6 +967,28 @@ CARDS = [
          "that same turn; /btw answers while a turn runs and the turn's history does not include it; /stop and /new while busy. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="/steer during a running turn reaches that turn's next model call; /btw answers while it runs and stays out of its history",
   out="new buttons beyond the '/' hint; any change on effibit01 or ryzen."),
+ dict(key="verbose", who="t3-claude", pts=5, after=["slashcmd"],
+  title="R124 (Kheira v1.0.7): Agent Chat shows what the agent is doing, step by step (verbose on by default, /verbose)",
+  owns=[f"{P}/mission/src/assist/**", f"{P}/mission/static/assist-panel*.mjs", f"{P}/mission/static/assist-panel*.test.mjs", f"{P}/mission/static/*.css",
+        f"{P}/mission/src/minionui/**", f"{P}/agent-runtime/src/**", f"{P}/aux-node/src/wire_*.ts", f"{P}/aux-node/src/wire_*.test.ts",
+        f"{P}/browser-ext/src/sidepanel*.ts", f"{P}/browser-ext/static/**", f"{P}/browser-ext/test/**", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/agent-runtime --filter @trellis/aux-node --filter @trellis/browser-ext test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec: 'i cannot know what the agent is doing beside the thinking remark ... There should verbose in the chat like "
+         "chatboard with verbose turn on.' " + ROW.format(ids="R124") + " The agent runtime already records each turn's tool calls, "
+         "steers and results (agent-runtime/src/loop.ts, the turn ledger events); the chat only shows 'Thinking...'. Find code with Trail: "
+         "trail ask 'thinking indicator assist panel', trail ask 'turn ledger events tool call result', trail callers of the assist stream.",
+         "While a turn runs, the Agent Chat shows one short live line per step under the 'Thinking' line, in plain words: the skill it "
+         "opened ('opened skill: Turn on live flight'), each tool or page action with its target ('clicked Live Flights', 'opened "
+         "example.com', 'read the page'), each result (done / failed: <reason>), an approval it is waiting for, and a steer it received. "
+         "Long arguments are cut to one line; secrets and typed passwords are never shown. When the turn ends the steps fold into one "
+         "'N steps' line the owner can open again.",
+         "Verbose is on by default; a small toggle in the chat header and the /verbose command (on|off) switch it per chat; the setting is "
+         "remembered. Same on the overlord and minion pages' Agent Chat and in the add-on side panel. The lines arrive on the chat's "
+         "existing live stream (no new polling).",
+         "Tests first with a fake agent turn that opens a skill, calls two tools (one fails) and waits for an approval: the chat shows the "
+         "lines in order, live, folds them at the end, hides a password argument, and shows nothing extra with verbose off. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="a fake turn's skill, tool calls, failure and approval show as live lines in order, fold at the end, and hide a typed password",
+  out="changing what the agent does; any change on effibit01 or ryzen."),
 ]
 
 
