@@ -634,3 +634,63 @@ test("R83: more than 200 calls: the newest 200 show and the top says how many ol
   assert.equal(small.slot.querySelector(".term-hidden-note"), null);
   h2.close();
 });
+
+test("expiryTimer skips GET /terminal/calls when container or ancestor is hidden and resumes when unhidden", async () => {
+  const doc = new FakeDocument();
+  const panel = doc.createElement("section");
+  panel.id = "terminal-panel";
+  const slot = doc.createElement("div");
+  panel.append(slot);
+  doc.body.append(panel);
+
+  const timers = [];
+  const cleared = [];
+  const { fetch, calls: sent } = makeFakeFetch({
+    "GET /mission/api/terminal/calls?lite=1": () => ({ status: 200, body: { calls: CALLS } }),
+    "GET /mission/api/terminal/calls?lite=1&after=c3": () => ({ status: 200, body: { calls: [] } }),
+    "GET /mission/api/terminal/calls?after=c3&lite=1": () => ({ status: 200, body: { calls: [] } }),
+  });
+
+  const h = mountTerminal(slot, {
+    doc,
+    fetch,
+    EventSource: null,
+    callsOnly: true,
+    stopRoute: null,
+    setInterval: (fn) => {
+      timers.push(fn);
+      return timers.length;
+    },
+    clearInterval: (id) => {
+      cleared.push(id);
+    },
+  });
+  await flush();
+  assert.equal(timers.length, 2, "the 30 s calls tick and the 1 s restore check (D106 review)");
+
+  const callGets = () => sent.filter((c) => c.method === "GET" && (c.url === "/mission/api/terminal/calls" || c.url.startsWith("/mission/api/terminal/calls?")));
+  const baseline = callGets().length;
+  assert.ok(baseline >= 1);
+
+  // Ancestor hidden -> expiryTimer skips polling
+  panel.hidden = true;
+  await timers[0]();
+  await flush();
+  assert.equal(callGets().length, baseline, "ancestor hidden skips GET /terminal/calls");
+
+  // Container itself hidden -> expiryTimer skips polling
+  panel.hidden = false;
+  slot.hidden = true;
+  await timers[0]();
+  await flush();
+  assert.equal(callGets().length, baseline, "container hidden skips GET /terminal/calls");
+
+  // Unhidden -> expiryTimer resumes polling
+  slot.hidden = false;
+  await timers[0]();
+  await flush();
+  assert.equal(callGets().length, baseline + 1, "unhidden resumes GET /terminal/calls");
+
+  h.close();
+  assert.deepEqual(cleared, [1, 2]);
+});

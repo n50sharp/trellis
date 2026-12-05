@@ -151,7 +151,7 @@ export function mountAssist(el, opts = {}) {
   const pollMs = typeof opts.pollMs === "number" ? opts.pollMs : 1500;
   const idlePollMs = typeof opts.idlePollMs === "number" && opts.idlePollMs > 0 ? opts.idlePollMs : 0;
   const nowMs = opts.now ?? (() => Date.now());
-  const agentsPollMs = typeof opts.agentsPollMs === "number" ? opts.agentsPollMs : (opts.feed ? 15_000 : 0);
+  const agentsPollMs = typeof opts.agentsPollMs === "number" ? opts.agentsPollMs : (opts.feed ? 30_000 : 0);
   let lastAgentsAt = -Infinity;
   let unsubPoll = null;
   let pollTimer = null;

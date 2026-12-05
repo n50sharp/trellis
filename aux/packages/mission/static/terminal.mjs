@@ -35,6 +35,13 @@ function el(doc, tag, cls, text) {
   return n;
 }
 
+function isElementHidden(node) {
+  for (let cur = node; cur; cur = cur.parentNode ?? cur.parentElement ?? null) {
+    if (cur.hidden) return true;
+  }
+  return false;
+}
+
 function ensureStylesheet(doc) {
   if (!doc?.head || typeof doc.querySelector !== "function") return;
   if (doc.querySelector('link[data-terminal-css="1"]')) return;
@@ -901,9 +908,9 @@ export function mountTerminal(container, opts = {}) {
     }
   }
 
-  const callsPollMs = typeof opts.callsPollMs === "number" ? opts.callsPollMs : 15_000;
+  const callsPollMs = typeof opts.callsPollMs === "number" ? opts.callsPollMs : 30_000;
   const expiryTimer = setTimer(() => {
-    if (closed || doc?.visibilityState === "hidden") return;
+    if (closed || doc?.visibilityState === "hidden" || isElementHidden(container)) return;
     applyStoppedUI();
     void loadCalls(); // the live feed also polls: the stream only says "something changed"
     if (rows.some((r) => r.state === "awaiting_approval")) {
@@ -912,9 +919,17 @@ export function mountTerminal(container, opts = {}) {
   }, callsPollMs);
   expiryTimer?.unref?.();
   const onVisibility = () => {
-    if (!closed && doc?.visibilityState !== "hidden") void loadCalls();
+    if (!closed && doc?.visibilityState !== "hidden" && !isElementHidden(container)) void loadCalls();
   };
   doc?.addEventListener?.("visibilitychange", onVisibility);
+  // D106 review: a card restored after being minimized loads its calls at once (a DOM-only check each second, no request while hidden)
+  let wasHidden = isElementHidden(container);
+  const restoreTimer = setTimer(() => {
+    const hidden = isElementHidden(container);
+    if (wasHidden && !hidden && !closed && doc?.visibilityState !== "hidden") void loadCalls();
+    wasHidden = hidden;
+  }, typeof opts.restoreCheckMs === "number" ? opts.restoreCheckMs : 1000);
+  restoreTimer?.unref?.();
 
   applyStoppedUI();
   renderMachineOptions();
@@ -931,6 +946,7 @@ export function mountTerminal(container, opts = {}) {
       closed = true;
       stream?.close?.();
       clearTimer(expiryTimer);
+      clearTimer(restoreTimer);
       doc?.removeEventListener?.("visibilitychange", onVisibility);
     },
   };

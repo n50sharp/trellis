@@ -56,7 +56,7 @@ export function mountContextMeter(el, opts = {}) {
       return null;
     }
   }
-  const every = opts.intervalMs ?? 15000;
+  const every = opts.intervalMs ?? 30000;
   const tick = () => {
     if (!isHidden()) void refresh();
   };

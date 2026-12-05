@@ -1,7 +1,7 @@
 // R51 (v0.10.9): the live, read-only view of a pane open on a minion. The page asks the main machine for one small
 // picture of the pane about every 1.5 s and shows it. Mind the load: it asks only while the view is on screen (the tab is
 // visible and a slot is showing it), and never has two requests in flight for one view.
-export const SHOT_EVERY_MS = 1500;
+export const SHOT_EVERY_MS = 2000;
 
 /** Plain words for why a picture could not be had. */
 export function shotProblem(err, name) {

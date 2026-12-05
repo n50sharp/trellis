@@ -518,6 +518,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     shotNoteMain: getById("canvas-shot-note-main"),
     shotSecond: getById("canvas-shot-second"),
     shotNoteSecond: getById("canvas-shot-note-second"),
+    canvasSecond: getById("canvas-second"),
     panePickerSecond: getById("pane-picker-second"),
     openAppSlotMain: getById("open-app-slot-main"),
     openAppSlotSecond: getById("open-app-slot-second"),
@@ -629,7 +630,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
   // every screen on this mission follows the shared canvas state: a short poll (R44)
   // ---- R51: watch what a minion's agents see (read-only picture of a pane, about every 1.5 s while on screen) ----
-  const slotVisible = (slot) => doc.visibilityState !== "hidden" && !(cardSizeHandle?.getState?.().minimized ?? []).includes(slot);
+  const slotVisible = (slot) => doc.visibilityState !== "hidden" && (slot !== "second" || !el.canvasSecond?.hidden) && !(cardSizeHandle?.getState?.().minimized ?? []).includes(slot);
   const shotEvery = opts.shotSetInterval ?? (typeof setInterval === "function" ? setInterval : null);
   const shotStop = opts.shotClearInterval ?? (typeof clearInterval === "function" ? clearInterval : null);
   const fetchShot = async (node, pane) => {
@@ -679,7 +680,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   async function loadMinionPanes(force = false) {
     if (state.sampleMode || !doFetch || !state.selectedId || doc.visibilityState === "hidden") return false;
     const t = nowMs();
-    if (!force && t - minionLoadedAt < (opts.minionListMs ?? 12000)) return false;
+    if (!force && t - minionLoadedAt < (opts.minionListMs ?? 20000)) return false;
     minionLoadedAt = t;
     try {
       const machines = (await apiJson(doFetch, `${apiBase}/machines`, { headers: { Accept: "application/json" } }))?.machines;
@@ -695,8 +696,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
   function startCanvasPoll() {
     stopCanvasPoll();
     if (state.sampleMode || !doFetch) return;
-    const canvasMs = opts.canvasPollMs ?? 8000;
-    const minionMs = opts.minionListMs ?? 12000;
+    const canvasMs = opts.canvasPollMs ?? 12000;
+    const minionMs = opts.minionListMs ?? 20000;
+    const browserMs = opts.browserStatusMs ?? 60000;
     if (canvasMs > 0) {
       unsubCanvas = pageFeed.subscribe({
         key: "operate:canvas-state",
@@ -728,7 +730,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       unsubBrowserStatus = pageFeed.subscribe({
         key: `${apiBase}/browser/status`,
         url: `${apiBase}/browser/status`,
-        intervalMs: effectiveMinionMs,
+        intervalMs: browserMs,
         fetch: doFetch,
         onData: (s) => {
           if (!state.sampleMode) renderBrowserStatus(s);
@@ -1229,7 +1231,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       /* the next tick tries again */
     }
   }
-  const statePollMs = opts.statePollMs ?? 8000;
+  const statePollMs = opts.statePollMs ?? 12000;
   const unsubMission = statePollMs > 0 && doFetch
     ? pageFeed.subscribe({
         key: "operate:mission-state",
@@ -1888,7 +1890,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
           apiBase,
           getContext: getCanvasContext,
           getCanvas: canvasPanes,
-          idlePollMs: 8000,
+          idlePollMs: 12000,
           feed: pageFeed,
           now: nowMs,
           fetch: makeAssistFetch(slotFetch),
@@ -2176,6 +2178,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       apiBase,
       fetch: doFetch,
       feed: pageFeed,
+      pollMs: 15000,
       now: nowMs,
       ...(opts.feedSetInterval ? { setInterval: opts.feedSetInterval } : {}),
       ...(opts.feedClearInterval ? { clearInterval: opts.feedClearInterval } : {}),

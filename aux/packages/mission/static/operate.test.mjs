@@ -1915,7 +1915,7 @@ test("R51: the pickers list a minion's panes under its name; picking one shows a
   assert.equal(doc.getElementById("canvas-frame-main").hidden, true);
   assert.equal(doc.getElementById("canvas-shot-main").hidden, false);
   assert.equal(doc.getElementById("canvas-shot-main").src, "data:image/jpeg;base64,S1");
-  assert.equal(shotTimers[0].ms, 1500);
+  assert.equal(shotTimers[0].ms, 2000);
 
   // it keeps looking while the tab is visible ...
   await shotTimers[0].fn();
@@ -2576,7 +2576,7 @@ test("R78: Override with a note posts to /override from the Operation page", asy
 // R80 (v0.11.1): nothing sits over the Operation page for an approval; the Agent Chat panel holds it.
 test("R80: the Operation page mounts the Agent Chat panel, which polls while idle so a new approval message appears by itself", () => {
   const src = readFileSync(new URL("./operate.mjs", import.meta.url), "utf8");
-  assert.match(src, /idlePollMs:\s*8000/);
+  assert.match(src, /idlePollMs:\s*12000/);
   assert.doesNotMatch(src, /showModal\([^)]*\).*approv/i);
 });
 
