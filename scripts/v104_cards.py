@@ -1144,6 +1144,9 @@ CARDS = [
          "compares it with the view before, and returns the change in the act result itself, so the model does not need a separate "
          "pane_snapshot after every click; code notices 'nothing happened' and says so. (c) Older page views in the conversation become one "
          "line each ('page view of <pane> at <time>, replaced by a newer one'); only the newest full view plus later changes are sent.",
+         "R125 review note (merged 4e805589): only caps.tool_calls stretches to 3x for an owner's long task; caps.turns and the input-token cap do "
+         "not, so a long task can still stop early. Make all three follow the same rule in loop.ts (one place), with a test of a 120-step task "
+         "under a profile with a low turns cap.",
          "Tests first: a fake model counting input tokens and a fake page: 30 reads of a 50k-character page that changes a little each time "
          "cost under a tenth of today; a click returns its change without a snapshot call; 'no change' after a click that did nothing; the "
          "agent still answers correctly from base view + changes. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
