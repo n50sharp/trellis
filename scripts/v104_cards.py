@@ -1128,7 +1128,7 @@ CARDS = [
   test="a fake app with a same-origin tool endpoint: exploring saves one tool-backed skill per read tool and never calls a change tool in a test run",
   out="anything that names God's Eye View in product code; Kheira's install on Ryzen; effibit01."),
  dict(key="agenttokens", who="t3-claude", pts=3, after=["longturn"],
-  title="D108i (Kheira v1.0.7): the agent reads page changes, not whole pages; code checks each click, so tokens last a whole task",
+  title="D108i (Kheira v1.0.7): the agent reads page changes, not whole pages; code checks each click, tokens last",
   owns=[f"{P}/agent-runtime/src/**", f"{P}/tools/src/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", LEARN],
   accept=f"{F} --filter @trellis/agent-runtime --filter @trellis/tools --filter @trellis/aux-node test && echo accept-ok",
   steps=["Why: the first exploring score with the agent's own turn (5 Dec 22:14, Ryzen, God's Eye View) spent its whole 400,000-token budget "
