@@ -14,6 +14,7 @@ export * from "./loader.ts";
 export * from "./skills.ts";
 export * from "./notes.ts";
 export * from "./usage.ts";
+export * from "./learned.ts";
 export * from "./curator.ts";
 export * from "./scan.ts";
 export { parseYaml, splitFrontmatter, YamlError, type YamlValue } from "./yaml.ts";

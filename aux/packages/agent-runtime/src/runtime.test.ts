@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
@@ -570,11 +570,14 @@ describe("@trellis/agent-runtime", () => {
     {
       const h = await createHarness({ caps: { turns: 10, tool_calls: 1, input_tokens: 1_000_000, wall_s: 60 } });
       cleanups.push(h.cleanup);
+      // R125: an owner chat turn may use 3x caps.tool_calls; the 4th call is the one that is blocked.
       h.fake.enqueueStep({
         type: "anthropic_tool_calls",
         calls: [
           { id: "tc-1", name: "list_dir", input: { path: "." } },
           { id: "tc-2", name: "write_file", input: { path: "x.txt", content: "hi" } },
+          { id: "tc-3", name: "write_file", input: { path: "y.txt", content: "hi" } },
+          { id: "tc-4", name: "write_file", input: { path: "z.txt", content: "hi" } },
         ],
       });
       const res = await h.auxBus.call<{ stop_reason: string }>("turn.run", {
@@ -583,6 +586,8 @@ describe("@trellis/agent-runtime", () => {
         text: "Too many tools",
       });
       assert.equal(res.stop_reason, "tool_cap");
+      assert.ok(existsSync(join(h.workspace, "y.txt")), "the 3rd call runs");
+      assert.ok(!existsSync(join(h.workspace, "z.txt")), "the 4th call is blocked");
     }
 
     // 2. token_cap

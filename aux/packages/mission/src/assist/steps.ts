@@ -225,6 +225,10 @@ export function createStepFeed(opts: { now?: () => Date; max?: number } = {}): S
           if (id) t.names.set(id, tool);
           const s = describeToolStart(tool, d.args);
           add(t, s.kind, s.text);
+        } else if (ev.type === "message_end" && d.progress === true) {
+          // R125: the "50 steps used; still working on: ..." line of a turn that carries on past its step limit
+          const said = Array.isArray(d.content) ? d.content.map((b) => str((b as { text?: unknown } | null)?.text)).join(" ") : "";
+          if (said.trim()) add(t, "action", said);
         } else if (ev.type === "tool_execution_end") {
           t.names.delete(id);
           const r = describeToolEnd(d.ok !== false, d.summary);

@@ -121,3 +121,16 @@ test("R124: GET assist carries the live steps only while the agent works (the ch
   const idle = await get(handler);
   assert.equal(idle.body.steps, undefined);
 });
+
+test("R125: a progress message becomes one step line; an ordinary message_end adds nothing", () => {
+  const feed = createStepFeed({ now: clock });
+  feed.begin("c");
+  const ev = feed.observer("c");
+  ev({ type: "message_end", data: { content: [{ type: "text", text: "just a reply" }] } });
+  assert.deepEqual(feed.live("c"), []);
+  ev({ type: "message_end", data: { progress: true, content: [{ type: "text", text: "50 steps used; still working on: x" }] } });
+  assert.deepEqual(
+    feed.live("c").map((s) => [s.kind, s.text]),
+    [["action", "50 steps used; still working on: x"]],
+  );
+});

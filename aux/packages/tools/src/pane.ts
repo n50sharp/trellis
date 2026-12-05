@@ -111,6 +111,17 @@ function leaseLine(l: PaneLeaseView): string {
   return `lease ${l.state}, holder ${l.holder}`;
 }
 
+/**
+ * R125: a wait is not a step. True for a pane_act that only waits: kind wait, or a batch made of waits alone. Such a call is
+ * not counted against the turn's tool_calls cap; a wait folded into a batch with a real action counts once, with that batch.
+ */
+export function isWaitCall(tool: string, args: unknown): boolean {
+  if (tool !== "pane_act" || !args || typeof args !== "object") return false;
+  const a = args as { kind?: unknown; actions?: unknown };
+  if (a.kind === "wait") return true;
+  return a.kind === "batch" && Array.isArray(a.actions) && a.actions.length > 0 && a.actions.every((s) => (s as { kind?: unknown } | null)?.kind === "wait");
+}
+
 /** pane_act kind read (R75-4): rung 0 picked by the tool itself. A read that matches a learned op is one app_op call; otherwise it says what to do instead. */
 async function readByOp(h: PaneToolHost, ctx: ToolContext, a: Record<string, unknown> & { pane_id: string; text?: string; op?: string; args?: Record<string, unknown> }, signal: AbortSignal) {
   const ops = h.appOps;

@@ -10,6 +10,7 @@ import { stream as anthropicStream } from "@earendil-works/pi-ai/api/anthropic-m
 import { stream as openaiStream } from "@earendil-works/pi-ai/api/openai-completions";
 import type { Registry, RunContext, ToolContext } from "@trellis/tools";
 import type { DelegateChildResult, DelegateSubTask } from "../../tools/src/delegate.ts";
+import { isWaitCall } from "../../tools/src/pane.ts";
 import { makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
 import { resolveCatalogModel, toPiModel, type AgentCaps, type CatalogModel, type TurnUsageSummary } from "./types.ts";
 import { addTurnUsage, computeCallUsage, emptyTurnUsage, estimateMessagesChars } from "./usage.ts";
@@ -33,8 +34,10 @@ export interface ParentTurnHandle {
   abortController: AbortController;
   turnUsage: TurnUsageSummary;
   childAborts: Set<() => void>;
+  /** R125: the parent turn's step limit (undefined = none), the steps started so far, and counting one more. */
+  stepLimit(): number | undefined;
   getToolCallsStarted(): number;
-  incToolCallsStarted(): void;
+  countStep(): Promise<void>;
   setCapHit(c: { reason: "turn_cap" | "tool_cap" | "token_cap" | "wall_cap"; detail: string }): void;
 }
 
@@ -205,7 +208,7 @@ async function runOneChild(
           maxRetries: 0,
         });
       },
-      beforeToolCall: async ({ toolCall }) => {
+      beforeToolCall: async ({ toolCall, args }) => {
         if (childAc.signal.aborted) {
           return { block: true, reason: "E_STOPPED delegation cancelled", terminate: true };
         }
@@ -214,12 +217,14 @@ async function runOneChild(
           parentTurn.setCapHit({ reason: "wall_cap", detail });
           return { block: true, reason: `E_CAP_REACHED ${detail}`, terminate: true };
         }
-        if (caps?.tool_calls !== undefined && parentTurn.getToolCallsStarted() >= caps.tool_calls) {
-          const detail = `tool_calls cap (${caps.tool_calls}) reached before ${toolCall.name}`;
+        const wait = isWaitCall(toolCall.name, args);
+        const limit = parentTurn.stepLimit();
+        if (!wait && limit !== undefined && parentTurn.getToolCallsStarted() >= limit) {
+          const detail = `tool_calls cap (${limit}) reached before ${toolCall.name}`;
           parentTurn.setCapHit({ reason: "tool_cap", detail });
           return { block: true, reason: `E_CAP_REACHED ${detail}`, terminate: true };
         }
-        parentTurn.incToolCallsStarted();
+        if (!wait) await parentTurn.countStep();
         childToolCalls++;
         return undefined;
       },

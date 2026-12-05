@@ -215,21 +215,20 @@ describe("C2 runtime: delegate_task and execute_code", () => {
   });
 
   test("delegate_task shares parent budget caps (tool_calls cap)", async () => {
-    // Parent calls delegate_task (1), child calls read_file (2), then child's 2nd read_file is blocked by tool_calls=2.
+    // R125: an owner chat turn may use 3x caps.tool_calls=2. Parent calls delegate_task (1), child runs 5 reads (6),
+    // then child's 6th read (7th call of the turn) is blocked.
     const h = await createHarness({ caps: { turns: 10, tool_calls: 2, input_tokens: 1_000_000, wall_s: 60 } });
     cleanups.push(() => h.cleanup());
-    writeFileSync(join(h.workspace, "f.txt"), "hello", "utf8");
+    // distinct files: identical reads would trip the loop guard
+    for (let i = 1; i <= 6; i++) writeFileSync(join(h.workspace, `f${i}.txt`), "hello", "utf8");
 
     h.fake.enqueueStep({
       type: "anthropic_tool_calls",
-      calls: [{ id: "tc-p1", name: "delegate_task", input: { goal: "Read twice" } }],
+      calls: [{ id: "tc-p1", name: "delegate_task", input: { goal: "Read six files" } }],
     });
     h.fake.enqueueStep({
       type: "anthropic_tool_calls",
-      calls: [
-        { id: "tc-c1", name: "read_file", input: { path: "f.txt" } },
-        { id: "tc-c2", name: "read_file", input: { path: "f.txt" } },
-      ],
+      calls: [1, 2, 3, 4, 5, 6].map((i) => ({ id: `tc-c${i}`, name: "read_file", input: { path: `f${i}.txt` } })),
     });
     h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Done after cap"] });
     h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Parent done"] });
@@ -241,6 +240,8 @@ describe("C2 runtime: delegate_task and execute_code", () => {
     })) as TurnRunResult;
 
     assert.equal(res.stop_reason, "tool_cap");
+    const end = h.fake.ledgerEvents.find((e) => e.kind === "delegate_end" && e.turn_id === "t-cap-1");
+    assert.equal((end?.payload as { tool_calls?: number }).tool_calls, 5);
   });
 
   test("execute_code runs in workspace through runtime and honours D14 owner OK", async () => {

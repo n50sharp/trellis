@@ -48,12 +48,14 @@ import {
   type TurnInput,
   type ViewItem,
 } from "@trellis/context";
-import { createAgentFiles, runCuratorIfDue, skillIndex, slashSkill, type Notes, type SkillStore } from "@trellis/skills";
-import { createDefaultRegistry, createModelVisionBackend, isClarifyResult, ToolError, visionTools, missionTools, MISSION_TOOLSET, type MissionTurnContext, type CleanupToolCore, type GuardNotice, type PaneToolHost, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
+import { createAgentFiles, learnedSkillsBlock, learnedSkillsFor, runCuratorIfDue, skillIndex, slashSkill, type Notes, type Skill, type SkillStore } from "@trellis/skills";
+import { createDefaultRegistry, createModelVisionBackend, isClarifyResult, ToolError, visionTools, missionTools, MISSION_TOOLSET, type MissionTurnContext, type CleanupToolCore, type GuardNotice, type PaneToolHost, type PaneView, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
 import { askOwnerToRun, OWNER_ASK_WAIT_MS } from "@trellis/tools";
 import { createExecuteCodeTool } from "../../tools/src/code_exec.ts";
 import { createDelegateTaskTool } from "../../tools/src/delegate.ts";
 import { NO_VISION_DETAILS_KEY } from "../../tools/src/vision.ts";
+import { isWaitCall } from "../../tools/src/pane.ts";
+import { CARRY_ON_TIMES, isGoAhead, keepGoingLine, ownerAsk, stillWorkingLine } from "./carry_on.ts";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
 import { runDelegatedChildren } from "./delegate.ts";
 import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
@@ -159,6 +161,12 @@ interface ActiveTurnState {
   sentAgentStart: boolean;
   cancelled: boolean;
   wallCapHit: boolean;
+  /** R125: an owner chat turn (not cron, not fleet, not a mission task): only it carries on past the step limit. */
+  ownerChat: boolean;
+  /** R125: the owner's task in one short line, for the "still working on" words. */
+  ask: string;
+  /** R125: the "still working" line of this turn was said. */
+  stillWorkingSaid: boolean;
   /** R87: this turn's wall-time limit in seconds: `turn.run` wall_s when the caller gave one, else the profile's caps.wall_s. */
   wallS?: number;
   /** D73: the safe exploring session this turn runs in (Kheira started it; see types.ts exploreMark). */
@@ -234,6 +242,8 @@ interface SessionEntry {
   /** R82-C1: fires SESSION_IDLE_MS after the turn ended and makes the session capsule (unref'd). */
   idleTimer?: NodeJS.Timeout;
   idleCapsule?: IdleCapsuleRun;
+  /** R125: the last task the owner named in this session, so a "yes, keep going" still says what is being worked on. */
+  lastAsk?: string;
   /** B2: the last user message of the session; remember / notes source it when the post-turn review runs after the turn. */
   lastUserMsgEventId?: string;
   /** B2: the tool context of this session (the review runs its memory / notes / skills tools with it). */
@@ -354,6 +364,8 @@ export class AgentRuntime {
   /** R24 C1: the MCP servers of mcp.toml, connected after construction; closed in close(). */
   private readonly mcp: McpRuntimeHandle;
   private readonly skills: SkillStore;
+  /** R125: the pane controller, to see which app the owner has open. */
+  private readonly paneHost?: PaneToolHost;
   private readonly notes: Notes;
   private readonly compiler: ContextCompiler;
   private readonly retryBackoffsMs: readonly number[];
@@ -383,6 +395,7 @@ export class AgentRuntime {
     this.profile = opts.profile;
     this.resolved = resolveProfile(opts.profile);
     this.catalog = opts.catalog;
+    this.paneHost = opts.paneHost;
     this.checkpointHook = opts.checkpointHook;
     this.registry = checkpointedRegistry(createDefaultRegistry(), (ctx) => this.checkpointerFor(ctx.sessionId));
     this.retryBackoffsMs = opts.retryBackoffsMs ?? DEFAULT_RETRY_BACKOFFS_MS;
@@ -469,10 +482,10 @@ export class AgentRuntime {
                 abortController: active.abortController,
                 turnUsage: active.turnUsage,
                 childAborts: active.childAborts,
+                // R125: a child's steps are the parent turn's steps, with the same limit, carry-on and free waits
+                stepLimit: () => this.stepLimitOf(active),
                 getToolCallsStarted: () => active.toolCallsStarted,
-                incToolCallsStarted: () => {
-                  active.toolCallsStarted++;
-                },
+                countStep: () => this.countStep(active),
                 setCapHit: (c) => {
                   if (!active.capHit) active.capHit = c;
                   if (c.reason === "wall_cap") active.wallCapHit = true;
@@ -1003,7 +1016,7 @@ export class AgentRuntime {
           maxRetries: 0,
         });
       },
-      beforeToolCall: async ({ toolCall }) => {
+      beforeToolCall: async ({ toolCall, args }) => {
         const turn = entry.activeTurn;
         if (!turn) return undefined;
 
@@ -1023,14 +1036,16 @@ export class AgentRuntime {
           }
           if (toolCall.name === "skill_manage") return { block: true, reason: EXPLORE_SKILL_REFUSAL };
         }
-        if (caps?.tool_calls !== undefined && !turn.explore && turn.toolCallsStarted >= caps.tool_calls) {
+        const wait = isWaitCall(toolCall.name, args);
+        const limit = this.stepLimitOf(turn);
+        if (!wait && limit !== undefined && turn.toolCallsStarted >= limit) {
           turn.capHit = {
             reason: "tool_cap",
-            detail: `tool_calls cap (${caps.tool_calls}) reached before ${toolCall.name}`,
+            detail: `tool_calls cap (${limit}) reached before ${toolCall.name}`,
           };
           return {
             block: true,
-            reason: `E_CAP_REACHED tool_calls cap (${caps.tool_calls}) reached`,
+            reason: `E_CAP_REACHED tool_calls cap (${limit}) reached`,
             terminate: true,
           };
         }
@@ -1043,7 +1058,7 @@ export class AgentRuntime {
           }
           return { block: true, reason: VISION_BLOCKED_REASON };
         }
-        turn.toolCallsStarted++;
+        if (!wait) await this.countStep(turn);
         if (turn.unattended && toolCall.name === "clarify") {
           return { block: true, reason: CRON_CLARIFY_REFUSAL };
         }
@@ -1442,6 +1457,7 @@ export class AgentRuntime {
           break;
         }
         case "assistant_msg": {
+          if (payload.progress === true) break; // R125: a "still working" line was never part of the model's transcript
           await flushInterruptedTools(ts);
           const modelId = typeof payload.model === "string" ? payload.model : this.defaultModel.id;
           const catModel = resolveCatalogModel(this.catalog, modelId) ?? this.defaultModel;
@@ -1568,6 +1584,9 @@ export class AgentRuntime {
       effectiveModel,
       turnsUsed: 0,
       toolCallsStarted: 0,
+      ownerChat: !unattended && !params.mission && params.trigger !== FLEET_TRIGGER,
+      ask: "",
+      stillWorkingSaid: false,
       turnUsage: emptyTurnUsage(),
       sentAgentStart: false,
       cancelled: false,
@@ -1583,6 +1602,12 @@ export class AgentRuntime {
       noVisionAnswers: 0,
       visionBlocked: 0,
     };
+
+    if (turn.ownerChat) {
+      const ask = ownerAsk(params.text);
+      turn.ask = isGoAhead(ask) && session.lastAsk ? session.lastAsk : ask;
+      session.lastAsk = turn.ask;
+    }
 
     session.activeTurn = turn;
     const timing: TurnTiming = { startedAt: performance.now(), modelMs: [], toolsMs: 0, ledgerMs: 0 };
@@ -1639,6 +1664,12 @@ export class AgentRuntime {
           `Skills updated:\n${currentSkillIdx || "(none)"}`,
           nextPrefix,
         );
+      }
+
+      // R125: name the learned skills of the app on the owner's pane, so a fitting one is run before hand work.
+      if (turn.ownerChat) {
+        const note = await this.ownerAppSkillsNote(activeSkills);
+        if (note) this.compiler.addContext(session.ctxState, note);
       }
 
       // T078: text from another agent or node is data: fenced, never a slash command, never trusted provenance.
@@ -1769,6 +1800,59 @@ export class AgentRuntime {
         session.sessionModelOverride = savedOverride;
         session.agent.state.model = toPiModel(savedOverride ?? this.defaultModel);
       }
+    }
+  }
+
+  /**
+   * R125: the learned skills of the app(s) on the owner's pane: the panes shown in a canvas, else the ones the owner opened
+   * or attached. "" without panes, without a matching skill, or when the pane list cannot be read (the turn goes on).
+   */
+  private async ownerAppSkillsNote(skills: Skill[]): Promise<string> {
+    if (!this.paneHost || !skills.some((s) => s.frontmatter["learned"] === true)) return "";
+    try {
+      const panes = (await this.paneHost.list(this.agentId)) as Array<PaneView & { stamp?: Record<string, string> }>;
+      const shown = panes.filter((p) => [p.in_canvas, p.stamp?.in_canvas].some((c) => c === "main" || c === "second"));
+      const owners = shown.length > 0 ? shown : panes.filter((p) => [p.source, p.stamp?.source].some((s) => s === "owner_open_app" || s === "browser_ext"));
+      const notes = new Map<string, string>();
+      for (const p of owners) {
+        const rows = await learnedSkillsFor(skills, p.url);
+        if (rows.length === 0) continue;
+        const host = new URL(p.url).host;
+        notes.set(host, learnedSkillsBlock(rows, host));
+        if (notes.size === 2) break; // the two canvases
+      }
+      return [...notes.values()].join("\n\n");
+    } catch (err) {
+      console.error(JSON.stringify({ level: "warn", msg: "learned skills not listed", agent: this.agentId, detail: err instanceof Error ? err.message : String(err) }));
+      return "";
+    }
+  }
+
+  // --- R125: a long task does not stop at the step limit -------------------------------------------------------
+
+  /** The most steps (tool calls, waits not counted) this turn may start; none while exploring or without a cap. */
+  private stepLimitOf(turn: ActiveTurnState): number | undefined {
+    const cap = this.profile.caps?.tool_calls;
+    if (cap === undefined || turn.explore) return undefined;
+    return turn.ownerChat ? cap * CARRY_ON_TIMES : cap;
+  }
+
+  /**
+   * Counts one step that is about to start (the caller has checked the limit). The first step past caps.tool_calls says
+   * "still working on" once: to the screens and the ledger only, never into the model's transcript (it would sit between a
+   * tool call and its result), so the rebuild skips it too (payload `progress`).
+   */
+  private async countStep(turn: ActiveTurnState): Promise<void> {
+    const cap = this.profile.caps?.tool_calls;
+    const used = turn.toolCallsStarted++;
+    if (cap === undefined || turn.explore || !turn.ownerChat || turn.stillWorkingSaid || used < cap) return;
+    turn.stillWorkingSaid = true; // set before the first await: parallel calls say it once
+    const content: TextContent[] = [{ type: "text", text: stillWorkingLine(cap, turn.ask) }];
+    try {
+      const receipt = await this.appendLedgerReceipt("assistant_msg", { content, model: turn.effectiveModel.id, progress: true }, turn.sessionId, turn.turnId);
+      this.emitBusEvent(turn.sessionId, turn.turnId, "message_end", { content, progress: true }, receipt.event_id);
+    } catch (err) {
+      console.error(JSON.stringify({ level: "warn", msg: "still-working line not written", agent: this.agentId, detail: err instanceof Error ? err.message : String(err) }));
     }
   }
 
@@ -2297,7 +2381,10 @@ export class AgentRuntime {
       const guardLedgerId = await this.appendLedger("guard_notice", guardPayload, turn.sessionId, turn.turnId);
       this.emitBusEvent(turn.sessionId, turn.turnId, "guard_notice", guardPayload, guardLedgerId);
 
-      const capMessage = `Stopped: reached ${turn.capHit.reason} (${turn.capHit.detail}). Send a follow-up message to continue or raise the cap in the agent profile.`;
+      const capMessage =
+        turn.capHit.reason === "tool_cap" && turn.ownerChat
+          ? keepGoingLine(turn.toolCallsStarted, turn.ask) // R125: only after CARRY_ON_TIMES the limit
+          : `Stopped: reached ${turn.capHit.reason} (${turn.capHit.detail}). Send a follow-up message to continue or raise the cap in the agent profile.`;
       await this.emitSyntheticAssistantMessage(session, turn, capMessage);
     } else if (turn.denialBreakerDetail !== undefined) {
       stopReason = "end";

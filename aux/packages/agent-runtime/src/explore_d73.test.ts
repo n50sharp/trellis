@@ -58,15 +58,17 @@ afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()!();
 });
 
-const reads = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `tc-${i}`, name: "read_file", input: { path: "f.txt" } }));
+const reads = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `tc-${i}`, name: "read_file", input: { path: "f.txt", limit: i + 1 } })); // distinct, so the identical-call loop guard stays out
 
 /** The model asks for `n` file reads, one per model call, then answers. */
-async function readTurn(text: string, n: number): Promise<TurnRunResult> {
+async function readTurn(text: string, n: number): Promise<TurnRunResult & { ran: number }> {
   const h = await createHarness();
   cleanups.push(() => h.cleanup());
   for (const c of reads(n)) h.fake.enqueueStep({ type: "anthropic_tool_calls", calls: [{ ...c }] });
   h.fake.enqueueStep({ type: "anthropic_text", chunks: ["done"] });
-  return (await h.auxBus.call("turn.run", { session_id: "s-1", turn_id: "t-1", text })) as TurnRunResult;
+  const res = (await h.auxBus.call("turn.run", { session_id: "s-1", turn_id: "t-1", text })) as TurnRunResult;
+  const ran = h.fake.ledgerEvents.filter((e) => e.kind === "tool_result" && (e.payload as { ok?: boolean }).ok !== false).length;
+  return { ...res, ran };
 }
 
 describe("D73: a turn inside an exploring session runs by time, not by steps", () => {
@@ -78,8 +80,10 @@ describe("D73: a turn inside an exploring session runs by time, not by steps", (
   });
 
   test("without the mark the profile's tool_calls cap (2) still ends the turn", async () => {
-    const res = await readTurn("read it a few times", 5);
+    // R125: this is an owner chat turn, so it may use 3x the cap (6 steps) before it stops.
+    const res = await readTurn("read it a few times", 8);
     assert.equal(res.stop_reason, "tool_cap");
+    assert.equal(res.ran, 6);
   });
 
   test("with the mark, the same 5 tool calls are NOT stopped by the cap", async () => {
