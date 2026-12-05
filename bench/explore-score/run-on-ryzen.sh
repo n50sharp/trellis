@@ -54,6 +54,13 @@ if [ $DRY = 1 ]; then
   echo "EXPLORE_SCORE plan only (dry run)"; exit 0
 fi
 [ -d "$GEV" ] || { echo "EXPLORE_SCORE failed: no God's Eye View source at $GEV"; exit 2; }
+# A builder that runs a score inside a factory worktree is silent for 15+ min (or longer, waiting for the lock below);
+# the factory watchdog then calls it stalled and blocks the card (6 Dec 05:2x, D108g and D108h). A heartbeat line in the
+# card's .sf/stderr.log every 2 min is the activity it watches.
+if [ -d .sf ]; then
+  ( while sleep 120; do echo "[explore-score heartbeat $(date +%H:%M): score run still going or waiting for Ryzen]" >> .sf/stderr.log; done ) &
+  HB=$!; trap 'kill $HB 2>/dev/null' EXIT
+fi
 # one score run at a time: every run uses Ryzen's Chrome on the fixed port 9339, and two at once broke each other (5 Dec 21:20)
 exec 9>/tmp/explore-score-ryzen.lock
 flock -n 9 || { echo "another score run is going; waiting for it to finish"; flock 9; }
