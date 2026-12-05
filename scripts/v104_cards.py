@@ -925,6 +925,28 @@ CARDS = [
          "/home/ngom/.local/bin/heavy node --test (one file at a time), never as parallel suites on this box."],
   test="run-explore.mjs can connect to an already running browser by its debugging address instead of launching one",
   out="Kheira product code; Kheira's install on Ryzen; effibit01."),
+ dict(key="exploredrive2", who="t3-claude", pts=3, after=["exploredrive"],
+  title="D108d (Kheira v1.0.7): exploring starts from the app's start view, uses the time given, lists each add-on tab once",
+  owns=[f"{P}/mission/src/learn/**", f"{P}/mission/src/assist/explore_chat*.ts", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why: the second God's Eye View test on effibit01 (5 Dec 13:36, old skills removed, fresh chat, 8 minutes approved) after D108 was "
+         "written: the agent explored only the screen the tab was left on (an overlay), ended after ~1.5 of 8 minutes, and saved 1 skill whose "
+         "test failed at step 1 (a click on a popover). Kheira's pass then skipped 24 features: the overlay does not come back on a fresh "
+         "load. The R113 review (docs/review/2026-12-05-stocktake/code-review.md F1) also found each add-on tab listed twice in "
+         "aux-node/src/wire_learn.ts explorePort.panes() (ctl.list() already holds the add-on tabs, then ext.list() adds them again). "
+         + ROW.format(ids="D108") + " Read the D108 learning first (ready wait, panel path, state-in-name check).",
+         "Start view: an approved explore first loads the app's start address fresh (its origin's home, or the address it was opened on), "
+         "so the agent and the pass start from the same view, not from an overlay the tab was left on.",
+         "Time used: when the agent's turn ends early, further turns and Kheira's pass go on until the time the owner gave is used or every "
+         "pending feature has been tried; the closing message says how many minutes were used.",
+         "No popover first: a saved skill never starts with a step that only opens a popover or menu its next step does not use; such a "
+         "leading step is dropped before saving.",
+         "One row per tab: explorePort.panes() lists each add-on tab once (drop ctl rows that are add-on tabs or dedupe by pane_id).",
+         "Tests first with fake pages: a tab left on an overlay -> exploring starts on the start view; an agent that stops at once -> the "
+         "pass keeps going until the time; a recording that starts with an unused popover click saves without it; one attached add-on "
+         "tab -> one row and one approval. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="a tab left on an overlay starts exploring from the start view, an early agent stop still uses the given time, and one add-on tab gives one row",
+  out="anything that names one app; any change on effibit01 or ryzen."),
 ]
 
 
