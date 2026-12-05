@@ -1167,7 +1167,7 @@ CARDS = [
          "taken at the start; another site's state is untouched. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="a fake app saving panel/layer state: after exploring its saved state is exactly the starting copy",
   out="Kheira's install on Ryzen; effibit01; the exploring score bench."),
- dict(key="stepcheck", who="t3-agy", pts=3, after=[],
+ dict(key="stepcheck", who="t3-claude", pts=3, after=[],
   title="D109a (Kheira v1.0.8): a mission step is confirmed by what it achieved, not by exact numbers the planner made up",
   owns=[f"{P}/mission/src/runner/steps.ts", f"{P}/mission/src/runner/steps*.test.ts", f"{P}/mission/src/plan/turn.ts", f"{P}/mission/src/plan/turn*.test.ts", LEARN],
   accept=MTEST,
