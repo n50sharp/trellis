@@ -237,6 +237,10 @@ export interface BrowserExtWiringOptions {
   ledgerTimeoutMs?: number;
   /** D86: while the link to the core is down, a screencast frame is sent only this often as a probe (default 2 s). */
   linkProbeMs?: number;
+  /** D105: a tab that sent no picture for this long (a node that just restarted, a page that did not change) is asked of the add-on for a one-off picture (default 2.5 s). */
+  liveQuietMs?: number;
+  /** D105: how often the quiet tabs are looked for (default 1 s). */
+  liveCheckMs?: number;
   /** D98 test seam: the clock the add-on service uses (default Date.now); the service lets a tab's picture through every 500 ms of it. */
   now?: () => number;
 }
@@ -309,11 +313,19 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
 
   // D34: the newest picture of each tab, and the newest one small enough for the fleet (a big one is skipped, not re-encoded)
   const frames = new Map<string, { last: Uint8Array; fit?: Uint8Array }>();
+  // D105: when each tab's last picture came (and the step it carried), and when the quiet-tab check may ask it again
+  const lastFrameAt = new Map<string, number>();
+  const lastStep = new Map<string, number>();
+  const nextAskAt = new Map<string, number>();
+  const quietMs = o.liveQuietMs ?? 2500;
   const fits = (j: Uint8Array): boolean => Math.ceil(j.length / 3) * 4 <= SHOT_MAX_CHARS;
 
   const onPane = (ev: ExtPaneEvent): void => {
     if (ev.type === "detached") {
       frames.delete(ev.pane_id);
+      lastFrameAt.delete(ev.pane_id);
+      lastStep.delete(ev.pane_id);
+      nextAskAt.delete(ev.pane_id);
       void bare(ev.pane_id, { item: "pane_closed" }).catch(fail("pane_closed"));
       return;
     }
@@ -366,6 +378,46 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     localFrame(fields, big); // nothing smaller came: the page of this machine still gets the picture
   };
 
+  // D105: one picture of a tab on its way to the page and the core; from the add-on's screencast or, when the screencast is quiet, a one-off picture
+  const deliver = (paneId: string, f: { jpeg: Uint8Array; w: number; h: number; step: number }): void => {
+    lastStep.set(paneId, Math.max(0, f.step));
+    const prev = frames.get(paneId);
+    frames.set(paneId, { last: f.jpeg, ...(fits(f.jpeg) ? { fit: f.jpeg } : prev?.fit ? { fit: prev.fit } : {}) });
+    const fields = {
+      kind: "live.frame" as const,
+      pane_id: paneId,
+      body_type: "image/jpeg" as const,
+      t_ms: Math.round(clock()),
+      profile: "full",
+      source: "cdp",
+      w: f.w,
+      h: f.h,
+      css_w: f.w,
+      css_h: f.h,
+      scale: 1,
+      scroll_x: 0,
+      scroll_y: 0,
+      quality: 70,
+      step: Math.max(0, f.step),
+      masked: 0,
+      lease: { state: "agent", holder: "agent" },
+    };
+    // D98: a picture over the core's cap never goes to the core (it answers 400 early and closes the connection while the body is still
+    // being written: the "read EPIPE" and the link "down" every few minutes).
+    // D103: the add-on shrinks its pictures to fit, so this is only the last resort (an older add-on, a failed shrink): ask the add-on for
+    // a small one-off picture and send that, so the overlord's picture still updates. Only when it cannot is the big one kept on the page.
+    if (f.jpeg.byteLength > CORE_FRAME_MAX_BYTES) {
+      if (!reshooting.has(paneId) && service.canShot(paneId)) {
+        reshooting.add(paneId);
+        void reshoot(paneId, fields, f.jpeg).finally(() => reshooting.delete(paneId));
+      } else {
+        localFrame(fields, f.jpeg);
+      }
+      return;
+    }
+    toCore(paneId, fields, f.jpeg);
+  };
+
   const service = new BrowserExtService({
     nodeId: o.nodeId,
     store: o.pairingStore ?? createFilePairingStore(path.join(resolveAuxStateDir(o.stateDir), PAIRING_FILE)),
@@ -392,41 +444,9 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
       }
     },
     onFrame: (paneId, f) => {
-      const prev = frames.get(paneId);
-      frames.set(paneId, { last: f.jpeg, ...(fits(f.jpeg) ? { fit: f.jpeg } : prev?.fit ? { fit: prev.fit } : {}) });
-      const fields = {
-        kind: "live.frame" as const,
-        pane_id: paneId,
-        body_type: "image/jpeg" as const,
-        t_ms: Math.round(clock()),
-        profile: "full",
-        source: "cdp",
-        w: f.w,
-        h: f.h,
-        css_w: f.w,
-        css_h: f.h,
-        scale: 1,
-        scroll_x: 0,
-        scroll_y: 0,
-        quality: 70,
-        step: Math.max(0, f.step),
-        masked: 0,
-        lease: { state: "agent", holder: "agent" },
-      };
-      // D98: a picture over the core's cap never goes to the core (it answers 400 early and closes the connection while the body is still
-      // being written: the "read EPIPE" and the link "down" every few minutes).
-      // D103: the add-on shrinks its pictures to fit, so this is only the last resort (an older add-on, a failed shrink): ask the add-on for
-      // a small one-off picture and send that, so the overlord's picture still updates. Only when it cannot is the big one kept on the page.
-      if (f.jpeg.byteLength > CORE_FRAME_MAX_BYTES) {
-        if (!reshooting.has(paneId) && service.canShot(paneId)) {
-          reshooting.add(paneId);
-          void reshoot(paneId, fields, f.jpeg).finally(() => reshooting.delete(paneId));
-        } else {
-          localFrame(fields, f.jpeg);
-        }
-        return;
-      }
-      toCore(paneId, fields, f.jpeg);
+      lastFrameAt.set(paneId, Date.now());
+      nextAskAt.delete(paneId);
+      deliver(paneId, f);
     },
     onPane,
     onAction: (paneId, item) => {
@@ -434,6 +454,55 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     },
     ...(o.onError ? { onError: o.onError } : {}),
   });
+
+  // D105 (Kheira v1.0.6): after a node restart the add-on reconnects and lists its tabs again, but a tab whose screencast says nothing (a page that
+  // did not change, a tab the browser does not paint, an add-on whose picture feed did not come back) stayed at one picture for good, and the
+  // overlord kept the old one. A tab with no picture for liveQuietMs is asked of the add-on for a one-off picture (the add-on re-encodes its
+  // newest screencast frame; D84: the tab is never asked to draw again) and that goes out like a screencast frame. A tab that stays quiet is
+  // asked again after four times as long, so a page that really did not change costs a small picture every 10 s, not every 2.5 s.
+  const seenAt = new Map<string, number>();
+  const asking = new Set<string>();
+  const askQuiet = async (paneId: string): Promise<void> => {
+    asking.add(paneId);
+    const askedAt = Date.now();
+    try {
+      for (const quality of SHOT_QUALITIES) {
+        const r = await service.shot(paneId, quality);
+        if (r.jpeg.byteLength > CORE_FRAME_MAX_BYTES) continue;
+        const now = Date.now();
+        if (!service.list().some((p) => p.pane_id === paneId)) return;
+        // a screencast frame that came while the add-on was answering is newer than this picture
+        if ((lastFrameAt.get(paneId) ?? 0) > askedAt) return;
+        lastFrameAt.set(paneId, now);
+        deliver(paneId, { jpeg: r.jpeg, w: r.w, h: r.h, step: lastStep.get(paneId) ?? 0 });
+        return;
+      }
+    } catch {
+      /* a closed tab, an add-on that cannot answer, a timeout: asked again later */
+    } finally {
+      asking.delete(paneId);
+    }
+  };
+  const quietTimer = setInterval(() => {
+    const now = Date.now();
+    const live = service.list();
+    for (const id of [...seenAt.keys()]) if (!live.some((p) => p.pane_id === id)) (seenAt.delete(id), lastFrameAt.delete(id), nextAskAt.delete(id), lastStep.delete(id));
+    for (const p of live) {
+      const id = p.pane_id;
+      if (!seenAt.has(id)) seenAt.set(id, now);
+      if (asking.has(id) || reshooting.has(id) || !service.canShot(id)) continue;
+      const due = nextAskAt.get(id) ?? Math.max(lastFrameAt.get(id) ?? 0, seenAt.get(id) ?? now) + quietMs;
+      if (now < due) continue;
+      nextAskAt.set(id, now + quietMs * 4);
+      void askQuiet(id);
+    }
+  }, o.liveCheckMs ?? 1000);
+  quietTimer.unref?.();
+  const closeService = service.close.bind(service);
+  service.close = (): void => {
+    clearInterval(quietTimer);
+    closeService();
+  };
 
   type Panes = {
     open?: (p: Record<string, unknown>) => Promise<unknown>;

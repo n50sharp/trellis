@@ -370,13 +370,7 @@ export class DebuggerTabDriver {
       await this.send(tabId, "DOM.enable");
       await this.send(tabId, "Accessibility.enable");
       await this.send(tabId, "Runtime.enable");
-      await this.send(tabId, "Page.startScreencast", {
-        format: "jpeg",
-        quality: 60,
-        maxWidth: 1280,
-        maxHeight: 800,
-        everyNthFrame: 1,
-      });
+      await this.startScreencast(tabId);
     } catch (err) {
       await this.chrome.debugger.detach({ tabId }).catch(() => {});
       throw err;
@@ -385,6 +379,35 @@ export class DebuggerTabDriver {
     this.attached.set(tabId, info);
     this.onTabAttached?.({ ...info });
     return { ...info };
+  }
+
+  private startScreencast(tabId: number): Promise<Record<string, unknown>> {
+    return this.send(tabId, "Page.startScreencast", {
+      format: "jpeg",
+      quality: FRAME_START_QUALITY,
+      maxWidth: 1280,
+      maxHeight: 800,
+      everyNthFrame: 1,
+    });
+  }
+
+  /**
+   * D105: the add-on is connected to a node again (the node restarted, or the link came back): every attached tab's live picture starts
+   * again. The screencast is stopped and started (Chrome paints a fresh frame for a new screencast, even for a page that did not change),
+   * and what could hold the first picture back is forgotten: the 500 ms gap since the last picture and a shrink that never ended.
+   * The tab itself is not touched (D84): no reload, no redraw of its own size, no new attach. A tab that cannot restart is left as it is.
+   */
+  async resumeLive(): Promise<void> {
+    for (const tabId of Array.from(this.attached.keys())) {
+      this.lastFrameAt.delete(tabId);
+      this.shrinking.delete(tabId);
+      try {
+        await this.send(tabId, "Page.stopScreencast").catch(() => {});
+        await this.startScreencast(tabId);
+      } catch {
+        /* the tab went away or the browser refused: the attached list is cleaned by the detach event, the others carry on */
+      }
+    }
   }
 
   async detachTab(tabId: number, reason = "user_detached"): Promise<void> {

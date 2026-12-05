@@ -102,6 +102,8 @@ function startSession(cfg: StoredSession): void {
     sessionToken: cfg.sessionToken,
     extVersion,
     getAttachedTabs: (): AttachedTabInfo[] => driver.getAttachedTabs(),
+    // D105: a node that just restarted starts with no picture of any tab: the screencasts are started again
+    onConnected: () => void driver.resumeLive(),
     onSnapshot: (req) => driver.snapshot(req.tab_id, req.budget),
     onAct: (req) => driver.act(req.tab_id, req.action),
     onShot: (req) => driver.shot(req.tab_id, req.quality),

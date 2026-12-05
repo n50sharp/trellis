@@ -91,6 +91,8 @@ export interface BrowserSessionClientOptions {
   sessionToken: string;
   extVersion: string;
   getAttachedTabs: () => AttachedTabInfo[];
+  /** D105: the socket is open and hello and the attached tabs have been sent (every connect, also after a node restart): start the tabs' live pictures again. */
+  onConnected?: () => void;
   onSnapshot: (req: SnapshotRequestMsg) => Promise<unknown>;
   onAct: (req: ActRequestMsg) => Promise<unknown>;
   /** D36: a one-off picture at a given quality for the overlord; an extension without it answers E_BAD_REQUEST. */
@@ -199,6 +201,11 @@ export class BrowserSessionClient {
       this.send({ type: "hello", ext_version: this.opts.extVersion, browser: "chrome", ...(caps.length ? { caps } : {}) });
       for (const tab of this.opts.getAttachedTabs()) {
         this.send({ type: "tab_attached", tab });
+      }
+      try {
+        this.opts.onConnected?.();
+      } catch {
+        /* a failing hook never ends the session */
       }
     };
 
