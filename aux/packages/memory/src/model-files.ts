@@ -116,7 +116,7 @@ export function resolveModelDir(opts: ResolveModelDirOptions = {}): string {
 
 /**
  * Find an existing model directory if present (checks explicit modelDir, TRELLIS_EMBED_MODEL_DIR,
- * stateDir/models/<repo>, and the spike cache dir in-repo). Returns null when no model files exist.
+ * stateDir/models/<repo>, and ancestor models/ directories). Returns null when no model files exist.
  */
 export function findExistingModelDir(opts: ResolveModelDirOptions = {}, spec: ModelSpec = MINILM_SPEC): string | null {
   const candidates: string[] = [];
@@ -132,10 +132,6 @@ export function findExistingModelDir(opts: ResolveModelDirOptions = {}, spec: Mo
     if (up === anc) break;
     anc = up;
   }
-
-  const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const spikeDir = path.resolve(pkgDir, "..", "..", "spikes", "m1-embed", "models", ...spec.repo.split("/"));
-  candidates.push(spikeDir);
 
   for (const dir of candidates) {
     const allPresent = spec.files.every((f) => {

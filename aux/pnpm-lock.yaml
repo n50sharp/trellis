@@ -64,6 +64,8 @@ importers:
 
   packages/aux-sdk: {}
 
+  packages/browser-ext: {}
+
   packages/canvas: {}
 
   packages/checkpoints: {}
@@ -138,15 +140,6 @@ importers:
       '@trellis/aux-sdk':
         specifier: workspace:*
         version: link:../aux-sdk
-
-  spikes/x1-pi-socket:
-    dependencies:
-      '@earendil-works/pi-ai':
-        specifier: file:../../vendor/pi/earendil-works-pi-ai-1.5.2.tgz
-        version: file:vendor/pi/earendil-works-pi-ai-1.5.2.tgz(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(ws@8.23.0)
-      '@earendil-works/pi-schema':
-        specifier: file:../../vendor/pi/earendil-works-pi-schema-1.5.2.tgz
-        version: file:vendor/pi/earendil-works-pi-schema-1.5.2.tgz
 
 packages:
 

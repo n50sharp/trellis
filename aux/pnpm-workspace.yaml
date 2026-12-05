@@ -1,6 +1,5 @@
 packages:
   - "packages/*"
-  - "spikes/x1-pi-socket"
 allowBuilds:
   "@google/genai": false
   protobufjs: false

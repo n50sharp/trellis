@@ -1,7 +1,0 @@
-[
-  { "name": "Obsidian",    "exe": "C:\\Users\\ngomc\\AppData\\Local\\Programs\\Obsidian\\Obsidian.exe" },
-  { "name": "VSCode",      "exe": "C:\\Users\\ngomc\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe" },
-  { "name": "Discord",     "exe": "C:\\Users\\ngomc\\AppData\\Local\\Discord\\app-1.0.9269\\Discord.exe" },
-  { "name": "Antigravity", "exe": "C:\\Users\\ngomc\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe" },
-  { "name": "ClaudeDesktop", "exe": "C:\\Program Files\\WindowsApps\\Claude_6.28899.6.0_x64__pzs8sxrjxfjjc\\app\\Claude.exe" }
-]
