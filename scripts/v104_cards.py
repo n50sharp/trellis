@@ -1128,7 +1128,7 @@ CARDS = [
   test="a fake app with a same-origin tool endpoint: exploring saves one tool-backed skill per read tool and never calls a change tool in a test run",
   out="anything that names God's Eye View in product code; Kheira's install on Ryzen; effibit01."),
  dict(key="agenttokens", who="t3-claude", pts=3, after=["longturn"],
-  title="D108i (Kheira v1.0.7): the agent keeps only the latest page view in its memory, so a token budget lasts a whole task",
+  title="D108i (Kheira v1.0.7): the agent reads page changes, not whole pages; code checks each click, so tokens last a whole task",
   owns=[f"{P}/agent-runtime/src/**", f"{P}/tools/src/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", LEARN],
   accept=f"{F} --filter @trellis/agent-runtime --filter @trellis/tools --filter @trellis/aux-node test && echo accept-ok",
   steps=["Why: the first exploring score with the agent's own turn (5 Dec 22:14, Ryzen, God's Eye View) spent its whole 400,000-token budget "
@@ -1136,12 +1136,18 @@ CARDS = [
          "so each new call resends all earlier page views. It saved one skill. The same cost hits long missions (Cheng's Changi aircraft "
          "task). " + ROW.format(ids="R125|D108f") + " Find code with Trail: trail ask 'pane_snapshot result in conversation history', "
          "trail skeleton aux/packages/tools/src/pane.ts.",
-         "Keep only the newest page view of each pane in what is sent to the model; older ones become one line ('page view of <pane> at "
-         "<time>, replaced by a newer one'). A single page view sent to the model is capped (about 12,000 characters, the start of the page "
-         "kept, then a line saying how much was left out and that pane_snapshot with a region/selector reads more if the tool supports it).",
-         "Tests first: a fake model counting input tokens: 30 snapshots of a 50k-character page stay under 10% of today's total; the newest "
-         "page is always complete up to the cap; the agent still answers from the newest view. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
-  test="a fake model and page: 30 page reads cost under a tenth of today, the newest view is always there",
+         "Cheng 5 Dec 22:4x: 'One suggestion is snapshot and look for changes. Also see if codified it instead of everything relies on the "
+         "model thinking.' So: (a) CHANGES, NOT PAGES: the first read of a pane gives the full page view (capped at about 12,000 characters, "
+         "with a line saying how much was left out); every later read gives only what changed since the agent's last read of that pane "
+         "(lines added, removed, changed, plus title/address), or 'no change'. A full view again only when asked (full: true) or when most "
+         "of the page changed. (b) CODE DOES THE ROUTINE WORK: after each pane_act, code (not the model) waits for the page to settle, "
+         "compares it with the view before, and returns the change in the act result itself, so the model does not need a separate "
+         "pane_snapshot after every click; code notices 'nothing happened' and says so. (c) Older page views in the conversation become one "
+         "line each ('page view of <pane> at <time>, replaced by a newer one'); only the newest full view plus later changes are sent.",
+         "Tests first: a fake model counting input tokens and a fake page: 30 reads of a 50k-character page that changes a little each time "
+         "cost under a tenth of today; a click returns its change without a snapshot call; 'no change' after a click that did nothing; the "
+         "agent still answers correctly from base view + changes. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="a fake model and page: reads return only changes, a click returns its change, 30 reads cost under a tenth of today",
   out="Kheira's install on Ryzen; effibit01; the exploring score bench (the orchestrator measures it)."),
  dict(key="exploresafe2", who="t3-claude", pts=3, after=["apiway"],
   title="D108j (Kheira v1.0.7): exploring puts back every saved setting it changed, including panel and layer state",
