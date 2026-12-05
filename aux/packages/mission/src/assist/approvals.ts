@@ -173,7 +173,8 @@ function words(a: ChatApproval): string {
 
 /** The text of the message for the state it is in. */
 export function approvalText(a: ChatApproval): string {
-  const what = words(a);
+  // the summary often ends with its own full stop; the lines below add one, so drop it here ("Stop any time.." seen on effibit01)
+  const what = words(a).replace(/\s*\.+\s*$/, "");
   if (a.kind === "plan") {
     const title = what.split("\n")[0] || what;
     switch (a.state) {
