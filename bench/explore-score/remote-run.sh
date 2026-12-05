@@ -2,7 +2,9 @@
 # D108b (Kheira v1.0.7): the part that runs inside Ryzen's WSL Ubuntu. Started by run-on-ryzen.sh; never run on the Linux box.
 #   remote-run.sh <sha> <minutes>
 # Unpacks the God's Eye View copy and Kheira's aux/ + this bench from /mnt/d/kheira-ci/, installs both, serves the app on a fixed local
-# port, runs the exploring pass, prints progress lines "[hh:mm:ss] ..." and the result between EXPLORE_RESULT_BEGIN / EXPLORE_RESULT_END.
+# port, starts a separate Chrome on Windows (real graphics, its own temporary profile, a debugging port) and runs the exploring pass in it
+# (D108c: the headless browser inside WSL draws the 3D globe in software and is too busy to answer; if the Windows Chrome cannot be reached it falls back
+# to the old way), runs the exploring pass, prints progress lines "[hh:mm:ss] ..." and the result between EXPLORE_RESULT_BEGIN / EXPLORE_RESULT_END.
 set -u
 SHA=${1:?sha}; MIN=${2:-15}
 PORT=42003
@@ -30,8 +32,39 @@ done
 [ $up = 1 ] || { tail -15 "$R/server.log"; echo "SERVER_FAILED"; exit 3; }
 say "the app answers; starting the exploring pass for $MIN min"
 OUT=$R/out
-node "$R/repo/bench/explore-score/run-explore.mjs" --url "http://127.0.0.1:$PORT/" --minutes "$MIN" --out "$OUT" --commit "$SHA" 2>&1
+
+# D108c: a separate Chrome on the Windows side, its own temporary profile and debugging port. Never Kheira's install, never its profile.
+DPORT=9339
+WINCHROME=""
+for c in "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe" "/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe" "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"; do
+  [ -x "$c" ] && { WINCHROME=$c; break; }
+done
+WINTMP=$(cmd.exe /c "echo %TEMP%" 2>/dev/null | tr -d '\r')
+WINPROFILE="$WINTMP\\explore-score-$SHA"
+stop_win_chrome() {
+  # only the Chrome that was started with our own profile folder
+  powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -match 'chrome|msedge' -and \$_.CommandLine -like '*explore-score-$SHA*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }; Remove-Item -Recurse -Force '$WINPROFILE' -ErrorAction SilentlyContinue" >/dev/null 2>&1
+}
+CONNECT=""
+if [ -n "$WINCHROME" ] && [ -n "$WINTMP" ]; then
+  say "starting a separate Chrome on Windows (own temporary profile, debugging port $DPORT)"
+  "$WINCHROME" --user-data-dir="$WINPROFILE" --remote-debugging-port=$DPORT --no-first-run --no-default-browser-check --window-size=1440,900 about:blank >/dev/null 2>&1 &
+  GATEWAY=$(ip route 2>/dev/null | awk '/^default/{print $3; exit}')
+  for host in 127.0.0.1 $GATEWAY; do
+    [ -n "$host" ] || continue
+    for i in $(seq 1 10); do
+      curl -fsS -m 3 -o /dev/null "http://$host:$DPORT/json/version" 2>/dev/null && { CONNECT="http://$host:$DPORT"; break 2; }
+      sleep 2
+    done
+  done
+  if [ -n "$CONNECT" ]; then say "Chrome on Windows answers at $CONNECT"; else say "Chrome on Windows could not be reached from WSL; using the browser inside WSL"; stop_win_chrome; fi
+else
+  say "no Chrome found on the Windows side; using the browser inside WSL"
+fi
+
+node "$R/repo/bench/explore-score/run-explore.mjs" --url "http://127.0.0.1:$PORT/" --minutes "$MIN" --out "$OUT" --commit "$SHA" ${CONNECT:+--connect "$CONNECT"} 2>&1
 rc=$?
+[ -n "$CONNECT" ] && stop_win_chrome
 if [ -f "$OUT/result.json" ]; then echo EXPLORE_RESULT_BEGIN; cat "$OUT/result.json"; echo EXPLORE_RESULT_END; fi
 ls -dt "$HOME"/kheira-ci/explore/* | tail -n +4 | xargs -r rm -rf
 exit $rc

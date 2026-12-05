@@ -23,6 +23,14 @@ cd bench/explore-score && nice -n 19 node --test  # the tests (local, small)
 
 `--save` keeps the result as `results/<date>-<commit>.json`. Progress lines go to `~/trellis-demo/ryzen-tests-live.log`.
 
+## The browser (D108c)
+
+The headless browser inside WSL draws the 3D globe in software and was too busy to answer (first run, 5 Dec: `Accessibility.getFullAXTree timed out`).
+On Ryzen `remote-run.sh` now starts a separate Chrome on the Windows side (real graphics, its own temporary profile, debugging port 9339), and
+`run-explore.mjs --connect http://127.0.0.1:9339` uses it: it opens one tab, and closes only that tab at the end. The wrapper then stops that Chrome and
+deletes its profile. If that Chrome cannot be reached it falls back to the browser inside WSL, which now also waits (up to 6 tries, 5 s apart) until the
+page answers before the first read. Kheira's own install on Ryzen is never touched.
+
 ## Not covered
 
 The agent's own free-roam turn (needs a model) and the app's own tool calls (`tool`, `read` of the objective pass) are not wired in this bench, so it measures the floor Kheira's own pass reaches on its own. The product never reads this folder; a test fails if anything under `aux/` names it.

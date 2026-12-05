@@ -1,9 +1,10 @@
 // D108b (Kheira v1.0.7): small pure helpers of the runner (arguments, browser lookup, file store, result shape). No browser, no network.
 import { existsSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
+import { Duplex } from "node:stream";
 import { join } from "node:path";
 
-/** --url ADDR --minutes N --out DIR [--chrome PATH] [--aux DIR] [--test-ms N] [--commit SHA] [--label TEXT] */
+/** --url ADDR --minutes N --out DIR [--connect http://HOST:PORT] [--chrome PATH] [--aux DIR] [--test-ms N] [--commit SHA] [--label TEXT] */
 export function parseArgs(argv) {
   const o = { minutes: 15, testMs: 30_000 };
   for (let i = 0; i < argv.length; i++) {
@@ -12,6 +13,7 @@ export function parseArgs(argv) {
     if (a === "--url" && v) (o.url = v), i++;
     else if (a === "--minutes" && v) (o.minutes = Number(v)), i++;
     else if (a === "--out" && v) (o.out = v), i++;
+    else if (a === "--connect" && v) (o.connect = v), i++;
     else if (a === "--chrome" && v) (o.chrome = v), i++;
     else if (a === "--aux" && v) (o.aux = v), i++;
     else if (a === "--test-ms" && v) (o.testMs = Number(v)), i++;
@@ -21,6 +23,7 @@ export function parseArgs(argv) {
   }
   if (!o.url) throw new Error("--url is required (the address the God's Eye View copy is served on)");
   if (!o.out) throw new Error("--out is required (a folder for the skills and the result)");
+  if (o.connect !== undefined && !/^https?:\/\/[^\s/]+:\d+\/?$/.test(o.connect)) throw new Error("--connect must look like http://127.0.0.1:9333 (the debugging address of a running browser)");
   if (!(o.minutes > 0 && o.minutes <= 120)) throw new Error("--minutes must be between 0 and 120");
   return o;
 }
@@ -101,4 +104,86 @@ export function scorerSkill({ info, data }) {
 /** the single status line the Ryzen script ends with */
 export function exploreScoreLine(r) {
   return `EXPLORE_SCORE covers=${r.covers} working=${r.working}`;
+}
+
+/**
+ * D108c: the WebSocket address of an already running browser, from its debugging address (http://host:port).
+ * The browser names itself (often 127.0.0.1 or localhost); we keep the host and port we actually reached it at,
+ * because from Ryzen's WSL the Windows side is not always reachable under the name the browser gives.
+ */
+export async function resolveBrowserWs(addr, { timeoutMs = 10_000, fetchImpl = fetch } = {}) {
+  const base = new URL(addr);
+  let info;
+  try {
+    const res = await fetchImpl(new URL("/json/version", base), { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw new Error(`answered ${res.status}`);
+    info = await res.json();
+  } catch (e) {
+    throw new Error(`no browser answers at ${addr} (${e?.cause?.code ?? e?.message ?? e})`);
+  }
+  if (!info?.webSocketDebuggerUrl) throw new Error(`the browser at ${addr} gave no debugging address`);
+  const ws = new URL(info.webSocketDebuggerUrl);
+  ws.protocol = base.protocol === "https:" ? "wss:" : "ws:";
+  ws.host = base.host;
+  return ws.href;
+}
+
+/**
+ * D108c: a WebSocket to a browser as the same NUL-framed duplex stream the product's CdpClient reads from a pipe,
+ * so the product's own CDP code runs unchanged over either. Resolves once the socket is open.
+ */
+export function wsCdpStream(wsUrl, { WebSocketImpl = globalThis.WebSocket, openTimeoutMs = 10_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocketImpl(wsUrl);
+    const timer = setTimeout(() => {
+      reject(new Error(`the browser did not open its debugging socket at ${wsUrl}`));
+      try { ws.close(); } catch { /* closing */ }
+    }, openTimeoutMs);
+    const duplex = new Duplex({
+      read() {},
+      write(chunk, _enc, cb) {
+        try {
+          ws.send(String(chunk).replace(/\0$/, ""));
+          cb();
+        } catch (e) {
+          cb(e);
+        }
+      },
+      final(cb) {
+        try { ws.close(); } catch { /* closing */ }
+        cb();
+      },
+      destroy(err, cb) {
+        try { ws.close(); } catch { /* closing */ }
+        cb(err);
+      },
+    });
+    ws.addEventListener("open", () => {
+      clearTimeout(timer);
+      resolve(duplex);
+    });
+    ws.addEventListener("message", (ev) => duplex.push(`${typeof ev.data === "string" ? ev.data : Buffer.from(ev.data).toString("utf8")}\0`));
+    ws.addEventListener("close", () => duplex.push(null));
+    ws.addEventListener("error", () => {
+      clearTimeout(timer);
+      reject(new Error(`could not open the browser's debugging socket at ${wsUrl}`));
+    });
+  });
+}
+
+/** D108c: try a call again while the page is too busy to answer (a software-drawn 3D page), then give the last real error */
+export async function untilAnswers(fn, { tries = 6, waitMs = 5000, onRetry } = {}) {
+  let last;
+  for (let i = 1; i <= tries; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      last = e;
+      if (i < tries) {
+        onRetry?.(i, e);
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+    }
+  }
+  throw last;
 }

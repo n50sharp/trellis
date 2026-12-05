@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // D108b (Kheira v1.0.7): run Kheira's own exploring pass against a running app, in Kheira's own headless browser, and score what it saved.
-//   node run-explore.mjs --url http://127.0.0.1:4173/ --minutes 15 --out /tmp/run [--chrome PATH] [--commit SHA]
+//   node run-explore.mjs --url http://127.0.0.1:4173/ --minutes 15 --out /tmp/run [--chrome PATH] [--connect http://HOST:PORT] [--commit SHA]
+// D108c: --connect uses a browser that is already running (its remote-debugging address), e.g. a Chrome with real graphics on Ryzen's Windows
+// side, instead of launching a headless one that draws the 3D globe in software and cannot answer. Our own tab is closed at the end.
 // What runs is the product's own code, not a copy: the seed list read (collectSeed), then exploreObjectives (one objective per feature,
 // the same pass the explore session runs after the agent's turn), saving through the real LearnService, then one test run per skill
 // (LearnService.verify). No model, no tokens: the agent's free-roam turn is not part of this bench (it needs a model).
@@ -10,7 +12,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { exploreScoreLine, fileSkillStore, findBrowser, parseArgs, scorerSkill } from "./explore-lib.mjs";
+import { exploreScoreLine, fileSkillStore, findBrowser, parseArgs, resolveBrowserWs, scorerSkill, untilAnswers, wsCdpStream } from "./explore-lib.mjs";
 import { scoreSkills } from "./score-lib.mjs";
 import { readFileSync } from "node:fs";
 
@@ -21,11 +23,19 @@ const imp = (rel) => import(pathToFileURL(join(auxRoot, rel)).href);
 const log = (m) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const chrome = findBrowser(opts.chrome);
-if (!chrome) {
+const chrome = opts.connect ? undefined : findBrowser(opts.chrome);
+if (!opts.connect && !chrome) {
   console.log("EXPLORE_SCORE failed: no Chrome found (set CHROME=/path/to/chrome)");
   process.exit(3);
 }
+
+// with --connect, ask the running browser first: a wrong address is the first thing to tell the owner, before anything else loads
+const browserWs = opts.connect
+  ? await resolveBrowserWs(opts.connect).catch((e) => {
+      console.log(`EXPLORE_SCORE failed: ${String(e?.message ?? e).split("\n")[0]}`);
+      process.exit(1);
+    })
+  : undefined;
 
 const { CdpClient } = await imp("pane/src/driver/cdp.ts");
 const { PaneDriver } = await imp("pane/src/driver/actions.ts");
@@ -38,27 +48,36 @@ const { learnPanePort } = await imp("aux-node/src/wire_learn.ts");
 
 mkdirSync(opts.out, { recursive: true });
 const profile = mkdtempSync(join(tmpdir(), "explore-score-"));
-const child = spawn(
+const child = opts.connect ? undefined : spawn(
   chrome,
   ["--headless", "--no-sandbox", "--disable-gpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--no-first-run", `--user-data-dir=${profile}`, "--window-size=1440,900", "--remote-debugging-pipe", "about:blank"],
   { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"] },
 );
 let client;
+let ownTarget; // with --connect: the one tab we opened in someone else's browser (we close only that, never the browser)
 const finish = async (code) => {
+  if (opts.connect && client && ownTarget) await client.send("Target.closeTarget", { targetId: ownTarget }, { timeoutMs: 3000 }).catch(() => undefined);
   try {
     client?.close();
   } catch {
     // closing
   }
-  child.kill("SIGKILL");
+  child?.kill("SIGKILL");
   rmSync(profile, { recursive: true, force: true });
   process.exit(code);
 };
 process.on("SIGTERM", () => void finish(143));
 
 try {
-  client = new CdpClient({ readable: child.stdio[4], writable: child.stdio[3] }, { defaultTimeoutMs: 20_000 });
+  if (opts.connect) {
+    const stream = await wsCdpStream(browserWs);
+    client = new CdpClient({ readable: stream, writable: stream }, { defaultTimeoutMs: 20_000 });
+    log(`connected to the browser at ${opts.connect}`);
+  } else {
+    client = new CdpClient({ readable: child.stdio[4], writable: child.stdio[3] }, { defaultTimeoutMs: 20_000 });
+  }
   const created = await client.send("Target.createTarget", { url: "about:blank" });
+  ownTarget = created.targetId;
   const attached = await client.send("Target.attachToTarget", { targetId: created.targetId, flatten: true });
   const page = client.session(attached.sessionId);
   for (const m of ["Page.enable", "DOM.enable", "Accessibility.enable", "Runtime.enable"]) await page.send(m);
@@ -123,12 +142,13 @@ try {
   const nav = await driver.act({ kind: "navigate", url: opts.url });
   if (!nav.ok) throw new Error(`could not open ${opts.url}: ${nav.error?.message ?? "navigate failed"}`);
   await sleep(8000); // a WebGL app needs a moment to draw its first screen
-  await look();
+  // wait until the page answers before the first read: a busy 3D page can miss the first call
+  await untilAnswers(look, { tries: 6, waitMs: 5000, onRetry: (i, e) => log(`the page is not answering yet (${String(e?.message ?? e).split("\n")[0]}); trying again`) });
   log(`page title: ${lastTitle || "(none)"}`);
 
   const seed = await collectSeed(cdpSeedProbe(page, origin), { now: Date.now });
   log(`seed list: ${seed.items.length} items`);
-  sessionId = (await service.start({ name: "", pane_id: paneId })).id;
+  sessionId = (await service.start({ name: "Explore the app", pane_id: paneId })).id; // a session needs a name (cleanName refuses "")
 
   // the objective pass: the same save path as the explore session (an objective found again updates its skill)
   const objectives = {
