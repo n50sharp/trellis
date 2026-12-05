@@ -1033,6 +1033,26 @@ CARDS = [
          "and saved skills still pass their test runs. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="a fake app with a language switch: exploring tries at most one language, switches it back, and every saved skill still passes its test",
   out="anything that names one app; any change on effibit01 or ryzen's Kheira install."),
+ dict(key="benchagent", who="t3-claude", pts=5, after=["exploresafe"],
+  title="D108f (Kheira v1.0.7): the exploring score includes the agent's own exploring turn, so goal-level abilities count",
+  owns=["bench/explore-score/**", LEARN],
+  accept="cd bench/explore-score && nice -n 19 node --test && ls results/*agent*.json && echo accept-ok",
+  steps=["Why: Cheng 5 Dec: 'How is 12 ability out of 44 is good? that is less than 50%.' and he chose to include the agent in score runs "
+         "(it costs model tokens per run). The bench today runs only Kheira's own button pass (no model), so goal-level abilities that need "
+         "the agent (find and follow one aircraft, count aircraft in an area, aircraft details, directions, a brief on an area: answer key "
+         "C8, C9, C10, C30-C33) can never count. " + ROW.format(ids="D108|R127"),
+         "THIS CARD MAY use ssh ryzen and Ryzen's WSL (as run-on-ryzen.sh does). Never touch Kheira's own install on Ryzen, never effibit01.",
+         "Add --agent to run-on-ryzen.sh / run-explore.mjs: run the real explore session the way the owner's 'explore <app> for N minutes' "
+         "does (explore_chat.ts createExploreChat with a real agent turn from agent-runtime, then Kheira's pass, then one test run per "
+         "skill). The model and key come from the same place a Kheira node reads them (find with Trail: trail ask 'agent profile model "
+         "provider key'); the key is passed to Ryzen only for the run and never written to the bench results or logs. A token cap per run "
+         "(default 400k tokens) stops the run plainly.",
+         "Run it once on today's main: run-on-ryzen.sh --minutes 15 --agent --save, commit results/<date>-<commit>-agent.json, and put the "
+         "EXPLORE_SCORE line and the tokens used in the card result.",
+         "Tests: the bench's node tests stay green; add one that --agent refuses to start without a model key and never prints the key. "
+         "Run them with /home/ngom/.local/bin/heavy node --test (one file at a time)."],
+  test="--agent refuses to start without a model key and never prints the key",
+  out="Kheira product code; Kheira's install on Ryzen; effibit01."),
 ]
 
 
