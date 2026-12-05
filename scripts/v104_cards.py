@@ -1222,6 +1222,26 @@ CARDS = [
          "posts a check line from each command answer; a change command is never called without approval. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="the Changi objective is planned and watched through the app's own commands, read-only",
   out="the e2e scripts; Kheira's install on Ryzen; effibit01; runner/run.ts (D109b owns it)."),
+ dict(key="mainpane", who="t3-claude", pts=3, after=[],
+  title="D109d (Kheira v1.0.8): a mission step on the main machine (Ryzen) can read and work the owner's attached app tab",
+  owns=[f"{P}/aux-node/src/missions.ts", f"{P}/aux-node/src/missions*.test.ts", f"{P}/aux-node/src/fleet.ts", f"{P}/aux-node/src/fleet*.test.ts", f"{P}/pane/src/controller/**", f"{P}/mission/src/runner/steps.ts", f"{P}/mission/src/runner/steps*.test.ts", LEARN],
+  accept=LTEST,
+  steps=["Why: Cheng 6 Dec 07:2x: 'Check on ryzen again and do test again on ryzen since the skills are there'. The Changi mission run on "
+         "Ryzen (v1.0.7, the main machine, God's Eye View attached by the owner through the Edge add-on, listed by "
+         "/mission/api/minion-panes?node=overlord as source browser_ext, opened_by owner) planned fine (0:16) and was approved (0:17), "
+         "but step 1 never got going: the task (on n-local) said 'pane_snapshot and pane_act both return held by another errors, pane list "
+         "is empty'. On effibit01 the same mission reached the tab in 0:29. Read docs/e2e-effibit01/2026-12-06/M1-chat-ryzen.txt. "
+         "Find code with Trail: trail ask 'overlord local mission runner pane toolset', and read the learnings "
+         "'The overlord builds the mission runner for steps assigned to the main machine' and 'Overlord agents get the pane toolset'. "
+         "The 'held by' text is in pane/src/controller/pane.ts ~331 and act.ts ~355/~766.",
+         "Find the cause first and write it in the learning (which lease holder, why pane_list is empty for n-local while the overlord "
+         "page lists the tab). Fix so a step assigned to the main machine sees the owner's attached tabs in pane_list and can snapshot "
+         "and act on them under the same rules as a minion (approval where a minion needs one); a tab really held by the owner (Take "
+         "over) still refuses, with a message naming the owner.",
+         f"Tests first: a main-machine step with an owner-attached browser_ext pane lists it, snapshots it and acts on it; the same "
+         f"pane under an owner take-over refuses. {T}"],
+  test="a Ryzen mission step reads and works the owner's attached God's Eye View tab",
+  out="the e2e scripts; Kheira's install on Ryzen; effibit01; runner/run.ts (D109b owns it)."),
  dict(key="scorefix", who="t3-claude", pts=3, after=["apiway"],
   title="D108k (Kheira v1.0.7): the exploring score files app-command skills under the right ability and test-runs them",
   owns=["bench/explore-score/**", LEARN],
