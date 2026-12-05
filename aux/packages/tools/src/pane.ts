@@ -147,7 +147,8 @@ async function readByOp(h: PaneToolHost, ctx: ToolContext, a: Record<string, unk
 /** D108i: how long code waits before each look at the page after an action, until the page has settled. */
 const SETTLE_MS = [250, 500, 1000];
 /** Actions that are meant to change the page: when they change nothing, the result says so. */
-const MEANT_TO_CHANGE = new Set(["click", "type", "key", "scroll", "select", "navigate", "batch"]);
+// not "scroll": a page view is the whole page whatever the scroll position, so a scroll would always look like "nothing happened" (D108i review)
+const MEANT_TO_CHANGE = new Set(["click", "type", "key", "select", "navigate", "batch"]);
 
 const noteBlock = (note: string | undefined) => (note ? `The owner handed control back with this note:\n${note}\n\n` : "");
 

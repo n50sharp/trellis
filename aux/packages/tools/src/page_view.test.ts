@@ -23,7 +23,7 @@ const FULL_HEAD = /^page view of (\S+) at \d\d:\d\d:\d\d \[view ([^\]\s]+)\]$/m;
 const CHANGES_HEAD = /^page changes of (\S+) since your last read, at \d\d:\d\d:\d\d \[view ([^\]\s]+) after ([^\]\s]+)\]$/m;
 const NO_CHANGE = (pane: string) => new RegExp(`^no change in ${pane} since your last read \\(\\d\\d:\\d\\d:\\d\\d\\)$`, "m");
 const ONE_LINE = (pane: string) => new RegExp(`^page view of ${pane} at \\d\\d:\\d\\d:\\d\\d, replaced by a newer one$`, "m");
-const LEFT_OUT = /\((\d+) more characters of this page are left out: scroll, or pane_snapshot with full: true\)/;
+const LEFT_OUT = /\((\d+) more characters of this page are left out: pane_snapshot with full: true reads them\)/;
 
 const fullId = (t: string) => {
   const m = FULL_HEAD.exec(t);

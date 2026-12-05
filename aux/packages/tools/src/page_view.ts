@@ -152,7 +152,7 @@ function fullView(page: PageRead, cap: number): string {
   }
   const head = [...(seen.title ? [`title: ${seen.title}`] : []), ...(seen.url ? [`address: ${seen.url}`] : [])];
   const left = text.length - kept.length;
-  return `${fence([...head, kept])}${left > 0 ? `\n(${left} more characters of this page are left out: scroll, or pane_snapshot with full: true)` : ""}`;
+  return `${fence([...head, kept])}${left > 0 ? `\n(${left} more characters of this page are left out: pane_snapshot with full: true reads them)` : ""}`;
 }
 
 /** What the agent last saw of each pane, for one conversation. */
