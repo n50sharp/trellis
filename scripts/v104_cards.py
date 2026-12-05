@@ -989,6 +989,28 @@ CARDS = [
          "lines in order, live, folds them at the end, hides a password argument, and shows nothing extra with verbose off. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="a fake turn's skill, tool calls, failure and approval show as live lines in order, fold at the end, and hide a typed password",
   out="changing what the agent does; any change on effibit01 or ryzen."),
+ dict(key="longturn", who="t3-claude", pts=5, after=["verbose"],
+  title="R125 (Kheira v1.0.7): a long task does not stop at 50 tool calls; waits are not steps; learned skills are tried first",
+  owns=[f"{P}/agent-runtime/src/**", f"{P}/tools/src/**", f"{P}/mission/src/assist/**", f"{P}/skills/src/**", LEARN],
+  accept=f"{F} --filter @trellis/agent-runtime --filter @trellis/tools --filter @trellis/mission --filter @trellis/skills test && echo accept-ok",
+  steps=["Why: Cheng's own run on effibit01 (5 Dec 14:54): 'identify any aircraft leaving Changi and track it till its destination, using "
+         "God's Eye View and its skills, show every step'. The agent stopped after 5 minutes with 'reached tool_cap (50)' and the owner had "
+         "to type 'continue'. From effibit01's own log (node.db chunks, session minion-page): 77 tool calls in all; 47 pane_act and 22 "
+         "pane_snapshot; about 15 of the pane_act calls were just 'wait N s'; about 30 calls went to moving the map camera to Changi "
+         "(search, type, click, reload with an address, arrow keys) because the app put the address back; it opened 3 of its own skills "
+         "with skill_view but never ran a learned skill (run_skill), although 'Search and fly to a place' and 'Turn on live flight' are "
+         "learned for that app. " + ROW.format(ids="R125") + " Find code with Trail: trail ask 'tool_calls cap reached turn', trail ask "
+         "'run_skill learned skills', trail skeleton agent-runtime/src/loop.ts.",
+         "No silent stop: when a turn reaches its tool-call limit while the owner's task is not done, the agent posts one plain line ('50 "
+         "steps used; still working on: <what>') and carries on by itself up to 3 times the limit; only then it stops and asks 'keep "
+         "going?'. A wait does not count as a step (pane_act kind wait, or a wait folded into the next action).",
+         "Learned skills first: the turn's prompt names the learned skills of the app on the owner's pane (name, test status) and the rule: "
+         "for a task one of them fits, run it with run_skill before working by hand; a working skill that fits is always tried first. "
+         "Skills the agent opens with skill_view stay as they are.",
+         "Tests first: a fake turn that needs 70 calls runs to the end with one 'still working' line and no owner 'continue'; 10 waits in "
+         "a turn do not count; with a learned working skill that fits the ask, the first action is run_skill. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="a fake 70-call turn finishes with one 'still working' line and no owner continue; waits do not count; a fitting learned skill runs first",
+  out="missions' own step runner (R112); anything app specific; any change on effibit01 or ryzen."),
 ]
 
 
