@@ -202,3 +202,36 @@ test("guard refuses a ref from an earlier page or a point with nothing under it 
   const unknownText = check({ kind: "click", text: "zzz not on this page" });
   assert.equal(unknownText.ok, false);
 });
+
+test("R120: guard judges verb + object for reset, clear, delete, and send", () => {
+  const labels = [
+    "Reset view",
+    "Reset the view",
+    "Reset camera",
+    "Reset zoom",
+    "Clear filter",
+    "Clear all layers",
+    "Reset account",
+    "Delete file",
+    "Send message",
+    "Clear data",
+    "Reset order",
+    "Reset payment",
+    "Reset",
+    "Clear",
+    "Delete view",
+  ];
+  const safetyView: ExploreView = {
+    url: `${APP}/map`,
+    title: "Map",
+    viewport: { w: 1280, h: 720 },
+    refs: labels.map((name, i) => ({ ref: `s${i + 1}`, role: "button", name, box: box(10, 10 + i * 40) })),
+  };
+  for (const name of ["Reset view", "Reset the view", "Reset camera", "Reset zoom", "Clear filter", "Clear all layers"]) {
+    assert.deepEqual(check({ kind: "click", text: name }, safetyView), { ok: true }, `${name} should be allowed`);
+  }
+  for (const name of ["Reset account", "Delete file", "Send message", "Clear data", "Reset order", "Reset payment", "Reset", "Clear", "Delete view"]) {
+    const r = check({ kind: "click", text: name }, safetyView);
+    assert.equal(r.ok, false, `${name} should be refused`);
+  }
+});

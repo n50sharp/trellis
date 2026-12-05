@@ -117,3 +117,39 @@ test("R110b: skill names are plain words by kind of feature", () => {
   assert.equal(featureSkillName({ name: "Data", role: "tab", ref: "e1", url: APP }), "Open the Data tab");
   assert.equal(featureSkillName({ name: "Library", role: "button", ref: "e1", url: APP }), "Use Library");
 });
+
+test("R120: sweep explores safe reset/clear view/filter buttons and refuses destructive ones", async () => {
+  const buttons = ["Reset view", "Clear filter", "Reset account", "Delete file", "Send message"];
+  let pressed: string[] = [];
+  const acts: Array<Record<string, unknown>> = [];
+  const view: ExploreView = {
+    url: `${APP}/map`,
+    title: "Map",
+    viewport: { w: 1280, h: 720 },
+    refs: buttons.map((name, i) => ({ ref: `b${i + 1}`, role: "button", name })),
+  };
+  const surface: SweepSurface = {
+    look: async () => view,
+    act: async (req) => {
+      acts.push(req);
+      if (req["kind"] === "navigate") return { ok: true };
+      const name = String(req["text"] ?? "");
+      if (!view.refs.some((r) => r.name === name)) return { ok: false, summary: "I cannot find that on the page as it is now" };
+      pressed.push(name);
+      return { ok: true };
+    },
+    save: async (name) => {
+      const steps = pressed;
+      pressed = [];
+      if (steps.length === 0) throw new Error("nothing new was recorded");
+      return name;
+    },
+  };
+  const list = new FeatureList(APP);
+  list.add(view);
+  const out = await sweepFeatures(list, { limitMs: 60_000, now: () => 0, visit: featureVisitor(list, surface) });
+  assert.deepEqual(out.saved, ["Use Reset view", "Use Clear filter"]);
+  for (const forbidden of ["Reset account", "Delete file", "Send message"]) {
+    assert.ok(!acts.some((a) => String(a["text"] ?? "") === forbidden), `${forbidden} must never be pressed`);
+  }
+});

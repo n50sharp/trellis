@@ -177,3 +177,13 @@ test("unsafeReason and testWords", () => {
   assert.equal(testWords({ status: "not_working", reason: "Step 2: x not found" }), "not working yet: Step 2: x not found");
   assert.equal(testWords({ status: "not_working" }), "not working yet");
 });
+
+test("R120 / D96: unsafeReason judges verb + object", () => {
+  const base = (steps: LearnStep[], name = "go"): LearnedSkillData => ({ v: 1, app: APP, name, start_url: ORIGIN, steps });
+  for (const name of ["Reset view", "Clear filter", "Reset zoom", "Clear layer"]) {
+    assert.equal(unsafeReason(base([click1(name)])), null, `${name} should be safe`);
+  }
+  for (const name of ["Reset account", "Delete file", "Send message", "Clear data", "Reset", "Delete view"]) {
+    assert.ok(unsafeReason(base([click1(name)])), `${name} should be unsafe`);
+  }
+});

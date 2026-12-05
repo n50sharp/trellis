@@ -11,6 +11,7 @@
 import { secretField, secretText } from "./redact.ts";
 import { elementAt, type RecInputEvent } from "./recorder.ts";
 import { findItemLists, itemRefs, type ItemList } from "./items.ts";
+import { isRiskyByVerbAndObject } from "./risk.ts";
 import type { PaneView } from "./types.ts";
 
 /** The longest an exploring session runs when the agent does not say: 15 minutes (R110: 10 was too short to cover an app's features). */
@@ -29,8 +30,8 @@ export type ExploreView = Omit<PaneView, "refs"> & { refs: Array<PaneView["refs"
 
 export type ExploreVerdict = { ok: true } | { ok: false; reason: string };
 
-/** Buttons named like these save, send, buy, delete or leave: never pressed while exploring. */
-const RISKY_NAME = /\b(save|send|submit|delete|remove|buy|pay|purchase|confirm|publish|checkout|check out|place order|order now|erase|destroy|discard|archive|approve|reject|transfer|apply changes|sign out|log out|logout|unsubscribe|subscribe|reset|merge|deploy|post|create|add to cart|download|export)\b/i;
+/** Buttons named like these save, send, buy, delete or leave: never pressed while exploring (R120: reset/clear judged with object). */
+const RISKY_NAME = /\b(save|send|submit|delete|remove|buy|pay|purchase|confirm|publish|checkout|check out|place order|order now|erase|destroy|discard|archive|approve|reject|transfer|apply changes|sign out|log out|logout|unsubscribe|subscribe|reset|resets|clear|clears|merge|deploy|post|create|add to cart|download|export)\b/i;
 const DOWNLOAD_NAME = /\b(download|export)\b/i;
 const FILE_NAME = /\.(zip|gz|tgz|7z|rar|exe|msi|dmg|pkg|deb|rpm|iso|csv|xlsx?|docx?|pptx?|pdf)\s*(\(|$)/i;
 const DOWNLOAD_HREF = /\.(zip|gz|tgz|7z|rar|exe|msi|dmg|pkg|deb|rpm|iso|csv|xlsx?|docx?|pptx?|pdf)(\?|#|$)/i;
@@ -138,7 +139,7 @@ function one(a: Record<string, unknown>, view: ExploreView, appOrigin: string): 
   // click / select
   if (el) {
     if (secretField(el)) return refuse("that is a password or secret field: exploring never uses it");
-    if (RISKY_NAME.test(label)) {
+    if (isRiskyByVerbAndObject(label, RISKY_NAME)) {
       if (DOWNLOAD_NAME.test(label)) return refuse(`"${label}" starts a download, and exploring does not download files`);
       return refuse(`"${label}" could save, send, change or remove something, so exploring does not press it`);
     }
@@ -149,7 +150,7 @@ function one(a: Record<string, unknown>, view: ExploreView, appOrigin: string): 
       // D78: a tab of the owner's browser has no link addresses to look at, so a link named like a file is judged by its name
       return refuse(`"${label}" looks like a file download, and exploring does not download files`);
     }
-  } else if (typeof a["text"] === "string" && RISKY_NAME.test(a["text"])) {
+  } else if (typeof a["text"] === "string" && isRiskyByVerbAndObject(a["text"], RISKY_NAME)) {
     return refuse(`"${a["text"]}" could save, send, change or remove something, so exploring does not press it`);
   } else {
     // R108 review: a ref from an earlier page (or a point/text with nothing under it) cannot be checked, and the pane

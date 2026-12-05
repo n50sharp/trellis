@@ -6,10 +6,11 @@
 
 import { checkWords } from "./objective.ts";
 import { secretField } from "./redact.ts";
+import { isRiskyByVerbAndObject } from "./risk.ts";
 import type { LearnedSkillData, ReplayResult, SkillTest } from "./types.ts";
 
-/** Words (in a skill's name, goal or what its steps touch) that mean the skill could change data. */
-const RISKY_WORDS = /\b(save|saves|saved|send|sends|submit|buy|pay|purchase|delete|remove|upload|erase|destroy|checkout|check out|place order|confirm|publish|transfer|sign out|log out|logout|unsubscribe|subscribe)\b/i;
+/** Words (in a skill's name, goal or what its steps touch) that mean the skill could change data (R120: reset/clear judged with object). */
+const RISKY_WORDS = /\b(save|saves|saved|send|sends|submit|buy|pay|purchase|delete|remove|upload|erase|destroy|checkout|check out|place order|confirm|publish|transfer|sign out|log out|logout|unsubscribe|subscribe|reset|resets|clear|clears)\b/i;
 
 /** The reason this skill must not be test-run, or null when it is safe to run. */
 export function unsafeReason(data: LearnedSkillData): string | null {
@@ -28,7 +29,7 @@ export function unsafeReason(data: LearnedSkillData): string | null {
     } else if (s.kind === "type" && s.target) names.push(s.target.name);
   }
   for (const n of names) {
-    if (RISKY_WORDS.test(n)) return `"${n.replace(/\s+/g, " ").trim().slice(0, 60)}" may change data`;
+    if (isRiskyByVerbAndObject(n, RISKY_WORDS)) return `"${n.replace(/\s+/g, " ").trim().slice(0, 60)}" may change data`;
   }
   return null;
 }
