@@ -10,6 +10,7 @@ import { renderExtUpdateBanner } from "./ext-update.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { missionLabel } from "./mission-label.mjs";
 import { renderAudit } from "./audit-tab.mjs";
+import { renderRules } from "./rules-tab.mjs";
 import { mountKanban } from "./kanban.mjs";
 import { mountGoalCheck } from "./goal-check.mjs";
 import { mountOpenApp, postCloseApp } from "./open-app.mjs";
@@ -1794,6 +1795,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     reg.registerTab({ id: "alerts", label: "Alerts", surfaces: ["page"], order: 20, render: renderAlertsTab });
     reg.registerTab({ id: "audit", label: "Audit", surfaces: ["page"], order: 30, render: renderAudit });
     reg.registerTab({ id: "findings", label: "Findings", surfaces: ["page"], order: 40, render: renderFindings });
+    reg.registerTab({ id: "rules", label: "Rules", surfaces: ["page"], order: 50, render: renderRules });
     drawerTabs = reg.mountTabs(
       el.opsTabs,
       "page",

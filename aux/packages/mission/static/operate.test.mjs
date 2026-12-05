@@ -406,10 +406,10 @@ test("mission picker reads ?mission= first, mounts Stop, drawer tabs, and loads 
   assert.equal(secondFrame.src, embedCanvasHref("n2\0p2"));
   assert.notEqual(mainFrame.src, secondFrame.src);
 
-  // Stop and drawer tabs (Alerts, Audit, Findings; R113b: no Approvals) are mounted
+  // Stop and drawer tabs (Alerts, Audit, Findings, Rules; R113b: no Approvals) are mounted
   assert.equal(doc.getElementById("stop-slot").dataset.stopMounted, "1");
   const tabIds = op.drawerTabs().ids;
-  assert.deepEqual(tabIds, ["alerts", "audit", "findings"]);
+  assert.deepEqual(tabIds, ["alerts", "audit", "findings", "rules"]);
   assert.ok(op.drawerTabs().open("audit"));
   assert.equal(op.drawerTabs().current(), "audit");
 
@@ -477,7 +477,7 @@ test("R113b: side drawer is closed by default, opens and closes, has Alerts, Aud
   assert.equal(drawer.hidden, true);
   assert.equal(toggleBtn.getAttribute("aria-expanded"), "false");
   // R113b: approvals live in Agent Chat only: two pending approvals leave no tab, no badge and no request from this page.
-  assert.deepEqual(op.drawerTabs().ids, ["alerts", "audit", "findings"]);
+  assert.deepEqual(op.drawerTabs().ids, ["alerts", "audit", "findings", "rules"]);
   assert.equal(doc.getElementById("approvals-badge"), null, "no approvals badge on the drawer button");
   assert.equal(doc.getElementById("menu-approvals-badge"), null, "no approvals badge in the menu");
   assert.deepEqual(calls.filter((c) => /\/approvals/.test(c.url)), [], "the page never asks for approvals itself");
