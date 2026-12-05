@@ -1238,8 +1238,8 @@ CARDS = [
          "page lists the tab). Fix so a step assigned to the main machine sees the owner's attached tabs in pane_list and can snapshot "
          "and act on them under the same rules as a minion (approval where a minion needs one); a tab really held by the owner (Take "
          "over) still refuses, with a message naming the owner.",
-         f"Tests first: a main-machine step with an owner-attached browser_ext pane lists it, snapshots it and acts on it; the same "
-         f"pane under an owner take-over refuses. {T}"],
+         "Tests first: a main-machine step with an owner-attached browser_ext pane lists it, snapshots it and acts on it; the same "
+         'pane under an owner take-over refuses. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy.'],
   test="a Ryzen mission step reads and works the owner's attached God's Eye View tab",
   out="the e2e scripts; Kheira's install on Ryzen; effibit01; runner/run.ts (D109b owns it)."),
  dict(key="scorefix", who="t3-claude", pts=3, after=["apiway"],
