@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
-import { decideLearnApproval, fetchLearnStatus, startWatchLearn, stopWatchLearn, formatWatchLearnTimer, type ExtLearnStatus } from "./sidepanel_api.ts";
+import { decideChatApproval, fetchLearnStatus, startWatchLearn, stopWatchLearn, formatWatchLearnTimer, type ExtLearnStatus } from "./sidepanel_api.ts";
 
 interface FakeOpts {
   /** How long a request takes to reach the node (a remote node over the tailnet is slow); the approval exists only after that. */
@@ -53,11 +53,11 @@ function fakeNode(o: FakeOpts = {}) {
             approvals: pending.map((p) => ({ id: p.id, what: p.what, state: "pending" })),
           });
         }
-        if (req.method === "POST" && url.pathname === "/mission/api/browser/learn/approve") {
-          const idx = pending.findIndex((p) => p.id === body.id);
+        if (req.method === "POST" && url.pathname === "/mission/api/assist/approval") {
+          const idx = pending.findIndex((p) => p.id === body.request_id);
           if (idx < 0) return fail(404, "E_NOT_FOUND", "approval request is no longer pending");
           pending.splice(idx, 1)[0]!.resolve(body.decision === "approve" ? "approve" : "deny");
-          return send(200, { ok: true });
+          return send(200, { request_id: body.request_id, state: body.decision === "approve" ? "approved" : "denied" });
         }
         if (!attached) return fail(404, "E_NOT_FOUND", "that tab is not attached");
         if (req.method === "POST" && url.pathname === "/mission/api/browser/learn/watch/start") {
@@ -120,7 +120,7 @@ test("D89: one approval, start, record, stop, save (the side panel's own calls, 
     const st = await fetchLearnStatus({ nodeOrigin, sessionToken: "tok", tabId: 11 });
     assert.equal(st.approvals.length, 1, "exactly one approval card for the watch and the data capture");
     assert.match(st.approvals[0]!.what, /Watch your steps/);
-    await decideLearnApproval({ nodeOrigin, sessionToken: "tok", id: st.approvals[0]!.id, decision: "approve" });
+    await decideChatApproval({ nodeOrigin, sessionToken: "tok", requestId: st.approvals[0]!.id, decision: "approve" });
     const res = await started;
     assert.deepEqual([res.recOk, res.apiOk, res.error], [true, true, ""]);
     assert.match(res.message, /Watching and learning this tab/);
@@ -153,7 +153,7 @@ test("D89: a node that is slow to answer (remote tailnet) still shows the approv
     // the panel only keeps polling while it has seen an approval or a session, so this one look has to wait for the card
     const st = await fetchLearnStatus({ nodeOrigin, tabId: 11 });
     assert.equal(st.approvals.length, 1, "the approval card is shown, not an empty status");
-    await decideLearnApproval({ nodeOrigin, id: st.approvals[0]!.id, decision: "approve" });
+    await decideChatApproval({ nodeOrigin, requestId: st.approvals[0]!.id, decision: "approve" });
     assert.equal((await started).recOk, true);
   } finally {
     await node.close();
@@ -180,7 +180,7 @@ test("D89: Deny says so in plain words and records nothing", async () => {
     const started = startWatchLearn({ nodeOrigin, tabId: 11, name: "Check inbox" });
     await sleep(100);
     const st = await fetchLearnStatus({ nodeOrigin, tabId: 11 });
-    await decideLearnApproval({ nodeOrigin, id: st.approvals[0]!.id, decision: "deny" });
+    await decideChatApproval({ nodeOrigin, requestId: st.approvals[0]!.id, decision: "deny" });
     const res = await started;
     assert.deepEqual([res.recOk, res.apiOk], [false, false]);
     assert.match(res.error, /did not approve/);
@@ -250,7 +250,7 @@ test("D89: stop with nothing recorded says so (no skill saved), not a blank", as
     const started = startWatchLearn({ nodeOrigin, tabId: 11, name: "Empty" });
     await sleep(100);
     const st: ExtLearnStatus = await fetchLearnStatus({ nodeOrigin, tabId: 11 });
-    await decideLearnApproval({ nodeOrigin, id: st.approvals[0]!.id, decision: "approve" });
+    await decideChatApproval({ nodeOrigin, requestId: st.approvals[0]!.id, decision: "approve" });
     await started;
     const r = await stopWatchLearn({ nodeOrigin, tabId: 11, recOn: true, apiOn: true });
     assert.match(r.message, /No steps were recorded|nothing was saved/i);

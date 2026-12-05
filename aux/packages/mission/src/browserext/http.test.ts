@@ -141,12 +141,7 @@ test("POST /mission/api/browser/learn/watch/start creates 1 learn_api approval; 
     const pending1 = r.approvals.pending();
     assert.equal(pending1.length, 1);
     assert.equal(runApprovalKind(pending1[0]!.task_id), "learn_api");
-
-    const dec1 = await postJson(r.base, "/mission/api/browser/learn/approve", {
-      id: pending1[0]!.id,
-      decision: "approve",
-    });
-    assert.equal(dec1.status, 200);
+    assert.equal(r.approvals.decide(pending1[0]!.id, "approve"), true);
 
     const res1 = await approveReq;
     assert.equal(res1.status, 200);
@@ -166,12 +161,7 @@ test("POST /mission/api/browser/learn/watch/start creates 1 learn_api approval; 
     const pending2 = r.approvals.pending();
     assert.equal(pending2.length, 1);
     assert.equal(runApprovalKind(pending2[0]!.task_id), "learn_api");
-
-    const dec2 = await postJson(r.base, "/mission/api/browser/learn/approve", {
-      id: pending2[0]!.id,
-      decision: "deny",
-    });
-    assert.equal(dec2.status, 200);
+    assert.equal(r.approvals.decide(pending2[0]!.id, "deny"), true);
 
     const res2 = await denyReq;
     assert.equal(res2.status, 403);
@@ -195,10 +185,7 @@ test("POST /mission/api/browser/learn/watch/start returns 200 with partial failu
 
     const pending = r.approvals.pending();
     assert.equal(pending.length, 1);
-    await postJson(r.base, "/mission/api/browser/learn/approve", {
-      id: pending[0]!.id,
-      decision: "approve",
-    });
+    assert.equal(r.approvals.decide(pending[0]!.id, "approve"), true);
 
     const res = await reqP;
     assert.equal(res.status, 200);
@@ -210,35 +197,19 @@ test("POST /mission/api/browser/learn/watch/start returns 200 with partial failu
   }
 });
 
-test("legacy learn/rec/start and learn/api/start routes still work", async () => {
+test("R113d: removed legacy learn/rec/start, learn/api/start, and learn/approve routes return 404 while stop routes stay", async () => {
   const r = await setupRig();
   try {
-    const recReq = postJson(r.base, "/mission/api/browser/learn/rec/start", {
-      tab_id: 11,
-      name: "Check inbox",
-      app_name: "Inbox",
-    });
-    await r.waitForPending();
-    await postJson(r.base, "/mission/api/browser/learn/approve", {
-      id: r.approvals.pending()[0]!.id,
-      decision: "approve",
-    });
-    const recRes = await recReq;
-    assert.equal(recRes.status, 200);
-    assert.equal(recRes.json.session?.id, "lr-1");
-
-    const apiReq = postJson(r.base, "/mission/api/browser/learn/api/start", {
-      tab_id: 11,
-      app_name: "Inbox",
-    });
-    await r.waitForPending();
-    await postJson(r.base, "/mission/api/browser/learn/approve", {
-      id: r.approvals.pending()[0]!.id,
-      decision: "approve",
-    });
-    const apiRes = await apiReq;
-    assert.equal(apiRes.status, 200);
-    assert.equal(apiRes.json.session?.id, "la-1");
+    const recRes = await postJson(r.base, "/mission/api/browser/learn/rec/start", { tab_id: 11, name: "x" });
+    assert.equal(recRes.status, 404);
+    const apiRes = await postJson(r.base, "/mission/api/browser/learn/api/start", { tab_id: 11 });
+    assert.equal(apiRes.status, 404);
+    const appRes = await postJson(r.base, "/mission/api/browser/learn/approve", { id: "x", decision: "approve" });
+    assert.equal(appRes.status, 404);
+    const stopRec = await postJson(r.base, "/mission/api/browser/learn/rec/stop", { tab_id: 11 });
+    assert.equal(stopRec.status, 200);
+    const stopApi = await postJson(r.base, "/mission/api/browser/learn/api/stop", { tab_id: 11 });
+    assert.equal(stopApi.status, 200);
   } finally {
     await r.close();
   }

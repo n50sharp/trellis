@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
-import { decideLearnApproval, fetchLearnStatus, startWatchLearn } from "./sidepanel_api.ts";
+import { decideChatApproval, fetchAssistView, fetchLearnStatus, startWatchLearn } from "./sidepanel_api.ts";
 
 function createSingleApprovalServer() {
   let seq = 0;
@@ -37,8 +37,23 @@ function createSingleApprovalServer() {
         return;
       }
 
-      if (req.method === "POST" && url.pathname === "/mission/api/browser/learn/approve") {
-        const id = String(body.id ?? "");
+      if (req.method === "GET" && url.pathname === "/mission/api/assist") {
+        send(200, {
+          messages: pending.map((p) => ({
+            msg_id: `apr-${p.id}`,
+            role: "agent",
+            text: `I need your approval to do this: ${p.what}`,
+            at: "2026-12-05T10:00:00.000Z",
+            approval: { request_id: p.id, state: "pending", summary: p.what },
+          })),
+          working: pending.length > 0,
+          mission: null,
+        });
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === "/mission/api/assist/approval") {
+        const id = String(body.request_id ?? "");
         const decision = body.decision === "approve" ? "approve" : "deny";
         const idx = pending.findIndex((p) => p.id === id);
         if (idx < 0) {
@@ -47,7 +62,7 @@ function createSingleApprovalServer() {
         }
         const [cur] = pending.splice(idx, 1);
         cur!.resolve(decision);
-        send(200, { ok: true });
+        send(200, { request_id: id, state: decision === "approve" ? "approved" : "denied", decided_by: "owner" });
         return;
       }
 
@@ -60,28 +75,6 @@ function createSingleApprovalServer() {
               rec: { session: { id: "lr-1", name: body.name, state: "recording", steps: 0, secrets: 0 } },
               api: { session: { id: "la-1", pane_id: "x-11", state: "learning" } },
             });
-          } else {
-            send(403, { error: { code: "E_DENIED", message: "the owner did not approve watching and learning this tab; nothing was recorded" } });
-          }
-        });
-        return;
-      }
-
-      if (req.method === "POST" && url.pathname === "/mission/api/browser/learn/rec/start") {
-        void createSeparateApproval("Watch your steps on Inbox, ryzen, for up to 10 minutes.").then((d) => {
-          if (d === "approve") {
-            send(200, { session: { id: "lr-1", name: body.name, state: "recording", steps: 0, secrets: 0 } });
-          } else {
-            send(403, { error: { code: "E_DENIED", message: "the owner did not approve watching and learning this tab; nothing was recorded" } });
-          }
-        });
-        return;
-      }
-
-      if (req.method === "POST" && url.pathname === "/mission/api/browser/learn/api/start") {
-        void createSeparateApproval("Record this app's data calls on Inbox, ryzen, for up to 10 minutes.").then((d) => {
-          if (d === "approve") {
-            send(200, { session: { id: "la-1", pane_id: "x-11", state: "learning" } });
           } else {
             send(403, { error: { code: "E_DENIED", message: "the owner did not approve watching and learning this tab; nothing was recorded" } });
           }
@@ -117,7 +110,9 @@ test("R106: startWatchLearn waits on single approval; approve resolves both, den
     const approveP = startWatchLearn({ nodeOrigin, tabId: 11, name: "Check inbox", appName: "Inbox" });
     const st1 = await waitForApproval(nodeOrigin, 11);
     assert.equal(st1.approvals?.length, 1);
-    await decideLearnApproval({ nodeOrigin, id: st1.approvals![0]!.id, decision: "approve" });
+    const v1 = await fetchAssistView({ nodeOrigin });
+    assert.equal(v1.messages.length, 1);
+    await decideChatApproval({ nodeOrigin, requestId: v1.messages[0]!.approval!.request_id, decision: "approve" });
     const res1 = await approveP;
     assert.equal(res1.recOk, true);
     assert.equal(res1.apiOk, true);
@@ -127,7 +122,9 @@ test("R106: startWatchLearn waits on single approval; approve resolves both, den
     const denyP = startWatchLearn({ nodeOrigin, tabId: 11, name: "Check inbox", appName: "Inbox" });
     const st2 = await waitForApproval(nodeOrigin, 11);
     assert.equal(st2.approvals?.length, 1);
-    await decideLearnApproval({ nodeOrigin, id: st2.approvals![0]!.id, decision: "deny" });
+    const v2 = await fetchAssistView({ nodeOrigin });
+    assert.equal(v2.messages.length, 1);
+    await decideChatApproval({ nodeOrigin, requestId: v2.messages[0]!.approval!.request_id, decision: "deny" });
     const res2 = await denyP;
     assert.equal(res2.recOk, false);
     assert.equal(res2.apiOk, false);

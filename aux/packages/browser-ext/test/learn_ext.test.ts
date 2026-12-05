@@ -5,11 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   DebuggerTabDriver,
-  decideLearnApproval,
   fetchLearnStatus,
   formatLearnTimer,
-  startLearnApi,
-  startLearnRec,
   stopLearnApi,
   stopLearnRec,
 } from "../src/index.ts";
@@ -245,17 +242,10 @@ test("learn_ext: sidepanel learn HTML controls, timer formatting, and API helper
   };
   const base = { nodeOrigin: "http://127.0.0.1:4480", sessionToken: "tok", tabId: 11 };
   await fetchLearnStatus(base, fakeFetch as typeof fetch);
-  await startLearnRec({ ...base, name: "Check inbox" }, fakeFetch as typeof fetch);
   await stopLearnRec(base, fakeFetch as typeof fetch);
-  await startLearnApi(base, fakeFetch as typeof fetch);
   await stopLearnApi(base, fakeFetch as typeof fetch);
-  await decideLearnApproval({ nodeOrigin: base.nodeOrigin, sessionToken: base.sessionToken, id: "run:1", decision: "approve" }, fakeFetch as typeof fetch);
 
   assert.equal(seen[0]!.url, "http://127.0.0.1:4480/mission/api/browser/learn/status?tab_id=11");
-  assert.equal(seen[1]!.url, "http://127.0.0.1:4480/mission/api/browser/learn/rec/start");
-  assert.equal((seen[1]!.body as any).name, "Check inbox");
-  assert.equal(seen[2]!.url, "http://127.0.0.1:4480/mission/api/browser/learn/rec/stop");
-  assert.equal(seen[3]!.url, "http://127.0.0.1:4480/mission/api/browser/learn/api/start");
-  assert.equal(seen[4]!.url, "http://127.0.0.1:4480/mission/api/browser/learn/api/stop");
-  assert.equal(seen[5]!.url, "http://127.0.0.1:4480/mission/api/browser/learn/approve");
+  assert.equal(seen[1]!.url, "http://127.0.0.1:4480/mission/api/browser/learn/rec/stop");
+  assert.equal(seen[2]!.url, "http://127.0.0.1:4480/mission/api/browser/learn/api/stop");
 });

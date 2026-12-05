@@ -116,29 +116,11 @@ export function createBrowserExtHttp(svc: BrowserExtService): BrowserExtHttp {
             send(res, 200, await handler.status(paneId));
             return true;
           }
-          if (sub === "learn/approve" && req.method === "POST") {
-            const b = await readJson(req);
-            const id = typeof b.id === "string" ? b.id.trim() : "";
-            const decision = b.decision === "approve" ? "approve" : b.decision === "deny" ? "deny" : null;
-            if (!id || !decision) throw new BrowserExtError("E_BAD_REQUEST", "id and decision (approve or deny) are required");
-            if (!handler.decideApproval(id, decision)) throw new BrowserExtError("E_NOT_FOUND", "approval request is no longer pending");
-            send(res, 200, { ok: true });
-            return true;
-          }
           const b = req.method === "POST" ? await readJson(req) : {};
           const paneId = resolvePane(b.pane_id ?? b.tab_id);
           if (!paneId) throw new BrowserExtError("E_NOT_FOUND", "that tab is not attached");
-          if (sub === "learn/api/start" && req.method === "POST") {
-            send(res, 200, await handler.startApi(paneId, typeof b.app_name === "string" ? b.app_name : undefined));
-            return true;
-          }
           if (sub === "learn/api/stop" && req.method === "POST") {
             send(res, 200, await handler.stopApi(paneId));
-            return true;
-          }
-          if (sub === "learn/rec/start" && req.method === "POST") {
-            const name = typeof b.name === "string" ? b.name : "";
-            send(res, 200, await handler.startRec(paneId, name, typeof b.app_name === "string" ? b.app_name : undefined));
             return true;
           }
           if (sub === "learn/watch/start" && req.method === "POST") {

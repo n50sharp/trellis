@@ -453,10 +453,8 @@ test("D59: /mission/api/browser/learn/* accepts page-session requests with pane_
 
     const stRes = await fetch(`http://${r.base}/mission/api/browser/learn/status?pane_id=${encodeURIComponent(paneId)}`);
     assert.equal(stRes.status, 200);
-    const recStart = await post(r.base, "/mission/api/browser/learn/rec/start", { pane_id: paneId, name: "Do thing", app_name: "Example" });
-    assert.equal(recStart.status, 200);
-    const apiStart = await post(r.base, "/mission/api/browser/learn/api/start", { pane_id: paneId, app_name: "Example" });
-    assert.equal(apiStart.status, 200);
+    const watchStart = await post(r.base, "/mission/api/browser/learn/watch/start", { pane_id: paneId, name: "Do thing", app_name: "Example" });
+    assert.equal(watchStart.status, 200);
     const recStop = await post(r.base, "/mission/api/browser/learn/rec/stop", { pane_id: paneId, save: true });
     assert.equal(recStop.status, 200);
     const apiStop = await post(r.base, "/mission/api/browser/learn/api/stop", { pane_id: paneId });

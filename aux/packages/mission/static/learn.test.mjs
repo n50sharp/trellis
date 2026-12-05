@@ -419,9 +419,10 @@ test("R75-9: Learned ops list also reads skill.read_ops (strings and objects) an
   assert.match(opsItems[1].querySelector(".learn-op-meta").textContent, /GET \/api\/layers/);
 });
 
-test("R75-9: learn.css styles .learn-api-badge and .learn-review-card with ember tokens", () => {
+test("R75-9: learn.css styles .learn-review-card and .learn-op-status with ember tokens", () => {
   const css = readFileSync(new URL("./learn.css", import.meta.url), "utf8");
-  assert.match(css, /\.learn-api-badge\b/);
+  assert.doesNotMatch(css, /\.learn-api-badge\b/);
+  assert.doesNotMatch(css, /\.learn-api-toggle\b/);
   assert.match(css, /\.learn-review-card\b/);
   assert.match(css, /\.learn-op-status\b/);
 });

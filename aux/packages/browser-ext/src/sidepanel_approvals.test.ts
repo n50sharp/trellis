@@ -2,10 +2,12 @@
 // the node's own approval route with the add-on's session token) and shows the same "Thinking…" line as Agent Chat on the pages.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import * as sidepanelApi from "./sidepanel_api.ts";
 import {
   type AssistChatMessage,
   applyApprovalDecision,
@@ -15,6 +17,7 @@ import {
   fetchAssistView,
   mergeAssistPoll,
   pollAssistMission,
+  startWatchLearn,
 } from "./sidepanel_api.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -153,4 +156,101 @@ test("D76 + R109: sidepanel.ts wires the pieces (buttons call the node route; Th
   assert.match(src, /waiting = false/);
   const css = fs.readFileSync(path.join(here, "../static/sidepanel.css"), "utf8");
   for (const cls of [".assist-thinking", ".assist-approve", ".assist-deny", ".assist-approval-note"]) assert.ok(css.includes(cls), `sidepanel.css styles ${cls}`);
+});
+
+test("R113d: Watch/Learn approval shows once via chat buttons and approving it starts Watch/Learn", async () => {
+  const src = fs.readFileSync(path.join(here, "sidepanel.ts"), "utf8");
+  assert.doesNotMatch(src, /learnApprovals/, "sidepanel.ts no longer renders #learn-approvals cards");
+  assert.doesNotMatch(src, /decideLearnApproval/, "sidepanel.ts no longer calls decideLearnApproval");
+  assert.equal("decideLearnApproval" in sidepanelApi, false, "decideLearnApproval removed from sidepanel_api");
+  assert.equal("startLearnApi" in sidepanelApi, false, "startLearnApi removed from sidepanel_api");
+  assert.equal("startLearnRec" in sidepanelApi, false, "startLearnRec removed from sidepanel_api");
+
+  let pending: { id: string; what: string; resolve: (d: "approve" | "deny") => void } | null = null;
+  let watchStarts = 0;
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = chunks.length > 0 ? (JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>) : {};
+      const send = (status: number, data: unknown) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(data));
+      };
+      if (req.method === "GET" && url.pathname === "/mission/api/assist") {
+        const messages: AssistChatMessage[] = pending
+          ? [
+              {
+                msg_id: `apr-${pending.id}`,
+                role: "agent",
+                text: `I need your approval to do this: ${pending.what}`,
+                at: "2026-12-05T10:00:00.000Z",
+                approval: { request_id: pending.id, state: "pending", summary: pending.what },
+              },
+            ]
+          : [];
+        send(200, { messages, working: pending !== null, mission: null });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/mission/api/assist/approval") {
+        if (!pending || body.request_id !== pending.id) {
+          send(404, { error: { code: "E_NOT_FOUND", message: "not pending" } });
+          return;
+        }
+        const cur = pending;
+        pending = null;
+        const decision = body.decision === "approve" ? "approve" : "deny";
+        cur.resolve(decision);
+        send(200, { request_id: cur.id, state: decision === "approve" ? "approved" : "denied", decided_by: "owner", decided_at: "2026-12-05T10:00:01.000Z" });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/mission/api/browser/learn/watch/start") {
+        watchStarts += 1;
+        void new Promise<"approve" | "deny">((resolve) => {
+          pending = { id: "run:wl-1", what: "Watch your steps and record data calls", resolve };
+        }).then((d) => {
+          if (d === "approve") {
+            send(200, { rec: { session: { id: "lr-1", name: body.name, state: "recording", steps: 0, secrets: 0 } }, api: { session: { id: "la-1", pane_id: "x-11", state: "learning" } } });
+          } else {
+            send(403, { error: { code: "E_DENIED", message: "denied" } });
+          }
+        });
+        return;
+      }
+      send(404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+    });
+  });
+
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+  const nodeOrigin = `http://127.0.0.1:${addr.port}`;
+  try {
+    const watchP = startWatchLearn({ nodeOrigin, sessionToken: "tok", tabId: 11, name: "Check inbox", appName: "Inbox" });
+    for (let i = 0; i < 40 && !pending; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(pending, "Watch/Learn created one pending approval");
+
+    const view = await fetchAssistView({ nodeOrigin, sessionToken: "tok" });
+    const merged = mergeAssistPoll([], view);
+    const items = buildChatItems(merged.messages, { thinking: merged.working });
+    const approvalItems = items.filter((it) => it.approval);
+    assert.equal(approvalItems.length, 1, "one approval card in chat");
+    assert.deepEqual(
+      approvalItems[0]!.approval?.actions.map((a) => [a.decision, a.label]),
+      [["approve", "Approve"], ["deny", "Deny"]],
+    );
+
+    const out = await decideChatApproval({ nodeOrigin, sessionToken: "tok", requestId: approvalItems[0]!.approval!.request_id, decision: "approve" });
+    assert.equal(out.state, "approved");
+
+    const res = await watchP;
+    assert.equal(watchStarts, 1);
+    assert.equal(res.recOk, true);
+    assert.equal(res.apiOk, true);
+    assert.equal(res.error, "");
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
 });

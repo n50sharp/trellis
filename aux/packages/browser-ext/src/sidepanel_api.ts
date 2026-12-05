@@ -509,22 +509,6 @@ export async function fetchLearnStatus(
   return st;
 }
 
-export async function startLearnApi(
-  opts: { nodeOrigin: string; sessionToken?: string; tabId: number; appName?: string },
-  fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<Record<string, unknown>> {
-  const origin = normalizeNodeOrigin(opts.nodeOrigin);
-  return learnJson(
-    `${origin}/mission/api/browser/learn/api/start`,
-    {
-      method: "POST",
-      headers: authHeaders(opts.sessionToken),
-      body: JSON.stringify({ tab_id: opts.tabId, ...(opts.appName ? { app_name: opts.appName } : {}) }),
-    },
-    fetchImpl,
-  );
-}
-
 export async function stopLearnApi(
   opts: { nodeOrigin: string; sessionToken?: string; tabId: number },
   fetchImpl: typeof fetch = globalThis.fetch,
@@ -533,22 +517,6 @@ export async function stopLearnApi(
   return learnJson(
     `${origin}/mission/api/browser/learn/api/stop`,
     { method: "POST", headers: authHeaders(opts.sessionToken), body: JSON.stringify({ tab_id: opts.tabId }) },
-    fetchImpl,
-  );
-}
-
-export async function startLearnRec(
-  opts: { nodeOrigin: string; sessionToken?: string; tabId: number; name: string; appName?: string },
-  fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<Record<string, unknown>> {
-  const origin = normalizeNodeOrigin(opts.nodeOrigin);
-  return learnJson(
-    `${origin}/mission/api/browser/learn/rec/start`,
-    {
-      method: "POST",
-      headers: authHeaders(opts.sessionToken),
-      body: JSON.stringify({ tab_id: opts.tabId, name: opts.name, ...(opts.appName ? { app_name: opts.appName } : {}) }),
-    },
     fetchImpl,
   );
 }
@@ -564,22 +532,6 @@ export async function stopLearnRec(
       method: "POST",
       headers: authHeaders(opts.sessionToken),
       body: JSON.stringify({ tab_id: opts.tabId, ...(opts.save === false ? { save: false } : {}) }),
-    },
-    fetchImpl,
-  );
-}
-
-export async function decideLearnApproval(
-  opts: { nodeOrigin: string; sessionToken?: string; id: string; decision: "approve" | "deny" },
-  fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<{ ok: boolean }> {
-  const origin = normalizeNodeOrigin(opts.nodeOrigin);
-  return learnJson(
-    `${origin}/mission/api/browser/learn/approve`,
-    {
-      method: "POST",
-      headers: authHeaders(opts.sessionToken),
-      body: JSON.stringify({ id: opts.id, decision: opts.decision }),
     },
     fetchImpl,
   );

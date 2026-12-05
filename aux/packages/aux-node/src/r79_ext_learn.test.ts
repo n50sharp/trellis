@@ -142,7 +142,7 @@ test("r79_ext_learn: wire_learn picks extension capture for a browser_ext pane a
   }
 });
 
-test("r79_ext_learn: sidepanel HTTP routes run Watch me with Apprentice approval and save skill", async () => {
+test("r79_ext_learn: the side panel's one Watch/Learn route waits for the Apprentice approval (answered in chat) and saves the skill", async () => {
   const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "r79-http-"));
   const ext = new BrowserExtService({ nodeId: "node-1" });
   const { ticket } = ext.issueTicket();
@@ -179,7 +179,7 @@ test("r79_ext_learn: sidepanel HTTP routes run Watch me with Apprentice approval
 
   try {
     // Start Watch me -> waits on Apprentice approval
-    const startP = fetch(`${base}/rec/start`, {
+    const startP = fetch(`${base}/watch/start`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ tab_id: 5, name: "Open inbox" }),
@@ -191,13 +191,8 @@ test("r79_ext_learn: sidepanel HTTP routes run Watch me with Apprentice approval
     });
     assert.equal(st.approvals.length, 1);
 
-    // Approve via sidepanel HTTP route
-    const apRes = await fetch(`${base}/approve`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: st.approvals[0]!.id, decision: "approve" }),
-    });
-    assert.equal(apRes.status, 200);
+    // R113d: the side panel's own approve route is gone; the owner answers in the chat, which reaches the same learn handler
+    assert.equal(ext.learnHandler()!.decideApproval(st.approvals[0]!.id, "approve"), true);
 
     const recStartMsg = await waitFor(() => conn.sent.find((m) => m.type === "learn_rec_start"));
     conn.receive({ type: "learn_rec_start_result", req_id: recStartMsg.req_id, ok: true });

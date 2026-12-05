@@ -10,7 +10,6 @@ import {
   applyApprovalDecision,
   buildChatItems,
   decideChatApproval,
-  decideLearnApproval,
   fetchAssistView,
   fetchLearnStatus,
   formatWatchLearnTimer,
@@ -80,7 +79,6 @@ const tabList = $<HTMLUListElement>("tab-list");
 const tabEmpty = $<HTMLDivElement>("tab-empty");
 
 const learnSection = $<HTMLElement>("learn-section");
-const learnApprovals = $<HTMLDivElement>("learn-approvals");
 const recNameInput = $<HTMLInputElement>("rec-name-input");
 const watchLearnBtn = $<HTMLButtonElement>("watch-learn-btn");
 const learnTimer = $<HTMLDivElement>("learn-timer");
@@ -204,7 +202,6 @@ function renderLearn(): void {
   learnSection.hidden = !activeAttached;
   if (!activeAttached) {
     learnStatus = null;
-    learnApprovals.textContent = "";
     learnTimer.hidden = true;
     return;
   }
@@ -223,34 +220,6 @@ function renderLearn(): void {
     learnTimer.hidden = false;
   } else {
     learnTimer.hidden = true;
-  }
-
-  learnApprovals.textContent = "";
-  for (const ap of st?.approvals ?? []) {
-    const card = el("div", "sp-approval-card");
-    card.append(el("p", "sp-approval-what", ap.what));
-    const actions = el("div", "sp-approval-actions");
-    const deny = el("button", "sp-btn sp-btn-sm", "Deny");
-    deny.type = "button";
-    deny.addEventListener("click", () => {
-      void decideLearnApproval({ nodeOrigin: currentState.nodeOrigin, sessionToken: currentState.sessionToken, id: ap.id, decision: "deny" })
-        .then(() => refreshLearnStatus())
-        .catch((err) => {
-          learnError.textContent = (err as Error).message;
-        });
-    });
-    const allow = el("button", "sp-btn sp-btn-sm sp-btn-primary", "Approve");
-    allow.type = "button";
-    allow.addEventListener("click", () => {
-      void decideLearnApproval({ nodeOrigin: currentState.nodeOrigin, sessionToken: currentState.sessionToken, id: ap.id, decision: "approve" })
-        .then(() => refreshLearnStatus())
-        .catch((err) => {
-          learnError.textContent = (err as Error).message;
-        });
-    });
-    actions.append(deny, allow);
-    card.append(actions);
-    learnApprovals.append(card);
   }
 }
 
@@ -487,7 +456,10 @@ watchLearnBtn.addEventListener("click", async () => {
         tabId: activeTab.tab_id,
         name,
       });
-      setTimeout(() => void refreshLearnStatus(), 150);
+      setTimeout(() => {
+        void refreshLearnStatus();
+        void pollChat();
+      }, 150);
       const res = await p;
       learnMsg.textContent = res.message;
       learnError.textContent = res.error;
