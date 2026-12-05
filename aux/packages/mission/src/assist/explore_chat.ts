@@ -102,7 +102,8 @@ const NAME_NOISE = new Set(["app", "page", "the", "a", "an", "of", "my", "our"])
 
 /** Does the owner's sentence name this app? (every real word of the app's name is in the sentence). Address-like names never match. */
 function namedIn(ask: string, r: ExplorePaneRow): boolean {
-  const title = r.title?.trim() ?? "";
+  // the shown name: the title, else the app name (an add-on tab can come with only its app name; it used to never match)
+  const title = r.title?.trim() || r.app?.trim() || "";
   if (title === "" || looksLikeAddress(title)) return false;
   const want = words(title).filter((w) => !NAME_NOISE.has(w));
   if (want.length === 0) return false;
