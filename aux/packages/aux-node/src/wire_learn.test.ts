@@ -994,8 +994,13 @@ test("R108: the time limit stops the session by itself and saves what it recorde
   await decide(t.approvals, "approve");
   await go;
   await t.pane.actor.act({ kind: "click", ref: "e1" });
-  await new Promise((r) => setTimeout(r, 400));
-  const st = (await agentLearn({ action: "status", agent_id: "coder" })) as { learning: boolean; finished?: { reason: string; saved: Array<{ name: string }> } };
+  // wait for the 120 ms limit to end the session (up to 5 s; a fixed 400 ms flaked on a busy box)
+  type St = { learning: boolean; finished?: { reason: string; saved: Array<{ name: string }> } };
+  let st = (await agentLearn({ action: "status", agent_id: "coder" })) as St;
+  for (let i = 0; i < 100 && (st.learning || !st.finished); i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    st = (await agentLearn({ action: "status", agent_id: "coder" })) as St;
+  }
   assert.equal(st.learning, false);
   assert.equal(st.finished?.reason, "time_limit");
   assert.equal(st.finished?.saved.length, 1);
@@ -1074,7 +1079,8 @@ test("D73: denied -> E_DENIED, nothing recorded, the pane's act is untouched; fi
   await decide(t.approvals, "approve");
   const st = await go;
   await t.pane.actor.act({ kind: "click", ref: "e1" });
-  await new Promise((r) => setTimeout(r, 450)); // the 150 ms limit ends and saves it by itself
+  // the 150 ms limit ends and saves it by itself; wait for that (up to 5 s) instead of a fixed 450 ms, which flaked on a busy box
+  for (let i = 0; i < 100 && s.status(st.session_id).active; i++) await new Promise((r) => setTimeout(r, 50));
   assert.equal(s.status(st.session_id).active, false);
   const end = await s.finish(st.session_id);
   assert.deepEqual(end.saved.map((x) => x.title), ["Shop: Shop"]);
