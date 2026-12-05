@@ -689,6 +689,58 @@ CARDS = [
          "says what improved; both run reports stay. Unit tests in a subagent, one at a time under nice -n 19."],
   test="a done mission rerun from chat plans with the skills its first run saved; new live steps become skills; the second report names what improved",
   out="any change on effibit01 or ryzen; anything app specific; page buttons where chat can do it (Setting-up already exists)."),
+ dict(key="gevbench", who="t3-claude", pts=5, after=[],
+  title="D108b (Kheira v1.0.7): exploring score: Kheira explores a God's Eye View copy on Ryzen, scored against 44 abilities",
+  owns=["bench/explore-score/**", LEARN],
+  accept="cd bench/explore-score && nice -n 19 node --test && echo accept-ok",
+  steps=["Why: Cheng 5 Dec: 'yes go ahead' on the exploring fix plus a score. Exploring failed on the real app after three installs because no "
+         "test ever ran it against a real app (unit tests use fake pages). " + ROW.format(ids="D108|R113") + " The answer key is "
+         "/home/ngom/fleet-workspaces/trellis-harness/docs/66-gods-eye-view-objectives.md (44 abilities C1-C44); doc 67 next to it is the "
+         "first, hand-made score (15 of 44). The app source is /home/ngom/fleet-workspaces/gods-eye-view/src (a Vite app with its own server). "
+         "Find Kheira's explore pass with Trail: trail ask 'sweep features objective press save skill', trail skeleton "
+         "aux/packages/mission/src/learn/objective.ts.",
+         "Build a bench in bench/explore-score/ (NOT inside aux/packages; the product never reads it, and a test fails if any aux package "
+         "imports or names it): (1) run-on-ryzen.sh: copies the God's Eye View source (no node_modules) to Ryzen's WSL (ssh ryzen, then "
+         "wsl -e; see /home/ngom/trellis-demo/ryzen-test.sh for the copy and WSL pattern), installs it and serves it on a fixed local port; "
+         "(2) a runner that runs Kheira's own exploring pass (the seed list read, then one objective per feature, the same code the explore "
+         "session runs after the agent turn; no model, no tokens) with Kheira's own headless browser against that address for a set time "
+         "(default 15 min), saves the skills to a temporary store and gives each one test run; (3) answer-key.json made from doc 66 (each "
+         "ability: id, plain name, words and done-checks that identify it); (4) score.mjs: maps each saved skill to at most one ability and "
+         "prints one line 'covers X of 44, Y working, Z duplicates, W misfiled' plus a JSON result.",
+         "run-on-ryzen.sh streams its progress lines into /home/ngom/trellis-demo/ryzen-tests-live.log (the owner watches that file in herdr) "
+         "and ends with one line EXPLORE_SCORE covers=X working=Y. Nothing runs on this Linux box except copying; never touch effibit01.",
+         "Baseline: run it once on main as it is and commit the result as bench/explore-score/results/<date>-<commit>.json with the score "
+         "line in the card result.",
+         "Tests first (run here, small): the scorer on fixed skill lists (doc 67's 24 skills give 15 of 44 and the duplicates it lists), the "
+         "no-product-import check. Unit tests in a subagent, one at a time under nice -n 19."],
+  test="score.mjs on doc 67's 24 saved skills prints covers 15 of 44 with its 8 duplicate groups; no aux package names bench/explore-score",
+  out="changes to Kheira's exploring itself (card D108 does that); the agent's free-roam turn (needs a model); any change on effibit01."),
+ dict(key="exploredrive", who="t3-claude", pts=5, after=[],
+  title="D108 (Kheira v1.0.7): approved exploring always explores; buttons found after load via their panel; state checks",
+  owns=[f"{P}/mission/src/learn/**", f"{P}/mission/src/assist/explore_chat*.ts", f"{P}/agent-runtime/src/**", f"{P}/aux-node/src/wire_learn.ts",
+        f"{P}/aux-node/src/wire_learn*.test.ts", f"{P}/pane/src/driver/**", "skills/starter/explore-an-app/**", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/agent-runtime --filter @trellis/pane test && echo accept-ok",
+  steps=["Why (automatic test on effibit01 after the v1.0.6 install, A16, 5 Dec 13:05): 'explore the God's Eye View app for 8 minutes and save "
+         "what you learn as skills' was approved once, then saved 0 skills in 45 s. " + ROW.format(ids="D108") + " The D108 row lists the "
+         "four causes found from the closing message. Read the R110b, R115, R119, R121 learnings first. Find code with Trail: trail ask "
+         "'explore turn agent stop app_learn', trail ask 'press feature navigate look findOn', trail callers deriveCheck.",
+         "Approved exploring always explores: the agent's app_learn stop ends only its own free-roam turn, never Kheira's own pass; the "
+         "explore prompt no longer invites stopping because the app was explored before. Kheira's pass works first on the features that "
+         "have no working (tested) skill, from the seed list and the last coverage report; a feature with a working skill is listed as "
+         "'already covered by <skill>' and skipped.",
+         "Found again after load: after each fresh load in press() (objective.ts) and the item-card pass, wait until the page is ready "
+         "(the controls Kheira can see stop changing between two looks at least 1 s apart, up to 15 s) before looking for the button.",
+         "Panel path: remember for each feature the presses that revealed it from the page's start view (for example opening a side panel "
+         "before its switches appear) and replay them before looking for it; the saved skill starts with those steps.",
+         "State in the name: a control whose name or state carries its state (': OFF' to ': ON', pressed, checked, expanded, selected) counts "
+         "as changed when that state flips; that becomes the skill's done-check. Skip repeats that add nothing (each language of a language "
+         "list after the first, each item of a list the item-card pass already covers).",
+         "Tests first with a fake app page that draws its controls late, keeps 'Layer: OFF' switches inside a collapsed panel and changes "
+         "only the switch's own name when pressed: the pass saves a skill for each switch with the panel path and the state check; an "
+         "agent that calls stop in its first turn still gets Kheira's pass; a feature with a working skill is skipped. Unit tests in a "
+         "subagent, one at a time under nice -n 19."],
+  test="fake app with late controls and 'Layer: OFF' switches in a closed panel: the pass saves one skill per switch (panel path, state check) even when the agent stops at once",
+  out="anything that names God's Eye View or any one app in product code; the bench (card D108b); any change on effibit01 or ryzen."),
 ]
 
 
