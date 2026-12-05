@@ -1011,6 +1011,28 @@ CARDS = [
          "a turn do not count; with a learned working skill that fits the ask, the first action is run_skill. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="a fake 70-call turn finishes with one 'still working' line and no owner continue; waits do not count; a fitting learned skill runs first",
   out="missions' own step runner (R112); anything app specific; any change on effibit01 or ryzen."),
+ dict(key="exploresafe", who="t3-claude", pts=3, after=["exploredrive2"],
+  title="D108e (Kheira v1.0.7): exploring never leaves the app changed (language, layout): it puts settings back",
+  owns=[f"{P}/mission/src/learn/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", "bench/explore-score/**", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && cd bench/explore-score && nice -n 19 node --test && echo accept-ok",
+  steps=["Why: the exploring score on Ryzen (5 Dec 15:47, code with D108 + D108d, 15 min): 24 skills saved, but every one of the 24 test "
+         "runs failed, while a 4-minute run of the same code had 10 of 18 working. In the 15-minute run the pass pressed 'Deutsch DE' "
+         "(and 'Dock to the right', 'Minimize panel', 'Open the Settings tab'): the app switched its whole screen to German and moved its "
+         "panels, and it keeps that after a reload, so no English button name could be found again in the test runs. The same would "
+         "happen to the owner's own app. " + ROW.format(ids="D108") + " Find code with Trail: trail ask 'risky names explore guard', "
+         "trail skeleton aux/packages/mission/src/learn/objective.ts.",
+         "Exploring never leaves the app changed for the owner: a press that changes how the whole app looks or reads (language or region "
+         "choices, layout and docking, themes, units, panel size) is tried once per kind at most and is put back at once (press the "
+         "original choice again, or skip it if it cannot be put back); a language list is not explored item by item. At the end of "
+         "exploring, Kheira checks the start view still shows the names it saw at the start; if not, it says so plainly in the closing "
+         "message.",
+         "Bench: each test run starts from the app's start address with the app's saved settings as they were before exploring (the bench "
+         "clears the test browser's site storage before the explore pass and keeps a copy to restore), so a change made during exploring "
+         "shows as a finding, not as 24 failed tests.",
+         "Tests first with a fake app whose language list changes every button name: exploring presses at most one language, puts it back, "
+         "and saved skills still pass their test runs. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="a fake app with a language switch: exploring tries at most one language, switches it back, and every saved skill still passes its test",
+  out="anything that names one app; any change on effibit01 or ryzen's Kheira install."),
 ]
 
 
