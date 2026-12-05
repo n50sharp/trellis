@@ -5,7 +5,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { installStarterSkills, starterSkillsSource } from "./skills_home.ts";
 
@@ -29,7 +28,8 @@ const withDirs = (fn: (src: string, shared: string) => void): void => {
     fs.rmSync(shared, { recursive: true, force: true });
   }
 };
-const oldText = (rev: string): string => execFileSync("git", ["show", `${rev}:skills/starter/explore-an-app/SKILL.md`], { cwd: repoRoot, encoding: "utf8" });
+// the shipped texts of those commits, kept as files so the test also runs from a copy without git history (Ryzen test runs)
+const oldText = (rev: string): string => fs.readFileSync(path.join(import.meta.dirname, "testdata", `explore-an-app-${rev}.md`), "utf8");
 const currentExplore = (): string => fs.readFileSync(path.join(repoRoot, "skills/starter/explore-an-app/SKILL.md"), "utf8");
 
 test("fresh install copies skills and writes a v2 marker with sha256 of the normalised text", () => {
