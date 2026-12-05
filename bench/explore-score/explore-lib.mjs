@@ -4,9 +4,12 @@ import { homedir } from "node:os";
 import { Duplex } from "node:stream";
 import { join } from "node:path";
 
-/** --url ADDR --minutes N --out DIR [--connect http://HOST:PORT] [--chrome PATH] [--aux DIR] [--test-ms N] [--commit SHA] [--label TEXT] */
+/**
+ * --url ADDR --minutes N --out DIR [--connect http://HOST:PORT] [--chrome PATH] [--aux DIR] [--test-ms N] [--commit SHA] [--label TEXT]
+ * D108f: [--agent] [--token-cap N] [--agent-model ID] [--agent-provider ID] [--agent-key-file PATH]
+ */
 export function parseArgs(argv) {
-  const o = { minutes: 15, testMs: 30_000 };
+  const o = { minutes: 15, testMs: 30_000, agent: false, tokenCap: 400_000 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const v = argv[i + 1];
@@ -19,12 +22,20 @@ export function parseArgs(argv) {
     else if (a === "--test-ms" && v) (o.testMs = Number(v)), i++;
     else if (a === "--commit" && v) (o.commit = v), i++;
     else if (a === "--label" && v) (o.label = v), i++;
+    else if (a === "--agent") o.agent = true;
+    else if (a === "--token-cap" && v) (o.tokenCap = Number(v)), i++;
+    else if (a === "--agent-model" && v) (o.agentModel = v), i++;
+    else if (a === "--agent-provider" && v) (o.agentProvider = v), i++;
+    else if (a === "--agent-base-url" && v) (o.agentBaseUrl = v), i++;
+    else if (a === "--agent-key-file" && v) (o.agentKeyFile = v), i++;
     else throw new Error(`unknown or incomplete argument: ${a}`);
   }
   if (!o.url) throw new Error("--url is required (the address the God's Eye View copy is served on)");
   if (!o.out) throw new Error("--out is required (a folder for the skills and the result)");
   if (o.connect !== undefined && !/^https?:\/\/[^\s/]+:\d+\/?$/.test(o.connect)) throw new Error("--connect must look like http://127.0.0.1:9333 (the debugging address of a running browser)");
   if (!(o.minutes > 0 && o.minutes <= 120)) throw new Error("--minutes must be between 0 and 120");
+  if (!(Number.isInteger(o.tokenCap) && o.tokenCap >= 1000 && o.tokenCap <= 5_000_000)) throw new Error("--token-cap must be a whole number from 1000 to 5000000 (the most model tokens the agent may use in one run)");
+  if (o.agentBaseUrl !== undefined && !/^http:\/\/(127\.0\.0\.1|localhost):\d+(\/|$)/.test(o.agentBaseUrl)) throw new Error("--agent-base-url is for testing and must be on this machine (http://127.0.0.1:PORT/...): the model key goes to that address");
   return o;
 }
 

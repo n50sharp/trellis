@@ -31,6 +31,19 @@ On Ryzen `remote-run.sh` now starts a separate Chrome on the Windows side (real 
 deletes its profile. If that Chrome cannot be reached it falls back to the browser inside WSL, which now also waits (up to 6 tries, 5 s apart) until the
 page answers before the first read. Kheira's own install on Ryzen is never touched.
 
+## With the agent (`--agent`, D108f)
+
+`bash run-on-ryzen.sh --minutes 15 --agent --save` runs the real explore session: the node's own learn wiring and `explore_chat` (one approval,
+which the bench gives; the agent's turns; Kheira's pass; one test run per skill), with the agent's `pane_*` and `app_learn` tools and a real model
+(`agent-run.mjs`). It costs model tokens. Result file: `results/<date>-<commit>-agent.json`; last lines `EXPLORE_SCORE ...` and `EXPLORE_TOKENS used=N cap=N capHit=...`.
+
+- **Model**: the provider presets a Kheira node offers (default Nous, DeepSeek V4 Flash); `--agent-provider`, `--agent-model` pick another.
+- **Key**: `EXPLORE_AGENT_KEY`, else `--agent-key-file`, else `NOUS_API_KEY`, else `~/trellis-demo/secrets/nous.key`. Without one the run refuses before
+  anything is copied. It goes to Ryzen on stdin for that run only and is never written to a command line, a result or a log.
+- **Cap**: `--token-cap` (default 400000). At the cap the agent stops and says so; Kheira's own pass and the test runs go on (they use no tokens).
+
+Everything above and below about "no model" is the run without `--agent`.
+
 ## Not covered
 
-The agent's own free-roam turn (needs a model) and the app's own tool calls (`tool`, `read` of the objective pass) are not wired in this bench, so it measures the floor Kheira's own pass reaches on its own. The product never reads this folder; a test fails if anything under `aux/` names it.
+Without `--agent`, the agent's own free-roam turn (needs a model) and the app's own tool calls (`tool`, `read` of the objective pass) are not wired in this bench, so it measures the floor Kheira's own pass reaches on its own. The product never reads this folder; a test fails if anything under `aux/` names it.

@@ -6,6 +6,9 @@
 // What runs is the product's own code, not a copy: the seed list read (collectSeed), then exploreObjectives (one objective per feature,
 // the same pass the explore session runs after the agent's turn), saving through the real LearnService, then one test run per skill
 // (LearnService.verify). No model, no tokens: the agent's free-roam turn is not part of this bench (it needs a model).
+// D108f: --agent adds the agent's own exploring turn (a real model, tokens; the key comes from EXPLORE_AGENT_KEY or the demo key file, is used for
+// the model calls only and never printed or saved; --token-cap N, default 400000, ends the agent's part plainly) and runs the whole session
+// through the node's own parts (agent-run.mjs): the agent looks around, then Kheira's pass, then one test run per skill.
 // This bench imports from aux/; nothing in aux/ imports or names this folder (test/no-product-import.test.mjs).
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -14,6 +17,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { clearSiteStorage, exploreScoreLine, fileSkillStore, findBrowser, parseArgs, readSiteStorage, resetSiteStorage, resolveBrowserWs, scorerSkill, storageChanges, untilAnswers, wsCdpStream } from "./explore-lib.mjs";
 import { scoreSkills } from "./score-lib.mjs";
+import { agentNeedsKeyMessage, resolveAgentKey, scrub } from "./agent-lib.mjs";
 import { readFileSync } from "node:fs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -22,6 +26,23 @@ const auxRoot = resolve(opts.aux ?? join(here, "../../aux/packages"));
 const imp = (rel) => import(pathToFileURL(join(auxRoot, rel)).href);
 const log = (m) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// D108f: --agent needs a model key. Refuse first, before any browser or network, and keep the key out of every line printed from here on.
+let agentKey = "";
+if (opts.agent) {
+  agentKey = resolveAgentKey({ keyFile: opts.agentKeyFile }).key;
+  // nothing this process starts (the browser) gets the key
+  delete process.env.EXPLORE_AGENT_KEY;
+  delete process.env.NOUS_API_KEY;
+  if (!agentKey) {
+    console.log(`EXPLORE_SCORE failed: ${agentNeedsKeyMessage()}`);
+    process.exit(2);
+  }
+  for (const stream of [process.stdout, process.stderr]) {
+    const write = stream.write.bind(stream);
+    stream.write = (chunk, ...rest) => write(typeof chunk === "string" ? scrub(chunk, agentKey) : chunk, ...rest);
+  }
+}
 
 const chrome = opts.connect ? undefined : findBrowser(opts.chrome);
 if (!opts.connect && !chrome) {
@@ -164,6 +185,31 @@ try {
   await untilAnswers(look, { tries: 6, waitMs: 5000, onRetry: (i, e) => log(`the page is not answering yet (${String(e?.message ?? e).split("\n")[0]}); trying again`) });
   const baseline = await readSiteStorage(siteCdp, origin).catch(() => undefined);
   log(`saved settings copied (${Object.keys(startCopy.local).length} in local storage, ${Object.keys(startCopy.session).length} in session storage, ${startCopy.cookies.length} cookies) and cleared`);
+
+  if (opts.agent) {
+    // D108f: the real session with the agent's own turn, through the node's own parts (agent-runtime tools and host, aux-node learn wiring,
+    // explore_chat): the agent looks around, then Kheira's pass, then one test run per skill. See agent-run.mjs.
+    const { runAgentExplore } = await import("./agent-run.mjs");
+    const t0 = Date.now();
+    const ar = await runAgentExplore({ imp, auxRoot, pane: { page, driver }, paneId, origin, url: opts.url, minutes: opts.minutes, outDir: opts.out, key: agentKey, tokenCap: opts.tokenCap, provider: opts.agentProvider, model: opts.agentModel, baseUrl: opts.agentBaseUrl, log, title: () => lastTitle });
+    const tok = ar.agent.tokens;
+    log(`the session ended after ${Math.round((Date.now() - t0) / 1000)} s: ${ar.skills.length} skills; the agent used ${tok.total} of ${tok.cap} tokens in ${ar.agent.modelCalls} model calls and ${ar.agent.toolCalls} tool calls`);
+    const afterStore = await readSiteStorage(siteCdp, origin).catch(() => undefined);
+    const changed = baseline && afterStore ? storageChanges(baseline, afterStore) : [];
+    log(changed.length > 0 ? `FINDING: exploring changed the app's saved settings: ${changed.join(", ")}` : "exploring left the app's saved settings as they were");
+    writeFileSync(join(opts.out, "skills.json"), `${JSON.stringify({ skills: ar.skills }, null, 1)}\n`);
+    const answerKey = JSON.parse(readFileSync(join(here, "answer-key.json"), "utf8"));
+    const agentScore = scoreSkills(ar.skills, answerKey);
+    const agentResult = {
+      ...agentScore,
+      run: { url: opts.url, minutes: opts.minutes, commit: opts.commit ?? "", label: opts.label ?? "", mode: "agent", settingsChanged: changed, agent: ar.agent, closing: ar.closing, notWired: ["the owner's own typed words (the bench asks the plain \"explore the app for N minutes\")"] },
+    };
+    writeFileSync(join(opts.out, "result.json"), `${JSON.stringify(agentResult, null, 1)}\n`);
+    log(agentScore.line);
+    console.log(exploreScoreLine(agentScore));
+    console.log(`EXPLORE_TOKENS used=${tok.total} cap=${tok.cap} capHit=${tok.capHit}`);
+    await finish(0);
+  }
 
   const seed = await collectSeed(cdpSeedProbe(page, origin), { now: Date.now });
   log(`seed list: ${seed.items.length} items`);

@@ -1,12 +1,23 @@
 #!/bin/bash
 # D108b (Kheira v1.0.7): the part that runs inside Ryzen's WSL Ubuntu. Started by run-on-ryzen.sh; never run on the Linux box.
-#   remote-run.sh <sha> <minutes>
+#   remote-run.sh <sha> <minutes> [--agent <token cap> <model|default> <provider|default>]
+# D108f: with --agent the model key arrives on stdin (one line), is kept in a shell variable and handed to the one node process that runs the
+# agent, as its environment only: never an argument, never a file, never printed.
 # Unpacks the God's Eye View copy and Kheira's aux/ + this bench from /mnt/d/kheira-ci/, installs both, serves the app on a fixed local
 # port, starts a separate Chrome on Windows (real graphics, its own temporary profile, a debugging port) and runs the exploring pass in it
 # (D108c: the headless browser inside WSL draws the 3D globe in software and is too busy to answer; if the Windows Chrome cannot be reached it falls back
 # to the old way), runs the exploring pass, prints progress lines "[hh:mm:ss] ..." and the result between EXPLORE_RESULT_BEGIN / EXPLORE_RESULT_END.
 set -u
 SHA=${1:?sha}; MIN=${2:-15}
+AGENT_ARGS=()
+AGENT_KEY=""
+if [ "${3:-}" = "--agent" ]; then
+  IFS= read -r -t 30 AGENT_KEY || true
+  [ -n "$AGENT_KEY" ] || { echo "EXPLORE_SCORE failed: --agent: no model key arrived"; exit 3; }
+  AGENT_ARGS=(--agent --token-cap "${4:-400000}")
+  [ "${5:-default}" != "default" ] && AGENT_ARGS+=(--agent-model "$5")
+  [ "${6:-default}" != "default" ] && AGENT_ARGS+=(--agent-provider "$6")
+fi
 PORT=42003
 export PATH=$HOME/.local/node/bin:$PATH
 R=$HOME/kheira-ci/explore/$SHA
@@ -66,8 +77,9 @@ else
   say "no Chrome found on the Windows side; using the browser inside WSL"
 fi
 
-node "$R/repo/bench/explore-score/run-explore.mjs" --url "http://127.0.0.1:$PORT/" --minutes "$MIN" --out "$OUT" --commit "$SHA" ${CONNECT:+--connect "$CONNECT"} 2>&1
+EXPLORE_AGENT_KEY="$AGENT_KEY" node "$R/repo/bench/explore-score/run-explore.mjs" --url "http://127.0.0.1:$PORT/" --minutes "$MIN" --out "$OUT" --commit "$SHA" ${CONNECT:+--connect "$CONNECT"} "${AGENT_ARGS[@]}" 2>&1
 rc=$?
+AGENT_KEY=""
 [ -n "$CONNECT" ] && stop_win_chrome
 if [ -f "$OUT/result.json" ]; then echo EXPLORE_RESULT_BEGIN; cat "$OUT/result.json"; echo EXPLORE_RESULT_END; fi
 ls -dt "$HOME"/kheira-ci/explore/* | tail -n +4 | xargs -r rm -rf
