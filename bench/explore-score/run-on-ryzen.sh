@@ -30,6 +30,9 @@ if [ $DRY = 1 ]; then
   echo "EXPLORE_SCORE plan only (dry run)"; exit 0
 fi
 [ -d "$GEV" ] || { echo "EXPLORE_SCORE failed: no God's Eye View source at $GEV"; exit 2; }
+# one score run at a time: every run uses Ryzen's Chrome on the fixed port 9339, and two at once broke each other (5 Dec 21:20)
+exec 9>/tmp/explore-score-ryzen.lock
+flock -n 9 || { echo "another score run is going; waiting for it to finish"; flock 9; }
 # Cheng 5 Dec ("you are causing a spike in the load"): the app copy was 350 MB, packed and sent on every run through the
 # Linux box's network (VirtualBox + Tailscale make each byte cost CPU). Now: graft/ (a code index, not the app) is left out,
 # both packs are gzipped, and the app copy is sent only when the app changed (kept on Ryzen under gev-cache/<id>).
