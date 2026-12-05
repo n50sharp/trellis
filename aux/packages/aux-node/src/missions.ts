@@ -827,6 +827,26 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
   };
   /**
+   * R113h: Start on a planned mission shows the plan as the chat's one plan card (kept if one for this revision already waits, else posted)
+   * and waits for its Approve. False when nothing was asked: not planned, or no chat to ask in.
+   */
+  const askPlanApproval = (missionId: string): boolean => {
+    const chat = ctx.chatApprovals;
+    if (!chat?.postPlan) return false;
+    const { mission, tasks: rows } = missions.get({ mission_id: missionId });
+    if (mission.state !== "planned") return false;
+    const waiting = chat.messages().some((m) => m.approval.kind === "plan" && m.approval.mission_id === missionId && m.approval.revision === mission.plan_revision && m.approval.state === "pending");
+    if (!waiting) {
+      chat.postPlan({
+        mission_id: missionId,
+        revision: mission.plan_revision,
+        title: mission.name || mission.objective || mission.text,
+        steps: [...rows].sort((a, b) => a.step_no - b.step_no),
+      });
+    }
+    return true;
+  };
+  /**
    * R122: set an ended mission (done, or stopped) up again: the SAME mission goes back to draft (no copy), keeping its objective, apps and
    * earlier reports. The run is counted at once, so the next plan and its task keys already know it.
    */
@@ -890,6 +910,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     },
     async startMission(missionId, actor) {
       try {
+        // R113h (F2): ONE start rule. A planned mission asks for the same single plan approval the chat uses (the plan card in Agent Chat);
+        // Approve then starts it with plan_approved, so no machine asks again for the same plan. With no chat to ask in, Start starts as before.
+        const asked = askPlanApproval(missionId);
+        if (asked) return { mission_id: missionId, state: "planned", task_ids: [], awaiting_plan_approval: true };
         const r = await missionStart(planDeps as never, { mission_id: missionId, by: actor });
         return { mission_id: missionId, state: r.state as never, task_ids: r.steps.map((s) => s.task_id) };
       } catch (err) {

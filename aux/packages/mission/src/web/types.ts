@@ -116,6 +116,8 @@ export interface StartMissionResult {
   mission_id: string;
   state: MissionState;
   task_ids: string[];
+  /** R113h: Start asked the owner for the one plan approval; the run starts when it is approved (nothing started yet). */
+  awaiting_plan_approval?: boolean;
 }
 
 /** R87: POST /mission/api/<id>/continue: the blocked task went back to the same machine, from the step it stopped at. */

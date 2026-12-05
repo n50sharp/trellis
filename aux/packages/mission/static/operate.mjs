@@ -1140,13 +1140,15 @@ export function mountOperate(rootOrDoc, opts = {}) {
         renderStartBar();
         setStartNote("Planned. Starting...");
       }
-      await apiJson(doFetch, `${apiBase}/${encodeURIComponent(missionId)}/start`, {
+      const started = await apiJson(doFetch, `${apiBase}/${encodeURIComponent(missionId)}/start`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: "{}",
       });
       state.starting = false;
       await refresh(missionId);
+      // R113h: Start shows the plan in Agent Chat and waits for the one OK; the mission runs when it is approved there
+      if (started?.awaiting_plan_approval === true) setStartNote("The plan is waiting for your OK in Agent Chat. Approve it there and the mission starts.");
       return true;
     } catch (err) {
       state.starting = false;

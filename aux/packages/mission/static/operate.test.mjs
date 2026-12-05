@@ -3135,3 +3135,18 @@ test("D66: the Operation page with both canvases showing holds 3 long-lived conn
   assert.equal(b.ok, true);
   op.close();
 });
+
+test("R113h: Start on a planned mission says the plan waits for the one OK in Agent Chat, and the mission stays planned", async () => {
+  const doc = makeOperateDom();
+  const m = { mission_id: "m-1", text: "go", state: "planned", created_at: "2026-11-30T10:00:00Z" };
+  const { op, calls } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: [m] } }),
+    "POST /mission/api/m-1/start": () => ({ status: 200, body: { mission_id: "m-1", state: "planned", task_ids: [], awaiting_plan_approval: true } }),
+  });
+  await op.ready;
+  doc.getElementById("start-mission-btn").click();
+  await settle();
+  assert.equal(calls.filter((c) => c.method === "POST" && c.url === "/mission/api/m-1/start").length, 1);
+  assert.match(doc.getElementById("start-reason").textContent, /waiting for your OK in Agent Chat/);
+  op.close();
+});
