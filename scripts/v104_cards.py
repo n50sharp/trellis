@@ -1127,6 +1127,37 @@ CARDS = [
          "skill per read tool, asks before any change tool, and a test run calls the read tool once. " + "Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
   test="a fake app with a same-origin tool endpoint: exploring saves one tool-backed skill per read tool and never calls a change tool in a test run",
   out="anything that names God's Eye View in product code; Kheira's install on Ryzen; effibit01."),
+ dict(key="agenttokens", who="t3-claude", pts=3, after=["longturn"],
+  title="D108i (Kheira v1.0.7): the agent keeps only the latest page view in its memory, so a token budget lasts a whole task",
+  owns=[f"{P}/agent-runtime/src/**", f"{P}/tools/src/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/agent-runtime --filter @trellis/tools --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why: the first exploring score with the agent's own turn (5 Dec 22:14, Ryzen, God's Eye View) spent its whole 400,000-token budget "
+         "in 27 model calls and about 100 seconds, then stopped: every pane_snapshot (10k-100k tokens of page text) stays in the conversation, "
+         "so each new call resends all earlier page views. It saved one skill. The same cost hits long missions (Cheng's Changi aircraft "
+         "task). " + ROW.format(ids="R125|D108f") + " Find code with Trail: trail ask 'pane_snapshot result in conversation history', "
+         "trail skeleton aux/packages/tools/src/pane.ts.",
+         "Keep only the newest page view of each pane in what is sent to the model; older ones become one line ('page view of <pane> at "
+         "<time>, replaced by a newer one'). A single page view sent to the model is capped (about 12,000 characters, the start of the page "
+         "kept, then a line saying how much was left out and that pane_snapshot with a region/selector reads more if the tool supports it).",
+         "Tests first: a fake model counting input tokens: 30 snapshots of a 50k-character page stay under 10% of today's total; the newest "
+         "page is always complete up to the cap; the agent still answers from the newest view. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="a fake model and page: 30 page reads cost under a tenth of today, the newest view is always there",
+  out="Kheira's install on Ryzen; effibit01; the exploring score bench (the orchestrator measures it)."),
+ dict(key="exploresafe2", who="t3-claude", pts=3, after=["apiway"],
+  title="D108j (Kheira v1.0.7): exploring puts back every saved setting it changed, including panel and layer state",
+  owns=[f"{P}/mission/src/learn/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why: after D108e every exploring score still ends with 'FINDING: exploring changed the app's saved settings' on God's Eye View "
+         "(local storage keys for collapsed panels and layer state; 5 Dec 18:25 and 22:28 runs). D108e only puts back settings it changed "
+         "on purpose (language, layout, theme, size); opening and closing panels and toggling layers also writes saved state. "
+         + ROW.format(ids="D108") + " Read the D108e learnings. Find code with Trail: trail ask 'put settings back after exploring'.",
+         "At the start of exploring, keep a copy of the site's saved state (local storage, session storage, cookies of that site only); at the "
+         "end, and before each skill test run, put it back exactly (keys added are removed, keys changed get their old value). Nothing of "
+         "another site is touched. The owner's own values are what is put back, never cleared.",
+         "Tests first with a fake app that saves panel and layer state as it is clicked: after exploring, the saved state equals the copy "
+         "taken at the start; another site's state is untouched. Run tests on Ryzen, never as suites on this box (it overloads): commit, then bash /home/ngom/trellis-demo/ryzen-test.sh . <packages> (go for core); locally at most one single test file at a time, prefixed with /home/ngom/.local/bin/heavy."],
+  test="a fake app saving panel/layer state: after exploring its saved state is exactly the starting copy",
+  out="Kheira's install on Ryzen; effibit01; the exploring score bench."),
 ]
 
 
