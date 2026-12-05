@@ -641,6 +641,35 @@ CARDS = [
          "subagent, one at a time under nice -n 19."],
   test="late page titles rename the add-on app and its skills; 'open <url>' while paired opens and attaches a new Edge tab, never claims a page it did not open",
   out="page buttons; any change on effibit01 or ryzen."),
+ dict(key="restartpic", who="t3-claude", pts=3, after=[],
+  title="D105 (Kheira v1.0.6): after a Kheira restart, attached add-on tabs get live pictures again",
+  owns=[f"{P}/aux-node/src/browser_ext.ts", f"{P}/aux-node/src/browser_ext*.test.ts", f"{P}/aux-node/src/panes.ts", f"{P}/aux-node/src/panes*.test.ts",
+        f"{P}/mission/src/browserext/**", f"{P}/browser-ext/src/**", f"{P}/browser-ext/test/**", f"{P}/canvas/src/server/**", LEARN],
+  accept=f"{F} --filter @trellis/aux-node --filter @trellis/mission --filter @trellis/browser-ext --filter @trellis/canvas test && echo accept-ok",
+  steps=["Why (automatic test on effibit01 after the v1.0.5 install, 5 Dec 08:34-08:47): after Kheira restarted on the minion, the add-on "
+         "tabs stayed attached and listed, but their frame count stayed at 1 and the overlord kept getting the same old picture. " + ROW.format(ids="D105|D92") +
+         " D92 restarted the live picture after an add-on link drop; a node restart is a different path. Find code with Trail: trail ask "
+         "'add-on tab live picture stream start', trail callers of the D92 resume code.",
+         "Fix: when the node starts (or the add-on reconnects to a fresh node) every attached tab's live picture starts again within 5 s, "
+         "without the owner re-attaching and without a redraw of the owner's tab (D84). The overlord picture updates again.",
+         "Tests first: a node restart with a tab attached -> new frames arrive and last_seq grows; the D92 link-drop case still passes. "
+         "Unit tests in a subagent, one at a time under nice -n 19."],
+  test="after a node restart an attached add-on tab gets new frames within 5 s and the overlord picture changes",
+  out="page buttons; any change on effibit01 or ryzen."),
+ dict(key="poll", who="t3-agy", pts=2, after=[],
+  title="D106 (Kheira v1.0.6): the overlord's Operation page polls lightly (under 3 requests a second)",
+  owns=[f"{P}/mission/static/**", f"{P}/canvas/src/**", f"{P}/mission/src/minionui/**", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/canvas test && echo accept-ok",
+  steps=["Why (same test, A2): with the overlord's Operation page open (one minion with two attached tabs), the page made 3.2 requests a "
+         "second for 3 minutes (v1.0.4: 3.7); the light-polling limit is under 3. " + ROW.format(ids="D106") + " Find what polls with Trail: "
+         "trail ask 'setInterval poll operation page canvas'.",
+         "Fix: list every timer the Operation page runs and what it asks for; share requests that ask for the same thing, stop polling what "
+         "is hidden, and slow what does not need to be fast, so the page stays under 2 requests a second idle, with nothing feeling slower "
+         "(the canvas picture still updates every 1-2 s while shown).",
+         "Tests first: a page test that counts requests over 60 s with a fake server stays under 2 a second; the shown canvas picture still "
+         "refreshes. Unit tests in a subagent, one at a time under nice -n 19."],
+  test="the Operation page idles under 2 requests a second over 60 s with a fake server; the shown canvas picture still refreshes every 1-2 s",
+  out="page redesign; any change on effibit01 or ryzen."),
 ]
 
 def body(c):
