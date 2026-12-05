@@ -12,8 +12,12 @@ export PATH=$HOME/.local/node/bin:$PATH
 R=$HOME/kheira-ci/explore/$SHA
 say() { echo "[$(date +%H:%M:%S)] $*"; }
 rm -rf "$R" && mkdir -p "$R/gev" "$R/repo" || exit 3
-tar -xf /mnt/d/kheira-ci/gev-$SHA.tar -C "$R/gev" && tar -xf /mnt/d/kheira-ci/explore-$SHA.tar -C "$R/repo" || { echo "UNPACK_FAILED"; exit 3; }
-rm -f /mnt/d/kheira-ci/gev-$SHA.tar /mnt/d/kheira-ci/explore-$SHA.tar
+# the app copy is kept under gev-cache/<GSHA> (set by run-on-ryzen.sh) and sent only when the app changed; keep the last 3
+C=$HOME/kheira-ci/gev-cache; mkdir -p "$C"
+[ -f /mnt/d/kheira-ci/gev-$GSHA.tar.gz ] && mv /mnt/d/kheira-ci/gev-$GSHA.tar.gz "$C/$GSHA.tar.gz"
+ls -t "$C"/*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f
+tar -xzf "$C/$GSHA.tar.gz" -C "$R/gev" && tar -xzf /mnt/d/kheira-ci/explore-$SHA.tar.gz -C "$R/repo" || { echo "UNPACK_FAILED"; exit 3; }
+rm -f /mnt/d/kheira-ci/explore-$SHA.tar.gz
 say "=== unpacked: God's Eye View copy + Kheira $SHA"
 say "installing the app (npm ci)"
 (cd "$R/gev" && npm ci --no-audit --no-fund --loglevel=error >"$R/gev-install.log" 2>&1) || { tail -15 "$R/gev-install.log"; echo "INSTALL_FAILED gev"; exit 3; }

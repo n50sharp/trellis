@@ -27,13 +27,20 @@ if [ $DRY = 1 ]; then
   echo "EXPLORE_SCORE plan only (dry run)"; exit 0
 fi
 [ -d "$GEV" ] || { echo "EXPLORE_SCORE failed: no God's Eye View source at $GEV"; exit 2; }
-T1=/tmp/explore-gev-$SHA.tar; T2=/tmp/explore-repo-$SHA.tar
+# Cheng 5 Dec ("you are causing a spike in the load"): the app copy was 350 MB, packed and sent on every run through the
+# Linux box's network (VirtualBox + Tailscale make each byte cost CPU). Now: graft/ (a code index, not the app) is left out,
+# both packs are gzipped, and the app copy is sent only when the app changed (kept on Ryzen under gev-cache/<id>).
+GSHA=$( { git -C "$GEV" rev-parse HEAD 2>/dev/null; git -C "$GEV" status --porcelain 2>/dev/null; git -C "$GEV" diff 2>/dev/null; } | sha1sum | cut -c1-12)
+T1=/tmp/explore-gev-$GSHA.tar.gz; T2=/tmp/explore-repo-$SHA.tar.gz
 # the app's source only: never its git history, installed packages, or any .env file (sign-in keys)
-tar -C "$GEV" --exclude=.git --exclude=node_modules --exclude='.env' --exclude='.env.*' --exclude=qa-artifacts --exclude=screenshots -cf $T1 . || { echo "EXPLORE_SCORE failed: could not pack the app"; exit 2; }
-git -C "$REPO" archive --format=tar -o $T2 HEAD aux bench/explore-score || { echo "EXPLORE_SCORE failed: could not pack Kheira"; exit 2; }
+if ssh -o BatchMode=yes ryzen "wsl -e test -f /home/ngomc/kheira-ci/gev-cache/$GSHA.tar.gz" 2>/dev/null; then echo "app copy $GSHA already on Ryzen, not sent again"; T1=; else
+nice -n 19 tar -C "$GEV" --exclude=.git --exclude=graft --exclude=node_modules --exclude='.env' --exclude='.env.*' --exclude=qa-artifacts --exclude=screenshots -czf $T1 . || { echo "EXPLORE_SCORE failed: could not pack the app"; exit 2; }
+fi
+git -C "$REPO" archive --format=tar HEAD aux bench/explore-score | gzip -1 > $T2 || { echo "EXPLORE_SCORE failed: could not pack Kheira"; exit 2; }
 echo "===== $(date +%H:%M:%S) Ryzen explore score $SHA: $MIN min" >> $LIVE
-scp -q -o BatchMode=yes $T1 ryzen:D:/kheira-ci/gev-$SHA.tar 2>/dev/null && scp -q -o BatchMode=yes $T2 ryzen:D:/kheira-ci/explore-$SHA.tar 2>/dev/null && scp -q -o BatchMode=yes "$HERE/remote-run.sh" ryzen:D:/kheira-ci/explore-run-$SHA.sh 2>/dev/null || { rm -f $T1 $T2; echo "EXPLORE_SCORE failed: copy to Ryzen failed"; exit 2; }
-rm -f $T1 $T2
+RR=/tmp/explore-run-$SHA.sh; { head -1 "$HERE/remote-run.sh"; echo "GSHA=$GSHA"; tail -n +2 "$HERE/remote-run.sh"; } > $RR
+{ [ -z "$T1" ] || scp -q -o BatchMode=yes $T1 ryzen:D:/kheira-ci/gev-$GSHA.tar.gz 2>/dev/null; } && scp -q -o BatchMode=yes $T2 ryzen:D:/kheira-ci/explore-$SHA.tar.gz 2>/dev/null && scp -q -o BatchMode=yes $RR ryzen:D:/kheira-ci/explore-run-$SHA.sh 2>/dev/null || { rm -f $T1 $T2 $RR; echo "EXPLORE_SCORE failed: copy to Ryzen failed"; exit 2; }
+rm -f $T1 $T2 $RR
 ssh -o BatchMode=yes ryzen "wsl -e bash /mnt/d/kheira-ci/explore-run-$SHA.sh $SHA $MIN" 2>/dev/null | tr -d '\r' | tee $LOG | grep --line-buffered -E "^\[[0-9:]{8}\] |^EXPLORE_SCORE|INSTALL_FAILED|SERVER_FAILED|UNPACK_FAILED" | sed -u "s/^/[$SHA] /" >> $LIVE
 ssh -o BatchMode=yes ryzen "del D:\\kheira-ci\\explore-run-$SHA.sh" >/dev/null 2>&1
 RES=$(awk '/^EXPLORE_RESULT_BEGIN/{on=1;next} /^EXPLORE_RESULT_END/{on=0} on' $LOG)
