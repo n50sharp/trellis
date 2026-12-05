@@ -743,7 +743,7 @@ CARDS = [
   out="anything that names God's Eye View or any one app in product code; the bench (card D108b); any change on effibit01 or ryzen."),
  dict(key="rmpages", who="t3-agy", pts=3, after=[],
   title="R113a (Kheira v1.0.7): remove the old mission page and the old setup page (replaced by Operation and Welcome)",
-  owns=[f"{P}/mission/static/**", f"{P}/mission/src/web/**", "core/e2e/e2e009/**", LEARN],
+  owns=[f"{P}/mission/static/**", f"{P}/mission/src/web/**", f"{P}/mission/src/*.test.ts", f"{P}/mission/src/ui/**", "core/e2e/e2e009/**", LEARN],
   accept=MTEST,
   steps=["Why: Cheng 5 Dec approved these removals from the R113 review (his yes per item is in docs/review/2026-12-05-stocktake/removal-list.md; items 1 and 2). Each item names the files, lines, evidence and tests; the evidence sections are in docs/review/2026-12-05-stocktake/code-review.md. Move the R48 checks in mission/static/mission.test.mjs to the mission-setup tests first. Before deleting anything, prove it is unused again on today's main with Trail (trail callers <symbol>, trail ask) and grep; if something turns out to be used, keep it and say so in the result.",
          "Delete what items 1 and 2 list (old mission page files, the mountChat part of chat.mjs, the /<id>/plan route, setup.html and the "
