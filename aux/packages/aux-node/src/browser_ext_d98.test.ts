@@ -122,7 +122,7 @@ test("D98: a REAL drop (every publish fails) still says 'down' once, the page ke
   try {
     for (let i = 1; i <= 30; i++) { await r.frame(i); }
     assert.ok(await r.until(() => r.downLines().length === 1, 3000), `lines: ${r.lines.join(" | ")}`);
-    assert.match(r.downLines()[0]!, /the link to Trellis on this machine is down/);
+    assert.match(r.downLines()[0]!, /the link to Kheira on this machine is down/);
     assert.ok(r.tapped.includes(30), "the page still gets the pictures while the link is down");
     dead = false;
     for (let i = 31; i <= 60; i++) { await r.frame(i); }

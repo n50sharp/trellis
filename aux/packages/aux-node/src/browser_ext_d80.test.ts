@@ -224,7 +224,7 @@ test("D86: 30 failed frames and nav/action items log one line (link down), and t
     await new Promise((x) => setTimeout(x, 100));
     const downLines = lines.filter((l) => /link/i.test(l));
     assert.equal(downLines.length, 1, lines.join(" | "));
-    assert.ok(!lines.some((l) => /frame: read EPIPE/.test(l) && !/link to Trellis/.test(l)), "no line per frame (the one link line may name the part that failed)");
+    assert.ok(!lines.some((l) => /frame: read EPIPE/.test(l) && !/link to Kheira/.test(l)), "no line per frame (the one link line may name the part that failed)");
     assert.ok(!/EPIPE/.test(downLines[0]!) || /link/i.test(downLines[0]!));
     down = false;
     await new Promise((x) => setTimeout(x, 60)); // past the probe wait

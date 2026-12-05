@@ -277,13 +277,13 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     // D98: the next picture follows within a second; one lost on a connection the core closed is no drop of the link
     if (++failedInARow < LINK_DOWN_AFTER || linkDown) return;
     linkDown = true;
-    o.onError?.(new Error(`browser extension: the link to Trellis on this machine is down (${what}: ${err instanceof Error ? err.message : String(err)}); the canvas stops updating until it recovers`));
+    o.onError?.(new Error(`browser extension: the link to Kheira on this machine is down (${what}: ${err instanceof Error ? err.message : String(err)}); the canvas stops updating until it recovers`));
   };
   const linkWorked = (): void => {
     failedInARow = 0;
     if (!linkDown) return;
     linkDown = false;
-    o.onError?.(new Error("browser extension: the link to Trellis on this machine is back; the canvas updates again"));
+    o.onError?.(new Error("browser extension: the link to Kheira on this machine is back; the canvas updates again"));
   };
   const framesInFlight = new Set<string>(); // panes whose last picture the core has not answered yet
   const linkPublisher = {

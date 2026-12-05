@@ -171,6 +171,8 @@ export interface BrowserExtOptions {
   missionOfAgent?: (agentId: string) => string | undefined;
   ticketTtlMs?: number;
   requestTimeoutMs?: number;
+  /** R113j: how long navigate waits for the tab's address to reach the asked site. */
+  navigateWaitMs?: number;
   /** D64: where pairings are kept so they survive a restart (pairing_store.ts). Absent = memory only, as before. */
   store?: PairingStore;
   now?: () => number;
@@ -449,7 +451,7 @@ export class BrowserExtService {
         s.browser = str(m.browser, 80);
         s.extVersion = str(m.ext_version, 40);
         s.caps = new Set(Array.isArray(m.caps) ? m.caps.slice(0, 20).map((c) => str(c, 40)) : []);
-        for (const w of [...this.waiters]) w();
+        this.wakeWaiters();
         return;
       case "tab_attached": {
         const tab = (m.tab ?? {}) as Record<string, unknown>;
@@ -462,11 +464,13 @@ export class BrowserExtService {
           known.title = title || known.title;
           known.url = url || known.url;
           this.o.onPane?.({ type: "updated", pane: this.view(s, id) });
+          this.wakeWaiters();
           return;
         }
         const mission = this.o.mission?.() ?? null;
         s.tabs.set(id, { tab_id: id, title, url, openedAt: new Date(this.now()).toISOString(), step: 1, sensitive: new Set(), lastFrame: 0, ...(mission ? { mission } : {}) });
         this.o.onPane?.({ type: "attached", pane: this.view(s, id) });
+        this.wakeWaiters();
         return;
       }
       case "tab_detached": {
@@ -567,6 +571,11 @@ export class BrowserExtService {
     if (this.canvas.main === pid) this.canvas.main = null;
     if (this.canvas.second === pid) this.canvas.second = null;
     this.o.onPane?.({ type: "detached", pane_id: pid, reason });
+    this.wakeWaiters();
+  }
+
+  private wakeWaiters(): void {
+    for (const w of [...this.waiters]) w();
   }
 
   /** Ends a session's tabs and requests. `resumable`: the socket is gone but the pairing stays (until its expiry) for a reconnect. */
@@ -825,6 +834,38 @@ export class BrowserExtService {
     });
   }
 
+  /** R113j: waits until an attached tab's address reaches `askedOrigin` (via tab_attached), or times out / detaches. */
+  private waitForTabOrigin(
+    s: Session,
+    tabId: string,
+    askedOrigin: string,
+    ms: number,
+    signal?: AbortSignal,
+  ): Promise<"reached" | "detached" | "cancelled" | "timeout"> {
+    if (signal?.aborted) return Promise.resolve("cancelled");
+    const cur = s.tabs.get(tabId);
+    if (!cur) return Promise.resolve("detached");
+    if (originOf(cur.url) === askedOrigin) return Promise.resolve("reached");
+    return new Promise((resolve) => {
+      const done = (r: "reached" | "detached" | "cancelled" | "timeout"): void => {
+        clearTimeout(timer);
+        this.waiters.delete(check);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(r);
+      };
+      const onAbort = (): void => done("cancelled");
+      const check = (): void => {
+        const t = s.tabs.get(tabId);
+        if (!t) done("detached");
+        else if (originOf(t.url) === askedOrigin) done("reached");
+      };
+      const timer = setTimeout(() => done("timeout"), Math.max(0, ms));
+      timer.unref?.();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.waiters.add(check);
+    });
+  }
+
   /**
    * R99a: opens `rawUrl` in a normal tab of the owner's real browser and attaches it; returns the new pane. A connected
    * extension with the open_tab capability is asked at once. With none, `launchBrowser(url)` starts the machine's browser and
@@ -992,10 +1033,14 @@ export class BrowserExtService {
       } else {
         const action = toExtAction(kind, request);
         if (!action) throw new BrowserExtError("E_BAD_REQUEST", `unknown action kind ${kind || "(none)"}`);
-        if (kind === "navigate" && !/^https?:\/\//i.test(String(action.url))) throw new BrowserExtError("E_BAD_REQUEST", "navigate needs an http or https address");
+        let askedOrigin = "";
+        if (kind === "navigate") {
+          const rawUrl = String(action.url ?? "");
+          if (!/^https?:\/\//i.test(rawUrl)) throw new BrowserExtError("E_BAD_REQUEST", "navigate needs an http or https address");
+          askedOrigin = originOf(rawUrl);
+          if (!askedOrigin) throw new BrowserExtError("E_BAD_REQUEST", "navigate needs an http or https address");
+        }
         const m = await this.request(s, paneId, { type: "act", tab_id: tabIdOut(tabId), action });
-        ok = true;
-        result = "ok";
         const r = m.result;
         const o = r && typeof r === "object" && !Array.isArray(r) ? (r as Record<string, unknown>) : {};
         if (typeof r === "string" && r) outSummary = `${summary}: ${r.slice(0, 160)}`;
@@ -1005,8 +1050,23 @@ export class BrowserExtService {
           snapshot = { text: snap };
           tab.sensitive = sensitiveRefs(snap, o.refs);
         }
-        if (str(o.url)) tab.url = str(o.url);
+        // R113j: on navigate, an echoed act_result.url without a snapshot is not proof the tab moved; wait for tab_attached to reach the asked site.
+        if ((kind !== "navigate" || snap) && str(o.url)) tab.url = str(o.url);
         if (str(o.title, 300)) tab.title = str(o.title, 300);
+        if (kind === "navigate") {
+          const waitMs = this.o.navigateWaitMs ?? Math.min(this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS, 5000);
+          const reached = await this.waitForTabOrigin(s, tabId, askedOrigin, waitMs, opts.signal);
+          if (reached === "cancelled") throw new BrowserExtError("timeout", "the request was cancelled");
+          if (reached === "detached") throw new BrowserExtError("detached", "the owner detached this tab");
+          if (reached !== "reached") {
+            throw new BrowserExtError(
+              "timeout",
+              tab.url ? `the page did not open (${askedOrigin}; the tab is still on ${tab.url})` : `the page did not open (${askedOrigin})`,
+            );
+          }
+        }
+        ok = true;
+        result = "ok";
         if (request.submit === true && kind === "type") await this.request(s, paneId, { type: "act", tab_id: tabIdOut(tabId), action: { kind: "key", key: "Enter" } });
         if (kind === "navigate" || kind === "click") tab.sensitive = new Set(); // refs expire on a page change
       }
