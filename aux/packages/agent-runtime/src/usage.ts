@@ -7,7 +7,7 @@ import type { CatalogModel, TurnUsageSummary } from "./types.ts";
 export interface UsageEventPayload {
   provider: string;
   model: string;
-  lane: "main" | "compaction" | "curation" | "search";
+  lane: "main" | "compaction" | "curation" | "search" | "btw";
   input: number;
   output: number;
   cache_read: number;

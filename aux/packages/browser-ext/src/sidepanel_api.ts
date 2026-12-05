@@ -23,6 +23,8 @@ export interface AssistChatMessage {
   at: string;
   /** D76: set on an approval the agent waits on; the chat draws Approve and Deny inside it. */
   approval?: ChatApprovalInfo;
+  /** R123: a /btw question or its answer: drawn as a side note. */
+  side?: boolean;
 }
 
 export interface AssistMission {
@@ -201,6 +203,62 @@ export async function pollAssistMission(
   return { mission: v.mission, changed: true, messages: v.messages, view };
 }
 
+// ---- R123 (Kheira v1.0.7): chat commands /new, /stop, /steer and /btw ----
+
+export type ChatCommandName = "new" | "stop" | "steer" | "btw";
+
+/** The four commands with one plain line each: what typing "/" in the chat box lists. */
+export const CHAT_COMMANDS: ReadonlyArray<{ name: ChatCommandName; usage: string; line: string }> = [
+  { name: "new", usage: "/new", line: "Start a fresh chat (same as New chat)." },
+  { name: "stop", usage: "/stop", line: "End the running turn and close its open approvals." },
+  { name: "steer", usage: "/steer <text>", line: "Add guidance to the running turn without stopping it." },
+  { name: "btw", usage: "/btw <question>", line: "Ask a short side question; the running task is not touched." },
+];
+
+/** {name, arg} for "/stop" or "/steer use the blue one"; null for plain text and for an unknown /word (sent as normal text). */
+export function parseChatCommand(text: string): { name: ChatCommandName; arg: string } | null {
+  const m = /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(String(text ?? "").trim());
+  if (!m) return null;
+  const name = m[1]!.toLowerCase();
+  if (!CHAT_COMMANDS.some((c) => c.name === name)) return null;
+  return { name: name as ChatCommandName, arg: (m[2] ?? "").trim() };
+}
+
+/** The commands whose name starts with what was typed after "/" (none when the box does not hold just "/word"). */
+export function slashMatches(typed: string): ReadonlyArray<(typeof CHAT_COMMANDS)[number]> {
+  const m = /^\/([a-z]*)$/i.exec(String(typed ?? "").trim());
+  return m ? CHAT_COMMANDS.filter((c) => c.name.startsWith(m[1]!.toLowerCase())) : [];
+}
+
+/** What the owner is told when /steer or /btw got no words. */
+export function commandUsage(name: "steer" | "btw"): string {
+  return name === "steer"
+    ? "Type /steer and then what to add to the running work, for example: /steer use the blue one."
+    : "Type /btw and then your question, for example: /btw what does the report so far say?";
+}
+
+/** POST /mission/api/assist/command: /stop, /steer or /btw. Its own request, so it never waits behind the running turn. */
+export async function sendChatCommand(
+  opts: { nodeOrigin: string; sessionToken?: string; command: "stop" | "steer" | "btw"; text: string; missionId?: string | null; sessionId?: string | null },
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ msg_id: string; say: string; side?: boolean }> {
+  const origin = normalizeNodeOrigin(opts.nodeOrigin);
+  const res = await fetchImpl(`${origin}/mission/api/assist/command`, {
+    method: "POST",
+    headers: authHeaders(opts.sessionToken),
+    body: JSON.stringify({
+      screen: "browser",
+      command: opts.command,
+      text: opts.text,
+      ...(opts.missionId ? { mission_id: opts.missionId } : {}),
+      ...(opts.sessionId ? { session_id: opts.sessionId } : {}),
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { msg_id?: string; say?: string; side?: boolean; error?: { code?: string; message?: string } };
+  if (!res.ok) throw new ExtError(data.error?.code ?? "E_INTERNAL", data.error?.message ?? `Chat command failed (${res.status})`);
+  return { msg_id: data.msg_id || `cmd-${Date.now()}`, say: data.say ?? "", ...(data.side ? { side: true } : {}) };
+}
+
 export async function sendAssistMessage(
   opts: {
     nodeOrigin: string;
@@ -306,6 +364,8 @@ export interface ChatItem {
   role: "owner" | "agent" | "thinking";
   text: string;
   note?: string;
+  /** R123: a /btw side note. */
+  side?: boolean;
   /** Present only on a pending approval: the buttons to draw. */
   approval?: { request_id: string; busy: boolean; actions: Array<{ decision: "approve" | "deny"; label: string }> };
 }
@@ -320,7 +380,7 @@ export function buildChatItems(
 ): ChatItem[] {
   const now = opts.nowMs ?? Date.now();
   const items: ChatItem[] = messages.map((m) => {
-    const item: ChatItem = { key: m.msg_id, role: m.role === "owner" ? "owner" : "agent", text: m.text };
+    const item: ChatItem = { key: m.msg_id, role: m.role === "owner" ? "owner" : "agent", text: m.text, ...(m.side ? { side: true } : {}) };
     const a = m.role === "agent" ? m.approval : undefined;
     if (a && typeof a === "object") {
       const note = approvalNote(a, now);

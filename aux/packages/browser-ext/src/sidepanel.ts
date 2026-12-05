@@ -10,6 +10,10 @@ import {
   applyApprovalDecision,
   buildChatItems,
   chatPollDelayMs,
+  commandUsage,
+  parseChatCommand,
+  sendChatCommand,
+  slashMatches,
   decideChatApproval,
   fetchAssistView,
   fetchLearnStatus,
@@ -92,6 +96,7 @@ const chatError = $<HTMLParagraphElement>("chat-error");
 const chatForm = $<HTMLFormElement>("chat-form");
 const chatInput = $<HTMLTextAreaElement>("chat-input");
 const chatSend = $<HTMLButtonElement>("chat-send");
+const chatSlash = document.getElementById("chat-slash") as HTMLUListElement | null;
 const extStorage = typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null;
 const newChatBtn = (() => {
   const existing = document.getElementById("new-chat-btn") as HTMLButtonElement | null;
@@ -285,7 +290,8 @@ export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): vo
         chatLog.append(el("div", "assist-thinking", it.text));
         continue;
       }
-      const bubble = el("div", `assist-msg assist-msg-${it.role}${it.approval || it.note ? " assist-msg-approval" : ""}`);
+      const bubble = el("div", `assist-msg assist-msg-${it.role}${it.approval || it.note ? " assist-msg-approval" : ""}${it.side ? " assist-msg-side" : ""}`);
+      if (it.side) bubble.append(el("span", "assist-msg-side-tag", "side note"));
       bubble.append(el("p", "assist-msg-text", it.text));
       if (it.note) bubble.append(el("p", "assist-approval-note", it.note));
       if (it.approval) {
@@ -508,7 +514,7 @@ async function loadChatHistory(): Promise<void> {
 }
 
 let chatGeneration = 0;
-newChatBtn?.addEventListener("click", async () => {
+async function startNewChat(): Promise<void> {
   chatGeneration += 1; // D101 review: a reply still on its way from before New chat is dropped
   if (currentState.nodeOrigin) {
     try {
@@ -539,6 +545,81 @@ newChatBtn?.addEventListener("click", async () => {
   chatMessages = [];
   chatError.textContent = "";
   renderChat();
+}
+newChatBtn?.addEventListener("click", () => void startNewChat());
+
+/** R123: /stop, /steer and /btw (and /new): their own requests, so they work while the agent is busy and never wait for its turn. */
+async function runChatCommandInPanel(cmd: { name: "new" | "stop" | "steer" | "btw"; arg: string }): Promise<void> {
+  closeSlash();
+  chatError.textContent = "";
+  chatInput.value = "";
+  if (cmd.name === "new") return startNewChat();
+  if ((cmd.name === "steer" || cmd.name === "btw") && !cmd.arg) {
+    chatMessages.push({ msg_id: `cmd-${Date.now()}`, role: "agent", text: commandUsage(cmd.name), at: new Date().toISOString() });
+    renderChat();
+    return;
+  }
+  const side = cmd.name === "btw";
+  const ownerId = `local-cmd-${Date.now()}`;
+  // /steer shows only its own "steering: <text>" line; /stop and /btw show what the owner typed first
+  if (cmd.name !== "steer") chatMessages.push({ msg_id: ownerId, role: "owner", text: `/${cmd.name}${cmd.arg ? ` ${cmd.arg}` : ""}`, ...(side ? { side: true } : {}), at: new Date().toISOString() });
+  renderChat();
+  const gen = chatGeneration;
+  try {
+    const out = await sendChatCommand({
+      nodeOrigin: currentState.nodeOrigin,
+      sessionToken: currentState.sessionToken,
+      command: cmd.name,
+      text: cmd.arg,
+      missionId: currentMission?.id ?? null,
+      sessionId: getAssistSessionId(extStorage, currentMission?.id ?? null),
+    });
+    if (gen !== chatGeneration) return;
+    const o = chatMessages.find((m) => m.msg_id === ownerId);
+    if (o) o.msg_id = `${out.msg_id}o`;
+    if (!chatMessages.some((m) => m.msg_id === out.msg_id)) chatMessages.push({ msg_id: out.msg_id, role: "agent", text: out.say, ...(out.side ? { side: true } : {}), at: new Date().toISOString() });
+  } catch (err) {
+    chatError.textContent = (err as Error).message;
+  }
+  renderChat();
+  void pollChat();
+}
+
+let slashShown: ReturnType<typeof slashMatches> = [];
+let slashIdx = 0;
+function closeSlash(): void {
+  slashShown = [];
+  if (chatSlash) {
+    chatSlash.textContent = "";
+    chatSlash.hidden = true;
+  }
+}
+function drawSlash(): void {
+  if (!chatSlash) return;
+  if (slashShown.length === 0) return closeSlash();
+  chatSlash.textContent = "";
+  slashShown.forEach((c, i) => {
+    const li = el("li", "");
+    li.setAttribute("role", "option");
+    li.setAttribute("aria-selected", i === slashIdx ? "true" : "false");
+    li.append(el("span", "sp-slash-use", c.usage), el("span", "sp-slash-line", c.line));
+    li.addEventListener("mousedown", (ev) => ev.preventDefault());
+    li.addEventListener("click", () => pickSlash(i));
+    chatSlash.append(li);
+  });
+  chatSlash.hidden = false;
+}
+function pickSlash(i: number): void {
+  const c = slashShown[i];
+  if (!c) return;
+  chatInput.value = `/${c.name} `;
+  closeSlash();
+  chatInput.focus();
+}
+chatInput.addEventListener("input", () => {
+  slashShown = slashMatches(chatInput.value);
+  slashIdx = 0;
+  drawSlash();
 });
 
 connectForm.addEventListener("submit", async (e) => {
@@ -600,6 +681,11 @@ chatForm.addEventListener("submit", async (e) => {
     chatError.textContent = "Connect to a node first.";
     return;
   }
+  const cmd = parseChatCommand(text);
+  if (cmd) {
+    void runChatCommandInPanel(cmd);
+    return;
+  }
   chatError.textContent = "";
   chatSend.disabled = true;
   chatInput.value = "";
@@ -647,6 +733,25 @@ chatForm.addEventListener("submit", async (e) => {
 });
 
 chatInput.addEventListener("keydown", (e) => {
+  if (slashShown.length > 0 && !e.isComposing) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      slashIdx = (slashIdx + (e.key === "ArrowDown" ? 1 : slashShown.length - 1)) % slashShown.length;
+      drawSlash();
+      return;
+    }
+    // Enter on a whole command ("/stop", "/new") runs it; on a part ("/s") it completes the pick
+    if ((e.key === "Enter" && !e.shiftKey && !parseChatCommand(chatInput.value)) || e.key === "Tab") {
+      e.preventDefault();
+      pickSlash(slashIdx);
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeSlash();
+      return;
+    }
+  }
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     chatForm.requestSubmit();

@@ -77,6 +77,8 @@ export interface UiOverlordDeps {
   fleetStatus: () => Promise<unknown>;
   /** The overlord agent turn function missions.ts builds from wire_turns.ts; absent without a model. */
   runTurn?: RunTurnFn;
+  /** R123: /stop, /steer and /btw of Agent Chat reach the live assist agent through this (mission/src/assist/control.ts assistControlFromTurns). */
+  control?: import("../../mission/src/assist/assist.ts").AssistControl;
   config: unknown;
   onError: (err: unknown) => void;
   /** aux config dir (models.toml, agents/) and state dir (welcome.json, assist.json, team.json). */
@@ -568,6 +570,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     }
     const baseAssist = createAssist({
       ...(work ? { work } : {}),
+      ...(deps.control ? { control: deps.control } : {}),
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       machines: talkMachines,
       machineTurn,

@@ -17,6 +17,7 @@ import { sendStaticFile, sendStaticText } from "../web/static_send.ts";
 import { MODE_RULES, type Mode } from "../trust/modes.ts";
 import { runApprovals as nodeRunApprovals, type RunApprovals } from "../trust/run_approvals.ts";
 import { runApprovalMessage } from "../assist/approvals.ts";
+import type { ChatCommandResult } from "../assist/commands.ts";
 import { createVoiceServer, type VoiceServer } from "../voice/server.ts";
 
 export type JoinStateName = "none" | "pending" | "joined";
@@ -69,6 +70,8 @@ export interface ChatMessage {
   at: string;
   /** R80: an approval message (assist/approvals.ts ChatApproval): the page draws Approve / Deny inside it. */
   approval?: object;
+  /** R123: a /btw side note (the question or its answer); the page draws it apart from the running task. */
+  side?: boolean;
 }
 
 export interface MinionChat {
@@ -81,6 +84,8 @@ export interface MinionChat {
   session?(): string;
   /** R109: true while the agent answers something this page does not wait on itself (shown as "Thinking…" in the chat). */
   working?(): boolean;
+  /** R123: /stop, /steer and /btw. Never waits behind the running turn; the line it returns is already in `history()`. */
+  command?(name: "stop" | "steer" | "btw", text: string, by: string): Promise<ChatCommandResult & { msg_id?: string }>;
 }
 
 export interface MinionUiDeps {
@@ -497,6 +502,20 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         chatSession = deps.chat.reset();
         chatSince = now().toISOString();
         return json(res, 200, { session_id: chatSession }), true;
+      }
+      // R123: /stop, /steer and /btw of Agent Chat (the page and the add-on's side panel). Their own request, answered at once.
+      if (p === "/mission/api/assist/command" && m === "POST") {
+        const b = await readBody(req);
+        const name = b.command;
+        if (name !== "stop" && name !== "steer" && name !== "btw") throw err("E_BAD_REQUEST", "command must be stop, steer or btw");
+        if (!deps.chat?.command) throw err("E_UNAVAILABLE", "Chat commands are not available on this page yet.");
+        if (name === "stop") {
+          // every open run approval of this page closes as stopped (the chat's own approvals close inside chat.command)
+          const ra = deps.runApprovals ?? nodeRunApprovals;
+          for (const r of ra.pending()) ra.cancelTask(r.task_id);
+        }
+        const out = await deps.chat.command(name, typeof b.text === "string" ? b.text : "", login().replace(/^human:/, ""));
+        return json(res, 200, { ...out, msg_id: out.msg_id ?? `m-${Date.now()}` }), true;
       }
       if (p === "/mission/api/assist" && m === "POST") {
         const text = String((await readBody(req)).text ?? "").trim();

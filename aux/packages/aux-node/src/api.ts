@@ -434,6 +434,20 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
       return running.peer.call<{ ok: boolean; queued: string }>("turn.steer", { session_id, text, ...(by ? { by } : {}) });
     });
 
+    // R123 /btw: a side answer with the chat as context; it never joins the session's history.
+    peer.handle("chat.btw", async (rawParams) => {
+      const p = asObj(rawParams);
+      const agent = requireString(p, "agent");
+      validateAgentName(agent);
+      const session_id = requireString(p, "session_id");
+      const text = requireString(p, "text");
+      const running = agents.getRunningEntry(agent);
+      if (!running) {
+        throw new CoreError({ code: "E_NOT_FOUND", message: `agent "${agent}" is not running` });
+      }
+      return running.peer.call<{ ok: boolean; text: string }>("turn.btw", { session_id, text }, { timeoutMs: 0 });
+    });
+
     peer.handle("session.list", async (rawParams) => {
       const p = asObj(rawParams);
       const agent = requireString(p, "agent");

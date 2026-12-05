@@ -85,6 +85,34 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     }
     return true;
   }
+  // R123: /stop, /steer and /btw typed in Agent Chat. Their own request: never queued behind the running turn.
+  if (url.pathname === "/mission/api/assist/command" && req.method === "POST") {
+    try {
+      const by = deps.owner(req);
+      if (!by) throw new AssistError("E_UNAUTHENTICATED", "login required");
+      if (!deps.assist.command) throw new AssistError("E_UNAVAILABLE", "chat commands are not available here");
+      const b = await readBody(req);
+      const command = b.command;
+      if (command !== "stop" && command !== "steer" && command !== "btw") throw new AssistError("E_BAD_REQUEST", "command must be stop, steer or btw");
+      const screen = b.screen as AssistScreen;
+      const mission = (screen === "browser" || (typeof b.to === "string" && b.to)) && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
+      // /stop closes every open approval of this chat, run and Learn ones too (the same as saying "stop")
+      if (command === "stop") deps.approvals?.cancelAll();
+      const out = await deps.assist.command({
+        screen,
+        command,
+        text: typeof b.text === "string" ? b.text : "",
+        ...(typeof b.mission_id === "string" ? { mission_id: b.mission_id } : mission ? { mission_id: mission.id } : {}),
+        ...(typeof b.session_id === "string" && b.session_id.trim() ? { session_id: b.session_id.trim() } : {}),
+        by: by.replace(/^human:/, ""),
+      });
+      send(res, 200, out);
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? "E_INTERNAL";
+      send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+    }
+    return true;
+  }
   if (url.pathname === "/mission/api/assist/talk" && req.method === "GET") {
     try {
       if (!deps.owner(req)) throw new AssistError("E_UNAUTHENTICATED", "login required");

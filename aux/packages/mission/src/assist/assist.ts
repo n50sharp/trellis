@@ -15,6 +15,7 @@ import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { CANVAS_APP_RULE } from "../runner/canvas_rule.ts";
 import { canvasHint, matchExplore } from "./explore_chat.ts";
 import { isCleanupStep } from "../plan/cleanup.ts";
+import { PendingSteers, runChatCommand, type ChatCommandName, type ChatCommandResult, type TranscriptLine } from "./commands.ts";
 
 export type AssistScreen = "mission" | "team" | "operate" | "browser";
 
@@ -24,6 +25,8 @@ export interface AssistMessage {
   text: string;
   patch?: Record<string, unknown> | null;
   at: string;
+  /** R123: a /btw question or its answer: drawn as a side note, never part of the agent's own conversation. */
+  side?: boolean;
 }
 
 /** The turn runner: one prompt in, the agent's final text out. The agent has the pane toolset (profile overlord-assist). */
@@ -87,8 +90,20 @@ export interface AssistStore {
   write(data: Record<string, AssistMessage[]>): Promise<void>;
 }
 
+/** R123: the live agent behind a chat's commands. `session_id` is the agent runtime session of the chat (`sid`, or `sid~rN` after a roll). */
+export interface AssistControl {
+  /** turn.cancel: ends the running turn; resolves whether one was running. */
+  cancel?(session_id: string): Promise<boolean>;
+  /** turn.steer: owner text for the running turn's next model call, or "follow_up" when no turn ran. */
+  steer?(session_id: string, text: string, by: string): Promise<"steer" | "follow_up">;
+  /** turn.btw: a side answer with the chat as context that never joins the session's history. */
+  btw?(session_id: string, question: string): Promise<string>;
+}
+
 export interface AssistDeps {
   runTurn?: AssistRunTurn;
+  /** R123: /stop, /steer and /btw reach the live agent through this; without it /steer waits for the next turn and /btw runs as a turn of its own session. */
+  control?: AssistControl;
   /** Where assist.json lives (<aux state>/assist.json) when no store is injected. */
   stateDir?: string;
   store?: AssistStore;
@@ -242,6 +257,8 @@ export interface Assist {
   overlordInfo?(): { machine_name: string; agent_name?: string };
   /** R50: a line from an agent into the chat history of `session_id` (a watch alert). */
   postAgent?(session_id: string, text: string): Promise<void>;
+  /** R123: /stop, /steer and /btw of Agent Chat. They never wait behind the running turn. */
+  command?(input: { screen: AssistScreen; command: Exclude<ChatCommandName, "new">; text: string; mission_id?: string; session_id?: string; by?: string }): Promise<ChatCommandResult & { msg_id: string }>;
   newChat(screen: AssistScreen, missionId?: string): Promise<string>;
   newChatInfo?(screen: AssistScreen, missionId?: string): Promise<NewChatResult>;
   currentSessionId(screen: AssistScreen, missionId?: string): Promise<string>;
@@ -666,6 +683,10 @@ export function createAssist(deps: AssistDeps): Assist {
   let activeSessions: Record<string, string> = {};
   const sessionsFile = deps.stateDir ? path.join(deps.stateDir, "assist-sessions.json") : null;
   const inflight = new Map<string, number>();
+  // R123: /stop bumps a chat's epoch; an ask that started before it stops at its next step instead of carrying on with the work
+  const stopEpoch = new Map<string, number>();
+  // R123: /steer text kept for the next turn of a chat (no live agent port, or nothing running)
+  const pendingSteers = new Map<string, PendingSteers>();
   const serial = serialWrites;
   const load = async () => (store ? store.read() : mem);
   const save = async (d: Record<string, AssistMessage[]>) => {
@@ -760,8 +781,14 @@ export function createAssist(deps: AssistDeps): Assist {
       await save(data);
     });
     inflight.set(sid, (inflight.get(sid) ?? 0) + 1);
+    const epoch0 = stopEpoch.get(sid) ?? 0;
+    const stopped = (): boolean => (stopEpoch.get(sid) ?? 0) !== epoch0;
     try {
       return input.to ? await answerTo() : await answer();
+    } catch (e) {
+      // /stop was typed while this turn ran: the command already said "Stopped."; nothing more is added to the chat
+      if (stopped() && (e as { code?: string }).code === "E_CANCELLED") return { msg_id, say: "Stopped.", patch: null };
+      throw e;
     } finally {
       const n = (inflight.get(sid) ?? 1) - 1;
       if (n <= 0) inflight.delete(sid);
@@ -918,7 +945,7 @@ export function createAssist(deps: AssistDeps): Assist {
     }
     async function answer(): Promise<AssistAnswer> {
     const snapshot = screen === "operate" && input.mission_id && deps.context ? await deps.context(input.mission_id) : undefined;
-    const earlier = deps.sessionFallback ? ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && m.msg_id !== `${msg_id}o`) : undefined;
+    const earlier = deps.sessionFallback ? ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
     // The page the owner is looking at, read fresh for every operate turn: "what is on the screen" is answered from it
     // (not from the chat memory) and a click has its refs at once. A pane that does not answer leaves the prompt without it.
     const main = screen === "operate" ? normalizeCanvasContext(input.context).main_canvas : null;
@@ -957,7 +984,7 @@ export function createAssist(deps: AssistDeps): Assist {
       u.size = 0;
       rolled = true;
     }
-    const carried = rolled || u.run > 0 ? ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && m.msg_id !== `${msg_id}o`) : undefined;
+    const carried = rolled || u.run > 0 ? ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
     const memory = deps.sessionFallback ? earlier : rolled ? carried : undefined;
     // The selected mission's objective and steps reach the helper (the operate snapshot used to be empty), and the machines
     // whose agent it may hand a step to (D38).
@@ -973,11 +1000,15 @@ export function createAssist(deps: AssistDeps): Assist {
       ...(fleet.length ? { machines: fleet.map((m) => `${friendlyMachineName(m.name, m.node)} (${m.online ? "online" : "offline"})`), named: namedMachines(`${brief}\n${text}`, fleet).map((m) => friendlyMachineName(m.name, m.node)) } : {}),
       ...(extUpdateNotice ? { extUpdateNotice } : {}),
     };
-    const plainPrompt = assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, memory, undefined, tabs, extras);
-    const prompt = pageText ? assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, memory, pageText, tabs, extras) : plainPrompt;
+    // R123: guidance given with /steer while nothing could carry it to the agent goes in front of this turn's prompt
+    const kept = pendingSteers.get(sid)?.take() ?? "";
+    const plainPrompt = kept + assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, memory, undefined, tabs, extras);
+    const prompt = pageText ? kept + assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, memory, pageText, tabs, extras) : plainPrompt;
     const opts = { session_id: u.run > 0 ? `${sid}~r${u.run}` : sid, profile: "overlord-assist" };
     const run = async (p: string): Promise<string> => {
+      if (stopped()) throw new AssistError("E_CANCELLED", "stopped");
       const out = await deps.runTurn!(p, opts);
+      if (stopped()) throw new AssistError("E_CANCELLED", "stopped");
       u.size += Math.ceil((p.length + out.length) / 4);
       return out;
     };
@@ -1009,6 +1040,7 @@ export function createAssist(deps: AssistDeps): Assist {
       // MAX_PANE_STEPS is reached. A follow-up that is not valid JSON is asked once more, then ends the loop (last say kept).
       let refused = false;
       for (;;) {
+        if (stopped()) throw new AssistError("E_CANCELLED", "stopped");
         const op = parsed.pane!;
         let step: { op: PaneOp; ok: boolean; result: string };
         try {
@@ -1156,5 +1188,48 @@ export function createAssist(deps: AssistDeps): Assist {
       data[session_id] = list.slice(-KEEP);
       await save(data);
     });
-  return { ask, history, working, newChat, newChatInfo, currentSessionId, talkTargets, offlineTargets, overlordInfo, postAgent };
+  /** R123: the runtime session a chat's agent turns run in now (a chat that rolled over continues in `sid~rN`). */
+  const runtimeSession = async (sid: string): Promise<string> => {
+    const u = (await loadUsage())[sid];
+    return u && u.run > 0 ? `${sid}~r${u.run}` : sid;
+  };
+
+  async function command(input: { screen: AssistScreen; command: Exclude<ChatCommandName, "new">; text: string; mission_id?: string; session_id?: string; by?: string }): Promise<ChatCommandResult & { msg_id: string }> {
+    const { screen } = input;
+    if (!["mission", "team", "operate", "browser"].includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen must be mission, team, operate or browser");
+    if (input.command !== "stop" && input.command !== "steer" && input.command !== "btw") throw new AssistError("E_BAD_REQUEST", "command must be stop, steer or btw");
+    const arg = typeof input.text === "string" ? input.text.trim() : "";
+    const sid = await currentSessionId(screen, input.mission_id, input.session_id);
+    const rt = await runtimeSession(sid);
+    if (!pendingSteers.has(sid)) pendingSteers.set(sid, new PendingSteers());
+    const pending = pendingSteers.get(sid)!;
+    const typed = `/${input.command}${arg ? ` ${arg}` : ""}`;
+    // /stop marks the session stopped BEFORE the cancel goes out: a cancelled turn whose end arrives first must not post its partial reply
+    if (input.command === "stop") stopEpoch.set(sid, (stopEpoch.get(sid) ?? 0) + 1);
+    const result = await runChatCommand(
+      { name: input.command, arg },
+      {
+        ...(deps.control?.cancel ? { cancel: () => deps.control!.cancel!(rt) } : {}),
+        ...(deps.control?.steer ? { steer: (t: string, by: string) => deps.control!.steer!(rt, t, by) } : {}),
+        ...(deps.control?.btw ? { btw: (q: string) => deps.control!.btw!(rt, q) } : {}),
+        ...(deps.runTurn ? { sideTurn: (prompt: string) => deps.runTurn!(prompt, { session_id: `${sid}~btw`, profile: "overlord-assist" }) } : {}),
+        running: () => inflight.has(sid),
+        transcript: async (): Promise<TranscriptLine[]> => ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-")).map((m) => ({ role: m.role, text: m.text, ...(m.side ? { side: true } : {}) })),
+      },
+      { ...(input.by ? { by: input.by } : {}), pending },
+    );
+    const msg_id = `am_${randomUUID().slice(0, 8)}`;
+    await serial(async () => {
+      const data = await load();
+      const list = data[sid] ?? [];
+      // /steer shows only its "steering: <text>" line; /stop and /btw show what the owner typed, then the answer
+      if (input.command !== "steer" && result.kind !== "usage") list.push({ msg_id: `${msg_id}o`, role: "owner", text: typed, ...(result.side ? { side: true } : {}), at: now().toISOString() });
+      list.push({ msg_id, role: "agent", text: result.say, patch: null, ...(result.side ? { side: true } : {}), at: now().toISOString() });
+      data[sid] = list.slice(-KEEP);
+      await save(data);
+    });
+    return { ...result, msg_id };
+  }
+
+  return { ask, command, history, working, newChat, newChatInfo, currentSessionId, talkTargets, offlineTargets, overlordInfo, postAgent };
 }

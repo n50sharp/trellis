@@ -127,6 +127,8 @@ export interface MissionsContext {
   pane?: FindingPane;
   /** Overlord: runs the goal judgement turn when a mission reaches judging. */
   runTurn?: RunTurnFn;
+  /** R123: Agent Chat's /stop, /steer and /btw on the live assist agent (mission/src/assist/control.ts assistControlFromTurns). */
+  assistControl?: import("../../mission/src/assist/assist.ts").AssistControl;
   /** Overlord ledger poll and degraded tick (default 1 s). */
   pollMs?: number;
 }
@@ -1606,7 +1608,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const unwireTail = wireTailOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
     config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T182
   const unwireUi = wireUiOverlord({ ...(ctx.abilitiesTimeoutMs ? { skillsTimeoutMs: ctx.abilitiesTimeoutMs } : {}), port, append, ...(ctx.core?.endpoint ? { coreEndpoint: ctx.core.endpoint } : {}), router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
-    ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), config: loadTailConfig(ctx.configDir), onError,
+    ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), ...(ctx.assistControl ? { control: ctx.assistControl } : {}), config: loadTailConfig(ctx.configDir), onError,
     ...(ctx.configDir ? { configDir: ctx.configDir } : {}), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}),
     ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}), ...(ctx.localDesktop ? { localDesktop: ctx.localDesktop } : {}), ...(ctx.browserTabs ? { browserTabs: ctx.browserTabs } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}) }); // spec 015 T211
   uiAskSkills = unwireUi.askSkills;

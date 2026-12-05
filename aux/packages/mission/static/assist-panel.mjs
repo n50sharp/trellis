@@ -96,6 +96,24 @@ function whoWords(by) {
 }
 
 /** R113k: an approval waits at most 15 minutes. Open = still waiting and its end time (expires_at) has not passed on this page's clock. */
+// R123 (Kheira v1.0.7): chat commands. Typed at the very start of a message; an unknown /word is sent as normal text.
+export const CHAT_COMMANDS = [
+  { name: "new", usage: "/new", line: "Start a fresh chat (same as New chat)." },
+  { name: "stop", usage: "/stop", line: "End the running turn and close its open approvals." },
+  { name: "steer", usage: "/steer <text>", line: "Add guidance to the running turn without stopping it." },
+  { name: "btw", usage: "/btw <question>", line: "Ask a short side question; the running task is not touched." },
+];
+
+/** {name, arg} for "/stop", "/steer use the blue one"; null for plain text and for an unknown /word. */
+export function parseChatCommand(text) {
+  if (typeof text !== "string") return null;
+  const m = /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  if (!m) return null;
+  const name = m[1].toLowerCase();
+  if (!CHAT_COMMANDS.some((c) => c.name === name)) return null;
+  return { name, arg: (m[2] ?? "").trim() };
+}
+
 export function approvalIsOpen(a, nowMs) {
   if (!a || a.state !== "pending") return false;
   if (a.expires_at) {
@@ -290,14 +308,20 @@ export function mountAssist(el, opts = {}) {
   mentionList.setAttribute("role", "listbox");
   mentionList.setAttribute("aria-label", "Agents");
   mentionList.hidden = true;
-  form.append(mentionList, input, sendBtn, talkBtn);
+  // R123: typing "/" lists the four commands with one plain line each
+  const slashList = node(doc, "ul", "assist-mention-list assist-slash-list");
+  slashList.setAttribute("role", "listbox");
+  slashList.setAttribute("aria-label", "Chat commands");
+  slashList.hidden = true;
+  form.append(mentionList, slashList, input, sendBtn, talkBtn);
 
   el.replaceChildren(header, talkRow, talkHint, pinBox, log, newMsgChip, suggestionsRow, errorLine, resumeRow, voiceRow, form, mentionHint);
   el.dataset.assistMounted = "1";
 
   // R58: Send is off while the input is empty or a send is in flight
   function updateSend() {
-    sendBtn.disabled = sending || (input.value ?? "").trim() === "";
+    // R123: a command is never held back by the running turn
+    sendBtn.disabled = (sending && !parseChatCommand(input.value ?? "")) || (input.value ?? "").trim() === "";
   }
 
   function resizeInput() {
@@ -431,8 +455,10 @@ export function mountAssist(el, opts = {}) {
     const role = msg.role === "owner" ? "owner" : "agent";
     const item = node(doc, "div", `assist-msg assist-msg-${role}`);
     if (msg.unavailable) item.classList.add("assist-msg-unavailable");
+    if (msg.side) item.classList.add("assist-msg-side"); // R123: a /btw question or its answer
 
     if (role === "agent" && !String(msg.msg_id ?? "").startsWith("sample-")) item.append(fromLine(msg));
+    if (msg.side) item.append(node(doc, "span", "assist-msg-side-tag", "side note"));
     if (role === "owner" && msg.spoken) {
       item.classList.add("assist-msg-spoken");
       const mic = node(doc, "span", "assist-msg-mic", "🎙");
@@ -1599,8 +1625,114 @@ export function mountAssist(el, opts = {}) {
   }
 
   let chatGeneration = 0;
+
+  function slashQuery() {
+    const m = /^\/([a-z]*)$/i.exec((input.value ?? "").trim());
+    return m ? m[1].toLowerCase() : null;
+  }
+  let slashItems = [];
+  let slashIdx = 0;
+  function closeSlash() {
+    slashItems = [];
+    slashList.replaceChildren();
+    slashList.hidden = true;
+  }
+  function drawSlash() {
+    if (slashItems.length === 0) return closeSlash();
+    slashList.replaceChildren(
+      ...slashItems.map((c, i) => {
+        const li = node(doc, "li", "assist-mention-option");
+        li.setAttribute("role", "option");
+        li.setAttribute("aria-selected", i === slashIdx ? "true" : "false");
+        if (i === slashIdx) li.classList.add("assist-mention-active");
+        li.append(node(doc, "span", "assist-mention-id", c.usage), node(doc, "span", "assist-mention-task", c.line));
+        li.addEventListener("mousedown", (ev) => ev.preventDefault?.());
+        li.addEventListener("click", (ev) => {
+          ev.preventDefault?.();
+          pickSlash(i);
+        });
+        return li;
+      }),
+    );
+    slashList.hidden = false;
+  }
+  function updateSlash() {
+    const q = slashQuery();
+    slashItems = q === null ? [] : CHAT_COMMANDS.filter((c) => c.name.startsWith(q));
+    slashIdx = 0;
+    drawSlash();
+  }
+  function pickSlash(i) {
+    const c = slashItems[i];
+    if (!c) return;
+    input.value = `/${c.name} `;
+    closeSlash();
+    resizeInput();
+    input.focus?.();
+  }
+
+  /** /new, /stop, /steer, /btw (R123). Answered at once, whatever the agent is doing. */
+  async function runChatCmd(cmd) {
+    closeSlash();
+    errorLine.textContent = "";
+    if (cmd.name === "new") {
+      input.value = "";
+      resizeInput();
+      await newChat();
+      return;
+    }
+    const typed = `/${cmd.name}${cmd.arg ? ` ${cmd.arg}` : ""}`;
+    if ((cmd.name === "steer" || cmd.name === "btw") && !cmd.arg) {
+      input.value = "";
+      resizeInput();
+      messages.push({ msg_id: `cmd-${Date.now()}`, role: "agent", text: cmd.name === "steer" ? "Type /steer and then what to add to the running work, for example: /steer use the blue one." : "Type /btw and then your question, for example: /btw what does the report so far say?", at: new Date().toISOString() });
+      draw();
+      return;
+    }
+    const side = cmd.name === "btw";
+    const ownerId = `local-cmd-${Date.now()}`;
+    // /steer shows only its own "steering: <text>" line; /stop and /btw show what the owner typed first
+    if (cmd.name !== "steer") messages.push({ msg_id: ownerId, role: "owner", text: typed, ...(side ? { side: true } : {}), at: new Date().toISOString() });
+    input.value = "";
+    resizeInput();
+    draw();
+    const payload = { screen, command: cmd.name, text: cmd.arg };
+    if (missionId) payload.mission_id = missionId;
+    if (customSessionId) payload.session_id = customSessionId;
+    const gen = chatGeneration;
+    try {
+      const res = await doFetch(`${base}/assist/command`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        errorLine.textContent = errBody?.error?.message ?? `HTTP ${res.status}`;
+        setStatus("error");
+        draw();
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (gen !== chatGeneration) return; // New chat was pressed meanwhile
+      if (data?.msg_id) {
+        const o = messages.find((m) => m.msg_id === ownerId);
+        if (o) o.msg_id = `${data.msg_id}o`;
+      }
+      const id = data?.msg_id ?? `cmd-${Date.now()}`;
+      if (!messages.some((m) => m.msg_id === id)) {
+        messages.push({ msg_id: id, role: "agent", text: data?.say ?? "", ...(data?.side ? { side: true } : {}), at: new Date().toISOString() });
+      }
+      setStatus("ok");
+      schedulePoll();
+    } catch (err) {
+      setStatus("error");
+      errorLine.textContent = err?.message ?? String(err);
+    }
+    draw();
+  }
+
   async function submitPrompt(overrideText, { spoken = false, to = null } = {}) {
     const text = typeof overrideText === "string" ? overrideText.trim() : (input.value?.trim?.() ?? "");
+    // R123: /new /stop /steer /btw are their own requests: they never wait behind the running turn (`sending`)
+    const chatCmd = !spoken && doFetch ? parseChatCommand(text) : null;
+    if (chatCmd) return runChatCmd(chatCmd);
     if (!text || sending || !doFetch) return;
     const gen = chatGeneration;
     if (!spoken) closeMentions();
@@ -1733,10 +1865,30 @@ export function mountAssist(el, opts = {}) {
 
   input.addEventListener("input", () => {
     resizeInput();
+    updateSlash();
     void updateMentions();
   });
 
   input.addEventListener("keydown", (ev) => {
+    if (!slashList.hidden && slashItems.length > 0 && !ev.isComposing) {
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault?.();
+        slashIdx = (slashIdx + (ev.key === "ArrowDown" ? 1 : slashItems.length - 1)) % slashItems.length;
+        drawSlash();
+        return;
+      }
+      // Enter on a whole command ("/stop", "/new") runs it; on a part ("/s") it completes the pick
+      if ((ev.key === "Enter" && !ev.shiftKey && !parseChatCommand(input.value ?? "")) || ev.key === "Tab") {
+        ev.preventDefault?.();
+        pickSlash(slashIdx);
+        return;
+      }
+      if (ev.key === "Escape") {
+        ev.preventDefault?.();
+        closeSlash();
+        return;
+      }
+    }
     if (!mentionList.hidden && mentionItems.length > 0 && !ev.isComposing) {
       if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
         ev.preventDefault?.();

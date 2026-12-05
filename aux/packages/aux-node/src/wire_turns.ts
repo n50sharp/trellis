@@ -11,6 +11,7 @@ import net from "node:net";
 
 import { JsonRpcPeer } from "@trellis/aux-sdk";
 import type { AgentsPort, TurnOutcome, TurnRequest as FleetTurnRequest } from "../../fleet/src/minion/index.ts";
+import type { AgentControlTurns } from "../../mission/src/assist/control.ts";
 import { PLANNER_PROFILE, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import type { MissionAgentPort } from "../../mission/src/runner/index.ts";
 
@@ -84,7 +85,9 @@ export interface AuxTurns {
   turn(agent: string, text: string, opts?: TurnOptions): Promise<TurnOutcome>;
   cancel(agent: string, session_id: string): Promise<void>;
   /** Owner text for the running turn of `session_id` (next model call), or a follow-up when none runs. */
-  steer(agent: string, session_id: string, text: string, by: string): Promise<void>;
+  steer(agent: string, session_id: string, text: string, by: string): Promise<{ ok?: boolean; queued?: string } | void>;
+  /** R123 /btw: a short side answer from `agent` with the chat of `session_id` as context; the running turn never sees it. */
+  btw(agent: string, session_id: string, text: string): Promise<string>;
   listAgents(): Promise<string[]>;
   close(): Promise<void>;
 }
@@ -185,7 +188,11 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
       await rpc.call("chat.cancel", { agent, session_id });
     },
     async steer(agent, session_id, text, by) {
-      await rpc.call("chat.steer", { agent, session_id, text, by });
+      return rpc.call<{ ok?: boolean; queued?: string }>("chat.steer", { agent, session_id, text, by });
+    },
+    async btw(agent, session_id, text) {
+      const r = await rpc.call<{ text?: string }>("chat.btw", { agent, session_id, text }, { timeoutMs: 0 });
+      return String(r?.text ?? "");
     },
     async listAgents() {
       const r = await rpc.call<{ agents?: Array<{ agent: string }> }>("agent.list", {});
@@ -260,6 +267,18 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
 function isMissingAgent(err: unknown): boolean {
   const e = err as { code?: string; message?: string } | null;
   return /does not exist/.test(String(e?.message ?? "")) && (e?.code === undefined || e.code === "E_NOT_FOUND");
+}
+
+/** R123: AuxTurns as the control port of /stop, /steer and /btw (mission/src/assist/control.ts): chat.steer's {queued} becomes "steer" or "follow_up". */
+export function agentControlOf(turns: Pick<AuxTurns, "cancel" | "steer" | "btw">): AgentControlTurns {
+  return {
+    cancel: (agent, session_id) => turns.cancel(agent, session_id),
+    steer: async (agent, session_id, text, by) => {
+      const r = await turns.steer(agent, session_id, text, by);
+      return r && typeof r === "object" && r.queued === "follow_up" ? "follow_up" : "steer";
+    },
+    btw: (agent, session_id, question) => turns.btw(agent, session_id, question),
+  };
 }
 
 /** Minion task turns on the local agents (fleet TaskRunner AgentsPort). */

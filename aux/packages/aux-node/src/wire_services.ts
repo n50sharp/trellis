@@ -28,7 +28,8 @@ import { buildDiff } from "../../fleet/src/minion/change.ts";
 import { installStarterSkills, syncSharedSkills, sharedSkillsDir, startSkillsSync, upgradeOldToolsets } from "./skills_home.ts";
 import { startFleet, type FleetCorePort, type FleetHandle, type Handler } from "./fleet.ts";
 import { mountMissionHttp, nodeFindingPane, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
-import { createAuxTurns, minionAgentsPort, missionAgentPort, overlordRunTurn, type AuxTurns } from "./wire_turns.ts";
+import { assistControlFromTurns } from "../../mission/src/assist/control.ts";
+import { agentControlOf, createAuxTurns, minionAgentsPort, missionAgentPort, overlordRunTurn, type AuxTurns } from "./wire_turns.ts";
 import type { AppHost } from "../../mission/src/runner/index.ts";
 import { NOT_WINDOWS_MESSAGE, DESKTOP_PANE_PREFIX, startDesktopApp, type OpenAppDesktop } from "../../mission/src/openapp/minion.ts";
 import { prepareRulesHome } from "./rules_home.ts";
@@ -409,7 +410,8 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     });
     return turns;
   };
-  const lazy: Pick<AuxTurns, "turn" | "cancel" | "listAgents" | "steer"> = {
+  const lazy: Pick<AuxTurns, "turn" | "cancel" | "listAgents" | "steer" | "btw"> = {
+    btw: async (a, s, t) => (await getTurns()).btw(a, s, t),
     turn: async (a, t, o) => (await getTurns()).turn(a, t, o),
     cancel: async (a, s) => (await getTurns()).cancel(a, s),
     listAgents: async () => (await getTurns()).listAgents(),
@@ -422,6 +424,8 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
   const missions = await startMissions({
     ...base,
     runTurn,
+    // R123: Agent Chat's /stop, /steer and /btw reach the live assist agent (profile overlord-assist) through the aux socket
+    assistControl: assistControlFromTurns(agentControlOf(lazy), "overlord-assist"),
     missionsCore: opts.missionsCore,
     pollMs: opts.pollMs,
     missionAgent: missionAgentPort(lazy, opts.paneController?.ownerDenied ? { ownerDenied: (t) => opts.paneController!.ownerDenied!(t) } : {}),

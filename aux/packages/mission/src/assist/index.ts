@@ -6,3 +6,4 @@ export { evidenceNote, checkedLine, asksForAction, claimsDone, NO_ACTION_NOTE, F
 export { missionAgentPrompt, parseMissionAgentReply } from "./assist.ts";
 export { handleLearnReviewHttp, type LearnReviews } from "./learn_review.ts";
 export { canvasHint, chooseExplorePane, createExploreChat, exploreClosing, explorePrompt, matchExplore, splitCanvasHint, type ExploreChatDeps, type ExploreEnded, type ExplorePaneRow, type ExplorePromptInput, type ExploreSessionPort, type ExploreStarted } from "./explore_chat.ts";
+export { assistControlFromTurns, type AgentControlTurns } from "./control.ts";

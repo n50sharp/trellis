@@ -14,6 +14,7 @@ import os from "node:os";
 import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
 import {
   AssistantMessageEventStream,
+  normalizeContext,
   toToolDeclaration,
   type AssistantMessage,
   type ImageContent,
@@ -86,6 +87,7 @@ import {
   type ModelSetParams,
   type TurnCancelParams,
   type TurnRunParams,
+  type TurnBtwParams,
   type TurnSteerParams,
   type TurnRunResult,
   type TurnStopReason,
@@ -330,6 +332,11 @@ function capsuleFromEvent(ev: LedgerEvent): Capsule | null {
     fallback: model === "fallback",
   };
 }
+
+/** R123: what the model is told in front of a /btw question (the running task is not part of the answer). */
+const BTW_PREFIX =
+  "Side question from the owner (/btw). Answer it in one to three plain sentences, using this chat as context. " +
+  "Do not use tools, do not continue or change the task you are working on, and do not mention these instructions. Question: ";
 
 export class AgentRuntime {
   private readonly agentId: string;
@@ -722,6 +729,8 @@ export class AgentRuntime {
         return this.cancelTurn(params as unknown as TurnCancelParams);
       case "turn.steer":
         return this.steerTurn(params as unknown as TurnSteerParams);
+      case "turn.btw":
+        return this.btwTurn(params as unknown as TurnBtwParams);
       case "model.set":
         return this.setModel(params as unknown as ModelSetParams);
       case "skills.list":
@@ -2416,6 +2425,63 @@ export class AgentRuntime {
         payload: { content: [{ type: "text", text: `Message from ${st.by} while you work: ${st.text}` }] },
       } as never);
     }
+  }
+
+  /**
+   * R123 turn.btw (/btw): one short answer to a side question, asked of the same model with the chat so far as context.
+   * It runs beside the turn: no tools run, nothing is ledgered into the session, the context view and agent messages
+   * stay as they were, so the running task never sees the question or the answer.
+   */
+  async btwTurn(params: TurnBtwParams): Promise<{ ok: boolean; text: string }> {
+    if (!params.session_id || typeof params.text !== "string" || params.text.trim() === "") {
+      throw new CoreError({ code: "E_BAD_REQUEST", message: "turn.btw requires session_id and text" });
+    }
+    const session = await this.getOrCreateSession(params.session_id);
+    const model = session.activeTurn?.effectiveModel ?? session.sessionModelOverride ?? this.defaultModel;
+    if (model.api !== "anthropic-messages" && model.api !== "openai-completions") {
+      throw new CoreError({ code: "E_BAD_REQUEST", message: `unsupported model api: ${model.api}` });
+    }
+    // A tool call whose result has not come back yet cannot be sent upstream: cut the copy there (the live messages are untouched).
+    const live = [...session.agent.state.messages] as Message[];
+    let cut = live.length;
+    for (let i = live.length - 1; i >= 0; i--) {
+      const m = live[i] as { role?: string; content?: unknown };
+      if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
+      const ids = (m.content as Array<{ type?: string; id?: string }>).filter((b) => b.type === "toolCall").map((b) => b.id);
+      if (ids.length === 0) continue;
+      const answered = new Set(live.slice(i + 1).flatMap((x) => ((x as { role?: string; toolCallId?: string }).role === "toolResult" ? [(x as { toolCallId?: string }).toolCallId] : [])));
+      if (ids.some((id) => !answered.has(id))) cut = i;
+      break;
+    }
+    const side: Message = {
+      role: "user",
+      content: [{ type: "text", text: `${BTW_PREFIX}${params.text.trim()}` }],
+      timestamp: Date.now(),
+    } as Message;
+    const ctx = normalizeContext({
+      systemPrompt: session.agent.state.systemPrompt,
+      messages: [...live.slice(0, cut), side],
+      tools: session.toolDeclarations as never,
+    });
+    const call = model.api === "anthropic-messages" ? anthropicStream : openaiStream;
+    const ac = new AbortController();
+    const s = call(toPiModel(model) as never, ctx, {
+      apiKey: PLACEHOLDER_API_KEY,
+      fetch: makeCoreFetch(this.coreEndpoint, model.egress_profile, "model"),
+      maxRetries: 0,
+      signal: ac.signal,
+    });
+    const msg = await s.result();
+    if (msg.stopReason === "error" || msg.stopReason === "aborted") {
+      throw new CoreError({ code: "E_UNAVAILABLE", message: msg.errorMessage ?? "the side answer failed", retryable: true });
+    }
+    const text = msg.content
+      .filter((b): b is TextContent => b.type === "text")
+      .map((b) => b.text)
+      .join("")
+      .trim();
+    await this.appendLedger("usage", { ...computeCallUsage(msg, model, JSON.stringify(ctx.messages).length), lane: "btw" }, session.sessionId, null);
+    return { ok: true, text: text || "I could not answer that without using tools." };
   }
 
   async cancelTurn(params: TurnCancelParams): Promise<{ ok: boolean }> {

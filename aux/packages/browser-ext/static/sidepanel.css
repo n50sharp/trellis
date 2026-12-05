@@ -535,3 +535,53 @@
   border: 2px solid transparent;
   background-clip: padding-box;
 }
+
+/* R123: typing "/" lists the chat commands; a /btw question and its answer are side notes */
+.assist-form {
+  position: relative;
+}
+.sp-slash {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  margin: 0 0 4px;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.sp-slash[hidden] {
+  display: none;
+}
+.sp-slash li {
+  display: flex;
+  flex-direction: column;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.sp-slash li[aria-selected="true"],
+.sp-slash li:hover {
+  background: var(--line);
+}
+.sp-slash .sp-slash-use {
+  font-weight: 600;
+}
+.sp-slash .sp-slash-line {
+  opacity: 0.8;
+}
+.assist-msg-side {
+  opacity: 0.85;
+  border-style: dashed;
+}
+.assist-msg-side-tag {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}

@@ -114,6 +114,12 @@ export interface TurnSteerParams {
   by?: string;
 }
 
+/** R123 `turn.btw`: a short side question answered with the chat so far as context; it never joins the session's history. */
+export interface TurnBtwParams {
+  session_id: string;
+  text: string;
+}
+
 export interface TurnUsageSummary {
   input: number;
   output: number;

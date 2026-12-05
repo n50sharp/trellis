@@ -16,6 +16,7 @@ import type { ChatMessage, JoinInfo, MinionChat, MinionTask } from "../../missio
 import { createMinionAgentsHttp, steerLocal } from "../../mission/src/chat/minion_agents.ts";
 import { loadFleetConfig, type FleetCorePort } from "./fleet.ts";
 import { evidenceNote, type ChatApprovals } from "../../mission/src/assist/index.ts";
+import { createMinionChatCommand } from "../../mission/src/minionui/command.ts";
 import { extUpdateMessage, getRegisteredBrowserStatus, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
 import type { OwnerTurns } from "../../pane/src/index.ts";
 import { reportLines } from "./agent_control.ts";
@@ -43,7 +44,7 @@ import { createRestartHttpHandler } from "./restart.ts";
 import { createFastDecider, createFastSettingsReader, FAST_SETTINGS_FILE, FAST_TODAY_FILE } from "../../agent-runtime/src/fast.ts";
 import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
 import { createCandidateSource, createFastRoute, createRouteFast, type FastRoute } from "./fast_route.ts";
-import { observeSessionEvents } from "./wire_turns.ts";
+import { agentControlOf, observeSessionEvents } from "./wire_turns.ts";
 import { sharedSkillsDir } from "./skills_home.ts";
 import { resolveAuxStateDir } from "./memory.ts";
 import path from "node:path";
@@ -444,7 +445,7 @@ export function createMinionChat(deps: {
   /** Agent control (agent_control.ts): while the owner's message runs, the agent's pane actions count as the owner's. */
   ownerTurns?: Pick<OwnerTurns, "begin">;
   /** Approvals the agent waits on, shown in the chat with Approve / Deny. */
-  approvals?: Pick<ChatApprovals, "messages">;
+  approvals?: Pick<ChatApprovals, "messages"> & Partial<Pick<ChatApprovals, "cancelAll">>;
   /** R31 rule 4: the agent's own name (Welcome page); replies shown to the owner start with "<Name>: ". Omitted = no prefix. */
   agentName?: () => string;
   /** R47: owner login / display names to strip from the start of a reply. */
@@ -477,10 +478,14 @@ export function createMinionChat(deps: {
   let sessionId = "minion-page";
   // D101: approvals asked before New chat are not part of the new chat (an answered one never comes back; one still waiting stays)
   let since = "";
-  const push = (role: ChatMessage["role"], text: string): void => {
-    log.push({ msg_id: `c${log.length}-${Date.now()}`, role, text, at: now().toISOString() });
+  const push = (role: ChatMessage["role"], text: string, side = false): string => {
+    const msg_id = `c${log.length}-${Date.now()}`;
+    log.push({ msg_id, role, text, ...(side ? { side: true } : {}), at: now().toISOString() });
     if (log.length > max) log.splice(0, log.length - max);
+    return msg_id;
   };
+  // R123: how many of the owner's messages are being answered right now (/stop and /steer need to know)
+  let running = 0;
   const currentExtNotice = (): string => extUpdateMessage(deps.browserStatus ? deps.browserStatus() : getRegisteredBrowserStatus(), true) ?? "";
   // O9: the owner's turn, watched by the node's JEV (watch mode records one fast_decision per finished turn and never changes the
   // answer; O9 review: explore requests' turns go through here too). The router sees the owner's own words; the note of this machine's work is added inside, as it always was.
@@ -531,20 +536,7 @@ export function createMinionChat(deps: {
     const said = await ask({ text, session_id: sessionId, agent, ...(addonPane ? { addonPane } : {}) });
     return said ?? "I could not tell what to explore.";
   };
-  return {
-    reset() {
-      generation += 1;
-      sessionId = `minion-page-${generation}-${now().getTime().toString(36)}`;
-      log.splice(0, log.length);
-      since = now().toISOString();
-      return sessionId;
-    },
-    session: () => sessionId,
-    history: () =>
-      deps.approvals
-        ? [...log, ...deps.approvals.messages().filter((m) => m.approval.state === "pending" || m.at >= since)].sort((a, b) => a.at.localeCompare(b.at))
-        : log.slice(),
-    async ask(text) {
+  const askInner = async (text: string): Promise<string> => {
       const agent = await deps.agent();
       if (!agent) throw new CoreError({ code: "E_UNAVAILABLE", message: "No agent is running on this machine yet." });
       const asked = generation; // D101: an answer that arrives after New chat belongs to the old chat and is not put in the new one
@@ -578,7 +570,38 @@ export function createMinionChat(deps: {
       }
       if (asked === generation) push("agent", say);
       return say;
+  };
+  return {
+    reset() {
+      generation += 1;
+      sessionId = `minion-page-${generation}-${now().getTime().toString(36)}`;
+      log.splice(0, log.length);
+      since = now().toISOString();
+      return sessionId;
     },
+    session: () => sessionId,
+    history: () =>
+      deps.approvals
+        ? [...log, ...deps.approvals.messages().filter((m) => m.approval.state === "pending" || m.at >= since)].sort((a, b) => a.at.localeCompare(b.at))
+        : log.slice(),
+    async ask(text) {
+      running++;
+      try {
+        return await askInner(text);
+      } finally {
+        running--;
+      }
+    },
+    /** R123: /stop, /steer and /btw of this page's Agent Chat and of the add-on's side panel. Never waits behind the running turn. */
+    command: createMinionChatCommand({
+      agent: deps.agent,
+      sessionId: () => sessionId,
+      running: () => running > 0,
+      push: (role, text, side) => void push(role, text, side === true),
+      history: () => log,
+      ...(deps.approvals?.cancelAll ? { closeApprovals: () => void deps.approvals!.cancelAll!() } : {}),
+      turns: async () => agentControlOf((await deps.turns()) as never),
+    }),
   };
 }
 
