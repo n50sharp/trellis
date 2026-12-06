@@ -8,7 +8,7 @@ import { checkWords } from "./objective.ts";
 import { applySkillBlanks } from "./params.ts";
 import { testAdvice, testWords } from "./skilltest.ts";
 import { toolStepWords, toolWords } from "./tool_way.ts";
-import { LearnError, type LearnedApp, type LearnedSkillData, type LearnedSkillInfo, type LearnStep, type SkillTest, type StoredSkill } from "./types.ts";
+import { LearnError, type LearnedApp, type LearnedSkillData, type LearnedSkillInfo, type LearnStep, type MadeBy, type SkillShareFields, type SkillTest, type StoredSkill } from "./types.ts";
 
 export const LEARNED_PREFIX = "learned-";
 const NAME_MAX = 64;
@@ -72,14 +72,15 @@ export function stepWords(s: LearnStep): string {
   }
 }
 
-export function buildSkillText(data: LearnedSkillData, opts: { version?: string } = {}): string {
+/** `id` keeps the folder name a skill already has (a renamed or shared skill is not named after its spoken name). */
+export function buildSkillText(data: LearnedSkillData, opts: { version?: string; id?: string } = {}): string {
   const title = titleOf(data.app, data.name);
   const description = `Learned by watching the owner: ${title}. Steps are replayed on ${data.app.origin}; targets are found by role and name first.`;
   const words = data.steps.length === 0 && data.tool ? data.tool.steps.map((s, i) => `${i + 1}. ${toolStepWords(s)}`).join("\n") : data.steps.map((s, i) => `${i + 1}. ${stepWords(s)}`).join("\n");
   const runLine = `Run it by name ("${data.name}") with the learn API (POST /mission/api/learn/run), or do the steps below with pane_act: pane_snapshot first, click each target by its name (text), type, press and scroll as listed.`;
   return [
     "---",
-    `name: ${skillIdOf(data)}`,
+    `name: ${opts.id ?? skillIdOf(data)}`,
     `description: ${q(description)}`,
     `version: ${opts.version ?? "0.1.0"}`,
     "learned: true",
@@ -242,18 +243,42 @@ function extractReadOps(fm: string): unknown[] {
   return [];
 }
 
+/** The text of the machine-steps JSON block of a learned SKILL.md; null when there is none. */
+export function skillJson(text: string): string | null {
+  const f = text.indexOf(JSON_FENCE);
+  if (f < 0) return null;
+  const start = text.indexOf("\n", f) + 1;
+  const end = text.indexOf("\n```", start);
+  return end < 0 ? null : text.slice(start, end);
+}
+
+export const MADE_BY: readonly MadeBy[] = ["explore", "watch", "learn_api", "source", "repair"];
+
+/** R134: the sharing fields of a skill that are well formed (a bad or hand-edited value is left out, never passed on). */
+export function shareFields(d: Record<string, unknown> | LearnedSkillData): SkillShareFields {
+  const { uid, content_sha, made_on, made_by } = d as Record<string, unknown>;
+  return {
+    ...(typeof uid === "string" && /^[0-9a-f]{32}$/.test(uid) ? { uid } : {}),
+    ...(typeof content_sha === "string" && /^[0-9a-f]{64}$/.test(content_sha) ? { content_sha } : {}),
+    ...(typeof made_on === "string" && /^[^\u0000-\u001f]{1,100}$/.test(made_on) ? { made_on } : {}),
+    ...(MADE_BY.includes(made_by as MadeBy) ? { made_by: made_by as MadeBy } : {}),
+  };
+}
+
+/** R134: the exact piece to patch to stamp an existing skill with its sharing fields. */
+export function sharePatches(data: LearnedSkillData, fields: SkillShareFields): Array<{ from: string; to: string }> {
+  return [{ from: JSON.stringify(data), to: JSON.stringify({ ...data, ...fields }) }];
+}
+
 /** Reads a learned skill file; null when the text is not one (no `learned: true` or no JSON block). */
 export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: LearnedSkillData } | null {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(s.text);
   if (!m || !/^learned:\s*true\s*$/m.test(m[1]!)) return null;
-  const f = s.text.indexOf(JSON_FENCE);
-  if (f < 0) return null;
-  const start = s.text.indexOf("\n", f) + 1;
-  const end = s.text.indexOf("\n```", start);
-  if (end < 0) return null;
+  const json = skillJson(s.text);
+  if (json === null) return null;
   let data: LearnedSkillData;
   try {
-    data = JSON.parse(s.text.slice(start, end)) as LearnedSkillData;
+    data = JSON.parse(json) as LearnedSkillData;
   } catch {
     return null;
   }
@@ -272,6 +297,7 @@ export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: 
     ...(data.aliases?.length ? { aliases: data.aliases } : {}),
     ...(data.tool ? { uses_tool: true, tool_words: toolWords(data.tool) } : {}),
     test_words: testWords(data.test),
+    ...shareFields(data),
     ...(s.updated_at ? { updated_at: s.updated_at } : {}),
   };
   return { info, data };

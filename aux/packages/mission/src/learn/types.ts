@@ -41,6 +41,22 @@ export interface LearnedApp {
   name: string;
   /** Origin of the app the steps belong to (scheme://host:port). */
   origin: string;
+  /** R134: the app's MCP server name, when it has one; part of the app key that is the same on every machine (share_pack.ts). */
+  mcp_server?: string;
+}
+
+/** R134: how the current content of a shared skill was made. */
+export type MadeBy = "explore" | "watch" | "learn_api" | "source" | "repair";
+
+/** R134: what makes a skill the same skill on every machine, and where its current content came from. Skills saved before have none. */
+export interface SkillShareFields {
+  /** Same on every machine: app key + objective (or tool name). share_pack.ts skillUid(). */
+  uid?: string;
+  /** Hash of the shared content as it arrived or was last shared; a different hash now means it was changed here. */
+  content_sha?: string;
+  /** Name of the machine that made the current content, and how. */
+  made_on?: string;
+  made_by?: MadeBy;
 }
 
 /**
@@ -159,7 +175,7 @@ export interface SkillInput {
 }
 
 /** What a learned skill holds (the JSON block of its SKILL.md). */
-export interface LearnedSkillData {
+export interface LearnedSkillData extends SkillShareFields {
   v: 1;
   app: LearnedApp;
   /** Spoken name: what the owner or an agent asks for ("show cloud layer"). */
@@ -182,10 +198,12 @@ export interface LearnedSkillData {
   aliases?: string[];
   /** R112b: blanks extracted from recorded typed values or address values. */
   inputs?: SkillInput[];
+  /** The names of the app's read ops the skill file lists in its frontmatter. */
+  read_ops?: unknown[];
 }
 
 /** A learned skill as the owner's list shows it. */
-export interface LearnedSkillInfo {
+export interface LearnedSkillInfo extends SkillShareFields {
   id: string;
   /** "<app name>: <spoken name>". */
   title: string;
