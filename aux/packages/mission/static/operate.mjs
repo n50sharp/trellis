@@ -583,7 +583,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
   function saveOwnerPanes() {
     writeStorage(storage, ownerPanesKey(state.selectedId), JSON.stringify(state.ownerPanes));
   }
-  const canvasStateUrl = () => `${apiBase}/missions/${encodeURIComponent(state.selectedId)}/canvas-state`;
+  // R138c: with "No mission" the shared canvas state lives under the no-mission id (_none), like Open app; every screen on No mission shares it
+  const canvasStateUrl = () => `${apiBase}/missions/${encodeURIComponent(state.selectedId || NO_MISSION_APP_ID)}/canvas-state`;
   const shownKey = { main: "", second: "" };
   let agentMissionId = "";
   let seededAgentPanes = false;
@@ -600,7 +601,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const isCanvasView = (v) => Boolean(v) && typeof v.rev === "string" && Array.isArray(v.owner_panes) && Array.isArray(v.agent_panes);
   /** Reads the shared canvas state; true when it changed (the pickers need a redraw). */
   async function loadCanvasState(force = false) {
-    if (state.sampleMode || !doFetch || !state.selectedId) return false;
+    if (state.sampleMode || !doFetch) return false;
     const missionAtStart = state.selectedId;
     try {
       const rev = !force && state.canvasServer && state.canvasRev ? `?rev=${encodeURIComponent(state.canvasRev)}` : "";
@@ -614,7 +615,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
   /** Writes one change to the shared state and takes its answer as the new view; false when the page runs without it. */
   async function postCanvas(body) {
-    if (!state.canvasServer || state.sampleMode || !doFetch || !state.selectedId) return false;
+    if (!state.canvasServer || state.sampleMode || !doFetch) return false;
     try {
       const v = await apiJson(doFetch, canvasStateUrl(), {
         method: "POST",
@@ -652,8 +653,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const isMinionOnly = (key) => !state.ownerPanes.some((p) => paneOptionKey(p) === key) && !state.agentPanes.some((p) => paneOptionKey(p) === key)
     && !state.panes.some((p) => paneOptionKey(p) === key) && state.minionPanes.some((p) => paneOptionKey(p) === key);
   let minionLoadedAt = -Infinity;
+  // R138c: a minion's panes (the owner's attached tabs, apps opened there) do not depend on a mission: listed with No mission too
   async function applyMachinesForMinionPanes(machines) {
-    if (state.sampleMode || !doFetch || !state.selectedId) return false;
+    if (state.sampleMode || !doFetch) return false;
     const before = JSON.stringify([state.minionPanes, state.minionNodes]);
     const nodes = {};
     const rows = [];
@@ -678,7 +680,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
   /** Reads which minions are online and the panes open on each; true when the list changed. Slow (every ~8 s), not every poll. */
   async function loadMinionPanes(force = false) {
-    if (state.sampleMode || !doFetch || !state.selectedId || doc.visibilityState === "hidden") return false;
+    if (state.sampleMode || !doFetch || doc.visibilityState === "hidden") return false;
     const t = nowMs();
     if (!force && t - minionLoadedAt < (opts.minionListMs ?? 20000)) return false;
     minionLoadedAt = t;
@@ -702,13 +704,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (canvasMs > 0) {
       unsubCanvas = pageFeed.subscribe({
         key: "operate:canvas-state",
-        getUrl: () => (state.canvasServer && !state.sampleMode && state.selectedId
+        getUrl: () => (state.canvasServer && !state.sampleMode
           ? `${canvasStateUrl()}${state.canvasRev ? `?rev=${encodeURIComponent(state.canvasRev)}` : ""}`
           : ""),
         intervalMs: canvasMs,
         fetch: doFetch,
         onData: (v) => {
-          if (state.sampleMode || !state.selectedId || v?.unchanged || !isCanvasView(v)) return;
+          if (state.sampleMode || v?.unchanged || !isCanvasView(v)) return;
           applyCanvasView(v);
           void renderPanePickers({ keep: true });
         },
@@ -722,7 +724,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
         intervalMs: effectiveMinionMs,
         fetch: doFetch,
         onData: async (data) => {
-          if (!state.canvasServer || state.sampleMode || !state.selectedId) return;
+          if (!state.canvasServer || state.sampleMode) return;
           const changed = await applyMachinesForMinionPanes(data?.machines);
           if (changed) await renderPanePickers({ keep: true });
         },
@@ -1567,7 +1569,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   async function closeStalePane(pane) {
     const key = paneOptionKey(pane);
     if (!key) return;
-    if (doFetch && !state.sampleMode && state.selectedId) {
+    if (doFetch && !state.sampleMode) {
       try {
         await postCloseApp(doFetch, apiBase, state.selectedId || NO_MISSION_APP_ID, { node_id: pane.node_id || pane.minion, pane_id: pane.pane_id });
       } catch (err) {

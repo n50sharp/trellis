@@ -342,3 +342,52 @@ test("R138: Open app works with 'No mission': it posts to the no-mission id and 
   assert.ok(doc.getElementById("pane-picker-main").children.some((o) => o.value === "n-local\0p-new"), "the opened app is on the canvas picker");
   op.close();
 });
+
+// R138c: with No mission the canvas also reads the shared canvas state (under the no-mission id) and every minion's panes,
+// so the owner's tab attached on effibit01 (God's Eye View) and an app opened there show without picking a mission.
+test("R138c: 'No mission' loads the shared canvas state and the minions' panes (the owner's attached tab on effibit01)", async () => {
+  const doc = makeOperateDom();
+  const storage = makeMemoryStorage();
+  storage.setItem("trellis.operate.mission", NO_MISSION_PICK);
+  const ownerRow = { pane_id: "p-owner", node_id: "n-local", title: "Orders console", source: "owner_open_app" };
+  let view = { rev: "r1", slots: {}, owner_panes: [ownerRow], agent_panes: [] };
+  const { fetch, calls } = makeFakeFetch({
+    ...routes(),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+    [`GET /mission/api/missions/${NO_MISSION_APP_ID}/canvas-state`]: () => ({ status: 200, body: view }),
+    [`POST /mission/api/missions/${NO_MISSION_APP_ID}/canvas-state`]: (b) => {
+      view = { ...view, rev: "r2", slots: { ...view.slots, [b.slot]: b.key } };
+      return { status: 200, body: view };
+    },
+    "GET /mission/api/machines": () => ({ status: 200, body: { machines: [
+      { node_id: "n-local", name: "NGOM-RYZEN5800X", online: true, overlord: true },
+      { node_id: "n-eff", name: "effibit01", online: true },
+    ] } }),
+    "GET /mission/api/minion-panes?node=n-eff": () => ({ status: 200, body: { panes: [
+      { pane_id: "x-1-gev", title: "God's Eye View", source: "browser_ext", active_at: "2026-12-06T14:00:00Z" },
+    ] } }),
+    "GET /canvas/?pane=n-local%00p-owner&embed=1": () => ({ status: 200, body: {} }),
+  });
+  const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: storage, location: { search: "", hash: "" }, statePollMs: 0 });
+  await op.ready;
+  await settle();
+  assert.equal(doc.getElementById("mission-picker").value, "");
+  const urls = calls.map((c) => `${c.method} ${c.url}`);
+  assert.ok(urls.includes(`GET /mission/api/missions/${NO_MISSION_APP_ID}/canvas-state`), `canvas state read with no mission: ${JSON.stringify(urls)}`);
+  assert.ok(urls.includes("GET /mission/api/minion-panes?node=n-eff"), "the minion's panes are read with no mission");
+  assert.ok(!urls.includes("GET /mission/api/minion-panes?node=n-local"), "the main machine is not asked as a minion");
+  const picker = doc.getElementById("pane-picker-main");
+  const keys = picker.children.flatMap((o) => (o.tagName === "OPTGROUP" ? o.children.map((c) => c.value) : [o.value]));
+  assert.ok(keys.includes("n-local\0p-owner"), `the owner-opened pane from the shared state is listed: ${JSON.stringify(keys)}`);
+  assert.ok(keys.includes("n-eff\0x-1-gev"), "the owner's tab attached on effibit01 is listed");
+  const group = picker.children.find((o) => o.tagName === "OPTGROUP");
+  assert.equal(group?.label, "effibit01", "the minion's panes are grouped under its name");
+
+  // picking a pane writes the no-mission canvas state, so every screen on No mission shows the same
+  picker.value = "n-eff\0x-1-gev";
+  picker.dispatch("change");
+  await settle();
+  const post = calls.find((c) => c.method === "POST" && c.url === `/mission/api/missions/${NO_MISSION_APP_ID}/canvas-state`);
+  assert.deepEqual(post?.body, { op: "slot", slot: "main", key: "n-eff\0x-1-gev" });
+  op.close();
+});
