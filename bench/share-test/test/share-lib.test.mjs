@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findSkill, isMissingRoute, Machine, MUST_PASS, pollUntil, releaseCheck, ROUTES, runTag, sameMachine, shape, SHARE_MAX_BYTES, statusOf, summaryLine } from "../share-lib.mjs";
+import { findSkill, Machine, MUST_PASS, pollUntil, releaseCheck, ROUTES, runTag, sameMachine, shape, SHARE_MAX_BYTES, statusOf, summaryLine } from "../share-lib.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -55,6 +55,14 @@ test("the last line and the release rule", () => {
   assert.match(runTag(() => 0.5), /^[0-9a-z]{5}$/);
 });
 
+test("the product has no bench-only route: ROUTES names none, and Machine.panes reads the open tabs", async () => {
+  assert.ok(Object.keys(ROUTES).every((k) => !/^hook/.test(k)));
+  assert.ok(Object.values(ROUTES).every((r) => !/share-test/.test(r("x", "all")[1])));
+  const m = new Machine("ryzen", "http://x", { fetch: async () => new Response('{"panes":[{"pane_id":"p1","title":"Example Domain"}]}', { status: 200 }) });
+  assert.deepEqual(await m.panes(), [{ pane_id: "p1", title: "Example Domain" }]);
+  assert.deepEqual(await new Machine("e", "http://y", { fetch: async () => { throw new Error("down"); } }).panes(), []);
+});
+
 test("Machine.call sends the owner header, never throws, and logs the call", async () => {
   const seen = [];
   const m = new Machine("ryzen", "http://x/", { fetch: async (u, i) => { seen.push([u, i]); return new Response('{"a":1}', { status: 200 }); } });
@@ -63,6 +71,5 @@ test("Machine.call sends the owner header, never throws, and logs the call", asy
   assert.equal(seen[0][0], "http://x/p"); assert.equal(seen[0][1].headers["trellis-login"], "1"); assert.equal(seen[0][1].body, '{"b":2}');
   const bad = await new Machine("e", "http://y", { fetch: async () => { throw new Error("down"); } }).call(["GET", "/"]);
   assert.equal(bad.status, 0); assert.match(bad.text, /down/);
-  assert.ok(isMissingRoute({ status: 404 }) && !isMissingRoute({ status: 500 }));
   assert.deepEqual(m.log, [{ machine: "ryzen", method: "POST", path: "/p" }]);
 });

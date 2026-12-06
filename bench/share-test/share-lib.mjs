@@ -1,37 +1,30 @@
-// R134 SHARE-4 (docs/design/2026-12-06-r134-use-source-code.md section 6.2, card 4 of section 7): helpers of the sharing bench.
+// R134 SHARE-4 / SHARE-5 (docs/design/2026-12-06-r134-use-source-code.md section 6.2): helpers of the sharing bench.
 // Machine = one Kheira page reached over the private network with the owner header (design A4). Every route the bench can
-// call is listed ONCE in ROUTES, so a live run that finds a route named differently has one place to fix.
+// call is listed ONCE in ROUTES, so a live run that finds a route named differently has one place to fix. Everything else
+// the bench does to a machine goes over ssh (node-ssh.mjs); the product has no bench-only route (SHARE-5, v1.0.8).
 //
 // Reuse: none from Hermes or pi (searched tools/ and agent/ for skills_sync/skills_hub tests, and pi's dist, for a "wait until
 // it shows up on the other machine" helper: Hermes tests are single-process Python and pi has no sharing). The poll loop is the
-// same shape as bench/explore-score/connect.mjs waits. Only fetch, no product import (see test/no-product-import.test.mjs).
+// same shape as bench/explore-score/connect.mjs waits. Only fetch, no product import (see test/scripts.test.mjs).
 
 /** @typedef {{status:number, json:any, text:string, ms:number}} Reply */
 
 export const SHARE_MAX_BYTES = 256 * 1024; // the same cap as mission/src/learn/share_pack.ts SHARE_MAX_BYTES (checked by a test)
 
 /**
- * Real routes (read in the code on main at f23fd6ed): mission/src/learn/http.ts (skills, replay, delete scope) and
- * mission/src/minionui/ui.ts (assist). The "hook" routes do not exist in the product: the design (section 6.2, SH9) asks for
- * "a test hook route only in the bench build"; without it the cases that need one report "skipped: no test hook route".
+ * Real routes the product already has (read in aux/packages/mission/src/learn/http.ts, assist/api.ts, assist/approvals.ts and
+ * aux-node/src/minion_pages.ts; the explore message is the one /home/ngom/trellis-demo/e2e-effibit01.py sends).
  */
 export const ROUTES = {
   skills: () => ["GET", "/mission/api/learn/skills"],
   skill: (id) => ["GET", `/mission/api/learn/skills/${id}`],
   replay: (id) => ["POST", `/mission/api/learn/skills/${id}/replay`],
   remove: (id, scope) => ["DELETE", `/mission/api/learn/skills/${id}?scope=${scope}`],
+  panes: () => ["GET", "/mission/api/minion/panes"],
   assist: () => ["GET", "/mission/api/assist"],
+  assistSay: () => ["POST", "/mission/api/assist"],
   assistApproval: () => ["POST", "/mission/api/assist/approval"],
-  // bench-build hook routes
-  hookSave: () => ["POST", "/mission/api/learn/share-test/save"],
-  hookInject: () => ["POST", "/mission/api/learn/share-test/inject"],
-  hookPause: () => ["POST", "/mission/api/learn/share-test/pause"],
-  hookRestart: () => ["POST", "/mission/api/learn/share-test/restart"],
-  hookLedger: () => ["GET", "/mission/api/learn/share-test/ledger"],
-  hookApp: () => ["POST", "/mission/api/learn/share-test/app"],
 };
-
-export const HOOK_NAMES = Object.keys(ROUTES).filter((k) => k.startsWith("hook"));
 
 export const OWNER_HEADER = { "trellis-login": "1" };
 
@@ -58,7 +51,7 @@ export class Machine {
   }
 
   /** @returns {Promise<Reply>} never throws: a network failure is status 0 with the reason in text */
-  async call(route, body) {
+  async call(route, body, { timeoutMs } = {}) {
     const [method, path] = route;
     this.log.push({ machine: this.name, method, path });
     const t0 = Date.now();
@@ -67,7 +60,7 @@ export class Machine {
         method,
         headers: { ...OWNER_HEADER, ...(body === undefined ? {} : { "content-type": "application/json" }) },
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs ?? this.timeoutMs),
       });
       const text = await res.text();
       let json = null;
@@ -78,14 +71,17 @@ export class Machine {
     }
   }
 
+  /** The open pages (tabs) of this machine's own page. */
+  async panes() {
+    const r = await this.call(ROUTES.panes());
+    return Array.isArray(r.json?.panes) ? r.json.panes : [];
+  }
+
   async skills() {
     const r = await this.call(ROUTES.skills());
     return { ok: r.status === 200, skills: Array.isArray(r.json?.skills) ? r.json.skills : [], waiting: Array.isArray(r.json?.waiting) ? r.json.waiting : [], reply: r };
   }
 }
-
-/** A hook route that is not in the build answers 404 (or 405): the case is skipped, not failed. */
-export const isMissingRoute = (r) => r.status === 404 || r.status === 405;
 
 /**
  * Asks `fn` again and again until it returns something truthy or the time is up.

@@ -13,7 +13,7 @@ const root = join(here, "..");
 const sh = (cmd, args, o = {}) => spawnSync(cmd, args, { cwd: root, encoding: "utf8", ...o });
 
 test("node --check and bash -n", () => {
-  for (const f of ["run.mjs", "cases.mjs", "fixtures.mjs", "share-lib.mjs", "fixture-app.mjs"]) assert.equal(sh(process.execPath, ["--check", f]).status, 0, f);
+  for (const f of ["run.mjs", "cases.mjs", "fixtures.mjs", "share-lib.mjs", "fixture-app.mjs", "live-skills.mjs", "node-ssh.mjs"]) assert.equal(sh(process.execPath, ["--check", f]).status, 0, f);
   assert.equal(sh("bash", ["-n", "run.sh"]).status, 0);
 });
 
@@ -25,7 +25,17 @@ test("the accept command: run.sh --dry-run lists SH1-SH11 and ends with the SHAR
   for (let i = 1; i <= 11; i++) assert.ok(lines.some((l) => l.startsWith(`SH${i}  `)), `SH${i} listed`);
   assert.ok(lines.some((l) => /POST \/mission\/api\/learn\/skills\/<id>\/replay/.test(l)));
   assert.ok(lines.some((l) => /DELETE \/mission\/api\/learn\/skills\/<id>\?scope=<scope>/.test(l)));
-  assert.ok(lines.some((l) => /share-test\/inject/.test(l)));
+  assert.ok(!lines.some((l) => /share-test\//.test(l)), "no bench-only hook route is called");
+});
+
+test("SHARE-5: the dry run names a live way (no product hook) for at least 9 of the 11 cases", () => {
+  const p = sh("bash", ["run.sh", "--dry-run"]);
+  const lines = p.stdout.split("\n");
+  const ways = lines.filter((l) => /^SH\d+ /.test(l) && /live way:/.test(l));
+  assert.ok(ways.length >= 9, `only ${ways.length} cases name a live way:\n${p.stdout}`);
+  assert.doesNotMatch(p.stdout, /hook/i, "nothing in the plan needs a bench build");
+  assert.match(p.stdout, /live ways: \d+ of 11/);
+  for (const l of lines.filter((x) => /^SH\d+ /.test(x) && /depends on/.test(x))) assert.match(l, /^SH(5|11) /, "only SH5 and SH11 depend on what the machines hold");
 });
 
 test("--only picks cases; a wrong argument ends with a SHARE_TEST line and exit 2", () => {
