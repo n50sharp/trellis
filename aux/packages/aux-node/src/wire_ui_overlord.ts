@@ -439,6 +439,8 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     // answered here after ONE approval card; a request for another machine goes to that machine's own node (wire_ui_minion.ts).
     const sourceChat = createNodeSourceChat({
       host: nodeSourceHost,
+      // SRC-5: the source run is on the record (source_* ledger events), like exploring's.
+      audit: (kind, payload) => deps.append([{ kind, payload }] as never),
       share: async () => {
         if (!skillSync || !skillShareEnabled(deps.configDir)) return { machines: 0, off: true };
         await skillSync.tick();
