@@ -191,6 +191,8 @@ interface Run {
   doubted?: boolean;
   /** D109b: the owner said that Stop. */
   stopAsked?: boolean;
+  /** R146: set while a planned step's agent turn runs: ends the wait on it at once (the owner's Stop, archive). */
+  cutTurn?: () => void;
   /** R112e: set while a watch step runs: the owner's Stop ends the watch at once (steer), whatever the watch is waiting on. */
   watching?: { stop(): void };
   /** v1.0.11: the planned steps' count, and when (runner clock) the step being worked was posted as begun: a cap line says that step's real minutes. */
@@ -552,13 +554,16 @@ export class MissionRunner {
   #halt(run: Run): void {
     if (run.stopAsked) return;
     run.stopAsked = true;
+    // a watch's own stop cancels its reading turn (no agent turn runs between its checks): cancelled once, not twice
+    const watching = run.watching;
     try {
       run.asking?.answer("stop");
-      run.watching?.stop();
+      watching?.stop();
+      run.cutTurn?.(); // R146: a planned step's turn ends now, not when (or if) the cancelled turn comes back
     } catch (err) {
       this.#onError(err);
     }
-    if (this.#cancelTurn && run.running && run.agent && run.session_id) this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
+    if (!watching && this.#cancelTurn && run.running && run.agent && run.session_id) this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
   }
 
   /** R73: the task waits here for the owner; the overlord's Agent Chat is told (task.progress) and says where to approve. */
@@ -651,10 +656,11 @@ export class MissionRunner {
     const run = this.#byTask.get(payload.task_id);
     // D109b: words posted to the task are advice for a stuck step's next try (a bare Retry / Skip / Stop says nothing)
     if (run && (!replyOf(payload.text) || payload.text.trim().split(/\s+/).length > 3)) (run.heard ??= []).push({ at: Date.now(), text: payload.text });
-    if (run?.running && !run.asking && !run.watching && run.doubted && BARE_STOP_RE.test(payload.text)) {
-      // D109b: the owner stops a mission that went on with doubt: the running turn is cancelled and no later step runs
-      run.stopAsked = true;
-      if (this.#cancelTurn && run.agent && run.session_id) await this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
+    if (run && BARE_STOP_RE.test(payload.text)) {
+      // R146: the owner's bare Stop ends the run at ANY step, as archive does (stopTask): the question it waits on, its watch or the
+      // agent's turn ends and no later step runs. Before, only a doubted step, a watch or a paused question heard it; mid-step it went
+      // to the agent as a note (effibit01 Changi run: Stop during step 3's extra try, then steps 4, 5 and 6 still ran).
+      this.#halt(run);
       return "steered";
     }
     if (run?.asking) {
@@ -1278,7 +1284,8 @@ export class MissionRunner {
     }
     said = out.text?.trim();
     // a step that only posts in the chat is done when the agent posted it: the app's page can never show the chat
-    if (chatOnlyStep(spec) && (said ?? "").replace(/step done\s*:\s*\w+/gi, "").trim().length >= 20) {
+    // R146: only a step whose whole job is the chat post (chatOnlyStep never takes a page-state step), and not when the agent itself says it did not do it
+    if (chatOnlyStep(spec) && !/step done\s*:[\s*_]*no\b/i.test(said ?? "") && (said ?? "").replace(/step done\s*:\s*\w+/gi, "").trim().length >= 20) {
       await endLearn(false);
       return result("agent", true, "the agent posted it in the chat");
     }
@@ -1315,6 +1322,7 @@ export class MissionRunner {
     };
     const timers: Array<ReturnType<typeof setInterval>> = [];
     let finished = false;
+    let cut: (() => void) | undefined;
     const idle = new Promise<MissionTurnOutcome>((resolve) => {
       const beat = setInterval(() => {
         if (finished) return;
@@ -1332,6 +1340,13 @@ export class MissionRunner {
       beat.unref?.();
       check.unref?.();
       timers.push(beat, check);
+      // R146: the owner's Stop (#halt) ends the step's turn at once; the cancel was sent there
+      cut = () => {
+        if (finished) return;
+        finished = true;
+        resolve({ stop_reason: "cancelled", detail: "stopped by the owner" });
+      };
+      run.cutTurn = cut;
     });
     const work = this.#o.agent.runTurn(turn, watched);
     work.catch(() => undefined); // a turn left behind by the cut-off must not end as an unhandled rejection
@@ -1340,6 +1355,7 @@ export class MissionRunner {
     } finally {
       finished = true;
       for (const t of timers) clearInterval(t);
+      if (run.cutTurn === cut) run.cutTurn = undefined;
     }
   }
 

@@ -409,9 +409,29 @@ export const STEP_DONE_ASK = `End your answer with one line on its own: "Step do
  */
 export function chatOnlyStep(spec: Pick<StepSpec, "instruction" | "goal" | "done_when" | "kind">): boolean {
   if (spec.kind !== "once") return false;
+  // R146: a step that also changes or names the page's state is never chat-only: its chat line is not its proof
+  if (pageStateStep(spec)) return false;
   const t = `${spec.instruction} ${spec.goal} ${spec.done_when}`;
   return /\b(post|write|give|send|share|report|say|tell|summari[sz]e)\w*\b[^.]{0,80}\b(in|into|to) (the |this )?(mission )?chat\b/i.test(t)
     || /^\s*(post|write|give|report|summari[sz]e)\w*\s+(the |a )?(result|summary|report|findings)\b/i.test(spec.instruction);
+}
+
+/** R146: words that act on the app's page (switch a layer, select an item, open a panel, move the map). */
+const PAGE_ACT_RE =
+  /\b(?:switch(?:es|ed|ing)?|turn(?:s|ed|ing)?\b(?=[^.]{0,60}\b(?:on|off)\b)|toggl\w*|enabl\w*|disabl\w*|select(?:s|ed|ing)?|highlight\w*|open(?:s|ed|ing)?|click\w*|press(?:es|ed|ing)?|tap(?:s|ped|ping)?|expand\w*|collaps\w*|zoom\w*|pan(?:s|ned|ning)?\s+to|scroll\w*|drag\w*|mov(?:e|es|ed|ing)\s+the\s+(?:map|view|globe|camera)|search(?:es|ed|ing)?\s+for|filter\w*|fly\s+to|navigat\w*|go\s+to)\b/i;
+/** R146: words that name a state of the page (layer on, item selected, panel open, place in view, something shown) - not a line in the chat. */
+const PAGE_STATE_RE =
+  /\b(?:(?:is|are|be|stays?|reads?|shows?|turned|switched|set)\s+(?:on|off)|selected|highlighted|in view|on screen|(?:is|are|stays?)\s+open|opened|(?:is|are|be|stays?)\s+shown|visible|displayed|enabled|disabled|checked|expanded|cent(?:red|ered)|zoomed)\b(?!\s+(?:in|into|on|to)\s+(?:the\s+|this\s+)?(?:mission\s+)?chat\b)/i;
+
+/**
+ * R146: a step whose instruction or done-when changes or names the state of the app's page ("switch the Live Flights layer ON",
+ * "select one aircraft so it becomes the selected/highlighted aircraft and open its details panel"). It is confirmed by reading the
+ * page (or the skill's own result), never by a chat post alone: the effibit01 Changi run confirmed "switch the Live Flights layer ON
+ * and post a chat line ..." because the agent posted it, while the next checks read the layer OFF.
+ */
+export function pageStateStep(spec: Pick<StepSpec, "instruction" | "goal" | "done_when">): boolean {
+  const t = `${spec.instruction} ${spec.goal} ${spec.done_when}`;
+  return PAGE_ACT_RE.test(t) || PAGE_STATE_RE.test(t) || /\b(?:ON|OFF)\b/.test(t);
 }
 
 /** Lower case words of a name or title, curly quotes made plain ("God’s Eye View" -> "god s eye view"). */
