@@ -25,6 +25,27 @@ export interface Skill {
   frontmatter: { [k: string]: YamlValue };
   /** True when the skill comes from the node's shared skills folder (set by SkillStore; listed first in the index). */
   shared?: boolean;
+  /** R141: a learned skill's last test run on this machine (its "Test run:" line); absent for any other skill. */
+  learnedStatus?: LearnedTestStatus;
+}
+
+/** R141: what the last test run of a learned skill on this machine said. */
+export type LearnedTestStatus = "working" | "not working yet" | "untested";
+
+/** R141: the "Test run:" line of a learned skill's SKILL.md (written by @trellis/mission learn/skillfile.ts); none = untested. */
+export function learnedTestStatus(body: string): LearnedTestStatus {
+  const said = /^Test run: (working|not working yet)\b/m.exec(body)?.[1];
+  return said === "working" || said === "not working yet" ? said : "untested";
+}
+
+/**
+ * R141 (Cheng: "a lot of skills that I not sure it working ... without causing confusion to the agents"): a learned skill is offered to
+ * agents (skill index, skills_list, the learned skills of the owner's app) only when its last test run on this machine worked. Untested and
+ * not-working ones stay on the Learned skills page, marked, and are tested there. Every other skill is always offered.
+ */
+export function offeredToAgents(s: { frontmatter?: { [k: string]: YamlValue }; learnedStatus?: LearnedTestStatus }): boolean {
+  if (s.frontmatter?.["learned"] !== true) return true;
+  return s.learnedStatus === "working";
 }
 
 export interface InvalidSkill {
@@ -137,6 +158,7 @@ export async function loadSkillDir(skillDir: string, pins?: Set<string>, version
     path: skillDir,
     files: await listFiles(skillDir),
     frontmatter: p.frontmatter,
+    ...(p.frontmatter["learned"] === true ? { learnedStatus: learnedTestStatus(p.body) } : {}),
   };
 }
 
@@ -206,7 +228,9 @@ function oneLine(s: string): string {
  * bytes do not change unless a skill's name or description does (ADR-005 cached prefix). Empty string when
  * there are no skills.
  */
-export function skillIndex(skills: readonly Pick<Skill, "name" | "description" | "shared">[]): string {
+export function skillIndex(all: readonly (Pick<Skill, "name" | "description" | "shared"> & Partial<Pick<Skill, "frontmatter" | "learnedStatus">>)[]): string {
+  // R141: a learned skill that is untested or not working is not offered (offeredToAgents)
+  const skills = all.filter(offeredToAgents);
   if (skills.length === 0) return "";
   // Shared skills (one folder per node) first, then the agent's own; each group sorted by name.
   const sorted = [...skills].sort((a, b) => Number(!!b.shared) - Number(!!a.shared) || cmp(a.name, b.name));

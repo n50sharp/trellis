@@ -56,15 +56,23 @@ before(async () => {
 
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-test("R125: only learned skills of the URL's origin, named by spoken_name, working first then untested then not working", async () => {
+test("R141: only WORKING learned skills of the URL's origin are named (untested and not-working ones are left out), by spoken_name", async () => {
   const list = await learnedSkillsFor(skills, "https://app.example/map?x=1#y");
-  assert.deepEqual(
-    list.map((s) => s.status),
-    ["working", "untested", "untested", "not working yet"],
-  );
-  assert.deepEqual(list[0], { id: "d-good", name: "Search and fly to a place", app: "Maps", status: "working" });
-  assert.deepEqual(list.slice(1, 3).map((s) => s.name).sort(), ["Never run", "Said untested"]);
-  assert.equal(list[3]!.id, "a-broken");
+  assert.deepEqual(list, [{ id: "d-good", name: "Search and fly to a place", app: "Maps", status: "working" }]);
+});
+
+test("R141: the skill index and skills_list offer a learned skill only when its last test run worked; other skills always", async () => {
+  const idx = pkg.skillIndex(skills);
+  for (const id of ["d-good", "e-other", "f-plain"]) assert.match(idx, new RegExp(`- ${id}:`), id);
+  for (const id of ["a-broken", "b-no-line", "c-untested"]) assert.doesNotMatch(idx, new RegExp(`- ${id}:`), id);
+  assert.deepEqual(skills.filter(pkg.offeredToAgents).map((s) => s.name).sort(), ["d-good", "e-other", "f-plain"]);
+  assert.deepEqual(Object.fromEntries(skills.map((s) => [s.name, s.learnedStatus ?? null])), { "a-broken": "not working yet", "b-no-line": "untested", "c-untested": "untested", "d-good": "working", "e-other": "working", "f-plain": null });
+  // the agent's skills_list tool, over a store of this folder
+  const store = new pkg.SkillStore({ home: join(dir, ".."), sharedDir: dir });
+  const tool = pkg.skillTools(store).find((t) => t.name === "skills_list")!;
+  const out = (await tool.run({} as never, {} as never, new AbortController().signal)) as { text: string };
+  assert.match(out.text, /d-good/);
+  assert.doesNotMatch(out.text, /a-broken|b-no-line|c-untested/);
 });
 
 test("R125: the origin must match exactly (scheme, host and port)", async () => {

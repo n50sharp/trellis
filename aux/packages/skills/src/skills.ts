@@ -24,6 +24,7 @@ import {
   VERSIONS_FILE,
   cmp,
   loadSkills,
+  offeredToAgents,
   parseSkillText,
   readVersions,
   skillsListRows,
@@ -515,7 +516,7 @@ export function skillTools(store: SkillStore): ToolSpec[] {
     parallelSafe: true,
     replay: "safe",
     async run() {
-      const skills = await store.list();
+      const skills = (await store.list()).filter(offeredToAgents); // R141: learned skills only when their test run worked
       const use = await store.usage();
       const rows = skills.map((s) => ({
         name: s.name,

@@ -112,8 +112,11 @@ test("R112b: wiring.abilities and nodeLearnAbilities return planner skill cards 
         { type: "down", x: 150, y: 35, button: "left", clicks: 1 },
         ...Array.from("Changi").map((c) => ({ type: "key_down" as const, key: c, code: `Key${c}`, text: c })),
       ]);
-      await w.service.stop(s.id);
+      const saved = await w.service.stop(s.id);
 
+      // R141: an untested skill is not offered to the planner; once its test run worked it is
+      assert.deepEqual(await w.abilities("http://maps.test:8080"), []);
+      await w.service.markTest(saved.skill!.id, { status: "working", at: new Date().toISOString() });
       const expected = [{ name: "Go to [place]", inputs: ["place"], goal: "Go to [place]" }];
       assert.deepEqual(await w.abilities("http://maps.test:8080"), expected);
       assert.deepEqual(await nodeLearnAbilities("http://maps.test:8080"), expected);

@@ -511,6 +511,9 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     stateDir: opts.stateDir,
     machine: opts.machine ?? (() => os.hostname()),
     onStop: onLearnStop,
+    // R141: every new learned skill is test-run right away (looked for every 2 s), never while a mission step runs on this node
+    newSkillTestMs: 2_000,
+    busy: () => Boolean(missions && missions.runner?.currentMission()),
     // the raw masked capture goes to the core blob store (blob.put takes 4 MiB a call; a bigger capture falls back to a 0600 file)
     ...(invoke?.invoke
       ? {

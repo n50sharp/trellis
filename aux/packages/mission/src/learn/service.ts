@@ -15,6 +15,7 @@ import { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, keptSte
 import { aliasPatches, buildSkillText, cleanName, legacyBlankPatches, parseSkillText, refilePatches, renamePatches, repairedText, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
 import { outcomeOfReplay, testWords, unsafeReason } from "./skilltest.ts";
 import { dropIdleOpeners } from "./idle_opener.ts";
+import { nearCopy, nearCopyGroups } from "./near_copy.ts";
 import type { VocabStore } from "./vocab.ts";
 import {
   LearnError,
@@ -65,6 +66,35 @@ export interface LearnServiceDeps {
   audit?: (what: string, detail: Record<string, unknown>) => void;
   /** R118: per-app address vocabulary store (keys and value meanings). */
   vocab?: VocabStore;
+  /**
+   * R140: this machine's skill sharing (plan/skills_sync.ts SkillShare), told when a copy is merged away so the copy is removed on every
+   * machine and never comes back from one (null or absent: the node shares nothing). Looked up at each merge.
+   */
+  share?: () => MergeShare | null | undefined;
+  /**
+   * R141: writes a backup of these learned skills (whole folders) before "delete all" archives them; returns where. Without it delete all
+   * refuses: nothing is deleted without a backup first.
+   */
+  backup?: (ids: string[]) => Promise<string>;
+  /** R141: a skill was saved or its steps replaced: the node test-runs it right away (mission/src/learn/trials.ts). */
+  onSaved?: (id: string) => void;
+}
+
+/** R140: what the learn service needs of skill sharing when it merges a copy away. */
+export interface MergeShare {
+  /** Records each folder's identity and versions (read before the copy is archived). */
+  list(): Promise<unknown>;
+  /** R141: the owner deleted this skill: on "all" machines or "here" only. */
+  forget(skill: string, scope: "all" | "here"): Promise<void>;
+  /** The copy `skill` was merged into `into`: removed on every machine, and no version of it is installed here again. */
+  merged(skill: string, into: string): Promise<void>;
+}
+
+/** R140: one near-copy merged into the skill that stays. */
+export interface MergedCopy {
+  kept: string;
+  dropped: string;
+  alias: string;
 }
 
 interface Live {
@@ -231,9 +261,17 @@ export class LearnService {
     const everything = await this.all();
     // R115 (docs 68, item 7): the same objective in the same app is updated, never saved twice
     if (objective) {
-      const dup = everything.find((s) => s.info.app.origin === data.app.origin && sameObjective({ objective: objective.objective, ...(goal.check ? { check: goal.check } : {}) }, { objective: s.data.goal?.objective ?? s.data.name, ...(s.data.goal?.check ? { check: s.data.goal.check } : {}) }));
+      const mine = { objective: objective.objective, ...(goal.check ? { check: goal.check } : {}) };
+      // R140: a name merged into a skill (its alias) is that skill's objective too: exploring finding it again updates the merged skill
+      const dup = everything.find((s) => s.info.app.origin === data.app.origin && (sameObjective(mine, { objective: s.data.goal?.objective ?? s.data.name, ...(s.data.goal?.check ? { check: s.data.goal.check } : {}) }) || (s.data.aliases ?? []).some((a) => sameObjective(mine, { objective: a }))));
       if (dup) return this.updateObjective(dup, data, l.rec.startUrl);
     }
+    // R141: a near-copy of a skill of this app (the same objective in other words) is never a second skill: a WORKING one stays as it is
+    // (the new name becomes another name of it), any other is updated with these steps (kept older steps, test cleared: tested again)
+    const candidate = { info: { id: "", title: titleOf(data.app, data.name), name: data.name, app: data.app, steps: steps.length }, data };
+    const near = everything.find((s) => nearCopy(candidate, s));
+    if (near && near.data.test?.status === "working") return this.keepWorking(near, data.name);
+    if (near && this.deps.store.writeFile) return this.updateObjective(near, data, l.rec.startUrl);
     let sid = skillId(data.app, data.name);
     let taken = everything.find((s) => s.info.id === sid || (norm(s.info.name) === norm(data.name) && s.info.app.origin === data.app.origin));
     if (taken && objective) {
@@ -247,6 +285,7 @@ export class LearnService {
     if (taken) throw new LearnError("E_CONFLICT", `"${taken.info.title}" already exists: pick another name, or delete it first`);
     await this.deps.store.create(sid, buildSkillText(data));
     this.deps.audit?.("learn_saved", { skill: sid, app: data.app.origin, steps: steps.length });
+    this.deps.onSaved?.(sid);
     return {
       skill: {
         id: sid,
@@ -258,6 +297,19 @@ export class LearnService {
       },
       data,
     };
+  }
+
+  /** R141: a new recording is a near-copy of this working skill: it stays as it is and answers to the new name too. */
+  private async keepWorking(near: { info: LearnedSkillInfo; data: LearnedSkillData }, name: string): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated: boolean }> {
+    const names = [near.data.name, ...(near.data.aliases ?? [])].map(norm);
+    if (!names.includes(norm(name))) {
+      const aliases = [...(near.data.aliases ?? []), name];
+      for (const p of aliasPatches(near.data, aliases)) await this.deps.store.patch(near.info.id, p.from, p.to);
+      this.deps.audit?.("learn_kept_working", { skill: near.info.id, alias: name });
+      return { skill: { ...near.info, aliases }, data: { ...near.data, aliases }, updated: true };
+    }
+    this.deps.audit?.("learn_kept_working", { skill: near.info.id });
+    return { ...near, updated: true };
   }
 
   /**
@@ -309,6 +361,7 @@ export class LearnService {
     if (!stored) throw new LearnError("E_NOT_FOUND", "the skill is gone");
     await this.deps.store.patch(dup.info.id, stored.text, repairedText(stored.text, was, next));
     this.deps.audit?.("learn_updated", { skill: dup.info.id, version: version + 1, steps: next.steps.length });
+    this.deps.onSaved?.(dup.info.id);
     return { skill: { ...dup.info, steps: next.steps.length, ...(next.inputs?.length ? { inputs: next.inputs } : {}) }, data: next, updated: true };
   }
 
@@ -365,7 +418,8 @@ export class LearnService {
 
   /** R112b: skill list formatted for the planner's app card (`AppAbilities.skills`), including each skill's inputs. */
   async abilities(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string }>> {
-    return plannerSkillCard(await this.all(), appOrigin);
+    // R141: only skills whose last test run here worked are offered
+    return plannerSkillCard((await this.all()).filter((s) => s.data.test?.status === "working"), appOrigin);
   }
 
   /** R112d: the skill list for the planner with each skill's test status (working / not_working / untested): the planner is told only working ones. */
@@ -442,13 +496,80 @@ export class LearnService {
     if (keepId === dropId) throw new LearnError("E_BAD_REQUEST", "a skill cannot be merged into itself");
     const keep = await this.get(keepId);
     const drop = await this.get(dropId);
+    // R140: sharing learns the copy's identity while its folder is still there (the same order as Delete: list, archive, then tell)
+    const share = this.deps.share?.() ?? null;
+    await share?.list().catch(() => undefined);
+    // R140: the kept skill keeps what the copy was (its steps, goal and test result) next to its own older steps (local only, not shared)
+    const write = this.deps.store.writeFile;
+    const history = { merged_at: this.now().toISOString(), skill: dropId, name: drop.data.name, ...(JSON.parse(keptStepsText(drop.data)) as object) };
+    if (write) await write.call(this.deps.store, keepId, `references/merged-${dropId.slice(0, 80)}.json`, `${JSON.stringify(history, null, 1)}\n`).catch(() => undefined);
     const have = new Set([norm(keep.data.name), ...(keep.data.aliases ?? []).map(norm)]);
     const names = [drop.data.name, ...(drop.data.aliases ?? [])].filter((n) => !have.has(norm(n)));
     const aliases = [...(keep.data.aliases ?? []), ...names];
     if (names.length > 0) for (const p of aliasPatches(keep.data, aliases)) await this.deps.store.patch(keepId, p.from, p.to);
     await this.deps.store.archive(dropId);
+    // R140: the copy is gone on every machine and never comes back from one (skills_sync.ts merged); best effort, like Delete's
+    await share?.merged(dropId, keepId).catch(() => undefined);
     this.deps.audit?.("learn_merged", { kept: keepId, dropped: dropId, aliases: names });
     return { kept: { ...keep.info, ...(aliases.length ? { aliases } : {}) }, alias: drop.data.name };
+  }
+
+  /**
+   * R140: merges the near-copies of each app (the same objective in other words, near_copy.ts nearCopy) into the one that stays (the working
+   * one, then untested, then not working yet; then the one with an end state and more repairs). The copy's name stays as an alias, its
+   * steps are kept in the kept skill's folder, the copy goes to the archive, and sharing removes it from every machine. `app` limits it to
+   * one app's origin. Never throws for a copy that cannot be merged (it stays as it is).
+   */
+  async mergeNearCopies(o: { app?: string } = {}): Promise<MergedCopy[]> {
+    const all = (await this.all()).filter((s) => !o.app || s.info.app.origin === originOf(o.app));
+    const out: MergedCopy[] = [];
+    for (const members of nearCopyGroups(all)) {
+      const keep = members[0]!;
+      for (const drop of members.slice(1)) {
+        try {
+          const r = await this.merge(keep.info.id, drop.info.id);
+          out.push({ kept: keep.info.title, dropped: drop.info.title, alias: r.alias });
+        } catch {
+          // a copy that could not be folded in stays as it is
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * R141 (Cheng: "delete all the skills and try to build a new set that work"): every learned skill of this machine is backed up (deps.backup,
+   * whole folders) and only then archived (nothing is erased: the archive keeps them too). Sharing is told for each, on `scope` ("all": the
+   * realm removes them from every machine and an older copy never comes back). Refuses without a backup, or while a recording runs.
+   */
+  async deleteAll(scope: "all" | "here" = "all"): Promise<{ deleted: string[]; kept: Array<{ skill: string; reason: string }>; backup: string }> {
+    if (!this.deps.backup) throw new LearnError("E_UNAVAILABLE", "no backup can be written on this machine, so no skill was deleted");
+    if (this.recording()) throw new LearnError("E_CONFLICT", "an app is being watched or explored right now: stop that first, then delete the skills");
+    const ids = (await this.all()).map((s) => s.info.id);
+    const backup = await this.deps.backup(ids); // throws: nothing is deleted
+    const share = this.deps.share?.() ?? null;
+    await share?.list().catch(() => undefined); // records each folder's identity before it goes (as Delete does)
+    const deleted: string[] = [];
+    const kept: Array<{ skill: string; reason: string }> = [];
+    for (const id of ids) {
+      try {
+        await this.deps.store.archive(id);
+      } catch (e) {
+        kept.push({ skill: id, reason: (e as Error).message.slice(0, 200) });
+        continue;
+      }
+      deleted.push(id);
+      await share?.forget(id, scope).catch(() => undefined);
+    }
+    this.repairs.clear();
+    this.deps.audit?.("learn_deleted_all", { deleted: deleted.length, kept: kept.length, scope, backup });
+    return { deleted, kept, backup };
+  }
+
+  /** R140: is any Watch/Learn or exploring recording running on this node (the background tidy waits for it to end)? */
+  recording(): boolean {
+    for (const l of this.live.values()) if (l.info.state === "recording") return true;
+    return false;
   }
 
   async remove(id: string): Promise<void> {

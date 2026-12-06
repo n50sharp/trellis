@@ -93,6 +93,11 @@ interface ShareState {
   waiting: Record<string, { package: SharePackage; history: string[]; since: string }>;
   /** App key by name -> the origin it was last seen at here. */
   apps: Record<string, string>;
+  /**
+   * R140: skills merged into another one here (the learn service's near-copy merge): no version of them is installed here again, from
+   * any machine (a hidden entry alone lets a newer version back in). Hermes curator's absorbed_into.
+   */
+  merged?: Record<string, { skill: string; into: string; at: string }>;
 }
 
 interface Local {
@@ -122,6 +127,11 @@ export interface SkillShareDeps {
 export interface SkillShare extends SharePort {
   /** The owner deleted this skill: "here" only (the default of a folder that disappears), or on "all" machines. */
   forget(skill: string, scope: ShareScope): Promise<void>;
+  /**
+   * R140: the skill folder `skill` was merged into `into` here (a near-copy): it is removed on every machine (as forget "all") and no
+   * version of it is ever installed here again, even one saved later on another machine. Call list() before the folder goes.
+   */
+  merged(skill: string, into: string): Promise<void>;
 }
 
 let nodeShare: SkillShare | null = null;
@@ -129,6 +139,12 @@ let nodeShare: SkillShare | null = null;
 export const nodeSkillShare = (): SkillShare | null => nodeShare;
 export function setNodeSkillShare(share: SkillShare | null): void {
   nodeShare = share;
+}
+let nodeSync: SkillSync | null = null;
+/** R141: the overlord's realm sync (delete all learned skills, every machine); null on a minion. */
+export const nodeSkillSync = (): SkillSync | null => nodeSync;
+export function setNodeSkillSync(sync: SkillSync | null): void {
+  nodeSync = sync;
 }
 
 function webOrigin(url: unknown): string {
@@ -157,7 +173,7 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
   };
 
   const load = async (): Promise<ShareState> => {
-    const s = await readJson<ShareState>(d.stateFile(), { v: 1, dir: d.skillsDir(), installed: {}, hidden: {}, waiting: {}, apps: {} });
+    const s = await readJson<ShareState>(d.stateFile(), { v: 1, dir: d.skillsDir(), installed: {}, hidden: {}, waiting: {}, apps: {}, merged: {} });
     // another skills folder than last time: what is not in this one was not deleted by anybody
     if (s.dir !== d.skillsDir()) Object.assign(s, { dir: d.skillsDir(), installed: {} });
     return s;
@@ -272,6 +288,12 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
 
   /** The install rules for one checked package. Changes `s`. */
   async function place(s: ShareState, pkg: SharePackage, history: string[], locals: Local[]): Promise<ShareAnswer> {
+    // R140: a copy merged into another skill here never comes back, whatever version another machine has
+    const into = s.merged?.[pkg.uid];
+    if (into && !locals.some((l) => l.entry.uid === pkg.uid)) {
+      delete s.waiting[pkg.uid];
+      return { state: "hidden", reason: `it was merged into ${into.into} on this machine` };
+    }
     const hidden = s.hidden[pkg.uid];
     if (hidden?.shas.includes(pkg.content_sha)) return { state: "hidden", reason: "it was deleted on this machine" };
     const have = locals.find((l) => l.entry.uid === pkg.uid);
@@ -346,6 +368,19 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
         if (err instanceof LearnError) delete s.waiting[w.package.uid]; // else: tried again at the next look
       }
     }
+  }
+
+  /** Deleted (or merged away) here: hidden on `scope`; a merge also keeps the folder's identity as merged for good. */
+  async function hide(skill: string, scope: ShareScope, into?: string): Promise<void> {
+    const s = await load();
+    if (await there(path.join(d.skillsDir(), skill, "SKILL.md"))) await scan(s);
+    const rec = s.installed[skill];
+    const uid = rec?.identifier ?? Object.keys(s.hidden).find((u) => s.hidden[u]!.skill === skill);
+    if (!uid) return;
+    const old = s.hidden[uid];
+    s.hidden[uid] = { skill, scope: old?.scope === "all" ? "all" : scope, shas: union(old?.shas, rec?.shas), deleted_at: now() };
+    if (into !== undefined) (s.merged ??= {})[uid] = { skill, into, at: now() };
+    await save(s);
   }
 
   return {
@@ -430,17 +465,9 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
         return { state: "removed", skill: mine[0]!.entry.skill };
       }),
 
-    forget: (skill, scope) =>
-      queue(async () => {
-        const s = await load();
-        if (await there(path.join(d.skillsDir(), skill, "SKILL.md"))) await scan(s);
-        const rec = s.installed[skill];
-        const uid = rec?.identifier ?? Object.keys(s.hidden).find((u) => s.hidden[u]!.skill === skill);
-        if (!uid) return;
-        const old = s.hidden[uid];
-        s.hidden[uid] = { skill, scope: old?.scope === "all" ? "all" : scope, shas: union(old?.shas, rec?.shas), deleted_at: now() };
-        await save(s);
-      }),
+    forget: (skill, scope) => queue(() => hide(skill, scope)),
+
+    merged: (skill, into) => queue(() => hide(skill, "all", into)),
   };
 }
 
@@ -506,6 +533,11 @@ export interface SkillSyncDeps {
 export interface SkillSync {
   /** One full pass: pull what is new, remove what was removed, install what is missing. */
   tick(): Promise<void>;
+  /**
+   * R141 (delete all learned skills, every machine): every skill the realm holds is marked deleted now, so the next pass removes it from
+   * every machine (as a tombstone does; a machine that learned it again later keeps that newer one). Returns how many were marked.
+   */
+  forgetAll(): Promise<number>;
   /** A pass when one is due, or when a machine (re)connected. */
   check(): Promise<void>;
   start(): () => void;
@@ -679,8 +711,26 @@ export function createSkillSync(d: SkillSyncDeps): SkillSync {
     }
   };
 
+  const forgetAll = async (): Promise<number> => {
+    const n = await queue(async () => {
+      const ix = await index();
+      let marked = 0;
+      for (const [uid, e] of Object.entries(ix.skills)) {
+        if (e.deleted_at) continue;
+        e.deleted_at = e.updated_at = now();
+        marked++;
+        await audit(d.append, "removed", { skill: e.skill, uid, source: d.self.name, content_hash: e.content_hash, extra: "delete all learned skills" });
+      }
+      if (marked > 0) await writeJson(indexFile(), ix);
+      return marked;
+    });
+    void tick().catch(onError); // the machines are told now, not at the next minute
+    return n;
+  };
+
   return {
     tick,
+    forgetAll,
     check,
     start() {
       const timer = setInterval(() => void check().catch(onError), d.checkMs ?? SYNC_CHECK_MS);

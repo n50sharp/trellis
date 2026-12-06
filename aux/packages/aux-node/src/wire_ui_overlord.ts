@@ -28,7 +28,7 @@ import { createTerminalService, createToolFeed, handleTerminal, observeMissionSe
 import { createFlow, createIsolationController, createWelcome, handleWelcome } from "../../mission/src/welcome/index.ts";
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import { createSkillsRemote } from "../../mission/src/plan/skills_remote.ts";
-import { createSkillSync, nodeSkillShare, setNodeSkillShare, type SkillSync } from "../../mission/src/plan/skills_sync.ts";
+import { createSkillSync, nodeSkillShare, nodeSkillSync, setNodeSkillShare, setNodeSkillSync, type SkillSync } from "../../mission/src/plan/skills_sync.ts";
 import { createNodeSkillShare, skillShareEnabled } from "./wire_changes_minion.ts";
 import type { AskSkills } from "../../mission/src/plan/abilities.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
@@ -343,9 +343,12 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       onError,
     });
     const stop = skillSync.start();
+    const sync = skillSync;
+    setNodeSkillSync(sync); // R141: "delete all learned skills" marks every realm skill deleted
     disposers.push(() => {
       stop();
       if (nodeSkillShare() === self) setNodeSkillShare(null);
+      if (nodeSkillSync() === sync) setNodeSkillSync(null);
     });
   }
   let chatWork: ChatWork | null = null;

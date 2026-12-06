@@ -6,14 +6,18 @@
 //   2. test: every safe skill gets one test run (service.verify, the D96 rules: a skill that could save, send, delete, buy, upload or
 //      types a password is never run); a skill that worked in the last day is not run again; an app that is not open is named, so
 //      the agent can ask the owner to open it;
-//   3. merge: duplicates (same app, same words in the name, or near-same steps) become one: the working one stays and the other's
-//      name is kept as an alias; the copy moves to the archive (nothing is deleted).
+//   3. merge: duplicates (same app, the same objective in other words, or near-same steps: near_copy.ts nearCopy) become one: the
+//      working one stays and the other's name is kept as an alias; the copy moves to the archive (nothing is deleted).
 // Then ONE plain summary. Nothing here names an app; the pane and the store come through the LearnService.
 
 import { looksLikeAddress } from "./app_name.ts";
 import { originOf, type LearnService } from "./service.ts";
 import { unsafeReason } from "./skilltest.ts";
-import type { LearnedSkillData, LearnedSkillInfo, LearnPanePort, LearnStep } from "./types.ts";
+import { nearCopyGroups, type Sk } from "./near_copy.ts";
+import type { LearnPanePort } from "./types.ts";
+
+// R140: the near-copy rules and the ranking live in near_copy.ts (the learn service's automatic merge uses the same ones)
+export { nameKey, stepsSimilar } from "./near_copy.ts";
 
 /** A pane the agent has open: where a skill of that app can be test-run. */
 export interface CheckupPane {
@@ -61,83 +65,8 @@ export interface CheckupResult {
   summary: string;
 }
 
-type Sk = { info: LearnedSkillInfo; data: LearnedSkillData };
-
 const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
 const DAY_MS = 24 * 60 * 60 * 1000;
-const STOP = new Set(["a", "an", "the", "to", "for", "and", "of", "it", "in", "on", "at", "is", "my", "me", "this", "that", "with", "by"]);
-
-/** The words of a skill's spoken name that carry its meaning, in order-free form ("Search and fly to a place" = "Search for a place and fly to it"). */
-export function nameKey(name: string): string {
-  const words = norm(name).replace(/[^\p{L}\p{N}]+/gu, " ").split(" ").filter((w) => w && !STOP.has(w));
-  return [...new Set(words)].sort().join(" ");
-}
-
-function stepKey(s: LearnStep): string {
-  switch (s.kind) {
-    case "click":
-    case "select":
-      return `${s.kind}:${norm(s.target.name) || `${s.target.point.x},${s.target.point.y}`}`;
-    case "type":
-      return `type:${norm(s.target?.name ?? "")}:${s.secret ? "" : norm(s.text ?? "")}`;
-    case "key":
-      return `key:${[...(s.modifiers ?? []), s.key].join("+")}`;
-    case "scroll":
-      return `scroll:${Math.sign(s.dx)}:${Math.sign(s.dy)}`;
-    case "navigate":
-      return `go:${s.url}`;
-  }
-}
-
-/** Do two step lists do the same? Equal for a short list, 80% shared for a longer one (the same steps, counted with repeats). */
-export function stepsSimilar(a: LearnStep[], b: LearnStep[]): boolean {
-  if (a.length === 0 || b.length === 0) return false;
-  const count = (xs: LearnStep[]): Map<string, number> => {
-    const m = new Map<string, number>();
-    for (const x of xs) m.set(stepKey(x), (m.get(stepKey(x)) ?? 0) + 1);
-    return m;
-  };
-  const ca = count(a);
-  const cb = count(b);
-  let inter = 0;
-  let union = 0;
-  for (const k of new Set([...ca.keys(), ...cb.keys()])) {
-    const x = ca.get(k) ?? 0;
-    const y = cb.get(k) ?? 0;
-    inter += Math.min(x, y);
-    union += Math.max(x, y);
-  }
-  return a.length <= 2 || b.length <= 2 ? inter === union : inter / union >= 0.8;
-}
-
-const sameOrigin = (a: Sk, b: Sk): boolean => originOf(a.data.app.origin) === originOf(b.data.app.origin);
-
-/** Two skills that end in opposite states (the same switch on / off) are two skills, however alike their steps. */
-function oppositeEnds(a: LearnedSkillData, b: LearnedSkillData): boolean {
-  const x = a.goal?.end;
-  const y = b.goal?.end;
-  return !!x && !!y && (norm(x.label) !== norm(y.label) || x.state !== y.state);
-}
-
-function isDuplicate(a: Sk, b: Sk): boolean {
-  if (!sameOrigin(a, b) || oppositeEnds(a.data, b.data)) return false;
-  const ka = nameKey(a.data.name);
-  if (ka !== "" && ka === nameKey(b.data.name)) return true;
-  return stepsSimilar(a.data.steps, b.data.steps);
-}
-
-/** Which of several duplicates stays: the working one, then the one with an end state and more repairs, then the one that needed no refiling. */
-function rank(s: Sk, refiled: Set<string>): number[] {
-  const t = s.data.test?.status;
-  return [t === "working" ? 3 : t === "not_working" ? 1 : 2, s.data.goal?.end ? 1 : 0, s.data.steps_version ?? 1, refiled.has(s.info.id) ? 0 : 1];
-}
-
-function better(a: Sk, b: Sk, refiled: Set<string>): number {
-  const ra = rank(a, refiled);
-  const rb = rank(b, refiled);
-  for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return rb[i]! - ra[i]!;
-  return a.info.title.localeCompare(b.info.title);
-}
 
 const quote = (s: string): string => `"${s}"`;
 const list = (xs: string[]): string => xs.map(quote).join(", ");
@@ -221,24 +150,7 @@ export async function checkupSkills(svc: LearnService, o: CheckupOptions): Promi
   // 3. merge duplicates: the working one stays, the other's name is kept as an alias
   const merged: CheckupResult["merged"] = [];
   if (o.merge !== false) {
-    const cur = await scoped();
-    const group = new Map<string, string>(); // skill id -> group leader id
-    const find = (id: string): string => {
-      let r = id;
-      while (group.get(r) && group.get(r) !== r) r = group.get(r)!;
-      return r;
-    };
-    for (const s of cur) group.set(s.info.id, s.info.id);
-    for (let i = 0; i < cur.length; i++) {
-      for (let j = i + 1; j < cur.length; j++) {
-        if (isDuplicate(cur[i]!, cur[j]!)) group.set(find(cur[j]!.info.id), find(cur[i]!.info.id));
-      }
-    }
-    const byRoot = new Map<string, Sk[]>();
-    for (const s of cur) byRoot.set(find(s.info.id), [...(byRoot.get(find(s.info.id)) ?? []), s]);
-    for (const members of byRoot.values()) {
-      if (members.length < 2) continue;
-      members.sort((a, b) => better(a, b, refiled));
+    for (const members of nearCopyGroups(await scoped(), { refiled })) {
       const keep = members[0]!;
       for (const drop of members.slice(1)) {
         try {
