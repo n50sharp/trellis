@@ -402,6 +402,18 @@ export function confirmDoneWhen(doneWhen: string, page: string[]): { confirmed: 
 export const STEP_DONE_ASK = `End your answer with one line on its own: "Step done: yes" if you did what this step asks and saw it on the page, else "Step done: no".`;
 
 /** D109b: true only when the try's last "Step done:" line says yes. No such line is no success signal. */
+/**
+ * v1.0.8 Changi gate: a step whose whole job is to post something in the chat (the result, a summary, a report to the owner).
+ * Nothing on the app's page can show it, so it is confirmed by the agent's own reply, not by reading the page (the Changi
+ * run's step 7 "Post the result in the chat..." waited and retried for minutes and the mission never ended).
+ */
+export function chatOnlyStep(spec: Pick<StepSpec, "instruction" | "goal" | "done_when" | "kind">): boolean {
+  if (spec.kind !== "once") return false;
+  const t = `${spec.instruction} ${spec.goal} ${spec.done_when}`;
+  return /\b(post|write|give|send|share|report|say|tell|summari[sz]e)\w*\b[^.]{0,80}\b(in|into|to) (the |this )?(mission )?chat\b/i.test(t)
+    || /^\s*(post|write|give|report|summari[sz]e)\w*\s+(the |a )?(result|summary|report|findings)\b/i.test(spec.instruction);
+}
+
 export function saidDone(text: string | undefined): boolean {
   return [...(text ?? "").matchAll(/step done\s*:[\s*_]*(yes|no)\b/gi)].at(-1)?.[1]?.toLowerCase() === "yes";
 }

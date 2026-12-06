@@ -30,7 +30,7 @@ import type { minion } from "@trellis/fleet";
 import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { clip, progressLine, resultJson } from "./progress.ts";
-import { checkLine, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
+import { chatOnlyStep, checkLine, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
@@ -1109,7 +1109,8 @@ export class MissionRunner {
       if (!confirmed && res?.status === "done" && res.confirmed) return { confirmed: true, evidence: `the skill saw: ${res.confirmed}` };
       return { confirmed, evidence: base.evidence };
     };
-    if (!agentOnly && hint && typeof hint === "object" && port.runSkill) {
+    const chatOnly = chatOnlyStep(spec);
+    if (!agentOnly && !chatOnly && hint && typeof hint === "object" && port.runSkill) {
       tried.push("skill");
       let res: StepSkillResult;
       try {
@@ -1135,7 +1136,7 @@ export class MissionRunner {
       }
       if (ok) return result("skill", true, evidence, { skill: hint.skill });
     }
-    if (!agentOnly && hint === "direct" && port.direct) {
+    if (!agentOnly && !chatOnly && hint === "direct" && port.direct) {
       tried.push("direct");
       let res: StepSkillResult;
       try {
@@ -1183,6 +1184,11 @@ export class MissionRunner {
       return { out };
     }
     said = out.text?.trim();
+    // a step that only posts in the chat is done when the agent posted it: the app's page can never show the chat
+    if (chatOnlyStep(spec) && (said ?? "").replace(/step done\s*:\s*\w+/gi, "").trim().length >= 20) {
+      await endLearn(false);
+      return result("agent", true, "the agent posted it in the chat");
+    }
     const c = await check();
     const learned = await endLearn(c.confirmed);
     return result("agent", c.confirmed, c.evidence, learned ? { learned } : {});
