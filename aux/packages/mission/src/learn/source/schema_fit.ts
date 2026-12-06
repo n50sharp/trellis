@@ -3,9 +3,9 @@
 // The clean-up is a port of Hermes Agent (MIT, Nous Research) tools/mcp_tool_schema.py _normalize_mcp_input_schema with
 // tools/schema_sanitizer.py strip_nullable_unions: definitions -> $defs, nullable unions collapsed, missing type/properties
 // repaired, `required` pruned. Validation and coercion are pi-schema's CoercingValidator (compile, as tools/src/registry.ts does):
-// no validator of our own. @trellis/mission has no pi-schema dependency, so the copy @trellis/tools installs is imported by path.
+// no validator of our own. @trellis/mission has no pi-schema dependency, so compile comes through tools/src/schema_compile.ts.
 
-import { compile } from "../../../../tools/node_modules/@earendil-works/pi-schema/dist/index.js";
+import { compile } from "../../../../tools/src/schema_compile.ts";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
