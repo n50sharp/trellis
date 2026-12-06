@@ -1169,7 +1169,7 @@ CARDS = [
   out="Kheira's install on Ryzen; effibit01; the exploring score bench."),
  dict(key="stepcheck", who="t3-claude", pts=3, after=[],
   title="D109a (Kheira v1.0.8): a mission step is confirmed by what it achieved, not by exact numbers the planner made up",
-  owns=[f"{P}/mission/src/runner/steps.ts", f"{P}/mission/src/runner/steps*.test.ts", f"{P}/mission/src/plan/turn.ts", f"{P}/mission/src/plan/turn*.test.ts", LEARN],
+  owns=[f"{P}/mission/src/runner/steps.ts", f"{P}/mission/src/runner/steps*.test.ts", f"{P}/mission/src/plan/turn.ts", f"{P}/mission/src/plan/turn*.test.ts", f"{P}/mission/src/learn/service.ts", f"{P}/mission/src/learn/look_address_d109a.test.ts", LEARN],
   accept=MTEST,
   steps=["Why: the v1.0.8 gate (Cheng 5 Dec 23:4x: 'The final test of 5 mins to track aircraft leaving changi airport is the gate to stop or continue to improve it and roll out v1.0.8') FAILED on v1.0.7, effibit01, 6 Dec 04:46: plan 0:15, approved 0:15, first step 0:29, then step 2 of 7 paused three times and tracking never started. Read the whole chat: docs/e2e-effibit01/2026-12-06/M1-chat.txt and the M1 rows of docs/e2e-effibit01/2026-12-06/report.md. " + "Step 2 was 'move the view to Changi at lat=1.3500 lon=103.9900 using the app's search or the URL hash'; the "
          "minion did it (search 'Go to Changi SINGAPORE' clicked, the app's panel read 'What's here? SERANGOON, SINGAPORE', the address had "
