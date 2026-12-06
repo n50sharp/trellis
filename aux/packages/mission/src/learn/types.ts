@@ -97,6 +97,8 @@ export interface ToolWay {
 
 /** R115: the objective of a skill saved by exploring, in plain words, and its done-check (exploring saves one skill per objective). */
 export interface ObjectiveGoal {
+  /** D108g: the address a test run of the skill starts on (exploring does not load the app before every press, so the page's own is not it). */
+  start?: string;
   objective: string;
   check?: DoneCheck;
   /** R116: the app's own tool that reaches the objective directly (saved as the skill's first way). */

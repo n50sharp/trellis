@@ -4,11 +4,13 @@
 import { looksLikeAddress } from "./app_name.ts";
 import { mergeDirectWays } from "./direct.ts";
 import { Recorder, type RecInputEvent } from "./recorder.ts";
+import type { ExploreView } from "./explore.ts";
+import { isPopupDismiss } from "./appwide.ts";
 import { replaySkill } from "./replay.ts";
 import { deriveGoal, goalStepIndex } from "./goal.ts";
 import { applySkillBlanks, plannerSkillCard, unblankName, withObjectiveInputs } from "./params.ts";
 import type { ToolApproval, ToolClient } from "./tool_way.ts";
-import { sameObjective } from "./objective.ts";
+import { pageReady, sameObjective } from "./objective.ts";
 import { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, keptStepsText, repairedSteps, repairedWords } from "./repair.ts";
 import { aliasPatches, buildSkillText, cleanName, legacyBlankPatches, parseSkillText, refilePatches, renamePatches, repairedText, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
 import { outcomeOfReplay, testWords, unsafeReason } from "./skilltest.ts";
@@ -225,7 +227,7 @@ export class LearnService {
       if (entries.length > 0) this.deps.vocab.merge(l.info.app.origin, l.info.app.name, entries);
     }
     // R112b: extract inputs (blanks) from typed values and address values; update the skill title with [blank]
-    const data = withObjectiveInputs(applySkillBlanks({ v: 1, app: l.info.app, name, start_url: l.cutUrl ?? l.rec.startUrl, steps, goal, ...(direct ? { direct } : {}), ...(objective?.tool ? { tool: objective.tool } : {}) }), objective?.inputs);
+    const data = withObjectiveInputs(applySkillBlanks({ v: 1, app: l.info.app, name, start_url: objective?.start ?? l.cutUrl ?? l.rec.startUrl, steps, goal, ...(direct ? { direct } : {}), ...(objective?.tool ? { tool: objective.tool } : {}) }), objective?.inputs);
     const everything = await this.all();
     // R115 (docs 68, item 7): the same objective in the same app is updated, never saved twice
     if (objective) {
@@ -632,6 +634,15 @@ export class LearnService {
             const r = await port.exec(paneId, { kind: "navigate", url: s.data.start_url }, "agent", { skill: s.info.id, title: s.info.title, step: -1, steps: s.data.steps.length });
             if (!r.ok) throw new Error(`could not open the start page: ${r.error}`);
             await (this.deps.sleep ?? ((ms: number) => new Promise<void>((r2) => setTimeout(r2, ms))))(this.deps.settleMs ?? 250);
+            // D108g: and the page is ready before the first step: an app still starting shows its buttons but does not act on a click yet
+            const look = async () => (await port.view(paneId, { refs: true })) as unknown as ExploreView;
+            const ready = pageReady({ surface: { look, act: async () => ({ ok: true }), save: async () => "" }, now: () => this.now().getTime(), ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}), ...(this.deps.settleMs === 0 ? { readyGapMs: 0 } : {}) });
+            const shown = await ready().catch(() => undefined);
+            // a fresh copy of the app may show its first-visit card over everything: Escape puts it away, as it had been while exploring
+            if (shown?.refs.some((x) => isPopupDismiss(x.name))) {
+              await port.exec(paneId, { kind: "key", key: "Escape" }, "agent", { skill: s.info.id, title: s.info.title, step: -1, steps: s.data.steps.length });
+              await ready().catch(() => undefined);
+            }
           }
           const res = await replaySkill(port, paneId, { id: s.info.id, title: s.info.title, data: s.data }, {
             as: "agent",

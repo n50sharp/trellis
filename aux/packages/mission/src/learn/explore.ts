@@ -306,6 +306,9 @@ export interface Feature {
   group?: string;
 }
 
+/** D108g: the same page: an app that writes its state into the address has not moved. A "#/page" route is a page of its own. */
+const samePage = (a: string, b: string): boolean => a === b || (!/#[/!]/.test(a + b) && a.split("#")[0] === b.split("#")[0]);
+
 export class FeatureList {
   private readonly items: Feature[] = [];
   private readonly seen = new Set<string>();
@@ -327,7 +330,7 @@ export class FeatureList {
   pressed(name: string, url: string): void {
     const n = name.replace(/\s+/g, " ").trim().toLowerCase();
     const base = (x: string): string => (switchBase(x) ?? x).toLowerCase();
-    const known = this.items.find((f) => base(f.name) === base(n) && f.url === url);
+    const known = this.items.find((f) => base(f.name) === base(n) && samePage(f.url, url));
     this.via = { name: name.replace(/\s+/g, " ").trim(), url, path: known?.path ?? [] };
   }
 
@@ -345,7 +348,7 @@ export class FeatureList {
     this.lastSig = sig;
     const via = changed ? this.via : undefined;
     if (changed) this.via = undefined;
-    const path = via && via.url === view.url && via.name !== "" ? [...via.path, via.name] : [];
+    const path = via && samePage(via.url, view.url) && via.name !== "" ? [...via.path, via.name] : [];
     // R119: the entries of the app's own lists are items to open (itemLists), not features to press one by one
     const entries = itemRefs(view);
     for (const l of findItemLists(view, this.appOrigin)) if (!this.lists.some((x) => x.heading.toLowerCase() === l.heading.toLowerCase() && x.url === l.url)) this.lists.push(l);
@@ -378,6 +381,10 @@ export class FeatureList {
   /** The features not yet visited, in the order they were found. */
   pending(): Feature[] {
     return this.items.filter((f) => !this.done.has(f.name.toLowerCase() + "|" + f.role));
+  }
+  /** D108g: every feature seen so far, visited or not (the start view of a page is the ones with no path). */
+  all(): readonly Feature[] {
+    return this.items;
   }
   markDone(f: Feature): void {
     this.done.add(f.name.toLowerCase() + "|" + f.role);

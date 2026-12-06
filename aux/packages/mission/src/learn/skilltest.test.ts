@@ -130,6 +130,79 @@ test("end state: a switch that never shows ON is not working; one that shows ON 
   assert.match(store.files.get(id)!, /Test run: working/);
 });
 
+/** After a load the controls come in one by one over the first four looks; a click made before that does nothing. */
+class LoadingPane extends SwitchPane {
+  looks = 0;
+  override async view(): Promise<PaneView> {
+    this.looks++;
+    const v = await super.view();
+    const more = ["Part A", "Part B", "Part C", "Part D"].slice(0, Math.min(this.looks, 4));
+    return { ...v, refs: [...v.refs, ...more.map((name, i): PaneRef => ({ ref: `p${i + 1}`, role: "button", name }))] };
+  }
+  override async exec(p: string, a: ExecAction): Promise<ExecResult> {
+    if (a.kind === "navigate") {
+      this.looks = 0;
+      this.open = false;
+    }
+    if (a.kind === "click" && this.looks < 4) return { ok: true };
+    return super.exec(p, a);
+  }
+}
+
+test("the test run waits for the freshly loaded page to be ready before its first step", async () => {
+  const store = new MemStore();
+  const pane = new LoadingPane();
+  const svc = new LearnService({ panes: pane, store, ...settle });
+  const { id } = await saveData(store, "turn x on", [click1("PANEL"), click1("X: OFF")]);
+  const t = await svc.verify(id, "p1");
+  assert.equal(t.status, "working", t.reason);
+});
+
+/** A load shows a first-visit card that swallows every click until Escape is pressed. */
+class FirstVisitPane extends SwitchPane {
+  card = false;
+  readonly hasCard: boolean;
+  constructor(hasCard: boolean) {
+    super();
+    this.hasCard = hasCard;
+  }
+  override async view(): Promise<PaneView> {
+    const v = await super.view();
+    if (!this.card) return v;
+    const buttons = ["SKIP · ESC", "Don't show this again"].map((name, i): PaneRef => ({ ref: `c${i + 1}`, role: "button", name }));
+    return { ...v, refs: [...v.refs, ...buttons] };
+  }
+  override async exec(p: string, a: ExecAction): Promise<ExecResult> {
+    if (a.kind === "navigate") {
+      this.card = this.hasCard;
+      this.open = false;
+      this.on = false;
+    }
+    if (this.card && a.kind === "key" && a.key === "Escape") this.card = false;
+    if (this.card && a.kind === "click") {
+      this.actions.push(a);
+      return { ok: true };
+    }
+    return super.exec(p, a);
+  }
+}
+
+test("the test run closes a first-visit card with Escape before its first step, and sends no key without one", async () => {
+  const run = async (hasCard: boolean) => {
+    const store = new MemStore();
+    const pane = new FirstVisitPane(hasCard);
+    const svc = new LearnService({ panes: pane, store, ...settle });
+    const { id } = await saveData(store, "turn x on", [click1("PANEL"), click1("X: OFF")]);
+    return { t: await svc.verify(id, "p1"), kinds: pane.actions.map((a) => a.kind) };
+  };
+  const card = await run(true);
+  assert.equal(card.t.status, "working", card.t.reason);
+  assert.ok(card.kinds.indexOf("key") >= 0 && card.kinds.indexOf("key") < card.kinds.indexOf("click"), card.kinds.join(", "));
+  const plain = await run(false);
+  assert.equal(plain.t.status, "working", plain.t.reason);
+  assert.ok(!plain.kinds.includes("key"), plain.kinds.join(", "));
+});
+
 test("a run that is stopped (aborted signal, tiny limit) is not working, and verify never throws", async () => {
   const a = await recordCloudLayer();
   const ac = new AbortController();

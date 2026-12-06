@@ -265,3 +265,14 @@ test("R115: the same objective is the same words, or the same done-check, in the
   assert.equal(sameObjective(a, { objective: "Show orders", check: { kind: "text", text: "Order history" } }), false);
   assert.equal(sameObjective(a, { objective: "Open the Layers tab" }), false);
 });
+
+test("D108g: a goal with a start address saves the skill with it, not the page the app was on at the last save or drop", async () => {
+  const t = await setup();
+  t.app.url = `${ORIGIN}/app?panel=layers`;
+  await t.svc.drop(t.sid);
+  await t.surface.act({ kind: "click", text: "Orders" });
+  const goal = { objective: "List orders", check: { kind: "text" as const, text: "Order list" }, start: `${ORIGIN}/app` };
+  await t.svc.cut(t.sid, "List orders", goal);
+  const [saved] = await t.svc.listWithData();
+  assert.equal(saved!.data.start_url, `${ORIGIN}/app`);
+});

@@ -228,14 +228,26 @@ try {
   sessionId = (await service.start({ name: "Explore the app", pane_id: paneId })).id; // a session needs a name (cleanName refuses "")
 
   // the objective pass: the same save path as the explore session (an objective found again updates its skill)
+  // where the time goes (measure only): how often and how long each kind of call to the page took, so the rest is waiting inside Kheira's pass
+  const prof = {};
+  const timed = (key, fn) => async (...a) => {
+    const t = Date.now();
+    try {
+      return await fn(...a);
+    } finally {
+      const p = (prof[key] ??= { n: 0, ms: 0 });
+      p.n++;
+      p.ms += Date.now() - t;
+    }
+  };
   const objectives = {
-    look,
-    act,
-    save: async (name, goal) => {
+    look: timed("look", look),
+    act: async (a) => timed(`act:${a.kind}`, act)(a),
+    save: timed("save", async (name, goal) => {
       const r = await service.cut(sessionId, name, goal);
       return { name: r.skill.name, updated: r.updated === true };
-    },
-    drop: () => service.drop(sessionId),
+    }),
+    drop: timed("drop", () => service.drop(sessionId)),
   };
   // D108h: the same tool client and read capture the live explore session uses (wireExploreReach in wire_learn.ts): the app's own tools
   // through the page with no sign-in, and the data calls seen while exploring as read operations
@@ -258,7 +270,8 @@ try {
   log(`exploring for ${opts.minutes} min`);
   const t0 = Date.now();
   const res = await exploreObjectives({ seed, features, surface: objectives, limitMs, now: Date.now });
-  log(`explore pass ended after ${Math.round((Date.now() - t0) / 1000)} s: saved ${res.saved.length}, skipped ${res.skipped.length}, time up ${res.timeUp}`);
+  log(`explore pass ended after ${Math.round((Date.now() - t0) / 1000)} s: saved ${res.saved.length}, skipped ${res.skipped.length}, features tried ${res.tried}, still waiting ${res.untried}, time up ${res.timeUp}`);
+  log(`time in the page, by call: ${Object.entries(prof).map(([k, v]) => `${k} ${v.n}x ${Math.round(v.ms / 1000)}s`).join("; ")} (of ${Math.round((Date.now() - t0) / 1000)} s; the rest is Kheira waiting for the page to settle)`);
   await service.stop(sessionId, false).catch(() => undefined);
   await capture.stop().catch(() => undefined);
   // a browser that went away mid-run would give a score that looks real and is not: fail plainly instead
@@ -289,6 +302,7 @@ try {
   log(`saved skills: ${all.length}; one test run each`);
   tools.testing();
   let n = 0;
+  const testNotes = [];
   // a skill exploring saved through a read (not a tool, not the screen) counts as one
   const rows = all.map((s) => ({ id: s.info.id, data: s.data, skill: withReads([scorerSkill(s)], res.coverage ?? [])[0] }));
   // D108k: a skill whose first way is an app command or a kept read is not click-tested: it is called once, below
@@ -303,7 +317,8 @@ try {
       await startOver();
       await sleep(3000);
       const t = await service.verify(s.info.id, paneId, { limitMs: opts.testMs });
-      log(`test ${n}/${all.length} ${t.status}: ${s.info.name}`);
+      log(`test ${n}/${all.length} ${t.status}: ${s.info.name}${t.status === "working" ? "" : ` (${String(t.reason ?? "").slice(0, 200)})`}`);
+      testNotes.push({ skill: s.info.name, status: t.status, ...(t.status === "working" ? {} : { reason: String(t.reason ?? "").slice(0, 300), start: s.data?.start_url, steps: (s.data?.steps ?? []).map((x) => `${x.kind}:${x.target?.name ?? x.url ?? x.key ?? ""}`) }) });
     } catch (e) {
       log(`test ${n}/${all.length} not run: ${s.info.name} (${e?.message ?? e})`);
     }
@@ -327,7 +342,7 @@ try {
   score.via = via;
   const result = {
     ...score,
-    run: { url: opts.url, minutes: opts.minutes, commit: opts.commit ?? "", label: opts.label ?? "", seedItems: seed.items.length, saved: res.saved.length, updatedSkills: res.updated.length, skipped: res.skipped.length, settingsChanged, refusedActs: refused, timeUp: res.timeUp, message: res.message ?? "", coverage: res.coverage ?? [], toolCalls: toolLog, testToolCalls: tools.log.test, dataCallsSeen: liveCalls.length, keptReads: { kept: keptReads.kept.map((k) => k.name), total: keptReads.total, saveFailed: keptReads.saveFailed === true }, coverageVia: (res.coverage ?? []).reduce((m, c) => ((m[c.via ?? c.status] = (m[c.via ?? c.status] ?? 0) + 1), m), {}), notWired: ["the agent's free-roam turn"] },
+    run: { url: opts.url, minutes: opts.minutes, commit: opts.commit ?? "", label: opts.label ?? "", seedItems: seed.items.length, tried: res.tried, untried: res.untried, testNotes, timeInPage: prof, savedSteps: all.map((s) => ({ skill: s.info.name, start: s.data?.start_url, steps: (s.data?.steps ?? []).map((x) => `${x.kind}:${x.target?.name ?? x.url ?? x.key ?? ""}`) })), saved: res.saved.length, updatedSkills: res.updated.length, skipped: res.skipped.length, settingsChanged, refusedActs: refused, timeUp: res.timeUp, message: res.message ?? "", coverage: res.coverage ?? [], toolCalls: toolLog, testToolCalls: tools.log.test, dataCallsSeen: liveCalls.length, keptReads: { kept: keptReads.kept.map((k) => k.name), total: keptReads.total, saveFailed: keptReads.saveFailed === true }, coverageVia: (res.coverage ?? []).reduce((m, c) => ((m[c.via ?? c.status] = (m[c.via ?? c.status] ?? 0) + 1), m), {}), notWired: ["the agent's free-roam turn"] },
   };
   writeFileSync(join(opts.out, "result.json"), `${JSON.stringify(result, null, 1)}\n`);
   log(score.line);

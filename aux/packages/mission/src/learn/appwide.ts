@@ -62,6 +62,43 @@ export function appWideKind(f: { name: string; group?: string }): AppWideKind | 
   return null;
 }
 
+/**
+ * D108g: is this app chrome (how the app looks, reads or is reached) rather than something the app does? Language, layout, docking, panel size,
+ * theme and units (appWideKind), and attribution, help, about, sign-in or keys, share links. Exploring tries what the app does first and chrome
+ * last, so a short run spends its time on the real features. A control behind a chrome panel (its path starts there) is chrome too.
+ */
+const CHROME_NAME = [
+  /^(?:the\s+)?(?:themes?|units?|layout|appearance|size)$/i,
+  /\b(?:panel|sidebar|window|screen) size\b|\bdock(?:ing|ed)?\b/i,
+  /\b(?:attributions?|copyright|acknowledg(?:e)?ments?)\b/i,
+  /\b(?:help|tutorials?|tours?|welcome|feedback|support|privacy|terms|cookies?|licen[cs]es?|keyboard shortcuts?|shortcuts?)\b/i,
+  /\b(?:sign[\s-]?in|sign[\s-]?up|sign[\s-]?out|log[\s-]?in|log[\s-]?out|login|logout|oauth|keys|api[\s-]?key|access (?:key|tokens?))\b/i,
+  // closing, skipping or putting off a popup does nothing in the app
+  /^(?:close|collapse|dismiss|hide)\b(?!\s+(?:approach|call|pass))|^(?:skip|don[’']?t show|not now|maybe later|got it)\b|^(?:back|next|previous|ok|okay|cancel|done|tour)$/i,
+  // "share" only as the thing done ("Share view", "Share link"), never inside a feature's name ("Bike Share")
+  /^share\b|\bshare (?:links?|url|this)\b|\b(?:permalink|embed|short ?links?)\b|\bcopy (?:the )?(?:link|url|address)\b/i,
+  /^(?:my\s+)?account(?: settings)?$|^about\b/i,
+  /\blanguages?\b/i,
+];
+/** D108g: a button that puts a first-visit card away ("SKIP · ESC", "Don't show this again", "Not now"). */
+export const isPopupDismiss = (name: string): boolean => /^\s*(?:skip\b|don[’']?t show|not now\b|maybe later\b|got it\b|dismiss\b)/i.test(name);
+
+/**
+ * D108g: a button that makes or removes something ("NEW SCENE", "+ CAPTURE SHOT", "DEL"). An app may ask for a name or a yes in a browser box,
+ * which freezes the page until a person answers it, so exploring tries these after everything else: a freeze then costs nothing.
+ */
+export const mayRaiseBox = (name: string): boolean => /^\s*\+?\s*(?:new\s|create\b|capture\b|update\b|del\b)/i.test(name) && switchBase(name.trim()) === null;
+
+export function isChrome(f: { name: string; group?: string; path?: readonly string[] }): boolean {
+  if (appWideKind(f) !== null) return true;
+  const name = f.name.replace(/\s+/g, " ").trim();
+  // a layer switch ("Weather: OFF") is the app's own feature, whatever it is called
+  if (switchBase(name) !== null) return false;
+  if (CHROME_NAME.some((re) => re.test(name))) return true;
+  const first = f.path?.[0];
+  return first !== undefined && first !== name && isChrome({ name: first });
+}
+
 type RefLike = { name: string; role: string; heading?: string; checked?: boolean | "mixed"; pressed?: boolean; expanded?: boolean; selected?: boolean };
 
 /** How a press is put back, worked out BEFORE it is made; or why it is better not to press it. */
