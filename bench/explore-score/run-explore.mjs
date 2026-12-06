@@ -15,7 +15,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { clearSiteStorage, wireBenchTools, exploreScoreLine, viaCounts, keptReadProposer, withReads, fileSkillStore, findBrowser, parseArgs, readSiteStorage, resetSiteStorage, resolveBrowserWs, scorerSkill, storageChanges, untilAnswers, wsCdpStream } from "./explore-lib.mjs";
+import { fileExplorePort, knownFromSkills, pressesOnCovered, clearSiteStorage, wireBenchTools, exploreScoreLine, viaCounts, keptReadProposer, withReads, fileSkillStore, findBrowser, parseArgs, readSiteStorage, resetSiteStorage, resolveBrowserWs, scorerSkill, storageChanges, untilAnswers, wsCdpStream } from "./explore-lib.mjs";
 import { scoreSkills } from "./score-lib.mjs";
 import { judgedByCall, commandOf, testCommands } from "./command-skill.mjs";
 import { agentNeedsKeyMessage, resolveAgentKey, scrub } from "./agent-lib.mjs";
@@ -28,6 +28,10 @@ const imp = (rel) => import(pathToFileURL(join(auxRoot, rel)).href);
 const log = (m) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+if (opts.agent && opts.runs > 1) {
+  console.log("EXPLORE_SCORE failed: --runs 2 is for the run without --agent (the node's own exploring chat keeps the explore skill itself)");
+  process.exit(2);
+}
 // D108f: --agent needs a model key. Refuse first, before any browser or network, and keep the key out of every line printed from here on.
 let agentKey = "";
 if (opts.agent) {
@@ -67,6 +71,7 @@ const { toolClient, runToolWay } = await imp("mission/src/learn/tool_way.ts");
 const { collectSeed } = await imp("mission/src/learn/seed.ts");
 const { exploreObjectives } = await imp("mission/src/learn/objective.ts");
 const { FeatureList, agentEvents, exploreCheck } = await imp("mission/src/learn/explore.ts");
+const { ExplorePlan, loadExplore, saveRun, appBuild, continuedFrom, continuedLine, itemKey } = await imp("mission/src/learn/explore_skill.ts");
 const { LearnService } = await imp("mission/src/learn/service.ts");
 const { learnPanePort, wireExploreReach, keepExploredReads } = await imp("aux-node/src/wire_learn.ts");
 
@@ -214,139 +219,174 @@ try {
     const agentScore = scoreSkills(ar.skills, answerKey);
     const agentResult = {
       ...agentScore,
-      run: { url: opts.url, minutes: opts.minutes, commit: opts.commit ?? "", label: opts.label ?? "", mode: "agent", settingsChanged: changed, agent: ar.agent, closing: ar.closing, notWired: ["the owner's own typed words (the bench asks the plain \"explore the app for N minutes\")"] },
+      run: { url: opts.url, minutes: opts.minutes, commit: opts.commit ?? "", label: opts.label ?? "", mode: "agent", tried: ar.tried, untried: ar.untried, settingsChanged: changed, agent: ar.agent, closing: ar.closing, notWired: ["the owner's own typed words (the bench asks the plain \"explore the app for N minutes\")"] },
     };
     writeFileSync(join(opts.out, "result.json"), `${JSON.stringify(agentResult, null, 1)}\n`);
     log(agentScore.line);
-    console.log(exploreScoreLine(agentScore));
+    console.log(exploreScoreLine({ ...agentScore, tried: ar.tried }));
     console.log(`EXPLORE_TOKENS used=${tok.total} cap=${tok.cap} capHit=${tok.capHit}`);
     await finish(0);
   }
 
-  const seed = await collectSeed(cdpSeedProbe(page, origin), { now: Date.now });
-  log(`seed list: ${seed.items.length} items`);
-  sessionId = (await service.start({ name: "Explore the app", pane_id: paneId })).id; // a session needs a name (cleanName refuses "")
+  // D110a: --runs N runs the exploring pass N times on this copy, keeping the explore skill between the runs (a file-backed port in --out)
+  const multi = opts.runs > 1;
+  const xport = fileExplorePort(join(opts.out, "explore"));
+  const known = new Map();
+  const appId = { name: lastTitle || "app", origin };
+  const runOnce = async (run) => {
+    const loaded = multi ? await loadExplore(xport, appId, new Date().toISOString()) : undefined;
+    const seed = await collectSeed(cdpSeedProbe(page, origin), { now: Date.now });
+    log(`seed list: ${seed.items.length} items`);
+    sessionId = (await service.start({ name: "Explore the app", pane_id: paneId })).id; // a session needs a name (cleanName refuses "")
 
-  // the objective pass: the same save path as the explore session (an objective found again updates its skill)
-  // where the time goes (measure only): how often and how long each kind of call to the page took, so the rest is waiting inside Kheira's pass
-  const prof = {};
-  const timed = (key, fn) => async (...a) => {
-    const t = Date.now();
-    try {
-      return await fn(...a);
-    } finally {
-      const p = (prof[key] ??= { n: 0, ms: 0 });
-      p.n++;
-      p.ms += Date.now() - t;
+    // the objective pass: the same save path as the explore session (an objective found again updates its skill)
+    // where the time goes (measure only): how often and how long each kind of call to the page took, so the rest is waiting inside Kheira's pass
+    const prof = {};
+    const timed = (key, fn) => async (...a) => {
+      const t = Date.now();
+      try {
+        return await fn(...a);
+      } finally {
+        const p = (prof[key] ??= { n: 0, ms: 0 });
+        p.n++;
+        p.ms += Date.now() - t;
+      }
+    };
+    const objectives = {
+      look: timed("look", look),
+      act: async (a) => timed(`act:${a.kind}`, act)(a),
+      save: timed("save", async (name, goal) => {
+        const r = await service.cut(sessionId, name, goal);
+        return { name: r.skill.name, updated: r.updated === true };
+      }),
+      drop: timed("drop", () => service.drop(sessionId)),
+    };
+    // D108h: the same tool client and read capture the live explore session uses (wireExploreReach in wire_learn.ts): the app's own tools
+    // through the page with no sign-in, and the data calls seen while exploring as read operations
+    const liveCalls = [];
+    const capture = new NetCapture(page, { origin, now: Date.now, onCall: (c) => liveCalls.push(c) });
+    await capture.start().catch((e) => log(`could not listen to the app's data calls (${String(e?.message ?? e).split("\n")[0]})`));
+    // the live node's tool client for a pane (the page's own fetch, no sign-in), for exploring and, through setTools, for the test runs
+    // D108k: the one call that tests a command skill gets the test run's time, not the 6 s of a look-up while exploring
+    let callTimeout;
+    const tools = wireBenchTools(service, () => toolClient(origin, cdpToolFetch(page, origin), callTimeout ? { timeoutMs: callTimeout } : {}));
+    wireExploreReach(objectives, {
+      app: { name: lastTitle || "app", origin },
+      sessionId,
+      toolClient: tools.client,
+      seed: () => seed,
+      page,
+      live: () => ({ calls: liveCalls, steps: [] }),
+    });
+    const limitMs = Math.round(opts.minutes * 60_000);
+    log(`exploring for ${opts.minutes} min`);
+    const t0 = Date.now();
+    const plan = multi ? new ExplorePlan(loaded.journal, loaded.method, { build: appBuild(seed), now: Date.now(), known: new Map(known) }) : undefined;
+    const res = await exploreObjectives({ seed, features, surface: objectives, limitMs, now: Date.now, ...(plan ? { plan } : {}) });
+    log(`explore pass ended after ${Math.round((Date.now() - t0) / 1000)} s: saved ${res.saved.length}, skipped ${res.skipped.length}, features tried ${res.tried}, still waiting ${res.untried}, time up ${res.timeUp}`);
+    log(`time in the page, by call: ${Object.entries(prof).map(([k, v]) => `${k} ${v.n}x ${Math.round(v.ms / 1000)}s`).join("; ")} (of ${Math.round((Date.now() - t0) / 1000)} s; the rest is Kheira waiting for the page to settle)`);
+    await service.stop(sessionId, false).catch(() => undefined);
+    await capture.stop().catch(() => undefined);
+    // a browser that went away mid-run would give a score that looks real and is not: fail plainly instead
+    await page.send("Runtime.evaluate", { expression: "1" }).catch((e) => {
+      throw new Error(`the browser stopped answering while exploring, so there is no score (${String(e?.message ?? e).split("\n")[0]})`);
+    });
+    const toolLog = tools.log.explore;
+    log(`app tool calls: ${toolLog.length}${toolLog.length ? ` (${[...new Set(toolLog.map((x) => x.split(": ")[1]))].slice(0, 6).join("; ")})` : ""}; data calls seen: ${liveCalls.length}`);
+    // D108h: the reads seen while exploring are KEPT, by the same step the live session runs at its end (keepExploredReads): each is checked
+    // once in the page and the working ones are saved as the app's driver skill. The bench has no change check, so it adopts them into --out.
+    const opsDir = join(opts.out, "ops-skills");
+    let keptReads = { kept: [], total: 0 };
+    if (liveCalls.length > 0) {
+      try {
+        keptReads = await keepExploredReads({ sessionId, paneId, app: { name: lastTitle || "app", origin }, calls: liveCalls, steps: [], page: () => page, skillsDir: opsDir, propose: keptReadProposer(opsDir), paceMs: 200 });
+      } catch (e) {
+        log(`could not keep the data calls as read operations (${String(e?.message ?? e).split("\n")[0]})`);
+      }
     }
-  };
-  const objectives = {
-    look: timed("look", look),
-    act: async (a) => timed(`act:${a.kind}`, act)(a),
-    save: timed("save", async (name, goal) => {
-      const r = await service.cut(sessionId, name, goal);
-      return { name: r.skill.name, updated: r.updated === true };
-    }),
-    drop: timed("drop", () => service.drop(sessionId)),
-  };
-  // D108h: the same tool client and read capture the live explore session uses (wireExploreReach in wire_learn.ts): the app's own tools
-  // through the page with no sign-in, and the data calls seen while exploring as read operations
-  const liveCalls = [];
-  const capture = new NetCapture(page, { origin, now: Date.now, onCall: (c) => liveCalls.push(c) });
-  await capture.start().catch((e) => log(`could not listen to the app's data calls (${String(e?.message ?? e).split("\n")[0]})`));
-  // the live node's tool client for a pane (the page's own fetch, no sign-in), for exploring and, through setTools, for the test runs
-  // D108k: the one call that tests a command skill gets the test run's time, not the 6 s of a look-up while exploring
-  let callTimeout;
-  const tools = wireBenchTools(service, () => toolClient(origin, cdpToolFetch(page, origin), callTimeout ? { timeoutMs: callTimeout } : {}));
-  wireExploreReach(objectives, {
-    app: { name: lastTitle || "app", origin },
-    sessionId,
-    toolClient: tools.client,
-    seed: () => seed,
-    page,
-    live: () => ({ calls: liveCalls, steps: [] }),
-  });
-  const limitMs = Math.round(opts.minutes * 60_000);
-  log(`exploring for ${opts.minutes} min`);
-  const t0 = Date.now();
-  const res = await exploreObjectives({ seed, features, surface: objectives, limitMs, now: Date.now });
-  log(`explore pass ended after ${Math.round((Date.now() - t0) / 1000)} s: saved ${res.saved.length}, skipped ${res.skipped.length}, features tried ${res.tried}, still waiting ${res.untried}, time up ${res.timeUp}`);
-  log(`time in the page, by call: ${Object.entries(prof).map(([k, v]) => `${k} ${v.n}x ${Math.round(v.ms / 1000)}s`).join("; ")} (of ${Math.round((Date.now() - t0) / 1000)} s; the rest is Kheira waiting for the page to settle)`);
-  await service.stop(sessionId, false).catch(() => undefined);
-  await capture.stop().catch(() => undefined);
-  // a browser that went away mid-run would give a score that looks real and is not: fail plainly instead
-  await page.send("Runtime.evaluate", { expression: "1" }).catch((e) => {
-    throw new Error(`the browser stopped answering while exploring, so there is no score (${String(e?.message ?? e).split("\n")[0]})`);
-  });
-  const toolLog = tools.log.explore;
-  log(`app tool calls: ${toolLog.length}${toolLog.length ? ` (${[...new Set(toolLog.map((x) => x.split(": ")[1]))].slice(0, 6).join("; ")})` : ""}; data calls seen: ${liveCalls.length}`);
-  // D108h: the reads seen while exploring are KEPT, by the same step the live session runs at its end (keepExploredReads): each is checked
-  // once in the page and the working ones are saved as the app's driver skill. The bench has no change check, so it adopts them into --out.
-  const opsDir = join(opts.out, "ops-skills");
-  let keptReads = { kept: [], total: 0 };
-  if (liveCalls.length > 0) {
-    try {
-      keptReads = await keepExploredReads({ sessionId, paneId, app: { name: lastTitle || "app", origin }, calls: liveCalls, steps: [], page: () => page, skillsDir: opsDir, propose: keptReadProposer(opsDir), paceMs: 200 });
-    } catch (e) {
-      log(`could not keep the data calls as read operations (${String(e?.message ?? e).split("\n")[0]})`);
-    }
-  }
-  log(`read operations kept: ${keptReads.kept.length} of ${keptReads.total}${keptReads.kept.length ? ` (${keptReads.kept.slice(0, 8).map((k) => k.title).join("; ")})` : ""}${keptReads.saveFailed ? "; saving them did not work" : ""}`);
-  // D108e: what exploring changed in the app's saved settings is a finding (names only)
-  const afterStore = await readSiteStorage(siteCdp, origin).catch(() => undefined);
-  const settingsChanged = baseline && afterStore ? storageChanges(baseline, afterStore) : [];
-  log(settingsChanged.length > 0 ? `FINDING: exploring changed the app's saved settings: ${settingsChanged.join(", ")}` : "exploring left the app's saved settings as they were");
+    log(`read operations kept: ${keptReads.kept.length} of ${keptReads.total}${keptReads.kept.length ? ` (${keptReads.kept.slice(0, 8).map((k) => k.title).join("; ")})` : ""}${keptReads.saveFailed ? "; saving them did not work" : ""}`);
+    // D108e: what exploring changed in the app's saved settings is a finding (names only)
+    const afterStore = await readSiteStorage(siteCdp, origin).catch(() => undefined);
+    const settingsChanged = baseline && afterStore ? storageChanges(baseline, afterStore) : [];
+    log(settingsChanged.length > 0 ? `FINDING: exploring changed the app's saved settings: ${settingsChanged.join(", ")}` : "exploring left the app's saved settings as they were");
 
-  // one test run per saved skill
-  const all = await service.listWithData();
-  log(`saved skills: ${all.length}; one test run each`);
-  tools.testing();
-  let n = 0;
-  const testNotes = [];
-  // a skill exploring saved through a read (not a tool, not the screen) counts as one
-  const rows = all.map((s) => ({ id: s.info.id, data: s.data, skill: withReads([scorerSkill(s)], res.coverage ?? [])[0] }));
-  // D108k: a skill whose first way is an app command or a kept read is not click-tested: it is called once, below
-  const byCall = new Set(rows.filter((r) => judgedByCall({ ...r.skill, command: commandOf(r.data, seed, { skillName: r.skill.name, coverage: res.coverage ?? [] }) })).map((r) => r.id));
-  for (const s of all) {
-    n++;
-    if (byCall.has(s.info.id)) continue;
-    try {
-      // D108e: the app's saved settings as they were before exploring, and the app's start address
-      await startOver().catch(() => undefined);
-      await resetSiteStorage(siteCdp, origin, startCopy);
+    // one test run per saved skill
+    const all = await service.listWithData();
+    log(`saved skills: ${all.length}; one test run each`);
+    tools.testing();
+    let n = 0;
+    const testNotes = [];
+    // a skill exploring saved through a read (not a tool, not the screen) counts as one
+    const rows = all.map((s) => ({ id: s.info.id, data: s.data, skill: withReads([scorerSkill(s)], res.coverage ?? [])[0] }));
+    // D108k: a skill whose first way is an app command or a kept read is not click-tested: it is called once, below
+    const byCall = new Set(rows.filter((r) => judgedByCall({ ...r.skill, command: commandOf(r.data, seed, { skillName: r.skill.name, coverage: res.coverage ?? [] }) })).map((r) => r.id));
+    for (const s of all) {
+      n++;
+      if (byCall.has(s.info.id)) continue;
+      try {
+        // D108e: the app's saved settings as they were before exploring, and the app's start address
+        await startOver().catch(() => undefined);
+        await resetSiteStorage(siteCdp, origin, startCopy);
+        await startOver();
+        await sleep(3000);
+        const t = await service.verify(s.info.id, paneId, { limitMs: opts.testMs });
+        log(`test ${n}/${all.length} ${t.status}: ${s.info.name}${t.status === "working" ? "" : ` (${String(t.reason ?? "").slice(0, 200)})`}`);
+        testNotes.push({ skill: s.info.name, status: t.status, ...(t.status === "working" ? {} : { reason: String(t.reason ?? "").slice(0, 300), start: s.data?.start_url, steps: (s.data?.steps ?? []).map((x) => `${x.kind}:${x.target?.name ?? x.url ?? x.key ?? ""}`) }) });
+      } catch (e) {
+        log(`test ${n}/${all.length} not run: ${s.info.name} (${e?.message ?? e})`);
+      }
+    }
+    const tested = new Map((await service.listWithData()).map((s) => [s.info.id, withReads([scorerSkill(s)], res.coverage ?? [])[0]]));
+    callTimeout = opts.testMs;
+    const final = await testCommands(rows.map((r) => ({ skill: tested.get(r.id) ?? r.skill, data: r.data })), {
+      seed,
+      coverage: res.coverage ?? [],
+      client: tools.client(),
+      runTool: runToolWay,
+      read: objectives.read,
+      // each call from the app's start page (a click test may have left it elsewhere)
+      before: () => startOver().then(() => sleep(3000)).catch(() => undefined),
+      log,
+    });
+    writeFileSync(join(opts.out, "skills.json"), `${JSON.stringify({ skills: final }, null, 1)}\n`);
+    const key = JSON.parse(readFileSync(join(here, "answer-key.json"), "utf8"));
+    const score = scoreSkills(final, key);
+    const via = viaCounts(final, keptReads.kept);
+    score.via = via;
+    // D110a: the explore skill keeps this run (journal, method review), and the next run reads it back
+    let continued;
+    if (multi) {
+      const tests = final.map((x) => ({ title: x.name, status: x.test?.status ?? "untested", words: String(x.test?.reason ?? "") }));
+      const saved = await saveRun(xport, appId, loaded, { trail: res.trail ?? [], tests, build: appBuild(seed), nowIso: new Date().toISOString() });
+      continued = continuedLine(continuedFrom(plan, res.trail ?? [], saved), appId.name);
+      for (const [k, v] of knownFromSkills(final, itemKey)) known.set(k, v);
+      log(continued);
+    }
+    const result = {
+      ...score,
+      run: { url: opts.url, minutes: opts.minutes, commit: opts.commit ?? "", label: opts.label ?? "", ...(multi ? { runNumber: run, continued, pressesOnCovered: pressesOnCovered(res.trail) } : {}), seedItems: seed.items.length, tried: res.tried, untried: res.untried, testNotes, timeInPage: prof, savedSteps: all.map((s) => ({ skill: s.info.name, start: s.data?.start_url, steps: (s.data?.steps ?? []).map((x) => `${x.kind}:${x.target?.name ?? x.url ?? x.key ?? ""}`) })), saved: res.saved.length, updatedSkills: res.updated.length, skipped: res.skipped.length, settingsChanged, refusedActs: refused, timeUp: res.timeUp, message: res.message ?? "", coverage: res.coverage ?? [], toolCalls: toolLog, testToolCalls: tools.log.test, dataCallsSeen: liveCalls.length, keptReads: { kept: keptReads.kept.map((k) => k.name), total: keptReads.total, saveFailed: keptReads.saveFailed === true }, coverageVia: (res.coverage ?? []).reduce((m, c) => ((m[c.via ?? c.status] = (m[c.via ?? c.status] ?? 0) + 1), m), {}), notWired: ["the agent's free-roam turn"] },
+    };
+    log(score.line);
+    const printed = exploreScoreLine({ ...score, tried: res.tried, ...(multi ? { run, pressesOnCovered: pressesOnCovered(res.trail), continued } : {}) });
+    console.log(printed);
+    return result;
+  };
+  let last;
+  const allRuns = [];
+  for (let run = 1; run <= opts.runs; run++) {
+    if (run > 1) {
+      // the same copy of the app again: its saved settings cleared (as for run 1), the app opened afresh; the explore skill and the saved skills stay
+      log(`run ${run} of ${opts.runs}: the app's saved settings cleared again; the explore skill and the saved skills are kept`);
+      await clearSiteStorage(siteCdp, origin);
       await startOver();
-      await sleep(3000);
-      const t = await service.verify(s.info.id, paneId, { limitMs: opts.testMs });
-      log(`test ${n}/${all.length} ${t.status}: ${s.info.name}${t.status === "working" ? "" : ` (${String(t.reason ?? "").slice(0, 200)})`}`);
-      testNotes.push({ skill: s.info.name, status: t.status, ...(t.status === "working" ? {} : { reason: String(t.reason ?? "").slice(0, 300), start: s.data?.start_url, steps: (s.data?.steps ?? []).map((x) => `${x.kind}:${x.target?.name ?? x.url ?? x.key ?? ""}`) }) });
-    } catch (e) {
-      log(`test ${n}/${all.length} not run: ${s.info.name} (${e?.message ?? e})`);
+      await sleep(8000);
+      await untilAnswers(look, { tries: 6, waitMs: 5000, onRetry: (i, e) => log(`the page is not answering yet (${String(e?.message ?? e).split("\n")[0]}); trying again`) });
     }
+    last = await runOnce(run);
+    allRuns.push(last);
   }
-  const tested = new Map((await service.listWithData()).map((s) => [s.info.id, withReads([scorerSkill(s)], res.coverage ?? [])[0]]));
-  callTimeout = opts.testMs;
-  const final = await testCommands(rows.map((r) => ({ skill: tested.get(r.id) ?? r.skill, data: r.data })), {
-    seed,
-    coverage: res.coverage ?? [],
-    client: tools.client(),
-    runTool: runToolWay,
-    read: objectives.read,
-    // each call from the app's start page (a click test may have left it elsewhere)
-    before: () => startOver().then(() => sleep(3000)).catch(() => undefined),
-    log,
-  });
-  writeFileSync(join(opts.out, "skills.json"), `${JSON.stringify({ skills: final }, null, 1)}\n`);
-  const key = JSON.parse(readFileSync(join(here, "answer-key.json"), "utf8"));
-  const score = scoreSkills(final, key);
-  const via = viaCounts(final, keptReads.kept);
-  score.via = via;
-  const result = {
-    ...score,
-    run: { url: opts.url, minutes: opts.minutes, commit: opts.commit ?? "", label: opts.label ?? "", seedItems: seed.items.length, tried: res.tried, untried: res.untried, testNotes, timeInPage: prof, savedSteps: all.map((s) => ({ skill: s.info.name, start: s.data?.start_url, steps: (s.data?.steps ?? []).map((x) => `${x.kind}:${x.target?.name ?? x.url ?? x.key ?? ""}`) })), saved: res.saved.length, updatedSkills: res.updated.length, skipped: res.skipped.length, settingsChanged, refusedActs: refused, timeUp: res.timeUp, message: res.message ?? "", coverage: res.coverage ?? [], toolCalls: toolLog, testToolCalls: tools.log.test, dataCallsSeen: liveCalls.length, keptReads: { kept: keptReads.kept.map((k) => k.name), total: keptReads.total, saveFailed: keptReads.saveFailed === true }, coverageVia: (res.coverage ?? []).reduce((m, c) => ((m[c.via ?? c.status] = (m[c.via ?? c.status] ?? 0) + 1), m), {}), notWired: ["the agent's free-roam turn"] },
-  };
-  writeFileSync(join(opts.out, "result.json"), `${JSON.stringify(result, null, 1)}\n`);
-  log(score.line);
-  console.log(exploreScoreLine(score));
+  if (multi) last = { ...last, runs: allRuns.map((r, i) => ({ run: i + 1, covers: r.covers, working: r.working, tried: r.run.tried, untried: r.run.untried, pressesOnCovered: r.run.pressesOnCovered, continued: r.run.continued, via: r.via, line: r.line })) };
+  writeFileSync(join(opts.out, "result.json"), `${JSON.stringify(last, null, 1)}\n`);
   await finish(0);
 } catch (e) {
   console.log(`EXPLORE_SCORE failed: ${String(e?.message ?? e).split("\n")[0]}`);

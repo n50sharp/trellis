@@ -1,15 +1,16 @@
 // D108b (Kheira v1.0.7): small pure helpers of the runner (arguments, browser lookup, file store, result shape). No browser, no network.
-import { existsSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { Duplex } from "node:stream";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 
 /**
  * --url ADDR --minutes N --out DIR [--connect http://HOST:PORT] [--chrome PATH] [--aux DIR] [--test-ms N] [--commit SHA] [--label TEXT]
+ * D110a: [--runs N] (1 to 3 exploring passes back to back)
  * D108f: [--agent] [--token-cap N] [--agent-model ID] [--agent-provider ID] [--agent-key-file PATH]
  */
 export function parseArgs(argv) {
-  const o = { minutes: 15, testMs: 30_000, agent: false, tokenCap: 400_000 };
+  const o = { minutes: 15, testMs: 30_000, agent: false, tokenCap: 400_000, runs: 1 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const v = argv[i + 1];
@@ -22,6 +23,7 @@ export function parseArgs(argv) {
     else if (a === "--test-ms" && v) (o.testMs = Number(v)), i++;
     else if (a === "--commit" && v) (o.commit = v), i++;
     else if (a === "--label" && v) (o.label = v), i++;
+    else if (a === "--runs" && v) (o.runs = Number(v)), i++;
     else if (a === "--agent") o.agent = true;
     else if (a === "--token-cap" && v) (o.tokenCap = Number(v)), i++;
     else if (a === "--agent-model" && v) (o.agentModel = v), i++;
@@ -34,6 +36,7 @@ export function parseArgs(argv) {
   if (!o.out) throw new Error("--out is required (a folder for the skills and the result)");
   if (o.connect !== undefined && !/^https?:\/\/[^\s/]+:\d+\/?$/.test(o.connect)) throw new Error("--connect must look like http://127.0.0.1:9333 (the debugging address of a running browser)");
   if (!(o.minutes > 0 && o.minutes <= 120)) throw new Error("--minutes must be between 0 and 120");
+  if (!(Number.isInteger(o.runs) && o.runs >= 1 && o.runs <= 3)) throw new Error("--runs must be a whole number from 1 to 3 (how many exploring passes run back to back on the same copy)");
   if (!(Number.isInteger(o.tokenCap) && o.tokenCap >= 1000 && o.tokenCap <= 5_000_000)) throw new Error("--token-cap must be a whole number from 1000 to 5000000 (the most model tokens the agent may use in one run)");
   if (o.agentBaseUrl !== undefined && !/^http:\/\/(127\.0\.0\.1|localhost):\d+(\/|$)/.test(o.agentBaseUrl)) throw new Error("--agent-base-url is for testing and must be on this machine (http://127.0.0.1:PORT/...): the model key goes to that address");
   return o;
@@ -184,7 +187,68 @@ export function wireBenchTools(service, makeClient) {
 /** the single status line the Ryzen script ends with */
 export function exploreScoreLine(r) {
   const v = r.via;
-  return `EXPLORE_SCORE covers=${r.covers} working=${r.working}${v ? ` via_tool=${v.tool} via_read=${v.read} via_screen=${v.screen} read_ops=${v.keptReads}` : ""}`;
+  const more = [
+    ...(r.run !== undefined ? [`run=${r.run}`] : []),
+    ...(r.tried !== undefined ? [`tried=${r.tried}`] : []),
+    ...(r.pressesOnCovered !== undefined ? [`pressesOnCovered=${r.pressesOnCovered}`] : []),
+    ...(r.continued ? [`continued=${String(r.continued).replace(/\s+/g, "_")}`] : []),
+  ];
+  return `EXPLORE_SCORE covers=${r.covers} working=${r.working}${v ? ` via_tool=${v.tool} via_read=${v.read} via_screen=${v.screen} read_ops=${v.keptReads}` : ""}${more.length ? ` ${more.join(" ")}` : ""}`;
+}
+
+/** D110a: presses spent on items the plan left alone as already covered (a second run must show 0). */
+export function pressesOnCovered(trail) {
+  return (trail ?? []).filter((t) => t.skipped === "covered").reduce((n, t) => n + (t.presses ?? 0), 0);
+}
+
+/** D110a: wraps a port's `sweep` so the exact `tried` / `untried` of every sweep result are summed (never estimated from a message). */
+export function wrapSweep(port) {
+  const totals = { tried: 0, untried: 0 };
+  if (!port || typeof port.sweep !== "function") return { port, totals };
+  const wrapped = Object.create(port);
+  wrapped.sweep = async (...a) => {
+    const r = await port.sweep(...a);
+    if (r && Number.isFinite(r.tried)) totals.tried += r.tried;
+    if (r && Number.isFinite(r.untried)) totals.untried += r.untried;
+    return r;
+  };
+  return { port: wrapped, totals };
+}
+
+/** D110a: the test status of saved skills by item key of their name (`itemKey` is the product's), for ExplorePlan's `known`. */
+export function knownFromSkills(skills, itemKey) {
+  const m = new Map();
+  for (const s of skills ?? []) m.set(itemKey(s.name), s.status === "working" || s.status === "not_working" ? s.status : "untested");
+  return m;
+}
+
+/** D110a: an ExploreSkillPort over plain files in `<dir>/<id>/...`; `patch` replaces text once and bumps the patch number of `version:`. */
+export function fileExplorePort(dir) {
+  const at = (id, rel = "SKILL.md") => join(dir, id, rel);
+  return {
+    async read(id, file = "SKILL.md") {
+      try {
+        return readFileSync(at(id, file), "utf8");
+      } catch {
+        return undefined;
+      }
+    },
+    async create(id, text) {
+      mkdirSync(join(dir, id), { recursive: true });
+      writeFileSync(at(id), text);
+    },
+    async patch(id, oldText, newText) {
+      const cur = readFileSync(at(id), "utf8");
+      const i = cur.indexOf(oldText);
+      if (i < 0) throw new Error(`the text to replace was not found in ${id}`);
+      const next = cur.slice(0, i) + newText + cur.slice(i + oldText.length);
+      writeFileSync(at(id), next.replace(/^(version:\s*)(\d+)\.(\d+)\.(\d+)/m, (_, k, a, b, c) => `${k}${a}.${b}.${Number(c) + 1}`));
+    },
+    async writeFile(id, rel, content) {
+      mkdirSync(dirname(at(id, rel)), { recursive: true });
+      writeFileSync(at(id, rel), content);
+    },
+  };
 }
 
 /**

@@ -1,6 +1,6 @@
 #!/bin/bash
 # D108b (Kheira v1.0.7): the part that runs inside Ryzen's WSL Ubuntu. Started by run-on-ryzen.sh; never run on the Linux box.
-#   remote-run.sh <sha> <minutes> [--agent <token cap> <model|default> <provider|default>]
+#   remote-run.sh <sha> <minutes> [--runs N] [--agent <token cap> <model|default> <provider|default>]
 # D108f: with --agent the model key arrives on stdin (one line), is kept in a shell variable and handed to the one node process that runs the
 # agent, as its environment only: never an argument, never a file, never printed.
 # Unpacks the God's Eye View copy and Kheira's aux/ + this bench from /mnt/d/kheira-ci/, installs both, serves the app on a fixed local
@@ -11,6 +11,10 @@ set -u
 SHA=${1:?sha}; MIN=${2:-15}
 AGENT_ARGS=()
 AGENT_KEY=""
+RUNS=1
+# D110a: --runs N (back to back exploring passes) comes right after the minutes; the rest of the arguments shift down
+if [ "${3:-}" = "--runs" ]; then RUNS=${4:-1}; shift 2; fi
+case $RUNS in 1|2|3) ;; *) echo "EXPLORE_SCORE failed: --runs must be 1, 2 or 3"; exit 3 ;; esac
 if [ "${3:-}" = "--agent" ]; then
   IFS= read -r -t 30 AGENT_KEY || true
   [ -n "$AGENT_KEY" ] || { echo "EXPLORE_SCORE failed: --agent: no model key arrived"; exit 3; }
@@ -79,7 +83,7 @@ else
   say "no Chrome found on the Windows side; using the browser inside WSL"
 fi
 
-EXPLORE_AGENT_KEY="$AGENT_KEY" node "$R/repo/bench/explore-score/run-explore.mjs" --url "http://127.0.0.1:$PORT/" --minutes "$MIN" --out "$OUT" --commit "$SHA" ${CONNECT:+--connect "$CONNECT"} "${AGENT_ARGS[@]}" 2>&1
+EXPLORE_AGENT_KEY="$AGENT_KEY" node "$R/repo/bench/explore-score/run-explore.mjs" --url "http://127.0.0.1:$PORT/" --minutes "$MIN" --out "$OUT" --commit "$SHA" --runs "$RUNS" ${CONNECT:+--connect "$CONNECT"} "${AGENT_ARGS[@]}" 2>&1
 rc=$?
 AGENT_KEY=""
 [ -n "$CONNECT" ] && stop_win_chrome

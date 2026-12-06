@@ -39,6 +39,10 @@ export interface ToolClientOptions {
   maxChars?: number;
   /** Arguments larger than this (as JSON) are refused (default 4 000). */
   maxArgsChars?: number;
+  /** D110a: how long THIS command may take (ms): what the exploring skill learned for it (twice the time it took, 6..30 s). Undefined: `timeoutMs`. */
+  timeoutFor?: (step: ToolStep) => number | undefined;
+  /** D110a: how long a call took and whether it answered, so exploring can learn the command's own timeout. */
+  onTime?: (step: ToolStep, ms: number, ok: boolean) => void;
 }
 
 const DEFAULTS = { timeoutMs: 6_000, maxChars: 12_000, maxArgsChars: 4_000 };
@@ -149,6 +153,8 @@ export function toolClient(origin: string, f: ToolFetch, o: ToolClientOptions = 
       if (Object.keys(step.args ?? {}).some((k) => PRIVATE.test(k))) return { ok: false, error: "an argument looks like a password or key, so I will not send it" };
       const url = sameSite(way.endpoint, origin);
       if (!url) return { ok: false, error: "that address is not on the app's own site" };
+      const limit = c.timeoutFor?.(step) ?? c.timeoutMs;
+      const t0 = Date.now();
       try {
         const done = await withTimeout(
           (async (): Promise<ToolCallResult> => {
@@ -179,9 +185,10 @@ export function toolClient(origin: string, f: ToolFetch, o: ToolClientOptions = 
             if (r.status < 200 || r.status >= 300) return { ok: false, error: r.status === 401 || r.status === 403 ? "the app wants a sign-in for this tool, and I send none" : `the app answered ${r.status}` };
             return parseToolAnswer(r.text, c.maxChars);
           })(),
-          c.timeoutMs,
+          limit,
         );
-        return done ?? { ok: false, error: `the app did not answer within ${Math.round(c.timeoutMs / 1000)} seconds` };
+        c.onTime?.(step, Date.now() - t0, done?.ok === true);
+        return done ?? { ok: false, error: `the app did not answer within ${Math.round(limit / 1000)} seconds` };
       } catch (e) {
         return { ok: false, error: `the call failed (${cut((e as Error)?.message ?? String(e), 80)})` };
       }

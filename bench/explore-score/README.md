@@ -50,6 +50,20 @@ which the bench gives; the agent's turns; Kheira's pass; one test run per skill)
 
 Everything above and below about "no model" is the run without `--agent`.
 
+## Two runs (D110a)
+
+`bash run-on-ryzen.sh --minutes 15 --runs 2 [--save]` (`run-explore.mjs --runs 2`; no `--agent`) runs Kheira's exploring pass twice on the same copy of the app, in one process,
+KEEPING the explore skill between the runs: a small file-backed skill store in `<out>/explore/<id>/` (SKILL.md, `references/journal.json`, the method ledger). Each run
+reads it first (`loadExplore`, an `ExplorePlan` built from the journal and the method), explores, runs the test runs, then saves itself (`saveRun`). The app's saved settings are
+cleared again before run 2; the skills run 1 saved stay in the store, so run 2's score is cumulative (covers after both runs). One `EXPLORE_SCORE` line per run:
+`... run=1 tried=N` and `... run=2 tried=N pressesOnCovered=0 continued=<the closing line, spaces as _>`. `--runs 1` (the default) runs and prints as before, plus `tried=`.
+
+What run 2 must show: `covers2 > covers1`, and `pressesOnCovered=0` (presses spent on items whose trail entry is `skipped: "covered"`, summed from the run's trail). The result file
+(`--save`) holds both runs under `runs[]`; the top level is the last run.
+
+`tried=` is the exact number of features pressed, taken from `exploreObjectives` (never estimated from a message). With `--agent` the bench wraps the node's explore session `sweep` and sums the
+`tried` / `untried` each sweep returns. The node's own exploring chat (`--agent`) now keeps the `explore-<app>` skill itself, so `--runs` is not combined with it.
+
 ## Not covered
 
 Without `--agent`, the agent's own free-roam turn (needs a model) and the app's own tool calls (`tool`, `read` of the objective pass) are not wired in this bench, so it measures the floor Kheira's own pass reaches on its own. The product never reads this folder; a test fails if anything under `aux/` names it.

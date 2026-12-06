@@ -1,6 +1,6 @@
 #!/bin/bash
 # D108b (Kheira v1.0.7): exploring score. Kheira explores a God's Eye View copy on Ryzen; the skills it saves are scored against the 44 abilities.
-#   run-on-ryzen.sh [--minutes N] [--gev DIR] [--save] [--dry-run] [--agent [--token-cap N] [--agent-model ID] [--agent-provider ID] [--agent-key-file F]]
+#   run-on-ryzen.sh [--minutes N] [--runs N] [--gev DIR] [--save] [--dry-run] [--agent [--token-cap N] [--agent-model ID] [--agent-provider ID] [--agent-key-file F]]
 # D108f: --agent also runs the agent's own exploring turn (a real model, costs tokens; default cap 400000 per run). The model key is looked up
 # on this box (EXPLORE_AGENT_KEY, --agent-key-file, NOUS_API_KEY, the demo folder's secrets/nous.key), goes to Ryzen on stdin for this run only
 # (never on a command line, in a file, in the results or in any log) and the run ends with: EXPLORE_TOKENS used=N cap=N capHit=false.
@@ -14,7 +14,7 @@ if ! grep -q heavy.slice /proc/self/cgroup && [ -z "${RT_CAPPED:-}" ] && systemd
   RT_CAPPED=1 exec systemd-run --user --scope -q --slice=heavy.slice -E RT_CAPPED=1 -- bash "$0" "$@"; fi
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
-MIN=15; GEV=/home/ngom/fleet-workspaces/gods-eye-view/src; SAVE=0; DRY=0
+MIN=15; RUNS=1; GEV=/home/ngom/fleet-workspaces/gods-eye-view/src; SAVE=0; DRY=0
 AGENT=0; CAP=400000; AMODEL=""; APROV=""; AKEYFILE=""
 while [ $# -gt 0 ]; do
   case $1 in
@@ -24,12 +24,15 @@ while [ $# -gt 0 ]; do
     --agent-provider) APROV=${2:?provider}; shift 2 ;;
     --agent-key-file) AKEYFILE=${2:?file}; shift 2 ;;
     --minutes) MIN=${2:?minutes}; shift 2 ;;
+    --runs) RUNS=${2:?runs}; shift 2 ;;
     --gev) GEV=${2:?dir}; shift 2 ;;
     --save) SAVE=1; shift ;;
     --dry-run) DRY=1; shift ;;
     *) echo "EXPLORE_SCORE failed: unknown argument $1"; exit 2 ;;
   esac
 done
+case $RUNS in 1|2|3) ;; *) echo "EXPLORE_SCORE failed: --runs must be 1, 2 or 3 (exploring passes back to back on the same copy)"; exit 2 ;; esac
+[ $AGENT = 1 ] && [ "$RUNS" != 1 ] && { echo "EXPLORE_SCORE failed: --runs is for the run without --agent"; exit 2; }
 # D108f: --agent needs a model key: refuse first (before anything is packed or copied), and never print it
 KEY=""
 if [ $AGENT = 1 ]; then
@@ -49,7 +52,7 @@ LIVE=$HOME/trellis-demo/ryzen-tests-live.log
 LOG=/tmp/explore-score-$SHA.log
 if [ $DRY = 1 ]; then
   echo "plan: pack $GEV (no .git, node_modules, .env*) and $REPO aux/ + bench/explore-score at $SHA"
-  echo "plan: scp both and remote-run.sh to ryzen:D:/kheira-ci/, run it in WSL for $MIN min, stream progress to $LIVE"
+  echo "plan: scp both and remote-run.sh to ryzen:D:/kheira-ci/, run it in WSL for $MIN min$([ "$RUNS" != 1 ] && echo " x $RUNS runs back to back"), stream progress to $LIVE"
   [ $AGENT = 1 ] && echo "plan: agent on: the agent's own exploring turn runs first, then Kheira's pass, then one test run per skill; model key found (from $KSRC, not shown), sent to Ryzen on stdin for this run only; token cap $CAP${AMODEL:+; model $AMODEL}${APROV:+; provider $APROV}"
   echo "EXPLORE_SCORE plan only (dry run)"; exit 0
 fi
@@ -82,14 +85,14 @@ if [ $AGENT = 1 ]; then
   # the key goes in on stdin (first line); the remote script reads it into a shell variable and hands it to the one node process that needs it
   printf '%s\n' "$KEY" | ssh -o BatchMode=yes ryzen "wsl -e bash /mnt/d/kheira-ci/explore-run-$SHA.sh $SHA $MIN --agent $CAP ${AMODEL:-default} ${APROV:-default}" 2>/dev/null | tr -d '\r' | EXPLORE_AGENT_KEY="$KEY" node "$HERE/agent-key.mjs" --scrub-stdin | tee $LOG | grep --line-buffered -E "^\[[0-9:]{8}\] |^EXPLORE_SCORE|^EXPLORE_TOKENS|INSTALL_FAILED|SERVER_FAILED|UNPACK_FAILED" | sed -u "s/^/[$SHA] /" >> $LIVE
 else
-ssh -o BatchMode=yes ryzen "wsl -e bash /mnt/d/kheira-ci/explore-run-$SHA.sh $SHA $MIN" 2>/dev/null | tr -d '\r' | tee $LOG | grep --line-buffered -E "^\[[0-9:]{8}\] |^EXPLORE_SCORE|INSTALL_FAILED|SERVER_FAILED|UNPACK_FAILED" | sed -u "s/^/[$SHA] /" >> $LIVE
+ssh -o BatchMode=yes ryzen "wsl -e bash /mnt/d/kheira-ci/explore-run-$SHA.sh $SHA $MIN --runs $RUNS" 2>/dev/null | tr -d '\r' | tee $LOG | grep --line-buffered -E "^\[[0-9:]{8}\] |^EXPLORE_SCORE|INSTALL_FAILED|SERVER_FAILED|UNPACK_FAILED" | sed -u "s/^/[$SHA] /" >> $LIVE
 fi
 KEY=""
 ssh -o BatchMode=yes ryzen "del D:\\kheira-ci\\explore-run-$SHA.sh" >/dev/null 2>&1
 RES=$(awk '/^EXPLORE_RESULT_BEGIN/{on=1;next} /^EXPLORE_RESULT_END/{on=0} on' $LOG)
 if [ -n "$RES" ]; then
   if [ $SAVE = 1 ]; then mkdir -p "$HERE/results"; F="$HERE/results/$(date +%F)-$SHA$([ $AGENT = 1 ] && echo -agent).json"; echo "$RES" > "$F"; echo "saved $F"; fi
-  LINE=$(echo "$RES" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);console.log("EXPLORE_SCORE covers="+r.covers+" working="+r.working+(r.via?" via_tool="+r.via.tool+" via_read="+r.via.read+" via_screen="+r.via.screen+" read_ops="+r.via.keptReads:""))})')
+  LINE=$(echo "$RES" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);const one=(r,run,x)=>"EXPLORE_SCORE covers="+r.covers+" working="+r.working+(r.via?" via_tool="+r.via.tool+" via_read="+r.via.read+" via_screen="+r.via.screen+" read_ops="+r.via.keptReads:"")+(run?" run="+run:"")+(x.tried!==undefined?" tried="+x.tried:"")+(x.pressesOnCovered!==undefined&&run>1?" pressesOnCovered="+x.pressesOnCovered:"")+(x.continued&&run>1?" continued="+String(x.continued).replace(/\s+/g,"_"):"");console.log(Array.isArray(r.runs)?r.runs.map(q=>one(q,q.run,q)).join("\n"):one(r,0,r.run||{}))})')
 else
   LINE=$(grep -E "^EXPLORE_SCORE|INSTALL_FAILED|SERVER_FAILED|UNPACK_FAILED" $LOG | tail -1)
   LINE="EXPLORE_SCORE failed: ${LINE:-no result (see $LOG)}"

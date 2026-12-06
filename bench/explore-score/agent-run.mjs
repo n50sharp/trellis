@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { TokenMeter, pickModel, scrub } from "./agent-lib.mjs";
-import { scorerSkill } from "./explore-lib.mjs";
+import { scorerSkill, wrapSweep } from "./explore-lib.mjs";
 import { testCommands } from "./command-skill.mjs";
 
 export const AGENT_ID = "kheira-bench";
@@ -127,7 +127,9 @@ export async function runAgentExplore({ imp, auxRoot, pane, paneId, origin, url,
     }
   }, 200);
   const wiring = createLearnWiring({ controller: ctl, stateDir, append: async () => {}, settleMs: 400, approvals, mode: () => "advisor", machine: () => "bench", closePollMs: 2000, log: (l) => log(`learn: ${String(l).slice(0, 300)}`) });
-  const port = nodeExploreSession();
+  const rawPort = nodeExploreSession();
+  // D110a: the exact number of features pressed (tried) and still waiting (untried), summed from what each sweep returns
+  const { port, totals } = wrapSweep(rawPort);
   if (!wiring || !port) {
     clearInterval(approver);
     throw new Error("the node's learn wiring did not start");
@@ -224,6 +226,8 @@ export async function runAgentExplore({ imp, auxRoot, pane, paneId, origin, url,
   if (stats.okTurns === 0) throw new Error(`the agent could not run: ${stats.firstError || scrub(closing, key).split("\n").slice(0, 3).join(" ") || "no turn finished"}`);
   return {
     skills,
+    tried: totals.tried,
+    untried: totals.untried,
     closing: scrub(closing, key),
     agent: { provider: cfg.provider, model: cfg.model, api: cfg.api, tokens: meter.summary(), turns: stats.turns, modelCalls: stats.modelCalls, toolCalls: stats.toolCalls, byTool: stats.byTool, modelErrors: stats.errors, steps },
   };

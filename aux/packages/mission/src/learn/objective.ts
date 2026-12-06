@@ -16,6 +16,7 @@ import { FEATURE_ROLES, sameControl, skippedMessage, sweepMessage, type ExploreV
 import { featureSkillName } from "./explore.ts";
 import { switchBase, switchLabels } from "./goal.ts";
 import type { SeedItem, SeedList } from "./seed.ts";
+import type { ExplorePlan, ItemTrail, Way } from "./explore_skill.ts";
 import { toolWords } from "./tool_way.ts";
 import { cardButtons, itemSkillName } from "./items.ts";
 import { learnVocabFromChange } from "./vocab.ts";
@@ -323,6 +324,8 @@ export interface ObjectiveOptions {
   readyGapMs?: number;
   /** D108: the longest wait for a page to be ready after a fresh load (default 15000 ms). */
   readyMaxMs?: number;
+  /** D110a: what the app's exploring skill says to do with each item (order, ways left to try, items to leave alone). Absent: every item, every way. */
+  plan?: ExplorePlan;
 }
 
 export interface ObjectiveResult extends SweepResult {
@@ -341,6 +344,8 @@ export interface ObjectiveResult extends SweepResult {
   /** D108g: how many features were really pressed (a press that was made, saved or not), and how many were still waiting when the time ran out. */
   tried: number;
   untried: number;
+  /** D110a: per item what this run did (the way used, the outcome, presses spent): what the exploring journal records. */
+  trail: ItemTrail[];
 }
 
 const key1 = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
@@ -425,11 +430,18 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   const recordMiss = (item: SeedItem, skillName: string | undefined, rawWhy: string, forceNotReached?: string): void => {
     const nr = forceNotReached ?? classifyNotReached(rawWhy);
     if (nr) {
-      coverage.push({ name: item.name, ...(skillName ? { skillName } : {}), kind: item.kind, status: "not_reached", notReached: nr, why: rawWhy });
+      pushCov({ name: item.name, ...(skillName ? { skillName } : {}), kind: item.kind, status: "not_reached", notReached: nr, why: rawWhy });
     } else {
-      coverage.push({ name: item.name, ...(skillName ? { skillName } : {}), kind: item.kind, status: "failed", why: rawWhy });
+      pushCov({ name: item.name, ...(skillName ? { skillName } : {}), kind: item.kind, status: "failed", why: rawWhy });
     }
   };
+  // D110a: what the exploring skill's plan says; the way last tried and the presses spent on the item in hand
+  const plan = o.plan;
+  const cur: { p0: number; way?: Way; earlier: Array<{ way: Way; why: string }>; available: Way[]; text?: string; control?: string } = { p0: 0, earlier: [], available: [] };
+  const pushCov = (c: SeedCoverageItem): void => {
+    coverage.push({ ...c, ...(cur.way ? { way: cur.way } : {}), presses: Math.max(0, tried - cur.p0), ...(cur.earlier.length ? { earlier: [...cur.earlier] } : {}), available: [...cur.available], ...(cur.text !== undefined ? { text: cur.text } : {}), ...(cur.control ? { control: cur.control } : {}) });
+  };
+  const featureTrail: ItemTrail[] = [];
   let timeUp = false;
   // D108e: a press that changed the whole app and could not be put back ends exploring (what comes next would look for names that are gone)
   let stopped = false;
@@ -795,20 +807,48 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   };
   // D108g: what the app does comes before app chrome (language, layout, help, attribution, sign-in, share links); then D108's order; then the list's own
   const chromeRank = (i: SeedItem): number => (isChrome({ name: i.name }) ? 1 : 0);
-  const ordered = seedItems.map((item, idx) => ({ item, idx })).sort((a, b) => chromeRank(a.item) - chromeRank(b.item) || rank(a.item) - rank(b.item) || a.idx - b.idx).map((x) => x.item);
+  const ordered = seedItems.map((item, idx) => ({ item, idx })).sort((a, b) => (plan?.priorityOf(a.item.name, "ability") ?? 2) - (plan?.priorityOf(b.item.name, "ability") ?? 2) || chromeRank(a.item) - chromeRank(b.item) || rank(a.item) - rank(b.item) || a.idx - b.idx).map((x) => x.item);
+  /** D110a: an item reached through the app's own command or data needs no press: the control that names it is done too (the pass over the features would press it for nothing). */
+  const doneControl = (item: SeedItem): void => {
+    const ctl = pending().map((f) => ({ f, n: overlap(item, f) })).filter((x) => x.n > 0).sort((x, y) => y.n - x.n)[0]?.f;
+    if (ctl) o.features.markDone(ctl);
+  };
+  /** D110a: the ways this seed item has here (the plan picks among them). */
+  const waysOf = (i: SeedItem): Way[] => [...(i.tool && s.tool ? (["tool"] as Way[]) : []), ...(i.kind === "read" && has(i, "tool", "api") && s.read ? (["read"] as Way[]) : []), ...(addressKeyOf(i) ? (["address"] as Way[]) : []), "click"];
   for (const item of ordered) {
+    cur.p0 = tried;
+    delete cur.way;
+    delete cur.control;
+    cur.earlier = [];
+    cur.available = waysOf(item);
+    cur.text = item.evidence.map((e) => e.text).join("|").slice(0, 200);
     const obj = seedObjectiveName(item);
     if ("skip" in obj) {
       skipped.push({ name: item.name, why: obj.skip });
-      coverage.push({ name: item.name, kind: item.kind, status: "not_reached", notReached: obj.skip, why: obj.skip });
+      pushCov({ name: item.name, kind: item.kind, status: "not_reached", notReached: obj.skip, why: obj.skip });
       continue;
     }
     const name = obj.name;
     const last = lastCoverage.get(item.name);
     const has1 = working(name, undefined, last?.status === "covered" ? last.skillName : undefined);
+    // D110a: the exploring skill's journal: an item it says is done, given up or not to be touched is left alone (no press, no call)
+    const dp = plan?.decide({ name: item.name, kind: "ability", ways: cur.available, ...(cur.text ? { text: cur.text } : {}) });
+    if (dp?.action === "skip") {
+      const was = plan!.journal.items[dp.key];
+      const ctl = pending().map((f) => ({ f, n: overlap(item, f) })).filter((x) => x.n > 0).sort((x, y) => y.n - x.n)[0]?.f;
+      if (ctl) o.features.markDone(ctl);
+      const base = { name: item.name, kind: item.kind, skipped: dp.skip!, why: dp.skipWhy };
+      if (dp.skip === "covered") {
+        alreadyCovered.push({ name: item.name, skill: was?.skill ?? "an earlier run" });
+        pushCov({ ...base, ...(was?.skill ? { skillName: was.skill } : {}), status: "covered", via: "screen" });
+      } else if (dp.skip === "left_alone") pushCov({ ...base, status: "not_reached", notReached: "refused by the guard" });
+      else pushCov({ ...base, status: "failed" });
+      continue;
+    }
+    const allow = new Set<Way>(dp?.ways ?? ["tool", "read", "address", "click", "agent"]);
     if (has1) {
       alreadyCovered.push({ name: item.name, skill: has1 });
-      coverage.push({ name: item.name, skillName: has1, kind: item.kind, status: "covered", via: last?.via ?? "screen" });
+      pushCov({ name: item.name, skillName: has1, kind: item.kind, status: "covered", via: last?.via ?? "screen", skipped: "covered" });
       // the control that names it is done too, so the later pass over the visible features does not press it again
       const ctl = pending().map((f) => ({ f, n: overlap(item, f) })).filter((x) => x.n > 0).sort((x, y) => y.n - x.n)[0]?.f;
       if (ctl) o.features.markDone(ctl);
@@ -816,13 +856,13 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     }
     if (over()) {
       skipped.push({ name, why: "the time was up" });
-      coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: "time ran out", why: "the time was up" });
+      pushCov({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: "time ran out", why: "the time was up" });
       continue;
     }
     const vague = vagueTitle(name);
     if (vague) {
       skipped.push({ name, why: vague });
-      coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "failed", why: vague });
+      pushCov({ name: item.name, skillName: name, kind: item.kind, status: "failed", why: vague });
       continue;
     }
     let toolNote = "";
@@ -830,13 +870,15 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     try {
       // R116: the app's own tool is the first way (tool > address > clicks). A read is tried once; a change is saved untested and asks at a run.
       if (item.tool && s.tool) {
-        const t = await s.tool(item).catch(() => undefined);
+        const t = allow.has("tool") ? await s.tool(item).catch(() => undefined) : undefined;
+        if (allow.has("tool")) cur.way = "tool";
         if (t?.why) toolWhy = t.why;
         if (t?.way) {
           const fields = t.data !== undefined ? dataFields(t.data) : [];
           if (item.kind === "read" && fields.length === 0) {
             // the tool answered nothing: the screen may still reach it
             toolNote = "I called its tool read-only and nothing came back, and ";
+            cur.earlier.push({ way: "tool", why: "I called its tool read-only and nothing came back" });
           } else {
           const way: ToolWay = fields.length > 0 ? { ...t.way, fields } : t.way;
           await s.drop?.().catch(() => undefined);
@@ -846,12 +888,14 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
             recordMiss(item, name, bad.skip);
           } else {
             viaTool.push({ name, words: toolWords(way) });
-            coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "covered", via: "tool" });
+            if (plan) doneControl(item);
+            pushCov({ name: item.name, skillName: name, kind: item.kind, status: "covered", via: "tool" });
           }
           continue;
           }
         }
         // no way through the tool: a change is never pressed around the owner's approval; a read may still be reached on the screen
+        if (allow.has("tool") && !t?.way) cur.earlier.push({ way: "tool", why: toolWhy || "the app's tool gave no way" });
         if (item.kind === "change") {
           // the control that names it is marked done too, so the later pass over the visible features never presses it
           const ctl = pending().map((f) => ({ f, n: overlap(item, f) })).filter((x) => x.n > 0).sort((x, y) => y.n - x.n)[0]?.f;
@@ -863,7 +907,8 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
         }
       }
       // the direct way first: a read-only tool of the app (never for an ability that changes data)
-      if (item.kind === "read" && has(item, "tool", "api") && s.read) {
+      if (item.kind === "read" && has(item, "tool", "api") && s.read && allow.has("read")) {
+        cur.way = "read";
         const r = await s.read(item).catch(() => undefined);
         const fields = r ? dataFields(r.data) : [];
         if (r && fields.length === 0) {
@@ -878,12 +923,22 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
             skipped.push({ name, why: bad.skip });
             recordMiss(item, name, bad.skip);
           } else {
-            coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "covered", via: "read" });
+            if (plan) doneControl(item);
+            pushCov({ name: item.name, skillName: name, kind: item.kind, status: "covered", via: "read" });
           }
           continue;
         }
+        cur.earlier.push({ way: "read", why: "it gave no data" });
       }
-      // then the screen: a visible control that names it
+      // then the screen: a visible control that names it (D110a: by its address key, or by pressing, as far as the plan allows)
+      const hint = allow.has("address") ? addressKeyOf(item) : undefined;
+      if (!allow.has("click") && hint === undefined) {
+        const why = toolWhy || "every way I have for it was already tried";
+        skipped.push({ name, why });
+        recordMiss(item, name, why);
+        continue;
+      }
+      cur.way = hint !== undefined ? "address" : "click";
       // D108g: never chrome from here: the pass over the visible features presses it last
       const match = pending()
         .filter((f) => !isChrome(f) && !mayRaiseBox(f.name))
@@ -894,15 +949,15 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
         const toolNr = toolWhy ? classifyNotReached(toolWhy) : undefined;
         if (toolNr) {
           skipped.push({ name, why: toolWhy });
-          coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: toolNr, why: toolWhy });
+          pushCov({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: toolNr, why: toolWhy });
         } else if (item.kind === "change") {
           const why = "it would change something, so it needs your approval, and I found no safe control on the screen for it";
           skipped.push({ name, why });
-          coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: "refused by the guard", why });
+          pushCov({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: "refused by the guard", why });
         } else if (looksSelectionDependent(item)) {
           const why = "needs a selection: no control on the main screen, it may appear after selecting an item";
           skipped.push({ name, why });
-          coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: "needs a selection", why });
+          pushCov({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: "needs a selection", why });
         } else {
           const why = `${toolNote}I found no control on the screen that reaches it${toolNote ? "" : ", and no way to ask the app for it directly"}`;
           skipped.push({ name, why });
@@ -911,12 +966,13 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
         continue;
       }
       o.features.markDone(match);
-      const bad = await press(match, name, addressKeyOf(item));
+      cur.control = switchBase(match.name) ?? match.name;
+      const bad = await press(match, name, hint);
       if (bad) {
         skipped.push({ name, why: bad.skip });
         recordMiss(item, name, bad.skip, bad.app ? "refused by the guard" : undefined);
       } else {
-        coverage.push({ name: item.name, skillName: name, kind: item.kind, status: "covered", via: "screen" });
+        pushCov({ name: item.name, skillName: name, kind: item.kind, status: "covered", via: "screen" });
       }
     } catch (e) {
       const why = (e as Error)?.message ?? String(e);
@@ -974,21 +1030,36 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     // then the order the app's seed list names them, then found order. A panel that did not show two of its controls in a row waits too.
     const repeats = seriesRepeats();
     const turn = turns();
+    const fkey = (x: Feature): string => switchBase(x.name) ?? x.name;
     const f = pending()
-      .map((x, found) => ({ x, found, tier: mayRaiseBox(x.name) ? 3 : isChrome(x) ? 2 : repeats.has(x) || (misses.get(pathOf(x)) ?? 0) >= 2 ? 1 : 0, deep: (x.path ?? []).length > 1 ? 1 : 0, turn: turn.get(x) ?? 0, still: isLayerSwitch(x) ? 0 : 1, depth: (x.path ?? []).length, seed: seedPlace(x) }))
-      .sort((a, b) => a.tier - b.tier || a.deep - b.deep || a.turn - b.turn || a.still - b.still || a.depth - b.depth || a.seed - b.seed || a.found - b.found)[0]?.x;
+      .map((x, found) => ({ x, found, pri: plan?.priorityOf(fkey(x), "feature") ?? 2, tier: mayRaiseBox(x.name) ? 3 : isChrome(x) ? 2 : repeats.has(x) || (misses.get(pathOf(x)) ?? 0) >= 2 ? 1 : 0, deep: (x.path ?? []).length > 1 ? 1 : 0, turn: turn.get(x) ?? 0, still: isLayerSwitch(x) ? 0 : 1, depth: (x.path ?? []).length, seed: seedPlace(x) }))
+      .sort((a, b) => a.pri - b.pri || a.tier - b.tier || a.deep - b.deep || a.turn - b.turn || a.still - b.still || a.depth - b.depth || a.seed - b.seed || a.found - b.found)[0]?.x;
     if (!f) break;
     if (over()) break;
     o.features.markDone(f);
     const name = featureSkillName(f);
+    const p0 = tried;
+    const ft = (outcome: ItemTrail["outcome"], extra: Partial<ItemTrail> = {}): void => {
+      featureTrail.push({ name: fkey(f), kind: "feature", outcome, presses: Math.max(0, tried - p0), available: ["click"], text: f.name, ...extra });
+    };
+    // D110a: the exploring skill's journal: a feature it says is done, given up or not to be touched is left alone
+    const dp = plan?.decide({ name: fkey(f), kind: "feature", ways: ["click"], text: f.name });
+    if (dp?.action === "skip") {
+      const was = plan!.journal.items[dp.key];
+      if (dp.skip === "covered") alreadyCovered.push({ name: f.name, skill: was?.skill ?? "an earlier run" });
+      ft(dp.skip === "covered" ? "covered" : dp.skip === "left_alone" ? "left_alone" : "failed", { skipped: dp.skip!, ...(was?.skill ? { skill: was.skill } : {}), ...(dp.skipWhy ? { why: dp.skipWhy } : {}) });
+      continue;
+    }
     const has2 = working(name, f);
     if (has2) {
       alreadyCovered.push({ name: f.name, skill: has2 });
+      ft("covered", { skipped: "covered", skill: has2 });
       continue;
     }
     const vague = vagueTitle(name);
     if (vague) {
       skipped.push({ name: f.name, why: vague });
+      ft("left_alone", { why: vague });
       continue;
     }
     try {
@@ -998,13 +1069,22 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
         const g = grouped.get(k) ?? { kind: bad.app.kind, how: bad.app.how, ...(bad.app.first ? { first: bad.app.first } : {}), names: [] };
         g.names.push(f.name);
         grouped.set(k, g);
-      } else if (bad) skipped.push({ name: f.name, why: bad.skip });
+        ft("left_alone", { way: "click", why: bad.skip });
+      } else if (bad) {
+        skipped.push({ name: f.name, why: bad.skip });
+        ft(bad.app ? "left_alone" : "failed", { way: "click", why: bad.skip });
+      } else ft("covered", { way: "click", skill: name });
     } catch (e) {
-      skipped.push({ name: f.name, why: (e as Error)?.message ?? String(e) });
+      const why = (e as Error)?.message ?? String(e);
+      skipped.push({ name: f.name, why });
+      ft("failed", { way: "click", why });
     }
   }
   const untried = pending().length;
-  for (const f of pending()) skipped.push({ name: f.name, why: "the time was up" });
+  for (const f of pending()) {
+    skipped.push({ name: f.name, why: "the time was up" });
+    featureTrail.push({ name: switchBase(f.name) ?? f.name, kind: "feature", outcome: "not_reached", why: "the time was up", presses: 0, available: ["click"], text: f.name });
+  }
   for (const g of grouped.values()) {
     const list = `${g.names.slice(0, 3).join(", ")}${g.names.length > 3 ? ", ..." : ""}`;
     if (g.how === "repeat") skipped.push({ name: `the other ${APP_WIDE_WORDS[g.kind].many} (${list})`, why: `they repeat ${g.first ?? "the first"}, so I did not press each one` });
@@ -1056,7 +1136,22 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   const coveredLine = alreadyCovered.length === 0 ? "" : ` Already covered by a working skill, so I left ${alreadyCovered.length === 1 ? "it" : "them"} alone: ${alreadyCovered.slice(0, 8).map((a) => `${a.name} (by ${a.skill})`).join("; ")}${alreadyCovered.length > 8 ? `; and ${alreadyCovered.length - 8} more` : ""}.`;
   const appLine = appWide.length === 0 ? "" : ` I tried ${appWide.length === 1 ? "one choice" : `${appWide.length} choices`} that change how the whole app looks or reads, once per kind, and ${appWide.every((a) => a.restored) ? `put ${appWide.length === 1 ? "it" : "them"} back` : "put back what I could"}: ${appWide.map((a) => `${APP_WIDE_WORDS[a.kind].choice} (${a.name})`).join("; ")}. I kept no skill for ${appWide.length === 1 ? "it" : "them"}, because a test run would change the app again.`;
   const changedLine = appChanged.length === 0 ? "" : ` I could not put ${appChanged.join(", ")} back, so the app may still look or read differently: please check it. I stopped exploring there.`;
-  return { saved, updated, viaTool, alreadyCovered, appWide, appChanged, startViewMissing, tried, untried, skipped, timeUp, coverage: sortCoverageMostUsefulFirst(coverage, seedItems), message: `${head}${toolLine}${coveredLine}${appLine}${changedLine} ${tail}` };
+  // D110a: what this run did, per item, for the exploring journal (seed items from their coverage rows, features as they were pressed)
+  const seedTrail: ItemTrail[] = coverage.map((c): ItemTrail => ({
+    name: c.name,
+    kind: "ability",
+    ...(c.way ? { way: c.way } : {}),
+    outcome: c.status === "covered" ? "covered" : c.status === "failed" ? "failed" : c.notReached === "refused by the guard" ? "left_alone" : "not_reached",
+    ...(c.skipped ? { skipped: c.skipped } : {}),
+    ...(c.skillName && c.status === "covered" ? { skill: c.skillName } : {}),
+    ...(c.why ? { why: c.why } : {}),
+    presses: c.presses ?? 0,
+    ...(c.available ? { available: c.available } : {}),
+    ...(c.text !== undefined ? { text: c.text } : {}),
+    ...(c.earlier ? { earlier: c.earlier } : {}),
+    ...(c.control ? { control: c.control } : {}),
+  }));
+  return { saved, updated, viaTool, alreadyCovered, appWide, appChanged, startViewMissing, tried, untried, trail: [...seedTrail, ...featureTrail], skipped, timeUp, coverage: sortCoverageMostUsefulFirst(coverage, seedItems), message: `${head}${toolLine}${coveredLine}${appLine}${changedLine} ${tail}` };
 }
 
 const MAX_LISTS = 4;

@@ -2,6 +2,7 @@
 // Lists each seed ability as: covered by a working skill, tried and failed (with the reason), or not reached
 // (time ran out / refused by the guard / needs a selection / needs a key), in plain words, one line each, most useful first.
 
+import type { Way } from "./explore_skill.ts";
 import type { SeedItem, SeedKind, SeedSource } from "./seed.ts";
 import type { SkillTestRun } from "../assist/explore_chat.ts";
 
@@ -23,6 +24,15 @@ export interface SeedCoverageItem {
   untested?: boolean;
   /** How it was covered (tool, read op, or screen control). */
   via?: "tool" | "read" | "screen";
+  /** D110a: what this run did for the item (kept for the exploring journal): the way last tried, presses spent, ways that failed before it, and why it was left alone. */
+  way?: Way;
+  presses?: number;
+  earlier?: Array<{ way: Way; why: string }>;
+  available?: Way[];
+  text?: string;
+  /** The on-screen control this item was pressed through. */
+  control?: string;
+  skipped?: "covered" | "gave_up" | "left_alone" | "same_way";
 }
 
 /** Maps a raw skip/error reason to one of the standard not-reached reasons, or undefined if it is a normal failure. */

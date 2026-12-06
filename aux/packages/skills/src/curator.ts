@@ -103,6 +103,8 @@ export async function runCurator(store: SkillStore, opts: CuratorOptions = {}): 
   // 2. exact duplicates (same body): keep one, archive the others
   const groups = new Map<string, Skill[]>();
   for (const s of skills) {
+    // D110a: an exploring method (explore-<app>) is never merged away: two apps start with the same words, and each one is patched on its own
+    if (s.frontmatter["explore_method"] === true) continue;
     let body = "";
     try {
       body = normBody(parseSkillText(await fsp.readFile(path.join(s.path, SKILL_FILE), "utf8")).body);
@@ -133,7 +135,8 @@ export async function runCurator(store: SkillStore, opts: CuratorOptions = {}): 
 
   // 3. stale: unused for staleDays (never used: measured from the last change of SKILL.md)
   for (const s of skills) {
-    if (s.pinned) continue;
+    // D110a: an exploring method is kept up by exploring, not by use: the idle flag does not apply to it
+    if (s.pinned || s.frontmatter["explore_method"] === true) continue;
     let ref: number;
     const u = usage[s.name];
     try {

@@ -31,6 +31,17 @@ test("run-on-ryzen.sh --dry-run prints a plan", () => {
   assert.ok(!(p.stdout + p.stderr).includes(NAME));
 });
 
+test("run-on-ryzen.sh --runs: dry-run names the runs, a bad number is refused, remote-run passes it on", () => {
+  const p = sh("bash", ["run-on-ryzen.sh", "--dry-run", "--runs", "2"]);
+  assert.equal(p.status, 0, p.stderr);
+  assert.match(p.stdout, /2 runs back to back/);
+  const bad = sh("bash", ["run-on-ryzen.sh", "--dry-run", "--runs", "9"]);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stdout, /--runs must be/);
+  assert.match(readFileSync(join(root, "run-on-ryzen.sh"), "utf8"), /explore-run-\$SHA\.sh \$SHA \$MIN --runs \$RUNS/);
+  assert.match(readFileSync(join(root, "remote-run.sh"), "utf8"), /--runs "\$RUNS"/);
+});
+
 test("run-on-ryzen.sh content", () => {
   const t = readFileSync(join(root, "run-on-ryzen.sh"), "utf8");
   assert.ok(t.includes("ryzen-tests-live.log"));

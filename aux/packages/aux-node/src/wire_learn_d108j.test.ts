@@ -10,7 +10,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import type { SiteCookie } from "../../mission/src/learn/site_state.ts";
-import { createLearnWiring, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
+import { agentLearn, createLearnWiring, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
 import { RefStore, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 
 const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -214,7 +214,7 @@ function setup() {
     assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
     return started;
   };
-  return { pane, w, port, start };
+  return { pane, w, port, start, approvals, stateDir };
 }
 
 /** The saved state without the key the app writes on each load (the pass loads the start view once more after it puts the state back). */
@@ -275,6 +275,101 @@ test("D108j: a session that ends with no sweep puts back what the agent's own pr
     assert.deepEqual(b.saved(), copy);
     assert.deepEqual(b.others(), others);
     assert.equal(b.pendingScripts, 0);
+  } finally {
+    t.w.close();
+  }
+});
+
+// ---- D110a (D108j review note): an explore session the agent starts itself takes the copy too ----
+const wl = (h: Record<string, unknown>): string => `wl1:${JSON.stringify(h)}`;
+
+/** The agent's own app_learn start with an explore hint: one approval card, then the session runs. */
+async function agentStart(t: ReturnType<typeof setup>, approvals = t.approvals): Promise<Record<string, any>> {
+  const started = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: wl({ explore: true }) }) as Promise<Record<string, any>>;
+  for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
+  assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
+  return started;
+}
+
+test("D110a: an explore session the agent starts itself (app_learn start, explore hint) takes the copy and puts it back at the end", async () => {
+  const t = setup();
+  const b = t.pane.browser;
+  const copy = b.saved();
+  const others = b.others();
+  try {
+    const st = await agentStart(t);
+    assert.ok(st["watch"]?.["explore"], JSON.stringify(st).slice(0, 200));
+    const pressed = await (t.pane.actor.act as (r: unknown) => Promise<{ ok: boolean; summary: string }>)({ kind: "click", text: "Layers" });
+    assert.equal(pressed.ok, true, pressed.summary);
+    assert.notDeepEqual(b.saved(), copy, "the agent's press changed what the site saved");
+    await agentLearn({ action: "stop", agent_id: "coder", pane_id: "p1", app_name: wl({ explore: true }) });
+    assert.deepEqual(b.saved(), copy, "put back at the end, though Kheira's chat did not start it");
+    assert.deepEqual(b.others(), others);
+    assert.equal(b.pendingScripts, 0);
+  } finally {
+    t.w.close();
+  }
+});
+
+test("D110a: a copy that could not be taken at the start (the pane is not on the app yet) is tried again right before the first act", async () => {
+  const t = setup();
+  const b = t.pane.browser;
+  b.navigate(`${OTHER}/`); // the pane has not loaded the app yet
+  try {
+    await agentStart(t);
+    b.navigate(`${APP}/map`); // the app arrives; nothing is pressed yet
+    const copy = b.saved();
+    const pressed = await (t.pane.actor.act as (r: unknown) => Promise<{ ok: boolean; summary: string }>)({ kind: "click", text: "Layers" });
+    assert.equal(pressed.ok, true, pressed.summary);
+    assert.notDeepEqual(b.saved(), copy);
+    // a later press never takes a new copy over what the first one changed
+    await (t.pane.actor.act as (r: unknown) => Promise<unknown>)({ kind: "click", text: "Layers" });
+    await agentLearn({ action: "stop", agent_id: "coder", pane_id: "p1", app_name: wl({ explore: true }) });
+    assert.deepEqual(b.saved(), copy, "the second try took the copy before the first press, the first press was undone at the end");
+    assert.equal(b.pendingScripts, 0);
+  } finally {
+    t.w.close();
+  }
+});
+
+// ---- D110a: the live explore session keeps the app's explore-<app> skill and continues from it ----
+test("D110a: a second explore session of the same app starts from the first one's journal: the method is in the start, nothing covered is pressed again, the review patches the skill", async () => {
+  const t = setup();
+  try {
+    const st1 = await t.start();
+    assert.equal(st1.method, undefined, "nothing to read on a first run");
+    const sw1 = await t.port.sweep!(st1.session_id, 15 * 60_000);
+    assert.ok(sw1.saved.length >= 2, sw1.message);
+    await t.port.finish(st1.session_id);
+    const tests1 = await t.port.verify!(st1.session_id, 60_000);
+    const c1 = await t.port.review!(st1.session_id, tests1);
+    assert.ok(c1, "the run was reviewed");
+    assert.equal(c1!.firstTime, true);
+    const skillDir = path.join(path.join(t.stateDir, "skills"), "explore-fake-map");
+    const text = fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8");
+    assert.match(text, /^explore_method: true$/m);
+    assert.match(text, /## Ways to reach a feature, in this order/);
+    const journal = JSON.parse(fs.readFileSync(path.join(skillDir, "references", "journal.json"), "utf8")) as { runs: number; items: Record<string, { last: string }> };
+    assert.equal(journal.runs, 1);
+    assert.ok(Object.values(journal.items).some((i) => i.last === "covered"));
+
+    // run 2: the method is read at the start; what run 1 covered is left alone (no press)
+    const st2 = await t.start();
+    assert.match(st2.method ?? "", /Ways to reach a feature/);
+    const from = t.pane.acts.length;
+    const sw2 = await t.port.sweep!(st2.session_id, 15 * 60_000);
+    const pressed2 = t.pane.acts.slice(from).filter((a) => a.kind === "click").length;
+    assert.ok(sw2.alreadyCovered && sw2.alreadyCovered.length >= 1, "run 1's skills are left alone");
+    assert.ok(sw2.saved.length < sw1.saved.length, `run 2 saved fewer new skills (${sw2.saved.length} < ${sw1.saved.length})`);
+    assert.ok(pressed2 <= t.pane.acts.filter((a) => a.kind === "click").length - pressed2, "run 2 pressed no more than run 1");
+    await t.port.finish(st2.session_id);
+    const tests2 = await t.port.verify!(st2.session_id, 60_000);
+    const c2 = await t.port.review!(st2.session_id, tests2);
+    assert.equal(c2!.firstTime, false);
+    assert.ok(c2!.alreadyKnown >= 1);
+    assert.match(fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8"), /^version: 1\.0\.[1-9]/m, "the skill's version went up");
+    const usage = JSON.parse(fs.readFileSync(path.join(t.stateDir, "skills.usage.json"), "utf8")) as Record<string, { patches?: number; agent_created?: boolean }>;
+    assert.ok((usage["explore-fake-map"] as { count?: number } | undefined)?.count, "reading the skill before exploring is counted as a use in the usage sidecar");
   } finally {
     t.w.close();
   }

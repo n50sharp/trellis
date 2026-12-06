@@ -12,6 +12,7 @@
 import { exploreMark } from "../../../agent-runtime/src/types.ts";
 import { looksLikeAddress } from "../learn/app_name.ts";
 import { applyTestRunsToCoverage, formatCoverageReport } from "../learn/coverage.ts";
+import { continuedLine, type Continued } from "../learn/explore_skill.ts";
 import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, skippedMessage, type SweepResult } from "../learn/explore.ts";
 
 /** The minutes asked for; default 15, at most 30 (R110b: the same limits as every explore path, learn/explore.ts exploreLimitMs). */
@@ -28,11 +29,13 @@ const QUESTION_START = /^\s*(what|why|how|does|do|is|are|can you tell|could you 
 /** "stop exploring", "do not explore this": not a request to start one. */
 const NOT_NOW = /^\s*(stop|cancel|end|quit|abort|don'?t|do not|never|no longer|please stop|please don'?t)\b|\b(stop|cancel|quit) (the )?(exploring|explore)\b|\bnot (to )?explor/i;
 const MINUTES = /(\d+(?:\.\d+)?)\s*(?:-\s*)?min(?:ute)?s?\b/i;
+/** D110a: "explore again from scratch": the exploring journal of the app is cleared first (the ways that proved themselves stay). */
+const FROM_SCRATCH = /\b(from scratch|start over|from the (very )?beginning|forget (what|everything) (you|i) (learned|explored))\b/i;
 /** R134 SRC-3: "use source code <folder>" is its own chat request (assist/source_chat.ts); exploring never claims it. */
 export const SOURCE_ASK = /\b(?:use|read|load)\s+(?:the\s+|its\s+|this\s+|my\s+|our\s+)?source[\s-]?code\b/i;
 
 /** Does this chat message ask to explore an app? The minutes come back clamped to 1..30 (15 when none are given). */
-export function matchExplore(text: unknown): { minutes: number } | null {
+export function matchExplore(text: unknown): { minutes: number; fromScratch?: boolean } | null {
   if (typeof text !== "string") return null;
   const t = text.replace(CANVAS_HINT_RE, " ").trim();
   if (t === "" || t.length > 600 || QUESTION_START.test(t) || NOT_NOW.test(t) || SOURCE_ASK.test(t)) return null;
@@ -40,7 +43,7 @@ export function matchExplore(text: unknown): { minutes: number } | null {
   const m = MINUTES.exec(t);
   const n = m ? Number(m[1]) : NaN;
   const minutes = Number.isFinite(n) && n >= 1 ? Math.min(EXPLORE_CHAT_MAX_MINUTES, Math.round(n)) : EXPLORE_CHAT_DEFAULT_MINUTES;
-  return { minutes };
+  return { minutes, ...(FROM_SCRATCH.test(t) ? { fromScratch: true } : {}) };
 }
 
 // ---- D93: an address in the owner's words -----------------------------------------------------------------------------------
@@ -147,6 +150,8 @@ export interface ExploreStarted {
   minutes: number;
   /** R114: one short line of the candidate abilities read from the app's own files (before exploring began); empty or missing when none were found. */
   seed?: string;
+  /** D110a: the app's exploring method (the body of its explore-<app> skill, plain steps), read before exploring; the agent follows it. Missing on a first run. */
+  method?: string;
 }
 
 export interface ExploreSkillInfo {
@@ -189,7 +194,7 @@ export interface ExploreSessionPort {
    * Starts the exploring session on that pane: ONE approval card for the owner, then the guard is on. Throws an error with code E_DENIED
    * when the owner says no. `agent` is the agent that runs the chat's turns: it is the one the session guards (its own pane_open is refused).
    */
-  start(p: { pane_id: string; minutes: number; signal?: AbortSignal; agent?: string }): Promise<ExploreStarted>;
+  start(p: { pane_id: string; minutes: number; signal?: AbortSignal; agent?: string; /** D110a: "explore again from scratch": clear the app's exploring journal first */ from_scratch?: boolean }): Promise<ExploreStarted>;
   /**
    * D93: opens an address in a NEW app pane, as the owner's Open app does, and gives the pane to explore. "explore <url>" explores that
    * page, never the tab the owner attached. A port without it cannot explore an address.
@@ -219,6 +224,11 @@ export interface ExploreSessionPort {
    * the app_learn tool (action seed_list), so it works on every chat path; no chat regex. `ask` may name the app. Always answers in words.
    */
   seedList?(ask: string): Promise<string> | string;
+  /**
+   * D110a: after the test runs, records the run in the app's explore-<app> skill (its journal), reviews it and patches the method (version up,
+   * ledger entry), and says what it did for the closing line. Never throws; undefined when this machine keeps no exploring skill.
+   */
+  review?(session_id: string, tests: readonly SkillTestRun[]): Promise<Continued | undefined>;
 }
 
 export interface ExplorePromptInput {
@@ -234,6 +244,8 @@ export interface ExplorePromptInput {
   ask: string;
   /** R114: the candidate abilities read from the app's own files (first prompt only). */
   seed?: string;
+  /** D110a: the app's exploring method (first prompt only). */
+  method?: string;
 }
 
 export interface ExploreChatDeps {
@@ -276,7 +288,9 @@ export function explorePrompt(i: ExplorePromptInput, skill = BUILT_IN_SKILL): st
     return `${mark}\n${head}\n\nKeep exploring, ${i.minutes_left} minute${i.minutes_left === 1 ? "" : "s"} left. Go on from where you stopped: areas you have not seen yet first. When you have nothing new to find in this session, call app_learn stop.`;
   }
   const seed = i.seed?.trim() ? `\n\n${i.seed.trim()}` : "";
-  return `${mark}\n${head}${seed}\n\nHow to explore (the explore-an-app skill):\n${skill.trim()}\n\nThe owner asked: ${i.ask}`;
+  // D110a: this app's own exploring method comes first: it is patched after every run, so it knows what worked here and what to skip
+  const method = i.method?.trim() ? `\n\nYour exploring method for this app (read it first and follow it; it is updated after every run):\n${i.method.trim()}` : "";
+  return `${mark}\n${head}${seed}${method}\n\nHow to explore (the explore-an-app skill):\n${skill.trim()}\n\nThe owner asked: ${i.ask}`;
 }
 
 const plainTimer = (fn: () => void, ms: number): (() => void) => {
@@ -310,7 +324,7 @@ export function usedMessage(usedMs: number, givenMinutes: number): string {
   return `I used ${m} of the ${given} you gave me.`;
 }
 
-export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: SweepSummary, tests?: readonly SkillTestRun[], used?: { ms: number; minutes: number }): string {
+export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: SweepSummary, tests?: readonly SkillTestRun[], used?: { ms: number; minutes: number }, continued?: Continued): string {
   const lines: string[] = [];
   const said = agentSaid.trim();
   if (said) lines.push(said);
@@ -354,6 +368,8 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
   }
   if (failed) lines.push(`The agent stopped with a problem (${failed.slice(0, 200)}), so I ended the exploring there.`);
   if (end.refused > 0) lines.push(`I refused ${end.refused} action${end.refused === 1 ? "" : "s"} that were not safe while exploring.`);
+  // D110a: what was continued from the last run, and what the exploring method learned
+  if (continued) lines.push(continuedLine(continued, app));
   if (used) lines.push(usedMessage(used.ms, used.minutes));
   return lines.join("\n\n");
 }
@@ -412,7 +428,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     // (b) the ONE approval card, before anything else: denied or failed -> a plain line and no turn at all
     let s: ExploreStarted;
     try {
-      s = await deps.session.start({ pane_id: picked.pane.pane_id, minutes: want.minutes, ...(i.agent ? { agent: i.agent } : {}), ...(i.signal ? { signal: i.signal } : {}) });
+      s = await deps.session.start({ pane_id: picked.pane.pane_id, minutes: want.minutes, ...(want.fromScratch ? { from_scratch: true } : {}), ...(i.agent ? { agent: i.agent } : {}), ...(i.signal ? { signal: i.signal } : {}) });
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code;
       if (code === "E_DENIED") return `You did not approve exploring ${name}, so I did not start, and nothing was recorded.`;
@@ -421,7 +437,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     // (c) only now the agent runs
     const until = Date.parse(s.ends_at);
     const startedAt = now();
-    const base = { session_id: s.session_id, pane_id: s.pane_id, app: s.app, until, minutes: s.minutes, ask, ...(s.seed ? { seed: s.seed } : {}) };
+    const base = { session_id: s.session_id, pane_id: s.pane_id, app: s.app, until, minutes: s.minutes, ask, ...(s.seed ? { seed: s.seed } : {}), ...(s.method ? { method: s.method } : {}) };
     const skill = (await Promise.resolve(deps.skillText?.()).catch(() => undefined)) || undefined;
     let said = "";
     let failed: string | undefined;
@@ -507,7 +523,9 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     if (deps.session.verify && end.saved.length > 0) {
       tests = await Promise.resolve(deps.session.verify(s.session_id, Math.max(0, until - now()))).catch(() => undefined);
     }
-    const closing = exploreClosing(s.app, end, said, failed, sweep, tests, { ms: now() - startedAt, minutes: s.minutes });
+    // D110a: the run goes into the app's exploring skill (journal + reviewed method) and the closing line says what was continued
+    const continued = await Promise.resolve(deps.session.review?.(s.session_id, tests ?? [])).catch(() => undefined);
+    const closing = exploreClosing(s.app, end, said, failed, sweep, tests, { ms: now() - startedAt, minutes: s.minutes }, continued);
     return sweepFailed ? `${closing}\n\nI could not go through the list of clickable features (${sweepFailed.slice(0, 200)}), so some features may not have their own skill.` : closing;
   };
 }

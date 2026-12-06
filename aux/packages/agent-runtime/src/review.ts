@@ -47,6 +47,26 @@ export function reviewReason(d: TurnDigest, minToolCalls = REVIEW_MIN_TOOL_CALLS
   return null;
 }
 
+/**
+ * D110a: the same gate for an exploring RUN as for a turn (a trivial one is not reviewed). `tried` = items pressed or called, `wasted` = presses that
+ * got nothing. The review of a run is mission/src/learn/explore_skill.ts reviewMethod: it patches the app's explore-<app> skill through skill_manage.
+ */
+export interface ExploreRunDigest {
+  tried: number;
+  covered: number;
+  failed: number;
+  wasted: number;
+  /** Command timings learned while exploring. */
+  timed?: number;
+}
+
+export function exploreReviewReason(d: ExploreRunDigest): string | null {
+  if (d.tried === 0 && !d.timed) return null;
+  if (d.wasted >= 3) return `${d.wasted} presses got nothing`;
+  if (d.failed > 0 && d.covered > 0) return "some items worked and some did not";
+  return `${d.tried} item${d.tried === 1 ? "" : "s"} tried`;
+}
+
 const SYSTEM = [
   "You review one finished turn of an assistant so it gets better over time. You are not talking to the owner.",
   "Use the tools to save only what is durable and useful later; do nothing when nothing qualifies (just reply 'nothing to save').",

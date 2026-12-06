@@ -1,7 +1,7 @@
 // D108j (Kheira v1.0.7; CHANGELOG row D108): exploring puts back EVERY setting the site saved in the browser, not only the whole-app ones it
 // changes on purpose (D108e): opening a panel or switching a layer writes saved state too. A copy of the site's local storage, session storage
 // and cookies is taken before anything is pressed and written back afterwards: added keys are removed, changed and removed ones get their old
-// value. Ported from bench/explore-score/explore-lib.mjs (D108e: readSiteStorage / writeSiteStorage / storageChanges), which did this for the
+// value. Ported from the exploring score bench's browser code (D108e: readSiteStorage / writeSiteStorage / storageChanges), which did this for the
 // bench's own browser. Unlike the bench it never clears, writes only on this site's own pages and cookies, and loads the page again so what the
 // app still holds in memory cannot be written over what was put back. Hermes and pi have nothing that copies a site's saved state.
 // The copy holds the owner's sign-in values: it stays in memory, is never written to disk and never logged.
@@ -24,8 +24,10 @@ export interface SiteCookie {
 }
 
 export interface SiteStateKeeper {
-  /** Takes the copy. Only the first call reads, so a later one can never copy what exploring already changed. False: there is no copy. */
+  /** Takes the copy. Only the first call that finds the app reads, so a later one can never copy what exploring already changed; a call that found no copy (the pane was not on the app yet) may be repeated. False: there is no copy. */
   keep(): Promise<boolean>;
+  /** D110a: no copy is taken after this (exploring has started pressing): what the page holds now is no longer the owner's. A copy already taken stays. */
+  seal(): void;
   /** Puts the copy back and loads the page again. False: there is no copy, or the saved state is not exactly as it was. Never throws. */
   putBack(): Promise<boolean>;
 }
@@ -137,14 +139,27 @@ export function siteStateKeeper(page: () => SiteStatePage | undefined, appOrigin
   const origin = new URL(appOrigin).origin;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let copy: Promise<SiteState | undefined> | undefined;
+  let sealed = false;
   let last: Promise<unknown> = Promise.resolve();
-  const take = (): Promise<SiteState | undefined> =>
-    (copy ??= (async () => {
+  const take = (): Promise<SiteState | undefined> => {
+    if (sealed && !copy) return Promise.resolve(undefined);
+    copy ??= (async () => {
       const p = page();
       return p ? read(p, origin) : undefined;
-    })().catch(() => undefined));
+    })().catch(() => undefined);
+    // D110a: a look that found no copy (the pane was not on the app yet) is not kept as "done": the next keep() tries again. A copy that WAS
+    // taken stays the only one, so a later keep() never copies what exploring already changed.
+    const mine = copy;
+    void mine.then((v) => {
+      if (v === undefined && copy === mine) copy = undefined;
+    });
+    return mine;
+  };
   return {
     keep: async () => (await take()) !== undefined,
+    seal: () => {
+      sealed = true;
+    },
     putBack() {
       // one at a time: the end of exploring and the end of the session can ask together
       const run = last.then(async () => {
