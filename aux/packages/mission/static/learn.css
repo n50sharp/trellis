@@ -398,3 +398,37 @@
   font-weight: 600;
   color: var(--text-2, #f6e4cf);
 }
+
+/* R134: where a shared skill came from, why it was kept as it is, and "this machine or every machine?" on Delete */
+.learn-made-on,
+.learn-from-code {
+  font-size: 11px;
+  color: var(--text-2, #f6e4cf);
+}
+
+.learn-from-code {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.learn-share-note,
+.learn-delete-ask {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--text-2, #f6e4cf);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.learn-delete-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.learn-delete-question {
+  flex-basis: 100%;
+  color: var(--text);
+}

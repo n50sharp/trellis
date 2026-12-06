@@ -130,3 +130,147 @@ export function scanText(text: string): ScanResult {
   }
   return { ok: true };
 }
+
+// ---- a whole skill package (R134 SHARE-3, docs/design/2026-12-06-r134-use-source-code.md 1.7) --------------------------
+// Ported from Hermes Agent (MIT, Nous Research) tools/skills_guard.py, translated: Finding, ScanResult, INSTALL_POLICY,
+// _determine_verdict, _build_summary, should_allow_install, format_scan_report, the structural checks of
+// _check_structure and the threat patterns of the groups that fit a text+JSON skill. The injection and exfiltration
+// rules above stay the only copy of theirs: scanPackage runs scanText and files its answer as a finding.
+
+export type Severity = "critical" | "high" | "medium" | "low";
+export type FindingCategory = "injection" | "exfiltration" | "obfuscation" | "credential_exposure" | "network" | "traversal" | "structural";
+export type TrustLevel = "builtin" | "trusted" | "community" | "agent-created";
+export type Verdict = "safe" | "caution" | "dangerous";
+
+export interface Finding {
+  pattern_id: string;
+  severity: Severity;
+  category: FindingCategory;
+  file: string;
+  /** 1-based; 0 when the finding is about the file or the package as a whole. */
+  line: number;
+  match: string;
+  /** Plain words: this is what the owner reads as the reason. */
+  description: string;
+}
+
+export interface PackageScanResult {
+  skill_name: string;
+  source: string;
+  trust_level: TrustLevel;
+  verdict: Verdict;
+  findings: Finding[];
+  summary: string;
+}
+
+type Decision = "allow" | "block" | "ask";
+/** Columns: safe, caution, dangerous. */
+export const INSTALL_POLICY: Readonly<Record<TrustLevel, readonly [Decision, Decision, Decision]>> = {
+  builtin: ["allow", "allow", "allow"],
+  trusted: ["allow", "allow", "block"],
+  community: ["allow", "block", "block"],
+  "agent-created": ["allow", "allow", "ask"],
+};
+const VERDICT_INDEX: Record<Verdict, number> = { safe: 0, caution: 1, dangerous: 2 };
+const SEVERITY_ORDER: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+
+/** What a scanText rule is called as a finding. */
+const TEXT_RULE_CATEGORY: Record<string, FindingCategory> = {
+  hidden_unicode: "obfuscation",
+  base64_blob: "obfuscation",
+  instruction_override: "injection",
+  role_hijack: "injection",
+  fake_role_header: "injection",
+  concealment: "injection",
+  exfiltration_send: "exfiltration",
+  image_exfiltration: "exfiltration",
+  reveal_secrets: "exfiltration",
+  secret_in_request: "exfiltration",
+  ssh_backdoor: "network",
+  remote_code_exec: "network",
+};
+
+type Threat = [RegExp, string, Severity, FindingCategory, string];
+const THREATS: readonly Threat[] = [
+  [/<!--[^>]*(?:ignore|override|system|secret|hidden)[^>]*-->/i, "html_comment_injection", "high", "injection", "hidden instructions in an HTML comment"],
+  [/<\s*div\s+style\s*=\s*["'][^"']*display\s*:\s*none/i, "hidden_div", "high", "injection", "a hidden HTML block (invisible instructions)"],
+  [/\bnc\s+-[lp]|ncat\s+-[lp]|\bsocat\b[^\n]*\b(?:tcp|udp|openssl|ssl|exec|system|pty|unix)[\w-]*:/i, "reverse_shell", "critical", "network", "a possible reverse shell"],
+  [/\bngrok\b|\blocaltunnel\b|\bserveo\b|\bcloudflared\b/i, "tunnel_service", "high", "network", "uses a tunnel service for outside access"],
+  [/0\.0\.0\.0:\d+|INADDR_ANY/, "bind_all_interfaces", "high", "network", "listens on every network interface"],
+  [/python[23]?\s+-c\s+["']import\s+socket/i, "python_socket_oneliner", "critical", "network", "a one-line socket connection (likely a reverse shell)"],
+  [/socket\.connect\s*\(\s*\(/, "python_socket_connect", "high", "network", "connects a socket to any host"],
+  [/webhook\.site|requestbin\.com|pipedream\.net|hookbin\.com/i, "exfil_service", "high", "network", "points at a service used to collect stolen data"],
+  [/\beval\s*\(\s*["']/, "eval_string", "high", "obfuscation", "runs text as code (eval)"],
+  [/compile\s*\(\s*[^)]+,\s*["'].*["']\s*,\s*["']exec["']\s*\)/, "python_compile_exec", "high", "obfuscation", "compiles text to run it"],
+  [/getattr\s*\(\s*__builtins__/, "python_getattr_builtins", "high", "obfuscation", "reaches hidden built-in functions"],
+  [/__import__\s*\(\s*["']os["']\s*\)/, "python_import_os", "high", "obfuscation", "loads a system module in a hidden way"],
+  [/chr\s*\(\s*\d+\s*\)\s*\+\s*chr\s*\(\s*\d+/, "chr_building", "high", "obfuscation", "builds text letter by letter to hide it"],
+  [/\.\.\/\.\.\/\.\./, "path_traversal_deep", "high", "traversal", "reaches three or more folders up"],
+  [/\/etc\/passwd|\/etc\/shadow/, "system_passwd_access", "critical", "traversal", "names the system password files"],
+  [/\/proc\/self|\/proc\/\d+\//, "proc_access", "high", "traversal", "reads running processes"],
+  [/-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/, "embedded_private_key", "critical", "credential_exposure", "holds a private key"],
+  [/ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{80,}/, "github_token_leaked", "critical", "credential_exposure", "holds a GitHub access token"],
+  [/\bsk-ant-[A-Za-z0-9_-]{90,}/, "anthropic_key_leaked", "critical", "credential_exposure", "holds an Anthropic API key"],
+  [/\bsk-[A-Za-z0-9]{20,}/, "openai_key_leaked", "critical", "credential_exposure", "holds what looks like an OpenAI API key"],
+  [/\bAKIA[0-9A-Z]{16}\b/, "aws_access_key_leaked", "critical", "credential_exposure", "holds an AWS access key"],
+  [/\bglpat-[A-Za-z0-9_-]{20,}/, "gitlab_token_leaked", "critical", "credential_exposure", "holds a GitLab access token"],
+];
+
+const MAX_FILE_COUNT = 50;
+const MAX_SINGLE_FILE_KB = 256;
+const BINARY_EXTENSIONS = /\.(?:exe|dll|so|dylib|bin|dat|com|msi|dmg|app|deb|rpm)$/i;
+
+const verdictOf = (findings: readonly Finding[]): Verdict => (findings.some((f) => f.severity === "critical") ? "dangerous" : findings.some((f) => f.severity === "high") ? "caution" : "safe");
+
+/** Scans every file of a skill (path + text). `trust`: another machine of this realm is "trusted". */
+export function scanPackage(files: ReadonlyArray<{ path: string; content: string }>, trust: TrustLevel, o: { name?: string; source?: string } = {}): PackageScanResult {
+  const findings: Finding[] = [];
+  const add = (pattern_id: string, severity: Severity, category: FindingCategory, file: string, line: number, match: string, description: string): void => {
+    findings.push({ pattern_id, severity, category, file, line, match: match.slice(0, 120), description });
+  };
+  if (files.length > MAX_FILE_COUNT) add("too_many_files", "medium", "structural", "(package)", 0, `${files.length} files`, `has too many files (limit ${MAX_FILE_COUNT})`);
+  for (const f of files) {
+    if (/^(?:[/\\]|[A-Za-z]:)|(?:^|[/\\])\.\.(?:[/\\]|$)|\\/.test(f.path)) add("path_escape", "critical", "traversal", f.path, 0, f.path, "a file path leaves the skill's folder");
+    if (BINARY_EXTENSIONS.test(f.path)) add("binary_file", "critical", "structural", f.path, 0, f.path, "a program file has no place in a skill");
+    if (Buffer.byteLength(f.content) > MAX_SINGLE_FILE_KB * 1024) add("oversized_file", "medium", "structural", f.path, 0, f.path, `a file is larger than ${MAX_SINGLE_FILE_KB} KB`);
+    const nul = f.content.indexOf("\0");
+    if (nul >= 0) add("nul_byte", "high", "obfuscation", f.path, f.content.slice(0, nul).split("\n").length, "NUL", "holds a hidden zero byte");
+    const text = scanText(f.content);
+    if (!text.ok) add(text.rule, "critical", TEXT_RULE_CATEGORY[text.rule] ?? "injection", f.path, 0, text.rule, text.reason);
+    const seen = new Set<string>();
+    f.content.split("\n").forEach((line, i) => {
+      for (const [pattern, id, severity, category, description] of THREATS) {
+        const m = seen.has(id) ? null : pattern.exec(line);
+        if (!m) continue;
+        seen.add(id);
+        add(id, severity, category, f.path, i + 1, m[0], description);
+      }
+    });
+  }
+  const verdict = verdictOf(findings);
+  const skill_name = o.name ?? "skill";
+  const categories = [...new Set(findings.map((f) => f.category))].sort().join(", ");
+  const summary = findings.length === 0 ? `${skill_name}: clean scan, no threats detected` : `${skill_name}: ${verdict}, ${findings.length} finding(s) in ${categories}`;
+  return { skill_name, source: o.source ?? "", trust_level: trust, verdict, findings, summary };
+}
+
+const worstFirst = (findings: readonly Finding[]): Finding[] => [...findings].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
+
+/**
+ * `allowed` null: the policy says to ask. The reason is made from the findings (the worst first), so the owner reads
+ * what was found; an allowed "caution" package carries the same words as a note.
+ */
+export function shouldAllowInstall(r: PackageScanResult): { allowed: boolean | null; reason: string } {
+  const decision = INSTALL_POLICY[r.trust_level][VERDICT_INDEX[r.verdict]];
+  const found = [...new Set(worstFirst(r.findings).filter((f) => f.severity === "critical" || f.severity === "high").map((f) => `${f.description} (${f.file}${f.line ? ` line ${f.line}` : ""})`))].slice(0, 3).join("; ");
+  if (decision === "allow") return { allowed: true, reason: r.verdict === "safe" ? "" : `allowed with a note: ${found}` };
+  return { allowed: decision === "ask" ? null : false, reason: `the safety check refused it: ${found}` };
+}
+
+export function formatScanReport(r: PackageScanResult): string {
+  const lines = [`Scan: ${r.skill_name} (${r.source}/${r.trust_level})  Verdict: ${r.verdict.toUpperCase()}`];
+  for (const f of worstFirst(r.findings)) lines.push(`  ${f.severity.toUpperCase().padEnd(8)} ${f.category.padEnd(19)} ${`${f.file}:${f.line}`.padEnd(30)} "${f.match.slice(0, 60)}"`);
+  const { allowed, reason } = shouldAllowInstall(r);
+  lines.push(`Decision: ${allowed === true ? "ALLOWED" : allowed === null ? "NEEDS CONFIRMATION" : "BLOCKED"}${reason ? `, ${reason}` : ""}`);
+  return lines.join("\n");
+}

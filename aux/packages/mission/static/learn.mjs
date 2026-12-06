@@ -83,6 +83,9 @@ export function mountLearn(doc, slot, ctx = {}) {
     ops: [],
     editing: "", // skill id being renamed
     confirmDelete: "",
+    // R134: this node shares skills with other machines, and the skills still waiting for their app here
+    sharing: false,
+    waiting: [],
     msg: "",
     msgTone: "",
   };
@@ -176,6 +179,37 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
   }
 
+  /** R134: where a skill came from, in plain words. */
+  function origin(s) {
+    const out = [];
+    if (s.made_on) out.push(el(doc, "span", "learn-made-on", `made on ${s.made_on}`));
+    if (s.made_by === "source") out.push(el(doc, "span", "learn-from-code", "from code"));
+    return out;
+  }
+
+  /** R134: a shared skill is on other machines too, so Delete asks which. Every machine is the usual answer. */
+  function askWhere(s) {
+    const box = el(doc, "span", "learn-delete-ask");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", `Delete ${s.title}`);
+    const choice = (cls, text, run) => {
+      const b = el(doc, "button", `btn sm ${cls}`, text);
+      b.type = "button";
+      b.addEventListener("click", run);
+      return b;
+    };
+    box.append(
+      el(doc, "span", "learn-delete-question", "Remove from this machine only, or from every machine?"),
+      choice("btn-danger learn-delete-all", "Every machine", () => void remove(s, "all")),
+      choice("learn-delete-here", "This machine only", () => void remove(s, "here")),
+      choice("learn-delete-cancel", "Cancel", () => {
+        st.confirmDelete = "";
+        renderList();
+      }),
+    );
+    return box;
+  }
+
   function renderList() {
     const rows = st.skills.map((s) => {
       const li = el(doc, "li", "learn-item");
@@ -202,6 +236,10 @@ export function mountLearn(doc, slot, ctx = {}) {
       // D96: the skill's one test run, in plain words: working / not working yet: <reason> / untested: may change data
       const test = el(doc, "span", "learn-test", typeof s.test_words === "string" && s.test_words ? s.test_words : "untested");
       test.setAttribute("data-test", s.test?.status ?? "untested");
+      if (st.sharing && st.confirmDelete === s.id) {
+        li.append(title, askWhere(s));
+        return li;
+      }
       const acts = el(doc, "span", "learn-item-actions");
       const replay = el(doc, "button", "btn sm learn-replay", "Replay");
       replay.type = "button";
@@ -219,9 +257,16 @@ export function mountLearn(doc, slot, ctx = {}) {
       if (st.confirmDelete === s.id) del.classList.add("btn-danger");
       del.addEventListener("click", () => void remove(s));
       acts.append(replay, ren, del);
-      li.append(title, meta, test, acts);
+      li.append(title, meta, test, ...origin(s), acts);
+      if (s.share_note) li.append(el(doc, "span", "learn-share-note", s.share_note));
       return li;
     });
+    for (const w of st.waiting) {
+      const li = el(doc, "li", "learn-item learn-item-waiting");
+      li.dataset.skill = w.skill;
+      li.append(el(doc, "span", "learn-title", w.title), ...origin(w), el(doc, "span", "learn-share-note", w.reason));
+      rows.push(li);
+    }
     if (rows.length === 0) {
       const empty = el(doc, "li", "learn-empty", "Nothing learned yet.");
       list.replaceChildren(empty);
@@ -586,6 +631,8 @@ export function mountLearn(doc, slot, ctx = {}) {
     try {
       const [data, reviewMessages] = await Promise.all([api(doFetch, `${apiBase}/learn/skills`), fetchReviews()]);
       st.skills = Array.isArray(data?.skills) ? data.skills : [];
+      st.sharing = data?.sharing === true;
+      st.waiting = Array.isArray(data?.waiting) ? data.waiting : [];
       st.ops = collectOps(st.skills, data?.ops, reviewMessages);
       if (st.editing && !st.skills.some((s) => s.id === st.editing)) st.editing = "";
       renderList();
@@ -1090,7 +1137,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
   }
 
-  async function remove(s) {
+  async function remove(s, scope) {
     if (st.confirmDelete !== s.id) {
       st.confirmDelete = s.id;
       st.editing = "";
@@ -1099,8 +1146,9 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
     st.confirmDelete = "";
     try {
-      await api(doFetch, `${apiBase}/learn/skills/${encodeURIComponent(s.id)}`, { method: "DELETE" });
-      setMsg(`Deleted ${s.title}.`, "ok");
+      await api(doFetch, `${apiBase}/learn/skills/${encodeURIComponent(s.id)}${scope ? `?scope=${scope}` : ""}`, { method: "DELETE" });
+      const done = { all: `Deleted ${s.title}. It leaves the other machines in a few minutes.`, here: `Removed ${s.title} from this machine only.` };
+      setMsg(done[scope] ?? `Deleted ${s.title}.`, "ok");
       await refreshSkills();
     } catch (e) {
       setMsg(e.message, "bad");

@@ -5,7 +5,7 @@
 //   POST   /mission/api/learn/<id>/events {events}      the canvas sends the owner's input before the pane gets it
 //   POST   /mission/api/learn/<id>/stop {save}          stop; saves the skill
 //   POST   /mission/api/learn/skills/<skill>/rename {name}
-//   DELETE /mission/api/learn/skills/<skill>
+//   DELETE /mission/api/learn/skills/<skill>?scope=all|here    R134 SHARE-3: remove from every machine (default) or this one
 //   POST   /mission/api/learn/run     {name, pane_id, as?}  run by name ("show cloud layer")
 // Learn API (R75-2, Apprentice only; the three below need the ApiLearnService):
 //   POST   /mission/api/learn/api/start  {pane_id, app_name?}  one approval card, then captures the app's data calls (10 min cap)
@@ -15,6 +15,9 @@ import type http from "node:http";
 import { LearnError } from "./types.ts";
 import type { LearnService } from "./service.ts";
 import type { ApiLearnService } from "./apilearn.ts";
+import type { LearnedSkillInfo } from "./types.ts";
+import { nodeSkillShare } from "../plan/skills_sync.ts";
+import type { ShareEntry } from "../plan/skills_remote.ts";
 
 /** D96: the most a saved skill's test run may take before the owner's Stop answers (ms). */
 const TEST_LIMIT_MS = 30_000;
@@ -53,6 +56,58 @@ function parseInputs(raw: unknown): Record<string, string> | undefined {
   return out;
 }
 
+/** A skill still waiting for its app here (R134), as the page shows it. */
+interface WaitingSkill {
+  skill: string;
+  title: string;
+  reason: string;
+  made_on?: string;
+  made_by?: string;
+}
+
+/**
+ * R134 (docs/design/2026-12-06-r134-use-source-code.md 1.3-1.5): the list with what sharing knows: whether Delete has to
+ * ask which machines, the skills waiting for their app, and why a skill was kept as it is. Plain list when not sharing.
+ */
+async function skillsAnswer(skills: LearnedSkillInfo[]): Promise<{ skills: Array<LearnedSkillInfo & { share_note?: string }>; sharing?: true; waiting?: WaitingSkill[] }> {
+  const list = await nodeSkillShare()
+    ?.list()
+    .catch(() => undefined); // a sharing record that cannot be read never hides the skills
+  if (!list || list.off) return { skills };
+  const here = new Map(list.skills.filter((x) => x.state === "present").map((x) => [x.skill, x]));
+  return {
+    sharing: true,
+    skills: skills.map((s) => {
+      const note = here.get(s.id)?.reason;
+      return note ? { ...s, share_note: note } : s;
+    }),
+    waiting: list.skills
+      .filter((x) => x.state === "waiting")
+      .map((x: ShareEntry & { title?: string }) => ({
+        skill: x.skill,
+        title: x.title ?? x.skill.replace(/^(learned|app-driver)-/, "").replace(/-/g, " "),
+        reason: x.reason ?? "waiting for the app on this machine",
+        ...(x.made_on ? { made_on: x.made_on } : {}),
+        ...(x.made_by ? { made_by: x.made_by } : {}),
+      })),
+  };
+}
+
+/**
+ * R134 (1.6): "all" removes the skill from every machine of the realm and it never comes back; "here" only hides it on this
+ * one until a newer version is learned. Sharing looks first, so it knows which skill the folder was, and is told what to do
+ * only once the folder is really gone: a delete that fails (a pinned skill) must not remove it from the other machines.
+ */
+async function removeSkill(svc: LearnService, id: string, raw: string | null): Promise<"all" | "here"> {
+  const scope = raw ?? "all";
+  if (scope !== "all" && scope !== "here") throw new LearnError("E_BAD_REQUEST", 'scope must be "all" (every machine) or "here" (this machine only)');
+  const share = nodeSkillShare();
+  await share?.list(); // records the folder's identity and versions
+  await svc.remove(id);
+  await share?.forget(id, scope);
+  return scope;
+}
+
 /** Handles the learn routes; false when the request is not one of them. */
 export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessage, res: http.ServerResponse, api?: ApiLearnService): Promise<boolean> {
   const url = new URL(req.url || "/", "http://mission.local");
@@ -79,9 +134,9 @@ export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessa
     } else if (parts[0] === "vocab" && parts.length === 1 && m === "GET") {
       return send(200, { vocab: svc.addressVocab(url.searchParams.get("app") ?? undefined) }), true;
     } else if (parts[0] === "skills") {
-      if (parts.length === 1 && m === "GET") return send(200, { skills: await svc.list() }), true;
+      if (parts.length === 1 && m === "GET") return send(200, await skillsAnswer(await svc.list())), true;
       const id = parts[1];
-      if (id && parts.length === 2 && m === "DELETE") return await svc.remove(id), send(200, { ok: true }), true;
+      if (id && parts.length === 2 && m === "DELETE") return send(200, { ok: true, scope: await removeSkill(svc, id, url.searchParams.get("scope")) }), true;
       if (id && parts[2] === "rename" && parts.length === 3 && m === "POST") return send(200, { skill: await svc.rename(id, (await body(req)).name) }), true;
       if (id && parts.length === 2 && m === "GET") return send(200, { skill: (await svc.get(id)).info }), true;
       if (id && parts[2] === "replay" && parts.length === 3 && m === "POST") {
