@@ -13,6 +13,15 @@ S = "aux/packages/mission/static"
 P = "aux/packages"
 LEARN, UX = ".trail/learnings/**", "docs/ux/v104/**"
 COMMON = m.COMMON.replace("docs/v0111-plan.md and ", "").replace("The evidence per item is in the owner's", "The owner's")
+# Cheng 6 Dec (rule from day one): "Instead of reinventing the codes. I specifically ask that the harness take reference and codes
+# from hermes and pi." Every card carries it; the reviewer checks it.
+REUSE = ("\n\nREUSE FIRST (owner rule from day one): before writing new code, look for the same thing in Hermes Agent "
+         "(/home/ngom/.hermes/hermes-agent: Python; e.g. tools/skills_hub*.py, skills_sync.py, skill_provenance.py, skills_guard*.py, "
+         "skill_manager_tool.py, agent/curator.py, agent/context_compressor.py, tools/delegate_tool.py) and in pi (the @earendil-works/pi-* "
+         "packages Kheira already uses, under aux/node_modules/@earendil-works/, and its upstream pi-mono). Port or reuse its design, data "
+         "shapes and logic (translated to TypeScript where needed) instead of inventing a new one. Your Trail learning and your result "
+         "notes must name what you took from Hermes/pi (file + what), or say plainly that nothing there fits and why.")
+COMMON = COMMON + REUSE
 F = "/home/ngom/.local/bin/kheira-accept"  # Cheng 5 Dec: card checks run on Ryzen (WSL); falls back to the capped Linux box
 MTEST = f"{F} --filter @trellis/mission test && echo accept-ok"
 ALL = f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/browser-ext --filter @trellis/pane test && echo accept-ok"
