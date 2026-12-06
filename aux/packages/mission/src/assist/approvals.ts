@@ -38,6 +38,8 @@ export interface PlanApprovalStep {
   kind?: "once" | "watch";
   every_s?: number;
   for_min?: number;
+  /** R140: how the step is done: a skill or the app's command ("command:<name>") with its inputs, "direct" or "agent". */
+  way_hint?: "direct" | "agent" | { skill: string; inputs?: Record<string, string> } | null;
 }
 
 export interface PlanApprovalInput {
@@ -45,6 +47,8 @@ export interface PlanApprovalInput {
   revision: number;
   title?: string;
   steps: PlanApprovalStep[];
+  /** R140: machine names by node id, so a step says "on effibit01", not the node id. */
+  machines?: Record<string, string>;
 }
 
 export type PlanDecisionHandler = (p: {
@@ -154,8 +158,11 @@ export interface ChatApprovalsDeps {
   timer?: (fn: () => void, ms: number) => () => void;
 }
 
-function machineWords(assignee: string): string {
-  if (assignee.startsWith("minion:")) return assignee.slice("minion:".length);
+function machineWords(assignee: string, names?: Record<string, string>): string {
+  if (assignee.startsWith("minion:")) {
+    const id = assignee.slice("minion:".length);
+    return names?.[id] || id;
+  }
   if (assignee.startsWith("capability:")) return `any ${assignee.slice("capability:".length)} machine`;
   return assignee;
 }
@@ -166,6 +173,22 @@ function appWords(s: PlanApprovalStep): string {
   return s.app_origin || s.app_id || "";
 }
 
+/** R140: the step's skill the plan names, in the owner's words (or that the machine's agent works it out, as no tested skill does it yet). */
+function wayWords(s: PlanApprovalStep): string {
+  const h = s.way_hint;
+  if (h && typeof h === "object" && typeof h.skill === "string" && h.skill.trim()) {
+    const name = h.skill.trim();
+    const command = name.startsWith("command:");
+    const inputs = Object.entries(h.inputs ?? {})
+      .filter(([k, v]) => k !== "pick" && typeof v === "string" && v.trim() && !/^@/.test(v))
+      .map(([, v]) => v.trim())
+      .slice(0, 2);
+    const each = s.kind === "watch" ? " at every check" : "";
+    return `using the ${command ? "app command" : "skill"} "${command ? name.slice("command:".length).trim() : name}"${inputs.length ? ` with ${inputs.join(", ")}` : ""}${each}`;
+  }
+  return "Kheira's agent works it out (no tested skill yet)";
+}
+
 /** R112c: plain-words summary of a planned mission for the Agent Chat approval message. */
 export function formatPlanSummary(p: PlanApprovalInput): string {
   const head = `Plan for ${p.title ? p.title.trim().slice(0, 80) : p.mission_id} (${p.steps.length} step${p.steps.length === 1 ? "" : "s"}):`;
@@ -173,7 +196,9 @@ export function formatPlanSummary(p: PlanApprovalInput): string {
     .sort((a, b) => a.step_no - b.step_no)
     .map((s, i) => {
       const app = appWords(s);
-      const where = `on ${machineWords(s.assignee)}${app ? `, ${app}` : ""}`;
+      // R140: the owner sees which skill each step uses (a clean-up step closes the apps itself)
+      const how = /^\s*clean[- ]?up\b/i.test(s.instruction) ? "" : `, ${wayWords(s)}`;
+      const where = `on ${machineWords(s.assignee, p.machines)}${app ? `, ${app}` : ""}${how}`;
       const done = s.done_when || s.goal || s.instruction;
       const watch = s.kind === "watch" && typeof s.for_min === "number" ? `; watch every ${s.every_s ?? 30} s for ${s.for_min} min` : "";
       return `${s.step_no || i + 1}. ${s.instruction} (${where}) — done when: ${done}${watch}`;

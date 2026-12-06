@@ -99,7 +99,19 @@ export interface MissionRunnerOptions {
    * seconds the tab still carried the previous mission and the step's agent met it hidden / E_FORBIDDEN. A failure here never stops the step.
    */
   onStepStart?: (mission: { id: string; name: string }) => Promise<void> | void;
+  /**
+   * v1.0.11 Changi: a planned step's agent turn that does nothing (no tool step) for this long is stopped and said in the chat, and the
+   * step goes on as a try that was not confirmed (ms; default 150 s). The v1.0.10 run sat 10 silent minutes on one step.
+   */
+  stepIdleMs?: number;
+  /** v1.0.11 Changi: while a planned step's agent turn works, one chat line this often says what it is doing (ms; default 60 s). */
+  stepHeartbeatMs?: number;
 }
+
+/** v1.0.11 Changi: the stop reason of a step's agent turn the runner cut off for doing nothing (never sent: the step goes on unconfirmed). */
+export const STEP_IDLE = "step_idle";
+export const DEFAULT_STEP_IDLE_MS = 150_000;
+export const DEFAULT_STEP_HEARTBEAT_MS = 60_000;
 
 /** R112e: the longest one watch check's agent reading may take (seconds), so a check never runs long past its time. */
 const WATCH_READ_WALL_S = 60;
@@ -181,6 +193,9 @@ interface Run {
   stopAsked?: boolean;
   /** R112e: set while a watch step runs: the owner's Stop ends the watch at once (steer), whatever the watch is waiting on. */
   watching?: { stop(): void };
+  /** v1.0.11: the planned steps' count, and when (runner clock) the step being worked was posted as begun: a cap line says that step's real minutes. */
+  stepTotal?: number;
+  stepSince?: number;
 }
 
 type Body = Record<string, unknown>;
@@ -817,7 +832,9 @@ export class MissionRunner {
     }
     const reason = out.stop_reason === "error" ? BLOCK_AGENT_CRASH : out.stop_reason;
     // R87: a cap or an error ends with one plain line (which step, why) instead of just the reason word.
-    const line = this.#capLine(run, reason, out.detail, wall_s !== undefined ? wall_s / 60 : (Date.now() - startedAt) / 60_000);
+    // v1.0.11: a planned step's cap says how long THAT step ran (the v1.0.10 run said "after 50 minutes", the whole task's limit, 10 minutes in)
+    const minutes = specs.length > 0 && run.stepSince !== undefined ? (this.#now() - run.stepSince) / 60_000 : wall_s !== undefined ? wall_s / 60 : (Date.now() - startedAt) / 60_000;
+    const line = this.#capLine(run, reason, out.detail, minutes);
     if (line) run.detail = line;
     else if (out.detail) run.detail = clip(out.detail, 500);
     return { stop_reason: reason };
@@ -849,6 +866,7 @@ export class MissionRunner {
     const report = this.#reporter(run);
     const total = specs.length;
     const results: StepResult[] = (run.stepResults = []);
+    run.stepTotal = total;
     const wall_s = missionWallSeconds(1, this.#o.agentWallS);
     let i = missionResumeStep(body) - 1;
     // D109b: the stuck state of the step being worked: when it began, whether its one extra try is spent, what the last try ended with
@@ -858,6 +876,7 @@ export class MissionRunner {
       const spec = specs[i]!;
       if (run.stopAsked) return stoppedAt(spec);
       run.stepNow = spec.n;
+      run.stepSince = this.#now();
       await report(clip(`Step ${spec.n} of ${total}: ${spec.instruction}`));
       if (spec.kind === "watch") {
         // R112e: a timed watch: the runner checks the page every every_s seconds for for_min minutes, one chat line per check
@@ -1168,7 +1187,9 @@ export class MissionRunner {
       if (app) return { confirmed: true, evidence: `the app is open: ${app}` };
       return { confirmed, evidence: base.evidence };
     };
-    const chatOnly = chatOnlyStep(spec);
+    // v1.0.11: a step that posts in the chat AND names the app's command or skill ("run Aircraft in area ... and post the result in chat") runs
+    // that way first: the runner posts its answer in the chat itself. Only a step with no app way is left to the agent's reply (95cffa25).
+    const chatOnly = chatOnlyStep(spec) && !spec.command && !(hint && typeof hint === "object");
     const appOpen = appOpenStep(spec, run.app.name);
     // R127: the app is already open in the step's pane (the owner's attached tab): nothing to do, and no agent turn that could wander off
     if (!agentOnly && appOpen) {
@@ -1205,7 +1226,8 @@ export class MissionRunner {
       tried.push("direct");
       let res: StepSkillResult;
       try {
-        res = await port.direct({ pane_id: run.pane_id, step: spec });
+        // v1.0.11: in the owner's attached tab the answer is also SHOWN (a command that answers the app's own view address opens it there)
+        res = await port.direct({ pane_id: run.pane_id, step: spec, ...(run.attached ? { show: true } : {}) });
       } catch (err) {
         this.#onError(err);
         res = { status: "failed", message: err instanceof Error ? err.message : String(err) };
@@ -1239,10 +1261,16 @@ export class MissionRunner {
     let out: MissionTurnOutcome;
     try {
       const told = again ? stuckLines({ ...again.last, advice: again.advice }) : [];
-      out = await this.#o.agent.runTurn(this.#turnOf(run, req, stepTurnText(run, chatBodyOf(run.task), spec, told), wall_s), io);
+      out = await this.#stepTurn(run, this.#turnOf(run, req, stepTurnText(run, chatBodyOf(run.task), spec, told), wall_s), io, spec);
     } catch (err) {
       this.#onError(err);
       out = { stop_reason: BLOCK_AGENT_CRASH, detail: err instanceof Error ? err.message : String(err) };
+    }
+    if (out.stop_reason === STEP_IDLE && !out.capability_gap) {
+      // v1.0.11: the turn did nothing and was stopped: a try that is not confirmed (unless the page already shows the step done)
+      const c = await check();
+      await endLearn(false);
+      return result("agent", c.confirmed, c.confirmed ? c.evidence : `${out.detail ?? "the agent did nothing"}; the page shows: ${c.evidence}`);
     }
     if (out.capability_gap || out.stop_reason !== "end") {
       await endLearn(false);
@@ -1257,6 +1285,62 @@ export class MissionRunner {
     const c = await check();
     const learned = await endLearn(c.confirmed);
     return result("agent", c.confirmed, c.evidence, learned ? { learned } : {});
+  }
+
+  /** The runner's clock (the watch clock in tests). */
+  #now(): number {
+    return this.#o.watchClock?.now() ?? Date.now();
+  }
+
+  /**
+   * v1.0.11 Changi: one planned step's agent turn, watched. While it works, a chat line every stepHeartbeatMs says how long and what it
+   * did last (its own "step N:" notes are traces the chat hides). A turn with no tool step for stepIdleMs is cancelled, said in the chat,
+   * and ends as STEP_IDLE: the step goes on as a try that was not confirmed (the extra try, then the owner's question), never a silent
+   * wait for the whole step limit. The cut-off does not wait for the cancelled turn to come back.
+   */
+  async #stepTurn(run: Run, turn: Parameters<MissionAgentPort["runTurn"]>[0], io: TurnIO, spec: StepSpec): Promise<MissionTurnOutcome> {
+    const report = this.#reporter(run);
+    const idleMs = Math.max(1, this.#o.stepIdleMs ?? DEFAULT_STEP_IDLE_MS);
+    const beatMs = Math.max(1, this.#o.stepHeartbeatMs ?? DEFAULT_STEP_HEARTBEAT_MS);
+    const head = `Step ${spec.n}${run.stepTotal ? ` of ${run.stepTotal}` : ""}`;
+    const t0 = Date.now();
+    let lastAt = t0;
+    let last: string | undefined;
+    const watched: TurnIO = {
+      step: async (s) => {
+        lastAt = Date.now();
+        last = s.summary;
+        return io.step(s);
+      },
+    };
+    const timers: Array<ReturnType<typeof setInterval>> = [];
+    let finished = false;
+    const idle = new Promise<MissionTurnOutcome>((resolve) => {
+      const beat = setInterval(() => {
+        if (finished) return;
+        const did = last ? `last: ${clip(last.replace(/^\s*step\s+\d+\s*[:.\-–]\s*/i, "").replace(/\s+/g, " ").trim(), 100)}` : "no action yet";
+        void report(clip(`${head}: still working on it (${clockText((Date.now() - t0) / 1000)} so far; ${did}).`));
+      }, beatMs);
+      const check = setInterval(() => {
+        if (finished || Date.now() - lastAt < idleMs) return;
+        finished = true;
+        const quiet = clockText((Date.now() - lastAt) / 1000);
+        if (this.#cancelTurn && run.agent && run.session_id) void this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
+        void report(clip(`${head}: the agent did nothing for ${quiet}, so I stopped its turn.`));
+        resolve({ stop_reason: STEP_IDLE, detail: `the agent did nothing for ${quiet} and was stopped` });
+      }, Math.max(5, Math.min(1000, Math.floor(idleMs / 5))));
+      beat.unref?.();
+      check.unref?.();
+      timers.push(beat, check);
+    });
+    const work = this.#o.agent.runTurn(turn, watched);
+    work.catch(() => undefined); // a turn left behind by the cut-off must not end as an unhandled rejection
+    try {
+      return await Promise.race([work, idle]);
+    } finally {
+      finished = true;
+      for (const t of timers) clearInterval(t);
+    }
   }
 
   /** R112d: the task is paused: ONE chat message with the question, then it waits for the owner's Retry / Skip / Stop (steer), or the wait runs out. */

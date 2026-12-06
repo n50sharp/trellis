@@ -75,8 +75,24 @@ export interface AppAbilities {
   app: string;
   /** The machine these skills work on (absent: any machine the app is on). */
   node_id?: string;
-  skills: Array<{ name: string; inputs: string[]; goal: string; command?: AppCommand }>;
+  skills: AppSkill[];
   features: string[];
+}
+
+/**
+ * One skill of an app on a machine, as the planner reads it. R140: everything the planner needs to choose it: what it does (goal, the
+ * app's own words), its inputs with an example value, how it works (the app's command / an address change / clicks on the page) and what a
+ * command answers. Only skills whose test run passed on that machine are given (abilities.ts).
+ */
+export interface AppSkill {
+  name: string;
+  inputs: string[];
+  goal: string;
+  command?: AppCommand;
+  /** R140: how a run does it: the app's own command, an address change (the view moves), or clicks on the page. */
+  way?: "command" | "address" | "clicks";
+  /** R140: an example value per input, as the skill was learned with ("place": "Changi"). */
+  examples?: Record<string, string>;
 }
 
 /** D109c: a skill that is the app's own command (its tool): what it takes and what it answers. */
@@ -115,6 +131,8 @@ export interface PlanContext {
   minions: MinionInfo[];
   /** R112a: per app (on the target machine), its working skills and feature list. Empty when none is known. */
   app_abilities?: AppAbilities[];
+  /** v1.0.11: the owner watches the app while it runs (absent: the mission's words decide, turn.ts watchedMission). */
+  watched?: boolean;
 }
 
 /** Normalised http(s) origin, or null when `s` is not one. */

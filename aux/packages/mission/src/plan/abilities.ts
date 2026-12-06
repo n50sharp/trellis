@@ -1,7 +1,8 @@
 // R112b review fix (CHANGELOG R112): feeds the planner's app card. missionPlan (parse.ts) takes an optional appAbilities callback; this builds
 // it from an `ask` port: for each app of the mission and each online machine, the machine's learned skills (name, inputs, goal, test
 // status) and feature list. Only working skills reach the planner (a skill that failed its test run or was never test-run is not offered:
-// the planner must not build a plan on it). A machine that does not answer in time, or whose answer is empty, adds no card, so planning
+// the planner must not build a plan on it). R140: each comes with how it works and an example per input, so the planner can pick the
+// exact skill for every step. A machine that does not answer in time, or whose answer is empty, adds no card, so planning
 // never waits on one machine and never stops. Nothing here names an app.
 
 import { allowedApps, type AppAbilities, type AppCommand, type AppRecord, type MinionInfo } from "./parse.ts";
@@ -14,6 +15,10 @@ export interface AbilitySkill {
   status?: "working" | "not_working" | "untested";
   /** D109c: present when the skill is the app's own command. */
   command?: AppCommand;
+  /** R140: how a run does it (the app's command, an address change, clicks). */
+  way?: "command" | "address" | "clicks";
+  /** R140: an example value per input. */
+  examples?: Record<string, string>;
 }
 
 /** Asks one machine about one app (its origin or app id): its learned skills and feature list. May throw (machine offline). */
@@ -37,6 +42,14 @@ function commandField(c: AppCommand | undefined): { command?: AppCommand } {
   if (!c || typeof c.tool !== "string") return {};
   const answers = list(c.answers);
   return { command: { tool: c.tool, inputs: list(c.inputs), reads_only: c.reads_only === true, ...(answers.length ? { answers } : {}) } };
+}
+
+/** R140: the example values of a skill card, kept only when shaped right (text, short, at most 12). */
+function examplesField(v: unknown): { examples?: Record<string, string> } {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>).slice(0, 12)) if (typeof x === "string" && x.trim()) out[k] = x.trim().slice(0, 60);
+  return Object.keys(out).length ? { examples: out } : {};
 }
 
 /** The `appAbilities` dep of missionPlan, built from an ask port. */
@@ -80,7 +93,14 @@ export function collectAppAbilities(
       if (r.status !== "fulfilled") return;
       const skills = (r.value.skills ?? [])
         .filter((s) => s.status === undefined || s.status === "working")
-        .map((s) => ({ name: s.name, inputs: [...s.inputs], goal: s.goal, ...commandField(s.command) }));
+        .map((s) => ({
+          name: s.name,
+          inputs: [...s.inputs],
+          goal: s.goal,
+          ...commandField(s.command),
+          ...(s.way === "command" || s.way === "address" || s.way === "clicks" ? { way: s.way } : {}),
+          ...examplesField(s.examples),
+        }));
       const features = (r.value.features ?? []).filter((f) => typeof f === "string" && f !== "");
       if (skills.length === 0 && features.length === 0) return;
       out.push({ app: pairs[i]!.app, node_id: pairs[i]!.node_id, skills, features });

@@ -67,6 +67,9 @@ test("R122: a confirmed live step becomes a working skill with a blank from the 
     assert.equal(card[0]!.status, "working", "a step confirmed in a live run is proven: the planner may use it");
     assert.ok(card[0]!.inputs.length >= 1, "the typed value became a blank");
     assert.match(card[0]!.name, /\[/, "the blank is in the skill's name");
+    // R140: the planner is told how the skill works and an example per input
+    assert.equal(card[0]!.way, "clicks");
+    assert.deepEqual(Object.values(card[0]!.examples ?? {}), ["Changi"]);
   });
 });
 

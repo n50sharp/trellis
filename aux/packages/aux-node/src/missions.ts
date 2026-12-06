@@ -788,6 +788,16 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   });
   const judge = new GoalJudge({ missions: missions as never, append });
   // Operations pages (spec 010 T121): machines and approvals, routed before the mission handlers.
+  /** R140: machine names by node id, as the fleet last said (the plan's approval text names machines, not ids). */
+  const nodeNames = new Map<string, string>();
+  const rememberNames = <T,>(st: T): T => {
+    const nodes = (st as { nodes?: Array<{ node_id?: unknown; name?: unknown; host?: unknown }> } | null)?.nodes;
+    if (Array.isArray(nodes)) for (const n of nodes) {
+      const name = typeof n?.name === "string" && n.name ? n.name : typeof n?.host === "string" && n.host ? n.host : undefined;
+      if (typeof n?.node_id === "string" && name) nodeNames.set(n.node_id, name);
+    }
+    return st;
+  };
   const ops = createOps({ fleetStatus: () => port.call("fleet.status", {}), kanban: projection, chat });
 
   // the planner may assign a step to the main machine (card t_9ecd4077): fleet.status plus the overlord's own row
@@ -811,7 +821,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     get modes() {
       return trustModes;
     },
-    fleetStatus: planningFleetStatus({ fleetStatus: () => port.call("fleet.status", {}), hello: () => port.call("core.hello", {}), hasPanes: () => !!ctx.localPanes }),
+    fleetStatus: planningFleetStatus({ fleetStatus: () => port.call("fleet.status", {}).then(rememberNames), hello: () => port.call("core.hello", {}), hasPanes: () => !!ctx.localPanes }),
     tasks: tasks as never,
     // R112b review fix: the planner sees each machine's working skills (name, inputs, goal) for the mission's apps
     // a machine that does not answer is left out and the owner is told so once, in plain words (the plan goes on without its skills)
@@ -885,7 +895,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   };
   const machineName = async (node: string): Promise<string> => {
     try {
-      const st = (await port.call("fleet.status", {})) as { nodes?: Array<{ node_id?: string; name?: string }> } | null;
+      const st = rememberNames(await port.call("fleet.status", {})) as { nodes?: Array<{ node_id?: string; name?: string }> } | null;
       return st?.nodes?.find((n) => n.node_id === node)?.name || node;
     } catch {
       return node;
@@ -921,6 +931,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         revision: mission.plan_revision,
         title: mission.name || mission.objective || mission.text,
         steps: [...rows].sort((a, b) => a.step_no - b.step_no),
+        // R140: the plan names machines by name (planning read the fleet just before)
+        ...(nodeNames.size > 0 ? { machines: Object.fromEntries(nodeNames) } : {}),
       });
     }
     return true;
