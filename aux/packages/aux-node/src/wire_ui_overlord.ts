@@ -11,7 +11,8 @@ import { getRegisteredBrowserStatus, type ExtStatusSummary } from "../../mission
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
 import { createExploreChat } from "../../mission/src/assist/explore_chat.ts";
 import { createStepFeed, chatKey } from "../../mission/src/assist/steps.ts";
-import { exploreSkillText, nodeExploreSession } from "./wire_learn.ts";
+import { exploreSkillText, nodeExploreSession, nodeSourceHost } from "./wire_learn.ts";
+import { asksSource, createNodeSourceChat } from "./wire_source_chat.ts";
 import { applyNamePrefix } from "../../agent-runtime/src/default_rules.ts";
 import { ChatWork, fileWorkStore, type QuickPort, type QuickSettings, type WorkJob, type WorkStore } from "../../mission/src/chat/work.ts";
 import { createFastDecider, createFastSettingsReader, FAST_SETTINGS_FILE, FAST_TODAY_FILE, readFastToday } from "../../agent-runtime/src/fast.ts";
@@ -56,7 +57,7 @@ export function createChatAgentTurns(d: { sendRun: (node: string, payload: Recor
   const explore = createAgentTurnRemote({ sendRun: d.sendRun, timeoutMs: EXPLORE_TURN_WAIT_MS });
   return {
     // the same test the minion makes (wire_ui_minion exploringTurn): a work task's turn is never an explore turn
-    remote: (node, req) => (!req.session_id.startsWith("work:") && matchExplore(splitCanvasHint(req.prompt).text) ? explore.remote(node, req) : normal.remote(node, req)),
+    remote: (node, req) => (!req.session_id.startsWith("work:") && (matchExplore(splitCanvasHint(req.prompt).text) || asksSource(req.prompt)) ? explore.remote(node, req) : normal.remote(node, req)),
     onOut: (payload, from) => {
       const a = normal.onOut(payload, from);
       const b = explore.onOut(payload, from);
@@ -426,7 +427,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
           });
         })()
       : null;
-    const machineTurn = createAgentTurnRouter({
+    const routedTurn = createAgentTurnRouter({
       isSelf,
       local: ((turn: (req: { prompt: string; session_id: string }) => Promise<string>) => (fastRoute ? fastRoute.wrap(turn) : turn))(async (req) => {
         if (!runTurn) throw new Error("the main machine has no agent ready");
@@ -434,6 +435,24 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       }),
       remote: (node, req) => agentTurn.remote(node, req),
     });
+    // R134 SRC-3: "use source code <folder>" is matched in code (assist/source_chat.ts), like "explore this app" (D73). On this machine it is
+    // answered here after ONE approval card; a request for another machine goes to that machine's own node (wire_ui_minion.ts).
+    const sourceChat = createNodeSourceChat({
+      host: nodeSourceHost,
+      share: async () => {
+        if (!skillSync || !skillShareEnabled(deps.configDir)) return { machines: 0, off: true };
+        await skillSync.tick();
+        return { machines: skillSync.machines().filter((m) => m.shares).length };
+      },
+    });
+    disposers.push(() => sourceChat.close());
+    const machineTurn: typeof routedTurn = async (node, prompt, session) => {
+      if (!session.startsWith("work:") && sourceChat.asks(prompt) && (await isSelf(node))) {
+        const said = await sourceChat.run({ prompt, session_id: session });
+        if (said !== null) return said;
+      }
+      return routedTurn(node, prompt, session);
+    };
     // R50: chat instructions become mission work. The mission service makes the task; ChatWork keeps the watch jobs.
     const svc = deps.router as {
       takeWork?: (i: { mission_id: string; node: string; machine_name: string; request: unknown; by?: string; nonce?: string }) => Promise<{ task_id: string; was: string }>;

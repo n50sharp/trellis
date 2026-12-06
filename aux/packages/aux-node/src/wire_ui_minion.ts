@@ -3,7 +3,8 @@
 // (minion branch) next to wireTailMinion.
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
 import { createExploreChat, matchExplore, splitCanvasHint, type ExplorePaneRow, type ExploreSessionPort } from "../../mission/src/assist/explore_chat.ts";
-import { exploreSkillText, nodeExploreSession } from "./wire_learn.ts";
+import { exploreSkillText, nodeExploreSession, nodeSourceHost } from "./wire_learn.ts";
+import { createNodeSourceChat, type NodeSourceChat } from "./wire_source_chat.ts";
 import { createFindingsFeed, createTaskContext, machineWork, withTaskContext, type WorkRecorder, type WorkTask } from "../../mission/src/chat/task_context.ts";
 import { createStepFeed, chatKey } from "../../mission/src/assist/steps.ts";
 import type { ChatStep } from "../../mission/src/assist/steps.ts";
@@ -52,6 +53,16 @@ import { agentControlOf, observeSessionEvents } from "./wire_turns.ts";
 import { sharedSkillsDir } from "./skills_home.ts";
 import { resolveAuxStateDir } from "./memory.ts";
 import path from "node:path";
+
+
+/**
+ * R134 SRC-3: this minion's "use source code <folder>" (aux-node/src/wire_source_chat.ts). One per node, shared by the overlord's chat turns
+ * (exploringTurn) and this machine's own page chat (askInner). The overlord collects what is saved here on its next sharing round.
+ */
+let minionSource: NodeSourceChat | null = null;
+function minionSourceChat(): NodeSourceChat {
+  return (minionSource ??= createNodeSourceChat({ host: nodeSourceHost, share: async () => ({ machines: 0, later: true }) }));
+}
 
 export interface UiMinionDeps {
   port: FleetCorePort;
@@ -253,6 +264,12 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
   // here), and only then the agent's turns run, until the time is up, saved to Learned skills
   const normalTurn = fastRoute ? fastRoute.wrap(ownTurn) : ownTurn;
   const exploringTurn = async (req: { agent: string | undefined; prompt: string; session_id: string }): Promise<string> => {
+    // R134 SRC-3: "use source code <folder>" is Kheira's, in code, after ONE approval card; the agent's turn never starts for it
+    if (!req.session_id.startsWith("work:") && minionSourceChat().asks(req.prompt)) {
+      const chatAgent = req.agent ?? (await deps.agent().catch(() => undefined));
+      const said = await minionSourceChat().run({ prompt: req.prompt, session_id: req.session_id, ...(chatAgent ? { agent: chatAgent } : {}) });
+      if (said !== null) return said;
+    }
     if (req.session_id.startsWith("work:") || !matchExplore(splitCanvasHint(req.prompt).text)) return normalTurn(req);
     const session = nodeExploreSession();
     if (!session) return "This machine cannot explore an app right now (its learning service is not running), so I did not start.";
@@ -332,6 +349,8 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
   return async () => {
     unsub();
     if (nodeSkillShare() === share) setNodeSkillShare(null);
+    minionSource?.close();
+    minionSource = null;
   };
 }
 
@@ -568,6 +587,15 @@ export function createMinionChat(deps: {
       if (!agent) throw new CoreError({ code: "E_UNAVAILABLE", message: "No agent is running on this machine yet." });
       const asked = generation; // D101: an answer that arrives after New chat belongs to the old chat and is not put in the new one
       push("owner", text);
+      // R134 SRC-3: "use source code <folder>" on this machine's own page chat: the same flow, after ONE approval card
+      if (minionSourceChat().asks(text)) {
+        let say = await minionSourceChat().run({ prompt: text, session_id: sessionId, agent });
+        if (say !== null) {
+          if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
+          if (asked === generation) push("agent", say);
+          return say;
+        }
+      }
       // D78: an explore request is Kheira's, in code (the same path as Agent Chat on the overlord)
       if (deps.explore && matchExplore(text)) {
         let say = await exploreAsk(agent, text);

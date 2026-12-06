@@ -268,16 +268,25 @@ export function unblankName(name: string, inputs: SkillInput[] | undefined): str
   return out;
 }
 
-/** Formats learned skills into the planner's app-card skill list (`AppAbilities.skills`). */
+/**
+ * Formats learned skills into the planner's app-card skill list (`AppAbilities.skills`).
+ * R134 SRC-3 (design section 5): a skill whose first way is an app command (`data.tool`; replay is tool > address > clicks) is listed
+ * first and its goal ends with "(command)", so a mission step picks "list aircraft in an area" over moving the map. The name is never
+ * changed (the planner looks skills up by it). The order inside each group is kept. The array passed in is put in the same order, in
+ * place, because a caller pairs the card with its list by position (LearnService.plannerAbilities reads `all[i]!.data.test`).
+ */
 export function plannerSkillCard(
   skills: Array<{ info: LearnedSkillInfo; data: LearnedSkillData }>,
   appOrigin?: string,
 ): Array<{ name: string; inputs: string[]; goal: string }> {
+  const isCommand = (s: { data: LearnedSkillData }): boolean => (s.data.tool?.steps.length ?? 0) > 0;
+  const ordered = [...skills.filter(isCommand), ...skills.filter((s) => !isCommand(s))];
+  if (ordered.some((s, i) => s !== skills[i])) skills.splice(0, skills.length, ...ordered);
   return skills
     .filter((s) => !appOrigin || s.info.app.origin === appOrigin)
     .map((s) => ({
       name: s.info.name,
       inputs: (s.info.inputs ?? []).map((i) => i.name),
-      goal: s.data.goal?.text ?? s.info.name,
+      goal: `${s.data.goal?.text ?? s.info.name}${isCommand(s) ? " (command)" : ""}`,
     }));
 }

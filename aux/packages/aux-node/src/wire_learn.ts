@@ -63,6 +63,7 @@ import {
   type StoredSkill,
 } from "../../mission/src/learn/index.ts";
 import { applyTestRunsToCoverage } from "../../mission/src/learn/coverage.ts";
+import type { SourceTarget } from "../../mission/src/assist/source_chat.ts";
 import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedPromptLine, seedText, type SeedList } from "../../mission/src/learn/seed.ts";
 import { cdpSeedProbe, cdpToolFetch, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
 import { toolClient, tryTool, type ToolClient, type ToolApproval, type ToolClientOptions, type ToolFetch, type ToolMemory, type ToolTried } from "../../mission/src/learn/tool_way.ts";
@@ -381,6 +382,36 @@ let exploreSession: ExploreSessionPort | null = null;
  */
 export function nodeExploreSession(): ExploreSessionPort | null {
   return exploreSession;
+}
+
+/**
+ * R134 SRC-3: what "use source code <folder>" in Agent Chat needs from this node's learn wiring: the apps open here, the ONE approval
+ * card (this node's run approvals, like exploring), and the live-app side (pane, address, the app's command list, its tool client, the
+ * skills store). Null when this node has no learn wiring. Built next to the explore port in createLearnWiring.
+ */
+export interface SourceHost {
+  panes(): ExplorePaneRow[];
+  machine(): string;
+  approve(what: string, o: { signal?: AbortSignal }): Promise<boolean>;
+  target(pane: ExplorePaneRow, o: { signal?: AbortSignal }): Promise<SourceTarget>;
+}
+let sourceHost: SourceHost | null = null;
+export function nodeSourceHost(): SourceHost | null {
+  return sourceHost;
+}
+/** For tests that stand in for the learn wiring. */
+export function setNodeSourceHost(h: SourceHost | null): void {
+  sourceHost = h;
+}
+/**
+ * R134 SRC-3: the review card of "use source code" is served on the same two routes as the Learn API card (assist/learn_review.ts).
+ * The learn http handler (mounted before the ops one) asks this first; it answers true for a request that is its own, and may wrap a
+ * GET so its messages join the list. aux-node/src/wire_source_chat.ts sets it.
+ */
+type SourceHttp = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>;
+let sourceHttp: SourceHttp | null = null;
+export function setSourceHttp(fn: SourceHttp | null): void {
+  sourceHttp = fn;
 }
 
 /** The node's agent entry for app_learn: panes.ts routes the agent's request here. E_UNAVAILABLE when this node has no learn wiring. */
@@ -2328,6 +2359,61 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       return rawOpen.call(ctl, params);
     };
   }
+  // R134 SRC-3: the live-app side of "use source code <folder>" (assist/source_chat.ts). One approval card, then the pane's own address,
+  // command list and tool client; the skills are written through the same store, vocabulary and pane port exploring uses.
+  const sourceHostImpl: SourceHost = {
+    panes: () => explorePort.panes() as ExplorePaneRow[],
+    machine: () => (o.machine ?? (() => "this machine"))(),
+    async approve(what, { signal }) {
+      const task = `learn-src:${++watchSeq}`;
+      const { decision } = watchApprovalsAgent.request({ mission_id: approvals.currentMode()?.mission_id ?? "learn-rec", task_id: task, minion: (o.machine ?? (() => "this machine"))(), what });
+      let decided = false;
+      let onAbort: (() => void) | undefined;
+      try {
+        const aborted = new Promise<"abort">((resolve) => {
+          onAbort = () => resolve("abort");
+          if (signal?.aborted) resolve("abort");
+          else signal?.addEventListener("abort", onAbort, { once: true });
+        });
+        const d = await Promise.race([decision, aborted]);
+        decided = d !== "abort";
+        return d === "approve";
+      } finally {
+        if (onAbort) signal?.removeEventListener("abort", onAbort);
+        if (!decided) approvals.cancelTask(task);
+      }
+    },
+    async target(pane, { signal }) {
+      const isExt = ext?.isExtId(pane.pane_id) === true;
+      const found = panes.app(pane.pane_id);
+      if (!found) throw new LearnError("E_NOT_FOUND", `no open pane ${pane.pane_id}`);
+      const origin = originOfUrl(found.origin);
+      if (!origin) throw new LearnError("E_BAD_REQUEST", "this app has no address I can test against");
+      const pageTitle = await panes.view(pane.pane_id).then((v) => v.title, () => undefined);
+      const app = { name: appDisplayName({ title: found.name, pageTitle, url: found.origin, friendly: isExt }), origin };
+      const seed = await readShippedApp(pane.pane_id, isExt, origin, pane.url ?? found.origin);
+      const client = toolClientFor(origin, pane.pane_id);
+      const liveTools = (seed?.items ?? []).flatMap((i) => (i.tool?.via === "mcp" ? [i.tool.name] : []));
+      return {
+        app,
+        startUrl: startAddress(origin, pane.url),
+        ...(seed ? { seed } : {}),
+        liveTools,
+        make: {
+          store: learnStorePort({ stateDir, append: o.append }),
+          paneId: pane.pane_id,
+          sessionId: `source-${Date.now().toString(36)}`,
+          ...(client ? { client } : {}),
+          panes,
+          vocab: vocabStore,
+          now,
+          ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}),
+          ...(signal ? { signal } : {}),
+        },
+      };
+    },
+  };
+  sourceHost = sourceHostImpl;
   exploreSession = explorePort;
   const unStop = o.onStop?.(() => {
     // the node's Stop: nothing is saved, the agent's pane acts normally again (R108)
@@ -2775,12 +2861,13 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     },
     addressVocab: (appOrigin?: string) => service.addressVocab(appOrigin),
     stepLearn,
-    http: { handle: (req, res) => handleLearnHttp(service, req, res, api) },
+    http: { handle: async (req, res) => (sourceHttp ? await sourceHttp(req, res) : false) || handleLearnHttp(service, req, res, api) },
     close() {
       clearInterval(arrivalTimer);
       arrival.close();
       if (agentLearnHandler === handler) agentLearnHandler = null;
       if (exploreSession === explorePort) exploreSession = null;
+      if (sourceHost === sourceHostImpl) sourceHost = null;
       if (typeof rawOpen === "function") {
         if (ownOpen) ctl.open = rawOpen;
         else delete (ctl as { open?: unknown }).open;

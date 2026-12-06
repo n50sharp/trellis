@@ -28,12 +28,14 @@ const QUESTION_START = /^\s*(what|why|how|does|do|is|are|can you tell|could you 
 /** "stop exploring", "do not explore this": not a request to start one. */
 const NOT_NOW = /^\s*(stop|cancel|end|quit|abort|don'?t|do not|never|no longer|please stop|please don'?t)\b|\b(stop|cancel|quit) (the )?(exploring|explore)\b|\bnot (to )?explor/i;
 const MINUTES = /(\d+(?:\.\d+)?)\s*(?:-\s*)?min(?:ute)?s?\b/i;
+/** R134 SRC-3: "use source code <folder>" is its own chat request (assist/source_chat.ts); exploring never claims it. */
+export const SOURCE_ASK = /\b(?:use|read|load)\s+(?:the\s+|its\s+|this\s+|my\s+|our\s+)?source[\s-]?code\b/i;
 
 /** Does this chat message ask to explore an app? The minutes come back clamped to 1..30 (15 when none are given). */
 export function matchExplore(text: unknown): { minutes: number } | null {
   if (typeof text !== "string") return null;
   const t = text.replace(CANVAS_HINT_RE, " ").trim();
-  if (t === "" || t.length > 600 || QUESTION_START.test(t) || NOT_NOW.test(t)) return null;
+  if (t === "" || t.length > 600 || QUESTION_START.test(t) || NOT_NOW.test(t) || SOURCE_ASK.test(t)) return null;
   if (!ASKS.some((re) => re.test(t))) return null;
   const m = MINUTES.exec(t);
   const n = m ? Number(m[1]) : NaN;
