@@ -113,6 +113,8 @@ export interface LearnPaneController {
   list(agentId?: string): Array<{ pane_id: string; title?: string; /** the app's own site */ app?: string; url?: string; /** the agent that holds the pane */ agent_id?: string; /** D73: owner_open_app = the owner's Open app */ source?: string; in_canvas?: string }>;
   /** D78: the agent's pane_open; an exploring session refuses it for the agent it guards (the learn wiring puts a check in front). */
   open?(params: Record<string, unknown>): Promise<unknown>;
+  /** R142: closes a pane (the hidden pane a shared skill's test run opened). */
+  close?(paneId: string, reason: string): Promise<void>;
   get(paneId: string):
     | {
         app: string;
@@ -863,12 +865,40 @@ export function forgetClosedTitles(titles: Map<string, string>, open: ReadonlyAr
 
 /** The test reason of a skill that arrived while its app was not open (or not answering): tried again at the next pane open. */
 export const APP_NOT_OPEN = "untested here: app not open";
+/** R142: the agent id the hidden pane of an arrival test run is opened for (never an exploring agent's, so the explore guard lets it open). */
+export const SKILL_TEST_AGENT = "kheira-skill-test";
 const ARRIVAL_SWEEP_MS = 60_000;
 
 /** True while a skill that arrived from another machine still waits for this machine's own test run. */
 export function awaitsArrivalTest(test: SkillTest | undefined): boolean {
   return test?.status === "untested" && !test.at && /^(it arrived from another machine|untested here)/.test(test.reason ?? "");
 }
+
+/**
+ * R142: a skill that only calls the app's own command to read, with no clicks to fall back on. Its test run may go through the owner's
+ * attached tab: the command is sent from this machine (no click, no page load), so the page the owner sees is not changed.
+ */
+export function readsOnlyCommand(data: LearnedSkillData): boolean {
+  const way = data.tool;
+  return Boolean(way && way.steps.length > 0 && way.steps.every((x) => x.kind === "read") && data.steps.length === 0);
+}
+
+function sameOrigin(url: string, origin: string): boolean {
+  try {
+    return new URL(url).origin === new URL(origin).origin;
+  } catch {
+    return false;
+  }
+}
+
+/** R142: the pane port of a test run through the owner's tab: it never looks at or acts on the page (a command-only run needs neither). */
+const OWNER_TAB_PORT: LearnPanePort = {
+  view: async () => {
+    throw new Error("a test run does not look at the owner's tab");
+  },
+  app: () => null,
+  exec: async () => ({ ok: false, error: "a test run does not act on the owner's tab" }),
+};
 
 /** What this machine remembers about an arriving skill, for the sharing list and the skills page. */
 interface ArrivalNote {
@@ -891,8 +921,13 @@ export interface SkillArrivalDeps {
   service: Pick<LearnService, "get" | "listWithData" | "verify" | "markTest">;
   /** A learn service over a staged copy held in memory only (nothing on disk). */
   stage: (id: string, text: string) => Pick<LearnService, "verify">;
-  /** The panes a test run may use now, with the app's origin. */
-  panes: () => Array<{ pane_id: string; origin: string }>;
+  /** The panes a test run may use now, with the app's origin. `tab`: the owner's attached browser tab (only a read-only command is tested through it). */
+  panes: () => Array<{ pane_id: string; origin: string; tab?: boolean }>;
+  /**
+   * R142: opens a hidden Kheira pane of the app for one test run (not on the canvas; closed right after). Used for a skill that needs clicks
+   * while the app is open here only as the owner's tab. Undefined (or an answer of undefined) when this machine cannot open one.
+   */
+  openPane?: (origin: string, url: string) => Promise<{ pane_id: string; close(): Promise<void> } | undefined>;
   /** Runs a test with the app's saved state put back afterwards. */
   around?: <T>(paneId: string, origin: string, run: () => Promise<T>) => Promise<T>;
   writeFile: (skill: string, relPath: string, content: string) => Promise<void>;
@@ -965,6 +1000,8 @@ export function createSkillArrival(d: SkillArrivalDeps): SkillArrival {
   let running: Promise<void> | undefined;
   /** Skills whose app did not answer: not tried again until the open apps change. */
   const down = new Set<string>();
+  /** R142: the hidden panes opened for a test run: never counted as an app the owner opened (that would wake the sweep again). */
+  const ours = new Set<string>();
 
   function wrap(share: SkillShare): Inner {
     const inner: Inner = { list: share.list.bind(share), install: share.install.bind(share), remove: share.remove.bind(share) };
@@ -1068,12 +1105,41 @@ export function createSkillArrival(d: SkillArrivalDeps): SkillArrival {
     if (at) await recordUse(usageFile(at.root), skill, new Date(d.now?.() ?? Date.now()), 0);
   }
 
-  const paneFor = (origin: string): { pane_id: string; origin: string } | undefined => d.panes().find((p) => p.origin === origin);
   const around = <T>(paneId: string, origin: string, run: () => Promise<T>): Promise<T> => (d.around ? d.around(paneId, origin, run) : run());
+
+  /** Where a test run of this skill goes: "pane" (a Kheira pane already open), "tab" (the owner's tab), "hidden pane" (opened for it). */
+  type TestPane = { pane_id: string; where: "pane" | "tab" | "hidden pane"; close?: () => Promise<void> };
+  /**
+   * R142: a Kheira pane of the app when one is open. Else, while the app is open as the owner's attached tab: a read-only command runs
+   * through that tab (nothing on the page is touched), and a skill that needs clicks gets a hidden Kheira pane opened for its run.
+   * `opening` says a hidden pane was wanted (no pane then means it did not open). Nothing open here at all: it waits.
+   */
+  async function testPane(origin: string, data: LearnedSkillData): Promise<{ pane?: TestPane; opening?: boolean }> {
+    const open = d.panes().filter((p) => p.origin === origin && !ours.has(p.pane_id));
+    const own = open.find((p) => !p.tab);
+    if (own) return { pane: { pane_id: own.pane_id, where: "pane" } };
+    const tab = open.find((p) => p.tab);
+    if (!tab) return {};
+    if (readsOnlyCommand(data)) return { pane: { pane_id: tab.pane_id, where: "tab" } };
+    if (!d.openPane) return {};
+    const start = data.start_url && sameOrigin(data.start_url, origin) ? data.start_url : origin;
+    const opened = await d.openPane(origin, start).catch(() => undefined);
+    if (!opened) return { opening: true };
+    ours.add(opened.pane_id);
+    return { pane: { pane_id: opened.pane_id, where: "hidden pane", close: () => opened.close().catch(() => undefined) }, opening: true };
+  }
+  /** One test run on that pane, with the app's state put back; a hidden pane is closed after. The owner's tab is never navigated. */
+  const runOn = async (pane: TestPane, origin: string, run: (paneId: string, o: { port?: LearnPanePort; stay?: boolean }) => Promise<SkillTest>): Promise<SkillTest> => {
+    try {
+      return await around(pane.pane_id, origin, () => run(pane.pane_id, pane.where === "tab" ? { port: OWNER_TAB_PORT, stay: true } : {}));
+    } finally {
+      await pane.close?.();
+    }
+  };
   const notAnswering = (r: SkillTest): boolean => r.status === "not_working" && /could not open the start page/.test(r.reason ?? "");
 
   /** What this machine's test run did, without any value the app answered (field names only). */
-  async function evidence(skill: string, data: LearnedSkillData, result: SkillTest, ms: number): Promise<void> {
+  async function evidence(skill: string, data: LearnedSkillData, result: SkillTest, ms: number, where?: TestPane["where"]): Promise<void> {
     const machine = d.machine.replace(/[^A-Za-z0-9_.-]+/g, "-").slice(0, 60) || "machine";
     const doc = {
       at: result.at,
@@ -1081,6 +1147,7 @@ export function createSkillArrival(d: SkillArrivalDeps): SkillArrival {
       way: data.tool ? "command" : data.direct ? "address" : "clicks",
       ...(data.tool ? { tool: data.tool.steps.map((x) => x.tool), args: data.tool.steps.map((x) => Object.keys(x.args ?? {})), fields: data.tool.fields ?? [] } : {}),
       ms,
+      ...(where ? { where } : {}),
       status: result.status,
       ...(result.reason ? { reason: result.reason } : {}),
     };
@@ -1116,13 +1183,13 @@ export function createSkillArrival(d: SkillArrivalDeps): SkillArrival {
         await keep("the shared one changes something in the app, so it was not run here");
         continue;
       }
-      const pane = paneFor(origin);
+      const { pane } = await testPane(origin, theirs);
       if (!pane) {
         await say(uid, "kept local version; the shared one is not tested here yet: app not open");
         continue;
       }
       const started = d.now?.() ?? Date.now();
-      const result = await around(pane.pane_id, origin, () => d.stage(have.skill, text).verify(have.skill, pane.pane_id, { limitMs: d.limitMs ?? 30_000 }));
+      const result = await runOn(pane, origin, (paneId, o) => d.stage(have.skill, text).verify(have.skill, paneId, { limitMs: d.limitMs ?? 30_000, ...o }));
       if (notAnswering(result) || result.status === "untested") {
         await say(uid, `kept local version; the shared one is not tested here yet: ${notAnswering(result) ? "app not open" : result.reason}`);
         continue;
@@ -1143,7 +1210,7 @@ export function createSkillArrival(d: SkillArrivalDeps): SkillArrival {
       if (answer.state !== "installed" || !answer.skill) continue;
       await installed(answer.skill);
       await d.service.markTest(answer.skill, result);
-      await evidence(answer.skill, theirs, result, (d.now?.() ?? Date.now()) - started);
+      await evidence(answer.skill, theirs, result, (d.now?.() ?? Date.now()) - started, pane.where);
     }
   }
 
@@ -1153,31 +1220,40 @@ export function createSkillArrival(d: SkillArrivalDeps): SkillArrival {
       if (!awaitsArrivalTest(s.data.test) || down.has(s.info.id)) continue;
       const started = d.now?.() ?? Date.now();
       let result: SkillTest;
+      let where: TestPane["where"] | undefined;
       if (unsafeReason(s.data)) {
         result = await d.service.verify(s.info.id, ""); // says "may change data" and runs nothing
       } else {
         const origin = s.info.app.origin;
-        const pane = paneFor(origin);
         const closed: SkillTest = { status: "untested", reason: APP_NOT_OPEN };
+        const { pane, opening } = await testPane(origin, s.data);
         if (!pane) {
+          if (opening) down.add(s.info.id); // the hidden pane did not open: not tried again until the open apps change
           if (s.data.test!.reason !== APP_NOT_OPEN) await d.service.markTest(s.info.id, closed);
           continue;
         }
-        result = await around(pane.pane_id, origin, () => d.service.verify(s.info.id, pane.pane_id, { limitMs: d.limitMs ?? 30_000 }));
+        where = pane.where;
+        result = await runOn(pane, origin, (paneId, o) => d.service.verify(s.info.id, paneId, { limitMs: d.limitMs ?? 30_000, ...o }));
         if (notAnswering(result)) {
           down.add(s.info.id);
           await d.service.markTest(s.info.id, closed);
           continue;
         }
       }
-      await evidence(s.info.id, s.data, result, (d.now?.() ?? Date.now()) - started);
+      await evidence(s.info.id, s.data, result, (d.now?.() ?? Date.now()) - started, where);
     }
   }
 
   async function sweep(): Promise<void> {
     hook();
     if (!hooked) return; // a node that shares nothing has nothing arriving
-    const panes = d.panes().map((p) => `${p.pane_id} ${p.origin}`).sort().join("\n");
+    // R142: the owner's tabs count (a tab attached later wakes what waited for its app); the hidden test panes do not
+    const panes = d
+      .panes()
+      .filter((p) => !ours.has(p.pane_id))
+      .map((p) => `${p.pane_id} ${p.origin}`)
+      .sort()
+      .join("\n");
     const opened = panes !== lastPanes;
     const now = d.now?.() ?? Date.now();
     if (!dirty && !opened && now - lastSweep < ARRIVAL_SWEEP_MS) return;
@@ -2923,8 +2999,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     },
   };
 
-  // R134 SHARE-3: a skill from another machine is checked on arrival and tried once on this one. Only Trellis's own panes
-  // are used (never a tab of the owner's browser), and not one that is being watched, explored or listened to.
+  // R134 SHARE-3: a skill from another machine is checked on arrival and tried once on this one, on Trellis's own panes, not one that is
+  // being watched, explored or listened to. R142: while the app is open here only as the owner's attached tab, a read-only command is tried
+  // through that tab (sent from this machine; the page is not touched) and a skill that needs clicks gets a hidden Kheira pane for its run.
   const originOnly = (u: string): string => {
     try {
       return new URL(u).origin;
@@ -2933,13 +3010,34 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     }
   };
   const skillStore = new SkillStore({ home: o.stateDir, append: async (e) => void (await o.append([e as never])) });
-  /** Trellis's own panes a test run may use: never a tab of the owner's browser, not one being watched, explored or listened to. */
-  const testPanes = (): Array<{ pane_id: string; origin: string }> =>
-    ctl
+  const free = (id: string): boolean => !extRec.has(id) && ![...watches.values()].some((w) => w.paneId === id);
+  /** Trellis's own panes a test run may use (not one being watched, explored or listened to), and the owner's attached tabs marked `tab`. */
+  const testPanes = (): Array<{ pane_id: string; origin: string; tab?: boolean }> => [
+    ...ctl
       .list()
-      .filter((p) => !ext?.isExtId(p.pane_id) && !extRec.has(p.pane_id) && ![...watches.values()].some((w) => w.paneId === p.pane_id))
+      .filter((p) => !ext?.isExtId(p.pane_id) && free(p.pane_id))
       .map((p) => ({ pane_id: p.pane_id, origin: originOnly(panes.app(p.pane_id)?.origin ?? "") }))
-      .filter((p) => p.origin);
+      .filter((p) => p.origin),
+    ...(ext?.list() ?? []).filter((t) => free(t.pane_id)).map((t) => ({ pane_id: t.pane_id, origin: originOnly(t.url ?? ""), tab: true })).filter((p) => p.origin),
+  ];
+  /** R142: a hidden Kheira pane for one arrival test run (Trellis's own browser, not put on a canvas), closed by the caller right after. */
+  const openTestPane = async (_origin: string, url: string): Promise<{ pane_id: string; close(): Promise<void> } | undefined> => {
+    const close = ctl.close?.bind(ctl);
+    if (typeof ctl.open !== "function" || !close) return undefined;
+    let paneId: string | undefined;
+    try {
+      const opened = (await ctl.open({ agentId: SKILL_TEST_AGENT, url, stamp: { source: "skill_test", url, title: "skill test" }, trellisOnly: true })) as { pane?: { pane_id?: string } } | undefined;
+      paneId = opened?.pane?.pane_id;
+    } catch (e) {
+      // an address that does not answer keeps its pane open (E_UNREACHABLE carries the id): it is closed here too
+      const kept = (e as { paneId?: unknown }).paneId;
+      if (typeof kept === "string") await close(kept, "skill_test").catch(() => undefined);
+      return undefined;
+    }
+    if (!paneId) return undefined;
+    const id = paneId;
+    return { pane_id: id, close: () => close(id, "skill_test") };
+  };
   /** A test run with the app's saved state put back afterwards, and the Learn API capture of the pane held meanwhile. */
   const testAround = async <T>(paneId: string, origin: string, run: () => Promise<T>): Promise<T> => {
     const keeper = siteStateKeeper(() => ctl.get(paneId)?.page as SiteStatePage | undefined, origin);
@@ -2961,6 +3059,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       return staged;
     },
     panes: testPanes,
+    openPane: openTestPane,
     around: testAround,
     writeFile: async (skill, relPath, content) => void (await skillStore.manage({ action: "write_file", name: skill, file_path: relPath, content })),
     local: async (skill) => {
@@ -2983,7 +3082,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   // app are merged into the working one afterwards.
   const trials = createSkillTrials({
     service,
-    panes: testPanes,
+    panes: () => testPanes().filter((p) => !p.tab), // Trellis's own panes only: the owner's tabs are left to the arrival test (R142)
     around: testAround,
     busy: () => Boolean(o.busy?.()) || api.status().learning || stepRecs.size > 0 || watches.size > 0,
     paneBusy: (paneId) => service.repairing(paneId) !== undefined,

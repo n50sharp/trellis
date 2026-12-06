@@ -78,17 +78,46 @@ function fakeApp() {
       return { ok: true, result: "ok", summary: "done" };
     },
   };
+  /** R142: the hidden pane a test run opens (Trellis's own browser), and every open and close asked */
+  const hidden = { id: "", opened: [] as Array<Record<string, unknown>>, closed: [] as string[] };
   const ctl: LearnPaneController = {
-    list: (agent) => (!state.open || (agent && agent !== "coder") ? [] : [{ pane_id: state.pane, title: APP, app: HERE, agent_id: "coder", source: "owner_open_app", in_canvas: "main" }]),
-    get: (id) => (state.open && id === state.pane ? { app: HERE, actor, page } : undefined),
+    list: (agent) => [
+      ...(!state.open || (agent && agent !== "coder") ? [] : [{ pane_id: state.pane, title: APP, app: HERE, agent_id: "coder", source: "owner_open_app", in_canvas: "main" }]),
+      ...(hidden.id && !agent ? [{ pane_id: hidden.id, title: APP, app: HERE, agent_id: "kheira-skill-test", source: "mission_task", in_canvas: "none" }] : []),
+    ],
+    get: (id) => ((state.open && id === state.pane) || (hidden.id && id === hidden.id) ? { app: HERE, actor, page } : undefined),
   };
   const navigations = (): number => acts.filter((a) => a.kind === "navigate").length;
-  return { ctl, acts, sent, state, reopen, navigations };
+  return { ctl, acts, sent, state, reopen, navigations, hidden };
+}
+
+/** R142: the owner's browser add-on with the app open in one attached tab; every look and act on it is counted. */
+function fakeExt() {
+  const state = { tabs: [] as Array<{ pane_id: string; url: string }> };
+  const touched: string[] = [];
+  const service = {
+    isExtId: (id: string) => id.startsWith("x-"),
+    list: () => state.tabs.map((t) => ({ ...t, title: APP, app: APP, in_canvas: "none" })),
+    setLearnHandler: () => {},
+    startWatchMe: async () => {},
+    stopWatchMe: async () => {},
+    startNetCapture: async () => {},
+    stopNetCapture: async () => ({ seen: 0, dropped: {}, calls: [] }),
+    snapshot: async () => {
+      touched.push("snapshot");
+      return { text: `Page: ${APP}`, url: `${HERE}/map`, title: APP };
+    },
+    act: async (_p: string, _as: string, req: Record<string, unknown>) => {
+      touched.push(`act:${String(req["kind"])}`);
+      return { ok: true, result: "ok", summary: "done" };
+    },
+  };
+  return { service, state, touched };
 }
 
 // ---- this machine ---------------------------------------------------------------------------------------------------
 
-function machine(t: TestContext, o: { gateLint?: string } = {}) {
+function machine(t: TestContext, o: { gateLint?: string; ext?: ReturnType<typeof fakeExt>; canOpen?: boolean } = {}) {
   const env = process.env[SHARED_SKILLS_ENV];
   delete process.env[SHARED_SKILLS_ENV];
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "learn-arrival-"));
@@ -98,6 +127,17 @@ function machine(t: TestContext, o: { gateLint?: string } = {}) {
   fs.mkdirSync(skills, { recursive: true });
   fs.mkdirSync(configDir, { recursive: true });
   const app = fakeApp();
+  if (o.canOpen) {
+    app.ctl.open = async (params) => {
+      app.hidden.opened.push(params);
+      app.hidden.id = `h${app.hidden.opened.length}`;
+      return { pane: { pane_id: app.hidden.id } };
+    };
+    app.ctl.close = async (id) => {
+      app.hidden.closed.push(id);
+      if (app.hidden.id === id) app.hidden.id = "";
+    };
+  }
   const events: Array<{ kind: string; payload: Record<string, unknown> }> = [];
   const append = async (e: unknown): Promise<unknown> => events.push(...(e as typeof events));
   const share = createNodeSkillShare({
@@ -110,7 +150,7 @@ function machine(t: TestContext, o: { gateLint?: string } = {}) {
   });
   setNodeSkillShare(share);
   const approvals = createRunApprovals();
-  const w = createLearnWiring({ controller: app.ctl, downloadWaitMs: 5, stateDir, append, settleMs: 0, approvals, mode: () => "advisor", machine: () => "here", closePollMs: 20, arrivalEveryMs: 20 })!;
+  const w = createLearnWiring({ controller: app.ctl, browserExt: (o.ext?.service ?? null) as never, downloadWaitMs: 5, stateDir, append, settleMs: 0, approvals, mode: () => "advisor", machine: () => "here", closePollMs: 20, arrivalEveryMs: 20 })!;
   assert.ok(w);
   t.after(() => {
     w.close();
@@ -475,4 +515,115 @@ test("a package the change check refuses at install leaves no half folder", asyn
   assert.equal(answer.state, "refused", answer.reason);
   assert.deepEqual(fs.readdirSync(m.skills).filter((n) => !n.startsWith(".")), []);
   assert.deepEqual((await m.share.list()).skills, []);
+});
+
+// ---- d) R142: the app open here only as the owner's attached tab ---------------------------------------------------------
+
+/** The app's MCP endpoint as this machine's own fetch reaches it (a command through the owner's tab is sent from here, no cookies). */
+function fakeAppFetch(t: TestContext): string[] {
+  const sent: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string | URL, init?: RequestInit) => {
+    assert.equal(new URL(String(url)).origin, HERE);
+    const rpc = JSON.parse(String(init?.body ?? "{}")) as { method?: string; id?: number; params?: { name?: string } };
+    sent.push(rpc.method === "tools/call" ? `call:${rpc.params?.name}` : String(rpc.method));
+    const result = rpc.method === "tools/call" ? { content: [{ type: "text", text: JSON.stringify([{ id: "q1", magnitude: 6.77 }]) }] } : {};
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  return sent;
+}
+
+test("R142: a read-only command arrives while the app is only the owner's tab: tested through the tab, the page is not touched", async (t) => {
+  const sent = fakeAppFetch(t);
+  const ext = fakeExt();
+  const m = machine(t, { ext });
+  await m.share.list(); // the app's address was seen here once
+  m.app.state.open = false; // no Kheira pane of the app
+  ext.state.tabs = [{ pane_id: "x-1", url: `${HERE}/map` }];
+  const pkg = await remote(commandData("read", "list_quakes"));
+  assert.equal((await m.share.install(pkg, [pkg.content_sha])).state, "installed");
+
+  await until("the evidence of the test run", () => fs.existsSync(m.evidenceFile()));
+  assert.equal(m.data().test?.status, "working", m.data().test?.reason ?? "");
+  assert.ok(m.data().test?.at, "a real test run, no longer 'untested here: app not open'");
+  assert.deepEqual(sent.filter((x) => x.startsWith("call:")), ["call:list_quakes"]);
+  assert.deepEqual(ext.touched, [], "the owner's tab was neither looked at nor clicked nor navigated");
+  assert.deepEqual([m.app.acts, m.app.hidden.opened], [[], []]);
+  const doc = JSON.parse(fs.readFileSync(m.evidenceFile(), "utf8")) as Record<string, unknown>;
+  assert.deepEqual([doc["way"], doc["where"], doc["status"]], ["command", "tab", "working"]);
+});
+
+test("R142: an arrival that waited 'untested here: app not open' is tried as soon as the owner attaches a tab of the app", async (t) => {
+  fakeAppFetch(t);
+  const ext = fakeExt();
+  const m = machine(t, { ext });
+  await m.share.list();
+  m.app.state.open = false;
+  const pkg = await remote(commandData("read", "list_quakes"));
+  await m.share.install(pkg, [pkg.content_sha]);
+  await until("the app-not-open reason", () => m.data().test?.reason === "untested here: app not open");
+  await nap(100);
+  assert.equal(m.data().test?.status, "untested");
+
+  ext.state.tabs = [{ pane_id: "x-7", url: `${HERE}/` }];
+  await until("the test run through the tab", () => fs.existsSync(m.evidenceFile()));
+  assert.equal(m.data().test?.status, "working", m.data().test?.reason ?? "");
+  assert.deepEqual(ext.touched, []);
+});
+
+test("R142: an arrived click skill while the app is only the owner's tab: a hidden Kheira pane is opened for the run and closed after", async (t) => {
+  const ext = fakeExt();
+  const m = machine(t, { ext, canOpen: true });
+  await m.share.list();
+  m.app.state.open = false;
+  ext.state.tabs = [{ pane_id: "x-1", url: `${HERE}/map` }];
+  const pkg = await clicks("Flights");
+  await m.share.install(pkg, [pkg.content_sha]);
+
+  await until("the evidence of the test run", () => fs.existsSync(m.evidenceFile()));
+  assert.equal(m.data().test?.status, "working", m.data().test?.reason ?? "");
+  assert.equal(m.app.hidden.opened.length, 1);
+  const open = m.app.hidden.opened[0]!;
+  assert.deepEqual([open["url"], open["trellisOnly"], open["agentId"]], [`${HERE}/map`, true, "kheira-skill-test"]);
+  assert.notEqual((open["stamp"] as Record<string, string>)["source"], "owner_open_app", "not shown as a pane the owner opened");
+  assert.deepEqual(m.app.hidden.closed, ["h1"], "closed right after the run");
+  assert.equal(m.app.acts.filter((a) => a.kind === "click").length, 1, "the click ran in the hidden pane");
+  assert.deepEqual(ext.touched, [], "the owner's tab was not used");
+  const doc = JSON.parse(fs.readFileSync(m.evidenceFile(), "utf8")) as Record<string, unknown>;
+  assert.equal(doc["where"], "hidden pane");
+
+  // one run: opening and closing its own pane does not start another
+  await nap(150);
+  assert.equal(m.app.hidden.opened.length, 1);
+});
+
+test("R142: a click skill with no Kheira pane and no tab of its app still waits (nothing is opened)", async (t) => {
+  const ext = fakeExt();
+  const m = machine(t, { ext, canOpen: true });
+  await m.share.list();
+  m.app.state.open = false;
+  const pkg = await clicks("Flights");
+  await m.share.install(pkg, [pkg.content_sha]);
+  await until("the app-not-open reason", () => m.data().test?.reason === "untested here: app not open");
+  await nap(100);
+  assert.deepEqual([m.app.hidden.opened, m.app.acts, ext.touched], [[], [], []]);
+});
+
+test("R142: a hidden pane that does not open leaves 'untested here: app not open' and is not asked again until the open apps change", async (t) => {
+  const ext = fakeExt();
+  const m = machine(t, { ext, canOpen: true });
+  let asked = 0;
+  m.app.ctl.open = async () => {
+    asked++;
+    throw Object.assign(new Error("unreachable"), { paneId: "h-dead" });
+  };
+  await m.share.list();
+  m.app.state.open = false;
+  ext.state.tabs = [{ pane_id: "x-1", url: `${HERE}/map` }];
+  const pkg = await clicks("Flights");
+  await m.share.install(pkg, [pkg.content_sha]);
+  await until("the app-not-open reason", () => m.data().test?.reason === "untested here: app not open" && asked === 1);
+  await nap(150);
+  assert.equal(asked, 1);
+  assert.deepEqual(m.app.hidden.closed, ["h-dead"], "the pane an unreachable address left open is closed");
+  assert.deepEqual(ext.touched, []);
 });
