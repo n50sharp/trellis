@@ -369,10 +369,16 @@ export class LearnService {
   }
 
   /** R112d: the skill list for the planner with each skill's test status (working / not_working / untested): the planner is told only working ones. */
-  async skillCard(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string; status: "working" | "not_working" | "untested" }>> {
+  async skillCard(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string; status: "working" | "not_working" | "untested"; way: "command" | "address" | "clicks"; examples?: Record<string, string> }>> {
     const all = (await this.all()).filter((s) => !appOrigin || s.info.app.origin === appOrigin);
     const card = plannerSkillCard(all);
-    return card.map((c, i) => ({ ...c, status: all[i]!.data.test?.status ?? "untested" }));
+    // R140: how each skill works and an example per input, so the planner can choose the exact skill for a step
+    return card.map((c, i) => {
+      const s = all[i]!;
+      const way = (s.data.tool?.steps.length ?? 0) > 0 ? ("command" as const) : s.data.direct ? ("address" as const) : ("clicks" as const);
+      const ex = Object.fromEntries((s.info.inputs ?? s.data.inputs ?? []).filter((x) => x.example).map((x) => [x.name, x.example.slice(0, 60)]));
+      return { ...c, status: s.data.test?.status ?? "untested", way, ...(Object.keys(ex).length ? { examples: ex } : {}) };
+    });
   }
 
   /** R118: the address vocabulary stored for one app (or every app). */

@@ -40,7 +40,9 @@ test("the planner's app card carries the machine's working skills with their inp
   assert.deepEqual(card.skills, [{ name: "Go to [place]", inputs: ["place"], goal: "Show a place on the map" }], "only the working skill, without its status");
   assert.deepEqual(card.features, ["Live Flights"]);
   const prompt = planningPrompt(ctx);
-  assert.match(prompt, /working skill "Go to \[place\]" inputs=\[place\]/);
+  assert.match(prompt, /skill "Go to \[place\]" \[learned skill\] inputs=\[place\]/);
+  assert.doesNotMatch(prompt, /Show cloud layer/);
+  assert.doesNotMatch(prompt, /Old way/);
 });
 
 test("a plan for that app gets way_hint naming the skill with its input", async () => {

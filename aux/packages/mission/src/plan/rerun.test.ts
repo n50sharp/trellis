@@ -70,7 +70,7 @@ test("the rerun is planned again with the skills the first run saved, and starts
 
   // run 1: no skills yet, so the agent works the step out live
   assert.equal((await planMission(deps as never, "m-1")).state, "planned");
-  assert.doesNotMatch(prompts[0]!, /working skill "Show ships"/);
+  assert.doesNotMatch(prompts[0]!, /skill "Show ships"/);
   const first = await missionStart(deps as never, { mission_id: "m-1" });
   assert.deepEqual(first.steps.map((s) => s.task_id), ["t-1"]);
   assert.equal(tasks.created[0]!.idempotency_key, "m-1/1");
@@ -82,7 +82,7 @@ test("the rerun is planned again with the skills the first run saved, and starts
   reply = JSON.stringify({ steps: [stepOf({ skill: "Show ships", inputs: {} })] });
   const again = await planMission(deps as never, "m-1");
   assert.equal(again.state, "planned");
-  assert.match(prompts[1]!, /working skill "Show ships"/);
+  assert.match(prompts[1]!, /skill "Show ships" \[learned skill\]/);
   assert.match(prompts[1]!, /ran before and is being run again. Prefer the working skills/);
   assert.doesNotMatch(prompts[0]!, /ran before/);
   assert.equal(missions.m.plan_revision, 3, "run 1 planned (1) and started (2); the rerun plans again (3)");

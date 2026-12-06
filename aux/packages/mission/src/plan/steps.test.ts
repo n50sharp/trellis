@@ -135,7 +135,9 @@ test("the Changi objective plans into 5 ordered steps with goal, done_when, kind
     "m-1",
   );
   assert.equal(out.state, "planned");
-  assert.equal(prompts.length, 1);
+  // R140: step 3 "Find ... and select it" is two actions: the plan's self-check asks for ONE repair turn, then takes what comes back
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1]!, /not detailed enough: step 3 does 2 things \(find, select\): one action per step/);
   const steps = (out as { steps: Array<Record<string, unknown>> }).steps;
   assert.equal(steps.length, 5);
   assert.deepEqual(steps.map((s) => s.step_no), [1, 2, 3, 4, 5]);

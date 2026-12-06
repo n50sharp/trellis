@@ -214,8 +214,8 @@ test("the planning prompt has command lines only when some skill is a command", 
   assert.doesNotMatch(none, /A command is the app answering|command "|"@<field>"/);
   const some = planningPrompt(listed);
   assert.match(some, /A command is the app answering/);
-  assert.match(some, /command "Area" \(only reads\) inputs=\[a\]: Lists things/);
-  assert.match(some, /command "Clear" \(changes something, asks the owner first\)/);
+  assert.match(some, /command "Area" \[app command, only reads\] inputs=\[a\]: Lists things/);
+  assert.match(some, /command "Clear" \[app command, changes something, asks the owner first\]/);
 });
 
 test("the app card keeps a skill's command and drops a badly shaped one", async () => {
