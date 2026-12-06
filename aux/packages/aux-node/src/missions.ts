@@ -103,6 +103,8 @@ export interface MissionsContext {
   missionsCore?: MissionsCorePort;
   /** Minion: opens a task's app (A10 web pane / E16-S08 desktop). Default refuses, so the task blocks app_crash. */
   appHost?: AppHost;
+  /** R136: a mission step starts its turn on this node: the owner's attached tabs join its mission now (wire_services.ts bindBrowserTabMission). */
+  onStepStart?: (mission: { id: string; name: string }) => Promise<void> | void;
   /** Overlord: its own A10 pane controller, so the owner's Open app on the main machine opens a pane here (card t_b0b0a212). */
   localPanes?: import("../../mission/src/openapp/minion.ts").OpenAppPanes | null;
   /** R111: how long the overlord waits for a minion's clean-up answer (default 15 s; tests shorten it). */
@@ -395,6 +397,7 @@ function localMissionRunner(
     // Steer answers and step progress of mission tasks are task.* too: ledger first, as the TaskRunner's (fleet.ts).
     sender: sender as never,
     onError,
+    ...(ctx.onStepStart ? { onStepStart: ctx.onStepStart } : {}),
     // R112d: a plan's once steps run one by one (skill, direct way, agent on the page) with their done-when checked from page structure
     // D109e: the port reads this node's ledger, so a stuck step's extra try gets the mission's recommendation lines
     // R112e: ...and a timed watch step keeps a small picture (a stored frame of the pane) at its start, on each target change and at its end

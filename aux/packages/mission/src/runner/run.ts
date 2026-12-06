@@ -93,6 +93,12 @@ export interface MissionRunnerOptions {
   pauseWaitMs?: number;
   /** R112e: the clock a watch step runs by (tests move it by hand). Default: Date.now and a real timer. */
   watchClock?: { now(): number; sleep(ms: number): Promise<void> };
+  /**
+   * R136: a step of this mission starts its turn here (awaited before the first agent turn, page check or pane action). The node moves the
+   * owner's attached tabs to this mission now (wire_services.ts bindBrowserTabMission stepStarted), not on its next 3 s sync: in those
+   * seconds the tab still carried the previous mission and the step's agent met it hidden / E_FORBIDDEN. A failure here never stops the step.
+   */
+  onStepStart?: (mission: { id: string; name: string }) => Promise<void> | void;
 }
 
 /** R112e: the longest one watch check's agent reading may take (seconds), so a check never runs long past its time. */
@@ -727,6 +733,14 @@ export class MissionRunner {
     if (run.stopAsked) {
       run.running = false;
       return { stop_reason: "cancelled" }; // R127: cancelled before its turn began
+    }
+    if (!run.cleanup && this.#o.onStepStart) {
+      const n = parseBody(run.task.body)["mission_name"];
+      try {
+        await this.#o.onStepStart({ id: run.mission_id, name: typeof n === "string" && n ? n : run.mission_id });
+      } catch (err) {
+        this.#onError(err);
+      }
     }
     if (run.cleanup) {
       try {

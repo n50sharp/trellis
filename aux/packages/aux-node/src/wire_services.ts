@@ -308,7 +308,7 @@ export function bindBrowserTabMission(
   service: import("../../mission/src/browserext/index.ts").BrowserExtService,
   missions: MissionsHandle | void,
   onError?: (err: unknown) => void,
-): () => void {
+): (() => void) & { stepStarted(m: { id: string; name: string }): Promise<void> } {
   type M = { id: string; name: string };
   let explicit: M | null | undefined; // undefined: nobody picked yet; null: the owner chose no mission
   let current: M | null = null;
@@ -352,10 +352,26 @@ export function bindBrowserTabMission(
   void sync();
   const timer = setInterval(() => void sync(), 3000);
   timer.unref?.();
-  return () => {
-    stopped = true;
-    clearInterval(timer);
+  // R136: a step of mission `m` starts its turn here: the tabs join it NOW (the runner awaits this before the first agent turn or pane
+  // action), not on the next 3 s sync. An owner's pick on the page still wins (the overlord's own steps hold it: missions.ts createStepTabs).
+  const stepStarted = async (m: { id: string; name: string }): Promise<void> => {
+    if (stopped) return;
+    if (explicit !== undefined) return sync();
+    try {
+      if ((current?.id ?? "") === m.id) return;
+      current = m;
+      await service.setMission(m);
+    } catch (err) {
+      onError?.(err);
+    }
   };
+  return Object.assign(
+    () => {
+      stopped = true;
+      clearInterval(timer);
+    },
+    { stepStarted },
+  );
 }
 
 /**
@@ -429,9 +445,12 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
   const base = { core: opts.core, configDir: opts.configDir, stateDir: opts.stateDir, onError: opts.onError };
 
   const nodePane = nodeFindingPane(opts.paneController as never, opts.desktop ?? nodeDesktop);
+  // R136: bound below once the tab binding exists (the runner is made inside startMissions)
+  const tabSteps: { started?: (m: { id: string; name: string }) => Promise<void> } = {};
   const missions = await startMissions({
     ...base,
     runTurn,
+    onStepStart: (m) => tabSteps.started?.(m),
     // R123: Agent Chat's /stop, /steer and /btw reach the live assist agent (profile overlord-assist) through the aux socket
     assistControl: assistControlFromTurns(agentControlOf(lazy), "overlord-assist"),
     missionsCore: opts.missionsCore,
@@ -454,7 +473,9 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     ...(opts.chatApprovals ? { chatApprovals: opts.chatApprovals } : {}),
     ...(missions && missions.runner ? { missionRunner: missions.runner } : {}),
   });
-  const unbindTabs = opts.browserExt ? bindBrowserTabMission(opts.browserExt.service, missions, opts.onError) : () => {};
+  const tabBinding = opts.browserExt ? bindBrowserTabMission(opts.browserExt.service, missions, opts.onError) : null;
+  if (tabBinding) tabSteps.started = (m) => tabBinding.stepStarted(m);
+  const unbindTabs = tabBinding ?? (() => {});
   // R72 (Apprentice mode): "Watch me" learning. Its routes answer first, then the browser extension's.
   const invoke = opts.core ? (opts.core as unknown as { invoke?: (m: string, p: Record<string, unknown>, o: Record<string, unknown>) => Promise<unknown> }) : null;
   // The node's / fleet's Stop (core stop.status: local or fleet) ends every Learn API session within one poll.
