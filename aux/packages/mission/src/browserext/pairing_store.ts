@@ -2,8 +2,9 @@
 // A file in the node's existing state folder holds, per pairing, a short session id, a SHA-256 of the session secret (never the
 // secret itself) and when the browser was last seen. The file is written whole (temp file, then rename) and is readable by the
 // owner account only (mode 0600; on Windows the state folder's own access rules apply, as for the node's other state files).
-import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
+import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
 import path from "node:path";
 
 export interface PairingRecord {
@@ -48,23 +49,7 @@ export function createFilePairingStore(file: string): PairingStore {
     },
     save(records) {
       mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      const tmp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
-      try {
-        writeFileSync(tmp, JSON.stringify({ version: 1, pairings: records.map((r) => ({ sid: r.sid, hash: r.hash, last_seen: r.last_seen })) }), { mode: 0o600 });
-        try {
-          chmodSync(tmp, 0o600);
-        } catch {
-          /* a file system with no modes (Windows): the folder's own access rules apply */
-        }
-        renameSync(tmp, file);
-      } catch (e) {
-        try {
-          unlinkSync(tmp);
-        } catch {
-          /* nothing to clean */
-        }
-        throw e;
-      }
+      atomicWriteJsonSync(file, { version: 1, pairings: records.map((r) => ({ sid: r.sid, hash: r.hash, last_seen: r.last_seen })) }, { mode: 0o600 });
     },
   };
 }

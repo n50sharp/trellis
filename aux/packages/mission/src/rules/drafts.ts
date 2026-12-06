@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Draft, RuleRow } from "./model.ts";
+import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
 
 export interface DraftSaveInput {
   rows: RuleRow[];
@@ -40,9 +41,7 @@ export function createDrafts(opts: { dir: string; now: () => Date }): Drafts {
       updated_at: opts.now().toISOString(),
     };
     fs.mkdirSync(opts.dir, { recursive: true });
-    const tmpPath = path.join(opts.dir, `draft.json.tmp-${process.pid}`);
-    fs.writeFileSync(tmpPath, JSON.stringify(draft, null, 2) + "\n", "utf8");
-    fs.renameSync(tmpPath, filePath);
+    atomicWriteJsonSync(filePath, draft, { space: 2, newline: true });
     return draft;
   }
 

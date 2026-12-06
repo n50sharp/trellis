@@ -3,7 +3,7 @@
 
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
+import { atomicWriteFile } from "../../tools/src/atomic_file.ts";
 
 /** One event for core `ledger.append` (docs/spec/05-design.md section 2.2; kinds from schema/v1/events.json). */
 export interface AppendEvent {
@@ -18,25 +18,8 @@ export interface AppendEvent {
  */
 export type AppendFn = (events: AppendEvent[]) => Promise<unknown>;
 
-/** Atomic write: temp file in the same directory, then rename over the target. Creates parents. */
-export async function atomicWrite(abs: string, data: string | Buffer): Promise<void> {
-  const dir = path.dirname(abs);
-  await fsp.mkdir(dir, { recursive: true });
-  const tmp = path.join(dir, `.${path.basename(abs)}.trellis-tmp-${randomBytes(6).toString("hex")}`);
-  let mode: number | undefined;
-  try {
-    mode = (await fsp.stat(abs)).mode & 0o7777;
-  } catch {
-    mode = undefined;
-  }
-  try {
-    await fsp.writeFile(tmp, data, mode !== undefined ? { mode } : {});
-    await fsp.rename(tmp, abs);
-  } catch (err) {
-    await fsp.rm(tmp, { force: true }).catch(() => {});
-    throw err;
-  }
-}
+/** Atomic write: the one shared save (tools/src/atomic_file.ts): temp file, fsync, rename. Creates parents. */
+export const atomicWrite: (abs: string, data: string | Buffer) => Promise<void> = atomicWriteFile;
 
 /** True when `p` is `root` or inside it (both absolute, already resolved). Case-insensitive on Windows. */
 export function isInside(root: string, p: string): boolean {

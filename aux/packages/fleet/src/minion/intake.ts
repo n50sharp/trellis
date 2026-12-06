@@ -19,7 +19,7 @@ import crypto from "node:crypto";
 import { LeaseKeeper } from "./lease.ts";
 import { BLOCK_CANCELLED, BLOCK_INVALID_TASK, BLOCK_UNKNOWN_AGENT, createReporter, type Reporter } from "./report.ts";
 import type { AgentsPort, FleetSender, ScheduleEvery, TaskAssign, TaskCancel, TurnOutcome } from "./types.ts";
-import { generateUuidV7 } from "./uuidv7.ts";
+import { generateUuidV7 } from "@trellis/aux-sdk";
 
 /** What a hook may change about the turn; returning nothing keeps the task as delivered. */
 export interface TaskHookResult {

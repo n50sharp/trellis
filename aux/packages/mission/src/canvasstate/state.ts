@@ -6,7 +6,7 @@
 // "" = explicitly empty, else the pane key `<node_id>\0<pane_id>`.
 import crypto from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
+import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
 
 export type SlotName = "main" | "second";
 
@@ -102,9 +102,7 @@ export function createCanvasState(d: CanvasStateDeps = {}): CanvasState {
   const rec = (id: string): MissionRec => (recs[id] ??= { slots: {}, owner_panes: [] });
   const save = (): void => {
     if (!d.file) return;
-    fs.mkdirSync(path.dirname(d.file), { recursive: true });
-    fs.writeFileSync(`${d.file}.tmp`, JSON.stringify(recs));
-    fs.renameSync(`${d.file}.tmp`, d.file);
+    atomicWriteJsonSync(d.file, recs);
   };
   return {
     async view(missionId) {

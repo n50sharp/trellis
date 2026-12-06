@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { atomicWriteFileSync } from "../../../tools/src/atomic_file.ts";
 import { CoreError } from "@trellis/aux-sdk";
 
 export type IsolationState = "on" | "off" | "unavailable";
@@ -53,10 +54,7 @@ function readConfigured(filePath: string): IsolationChoice {
 }
 
 function atomicWrite(file: string, text: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, text, { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  atomicWriteFileSync(file, text, { mode: 0o600 });
 }
 
 export function createIsolationController(deps: IsolationControllerDeps): IsolationController {

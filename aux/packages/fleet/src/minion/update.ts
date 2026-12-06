@@ -1,6 +1,7 @@
 // Minion-side update: drain the intake, apply the signed targets via release.apply, report update_result
 // (spec 013 design decision 6; tasks.md Contracts update.offer, update_result, release.apply).
 import fs from "node:fs";
+import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
 
 export interface IntakeHandle {
   pause(): void;
@@ -46,7 +47,7 @@ export function createUpdater(opts: {
       if (opts.intake.running() > 0) drained = (await opts.intake.cancelRunning?.()) ?? 0;
       await report(o, "applying", drained ? { drained_tasks: drained } : {});
       const hasCore = o.targets.some((t) => t.kind === "core");
-      if (hasCore) fs.writeFileSync(opts.stateFile, JSON.stringify(o));
+      if (hasCore) atomicWriteJsonSync(opts.stateFile, o); // R113g (F8): read after the core restart, so never half a file
       const r = (await opts.call("release.apply", {
         targets: o.targets.map((t) => ({ name: t.name, kind: t.kind, ref: t.ref, sig_ref: t.sig_ref, ...(t.parts ? { parts: t.parts } : {}) })),
       })) as { ok?: boolean; restart?: boolean };

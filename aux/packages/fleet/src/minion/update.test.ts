@@ -76,3 +76,23 @@ test("resume reports failed on a version mismatch; apply error reports failed an
   assert.match(g.events.at(-1).error, /bad sig/);
   assert.equal(g.log.at(-1), "resume");
 });
+
+test("R113g F8: the update offer is saved whole (temp file + rename), so a read after the core restart is never half a file", async () => {
+  let seen: any;
+  let folder: string[] = [];
+  const f = setup({
+    core: (m: string) => {
+      if (m !== "release.apply") return { core_version: "1.2.0", node_id: "n1" };
+      seen = JSON.parse(fs.readFileSync(path.join(f.dir, "u.json"), "utf8"));
+      folder = fs.readdirSync(f.dir);
+      return { ok: true, restart: true };
+    },
+  });
+  const big = { ...offer("core"), note: "x".repeat(300_000) };
+  await f.u.onOffer(big);
+  assert.equal(seen.offer_id, "o1");
+  assert.equal(seen.note.length, 300_000);
+  assert.deepEqual(folder, ["u.json"]);
+  await f.u.resume();
+  assert.equal(f.events.at(-1).phase, "done");
+});

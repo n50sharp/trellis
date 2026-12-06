@@ -8,6 +8,7 @@ import path from "node:path";
 import { applyDirect, DIRECT_MAX_KEYS, isDriftingKey, isSecretOrUnstable, packDirectWay } from "./direct.ts";
 import type { SeedList } from "./seed.ts";
 import type { AddressVocabEntry, AppAddressVocab, DirectParam } from "./types.ts";
+import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
 
 const OFF_VALUE = /^(0|false|off|no)$/i;
 const DELIMS = /[,|+]/;
@@ -248,10 +249,7 @@ export function vocabFileStore(dir: string): VocabStore {
   const save = (vocab: AppAddressVocab): void => {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const f = file(vocab.origin);
-    const tmp = `${f}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(vocab, null, 1), { mode: 0o600 });
-    fs.chmodSync(tmp, 0o600);
-    fs.renameSync(tmp, f);
+    atomicWriteJsonSync(f, vocab, { space: 1, mode: 0o600 });
   };
   const load = (origin: string): AppAddressVocab | undefined => {
     try {

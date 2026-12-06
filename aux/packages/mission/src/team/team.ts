@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
 
 export type MemberState = "not_sent" | "request_sent" | "expired" | "pending" | "joined";
 
@@ -81,10 +82,7 @@ export function createTeam(deps: TeamDeps): Team {
   function store(f: File): void {
     mem = f;
     if (!file) return;
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(f, null, 2));
-    fs.renameSync(tmp, file);
+    atomicWriteJsonSync(file, f, { space: 2 });
   }
 
   async function states(members: Stored[]): Promise<{ members: TeamMember[]; overlord?: TeamOverlord }> {

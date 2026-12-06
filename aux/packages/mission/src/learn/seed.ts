@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { formatCoverageReport, type SeedCoverageItem } from "./coverage.ts";
+import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
 
 export type SeedKind = "read" | "change";
 export type SeedSource = "tool" | "api" | "global" | "script" | "address" | "route" | "storage";
@@ -660,10 +661,7 @@ export function seedFileStore(dir: string): SeedStore {
     save(list) {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       const f = file(list.origin);
-      const tmp = `${f}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(list, null, 1), { mode: 0o600 });
-      fs.chmodSync(tmp, 0o600);
-      fs.renameSync(tmp, f);
+      atomicWriteJsonSync(f, list, { space: 1, mode: 0o600 });
     },
     load(origin) {
       try {

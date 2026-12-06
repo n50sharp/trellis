@@ -11,6 +11,7 @@ import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
 import { CoreError } from "@trellis/aux-sdk";
 import { createWelcome, type IsolationController, type Welcome } from "../welcome/index.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../web/context_meter.ts";
@@ -144,13 +145,6 @@ function err(code: string, message: string): CoreError {
   return new CoreError({ code, message });
 }
 
-function atomicWrite(file: string, text: string, mode?: number): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, text, mode === undefined ? undefined : { mode });
-  fs.renameSync(tmp, file);
-}
-
 function readJsonFile(file: string): Record<string, unknown> | null {
   try {
     const v = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
@@ -261,7 +255,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     const cleared = all.filter((t) => FINISHED.has(t.state) && !isHidden(t, c)).length;
     // Tasks still working at this moment stay visible for good, also after they finish.
     const keep = new Set<string>(all.filter((t) => !FINISHED.has(t.state)).map((t) => t.task_id));
-    atomicWrite(clearedFile, JSON.stringify({ cleared_before: at.toISOString(), keep: [...keep] }) + "\n");
+    atomicWriteJsonSync(clearedFile, { cleared_before: at.toISOString(), keep: [...keep] }, { newline: true });
     if (cleared > 0) await audit("minion_tasks_cleared", { count: cleared });
     return { cleared };
   };
@@ -311,7 +305,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
   const mergeRecord = (extra: Partial<SetupRecord>): void => {
     const cur = readJsonFile(welcomeFile);
     if (!cur) return;
-    atomicWrite(welcomeFile, JSON.stringify({ ...cur, ...extra }) + "\n");
+    atomicWriteJsonSync(welcomeFile, { ...cur, ...extra }, { newline: true });
   };
 
   const finish = async (): Promise<MinionFlow> => {
@@ -345,7 +339,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     const line = typeof body.line === "string" ? body.line.trim() : "";
     if (!line) throw err("E_BAD_REQUEST", "paste the join line from the overlord's Team page");
     if (line.length > 2000 || /[\r\n\0]/.test(line)) throw err("E_BAD_REQUEST", "the join line is one line of at most 2000 characters");
-    atomicWrite(joinFile, JSON.stringify({ line, at: now().toISOString() }) + "\n", 0o600);
+    atomicWriteJsonSync(joinFile, { line, at: now().toISOString() }, { newline: true, mode: 0o600 });
   };
 
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> => {

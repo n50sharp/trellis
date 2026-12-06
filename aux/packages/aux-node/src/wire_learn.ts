@@ -756,6 +756,28 @@ async function purgeCaptures(dir: string, now: number): Promise<void> {
   }
 }
 
+/** R113g (F10): most add-on page titles / ended-session notes kept; older ones go first. A day of work never gets near them. */
+export const EXT_TITLES_CAP = 200;
+export const ENDED_CAP = 100;
+
+/** Sets `key` as the newest entry of `map` and drops the oldest entries past `cap`. */
+export function setCapped<V>(map: Map<string, V>, key: string, value: V, cap: number): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > cap) {
+    const oldest = map.keys().next();
+    if (oldest.done) break;
+    map.delete(oldest.value);
+  }
+}
+
+/** Forgets the page titles of add-on tabs that are no longer open (their ids change with every add-on session). */
+export function forgetClosedTitles(titles: Map<string, string>, open: ReadonlyArray<{ pane_id: string }>): void {
+  if (titles.size === 0) return;
+  const live = new Set(open.map((t) => t.pane_id));
+  for (const id of [...titles.keys()]) if (!live.has(id)) titles.delete(id);
+}
+
 /** Null when this node has no pane controller (or browser extension) or no state dir (nothing to watch, nowhere to save). */
 export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const ext = o.browserExt !== undefined ? o.browserExt : (nodeBrowserExt()?.service ?? null);
@@ -790,7 +812,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
             const page = m?.[1]?.trim();
             if (page && page !== "(untitled)") {
               title = page;
-              if (!looksLikeAddress(page)) extPageTitles.set(paneId, page);
+              if (!looksLikeAddress(page)) {
+                forgetClosedTitles(extPageTitles, ext.list());
+                setCapped(extPageTitles, paneId, page, EXT_TITLES_CAP);
+              }
             }
           }
           const vp = /Viewport: (\d+)x(\d+) CSS px/.exec(text);
@@ -1170,7 +1195,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       await service.stop(w.sessionId, false).catch(() => undefined);
       if (!(e instanceof LearnError && e.code === "E_BAD_REQUEST")) throw e;
     }
-    endedPane.set(w.sessionId, w.paneId);
+    setCapped(endedPane, w.sessionId, w.paneId, ENDED_CAP);
     // D96: a Watch/Learn that is not exploring (the agent's own) tests what it saved now; an exploring session is tested by the chat
     // after its sweep, in the time that is left (explorePort.verify)
     if (!w.explore && eo.save && eo.reason !== "node_stop") {
@@ -1212,7 +1237,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       }
     }
     const watch = { saved, steps, explore: w.explore, refused: w.refused };
-    ended.set(w.sessionId, { saved: [...w.kept, ...saved].map((x) => ({ id: x.id, title: x.title, name: x.name, steps: x.steps })), steps: w.kept.reduce((n, x) => n + x.steps, 0) + steps, refused: w.refused, ...(keptOps ? { ops: keptOps } : {}) });
+    setCapped(ended, w.sessionId, { saved: [...w.kept, ...saved].map((x) => ({ id: x.id, title: x.title, name: x.name, steps: x.steps })), steps: w.kept.reduce((n, x) => n + x.steps, 0) + steps, refused: w.refused, ...(keptOps ? { ops: keptOps } : {}) }, ENDED_CAP);
     const said = saved.length ? ` Saved ${saved.length === 1 ? "one skill" : `${saved.length} skills`}: ${saved.map((x) => `${x.title}${x.test_words ? ` (${x.test_words})` : ""}`).join("; ")}.` : " No steps were saved.";
     return { ...apiRes, message: `${String(apiRes["message"] ?? "")}${said}`.trim(), watch };
   };

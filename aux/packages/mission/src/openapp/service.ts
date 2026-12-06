@@ -4,10 +4,10 @@
 // `open_app_result`), records the owner's allow as a mission+machine+host permit and writes one audit row (pane_opened).
 // Failure bodies are {error:{code,message}}; an offline machine is 409.
 import fs from "node:fs";
-import path from "node:path";
 import { validateAppUrl, type AppUrl } from "./url.ts";
 import { browserAppLine, browserMode, type OpenedIn } from "./auto.ts";
 import { DESKTOP_CLOSE_MESSAGE, isDesktopPaneId } from "./minion.ts";
+import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
 
 export class OpenAppError extends Error {
   code: string;
@@ -53,8 +53,7 @@ export function createPermitStore(file?: string): PermitStore {
       if (rows.some((r) => same(r, p.mission_id, p.node_id, p.host))) return;
       rows.push(p);
       if (file) {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, JSON.stringify(rows, null, 2));
+        atomicWriteJsonSync(file, rows, { space: 2 });
       }
     },
     list: (m, n) => rows.filter((p) => p.mission_id === m && (n === undefined || p.node_id === n)),

@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CoreError } from "@trellis/aux-sdk";
+import { atomicWriteFileSync } from "../../../tools/src/atomic_file.ts";
 import { matchStaleModel } from "../../../agent-runtime/src/model_table.ts";
 import { ensureOverlordAgentProfiles } from "../../../aux-node/src/agent_profiles.ts";
 import { loadAgentProfile, parseTomlSubset, rewriteAgentModel } from "../../../aux-node/src/config.ts";
@@ -76,10 +77,7 @@ function bad(message: string): CoreError {
 }
 
 function atomicWrite(file: string, text: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, file);
+  atomicWriteFileSync(file, text);
 }
 
 /** Replace (or append) the [model.<id>] section, keeping every other line. */

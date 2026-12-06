@@ -6,6 +6,7 @@
 // restart picks them up again (load() reschedules from each job's next_at).
 import fs from "node:fs/promises";
 import path from "node:path";
+import { atomicWriteJson } from "../../../tools/src/atomic_file.ts";
 import { applyThreshold, extractValue, parsePlan, planPrompt, readingLabel, reduceReading, thresholdStatus, type CheckPlan, type PlanRead, type Reading } from "../fast/checkplan.ts";
 
 export const DEFAULT_EVERY_MINUTES = 5;
@@ -89,8 +90,7 @@ export function fileWorkStore(dir: string): WorkStore {
       try { return JSON.parse(await fs.readFile(file, "utf8")) as WorkJob[]; } catch { return []; }
     },
     async write(jobs) {
-      await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(file, JSON.stringify(jobs));
+      await atomicWriteJson(file, jobs);
     },
   };
 }
@@ -220,7 +220,13 @@ export class ChatWork {
     await this.#d.cancelTask?.(j).catch((e) => this.#d.onError?.(e));
   }
 
-  async #save(): Promise<void> { await this.#d.store.write(this.#jobs); }
+  /** R113g (F9): saves chain on one promise, so two saves at once never write the file at the same time; each writes the jobs as they are when its turn comes. */
+  #saving: Promise<void> = Promise.resolve();
+  #save(): Promise<void> {
+    const run = this.#saving.then(() => this.#d.store.write(this.#jobs));
+    this.#saving = run.catch(() => {});
+    return run;
+  }
 
   #mode(): QuickSettings["mode"] {
     try { return this.#d.quick?.settings().mode ?? "off"; } catch { return "off"; }

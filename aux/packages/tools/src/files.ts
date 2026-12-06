@@ -5,7 +5,7 @@ import { fsPolicy, RISK } from "./policy.ts";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
+import { atomicWriteFile } from "./atomic_file.ts";
 import { obj, str, int, bool, opt, oneOf } from "@earendil-works/pi-schema";
 import { ToolError, type RunContext, type ToolSpec } from "./registry.ts";
 import { displayPath, mustResolve, resolveInWorkspace } from "./workspace.ts";
@@ -38,25 +38,8 @@ async function statOrThrow(abs: string, p: string): Promise<fs.Stats> {
   }
 }
 
-/** Atomic write: temp file in the same directory, then rename over the target. Creates parents. */
-export async function atomicWrite(abs: string, data: string | Buffer): Promise<void> {
-  const dir = path.dirname(abs);
-  await fsp.mkdir(dir, { recursive: true });
-  const tmp = path.join(dir, `.${path.basename(abs)}.trellis-tmp-${randomBytes(6).toString("hex")}`);
-  let mode: number | undefined;
-  try {
-    mode = (await fsp.stat(abs)).mode & 0o7777;
-  } catch {
-    mode = undefined;
-  }
-  try {
-    await fsp.writeFile(tmp, data, mode !== undefined ? { mode } : {});
-    await fsp.rename(tmp, abs);
-  } catch (err) {
-    await fsp.rm(tmp, { force: true }).catch(() => {});
-    throw err;
-  }
-}
+/** Atomic write: the one shared save (atomic_file.ts): temp file, fsync, rename. Creates parents. */
+export const atomicWrite: (abs: string, data: string | Buffer) => Promise<void> = atomicWriteFile;
 
 export const readFile: ToolSpec<{ path: string; offset?: number; limit?: number }> = {
   name: "read_file",
