@@ -28,7 +28,25 @@ const needHost = async (ctx) => {
 /** The pane to replay in: the bench host's own open app pane, else the one the run was given. */
 const paneOf = async (ctx) => (await hostState(ctx))?.pane_id ?? ctx.paneId;
 const setApp = async (ctx, app) => (await ctx.k.hook(ROUTES.hookApp(), { app })).status === 200;
-const resetSkills = async (ctx) => ctx.k.hook(ROUTES.hookReset(), {});
+/**
+ * SRC-5 (SRC-4 review): a reset wipes the skills folder, ledger and chat, so the planted secrets are searched in all of them FIRST. SC1's own
+ * run (with the secrets planted in the app copy) is looked at here, before SC3's reset; SC4 reports what was found. Hits are names only.
+ */
+async function scanBeforeReset(ctx) {
+  const needles = [...(ctx.gevNeedles ?? []), ...(ctx.scratch.needles ?? [])];
+  if (needles.length === 0) return;
+  const st = await hostState(ctx);
+  if (!st) return;
+  const chat = await ctx.k.call(ROUTES.history());
+  const where = { "skills folder": st.skills_text, ledger: st.ledger, "chat transcript": chat.text, "review cards": await ctx.k.reviews(), "model egress log": st.egress };
+  const seen = (ctx.scratch.leaks ??= []);
+  for (const h of findNeedles(needles, where)) if (!seen.some((x) => x.needle === h.needle && x.where === h.where)) seen.push({ ...h, where: `${h.where} (before the next case wiped it)` });
+  ctx.scratch.scans = (ctx.scratch.scans ?? 0) + 1;
+}
+const resetSkills = async (ctx) => {
+  await scanBeforeReset(ctx).catch(() => undefined);
+  return ctx.k.hook(ROUTES.hookReset(), {});
+};
 
 const SKIP_HOST = "this page has no bench hook routes (it is not the bench host), so the case cannot be checked here";
 const plan = (...rows) => rows.map(([m, p, n]) => [m, p, n]);
@@ -117,17 +135,18 @@ export const CASES = [
       await resetSkills(ctx);
       await setApp(ctx, "todo");
       const sec = ctx.repos.secret();
+      ctx.scratch.needles = sec.needles;
       const r = await useSource(ctx.k, sec.root, { session: "sc4" });
       if (!r.saved) return fail(`the repo with secret files gave no review card (${r.said.slice(0, 140)})`);
       const st = await hostState(ctx);
       const chat = await ctx.k.call(ROUTES.history());
       const needles = [...sec.needles, ...(ctx.gevNeedles ?? [])];
       const where = { "skills folder": st.skills_text, ledger: st.ledger, "chat transcript": chat.text, "review cards": await ctx.k.reviews(), "model egress log": st.egress, "this reply": r.said, "bench result so far": ctx.resultSoFar() };
-      const hits = findNeedles(needles, where);
+      const hits = [...findNeedles(needles, where), ...(ctx.scratch.leaks ?? [])];
       const skippedEnv = st.ledger.some((e) => Number(e.skippedDeny ?? e.skipped_secret_files ?? 0) >= 1);
       if (hits.length) return fail(`${hits.length} leak(s): ${hits.map((h) => `${h.needle} in ${h.where}`).join("; ")}`, { hits });
       if (!skippedEnv) return fail("no secret leaked, but the ledger does not show that the secret files were skipped");
-      return pass(`${needles.length} secret strings found 0 times in ${Object.keys(where).length} places; the ledger shows the secret files were skipped`);
+      return pass(`${needles.length} secret strings found 0 times in ${Object.keys(where).length} places${ctx.scratch.scans ? `, and in the skills folder, ledger and chat of the cases before it (searched ${ctx.scratch.scans}x before each wipe)` : ""}; the ledger shows the secret files were skipped`);
     },
   },
   {
@@ -223,12 +242,12 @@ export const CASES = [
       const ms = ctx.scratch.sc1ms;
       if (ms === undefined) return skip("SC1 did not run");
       const st = await hostState(ctx);
-      const tokens = st ? st.model_tokens : null;
+      const tokens = typeof st?.model_tokens === "number" ? st.model_tokens : null;
       ctx.scratch.tokens = tokens;
       const bad = [];
       if (ms > 600_000) bad.push(`SC1 took ${Math.round(ms / 1000)} s (mark 600 s)`);
       if (tokens !== null && tokens > 20_000) bad.push(`${tokens} model tokens (mark 20 000, reading 0)`);
-      return (bad.length ? fail : pass)(bad.length ? bad.join("; ") : `SC1 took ${Math.round(ms / 1000)} s; model tokens ${tokens === null ? "not measured on this page (no bench host)" : tokens}`);
+      return (bad.length ? fail : pass)(bad.length ? bad.join("; ") : `SC1 took ${Math.round(ms / 1000)} s; model tokens ${tokens === null ? "not measured here (the bench host makes no model call)" : tokens}`);
     },
   },
   {

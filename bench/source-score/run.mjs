@@ -115,7 +115,8 @@ export async function main(argv, { out = (s) => console.log(s) } = {}) {
     }
     unplantSecrets(o.gev, planted);
     const rel = releaseCheck(results);
-    const tokens = ctx.scratch.tokens ?? (host ? 0 : null);
+    // the bench host makes no model call and a real page is not measured: either way the line says measured=false (SRC-4 review)
+    const tokens = typeof ctx.scratch.tokens === "number" ? ctx.scratch.tokens : null;
     const report = { tag, at: new Date().toISOString(), mode: host ? "bench host" : "real page", results, release: rel, tokens };
     // SC4's last look: the canary must not be in this very report either
     const leak = JSON.stringify(report).includes(canary);

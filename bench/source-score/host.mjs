@@ -178,7 +178,7 @@ export async function startHost(o) {
     let text = "";
     for (const f of files) { try { const s = fs.statSync(path.join(skillsDir, f)); if (s.size < 1_000_000) text += `\n--- ${f}\n${fs.readFileSync(path.join(skillsDir, f), "utf8")}`; } catch { /* unreadable */ } }
     return { pid: process.pid, rss_mb: Math.round(Math.max(peakRss, process.memoryUsage().rss) / 1048576), machine, browser: page !== null, pane_id: current?.pane_id ?? null, app: current?.key ?? null,
-      skill_files: files, skills_text: text, skill_hashes: hashes, half_folders: half, ledger, egress, model_tokens: 0 };
+      skill_files: files, skills_text: text, skill_hashes: hashes, half_folders: half, ledger, egress, model_tokens: null };
   };
 
   const send = (res, status, body) => { res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }); res.end(JSON.stringify(body)); };
