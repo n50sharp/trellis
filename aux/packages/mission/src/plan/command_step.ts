@@ -1,0 +1,345 @@
+// D109c (Kheira v1.0.8; CHANGELOG D109c, docs/spec/05-design.md step fields of R112a): a mission step done with the app's own command
+// instead of clicks on the page. A command is a learned skill whose first way is the app's own tool (learn/tool_way.ts). Nothing here
+// names an app.
+//   - commandOf / commandHint   way_hint "command:<name>" and the step inputs it carries
+//   - commandArgs               the call's arguments: the plan's inputs, "@field" taken from the earlier command's answer, never an
+//                               identifier left over from exploring; a place name gets its numbers as a second form
+//   - createCommandWay          direct (once step) and watch (one reading per check) over a ToolClient
+// Reused: Kheira learn/tool_way.ts runToolWay (reads run free, a change asks first) and rememberValues (what one answer says fills the
+// next call). The text-to-number/true-false coercion, with the text kept when it does not parse, is ported from Hermes Agent
+// tools/arg_coercion.py _coerce_number / _coerce_boolean (MIT, Nous Research).
+
+import { rememberValues, runToolWay, type ToolApproval, type ToolClient, type ToolMemory, type ToolWay } from "../learn/tool_way.ts";
+import type { StepSkillResult, StepSpec, WatchReading } from "../runner/steps.ts";
+
+export const COMMAND_PREFIX = "command:";
+/** The radius used with a place's latitude and longitude when the plan gave none. */
+export const PLACE_RADIUS_KM = 30;
+
+export interface StepCommand {
+  name: string;
+  inputs: Record<string, string>;
+}
+
+/** The command a step's way_hint names: "command:<name>", {skill:"command:<name>",inputs} or {command:"<name>",inputs}. */
+export function commandOf(hint: unknown): StepCommand | undefined {
+  const o = hint && typeof hint === "object" && !Array.isArray(hint) ? (hint as Record<string, unknown>) : undefined;
+  const text = typeof hint === "string" ? hint : o?.["skill"];
+  let name = typeof text === "string" && text.startsWith(COMMAND_PREFIX) ? text.slice(COMMAND_PREFIX.length) : undefined;
+  if (name === undefined && typeof o?.["command"] === "string") name = (o["command"] as string).replace(COMMAND_PREFIX, "");
+  if (!name?.trim()) return undefined;
+  const inputs: Record<string, string> = {};
+  const raw = o?.["inputs"];
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === "string") inputs[k] = v;
+      else if (typeof v === "number" || typeof v === "boolean") inputs[k] = String(v);
+    }
+  }
+  return { name: name.trim(), inputs };
+}
+
+/** The way_hint a plan stores for a command (the shape the mission store already keeps for a skill). */
+export function commandHint(c: StepCommand): { skill: string; inputs: Record<string, string> } {
+  return { skill: `${COMMAND_PREFIX}${c.name}`, inputs: { ...c.inputs } };
+}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** The inputs a command takes, as dotted names ("area.lat"), from the arguments it was learned with. */
+export function commandInputNames(args: Obj): string[] {
+  return Object.entries(args).flatMap(([k, v]) => (isObj(v) ? Object.keys(v).map((s) => `${k}.${s}`) : [k]));
+}
+
+const norm = (k: string): string => k.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** An argument that names one particular thing by its id. */
+const ID_KEY = /^(id|icao24|hex|mmsi)$|_id$|[a-z]Id$/;
+/** An argument that names one particular thing: its learned value belongs to whatever was there while exploring, so it is never reused. */
+const IDENTITY_KEY = /^(callsign|registration|tail|tail_number|norad.*)$/i;
+const identity = (k: string): boolean => ID_KEY.test(k) || IDENTITY_KEY.test(k);
+/** A value the planner left as a blank ("<from step 1>"). */
+const BLANK = /^\s*$|^<.*>$|^\{.*\}$|\bfrom step\b/i;
+/** Keys that say where to look: giving one of them replaces the learned place as a whole. */
+const LOCATORS = ["place", "bbox", "lat"];
+
+/** Text from a plan as the value the command wants (Hermes arg_coercion: kept as text when it does not parse). */
+function coerce(key: string, value: string, learned: unknown): unknown {
+  if (typeof learned === "string" || identity(key) || key === "place") return value;
+  if (key === "bbox") {
+    const parts = value.replace(/[[\]]/g, "").split(",").map(Number);
+    return parts.length === 4 && parts.every(Number.isFinite) ? parts : value;
+  }
+  const low = value.trim().toLowerCase();
+  if (low === "true" || low === "false") return low === "true";
+  const n = Number(value);
+  return value.trim() !== "" && Number.isFinite(n) ? n : value;
+}
+
+export interface CommandArgs {
+  args: Obj;
+  /** The same call with the place's numbers instead of its name; present only when the plan gave both. */
+  fallback?: Obj;
+  /** Identifiers nothing gave a value for: the call is not made. */
+  missing: string[];
+}
+
+export function commandArgs(learned: Obj, inputs: Record<string, string>, mem: ToolMemory): CommandArgs {
+  const missing: string[] = [];
+  const objectKeys = Object.keys(learned).filter((k) => isObj(learned[k]));
+  const given: Obj = {};
+  for (const [name, raw] of Object.entries(inputs)) {
+    if (name === "pick") continue;
+    const dot = name.indexOf(".");
+    let top = dot > 0 ? name.slice(0, dot) : name;
+    let sub = dot > 0 ? name.slice(dot + 1) : undefined;
+    // "place" written bare while the command takes it inside one object argument ("area.place")
+    if (!sub && !(top in learned) && objectKeys.length === 1 && [...LOCATORS, "lon", "radius_km"].includes(top)) [top, sub] = [objectKeys[0]!, top];
+    const key = sub ?? top;
+    let value = raw;
+    if (value.startsWith("@")) {
+      const field = value.slice(1);
+      const found = mem.get(norm(field));
+      if (found === undefined) {
+        missing.push(key);
+        continue;
+      }
+      value = String(found);
+    } else if (BLANK.test(value)) continue;
+    const was = sub ? (isObj(learned[top]) ? (learned[top] as Obj)[sub] : undefined) : learned[top];
+    if (sub) {
+      const o = isObj(given[top]) ? (given[top] as Obj) : {};
+      o[sub] = coerce(key, value, was);
+      given[top] = o;
+    } else given[top] = coerce(key, value, was);
+  }
+  const args: Obj = {};
+  const namedOne = Object.keys(given).some(identity);
+  for (const [k, v] of Object.entries(learned)) {
+    if (k in given) continue;
+    if (!identity(k)) {
+      args[k] = v;
+      continue;
+    }
+    if (namedOne) continue; // the plan named the thing another way (icao24 instead of callsign)
+    const found = mem.get(norm(k)) ?? (ID_KEY.test(k) ? mem.get("id") : undefined);
+    if (found === undefined) missing.push(k);
+    else args[k] = String(found);
+  }
+  for (const [k, v] of Object.entries(given)) {
+    const old = learned[k];
+    args[k] = isObj(v) && isObj(old) && !LOCATORS.some((l) => l in v) ? { ...old, ...v } : v;
+  }
+  // a place by name and by numbers: the name first, the numbers when the app cannot use the name
+  let fallback: Obj | undefined;
+  const split = (o: Obj): { byName: Obj; byNumbers: Obj } | undefined => {
+    if (o["place"] === undefined || o["lat"] === undefined || o["lon"] === undefined) return undefined;
+    const { lat, lon, radius_km, ...byName } = o;
+    const { place: _place, bbox: _bbox, ...rest } = byName;
+    return { byName, byNumbers: { ...rest, lat, lon, radius_km: radius_km ?? PLACE_RADIUS_KM } };
+  };
+  const top = split(args);
+  if (top) return { args: top.byName, fallback: top.byNumbers, missing: [...new Set(missing)] };
+  for (const [k, v] of Object.entries(args)) {
+    const s = isObj(v) ? split(v) : undefined;
+    if (!s) continue;
+    fallback = { ...args, [k]: s.byNumbers };
+    args[k] = s.byName;
+  }
+  return { args, ...(fallback ? { fallback } : {}), missing: [...new Set(missing)] };
+}
+
+// ---- reading an answer -------------------------------------------------------------------------------------------------------------
+
+const NAME_FIELDS = ["callsign", "registration", "name", "icao24", "mmsi", "id"];
+const text = (v: unknown): string | undefined => ((typeof v === "string" && v.trim() !== "") || typeof v === "number" ? String(v).replace(/\s+/g, " ").trim().slice(0, 60) : undefined);
+const labelOf = (row: Obj): string | undefined => NAME_FIELDS.map((f) => text(row[f])).find((v) => v !== undefined);
+const isNamed = (row: Obj, target: string): boolean => NAME_FIELDS.some((f) => text(row[f])?.toLowerCase() === target.toLowerCase());
+const num = (row: Obj, ...keys: string[]): number | undefined => keys.map((k) => row[k]).find((v): v is number => typeof v === "number" && Number.isFinite(v));
+const hasPosition = (row: Obj): boolean => num(row, "lat", "latitude") !== undefined && num(row, "lon", "lng", "longitude") !== undefined;
+
+/** The names under which an empty list means "nothing was found" (any other empty list, such as photos, says nothing about that). */
+const MAIN_LIST = /^(rows|results|items|records|points|list|data|features|aircraft|vessels)$/i;
+
+/** The list of things in an answer: the first list of records with a position or a name, else the first list of records. */
+function rowsOf(data: unknown): Obj[] | undefined {
+  const lists: Obj[][] = [];
+  const queue: Array<[string, unknown]> = [["data", data]];
+  for (let i = 0; i < queue.length && i < 200; i++) {
+    const [key, v] = queue[i]!;
+    if (Array.isArray(v)) {
+      if (v.every(isObj) && (v.length > 0 || MAIN_LIST.test(key))) lists.push(v as Obj[]);
+    } else if (isObj(v)) queue.push(...Object.entries(v).filter(([k]) => k !== "breakdown" && k !== "view"));
+  }
+  return lists.find((l) => l.some((r) => hasPosition(r) || r["callsign"] !== undefined || r["id"] !== undefined)) ?? lists[0];
+}
+
+/** What one record says: position, altitude, climbing or not, speed, time. Values only. */
+function describe(row: Obj): string {
+  const out: string[] = [];
+  if (hasPosition(row)) out.push(`position ${num(row, "lat", "latitude")!.toFixed(4)}, ${num(row, "lon", "lng", "longitude")!.toFixed(4)}`);
+  const alt = num(row, "altitude_m", "alt_m", "altitudeM");
+  const bare = num(row, "altitude", "alt");
+  if (alt !== undefined) out.push(`altitude ${Math.round(alt)} m`);
+  else if (bare !== undefined) out.push(`altitude ${Math.round(bare)}`);
+  if (row["on_ground"] === true) out.push("on the ground");
+  const climb = num(row, "vertical_rate_mps");
+  if (climb !== undefined && Math.abs(climb) > 0.5) out.push(climb > 0 ? "climbing" : "descending");
+  const speed = num(row, "speed_mps");
+  if (speed !== undefined) out.push(`speed ${Math.round(speed)} m/s`);
+  const at = /T(\d\d:\d\d:\d\d)/.exec(String(row["time"] ?? row["timestamp"] ?? ""))?.[1];
+  if (at) out.push(`at ${at}Z`);
+  return out.join(", ");
+}
+
+/**
+ * The plan's choice among the records: "on_ground=false; vertical_rate_mps>0; lowest altitude_m". Every condition must hold;
+ * "lowest"/"highest" orders what is left. No rule: the first record that has a callsign, else the first.
+ */
+export function pickRow(rows: Obj[], pick: string | undefined): Obj | undefined {
+  let left = rows;
+  let order: { field: string; sign: 1 | -1 } | undefined;
+  for (const clause of (pick ?? "").split(/[;,]|\band\b/i).map((c) => c.trim()).filter(Boolean)) {
+    const sort = /^(lowest|highest)\s+(\w+)$/i.exec(clause);
+    if (sort) {
+      order = { field: sort[2]!, sign: sort[1]!.toLowerCase() === "lowest" ? 1 : -1 };
+      continue;
+    }
+    const m = /^(\w+)\s*(!=|>=|<=|==|=|>|<)\s*(.+)$/.exec(clause);
+    if (!m) continue;
+    const [, field, op, want] = m as unknown as [string, string, string, string];
+    left = left.filter((row) => {
+      const have = row[field];
+      if (have === undefined || have === null) return false;
+      const same = String(have).toLowerCase() === want.toLowerCase();
+      if (op === "=" || op === "==") return same;
+      if (op === "!=") return !same;
+      const [a, b] = [Number(have), Number(want)];
+      return op === ">" ? a > b : op === "<" ? a < b : op === ">=" ? a >= b : a <= b;
+    });
+  }
+  if (order) {
+    const { field, sign } = order;
+    return left.filter((r) => num(r, field) !== undefined).sort((a, b) => sign * (num(a, field)! - num(b, field)!))[0] ?? left[0];
+  }
+  return left.find((r) => r["callsign"]) ?? left[0];
+}
+
+/** The newest record of a series (a track): by its time, else the last one. */
+function latest(rows: Obj[]): Obj {
+  const when = (r: Obj): number => Date.parse(String(r["time"] ?? r["timestamp"] ?? "")) || 0;
+  return rows.reduce((best, r) => (when(r) >= when(best) ? r : best), rows[0]!);
+}
+
+function summaryOf(data: unknown, answer: string): string {
+  const s = isObj(data) ? text(data["summary"]) : undefined;
+  const plain = /^\s*[[{]/.test(answer) ? "" : answer.replace(/\s+/g, " ").trim();
+  return (s ?? plain).slice(0, 160);
+}
+
+interface Seen {
+  target?: string;
+  detail: string;
+  /** The record chosen from a list of named things (remembered for the next command). */
+  row?: Obj;
+  /** True when the answer told something about what was asked. */
+  found: boolean;
+}
+
+function see(data: unknown, answer: string, pick: string | undefined, target: string | undefined, known: string | undefined): Seen {
+  const rows = rowsOf(data);
+  const named = rows?.filter((r) => labelOf(r) !== undefined) ?? [];
+  if (rows && named.length > 0) {
+    const same = target ? named.find((r) => isNamed(r, target)) : undefined;
+    const row = same ?? pickRow(named, pick);
+    if (!row) return { detail: `${named.length} answered, none fits ${pick}`, found: false };
+    return { target: same ? target! : labelOf(row)!, detail: describe(row) || summaryOf(data, answer), row, found: true };
+  }
+  const who = target ?? known;
+  const one = rows && rows.length > 0 ? latest(rows) : isObj(data) && hasPosition(data) ? data : undefined;
+  if (one) return { ...(who ? { target: who } : {}), detail: describe(one) || summaryOf(data, answer), found: true };
+  const said = summaryOf(data, answer);
+  if (rows) return { detail: said || "the answer lists nothing", found: false };
+  const detail = said || JSON.stringify(data ?? "").slice(0, 160);
+  return { ...(who ? { target: who } : {}), detail, found: detail !== '""' };
+}
+
+// ---- running -----------------------------------------------------------------------------------------------------------------------
+
+/** One command skill, ready to call on a pane. */
+export interface CommandTool {
+  title: string;
+  way: ToolWay;
+  client: ToolClient;
+  /** Asks the owner before a change; absent: a change is never called. */
+  approve?: (ask: ToolApproval) => Promise<boolean>;
+}
+
+export interface CommandPorts {
+  /** The command skill of the pane's app by skill name or tool name; undefined when there is none. */
+  find(pane_id: string, name: string): Promise<CommandTool | undefined>;
+}
+
+export interface CommandWay {
+  /** The runner's direct way for a once step with a command. */
+  direct(p: { pane_id: string; step: StepSpec }): Promise<StepSkillResult>;
+  /** One check of a watch step with a command: a read, never a change. */
+  watch(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
+}
+
+type Asked = { status: "done"; data: unknown; text: string; title: string } | { status: "failed" | "needs_input"; message: string };
+
+export function createCommandWay(ports: CommandPorts): CommandWay {
+  /** What the earlier commands on a pane answered. */
+  const memory = new Map<string, { mem: ToolMemory; label?: string }>();
+  const of = (pane: string): { mem: ToolMemory; label?: string } => {
+    let m = memory.get(pane);
+    if (!m) {
+      if (memory.size >= 50) memory.delete(memory.keys().next().value!);
+      memory.set(pane, (m = { mem: new Map() }));
+    }
+    return m;
+  };
+
+  async function call(pane: string, cmd: StepCommand, readsOnly: boolean): Promise<Asked> {
+    const tool = await ports.find(pane, cmd.name);
+    if (!tool || tool.way.steps.length !== 1) return { status: "failed", message: `this machine has no command "${cmd.name}" for this app` };
+    const step = tool.way.steps[0]!;
+    if (readsOnly && step.kind !== "read") return { status: "needs_input", message: `"${tool.title}" changes something in the app, so it is never repeated by a watch` };
+    const { args, fallback, missing } = commandArgs(step.args, cmd.inputs, of(pane).mem);
+    if (missing.length > 0) return { status: "failed", message: `"${tool.title}" needs ${missing.join(", ")} and no earlier answer gave it` };
+    const run = (a: Obj) => runToolWay({ ...tool.way, steps: [{ ...step, args: a }] }, { client: tool.client, ...(tool.approve ? { approve: tool.approve } : {}) });
+    let r = await run(args);
+    if (r.status === "failed" && fallback) r = await run(fallback);
+    if (r.status === "declined") return { status: "needs_input", message: r.message };
+    if (r.status === "failed") return { status: "failed", message: r.message };
+    return { status: "done", data: r.data, text: r.text, title: tool.title };
+  }
+
+  return {
+    async direct({ pane_id, step }) {
+      const cmd = step.command;
+      if (!cmd) return { status: "failed", message: "this step names no command" };
+      const a = await call(pane_id, cmd, false);
+      if (a.status !== "done") return { status: a.status, message: a.message };
+      const m = of(pane_id);
+      const seen = see(a.data, a.text, cmd.inputs["pick"], undefined, m.label);
+      if (!seen.found) return { status: "failed", message: `"${a.title}" answered but ${seen.detail}` };
+      if (seen.row) {
+        m.mem = new Map();
+        rememberValues(seen.row, m.mem);
+        m.label = seen.target!;
+      } else rememberValues(a.data, m.mem);
+      const line = `"${a.title}" answered: ${seen.target ? `${seen.target} ` : ""}${seen.detail}`;
+      return { status: "done", message: line, confirmed: line };
+    },
+    async watch({ pane_id, step, target }) {
+      const cmd = step.command;
+      if (!cmd) return { readable: false, detail: "this step names no command" };
+      const a = await call(pane_id, cmd, true);
+      if (a.status !== "done") return { readable: false, detail: a.message };
+      const seen = see(a.data, a.text, cmd.inputs["pick"], target, of(pane_id).label);
+      return { readable: seen.found, ...(seen.target ? { target: seen.target } : {}), detail: seen.detail };
+    },
+  };
+}

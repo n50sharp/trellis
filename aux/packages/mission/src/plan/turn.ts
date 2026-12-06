@@ -11,13 +11,15 @@
 
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { asCleanupStep, isCleanupStep } from "./cleanup.ts";
-import { appFor, missionPlan, originOf, type AppRecord, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
+import { commandHint, commandOf, type StepCommand } from "./command_step.ts";
+import { appFor, missionPlan, originOf, type AppAbilities, type AppRecord, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
 
 /**
  * R112a: how a step is likely done: a working skill with its blanks filled from typed values, the app's direct way
  * ("direct"), or the agent working on the page ("agent"). A hint only: the runner may fall back down the same list.
  */
 export type WayHint = "direct" | "agent" | { skill: string; inputs: Record<string, string> };
+// D109c: a command is stored as {skill:"command:<name>", inputs}; "command:<name>" alone and {command, inputs} are read too.
 
 export interface PlanStep {
   step_no: number;
@@ -84,6 +86,19 @@ const PLAN_SHAPE =
   '"way_hint":"direct|agent|{\\"skill\\":\\"<working skill>\\",\\"inputs\\":{\\"<blank>\\":\\"<value>\\"}}",' +
   '"assignee":"minion:<id>|capability:<c>","app_origin":"<allowed app>","criterion_refs":[1]}]}';
 
+const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim().slice(0, 160);
+
+/** D109c: how the planner uses the app's own commands; said only when an app has one. */
+function commandLines(ctx: PlanContext): string[] {
+  if (!(ctx.app_abilities ?? []).some((a) => a.skills.some((k) => k.command))) return [];
+  return [
+    'A command is the app answering by itself, with no clicking and no looking at pictures. For every step a command fits (finding, looking up, reading or following something) use it before any skill or the page: way_hint {"skill":"command:<name>","inputs":{"<input>":"<value>"}}, with <name> exactly as listed.',
+    'Inputs: "@<field>" takes that field from the answer of the earlier command step (for example "@id"). "pick" chooses one record of a list answer by its answer fields, for example "on_ground=false; vertical_rate_mps>0; lowest altitude_m".',
+    `For a place give BOTH its name ("<input>.place") and your best latitude, longitude and radius_km ("<input>.lat", "<input>.lon", "<input>.radius_km"; 30 km for an airport): the numbers are used only if the app cannot use the name. These numbers go in inputs only, never in instruction or done_when.`,
+    "To follow or track something for a time: first a step that finds it with a command, then a watch step whose way_hint is a command that only reads about that one thing; it is read again every every_s seconds and each answer is one check.",
+  ];
+}
+
 /** R112a: each app's working skills (name, inputs, goal) and feature list on its machine, or a line saying none are known. */
 function abilityLines(ctx: PlanContext): string[] {
   const list = ctx.app_abilities ?? [];
@@ -93,7 +108,11 @@ function abilityLines(ctx: PlanContext): string[] {
     out.push(`  app ${a.app}${a.node_id ? ` on machine ${a.node_id}` : ""}:`);
     out.push(
       ...(a.skills.length
-        ? a.skills.map((k) => `    working skill "${k.name}" inputs=[${k.inputs.join(", ")}] goal: ${k.goal}`)
+        ? a.skills.map((k) =>
+            k.command
+              ? `    command "${k.name}" (${k.command.reads_only ? "only reads" : "changes something, asks the owner first"}) inputs=[${k.command.inputs.join(", ")}]${k.command.answers ? ` answers=[${k.command.answers.join(", ")}]` : ""}: ${oneLine(k.goal)}`
+              : `    working skill "${k.name}" inputs=[${k.inputs.join(", ")}] goal: ${k.goal}`,
+          )
         : ["    (no working skills yet)"]),
     );
     out.push(`    features: ${a.features.length ? a.features.join("; ") : "(not listed)"}`);
@@ -138,6 +157,7 @@ export function planningPrompt(ctx: PlanContext): string {
       : ["  (none online; assign by capability:<c>)"]),
     ...pinLines(ctx),
     ...abilityLines(ctx),
+    ...commandLines(ctx),
     ...(ctx.run && ctx.run > 1
       ? ["This mission ran before and is being run again. Prefer the working skills listed above: they were learned from the last run, so use one for every step it fits and keep the agent on the page for the steps no skill covers."]
       : []),
@@ -148,7 +168,7 @@ export function planningPrompt(ctx: PlanContext): string {
     // D109a: an invented exact number (a coordinate) can never be confirmed on a page, so a step that was done pauses the mission
     "done_when names what the page SHOWS when done (a place name, a panel title, a switch ON). Never put coordinates, ids or values you made up or invented into instruction, goal or done_when: name the place or the thing instead. Use numbers only when the owner gave them.",
     'kind is "once" for a step that is done and then checked, or "watch" for a step that repeats a check: a watch has every_s (seconds between checks, 30 unless the owner said otherwise) and for_min (how many minutes it runs, from the objective).',
-    'way_hint says how the step is likely done: a working skill listed above with its inputs filled from the objective ({"skill":"<name>","inputs":{"<blank>":"<value>"}}), else "direct" (the app\'s own way, from its features) or "agent" (the agent works it out on the page). Never name an app that is not listed under Allowed apps, and never name a skill that is not listed above.',
+    'way_hint says how the step is likely done: a command listed above ("command:<name>"), else a working skill listed above with its inputs filled from the objective ({"skill":"<name>","inputs":{"<blank>":"<value>"}}), else "agent" (the agent works it out on the page). Never name an app that is not listed under Allowed apps, and never name a skill that is not listed above.',
     "",
     "Answer with JSON only, no prose:",
     PLAN_SHAPE,
@@ -246,7 +266,11 @@ function parseStepExtras(s: Record<string, unknown>, n: number, ctx: PlanContext
     out.for_min = s.for_min;
   }
   const hint = s.way_hint;
-  if (hint !== undefined && hint !== null) {
+  const known = (ctx.app_abilities ?? []).filter((a) => a.app === app_origin || appFor([app_origin], a.app) !== undefined);
+  const command = commandStep(hint, known.flatMap((a) => a.skills), known.length > 0, out.kind === "watch");
+  if (typeof command === "string") return `step ${n}: ${command}`;
+  if (command) out.way_hint = commandHint(command);
+  else if (hint !== undefined && hint !== null) {
     if (hint === "direct" || hint === "agent") out.way_hint = hint;
     else if (hint && typeof hint === "object" && typeof (hint as { skill?: unknown }).skill === "string" && (hint as { skill: string }).skill.trim() !== "") {
       const h = hint as { skill: string; inputs?: unknown };
@@ -255,7 +279,6 @@ function parseStepExtras(s: Record<string, unknown>, n: number, ctx: PlanContext
         return `step ${n}: way_hint inputs must be text values`;
       }
       // Check the skill name against the app's listed working skills, when any are listed for it (nothing to check against otherwise).
-      const known = (ctx.app_abilities ?? []).filter((a) => a.app === app_origin || appFor([app_origin], a.app) !== undefined);
       if (known.length > 0 && !known.some((a) => a.skills.some((k) => k.name === h.skill))) {
         return `step ${n}: way_hint skill "${h.skill}" is not a working skill of this app`;
       }
@@ -263,6 +286,23 @@ function parseStepExtras(s: Record<string, unknown>, n: number, ctx: PlanContext
     } else return `step ${n}: way_hint must be direct, agent or a skill with its inputs`;
   }
   return out;
+}
+
+/**
+ * D109c: the command a step's hint means, with the listed skill name: written as a command, or as a skill or tool name that is one.
+ * undefined: not a command. A string: why the plan is refused.
+ */
+function commandStep(hint: unknown, skills: AppAbilities["skills"], listed: boolean, watch: boolean): StepCommand | undefined | string {
+  const asked = commandOf(hint);
+  const h = hint && typeof hint === "object" ? (hint as { skill?: unknown; inputs?: unknown }) : undefined;
+  const plain = !asked && typeof h?.skill === "string" ? h.skill : undefined;
+  const name = asked?.name ?? plain;
+  if (name === undefined) return undefined;
+  const found = skills.find((k) => k.command && k.name === name) ?? skills.find((k) => k.command?.tool === name);
+  // nothing listed for the app: there is nothing to check a command against, so it is taken as written
+  if (!found) return asked ? (listed ? `way_hint command "${name}" is not a command of this app` : asked) : undefined;
+  if (watch && !found.command!.reads_only) return `a watch only repeats a command that reads, and "${found.name}" changes something`;
+  return { name: found.name, inputs: asked?.inputs ?? commandOf({ command: found.name, inputs: h?.inputs })!.inputs };
 }
 
 /** Validates an agent reply against the planning context; steps are numbered 1..n in order. */

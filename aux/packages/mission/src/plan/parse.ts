@@ -75,8 +75,19 @@ export interface AppAbilities {
   app: string;
   /** The machine these skills work on (absent: any machine the app is on). */
   node_id?: string;
-  skills: Array<{ name: string; inputs: string[]; goal: string }>;
+  skills: Array<{ name: string; inputs: string[]; goal: string; command?: AppCommand }>;
   features: string[];
+}
+
+/** D109c: a skill that is the app's own command (its tool): what it takes and what it answers. */
+export interface AppCommand {
+  tool: string;
+  /** Dotted argument names, for example "area.lat". */
+  inputs: string[];
+  /** False when it changes something, so it asks the owner first. */
+  reads_only: boolean;
+  /** Field names its answer had. */
+  answers?: string[];
 }
 
 /** The mission.plan tool result. */

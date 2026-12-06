@@ -4,7 +4,7 @@
 // the planner must not build a plan on it). A machine that does not answer in time, or whose answer is empty, adds no card, so planning
 // never waits on one machine and never stops. Nothing here names an app.
 
-import { allowedApps, type AppAbilities, type AppRecord, type MinionInfo } from "./parse.ts";
+import { allowedApps, type AppAbilities, type AppCommand, type AppRecord, type MinionInfo } from "./parse.ts";
 
 export interface AbilitySkill {
   name: string;
@@ -12,6 +12,8 @@ export interface AbilitySkill {
   goal: string;
   /** The skill's test result (working / not_working / untested); absent: an older machine that does not say, taken as working. */
   status?: "working" | "not_working" | "untested";
+  /** D109c: present when the skill is the app's own command. */
+  command?: AppCommand;
 }
 
 /** Asks one machine about one app (its origin or app id): its learned skills and feature list. May throw (machine offline). */
@@ -28,6 +30,14 @@ const slow = <T>(p: Promise<T>, ms: number): Promise<T> =>
       (e) => (clearTimeout(t), reject(e)),
     );
   });
+
+/** The command of a skill card, kept only when it is shaped right (it may come from another machine). */
+function commandField(c: AppCommand | undefined): { command?: AppCommand } {
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 30) : []);
+  if (!c || typeof c.tool !== "string") return {};
+  const answers = list(c.answers);
+  return { command: { tool: c.tool, inputs: list(c.inputs), reads_only: c.reads_only === true, ...(answers.length ? { answers } : {}) } };
+}
 
 /** The `appAbilities` dep of missionPlan, built from an ask port. */
 export function collectAppAbilities(
@@ -70,7 +80,7 @@ export function collectAppAbilities(
       if (r.status !== "fulfilled") return;
       const skills = (r.value.skills ?? [])
         .filter((s) => s.status === undefined || s.status === "working")
-        .map((s) => ({ name: s.name, inputs: [...s.inputs], goal: s.goal }));
+        .map((s) => ({ name: s.name, inputs: [...s.inputs], goal: s.goal, ...commandField(s.command) }));
       const features = (r.value.features ?? []).filter((f) => typeof f === "string" && f !== "");
       if (skills.length === 0 && features.length === 0) return;
       out.push({ app: pairs[i]!.app, node_id: pairs[i]!.node_id, skills, features });

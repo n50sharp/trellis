@@ -896,6 +896,8 @@ export class MissionRunner {
       }
     };
     run.watching = { stop: stopWatch };
+    // D109c: a watch step with an app command is read by that command (watchCommand), not by looking at the page.
+    const nodeRead = (spec.command && port.watchCommand ? port.watchCommand : port.watchRead)?.bind(port);
     const lines: string[] = [];
     const pictures: WatchResult["pictures"] = [];
     const spans: Array<{ target: string; from_s: number; to_s: number; first_detail: string; last_detail: string }> = [];
@@ -947,7 +949,7 @@ export class MissionRunner {
         if (at > deadline) break;
         // a check by the agent takes seconds: every grid point inside the last WATCH_FINAL_READ_S becomes ONE final check that starts that
         // long before the end time, so its read can finish and the watch still ends exactly at for_min (a node's own page reading has no such wait)
-        const reserve = !port.watchRead && forMs > WATCH_FINAL_READ_S * 1000 ? WATCH_FINAL_READ_S * 1000 : 0;
+        const reserve = !nodeRead && forMs > WATCH_FINAL_READ_S * 1000 ? WATCH_FINAL_READ_S * 1000 : 0;
         const final = reserve > 0 && at >= deadline - reserve;
         if (final) at = deadline - reserve;
         await wait(at - clock.now());
@@ -955,8 +957,8 @@ export class MissionRunner {
         n++;
         let reading: WatchReading;
         try {
-          if (port.watchRead) {
-            reading = await port.watchRead({ pane_id: run.pane_id, step: spec, ...(target ? { target } : {}) });
+          if (nodeRead) {
+            reading = await nodeRead({ pane_id: run.pane_id, step: spec, ...(target ? { target } : {}) });
           } else {
             readingTurn = true;
             try {

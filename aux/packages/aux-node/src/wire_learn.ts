@@ -64,7 +64,9 @@ import {
 import { applyTestRunsToCoverage } from "../../mission/src/learn/coverage.ts";
 import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedPromptLine, seedText, type SeedList } from "../../mission/src/learn/seed.ts";
 import { cdpSeedProbe, cdpToolFetch, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
-import { toolClient, tryTool, type ToolClient, type ToolFetch, type ToolMemory, type ToolTried } from "../../mission/src/learn/tool_way.ts";
+import { toolClient, tryTool, type ToolClient, type ToolApproval, type ToolClientOptions, type ToolFetch, type ToolMemory, type ToolTried } from "../../mission/src/learn/tool_way.ts";
+import { commandInputNames, createCommandWay, type CommandTool } from "../../mission/src/plan/command_step.ts";
+import type { AbilitySkill } from "../../mission/src/plan/abilities.ts";
 import { EXPLORE_DEFAULT_MS, FeatureList, noteAct, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
 import { exploreObjectives, pageReady, SAVED_STATE_NOT_PUT_BACK, type KnownSkill, type ObjectiveSurface } from "../../mission/src/learn/objective.ts";
 import { siteStateKeeper, type SiteStateKeeper, type SiteStatePage } from "../../mission/src/learn/site_state.ts";
@@ -389,7 +391,9 @@ export interface LearnWiring {
   /** R112b: learned skills formatted for the planner's app card (`AppAbilities.skills`), including inputs. */
   abilities(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string }>>;
   /** R112d: the same list with each skill's test status, for the overlord's planner (it is told only the working ones). */
-  skillCard(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string; status: "working" | "not_working" | "untested" }>>;
+  skillCard(appOrigin?: string): Promise<Array<AbilitySkill & { status: "working" | "not_working" | "untested" }>>;
+  /** D109c: the command skill (the app's own tool) of the pane's app, by skill name or tool name; never another app's. */
+  commandTool(paneId: string, name: string): Promise<CommandTool | undefined>;
   /** R118: the address vocabulary stored for one app (or every app). */
   addressVocab(appOrigin?: string): AppAddressVocab[];
   /**
@@ -860,15 +864,15 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     const sid = r.headers.get("mcp-session-id");
     return { status: r.status, text, ...(sid ? { headers: { "mcp-session-id": sid } } : {}) };
   };
-  const toolClientFor = (origin: string, paneId: string): ToolClient | undefined => {
-    if (ext?.isExtId(paneId)) return toolClient(origin, nodeToolFetch());
+  const toolClientFor = (origin: string, paneId: string, opts?: ToolClientOptions): ToolClient | undefined => {
+    if (ext?.isExtId(paneId)) return toolClient(origin, nodeToolFetch(), opts);
     const pane = ctl.get(paneId);
-    return pane ? toolClient(origin, cdpToolFetch(pane.page as SeedSession, origin)) : undefined;
+    return pane ? toolClient(origin, cdpToolFetch(pane.page as SeedSession, origin), opts) : undefined;
   };
   let toolAsk = 0;
-  service.setTools({
+  const toolsPort = {
     client: toolClientFor,
-    async approve(ask) {
+    async approve(ask: ToolApproval & { skill: string; title: string; app: string }): Promise<boolean> {
       const task = `learn-tool:${ask.skill}:${++toolAsk}`;
       const what = `Run the skill "${ask.title}" in ${ask.app}: ${ask.words}. This changes something in the app, so it needs your approval every time.`;
       const { decision } = approvals.request({ mission_id: approvals.currentMode()?.mission_id ?? "learn-tool", task_id: task, minion: (o.machine ?? (() => "this machine"))(), what });
@@ -876,7 +880,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (d === "timeout") approvals.cancelTask(task);
       return d === "approve";
     },
-  });
+  };
+  service.setTools(toolsPort);
   const dir = path.join(stateDir, "learn-api");
   const polls = new Set<ReturnType<typeof setInterval>>();
   void purgeCaptures(dir, now());
@@ -2318,7 +2323,31 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     api,
     runSkill,
     abilities: (appOrigin?: string) => service.abilities(appOrigin),
-    skillCard: (appOrigin?: string) => service.skillCard(appOrigin),
+    // D109c: a command skill says what it takes and answers; a read the app answered while it was explored counts as working
+    async skillCard(appOrigin?: string) {
+      const card = await service.skillCard(appOrigin);
+      const all = (await service.listWithData()).filter((s) => !appOrigin || s.info.app.origin === appOrigin);
+      return card.map((c) => {
+        const way = all.find((s) => s.info.name === c.name)?.data.tool;
+        const step = way?.steps.length === 1 ? way.steps[0]! : undefined;
+        if (!way || !step) return c;
+        const reads = step.kind === "read";
+        const status = c.status === "untested" && reads && way.fields?.length ? ("working" as const) : c.status;
+        return { ...c, status, command: { tool: step.tool, inputs: commandInputNames(step.args), reads_only: reads, ...(way.fields ? { answers: way.fields.slice(0, 30) } : {}) } };
+      });
+    },
+    async commandTool(paneId, name) {
+      const app = panes.app(paneId);
+      if (!app) return undefined;
+      const here = (await service.listWithData()).filter((s) => s.data.tool && s.info.app.origin === new URL(app.origin).origin);
+      const want = name.trim().toLowerCase();
+      const s = here.find((x) => [x.info.name, x.info.title, x.info.id].some((n) => n.toLowerCase() === want)) ?? here.find((x) => x.data.tool!.steps[0]?.tool.toLowerCase() === want);
+      // a track answers many points: a short cut would keep the oldest half, so a command's answer is kept whole
+      const client = s ? toolClientFor(s.info.app.origin, paneId, { maxChars: 90_000 }) : undefined;
+      if (!s || !client) return undefined;
+      const { id: skill, title } = s.info;
+      return { title: s.info.name, way: s.data.tool!, client, approve: (ask) => toolsPort.approve({ ...ask, skill, title, app: s.info.app.name }) };
+    },
     addressVocab: (appOrigin?: string) => service.addressVocab(appOrigin),
     stepLearn,
     http: { handle: (req, res) => handleLearnHttp(service, req, res, api) },
@@ -2364,7 +2393,7 @@ export async function nodeLearnAbilities(appOrigin?: string): Promise<Array<{ na
 }
 
 /** R112d: this node's learned skills with their test status (working / not_working / untested); empty when the learning service is off. */
-export async function nodeLearnSkillCard(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string; status: "working" | "not_working" | "untested" }>> {
+export async function nodeLearnSkillCard(appOrigin?: string): Promise<Array<AbilitySkill & { status: "working" | "not_working" | "untested" }>> {
   return (await nodeWiring?.skillCard(appOrigin)) ?? [];
 }
 
@@ -2372,9 +2401,13 @@ export async function nodeLearnSkillCard(appOrigin?: string): Promise<Array<{ na
  * R112d: what the mission runner needs to run a planned once step on this node: run a learned skill by name with its inputs (replay with
  * its goal check; its direct way is part of it) and look at the page structure. Looks the node's learning service up at call time,
  * so it can be handed to the runner before the learning service starts. The skill runs as the agent, as an agent's run_skill does.
+ * D109c: a step with a command is done with the app's own tool (direct), and a command watch reads it again at each check (watchCommand).
  */
 export function nodeStepPort(): StepPort {
+  const commands = createCommandWay({ find: async (paneId, name) => nodeWiring?.commandTool(paneId, name) });
   return {
+    direct: (p) => commands.direct(p),
+    watchCommand: (p) => commands.watch(p),
     async runSkill(p) {
       const w = nodeWiring;
       if (!w) throw new Error("this machine's learning service is not running");

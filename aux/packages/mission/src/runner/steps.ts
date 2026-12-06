@@ -6,9 +6,11 @@
 //   - confirmDoneWhen  the default check of a done-when against page structure and address (names, states, near numbers; never pixels; D109a)
 //   - replyOf       the owner's Retry / Skip / Stop word from a chat reply
 //   - pausedQuestion  the ONE plain question a paused task asks
+//   - D109c: a step whose way_hint is "command:<name>" is a "direct" step that carries `command` (plan/command_step.ts runs it)
 //   - stuckLines / saidDone / placeShown  D109b: the one extra try of a stuck step, and when it goes on "with doubt"
 //     (the wording "choose a different approach" and the hard cap come from Hermes agent/tool_guardrails.py, MIT, Nous Research)
 
+import { commandOf, type StepCommand } from "../plan/command_step.ts";
 import { clip } from "./progress.ts";
 
 export type StepWay = "skill" | "direct" | "agent";
@@ -24,6 +26,8 @@ export interface StepSpec {
   every_s?: number;
   for_min?: number;
   way_hint?: "direct" | "agent" | { skill: string; inputs: Record<string, string> };
+  /** D109c: the app's own command that does this step (way_hint is then "direct"). */
+  command?: StepCommand;
 }
 
 /** What one step ended with, kept for the report. */
@@ -103,7 +107,7 @@ export interface StepSkillResult {
 export interface StepPort {
   /** Runs the learned skill by name with its inputs on the pane (replay with its own goal check, D94 to D97; its direct way is part of it). */
   runSkill?(p: StepSkillCall): Promise<StepSkillResult>;
-  /** The app's direct way for a step whose hint is "direct" (an address change). */
+  /** The app's direct way for a step whose hint is "direct": an address change, or the step's command (D109c). */
   direct?(p: { pane_id: string; step: StepSpec }): Promise<StepSkillResult>;
   /** The page structure now: one line per named element, e.g. `switch "Live Flights: ON"`. Never pixels. */
   look(pane_id: string): Promise<string[]>;
@@ -134,6 +138,11 @@ export interface StepPort {
   learnEnd?(p: { pane_id: string; token: string; step: StepSpec; confirmed: boolean }): Promise<{ skill?: string } | undefined>;
   /** R122: a step tried a learned skill: confirmed keeps its test result (it works), not confirmed hands it to the skill repair. */
   skillResult?(p: { pane_id: string; name: string; confirmed: boolean; message: string }): Promise<void>;
+  /**
+   * D109c: one check of a watch step that has a `command`: the command is read again and its answer is the reading. Kept apart from
+   * watchRead on purpose: a port with watchRead reads EVERY watch, and only command steps can be read this way.
+   */
+  watchCommand?(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
 }
 
 /** m:ss of a number of seconds. */
@@ -217,7 +226,8 @@ export function specsOf(body: Record<string, unknown>): StepSpec[] {
     const steps = Array.isArray(body["steps"]) ? (body["steps"] as unknown[]) : [];
     const instruction = str(o["instruction"]) ?? str(steps[i]) ?? str(body["instruction"]) ?? "";
     if (!instruction) return;
-    const way = wayOf(o["way_hint"]);
+    const command = commandOf(o["way_hint"]);
+    const way = command ? "direct" : wayOf(o["way_hint"]);
     out.push({
       n: i + 1,
       instruction,
@@ -227,6 +237,7 @@ export function specsOf(body: Record<string, unknown>): StepSpec[] {
       ...(typeof o["every_s"] === "number" ? { every_s: o["every_s"] } : {}),
       ...(typeof o["for_min"] === "number" ? { for_min: o["for_min"] } : {}),
       ...(way !== undefined ? { way_hint: way } : {}),
+      ...(command ? { command } : {}),
     });
   });
   return out;
