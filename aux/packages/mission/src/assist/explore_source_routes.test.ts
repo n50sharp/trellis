@@ -158,3 +158,18 @@ test("Mission agent, closed mission: a take_work reply is not sent on", async ()
   assert.deepEqual(t.taken, []);
   assert.doesNotMatch(out.say, /takes no new work/);
 });
+
+// R138: with "No mission" picked on the Operate page (no mission_id at all) the in-code paths still run, on the app the owner looks at
+test("no mission selected: explore uses the canvas pane the owner looks at, and use-source-code reaches the reader", async () => {
+  const t = build({ open: true });
+  const ctx = { main_canvas: { node_id: "n-local", pane_id: "x-568211419-013b2e" } };
+  const e = await t.a.ask({ screen: "operate", text: "explore God eye view app", context: ctx, canvas: [CANVAS[1]!, CANVAS[0]!] });
+  assert.equal(t.explored[0]!.node, "n-local");
+  assert.deepEqual(t.explored[0]!.canvas[0], { node: "n-local", pane_id: "x-568211419-013b2e" }, "the pane the owner looks at comes first");
+  assert.match(e.say, /Exploring God's Eye View is finished/);
+  const s = await t.a.ask({ screen: "operate", text: "use source code D:\\pinokio\\api\\gods-eye-view.git", context: ctx, canvas: CANVAS });
+  assert.equal(t.machineTurns[0]!.text, "use source code D:\\pinokio\\api\\gods-eye-view.git");
+  assert.match(s.say, /SOURCE-READER/);
+  assert.deepEqual(t.helperTurns, []);
+  assert.deepEqual(t.taken, []);
+});

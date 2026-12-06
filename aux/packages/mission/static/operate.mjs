@@ -28,6 +28,8 @@ import { isAgentOpenedPane, sameAppPane } from "./canvas-slots.mjs";
 
 const API_BASE = "/mission/api";
 const MISSION_STORAGE_KEY = "trellis.operate.mission";
+/** R138: the owner picked "No mission" in the picker (remembered, so a reload does not jump back to the first mission). */
+export const NO_MISSION_PICK = "__none__";
 
 export const EMPTY_PANE_TEXT = "No pane is open for this mission yet";
 
@@ -1778,6 +1780,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
       el.missionPicker.appendChild(opt);
       return;
     }
+    // R138: "No mission": Agent Chat and the canvas work outside any mission (a closed mission blocks work)
+    const none = doc.createElement("option");
+    none.value = "";
+    none.textContent = "No mission";
+    if (!state.selectedId) none.selected = true;
+    el.missionPicker.appendChild(none);
     for (const m of list) {
       const opt = doc.createElement("option");
       opt.value = m.mission_id;
@@ -1953,11 +1961,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (state.sampleMode) {
       state.board = SAMPLE_FIXTURE.board;
       state.panes = SAMPLE_FIXTURE.panes;
-    } else if (state.selectedId && doFetch) {
+    } else if (doFetch) {
+      // R138: with no mission the canvas still lists this machine's panes (the owner's attached tabs, the apps the owner opened)
       const [boardData, panesData] = await Promise.all([
-        apiJson(doFetch, `${apiBase}/${encodeURIComponent(state.selectedId)}/kanban`, {
-          headers: { Accept: "application/json" },
-        }).catch(() => null),
+        state.selectedId
+          ? apiJson(doFetch, `${apiBase}/${encodeURIComponent(state.selectedId)}/kanban`, {
+            headers: { Accept: "application/json" },
+          }).catch(() => null)
+          : null,
         apiJson(doFetch, panesUrl, { headers: { Accept: "application/json" } }).catch(() => null),
       ]);
       state.board = boardData;
@@ -1995,6 +2006,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       const queryId = new URLSearchParams(loc?.search || "").get("mission") || "";
       const rememberedId = readStorage(storage, MISSION_STORAGE_KEY) || "";
       const desiredId = preferId || queryId || rememberedId;
+      const pickedNone = !preferId && !queryId && rememberedId === NO_MISSION_PICK; // R138
 
       if (!doFetch) {
         state.sampleMode = true;
@@ -2021,8 +2033,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
         if (el.ownerLogin) el.ownerLogin.textContent = data.login || "—";
         state.missions = Array.isArray(data.missions) ? data.missions : [];
         const visible = visibleMissions();
-        const targetId =
-          preferId === "__newest__"
+        const targetId = pickedNone
+          ? ""
+          : preferId === "__newest__"
             ? newestMissionId(visible)
             : (desiredId && visible.some((m) => m.mission_id === desiredId) ? desiredId : "") ||
               visible[0]?.mission_id ||
@@ -2340,7 +2353,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
   keyTarget?.addEventListener?.("click", onDocClick);
 
   el.missionPicker?.addEventListener("change", () => {
-    void selectMission(el.missionPicker.value);
+    const picked = el.missionPicker.value;
+    void selectMission(picked).then(() => {
+      if (!picked) writeStorage(storage, MISSION_STORAGE_KEY, NO_MISSION_PICK); // R138: the owner chose "No mission"
+    });
   });
   el.showArchivedToggle?.addEventListener("change", () => {
     state.showArchived = Boolean(el.showArchivedToggle.checked);

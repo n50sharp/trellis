@@ -1314,7 +1314,7 @@ test("Archive this mission, Show archived + Restore, and Clean up old missions..
   );
   assert.deepEqual(
     doc.getElementById("mission-picker").children.map((o) => o.value),
-    ["m-3", "m-4"],
+    ["", "m-3", "m-4"], // R138: "No mission" first
   );
 
   // Show archived toggle -> lists archived missions; selecting m-1 shows Restore button -> Restore unarchives it
@@ -2309,7 +2309,7 @@ test("R71: Menu -> Delete this mission... confirms, sends DELETE, and the missio
   await settle();
   assert.ok(calls.some((c) => c.method === "DELETE" && c.url === "/mission/api/missions/m-1"));
   assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, true);
-  assert.deepEqual(doc.getElementById("mission-picker").children.map((o) => o.value), ["m-2", "m-3"]);
+  assert.deepEqual(doc.getElementById("mission-picker").children.map((o) => o.value), ["", "m-2", "m-3"]); // R138: "No mission" first
   assert.equal(op.state().selectedId, "m-3", "selects the newest remaining mission");
   // a running mission cannot be deleted from the menu
   assert.equal(doc.getElementById("menu-delete-mission-btn").disabled, true);
@@ -2366,7 +2366,7 @@ test("R71: a delete the server refuses shows the reason in the dialog and keeps 
   await settle();
   assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, false);
   assert.match(doc.getElementById("delete-dialog-error").textContent, /cannot delete a running mission/);
-  assert.deepEqual(doc.getElementById("mission-picker").children.map((o) => o.value), ["m-1"]);
+  assert.deepEqual(doc.getElementById("mission-picker").children.map((o) => o.value), ["", "m-1"]); // R138: "No mission" first
   op.close();
 });
 
