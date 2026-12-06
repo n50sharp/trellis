@@ -1214,7 +1214,7 @@ CARDS = [
   out="the planner (plan/**); the e2e scripts; Kheira's install on Ryzen; effibit01."),
  dict(key="missionapi", who="t3-claude", pts=3, after=["apiway", "stepcheck"],
   title="D109c (Kheira v1.0.8): mission steps use the app's own commands (find, follow and watch an aircraft by command)",
-  owns=[f"{P}/mission/src/plan/**", f"{P}/mission/src/runner/steps.ts", f"{P}/mission/src/runner/steps*.test.ts", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", LEARN],
+  owns=[f"{P}/mission/src/runner/run.ts", f"{P}/mission/src/plan/**", f"{P}/mission/src/runner/steps.ts", f"{P}/mission/src/runner/steps*.test.ts", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", LEARN],
   accept=LTEST,
   steps=["Why: the v1.0.8 gate (Cheng 5 Dec 23:4x: 'The final test of 5 mins to track aircraft leaving changi airport is the gate to stop or continue to improve it and roll out v1.0.8') FAILED on v1.0.7, effibit01, 6 Dec 04:46: plan 0:15, approved 0:15, first step 0:29, then step 2 of 7 paused three times and tracking never started. Read the whole chat: docs/e2e-effibit01/2026-12-06/M1-chat.txt and the M1 rows of docs/e2e-effibit01/2026-12-06/report.md. " + "The plan worked the globe by clicks and screenshots (find an aircraft by looking, a 10-min 'track' by "
          "watching the map); the advisers fell back to an outside feed (OpenSky). God's Eye View has its own commands for exactly this "
