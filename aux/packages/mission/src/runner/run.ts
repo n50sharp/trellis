@@ -1226,7 +1226,8 @@ export class MissionRunner {
       tried.push("direct");
       let res: StepSkillResult;
       try {
-        res = await port.direct({ pane_id: run.pane_id, step: spec });
+        // v1.0.11: in the owner's attached tab the answer is also SHOWN (a command that answers the app's own view address opens it there)
+        res = await port.direct({ pane_id: run.pane_id, step: spec, ...(run.attached ? { show: true } : {}) });
       } catch (err) {
         this.#onError(err);
         res = { status: "failed", message: err instanceof Error ? err.message : String(err) };

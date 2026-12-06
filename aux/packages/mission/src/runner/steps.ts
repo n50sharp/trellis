@@ -108,7 +108,7 @@ export interface StepPort {
   /** Runs the learned skill by name with its inputs on the pane (replay with its own goal check, D94 to D97; its direct way is part of it). */
   runSkill?(p: StepSkillCall): Promise<StepSkillResult>;
   /** The app's direct way for a step whose hint is "direct": an address change, or the step's command (D109c). */
-  direct?(p: { pane_id: string; step: StepSpec }): Promise<StepSkillResult>;
+  direct?(p: { pane_id: string; step: StepSpec; show?: boolean }): Promise<StepSkillResult>;
   /** The page structure now: one line per named element, e.g. `switch "Live Flights: ON"`. Never pixels. */
   look(pane_id: string): Promise<string[]>;
   /**

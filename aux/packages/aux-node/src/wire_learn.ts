@@ -436,6 +436,8 @@ export interface LearnWiring {
   skillCard(appOrigin?: string): Promise<Array<AbilitySkill & { status: "working" | "not_working" | "untested" }>>;
   /** D109c: the command skill (the app's own tool) of the pane's app, by skill name or tool name; never another app's. */
   commandTool(paneId: string, name: string): Promise<CommandTool | undefined>;
+  /** v1.0.11: opens one of the pane app's own addresses in the pane (a command answer's view link), as the agent; throws when it cannot. */
+  showAddress(paneId: string, url: string): Promise<void>;
   /** R118: the address vocabulary stored for one app (or every app). */
   addressVocab(appOrigin?: string): AppAddressVocab[];
   /**
@@ -2942,6 +2944,14 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       const { id: skill, title } = s.info;
       return { title: s.info.name, way: s.data.tool!, client, approve: (ask) => toolsPort.approve({ ...ask, skill, title, app: s.info.app.name }) };
     },
+    async showAddress(paneId, url) {
+      const app = panes.app(paneId);
+      if (!app) throw new Error("the pane is closed");
+      // only the app's own address: an answer never sends the owner's tab to another site
+      if (new URL(url).origin !== new URL(app.origin).origin) throw new Error("that address is not this app's");
+      const r = await panes.exec(paneId, { kind: "navigate", url }, "agent");
+      if (!r.ok) throw new Error(r.error);
+    },
     addressVocab: (appOrigin?: string) => service.addressVocab(appOrigin),
     stepLearn,
     http: { handle: async (req, res) => (sourceHttp ? await sourceHttp(req, res) : false) || handleLearnHttp(service, req, res, api) },
@@ -3002,7 +3012,14 @@ export async function nodeLearnSkillCard(appOrigin?: string): Promise<Array<Abil
  * D109e: with `ledger` (the node's core, missions.ts) the port also gives a stuck step the advisers' recommendation lines.
  */
 export function nodeStepPort(ledger?: AdviceLedger): StepPort {
-  const commands = createCommandWay({ find: async (paneId, name) => nodeWiring?.commandTool(paneId, name) });
+  // v1.0.11: an answer's view link is opened in the pane (the owner's attached tab shows what the command found)
+  const commands = createCommandWay({
+    find: async (paneId, name) => nodeWiring?.commandTool(paneId, name),
+    show: async (paneId, url) => {
+      if (!nodeWiring) throw new Error("this machine's learning service is not running");
+      await nodeWiring.showAddress(paneId, url);
+    },
+  });
   return {
     direct: (p) => commands.direct(p),
     watchCommand: (p) => commands.watch(p),

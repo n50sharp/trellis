@@ -5,6 +5,8 @@
 //   - commandArgs               the call's arguments: the plan's inputs, "@field" taken from the earlier command's answer, never an
 //                               identifier left over from exploring; a place name gets its numbers as a second form
 //   - createCommandWay          direct (once step) and watch (one reading per check) over a ToolClient
+//   - viewAddress               v1.0.11: the app's own address an answer names for showing it (a view link); direct opens it in the
+//                               pane when the owner watches the tab or the step is about showing something, so the owner SEES the answer
 // Reused: Kheira learn/tool_way.ts runToolWay (reads run free, a change asks first) and rememberValues (what one answer says fills the
 // next call). The text-to-number/true-false coercion, with the text kept when it does not parse, is ported from Hermes Agent
 // tools/arg_coercion.py _coerce_number / _coerce_boolean (MIT, Nous Research).
@@ -278,16 +280,80 @@ export interface CommandTool {
 export interface CommandPorts {
   /** The command skill of the pane's app by skill name or tool name; undefined when there is none. */
   find(pane_id: string, name: string): Promise<CommandTool | undefined>;
+  /** v1.0.11: open one of the app's own addresses in the pane (the view an answer links to). Absent: answers are never shown. */
+  show?(pane_id: string, url: string): Promise<void>;
 }
 
 export interface CommandWay {
-  /** The runner's direct way for a once step with a command. */
-  direct(p: { pane_id: string; step: StepSpec }): Promise<StepSkillResult>;
+  /** The runner's direct way for a once step with a command. `show`: the owner watches the pane, so a view the answer links to is opened. */
+  direct(p: { pane_id: string; step: StepSpec; show?: boolean }): Promise<StepSkillResult>;
   /** One check of a watch step with a command: a read, never a change. */
   watch(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
 }
 
-type Asked = { status: "done"; data: unknown; text: string; title: string } | { status: "failed" | "needs_input"; message: string };
+type Asked = { status: "done"; data: unknown; text: string; title: string; origin?: string } | { status: "failed" | "needs_input"; message: string };
+
+/** A step whose words are about showing something on the app's screen (a place in view, a thing on the map). */
+const SHOW_STEP = /\b(in(?:to)? view|show\w*|display\w*|fly to|zoom\w*|cent(?:er|re)\w*|pan to|move the (?:map|view|camera)|on the (?:map|screen|globe))\b/i;
+
+/**
+ * v1.0.11: the address on the app's own origin that an answer gives for showing it, and that carries a view (a #fragment or ?query):
+ * a link field inside a `view` record first, then any `url`/`link`/`href` field, then an address in the answer's text. Undefined when
+ * the answer names none (most data answers) or only another site's.
+ */
+export function viewAddress(data: unknown, text: string, origin: string | undefined): string | undefined {
+  let own: string | undefined;
+  try {
+    own = origin ? new URL(origin).origin : undefined;
+  } catch {
+    own = undefined;
+  }
+  if (!own) return undefined;
+  const fits = (v: unknown): string | undefined => {
+    if (typeof v !== "string") return undefined;
+    try {
+      const u = new URL(v.replace(/[.,;:!?)\]}]+$/, ""));
+      return u.origin === own && (u.hash.length > 1 || u.search.length > 1) ? u.href : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const viewed: unknown[] = [];
+  const linked: unknown[] = [];
+  const queue: Array<[string, unknown]> = [["", data]];
+  for (let i = 0; i < queue.length && i < 200; i++) {
+    const [key, v] = queue[i]!;
+    if (Array.isArray(v)) continue; // a list of records: their links are each record's, not the answer's
+    if (!isObj(v)) continue;
+    for (const [k, x] of Object.entries(v)) {
+      if (/^(url|link|href)$/i.test(k)) (/^view/i.test(key) ? viewed : linked).push(x);
+      else if (isObj(x)) queue.push([k, x]);
+    }
+  }
+  for (const v of [...viewed, ...linked]) {
+    const u = fits(v);
+    if (u) return u;
+  }
+  const words = typeof data === "string" ? `${text}\n${data}` : text;
+  for (const m of words.matchAll(/https?:\/\/[^\s"'<>`]+/gi)) {
+    const u = fits(m[0]);
+    if (u) return u;
+  }
+  return undefined;
+}
+
+/** v1.0.11: where an answer's data came from and when, when it says so ("source OpenSky, at 08:56:12Z"); words only from the answer. */
+function originNote(data: unknown): string {
+  const layers = isObj(data) ? [data, ...(isObj(data["data"]) ? [data["data"] as Obj] : [])] : [];
+  const field = (re: RegExp): string | undefined => {
+    for (const o of layers) for (const [k, v] of Object.entries(o)) if (re.test(k) && typeof v === "string" && v.trim()) return v.trim().slice(0, 40);
+    return undefined;
+  };
+  const source = field(/^(source|provider|feed)$/i);
+  const when = field(/^(observed_at|as_of|fetched_at|updated_at)$/i);
+  const at = when ? (/T(\d\d:\d\d:\d\d)/.exec(when)?.[1] ? `${/T(\d\d:\d\d:\d\d)/.exec(when)![1]}Z` : when) : undefined;
+  return [source ? `source ${source}` : "", at ? `at ${at}` : ""].filter(Boolean).join(", ");
+}
 
 export function createCommandWay(ports: CommandPorts): CommandWay {
   /** What the earlier commands on a pane answered. */
@@ -313,11 +379,11 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
     if (r.status === "failed" && fallback) r = await run(fallback);
     if (r.status === "declined") return { status: "needs_input", message: r.message };
     if (r.status === "failed") return { status: "failed", message: r.message };
-    return { status: "done", data: r.data, text: r.text, title: tool.title };
+    return { status: "done", data: r.data, text: r.text, title: tool.title, ...(tool.client.origin ? { origin: tool.client.origin } : {}) };
   }
 
   return {
-    async direct({ pane_id, step }) {
+    async direct({ pane_id, step, show }) {
       const cmd = step.command;
       if (!cmd) return { status: "failed", message: "this step names no command" };
       const a = await call(pane_id, cmd, false);
@@ -330,7 +396,20 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
         rememberValues(seen.row, m.mem);
         m.label = seen.target!;
       } else rememberValues(a.data, m.mem);
-      const line = `"${a.title}" answered: ${seen.target ? `${seen.target} ` : ""}${seen.detail}`;
+      // v1.0.11: how many the answer listed and where/when its data is from, so a step's chat line carries the count, source and time
+      const listed = seen.row ? (rowsOf(a.data)?.length ?? 0) : 0;
+      const notes = [listed > 1 ? `1 of ${listed}` : "", originNote(a.data)].filter(Boolean).join("; ");
+      let line = `"${a.title}" answered: ${seen.target ? `${seen.target} ` : ""}${seen.detail}${notes ? ` (${notes})` : ""}`;
+      // v1.0.11: the owner watches the tab (or the step is about showing something): open the view the answer links to, so it shows
+      const view = ports.show && (show || SHOW_STEP.test(`${step.instruction} ${step.goal}`)) ? viewAddress(a.data, a.text, a.origin) : undefined;
+      if (view) {
+        try {
+          await ports.show!(pane_id, view);
+          line += "; shown in the app";
+        } catch (err) {
+          line += `; could not show it in the app (${(err instanceof Error ? err.message : String(err)).slice(0, 60)})`;
+        }
+      }
       return { status: "done", message: line, confirmed: line };
     },
     async watch({ pane_id, step, target }) {
