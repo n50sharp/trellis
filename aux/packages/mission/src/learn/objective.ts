@@ -10,6 +10,7 @@
 
 import { classifyNotReached, looksSelectionDependent, sortCoverageMostUsefulFirst, type SeedCoverageItem } from "./coverage.ts";
 import { APP_WIDE_WORDS, appWideKind, planPutBack, stateOf, type AppWideKind } from "./appwide.ts";
+import type { SiteStateKeeper } from "./site_state.ts";
 import { isDriftingKey } from "./direct.ts";
 import { FEATURE_ROLES, sameControl, skippedMessage, sweepMessage, type ExploreView, type Feature, type FeatureList, type SweepResult, type SweepSkip, type SweepSurface } from "./explore.ts";
 import { featureSkillName } from "./explore.ts";
@@ -274,6 +275,9 @@ function overlap(item: SeedItem, f: Feature): number {
 
 // ---- the run -----------------------------------------------------------------------------------------------------------------------
 
+/** D108j: what the owner is told when the saved settings could not be put back. */
+export const SAVED_STATE_NOT_PUT_BACK: SweepSkip = { name: "the app's saved settings", why: "I could not put them back exactly as they were before exploring, so panels or layers may be as I left them; please check the app" };
+
 /** What an objective run needs of the app: the sweep's look / act, a save that takes the goal, and (optionally) a read-only tool call and a way to drop steps. */
 export interface ObjectiveSurface extends Omit<SweepSurface, "save"> {
   /** Saves the steps recorded since the last skill under this name and goal. `updated` = it replaced the skill of the same objective instead of adding one. */
@@ -290,6 +294,8 @@ export interface ObjectiveSurface extends Omit<SweepSurface, "save"> {
   read?(item: SeedItem): Promise<{ data?: unknown } | undefined>;
   /** R118: receives address vocabulary entries learned when pressing a control changed the address. */
   onVocab?(entries: AddressVocabEntry[]): void;
+  /** D108j: the site's saved state, copied before anything is pressed and put back when the pass ends. Absent: this session cannot reach it. */
+  savedState?: SiteStateKeeper;
 }
 
 /** D108: a skill the app already has, and how its test run went. A feature or ability a WORKING skill covers is skipped. */
@@ -405,6 +411,8 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     if (o.now() - t0 >= o.limitMs) timeUp = true;
     return timeUp;
   };
+  // D108j: before the first press (a session that already took its copy keeps that one)
+  await s.savedState?.keep();
   // D108e: the names the start view shows now, to be checked again at the end
   const startPage = o.features.pending().find((f) => (f.path ?? []).length === 0)?.url;
   const startNames = startPage === undefined ? [] : o.features.pending().filter((f) => (f.path ?? []).length === 0 && f.url === startPage);
@@ -747,6 +755,9 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
       }
     }
   }
+
+  // D108j: every saved setting the presses changed (open panels, switched layers) is put back before the start view is checked
+  if (s.savedState && !(await s.savedState.putBack())) skipped.push({ ...SAVED_STATE_NOT_PUT_BACK });
 
   // D108e: the start view must still show the names it showed at the start (a press may have changed the app for good)
   const startViewMissing: string[] = [];

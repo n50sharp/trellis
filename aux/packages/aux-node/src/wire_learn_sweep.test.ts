@@ -11,6 +11,13 @@ import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { agentLearn, createLearnWiring, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
 import { RefStore, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 
+// D108j: exploring reads and puts back the site's saved state through the page session; this fake site has saved nothing
+const savedNothing = async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
+  if (method === "Network.getAllCookies") return { cookies: [] };
+  const e = String(params?.["expression"] ?? "");
+  return method === "Runtime.evaluate" ? { result: { value: e.includes("JSON.stringify") ? '{"local":[],"session":[]}' : true } } : {};
+};
+
 const hint = (h: Record<string, unknown>): string => `wl1:${JSON.stringify(h)}`;
 const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -40,7 +47,7 @@ function featurePane(names: readonly string[]) {
   let screen = "map";
   // R115: a press has to show something (a label that was not there) or exploring keeps no skill for it: a pressed feature shows "<name> details"
   let pressed: string | undefined;
-  const page = { send: async (): Promise<unknown> => ({}), on: (): (() => void) => () => undefined };
+  const page = { send: savedNothing, on: (): (() => void) => () => undefined };
   const acts: Array<Record<string, unknown>> = [];
   const actor = {
     driver: {

@@ -14,6 +14,13 @@ import { appLearnTools, type AppLearnHost } from "../../tools/src/app_learn.ts";
 import { makeCtx, rmrf, tempDir, text } from "../../tools/src/testutil.ts";
 import { agentLearn, createLearnWiring, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
 
+// D108j: exploring reads and puts back the site's saved state through the page session; this fake site has saved nothing
+const savedNothing = async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
+  if (method === "Network.getAllCookies") return { cookies: [] };
+  const e = String(params?.["expression"] ?? "");
+  return method === "Runtime.evaluate" ? { result: { value: e.includes("JSON.stringify") ? '{"local":[],"session":[]}' : true } } : {};
+};
+
 const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 interface Site {
@@ -51,7 +58,7 @@ function fakeShell(sites: Record<string, Site>) {
         return { ok: true, result: "ok", summary: "done" };
       },
     };
-    return { app: site.app, actor, page: { send: async (): Promise<unknown> => ({}), on: (): (() => void) => () => undefined } };
+    return { app: site.app, actor, page: { send: savedNothing, on: (): (() => void) => () => undefined } };
   }
   panes.set("p1", makePane(sites["p1"]!));
   const rows = (): Array<{ pane_id: string; title?: string; app?: string; url?: string; agent_id?: string; source?: string; in_canvas?: string }> =>

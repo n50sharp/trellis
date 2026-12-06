@@ -66,7 +66,8 @@ import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedPromptLine, s
 import { cdpSeedProbe, cdpToolFetch, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
 import { toolClient, tryTool, type ToolClient, type ToolFetch, type ToolMemory, type ToolTried } from "../../mission/src/learn/tool_way.ts";
 import { EXPLORE_DEFAULT_MS, FeatureList, noteAct, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
-import { exploreObjectives, pageReady, type KnownSkill, type ObjectiveSurface } from "../../mission/src/learn/objective.ts";
+import { exploreObjectives, pageReady, SAVED_STATE_NOT_PUT_BACK, type KnownSkill, type ObjectiveSurface } from "../../mission/src/learn/objective.ts";
+import { siteStateKeeper, type SiteStateKeeper, type SiteStatePage } from "../../mission/src/learn/site_state.ts";
 import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted, SkillTestRun } from "../../mission/src/assist/explore_chat.ts";
 import { NetCapture, type NetSession } from "../../pane/src/driver/netcapture.ts";
 import { callOp, type OpFetch, type OpLike } from "../../pane/src/driver/op_call.ts";
@@ -578,6 +579,9 @@ export interface ExploreReachDeps {
  * bench measures what the product does. Nothing here names an app.
  */
 export function wireExploreReach(objectives: ObjectiveSurface, d: ExploreReachDeps): void {
+  // D108j: with the pane's own page the pass copies the site's saved state and puts it back (the live session sets its own, taken at the start)
+  const page = d.page;
+  if (page && !objectives.savedState) objectives.savedState = siteStateKeeper(() => page, d.app.origin);
   // D108h: the app's read tools are tried once each, up front: what one answers (an id, a callsign) fills the same-named input of the next
   const mem: ToolMemory = new Map();
   const tried = new Map<string, ToolTried>();
@@ -1039,6 +1043,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const ended = new Map<string, ExploreEnded>();
   /** D96: the pane each ended session ran on (its saved skills get their one test run there) */
   const endedPane = new Map<string, string>();
+  /** D108j: per explore session, the copy of the site's saved state taken before anything was pressed */
+  const keptState = new Map<string, SiteStateKeeper>();
+  /** D108j: sessions whose owner was already told the saved state is not back (a repeat in a later pass would count as progress) */
+  const toldState = new Set<string>();
   /** D96: the most one skill's test run may take when the owner or the agent stops a Watch/Learn (ms) */
   const TEST_RUN_MS = 30_000;
   const watchApprovalsAgent = approvals;
@@ -1186,6 +1194,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     }
     const saved: LearnedSkillInfo[] = [];
     let steps = 0;
+    let stateNotBack = false;
     try {
       steps = service.status(w.sessionId).steps;
       if (eo.reason !== "owner" && skill) skill = await uniqueName(w.app.origin, skill);
@@ -1194,6 +1203,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     } catch (e) {
       await service.stop(w.sessionId, false).catch(() => undefined);
       if (!(e instanceof LearnError && e.code === "E_BAD_REQUEST")) throw e;
+    } finally {
+      // D108j: however exploring ends, the site's saved state goes back to the copy (nothing is recorded any more here)
+      // (a session with no copy is told by the sweep instead)
+      const keeper = keptState.get(w.sessionId);
+      if (keeper && (await keeper.keep())) stateNotBack = !(await keeper.putBack());
     }
     setCapped(endedPane, w.sessionId, w.paneId, ENDED_CAP);
     // D96: a Watch/Learn that is not exploring (the agent's own) tests what it saved now; an exploring session is tested by the chat
@@ -1237,9 +1251,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       }
     }
     const watch = { saved, steps, explore: w.explore, refused: w.refused };
+    const notBack = stateNotBack ? ` In ${w.app.name}, ${SAVED_STATE_NOT_PUT_BACK.why}.` : "";
     setCapped(ended, w.sessionId, { saved: [...w.kept, ...saved].map((x) => ({ id: x.id, title: x.title, name: x.name, steps: x.steps })), steps: w.kept.reduce((n, x) => n + x.steps, 0) + steps, refused: w.refused, ...(keptOps ? { ops: keptOps } : {}) }, ENDED_CAP);
     const said = saved.length ? ` Saved ${saved.length === 1 ? "one skill" : `${saved.length} skills`}: ${saved.map((x) => `${x.title}${x.test_words ? ` (${x.test_words})` : ""}`).join("; ")}.` : " No steps were saved.";
-    return { ...apiRes, message: `${String(apiRes["message"] ?? "")}${said}`.trim(), watch };
+    return { ...apiRes, message: `${String(apiRes["message"] ?? "")}${said}${notBack}`.trim(), watch };
   };
 
   // D78: exploring on a tab of the owner's browser (the add-on). The add-on gives the page as text (no link addresses, no boxes) and
@@ -1726,6 +1741,14 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       // the skill is named after the app's real name (the name given at Open app, else the page title, else the host), resolved by startWatch
       const r = (await startWatch(who, pane_id, { explore: true, minutes }, undefined, signal, { kheira: true, agents: [...(agent ? [agent] : []), ...(ctlRow?.agent_id ? [ctlRow.agent_id] : [])] })) as { watch: { id: string; ends_at: string } };
       const w = [...watches.values()].find((x) => x.sessionId === r.watch.id);
+      // D108j: copy what the site has saved before the first page load or press. An add-on tab cannot be read (the sweep says so).
+      if (w && !tab) {
+        // the copy of an earlier, ended session on this pane is dropped: it holds sign-in values and is no longer needed
+        for (const sid of keptState.keys()) if (endedPane.get(sid) === w.paneId) keptState.delete(sid);
+        const keeper = siteStateKeeper(() => ctl.get(w.paneId)?.page as SiteStatePage | undefined, w.app.origin);
+        keptState.set(w.sessionId, keeper);
+        await keeper.keep();
+      }
       // D108d: the agent and Kheira's pass start from the same view: the app's start address is loaded fresh (a tab left on an overlay or a
       // panel is not where exploring starts). Through the guarded act, so it is the first step of the recording too.
       if (w) await loadStartView(w, row?.url ?? tab?.url).catch(() => undefined);
@@ -1783,6 +1806,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         },
         drop: () => service.drop(w.sessionId),
       };
+      const keeper = keptState.get(w.sessionId);
+      if (keeper) objectives.savedState = keeper;
       // R116 / R117: the app's own tools and kept reads, the same wiring the bench uses (wireExploreReach)
       wireExploreReach(objectives, {
         app: w.app,
@@ -1822,6 +1847,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       await pageReady({ surface: objectives, now, ...readyGap })().then((v) => w.features.add(v), () => 0);
       const res = await exploreObjectives({ seed, features: w.features, surface: objectives, limitMs, now, known, ...readyGap });
       if (pass <= 1 && res.coverage && res.coverage.length > 0) saveSeedCoverage(w.app.origin, res.coverage);
+      if (toldState.has(sessionId)) res.skipped = res.skipped.filter((x) => x.name !== SAVED_STATE_NOT_PUT_BACK.name);
+      else if (res.skipped.some((x) => x.name === SAVED_STATE_NOT_PUT_BACK.name)) toldState.add(sessionId);
+      if (pass <= 1 && isExt) res.skipped.push({ name: "your tab's saved settings", why: "through the browser add-on I cannot read or write what the site saved, so panels or layers may stay as I left them; please check them" });
       return res;
     },
     resume(sessionId) {
@@ -1856,6 +1884,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       const paneId = endedPane.get(sessionId);
       const t0 = now();
       const out: SkillTestRun[] = [];
+      const keeper = keptState.get(sessionId);
+      let ran = false;
       for (const sk of saved) {
         const left = limitMs - (now() - t0);
         const row = (t: SkillTest): SkillTestRun => ({ title: sk.title, status: t.status, words: testWords(t) });
@@ -1875,9 +1905,18 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           out.push(row({ status: "untested", reason: "the time was up" }));
           continue;
         }
+        // D108j: each test run starts from the owner's saved state, not from what exploring or the run before left
+        if (!unsafeReason(data)) {
+          await keeper?.putBack();
+          ran = true;
+        }
         const t = await service.verify(sk.id, paneId, { limitMs: Math.max(1, left) }).catch((e: unknown) => ({ status: "untested" as const, reason: `the test run could not start (${(e as Error)?.message ?? String(e)})` }));
         out.push(row(t));
       }
+      // D108j: the test runs press things too, so the saved state is put back once more after the last one
+      const last = out[out.length - 1];
+      if (ran && keeper && !(await keeper.putBack()) && last) last.words = `${last.words}. After the test runs I could not put the app's saved settings back as they were; please check the app`;
+      keptState.delete(sessionId);
       const origin = sessionOrigin.get(sessionId);
       if (origin) {
         const cur = seedsNow.get(origin) ?? seedStore.load(origin);
