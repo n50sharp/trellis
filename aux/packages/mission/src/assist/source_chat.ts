@@ -276,10 +276,12 @@ export function createSourceReviews(deps: SourceReviewsDeps = {}): SourceReviews
         takes: [],
         calls: 0,
         verify: { state: stateOf(x.outcome), detail: x.words, ...(x.evidence.fields.length > 0 ? { fields: x.evidence.fields } : {}), ...(x.evidence.ms ? { ms: x.evidence.ms } : {}) },
-        choice: x.keep ? "keep" : null,
+        // R142: only what worked when tried here starts as Keep; a failed or untried one (not run, needs a key, changes something) starts as
+        // Drop. The draft's own keep (make.ts saves every command) is not the card's default; the owner can still press Keep.
+        choice: x.outcome === "works" && x.keep ? "keep" : "drop",
       }));
       // the data reads (routes) the draft found already went through the ops review check: they sit on the same card
-      for (const o of draft.review?.ops ?? []) ops.push({ ...o, id: `${OP_PREFIX}${o.id}`, choice: o.verify.state === "works" ? "keep" : null });
+      for (const o of draft.review?.ops ?? []) ops.push({ ...o, id: `${OP_PREFIX}${o.id}`, choice: o.verify.state === "works" ? "keep" : "drop" });
       const id = deps.newId?.() ?? `sr-${now().toString(36)}-${(++seq).toString(36)}`;
       const r: Inside = {
         review: {
@@ -313,7 +315,9 @@ export function createSourceReviews(deps: SourceReviewsDeps = {}): SourceReviews
       const op = r.review.ops.find((o) => o.id === opId);
       if (!op) throw new LearnError("E_NOT_FOUND", "that one is not on the card");
       if (d.action === "keep") {
-        if (op.verify.state === "failed") throw new LearnError("E_BAD_REQUEST", "That one did not work when I tried it, so I will not save it. Drop it instead.");
+        // R142: a command that failed may still be kept (it is saved marked "not working" and not offered to agents until it works); a data
+        // read that failed cannot be: the ops review refuses to save it
+        if (op.verify.state === "failed" && op.id.startsWith(OP_PREFIX)) throw new LearnError("E_BAD_REQUEST", "That data read did not work when I tried it, so I will not save it. Drop it instead.");
         op.choice = "keep";
       } else if (d.action === "drop") {
         op.choice = "drop";

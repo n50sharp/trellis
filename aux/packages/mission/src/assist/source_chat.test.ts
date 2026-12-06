@@ -298,9 +298,10 @@ test("review card: one row per skill in plain words, why-dropped rows, ready tic
     [
       ["Get the forecast", "works", "keep"],
       ["List the cities", "works", "keep"],
-      ["Clear the cache", "unchecked", "keep"],
-      ["Look at the radar", "failed", null],
-      ["Old look-up", "failed", null],
+      // R142: what was not tried, or failed, starts as Drop
+      ["Clear the cache", "unchecked", "drop"],
+      ["Look at the radar", "failed", "drop"],
+      ["Old look-up", "failed", "drop"],
     ],
   );
   assert.equal(r.ops[3]!.verify.detail, "needs the app's radar key");
@@ -311,12 +312,12 @@ test("review card: one row per skill in plain words, why-dropped rows, ready tic
   assert.ok(!/p1|chat-1|sr1|command:/.test(msg!.text), "no pane, session or row ids in the words");
 });
 
-test("review card: Keep / Drop / Rename work like the ops review; a failed row cannot be kept", async () => {
+test("review card: Keep / Drop / Rename work like the ops review; the owner may still keep a failed command (R142)", async () => {
   const w = world();
   await run(w, `use source code ${repo()}`);
   const R = w.deps.reviews;
-  assert.throws(() => R.decide("sr1", "command:Old look-up", { action: "keep" }), /did not work when I tried it/);
-  assert.throws(() => R.decide("sr1", "command:Look at the radar", { action: "keep" }), /did not work when I tried it/);
+  assert.equal(R.decide("sr1", "command:Old look-up", { action: "keep" }).ops[4]!.choice, "keep");
+  assert.equal(R.decide("sr1", "command:Old look-up", { action: "drop" }).ops[4]!.choice, "drop");
   assert.equal(R.decide("sr1", "command:List the cities", { action: "drop" }).ops[1]!.choice, "drop");
   assert.equal(R.decide("sr1", "command:List the cities", { action: "keep" }).ops[1]!.choice, "keep");
   const renamed = R.decide("sr1", "command:Get the forecast", { action: "rename", name: "  Weather   for the week " });
@@ -335,6 +336,7 @@ test("Save: this machine first (made by 'source', with its test evidence), then 
   await run(w, `use source code ${repo()}`);
   const R = w.deps.reviews;
   R.decide("sr1", "command:List the cities", { action: "drop" });
+  R.decide("sr1", "command:Clear the cache", { action: "keep" }); // untried: starts as Drop (R142), kept by the owner
   R.decide("sr1", "command:Get the forecast", { action: "rename", name: "Weather for the week" });
   const done = await R.save("sr1");
   assert.equal(done.state, "saved");
@@ -376,7 +378,7 @@ test("a failing share does not undo the save, and is said", async () => {
   await run(w, `use source code ${repo()}`);
   const done = await w.deps.reviews.save("sr1");
   assert.equal(done.state, "saved");
-  assert.equal(w.store.skills.size, 3);
+  assert.equal(w.store.skills.size, 2, "the two that worked (R142: the untried and failed ones start as Drop)");
   assert.match(done.saved!.message, /could not tell the other machines yet.*next sharing round/i);
 });
 
@@ -400,4 +402,26 @@ test("Save words for a machine whose main machine collects, and for sharing swit
   const off = world({ share: { machines: 0, off: true } as never });
   await run(off, `use source code ${repo()}`);
   assert.match((await off.deps.reviews.save("sr1")).saved!.message, /not switched on here/);
+});
+
+test("R142: the card starts failed and untried commands as Drop even when the draft keeps every command (make.ts SRC-5)", async () => {
+  const w = world({ draft: draftOf([row("Get the forecast", "works", { keep: true }), row("Old look-up", "failed", { keep: true }), row("Look at the radar", "needs_key", { keep: true }), row("Clear the cache", "asks", { keep: true }), row("List the cities", "unchecked", { keep: true })]) });
+  await run(w, `use source code ${repo()}`);
+  const r = w.deps.reviews.messages()[0]!.review;
+  assert.deepEqual(
+    r.ops.map((o) => [o.title, o.choice]),
+    [
+      ["Get the forecast", "keep"],
+      ["Old look-up", "drop"],
+      ["Look at the radar", "drop"],
+      ["Clear the cache", "drop"],
+      ["List the cities", "drop"],
+    ],
+  );
+  // Save keeps only what worked; the owner's Keep on a failed one saves it too
+  const R = w.deps.reviews;
+  R.decide(r.id, "command:Old look-up", { action: "keep" });
+  await R.save(r.id);
+  const names = [...w.store.skills].map(([id, text]) => parseSkillText({ id, text })!.data.name).sort();
+  assert.deepEqual(names, ["Get the forecast", "Old look-up"]);
 });
