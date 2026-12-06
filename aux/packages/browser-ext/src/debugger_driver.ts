@@ -183,6 +183,10 @@ export interface DriverOptions {
   recompress?: (jpegB64: string, quality: number, maxChars: number, opts?: RecompressOptions) => Promise<string>;
   /** D84: how long shot() waits for the first screencast frame of a tab (ms; default 3000). */
   shotWaitMs?: number;
+  /** R127: how long one re-encode may take before it is given up (ms; default 4000): a stalled one held every later picture back. */
+  recompressTimeoutMs?: number;
+  /** R127: a tab whose screencast said nothing for this long has its screencast restarted when a picture is asked (ms; default 8000). */
+  staleFrameMs?: number;
 }
 
 /** D103: how a picture is lowered: `step` points of quality at a time down to `floor`, then the size shrinks (default: 15 down to 5, and from 10 on). */
@@ -197,6 +201,8 @@ const FRAME_START_QUALITY = 60; // the live screencast's own quality
 const FRAME_SHRINK: RecompressOptions = { step: 10, floor: 20 };
 const SHOT_MAX_CHARS = 100000; // the fleet refuses a picture over 100k base64 characters
 const SHOT_WAIT_MS = 3000;
+const RECOMPRESS_TIMEOUT_MS = 4000;
+const STALE_FRAME_MS = 8000;
 
 interface LastFrame {
   data: string;
@@ -279,6 +285,11 @@ export class DebuggerTabDriver {
   private recompress: (jpegB64: string, quality: number, maxChars: number, opts?: RecompressOptions) => Promise<string>;
   private shrinking = new Set<number>();
   private shotWaitMs: number;
+  private recompressTimeoutMs: number;
+  private staleFrameMs: number;
+  /** R127: when each tab's screencast last sent a frame, and when shot() last restarted it. */
+  private lastSeenAt = new Map<number, number>();
+  private revivedAt = new Map<number, number>();
   private netCaptures = new Map<number, ExtNetCapture>();
   private watchMeTabs = new Map<number, { scriptId?: string }>();
   private refStore = new RefStore();
@@ -288,6 +299,8 @@ export class DebuggerTabDriver {
     this.now = opts.now ?? (() => Date.now());
     this.recompress = opts.recompress ?? recompressJpeg;
     this.shotWaitMs = opts.shotWaitMs ?? SHOT_WAIT_MS;
+    this.recompressTimeoutMs = opts.recompressTimeoutMs ?? RECOMPRESS_TIMEOUT_MS;
+    this.staleFrameMs = opts.staleFrameMs ?? STALE_FRAME_MS;
     this.onFrame = opts.onFrame;
     this.onTabAttached = opts.onTabAttached;
     this.onTabUpdated = opts.onTabUpdated;
@@ -435,6 +448,8 @@ export class DebuggerTabDriver {
     this.attached.delete(tabId);
     this.lastFrameAt.delete(tabId);
     this.lastFrames.delete(tabId);
+    this.lastSeenAt.delete(tabId);
+    this.revivedAt.delete(tabId);
     const waiters = this.frameWaiters.get(tabId);
     this.frameWaiters.delete(tabId);
     for (const w of waiters ?? []) w.fail(new ExtError("detached", `Tab ${tabId} is not attached`));
@@ -520,16 +535,45 @@ export class DebuggerTabDriver {
   async shot(tabId: number, quality: number): Promise<{ jpeg_b64: string; w: number; h: number }> {
     if (!this.attached.has(tabId)) throw new ExtError("detached", `Tab ${tabId} is not attached`);
     const q = Math.min(100, Math.max(1, Math.round(Number(quality) || 12)));
-    const frame = this.lastFrames.get(tabId) ?? (await this.waitForFrame(tabId));
+    let frame = this.lastFrames.get(tabId);
+    // R127: the screencast went quiet (Chrome stopped sending frames, a shrink that never ended held them back): it is restarted now,
+    // at most once per staleFrameMs, and the fresh frame Chrome paints for a new screencast is waited for. Before, nothing but the
+    // add-on reconnecting restarted it, so every picture the node asked for was the same old one while the tab kept changing.
+    const t = this.now();
+    if (frame && t - (this.lastSeenAt.get(tabId) ?? 0) > this.staleFrameMs && t - (this.revivedAt.get(tabId) ?? 0) > this.staleFrameMs) {
+      this.revivedAt.set(tabId, t);
+      this.lastFrameAt.delete(tabId);
+      this.shrinking.delete(tabId);
+      try {
+        await this.send(tabId, "Page.stopScreencast").catch(() => {});
+        await this.startScreencast(tabId);
+        const old = frame;
+        frame = await this.waitForFrame(tabId).catch(() => old);
+      } catch {
+        /* the tab could not restart: the newest frame there is */
+      }
+    }
+    frame ??= await this.waitForFrame(tabId);
     let out: string;
     try {
-      out = await this.recompress(frame.data, q, SHOT_MAX_CHARS);
+      out = await this.squeeze(frame.data, q, SHOT_MAX_CHARS);
     } catch {
       out = frame.data;
     }
     if (!out) out = frame.data;
     if (out.length > SHOT_MAX_CHARS) throw new ExtError("E_INTERNAL", "the picture of the tab is too big to send");
     return { jpeg_b64: out, w: frame.w, h: frame.h };
+  }
+
+  /** R127: a re-encode with a time limit: one that stalls (the service worker's canvas) is given up, never holding the pictures back. */
+  private squeeze(data: string, quality: number, maxChars: number, opts?: RecompressOptions): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("the picture took too long to re-encode")), this.recompressTimeoutMs);
+      this.recompress(data, quality, maxChars, opts).then(
+        (v) => (clearTimeout(timer), resolve(v)),
+        (e: unknown) => (clearTimeout(timer), reject(e)),
+      );
+    });
   }
 
   private waitForFrame(tabId: number): Promise<LastFrame> {
@@ -570,6 +614,7 @@ export class DebuggerTabDriver {
     const fh = typeof (params.metadata as Record<string, unknown> | undefined)?.deviceHeight === "number" ? Number((params.metadata as Record<string, unknown>).deviceHeight) : 0;
     const latest: LastFrame = { data, w: fw, h: fh };
     this.lastFrames.set(tabId, latest); // D84: kept even when the live feed drops it, so shot() has the newest picture
+    this.lastSeenAt.set(tabId, this.now());
     const waiting = this.frameWaiters.get(tabId);
     if (waiting?.length) {
       this.frameWaiters.delete(tabId);
@@ -597,7 +642,7 @@ export class DebuggerTabDriver {
       }
       this.shrinking.add(tabId);
       try {
-        out = (await this.recompress(data, FRAME_START_QUALITY, FRAME_MAX_CHARS, FRAME_SHRINK)) || data;
+        out = (await this.squeeze(data, FRAME_START_QUALITY, FRAME_MAX_CHARS, FRAME_SHRINK)) || data;
       } catch {
         out = data; // the node re-encodes as a last resort
       } finally {

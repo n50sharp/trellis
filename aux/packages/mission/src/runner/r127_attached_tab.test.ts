@@ -47,7 +47,7 @@ test("an older mission's run that never came back does not hide the new mission'
   };
   const host: AppHost = { open: async (p) => ({ pane_id: p.task_id === "old" ? "p-hidden" : "x-128650724-b85548" }), close: async () => {} };
   const mr = createMissionRunner({ host, agent, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender: { send: async () => {} } });
-  const base = { list: () => [...tabs, { pane_id: "p-hidden", source: "pane" }], snapshot: async () => ({ text: "God's Eye View" }), act: async () => ({ ok: true }) };
+  const base = { list: (_agent?: string) => [...tabs, { pane_id: "p-hidden", source: "pane" }], snapshot: async (_id: string, _agent: string) => ({ text: "God's Eye View" }), act: async (_id: string, _agent: string, _req: object) => ({ ok: true }) };
   const scoped = scopePanesToMission(base, { missionOfAgent: (a) => mr.missionOfAgent(a), isExtId: (id) => id.startsWith("x-") });
   // two task runners for the same agent: the old one stays busy with the hung turn, the new mission's task runs on the other
   const make = () => {
