@@ -3,7 +3,7 @@
 // (a learned skill, the page look) is an injected port.
 //   - specsOf       the planned steps of a task body (steps_meta), a clean-up step left out
 //   - StepPort      what the runner needs: run a learned skill, look at the page structure, (optionally) the direct way and a smarter check
-//   - confirmDoneWhen  the default check of a done-when against page structure (names, states, things that must show; never pixels)
+//   - confirmDoneWhen  the default check of a done-when against page structure and address (names, states, near numbers; never pixels; D109a)
 //   - replyOf       the owner's Retry / Skip / Stop word from a chat reply
 //   - pausedQuestion  the ONE plain question a paused task asks
 
@@ -228,31 +228,103 @@ const STOP = new Set(
     "says say said show shows shown showing displays display displayed appear appears visible one any each there their into onto being been now").split(" "),
 );
 
+/** D109a: a number a done-when asks for, or one the page shows. */
+interface Num {
+  raw: string;
+  value: number;
+  /** Set when the text names it: lat=1.35, longitude 103.99. */
+  label?: "lat" | "lon";
+}
+
 interface Words {
-  /** Names, numbers, quoted phrases and ON/OFF: must all be on the page. */
-  must: string[];
+  /** Quoted phrases, ON/OFF and other ALL CAPS words, ids such as SQ321: must be on the page as written. */
+  exact: string[];
+  /** Names inside the sentence (a place, a panel). */
+  names: string[];
+  /** Numbers on their own, matched with a tolerance. */
+  numbers: Array<Num & { coord: boolean }>;
   /** Plain content words. */
   plain: string[];
 }
 
+const NUMBER = String.raw`(?<![A-Za-z0-9_.])-?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?`;
+const LABEL = /(?<![A-Za-z/])(lat|latitude|lon|lng|longitude)\b\s*(?:[=:]\s*|(?:is|of)\s+)?$/i;
+/** Words that only say how a position is written, never something a page has to show. */
+const POSITION_WORDS = new Set(["lat", "lon", "lng", "latitude", "longitude", "url", "hash"]);
+
+/** The number written as `raw` at `index` of `input`, with the lat/lon label before it when there is one. */
+function numberAt(raw: string, index: number, input: string): Num {
+  const label = LABEL.exec(input.slice(0, index))?.[1]?.toLowerCase();
+  return { raw, value: Number(raw.replace(/,/g, "")), ...(label ? { label: label.startsWith("lat") ? "lat" : "lon" } : {}) };
+}
+
 function wordsOf(doneWhen: string): Words {
-  const must: string[] = [];
+  const exact: string[] = [];
+  const names: string[] = [];
   const plain: string[] = [];
-  let text = doneWhen;
-  for (const m of text.matchAll(/["“']([^"”']{2,60})["”']/g)) must.push(m[1]!.toLowerCase());
-  text = text.replace(/["“'][^"”']{2,60}["”']/g, " ");
+  const numbers: Words["numbers"] = [];
+  // a single quote opens a phrase only at a word's edge, so the apostrophes of "God's ... What's" are not a quotation
+  let text = doneWhen.replace(/["“]([^"”]{2,60})["”]|(?<![A-Za-z0-9])['‘]([^'’]{2,60})['’](?![A-Za-z0-9])/g, (_all, a?: string, b?: string) => {
+    const phrase = (a ?? b)!;
+    // a quoted position or number ("lat=1.35") is still a number, matched with the tolerance
+    if (/\d/.test(phrase) && /^(?:latitude|longitude|lat|lon|lng|[\d\s.,=:&-])+$/i.test(phrase)) return ` ${phrase} `;
+    exact.push(phrase.toLowerCase());
+    return " ";
+  });
+  const positions = /\b(coordinates?|latitude|longitude|lat|lon|lng)\b/i.test(doneWhen);
+  text = text.replace(new RegExp(`${NUMBER}(?![A-Za-z0-9_]|\\.\\d)`, "g"), (raw: string, index: number, input: string) => {
+    const n = numberAt(raw, index, input);
+    const decimals = raw.split(".")[1]?.length ?? 0;
+    const coord = Math.abs(n.value) <= 180 && (n.label !== undefined || decimals >= 3 || (decimals > 0 && positions));
+    numbers.push({ ...n, coord });
+    return " 0 "; // a place holder, so a name after a leading number is still read as inside the sentence
+  });
   const tokens = text.split(/[^A-Za-z0-9]+/).filter(Boolean);
   const seen = new Set<string>();
   tokens.forEach((raw, i) => {
     const w = raw.replace(/'s$/i, "");
     const low = w.toLowerCase();
-    if (seen.has(low)) return;
-    if (/^[A-Z]{2,}$/.test(w)) { must.push(w); seen.add(low); return; } // ON, OFF, SQ321
-    if (/\d/.test(w)) { must.push(low); seen.add(low); return; }
-    if (i > 0 && /^[A-Z][a-z]/.test(w) && !STOP.has(low)) { must.push(low); seen.add(low); return; } // a name: Changi
+    if (w === "0" || seen.has(low) || POSITION_WORDS.has(low)) return;
+    if (/^[A-Z]{2,}$/.test(w)) { exact.push(w); seen.add(low); return; } // ON, OFF
+    if (/\d/.test(w)) { exact.push(low); seen.add(low); return; } // an id: SQ321
+    if (i > 0 && /^[A-Z][a-z]/.test(w) && !STOP.has(low)) { names.push(w); seen.add(low); return; } // a name: Changi
     if (w.length >= 4 && !STOP.has(low)) { plain.push(low); seen.add(low); }
   });
-  return { must, plain };
+  return { exact, names, numbers, plain };
+}
+
+/** The page's numbers a wanted position is compared with: those under the same label (lat=, lon=), else every decimal number. */
+function positionsFor(want: Num, page: Num[]): Num[] {
+  const same = want.label ? page.filter((n) => n.label === want.label) : [];
+  return same.length > 0 ? same : page.filter((n) => n.raw.includes("."));
+}
+
+/** Sign, count of whole digits, and all the digits of a number as written. */
+function digitsOf(raw: string): { neg: boolean; whole: number; digits: string } {
+  const [whole = "", frac = ""] = raw.replace(/[,-]/g, "").split(".");
+  const w = whole.replace(/^0+(?=\d)/, "");
+  return { neg: raw.startsWith("-"), whole: w.length, digits: w + frac };
+}
+
+/**
+ * D109a: a position matches within 0.1 (the same place to one decimal). Any other number matches one of the same size whose first three
+ * digits agree (35000 and 35,012); one or two digits must agree in full (12 is not 13).
+ */
+function numberShown(want: Words["numbers"][number], page: Num[]): boolean {
+  if (want.coord) return positionsFor(want, page).some((n) => Math.abs(n.value - want.value) <= 0.1 + 1e-9);
+  const a = digitsOf(want.raw);
+  const lead = a.digits.slice(0, 3);
+  return page.some((n) => {
+    const b = digitsOf(n.raw);
+    return a.neg === b.neg && a.whole === b.whole && b.digits.startsWith(lead);
+  });
+}
+
+/** A position the page contradicts: it shows positions and none is within one degree. That is another place, whatever the names say. */
+function elsewhere(want: Words["numbers"][number], page: Num[]): boolean {
+  if (!want.coord) return false;
+  const pool = positionsFor(want, page);
+  return pool.length > 0 && pool.every((n) => Math.abs(n.value - want.value) > 1);
 }
 
 /** True when the word is on the page: ON/OFF as a state word (ALL CAPS in a name or an [on]/[off] mark); other words anywhere, any case. */
@@ -265,31 +337,45 @@ function onPage(word: string, text: string, lines: string): boolean {
 }
 
 /**
- * The default check of a step's done-when against the page structure (the named elements and their states). It is deliberately
- * strict about what the owner named (a place, a number, ON or OFF) and loose about plain words; a smarter check can replace it
- * (StepPort.confirm). `evidence` is a short line of what the page showed.
+ * The default check of a step's done-when against the page structure (the named elements and their states, and its address as an
+ * `address "..."` line). A step is confirmed by what it achieved (D109a): quoted phrases, ON/OFF and ids must show as written; a
+ * number only near enough (numberShown). When every name shows, a differing number does not block, and when a matching latitude and
+ * longitude prove the place, a missing name does not either; the evidence says which. Plain words are checked loosely, and a smarter
+ * check can replace all of it (StepPort.confirm). `evidence` is a short line of what the page showed.
  */
 export function confirmDoneWhen(doneWhen: string, page: string[]): { confirmed: boolean; evidence: string } {
   const lines = page.join("\n");
   const text = lines.toLowerCase();
-  const { must, plain } = wordsOf(doneWhen);
-  const evidenceOf = (hits: string[]): string => {
+  const { exact, names, numbers, plain } = wordsOf(doneWhen);
+  const rowsOf = (hits: string[]): string => {
     const want = hits.map((h) => h.toLowerCase());
     const rows = page.filter((l) => want.some((w) => l.toLowerCase().includes(w)));
     const picked = (rows.length > 0 ? rows : page).slice(0, 3);
-    return clip(picked.join("; ") || "the page shows nothing I can read", 160);
+    return picked.join("; ") || "the page shows nothing I can read";
   };
-  if (page.length === 0) return { confirmed: false, evidence: "the page shows nothing I can read" };
-  const missing = must.filter((w) => !onPage(w, text, lines));
+  const result = (confirmed: boolean, hits: string[], note = ""): { confirmed: boolean; evidence: string } => ({ confirmed, evidence: clip(note + rowsOf(hits), 160) });
+  if (page.length === 0) return result(false, []);
+  const shown = page.flatMap((l) => [...l.matchAll(new RegExp(NUMBER, "g"))].map((m) => numberAt(m[0], m.index, l)));
   const present = plain.filter((w) => text.includes(w));
-  if (missing.length > 0) return { confirmed: false, evidence: evidenceOf([...must, ...plain]) };
-  if (must.length === 0) {
-    const ok = plain.length === 0 || present.length / plain.length >= 0.6;
-    return { confirmed: ok, evidence: evidenceOf(present.length > 0 ? present : plain) };
+  const wanted = [...exact, ...names, ...numbers.map((n) => n.raw)];
+  const missingNames = names.filter((w) => !onPage(w, text, lines));
+  const off = numbers.filter((n) => !numberShown(n, shown));
+  if (exact.some((w) => !onPage(w, text, lines))) return result(false, [...wanted, ...plain]);
+  if (off.length > 0) {
+    const ok = names.length > 0 && missingNames.length === 0 && !off.some((n) => elsewhere(n, shown));
+    return ok ? result(true, names, `the numbers differ (plan: ${off.map((n) => n.raw).join(", ")}) but the names show: `) : result(false, [...wanted, ...plain]);
   }
-  // names and states all show; a done-when that names more than that also needs one of its plain words on the page
-  const ok = plain.length === 0 || present.length > 0 || must.length >= 2;
-  return { confirmed: ok, evidence: evidenceOf([...must, ...present]) };
+  if (missingNames.length > 0) {
+    const ok = numbers.filter((n) => n.coord).length >= 2;
+    return ok ? result(true, ["address ", ...names], `the position matches, though the page does not say ${missingNames.join(", ")}: `) : result(false, [...wanted, ...plain]);
+  }
+  if (wanted.length === 0) {
+    const ok = plain.length === 0 || present.length / plain.length >= 0.6;
+    return result(ok, present.length > 0 ? present : plain);
+  }
+  // names, states and numbers all show; a done-when that names more than that also needs one of its plain words on the page
+  const ok = plain.length === 0 || present.length > 0 || wanted.length >= 2;
+  return result(ok, [...wanted, ...present]);
 }
 
 export type OwnerReply = "retry" | "skip" | "stop";

@@ -391,6 +391,8 @@ export class LearnService {
     const v = await this.deps.panes.view(paneId, { refs: true });
     const lines: string[] = [];
     if (v.title) lines.push(`page "${v.title.slice(0, 80)}"`);
+    // D109a: the page address counts as page text for a step's done-when (the map position lives in it: lat=..&lon=..).
+    if (v.url) lines.push(`address "${v.url.slice(0, 300)}"`);
     for (const r of v.refs) {
       if (r.sensitive || !r.name) continue;
       const on = r.checked === true || r.pressed === true ? " [on]" : r.checked === false || r.pressed === false ? " [off]" : "";
