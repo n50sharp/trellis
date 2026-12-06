@@ -60,8 +60,14 @@ import path from "node:path";
  * (exploringTurn) and this machine's own page chat (askInner). The overlord collects what is saved here on its next sharing round.
  */
 let minionSource: NodeSourceChat | null = null;
+/** SRC-5: where this minion's source run writes its source_* ledger events; set by wireUiMinion (its core port). */
+let minionSourceAudit: ((kind: string, payload: Record<string, unknown>) => unknown) | null = null;
 function minionSourceChat(): NodeSourceChat {
-  return (minionSource ??= createNodeSourceChat({ host: nodeSourceHost, share: async () => ({ machines: 0, later: true }) }));
+  return (minionSource ??= createNodeSourceChat({
+    host: nodeSourceHost,
+    share: async () => ({ machines: 0, later: true }),
+    audit: (kind, payload) => minionSourceAudit?.(kind, payload),
+  }));
 }
 
 export interface UiMinionDeps {
@@ -243,6 +249,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
   });
   // R76 (jevroute): the skill router in WATCH-ONLY mode around this machine's own turn runner (its learned skills live here). It never
   // acts: it records what it would have picked and whether the big model's own run_skill agreed. fast.json mode off (the default) = nothing.
+  minionSourceAudit = (kind, payload) => deps.port.ledgerAppend([{ kind, payload, sensitivity: "internal" } as never]);
   const fastRoute = minionFastRoute({
     stateDir: deps.stateDir,
     coreEndpoint: deps.coreEndpoint,
