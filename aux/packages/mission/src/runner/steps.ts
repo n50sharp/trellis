@@ -414,6 +414,62 @@ export function chatOnlyStep(spec: Pick<StepSpec, "instruction" | "goal" | "done
     || /^\s*(post|write|give|report|summari[sz]e)\w*\s+(the |a )?(result|summary|report|findings)\b/i.test(spec.instruction);
 }
 
+/** Lower case words of a name or title, curly quotes made plain ("God’s Eye View" -> "god s eye view"). */
+const plainWords = (s: string): string => s.toLowerCase().replace(/[\u2018\u2019']/g, " ").replace(/[^a-z0-9.:]+/g, " ").replace(/\s+/g, " ").trim();
+
+/**
+ * R127: a once step whose job is to have the app itself open ("open God's Eye View at the attached app address", "open the attached
+ * app"), not something inside it ("open the AI chat panel in God's Eye View"): what follows the verb, up to "at"/"in"/a comma, is the
+ * app's name or the app/site/page itself.
+ */
+export function appOpenStep(spec: Pick<StepSpec, "instruction" | "kind">, appName?: string): boolean {
+  if (spec.kind !== "once") return false;
+  const name = appName ? plainWords(appName) : "";
+  const verb = /\b(?:open|load|launch|bring up|go to|navigate to)\s+(.{1,80}?)(?=\s(?:at|in|on|from|via|with|to|and|then|so)\s|[,;(]|\.(?:\s|$)|$)/gi;
+  for (const m of spec.instruction.matchAll(verb)) {
+    const what = plainWords(m[1] ?? "");
+    if (/\b(panel|layer|menu|dialog|card|list|settings|search|details|sidebar|drawer|section|view of|tool|chat)\b/.test(what)) continue;
+    // a step that also does something in the app after opening it ("... and turn on Live Flights") is not done by the app being open
+    const rest = spec.instruction.slice((m.index ?? 0) + m[0].length);
+    if (/\b(?:and|then)\s+(?:also\s+)?(?:turn|click|search|find|select|switch|zoom|set|type|enter|bring|follow|track|toggle|enable|disable|add|remove|move|pan|show|filter|pick|choose|press|run|draw|fly|go)\b/i.test(rest)) return false;
+    if (name.length >= 3 && what.includes(name)) return true;
+    if (/\b(app|application|site|web ?page|page|address|url)\b/.test(what)) return true;
+  }
+  return false;
+}
+
+/**
+ * R127: the page line that shows the step's app is open in the pane: a page title naming the app (or a title the done-when names), or
+ * an address on the app's origin. Undefined when the pane shows something else.
+ */
+export function appShownOnPage(page: string[], app: { name?: string; origin?: string }, doneWhen = ""): string | undefined {
+  const name = app.name ? plainWords(app.name) : "";
+  const want = plainWords(doneWhen);
+  let origin = "";
+  try {
+    origin = app.origin ? new URL(app.origin).origin : "";
+  } catch {
+    origin = "";
+  }
+  for (const line of page) {
+    const title = /^page "(.*)"$/.exec(line)?.[1];
+    if (title !== undefined) {
+      const t = plainWords(title);
+      if (t && ((name.length >= 3 && t.includes(name)) || (t.length >= 4 && want.includes(t)))) return line;
+      continue;
+    }
+    const address = /^address "(.*)"$/.exec(line)?.[1];
+    if (address !== undefined && origin) {
+      try {
+        if (new URL(address).origin === origin) return line;
+      } catch {
+        // not an address
+      }
+    }
+  }
+  return undefined;
+}
+
 export function saidDone(text: string | undefined): boolean {
   return [...(text ?? "").matchAll(/step done\s*:[\s*_]*(yes|no)\b/gi)].at(-1)?.[1]?.toLowerCase() === "yes";
 }

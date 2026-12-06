@@ -19,7 +19,7 @@ import os from "node:os";
 import path from "node:path";
 
 import type { CoreClient, LedgerAppendEventInput } from "@trellis/aux-sdk";
-import { onTask, type TaskContext, type TaskHook } from "../../fleet/src/minion/index.ts";
+import { BLOCK_CANCELLED, onTask, type TaskContext, type TaskHook } from "../../fleet/src/minion/index.ts";
 import { FleetTasks, TaskStore } from "../../fleet/src/queue/index.ts";
 import { MissionStore, Missions } from "../../mission/src/index.ts";
 import { createMissionRunner, type AppHost, type MissionAgentPort, type MissionRunner, type StepResult } from "../../mission/src/runner/index.ts";
@@ -476,6 +476,7 @@ function localMissionRunner(
     ...findingToolHandlers({ core: port, ...(ctx.pane ? { pane: ctx.pane } : {}), context: () => current }),
   };
   const cancelTask = async (taskId: string): Promise<void> => {
+    runner.stopTask(taskId); // R127: a step waiting on the owner, a watch or a page call ends too, not only the agent's turn
     const entry = activeByTask.get(taskId);
     if (entry && cancelLocalTurn) await cancelLocalTurn(entry.agent, entry.session_id);
   };
@@ -955,18 +956,30 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     const isSelf = (node: string | null | undefined): boolean => !node || node === "overlord" || (selfId !== "" && node === selfId);
     const cancelled = new Set<string>();
     const cancelTask = async (taskId: string, node: string | null | undefined) => {
-      if (!node || cancelled.has(taskId)) return;
-      cancelled.add(taskId);
+      if (!node || cancelled.has(`${taskId}\0${node}`)) return;
+      cancelled.add(`${taskId}\0${node}`);
       if (isSelf(node)) await local?.cancelTask(taskId).catch(onError);
       else await port.call("fleet.send", { kind: "task.cancel", to: node, payload: { task_id: taskId, reason } }).catch(onError);
     };
-    /** Every task of the mission that is not finished, on every machine. */
+    /**
+     * Every task of the mission that is not finished, on every machine. R127: the task also ends here, in this machine's task queue
+     * (blocked "cancelled"), so it is never sent again: before, only the machine was asked, and a task whose turn did not come back
+     * stayed running here; when that machine restarted, its lease ran out and the queue sent the archived mission's task again
+     * (and a live mission's task waited behind it). A blocked task is told too (its machine may still be running it).
+     */
     const cancelAll = async (missionId: string) => {
       for (const t of taskStore.list({ mission_id: missionId })) {
-        if (t.state === "done" || t.state === "accepted" || t.state === "blocked") continue;
-        const activeRun = taskStore.runs(t.task_id).find((r) => r.state === "running" || r.state === "claimed");
-        const node = activeRun?.claimed_by ?? (t.assignee.startsWith("minion:") ? t.assignee.slice("minion:".length) : null);
-        await cancelTask(t.task_id, node);
+        if (t.state === "done" || t.state === "accepted") continue;
+        const runs = taskStore.runs(t.task_id);
+        const activeRun = runs.find((r) => r.state === "running" || r.state === "claimed");
+        if (t.state !== "blocked") {
+          await tasks.record("task_blocked", { task_id: t.task_id, ...(activeRun ? { run_id: activeRun.run_id } : {}), block_reason: BLOCK_CANCELLED, detail: reason }).catch(onError);
+        }
+        const nodes = new Set<string>();
+        for (const r of runs) if (r.claimed_by) nodes.add(r.claimed_by);
+        if (t.assignee.startsWith("minion:")) nodes.add(t.assignee.slice("minion:".length));
+        if (activeRun?.claimed_by) await cancelTask(t.task_id, activeRun.claimed_by);
+        for (const node of nodes) await cancelTask(t.task_id, node);
       }
       for (const [col, cards] of Object.entries(projection.board(missionId).columns)) {
         for (const card of cards) if (col !== "done" && card.minion) await cancelTask(card.task_id, card.minion);
@@ -1113,6 +1126,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         if (block.kind === "approval") throw new MissionWebError("E_CONFLICT", APPROVAL_REFUSAL);
         const login = actor.replace(/^human:/, "") || "the owner";
         const reason = stopReason(login, block.text);
+        await (await taskCanceller(reason)).cancelAll(missionId); // R127: its tasks end everywhere too, never sent again
         await missions.transition({ mission_id: missionId, to: "failed", reason, by: actor });
         return { mission_id: missionId, state: "failed" as never, reason };
       } catch (err) {
@@ -1154,6 +1168,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
             }
           }
           await missions.transition({ mission_id: missionId, to: "failed", reason, by });
+        } else {
+          // R127: a mission that already ended may still have a task out (a turn that never came back, a queued one): archiving ends them for good
+          const { cancelAll } = await taskCanceller(`archived by ${by}`);
+          await cancelAll(missionId);
         }
         return (await missions.archive({ mission_id: missionId, by, reason: "archived by user" })) as never;
       } catch (err) {

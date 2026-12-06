@@ -65,6 +65,8 @@ export interface PaneOpener {
  * extension tabs and panes open before the run (never stamped with this mission) are never reused or closed here.
  */
 const isDesktopPaneId = (id: string): boolean => id.startsWith(DESKTOP_PANE_PREFIX);
+/** R127: a tab of the owner's own browser (the add-on names its panes x-<tab>-<session>): never closed here, even while the add-on reconnects. */
+const isOwnerTabId = (id: string): boolean => /^x-\d+-/.test(id);
 
 /** R113l: an attached tab as the add-on's service lists it. */
 export interface AttachedTab {
@@ -167,13 +169,14 @@ export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): A
     }
     return ids;
   };
+  const tabOf = (origin: string): AttachedTab | undefined => attachedTabs().find((t) => originOf(t.url) === origin || originOf(t.app) === origin);
   return {
     async open(p) {
       if (p.source === "desktop") return openDesktop(p);
       if (p.source !== "web" || !p.url) throw new Error(`no ${p.source} app host on this node`);
       const origin = originOf(p.url);
       // R113l: the owner attached a tab of this app in the add-on: the step uses it (it is theirs: never copied, never closed here)
-      const tab = attachedTabs().find((t) => originOf(t.url) === origin || originOf(t.app) === origin);
+      const tab = tabOf(origin);
       if (tab) {
         const set = attachedUsed.get(p.mission_id) ?? new Set<string>();
         set.add(tab.pane_id);
@@ -205,12 +208,17 @@ export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): A
       return { pane_id: id };
     },
     isOpen: (pane_id) => stillOpen(pane_id),
+    attachedTab: (url) => tabOf(originOf(url))?.pane_id,
     openPanes({ mission_id, sessions }) {
-      const mine = [...missionPanes(mission_id, sessions)].filter(([id]) => stillOpen(id)).map(([pane_id, app]) => ({ pane_id, app }));
+      const tabs: Array<{ pane_id: string; app: string }> = [];
       for (const id of attachedUsed.get(mission_id) ?? []) {
         const t = attachedTabs().find((x) => x.pane_id === id);
-        if (t) mine.push({ pane_id: id, app: originOf(t.url) });
+        if (t) tabs.push({ pane_id: id, app: originOf(t.url) });
       }
+      // R127: a pane of an app whose owner's tab the mission uses is not offered to the agent (it is hidden from the owner): the tab is
+      const tabApps = new Set(tabs.map((t) => t.app));
+      const mine = [...missionPanes(mission_id, sessions)].filter(([id, app]) => stillOpen(id) && !tabApps.has(originOf(app))).map(([pane_id, app]) => ({ pane_id, app }));
+      mine.push(...tabs);
       for (const [key, id] of desktopOf.get(mission_id) ?? []) if (stillOpen(id)) mine.push({ pane_id: id, app: `desktop:${key}` });
       return mine;
     },
@@ -219,7 +227,7 @@ export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): A
       const closed: string[] = [];
       for (const id of ids.keys()) {
         if (!stillOpen(id)) continue;
-        if (isDesktopPaneId(id) || isAttached(id) || attachedTabs().some((t) => t.pane_id === id)) continue; // R113l: the owner's tab and a desktop window stay
+        if (isDesktopPaneId(id) || isOwnerTabId(id) || isAttached(id) || attachedTabs().some((t) => t.pane_id === id)) continue; // R113l: the owner's tab and a desktop window stay
         await panes.close(id, "mission_cleanup");
         closed.push(id);
       }
@@ -232,7 +240,7 @@ export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): A
       return closed;
     },
     async close(pane_id) {
-      if (isAttached(pane_id) || isDesktopPaneId(pane_id)) return; // R113l: the owner's tab, and a desktop window Kheira cannot close yet, stay
+      if (isAttached(pane_id) || isOwnerTabId(pane_id) || isDesktopPaneId(pane_id)) return; // R113l: the owner's tab, and a desktop window Kheira cannot close yet, stay
       const task = taskOf.get(pane_id);
       if (!task) return panes.close(pane_id, "task_end");
       const ids = new Set([...(byTask.get(task)?.values() ?? [])]);

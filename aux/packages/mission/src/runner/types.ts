@@ -42,6 +42,11 @@ export interface AppHost {
   /** D48: true while the pane is still open; a reused pane the owner closed meanwhile is opened again. Absent: assumed open. */
   isOpen?(pane_id: string): boolean;
   /**
+   * R127: the pane of the tab the owner attached for this web app (same origin) right now, else undefined. A step uses it rather than a
+   * pane an earlier step of the mission opened before the tab was attached (that pane is hidden from the owner).
+   */
+  attachedTab?(url: string): string | undefined;
+  /**
    * D48: the open panes THIS mission has on this machine (the panes its tasks opened and the ones its agents opened in `sessions`),
    * `app` = the web origin or the desktop command. The agent is told about them so it reuses a pane instead of opening another.
    */

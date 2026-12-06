@@ -30,7 +30,7 @@ import type { minion } from "@trellis/fleet";
 import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { clip, progressLine, resultJson } from "./progress.ts";
-import { chatOnlyStep, checkLine, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
+import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
@@ -380,6 +380,8 @@ export class MissionRunner {
   readonly #panes = new Map<string, Map<string, string>>();
   /** R113l: what the host said about a pane (a desktop window, an attached tab), kept so a later step that reuses the pane (D48) is told the same. */
   readonly #hints = new Map<string, { window_query?: { name: string; process?: string }; attached?: boolean }>();
+  /** R127: missions this machine was told ended (endMission): a run of theirs left behind (a turn that never came back) no longer scopes tabs. */
+  readonly #ended = new Set<string>();
   #onError: (err: unknown) => void;
   /** The inner agents port's turn.steer (agents()): a steer reaches the running turn at once, not after the batch. */
   #steerTurn?: (agent: string, session_id: string, text: string, by: string) => Promise<void>;
@@ -400,6 +402,7 @@ export class MissionRunner {
   readonly hook: minion.TaskHook = async (task, ctx) => {
     const mission_id = str(task.mission_id);
     if (!mission_id) return undefined;
+    this.#ended.delete(mission_id); // R122: a rerun of an ended mission runs here again
     const body = parseBody(task.body);
     // R73 Apprentice: the owner approves on THIS machine before a run is carried out. D48: one approval per mission run on a machine:
     // it covers the mission's later tasks here until the mission ends or its mode changes (a Deny still blocks).
@@ -430,7 +433,9 @@ export class MissionRunner {
         // D48: ONE pane per app per machine per mission: a later step of the mission reuses the pane an earlier one opened.
         const key = appKeyOf(app);
         const known = this.#panes.get(mission_id)?.get(key);
-        if (known && (!this.#o.host.isOpen || this.#o.host.isOpen(known))) {
+        // R127: the owner's attached tab of this app wins over a pane an earlier step opened before the tab was attached (a hidden pane)
+        const tab = url ? this.#o.host.attachedTab?.(url) : undefined;
+        if (known && (!tab || tab === known) && (!this.#o.host.isOpen || this.#o.host.isOpen(known))) {
           pane_id = known;
         } else {
           const opened = await this.#o.host.open({
@@ -462,6 +467,8 @@ export class MissionRunner {
     this.#sessions.set(mission_id, mine);
     this.#bySession.set(ctx.session_id, run);
     this.#byTask.set(task.task_id, run);
+    // R127: a task.cancel (the mission was stopped or archived) ends the run whatever it waits on, so the machine's task really ends
+    ctx.signal?.addEventListener("abort", () => this.#halt(run), { once: true });
     if (pane_id) this.#byPane.set(pane_id, run);
     const notes = this.#notes.get(task.task_id) ?? [];
     this.#notes.delete(task.task_id);
@@ -498,6 +505,9 @@ export class MissionRunner {
    */
   async endMission(mission_id: string): Promise<string[]> {
     this.#approved.delete(mission_id);
+    this.#ended.add(mission_id);
+    // R127: a step of the ended mission still running here stops (a turn that never came back held the machine's next tasks)
+    for (const run of this.#byTask.values()) if (run.mission_id === mission_id) this.#halt(run);
     const sessions = [...(this.#sessions.get(mission_id)?.values() ?? [])];
     this.#panes.delete(mission_id);
     this.#sessions.delete(mission_id);
@@ -507,6 +517,27 @@ export class MissionRunner {
       this.#onError(err);
       return [];
     }
+  }
+
+  /** R127: stop a task of this runner now (its mission was stopped or archived): returns false when it is not running here. */
+  stopTask(task_id: string): boolean {
+    const run = this.#byTask.get(task_id);
+    if (!run) return false;
+    this.#halt(run);
+    return true;
+  }
+
+  /** R127: ends a run whatever it waits on: the owner's answer to a paused step, a timed watch, the agent's turn; no later step runs. */
+  #halt(run: Run): void {
+    if (run.stopAsked) return;
+    run.stopAsked = true;
+    try {
+      run.asking?.answer("stop");
+      run.watching?.stop();
+    } catch (err) {
+      this.#onError(err);
+    }
+    if (this.#cancelTurn && run.running && run.agent && run.session_id) this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
   }
 
   /** R73: the task waits here for the owner; the overlord's Agent Chat is told (task.progress) and says where to approve. */
@@ -663,14 +694,21 @@ export class MissionRunner {
 
   /** The mission a running task of this agent belongs to (undefined when the agent runs for none): scopes attached browser tabs. */
   missionOfAgent(agent: string): string | undefined {
-    for (const run of this.#byTask.values()) if (run.agent === agent) return run.mission_id;
-    return undefined;
+    // R127: the agent's latest RUNNING run (else its latest run), never the first one kept: an older mission's run that never ended
+    // (its turn did not come back) scoped the agent to that mission, so the owner's attached tab of the new mission was hidden from it
+    // and the agent worked in its own hidden pane instead.
+    let found: Run | undefined;
+    for (const run of this.#byTask.values()) {
+      if (run.agent !== agent || this.#ended.has(run.mission_id)) continue;
+      if (run.running || !found?.running) found = run;
+    }
+    return found?.mission_id;
   }
 
   /** The mission this node's latest running task belongs to (a minion has no Operation page: it is the mission the overlord has running here). */
   currentMission(): { id: string; name: string } | undefined {
     let found: Run | undefined;
-    for (const run of this.#byTask.values()) if (run.running) found = run;
+    for (const run of this.#byTask.values()) if (run.running && !this.#ended.has(run.mission_id)) found = run;
     if (!found) return undefined;
     const n = parseBody(found.task.body)["mission_name"];
     return { id: found.mission_id, name: typeof n === "string" && n ? n : found.mission_id };
@@ -686,6 +724,10 @@ export class MissionRunner {
     run.running = true;
     run.agent = req.agent;
     run.session_id = req.session_id;
+    if (run.stopAsked) {
+      run.running = false;
+      return { stop_reason: "cancelled" }; // R127: cancelled before its turn began
+    }
     if (run.cleanup) {
       try {
         return await this.#cleanup(run);
@@ -845,7 +887,7 @@ export class MissionRunner {
       }
       if (r.confirmed) {
         results.push(r);
-        await report(clip(`Step ${spec.n} of ${total} confirmed (${r.way}): ${r.evidence}`));
+        await report(clip(`Step ${spec.n} of ${total} confirmed (${r.way === "none" ? "already so" : r.way}): ${r.evidence}`));
         i++;
         continue;
       }
@@ -865,7 +907,7 @@ export class MissionRunner {
       return { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) };
     }
     delete run.capStep;
-    const lines = results.map((r) => `Step ${r.step}: ${r.instruction}: ${r.skipped ? "skipped by the owner" : r.doubt ? `done with doubt (${r.way})` : r.confirmed ? `done (${r.way})` : "not confirmed"}. ${r.evidence}`);
+    const lines = results.map((r) => `Step ${r.step}: ${r.instruction}: ${r.skipped ? "skipped by the owner" : r.doubt ? `done with doubt (${r.way})` : r.confirmed ? `done (${r.way === "none" ? "already so" : r.way})` : "not confirmed"}. ${r.evidence}`);
     return { stop_reason: "end", text: lines.join("\n") };
   }
 
@@ -1107,9 +1149,18 @@ export class MissionRunner {
       }
       // a skill whose own end state the replay SAW is confirmed by that, even when the step's words name it differently
       if (!confirmed && res?.status === "done" && res.confirmed) return { confirmed: true, evidence: `the skill saw: ${res.confirmed}` };
+      // R127: a step that opens the app is done when the pane shows the app (its title or address), not only when every panel shows
+      const app = !confirmed && appOpen ? appShownOnPage(page, run.app, spec.done_when) : undefined;
+      if (app) return { confirmed: true, evidence: `the app is open: ${app}` };
       return { confirmed, evidence: base.evidence };
     };
     const chatOnly = chatOnlyStep(spec);
+    const appOpen = appOpenStep(spec, run.app.name);
+    // R127: the app is already open in the step's pane (the owner's attached tab): nothing to do, and no agent turn that could wander off
+    if (!agentOnly && appOpen) {
+      const c = await check();
+      if (c.confirmed) return result("none", true, c.evidence);
+    }
     if (!agentOnly && !chatOnly && hint && typeof hint === "object" && port.runSkill) {
       tried.push("skill");
       let res: StepSkillResult;
