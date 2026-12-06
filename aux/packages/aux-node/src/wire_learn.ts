@@ -92,6 +92,7 @@ import { extActWrapFor, nodeBrowserExt, wrapExtAct } from "./browser_ext.ts";
 import { sharedSkillsDir, starterSkillsSource } from "./skills_home.ts";
 import { setCleanupStore } from "./cleanup_hook.ts";
 import type { StepPort } from "../../mission/src/runner/steps.ts";
+import type { MissionLedgerEvent, MissionsCorePort } from "./missions.ts";
 
 /** The slice of PaneController the learn wiring uses (structural, so tests pass a small fake). */
 export interface LearnPaneController {
@@ -2402,12 +2403,14 @@ export async function nodeLearnSkillCard(appOrigin?: string): Promise<Array<Abil
  * its goal check; its direct way is part of it) and look at the page structure. Looks the node's learning service up at call time,
  * so it can be handed to the runner before the learning service starts. The skill runs as the agent, as an agent's run_skill does.
  * D109c: a step with a command is done with the app's own tool (direct), and a command watch reads it again at each check (watchCommand).
+ * D109e: with `ledger` (the node's core, missions.ts) the port also gives a stuck step the advisers' recommendation lines.
  */
-export function nodeStepPort(): StepPort {
+export function nodeStepPort(ledger?: AdviceLedger): StepPort {
   const commands = createCommandWay({ find: async (paneId, name) => nodeWiring?.commandTool(paneId, name) });
   return {
     direct: (p) => commands.direct(p),
     watchCommand: (p) => commands.watch(p),
+    ...(ledger ? { advice: (p: { mission_id: string; since_ms: number }) => recommendationLines(ledger, p.mission_id, p.since_ms) } : {}),
     async runSkill(p) {
       const w = nodeWiring;
       if (!w) throw new Error("this machine's learning service is not running");
@@ -2429,6 +2432,41 @@ export function nodeStepPort(): StepPort {
       await nodeWiring?.stepLearn.used(p.pane_id, p.name, p.confirmed, p.message);
     },
   };
+}
+
+/** D109e: the node's ledger, where the mission chat's recommendation lines are kept (own events and, on the main machine, minions'). */
+type AdviceLedger = Pick<MissionsCorePort, "ledgerRead" | "ledgerReadImported">;
+const ADVICE_LINES = 5;
+const ADVICE_LINE_CHARS = 300;
+const ADVICE_BATCH = 500;
+
+/**
+ * D109e: the mission's recommendation lines (the chat's "recommendation" messages: mission_recommendation events, from the
+ * missioner's advisor or a minion's pane) posted since `since_ms`, newest last. Reads only.
+ */
+async function recommendationLines(ledger: AdviceLedger, mission_id: string, since_ms: number): Promise<string[]> {
+  const found: Array<{ at: number; text: string }> = [];
+  const readAll = async (read: (from: number, limit: number) => Promise<MissionLedgerEvent[]>, cursorOf: (e: MissionLedgerEvent) => number) => {
+    for (let cursor = 0; ; ) {
+      const batch = await read(cursor + 1, ADVICE_BATCH);
+      for (const ev of batch) {
+        cursor = Math.max(cursor, cursorOf(ev));
+        if (ev.kind !== "mission_recommendation") continue;
+        const p = (ev.payload ?? {}) as { mission_id?: unknown; text?: unknown };
+        const at = Date.parse(ev.ts ?? "");
+        if (p.mission_id === mission_id && typeof p.text === "string" && p.text.trim() && at >= since_ms) {
+          found.push({ at, text: p.text.trim().slice(0, ADVICE_LINE_CHARS) });
+        }
+      }
+      if (batch.length < ADVICE_BATCH) return;
+    }
+  };
+  await readAll((from, limit) => ledger.ledgerRead(from, limit), (e) => e.seq);
+  if (ledger.ledgerReadImported) await readAll((from, limit) => ledger.ledgerReadImported!(from, limit), (e) => e.import_seq ?? 0);
+  return found
+    .sort((a, b) => a.at - b.at)
+    .slice(-ADVICE_LINES)
+    .map((f) => f.text);
 }
 
 /** R122: the spoken name of a skill saved from a step the agent worked out live: the step's own words, short. */

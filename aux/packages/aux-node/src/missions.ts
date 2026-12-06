@@ -396,8 +396,9 @@ function localMissionRunner(
     sender: sender as never,
     onError,
     // R112d: a plan's once steps run one by one (skill, direct way, agent on the page) with their done-when checked from page structure
+    // D109e: the port reads this node's ledger, so a stuck step's extra try gets the mission's recommendation lines
     // R112e: ...and a timed watch step keeps a small picture (a stored frame of the pane) at its start, on each target change and at its end
-    steps: withWatchPictures(ctx.missionSteps ?? nodeStepPort(), watchPaneOf(ctx), async (jpeg) => {
+    steps: withWatchPictures(ctx.missionSteps ?? nodeStepPort(port), watchPaneOf(ctx), async (jpeg) => {
       const r = await port.call<{ sha256?: string }>("blob.put", { content_type: "image/jpeg", encoding: "base64", data: Buffer.from(jpeg).toString("base64") });
       if (!r?.sha256) throw new Error("blob.put returned no hash");
       return r.sha256.startsWith("sha256:") ? r.sha256 : `sha256:${r.sha256}`;
