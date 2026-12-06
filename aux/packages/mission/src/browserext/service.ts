@@ -23,7 +23,7 @@ export const OPEN_TAB_TOO_OLD = "Update the Kheira browser add-on (reload it) to
 /** D63: what a request to an out-of-date add-on says when it does not answer (instead of "did not answer"). */
 export const EXT_OUT_OF_DATE = "The browser add-on is out of date: update it";
 /** D63: the add-on version this Kheira ships (static/manifest.json of @trellis/browser-ext; a test keeps the two equal). */
-export const CURRENT_EXT_VERSION = "1.0.9";
+export const CURRENT_EXT_VERSION = "1.0.10";
 export const SNAPSHOT_BUDGET = 6000;
 
 export interface ExtStatusSummary {
