@@ -40,6 +40,8 @@ export interface ToolFact {
   title?: string;
   description?: string;
   kind: "read" | "change";
+  /** The source SAYS it only reads (kind "query" or readOnlyHint true); without it "read" is only the extractor's default. */
+  declaredRead?: boolean;
   inputSchema?: Record<string, unknown>;
   requires?: string[];
   sourceFile: string;
@@ -106,15 +108,47 @@ const TOKEN_CANDIDATE_RE = /[A-Za-z0-9+/=._-]{16,}/g;
 const HARDCODED_ASSIGN_RE =
   /((?:api[_-]?key|token|secret|password)\s*[=:]\s*["'])(?![A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+["'])([A-Za-z0-9+/=_-]{20,})(["'])/gi;
 
+// Known key formats (the prefixes of memory/src/redact.ts and skills/src/ops.ts SECRET_FORMATS), anchored so a word that merely
+// contains "sk"/"pk"/"gho" ("skipWhitespaceTokens", "skyline_forecast_tool") is not one.
+const KEY_FORMATS: readonly RegExp[] = [
+  /(?<![A-Za-z0-9])(?:sk|pk|rk)[-_](?:ant|proj|live|test)[-_](?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{8,}/,
+  /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9]{20,}/,
+  /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})/,
+  /(?<![A-Za-z0-9])xox[abprs]-[A-Za-z0-9-]{10,}/,
+  /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])/,
+  /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{30,}/,
+  /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/,
+  /^[0-9a-fA-F]{32,}$/,
+];
+
+/**
+ * Digits and mixed case AND not made of words: an identifier ("getTop10FlightsByRegionV2", "/api/v1/getFlightsByRegion") reads as
+ * words of 3 or more letters on average, a generated key as runs of 1 or 2.
+ */
+function looksRandom(tok: string): boolean {
+  if (!/\d/.test(tok) || !/[a-z]/.test(tok) || !/[A-Z]/.test(tok)) return false;
+  const runs = tok.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+/g) ?? [];
+  const chars = runs.reduce((n, r) => n + r.length, 0);
+  return runs.length > 0 && chars / runs.length < 2.4;
+}
+
+/** A token to redact: a known key format, a card number, or a random-looking string. A name or identifier is never one. */
+function secretToken(tok: string): boolean {
+  if (KEY_FORMATS.some((re) => re.test(tok))) return true;
+  if (/^[\d-]+$/.test(tok)) return secretText(tok); // card number
+  return looksRandom(tok) && secretText(tok);
+}
+
 /**
  * Redacts secret-looking strings from repo text using learn/redact.ts and
  * Hermes skills_guard.py credential patterns before anything is stored or shown.
+ * A tool, command or other identifier is never redacted (SRC-2: it would lose the command's name).
  */
 export function redactSourceText(text: string): string {
   if (!text) return text;
   let out = text.replace(PEM_BLOCK_RE, "[REDACTED]");
   out = out.replace(HARDCODED_ASSIGN_RE, "$1[REDACTED]$3");
   out = out.replace(AUTH_HEADER_RE, (m) => (secretText(m) ? "[REDACTED]" : m));
-  out = out.replace(TOKEN_CANDIDATE_RE, (tok) => (secretText(tok) ? "[REDACTED]" : tok));
+  out = out.replace(TOKEN_CANDIDATE_RE, (tok) => (secretToken(tok) ? "[REDACTED]" : tok));
   return out;
 }

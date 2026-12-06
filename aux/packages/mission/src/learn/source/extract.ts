@@ -12,6 +12,7 @@ import {
   type ToolFact,
   type UiActionFact,
 } from "./facts.ts";
+import { scanForThreats } from "./threats.ts";
 
 export interface ExtractOptions {
   liveTools?: string[];
@@ -308,6 +309,7 @@ function parseToolObject(objSrc: string, sourceFile: string): ToolFact | null {
   const requires = readPropStringArray(objSrc, "requires");
   const inputSchema = readPropObject(objSrc, "inputSchema");
 
+  const declaredRead = readOnlyHint !== false && (readOnlyHint === true || rawKind === "query");
   let kind: "read" | "change" = "read";
   if (readOnlyHint === false || (rawKind !== undefined && rawKind !== "query")) {
     kind = "change";
@@ -318,6 +320,7 @@ function parseToolObject(objSrc: string, sourceFile: string): ToolFact | null {
     ...(title ? { title } : {}),
     ...(description ? { description } : {}),
     kind,
+    ...(declaredRead ? { declaredRead } : {}),
     ...(inputSchema ? { inputSchema } : {}),
     ...(requires && requires.length > 0 ? { requires } : {}),
     sourceFile,
@@ -600,6 +603,8 @@ function extractDocsE7(content: string, sourceFile: string, out: DocFact[]): voi
   flush();
 }
 
+const safe = (text: string): boolean => scanForThreats(text).length === 0;
+
 /**
  * Runs plain-code extractors E1-E7 over an IntakeResult, producing compact facts
  * without any model call or child process.
@@ -626,7 +631,16 @@ export function extractFacts(intake: IntakeResult, opts: ExtractOptions = {}): S
     }
   }
 
-  const tools = [...toolMap.values()];
+  // R135: repo text that reads like an instruction to an agent is not kept (the command itself stays; only its words go)
+  const tools = [...toolMap.values()].map((t) => {
+    const { title, description, ...rest } = t;
+    return { ...rest, ...(title && safe(title) ? { title } : {}), ...(description && safe(description) ? { description } : {}) };
+  });
+  const safeDocs = docs.filter((d) => safe(d.heading)).map((d) => ({ ...d, items: d.items.filter(safe) }));
+  const safeActions = uiActions.map((a) => {
+    const { description, ...rest } = a;
+    return { ...rest, ...(description && safe(description) ? { description } : {}) };
+  });
   const liveCheck = opts.liveTools ? buildLiveCheckE2(tools, opts.liveTools) : undefined;
 
   return {
@@ -637,8 +651,8 @@ export function extractFacts(intake: IntakeResult, opts: ExtractOptions = {}): S
     addressKeys,
     routes,
     fetches,
-    uiActions,
-    docs,
+    uiActions: safeActions,
+    docs: safeDocs,
     stats: { ...intake.stats },
   };
 }
