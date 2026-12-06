@@ -26,7 +26,7 @@ import type { Box } from "../index.ts";
 import type { Point, RefStore, SnapshotResult } from "../driver/snapshot.ts";
 import { FALLBACK_SNAPSHOT_CHARS, type LearnedOpsNode, nodeLearnedOps, recordOpEvents, sameApp } from "./app_ops.ts";
 import { type CoreApi, type EventCtx, PaneControlError, appendEvent, clip, errCode, putBlob, ulid } from "./core.ts";
-import type { Lease, LeaseChange } from "./lease.ts";
+import { heldReason, type Lease, type LeaseChange } from "./lease.ts";
 import type { LocalDecisions } from "./local_decisions.ts";
 import { OWNER_DENIED_EARLIER, OWNER_REFUSED_MESSAGE, type OwnerDenials } from "./denials.ts";
 import { type ActionReport, type ApprovalNotice, OWNER_CHAT_RULE, type OwnerTurns } from "./owner_turns.ts";
@@ -352,7 +352,7 @@ export class PaneActor {
   async act(request: PaneActionRequest, opts: { intent?: string; signal?: AbortSignal } = {}): Promise<ActOutcome> {
     const l = this.o.lease.state();
     if (l.state !== "agent") {
-      throw new PaneControlError("E_FORBIDDEN", `pane ${this.o.paneId} is held by ${l.holder} (lease ${l.state}); the agent may act only after hand back`);
+      throw new PaneControlError("E_FORBIDDEN", heldReason(this.o.paneId, l));
     }
     if (this.busy) throw new PaneControlError("controller_busy", "another pane.act is running on this pane");
     this.busy = true;
@@ -763,7 +763,7 @@ export class PaneActor {
   async callOp(r: { app: string; op: string; args?: Record<string, unknown>; fetch?: OpRunRequestFetch; signal?: AbortSignal }): Promise<OpRunResult> {
     const l = this.o.lease.state();
     if (l.state !== "agent") {
-      throw new PaneControlError("E_FORBIDDEN", `pane ${this.o.paneId} is held by ${l.holder} (lease ${l.state}); the agent may act only after hand back`);
+      throw new PaneControlError("E_FORBIDDEN", heldReason(this.o.paneId, l));
     }
     if (this.busy) throw new PaneControlError("controller_busy", "another pane.act is running on this pane");
     this.busy = true;

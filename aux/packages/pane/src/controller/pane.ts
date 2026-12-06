@@ -14,7 +14,7 @@ import type { LeaseReply, LeaseRequest, LeaseState } from "../index.ts";
 import { type ActOutcome, type OverlayItem, PaneActor, resolveNavigateUrl } from "./act.ts";
 import { type AppOpAnswer, type AppOpRequest, type LearnedOpsNode, appOrigin, nodeLearnedOps, recordOpEvents, sameApp } from "./app_ops.ts";
 import { type CoreApi, type EventCtx, PaneControlError, appendEvent, ulid } from "./core.ts";
-import { Lease, type LeaseChange } from "./lease.ts";
+import { heldReason, Lease, type LeaseChange } from "./lease.ts";
 import type { LocalDecisions } from "./local_decisions.ts";
 import { OwnerDenials } from "./denials.ts";
 import type { ApprovalNotice, OwnerTurns } from "./owner_turns.ts";
@@ -328,7 +328,7 @@ export class PaneController {
     const p = this.own(paneId, agentId);
     const l = p.lease.state();
     if (l.state !== "agent") {
-      throw new PaneControlError("E_FORBIDDEN", `pane ${paneId} is held by ${l.holder} (lease ${l.state}); wait for hand back`);
+      throw new PaneControlError("E_FORBIDDEN", heldReason(paneId, l));
     }
     const snap = await p.actor.freshSnapshot(opts);
     if (!snap) throw new PaneControlError("snapshot_failed", "could not take a snapshot; try again");

@@ -32,6 +32,12 @@ export interface PaneLeaseOptions {
   idleMs?: number;
 }
 
+/** Why the agent may not use a pane whose lease it does not hold, in plain words: who holds it and what ends that (D109d). */
+export function heldReason(paneId: string, l: { state: LeaseState; holder: string }): string {
+  if (l.state === "paused") return `pane ${paneId} is paused and nobody holds it; wait until the owner hands it back`;
+  return `pane ${paneId} is held by the owner, ${l.holder.replace(/^human:/, "")}, who pressed Take over; the agent may act again after Hand back`;
+}
+
 export class Lease implements PaneLease {
   readonly paneId: string;
   private cur: LeaseInfo;

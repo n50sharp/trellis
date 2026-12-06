@@ -261,7 +261,7 @@ describe("A10 pane controller", () => {
     const lc = core.sink.events.find((e) => e.kind === "lease_change")!;
     assert.deepEqual([lc.payload.from, lc.payload.to, lc.payload.by], ["agent", "human", "human:owner@x"]);
     assert.ok(overlay.some((o) => o.item === "lease" && o.state === "human"));
-    await assert.rejects(ctl.act(id, AGENT, { kind: "click", ref }), (e: { code?: string; message?: string }) => e.code === "E_FORBIDDEN" && /human:owner@x/.test(e.message ?? ""));
+    await assert.rejects(ctl.act(id, AGENT, { kind: "click", ref }), (e: { code?: string; message?: string }) => e.code === "E_FORBIDDEN" && /held by the owner, owner@x, who pressed Take over/.test(e.message ?? ""));
     await assert.rejects(ctl.snapshot(id, AGENT), { code: "E_FORBIDDEN" });
     const back = await ctl.applyLease(human(id, "hand_back", { note: "order 1042 is fixed", lease_id: r.ok ? r.lease_id : "" }));
     assert.equal(back.ok, true);

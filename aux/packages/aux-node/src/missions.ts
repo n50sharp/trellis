@@ -312,6 +312,57 @@ const noAgent: MissionAgentPort = {
   runTurn: async () => ({ stop_reason: "error", detail: "no mission agent wired on this node" }),
 };
 
+// ---- the owner's attached tabs and the main machine's own steps ------------------------------------------------
+
+/** The node's selected mission, which attached browser tabs join (wire_services.ts bindBrowserTabMission sets it on `web`). */
+interface TabSelection {
+  get(): { id: string; name: string } | null;
+  select(missionId: string | null): Promise<void>;
+}
+
+/**
+ * D109d: a mission's agent meets only its own mission's attached tabs. On a minion the tabs join the mission that runs there; on the main
+ * machine they followed the mission picked on the Operation page, so a step of any other mission saw an empty pane_list. While a step runs
+ * here the tabs join its mission (the latest step wins, as on a minion); the owner's pick is remembered and applies when the steps end.
+ * A pane the owner took over stays refused: that is its lease, not this selection.
+ */
+function createStepTabs(onError: (err: unknown) => void) {
+  let real: TabSelection | undefined;
+  let pick: string | null | undefined; // the owner's last pick on the page; undefined: the page has not said
+  const steps: Array<{ mission_id: string }> = [];
+  const select = async (id: string | null): Promise<void> => {
+    try {
+      await real?.select(id);
+    } catch (err) {
+      onError(err);
+    }
+  };
+  const selection: TabSelection = {
+    get: () => real?.get() ?? null,
+    async select(id) {
+      pick = id;
+      if (steps.length === 0) await real?.select(id);
+    },
+  };
+  return {
+    /** Puts `selection` on the web service: what is assigned there later is the node's real selection, reached through the step hold. */
+    guard(web: object): void {
+      Object.defineProperty(web, "selection", { configurable: true, enumerable: true, get: () => (real ? selection : undefined), set: (v: TabSelection) => void (real = v) });
+    },
+    /** A step of `mission_id` starts here. Returns the end of that step. */
+    async hold(mission_id: string): Promise<() => Promise<void>> {
+      const step = { mission_id };
+      steps.push(step);
+      await select(mission_id);
+      return async () => {
+        steps.splice(steps.indexOf(step), 1);
+        const next = steps.length > 0 ? steps[steps.length - 1]!.mission_id : pick;
+        if (next !== undefined) await select(next);
+      };
+    },
+  };
+}
+
 // ---- minion -----------------------------------------------------------------------------------------------------
 
 /**
@@ -326,6 +377,7 @@ function localMissionRunner(
   onError: (err: unknown) => void,
   sender: { send(kind: string, payload: Record<string, unknown>): Promise<unknown> },
   onStepResults?: (missionId: string, taskId: string, stepResults: StepResult[]) => void,
+  stepTabs?: ReturnType<typeof createStepTabs>,
 ): { runner: MissionRunner; hook: TaskHook; handlers: Record<string, Handler>; cancelTask: (taskId: string) => Promise<void>; stop: () => void } {
   const runner = createMissionRunner({
     host: ctx.appHost ?? noHost,
@@ -377,7 +429,21 @@ function localMissionRunner(
   const origAgents = runner.agents.bind(runner);
   runner.agents = (inner) => {
     cancelLocalTurn = (agent, session_id) => inner.cancelTurn(agent, session_id);
-    return origAgents(inner);
+    const port = origAgents(inner);
+    if (!stepTabs) return port;
+    return {
+      ...port,
+      runTurn: async (req) => {
+        const mission_id = running.get(req.session_id)?.mission_id;
+        if (!mission_id) return port.runTurn(req);
+        const end = await stepTabs.hold(mission_id); // D109d: the step meets the owner's attached tabs
+        try {
+          return await port.runTurn(req);
+        } finally {
+          await end();
+        }
+      },
+    };
   };
 
   // The finding tool reports for the mission task whose turn started last and is not cancelled.
@@ -607,8 +673,9 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   // controller) they run through the same T107 mission runner as a minion's: the app opens in a pane, the agent gets
   // the pane, approvals and findings of the mission. Progress of those steps has no minion to be sent to.
   let onLocalStepResults: ((missionId: string, taskId: string, stepResults: StepResult[]) => void) | null = null;
+  const stepTabs = createStepTabs(onError);
   const local = ctx.appHost
-    ? localMissionRunner(ctx, port, config, onError, { send: async () => ({ msg_id: "self" }) }, (mid, tid, sr) => onLocalStepResults?.(mid, tid, sr))
+    ? localMissionRunner(ctx, port, config, onError, { send: async () => ({ msg_id: "self" }) }, (mid, tid, sr) => onLocalStepResults?.(mid, tid, sr), stepTabs)
     : null;
   // The same mission.db and fleet.db files the T106 fleet services keep (a second connection each).
   const missionStore = new MissionStore(dbPath(ctx.stateDir, "mission.db"));
@@ -1598,6 +1665,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   };
 
   // spec 011 wiring point (no-op until T151).
+  stepTabs.guard(web);
   const unwireTrust = wireTrustOverlord({ port, append, router: web, missions, tasks, chat, config: loadTrustConfig(ctx.configDir), onError,
     ...(ctx.configDir ? { skillsDirs: [path.join(ctx.configDir, "skills")] } : {}),
     memory: changes.memory as never,
