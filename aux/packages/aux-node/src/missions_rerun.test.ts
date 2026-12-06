@@ -153,7 +153,7 @@ test("a done mission rerun from chat plans with the skills its first run saved; 
     const created = (await r.h.web!.createMission({ text: "Show ships on the eye map", fields: { objective: "Show ships on the eye map", apps: [APP] } } as never, "human:owner")) as { mission: { mission_id: string } };
     const id = created.mission.mission_id;
     await until(() => r.h.web!.getPlan(id)?.mission.state === "planned", "the first plan");
-    assert.doesNotMatch(r.prompts[0]!, /working skill "/);
+    assert.doesNotMatch(r.prompts[0]!, /"Show ships" \[learned skill\]/);
 
     // run 1: the agent worked the step out live and it became a skill
     const t1 = await runToDone(r, id, [{ step: 1, instruction: "Show the ships layer", way: "agent", tried: ["agent"], confirmed: true, evidence: "Ships: ON", secs: 90, learned: "Show ships" }]);
@@ -173,7 +173,7 @@ test("a done mission rerun from chat plans with the skills its first run saved; 
     await until(() => r.prompts.length === 2 && r.h.web!.getPlan(id)?.mission.state === "planned", "the rerun's plan");
     assert.equal(r.h.web!.listMissions().length, 1, "no duplicate mission");
     assert.equal(r.h.web!.getPlan(id)!.mission.objective, "Show ships on the eye map", "it keeps its objective");
-    assert.match(r.prompts[1]!, /working skill "Show ships"/, "the second plan uses the skill the first run saved");
+    assert.match(r.prompts[1]!, /"Show ships" \[learned skill\]/, "the second plan uses the skill the first run saved");
     assert.match(r.prompts[1]!, /ran before and is being run again/);
     assert.deepEqual((r.h.web!.getPlan(id)!.plan!.steps[0] as { way_hint?: unknown }).way_hint, { skill: "Show ships", inputs: {} });
 

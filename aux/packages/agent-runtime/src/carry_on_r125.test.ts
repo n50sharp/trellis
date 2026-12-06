@@ -356,8 +356,7 @@ test("R125: a chat turn offers the learned skills of the owner's open app first,
   const sent = strings(h.fake.upstreamRequests[0]!.parsedBody);
   const block = sent.find((s) => s.includes(WORKING_LINE));
   assert.ok(block, "the first model request lists the working skill of the open app");
-  assert.ok(block.includes(UNTESTED_LINE), "and the untested one");
-  assert.ok(block.indexOf(WORKING_LINE) < block.indexOf(UNTESTED_LINE), "working first");
+  assert.ok(!block.includes(UNTESTED_LINE), "R141: a skill never test-run here is not offered");
   assert.ok(!block.includes('- "Other app thing"'), "not another app's skill");
   const rule = block.slice(block.indexOf(UNTESTED_LINE) + UNTESTED_LINE.length);
   assert.ok(rule.includes("run_skill"), `a rule to run a fitting skill with run_skill follows the list: ${rule}`);
@@ -401,7 +400,7 @@ for (const [label, pane] of [
     assert.equal(res.stop_reason, "end");
     const sent = strings(h.fake.upstreamRequests[0]!.parsedBody).join("\n");
     assert.ok(sent.includes(WORKING_LINE), "lists the working skill");
-    assert.ok(sent.includes(UNTESTED_LINE), "and the untested one");
+    assert.ok(!sent.includes(UNTESTED_LINE), "R141: a skill never test-run here is not offered");
   });
 }
 
