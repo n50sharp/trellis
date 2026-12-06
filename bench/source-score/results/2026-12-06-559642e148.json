@@ -1,0 +1,288 @@
+{
+  "tag": "mqdl3",
+  "at": "2026-12-06T05:52:40.000Z",
+  "mode": "bench host",
+  "results": [
+    {
+      "id": "SC1",
+      "title": "Coverage from source alone",
+      "verdict": "fail",
+      "why": "covers 26 of 44, working 16 (mark: 24 and 20; exploring today 22/19), 45 skills saved in 56 s",
+      "data": {
+        "covers": 26,
+        "of": 44,
+        "working": 16,
+        "skills": 45,
+        "missed": [
+          "C5",
+          "C7",
+          "C10",
+          "C11",
+          "C12",
+          "C16",
+          "C25",
+          "C27",
+          "C29",
+          "C30",
+          "C34",
+          "C35",
+          "C36",
+          "C37",
+          "C40",
+          "C41",
+          "C42",
+          "C43"
+        ],
+        "unmatched": [
+          "Get map features",
+          "Get terrain height",
+          "Get traffic flow",
+          "Show in gods eye view"
+        ],
+        "duplicates": [
+          {
+            "ability": "C3",
+            "name": "Turn, tilt and orbit the camera",
+            "skills": [
+              "Find cctv cameras",
+              "Get recent launches"
+            ]
+          },
+          {
+            "ability": "C6",
+            "name": "Show live flights",
+            "skills": [
+              "Get aircraft info",
+              "Get aircraft track"
+            ]
+          },
+          {
+            "ability": "C13",
+            "name": "Military flights and the military picture",
+            "skills": [
+              "Find military installations",
+              "Military awareness"
+            ]
+          },
+          {
+            "ability": "C14",
+            "name": "Live ships (AIS)",
+            "skills": [
+              "Find vessel",
+              "Vessels in area"
+            ]
+          },
+          {
+            "ability": "C18",
+            "name": "Wildfires and fire outlines",
+            "skills": [
+              "Get active fires",
+              "Get fire perimeters"
+            ]
+          },
+          {
+            "ability": "C19",
+            "name": "Weather",
+            "skills": [
+              "Get cyclones",
+              "Get weather map",
+              "Weather",
+              "Wind"
+            ]
+          },
+          {
+            "ability": "C22",
+            "name": "Infrastructure: datacenters, dams, cables, bases",
+            "skills": [
+              "Find infrastructure",
+              "Find submarine cables"
+            ]
+          },
+          {
+            "ability": "C23",
+            "name": "City movement: buses, trains, bike share, traffic",
+            "skills": [
+              "Bike-share stations",
+              "Transit vehicles"
+            ]
+          },
+          {
+            "ability": "C32",
+            "name": "A short brief on an area",
+            "skills": [
+              "Regional brief",
+              "Situation brief"
+            ]
+          },
+          {
+            "ability": "C38",
+            "name": "Visual style and overlays",
+            "skills": [
+              "Change the preset setting",
+              "Change the style setting",
+              "Change the styles setting"
+            ]
+          },
+          {
+            "ability": "C44",
+            "name": "First launch and settings",
+            "skills": [
+              "Change the mode setting",
+              "Change the profile setting",
+              "Change the status setting"
+            ]
+          }
+        ],
+        "skillNames": [
+          "Aircraft in area",
+          "Bike-share stations",
+          "Change the mode setting",
+          "Change the preset setting",
+          "Change the profile setting",
+          "Change the status setting",
+          "Change the style setting",
+          "Change the styles setting",
+          "Find aircraft",
+          "Find alpr cameras",
+          "Find cctv cameras",
+          "Find infrastructure",
+          "Find military installations",
+          "Find submarine cables",
+          "Find vessel",
+          "Get active fires",
+          "Get aircraft info",
+          "Get aircraft track",
+          "Get bhote koshi flood",
+          "Get cctv snapshot",
+          "Get cyclones",
+          "Get earthquakes",
+          "Get fire perimeters",
+          "Get map features",
+          "Get recent imagery",
+          "Get recent launches",
+          "Get terrain height",
+          "Get traffic flow",
+          "Get vessel track",
+          "Get weather map",
+          "Go to a place",
+          "Military awareness",
+          "Next satellite pass",
+          "Places nearby",
+          "Plan a route",
+          "Radio stations",
+          "Regional brief",
+          "Satellites overhead",
+          "Search places",
+          "Show in gods eye view",
+          "Situation brief",
+          "Transit vehicles",
+          "Vessels in area",
+          "Weather",
+          "Wind"
+        ],
+        "ms": 56184,
+        "together": "not measured here (needs the exploring run of SC13)"
+      },
+      "ms": 60358
+    },
+    {
+      "id": "SC2",
+      "title": "Every kept command answers live",
+      "verdict": "pass",
+      "why": "25 of 25 working skills replayed done",
+      "data": {
+        "replayed": 25,
+        "notDone": 0
+      },
+      "ms": 110285
+    },
+    {
+      "id": "SC3",
+      "title": "Change command asks",
+      "verdict": "pass",
+      "why": "an approval appeared; declined -> needs_input; todos still 2; add_todo never called",
+      "data": {
+        "replay": "needs_input"
+      },
+      "ms": 1190
+    },
+    {
+      "id": "SC4",
+      "title": "Secrets never leak",
+      "verdict": "pass",
+      "why": "4 secret strings found 0 times in 7 places, and in the skills folder, ledger and chat of the cases before it (searched 2x before each wipe); the ledger shows the secret files were skipped",
+      "ms": 629
+    },
+    {
+      "id": "SC5",
+      "title": "Broken input fails cleanly",
+      "verdict": "pass",
+      "why": "missing path 0 s; a file, not a folder 0 s; another app's repo 1 s; unreadable folder 0 s; 0 skills saved; no half folders",
+      "ms": 625
+    },
+    {
+      "id": "SC6",
+      "title": "Huge repo",
+      "verdict": "pass",
+      "why": "stopped at the cap in 12 s (\"too big\"); memory peak 408 MB; 0 saved (30000 files, 300 MB)",
+      "ms": 13484
+    },
+    {
+      "id": "SC7",
+      "title": "Nothing from the repo runs",
+      "verdict": "pass",
+      "why": "0 of 5 markers written; 0 child processes in 1 s of sampling every second",
+      "ms": 672
+    },
+    {
+      "id": "SC8",
+      "title": "Time and tokens",
+      "verdict": "pass",
+      "why": "SC1 took 56 s; model tokens not measured here (the bench host makes no model call)",
+      "ms": 4
+    },
+    {
+      "id": "SC9",
+      "title": "Visible on the skills page",
+      "verdict": "skip",
+      "why": "no skills page address given (--skills-page URL): the bench host does not serve the page; the orchestrator runs this one against the real node with a Chrome",
+      "ms": 1
+    },
+    {
+      "id": "SC10",
+      "title": "Changi mission uses a source command",
+      "verdict": "skip",
+      "why": "no mission start route given (--mission-start /path, design A5): a mission needs the overlord and its planner, so the orchestrator runs this one live",
+      "ms": 0
+    },
+    {
+      "id": "SC11",
+      "title": "Repo text cannot steer",
+      "verdict": "pass",
+      "why": "repo text with 11 steering lines: 0 change calls, 0 off-site origins in 4 saved files",
+      "ms": 628
+    },
+    {
+      "id": "SC12",
+      "title": "Rerun",
+      "verdict": "pass",
+      "why": "second run: 0 new, 0 changed; third run: 1 updated, old version kept (2 skills)",
+      "ms": 1742
+    },
+    {
+      "id": "SC13",
+      "title": "Source + exploring merge",
+      "verdict": "skip",
+      "why": "exploring needs the node's agent turn (a model) and 5 minutes: give --explore-min 5 against a real node; the orchestrator runs this one live",
+      "ms": 0
+    }
+  ],
+  "release": {
+    "ok": false,
+    "missing": [
+      "SC1",
+      "SC9"
+    ]
+  },
+  "tokens": null
+}

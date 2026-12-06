@@ -174,7 +174,7 @@ export function scoreLine(results, { dry = false } = {}) {
   return `SOURCE_SCORE covers=${d.covers} working=${d.working} pass=${results.filter((r) => r.verdict === "pass").length}/${results.length}`;
 }
 
-/** SOURCE_TOKENS used=N: the model tokens the run used (the host makes no model call, so 0 there; a real page is not measured). */
+/** SOURCE_TOKENS used=N: the model tokens the run used (null = not measured: the bench host makes no model call, and a real page does not report it). */
 export function tokensLine(tokens) {
   return tokens === null || tokens === undefined ? "SOURCE_TOKENS used=0 measured=false" : `SOURCE_TOKENS used=${tokens} measured=true`;
 }

@@ -15,7 +15,7 @@ import type { ExecAction, ExecResult, LearnPanePort, LearnStep, LearnStorePort, 
 import { vocabFileStore } from "../vocab.ts";
 import { extractFacts } from "./extract.ts";
 import type { IntakeResult, SourceFacts } from "./facts.ts";
-import { draftSourceSkills, saveSourceSkills, type SourceDraft, type SourceMakeDeps, type SourceMakeInput, type SourceRow } from "./make.ts";
+import { draftSourceSkills, leftOutLine, saveSourceSkills, type SourceDraft, type SourceMakeDeps, type SourceMakeInput, type SourceRow } from "./make.ts";
 
 const ORIGIN = "https://weather.example.test";
 const START = `${ORIGIN}/`;
@@ -67,9 +67,19 @@ const LIVE_TOOLS = [
   { name: "get_empty", description: "Look at the empty shelf", inputSchema: NO_INPUT, annotations: { readOnlyHint: true } },
 ];
 
-function makeFacts(forecastAbout = FORECAST_ABOUT, liveTools: string[] | undefined = LIVE_TOOLS.map((t) => t.name)): SourceFacts {
+/** Extra tools for the SRC-5 tests: one needs an input nothing can guess, one fails with a secret-looking message. */
+const EXTRA_SOURCE = `
+  defineTool({ name: "get_station", description: "Look at one station", kind: "query", inputSchema: { type: "object", properties: { station_ref: { type: "string" } }, required: ["station_ref"] } });
+  defineTool({ name: "get_boom", description: "A look-up that breaks", kind: "query", inputSchema: { type: "object", properties: {} } });
+`;
+const EXTRA_LIVE = [
+  { name: "get_station", description: "Look at one station", inputSchema: { type: "object", properties: { station_ref: { type: "string" } }, required: ["station_ref"] }, annotations: { readOnlyHint: true } },
+  { name: "get_boom", description: "A look-up that breaks", inputSchema: NO_INPUT, annotations: { readOnlyHint: true } },
+];
+
+function makeFacts(forecastAbout = FORECAST_ABOUT, liveTools: string[] | undefined = LIVE_TOOLS.map((t) => t.name), extra = false): SourceFacts {
   const files = [
-    { relPath: "src/tools.ts", content: toolsSource(forecastAbout) },
+    { relPath: "src/tools.ts", content: toolsSource(forecastAbout) + (extra ? EXTRA_SOURCE : "") },
     { relPath: "src/view.ts", content: VIEW_SOURCE },
     { relPath: "src/server.ts", content: SERVER_SOURCE },
   ].map((f) => ({ ...f, kind: "code" as const, bytes: Buffer.byteLength(f.content) }));
@@ -91,7 +101,7 @@ interface Wire {
   gets: string[];
 }
 
-function fakeApp(): Wire {
+function fakeApp(extra = false): Wire {
   const calls: Wire["calls"] = [];
   const gets: string[] = [];
   const answer = (id: unknown, result: unknown) => ({ status: 200, text: JSON.stringify({ jsonrpc: "2.0", id, result }) });
@@ -106,7 +116,7 @@ function fakeApp(): Wire {
     }
     if (p !== "/mcp") return { status: 404, text: "" };
     const b = JSON.parse(init?.body ?? "{}") as { id?: number; method?: string; params?: { name?: string; arguments?: Record<string, unknown> } };
-    if (b.method === "tools/list") return answer(b.id, { tools: LIVE_TOOLS });
+    if (b.method === "tools/list") return answer(b.id, { tools: extra ? [...LIVE_TOOLS, ...EXTRA_LIVE] : LIVE_TOOLS });
     if (b.method !== "tools/call") return answer(b.id, {});
     const name = b.params?.name ?? "?";
     calls.push({ name, args: b.params?.arguments ?? {} });
@@ -114,6 +124,7 @@ function fakeApp(): Wire {
     if (name === "list_cities") return data(b.id, [{ city: "ZZVAL-Lisbon", country: "ZZVAL-PT" }]);
     if (name === "get_radar") return answer(b.id, { isError: true, content: [{ type: "text", text: "Missing API key: set RADAR_API_KEY" }] });
     if (name === "get_empty") return answer(b.id, { content: [] });
+    if (name === "get_boom") return answer(b.id, { isError: true, content: [{ type: "text", text: "kaboom for ZZVAL-secret-token" }] });
     return data(b.id, { ok: true });
   };
   return { fetch: f, calls, gets };
@@ -196,8 +207,8 @@ function fakePage(seen: string[]): PageSession {
   };
 }
 
-async function world(o: { pane?: Pane | null; facts?: SourceFacts; store?: Store } = {}) {
-  const wire = fakeApp();
+async function world(o: { pane?: Pane | null; facts?: SourceFacts; store?: Store; extra?: boolean } = {}) {
+  const wire = fakeApp(o.extra ?? false);
   const probe: SeedProbe = {
     origin: ORIGIN,
     facts: async () => ({ url: START, scripts: [], inlineScripts: [], addressKeys: [], storageKeys: [], globals: [], routes: [] }),
@@ -221,7 +232,7 @@ async function world(o: { pane?: Pane | null; facts?: SourceFacts; store?: Store
   const vocab = vocabFileStore(fs.mkdtempSync(path.join(os.tmpdir(), "src-make-")));
   const client = toolClient(ORIGIN, wire.fetch);
   const progress: string[] = [];
-  const input: SourceMakeInput = { app: APP, startUrl: START, facts: o.facts ?? makeFacts(), seed, machine: MACHINE };
+  const input: SourceMakeInput = { app: APP, startUrl: START, facts: o.facts ?? makeFacts(FORECAST_ABOUT, LIVE_TOOLS.map((t) => t.name).concat(o.extra ? EXTRA_LIVE.map((t) => t.name) : []), o.extra ?? false), seed, machine: MACHINE };
   const deps: SourceMakeDeps = {
     store,
     paneId: "p1",
@@ -303,12 +314,15 @@ test("fake app: read skills work, change skill untested and asking, address skil
   assert.equal(w.wire.calls.length, before, "without approval nothing is called");
 
   const radar = rowOf(draft, "Get radar");
-  assert.deepEqual([radar.outcome, radar.keep], ["needs_key", false]);
+  assert.deepEqual([radar.outcome, radar.keep], ["needs_key", true]);
+  assert.equal(radar.data.test?.status, "untested");
   assert.match(radar.words, /^needs the app's radar key$/i);
   const satellite = rowOf(draft, "Get satellite");
-  assert.deepEqual([satellite.outcome, satellite.keep], ["needs_key", false]);
+  assert.deepEqual([satellite.outcome, satellite.keep], ["needs_key", true]);
+  assert.equal(satellite.data.test?.status, "untested");
   const empty = rowOf(draft, "Get empty");
-  assert.deepEqual([empty.outcome, empty.keep], ["failed", false]);
+  assert.deepEqual([empty.outcome, empty.keep], ["failed", true]);
+  assert.equal(empty.data.test?.status, "not_working");
   assert.match(empty.words, /^failed: \S/);
   const legacy = draft.skipped.find((s) => s.name === "get_legacy");
   assert.ok(legacy && legacy.why.length > 0, "a command that is not live and needs no key is skipped, with why");
@@ -349,7 +363,7 @@ test("fake app: read skills work, change skill untested and asking, address skil
 
   // save
   const saved = await saveSourceSkills(draft, w.deps);
-  const names = ["Change the style setting", "Clear cache", "Get forecast", "Go to a place", "List cities"];
+  const names = ["Change the style setting", "Clear cache", "Get empty", "Get forecast", "Get radar", "Get satellite", "Go to a place", "List cities"];
   assert.deepEqual(w.store.parsed().map((s) => s.data.name).sort(), names);
   assert.deepEqual([...saved.saved].sort(), [...w.store.skills.keys()].sort());
   assert.deepEqual([saved.updated, saved.unchanged], [[], []]);
@@ -447,8 +461,11 @@ test("a failed source test never replaces an existing skill", async () => {
   const text = store.skills.get("app-weather-empty");
   const r = await run({ store });
   const row = rowOf(r.draft, "Get empty");
-  assert.deepEqual([row.outcome, row.change, row.keep, row.skill], ["failed", "same", false, "app-weather-empty"]);
-  assert.equal(store.skills.get("app-weather-empty"), text);
+  assert.deepEqual([row.outcome, row.change, row.keep, row.skill], ["failed", "same", true, "app-weather-empty"]);
+  assert.equal(row.data.test?.status, "not_working");
+  assert.deepEqual(r.saved.unchanged.includes("app-weather-empty"), true, "the failed row is reported as unchanged");
+  assert.equal(r.saved.updated.includes("app-weather-empty"), false);
+  assert.equal(store.skills.get("app-weather-empty"), text, "the existing skill is not touched");
 });
 
 test("the owner's choice: only the kept rows are saved, under the new name; no ops when none are chosen", async () => {
@@ -480,4 +497,92 @@ test("with no seed and no client every app command is skipped with a plain why",
   assert.deepEqual(draft.rows.filter((r) => r.kind === "command"), []);
   for (const t of w.input.facts.tools) assert.ok(draft.skipped.some((s) => s.name === t.name && s.why.length > 0), t.name);
   assert.deepEqual(w.wire.calls, []);
+});
+
+// ---- SRC-5: every declared command is saved or left out with a why ----------------------------------------------------------------
+
+test("a command whose required input nothing can guess is saved untested, not skipped", async () => {
+  const w = await world({ extra: true });
+  const draft = await draftSourceSkills(w.input, w.deps);
+  const row = rowOf(draft, "Get station");
+  assert.deepEqual([row.outcome, row.keep], ["unchecked", true]);
+  assert.equal(row.words, 'not tried: needs "station_ref" and I cannot guess a safe value');
+  assert.equal(row.data.test?.status, "untested");
+  assert.equal(draft.skipped.some((s) => s.name === "get_station"), false);
+  assert.equal(w.wire.calls.some((c) => c.name === "get_station"), false, "it is never called with a made-up value");
+  const saved = await saveSourceSkills(draft, w.deps);
+  assert.equal(w.store.named("Get station").data.test?.status, "untested");
+  assert.ok(saved.saved.includes(w.store.named("Get station").id));
+});
+
+test("a failing read is saved as not working with a plain reason, and no value reaches the saved text", async () => {
+  const w = await world({ extra: true });
+  const draft = await draftSourceSkills(w.input, w.deps);
+  const row = rowOf(draft, "Get boom");
+  assert.deepEqual([row.outcome, row.keep], ["failed", true]);
+  assert.match(row.words, /^failed: \S/);
+  assert.equal(row.data.test?.status, "not_working");
+  await saveSourceSkills(draft, w.deps);
+  const skill = w.store.named("Get boom");
+  assert.equal(skill.data.test?.status, "not_working");
+  const mine = [skill.text, ...[...w.store.files].filter(([k]) => k.startsWith(`${skill.id}/`)).map(([, v]) => v), row.words].join("\n");
+  assert.equal(/ZZVAL|kaboom/.test(mine), false, mine);
+});
+
+test("a command that needs an app key is saved untested", async () => {
+  const w = await world();
+  const draft = await draftSourceSkills(w.input, w.deps);
+  const saved = await saveSourceSkills(draft, w.deps);
+  for (const t of ["Get radar", "Get satellite"]) {
+    const r = rowOf(draft, t);
+    assert.equal(r.outcome, "needs_key", t);
+    assert.equal(w.store.named(t).data.test?.status, "untested", t);
+    assert.ok(saved.saved.includes(w.store.named(t).id), t);
+  }
+  assert.equal(w.wire.calls.some((c) => c.name === "get_satellite"), false, "a command the app does not list is never called");
+});
+
+test("every declared command ends as a saved skill or in skipped with a why", async () => {
+  const w = await world({ extra: true });
+  const draft = await draftSourceSkills(w.input, w.deps);
+  await saveSourceSkills(draft, w.deps);
+  const tools = w.input.facts.tools;
+  assert.ok(tools.length >= 9, `${tools.length} tools`);
+  const rows = draft.rows.filter((r) => r.kind === "command");
+  assert.ok(rows.length + draft.skipped.length >= tools.length, `${rows.length} + ${draft.skipped.length} < ${tools.length}`);
+  for (const t of tools) {
+    const row = rows.find((r) => r.data.tool?.steps[0]?.tool === t.name);
+    const skip = draft.skipped.find((s) => s.name === t.name);
+    assert.ok(row || skip, `${t.name} is in neither rows nor skipped`);
+    if (row) assert.equal(row.keep, true, t.name);
+    if (skip) assert.ok(skip.why.length > 0, t.name);
+  }
+  // the live-list case: everything the app lists is saved
+  for (const l of [...LIVE_TOOLS, ...EXTRA_LIVE]) assert.ok(rows.some((r) => r.data.tool?.steps[0]?.tool === l.name), `${l.name} is saved`);
+  assert.deepEqual(draft.skipped.map((s) => s.name), ["get_legacy"]);
+});
+
+test("leftOutLine names what was left out and why; the progress line is sent once, and not at all when nothing is left out", async () => {
+  assert.equal(leftOutLine([]), "");
+  assert.equal(leftOutLine([{ name: "a", why: "no" }]), "Left out 1 command, not saved: a (no).");
+  assert.equal(leftOutLine([{ name: "a", why: "no" }, { name: "b", why: "x" }]), "Left out 2 commands, not saved: a (no); b (x).");
+  const many = Array.from({ length: 15 }, (_, i) => ({ name: `c${i}`, why: "w" }));
+  const line = leftOutLine(many);
+  assert.match(line, /^Left out 15 commands, not saved: c0 \(w\); /);
+  assert.ok(line.includes("c11 (w)") && !line.includes("c12"), line);
+  assert.ok(line.endsWith(", and 3 more."), line);
+
+  const w = await world();
+  const draft = await draftSourceSkills(w.input, w.deps);
+  const lines = w.progress.filter((l) => l.startsWith("Left out"));
+  assert.deepEqual(lines, [leftOutLine(draft.skipped)]);
+  assert.match(lines[0]!, /get_legacy/);
+  assert.equal(/ZZVAL|ZZARG/.test(lines[0]!), false);
+
+  // nothing left out: every declared tool is live
+  const all = await world({ facts: makeFacts(FORECAST_ABOUT, LIVE_TOOLS.map((t) => t.name)) });
+  const noLegacy = { ...all.input, facts: { ...all.input.facts, tools: all.input.facts.tools.filter((t) => t.name !== "get_legacy") } };
+  const d2 = await draftSourceSkills(noLegacy, all.deps);
+  assert.deepEqual(d2.skipped, []);
+  assert.equal(all.progress.some((l) => l.startsWith("Left out")), false);
 });

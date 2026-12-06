@@ -231,7 +231,9 @@ function commandRow(c: Command, input: SourceMakeInput, at: string, r: { outcome
     title: c.name,
     outcome: r.outcome,
     words: r.words,
-    keep: r.outcome === "works" || r.outcome === "asks",
+    // SRC-5: every command the code declares is saved as a skill with its own test result (works, asks, failed, needs a key, or not
+    // tried), so a command that did not work today is on the list marked "not working" instead of vanishing. The owner can still Drop it.
+    keep: true,
     change: "new",
     data,
     ...(about ? { about } : {}),
@@ -307,7 +309,9 @@ async function commandRows(input: SourceMakeInput, deps: SourceMakeDeps, at: str
       if (fields.length === 0) row({ outcome: "failed", words: "failed: the command answered with nothing", way: fitArgs(t.way), fields, ms: t.ms, reason: "the command answered with nothing" });
       else row({ outcome: "works", words: "works", way: fitArgs(t.way), fields, ms: t.ms });
     } else if (guessed.missing.length > 0) {
-      draft.skipped.push({ name: c.fact.name, why: t.why ?? "I cannot guess a safe value for its inputs" });
+      // SRC-5: it was tried (the app's own answer is the test run) but a required input has no safe value: saved untested, never dropped
+      const why = `needs ${guessed.missing.map((m) => `"${m}"`).join(", ")} and I cannot guess a safe value`;
+      row({ outcome: "unchecked", words: `not tried: ${why}`, way: unsent(), fields: [], ms: t.ms, reason: why });
     } else if (requires.length > 0 && keyComplaint(t.why ?? "", requires)) {
       row({ outcome: "needs_key", words: needsKey, way: unsent(), fields: [], ms: t.ms, reason: needsKey });
     } else {
@@ -485,6 +489,14 @@ async function routeOps(input: SourceMakeInput, deps: SourceMakeDeps, draft: Sou
 
 // ---- the two steps ----------------------------------------------------------------------------------------------------
 
+/** SRC-5: what was left out and why, in one line for the chat (the review card shows the first few). Names only, never a value. */
+export function leftOutLine(skipped: ReadonlyArray<{ name: string; why: string }>): string {
+  if (skipped.length === 0) return "";
+  const shown = skipped.slice(0, 12).map((x) => `${x.name} (${x.why})`);
+  const more = skipped.length > shown.length ? `, and ${skipped.length - shown.length} more` : "";
+  return `Left out ${plural(skipped.length, "command")}, not saved: ${shown.join("; ")}${more}.`;
+}
+
 /** Maps the facts to skills and tests each once on the running app. Writes nothing. */
 export async function draftSourceSkills(input: SourceMakeInput, deps: SourceMakeDeps): Promise<SourceDraft> {
   const at = new Date((deps.now ?? Date.now)()).toISOString();
@@ -496,6 +508,8 @@ export async function draftSourceSkills(input: SourceMakeInput, deps: SourceMake
   await addressRows(input, deps, at, draft, keys);
   await routeOps(input, deps, draft, routes);
   mergeRows(draft.rows, (await appSkills(deps.store, input.app)).mine);
+  const left = leftOutLine(draft.skipped);
+  if (left) deps.progress?.(left);
   return draft;
 }
 
@@ -542,7 +556,7 @@ async function updateSkill(row: SourceRow, deps: SourceMakeDeps): Promise<boolea
   return true;
 }
 
-/** Saves the kept rows (default: those that work or ask) and the working read ops. */
+/** Saves the kept rows (default: every command and the address skills that work) and the working read ops. */
 export async function saveSourceSkills(draft: SourceDraft, deps: SourceMakeDeps, choice: { keep?: string[]; names?: Record<string, string>; keepOps?: string[] } = {}): Promise<SourceSaved> {
   const keep = new Set(choice.keep ?? draft.rows.filter((r) => r.keep).map((r) => r.id));
   const out: SourceSaved = { saved: [], updated: [], unchanged: [], ops: 0, message: "" };

@@ -59,10 +59,11 @@ Hermes (MIT) `tests/tools/test_skills_guard.py` and `test_threat_patterns.py` li
 (U+E0000 block). The SC4 secret file names follow the deny list those tests and Kheira's intake use.
 
 ## Findings from building it (for the orchestrator)
-- `aux-node/src/wire_source_chat.ts` `createNodeSourceChat` passes **no `audit` and no `say`** to `createSourceChat` and none to
-  `createSourceReviews`, so a real node writes none of the `source_started / source_facts / source_tested / source_saved` ledger events (design
-  section 4) and shows no progress lines. The bench host passes both, so SC4's "ledger shows .env skipped" is measurable there; on a real node it
-  will read "not shown" until that wiring is added (a follow-up card; this card owns only bench files).
+- SRC-5: `createNodeSourceChat` now takes `audit` and `say` and passes them to the chat flow and the review cards. A caller that passes none still
+  gets the progress lines (put in front of the answer) but writes no ledger events: `wire_ui_overlord.ts` and `wire_ui_minion.ts` must pass
+  `audit` (their ledger append) and, where they can post into the chat, `say`. SC4's "ledger shows .env skipped" is measurable on the bench host.
+- SRC-5: SC4 searches the planted secrets in the skills folder, ledger, chat, review cards and egress log BEFORE every reset wipes them (SC1's
+  run included), and `SOURCE_TOKENS` says `measured=false` on the bench host (it makes no model call).
 - An unreadable folder is answered "I found no code files in <folder> ... nothing to read": plain and safe, but it blames the folder's contents, not its permission.
 
 ## Tests of the bench itself
