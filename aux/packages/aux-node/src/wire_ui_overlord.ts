@@ -27,6 +27,8 @@ import { createTerminalService, createToolFeed, handleTerminal, observeMissionSe
 import { createFlow, createIsolationController, createWelcome, handleWelcome } from "../../mission/src/welcome/index.ts";
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import { createSkillsRemote } from "../../mission/src/plan/skills_remote.ts";
+import { createSkillSync, nodeSkillShare, setNodeSkillShare, type SkillSync } from "../../mission/src/plan/skills_sync.ts";
+import { createNodeSkillShare, skillShareEnabled } from "./wire_changes_minion.ts";
 import type { AskSkills } from "../../mission/src/plan/abilities.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
@@ -112,6 +114,8 @@ export interface UiOverlordDeps {
   work?: { now?: () => number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void; store?: WorkStore; /** D38: how long a hand-off waits for the machine agent's answer (default 10 minutes). */ resultWaitMs?: number; /** D38: how often the main machine's own task results are looked up in the ledger (default 1500). */ selfPollMs?: number };
   /** R112d: how long the planner waits for a machine's answer about its learned skills (default 3.5 s). */
   skillsTimeoutMs?: number;
+  /** R134: this machine's name on the skills it shares (default: the host name). */
+  machineName?: string;
   /** R33 card 5: override isolation config file path (tests). */
   isolationFile?: string;
   /** R76: the fast path of watch jobs (tests). Default: <stateDir>/fast.json for the settings and the JEV decider through the core egress. */
@@ -123,6 +127,8 @@ export interface UiOverlordHandle extends Disposer {
   http(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
   /** R112d: asks one machine for its learned skills of an app over terminal.run / terminal.out (read-only; rejects when it does not answer in time). */
   askSkills: AskSkills;
+  /** R134: the realm's skill sync (absent without a state dir). */
+  skillSync?: SkillSync;
 }
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>;
@@ -307,6 +313,40 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     }
     return out;
   };
+  // R134 (docs/design/2026-12-06-r134-use-source-code.md 1.2): this machine keeps the realm copy of every learned skill,
+  // installs it on itself and on every other machine, every 60 s and when a machine (re)connects.
+  let skillSync: SkillSync | undefined;
+  if (deps.stateDir) {
+    const stateDir = deps.stateDir;
+    const machine = deps.machineName ?? os.hostname();
+    const append = (events: never): unknown => deps.append(events);
+    const self = createNodeSkillShare({
+      call: (method, params) => port.call(method, params as never),
+      append,
+      stateDir,
+      ...(deps.configDir ? { configDir: deps.configDir } : {}),
+      machine,
+      panes: localPanes,
+    });
+    setNodeSkillShare(self);
+    skillSync = createSkillSync({
+      realmDir: () => path.join(stateDir, "realm-skills"),
+      self: { name: machine, port: self },
+      machines: async () => {
+        await isSelf(""); // learns this node's own ids, so it is not also asked over the channel
+        return (await talkMachines()).filter((m) => !selfIds.has(m.node));
+      },
+      remote: (node) => skillsRemote.port(node),
+      append: async (events) => append(events as never),
+      enabled: () => skillShareEnabled(deps.configDir),
+      onError,
+    });
+    const stop = skillSync.start();
+    disposers.push(() => {
+      stop();
+      if (nodeSkillShare() === self) setNodeSkillShare(null);
+    });
+  }
   let chatWork: ChatWork | null = null;
   const missionBrief = async (mission_id: string): Promise<string> => {
     const svc = deps.router as { getPlan?: (id: string) => Promise<{ mission: Record<string, any>; plan: { steps: Array<Record<string, any>> } | null } | null> | null } | undefined;
@@ -907,6 +947,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   const dispose: Disposer = async () => { for (const d of disposers.splice(0)) d(); };
   return Object.assign(dispose, {
     askSkills: skillsRemote.ask,
+    ...(skillSync ? { skillSync } : {}),
     async http(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
       const p = new URL(req.url ?? "/", "http://x").pathname;
       if (!p.startsWith("/mission/api/") && p !== "/ops/restart") return false;

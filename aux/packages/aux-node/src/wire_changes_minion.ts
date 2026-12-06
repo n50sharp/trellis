@@ -2,9 +2,22 @@
 // Builds the change_propose tool over the real ports (core gate.run / gate.report, fleet.send), registers it for mission
 // and fleet task turns through deps.registerTool, registers the skill adopter on fleet memory, and pulls fleet memory
 // every 5 minutes.
+//
+// R134 SHARE-2 (docs/design/2026-12-06-r134-use-source-code.md 1.2, 1.7): both ends of skill sharing build this
+// machine's side here, so a shared skill goes through the same adopter and the same core change check (gate.ts) as a
+// rolled-out one. The switch is aux.toml `[skills] share = false` (default on).
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { classifyChange } from "../../skills/src/risk.ts";
 import { runT1Gate } from "../../skills/src/gate.ts";
 import { createSkillAdopter } from "../../skills/src/adopt.ts";
+import { SHARED_SKILLS_ENV } from "../../skills/src/skills.ts";
+import { appDisplayName } from "../../mission/src/learn/app_name.ts";
+import { createSkillShare, type ShareAudit, type SkillShare } from "../../mission/src/plan/skills_sync.ts";
+import { loadChangesConfig, parseTomlSubset, resolveAuxConfigDir } from "./config.ts";
+import { resolveAuxStateDir } from "./memory.ts";
+import { sharedSkillsDir } from "./skills_home.ts";
 import { changeToolSpec, proposeT1Change, type ChangeEvent, type ChangeFile } from "../../fleet/src/minion/change.ts";
 import type { ChangesConfig } from "./config.ts";
 import type { FleetMemoryHandle } from "./wire_fleetmem.ts";
@@ -41,6 +54,69 @@ export interface ChangesMinionDeps {
 interface CallPort {
   call<T = unknown>(method: string, params?: unknown): Promise<T>;
   ledgerAppend(events: { kind: string; payload: Record<string, unknown>; sensitivity?: string }[]): Promise<unknown>;
+}
+
+/** The switch skills.share: only `share = false` under [skills] in aux.toml turns sharing off. */
+export function skillShareEnabled(configDir: string | undefined): boolean {
+  try {
+    const table = parseTomlSubset(fs.readFileSync(path.join(resolveAuxConfigDir(configDir), "aux.toml"), "utf8"))["skills"];
+    return (table as { share?: unknown } | undefined)?.share !== false;
+  } catch {
+    return true; // no aux.toml
+  }
+}
+
+/** The open apps by name and address, from a pane controller's list(). */
+export function sharePanes(panes: unknown): Array<{ name: string; origin: string }> {
+  const list = (panes as { list?: () => Array<{ title?: string; app?: string; url?: string }> } | null | undefined)?.list?.() ?? [];
+  return list.map((p) => {
+    const url = p.app || p.url || "";
+    return { name: appDisplayName({ title: p.title, url }), origin: url };
+  });
+}
+
+export interface NodeSkillShareDeps {
+  call: (method: string, params: unknown) => Promise<unknown>;
+  /** Core ledger.append. */
+  append: (events: never) => unknown;
+  stateDir?: string;
+  configDir?: string;
+  /** This machine's name (default: the host name). */
+  machine?: string;
+  panes: () => unknown;
+}
+
+/** This node's skills folder and sharing record, behind the one install path (createSkillAdopter + runT1Gate). */
+export function createNodeSkillShare(d: NodeSkillShareDeps): SkillShare {
+  // looked up at each use: the node exports its skills folder after the wires are built
+  const skillsDir = (): string => process.env[SHARED_SKILLS_ENV] || sharedSkillsDir(resolveAuxStateDir(d.stateDir));
+  const append: ShareAudit = async (events) => d.append(events as never);
+  const core = {
+    gateRun: (kind: string, ref: string) => d.call("gate.run", { kind, candidate_ref: ref }) as Promise<never>,
+    gateReport: (r: unknown) => d.call("gate.report", r),
+  };
+  return createSkillShare({
+    skillsDir,
+    // beside the skills folder (<state>/skills): right also on a node started with its own state dir that this wire was not told
+    stateFile: () => path.join(path.dirname(skillsDir()), "skills-share.json"),
+    machine: d.machine ?? os.hostname(),
+    panes: () => sharePanes(d.panes()),
+    install: (item) =>
+      createSkillAdopter({
+        skills: skillsDir(),
+        // The change check judges what an agent uses (SKILL.md and ops); its size limit is 64 KB. The kept older
+        // steps and test evidence under references/ are checked by share_pack.ts (allowed paths, scan, size).
+        runGate: (c: { name: string; files: Array<{ path: string; content: string }> }) =>
+          runT1Gate({ core, candidate: { kind: "skill", name: c.name, files: c.files.filter((f) => !f.path.startsWith("references/")) } }),
+        optOut: loadChangesConfig(d.configDir ?? resolveAuxConfigDir()).opt_out,
+        append,
+        replace: true,
+        mirror: ["ops"],
+        actor: "fleet:share",
+      })(item),
+    append,
+    enabled: () => skillShareEnabled(d.configDir),
+  });
 }
 
 export function wireChangesMinion(deps: ChangesMinionDeps): Disposer {

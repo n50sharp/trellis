@@ -38,6 +38,8 @@ import { cleanupMinionHook } from "./cleanup_hook.ts";
 import { isCleanupOp } from "../../mission/src/cleanup/remote.ts";
 import { nodeBrowserExt } from "./browser_ext.ts";
 import { createSkillsMinion, isSkillsOp, type SkillsCard } from "../../mission/src/plan/skills_remote.ts";
+import { nodeSkillShare, setNodeSkillShare } from "../../mission/src/plan/skills_sync.ts";
+import { createNodeSkillShare } from "./wire_changes_minion.ts";
 import { nodeLearnSkillCard } from "./wire_learn.ts";
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { createIsolationController } from "../../mission/src/welcome/index.ts";
@@ -71,6 +73,9 @@ export interface UiMinionDeps {
   stateDir?: string;
   /** R112d: this machine's learned skills of an app, for the planner (tests; default: this node's learning service). */
   skillCard?: (app: string) => Promise<SkillsCard["skills"]>;
+  /** R134: aux config dir, for the skills.share switch (default: this node's), and this machine's name on what it shares (default: the host name). */
+  configDir?: string;
+  machineName?: string;
   /** R76: the core socket the JEV call goes out through (default TRELLIS_CORE_SOCKET). */
   coreEndpoint?: string;
   /** R76: tests. settings replaces fast.json; decider replaces the JEV client. */
@@ -265,7 +270,18 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     onError: deps.onError,
   });
   // R112d: the overlord's planner asks for this machine's learned skills (read-only); answered here, never run as a command
+  // R134: the overlord copies learned skills between machines over the same carrier (skills_op list / get / install / remove)
+  const share = createNodeSkillShare({
+    call: (method, params) => deps.port.call(method, params as never),
+    append: (events) => deps.port.ledgerAppend(events),
+    ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
+    ...(deps.configDir ? { configDir: deps.configDir } : {}),
+    ...(deps.machineName ? { machine: deps.machineName } : {}),
+    panes: () => withExtTabs((typeof deps.panes === "function" ? deps.panes() : deps.panes) as unknown as PaneOpPanes | null | undefined),
+  });
+  setNodeSkillShare(share);
   const skillsMinion = createSkillsMinion({
+    share,
     card: async (app) => ({ skills: await (deps.skillCard ?? nodeLearnSkillCard)(app) }),
     send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
     onError: deps.onError,
@@ -315,6 +331,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
   });
   return async () => {
     unsub();
+    if (nodeSkillShare() === share) setNodeSkillShare(null);
   };
 }
 

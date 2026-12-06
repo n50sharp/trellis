@@ -1,6 +1,11 @@
 // Fleet skill adopter (spec 011 T147; docs/spec/03-architecture.md section 6.4 self-change & fleet rollout;
 // docs/spec/01-prd.md E14-S02, E14-S07; specs/011-mission-changes-code/spec.md design decision 4 & scenario 4).
 // Adopts approved skill items from fleet memory into the local skills directory through the skill write path.
+// R134 SHARE-2 (docs/design/2026-12-06-r134-use-source-code.md 1.2): skills shared by the realm install through here
+// too (there is no second install path). Taken from Hermes Agent (MIT):
+//   tools/skills_hub_install.py hub_install_lock: one install at a time per skills folder.
+//   tools/skills_sync.py _replace_skill_dir / _recover_orphan_backup: keep a backup of the folder being replaced, put
+//     it back when a write fails, and restore one a crash left behind before looking at what is installed.
 
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -74,11 +79,68 @@ export interface SkillAdopterDeps {
   /** Logger for gate failures or skipped adoption reasons */
   log?(message: string): void;
   now?(): Date;
+  /** Install although the version is the same or lower, when the content differs (the caller already decided). */
+  replace?: boolean;
+  /** Subfolders ("ops") made to match the item exactly: a file of theirs the item no longer has is removed. */
+  mirror?: string[];
+  /** Who the ledger says wrote the skill (default "fleet:adopt"). */
+  actor?: string;
 }
 
 export type SkillAdopterHandler = (
   itemOrItems: FleetSkillItem | FleetSkillItem[] | { items: FleetSkillItem[] }
 ) => Promise<AdoptionResult>;
+
+/** One tail per skills folder (Hermes hub_install_lock; every install of a node runs in its one aux process). */
+const installQueue = new Map<string, Promise<unknown>>();
+function oneAtATime<T>(dir: string, run: () => Promise<T>): Promise<T> {
+  const key = path.resolve(dir);
+  const next = (installQueue.get(key) ?? Promise.resolve()).then(run, run);
+  installQueue.set(key, next.catch(() => undefined));
+  return next;
+}
+
+/** Nested, so no skill loader or mirror sync takes a backup for a skill. */
+const BACKUP_DIR = ".adopt-bak";
+
+const exists = (p: string): Promise<boolean> => fsp.lstat(p).then(() => true, () => false);
+
+/** A name or file path that stays inside the folder it is joined to. */
+const inside = (p: string): boolean => p !== "" && !path.isAbsolute(p) && !/^[A-Za-z]:/.test(p) && !p.split(/[\\/]/).includes("..");
+const folderName = (n: string): boolean => inside(n) && !/[\\/]/.test(n) && !n.startsWith(".");
+
+/** A backup whose skill folder is gone was left by a crash mid-install: it goes back. */
+async function recoverBackup(skillsDir: string, name: string): Promise<void> {
+  const backup = path.join(skillsDir, BACKUP_DIR, name);
+  const dir = path.join(skillsDir, name);
+  if (!(await exists(backup))) return;
+  if (await exists(dir)) await fsp.rm(backup, { recursive: true, force: true });
+  else await fsp.rename(backup, dir);
+}
+
+/** Writes the files into the skill's folder; on any failure the folder is as it was before. */
+async function writeSkill(skillsDir: string, name: string, files: FleetSkillFile[], mirror: string[]): Promise<void> {
+  const dir = path.join(skillsDir, name);
+  const backup = path.join(skillsDir, BACKUP_DIR, name);
+  const had = await exists(dir);
+  await fsp.rm(backup, { recursive: true, force: true });
+  if (had) await fsp.cp(dir, backup, { recursive: true, preserveTimestamps: true });
+  try {
+    await fsp.mkdir(dir, { recursive: true });
+    const wanted = new Set(files.map((f) => path.normalize(f.path)));
+    for (const sub of mirror) {
+      for (const old of await fsp.readdir(path.join(dir, sub)).catch(() => [] as string[])) {
+        if (!wanted.has(path.join(sub, old))) await fsp.rm(path.join(dir, sub, old), { recursive: true, force: true });
+      }
+    }
+    for (const f of files) await atomicWrite(path.join(dir, f.path), f.content);
+  } catch (err) {
+    await fsp.rm(dir, { recursive: true, force: true });
+    if (had) await fsp.rename(backup, dir);
+    throw err;
+  }
+  await fsp.rm(backup, { recursive: true, force: true });
+}
 
 function isOptedOut(name: string, optOut?: string[] | ((n: string) => boolean) | Set<string>): boolean {
   if (!optOut) return false;
@@ -188,7 +250,9 @@ async function checkGate(
 export function createSkillAdopter(deps: SkillAdopterDeps): SkillAdopterHandler {
   const skillsDir = typeof deps.skills === "string" ? deps.skills : deps.skills.dir;
 
-  return async (
+  const actor = deps.actor ?? "fleet:adopt";
+
+  const adopt = async (
     itemOrItems: FleetSkillItem | FleetSkillItem[] | { items: FleetSkillItem[] }
   ): Promise<AdoptionResult> => {
     const rawItems = Array.isArray(itemOrItems)
@@ -236,7 +300,7 @@ export function createSkillAdopter(deps: SkillAdopterDeps): SkillAdopterHandler 
         await deps.append([
           {
             kind: "change_decided",
-            actor: "fleet:adopt",
+            actor,
             reason,
             proposal_id: proposalId,
             sensitivity: "internal",
@@ -255,6 +319,12 @@ export function createSkillAdopter(deps: SkillAdopterDeps): SkillAdopterHandler 
         skipped.push({ name, reason: "opt_out" });
         continue;
       }
+
+      if (!folderName(name) || !files.every((f) => typeof f.path === "string" && inside(f.path))) {
+        skipped.push({ name, reason: "bad_path" });
+        continue;
+      }
+      await recoverBackup(skillsDir, name);
 
       // 2. Check existing skill and pinned status
       const { skills: existingSkills } = await loadSkills(skillsDir);
@@ -285,14 +355,14 @@ export function createSkillAdopter(deps: SkillAdopterDeps): SkillAdopterHandler 
       if (existing) {
         const existingVersion = existing.version ?? "0";
         const cmpResult = compareVersions(incomingVersion, existingVersion);
-        if (cmpResult <= 0) {
+        if (cmpResult <= 0 && !deps.replace) {
           skipped.push({ name, reason: "same_version" });
           continue;
         }
 
-        // Check if content actually changed
+        // Check if content actually changed (a replace may keep local files the item lacks: compare the item's own)
         let contentChanged = false;
-        if (files.length !== existing.files.length) {
+        if (!deps.replace && files.length !== existing.files.length) {
           contentChanged = true;
         } else {
           for (const f of files) {
@@ -307,6 +377,12 @@ export function createSkillAdopter(deps: SkillAdopterDeps): SkillAdopterHandler 
               break;
             }
           }
+        }
+
+        // a mirrored folder holding a file the item no longer has is a change too
+        for (const sub of deps.mirror ?? []) {
+          const has = await fsp.readdir(path.join(existing.path, sub)).catch(() => [] as string[]);
+          if (has.some((n) => !files.some((f) => path.normalize(f.path) === path.join(sub, n)))) contentChanged = true;
         }
 
         if (!contentChanged) {
@@ -353,7 +429,7 @@ export function createSkillAdopter(deps: SkillAdopterDeps): SkillAdopterHandler 
         op,
         diff_ref,
         version: writeVersion,
-        actor: "fleet:adopt",
+        actor,
         reason: proposalId,
         proposal_id: proposalId,
       };
@@ -362,7 +438,7 @@ export function createSkillAdopter(deps: SkillAdopterDeps): SkillAdopterHandler 
       await deps.append([
         {
           kind: "skill_write",
-          actor: "fleet:adopt",
+          actor,
           reason: proposalId,
           proposal_id: proposalId,
           payload,
@@ -370,14 +446,8 @@ export function createSkillAdopter(deps: SkillAdopterDeps): SkillAdopterHandler 
         },
       ]);
 
-      // 7. Atomic writes to disk
-      const targetSkillDir = path.join(skillsDir, name);
-      await fsp.mkdir(targetSkillDir, { recursive: true });
-
-      for (const f of files) {
-        const targetPath = path.join(targetSkillDir, f.path);
-        await atomicWrite(targetPath, f.content);
-      }
+      // 7. Atomic writes to disk, with the previous folder put back if one fails
+      await writeSkill(skillsDir, name, files, deps.mirror ?? []);
 
       // Update .versions.json if version came from counter
       if (!incomingFmVersion) {
@@ -395,4 +465,6 @@ export function createSkillAdopter(deps: SkillAdopterDeps): SkillAdopterHandler 
 
     return { adopted, skipped };
   };
+
+  return (itemOrItems) => oneAtATime(skillsDir, () => adopt(itemOrItems));
 }
