@@ -14,6 +14,7 @@ import { formatCanvasContext, formatMachinesBlock, normalizeCanvasContext, type 
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { CANVAS_APP_RULE } from "../runner/canvas_rule.ts";
 import { canvasHint, matchExplore } from "./explore_chat.ts";
+import { matchSource } from "./source_chat.ts";
 import { isCleanupStep } from "../plan/cleanup.ts";
 import type { ChatStep } from "./steps.ts";
 import { PendingSteers, runChatCommand, type ChatCommandName, type ChatCommandResult, type TranscriptLine } from "./commands.ts";
@@ -139,6 +140,12 @@ export interface AssistDeps {
    * owner is looking at, the main canvas pane first. Another machine gets the same request through machineTurn, with the app in a hint line.
    */
   exploreChat?: (i: { node: string; text: string; session_id: string; canvas: Array<{ node: string; pane_id: string }> }) => Promise<string | null>;
+  /**
+   * R135: the node id of THIS node's own machine in `machines` (the overlord's: core.hello / fleet.status node_id, e.g. "n-local").
+   * An explore or "use source code" request sent to the chat helper (no `to`) or the Mission agent goes to that machine's in-code path
+   * (exploreChat / machineTurn's source reader), like a message to the machine agent. Without it only the canvas can name the machine.
+   */
+  mainNode?: () => Promise<string | undefined> | string | undefined;
   /** R55: the mission's own context for the mission agent: objective, sub objectives, apps, plan steps with machines, task states, recent findings. */
   missionBrief?: (mission_id: string) => Promise<string> | string;
   /** R86: each machine's task state for the mission (Trellis records). Every Chat agent turn for a mission starts with a short block made from it. */
@@ -771,8 +778,13 @@ export function createAssist(deps: AssistDeps): Assist {
     const { screen, text } = input;
     if (!["mission", "team", "operate", "browser"].includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen must be mission, team, operate or browser");
     if (typeof text !== "string" || text.trim() === "") throw new AssistError("E_BAD_REQUEST", "text is required");
-    const toMachine = input.to?.startsWith("machine:") ? input.to.slice("machine:".length) : "";
-    if (input.to && !toMachine && input.to !== "mission") throw new AssistError("E_BAD_REQUEST", "to must be machine:<node> or mission");
+    const askedMachine = input.to?.startsWith("machine:") ? input.to.slice("machine:".length) : "";
+    if (input.to && !askedMachine && input.to !== "mission") throw new AssistError("E_BAD_REQUEST", "to must be machine:<node> or mission");
+    // R135: "explore this app" and "use source code <folder>" are Kheira's in-code paths (D73, R134 SRC-3) whichever Talk-to entry the
+    // owner picked: the chat helper (the default, no `to`) and the Mission agent hand them to the machine route below. Before this only
+    // `to: machine:<node>` caught them, and on Ryzen (6 Dec, v1.0.10) the helper's model answered them itself.
+    const inCode = askedMachine ? "" : await inCodeMachine();
+    const toMachine = askedMachine || inCode;
     if (!toMachine && !deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
     const sid = await currentSessionId(screen, input.mission_id, input.session_id);
     // D48: a machine gets ONE hand-off per request (all its steps in one task); only a clean-up step may follow it.
@@ -791,7 +803,7 @@ export function createAssist(deps: AssistDeps): Assist {
     const epoch0 = stopEpoch.get(sid) ?? 0;
     const stopped = (): boolean => (stopEpoch.get(sid) ?? 0) !== epoch0;
     try {
-      return input.to ? await answerTo() : await answer();
+      return input.to || inCode ? await answerTo() : await answer();
     } catch (e) {
       // /stop was typed while this turn ran: the command already said "Stopped."; nothing more is added to the chat
       if (stopped() && (e as { code?: string }).code === "E_CANCELLED") return { msg_id, say: "Stopped.", patch: null };
@@ -800,6 +812,24 @@ export function createAssist(deps: AssistDeps): Assist {
       const n = (inflight.get(sid) ?? 1) - 1;
       if (n <= 0) inflight.delete(sid);
       else inflight.set(sid, n);
+    }
+    // R135: the machine whose in-code path takes an explore / "use source code" request sent to the helper or the Mission agent ("" = none:
+    // the turn goes on as before). Explore: the machine of the app the owner looks at (main canvas, else a canvas pane of this machine, else
+    // the first canvas pane), else this machine. Source: this machine (the folder is on it). Only an online machine of `machines` counts.
+    async function inCodeMachine(): Promise<string> {
+      if (!deps.machineTurn) return "";
+      const explore = !!matchExplore(text);
+      if (!explore && !matchSource(text)) return "";
+      const machines = await Promise.resolve(deps.machines?.() ?? []).catch(() => [] as TalkMachine[]);
+      const own = String((await Promise.resolve(deps.mainNode?.()).catch(() => undefined)) ?? "").trim();
+      const main = screen === "operate" ? normalizeCanvasContext(input.context).main_canvas : null;
+      const panes = input.canvas ?? [];
+      const order = explore ? [main?.node_id, panes.some((c) => c.node === own) ? own : undefined, panes[0]?.node, own] : [own];
+      for (const n of order) {
+        const m = n ? findMachine(machines, n) : undefined;
+        if (m?.online) return m.node;
+      }
+      return "";
     }
     // R49 + R55: the owner talks to a machine's own agent, or to the mission agent, instead of the helper. Same shared
     // history (D24); the reply starts with the replying agent's name only (R47).
@@ -810,7 +840,8 @@ export function createAssist(deps: AssistDeps): Assist {
       if (toMachine) {
         const m = findMachine(await Promise.resolve(deps.machines?.() ?? []).catch(() => []), toMachine);
         const label = m ? friendlyMachineName(m.name, m.node) : friendlyMachineName(toMachine, toMachine);
-        name = label;
+        // R135: a request the helper or the Mission agent handed over keeps the name the owner talked to
+        name = inCode ? (deps.agentName ? deps.agentName() : deps.stateDir ? readAgentName(deps.stateDir) : DEFAULT_AGENT_NAME) || DEFAULT_AGENT_NAME : label;
         if (!m) { say = `${toMachine} is not a machine of this fleet`; plain = true; }
         else if (!m.online) { say = `${label} is offline`; plain = true; }
         else if (!deps.machineTurn) say = `${label} cannot take messages from here right now`;

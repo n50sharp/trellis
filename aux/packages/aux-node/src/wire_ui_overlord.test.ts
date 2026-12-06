@@ -370,6 +370,36 @@ test("open-app: the main machine answers with its real node id, not the picker's
   } finally { await new Promise<void>((r) => server.close(() => r())); await ui(); }
 });
 
+// R135 (Ryzen v1.0.10): the owner's default Talk-to entry (the chat helper, no `to`) and the Mission agent hand "explore ..." and
+// "use source code <folder>" to this machine's in-code paths, not to the helper's model. Here the node has no learn wiring, so each
+// in-code path answers its own plain "cannot" line; the point is that the model is never asked.
+test("R135: explore / use source code sent to the chat helper or the Mission agent reach this machine's in-code paths", async () => {
+  const core = new Core();
+  const prompts: string[] = [];
+  const turn = async (a: { prompt: string }) => (prompts.push(a.prompt), { text: JSON.stringify({ say: "helper model answer", patch: null }) });
+  const ui = wireUiOverlord({ port: core, append: async () => [], router: {}, ledger: core, fleetStatus: () => core.call("fleet.status"), config: {}, onError: (e) => { throw e; }, runTurn: turn as never });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  const H = { "content-type": "application/json", "Trellis-Login": "alice" };
+  const ask = async (body: object) => (await (await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", canvas: [{ node: "ov.example.test", pane_id: "pL" }], ...body }) })).json()) as any;
+  try {
+    for (const to of [undefined, "mission"]) {
+      const extra = to ? { to, mission_id: "m1" } : {};
+      const e = await ask({ text: "explore God eye view app", ...extra });
+      assert.match(e.say, /cannot explore an app right now/, JSON.stringify(e));
+      const s = await ask({ text: "use source code D:\\pinokio\\api\\gods-eye-view.git", ...extra });
+      assert.match(s.say, /cannot read an app's code right now/, JSON.stringify(s));
+    }
+    assert.deepEqual(prompts, [], "the helper / mission model never answered them");
+    const plain = await ask({ text: "is the exploring ended?" });
+    assert.match(plain.say, /helper model answer/);
+  } finally {
+    server.close();
+    await ui.close?.();
+  }
+});
+
 // card t_9ecd4077: Agent Chat (/mission/api/assist) acts on the canvas panes, local and minion
 test("assist pane_act: the main machine's pane reaches the local controller; a minion's pane rides terminal.run and its terminal.out answers", async () => {
   const core = new Core();

@@ -642,6 +642,13 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       machines: talkMachines,
       machineTurn,
+      // R135: this node's own machine as talkMachines lists it, so an explore / "use source code" request sent to the chat helper or the
+      // Mission agent reaches exploreChat and the source reader below (it is listed only while this machine has an agent: runTurn)
+      mainNode: async () => {
+        if (!runTurn) return undefined;
+        await isSelf("");
+        return [...selfIds].find((id) => id !== "overlord");
+      },
       // D73: "explore this app" for the main machine's own agent is run by Kheira in code: the safe exploring session starts first
       exploreChat: async ({ node, text, session_id, canvas }) => {
         if (!(await isSelf(node)) || !runTurn) return null;
