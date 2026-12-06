@@ -17,14 +17,24 @@ const CANVAS = [
   { node: "n-local", pane_id: "x-568211419-013b2e" },
 ];
 
-function build(o: { mainNode?: string | undefined; machines?: Array<{ node: string; name?: string; online: boolean }> } = {}) {
+function build(o: { mainNode?: string | undefined; machines?: Array<{ node: string; name?: string; online: boolean }>; open?: boolean; helperReply?: string } = {}) {
   const helperTurns: string[] = [];
+  const taken: unknown[] = [];
   const machineTurns: Array<{ node: string; text: string; session: string }> = [];
   const explored: Array<{ node: string; text: string; canvas: Array<{ node: string; pane_id: string }> }> = [];
   const a = createAssist({
     stateDir: mkdtempSync(join(tmpdir(), "r135-routes-")),
     agentName: () => "overlord",
-    runTurn: async (prompt) => (helperTurns.push(prompt), JSON.stringify({ say: "helper model answer" })),
+    runTurn: async (prompt) => (helperTurns.push(prompt), o.helperReply ?? JSON.stringify({ say: "helper model answer" })),
+    // the mission's work service (wire_ui_overlord.ts): take refuses a closed mission like plan/work.ts takeWork
+    ...(o.open === undefined ? {} : {
+      work: {
+        take: async (i: unknown) => { taken.push(i); if (!o.open) throw new Error(`mission ${MISSION} is done; it takes no new work`); return { task_id: "t1", moved_to_running: false }; },
+        stop: async () => 0,
+        status: () => "",
+        open: () => o.open!,
+      },
+    }),
     machines: () => o.machines ?? [
       { node: "n-local", name: "main machine", online: true },
       { node: "n_zdccf6cctgfax3lto5fz4dih5q", name: "effibit01", online: true },
@@ -35,7 +45,7 @@ function build(o: { mainNode?: string | undefined; machines?: Array<{ node: stri
     // wire_ui_overlord.ts exploreChat: this machine's node runs the in-code exploring session; another machine's gets null
     exploreChat: async (i) => (explored.push({ node: i.node, text: i.text, canvas: i.canvas }), i.node === "n-local" ? "Exploring God's Eye View is finished. I saved 3 skills." : null),
   });
-  return { a, helperTurns, machineTurns, explored };
+  return { a, helperTurns, machineTurns, explored, taken };
 }
 
 const ROUTES: Array<{ label: string; to?: string }> = [
@@ -109,4 +119,42 @@ test("a node that cannot name its main machine and shows no canvas leaves the he
   await t.a.ask({ screen: "operate", text: "use source code D:\\x" });
   assert.equal(t.helperTurns.length, 1);
   assert.deepEqual(t.machineTurns, []);
+});
+
+// Ryzen 22:10 (6 Dec): "use source code ..." with a CLOSED mission selected came back as "that hand-off didn't go through ... this
+// mission is already closed and takes no new work": the request rode the mission-work path (work note + take_work) instead of the reader.
+for (const open of [true, false]) {
+  for (const r of ROUTES) {
+    test(`${r.label}, mission ${open ? "open" : "closed"}: "use source code" reaches the source reader with the owner's bare words, no work note`, async () => {
+      const t = build({ open });
+      const words = "use source code D:\\pinokio\\api\\gods-eye-view.git";
+      const out = await t.a.ask({ screen: "operate", text: words, mission_id: MISSION, canvas: CANVAS, ...(r.to ? { to: r.to } : {}) });
+      assert.equal(t.machineTurns.length, 1);
+      assert.equal(t.machineTurns[0]!.text, words, "no workPreamble / take_work offer in front of the words");
+      assert.match(out.say, /SOURCE-READER/);
+      assert.deepEqual(t.taken, [], "no job was asked for");
+      assert.deepEqual(t.helperTurns, []);
+    });
+  }
+}
+
+test("a closed selected mission: the helper is offered no hand-off, and a take_work it still returns is not sent to a refusing mission", async () => {
+  const t = build({ open: false, helperReply: JSON.stringify({ say: "Handing it to the main machine.", take_work: { machine: "main machine", instruction: "read the repo" } }) });
+  const out = await t.a.ask({ screen: "operate", text: "read the repo on the main machine", mission_id: MISSION, canvas: CANVAS });
+  assert.deepEqual(t.taken, [], "no refused hand-off");
+  assert.doesNotMatch(out.say, /takes no new work|could not hand/);
+  assert.doesNotMatch(t.helperTurns[0]!, /take_work/, "the closed mission's prompt offers no take_work");
+});
+
+test("an open selected mission: the helper still hands a step to a machine (D38 unchanged)", async () => {
+  const t = build({ open: true, helperReply: JSON.stringify({ say: "Handing it to the main machine.", take_work: { machine: "main machine", instruction: "read the repo" } }) });
+  await t.a.ask({ screen: "operate", text: "read the repo on the main machine", mission_id: MISSION, canvas: CANVAS });
+  assert.equal(t.taken.length >= 1, true);
+});
+
+test("Mission agent, closed mission: a take_work reply is not sent on", async () => {
+  const t = build({ open: false, helperReply: JSON.stringify({ say: "On it.", take_work: { machine: "main machine", instruction: "watch it" } }) });
+  const out = await t.a.ask({ screen: "operate", text: "watch the flights for me", mission_id: MISSION, to: "mission" });
+  assert.deepEqual(t.taken, []);
+  assert.doesNotMatch(out.say, /takes no new work/);
 });

@@ -185,6 +185,11 @@ export interface AssistWork {
   stop(mission_id: string, node?: string): Promise<number>;
   /** A plain status of the watch jobs; "" when there are none. */
   status(mission_id: string, node?: string): string;
+  /**
+   * R135: does the mission still take new work (not done, failed, judging or archived)? A closed mission selected on the page offers no
+   * hand-off / take_work, so a plain owner request is never turned into a refused job. Missing: every mission counts as open.
+   */
+  open?(mission_id: string): Promise<boolean> | boolean;
 }
 
 const STOP_RE = /^\s*(please\s+)?(stop|cancel|end|quit)(\s+(the\s+)?(watch|watching|monitoring|checking|job|work|mission|it|this|everything|all))?[\s.!]*$/i;
@@ -787,6 +792,8 @@ export function createAssist(deps: AssistDeps): Assist {
     const toMachine = askedMachine || inCode;
     if (!toMachine && !deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
     const sid = await currentSessionId(screen, input.mission_id, input.session_id);
+    // R135: mission work (take_work, hand-offs) only while the selected mission still takes it; a closed one is plain chat
+    const workOpen = !!(deps.work && input.mission_id) && (await Promise.resolve(deps.work!.open ? deps.work!.open(input.mission_id!) : true).catch(() => true)) !== false;
     // D48: a machine gets ONE hand-off per request (all its steps in one task); only a clean-up step may follow it.
     const handedNodes = new Set<string>();
     // D24: the owner's line goes into the shared history now, before the agent turn runs, so other screens' polls show it
@@ -852,10 +859,12 @@ export function createAssist(deps: AssistDeps): Assist {
           say = deps.work.status(input.mission_id, m.node);
         } else {
           try {
-            const withWork = !!(deps.work && input.mission_id);
             // D73: "explore this app" is run by Kheira in code: a machine of this node (the main machine) through exploreChat, another machine
             // through its own node, which gets the app the owner looks at in a hint line
             const asksExplore = !!matchExplore(text);
+            // R135: explore and "use source code" are Kheira's in-code paths: the machine gets the owner's bare words (no work note, no
+            // take_work), whatever mission is selected and whatever state it is in
+            const withWork = workOpen && !asksExplore && !matchSource(text);
             const looking: Array<{ node: string; pane_id: string }> = [];
             if (asksExplore) {
               const main = screen === "operate" ? normalizeCanvasContext(input.context).main_canvas : null;
@@ -884,7 +893,7 @@ export function createAssist(deps: AssistDeps): Assist {
         // the owner's Operate snapshot (objective, plan steps and their machines, chat) is the default context when no richer brief is wired
         const brief = deps.missionBrief ? String(await deps.missionBrief(input.mission_id)) : deps.context ? JSON.stringify(await deps.context(input.mission_id)).slice(0, 12000) : "";
         const opts = { session_id: `mission-agent:${input.mission_id}`, profile: "overlord-assist" };
-        const withWork = !!deps.work;
+        const withWork = workOpen;
         const machinesBlock = await machinesBlockFor(input.mission_id);
         let prompt = missionAgentPrompt(brief, text, withWork, machinesBlock);
         say = "";
@@ -897,7 +906,7 @@ export function createAssist(deps: AssistDeps): Assist {
           const raw = await deps.runTurn!(prompt, opts);
           const parsed = parseMissionAgentReply(raw);
           say = parsed.say || say;
-          if (parsed.work && deps.work) {
+          if (parsed.work && deps.work && withWork) {
             const machines = await Promise.resolve(deps.machines?.() ?? []).catch(() => []);
             const m = findMachine(machines, parsed.work!.machine);
             if (!m) say = `No machine called ${parsed.work.machine}.`;
@@ -1027,7 +1036,7 @@ export function createAssist(deps: AssistDeps): Assist {
     // The selected mission's objective and steps reach the helper (the operate snapshot used to be empty), and the machines
     // whose agent it may hand a step to (D38).
     const brief = (screen === "operate" || screen === "browser") && input.mission_id && deps.missionBrief ? String(await Promise.resolve(deps.missionBrief(input.mission_id)).catch(() => "")) : "";
-    const fleet = deps.work && input.mission_id && (screen === "operate" || screen === "browser") && deps.machines ? await Promise.resolve(deps.machines()).catch(() => []) : [];
+    const fleet = workOpen && (screen === "operate" || screen === "browser") && deps.machines ? await Promise.resolve(deps.machines()).catch(() => []) : [];
     const machinesBlock = (screen === "operate" || screen === "browser") && input.mission_id ? await machinesBlockFor(input.mission_id) : "";
     const statusFn = deps.browserStatus ?? getRegisteredBrowserStatus;
     const bStatus = await Promise.resolve(statusFn()).catch(() => null);
@@ -1060,7 +1069,7 @@ export function createAssist(deps: AssistDeps): Assist {
     // D38/D39: a step that names a machine's agent is handed over (a task on that machine under the mission); the helper
     // WAITS for the machine agent's answer, which is posted to the chat in full as that agent's own message.
     const handed: Array<{ label: string; ok: boolean; result: string }> = [];
-    while (parsed.work && deps.work && input.mission_id && handed.length < MAX_HANDOFFS) {
+    while (parsed.work && workOpen && handed.length < MAX_HANDOFFS) {
       handed.push(await handOff(parsed.work));
       const followUp = handoffPrompt(plainPrompt, handed);
       let next = parseReply(screen, await run(followUp));

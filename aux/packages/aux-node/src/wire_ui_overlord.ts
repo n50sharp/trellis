@@ -628,6 +628,12 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         },
         stop: (mission_id, node) => cw.stop(mission_id, node),
         status: (mission_id, node) => cw.status(mission_id, node),
+        // R135: a done/failed/judging or archived mission takes no new work (plan/work.ts takeWork refuses it): the chat offers none
+        open: async (mission_id) => {
+          const got = await Promise.resolve(svc.getPlan?.(mission_id)).catch(() => null);
+          if (!got) return true;
+          return !["done", "failed", "judging"].includes(String(got.mission.state)) && !got.mission.archived_at && !got.mission.archived;
+        },
       };
     }
     // R124: the step lines of Agent Chat ("verbose"): the turn's tool events, approvals and steers, per chat.
