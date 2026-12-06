@@ -1,0 +1,14 @@
+---
+title: "Exploring tool-backed skills: inputs from the app's words and earlier answers"
+author: Heng
+date: 2026-12-05
+branch: sf/trellis-harness/t_5ee9ed7d
+cost: { minutes: 19, tokens: 11521 }
+id: l-313eb92a
+scope: repo
+status: active
+replaces: l-76a14456
+src: agent
+---
+
+Decided: the bench and the live explore sweep share one function, wireExploreReach (aux-node/src/wire_learn.ts), which sets objectives.tool and objectives.read, so the bench measures what the product does. Every READ tool of the seed list is tried once up front (prime), tools needing no value first; each answer is remembered by field name (tool_way.ts rememberValues) so an id from one tool fills the same-named input of the next. Inputs come from, in order: example, remembered answers, listed choice, a quoted instance in the app's own description (seed.ts hintFrom), then the type. An object input is built from its required parts or its first text part. When the app complains about inputs (inputComplaint) tryTool adds the listed choice ('must be one of') or one optional input at a time (max 3 more calls); a change tool is saved untested and never called; a tool that says 'try again later' is not retried. Measured on Ryzen with the page-side client (cdpToolFetch, credentials omit): the app's local-only tool endpoint (loopback, Host on its port, Origin equal to Host) DID answer same-origin page calls, so the earlier 0 tool skills came from the unwired bench plus uncomputed inputs, not an origin refusal. Results: 4 min 3 via tool; 15 min 9 via tool / 0 read / 22 screen (EXPLORE_SCORE covers=15 working=10); after the fixes below 15 min covers=16 working=10 via_tool=9 via_read=0 via_screen=23, under the target of 10. Ruled out: a node-side fetch; retrying every failed tool each round. Watch out: PRIVATE name checks matched the word pass in next_satellite_pass (fixed: password/passwd/passcode/passphrase or bare pass). Still missing for the target: find_infrastructure and get_map_features say 'arguments.kind must be one of ...' although the tool list showed no usable kind input (probably an array or nested schema), so the listed-choice retry never applies; aircraft_in_area, vessels_in_area, satellites_overhead, get_active_fires fail upstream ('try again later') because the packed app copy has no .env keys. via_read stays 0: objectives.read runs only after a tool attempt fails for an item with tool/api evidence, and the 400 seen data calls made read operations (list-flights, get-fleet-catalog...) that none of the remaining items matched by name tokens; reads kept at the end of a session (LearnOpsService) are not wired in the bench (needs the change check). Next: parse 'arguments.X must be one of' even when X is not in params, and let objectives.read run for items whose tool failed upstream.

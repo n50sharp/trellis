@@ -69,3 +69,106 @@ test("scorerSkill shape", () => {
 test("exploreScoreLine", () => {
   assert.equal(exploreScoreLine({ covers: 15, working: 1 }), "EXPLORE_SCORE covers=15 working=1");
 });
+
+// D108h: how a saved skill reaches the app (the app's own tool, a kept read, the screen)
+import { skillVia, viaCounts } from "../explore-lib.mjs";
+
+test("skillVia: a tool way wins over a kept read, which wins over the screen", () => {
+  assert.equal(skillVia({ tool: { via: "mcp", endpoint: "/m", steps: [{ tool: "t", args: {}, kind: "read" }] }, read_ops: ["x"] }), "tool");
+  assert.equal(skillVia({ read_ops: ["x"] }), "read");
+  assert.equal(skillVia({ tool: { via: "mcp", endpoint: "/m", steps: [] } }), "screen");
+  assert.equal(skillVia(undefined), "screen");
+});
+
+test("viaCounts counts the three ways and names the tool-backed skills; the score line carries them", () => {
+  const v = viaCounts([{ name: "A", via: "tool" }, { name: "B", via: "tool" }, { name: "C", via: "read" }, { name: "D", via: "screen" }, { name: "E" }]);
+  assert.deepEqual([v.tool, v.read, v.screen], [2, 1, 2]);
+  assert.deepEqual(v.toolSkills, ["A", "B"]);
+  assert.equal(exploreScoreLine({ covers: 3, working: 2, via: v }), "EXPLORE_SCORE covers=3 working=2 via_tool=2 via_read=1 via_screen=2 read_ops=0");
+  assert.equal(exploreScoreLine({ covers: 3, working: 2 }), "EXPLORE_SCORE covers=3 working=2");
+});
+
+test("scorerSkill carries the way", () => {
+  const s = scorerSkill({ info: { id: "i", name: "n", app: {} }, data: { tool: { via: "mcp", endpoint: "/m", steps: [{ tool: "t", args: {}, kind: "read" }] } } });
+  assert.equal(s.via, "tool");
+});
+
+import { keptReadProposer, withReads } from "../explore-lib.mjs";
+
+test("kept read operations are one driver skill, not one read each, and a skill saved through a read is not a screen skill", () => {
+  const skills = withReads([{ name: "List orders", via: "screen" }, { name: "b", via: "screen", goal: { objective: "Get stock" } }, { name: "c", via: "tool" }, { name: "d", via: "screen" }], [{ via: "read", skillName: "List orders" }, { via: "read", skillName: "Get stock" }, { via: "screen", skillName: "d" }]);
+  const v = viaCounts(skills, [{ name: "list-orders", title: "List the orders" }, { name: "get-stock", title: "Get the stock" }, { name: "get-prices" }]);
+  assert.deepEqual([v.tool, v.read, v.screen, v.keptReads], [1, 3, 1, 3]);
+  assert.deepEqual(v.readSkills, ["List orders", "b", "driver skill (3 read operations)"]);
+});
+
+test("with no kept read operation there is no driver skill to count", () => {
+  const v = viaCounts([{ name: "a", via: "read" }, { name: "b", via: "tool" }], []);
+  assert.deepEqual([v.tool, v.read, v.screen, v.keptReads], [1, 1, 0, 0]);
+  assert.deepEqual(v.readSkills, ["a"]);
+});
+
+test("the score line counts skills and gives the kept read operations on their own", () => {
+  const via = viaCounts([{ name: "A", via: "tool" }, { name: "B", via: "screen" }], [{ name: "x" }, { name: "y" }, { name: "z" }, { name: "w" }]);
+  assert.equal(exploreScoreLine({ covers: 15, working: 10, via }), "EXPLORE_SCORE covers=15 working=10 via_tool=1 via_read=1 via_screen=1 read_ops=4");
+});
+
+test("keptReadProposer writes the driver skill's files and refuses a path that leaves its folder", async () => {
+  const d = mkdtempSync(join(tmpdir(), "ops-"));
+  try {
+    const p = keptReadProposer(d);
+    assert.equal((await p({ name: "app-x", files: [{ path: "SKILL.md", content: "s" }, { path: "ops/a.json", content: "{}" }] })).ok, true);
+    assert.equal(readFileSync(join(d, "app-x", "ops", "a.json"), "utf8"), "{}");
+    assert.equal((await p({ name: "app-x", files: [{ path: "../../out", content: "no" }] })).ok, false);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+// D108h: the bench gives the learn service the app's tools too (test runs), and keeps the two phases' calls apart
+import * as lib from "../explore-lib.mjs";
+
+function benchTools() {
+  const ports = [];
+  const seen = [];
+  const makeClient = () => ({
+    origin: "http://x",
+    async call(way, step) {
+      seen.push([way, step]);
+      return step.tool === "broken" ? { ok: false, error: "the app answered 500" } : { ok: true, data: { n: 1 } };
+    },
+  });
+  const wired = lib.wireBenchTools({ setTools: (p) => ports.push(p) }, makeClient);
+  return { wired, ports, seen };
+}
+
+const way = { via: "mcp", endpoint: "/mcp" };
+const step = (tool) => ({ tool, args: {}, kind: "read" });
+
+test("wireBenchTools gives the service one tools port that never approves a change", () => {
+  const { wired, ports } = benchTools();
+  assert.equal(ports.length, 1);
+  assert.equal(ports[0].approve, undefined);
+  assert.deepEqual(wired.log, { explore: [], test: [] });
+});
+
+test("wireBenchTools: the port's client forwards each call and logs whether it was answered", async () => {
+  const { wired, ports, seen } = benchTools();
+  const c = ports[0].client("http://x", "pane-1");
+  assert.deepEqual(await c.call(way, step("good")), { ok: true, data: { n: 1 } });
+  assert.deepEqual(await c.call(way, step("broken")), { ok: false, error: "the app answered 500" });
+  assert.deepEqual(seen, [[way, step("good")], [way, step("broken")]]);
+  assert.deepEqual(wired.log.explore, ["good: answered", "broken: the app answered 500"]);
+  assert.deepEqual(wired.log.test, []);
+});
+
+test("wireBenchTools: calls before testing() are logged as explore, calls after it as test", async () => {
+  const { wired, ports } = benchTools();
+  const exploring = wired.client();
+  assert.deepEqual(await exploring.call(way, step("look")), { ok: true, data: { n: 1 } });
+  wired.testing();
+  await ports[0].client("http://x", "pane-1").call(way, step("run"));
+  await exploring.call(way, step("broken"));
+  assert.deepEqual(wired.log.explore, ["look: answered"]);
+  assert.deepEqual(wired.log.test, ["run: answered", "broken: the app answered 500"]);
+});

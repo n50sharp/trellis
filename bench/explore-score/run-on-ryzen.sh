@@ -6,7 +6,7 @@
 # (never on a command line, in a file, in the results or in any log) and the run ends with: EXPLORE_TOKENS used=N cap=N capHit=false.
 # Same copy-and-WSL pattern as ~/trellis-demo/ryzen-test.sh. This box only packs and copies; the app, the install, the browser and the
 # exploring all run in Ryzen's WSL. Progress lines go to ~/trellis-demo/ryzen-tests-live.log (the owner follows it in herdr).
-# Last line: EXPLORE_SCORE covers=X working=Y   (or: EXPLORE_SCORE failed: <why>).
+# Last line: EXPLORE_SCORE covers=X working=Y via_tool=T via_read=R via_screen=S read_ops=N (skills per way; N read operations)   (or: EXPLORE_SCORE failed: <why>).
 # --save keeps the result as bench/explore-score/results/<date>-<commit>.json (with --agent: <date>-<commit>-agent.json).  --dry-run prints the plan and touches nothing.
 set -u
 # Cheng 5 Dec: copies to Ryzen cost CPU on this box; the whole run (pack, copy, wait) runs capped in heavy.slice
@@ -89,7 +89,7 @@ ssh -o BatchMode=yes ryzen "del D:\\kheira-ci\\explore-run-$SHA.sh" >/dev/null 2
 RES=$(awk '/^EXPLORE_RESULT_BEGIN/{on=1;next} /^EXPLORE_RESULT_END/{on=0} on' $LOG)
 if [ -n "$RES" ]; then
   if [ $SAVE = 1 ]; then mkdir -p "$HERE/results"; F="$HERE/results/$(date +%F)-$SHA$([ $AGENT = 1 ] && echo -agent).json"; echo "$RES" > "$F"; echo "saved $F"; fi
-  LINE=$(echo "$RES" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);console.log("EXPLORE_SCORE covers="+r.covers+" working="+r.working)})')
+  LINE=$(echo "$RES" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);console.log("EXPLORE_SCORE covers="+r.covers+" working="+r.working+(r.via?" via_tool="+r.via.tool+" via_read="+r.via.read+" via_screen="+r.via.screen+" read_ops="+r.via.keptReads:""))})')
 else
   LINE=$(grep -E "^EXPLORE_SCORE|INSTALL_FAILED|SERVER_FAILED|UNPACK_FAILED" $LOG | tail -1)
   LINE="EXPLORE_SCORE failed: ${LINE:-no result (see $LOG)}"

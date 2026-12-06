@@ -64,7 +64,7 @@ import {
 import { applyTestRunsToCoverage } from "../../mission/src/learn/coverage.ts";
 import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedPromptLine, seedText, type SeedList } from "../../mission/src/learn/seed.ts";
 import { cdpSeedProbe, cdpToolFetch, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
-import { toolClient, tryTool, type ToolClient, type ToolFetch } from "../../mission/src/learn/tool_way.ts";
+import { toolClient, tryTool, type ToolClient, type ToolFetch, type ToolMemory, type ToolTried } from "../../mission/src/learn/tool_way.ts";
 import { EXPLORE_DEFAULT_MS, FeatureList, noteAct, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
 import { exploreObjectives, pageReady, type KnownSkill, type ObjectiveSurface } from "../../mission/src/learn/objective.ts";
 import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted, SkillTestRun } from "../../mission/src/assist/explore_chat.ts";
@@ -466,6 +466,194 @@ function resolveEgressFetch(override?: OpFetch): OpFetch | undefined {
     };
   }
   return cachedEnvEgress.fetch;
+}
+
+// ---- R117 (D108h): the reads seen while exploring are KEPT -------------------------------------------------------------------------------
+export interface KeepReadsDeps {
+  sessionId: string;
+  paneId: string;
+  app: Parameters<typeof synthesizeOps>[0]["app"];
+  /** The data calls seen while exploring, and the steps they followed. */
+  calls: SynthCall[];
+  steps: SynthStep[];
+  approvedOrigins?: string[];
+  /** The page of this pane, in which each read is checked once. */
+  page: ConstructorParameters<typeof LearnOpsService>[0]["ports"]["page"];
+  /** Where the app's driver skill already lives, so new reads are merged into it. */
+  skillsDir: string;
+  /** Sends the new version of the driver skill to the change check. */
+  propose: ConstructorParameters<typeof LearnOpsService>[0]["ports"]["propose"];
+  audit?: ConstructorParameters<typeof LearnOpsService>[0]["ports"]["audit"];
+  egressFetch?: OpFetch | undefined;
+  now?: () => number;
+  paceMs?: number;
+}
+
+/**
+ * Turns the data calls seen while exploring into read operations, checks each once, and saves the ones that work as the app's driver skill
+ * (SKILL.md with `read_ops`, one ops/*.json each) through the change check. One function for the end of the live explore session and for the
+ * bench. Nothing here names an app.
+ */
+export async function keepExploredReads(d: KeepReadsDeps): Promise<NonNullable<ExploreEnded["ops"]>> {
+  const ops = new LearnOpsService({
+    paceMs: d.paceMs,
+    ...(d.egressFetch ? { egressFetch: d.egressFetch } : {}),
+    now: d.now ?? Date.now,
+    ports: {
+      page: d.page,
+      existing: async (name) => {
+        const dirPath = path.join(d.skillsDir, name);
+        const files: Array<{ path: string; content: string }> = [];
+        try {
+          files.push({ path: SKILL_FILE, content: await fs.readFile(path.join(dirPath, SKILL_FILE), "utf8") });
+        } catch {
+          return null;
+        }
+        try {
+          for (const f of (await fs.readdir(path.join(dirPath, "ops"))).sort()) {
+            if (f.endsWith(".json")) files.push({ path: `ops/${f}`, content: await fs.readFile(path.join(dirPath, "ops", f), "utf8") });
+          }
+        } catch {
+          // no ops yet
+        }
+        return { files };
+      },
+      propose: d.propose,
+      audit: d.audit ?? (async () => undefined),
+    },
+  });
+  const rev = await ops.begin({
+    session_id: d.sessionId,
+    pane_id: d.paneId,
+    app: d.app,
+    reason: "kheira",
+    calls: d.calls,
+    steps: d.steps,
+    ...(d.approvedOrigins && d.approvedOrigins.length > 0 ? { approvedOrigins: d.approvedOrigins } : {}),
+  });
+  const working = rev.ops.filter((op) => op.verify.state === "works");
+  let savedOk = false;
+  let savedMessage: string | undefined;
+  if (working.length > 0) {
+    for (const op of working) ops.decide(rev.id, op.id, { action: "keep" });
+    try {
+      savedMessage = (await ops.save(rev.id)).saved?.message;
+      savedOk = true;
+    } catch {
+      savedOk = false;
+    }
+  }
+  return {
+    kept: savedOk ? working.map((op) => ({ name: op.id, title: op.title, ...(op.control ? { control: op.control } : {}) })) : [],
+    review_id: rev.id,
+    total: rev.ops.length,
+    ...(savedMessage ? { savedMessage } : {}),
+    ...(working.length > 0 && !savedOk ? { saveFailed: true } : {}),
+  };
+}
+
+// ---- R116 / R117 (D108h): what exploring reaches the app with, besides clicks --------------------------------------------------------
+export interface ExploreReachDeps {
+  app: Parameters<typeof synthesizeOps>[0]["app"];
+  sessionId: string;
+  /** The app's own tool client (R116); none = no tool is tried. */
+  toolClient: () => ToolClient | undefined;
+  /** The seed list: every READ tool of it is tried once up front, the ones that need no value first, so what the app answers fills the inputs of the next (D108h). */
+  seed?: () => SeedList | undefined;
+  /** The most time the up-front tool tests may take (default 2 minutes). */
+  toolBudgetMs?: number;
+  /** The page, for the app's own reads (R117); none = no read is tried. */
+  page: { send: (method: string, params?: Record<string, unknown>) => Promise<unknown> } | undefined;
+  /** The data calls seen so far while exploring, and the steps they followed. */
+  live: () => { calls: SynthCall[]; steps: SynthStep[] } | undefined;
+  approvedOrigins?: () => string[];
+  /** Read operations kept from earlier sessions (a folder of skills). */
+  skillsDir?: string;
+  egressFetch?: OpFetch | undefined;
+}
+
+/**
+ * Sets `tool` (a read tool of the app is called once; a change tool never) and `read` (a kept or just-seen read operation, or the app's own
+ * safe GET from the seed evidence) on an exploring surface. One function for the live explore session (the sweep) and for the bench, so the
+ * bench measures what the product does. Nothing here names an app.
+ */
+export function wireExploreReach(objectives: ObjectiveSurface, d: ExploreReachDeps): void {
+  // D108h: the app's read tools are tried once each, up front: what one answers (an id, a callsign) fills the same-named input of the next
+  const mem: ToolMemory = new Map();
+  const tried = new Map<string, ToolTried>();
+  let primed: Promise<void> | undefined;
+  const prime = (): Promise<void> =>
+    (primed ??= (async () => {
+      const client = d.toolClient();
+      const items = (d.seed?.()?.items ?? []).filter((i) => i.tool && i.kind === "read");
+      if (!client || items.length === 0) return;
+      const stop = Date.now() + (d.toolBudgetMs ?? 120_000);
+      const at = new Map<string, number>();
+      for (let round = 0; round < 3; round++) {
+        let any = false;
+        for (const it of items) {
+          if (Date.now() > stop) return;
+          const was = tried.get(it.name);
+          if (was && (was.way || !was.retry)) continue;
+          if (at.get(it.name) === mem.size) continue;
+          at.set(it.name, mem.size);
+          tried.set(it.name, await tryTool(client, it, mem).catch((e): ToolTried => ({ why: (e as Error)?.message ?? "the call failed" })));
+          any = true;
+        }
+        if (!any) break;
+      }
+    })());
+  objectives.tool = async (item) => {
+    const client = d.toolClient();
+    if (!client) return undefined;
+    if (item.kind === "read") {
+      await prime();
+      const done = tried.get(item.name);
+      if (done) return done;
+    }
+    return tryTool(client, item, mem);
+  };
+  const opsLoader = d.skillsDir ? learnedOpsFromSkills({ skillsDir: d.skillsDir, ...(d.egressFetch ? { egressFetch: d.egressFetch } : {}), ttlMs: 0 }) : undefined;
+  objectives.read = async (item) => {
+    const page = d.page;
+    if (!page) return undefined;
+    const paneUrl = `${new URL(d.app.origin).origin}/`;
+    await opsLoader?.refresh();
+    const storedOps = opsLoader?.ops(d.app.origin) ?? [];
+    const snap = d.live();
+    const liveOps = snap && snap.calls.length > 0
+      ? synthesizeOps({ app: d.app, session_id: d.sessionId, calls: snap.calls, steps: snap.steps, approvedOrigins: d.approvedOrigins?.() ?? [] }).candidates.map((c) => c.op as unknown as OpLike)
+      : [];
+    const allOps = [...storedOps, ...liveOps];
+    const needle = `${item.name} ${item.detail ?? ""} ${item.evidence ?? ""}`.toLowerCase();
+    const tokens = needle.split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+    const matched = allOps.find((op) => {
+      const hay = `${op.name} ${op.description ?? ""} ${op.request?.url ?? ""}`.toLowerCase();
+      return tokens.some((tok) => hay.includes(tok));
+    });
+    if (matched) {
+      const r = await callOp({ send: page.send as never, paneUrl, ...(d.egressFetch ? { egressFetch: d.egressFetch } : {}) }, matched, exampleArgs(matched as unknown as AppOp));
+      if (r.ok && r.data !== undefined) return { data: r.data };
+    }
+    // App's own safe read from seed evidence (same-origin GET path, no {{slots}})
+    const ev = item.evidence ?? "";
+    const m = /(?:GET\s+)?(\/[A-Za-z0-9_./-]+(?:\?[A-Za-z0-9_=&.-]+)?)/.exec(ev);
+    if (m?.[1] && !m[1].includes("{{")) {
+      const tempOp: OpLike = {
+        kind: "http",
+        name: item.name.replace(/[^a-z0-9_-]+/gi, "_").toLowerCase(),
+        description: item.detail ?? item.name,
+        auth: "pane-profile",
+        params: {},
+        request: { method: "GET", url: m[1] },
+        response: { format: "json" },
+        checks: [{ status: 200 }],
+      };
+      const r = await callOp({ send: page.send as never, paneUrl }, tempOp, {});
+      if (r.ok && r.data !== undefined) return { data: r.data };
+    }
+    return undefined;
+  };
 }
 
 /** R113k: what the agent is told when nobody answered an approval in 15 minutes (plain words; it is not a "no" from the owner). */
@@ -1004,66 +1192,23 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           ...(apiRes["saveFailed"] === true ? { saveFailed: true } : {}),
         };
       } else if (liveSnap && liveSnap.calls.length > 0) {
-        const egress = resolveEgressFetch(o.egressFetch);
-        const fallbackOps = new LearnOpsService({
-          paceMs: o.settleMs === 0 ? 0 : undefined,
-          ...(egress ? { egressFetch: egress } : {}),
-          now,
-          ports: {
-            page: (id) => (ctl.get(id)?.page as never) ?? null,
-            existing: async (name) => {
-              const dirPath = path.join(skillsRootDir(stateDir), name);
-              const files: Array<{ path: string; content: string }> = [];
-              try {
-                files.push({ path: SKILL_FILE, content: await fs.readFile(path.join(dirPath, SKILL_FILE), "utf8") });
-              } catch {
-                return null;
-              }
-              try {
-                for (const f of (await fs.readdir(path.join(dirPath, "ops"))).sort()) {
-                  if (f.endsWith(".json")) files.push({ path: `ops/${f}`, content: await fs.readFile(path.join(dirPath, "ops", f), "utf8") });
-                }
-              } catch {
-                // no ops yet
-              }
-              return { files };
-            },
-            propose:
-              o.propose ??
-              (async () => ({ ok: false, message: "this machine has no change check to send it to", via: "change_proposal" })),
-            audit: async (kind, payload) => {
-              await o.append([{ kind, payload, sensitivity: "internal" } as never]);
-            },
-          },
-        });
-        const rev = await fallbackOps.begin({
-          session_id: w.sessionId,
-          pane_id: w.paneId,
+        keptOps = await keepExploredReads({
+          sessionId: w.sessionId,
+          paneId: w.paneId,
           app: w.app,
-          reason: "kheira",
           calls: liveSnap.calls as unknown as SynthCall[],
           steps: liveSnap.steps.map((x): SynthStep => ({ index: x.index, kind: x.kind, at: x.at, ...(x.text !== undefined ? { text: x.text } : {}), ...(x.words !== undefined ? { words: x.words } : {}) })),
-          ...(approvedOrigins.length > 0 ? { approvedOrigins } : {}),
+          approvedOrigins,
+          page: (id) => (ctl.get(id)?.page as never) ?? null,
+          skillsDir: skillsRootDir(stateDir),
+          propose: o.propose ?? (async () => ({ ok: false, message: "this machine has no change check to send it to", via: "change_proposal" })),
+          audit: async (kind, payload) => {
+            await o.append([{ kind, payload, sensitivity: "internal" } as never]);
+          },
+          egressFetch: resolveEgressFetch(o.egressFetch),
+          now,
+          ...(o.settleMs === 0 ? { paceMs: 0 } : {}),
         });
-        const working = rev.ops.filter((op) => op.verify.state === "works");
-        let savedOk = false;
-        let savedMessage: string | undefined;
-        if (working.length > 0) {
-          for (const op of working) fallbackOps.decide(rev.id, op.id, { action: "keep" });
-          try {
-            savedMessage = (await fallbackOps.save(rev.id)).saved?.message;
-            savedOk = true;
-          } catch {
-            savedOk = false;
-          }
-        }
-        keptOps = {
-          kept: savedOk ? working.map((op) => ({ name: op.id, title: op.title, ...(op.control ? { control: op.control } : {}) })) : [],
-          review_id: rev.id,
-          total: rev.ops.length,
-          ...(savedMessage ? { savedMessage } : {}),
-          ...(working.length > 0 && !savedOk ? { saveFailed: true } : {}),
-        };
       }
     }
     const watch = { saved, steps, explore: w.explore, refused: w.refused };
@@ -1613,60 +1758,21 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         },
         drop: () => service.drop(w.sessionId),
       };
-      // R116: the app's own tool of a seed item: a read is called once (read-only, same site, no sign-in); a change is never called here
-      objectives.tool = async (item) => {
-        const client = toolClientFor(w.app.origin, w.paneId);
-        return client ? tryTool(client, item) : undefined;
-      };
-      // R115 review / R117: wire ObjectiveSurface.read to kept read ops (and the app's own safe reads)
-      const opsLoader = learnedOpsFromSkills({ skillsDir: skillsRootDir(stateDir), ...(resolveEgressFetch(o.egressFetch) ? { egressFetch: resolveEgressFetch(o.egressFetch) } : {}), ttlMs: 0 });
-      objectives.read = async (item) => {
-        const page = isExt ? undefined : ctl.get(w.paneId)?.page;
-        if (!page) return undefined;
-        const paneUrl = `${new URL(w.app.origin).origin}/`;
-        await opsLoader.refresh();
-        const storedOps = opsLoader.ops(w.app.origin);
-        const snap = api.snapshot(w.paneId);
-        const liveOps = snap && snap.calls.length > 0
-          ? synthesizeOps({
-              app: w.app,
-              session_id: w.sessionId,
-              calls: snap.calls as unknown as SynthCall[],
-              steps: snap.steps.map((x): SynthStep => ({ index: x.index, kind: x.kind, at: x.at, ...(x.text !== undefined ? { text: x.text } : {}), ...(x.words !== undefined ? { words: x.words } : {}) })),
-              approvedOrigins: [...(approvedOriginsByPane.get(w.paneId) ?? [])],
-            }).candidates.map((c) => c.op as unknown as OpLike)
-          : [];
-        const allOps = [...storedOps, ...liveOps];
-        const needle = `${item.name} ${item.detail ?? ""} ${item.evidence ?? ""}`.toLowerCase();
-        const tokens = needle.split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
-        const matched = allOps.find((op) => {
-          const hay = `${op.name} ${op.description ?? ""} ${op.request?.url ?? ""}`.toLowerCase();
-          return tokens.some((tok) => hay.includes(tok));
-        });
-        if (matched) {
-          const egress = resolveEgressFetch(o.egressFetch);
-          const r = await callOp({ send: page.send, paneUrl, ...(egress ? { egressFetch: egress } : {}) }, matched, exampleArgs(matched as unknown as AppOp));
-          if (r.ok && r.data !== undefined) return { data: r.data };
-        }
-        // App's own safe read from seed evidence (same-origin GET path, no {{slots}})
-        const ev = item.evidence ?? "";
-        const m = /(?:GET\s+)?(\/[A-Za-z0-9_./-]+(?:\?[A-Za-z0-9_=&.-]+)?)/.exec(ev);
-        if (m?.[1] && !m[1].includes("{{")) {
-          const tempOp: OpLike = {
-            kind: "http",
-            name: item.name.replace(/[^a-z0-9_-]+/gi, "_").toLowerCase(),
-            description: item.detail ?? item.name,
-            auth: "pane-profile",
-            params: {},
-            request: { method: "GET", url: m[1] },
-            response: { format: "json" },
-            checks: [{ status: 200 }],
-          };
-          const r = await callOp({ send: page.send, paneUrl }, tempOp, {});
-          if (r.ok && r.data !== undefined) return { data: r.data };
-        }
-        return undefined;
-      };
+      // R116 / R117: the app's own tools and kept reads, the same wiring the bench uses (wireExploreReach)
+      wireExploreReach(objectives, {
+        app: w.app,
+        sessionId: w.sessionId,
+        toolClient: () => toolClientFor(w.app.origin, w.paneId),
+        seed: () => seed,
+        page: isExt ? undefined : (ctl.get(w.paneId)?.page as { send: (m: string, p?: Record<string, unknown>) => Promise<unknown> } | undefined),
+        live: () => {
+          const snap = api.snapshot(w.paneId);
+          return snap ? { calls: snap.calls as unknown as SynthCall[], steps: snap.steps.map((x): SynthStep => ({ index: x.index, kind: x.kind, at: x.at, ...(x.text !== undefined ? { text: x.text } : {}), ...(x.words !== undefined ? { words: x.words } : {}) })) } : undefined;
+        },
+        approvedOrigins: () => [...(approvedOriginsByPane.get(w.paneId) ?? [])],
+        skillsDir: skillsRootDir(stateDir),
+        egressFetch: resolveEgressFetch(o.egressFetch),
+      });
       objectives.onVocab = (entries) => {
         try {
           vocabStore.merge(w.app.origin, w.app.name, entries);

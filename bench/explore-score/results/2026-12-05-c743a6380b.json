@@ -1,0 +1,1694 @@
+{
+ "covers": 15,
+ "of": 44,
+ "working": 10,
+ "duplicates": 4,
+ "duplicateExtras": 6,
+ "misfiled": 0,
+ "skills": 31,
+ "duplicateGroups": [
+  {
+   "ability": "C3",
+   "name": "Turn, tilt and orbit the camera",
+   "skills": [
+    "Change the map setting",
+    "Get recent launches"
+   ]
+  },
+  {
+   "ability": "C6",
+   "name": "Show live flights",
+   "skills": [
+    "Get aircraft info",
+    "Get aircraft track",
+    "Use DATA LAYERS",
+    "Use Voice control — activate to toggle voice; hold Space to speak"
+   ]
+  },
+  {
+   "ability": "C19",
+   "name": "Weather",
+   "skills": [
+    "Get cyclones",
+    "Get weather map"
+   ]
+  },
+  {
+   "ability": "C36",
+   "name": "Watch stories and saved scenes",
+   "skills": [
+    "Use SKIP · ESC",
+    "Use STORIES"
+   ]
+  }
+ ],
+ "misfiledSkills": [],
+ "unmatched": [
+  "Get traffic flow",
+  "Notify map event",
+  "Show in gods eye view",
+  "Use Add attachment",
+  "Use Data attribution",
+  "Use Language: English",
+  "Use Português (Brasil) PT",
+  "Use Project keys: POWER UP · 12 KEYS WAITING",
+  "Use UTILITIES",
+  "Use What's here? ANDERSON, UNITED STATES"
+ ],
+ "placements": [
+  {
+   "skill": "Change the map setting",
+   "ability": "C3",
+   "also": null,
+   "score": 1,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  },
+  {
+   "skill": "Find aircraft",
+   "ability": "C2",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 0
+  },
+  {
+   "skill": "Find cctv cameras",
+   "ability": "C20",
+   "also": null,
+   "score": 1,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Get aircraft info",
+   "ability": "C6",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 0
+  },
+  {
+   "skill": "Get aircraft track",
+   "ability": "C6",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 0
+  },
+  {
+   "skill": "Get cyclones",
+   "ability": "C19",
+   "also": null,
+   "score": 2,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 0
+  },
+  {
+   "skill": "Get earthquakes",
+   "ability": "C17",
+   "also": null,
+   "score": 2,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 0
+  },
+  {
+   "skill": "Get recent launches",
+   "ability": "C3",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 0
+  },
+  {
+   "skill": "Get traffic flow",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Get weather map",
+   "ability": "C19",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 0
+  },
+  {
+   "skill": "Next satellite pass",
+   "ability": "C15",
+   "also": null,
+   "score": 3,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Notify map event",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Open the Settings tab",
+   "ability": "C42",
+   "also": null,
+   "score": 1,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  },
+  {
+   "skill": "Show in gods eye view",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use Add attachment",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  },
+  {
+   "skill": "Use AUTHORING",
+   "ability": "C37",
+   "also": null,
+   "score": 2,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use CONTEXT",
+   "ability": "C29",
+   "also": null,
+   "score": 1,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use Data attribution",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use DATA LAYERS",
+   "ability": "C6",
+   "also": null,
+   "score": 2,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use Language: English",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use Open AI chat",
+   "ability": "C1",
+   "also": null,
+   "score": 3,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use Português (Brasil) PT",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  },
+  {
+   "skill": "Use Project keys: POWER UP · 12 KEYS WAITING",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use SKIP · ESC",
+   "ability": "C36",
+   "also": null,
+   "score": 3,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use STORIES",
+   "ability": "C36",
+   "also": null,
+   "score": 1,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  },
+  {
+   "skill": "Use STREET LEVEL",
+   "ability": "C27",
+   "also": null,
+   "score": 2,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use Turn on Live AIS Vessels here LAYER",
+   "ability": "C14",
+   "also": null,
+   "score": 2,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  },
+  {
+   "skill": "Use UTILITIES",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use VISUAL",
+   "ability": "C38",
+   "also": null,
+   "score": 1,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use Voice control — activate to toggle voice; hold Space to speak",
+   "ability": "C6",
+   "also": null,
+   "score": 1,
+   "working": true,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 1
+  },
+  {
+   "skill": "Use What's here? ANDERSON, UNITED STATES",
+   "ability": null,
+   "also": null,
+   "score": 0,
+   "working": false,
+   "misfiled": false,
+   "filedUnder": "God's Eye View",
+   "steps": 2
+  }
+ ],
+ "abilities": [
+  {
+   "id": "C1",
+   "name": "Go to a place",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Use Open AI chat"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C2",
+   "name": "Zoom in or out, back to the whole globe",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Find aircraft"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C3",
+   "name": "Turn, tilt and orbit the camera",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Change the map setting",
+    "Get recent launches"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C4",
+   "name": "Frame the aircraft, ships or satellites nearby",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C5",
+   "name": "Go back in time and replay",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C6",
+   "name": "Show live flights",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Get aircraft info",
+    "Get aircraft track",
+    "Use DATA LAYERS",
+    "Use Voice control — activate to toggle voice; hold Space to speak"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C7",
+   "name": "Show only some flights",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C8",
+   "name": "Find and follow one aircraft",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C9",
+   "name": "List and count aircraft in an area",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C10",
+   "name": "Aircraft details: type, registration, from and to",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C11",
+   "name": "An aircraft's recent path",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C12",
+   "name": "Ride in the cockpit",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C13",
+   "name": "Military flights and the military picture",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C14",
+   "name": "Live ships (AIS)",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Use Turn on Live AIS Vessels here LAYER"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C15",
+   "name": "Satellites",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Next satellite pass"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C16",
+   "name": "Space missions and launches",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C17",
+   "name": "Earthquakes in the last 24 hours",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Get earthquakes"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C18",
+   "name": "Wildfires and fire outlines",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C19",
+   "name": "Weather",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Get cyclones",
+    "Get weather map"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C20",
+   "name": "Public cameras (CCTV)",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Find cctv cameras"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C21",
+   "name": "Licence-plate reader camera locations",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C22",
+   "name": "Infrastructure: datacenters, dams, cables, bases",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C23",
+   "name": "City movement: buses, trains, bike share, traffic",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C24",
+   "name": "Radio: world internet radio, your own receiver",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C25",
+   "name": "Other layers",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C26",
+   "name": "Recent satellite pictures of an area",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C27",
+   "name": "Street-level photos",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Use STREET LEVEL"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C28",
+   "name": "Search places and kinds of places",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C29",
+   "name": "What is in view, or what is this",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Use CONTEXT"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C30",
+   "name": "Ask counting and ranking questions",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C31",
+   "name": "Nearby things around a selected item",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C32",
+   "name": "A short brief on an area",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C33",
+   "name": "Directions and routes",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C34",
+   "name": "Draw and mark on the map",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C35",
+   "name": "Bring in your own map files",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C36",
+   "name": "Watch stories and saved scenes",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Use SKIP · ESC",
+    "Use STORIES"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C37",
+   "name": "Make scenes and stories",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Use AUTHORING"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C38",
+   "name": "Visual style and overlays",
+   "covered": true,
+   "working": true,
+   "skills": [
+    "Use VISUAL"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C39",
+   "name": "Map source",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C40",
+   "name": "Data Library: add more sources",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C41",
+   "name": "Share or open an exact view",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C42",
+   "name": "Talk or type to the app's own agent",
+   "covered": true,
+   "working": false,
+   "skills": [
+    "Open the Settings tab"
+   ],
+   "alsoSkills": []
+  },
+  {
+   "id": "C43",
+   "name": "Outside-agent tools (MCP)",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  },
+  {
+   "id": "C44",
+   "name": "First launch and settings",
+   "covered": false,
+   "working": false,
+   "skills": [],
+   "alsoSkills": []
+  }
+ ],
+ "missed": [
+  "C4",
+  "C5",
+  "C7",
+  "C8",
+  "C9",
+  "C10",
+  "C11",
+  "C12",
+  "C13",
+  "C16",
+  "C18",
+  "C21",
+  "C22",
+  "C23",
+  "C24",
+  "C25",
+  "C26",
+  "C28",
+  "C30",
+  "C31",
+  "C32",
+  "C33",
+  "C34",
+  "C35",
+  "C39",
+  "C40",
+  "C41",
+  "C43",
+  "C44"
+ ],
+ "line": "covers 15 of 44, 10 working, 4 duplicates, 0 misfiled",
+ "via": {
+  "tool": 7,
+  "read": 12,
+  "screen": 23,
+  "toolSkills": [
+   "Find aircraft",
+   "Get aircraft info",
+   "Get aircraft track",
+   "Get cyclones",
+   "Get earthquakes",
+   "Get recent launches",
+   "Get weather map"
+  ],
+  "readSkills": [
+   "Get traffic flow",
+   "List cesium assets",
+   "List cesium assets",
+   "List sky bright stars",
+   "Get local receivers aircraft",
+   "Get hud summary status",
+   "List library catalog",
+   "List setup status",
+   "List fleet types",
+   "Get fleet catalog",
+   "Get adsbdb type (type)",
+   "List military"
+  ],
+  "keptReads": 11
+ },
+ "run": {
+  "url": "http://127.0.0.1:42003/",
+  "minutes": 15,
+  "commit": "c743a6380b",
+  "label": "",
+  "seedItems": 109,
+  "saved": 31,
+  "updatedSkills": 1,
+  "skipped": 264,
+  "settingsChanged": [
+   "local storage: godsEyeView.v6.panelCollapsed.pp-toggles",
+   "local storage: gev:layer-state:v2",
+   "local storage: godsEyeView.v6.panelCollapsed.scene-panel",
+   "local storage: godsEyeView.v6.panelCollapsed.street-level-panel",
+   "local storage: gev-realtime-errors",
+   "local storage: godsEyeView.v6.panelCollapsed.cctv-panel",
+   "local storage: gev:locale:v1",
+   "local storage: godsEyeView.v6.panelCollapsed.global-context-panel",
+   "local storage: gevStoriesPopSeen",
+   "local storage: godsEyeView.v6.panelCollapsed.utilities-panel",
+   "local storage: godsEyeView.v6.panelCollapsed.data-panel",
+   "session storage: gev:first-run-mission-session:v1"
+  ],
+  "refusedActs": 29,
+  "timeUp": true,
+  "message": "I saved 31 skills: Get earthquakes, Get recent launches, Find aircraft, Get aircraft track, Get aircraft info, Next satellite pass, Find cctv cameras, Get traffic flow, Get weather map, Get cyclones, Show in gods eye view, Notify map event, Change the map setting, Use Project keys: POWER UP · 12 KEYS WAITING, Use Voice control — activate to toggle voice; hold Space to speak, Use Open AI chat, Use SKIP · ESC, Use Language: English, Use STORIES, Use Data attribution, Use DATA LAYERS, Use UTILITIES, Use AUTHORING, Use VISUAL, Use CONTEXT, Use STREET LEVEL, Use What's here? ANDERSON, UNITED STATES, Use Turn on Live AIS Vessels here LAYER, Open the Settings tab, Use Add attachment, Use Português (Brasil) PT. I updated one skill I already had (same objective, so no copy): Use STORIES. 7 skills use the app's own tools, not clicks: Get earthquakes (\"get_earthquakes\" (read): only looks, so it runs without asking); Get recent launches (\"get_recent_launches\" (read): only looks, so it runs without asking); Find aircraft (\"find_aircraft\" (read): only looks, so it runs without asking); Get aircraft track (\"get_aircraft_track\" (read): only looks, so it runs without asking); Get aircraft info (\"get_aircraft_info\" (read): only looks, so it runs without asking); Get weather map (\"get_weather_map\" (read): only looks, so it runs without asking); Get cyclones (\"get_cyclones\" (read): only looks, so it runs without asking). The time was up before 109 features: Satellites: OFF, Live Flights: OFF, Military Flights: OFF, Local ADS-B: OFF, Live Vessels: OFF, Street Traffic: OFF, Transit: OFF, Rail: OFF, Bike Share: OFF, Jump to Movement, Jump to Cameras, Jump to Infrastructure, Jump to Events, Jump to Wildlife, Jump to Weather, Jump to Audio, BROWSE DATA LIBRARY, Collapse UTILITIES, Directions: OFF, OSM Places: OFF, Draw, Import, Scene, NEW SCENE, + CAPTURE SHOT, UPDATE SHOT, PLAY, STOP, Collapse AUTHORING, Wildfires, Storms, Maritime, Conflict, Climate, Global Incident Context, Move up, Move down, DEL, Nepal-Focused Globe Rotation, Bhote Koshi Regional Approach, Bhote Koshi Nearby Cities, Bhote Koshi Incident Corridor, Collapse VISUAL, ◎ HUD, Detection overlay: dense, Normal 1, CRT 2, NVG 3, FLIR 4, Anime 5, Noir 6, HUD layout, Sonar contact scanner, Bing Aerial unavailable: Needs CESIUM_ION_TOKEN — add it in Provider Settings, Bing Labels unavailable: Needs CESIUM_ION_TOKEN — add it in Provider Settings, Esri Satellite, OSM, Search in Context, Expand Context to a full-height column, Collapse CONTEXT, CONTACTS, Expand Radio section, Off LIVE FLIGHTS, Off LIVE AIS VESSELS, Off SATELLITES, Off EARTHQUAKES (24H), OFF, Collapse STREET LEVEL, MAPILLARY, KARTAVIEW, PANORAMAX, 360°, FLAT, ✈ 3D, Back to voice, AI Provider, Voice inactivity timeout, STD, Show Voice Preview, Attach a file, Attach a map layer, Attach layer, Limpar camadas de dados selecionadas, Copiar link de compartilhamento, Inclinar o mapa para uma vista oblíqua, Orientar o mapa com o norte para cima. Orientação atual: 0 graus, Voltar à vista do globo completo, Chaves do projeto: ATIVAR · 12 CHAVES PENDENTES, Voltar ao vivo na vista inicial, Busque lugares, camadas e elementos no mapa ou pergunte ao GEV, Controle por voz — ative para ligar ou desligar a voz; segure Space para falar, Abrir chat de IA, Mover os painéis sobre a barra, até a borda, Recolher VISUAL, Sobreposição de detecção: dense, Idioma: Português (Brasil), HISTÓRIAS, Atribuição de dados, CAMADAS DE DADOS, UTILITÁRIOS, CRIAÇÃO, Layout do HUD, Scanner de contatos do sonar, CONTEXTO, NÍVEL DA RUA, Recolher CCTV, CCTV DESLIG., MAIS PRÓX., ANT.. I skipped Get active fires (I found no control on the screen that reaches it, and no way to ask the app for it directly), Aircraft in area (I found no control on the screen that reaches it, and no way to ask the app for it directly), Vessels in area (I found no control on the screen that reaches it, and no way to ask the app for it directly), Find vessel (I found no control on the screen that reaches it, and no way to ask the app for it directly), Get vessel track (I found no control on the screen that reaches it, and no way to ask the app for it directly), Satellites overhead (I found no control on the screen that reaches it, and no way to ask the app for it directly), Get cctv snapshot (pressing it changed nothing I could record), Find alpr cameras (I could not find it again on the page after opening CCTV), Get recent imagery (pressing it changed nothing I could record), Find submarine cables (I found no control on the screen that reaches it, and no way to ask the app for it directly), Find infrastructure (I found no control on the screen that reaches it, and no way to ask the app for it directly), Get bhote koshi flood (pressing it changed nothing I could record), Get fire perimeters (pressing it changed nothing I could record), Get terrain height (I called it read-only and nothing came back), Find military installations (I found no control on the screen that reaches it, and no way to ask the app for it directly), Get map features (pressing it changed nothing I could record), Situation brief (I found no control on the screen that reaches it, and no way to ask the app for it directly), Military awareness (I found no control on the screen that reaches it, and no way to ask the app for it directly), Panel request (pressing it changed nothing I could confirm on the page), Writer (\"Writer\" is too vague to be an objective: say what it does), Buffer writer (it would change something, so it needs your approval, and I found no safe control on the screen for it), Reader (\"Reader\" is too vague to be an objective: say what it does), Buffer reader (it would change something, so it needs your approval, and I found no safe control on the screen for it), Configure (\"Configure\" is too vague to be an objective: say what it does), Get diagnostics (I found no control on the screen that reaches it, and no way to ask the app for it directly), Annotate (\"Annotate\" is too vague to be an objective: say what it does), Clear (\"Clear\" is too vague to be an objective: say what it does), Remove (\"Remove\" is too vague to be an objective: say what it does), Set hidden (it would change something, so it needs your approval, and I found no safe control on the screen for it), Restyle (\"Restyle\" is too vague to be an objective: say what it does), Frame (\"Frame\" is too vague to be an objective: say what it does), On change (\"On change\" is too vague to be an objective: say what it does), Destroy (\"Destroy\" is too vague to be an objective: say what it does), Fade out all (it would change something, so it needs your approval, and I found no safe control on the screen for it), Count (\"Count\" is too vague to be an objective: say what it does), Generation (\"Generation\" is too vague to be an objective: say what it does), List (\"List\" is too vague to be an objective: say what it does), On outline event (it would change something, so it needs your approval, and I found no safe control on the screen for it), Demo (\"Demo\" is too vague to be an objective: say what it does), Tour (\"Tour\" is too vague to be an objective: say what it does), Set active (I could not open NEXT again to reach it (\"NEXT\" matches 2 elements: e306 button \"NEXT\"; e292 button \"NEXT\". Click one by ref.)), Set shape (it would change something, so it needs your approval, and I found no safe control on the screen for it), Marks (\"Marks\" is too vague to be an objective: say what it does), Set color (it would change something, so it needs your approval, and I found no safe control on the screen for it), Fly to mark (it would change something, so it needs your approval, and I found no safe control on the screen for it), Run mark action (it would change something, so it needs your approval, and I found no safe control on the screen for it), Add vertex (it would change something, so it needs your approval, and I found no safe control on the screen for it), Finish (\"Finish\" is too vague to be an objective: say what it does), Cancel (\"Cancel\" is too vague to be an objective: say what it does), Clear all (it would change something, so it needs your approval, and I found no safe control on the screen for it), Diagnostics (\"Diagnostics\" is too vague to be an objective: say what it does), When settled (it would change something, so it needs your approval, and I found no safe control on the screen for it), Import files (it would change something, so it needs your approval, and I found no safe control on the screen for it), Set visible (it would change something, so it needs your approval, and I found no safe control on the screen for it), Fly to (\"Fly to\" is too vague to be an objective: say what it does), Drawn (\"Drawn\" is too vague to be an objective: say what it does), Build share link (Irreversible action requires approval, but no approval handler is configured.), Get render governor diagnostics (I found no control on the screen that reaches it, and no way to ask the app for it directly), Request render (it would change something, so it needs your approval, and I found no safe control on the screen for it), Runner (\"Runner\" is too vague to be an objective: say what it does), Start (\"Start\" is too vague to be an objective: say what it does), Stop (\"Stop\" is too vague to be an objective: say what it does), Is active (I found no control on the screen that reaches it, and no way to ask the app for it directly), Send text command (it would change something, so it needs your approval, and I found no safe control on the screen for it), Send text (it would change something, so it needs your approval, and I found no safe control on the screen for it), Change the v setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the lat setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the lon setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the alt setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the heading setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the pitch setting (I could not find it again on the page after opening CCTV), Change the roll setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the style setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the bloom setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the sharpen setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the bi setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the bv setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the si setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the hud setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the hv setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the dm setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the dd setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the da setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the kf setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the ko setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the cr setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the sc setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the scf setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the l setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the lo setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the ui setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Change the direct setting (I found no control on the screen that reaches it, and no way to ask the app for it directly), Remembered setting \"godsEyeView.sceneProject.v2\" (it is a setting the page remembers, not an ability on its own), Remembered setting \"godsEyeView.sceneProject.checkpoint.v1\" (it is a setting the page remembers, not an ability on its own), Remembered setting \"godsEyeView.v8.layoutResetNotified\" (it is a setting the page remembers, not an ability on its own), Remembered setting \"gev:library:v1\" (it is a setting the page remembers, not an ability on its own), Reset to full globe view (Irreversible action requires approval, but no approval handler is configured.), Back to live at the starting view (pressing it changed nothing I could confirm on the page), Don't show this again (I could not find it again on the page), BACK (I could not open NEXT again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), SPACE MISSIONS Launches, spacecraft and orbital context (I could not open NEXT again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), EXPLORE MANUALLY Begin with a clean globe (I could not open NEXT again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Collapse CCTV (pressing it changed nothing I could confirm on the page), NEAREST (Target e1396 is disabled.), PREV (I could not find it again on the page after opening CCTV), FOCUS (Target e1516 is disabled.), COVERAGE ON (I could not find it again on the page after opening CCTV), AUTO HOP OFF (Target e1634 is disabled.), PROJECTION ON (I could not find it again on the page after opening CCTV), ADJUST (Target e1752 is disabled.), HDG -- (I could not find it again on the page after opening CCTV), FOV -- (Target e1871 is disabled.), RANGE -- (I could not find it again on the page after opening CCTV), HGT -- (Target e1989 is disabled.), ΔN -- (I could not find it again on the page after opening CCTV), ΔE -- (Target e2107 is disabled.), Turn on Live Flights here LAYER (pressing it changed nothing I could confirm on the page), USE CHATGPT OAUTH (pressing it changed nothing I could confirm on the page), Close voice panel (pressing it changed nothing I could confirm on the page), DISMISS (pressing it changed nothing I could confirm on the page), Fly to Tokyo (\"Fly to Tokyo\" matches 2 elements: e2854 button \"Fly to Tokyo\"; e2862 button \"Fly to Tokyo\". Click one by ref.), Show live flights (\"Show live flights\" matches 2 elements: e2925 button \"Show live flights\"; e2933 button \"Show live flights\". Click one by ref.), Reset to globe view (Irreversible action requires approval, but no approval handler is configured.), Close chat (pressing it changed nothing I could confirm on the page), BROWSE STORIES (I could not open SKIP · ESC again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), NOT NOW (I could not open SKIP · ESC again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Search languages (pressing it changed nothing I could confirm on the page), Svenska SV (I could not open Language: English again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Русский RU (I could not open Language: English again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Українська UK (I could not open Language: English again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Share (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), BACK TO GEV (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Back to the globe (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), GLOBE (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Preview Nepal Flood Incident (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Preview Global Flights Radar (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Sort stories (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Filters (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), STORY 5:19 Play Nepal Flood Incident Nepal Flood Incident GEV · GEV scene (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), All (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Floods (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Earthquakes (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Flights (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Space (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Infrastructure (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Play Nepal Flood Incident (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Play Global Flights Radar (I could not open STORIES again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Close data attribution (I could not open Data attribution again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Search layers (I could not open DATA LAYERS again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Filter layers (I could not open DATA LAYERS again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), Collapse DATA LAYERS (I could not open DATA LAYERS again to reach it (I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first)), the layout choices (Dock to the right) (they change how the whole app looks or reads and I could not tell how to put it back, so I did not press them), the panel size choices (Minimize panel) (they change how the whole app looks or reads and I could not tell how to put it back, so I did not press them), the languages (English EN, Deutsch DE, Español ES, ...) (they change how the whole app looks or reads and I could not tell how to put it back, so I did not press them), the app's start view (at the end it no longer shows Copy share link, Tilt map to oblique view, Reset to full globe view, NEXT, Back to live at the starting view, ...: something I pressed may have changed the app (for example its language or layout); please check it). Ask me to explore again to cover them.",
+  "coverage": [
+   {
+    "name": "Get earthquakes",
+    "skillName": "Get earthquakes",
+    "kind": "read",
+    "status": "covered",
+    "via": "tool"
+   },
+   {
+    "name": "Get recent launches",
+    "skillName": "Get recent launches",
+    "kind": "read",
+    "status": "covered",
+    "via": "tool"
+   },
+   {
+    "name": "Find aircraft",
+    "skillName": "Find aircraft",
+    "kind": "read",
+    "status": "covered",
+    "via": "tool"
+   },
+   {
+    "name": "Get aircraft track",
+    "skillName": "Get aircraft track",
+    "kind": "read",
+    "status": "covered",
+    "via": "tool"
+   },
+   {
+    "name": "Get aircraft info",
+    "skillName": "Get aircraft info",
+    "kind": "read",
+    "status": "covered",
+    "via": "tool"
+   },
+   {
+    "name": "Next satellite pass",
+    "skillName": "Next satellite pass",
+    "kind": "read",
+    "status": "covered",
+    "via": "screen"
+   },
+   {
+    "name": "Find cctv cameras",
+    "skillName": "Find cctv cameras",
+    "kind": "read",
+    "status": "covered",
+    "via": "screen"
+   },
+   {
+    "name": "Get traffic flow",
+    "skillName": "Get traffic flow",
+    "kind": "read",
+    "status": "covered",
+    "via": "read"
+   },
+   {
+    "name": "Get weather map",
+    "skillName": "Get weather map",
+    "kind": "read",
+    "status": "covered",
+    "via": "tool"
+   },
+   {
+    "name": "Get cyclones",
+    "skillName": "Get cyclones",
+    "kind": "read",
+    "status": "covered",
+    "via": "tool"
+   },
+   {
+    "name": "Show in gods eye view",
+    "skillName": "Show in gods eye view",
+    "kind": "read",
+    "status": "covered",
+    "via": "screen"
+   },
+   {
+    "name": "The \"map\" setting in the address",
+    "skillName": "Change the map setting",
+    "kind": "read",
+    "status": "covered",
+    "via": "screen"
+   },
+   {
+    "name": "Notify map event",
+    "skillName": "Notify map event",
+    "kind": "change",
+    "status": "covered",
+    "via": "screen"
+   },
+   {
+    "name": "Get active fires",
+    "skillName": "Get active fires",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Aircraft in area",
+    "skillName": "Aircraft in area",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Vessels in area",
+    "skillName": "Vessels in area",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Find vessel",
+    "skillName": "Find vessel",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Get vessel track",
+    "skillName": "Get vessel track",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Satellites overhead",
+    "skillName": "Satellites overhead",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Get cctv snapshot",
+    "skillName": "Get cctv snapshot",
+    "kind": "read",
+    "status": "failed",
+    "why": "pressing it changed nothing I could record"
+   },
+   {
+    "name": "Find alpr cameras",
+    "skillName": "Find alpr cameras",
+    "kind": "read",
+    "status": "failed",
+    "why": "I could not find it again on the page after opening CCTV"
+   },
+   {
+    "name": "Get recent imagery",
+    "skillName": "Get recent imagery",
+    "kind": "read",
+    "status": "failed",
+    "why": "pressing it changed nothing I could record"
+   },
+   {
+    "name": "Find submarine cables",
+    "skillName": "Find submarine cables",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Find infrastructure",
+    "skillName": "Find infrastructure",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Get bhote koshi flood",
+    "skillName": "Get bhote koshi flood",
+    "kind": "read",
+    "status": "failed",
+    "why": "pressing it changed nothing I could record"
+   },
+   {
+    "name": "Get fire perimeters",
+    "skillName": "Get fire perimeters",
+    "kind": "read",
+    "status": "failed",
+    "why": "pressing it changed nothing I could record"
+   },
+   {
+    "name": "Get terrain height",
+    "skillName": "Get terrain height",
+    "kind": "read",
+    "status": "failed",
+    "why": "I called it read-only and nothing came back"
+   },
+   {
+    "name": "Find military installations",
+    "skillName": "Find military installations",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Get map features",
+    "skillName": "Get map features",
+    "kind": "read",
+    "status": "failed",
+    "why": "pressing it changed nothing I could record"
+   },
+   {
+    "name": "Situation brief",
+    "skillName": "Situation brief",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Military awareness",
+    "skillName": "Military awareness",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Panel request",
+    "skillName": "Panel request",
+    "kind": "read",
+    "status": "failed",
+    "why": "pressing it changed nothing I could confirm on the page"
+   },
+   {
+    "name": "Get diagnostics",
+    "skillName": "Get diagnostics",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Count",
+    "skillName": "Count",
+    "kind": "read",
+    "status": "failed",
+    "why": "\"Count\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "List",
+    "skillName": "List",
+    "kind": "read",
+    "status": "failed",
+    "why": "\"List\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Get render governor diagnostics",
+    "skillName": "Get render governor diagnostics",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Is active",
+    "skillName": "Is active",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"v\" setting in the address",
+    "skillName": "Change the v setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"lat\" setting in the address",
+    "skillName": "Change the lat setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"lon\" setting in the address",
+    "skillName": "Change the lon setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"alt\" setting in the address",
+    "skillName": "Change the alt setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"heading\" setting in the address",
+    "skillName": "Change the heading setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"pitch\" setting in the address",
+    "skillName": "Change the pitch setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I could not find it again on the page after opening CCTV"
+   },
+   {
+    "name": "The \"roll\" setting in the address",
+    "skillName": "Change the roll setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"style\" setting in the address",
+    "skillName": "Change the style setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"bloom\" setting in the address",
+    "skillName": "Change the bloom setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"sharpen\" setting in the address",
+    "skillName": "Change the sharpen setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"bi\" setting in the address",
+    "skillName": "Change the bi setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"bv\" setting in the address",
+    "skillName": "Change the bv setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"si\" setting in the address",
+    "skillName": "Change the si setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"hud\" setting in the address",
+    "skillName": "Change the hud setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"hv\" setting in the address",
+    "skillName": "Change the hv setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"dm\" setting in the address",
+    "skillName": "Change the dm setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"dd\" setting in the address",
+    "skillName": "Change the dd setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"da\" setting in the address",
+    "skillName": "Change the da setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"kf\" setting in the address",
+    "skillName": "Change the kf setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"ko\" setting in the address",
+    "skillName": "Change the ko setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"cr\" setting in the address",
+    "skillName": "Change the cr setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"sc\" setting in the address",
+    "skillName": "Change the sc setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"scf\" setting in the address",
+    "skillName": "Change the scf setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"l\" setting in the address",
+    "skillName": "Change the l setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"lo\" setting in the address",
+    "skillName": "Change the lo setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"ui\" setting in the address",
+    "skillName": "Change the ui setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "The \"direct\" setting in the address",
+    "skillName": "Change the direct setting",
+    "kind": "read",
+    "status": "failed",
+    "why": "I found no control on the screen that reaches it, and no way to ask the app for it directly"
+   },
+   {
+    "name": "Writer",
+    "skillName": "Writer",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Writer\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Reader",
+    "skillName": "Reader",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Reader\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Configure",
+    "skillName": "Configure",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Configure\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Annotate",
+    "skillName": "Annotate",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Annotate\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Clear",
+    "skillName": "Clear",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Clear\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Remove",
+    "skillName": "Remove",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Remove\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Restyle",
+    "skillName": "Restyle",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Restyle\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Frame",
+    "skillName": "Frame",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Frame\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "On change",
+    "skillName": "On change",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"On change\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Destroy",
+    "skillName": "Destroy",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Destroy\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Generation",
+    "skillName": "Generation",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Generation\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Demo",
+    "skillName": "Demo",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Demo\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Tour",
+    "skillName": "Tour",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Tour\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Set active",
+    "skillName": "Set active",
+    "kind": "change",
+    "status": "failed",
+    "why": "I could not open NEXT again to reach it (\"NEXT\" matches 2 elements: e306 button \"NEXT\"; e292 button \"NEXT\". Click one by ref.)"
+   },
+   {
+    "name": "Marks",
+    "skillName": "Marks",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Marks\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Finish",
+    "skillName": "Finish",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Finish\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Cancel",
+    "skillName": "Cancel",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Cancel\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Diagnostics",
+    "skillName": "Diagnostics",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Diagnostics\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Fly to",
+    "skillName": "Fly to",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Fly to\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Drawn",
+    "skillName": "Drawn",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Drawn\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Build share link",
+    "skillName": "Build share link",
+    "kind": "change",
+    "status": "failed",
+    "why": "Irreversible action requires approval, but no approval handler is configured."
+   },
+   {
+    "name": "Runner",
+    "skillName": "Runner",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Runner\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Start",
+    "skillName": "Start",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Start\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Stop",
+    "skillName": "Stop",
+    "kind": "change",
+    "status": "failed",
+    "why": "\"Stop\" is too vague to be an objective: say what it does"
+   },
+   {
+    "name": "Buffer writer",
+    "skillName": "Buffer writer",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Buffer reader",
+    "skillName": "Buffer reader",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Set hidden",
+    "skillName": "Set hidden",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Fade out all",
+    "skillName": "Fade out all",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "On outline event",
+    "skillName": "On outline event",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Set shape",
+    "skillName": "Set shape",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Set color",
+    "skillName": "Set color",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Fly to mark",
+    "skillName": "Fly to mark",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Run mark action",
+    "skillName": "Run mark action",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Add vertex",
+    "skillName": "Add vertex",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Clear all",
+    "skillName": "Clear all",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "When settled",
+    "skillName": "When settled",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Import files",
+    "skillName": "Import files",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Set visible",
+    "skillName": "Set visible",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Request render",
+    "skillName": "Request render",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Send text command",
+    "skillName": "Send text command",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Send text",
+    "skillName": "Send text",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "refused by the guard",
+    "why": "it would change something, so it needs your approval, and I found no safe control on the screen for it"
+   },
+   {
+    "name": "Remembered setting \"godsEyeView.sceneProject.v2\"",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "it is a setting the page remembers, not an ability on its own",
+    "why": "it is a setting the page remembers, not an ability on its own"
+   },
+   {
+    "name": "Remembered setting \"godsEyeView.sceneProject.checkpoint.v1\"",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "it is a setting the page remembers, not an ability on its own",
+    "why": "it is a setting the page remembers, not an ability on its own"
+   },
+   {
+    "name": "Remembered setting \"godsEyeView.v8.layoutResetNotified\"",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "it is a setting the page remembers, not an ability on its own",
+    "why": "it is a setting the page remembers, not an ability on its own"
+   },
+   {
+    "name": "Remembered setting \"gev:library:v1\"",
+    "kind": "change",
+    "status": "not_reached",
+    "notReached": "it is a setting the page remembers, not an ability on its own",
+    "why": "it is a setting the page remembers, not an ability on its own"
+   }
+  ],
+  "toolCalls": [
+   "get_earthquakes: answered",
+   "get_active_fires: the tool reported an error (The tool failed; try again later)",
+   "get_recent_launches: answered",
+   "aircraft_in_area: the tool reported an error (The tool failed; try again later)",
+   "find_aircraft: the tool reported an error (Give exactly one of callsign, icao24 or registration)",
+   "find_aircraft: answered",
+   "get_aircraft_track: answered",
+   "get_aircraft_info: the tool reported an error (Give icao24, callsign or both)",
+   "get_aircraft_info: answered",
+   "vessels_in_area: the tool reported an error (The tool failed; try again later)",
+   "find_vessel: the tool reported an error (Give exactly one of mmsi, imo or name)",
+   "find_vessel: the tool reported an error (The tool failed; try again later)",
+   "get_vessel_track: the tool reported an error (Give exactly one of id or mmsi)",
+   "get_vessel_track: the tool reported an error (The tool failed; try again later)",
+   "next_satellite_pass: the tool reported an error (The tool failed; try again later)",
+   "satellites_overhead: the tool reported an error (The tool failed; try again later)",
+   "find_cctv_cameras: the tool reported an error (The tool failed; try again later)",
+   "find_alpr_cameras: the tool reported an error (The tool failed; try again later)",
+   "get_traffic_flow: the tool reported an error (The tool failed; try again later)",
+   "get_weather_map: answered",
+   "get_recent_imagery: the tool reported an error (The tool failed; try again later)",
+   "find_submarine_cables: the tool reported an error (Give an area, a name or both)",
+   "find_submarine_cables: the tool reported an error (The tool failed; try again later)",
+   "find_infrastructure: the tool reported an error (The tool failed; try again later)",
+   "get_bhote_koshi_flood: answered",
+   "get_cyclones: answered",
+   "get_fire_perimeters: the tool reported an error (The tool failed; try again later)",
+   "find_military_installations: the tool reported an error (The tool failed; try again later)",
+   "get_map_features: the tool reported an error (The tool failed; try again later)",
+   "situation_brief: the tool reported an error (The tool failed; try again later)",
+   "military_awareness: the tool reported an error (The tool failed; try again later)",
+   "show_in_gods_eye_view: the tool reported an error (Give a view, an area, or a camera with lat and lon)",
+   "show_in_gods_eye_view: the tool reported an error (The tool failed; try again later)",
+   "panel_request: the tool reported an error (Only the God's Eye View panel may make this request)"
+  ],
+  "dataCallsSeen": 400,
+  "keptReads": {
+   "kept": [
+    "list-cesium-assets",
+    "list-cesium-assets-2",
+    "list-sky-bright-stars",
+    "get-local-receivers-aircraft",
+    "get-hud-summary-status",
+    "list-library-catalog",
+    "list-setup-status",
+    "list-fleet-types",
+    "get-fleet-catalog",
+    "get-adsbdb-type",
+    "list-military"
+   ],
+   "total": 14,
+   "saveFailed": false
+  },
+  "coverageVia": {
+   "tool": 7,
+   "screen": 5,
+   "read": 1,
+   "failed": 75,
+   "not_reached": 21
+  },
+  "notWired": [
+   "the agent's free-roam turn"
+  ]
+ }
+}

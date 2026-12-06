@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { agentEvents, FeatureList, type ExploreView } from "./explore.ts";
 import { LearnService } from "./index.ts";
 import { MemStore } from "./fixture.test-util.ts";
-import { checkWords, deriveCheck, evaluateCheck, exploreObjectives, sameObjective, vagueTitle, type DoneCheck, type ObjectiveSurface } from "./objective.ts";
+import { checkWords, dataFields, deriveCheck, evaluateCheck, exploreObjectives, sameObjective, vagueTitle, type DoneCheck, type ObjectiveSurface } from "./objective.ts";
 import type { SeedItem, SeedList } from "./seed.ts";
 import type { ExecAction, ExecResult, LearnPanePort, PaneRef, PaneView } from "./types.ts";
 
@@ -215,6 +215,13 @@ test("R115: a read through a tool gives a data done-check (the fields that came 
 });
 
 // ---- the pieces ------------------------------------------------------------------------------------------------------------------
+
+test("D108h: a list with no records is passed over for the first list of records, else the answer's own keys", () => {
+  assert.deepEqual(dataFields({ view: null, aircraft: [], unavailable_feeds: ["military"], stale_feeds: [], feeds: [{ feed: "civil", freshness: "live" }] }), ["feed", "freshness"]);
+  assert.deepEqual(dataFields({ summary: "none", unavailable_feeds: ["military"], aircraft: [] }), ["summary", "unavailable_feeds", "aircraft"]);
+  assert.deepEqual(dataFields(["military"]), []);
+  assert.deepEqual(dataFields("military"), []);
+});
 
 test("R115: vague and panel-name titles are refused; plain objectives pass", () => {
   for (const bad of ["Look around", "Explore", "Settings", "Settings panel", "Layers tab", "Click button", "Use app", "Do something", "Misc stuff", ""]) assert.ok(vagueTitle(bad), `"${bad}" is refused`);

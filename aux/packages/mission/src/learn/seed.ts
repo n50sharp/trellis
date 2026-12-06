@@ -31,7 +31,23 @@ export interface SeedTool {
   /** The tool's name (an api read: its path). */
   name: string;
   /** Its inputs: the name, whether it is required, and an example the app's own description gave (default, example, one fixed choice). */
-  params: Array<{ name: string; required: boolean; example?: string | number | boolean }>;
+  params: SeedParam[];
+}
+
+/** D108h: one input of a tool. Names, types and example values only (never a sign-in value): enough to pick a safe value for a look-up. */
+export interface SeedParam {
+  name: string;
+  required: boolean;
+  example?: string | number | boolean;
+  type?: "string" | "number" | "integer" | "boolean" | "object" | "array";
+  /** The first of the values the app lists to choose from. */
+  choice?: string | number | boolean;
+  /** A value the app's own words gave as an instance ("such as \"Taiwan\""). */
+  hint?: string | number | boolean;
+  min?: number;
+  max?: number;
+  /** An object input's own inputs (one level). */
+  parts?: SeedParam[];
 }
 
 export interface SeedItem {
@@ -134,7 +150,7 @@ export function kindOfName(name: string, hint?: { readOnly?: boolean; destructiv
 }
 
 /** Names that look like passwords, tokens or keys: never listed. */
-const PRIVATE_NAME = /(pass(word|wd|code)?|secret|token|api[_-]?key|apikey|auth|session|cookie|csrf|xsrf|jwt|credential|otp|bearer|private[_-]?key)/i;
+const PRIVATE_NAME = /(pass(word|wd|code|phrase)|^pass$|secret|token|api[_-]?key|apikey|auth|session|cookie|csrf|xsrf|jwt|credential|otp|bearer|private[_-]?key)/i;
 const isPrivate = (name: string): boolean => PRIVATE_NAME.test(name);
 
 const clip = (s: string, n: number): string => {
@@ -153,21 +169,51 @@ export interface ToolEntry {
   params?: SeedTool["params"];
 }
 
-/** The inputs of a tool from its JSON schema: names, required, and an example only when the schema itself gives one. Names that look private are dropped with their value. */
-function schemaParams(schema: unknown): SeedTool["params"] {
+/** The inputs of a tool from its JSON schema: names, required, an example only when the schema itself gives one, and what a safe look-up value can be built from (D108h). Names that look private are dropped with their value. */
+function schemaParams(schema: unknown, depth = 0): SeedTool["params"] {
   const rec = asRecord(schema);
   const props = asRecord(rec?.["properties"]);
   if (!props) return [];
   const req = new Set(Array.isArray(rec?.["required"]) ? (rec!["required"] as unknown[]).filter((x): x is string => typeof x === "string") : []);
   const out: SeedTool["params"] = [];
-  for (const [name, def] of Object.entries(props).slice(0, 30)) {
+  for (const [name, def] of Object.entries(props).slice(0, depth === 0 ? 30 : 8)) {
     if (!/^[A-Za-z_][\w.-]{0,59}$/.test(name)) continue;
     const d = asRecord(def);
     const scalar = (v: unknown): string | number | boolean | undefined => (typeof v === "string" && v.length <= 80) || typeof v === "number" || typeof v === "boolean" ? v : undefined;
-    const ex = isPrivate(name) ? undefined : (scalar(d?.["default"]) ?? scalar(d?.["const"]) ?? scalar(Array.isArray(d?.["enum"]) && (d!["enum"] as unknown[]).length === 1 ? (d!["enum"] as unknown[])[0] : undefined) ?? scalar(Array.isArray(d?.["examples"]) ? (d!["examples"] as unknown[])[0] : undefined) ?? scalar(d?.["example"]));
-    out.push({ name, required: req.has(name), ...(ex !== undefined ? { example: ex } : {}) });
+    const priv = isPrivate(name);
+    const ex = priv ? undefined : (scalar(d?.["default"]) ?? scalar(d?.["const"]) ?? scalar(Array.isArray(d?.["enum"]) && (d!["enum"] as unknown[]).length === 1 ? (d!["enum"] as unknown[])[0] : undefined) ?? scalar(Array.isArray(d?.["examples"]) ? (d!["examples"] as unknown[])[0] : undefined) ?? scalar(d?.["example"]));
+    const t = Array.isArray(d?.["type"]) ? (d!["type"] as unknown[]).find((x) => x !== "null") : d?.["type"];
+    const type = t === "string" || t === "number" || t === "integer" || t === "boolean" || t === "object" || t === "array" ? t : undefined;
+    const choice = priv ? undefined : Array.isArray(d?.["enum"]) ? scalar((d!["enum"] as unknown[])[0]) : undefined;
+    const hint = priv ? undefined : hintFrom(d?.["description"], type);
+    const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+    const parts = type === "object" && depth === 0 && !priv ? schemaParams(d, 1) : undefined;
+    out.push({
+      name,
+      required: req.has(name),
+      ...(ex !== undefined ? { example: ex } : {}),
+      ...(type ? { type } : {}),
+      ...(choice !== undefined ? { choice } : {}),
+      ...(hint !== undefined ? { hint } : {}),
+      ...(num(d?.["minimum"]) !== undefined ? { min: num(d?.["minimum"])! } : {}),
+      ...(num(d?.["maximum"]) !== undefined ? { max: num(d?.["maximum"])! } : {}),
+      ...(parts && parts.length > 0 ? { parts } : {}),
+    });
   }
   return out;
+}
+
+/** An instance the app's own description gives: `such as "Taiwan"`, `e.g. "a1b2c3"`, else its first short quoted word. Only a plain value (never a long text). */
+export function hintFrom(description: unknown, type?: string): string | number | boolean | undefined {
+  if (typeof description !== "string") return undefined;
+  const q = /(?:such as|e\.g\.?|for example|example:?|like)\s*[“"']([^"'”\n]{1,40})["'”]/i.exec(description) ?? /[“"]([^"”\n]{1,40})["”]/.exec(description);
+  const v = q?.[1]?.trim();
+  if (!v) return undefined;
+  if (type === "number" || type === "integer") {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  return v;
 }
 
 function asRecord(v: unknown): Record<string, unknown> | undefined {

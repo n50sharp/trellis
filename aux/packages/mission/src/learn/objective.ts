@@ -100,7 +100,7 @@ function routeOf(url: string): string {
   }
 }
 
-/** The first record of a read's answer: the answer itself, or its first list of objects. */
+/** The first record of a read's answer: its first list of objects, else the answer itself. A list of plain words is passed over. */
 function firstRecord(data: unknown, depth = 0): Record<string, unknown> | undefined {
   if (Array.isArray(data)) {
     const x = data.find((e) => e && typeof e === "object" && !Array.isArray(e));
@@ -109,7 +109,10 @@ function firstRecord(data: unknown, depth = 0): Record<string, unknown> | undefi
   if (data && typeof data === "object") {
     const rec = data as Record<string, unknown>;
     if (depth < 2) {
-      for (const v of Object.values(rec)) if (Array.isArray(v) && v.length > 0) return firstRecord(v, depth + 1);
+      for (const v of Object.values(rec)) {
+        const first = Array.isArray(v) ? firstRecord(v, depth + 1) : undefined;
+        if (first) return first;
+      }
     }
     return Object.keys(rec).length > 0 ? rec : undefined;
   }

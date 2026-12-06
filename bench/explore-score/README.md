@@ -15,11 +15,14 @@ Question it answers: when Kheira explores a real app on its own, how much of wha
 ## Run
 
 ```
-bash run-on-ryzen.sh [--minutes 15] [--save]     # copies, runs on Ryzen, ends with: EXPLORE_SCORE covers=X working=Y
+bash run-on-ryzen.sh [--minutes 15] [--save]     # copies, runs on Ryzen, ends with: EXPLORE_SCORE covers=X working=Y via_tool=T via_read=R via_screen=S read_ops=N
 bash run-on-ryzen.sh --dry-run                    # prints the plan, touches nothing
 node score.mjs some-skills.json                   # score any saved skill list
 cd bench/explore-score && nice -n 19 node --test  # the tests (local, small)
 ```
+
+`via_tool`, `via_read` and `via_screen` count saved SKILLS by how they reach the app; the reads kept from data calls are one driver skill
+(counted once in `via_read`) holding `read_ops` operations. The test runs get the same app tool client as exploring, never an approval.
 
 `--save` keeps the result as `results/<date>-<commit>.json`. Progress lines go to `~/trellis-demo/ryzen-tests-live.log`.
 

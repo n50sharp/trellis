@@ -109,12 +109,82 @@ export function scorerSkill({ info, data }) {
     goal: data?.goal ? { text: data.goal.text, objective: data.goal.objective, check: data.goal.check } : undefined,
     test: data?.test ? { status: data.test.status, reason: data.test.reason } : { status: "untested" },
     read_ops: data?.read_ops ?? [],
+    // D108h: how the skill's first way reaches the app: the app's own tool, a kept read, or the screen
+    via: skillVia(data),
   };
+}
+
+/** D108h: "tool" when the skill's first way is a call of the app's own tool, "read" when it is a kept read operation, else "screen" */
+export function skillVia(data) {
+  if (data?.tool && Array.isArray(data.tool.steps) && data.tool.steps.length > 0) return "tool";
+  if (Array.isArray(data?.read_ops) && data.read_ops.length > 0) return "read";
+  return "screen";
+}
+
+/**
+ * D108h: how many saved SKILLS reach the app through its tools, through reads and through the screen (and which). `kept` are the read
+ * operations kept from the data calls seen while exploring: together they are ONE driver skill; `keptReads` counts the operations.
+ */
+export function viaCounts(skills, kept = []) {
+  const out = { tool: 0, read: 0, screen: 0, toolSkills: [], readSkills: [], keptReads: kept.length };
+  for (const s of skills) {
+    const v = s.via ?? "screen";
+    out[v] = (out[v] ?? 0) + 1;
+    if (v === "tool") out.toolSkills.push(s.name);
+    if (v === "read") out.readSkills.push(s.name);
+  }
+  if (kept.length > 0) {
+    out.read++;
+    out.readSkills.push(`driver skill (${kept.length} read operations)`);
+  }
+  return out;
+}
+
+/** D108h: a skill exploring saved through a read (its coverage says so) is not a screen skill */
+export function withReads(skills, coverage) {
+  const read = new Set(coverage.filter((c) => c.via === "read").map((c) => c.skillName));
+  return skills.map((s) => (s.via === "screen" && (read.has(s.name) || read.has(s.goal?.objective)) ? { ...s, via: "read" } : s));
+}
+
+/** D108h: stands in for the change check (the bench has none): the driver skill's new version is written under `dir` */
+export function keptReadProposer(dir) {
+  return async (c) => {
+    for (const f of c.files) {
+      const parts = `${c.name}/${f.path}`.split("/");
+      if (parts.some((x) => x === ".." || x === "")) return { ok: false, message: "a file name I will not write", via: "change_proposal" };
+      mkdirSync(join(dir, ...parts.slice(0, -1)), { recursive: true });
+      writeFileSync(join(dir, ...parts), f.content);
+    }
+    return { ok: true, message: "kept in the bench's own folder", via: "change_proposal" };
+  };
+}
+
+/**
+ * D108h: the bench's app tool client, used for exploring AND for the test runs (the live node gives its LearnService the same through
+ * setTools). No approve: a bench never approves a change. `log` keeps what was called in each phase; call testing() before the test runs.
+ */
+export function wireBenchTools(service, makeClient) {
+  const log = { explore: [], test: [] };
+  let phase = "explore";
+  const client = () => {
+    const c = makeClient();
+    return {
+      origin: c.origin,
+      call: async (way, step) => {
+        const r = await c.call(way, step);
+        log[phase].push(`${step.tool}: ${r.ok ? "answered" : r.error}`);
+        return r;
+      },
+    };
+  };
+  service.setTools({ client: () => client() });
+  return { client, log, testing: () => void (phase = "test") };
 }
 
 /** the single status line the Ryzen script ends with */
 export function exploreScoreLine(r) {
-  return `EXPLORE_SCORE covers=${r.covers} working=${r.working}`;
+  const v = r.via;
+  return `EXPLORE_SCORE covers=${r.covers} working=${r.working}${v ? ` via_tool=${v.tool} via_read=${v.read} via_screen=${v.screen} read_ops=${v.keptReads}` : ""}`;
 }
 
 /**

@@ -67,7 +67,7 @@ export { applyTestRunsToCoverage, classifyNotReached, formatCoverageReport, look
 
 export { checkWords, dataFields, deriveCheck, evaluateCheck, exploreObjectives, objectiveKey, pageReady, sameObjective, seedObjectiveName, vagueTitle, type KnownSkill, type ObjectiveOptions, type ObjectiveResult, type ObjectiveSurface } from "./objective.ts";
 export type { DoneCheck, ObjectiveGoal } from "./types.ts";
-export { toolClient, tryTool, runToolWay, toolWords, toolStepWords, exampleToolArgs, wayFor, parseToolAnswer, type ToolClient, type ToolFetch, type ToolCallResult, type ToolApproval, type ToolRunResult, type ToolTried } from "./tool_way.ts";
+export { guessToolArgs, guessValue, rememberValues, type ToolMemory, toolClient, tryTool, runToolWay, toolWords, toolStepWords, exampleToolArgs, wayFor, parseToolAnswer, type ToolClient, type ToolFetch, type ToolCallResult, type ToolApproval, type ToolRunResult, type ToolTried } from "./tool_way.ts";
 export type { LearnToolsPort } from "./service.ts";
 export type { ToolWay, ToolStep } from "./types.ts";
 export { DIRECT_MAX_KEYS, applyDirect, directChange, directParams, directWords, isDriftingKey, isSecretOrUnstable, mergeDirectWays, packDirectWay } from "./direct.ts";
