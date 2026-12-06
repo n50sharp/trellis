@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
-import { NO_MISSION_PICK, embedCanvasHref, mountOperate } from "./operate.mjs";
+import { NO_MISSION_APP_ID, NO_MISSION_PICK, embedCanvasHref, mountOperate } from "./operate.mjs";
 
 function makeMemoryStorage() {
   const map = new Map();
@@ -307,5 +307,38 @@ test("R138: a reload keeps 'No mission' (it does not jump back to the first miss
   await op.ready;
   assert.equal(doc.getElementById("mission-picker").value, "");
   assert.ok(doc.getElementById("pane-picker-main").children.some((o) => o.value === "n-local\0x-568211419-013b2e"));
+  op.close();
+});
+
+test("R138: Open app works with 'No mission': it posts to the no-mission id and the pane shows on the canvas", async () => {
+  const doc = makeOperateDom();
+  const storage = makeMemoryStorage();
+  storage.setItem("trellis.operate.mission", NO_MISSION_PICK);
+  const opened = { pane_id: "p-new", node_id: "n-local", url: "http://127.0.0.1:42003/", title: "God's Eye View", source: "owner_open_app", opened_by: "owner@example.test" };
+  const { fetch, calls } = makeFakeFetch({
+    ...routes(),
+    "GET /mission/api/machines": () => ({ status: 200, body: { machines: [{ node_id: "n-local", name: "NGOM-RYZEN5800X", online: true, overlord: true }] } }),
+    [`GET /mission/api/missions/${NO_MISSION_APP_ID}/open-app?node_id=n-local`]: () => ({ status: 200, body: { apps: [] } }),
+    [`POST /mission/api/missions/${NO_MISSION_APP_ID}/open-app`]: () => ({ status: 200, body: opened }),
+    "GET /canvas/?pane=n-local%00p-new&embed=1": () => ({ status: 200, body: {} }),
+  });
+  const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: storage, location: { search: "", hash: "" }, statePollMs: 0 });
+  await op.ready;
+  assert.equal(doc.getElementById("mission-picker").value, "");
+  const slot = doc.getElementById("open-app-slot-main");
+  const q = (cls) => slot.querySelector(`.${cls}`);
+  q("open-app-btn").click();
+  await settle(40);
+  q("open-app-url").value = "http://127.0.0.1:42003/";
+  q("open-app-url").dispatch("input");
+  q("open-app-allow-box").checked = true;
+  q("open-app-allow-box").dispatch("change");
+  assert.equal(q("open-app-open").disabled, false, "Open is enabled with no mission");
+  q("open-app-open").click();
+  await settle(60);
+  const post = calls.find((c) => c.method === "POST" && c.url === `/mission/api/missions/${NO_MISSION_APP_ID}/open-app`);
+  assert.ok(post, `Open app posted with no mission: ${JSON.stringify(calls.map((c) => `${c.method} ${c.url}`))}`);
+  assert.equal(post.body.node_id, "n-local");
+  assert.ok(doc.getElementById("pane-picker-main").children.some((o) => o.value === "n-local\0p-new"), "the opened app is on the canvas picker");
   op.close();
 });

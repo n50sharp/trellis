@@ -328,6 +328,11 @@ test("open-app: the main machine opens on the overlord's own pane controller, no
     assert.equal(bad.status, 502);
     assert.equal(bad.body.error.code, "E_PANE_LAUNCH");
     assert.equal(bad.body.error.message, "chromium not found");
+    // R138: "No mission" on the Operate page: the same route under the no-mission id opens on the main machine's canvas, stamped with no mission
+    panes.open = async (p: any) => { opened.push(p); return { pane: { pane_id: "p-ov-2" } }; };
+    const none = await (await fetch(base.replace(/\/mis1$/, "/_none") + "/open-app", { method: "POST", headers: { "content-type": "application/json", "Trellis-Login": "alice" }, body: JSON.stringify({ node_id: "ov.example.test", url: "http://127.0.0.1:42003/", allow: true }) })).json() as any;
+    assert.equal(none.pane_id, "p-ov-2", JSON.stringify(none));
+    assert.equal(opened.at(-1).stamp.mission_id, undefined);
   } finally { await new Promise<void>((r) => server.close(() => r())); await ui(); }
 });
 

@@ -30,6 +30,8 @@ const API_BASE = "/mission/api";
 const MISSION_STORAGE_KEY = "trellis.operate.mission";
 /** R138: the owner picked "No mission" in the picker (remembered, so a reload does not jump back to the first mission). */
 export const NO_MISSION_PICK = "__none__";
+/** R138: the mission id Open app / Close use with "No mission" (mission/src/openapp/service.ts NO_MISSION_ID): the pane is tied to no mission. */
+export const NO_MISSION_APP_ID = "_none";
 
 export const EMPTY_PANE_TEXT = "No pane is open for this mission yet";
 
@@ -1567,7 +1569,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (!key) return;
     if (doFetch && !state.sampleMode && state.selectedId) {
       try {
-        await postCloseApp(doFetch, apiBase, state.selectedId, { node_id: pane.node_id || pane.minion, pane_id: pane.pane_id });
+        await postCloseApp(doFetch, apiBase, state.selectedId || NO_MISSION_APP_ID, { node_id: pane.node_id || pane.minion, pane_id: pane.pane_id });
       } catch (err) {
         setFeedback(`Closed here; the machine said: ${err?.message ?? err}`);
       }
@@ -2120,7 +2122,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const isExt = pane.source === "browser_ext";
     if (machine && doFetch && !state.sampleMode) {
       try {
-        await postCloseApp(doFetch, apiBase, state.selectedId, { node_id: pane.node_id || pane.minion, pane_id: pane.pane_id });
+        await postCloseApp(doFetch, apiBase, state.selectedId || NO_MISSION_APP_ID, { node_id: pane.node_id || pane.minion, pane_id: pane.pane_id });
         if (isExt) {
           setFeedback("Tab detached from Kheira; the tab stays open in Edge.");
         }
@@ -2150,7 +2152,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       canvas: slot,
       apiBase,
       fetch: doFetch,
-      getMissionId: () => (state.sampleMode ? "" : state.selectedId),
+      getMissionId: () => (state.sampleMode ? "" : state.selectedId || NO_MISSION_APP_ID), // R138: Open app works with "No mission"
       onOpened: (pane) => void onAppOpened(pane),
       onFailed: (pane) => void onAppFailed(pane),
       onClose: () => void onAppClose(slot),

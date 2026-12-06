@@ -9,6 +9,15 @@ import { browserAppLine, browserMode, type OpenedIn } from "./auto.ts";
 import { DESKTOP_CLOSE_MESSAGE, isDesktopPaneId } from "./minion.ts";
 import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
 
+/**
+ * R138: the mission id the Operate page uses with "No mission" picked (POST /mission/api/missions/_none/open-app). The pane opens on the
+ * chosen machine's canvas tied to no mission: no mission apps (the owner's allow box decides, remembered under this id), and the
+ * messages and the pane_opened row carry no mission_id. Real mission ids are m-<ULID>, so this one never clashes.
+ */
+export const NO_MISSION_ID = "_none";
+/** The mission fields of a message or ledger row: none for NO_MISSION_ID. */
+const missionField = (id: string): { mission_id?: string } => (id === NO_MISSION_ID ? {} : { mission_id: id });
+
 export class OpenAppError extends Error {
   code: string;
   status: number;
@@ -155,6 +164,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
 
   async function mission(id: unknown): Promise<string[]> {
     if (typeof id !== "string" || id === "") throw new OpenAppError("E_BAD_REQUEST", 400, "mission id is required");
+    if (id === NO_MISSION_ID) return []; // R138: no mission, no mission apps
     const apps = await d.missionApps(id);
     if (apps === null) throw new OpenAppError("E_NOT_FOUND", 404, `mission ${id} not found`);
     return apps;
@@ -190,7 +200,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
     if (!m) throw new OpenAppError("E_NOT_FOUND", 404, `machine ${i.node_id} is not in this fleet`);
     if (!m.online) throw new OpenAppError("E_CONFLICT", 409, `${m.name} is offline; try again when it is back`);
     if (m.overlord && !d.askLocalDesktop) throw new OpenAppError("E_NOT_SUPPORTED", 501, NOT_WINDOWS(m));
-    const msg = { open_app: { mission_id: i.mission_id, desktop_app: name, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}) } };
+    const msg = { open_app: { ...missionField(i.mission_id), desktop_app: name, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}) } };
     let answer: MinionAnswer;
     try {
       answer = await (m.overlord ? d.askLocalDesktop!(newId(), msg) : d.ask(m.node_id, newId(), msg));
@@ -210,7 +220,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       await d.append([{
         kind: "pane_opened",
         sensitivity: "internal",
-        payload: { mission_id: i.mission_id, pane_id: answer.pane_id, title, node_id: m.node_id, machine: m.name, app: url || name, url, by: i.by, source: "browser_ext", opened_in: "real_browser", note: `${i.by} opened the app ${name} on ${m.name}; it opened in the real browser with the add-on` },
+        payload: { ...missionField(i.mission_id), pane_id: answer.pane_id, title, node_id: m.node_id, machine: m.name, app: url || name, url, by: i.by, source: "browser_ext", opened_in: "real_browser", note: `${i.by} opened the app ${name} on ${m.name}; it opened in the real browser with the add-on` },
       }]);
       return { pane_id: answer.pane_id, node_id: m.node_id, url, title, source: "browser_ext", opened_by: by, opened_in: "real_browser" };
     }
@@ -222,7 +232,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       kind: "pane_opened",
       sensitivity: "internal",
       payload: {
-        mission_id: i.mission_id, pane_id: answer.pane_id, agent_id: i.by, task_id: "", reason: "owner_open_app", title, node_id: m.node_id, machine: m.name,
+        ...missionField(i.mission_id), pane_id: answer.pane_id, agent_id: i.by, task_id: "", reason: "owner_open_app", title, node_id: m.node_id, machine: m.name,
         app: `desktop:${name.toLowerCase()}`, desktop: true, window_title: answer.window.title, window_process: answer.window.process, by: i.by, source: "owner_open_app",
         note: `${i.by} started ${app} on ${m.name}${typeof answer.note === "string" && answer.note.trim() ? `. ${answer.note.trim()}` : ""}`,
       },
@@ -298,7 +308,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
         }
       } else {
         try {
-          answer = await send(m, { open_app: { mission_id: i.mission_id, url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}), real_browser: mode === "real" } });
+          answer = await send(m, { open_app: { ...missionField(i.mission_id), url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}), real_browser: mode === "real" } });
         } catch (err) {
           throw new OpenAppError("E_UNAVAILABLE", 504, `${m.name} did not answer: ${(err as Error).message}`);
         }
@@ -317,7 +327,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
         kind: "pane_opened",
         sensitivity: "internal",
         payload: {
-          mission_id: i.mission_id, pane_id: answer.pane_id, title: typeof answer.title === "string" && answer.title ? answer.title : app.url, node_id: m.node_id, machine: m.name, app: app.url, url: app.url, by: i.by, source, ...(openedIn ? { opened_in: openedIn } : {}),
+          ...missionField(i.mission_id), pane_id: answer.pane_id, title: typeof answer.title === "string" && answer.title ? answer.title : app.url, node_id: m.node_id, machine: m.name, app: app.url, url: app.url, by: i.by, source, ...(openedIn ? { opened_in: openedIn } : {}),
           ...(grant ? { allowed_host: app.key } : {}),
           note: `${i.by} opened ${app.url} on ${m.name}${grant ? `; allowed ${app.key} for this mission` : ""}${note ? `. ${note}` : ""}`,
         },
@@ -332,7 +342,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
         }
         try {
           // real_browser false is explicit: the main machine's local handler reads a missing field as auto and would try the add-on again
-          return await send(machine, { open_app: { mission_id: i.mission_id, url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}), real_browser: false } });
+          return await send(machine, { open_app: { ...missionField(i.mission_id), url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}), real_browser: false } });
         } catch (err) {
           throw new OpenAppError("E_UNAVAILABLE", 504, `${machine.name} did not answer: ${(err as Error).message}`);
         }
@@ -346,7 +356,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       if (typeof i.pane_id !== "string" || i.pane_id === "") throw new OpenAppError("E_BAD_REQUEST", 400, "pane_id is required");
       let answer: MinionAnswer;
       try {
-        answer = await send(m, { close_app: { mission_id: i.mission_id, pane_id: i.pane_id, by: i.by } });
+        answer = await send(m, { close_app: { ...missionField(i.mission_id), pane_id: i.pane_id, by: i.by } });
       } catch (err) {
         throw new OpenAppError("E_UNAVAILABLE", 504, `${m.name} did not answer: ${(err as Error).message}`);
       }
