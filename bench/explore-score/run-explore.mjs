@@ -17,6 +17,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { clearSiteStorage, wireBenchTools, exploreScoreLine, viaCounts, keptReadProposer, withReads, fileSkillStore, findBrowser, parseArgs, readSiteStorage, resetSiteStorage, resolveBrowserWs, scorerSkill, storageChanges, untilAnswers, wsCdpStream } from "./explore-lib.mjs";
 import { scoreSkills } from "./score-lib.mjs";
+import { judgedByCall, commandOf, testCommands } from "./command-skill.mjs";
 import { agentNeedsKeyMessage, resolveAgentKey, scrub } from "./agent-lib.mjs";
 import { readFileSync } from "node:fs";
 
@@ -62,7 +63,7 @@ const { CdpClient } = await imp("pane/src/driver/cdp.ts");
 const { PaneDriver } = await imp("pane/src/driver/actions.ts");
 const { cdpSeedProbe, cdpToolFetch } = await imp("pane/src/driver/seed_probe.ts");
 const { NetCapture } = await imp("pane/src/driver/netcapture.ts");
-const { toolClient } = await imp("mission/src/learn/tool_way.ts");
+const { toolClient, runToolWay } = await imp("mission/src/learn/tool_way.ts");
 const { collectSeed } = await imp("mission/src/learn/seed.ts");
 const { exploreObjectives } = await imp("mission/src/learn/objective.ts");
 const { FeatureList, agentEvents, exploreCheck } = await imp("mission/src/learn/explore.ts");
@@ -242,7 +243,9 @@ try {
   const capture = new NetCapture(page, { origin, now: Date.now, onCall: (c) => liveCalls.push(c) });
   await capture.start().catch((e) => log(`could not listen to the app's data calls (${String(e?.message ?? e).split("\n")[0]})`));
   // the live node's tool client for a pane (the page's own fetch, no sign-in), for exploring and, through setTools, for the test runs
-  const tools = wireBenchTools(service, () => toolClient(origin, cdpToolFetch(page, origin)));
+  // D108k: the one call that tests a command skill gets the test run's time, not the 6 s of a look-up while exploring
+  let callTimeout;
+  const tools = wireBenchTools(service, () => toolClient(origin, cdpToolFetch(page, origin), callTimeout ? { timeoutMs: callTimeout } : {}));
   wireExploreReach(objectives, {
     app: { name: lastTitle || "app", origin },
     sessionId,
@@ -286,8 +289,13 @@ try {
   log(`saved skills: ${all.length}; one test run each`);
   tools.testing();
   let n = 0;
+  // a skill exploring saved through a read (not a tool, not the screen) counts as one
+  const rows = all.map((s) => ({ id: s.info.id, data: s.data, skill: withReads([scorerSkill(s)], res.coverage ?? [])[0] }));
+  // D108k: a skill whose first way is an app command or a kept read is not click-tested: it is called once, below
+  const byCall = new Set(rows.filter((r) => judgedByCall({ ...r.skill, command: commandOf(r.data, seed, { skillName: r.skill.name, coverage: res.coverage ?? [] }) })).map((r) => r.id));
   for (const s of all) {
     n++;
+    if (byCall.has(s.info.id)) continue;
     try {
       // D108e: the app's saved settings as they were before exploring, and the app's start address
       await startOver().catch(() => undefined);
@@ -300,8 +308,18 @@ try {
       log(`test ${n}/${all.length} not run: ${s.info.name} (${e?.message ?? e})`);
     }
   }
-  // a skill exploring saved through a read (not a tool, not the screen) counts as one
-  const final = withReads((await service.listWithData()).map(scorerSkill), res.coverage ?? []);
+  const tested = new Map((await service.listWithData()).map((s) => [s.info.id, withReads([scorerSkill(s)], res.coverage ?? [])[0]]));
+  callTimeout = opts.testMs;
+  const final = await testCommands(rows.map((r) => ({ skill: tested.get(r.id) ?? r.skill, data: r.data })), {
+    seed,
+    coverage: res.coverage ?? [],
+    client: tools.client(),
+    runTool: runToolWay,
+    read: objectives.read,
+    // each call from the app's start page (a click test may have left it elsewhere)
+    before: () => startOver().then(() => sleep(3000)).catch(() => undefined),
+    log,
+  });
   writeFileSync(join(opts.out, "skills.json"), `${JSON.stringify({ skills: final }, null, 1)}\n`);
   const key = JSON.parse(readFileSync(join(here, "answer-key.json"), "utf8"));
   const score = scoreSkills(final, key);

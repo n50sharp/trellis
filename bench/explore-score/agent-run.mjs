@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { TokenMeter, pickModel, scrub } from "./agent-lib.mjs";
 import { scorerSkill } from "./explore-lib.mjs";
+import { testCommands } from "./command-skill.mjs";
 
 export const AGENT_ID = "kheira-bench";
 
@@ -208,7 +209,15 @@ export async function runAgentExplore({ imp, auxRoot, pane, paneId, origin, url,
     clearInterval(approver);
   }
   const all = await wiring.service.listWithData();
-  const skills = all.map(scorerSkill);
+  // D108k: command skills are filed by what the app says about the command, and tested by calling it once (read-only only)
+  const { toolClient, runToolWay } = await imp("mission/src/learn/tool_way.ts");
+  const { cdpSeedProbe, cdpToolFetch } = await imp("pane/src/driver/seed_probe.ts");
+  const { collectSeed } = await imp("mission/src/learn/seed.ts");
+  const seed = await collectSeed(cdpSeedProbe(pane.page, origin), { now: Date.now }).catch((e) => {
+    log(`could not read the app's command list (${String(e?.message ?? e).split("\n")[0]})`);
+    return undefined;
+  });
+  const skills = await testCommands(all.map((s) => ({ skill: scorerSkill(s), data: s.data })), { seed, client: toolClient(origin, cdpToolFetch(pane.page, origin), { timeoutMs: 30_000 }), runTool: runToolWay, log });
   wiring.close();
   await reg.endSession(toolCtx.sessionId).catch(() => undefined);
   rmrf(workspace);

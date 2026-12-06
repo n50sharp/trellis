@@ -10,6 +10,9 @@ Question it answers: when Kheira explores a real app on its own, how much of wha
   - *working*: covered abilities with a skill whose test run said working.
   - *duplicates*: abilities that hold more than one skill (groups). `duplicateExtras` in the JSON is the number of extra skills.
   - *misfiled*: skills filed under an address (`127.0.0.1:42003`) instead of the app's name.
+  - **App-command skills** (D108k, `command-skill.mjs`): a skill with an app command behind it is filed by its whole text (name, the command's name, description and inputs) against each ability's name and words, and covers only that one. The answer key is not changed.
+  - A skill whose first way is that command or a kept read is not click-tested. It is called once (read-only; never a change) and is *working* only if the answer meets the ability's `done` text: any data for "data returned", an origin and a destination for "From and To", a list for "list shows", a number for "with a distance". A done text that is about the screen ("layer on", "address ... changes", "card shows Following") cannot be met by a read, so such a skill is covered but not working. The placement's `why` says which.
+  - Scores of runs saved before D108k are not comparable for command skills (`results/` files keep placements only).
   - The 24 skills of doc 67 give `covers 15 of 44, 1 working, 8 duplicates, 3 misfiled` (test: `test/score.test.mjs`).
 
 ## Run

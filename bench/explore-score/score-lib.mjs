@@ -1,5 +1,7 @@
 // D108b (Kheira v1.0.7): the scoring rules. Answer key = docs/66 (44 abilities); the first hand-made score is docs/67 (15 of 44).
 // Pure functions, no files, no network: score.mjs reads the files and prints.
+// D108k: a skill that carries an app command is filed by its whole text, and judged by one call of it (command-skill.mjs).
+import { doneMet, judgedByCall, rankCommandSkill } from "./command-skill.mjs";
 
 /** lower case words; a trailing "ies" becomes "y", a trailing single "s" is dropped (stories -> story, flights -> flight) */
 export function tokens(text) {
@@ -50,7 +52,9 @@ function skillText(s) {
 
 /**
  * Score a list of saved skills against the answer key.
- * Each skill is placed under at most one ability (its best match; the lower C number wins a tie). A skill that also names a second,
+ * Each skill is placed under at most one ability (its best match; the lower C number wins a tie). A skill with an app command (`command`)
+ * is matched on its whole text and covers only that one; when its first way is the command or a kept read (`via`), it works only if its
+ * call (`call`) gave data that meets the ability's done text. A click skill that also names a second,
  * different ability in other words (e.g. "visual presets and map source") is counted as covering that second ability too ("also"),
  * but it is a duplicate only under its first.
  */
@@ -60,20 +64,25 @@ export function scoreSkills(skills, key, opts = {}) {
   const placed = [];
   for (const s of skills) {
     const text = skillText(s);
-    const ranked = abilities
-      .map((a) => ({ a, ...matchAbility(text, a) }))
-      .filter((r) => r.score > 0)
-      .sort((x, y) => y.score - x.score || abilities.indexOf(x.a) - abilities.indexOf(y.a));
+    const ranked = s.command
+      ? rankCommandSkill(s, abilities)
+      : abilities
+          .map((a) => ({ a, ...matchAbility(text, a) }))
+          .filter((r) => r.score > 0)
+          .sort((x, y) => y.score - x.score || abilities.indexOf(x.a) - abilities.indexOf(y.a));
     const first = ranked[0];
-    const also = first ? ranked.find((r) => r !== first && r.score >= 2 && ![...r.hit].some((w) => first.hit.has(w))) : undefined;
+    const also = first && !s.command ? ranked.find((r) => r !== first && r.score >= 2 && ![...r.hit].some((w) => first.hit.has(w))) : undefined;
     const filed = s.app?.name ?? s.app_name ?? "";
     const status = s.test?.status ?? s.test ?? "untested";
+    // D108k: a command's own call is its test run
+    const verdict = !judgedByCall(s) ? undefined : !s.call?.ok ? { ok: false, reason: s.call?.error ?? "its command was not called" } : first ? doneMet(s.call.data, first.a) : { ok: false, reason: "it matches no ability" };
     placed.push({
       skill: s.name ?? s.title ?? "",
       ability: first?.a.id ?? null,
       also: also?.a.id ?? null,
       score: first?.score ?? 0,
-      working: status === "working",
+      working: verdict ? verdict.ok : status === "working",
+      ...(verdict ? { why: verdict.reason } : {}),
       misfiled: looksLikeAddress(filed) || (opts.strictApp === true && filed !== appName),
       filedUnder: filed,
       steps: typeof s.steps === "number" ? s.steps : Array.isArray(s.steps) ? s.steps.length : undefined,

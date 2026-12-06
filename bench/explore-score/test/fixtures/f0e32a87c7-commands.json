@@ -1,0 +1,116 @@
+{
+ "note": "Run f0e32a87c7 (results/2026-12-05-f0e32a87c7.json) kept only placements; this adds what the app says about the command behind each command skill, copied from God's Eye View's own tool list (descriptions cut at 160 characters, as the seed list cuts them) and how each skill reaches the app (Get traffic flow: a read, from the run's coverage).",
+ "skills": {
+  "Find aircraft": {
+   "via": "tool",
+   "command": {
+    "name": "find_aircraft",
+    "description": "Find aircraft currently reported anywhere by callsign, ICAO 24-bit address or registration. Registrations are known only for aircraft in the military feed.",
+    "inputs": [
+     "callsign",
+     "icao24",
+     "registration",
+     "limit"
+    ]
+   }
+  },
+  "Find submarine cables": {
+   "via": "tool",
+   "command": {
+    "name": "find_submarine_cables",
+    "description": "Undersea telecommunication cables and landing points from the TeleGeography map: those passing through or landing in an area, and/or those whose name matches, …",
+    "inputs": [
+     "area",
+     "name",
+     "limit"
+    ]
+   }
+  },
+  "Get aircraft info": {
+   "via": "tool",
+   "command": {
+    "name": "get_aircraft_info",
+    "description": "Look up an aircraft type and registration by ICAO 24-bit address, and a flight route by callsign, from adsbdb. Give either or both.",
+    "inputs": [
+     "icao24",
+     "callsign"
+    ]
+   }
+  },
+  "Get aircraft track": {
+   "via": "tool",
+   "command": {
+    "name": "get_aircraft_track",
+    "description": "Recent positions of one aircraft by ICAO 24-bit address, oldest first. Long tracks are evenly thinned to at most 200 points.",
+    "inputs": [
+     "icao24",
+     "military"
+    ]
+   }
+  },
+  "Get cyclones": {
+   "via": "tool",
+   "command": {
+    "name": "get_cyclones",
+    "description": "Active tropical cyclones from the NOAA National Hurricane Center and Central Pacific Hurricane Center, and from the Joint Typhoon Warning Center elsewhere, opt…",
+    "inputs": [
+     "area"
+    ]
+   }
+  },
+  "Get earthquakes": {
+   "via": "tool",
+   "command": {
+    "name": "get_earthquakes",
+    "description": "Earthquakes of magnitude 2.5 or more from the USGS feed for the last 24 hours, strongest first. Optionally limited to an area and a minimum magnitude.",
+    "inputs": [
+     "area",
+     "min_magnitude",
+     "limit"
+    ]
+   }
+  },
+  "Get vessel track": {
+   "via": "tool",
+   "command": {
+    "name": "get_vessel_track",
+    "description": "Recent positions of one ship by its vessel id or MMSI, oldest first. Long tracks are evenly thinned to at most 200 points.",
+    "inputs": [
+     "id",
+     "mmsi"
+    ]
+   }
+  },
+  "Get weather map": {
+   "via": "tool",
+   "command": {
+    "name": "get_weather_map",
+    "description": "The latest NOAA weather map image over an area: precipitation radar (contiguous US), regional or global infrared satellite clouds, or lightning density (the Am…",
+    "inputs": [
+     "map",
+     "area"
+    ]
+   }
+  },
+  "Get traffic flow": {
+   "via": "read",
+   "command": {
+    "name": "get_traffic_flow",
+    "description": "Live road traffic in a city-sized area from TomTom: average speed as a share of free-flow speed, congested and closed road length, and a breakdown by road cate…",
+    "inputs": [
+     "area"
+    ]
+   }
+  },
+  "Get recent launches": {
+   "via": "tool",
+   "command": {
+    "name": "get_recent_launches",
+    "description": "Orbital launches from Launch Library 2 over the last 30 days, newest first, with provider, rocket, pad, mission and outcome.",
+    "inputs": [
+     "limit"
+    ]
+   }
+  }
+ }
+}
