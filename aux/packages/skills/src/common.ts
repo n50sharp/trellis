@@ -3,7 +3,7 @@
 
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { atomicWriteFile } from "../../tools/src/atomic_file.ts";
+import { atomicWriteFile } from "@trellis/tools";
 
 /** One event for core `ledger.append` (docs/spec/05-design.md section 2.2; kinds from schema/v1/events.json). */
 export interface AppendEvent {
