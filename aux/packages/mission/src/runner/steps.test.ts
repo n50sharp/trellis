@@ -138,7 +138,7 @@ test("a failing skill falls back to the agent on the page, and the agent's finis
   assert.equal(res.step_results[0]!["confirmed"], true);
 });
 
-test("a step still unconfirmed after the agent pauses the task with one plain question; nothing else runs", async () => {
+test("a step still unconfirmed after the agent and its one extra try pauses the task with one plain question; nothing else runs", async () => {
   const r = rig({ skill: async () => ({ status: "done", message: "Done." }) });
   await r.assign({ instruction: "do the steps", steps_meta: [goStep, liveStep] });
   await until(() => questions(r).length === 1, "the owner's question");
@@ -147,11 +147,12 @@ test("a step still unconfirmed after the agent pauses the task with one plain qu
   assert.match(q, /Go to Changi Airport/);
   assert.match(q, /Singapore/, "it says what the page shows");
   assert.match(q, /Retry/);
-  assert.equal(r.turns.length, 1, "the agent had its one try on step 1");
+  assert.equal(r.turns.length, 2, "the agent had its try on step 1 and the one extra try");
+  assert.equal(r.skillCalls.length, 1, "the skill is not run again");
   // paused: no result, no block, step 2 never started
   await new Promise((res) => setTimeout(res, 40));
   assert.equal(r.sent.filter((s) => s.kind === "task.result" || s.kind === "task.blocked").length, 0);
-  assert.equal(r.turns.length, 1);
+  assert.equal(r.turns.length, 2);
   assert.equal(questions(r).length, 1, "asked once");
   // Stop ends the task blocked, naming the step
   assert.equal(await r.mr.steer({ task_id: "t1", text: "Stop", by: "owner" }), "steered");
@@ -159,7 +160,7 @@ test("a step still unconfirmed after the agent pauses the task with one plain qu
   const blocked = r.sent.find((s) => s.kind === "task.blocked");
   assert.ok(blocked, "Stop ends the task blocked");
   assert.equal(blocked!.payload["step"], 1);
-  assert.equal(r.turns.length, 1, "step 2 did not run");
+  assert.equal(r.turns.length, 2, "step 2 did not run");
 });
 
 test("Skip goes on to the next step; the skipped step is kept for the report", async () => {
@@ -173,6 +174,7 @@ test("Skip goes on to the next step; the skipped step is kept for the report", a
   await until(() => questions(r).length === 1, "the owner's question");
   await r.mr.steer({ task_id: "t1", text: "skip it", by: "owner" });
   await r.runner.idle();
+  assert.equal(r.turns.length, 3, "two tries on step 1, one on step 2");
   const res = resultOf(r);
   assert.equal(res.step_results.length, 2);
   assert.equal(res.step_results[0]!["confirmed"], false);
@@ -186,14 +188,15 @@ test("Retry tries the same step again", async () => {
   const r = rig({
     agent: (_req, page) => {
       tries++;
-      if (tries === 2) page.lines = ['textbox "Place readout: Changi Airport"'];
+      if (tries === 3) page.lines = ['textbox "Place readout: Changi Airport"'];
     },
   });
   await r.assign({ instruction: "do the steps", steps_meta: [{ ...goStep, way_hint: "agent" }] });
   await until(() => questions(r).length === 1, "the owner's question");
+  assert.equal(r.turns.length, 2, "the first try and the one extra try");
   await r.mr.steer({ task_id: "t1", text: "retry", by: "owner" });
   await r.runner.idle();
-  assert.equal(r.turns.length, 2);
+  assert.equal(r.turns.length, 3);
   assert.equal(resultOf(r).step_results[0]!["confirmed"], true);
 });
 
@@ -205,6 +208,7 @@ test("an unclear reply keeps waiting; a pause nobody answers ends blocked so Con
   await r.runner.idle();
   const blocked = r.sent.find((s) => s.kind === "task.blocked");
   assert.ok(blocked, "after the wait the task ends blocked");
+  assert.equal(r.turns.length, 2, "the first try and the one extra try");
   assert.equal(blocked!.payload["step"], 1);
   assert.equal(blocked!.payload["steps"], 1);
 });

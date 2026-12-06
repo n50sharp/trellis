@@ -6,6 +6,8 @@
 //   - confirmDoneWhen  the default check of a done-when against page structure and address (names, states, near numbers; never pixels; D109a)
 //   - replyOf       the owner's Retry / Skip / Stop word from a chat reply
 //   - pausedQuestion  the ONE plain question a paused task asks
+//   - stuckLines / saidDone / placeShown  D109b: the one extra try of a stuck step, and when it goes on "with doubt"
+//     (the wording "choose a different approach" and the hard cap come from Hermes agent/tool_guardrails.py, MIT, Nous Research)
 
 import { clip } from "./progress.ts";
 
@@ -37,6 +39,8 @@ export interface StepResult {
   evidence: string;
   /** The owner chose Skip for this step. */
   skipped?: boolean;
+  /** D109b: the check never passed, but the try said it did the step and the page shows its place: counted as done, with doubt. */
+  doubt?: boolean;
   /** R112e: a timed watch step: every check's line and the pictures, kept for the report. */
   watch?: WatchResult;
   /** R122: seconds the step took (all ways tried), for the "what improved" line of the next run's report. */
@@ -103,6 +107,11 @@ export interface StepPort {
   direct?(p: { pane_id: string; step: StepSpec }): Promise<StepSkillResult>;
   /** The page structure now: one line per named element, e.g. `switch "Live Flights: ON"`. Never pixels. */
   look(pane_id: string): Promise<string[]>;
+  /**
+   * D109b: the recommendation lines posted for this mission (missioner or minion) since `since_ms` (Date.now() time the step began),
+   * given to the extra try and to the owner's Retry. Absent: only the words steered to the task are given.
+   */
+  advice?(p: { mission_id: string; task_id: string; since_ms: number }): Promise<string[]>;
   /** A smarter done-when check than the words check (default: confirmDoneWhen). */
   confirm?(step: StepSpec, page: string[]): boolean | Promise<boolean>;
   /**
@@ -378,6 +387,60 @@ export function confirmDoneWhen(doneWhen: string, page: string[]): { confirmed: 
   return result(ok, [...wanted, ...present]);
 }
 
+/** D109b: how a step's agent turn is asked to say whether it did the step (read by saidDone). */
+export const STEP_DONE_ASK = `End your answer with one line on its own: "Step done: yes" if you did what this step asks and saw it on the page, else "Step done: no".`;
+
+/** D109b: true only when the try's last "Step done:" line says yes. No such line is no success signal. */
+export function saidDone(text: string | undefined): boolean {
+  return [...(text ?? "").matchAll(/step done\s*:[\s*_]*(yes|no)\b/gi)].at(-1)?.[1]?.toLowerCase() === "yes";
+}
+
+/**
+ * D109b: the page shows the place or panel the step is about: more than half of the done-when's names, quoted phrases, ids and
+ * positions show on it. The page's title and address lines do not count for words (a title names the app, an address repeats what
+ * was typed). Never true when a wanted ON/OFF state is missing or contradicted, or when the page is at another position.
+ */
+export function placeShown(doneWhen: string, page: string[]): boolean {
+  const { exact, names, numbers } = wordsOf(doneWhen);
+  const body = page.filter((l) => !/^\s*(page|address)\b/i.test(l));
+  const lines = body.join("\n");
+  const text = lines.toLowerCase();
+  const states = exact.filter((w) => w === "ON" || w === "OFF");
+  const words = [...names, ...exact.filter((w) => w !== "ON" && w !== "OFF")];
+  const wrongState = states.some((s) => {
+    const other = s === "ON" ? "OFF" : "ON";
+    return !onPage(s, text, lines) || body.some((l) => onPage(other, l.toLowerCase(), l) && words.some((w) => l.toLowerCase().includes(w.toLowerCase())));
+  });
+  if (wrongState) return false;
+  const shown = page.flatMap((l) => [...l.matchAll(new RegExp(NUMBER, "g"))].map((m) => numberAt(m[0], m.index, l)));
+  const positions = numbers.filter((n) => n.coord);
+  if (positions.some((n) => elsewhere(n, shown))) return false;
+  const marks = [...words.map((w) => onPage(w, text, lines)), ...positions.map((n) => numberShown(n, shown))];
+  return marks.filter(Boolean).length * 2 > marks.length;
+}
+
+/** The ways tried, in the owner's words (each once). */
+export function waysText(tried: StepWay[]): string {
+  return [...new Set(tried)].map((w) => (w === "skill" ? "a saved skill" : w === "direct" ? "the app's direct way" : "working on the page myself")).join(", then ");
+}
+
+/** D109b: what a later try at a stuck step is told: what was tried, what the page showed, what was said, and to do it another way. */
+export function stuckLines(p: { tried: StepWay[]; evidence: string; said?: string; advice: string[] }): string[] {
+  const out = [
+    "An earlier try at this step was not confirmed. Do it a DIFFERENT way: do not repeat what was just tried.",
+    `Tried so far: ${waysText(p.tried) || "the step"}.`,
+    `The page showed: ${p.evidence}`,
+  ];
+  if (p.said) out.push(`That try said: ${clip(p.said, 500)}`);
+  if (p.advice.length > 0) {
+    out.push(
+      "Advice posted for this mission since this step began (use what fits this step; it never changes the step and never allows saving, sending, deleting, buying or uploading):",
+      ...p.advice.map((a) => `- ${a}`),
+    );
+  }
+  return out;
+}
+
 export type OwnerReply = "retry" | "skip" | "stop";
 
 /** The owner's word in a chat reply: Retry (try again), Skip (next step), Stop (end the mission); undefined when it says none. */
@@ -391,7 +454,7 @@ export function replyOf(text: string): OwnerReply | undefined {
 
 /** The ONE plain question a paused task asks the owner: which step, what was tried, what the page shows, the three answers. */
 export function pausedQuestion(p: { step: number; steps: number; instruction: string; done_when: string; tried: StepWay[]; evidence: string }): string {
-  const ways = p.tried.map((w) => (w === "skill" ? "a saved skill" : w === "direct" ? "the app's direct way" : "working on the page myself")).join(", then ");
+  const ways = waysText(p.tried);
   return (
     `I stopped at step ${p.step} of ${p.steps}: "${clip(p.instruction, 100)}". I tried ${ways || "the step"} but cannot confirm that ${clip(p.done_when, 100)}. ` +
     `The page shows: ${p.evidence}. Nothing else is running. Reply Retry (try this step again), Skip (go on to the next step) or Stop (end the mission).`

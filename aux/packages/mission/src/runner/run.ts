@@ -13,6 +13,10 @@
 //                detail (capability_gap need in plain words).
 //   - steer()    applies an O2M `task.steer` {task_id, text, by}.
 //   - stampPaneAction(): pane_action payloads appended for a mission canvas carry mission_id and task_id.
+//   - stuck step (D109b): a once step not confirmed gets ONE more agent turn, told what was tried, what the page showed and the
+//     advice posted since the step began, to do it a different way; only then the owner is asked. A later try that says it did
+//     the step, on a page showing its place, goes on "with doubt". Steps that save, send, delete, buy or upload get neither.
+//     (Wording and the hard cap after Hermes agent/tool_guardrails.py "choose a different approach", MIT, Nous Research.)
 //   - one task per machine (v0.11.1 D48): the owner's steps for this machine are ONE task (body.steps, in order; a clean-up step
 //                last = body.cleanup_last, run after the steps end). One Apprentice approval covers the mission's later tasks here
 //                (until it ends or its mode changes), and ONE pane per app serves every step (#panes); endMission() closes them.
@@ -26,7 +30,7 @@ import type { minion } from "@trellis/fleet";
 import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { clip, progressLine, resultJson } from "./progress.ts";
-import { checkLine, clockText, confirmDoneWhen, pausedQuestion, readingOf, replyOf, specsOf, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
+import { checkLine, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
@@ -163,11 +167,37 @@ interface Run {
   asking?: { step: number; answer(r: OwnerReply): void };
   /** R112d: what each planned once step ended with (way used, confirmed or not, short page evidence), kept for the report. */
   stepResults?: StepResult[];
+  /** D109b: what was steered to this task, and when: advice for a stuck step's next try. */
+  heard?: Array<{ at: number; text: string }>;
+  /** D109b: a step of this run went on with doubt: from then a bare "Stop" ends the task. */
+  doubted?: boolean;
+  /** D109b: the owner said that Stop. */
+  stopAsked?: boolean;
   /** R112e: set while a watch step runs: the owner's Stop ends the watch at once (steer), whatever the watch is waiting on. */
   watching?: { stop(): void };
 }
 
 type Body = Record<string, unknown>;
+
+/** D109b: what the last try at a stuck step ended with, told to the next one. */
+interface LastTry {
+  tried: StepWay[];
+  evidence: string;
+  said?: string;
+}
+
+/** D109b: one try at a step: its result, the agent's own last words and the page as checked. */
+interface Tried {
+  result: StepResult;
+  said?: string;
+  page: string[];
+}
+
+/** D109b: a whole message that only says stop (never a sentence that merely holds the word). */
+const BARE_STOP_RE = /^\s*(stop|stop the mission|stop it|end the mission)\s*[.!]*\s*$/i;
+/** D109b: the newest advice lines given to a try, and the longest one of them. */
+const ADVICE_MAX = 6;
+const ADVICE_CHARS = 600;
 
 function chatBodyOf(task: TaskAssign): Body {
   return parseBody(task.body);
@@ -310,7 +340,7 @@ export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Ar
 }
 
 /** R112d: the turn text for ONE planned step: its goal and done-when (the agent works the page until the page shows it). */
-function stepTurnText(run: Run, body: Body, spec: StepSpec): string {
+function stepTurnText(run: Run, body: Body, spec: StepSpec, again: string[] = []): string {
   const lines = [`Mission ${run.mission_id}, task ${run.task.task_id}.`];
   const objective = str(body["objective"]) ?? str(run.task["objective"]);
   if (objective) lines.push(`Mission objective: ${objective}`);
@@ -319,10 +349,16 @@ function stepTurnText(run: Run, body: Body, spec: StepSpec): string {
   lines.push(`Do ONLY this step now: ${spec.instruction}`);
   if (spec.goal !== spec.instruction) lines.push(`Its goal: ${spec.goal}`);
   lines.push(`Done when: ${spec.done_when}. Look at the page (pane_snapshot) after your last action; stop when the page shows this, and say what it shows. If it cannot be reached, say what the page shows instead.`);
+  lines.push(...again);
   lines.push(CANVAS_APP_RULE);
   lines.push(PLAIN_REPLY);
   lines.push(`Use the tools ${MISSION_TOOLS.join(", ")}. If this step needs a tool you do not have, stop and say what you need in plain words.`);
+  lines.push(STEP_DONE_ASK);
   return lines.join("\n");
+}
+
+function lastTryOf(t: Tried): LastTry {
+  return { tried: t.result.tried, evidence: t.result.evidence, ...(t.said ? { said: t.said } : {}) };
 }
 
 export class MissionRunner {
@@ -561,6 +597,14 @@ export class MissionRunner {
   /** O2M task.steer: a running mission task gets it after the current tool batch; otherwise the note is kept. */
   async steer(payload: TaskSteer): Promise<"steered" | "kept"> {
     const run = this.#byTask.get(payload.task_id);
+    // D109b: words posted to the task are advice for a stuck step's next try (a bare Retry / Skip / Stop says nothing)
+    if (run && (!replyOf(payload.text) || payload.text.trim().split(/\s+/).length > 3)) (run.heard ??= []).push({ at: Date.now(), text: payload.text });
+    if (run?.running && !run.asking && !run.watching && run.doubted && BARE_STOP_RE.test(payload.text)) {
+      // D109b: the owner stops a mission that went on with doubt: the running turn is cancelled and no later step runs
+      run.stopAsked = true;
+      if (this.#cancelTurn && run.agent && run.session_id) await this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
+      return "steered";
+    }
     if (run?.asking) {
       // R112d: the task is paused on an unconfirmed step: the owner's reply is the answer (Retry / Skip / Stop), not a note for an agent
       const reply = replyOf(payload.text);
@@ -751,8 +795,12 @@ export class MissionRunner {
     const results: StepResult[] = (run.stepResults = []);
     const wall_s = missionWallSeconds(1, this.#o.agentWallS);
     let i = missionResumeStep(body) - 1;
+    // D109b: the stuck state of the step being worked: when it began, whether its one extra try is spent, what the last try ended with
+    let stuck: { step: number; since: number; extraUsed: boolean; last?: LastTry } | undefined;
+    const stoppedAt = (spec: StepSpec): MissionTurnOutcome => ({ stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner at step ${spec.n} of ${total}: ${spec.instruction}`, 500) });
     while (i < total) {
       const spec = specs[i]!;
+      if (run.stopAsked) return stoppedAt(spec);
       run.stepNow = spec.n;
       await report(clip(`Step ${spec.n} of ${total}: ${spec.instruction}`));
       if (spec.kind === "watch") {
@@ -764,15 +812,44 @@ export class MissionRunner {
         i++;
         continue;
       }
-      const tried = await this.#tryStep(run, req, io, port, spec, wall_s);
+      if (stuck?.step !== spec.n) stuck = { step: spec.n, since: Date.now(), extraUsed: false };
+      const since = stuck.since;
+      const again = async (last: LastTry): Promise<{ last: LastTry; advice: string[] }> => ({ last, advice: await this.#adviceFor(run, since) });
+      let tried = await this.#tryStep(run, req, io, port, spec, wall_s, stuck.last ? await again(stuck.last) : undefined);
+      if (run.stopAsked) return stoppedAt(spec);
       if ("out" in tried) return tried.out;
-      const r = tried.result;
+      // a step that saves, sends, deletes, buys or uploads is never repeated or passed without the owner: it may already have happened
+      const careful = SENSITIVE_STEP_RE.test(`${spec.instruction} ${spec.goal}`);
+      if (!tried.result.confirmed && !careful && !stuck.extraUsed) {
+        stuck.extraUsed = true;
+        stuck.last = lastTryOf(tried);
+        await report(clip(`Step ${spec.n} of ${total} is not confirmed yet: trying a different way once.`));
+        const extra = await this.#tryStep(run, req, io, port, spec, wall_s, await again(stuck.last), true);
+        if (run.stopAsked) return stoppedAt(spec);
+        if ("out" in extra) {
+          // an extra try that ran out of time or broke must not make things worse: the owner is asked, as before
+          if (extra.out.capability_gap || extra.out.stop_reason === "cancelled") return extra.out;
+        } else {
+          const first: StepResult = tried.result;
+          tried = { ...extra, result: { ...extra.result, tried: [...new Set([...first.tried, ...extra.result.tried])], secs: (first.secs ?? 0) + (extra.result.secs ?? 0) } };
+        }
+      }
+      let r = tried.result;
+      if (!r.confirmed && !careful && stuck.last && saidDone(tried.said) && placeShown(spec.done_when, tried.page)) {
+        run.doubted = true;
+        await report(clip(`Step ${spec.n} of ${total} confirmed with doubt: ${clip(r.evidence, 90)}. I am going on; say Stop to end the mission.`));
+        results.push({ ...r, confirmed: true, doubt: true, evidence: clip(`with doubt: ${r.evidence}`, 160) });
+        delete run.capStep;
+        i++;
+        continue;
+      }
       if (r.confirmed) {
         results.push(r);
         await report(clip(`Step ${spec.n} of ${total} confirmed (${r.way}): ${r.evidence}`));
         i++;
         continue;
       }
+      stuck.last = lastTryOf(tried);
       run.capStep = { step: spec.n, steps: total };
       const question = pausedQuestion({ step: spec.n, steps: total, instruction: spec.instruction, done_when: spec.done_when, tried: r.tried, evidence: r.evidence });
       const answer = await this.#pause(run, spec.n, question);
@@ -784,11 +861,11 @@ export class MissionRunner {
         i++;
         continue;
       }
-      if (answer === "stop") return { stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner at step ${spec.n} of ${total}: ${spec.instruction}`, 500) };
+      if (answer === "stop") return stoppedAt(spec);
       return { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) };
     }
     delete run.capStep;
-    const lines = results.map((r) => `Step ${r.step}: ${r.instruction}: ${r.skipped ? "skipped by the owner" : r.confirmed ? `done (${r.way})` : "not confirmed"}. ${r.evidence}`);
+    const lines = results.map((r) => `Step ${r.step}: ${r.instruction}: ${r.skipped ? "skipped by the owner" : r.doubt ? `done with doubt (${r.way})` : r.confirmed ? `done (${r.way})` : "not confirmed"}. ${r.evidence}`);
     return { stop_reason: "end", text: lines.join("\n") };
   }
 
@@ -980,13 +1057,33 @@ export class MissionRunner {
     return readingOf(out.text);
   }
 
-  /** R112d: one once step: the ways in order, each followed by the done-when check. Returns the step's result, or the agent's own stop (a crash or a gap). */
-  async #tryStep(run: Run, req: minion.TurnRequest, io: TurnIO, port: StepPort, spec: StepSpec, wall_s: number | undefined): Promise<{ result: StepResult } | { out: MissionTurnOutcome }> {
+  /** D109b: the advice for a stuck step: the port's recommendation lines and what was steered to the task, since the step began; newest last. */
+  async #adviceFor(run: Run, since_ms: number): Promise<string[]> {
+    let posted: string[] = [];
+    try {
+      posted = (await this.#o.steps?.advice?.({ mission_id: run.mission_id, task_id: run.task.task_id, since_ms })) ?? [];
+    } catch (err) {
+      this.#onError(err);
+    }
+    const said = (run.heard ?? []).filter((h) => h.at >= since_ms).map((h) => h.text);
+    return [...new Set([...posted, ...said].map((t) => clip(t.trim(), ADVICE_CHARS)).filter(Boolean))].slice(-ADVICE_MAX);
+  }
+
+  /**
+   * R112d: one once step: the ways in order, each followed by the done-when check. Returns the step's result, or the agent's own stop
+   * (a crash or a gap). D109b: `again` tells the agent how the last try went; `agentOnly` is the one extra try (no skill, no direct
+   * way, and not followed for learning: it starts from a half-done page, so a skill saved from it would miss the first actions).
+   */
+  async #tryStep(run: Run, req: minion.TurnRequest, io: TurnIO, port: StepPort, spec: StepSpec, wall_s: number | undefined, again?: { last: LastTry; advice: string[] }, agentOnly = false): Promise<Tried | { out: MissionTurnOutcome }> {
     const tried: StepWay[] = [];
     const hint = spec.way_hint;
     const clock = this.#o.watchClock?.now ?? (() => Date.now());
     const t0 = clock();
-    const result = (way: StepWay | "none", confirmed: boolean, evidence: string, extra: Partial<StepResult> = {}): { result: StepResult } => ({
+    let seen: string[] = [];
+    let said: string | undefined;
+    const result = (way: StepWay | "none", confirmed: boolean, evidence: string, extra: Partial<StepResult> = {}): Tried => ({
+      page: seen,
+      ...(said ? { said } : {}),
       result: { step: spec.n, instruction: spec.instruction, way, tried: [...tried], confirmed, evidence: clip(evidence, 160), secs: Math.max(0, Math.round((clock() - t0) / 1000)), ...extra },
     });
     const check = async (res?: StepSkillResult): Promise<{ confirmed: boolean; evidence: string }> => {
@@ -996,6 +1093,7 @@ export class MissionRunner {
       } catch (err) {
         this.#onError(err);
       }
+      seen = page;
       const base = confirmDoneWhen(spec.done_when, page);
       let confirmed = base.confirmed;
       if (port.confirm) {
@@ -1009,7 +1107,7 @@ export class MissionRunner {
       if (!confirmed && res?.status === "done" && res.confirmed) return { confirmed: true, evidence: `the skill saw: ${res.confirmed}` };
       return { confirmed, evidence: base.evidence };
     };
-    if (hint && typeof hint === "object" && port.runSkill) {
+    if (!agentOnly && hint && typeof hint === "object" && port.runSkill) {
       tried.push("skill");
       let res: StepSkillResult;
       try {
@@ -1035,7 +1133,7 @@ export class MissionRunner {
       }
       if (ok) return result("skill", true, evidence, { skill: hint.skill });
     }
-    if (hint === "direct" && port.direct) {
+    if (!agentOnly && hint === "direct" && port.direct) {
       tried.push("direct");
       let res: StepSkillResult;
       try {
@@ -1052,7 +1150,7 @@ export class MissionRunner {
     tried.push("agent");
     // R122: what the agent does on the page is followed, so a step it worked out live can become a skill (only when it is confirmed below)
     let token: string | undefined;
-    if (port.learnBegin) {
+    if (!agentOnly && port.learnBegin) {
       try {
         token = await port.learnBegin({ pane_id: run.pane_id, step: spec });
       } catch (err) {
@@ -1072,7 +1170,8 @@ export class MissionRunner {
     };
     let out: MissionTurnOutcome;
     try {
-      out = await this.#o.agent.runTurn(this.#turnOf(run, req, stepTurnText(run, chatBodyOf(run.task), spec), wall_s), io);
+      const told = again ? stuckLines({ ...again.last, advice: again.advice }) : [];
+      out = await this.#o.agent.runTurn(this.#turnOf(run, req, stepTurnText(run, chatBodyOf(run.task), spec, told), wall_s), io);
     } catch (err) {
       this.#onError(err);
       out = { stop_reason: BLOCK_AGENT_CRASH, detail: err instanceof Error ? err.message : String(err) };
@@ -1081,6 +1180,7 @@ export class MissionRunner {
       await endLearn(false);
       return { out };
     }
+    said = out.text?.trim();
     const c = await check();
     const learned = await endLearn(c.confirmed);
     return result("agent", c.confirmed, c.evidence, learned ? { learned } : {});
