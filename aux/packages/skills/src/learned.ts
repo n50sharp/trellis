@@ -6,7 +6,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { matchOrigin } from "./driver.ts";
-import { SKILL_FILE, type Skill } from "./loader.ts";
+import { SKILL_FILE, learnedTestStatus, type Skill } from "./loader.ts";
 
 export type LearnedStatus = "working" | "not working yet" | "untested";
 
@@ -37,12 +37,14 @@ function sameApp(pattern: string, origin: string): boolean {
 }
 
 async function statusOf(skill: Skill): Promise<LearnedStatus> {
-  const body = await readFile(path.join(skill.path, SKILL_FILE), "utf8").catch(() => "");
-  const said = /^Test run: (working|not working yet)\b/m.exec(body)?.[1];
-  return said === "working" || said === "not working yet" ? said : "untested";
+  if (skill.learnedStatus) return skill.learnedStatus;
+  return learnedTestStatus(await readFile(path.join(skill.path, SKILL_FILE), "utf8").catch(() => ""));
 }
 
-/** The learned skills whose app_origins match the origin of `url` (http or https), working ones first. */
+/**
+ * The learned skills whose app_origins match the origin of `url` (http or https). R141: only the WORKING ones (their last test run on this
+ * machine passed): an untested or not-working skill is not named to the agent, so it cannot be tried before hand work and confuse it.
+ */
 export async function learnedSkillsFor(skills: readonly Skill[], url: string): Promise<LearnedSkillRow[]> {
   let origin: string;
   try {
@@ -58,7 +60,9 @@ export async function learnedSkillsFor(skills: readonly Skill[], url: string): P
     if (fm["learned"] !== true) continue;
     const origins = Array.isArray(fm["app_origins"]) ? fm["app_origins"] : [fm["app_origins"]];
     if (!origins.some((p) => typeof p === "string" && sameApp(p, origin))) continue;
-    rows.push({ id: s.name, name: text(fm["spoken_name"]) || s.name, app: text(fm["app_name"]), status: await statusOf(s) });
+    const status = await statusOf(s);
+    if (status !== "working") continue;
+    rows.push({ id: s.name, name: text(fm["spoken_name"]) || s.name, app: text(fm["app_name"]), status });
   }
   return rows.sort((a, b) => ORDER[a.status] - ORDER[b.status] || a.name.localeCompare(b.name));
 }

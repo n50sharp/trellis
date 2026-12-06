@@ -299,10 +299,12 @@ export interface ServicesHandle {
 }
 
 /**
- * Attached browser tabs join the node's selected mission (card t_88ec307b): the one the owner picked on the Operation
- * page (POST /mission/api/selected), else the mission the runner has running here (a minion), else the flow's current
- * mission (the latest one, overlord). A change re-stamps the tabs (audit row "tab moved to mission <name>"), and the
- * mission's agent is resolved through the runner so pane_list shows it only the tabs of its own mission.
+ * Attached browser tabs join the node's mission (card t_88ec307b): the mission the runner has running here while a step
+ * runs (R139: the running step wins over an older pick on the page), else the one the owner picked on the Operation page
+ * (POST /mission/api/selected), else the flow's current mission (the latest one, overlord). A change re-stamps the tabs
+ * (audit row "tab moved to mission <name>"), and the mission's agent is resolved through the runner so pane_list shows it
+ * only the tabs of its own mission. The page pick still decides what the owner views: selection.get() answers it (Agent
+ * Chat's mission, the canvas slot an agent's pane goes to), not the running step's mission.
  */
 export function bindBrowserTabMission(
   service: import("../../mission/src/browserext/index.ts").BrowserExtService,
@@ -317,9 +319,10 @@ export function bindBrowserTabMission(
   const runner = missions ? missions.runner : undefined;
   const nameOf = (m: { mission_id: string; name?: string; text?: string }): string => m.name?.trim() || (m.text ?? "").trim().slice(0, 60) || m.mission_id;
   const desired = async (): Promise<M | null> => {
-    if (explicit !== undefined) return explicit;
+    // R139: a running step's mission first: its agent must meet the owner's attached tab even when the page shows an older mission
     const running = runner?.currentMission();
     if (running) return running;
+    if (explicit !== undefined) return explicit;
     const list = (await web?.listMissions?.()) ?? [];
     const last = list[list.length - 1];
     return last ? { id: last.mission_id, name: nameOf(last) } : null;
@@ -337,7 +340,7 @@ export function bindBrowserTabMission(
   service.bindMission({ selected: () => current, ...(runner ? { ofAgent: (a: string) => runner.missionOfAgent(a) } : {}) });
   if (web) {
     (web as { selection?: unknown }).selection = {
-      get: () => current,
+      get: () => (explicit !== undefined ? explicit : current), // R139: the owner's pick, even while a step holds the tabs
       select: async (id: string | null) => {
         if (id === null) explicit = null;
         else {
@@ -353,10 +356,10 @@ export function bindBrowserTabMission(
   const timer = setInterval(() => void sync(), 3000);
   timer.unref?.();
   // R136: a step of mission `m` starts its turn here: the tabs join it NOW (the runner awaits this before the first agent turn or pane
-  // action), not on the next 3 s sync. An owner's pick on the page still wins (the overlord's own steps hold it: missions.ts createStepTabs).
+  // action), not on the next 3 s sync. R139: also when the owner picked another mission on the page: the step wins while it runs
+  // (desired() puts runner.currentMission() first), and the next sync after the step brings the tabs back to the page pick.
   const stepStarted = async (m: { id: string; name: string }): Promise<void> => {
     if (stopped) return;
-    if (explicit !== undefined) return sync();
     try {
       if ((current?.id ?? "") === m.id) return;
       current = m;
@@ -508,6 +511,9 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     stateDir: opts.stateDir,
     machine: opts.machine ?? (() => os.hostname()),
     onStop: onLearnStop,
+    // R141: every new learned skill is test-run right away (looked for every 2 s), never while a mission step runs on this node
+    newSkillTestMs: 2_000,
+    busy: () => Boolean(missions && missions.runner?.currentMission()),
     // the raw masked capture goes to the core blob store (blob.put takes 4 MiB a call; a bigger capture falls back to a 0600 file)
     ...(invoke?.invoke
       ? {

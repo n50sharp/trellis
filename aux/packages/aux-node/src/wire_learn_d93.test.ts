@@ -143,9 +143,10 @@ test("D93a: the agent's own app_learn stop during a Kheira explore succeeds (no 
     // not ended: the session stays for the sweep
     assert.equal(t.port.status(st.session_id).active, false);
     const swept = await t.port.sweep!(st.session_id, 60_000);
-    assert.ok(swept.saved.length >= 2, swept.message);
+    // R141: an objective whose steps are those of the agent's own "Look at flights" updates it (no second copy) instead of adding one
+    assert.ok(swept.saved.length + (swept.updated?.length ?? 0) >= 2, swept.message);
     const end = await t.port.finish(st.session_id);
-    assert.ok(end.saved.length >= 3, JSON.stringify(end.saved.map((s) => s.title)));
+    assert.ok(end.saved.length >= 2, JSON.stringify(end.saved.map((s) => s.title)));
     // a stop with no name and a second stop are ok too
     const again = await t.tool({ action: "stop" });
     assert.ok(again.isError !== true || !/internal/i.test(text(again)), text(again));

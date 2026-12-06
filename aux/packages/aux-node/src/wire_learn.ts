@@ -31,6 +31,8 @@ import {
   agentEvents,
   appDisplayName,
   checkupSkills,
+  createSkillTrials,
+  deleteAllLearned,
   exploreCheck,
   exploreLimitMs,
   exploreViewFromText,
@@ -95,7 +97,7 @@ import { sharedSkillsDir, starterSkillsSource } from "./skills_home.ts";
 // R134 SHARE-3: a skill that arrives from another machine (see "arrival" below)
 import { unpackSkill, validatePackage, type SharePackage } from "../../mission/src/learn/share_pack.ts";
 import { parseSkillText as parseLearnedText } from "../../mission/src/learn/skillfile.ts";
-import { nodeSkillShare, type SkillShare } from "../../mission/src/plan/skills_sync.ts";
+import { nodeSkillShare, nodeSkillSync, type SkillShare } from "../../mission/src/plan/skills_sync.ts";
 import type { ShareAnswer, ShareEntry, ShareList } from "../../mission/src/plan/skills_remote.ts";
 import { scanPackage, shouldAllowInstall } from "../../skills/src/scan.ts";
 import { recordPatch, recordUse, usageFile } from "../../skills/src/usage.ts";
@@ -478,6 +480,14 @@ export interface LearnWiringOptions {
   closePollMs?: number;
   /** R134: how often an arrived skill is looked for (default 2 s; a look does nothing unless something changed). */
   arrivalEveryMs?: number;
+  /**
+   * R141: how often the test run of new skills looks whether one waits (mission/src/learn/trials.ts; a look does nothing unless a skill was
+   * saved, the open apps changed or 30 s passed). Absent or 0 = off: the node (wire_services.ts) turns it on with 2 s, so a test of the
+   * wiring decides itself whether background test runs happen.
+   */
+  newSkillTestMs?: number;
+  /** R141: true while a mission step runs on this node (wire_services: the runner's current mission): no skill test run then. */
+  busy?: () => boolean;
   /** How long an exploring step waits for the browser to say a download was blocked (ms, default 150). */
   downloadWaitMs?: number;
   /**
@@ -759,6 +769,9 @@ export interface LearnHint {
   seed_list?: boolean;
   /** R118: the agent shows the app's learned address vocabulary (app = which app); reads nothing new, changes nothing */
   address_vocab?: boolean;
+  /** R141: the owner asked in Agent Chat to delete every learned skill (scope "all" = every machine, "here" = this one); asks the owner first */
+  delete_all?: boolean;
+  scope?: "all" | "here";
 }
 
 export function decodeLearnHint(appName: string | undefined): { hint?: LearnHint; app_name?: string } {
@@ -781,6 +794,8 @@ export function decodeLearnHint(appName: string | undefined): { hint?: LearnHint
     ...(r["merge"] === false ? { merge: false } : {}),
     ...(r["seed_list"] === true ? { seed_list: true } : {}),
     ...(r["address_vocab"] === true ? { address_vocab: true } : {}),
+    ...(r["delete_all"] === true ? { delete_all: true } : {}),
+    ...(r["scope"] === "all" || r["scope"] === "here" ? { scope: r["scope"] } : {}),
   };
   return { hint, ...(typeof r["app"] === "string" && r["app"].trim() ? { app_name: r["app"] } : {}) };
 }
@@ -1194,6 +1209,25 @@ export function stagedSkillStore(id: string, text: string): LearnStorePort {
   };
 }
 
+/**
+ * R141: the backup "delete all learned skills" writes first: every learned skill's whole folder (SKILL.md, ops, references) and this
+ * machine's sharing records, under <state>/learned-skills-backup/<time>/, with a manifest. Throws (and nothing is deleted) when a skill
+ * cannot be copied.
+ */
+export async function backupLearnedSkills(stateDir: string, ids: string[], at: Date): Promise<string> {
+  const dir = path.join(stateDir, "learned-skills-backup", at.toISOString().replace(/[:.]/g, "-"));
+  await fs.mkdir(dir, { recursive: true });
+  const where = new Map((await new SkillStore({ home: stateDir }).list()).map((s) => [s.name, s.path] as const));
+  for (const id of ids) {
+    const src = where.get(id);
+    if (!src) throw new LearnError("E_NOT_FOUND", `the skill ${id} could not be found to back it up, so nothing was deleted`);
+    await fs.cp(src, path.join(dir, "skills", id), { recursive: true });
+  }
+  for (const f of ["skills-share.json", "skills-arrival.json"]) await fs.copyFile(path.join(stateDir, f), path.join(dir, f)).catch(() => undefined);
+  await fs.writeFile(path.join(dir, "manifest.json"), `${JSON.stringify({ at: at.toISOString(), skills: ids }, null, 1)}\n`);
+  return dir;
+}
+
 /** Null when this node has no pane controller (or browser extension) or no state dir (nothing to watch, nowhere to save). */
 export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const ext = o.browserExt !== undefined ? o.browserExt : (nodeBrowserExt()?.service ?? null);
@@ -1254,10 +1288,16 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       }
     : basePanes;
   const vocabStore = vocabFileStore(path.join(stateDir, "learn-vocab"));
+  const trialsRef: { saved?: () => void } = {};
   const service = new LearnService({
     panes,
     store: learnStorePort({ stateDir, append: o.append }),
     vocab: vocabStore,
+    // R140: a near-copy merged away is removed on every machine and never installed here again (skills_sync.ts merged)
+    share: nodeSkillShare,
+    // R141: a saved skill is test-run right away (trials below); "delete all" writes a backup of the folders first
+    onSaved: () => trialsRef.saved?.(),
+    backup: (ids) => backupLearnedSkills(stateDir, ids, new Date(now())),
     ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}),
   });
 
@@ -1983,10 +2023,30 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     for (const h of r.handOver) if (service.repairing(h.pane_id)) hookRepair(h.pane_id);
     return { checkup: true, ...r };
   };
+  // R141: "delete all learned skills" from Agent Chat: the owner approves it on a card first (the words say a backup is written), then the
+  // backup, the archive of every learned skill and (scope all) every machine through sharing (mission/src/learn/delete_all.ts)
+  let deleteAsk = 0;
+  const runDeleteAll = async (scope: "all" | "here"): Promise<unknown> => {
+    const count = (await service.list()).length;
+    if (count === 0) return { delete_all: true, deleted: [], message: "There are no learned skills to delete." };
+    const task = `learn-delete-all:${++deleteAsk}`;
+    const where = scope === "all" ? "on every machine" : "on this machine";
+    const { decision } = approvals.request({
+      mission_id: approvals.currentMode()?.mission_id ?? "learn-skills",
+      task_id: task,
+      minion: (o.machine ?? (() => "this machine"))(),
+      what: `Delete all ${count} learned skill${count === 1 ? "" : "s"} ${where}? A backup of every one is written first; new skills are then built and test-run again.`,
+    });
+    const d = await Promise.race([decision, new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), o.agentApprovalWaitMs ?? 170_000).unref?.())]);
+    if (d === "timeout") approvals.cancelTask(task);
+    if (d !== "approve") return { delete_all: true, deleted: [], message: d === "timeout" ? "The owner did not answer the card in time, so no skill was deleted." : "The owner said no, so no skill was deleted." };
+    return { delete_all: true, ...(await deleteAllLearned(service, { scope, realm: nodeSkillSync() })) };
+  };
   const handlerRun = async (c: AgentLearnCall): Promise<unknown> => {
     if (c.action === "start" && typeof c.app_name === "string" && c.app_name.startsWith(LEARN_HINT_PREFIX)) {
       const d = decodeLearnHint(c.app_name);
       if (d.hint?.checkup) return runCheckup(c, d.app_name, d.hint.merge !== false);
+      if (d.hint?.delete_all) return runDeleteAll(d.hint.scope ?? "all");
       // R114: "show me the feature list" is the agent's tool call (any chat path): what was read in the app's own files, stored with the app
       if (d.hint?.seed_list) return { seed_list: true, text: seedAnswer(d.app_name ?? "") };
       if (d.hint?.address_vocab) return { address_vocab: true, text: vocabAnswer(d.app_name ?? "") };
@@ -2873,6 +2933,25 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     }
   };
   const skillStore = new SkillStore({ home: o.stateDir, append: async (e) => void (await o.append([e as never])) });
+  /** Trellis's own panes a test run may use: never a tab of the owner's browser, not one being watched, explored or listened to. */
+  const testPanes = (): Array<{ pane_id: string; origin: string }> =>
+    ctl
+      .list()
+      .filter((p) => !ext?.isExtId(p.pane_id) && !extRec.has(p.pane_id) && ![...watches.values()].some((w) => w.paneId === p.pane_id))
+      .map((p) => ({ pane_id: p.pane_id, origin: originOnly(panes.app(p.pane_id)?.origin ?? "") }))
+      .filter((p) => p.origin);
+  /** A test run with the app's saved state put back afterwards, and the Learn API capture of the pane held meanwhile. */
+  const testAround = async <T>(paneId: string, origin: string, run: () => Promise<T>): Promise<T> => {
+    const keeper = siteStateKeeper(() => ctl.get(paneId)?.page as SiteStatePage | undefined, origin);
+    await keeper.keep();
+    const release = api.hold(paneId);
+    try {
+      return await run();
+    } finally {
+      release();
+      await keeper.putBack().catch(() => false);
+    }
+  };
   const arrival = createSkillArrival({
     share: nodeSkillShare,
     service,
@@ -2881,23 +2960,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       staged.setTools(toolsPort);
       return staged;
     },
-    panes: () =>
-      ctl
-        .list()
-        .filter((p) => !ext?.isExtId(p.pane_id) && !extRec.has(p.pane_id) && ![...watches.values()].some((w) => w.paneId === p.pane_id))
-        .map((p) => ({ pane_id: p.pane_id, origin: originOnly(panes.app(p.pane_id)?.origin ?? "") }))
-        .filter((p) => p.origin),
-    async around(paneId, origin, run) {
-      const keeper = siteStateKeeper(() => ctl.get(paneId)?.page as SiteStatePage | undefined, origin);
-      await keeper.keep();
-      const release = api.hold(paneId);
-      try {
-        return await run();
-      } finally {
-        release();
-        await keeper.putBack().catch(() => false);
-      }
-    },
+    panes: testPanes,
+    around: testAround,
     writeFile: async (skill, relPath, content) => void (await skillStore.manage({ action: "write_file", name: skill, file_path: relPath, content })),
     local: async (skill) => {
       const found = (await skillStore.list()).find((x) => x.name === skill);
@@ -2911,6 +2975,26 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   arrival.hook();
   const arrivalTimer = setInterval(() => void arrival.tick().catch(() => undefined), o.arrivalEveryMs ?? 2_000);
   arrivalTimer.unref?.();
+
+  // R141: a learned skill is offered to the planner and agents only once its test run here worked, so every new skill (exploring, use source
+  // code, Watch/Learn) is test-run RIGHT AWAY, one at a time; one that could change something is only marked, never run. Nothing runs while
+  // a mission step, a recording, an exploring pass, a Learn API session or a mission step's recording is on (it goes on after); a skill whose
+  // app is not open waits for a pane of it. Skills that arrived from another machine get the arrival test instead. Near-copies of a tested
+  // app are merged into the working one afterwards.
+  const trials = createSkillTrials({
+    service,
+    panes: testPanes,
+    around: testAround,
+    busy: () => Boolean(o.busy?.()) || api.status().learning || stepRecs.size > 0 || watches.size > 0,
+    paneBusy: (paneId) => service.repairing(paneId) !== undefined,
+    skip: (s) => awaitsArrivalTest(s.data.test),
+    limitMs: TEST_RUN_MS,
+    now,
+    audit: async (kind, payload) => void (await o.append([{ kind, payload, sensitivity: "internal" } as never]).catch(() => undefined)),
+  });
+  trialsRef.saved = () => trials.saved();
+  const trialTimer = o.newSkillTestMs ? setInterval(() => void trials.tick().catch(() => undefined), o.newSkillTestMs) : null;
+  trialTimer?.unref?.();
 
   const wiring: LearnWiring = {
     service,
@@ -2926,10 +3010,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         const step = way?.steps.length === 1 ? way.steps[0]! : undefined;
         if (!way || !step) return c;
         const reads = step.kind === "read";
-        // R134: what another machine saw is not "works here": a skill that arrived waits for this machine's own run
-        const arrived = awaitsArrivalTest(all.find((s) => s.info.name === c.name)?.data.test);
-        const status = c.status === "untested" && !arrived && reads && way.fields?.length ? ("working" as const) : c.status;
-        return { ...c, status, command: { tool: step.tool, inputs: commandInputNames(step.args), reads_only: reads, ...(way.fields ? { answers: way.fields.slice(0, 30) } : {}) } };
+        // R141: only this machine's own test run makes a skill "working" (a read the app answered while exploring is not one): the new skill
+        // test run (trials) runs it right away
+        return { ...c, command: { tool: step.tool, inputs: commandInputNames(step.args), reads_only: reads, ...(way.fields ? { answers: way.fields.slice(0, 30) } : {}) } };
       });
     },
     async commandTool(paneId, name) {
@@ -2957,6 +3040,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     http: { handle: async (req, res) => (sourceHttp ? await sourceHttp(req, res) : false) || handleLearnHttp(service, req, res, api) },
     close() {
       clearInterval(arrivalTimer);
+      if (trialTimer) clearInterval(trialTimer);
       arrival.close();
       if (agentLearnHandler === handler) agentLearnHandler = null;
       if (exploreSession === explorePort) exploreSession = null;

@@ -6,6 +6,7 @@
 //   POST   /mission/api/learn/<id>/stop {save}          stop; saves the skill
 //   POST   /mission/api/learn/skills/<skill>/rename {name}
 //   DELETE /mission/api/learn/skills/<skill>?scope=all|here    R134 SHARE-3: remove from every machine (default) or this one
+//   POST   /mission/api/learn/skills/delete-all {confirm:"delete all learned skills", scope?}   R141: every learned skill, backup first
 //   POST   /mission/api/learn/run     {name, pane_id, as?}  run by name ("show cloud layer")
 // Learn API (R75-2, Apprentice only; the three below need the ApiLearnService):
 //   POST   /mission/api/learn/api/start  {pane_id, app_name?}  one approval card, then captures the app's data calls (10 min cap)
@@ -16,7 +17,8 @@ import { LearnError } from "./types.ts";
 import type { LearnService } from "./service.ts";
 import type { ApiLearnService } from "./apilearn.ts";
 import type { LearnedSkillInfo } from "./types.ts";
-import { nodeSkillShare } from "../plan/skills_sync.ts";
+import { nodeSkillShare, nodeSkillSync } from "../plan/skills_sync.ts";
+import { DELETE_ALL_CONFIRM, deleteAllLearned } from "./delete_all.ts";
 import type { ShareEntry } from "../plan/skills_remote.ts";
 
 /** D96: the most a saved skill's test run may take before the owner's Stop answers (ms). */
@@ -135,6 +137,12 @@ export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessa
       return send(200, { vocab: svc.addressVocab(url.searchParams.get("app") ?? undefined) }), true;
     } else if (parts[0] === "skills") {
       if (parts.length === 1 && m === "GET") return send(200, await skillsAnswer(await svc.list())), true;
+      // R141: the orchestrator's (and only its) way to delete every learned skill without Agent Chat: the exact words, a backup first
+      if (parts[1] === "delete-all" && parts.length === 2 && m === "POST") {
+        const b = await body(req);
+        if (b.confirm !== DELETE_ALL_CONFIRM) throw new LearnError("E_BAD_REQUEST", `nothing was deleted: send confirm "${DELETE_ALL_CONFIRM}" to delete every learned skill`);
+        return send(200, await deleteAllLearned(svc, { scope: b.scope, realm: nodeSkillSync() })), true;
+      }
       const id = parts[1];
       if (id && parts.length === 2 && m === "DELETE") return send(200, { ok: true, scope: await removeSkill(svc, id, url.searchParams.get("scope")) }), true;
       if (id && parts[2] === "rename" && parts.length === 3 && m === "POST") return send(200, { skill: await svc.rename(id, (await body(req)).name) }), true;

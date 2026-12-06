@@ -267,6 +267,49 @@ test("tombstone wins over an older copy a machine brings back; newer content rev
   assert.equal((await sync.index()).skills[uid]?.deleted_at, undefined);
 });
 
+test("R140: a copy merged away on A is removed on every machine and never comes back to A, even newer content from another machine", async (t) => {
+  const w = world(t);
+  const { o, a, b, sync } = trio(w);
+  learn(w, a);
+  await sync.tick();
+  assert.ok(has(b) && has(o));
+  const uid = (await a.share.list()).skills[0]!.uid;
+  w.advance();
+  // the learn service's merge: sharing looks first, the copy is archived, then sharing is told what absorbed it
+  await a.share.list();
+  fs.rmSync(path.join(a.dir, FOLDER), { recursive: true });
+  await a.share.merged(FOLDER, "learned-quake-map-earthquakes-today");
+  await sync.tick();
+  for (const m of [o, a, b]) assert.ok(!has(m), `${m.name} does not have the merged copy`);
+  // B learns it again, newer: the realm takes it back, but A (where it was merged) never installs it again
+  w.advance();
+  learn(w, b, { range: "month" });
+  await sync.tick();
+  await sync.tick();
+  assert.ok(has(o) && has(b), "a newer version still travels to the others");
+  assert.ok(!has(a), "never back on the machine that merged it");
+  const answer = Object.values((await sync.index()).skills[uid]!.answered).find((x) => x.reason?.includes("merged into"));
+  assert.equal(answer?.state, "hidden");
+  assert.match(answer?.reason ?? "", /merged into learned-quake-map-earthquakes-today/);
+});
+
+test("R141: forgetAll (delete all learned skills, every machine) removes every realm skill from every machine; newer content later travels again", async (t) => {
+  const w = world(t);
+  const { o, a, b, sync } = trio(w);
+  learn(w, a);
+  await sync.tick();
+  assert.ok(has(o) && has(a) && has(b));
+  w.advance();
+  assert.equal(await sync.forgetAll(), 1);
+  await sync.tick();
+  for (const m of [o, a, b]) assert.ok(!has(m), `${m.name} does not have it`);
+  assert.equal(await sync.forgetAll(), 0, "nothing left to mark");
+  w.advance();
+  learn(w, b, { range: "month" });
+  await sync.tick();
+  assert.ok(has(a) && has(o), "a skill learned after the delete is shared again");
+});
+
 test("a folder removed on one machine only stays away there until newer content is learned", async (t) => {
   const w = world(t);
   const { o, a, b, sync } = trio(w);

@@ -11,7 +11,10 @@ export { outcomeOfReplay, testAdvice, testWords, unsafeReason } from "./skilltes
 export { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, repairedSteps, repairedWords } from "./repair.ts";
 export { buildSkillText, parseSkillText, aliasPatches, refilePatches, renamePatches, repairedText, skillId, slug, stepWords, titleOf, cleanName, LEARNED_PREFIX } from "./skillfile.ts";
 export { checkupSkills, nameKey, stepsSimilar, type CheckupOptions, type CheckupPane, type CheckupResult } from "./checkup.ts";
-export { LearnService, type LearnServiceDeps, type LearnSession } from "./service.ts";
+export { better, meaningWords, nearCopy, nearCopyGroups } from "./near_copy.ts";
+export { DELETE_ALL_CONFIRM, deleteAllLearned, type DeleteAllResult, type RealmForgetAll } from "./delete_all.ts";
+export { createSkillTrials, neverTried, trialOrder, NEW_SKILL_LOOK_MS, TRIAL_NOT_ANSWERING, type SkillTrials, type SkillTrialsDeps, type TrialRound } from "./trials.ts";
+export { LearnService, type LearnServiceDeps, type LearnSession, type MergedCopy, type MergeShare } from "./service.ts";
 export { handleLearnHttp } from "./http.ts";
 export {
   ApiLearnService,

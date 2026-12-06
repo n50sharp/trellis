@@ -36,17 +36,22 @@ test("cut saves the steps so far as a named skill and keeps recording for the ne
   assert.equal(store.files.size, 2);
 });
 
-test("cut refuses a name that already exists; stop after cuts with nothing new left just ends the session", async () => {
-  const { svc, s, did } = await setup();
+test("R141: a cut with the name and steps of a skill it already saved is that skill again, not a second copy; stop after cuts with nothing new left just ends the session", async () => {
+  const { svc, store, s, did } = await setup();
   await did(50, 35);
   await svc.cut(s.id, "Layers menu");
   await did(50, 35);
-  await assert.rejects(svc.cut(s.id, "Layers menu"), (e: { code?: string }) => e.code === "E_CONFLICT");
-  await svc.cut(s.id, "Layers menu again");
+  // before R141 this was E_CONFLICT ("already exists"); now the same objective updates the skill (old steps kept), it is never saved twice
+  const again = await svc.cut(s.id, "Layers menu");
+  assert.equal(again.updated, true);
+  await did(50, 35);
+  const other = await svc.cut(s.id, "Layers menu again");
+  assert.equal(other.updated, true, "the same steps under another name are the same skill");
   const out = await svc.stop(s.id, true);
   assert.equal(out.skill, undefined);
   assert.equal(out.session.state, "saved");
-  assert.equal((await svc.list()).length, 2);
+  assert.equal((await svc.list()).length, 1);
+  assert.ok([...store.extra.keys()].some((k) => k.endsWith("references/steps-v1.json")), "the replaced steps are kept");
 });
 
 test("stop with nothing recorded and no earlier cut still says so", async () => {

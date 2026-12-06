@@ -101,7 +101,8 @@ test("D109c: the skill card says each command's tool, inputs, whether it only re
     const by = Object.fromEntries(card.map((c) => [c.name, c]));
     assert.deepEqual(Object.keys(by).sort(), ["Broken read", "Clear cache", "List orders", "Order track"]);
     assert.deepEqual(by["List orders"]!.command, { tool: "list_orders", inputs: ["filter.state", "filter.limit"], reads_only: true, answers: ["id", "total"] });
-    assert.equal(by["List orders"]!.status, "working", "an untested read the app answered while explored");
+    // R141: only this machine's own test run makes a skill working (the new-skill test run does it right away), not a read seen while exploring
+    assert.equal(by["List orders"]!.status, "untested", "an untested read the app answered while explored is still untested");
     assert.deepEqual(by["Order track"]!.command, { tool: "track", inputs: [], reads_only: true });
     assert.equal(by["Order track"]!.status, "untested", "no answer fields: nothing shows it ever answered");
     assert.deepEqual(by["Clear cache"]!.command, { tool: "clear_cache", inputs: ["all"], reads_only: false, answers: ["done"] });

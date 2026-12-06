@@ -95,7 +95,7 @@ async function until(fn: () => boolean, what: string): Promise<void> {
 }
 
 
-async function rig(withHook: boolean) {
+async function rig(withHook: boolean, page?: { missions: string[] }) {
   const client = new CoreClient({ endpoint: await fakeCoreSocket() });
   cleanups.push(() => client.close());
   const paneSocketPath = path.join(tempDir("r136-pane-"), "pane.sock");
@@ -112,8 +112,11 @@ async function rig(withHook: boolean) {
     sender: { send: async () => {} } as never,
     ...(withHook ? { onStepStart: (m: { id: string; name: string }) => hook.started?.(m) } : {}),
   });
-  // a minion's binding: no Operation page, the tabs follow the mission running here
-  const binding = bindBrowserTabMission(panes.browserExt.service, { runner: mr } as never);
+  // a minion's binding: no Operation page, the tabs follow the mission running here (R139: or a page whose owner picked a mission)
+  const web: { selection?: { get(): { id: string } | null; select(id: string | null): Promise<void> }; listMissions: () => Array<{ mission_id: string; name: string }> } = {
+    listMissions: () => (page?.missions ?? []).map((id) => ({ mission_id: id, name: `Mission ${id}` })),
+  };
+  const binding = bindBrowserTabMission(panes.browserExt.service, (page ? { runner: mr, web } : { runner: mr }) as never);
   cleanups.push(() => binding());
   hook.started = (m) => binding.stepStarted(m);
 
@@ -159,7 +162,7 @@ async function rig(withHook: boolean) {
       act: await paneCall(paneSocketPath, "pane.act", { agent_id: "m1", pane_id: paneId, request: { kind: "click", ref: "e1" } }),
     };
   };
-  return { mr, paneId, runStep, look, tabMission: () => panes.browserExt.service.list()[0]!.mission_id };
+  return { mr, paneId, runStep, look, web, tabMission: () => panes.browserExt.service.list()[0]!.mission_id };
 }
 
 it("a new mission's first turn, right after another mission ended, already lists and clicks the owner's attached tab", async () => {
@@ -187,4 +190,32 @@ it("without the step-start hook (before R136) the same first turn did not meet t
   });
   assert.deepEqual(seen!.listed, [], "hidden from the new mission's agent");
   assert.equal(seen!.act.error?.data?.code, "E_FORBIDDEN");
+});
+
+// R139 (open point of R136): stepStarted deferred to the Operation page's pick, so with an older mission picked there the tab stayed with
+// that mission and the running step's agent did not meet it. The running step now wins while it runs; the page pick only decides what
+// the owner views (selection.get()) and takes the tab back once the step is over.
+it("R139: with an older mission picked on the page, the running step still meets the tab; the pick comes back after the step", async () => {
+  const r = await rig(true, { missions: ["mis-page", "mis-run"] });
+  await r.web.selection!.select("mis-page");
+  await until(() => r.tabMission() === "mis-page", "the page pick has the tab before the step");
+  let seen: Awaited<ReturnType<typeof r.look>> | undefined;
+  let during: { tab?: string; selected?: string } = {};
+  let afterRepick: Awaited<ReturnType<typeof r.look>> | undefined;
+  await r.runStep("mis-run", async () => {
+    seen = await r.look(); // the step's first turn
+    during = { tab: r.tabMission(), selected: r.web.selection!.get()?.id };
+    await r.web.selection!.select("mis-page"); // the owner picks on the page mid-step: what he views, not the step's tab
+    afterRepick = await r.look();
+  });
+  assert.deepEqual(seen!.listed, [r.paneId], "pane_list shows the attached tab in the running step's first turn");
+  assert.equal(seen!.act.error, undefined, `the first pane action is allowed: ${JSON.stringify(seen!.act.error)}`);
+  assert.equal(during.tab, "mis-run", "the tab carries the running mission");
+  assert.equal(during.selected, "mis-page", "the page still shows the owner's pick");
+  assert.deepEqual(afterRepick!.listed, [r.paneId], "a pick on the page mid-step does not take the tab from the step");
+  assert.equal(afterRepick!.act.error, undefined);
+  await r.mr.endMission("mis-run");
+  // after the step, the next sync (every 3 s) brings the tab back to the page's pick
+  for (let i = 0; i < 250 && r.tabMission() !== "mis-page"; i++) await new Promise((res) => setTimeout(res, 20));
+  assert.equal(r.tabMission(), "mis-page", "the tab goes back to the page's pick once the step is over");
 });
