@@ -163,14 +163,15 @@ test("R166: data an hour old is reported as not live at check 1; it is never \"f
   assert.match(lines[0]!, /QFA2/);
   assert.match(lines[0]!, /12:57Z/, "the time the data is from");
   assert.match(lines[0]!, /over an hour old/);
-  assert.match(lines[0]!, /not live/);
+  assert.match(lines[0]!, /not current/);
   for (const l of lines) {
     assert.doesNotMatch(l, /following/i, "old data is never followed");
     assert.doesNotMatch(l, /no change/i, "and never \"no change\"");
+    assert.doesNotMatch(l, /failed|no live feed|feed is down/i, "old data is not a failed feed");
     assert.ok(l.length <= 200);
   }
   assert.equal(lines.length, 2, "not ten minutes of the same line: it stops and asks at the second old reading");
-  assert.match(questions(r)[0]!, /not live/);
+  assert.match(questions(r)[0]!, /not current/);
   await r.steer("Skip");
   await r.runner.idle();
   const step = resultOf(r).step_results[0]!;
@@ -194,7 +195,7 @@ test("R166: old data gets ONE other try: a fresher pick is taken and followed fr
   assert.ok(progress(r).some((t) => /fresh/i.test(t) && /SIA5/.test(t) && !/^Check/.test(t)), "the chat says a fresh pick was taken");
   for (const l of lines.slice(1)) {
     assert.match(l, /SIA5/);
-    assert.doesNotMatch(l, /not live|old/);
+    assert.doesNotMatch(l, /not current|old/);
   }
   assert.ok(r.calls.slice(1).every((c) => c.target === "SIA5"), "the fresh pick is the one read from then on");
   assert.equal(r.turns.length, 0, "no agent turn needed");
@@ -213,12 +214,12 @@ test("R166: when no fresher pick is found, the agent is handed the step once to 
   await r.runner.idle();
   assert.equal(r.refreshes.length, 1);
   assert.equal(r.turns.length, 1, "the agent reads the live page once");
-  assert.match(r.turns[0]!.text, /not live|too old|old/i);
-  assert.match(r.turns[0]!.text, /live/i);
+  assert.match(r.turns[0]!.text, /not current|too old|old/i);
+  assert.match(r.turns[0]!.text, /current|live/i);
   assert.match(r.turns[0]!.text, /12:57Z/, "the agent is told which data went old");
   assert.ok(progress(r).some((t) => /SIA9/.test(t) && !/^Check/.test(t)), "the chat says what the agent found");
   assert.equal(checkLines(r).length, 21, "and the watch goes on with it to the end");
-  assert.ok(checkLines(r).slice(1).every((l) => /SIA9/.test(l) && !/not live/.test(l)));
+  assert.ok(checkLines(r).slice(1).every((l) => /SIA9/.test(l) && !/not current/.test(l)));
 });
 
 test("R166: a reading that does not change over 3 checks while it should is tried once more, with the other way", async () => {
@@ -234,7 +235,7 @@ test("R166: a reading that does not change over 3 checks while it should is trie
   assert.match(lines[0]!, /following QFA2/, "check 1 is normal");
   assert.match(lines[1]!, /no change/, "check 2 is still normal: two readings are no proof");
   assert.match(lines[2]!, /not changed for 3 checks/);
-  assert.match(lines[2]!, /not be live/);
+  assert.match(lines[2]!, /not be current/);
   assert.doesNotMatch(lines[2]!, /no change/);
   assert.equal(r.refreshes.length, 1, "exactly one fresh try, at the third check");
   assert.equal(r.refreshes[0]!.t, 60_000);
@@ -252,7 +253,7 @@ test("R166: fresh, moving data reads as a normal watch: following, what changed,
   for (const l of lines.slice(1)) {
     assert.match(l, /UAL12: position/);
     assert.match(l, /\(was position/);
-    assert.doesNotMatch(l, /not live|old|not changed/);
+    assert.doesNotMatch(l, /not current|old|not changed/);
   }
   assert.equal(r.refreshes.length, 0);
   assert.equal(r.turns.length, 0);
@@ -276,5 +277,36 @@ test("R166: how old is too old is configurable: an hour old is fine when the lim
   await r.assign({ instruction: "do the steps", steps_meta: [{ ...watchStep, for_min: 1 }] });
   await r.runner.idle();
   assert.match(checkLines(r)[0]!, /following QFA2/);
-  assert.equal(checkLines(r).some((l) => /not live/.test(l)), false);
+  assert.equal(checkLines(r).some((l) => /not current/.test(l)), false);
+});
+
+test("R166 (owner: \"Fallback is still working, not no live feed\"): a FALLBACK answer with fresh times reads as a normal watch", async () => {
+  // the app says FALLBACK (the backup feed) with a reason text; the times are fresh and moving: nothing is stale, nothing is tried
+  const r = rig({
+    read: (_target, t) => {
+      const m = moving("UAL12", t);
+      return { ...m, detail: `Live Flights FALLBACK (no live feed): ${m.detail}` };
+    },
+    refresh: () => assert.fail("FALLBACK is a working state: no fresh try") as never,
+  });
+  await r.assign({ instruction: "do the steps", steps_meta: [{ ...watchStep, for_min: 2 }] });
+  await r.runner.idle();
+  const lines = checkLines(r);
+  assert.equal(lines.length, 5);
+  assert.match(lines[0]!, /following UAL12/);
+  for (const l of lines) assert.doesNotMatch(l, /not current|old|failed|not changed/);
+  assert.equal(r.refreshes.length, 0);
+  assert.equal(r.turns.length, 0);
+  assert.equal(resultOf(r).step_results[0]!["confirmed"], true);
+});
+
+test("R166 (owner): FALLBACK data that IS old says only how old it is: not that the feed failed or that there is no live feed", async () => {
+  const r = rig({ read: () => ({ ...old, detail: `Live Flights FALLBACK (no live feed): ${old.detail}` }) });
+  await r.assign({ instruction: "do the steps", steps_meta: [watchStep] });
+  await until(() => questions(r).length === 1, "the owner's question");
+  const lines = checkLines(r);
+  assert.match(lines[0]!, /the data is from 12:57Z, over an hour old/);
+  for (const t of [...lines, ...questions(r)]) assert.doesNotMatch(t, /fallback|no live feed|failed|feed is down/i);
+  await r.steer("Skip");
+  await r.runner.idle();
 });

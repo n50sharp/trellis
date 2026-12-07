@@ -49,14 +49,14 @@ test("R166: a pick prefers an aircraft with fresh data over a lower one whose da
   assert.equal(got.status, "done");
   assert.match(got.message, /SIA5/);
   assert.doesNotMatch(got.message, /QFA2/);
-  assert.doesNotMatch(got.message, /not live/);
+  assert.doesNotMatch(got.message, /not current/);
   assert.equal(app.calls.length, 1);
   // the watch that follows reads the fresh pick, never the old one
   await way.watch({ pane_id: "p", step: trackStep() });
   assert.equal(app.calls.at(-1)!.args["icao24"], "sia5id");
 });
 
-test("R166: when every listed aircraft is old, the find step looks again once, then says plainly the data is not live", async () => {
+test("R166: when every listed aircraft is old, the find step looks again once, then says plainly the data is not current", async () => {
   const app = fakeApp({ rows: () => [row("qfa2id", "QFA2", 183, "2026-12-07T12:32:59Z"), row("vozid", "VOZ9", 300, "2026-12-07T12:20:00Z")] });
   const way = createCommandWay(opts(app));
   const got = await way.direct({ pane_id: "p", step: findStep() });
@@ -65,21 +65,21 @@ test("R166: when every listed aircraft is old, the find step looks again once, t
   assert.match(got.message, /QFA2/);
   assert.match(got.message, /12:32Z/);
   assert.match(got.message, /over an hour old/);
-  assert.match(got.message, /not live/);
+  assert.match(got.message, /not current/);
 });
 
 test("R166: the answer's own time (observed_at) counts when the records carry none", async () => {
   const app = fakeApp({ rows: () => [row("qfa2id", "QFA2", 183, undefined)], answerStamp: "2026-12-07T12:32:59Z" });
   const got = await createCommandWay(opts(app)).direct({ pane_id: "p", step: findStep() });
   assert.match(got.message, /12:32Z, over an hour old/);
-  assert.match(got.message, /not live/);
+  assert.match(got.message, /not current/);
 });
 
 test("R166: data with no time anywhere is never called old", async () => {
   const app = fakeApp({ rows: () => [row("qfa2id", "QFA2", 183, undefined)] });
   const got = await createCommandWay(opts(app)).direct({ pane_id: "p", step: findStep() });
   assert.equal(app.calls.length, 1);
-  assert.doesNotMatch(got.message, /not live|old/);
+  assert.doesNotMatch(got.message, /not current|old/);
 });
 
 test("R166: a watch reading carries the time of the track's newest point (at_ms), old or not", async () => {
@@ -130,5 +130,16 @@ test("R166: the limit is configurable: with two hours the same data is fresh", a
   const app = fakeApp({ rows: () => [row("qfa2id", "QFA2", 183, "2026-12-07T12:32:59Z")] });
   const got = await createCommandWay({ ...opts(app), staleAfterS: 7200 }).direct({ pane_id: "p", step: findStep() });
   assert.equal(app.calls.length, 1);
-  assert.doesNotMatch(got.message, /not live/);
+  assert.doesNotMatch(got.message, /not current/);
+});
+
+test("R166 (owner: \"Fallback is still working\"): an answer from the FALLBACK feed with fresh times is a normal pick; old times say only how old", async () => {
+  const fresh = fakeApp({ rows: () => [{ ...row("sia5id", "SIA5", 900, "2026-12-07T14:08:35Z"), feed: "FALLBACK (no live feed)" }], answerStamp: "2026-12-07T14:08:30Z" });
+  const ok = await createCommandWay(opts(fresh)).direct({ pane_id: "p", step: findStep() });
+  assert.equal(fresh.calls.length, 1, "FALLBACK is not a reason to look again");
+  assert.doesNotMatch(ok.message, /not current|old|failed/);
+  const old = fakeApp({ rows: () => [{ ...row("qfa2id", "QFA2", 183, "2026-12-07T12:32:59Z"), feed: "FALLBACK (no live feed)" }] });
+  const got = await createCommandWay(opts(old)).direct({ pane_id: "p", step: findStep() });
+  assert.match(got.message, /12:32Z, over an hour old/);
+  assert.doesNotMatch(got.message, /failed|no live feed|feed is down/i);
 });

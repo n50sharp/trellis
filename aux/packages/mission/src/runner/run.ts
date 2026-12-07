@@ -1143,7 +1143,7 @@ export class MissionRunner {
     const recordStopped = async (): Promise<void> => {
       if (n > 0 && pictures.at(-1)?.why !== "end") await picture("end");
       const targets = targetsOf();
-      const evidence = notLive ? `not live: ${notLive}` : prev ? `${target ? `following ${target}: ` : ""}${prev.detail}` : lastDetail || `stopped at ${clockText(sec())}`;
+      const evidence = notLive ? `not current: ${notLive}` : prev ? `${target ? `following ${target}: ` : ""}${prev.detail}` : lastDetail || `stopped at ${clockText(sec())}`;
       run.stepResults?.push({
         step: spec.n,
         instruction: spec.instruction,
@@ -1214,13 +1214,13 @@ export class MissionRunner {
           const alt = await this.#watchOtherWay({ run, req, port, spec, target: was, reason, viaAgent: nodeRead !== undefined, fresh: (r) => r.readable && !judge(r, 1), now: clock.now, deadline, turning: (on) => (readingTurn = on) });
           if (stopped) break;
           if (alt && alt.readable && !judge(alt, 1)) {
-            await report(clip(`The data was not live, so I looked another way and now have fresh data${alt.target ? ` on ${alt.target}` : ""}: ${alt.detail}`, 200));
+            await report(clip(`The data was not current, so I looked another way and now have fresh data${alt.target ? ` on ${alt.target}` : ""}: ${alt.detail}`, 200));
             live = alt;
             why = undefined;
             lastSig = undefined;
             sameRun = 0;
           } else {
-            await report(clip(`I looked another way and found nothing fresher: the data is still not live.`, 200));
+            await report(clip(`I looked another way and found nothing fresher: the data is still not current.`, 200));
           }
         }
         if (why) {
@@ -1319,7 +1319,7 @@ export class MissionRunner {
     const targets = targetsOf();
     const watch: WatchResult = { checks: n, lines, pictures, ended, ...(target ? { target } : {}), ...(targets.length > 0 ? { targets } : {}) };
     // R166: a watch that ends on data that is not live says that, never "following"; it is not a confirmed watch
-    const evidence = notLive ? `the data is not live: ${notLive}` : prev ? `${target ? `following ${target}: ` : "nothing followed: "}${prev.detail}` : lastDetail || "the page could not be read";
+    const evidence = notLive ? `the data is not current: ${notLive}` : prev ? `${target ? `following ${target}: ` : "nothing followed: "}${prev.detail}` : lastDetail || "the page could not be read";
     await report(clip(`Watch done after ${n} check${n === 1 ? "" : "s"}${ended === "skipped" ? " (ended early as you said)" : ""}. ${evidence}`));
     return { result: { step: spec.n, instruction: spec.instruction, way: "agent", tried: ["agent"], confirmed: readable && !notLive, evidence: clip(evidence, 160), ...(ended === "skipped" ? { skipped: true } : {}), watch } };
   }
@@ -1373,7 +1373,7 @@ export class MissionRunner {
     lines.push(`Goal: ${spec.goal}`);
     if (notLive) {
       // R166: the app command's data is not live: the agent reads what the page itself shows now, and says the time it shows
-      lines.push(`The data the app's command gave${notLive.target ? ` for ${notLive.target}` : ""} is not live: ${notLive.reason}. Do not use it. Read the LIVE layer on the page itself (the map or list as it shows now), pick a target that fits the goal and is moving now${notLive.target ? ` (not ${notLive.target})` : ""}, and end \"detail\" with \"at HH:MM:SSZ\", the time the page shows for it, when it shows one.`);
+      lines.push(`The data the app's command gave${notLive.target ? ` for ${notLive.target}` : ""} is not current: ${notLive.reason}. Do not use it. (A layer or feed shown as FALLBACK, a backup feed, is a WORKING state: judge only by the times, never call it failed.) Read the LIVE layer on the page itself (the map or list as it shows now), pick a target that fits the goal and is moving now${notLive.target ? ` (not ${notLive.target})` : ""}, and end \"detail\" with \"at HH:MM:SSZ\", the time the page shows for it, when it shows one.`);
     }
     lines.push(notLive ? `You have no target yet. Look at the page for what fits the goal and select it if the app needs that.` : target ? `The target you follow: ${target}. Look at the page for it. If it is still there, keep it. If it is gone, pick a new one that fits the goal (select it on the page if the app needs that) and say so.` : `You have no target yet. Look at the page for what fits the goal (the thing already selected, else pick one that fits) and select it if the app needs that.`);
     lines.push(`This is ONE quick check: look, do not wander. Answer with ONE line of JSON and nothing else: {"readable":true,"target":"<its name>","detail":"<what the page shows about it now, in a few plain words>"}. Use "readable":false when the page cannot be read, and leave "target" out when nothing fits.`);

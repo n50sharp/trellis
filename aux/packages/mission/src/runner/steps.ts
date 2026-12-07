@@ -242,25 +242,26 @@ export function checkLine(p: { n: number; at_s: number; of_s: number; reading: W
 export type NotLive = { kind: "old"; words: string } | { kind: "frozen"; checks: number; words?: string };
 
 /**
- * R166: the ONE line a watch posts at a check whose data is not live. It says so plainly and never says "following" or "no change":
- * `Check 1 (0:00 of 10:00): QFA2: the data is from 12:57Z, over an hour old, so this is not live (position -0.2130, 105.8257, altitude 8534 m).`
+ * R166: the ONE line a watch posts at a check whose data is not current. It says so plainly and never says "following" or "no change":
+ * `Check 1 (0:00 of 10:00): QFA2: the data is from 12:57Z, over an hour old, so this is not current (position -0.2130, 105.8257, altitude 8534 m).`
  */
 export function notLiveLine(p: { n: number; at_s: number; of_s: number; reading: WatchReading; why: NotLive }): string {
   const head = `Check ${p.n} (${clockText(p.at_s)} of ${clockText(p.of_s)}): `;
   const who = p.reading.target ? `${p.reading.target}: ` : "";
   const seen = p.reading.detail.replace(/,?\s*\bat \d\d:\d\d(?::\d\d)?Z\b/g, "").trim();
-  const what = seen ? ` (${seen})` : "";
+  // an app's own words about a backup feed (FALLBACK, "no live feed") are a working state, never repeated as if the feed failed (owner, 7 Dec)
+  const what = seen && !/fallback|no live feed/i.test(seen) ? ` (${seen})` : "";
   const body =
     p.why.kind === "old"
-      ? `the data is from ${p.why.words}, so this is not live${what}.`
-      : `the data has not changed for ${p.why.checks} checks${p.why.words ? ` (still from ${p.why.words})` : ""}, so it may not be live${what}.`;
+      ? `the data is from ${p.why.words}, so this is not current${what}.`
+      : `the data has not changed for ${p.why.checks} checks${p.why.words ? ` (still from ${p.why.words})` : ""}, so it may not be current${what}.`;
   return clip(`${head}${who}${body}`, 200);
 }
 
 /** R166: the ONE plain question when a watch could only get data that is not live, after trying another way. */
 export function watchStaleQuestion(p: { step: number; steps: number; instruction: string; at_s: number; detail: string }): string {
   return (
-    `I stopped watching at ${clockText(p.at_s)} in step ${p.step} of ${p.steps}: "${clip(p.instruction, 100)}". The data I can read is not live (${clip(p.detail, 120)}) and I tried another way. ` +
+    `I stopped watching at ${clockText(p.at_s)} in step ${p.step} of ${p.steps}: "${clip(p.instruction, 100)}". The data I can read is not current (${clip(p.detail, 120)}) and I tried another way. ` +
     `Nothing else is running. Reply Retry (read it again), Skip (end the watch and go on to the next step) or Stop (end the mission).`
   );
 }

@@ -33,7 +33,7 @@ function app(answer: unknown) {
   const shown: Array<{ pane: string; url: string }> = [];
   const way: ToolWay = { via: "mcp", endpoint: "/mcp", steps: [{ tool: "aircraft_in_area", args: { area: { lat: 0, lon: 0, radius_km: 10 } }, kind: "read" }] };
   const tool: CommandTool = { title: "Aircraft in area", way, client: { origin: APP, call: async (_w: unknown, _s: ToolStep) => ({ ok: true, data: answer }) } as CommandTool["client"] };
-  const cmd = createCommandWay({ find: async () => tool, show: async (pane, url) => void shown.push({ pane, url }) });
+  const cmd = createCommandWay({ find: async () => tool, now: () => Date.parse("2026-12-06T09:00:00Z"), show: async (pane, url) => void shown.push({ pane, url }) });
   return { cmd, shown };
 }
 

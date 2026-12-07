@@ -522,7 +522,7 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
       // v1.0.11: how many the answer listed and where/when its data is from, so a step's chat line carries the count, source and time
       const listed = seen.row ? (rowsOf(a.data)?.length ?? 0) : 0;
       const notes = [listed > 1 ? `1 of ${listed}` : "", originNote(a.data)].filter(Boolean).join("; ");
-      let line = `"${a.title}" answered${oldWords ? `, but its data is from ${oldWords}, so it is not live` : ""}: ${seen.target ? `${seen.target} ` : ""}${seen.detail}${notes ? ` (${notes})` : ""}`;
+      let line = `"${a.title}" answered${oldWords ? `, but its data is from ${oldWords}, so it is not current` : ""}: ${seen.target ? `${seen.target} ` : ""}${seen.detail}${notes ? ` (${notes})` : ""}`;
       // v1.0.11: the owner watches the tab (or the step is about showing something): open the view the answer links to, so it shows
       const view = ports.show && (show || SHOW_STEP.test(`${step.instruction} ${step.goal}`)) ? viewAddress(a.data, a.text, a.origin) : undefined;
       if (view) {
