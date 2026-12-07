@@ -676,12 +676,28 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const append = (events: LedgerAppendEventInput[]) => port.ledgerAppend(events);
   // Steps assigned to the main machine run on the overlord's own TaskRunner (fleet.ts); with an app host (a pane
   // controller) they run through the same T107 mission runner as a minion's: the app opens in a pane, the agent gets
-  // the pane, approvals and findings of the mission. Progress of those steps has no minion to be sent to.
+  // the pane, approvals and findings of the mission.
+  // R145: their progress ("Step n of m: ...", heartbeats, the paused question) goes where a minion's goes: through the sender of the
+  // TaskRunner that runs them (fleet.ts selfSender -> this machine's task queue, ledger task_progress), so the task moves to running,
+  // the lines show in the mission chat and the chat's Stop finds a running task. Before, a no-op sender dropped every line: the task
+  // stayed claimed for the whole run and Stop to minion:<this machine> was refused.
   let onLocalStepResults: ((missionId: string, taskId: string, stepResults: StepResult[]) => void) | null = null;
   const stepTabs = createStepTabs(onError);
+  let selfOut: { send(kind: string, payload: Record<string, unknown>): Promise<unknown> } | null = null;
+  const selfProgress = {
+    send: async (kind: string, payload: Record<string, unknown>): Promise<unknown> => (selfOut ? selfOut.send(kind, payload) : { msg_id: "self" }),
+  };
   const local = ctx.appHost
-    ? localMissionRunner(ctx, port, config, onError, { send: async () => ({ msg_id: "self" }) }, (mid, tid, sr) => onLocalStepResults?.(mid, tid, sr), stepTabs)
+    ? localMissionRunner(ctx, port, config, onError, selfProgress, (mid, tid, sr) => onLocalStepResults?.(mid, tid, sr), stepTabs)
     : null;
+  if (local) {
+    // fleet.ts startOverlord wraps the self TaskRunner's sender with runner.sender(selfSender): keep that inner sender for the progress
+    const wrap = local.runner.sender.bind(local.runner);
+    local.runner.sender = (inner) => {
+      selfOut = inner;
+      return wrap(inner);
+    };
+  }
   // The same mission.db and fleet.db files the T106 fleet services keep (a second connection each).
   const missionStore = new MissionStore(dbPath(ctx.stateDir, "mission.db"));
   const missions = new Missions({ store: missionStore, append });

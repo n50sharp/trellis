@@ -13,7 +13,7 @@ import { JsonRpcPeer } from "@trellis/aux-sdk";
 import type { AgentsPort, TurnOutcome, TurnRequest as FleetTurnRequest } from "../../fleet/src/minion/index.ts";
 import type { AgentControlTurns } from "../../mission/src/assist/control.ts";
 import { PLANNER_PROFILE, type RunTurnFn } from "../../mission/src/plan/index.ts";
-import type { MissionAgentPort } from "../../mission/src/runner/index.ts";
+import { actionWords, outcomeWords, type MissionAgentPort } from "../../mission/src/runner/index.ts";
 
 /** The slice of the aux.v1 client the turn runner needs (a JsonRpcPeer in production, a fake in tests). */
 export interface AuxRpc {
@@ -332,21 +332,29 @@ export function missionAgentPort(
         grace = setTimeout(() => void turns.cancel?.(req.agent, req.session_id).catch(() => undefined), opts.graceMs ?? 15_000);
       };
       const names = new Map<string, string>();
+      // R148: each call's arguments, so its chat line says what it clicked, typed or ran (and with which inputs)
+      const argsOf = new Map<string, Record<string, unknown>>();
       let steps: Promise<unknown> = Promise.resolve();
       const onEvent = (ev: TurnEvent): void => {
         const d = ev.data ?? {};
         const id = typeof d.tool_call_id === "string" ? d.tool_call_id : "";
         if (ev.type === "tool_execution_start") {
           if (id && typeof d.tool === "string") names.set(id, d.tool);
+          if (id && d.args && typeof d.args === "object" && !Array.isArray(d.args)) argsOf.set(id, d.args as Record<string, unknown>);
         } else if (ev.type === "tool_execution_end") {
           const tool = names.get(id) ?? (typeof d.tool === "string" ? d.tool : "tool");
           names.delete(id);
+          const args = argsOf.get(id);
+          argsOf.delete(id);
           const summary = typeof d.summary === "string" && d.summary !== "" ? d.summary : `${tool} ${d.ok === false ? "failed" : "done"}`;
+          const ok = d.ok !== false;
+          const action = actionWords(tool, args);
+          const outcome = outcomeWords(tool, ok, typeof d.summary === "string" ? d.summary : undefined);
           // Steers the owner sent while the task runs (E28): handed to the agent for its next model call.
           watchDenial();
           steps = steps
             .then(async () => {
-              for (const st of await io.step({ tools: [tool], summary })) await turns.steer(req.agent, req.session_id, st.text, st.by);
+              for (const st of await io.step({ tools: [tool], summary, action, outcome, ok })) await turns.steer(req.agent, req.session_id, st.text, st.by);
             })
             .catch(() => undefined);
         }

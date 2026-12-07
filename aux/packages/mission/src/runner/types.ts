@@ -59,6 +59,12 @@ export interface AgentStep {
   tools?: string[];
   /** Plain words: what the step did. */
   summary: string;
+  /** R148: what the tool call did, in plain words (what it clicked, typed or ran, with which inputs). */
+  action?: string;
+  /** R148: what came of it, in plain words ("ok: ...", "failed: ..."). */
+  outcome?: string;
+  /** R148: false when the tool call failed. */
+  ok?: boolean;
 }
 
 /** An E28 steer, appended by the agent loop as event kind `steer` {text, by} after the current tool batch. */

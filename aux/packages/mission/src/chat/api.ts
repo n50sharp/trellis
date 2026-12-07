@@ -217,13 +217,13 @@ export class MissionChat {
     }
     if (to === "main") {
       const mains = list.filter((t) => this.isMain(t));
-      const task = mains.find((t) => t.state === "running") ?? mains.at(-1);
+      const task = mains.find((t) => t.state === "running") ?? mains.find((t) => t.state === "claimed") ?? mains.at(-1);
       const self = this.o.selfNode?.();
       return { ...(task ? { task } : {}), name: "main machine", ...(self ? { assignee: `minion:${self}` } : {}) };
     }
     if (!minionNode(to)) throw fail("E_BAD_REQUEST", "to must be minion:<id>, task:<id> or main");
     const mine = list.filter((t) => taskMinion(t) === to);
-    const task = mine.find((t) => t.state === "running") ?? mine.at(-1);
+    const task = mine.find((t) => t.state === "running") ?? mine.find((t) => t.state === "claimed") ?? mine.at(-1);
     return { ...(task ? { task } : {}), name: to, assignee: to };
   }
 
@@ -253,7 +253,8 @@ export class MissionChat {
       let restart: { assignee: string; app?: Record<string, unknown> | null } | undefined;
       if (to) {
         const t = this.target(mission_id, to);
-        if (t.task?.state === "running") steer = t.task;
+        // R145: a claimed task is on its machine already (its first step line may not have come yet): it takes the words, Stop too
+        if (t.task?.state === "running" || t.task?.state === "claimed") steer = t.task;
         else if (body.resume === true) {
           const assignee = t.task?.assignee ?? t.assignee;
           if (!assignee) throw fail("E_CONFLICT", `${t.name} has no task in mission ${mission_id} to start again`);

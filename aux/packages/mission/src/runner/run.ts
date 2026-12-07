@@ -29,7 +29,7 @@
 import type { minion } from "@trellis/fleet";
 import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
-import { clip, progressLine, resultJson } from "./progress.ts";
+import { ACTION_MAX, actionLine, clip, inputsWords, plainText, progressLine, RESULT_MAX, resultJson } from "./progress.ts";
 import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
@@ -191,6 +191,8 @@ interface Run {
   doubted?: boolean;
   /** D109b: the owner said that Stop. */
   stopAsked?: boolean;
+  /** R146: set while a planned step's agent turn runs: ends the wait on it at once (the owner's Stop, archive). */
+  cutTurn?: () => void;
   /** R112e: set while a watch step runs: the owner's Stop ends the watch at once (steer), whatever the watch is waiting on. */
   watching?: { stop(): void };
   /** v1.0.11: the planned steps' count, and when (runner clock) the step being worked was posted as begun: a cap line says that step's real minutes. */
@@ -212,6 +214,13 @@ interface Tried {
   result: StepResult;
   said?: string;
   page: string[];
+}
+
+/** R148: what came of a skill or app command, in plain words ("done: <what it saw or said>", "failed: <why>"). */
+function skillOutcome(res: StepSkillResult): string {
+  const said = plainText(res.status === "done" ? (res.confirmed ?? res.message) : res.message, 160);
+  const word = res.status === "done" ? "done" : res.status === "failed" ? "failed" : res.status === "needs_input" ? "needs an input" : "left to the agent";
+  return said ? `${word}: ${said}` : word;
 }
 
 /** D109b: a whole message that only says stop (never a sentence that merely holds the word). */
@@ -552,13 +561,16 @@ export class MissionRunner {
   #halt(run: Run): void {
     if (run.stopAsked) return;
     run.stopAsked = true;
+    // a watch's own stop cancels its reading turn (no agent turn runs between its checks): cancelled once, not twice
+    const watching = run.watching;
     try {
       run.asking?.answer("stop");
-      run.watching?.stop();
+      watching?.stop();
+      run.cutTurn?.(); // R146: a planned step's turn ends now, not when (or if) the cancelled turn comes back
     } catch (err) {
       this.#onError(err);
     }
-    if (this.#cancelTurn && run.running && run.agent && run.session_id) this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
+    if (!watching && this.#cancelTurn && run.running && run.agent && run.session_id) this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
   }
 
   /** R73: the task waits here for the owner; the overlord's Agent Chat is told (task.progress) and says where to approve. */
@@ -651,10 +663,11 @@ export class MissionRunner {
     const run = this.#byTask.get(payload.task_id);
     // D109b: words posted to the task are advice for a stuck step's next try (a bare Retry / Skip / Stop says nothing)
     if (run && (!replyOf(payload.text) || payload.text.trim().split(/\s+/).length > 3)) (run.heard ??= []).push({ at: Date.now(), text: payload.text });
-    if (run?.running && !run.asking && !run.watching && run.doubted && BARE_STOP_RE.test(payload.text)) {
-      // D109b: the owner stops a mission that went on with doubt: the running turn is cancelled and no later step runs
-      run.stopAsked = true;
-      if (this.#cancelTurn && run.agent && run.session_id) await this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
+    if (run && BARE_STOP_RE.test(payload.text)) {
+      // R146: the owner's bare Stop ends the run at ANY step, as archive does (stopTask): the question it waits on, its watch or the
+      // agent's turn ends and no later step runs. Before, only a doubted step, a watch or a paused question heard it; mid-step it went
+      // to the agent as a note (effibit01 Changi run: Stop during step 3's extra try, then steps 4, 5 and 6 still ran).
+      this.#halt(run);
       return "steered";
     }
     if (run?.asking) {
@@ -769,8 +782,12 @@ export class MissionRunner {
       step: async (s: AgentStep): Promise<Steer[]> => {
         run.steps++;
         const said = stepFromSummary(s.summary);
-        if (said !== undefined && said > (run.stepNow ?? 0)) run.stepNow = said; // R87: highest N seen
-        await report(progressLine(s, run.steps));
+        // R87: highest N seen (an old plan's turn numbers its own steps; a planned run's step is the runner's own: R148)
+        if (run.stepTotal === undefined && said !== undefined && said > (run.stepNow ?? 0)) run.stepNow = said;
+        // R148: in a planned step each action the agent takes and its outcome is a chat line ("Step 3 of 7 · clicked ... -> ok: ...");
+        // a turn of an old plan (no planned steps) says them as "Action n" when its agent port names the action, else the trace as before
+        const planned = run.stepTotal !== undefined && run.stepNow !== undefined && !run.watching;
+        await report(planned ? actionLine(`Step ${run.stepNow} of ${run.stepTotal}`, s) : s.action ? actionLine(`Action ${run.steps}`, s) : progressLine(s, run.steps));
         return run.steers.splice(0);
       },
     };
@@ -1155,6 +1172,8 @@ export class MissionRunner {
     const tried: StepWay[] = [];
     const hint = spec.way_hint;
     const clock = this.#o.watchClock?.now ?? (() => Date.now());
+    // R148: one readable chat line of this step (an action and its outcome, or what the step got)
+    const say = (text: string, max = ACTION_MAX): Promise<void> => this.#reporter(run)(clip(`Step ${spec.n} of ${run.stepTotal ?? spec.n} · ${text}`, max));
     const t0 = clock();
     let seen: string[] = [];
     let said: string | undefined;
@@ -1199,12 +1218,15 @@ export class MissionRunner {
     if (!agentOnly && !chatOnly && hint && typeof hint === "object" && port.runSkill) {
       tried.push("skill");
       let res: StepSkillResult;
+      const inputs = inputsWords(hint.inputs);
       try {
         res = await port.runSkill({ pane_id: run.pane_id, name: hint.skill, inputs: hint.inputs });
       } catch (err) {
         this.#onError(err);
         res = { status: "failed", message: err instanceof Error ? err.message : String(err) };
       }
+      // R148: the skill, its inputs and what came of it, in the chat
+      await say(`ran the skill "${hint.skill}"${inputs ? ` with ${inputs}` : ""} -> ${skillOutcome(res)}`);
       let ok = false;
       let evidence = "";
       if (res.status === "done") {
@@ -1232,6 +1254,9 @@ export class MissionRunner {
         this.#onError(err);
         res = { status: "failed", message: err instanceof Error ? err.message : String(err) };
       }
+      // R148: the app's command (or its direct way), its inputs and what came of it, in the chat
+      const cmdInputs = inputsWords(spec.command?.inputs);
+      await say(`${spec.command ? `ran the app command "${spec.command.name}"${cmdInputs ? ` with ${cmdInputs}` : ""}` : "used the app's direct way"} -> ${skillOutcome(res)}`);
       if (res.status === "done") {
         const c = await check(res);
         if (c.confirmed) return result("direct", true, c.evidence);
@@ -1277,8 +1302,12 @@ export class MissionRunner {
       return { out };
     }
     said = out.text?.trim();
+    // R148: what the step got (the agent's own answer: counts, flight numbers, positions), as a readable chat line
+    const got = plainText(said, RESULT_MAX);
+    if (got) await say(`result: ${got}`, RESULT_MAX + 40);
     // a step that only posts in the chat is done when the agent posted it: the app's page can never show the chat
-    if (chatOnlyStep(spec) && (said ?? "").replace(/step done\s*:\s*\w+/gi, "").trim().length >= 20) {
+    // R146: only a step whose whole job is the chat post (chatOnlyStep never takes a page-state step), and not when the agent itself says it did not do it
+    if (chatOnlyStep(spec) && !/step done\s*:[\s*_]*no\b/i.test(said ?? "") && (said ?? "").replace(/step done\s*:\s*\w+/gi, "").trim().length >= 20) {
       await endLearn(false);
       return result("agent", true, "the agent posted it in the chat");
     }
@@ -1315,6 +1344,7 @@ export class MissionRunner {
     };
     const timers: Array<ReturnType<typeof setInterval>> = [];
     let finished = false;
+    let cut: (() => void) | undefined;
     const idle = new Promise<MissionTurnOutcome>((resolve) => {
       const beat = setInterval(() => {
         if (finished) return;
@@ -1332,6 +1362,13 @@ export class MissionRunner {
       beat.unref?.();
       check.unref?.();
       timers.push(beat, check);
+      // R146: the owner's Stop (#halt) ends the step's turn at once; the cancel was sent there
+      cut = () => {
+        if (finished) return;
+        finished = true;
+        resolve({ stop_reason: "cancelled", detail: "stopped by the owner" });
+      };
+      run.cutTurn = cut;
     });
     const work = this.#o.agent.runTurn(turn, watched);
     work.catch(() => undefined); // a turn left behind by the cut-off must not end as an unhandled rejection
@@ -1340,6 +1377,7 @@ export class MissionRunner {
     } finally {
       finished = true;
       for (const t of timers) clearInterval(t);
+      if (run.cutTurn === cut) run.cutTurn = undefined;
     }
   }
 
