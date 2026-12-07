@@ -26,7 +26,7 @@ import { FleetMemoryStore } from "../../fleet/src/fleetmem/store.ts";
 import { createChanges, type ChangesService } from "../../fleet/src/changes/decide.ts";
 import { buildDiff } from "../../fleet/src/minion/change.ts";
 import { installStarterSkills, syncSharedSkills, sharedSkillsDir, startSkillsSync, upgradeOldToolsets } from "./skills_home.ts";
-import { startFleet, type FleetCorePort, type FleetHandle, type Handler } from "./fleet.ts";
+import { loadFleetConfig, nodePaneAgent, startFleet, type FleetCorePort, type FleetHandle, type Handler } from "./fleet.ts";
 import { mountMissionHttp, nodeFindingPane, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
 import { assistControlFromTurns } from "../../mission/src/assist/control.ts";
 import { agentControlOf, createAuxTurns, minionAgentsPort, missionAgentPort, overlordRunTurn, type AuxTurns } from "./wire_turns.ts";
@@ -506,10 +506,13 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
       }
     };
   };
+  const fleetAgent = loadFleetConfig(opts.configDir, "minion").agent; // R150: [fleet] agent in aux.toml
   const learn = createLearnWiring({
     controller: opts.paneController as unknown as LearnPaneController | null,
     stateDir: opts.stateDir,
     machine: opts.machine ?? (() => os.hostname()),
+    // R150: a shared skill's hidden test pane opens for an agent this node has ("overlord" on the overlord node, a minion's own default agent)
+    defaultAgent: () => nodePaneAgent({ listAgents: () => lazy.listAgents(), onError: opts.onError ?? (() => {}), ...(fleetAgent ? { configAgent: fleetAgent } : {}) }),
     onStop: onLearnStop,
     // R141: every new learned skill is test-run right away (looked for every 2 s), never while a mission step runs on this node
     newSkillTestMs: 2_000,
