@@ -232,6 +232,30 @@ export function approvalText(app: string, machine: string, minutes: number): str
   return `Record this app's data calls on ${app}, ${machine}, for up to ${minutes} minutes. Records the request addresses, their shape and sample answers, with secrets removed. Stop any time.`;
 }
 
+/**
+ * R152: the step a call belongs to: the last step started at or before the call. A read poll of an endpoint that was already linked keeps that
+ * link (the layer's timer goes on polling after the click that turned it on), unless the call came right after typing.
+ */
+function linkCall(
+  links: Map<number, { index: number; kind: string; at: number }>,
+  firstByEndpoint: Map<string, { index: number; kind: string; at: number }>,
+  c: ApiCall,
+  steps: readonly ApiStepRef[],
+): void {
+  let hit: ApiStepRef | undefined;
+  for (const s of steps) if (s.at <= c.t && (!hit || s.at >= hit.at)) hit = s;
+  const epKey = `${c.method} ${c.host}${c.path}`;
+  const isReadPoll = !c.write && (c.method === "GET" || c.method === "HEAD");
+  const first = firstByEndpoint.get(epKey);
+  if (isReadPoll && first && hit?.kind !== "type") {
+    links.set(c.n, first);
+  } else if (hit) {
+    const link = { index: hit.index, kind: hit.kind, at: hit.at };
+    links.set(c.n, link);
+    if (isReadPoll && !first) firstByEndpoint.set(epKey, link);
+  }
+}
+
 export class ApiLearnService {
   private readonly live = new Map<string, Live>();
   private readonly starting = new Set<string>();
@@ -372,11 +396,25 @@ export class ApiLearnService {
     throw new LearnError("E_BAD_REQUEST", `more than one app is being learned: name the pane (${all.map((l) => l.info.pane_id).join(", ")})`);
   }
 
+  /**
+   * R152: links every call of the session again from the steps recorded NOW. A step's time is the start of its act, and the page's request goes
+   * out during the act, so with the whole timeline the call finds its own step (what onCall saw at the time was only the steps recorded before it).
+   */
+  private relink(l: Live, steps: readonly ApiStepRef[]): void {
+    if (steps.length === 0) return;
+    const links = new Map<number, { index: number; kind: string; at: number }>();
+    const first = new Map<string, { index: number; kind: string; at: number }>();
+    for (const c of [...l.liveCalls].sort((a, b) => a.t - b.t || a.n - b.n)) linkCall(links, first, c, steps);
+    l.links = links;
+    l.firstLinkByEndpoint = first;
+  }
+
   /** R117: snapshot of calls and steps captured so far on a live pane (for ObjectiveSurface.read during explore). */
   snapshot(paneId: string): { app: LearnedApp; calls: Array<ApiCall & { step: { index: number; kind: string; at: number } | null }>; steps: ApiStepRef[] } | null {
     const l = this.liveForPane(paneId);
     if (!l) return null;
     const steps = this.deps.ports.steps?.(l.info.pane_id) ?? l.lastSteps;
+    this.relink(l, steps);
     return {
       app: l.info.app,
       calls: l.liveCalls.map((c) => ({ ...c, step: l.links.get(c.n) ?? null })),
@@ -394,22 +432,13 @@ export class ApiLearnService {
     if (!l) return;
     if (l.holds.length && heldAt(l, c.t)) return; // D97: the test run's own calls
     l.liveCalls.push(c);
-    // link to the Watch-me step the owner took just before this call, keeping timer-driven read polls linked to the control that turned them on
+    // link to the Watch-me step the owner took just before this call, keeping timer-driven read polls linked to the control that turned them on.
+    // R152: this is a first guess only. A step is recorded after its act returns, so a call the page sent DURING the click finds no step yet (or the
+    // one before); the links are worked out again from the whole timeline when the calls are read (relink).
     try {
       const steps = this.deps.ports.steps?.(l.info.pane_id) ?? [];
       if (steps.length) l.lastSteps = steps;
-      let hit: ApiStepRef | undefined;
-      for (const s of steps) if (s.at <= c.t && (!hit || s.at >= hit.at)) hit = s;
-      const epKey = `${c.method} ${c.host}${c.path}`;
-      const isReadPoll = !c.write && (c.method === "GET" || c.method === "HEAD");
-      const first = l.firstLinkByEndpoint.get(epKey);
-      if (isReadPoll && first && hit?.kind !== "type") {
-        l.links.set(c.n, first);
-      } else if (hit) {
-        const link = { index: hit.index, kind: hit.kind, at: hit.at };
-        l.links.set(c.n, link);
-        if (isReadPoll && !first) l.firstLinkByEndpoint.set(epKey, link);
-      }
+      linkCall(l.links, l.firstLinkByEndpoint, c, steps);
     } catch {
       // a recording that is gone links nothing
     }
@@ -519,6 +548,7 @@ export class ApiLearnService {
       }
     })();
     const steps = stepRefs.map((s) => ({ index: s.index, kind: s.kind, at: s.at }));
+    this.relink(l, stepRefs);
     const linkedCalls = calls.map((c) => ({ ...c, step: l.links.get(c.n) ?? null }));
     const doc = {
       v: 1,

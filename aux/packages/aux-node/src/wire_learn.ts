@@ -103,7 +103,7 @@ import { nodeSkillShare, nodeSkillSync, type SkillShare } from "../../mission/sr
 import type { ShareAnswer, ShareEntry, ShareList } from "../../mission/src/plan/skills_remote.ts";
 import { scanPackage, shouldAllowInstall } from "../../skills/src/scan.ts";
 import { recordPatch, recordUse, usageFile } from "../../skills/src/usage.ts";
-import { addHostMemory, createHostApprover, readHostMemory } from "./explore_hosts.ts";
+import { addHostMemory, createHostApprover, lookupAddresses, readHostMemory } from "./explore_hosts.ts";
 import { EXPLORE_PREFIX, ExplorePlan, appBuild, continuedFrom, forgetCovered, itemKey, loadExplore, methodPromptText, saveRun, startFresh, TIMEOUT_MAX_MS, type Continued, type ExploreSkillPort, type ItemTrail, type LoadedExplore } from "../../mission/src/learn/explore_skill.ts";
 import { atomicWrite } from "../../skills/src/common.ts";
 import { setCleanupStore } from "./cleanup_hook.ts";
@@ -1451,6 +1451,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       appName: panes.app(paneId)?.name ?? appOrigin,
       remembered: (host) => readHostMemory(hostsDir, appOrigin).has(host),
       remember: (host) => addHostMemory(hostsDir, appOrigin, host),
+      resolve: lookupAddresses,
       onAllowed: (origin) => {
         origins!.add(origin);
         onApproved?.(origin);

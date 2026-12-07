@@ -29,6 +29,12 @@ export interface HostApproverDeps {
   remember: (host: string) => void;
   /** A read origin was allowed: the run's egress allow-list (approvedOrigins) takes it. */
   onAllowed: (origin: string) => void;
+  /**
+   * Every address the name points to (undefined: it could not be looked up). A public-looking name is allowed without a card only when none of
+   * them is private, loopback or link-local (split-horizon names such as grafana.corp.example.com or 192.168.1.10.nip.io look public). Absent:
+   * the name alone decides (unit tests); the node wiring always gives it.
+   */
+  resolve?: (host: string) => Promise<string[] | undefined>;
 }
 
 /** Is this a name or address anyone on the internet can reach (so reading it is reading public data)? */
@@ -50,7 +56,26 @@ export function isPublicHost(host: string): boolean {
     return true;
   }
   if (!h.includes(".")) return false; // a single-word name is a machine on a private network
-  return !/\.(local|localdomain|internal|intranet|lan|home|corp|private|test-private)$/.test(h);
+  return !/(^|\.)(local|localdomain|internal|intranet|lan|home|corp|private|home\.arpa|in-addr\.arpa|ip6\.arpa)$/.test(h);
+}
+
+const isAddress = (host: string): boolean => /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":");
+
+let resolver: ((host: string) => Promise<string[] | undefined>) | null = null;
+/** Tests only: where names point, instead of real DNS (null puts DNS back). */
+export function setHostResolver(fn: ((host: string) => Promise<string[] | undefined>) | null): void {
+  resolver = fn;
+}
+
+/** The addresses a name points to (all of them), or undefined when it cannot be looked up. Real DNS unless a test set a resolver. */
+export async function lookupAddresses(host: string): Promise<string[] | undefined> {
+  if (resolver) return resolver(host);
+  try {
+    const { lookup } = await import("node:dns/promises");
+    return (await lookup(host.replace(/^\[|\]$/g, ""), { all: true })).map((a) => a.address);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -71,12 +96,21 @@ export function createHostApprover(d: HostApproverDeps): (info: HostInfo) => Pro
         // sends or changes something on that site: never covered by the explore card, never remembered, never an allowed read origin
         return d.ask(`Allow ${d.appName} to send or change data on ${info.host} while exploring? Exploring does not do this by itself, so only say yes if you expect it.`);
       }
-      if (isPublicHost(host) || d.remembered(host)) {
+      let why: string | undefined;
+      if (!d.remembered(host)) {
+        if (!isPublicHost(host)) why = "It is not a public address (this machine or a private network).";
+        else if (d.resolve && !isAddress(host)) {
+          const found = await d.resolve(host).catch(() => undefined);
+          if (!found || found.length === 0) why = "I could not look up where its name points.";
+          else if (found.some((a) => !isPublicHost(a))) why = "Its name points to a private address (this machine or a private network), not a public one.";
+        }
+      }
+      if (why === undefined) {
         if (!d.remembered(host)) d.remember(host);
         d.onAllowed(info.origin);
         return true;
       }
-      const yes = await d.ask(`Allow reading data from ${info.host} while exploring ${d.appName}? It is not a public address (this machine or a private network).`);
+      const yes = await d.ask(`Allow reading data from ${info.host} while exploring ${d.appName}? ${why}`);
       if (yes) {
         d.remember(host);
         d.onAllowed(info.origin);
