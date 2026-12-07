@@ -83,7 +83,7 @@ test("the rerun is planned again with the skills the first run saved, and starts
   const again = await planMission(deps as never, "m-1");
   assert.equal(again.state, "planned");
   assert.match(prompts[1]!, /skill "Show ships" \[learned skill\]/);
-  assert.match(prompts[1]!, /ran before and is being run again. Prefer the working skills/);
+  assert.match(prompts[1]!, /ran before and is being run again. The working skills listed above were learned from the last run/); // R161: guidance, not "prefer one for every step"
   assert.doesNotMatch(prompts[0]!, /ran before/);
   assert.equal(missions.m.plan_revision, 3, "run 1 planned (1) and started (2); the rerun plans again (3)");
   assert.deepEqual(missions.rows[0]!.way_hint, { skill: "Show ships", inputs: {} });

@@ -100,8 +100,8 @@ test("OK: no false refusal for dotted keys, place+lat+lon, @field, blanks, {plac
   }
   const s = parsePlanReply(JSON.stringify({ steps: [{ ...step("x", {}), way_hint: JSON.stringify({ skill: "command:Aircraft in area", inputs: { area: JSON.stringify(AREA) } }) }] }), ctx);
   assert.ok(s.ok, s.ok ? "" : s.error);
-  // a JS-style object (unquoted keys) is refused, correctly: the runner cannot parse it either
+  // a JS-style object (unquoted keys): the runner cannot parse it, so (R161) the hint is dropped and the agent works the step out
   const js = parsePlanReply(reply(step("command:Aircraft in area", { area: "{lat: 1.36, lon: 103.99}" })), ctx);
-  assert.equal(js.ok, false);
+  assert.ok(js.ok && js.steps[0]!.way_hint === undefined);
   assert.equal(typeof commandArgs({ area: { lat: 1 } }, { area: "{lat: 1.36, lon: 103.99}" }, new Map()).args["area"], "string");
 });
