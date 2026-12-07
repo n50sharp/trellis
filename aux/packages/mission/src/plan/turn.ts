@@ -12,7 +12,7 @@
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { asCleanupStep, isCleanupStep } from "./cleanup.ts";
 import { appOpenStep, chatOnlyStep } from "../runner/steps.ts";
-import { commandHint, commandOf, hintValue, objectText, type StepCommand } from "./command_step.ts";
+import { COMMAND_PREFIX, commandHint, commandOf, hintValue, objectText, readsEarlierAnswer, type StepCommand } from "./command_step.ts";
 import { appFor, missionPlan, originOf, type AppAbilities, type AppRecord, type AppSkill, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
 import { asksFor, clip, lessonText, sameGoal, sameOrigin, wayHintOf, wayKey, wayOfStep, wayText, type PlanLesson, type PlanWay, type WayLesson } from "../learn/plan_journal_words.ts";
 
@@ -593,7 +593,26 @@ export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; step
     if (typeof app === "object") step.app_id = app.app_id;
     steps.push(step);
   }
+  dropOrphanCommands(steps, ctx);
   return { ok: true, steps };
+}
+
+/**
+ * Review t99bb8177 (R161): a command hint that reads an earlier answer ("@id", an identity input) is dropped when no earlier step still runs
+ * a command (the step that fed it lost its hint as a misfit): nothing would ever fill it, every check would say "needs icao24 and no earlier
+ * answer gave it". The agent then does that step from the page. In order, so a step whose feeder was itself dropped goes too.
+ */
+function dropOrphanCommands(steps: PlanStep[], ctx: PlanContext): void {
+  const skills = (ctx.app_abilities ?? []).flatMap((a) => a.skills);
+  let fed = false;
+  for (const step of steps) {
+    const h = step.way_hint;
+    if (!h || typeof h !== "object" || !h.skill.startsWith(COMMAND_PREFIX)) continue;
+    const name = h.skill.slice(COMMAND_PREFIX.length);
+    const taken = skills.find((k) => k.command && k.name === name)?.command?.inputs;
+    if (!fed && readsEarlierAnswer(h.inputs ?? {}, taken)) delete step.way_hint;
+    else fed = true;
+  }
 }
 
 /**
@@ -634,7 +653,7 @@ export function keepFirstSkills(steps: PlanStep[], firstText: string, ctx: PlanC
     return k >= 0 ? restore(step, k) : undefined;
   });
   // then a reworded step gets the first-answer skill that fits its words, or none
-  return steps.map((step, i) => {
+  const kept = steps.map((step, i) => {
     if (out[i]) return out[i]!;
     let best = -1;
     let score = 0;
@@ -648,6 +667,8 @@ export function keepFirstSkills(steps: PlanStep[], firstText: string, ctx: PlanC
     });
     return (best >= 0 ? restore(step, best) : undefined) ?? step;
   });
+  dropOrphanCommands(kept, ctx);
+  return kept;
 }
 
 /** R113l: the marker that makes a desktop refusal readable as the owner's one plain line (plainPlanFailure). */

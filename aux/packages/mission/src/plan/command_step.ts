@@ -86,6 +86,16 @@ const IDENTITY_KEY = /^(callsign|registration|tail|tail_number|norad.*)$/i;
 const identity = (k: string): boolean => ID_KEY.test(k) || IDENTITY_KEY.test(k);
 /** A value the planner left as a blank ("<from step 1>", "{place}"), never a JSON object like {"lat":1.36}. */
 const BLANK = /^\s*$|^<.*>$|^\{[^:"]+\}$|\bfrom step\b/i;
+/**
+ * Review t99bb8177 (R161): a command hint that can only run on an earlier command's answer: an input written "@field", or an identity
+ * input (icao24, id, callsign...) the hint leaves blank or that the skill takes and the hint does not give (commandArgs then asks memory).
+ * `taken`: the inputs the skill's command takes, when known.
+ */
+export function readsEarlierAnswer(inputs: Record<string, string>, taken?: readonly string[]): boolean {
+  if (Object.entries(inputs).some(([k, v]) => v.startsWith("@") || (identity(k) && BLANK.test(v)))) return true;
+  return (taken ?? []).some((k) => identity(k) && !(k in inputs));
+}
+
 /** Keys that say where to look: giving one of them replaces the learned place as a whole. */
 const LOCATORS = ["place", "bbox", "lat"];
 

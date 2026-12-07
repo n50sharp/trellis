@@ -197,6 +197,9 @@ interface Run {
   doubted?: boolean;
   /** R159: the places the plan's steps name with coordinates, for a step that moves the map to one of them. */
   places?: PlaceAt[];
+  /** Review t99bb8177: the page the last readable check saw, and the one the current step started from (for a map move with no known coordinates). */
+  lastSeen?: string[];
+  stepStartPage?: string[];
   /** D109b: the owner said that Stop. */
   stopAsked?: boolean;
   /** R146: set while a planned step's agent turn runs: ends the wait on it at once (the owner's Stop, archive). */
@@ -998,6 +1001,7 @@ export class MissionRunner {
       const spec = specs[i]!;
       if (run.stopAsked) return stopped(spec);
       run.stepNow = spec.n;
+      if (run.lastSeen) run.stepStartPage = run.lastSeen;
       run.stepSince = this.#now();
       await report(clip(`Step ${spec.n} of ${total}: ${spec.instruction}`));
       if (spec.kind === "watch") {
@@ -1326,6 +1330,7 @@ export class MissionRunner {
         readable = false;
       }
       seen = page;
+      if (readable && page.length > 0) run.lastSeen = page;
       // R158 / R153: the app showed a step like this done this way before (the planner journal's learned state, sent with the plan)
       if (!confirmed) {
         const learned = learnedShown(spec.done_shows, page);
@@ -1339,7 +1344,7 @@ export class MissionRunner {
       // R159: the agent said it did the step and the page does not show it failed (an explicit OFF, error text, another place): accepted, marked lenient.
       // Never for a report-only step (R146: its chat answer must carry the data), a step that saves/sends/deletes/buys/uploads, or when the node's own check said no.
       if (!confirmed && lenient && !vetoed && !chatOnlyStep(spec) && !SENSITIVE_STEP_RE.test(`${spec.instruction} ${spec.goal}`)) {
-        const v = lenientVerdict({ step: spec, page, ...(said ? { said } : {}), readable, ...(run.places ? { places: run.places } : {}) });
+        const v = lenientVerdict({ step: spec, page, ...(said ? { said } : {}), readable, ...(run.places ? { places: run.places } : {}), ...(run.stepStartPage ? { before: run.stepStartPage } : {}) });
         if (v.accept) return { confirmed: true, evidence: v.evidence, lenient: true };
       }
       return { confirmed, evidence: base.evidence };
