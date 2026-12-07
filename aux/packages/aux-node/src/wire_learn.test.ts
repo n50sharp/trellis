@@ -1150,3 +1150,52 @@ test("D73: minion chat 'explore this app': ONE card, session + guard are on BEFO
   await un();
   t.w.close();
 });
+
+// v1.0.12 (card t_f0c00ad9, stop x2): the overlord forwards a typed "stop" to the minion that explores for that chat. The minion's
+// exploring session ends AND its agent turn is cancelled: startFleet gives wireUiMinion a chatCancel that calls agents.cancelTurn.
+import { startFleet, type FleetHandle } from "./fleet.ts";
+
+test("v1.0.12 stop: a forwarded 'stop' to a minion that explores cancels the minion's agent turn (startFleet wires chatCancel to agents.cancelTurn)", async () => {
+  const t = exploreSetup();
+  const subs: Array<(d: FleetDelivery) => void> = [];
+  const sent: Array<{ kind: string; payload: any }> = [];
+  const core = {
+    hello: async () => ({ role: "minion" }),
+    call: async (method: string, params: any) => {
+      if (method === "fleet.status") return {};
+      if (method === "fleet.send") { sent.push(params); return { msg_id: "m" }; }
+      if (method === "ledger.read") return { events: [] };
+      throw new Error(`unexpected ${method}`);
+    },
+    subscribe: (_k: string[], cb: (d: FleetDelivery) => void) => { subs.push(cb); return () => {}; },
+    ledgerAppend: async (events: Array<{ kind: string }>) => events.map((_e, i) => ({ event_id: `ev-${i}`, seq: i + 1, hash: "h" })),
+    reply: async () => {},
+  } as unknown as FleetCorePort;
+  const turns: string[] = [];
+  const cancels: string[] = [];
+  let release: (() => void) | undefined;
+  const agents = {
+    listAgents: async () => [{ agent: "coder" }],
+    // the agent's exploring turn runs until it is cancelled
+    runTurn: (req: { session_id: string }) => {
+      turns.push(req.session_id);
+      return new Promise((resolve) => { release = () => resolve({ stop_reason: "cancelled", text: "" }); });
+    },
+    cancelTurn: async (agent: string, session_id: string) => { cancels.push(`${agent} ${session_id}`); release?.(); },
+  };
+  const h = (await startFleet({ core: null, fleetCore: core, agents })) as FleetHandle;
+  const send = (id: string, prompt: string): void => { for (const cb of subs) cb({ from: "overlord", envelope: { kind: "terminal.run", payload: { request_id: id, command: "agent_turn", approved_by: "human:owner", agent_turn: { prompt, session_id: "chat-sx" } } } } as never); };
+  try {
+    send("x1", "explore this app for 5 minutes\n[canvas-pane: p1]");
+    await decide(t.approvals, "approve");
+    for (let i = 0; i < 100 && !turns.includes("chat-sx"); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(turns.includes("chat-sx"), `the exploring turn ran: ${JSON.stringify(turns)}`);
+    assert.deepEqual(cancels, [], "nothing cancelled yet");
+    send("x2", "stop");
+    for (let i = 0; i < 100 && cancels.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(cancels, ["coder chat-sx"], "the forwarded stop cancelled the minion agent's turn for that chat");
+  } finally {
+    await h.close();
+    t.w.close();
+  }
+});
