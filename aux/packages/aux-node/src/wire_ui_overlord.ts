@@ -1,6 +1,7 @@
 // Overlord wiring of the spec 015 UI flow (tasks.md 'HTTP shapes'; T211): welcome, flow, assist, team and terminal
 // services. Reached from missions.ts startMissions next to wireTailOverlord; missions.ts chains http() into its own.
 // Each service is built on its own: one that throws at start is reported through onError and the others stay mounted.
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
@@ -972,9 +973,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       write: (next) => {
         let j: Record<string, unknown> = {};
         try { j = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>; } catch { /* a new file */ }
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(`${file}.tmp`, JSON.stringify({ ...j, ...next }));
-        fs.renameSync(`${file}.tmp`, file);
+        atomicWriteJsonSync(file, { ...j, ...next });
         fastReader = undefined;
       },
       agreement: () => readShadowCounts(path.join(resolveAuxStateDir(deps.stateDir), FAST_SHADOW_FILE)),

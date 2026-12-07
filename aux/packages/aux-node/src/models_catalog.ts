@@ -4,6 +4,7 @@
 // + <stateDir>/models_catalog.json). When the call fails the cached list is served, else the built-in preset list, each
 // with a plain message. Approach follows Hermes Agent (hermes_cli/models.py fetch_api_models: GET {base}/models, read
 // data[].id, TTL cache that is served stale on failure). context_window / max_output are kept only when the API sends them.
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -139,10 +140,7 @@ export function createModelsCatalog(deps: CatalogDeps): ModelsCatalog {
   const persist = (): void => {
     if (!file) return;
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(mem)) + "\n");
-      fs.renameSync(tmp, file);
+      atomicWriteJsonSync(file, Object.fromEntries(mem), { newline: true });
     } catch {
       /* a cache that cannot be written is only a missed optimisation */
     }

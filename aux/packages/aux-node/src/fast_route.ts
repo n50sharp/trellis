@@ -18,6 +18,7 @@
 // big model with one line about the failed step; a skill the router only considered is named to the big model in one line. "redo" right
 // after a fast reply reruns the request on the big model and counts a miss; 2 misses turn the fast path off for that skill. A pick made
 // by JEV acts only while fast-shadow.json shows 95% agreement over 50 cases for the jev model in use (mission/src/fast/api.ts).
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -205,10 +206,7 @@ export function updateShadow(stateDir: string, now: () => number, model: string,
       c = { version: model, since: new Date(now()).toISOString(), cases: 0, agrees: 0, skills, exact: old?.exact ?? { cases: 0, agrees: 0 } };
     }
     change(c);
-    mkdirSync(stateDir, { recursive: true });
-    const tmp = `${file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(c));
-    renameSync(tmp, file);
+    atomicWriteJsonSync(file, c);
   } catch {
     /* the numbers are a convenience */
   }

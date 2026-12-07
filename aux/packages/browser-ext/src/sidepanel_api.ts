@@ -131,6 +131,29 @@ export async function startNewAssistChat(
   };
 }
 
+/**
+ * R163: New chat for the side panel. Whatever the node answers, the panel gets a fresh session id (kept in the add-on's storage, sent
+ * with every message and every history read), so the old chat's messages cannot come back. When the node could not save its side of
+ * New chat (on Windows the sessions file hit EPERM and the node answered 500) the id is made here and `saved` is false; the raw
+ * error is not passed on. `supported: false` means the node has no New chat at all (the panel hides the button).
+ */
+export async function startNewChatSession(
+  opts: { nodeOrigin: string; sessionToken?: string; missionId?: string | null; storage?: StorageLike | null },
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ supported: false } | { supported: true; session_id: string; saved: boolean }> {
+  try {
+    const res = await startNewAssistChat(opts, fetchImpl);
+    if (!res.supported) return { supported: false };
+    if (res.session_id) {
+      setAssistSessionId(opts.storage, opts.missionId, res.session_id);
+      return { supported: true, session_id: res.session_id, saved: true };
+    }
+  } catch {
+    /* the node could not start it: the id is made here */
+  }
+  return { supported: true, session_id: resetAssistSessionId(opts.storage, opts.missionId), saved: false };
+}
+
 export function resetAssistSessionId(storage: StorageLike | null | undefined, missionId?: string | null): string {
   const rand =
     typeof globalThis.crypto?.randomUUID === "function"

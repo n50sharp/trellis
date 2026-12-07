@@ -2,6 +2,7 @@
 // pane_list) so the main machine's agent can read and drive apps, like a minion's agent already can.
 // The agents/*.toml files are owner config, so this only ever ADDS what is missing: an existing file keeps every
 // other setting and gets "pane" appended to its toolsets; a missing assist or worker profile is written once.
+import { atomicWriteFileSync } from "@trellis/aux-sdk";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -65,10 +66,7 @@ function readText(file: string): string | null {
 }
 
 function writeAtomic(file: string, text: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, file);
+  atomicWriteFileSync(file, text);
 }
 
 /**
