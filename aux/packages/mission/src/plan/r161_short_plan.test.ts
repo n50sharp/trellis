@@ -93,19 +93,22 @@ test("R161: the planning prompt asks for a short plan of plain steps and 'use sk
   assert.match(prompt, /Merge small actions that belong together into ONE step: open the app and wait for it to load; type something and submit it/);
   assert.match(prompt, /Never split typing and submitting into two steps/);
   assert.match(prompt, /Use skills if available/);
-  assert.match(prompt, /way_hint is "agent": the agent works the page itself/);
+  assert.match(prompt, /do NOT choose the way, the app command or its inputs for the agent/);
+  assert.match(prompt, /way_hint is optional/);
+  assert.match(prompt, /general guideline of what to achieve in plain words, never a prescription of how/);
+  assert.match(prompt, /done_when is optional: at most one loose sentence the agent can judge/);
   assert.match(prompt, /"kind":"watch"\) and say how long/);
   // the answer shape no longer asks for a goal; done_when is optional
   const shape = prompt.split("\n").find((l) => l.startsWith('{"steps"'))!;
   assert.ok(!shape.includes('"goal"'), shape);
-  assert.match(shape, /"done_when":"<optional/);
+  assert.match(shape, /"done_when":"<optional: one loose sentence/);
   assert.doesNotMatch(prompt, /For EVERY step pick|One action per step|must be detailed|No tested skill yet\.|Every step has: goal/);
   // the skills are still listed (working ones only)
   assert.match(prompt, /command "Show in gods eye view"/);
   assert.doesNotMatch(prompt, /Clear the map/);
 });
 
-test("R161: planQuality does not refuse a short plan for missing detail; it still refuses what matters", async () => {
+test("R161: planQuality refuses nothing: a plan is a general guideline the agent works out; only real errors fail when the answer is read", async () => {
   const ctx = await ctxOf();
   const plan = (steps: unknown[]): PlanStep[] => {
     const p = parsePlanReply(JSON.stringify({ steps }), ctx);
@@ -114,18 +117,23 @@ test("R161: planQuality does not refuse a short plan for missing detail; it stil
   };
   const [open, zoom, type, track] = JSON.parse(CHANGI_ANSWER).steps as Array<Record<string, unknown>>;
   assert.equal(planQuality(plan([open, zoom, type, track]), ctx), undefined);
-  // combined actions in one step, a done_when no skill can show, a bare one-liner agent step: all fine
-  assert.equal(planQuality(plan([open, { ...zoom, done_when: "the weather panel opens" }, { ...type, instruction: "Type, submit, then wait" }, track]), ctx), undefined);
-  // still refused: a listed skill that fits the step left to the agent (use skill if available) ...
-  const unused = planQuality(plan([open, { ...zoom, instruction: "Show Singapore Changi Airport in gods eye view", way_hint: "agent" }, type, track]), ctx);
-  assert.match(unused ?? "", /step 2 is left to the agent but the listed "Show in gods eye view" fits it: name it in way_hint with its inputs/);
-  // ... an empty input, the objective's duration, a place the objective names but no step does
-  assert.match(planQuality(plan([open, { ...zoom, way_hint: { skill: "command:Show in gods eye view", inputs: { pick: "x" } } }, type, track]), ctx) ?? "", /leaves inputs of "Show in gods eye view" empty \(area\)/);
-  assert.match(planQuality(plan([open, zoom, type, { ...track, for_min: 5 }]), ctx) ?? "", /the objective asks for 10 mins: add a watch step with for_min 10/);
-  assert.match(planQuality(plan([open, { ...zoom, instruction: "Zoom to Paris", way_hint: { skill: "command:Show in gods eye view", inputs: { "area.place": "Paris", "area.lat": "48.85", "area.lon": "2.35", "area.radius_km": "30" } } }, type, track]), ctx) ?? "", /the objective names "Singapore Changi Airport" but no step does/);
-  // an unknown skill is refused when the answer is read
+  // no way at all, a loose done_when, combined actions, a fitting skill not named, an empty input, no duration, a place left out: all taken
+  const bare = [open, { ...zoom, way_hint: undefined }, { ...type, instruction: "Type, submit, then wait", done_when: "live flights are visible" }, { ...track, kind: "once", for_min: undefined, way_hint: undefined }];
+  assert.equal(planQuality(plan(bare), ctx), undefined);
+  assert.equal(planQuality(plan([{ ...zoom, instruction: "Show Singapore Changi Airport in gods eye view", way_hint: "agent" }]), ctx), undefined);
+  assert.equal(planQuality(plan([{ ...zoom, way_hint: { skill: "command:Show in gods eye view", inputs: { pick: "x" } } }, { ...zoom, instruction: "Zoom to Paris" }]), ctx), undefined);
+  // a hint whose inputs do not fit is dropped, not refused
+  const odd = plan([{ ...zoom, way_hint: { skill: "command:Get aircraft track", inputs: { icao24: "" } } }]);
+  assert.ok(odd.length === 1);
+  // real errors: no steps, an app that is not the mission's, a skill that does not exist
+  assert.ok(!parsePlanReply(JSON.stringify({ steps: [] }), ctx).ok);
+  assert.ok(!parsePlanReply(JSON.stringify({ steps: [{ ...zoom, app_origin: "http://elsewhere.test" }] }), ctx).ok);
   const unknown = parsePlanReply(JSON.stringify({ steps: [{ ...zoom, way_hint: { skill: "Teleport", inputs: {} } }] }), ctx);
   assert.ok(!unknown.ok && /not a working skill/.test(unknown.error));
+  // a repair after a real error does not ask for detail back
+  const repair = (await import("./turn.ts")).repairPrompt("step 1: app_origin is required", CHANGI_ANSWER, ctx);
+  assert.match(repair, /Do not add detail: steps stay short plain guidelines\./);
+  assert.doesNotMatch(repair, /not detailed|more detail|one action per step/i);
 });
 
 test("R161: a step line names the skill only when a learned skill will be used, drops old planner marks, says how long a watch runs", () => {

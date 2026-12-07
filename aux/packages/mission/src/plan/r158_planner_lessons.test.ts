@@ -2,6 +2,9 @@
 // lessons come from a real PlanJournalStore fed with the Changi runs of 7 Dec (learn/r158_changi.test-util.ts): run 1 put the map on Changi
 // with the app command "Show in gods eye view"; run 3 typed into the search box and was refused three times because the app never writes
 // "Changi Airport". The prompt, planQuality and the one repair turn are the real ones; the planner's answers come from a fake runTurn.
+// R161 (Cheng 7 Dec: "The planning outputs are too restrictive ... I only want the planning to give a more general guideline") changed (2) on
+// purpose: the lessons are GUIDANCE in the prompt only. planQuality no longer sends a plan back for using a way that failed, for not using the
+// way that worked, or for done_when words the app does not show: the agent works the step out (the journal still learns from how steps go).
 // Also (3) fan-out: a started step carries the app's learned "shows done" lines (steps_meta done_shows), and the runner reads them back.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -104,7 +107,8 @@ test("R158 (2): the planning prompt lists the app's lessons, with the way_hint o
   assert.ok(prompt.includes(`    - for "Singapore Changi Airport and its runways are in view on the map" use ${WAY_TEXT}: it worked 1 time [way_hint ${HINT_TEXT}]`), prompt);
   assert.ok(prompt.includes('the app did not show "Changi", "Airport" for "the map flies to Singapore Changi Airport" (refused 3 times); it showed: text "1.35N 103.99E"; text "Serangoon, Singapore"'), prompt);
   assert.ok(prompt.includes('the agent working on the page failed for "the map flies to Singapore Changi Airport" (3 times)'), prompt);
-  assert.match(prompt, /use the way that worked \(its inputs set to this mission's values\), never a way that failed/);
+  assert.match(prompt, /a way that worked may be given as way_hint \(its inputs set to this mission's values\); do not give a way that failed/);
+  assert.match(prompt, /guidance only/);
   // the way that worked comes first among the lessons
   const first = prompt.split("\n").find((l) => l.startsWith("    - "));
   assert.ok(first?.includes("use the app command"), first);
@@ -119,64 +123,29 @@ test("R158 (2): the planning prompt lists the app's lessons, with the way_hint o
   assert.equal((await ctxOf(other)).planner_lessons, undefined);
 });
 
-test("R158 (2): planQuality sends back a step that types into the search box instead of the command and asks for 'Changi Airport' by name", async (t) => {
+test("R161: planQuality never sends a plan back for a way or a done_when the lessons dislike (guidance only)", async (t) => {
   const ctx = await ctxOf(changi(t));
-  const issues = planQuality(parsed(plan(BAD_STEP), ctx), ctx);
-  assert.ok(issues, "the bad plan is refused");
-  assert.ok(issues.includes(`step 1: for this goal ${WAY_TEXT} worked 1 time in an earlier mission: use it (way_hint ${HINT_TEXT}, its inputs set to this mission's values)`), issues);
-  assert.ok(
-    issues.includes(`step 1's done_when asks for "Changi", "Airport", which the app does not show for this (it shows: text "1.35N 103.99E"; text "Serangoon, Singapore"): word done_when the way the app shows it`),
-    issues,
-  );
-  // the command with a done_when in the app's words passes
+  // the run-3 way (typing into the search box, asking for 'Changi Airport' by name) is planned as it is
+  assert.equal(planQuality(parsed(plan(BAD_STEP), ctx), ctx), undefined);
   assert.equal(planQuality(parsed(plan(GOOD_STEP), ctx), ctx), undefined);
-  // the command, but the done_when still asks for the airport's name: only that is sent back
-  const half = planQuality(parsed(plan({ ...GOOD_STEP, done_when: "The location readout names Singapore Changi Airport" }), ctx), ctx);
-  assert.ok(half && /done_when asks for "Changi", "Airport"/.test(half) && !/use it \(way_hint/.test(half), half);
-  // without lessons the same bad plan is not sent back (no skills listed for the app: nothing to check it against)
-  const bare = await ctxOf(null);
-  assert.equal(planQuality(parsed(plan(BAD_STEP), bare), bare), undefined);
-  // a clean-up step is never checked against lessons
-  assert.equal(planQuality(parsed(plan({ ...BAD_STEP, instruction: "Clean up: close the apps this mission opened" }), ctx), ctx), undefined);
+  assert.equal(planQuality(parsed(plan({ ...GOOD_STEP, done_when: "The location readout names Singapore Changi Airport" }), ctx), ctx), undefined);
+  // a way that failed twice and never worked: also not sent back
+  const failedTwice = await ctxOf(journal(t, run3Step3Refused(1, "m-a"), run3Step3Refused(1, "m-b")));
+  assert.equal(planQuality(parsed(plan(BAD_STEP), failedTwice), failedTwice), undefined);
 });
 
-test("R158 (2): a way that failed twice for a goal and never worked is sent back; a words lesson that is not sure yet is not", async (t) => {
-  const store = journal(t, run3Step3Refused(1, "m-a"), run3Step3Refused(1, "m-b"));
-  const ctx = await ctxOf(store);
-  const issues = planQuality(parsed(plan({ ...BAD_STEP, done_when: "The position readout shows 1.35N 103.99E" }), ctx), ctx);
-  assert.ok(issues?.includes("step 1 uses the agent working on the page, which failed 2 times for this goal before (the page does not name Changi Airport): choose another way"), issues);
-  // one refusal, nobody said it is not shown: the done_when words are not held against the plan yet
-  const unsure = journal(t, { ...run3Step3Refused(1), said: "I typed it in." });
-  const uctx = await ctxOf(unsure);
-  assert.equal(planQuality(parsed(plan({ ...GOOD_STEP, done_when: "The location readout names Singapore Changi Airport" }), uctx), uctx), undefined);
-});
-
-test("R158 (2): planMission sends the bad plan back once with the lessons, and records the plan that uses the command in the app's words", async (t) => {
+test("R161: planMission takes the first answer at once (one planning turn, no repair), whatever the lessons say about its way", async (t) => {
   const store = changi(t);
   const m = missions();
-  const replies = [plan(BAD_STEP), plan(GOOD_STEP)];
   const prompts: string[] = [];
-  const out = await planMission({ ...deps(m, store), runTurn: async (r) => (prompts.push(r.prompt), { text: replies.shift()! }) }, "m-1");
+  const out = await planMission({ ...deps(m, store), runTurn: async (r) => (prompts.push(r.prompt), { text: plan(BAD_STEP) }) }, "m-1");
   assert.equal(out.state, "planned");
-  assert.equal(prompts.length, 2, "one repair turn");
-  assert.ok(prompts[0]!.includes(`[way_hint ${HINT_TEXT}]`), "the first prompt already names the way that worked");
-  const repair = prompts[1]!;
-  assert.match(repair, /^Your plan was refused: it needs a fix before it is shown: step 1: for this goal the app command "Show in gods eye view"/);
-  assert.ok(repair.includes(`step 1's done_when asks for "Changi", "Airport"`), repair);
-  assert.match(repair, /When the refusal says a step should use another way or other done_when words, change that step as it says\./);
-  assert.ok(repair.includes(`[way_hint ${HINT_TEXT}]`), "the lessons come along in the repair prompt");
-  assert.ok(repair.includes(plan(BAD_STEP).slice(0, 80)), "and the refused answer");
+  assert.equal(prompts.length, 1, "no repair turn: nothing here adds detail or a way back");
+  assert.ok(prompts[0]!.includes(`[way_hint ${HINT_TEXT}]`), "the way that worked is still offered to the planner in the prompt");
   const steps = m.planned[0]!.steps as PlanStep[];
   assert.equal(steps.length, 1);
-  assert.deepEqual(steps[0]!.way_hint, { skill: "command:Show in gods eye view", inputs: SHOW_INPUTS });
-  assert.equal(steps[0]!.done_when, "The position readout shows 1.35N 103.99E");
-
-  // with no lessons the same first answer is planned at once (control)
-  const m0 = missions();
-  const replies0 = [plan(BAD_STEP)];
-  const out0 = await planMission({ ...deps(m0, null), runTurn: async () => ({ text: replies0.shift()! }) }, "m-1");
-  assert.equal(out0.state, "planned");
-  assert.equal((m0.planned[0]!.steps as PlanStep[])[0]!.way_hint, "agent");
+  assert.equal(steps[0]!.way_hint, "agent");
+  assert.equal(steps[0]!.done_when, "The search result names Singapore Changi Airport");
 });
 
 function fakeTasks(): TasksPort & { created: Array<Record<string, unknown>> } {

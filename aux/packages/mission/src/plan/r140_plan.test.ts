@@ -4,9 +4,9 @@
 // R161 (Cheng 7 Dec: the plan is a SHORT list of plain steps the agents carry out) changed this file on purpose, test by test:
 //   - the planning prompt test: asks for a short plan and "use skills if available" instead of "pick the exact skill for EVERY step / One
 //     action per step / No tested skill yet" (the detailed-plan wording the owner no longer wants);
-//   - the v1.0.10-shaped plan test: a step with several actions ("run, pick, post") is no longer refused (merging is wanted); the rest of
-//     the refusals stay (a fitting skill left to the agent, the 10 minutes, the owner watching), and the repair text is "needs a fix";
-//   - the rule-by-rule test: a done_when the chosen skill cannot show is no longer refused (done_when is optional and short now);
+//   - the v1.0.10-shaped plan test and the rule-by-rule test: planQuality refuses NOTHING any more (R161 second round, owner: "too restrictive
+//     ... only a more general guideline"): not a combined step, a fitting skill left to the agent, empty inputs, a done_when the skill cannot
+//     show, a missing name or duration; only real errors are refused when the answer is read;
 //   - the approval text test: the plan card is one short line per step (the R147 blocks only come with { full: true }).
 // The app here is a FAKE skill list shaped like a map app's (commands that read aircraft, skills that move the view, turn a layer on and
 // follow a thing); the planner, the abilities card, the self-check and the approval text are the real ones.
@@ -100,37 +100,22 @@ test("the Changi plan the self-check accepts: view, layer on, find, follow on th
   assert.deepEqual(names, ["Search and fly to a place", "Turn on live flight", "command:Aircraft in area", "Follow an aircraft on the map", "command:Get aircraft info", "command:Get aircraft track", "agent"]);
 });
 
-test("the v1.0.10-shaped plan is refused by the self-check with what to fix (not for its combined step), and re-planned once", async () => {
+test("the v1.0.10-shaped plan is taken as it is (R161): no detail, way, input or duration is sent back", async () => {
   const ctx = await ctxOf();
   const parsed = parsePlanReply(JSON.stringify(thin), ctx);
   assert.ok(parsed.ok);
-  const why = planQuality(parsed.steps, ctx)!;
-  assert.doesNotMatch(why, /does 3 things|one action per step/, "R161: several actions in one step are merged on purpose, never refused");
-  assert.match(why, /step 4 is left to the agent but the listed "Get aircraft track" fits it/);
-  assert.match(why, /the objective asks for 10 mins: add a watch step with for_min 10/);
-  assert.match(why, /the owner watches the app, but no step changes what it shows/);
-
-  const m = missions();
-  const prompts: string[] = [];
-  const replies = [JSON.stringify(thin), JSON.stringify(detailed)];
-  const out = await planMission({ ...deps(m), runTurn: async (r) => (prompts.push(r.prompt), { text: replies.shift()! }) }, "m-1");
-  assert.equal(out.state, "planned");
-  assert.equal(prompts.length, 2);
-  assert.match(prompts[1]!, /Your plan was refused: it needs a fix before it is shown: step 4 is left to the agent/);
-  assert.equal((m.planned[0]!.steps as PlanStep[]).length, 7, "the re-planned plan is the one kept");
-});
-
-test("a repair answer that cannot be used keeps the first valid plan; a second thin plan is taken as it is", async () => {
-  for (const second of ["not json at all", JSON.stringify(thin)]) {
+  assert.equal(planQuality(parsed.steps, ctx), undefined);
+  for (const replies of [[JSON.stringify(thin), JSON.stringify(detailed)], [JSON.stringify(thin), "not json at all"], [JSON.stringify(thin), JSON.stringify(thin)]]) {
     const m = missions();
-    const replies = [JSON.stringify(thin), second];
-    const out = await planMission({ ...deps(m), runTurn: async () => ({ text: replies.shift()! }) }, "m-1");
-    assert.equal(out.state, "planned", second);
+    const prompts: string[] = [];
+    const out = await planMission({ ...deps(m), runTurn: async (r) => (prompts.push(r.prompt), { text: replies.shift()! }) }, "m-1");
+    assert.equal(out.state, "planned");
+    assert.equal(prompts.length, 1, "one planning turn, no repair turn");
     assert.equal((m.planned[0]!.steps as PlanStep[]).length, 4);
   }
 });
 
-test("self-check rules one by one: a fitting skill left to the agent, May use, empty inputs, a name not covered; a done_when the skill cannot show is fine (R161)", async () => {
+test("self-check (R161): a fitting skill left to the agent, empty inputs, a done_when the skill cannot show, a name not covered, a missing duration: none is sent back", async () => {
   const ctx = await ctxOf();
   const plan = (steps: unknown[]): PlanStep[] => {
     const p = parsePlanReply(JSON.stringify({ steps }), ctx);
@@ -140,16 +125,20 @@ test("self-check rules one by one: a fitting skill left to the agent, May use, e
   const watch = { ...detailed.steps[5] };
   const base = [detailed.steps[0], watch];
   const agentLayer = { ...on, instruction: "Turn on the Live Flights layer on the map", done_when: "the Live Flights switch says ON", way_hint: "agent" };
-  assert.match(planQuality(plan([...base, agentLayer]), ctx)!, /step 3 is left to the agent but the listed "Turn on live flight" fits it/);
-  assert.equal(planQuality(plan([...base, { ...agentLayer, instruction: `${agentLayer.instruction}. May use: Turn on live flight` }]), ctx), undefined);
+  assert.equal(planQuality(plan([...base, agentLayer]), ctx), undefined);
   const blank = { ...detailed.steps[0], way_hint: { skill: "Search and fly to a place", inputs: { place: "<the airport>" } } };
-  assert.match(planQuality(plan([blank, watch]), ctx)!, /step 1 leaves inputs of "Search and fly to a place" empty \(place\)/);
+  assert.equal(planQuality(plan([blank, watch]), ctx), undefined);
   const noArea = { ...detailed.steps[2], way_hint: { skill: "command:Aircraft in area", inputs: { pick: "on_ground=false" } } };
-  assert.match(planQuality(plan([detailed.steps[0], noArea, watch]), ctx)!, /step 2 leaves inputs of "Aircraft in area" empty \(area\)/);
+  assert.equal(planQuality(plan([detailed.steps[0], noArea, watch]), ctx), undefined);
   const wrongCheck = { ...detailed.steps[4], done_when: "the weather panel opens" };
-  assert.equal(planQuality(plan([...base, wrongCheck]), ctx), undefined, "R161: done_when is optional and never held against the skill's answer");
+  assert.equal(planQuality(plan([...base, wrongCheck]), ctx), undefined);
   const elsewhere = { ...detailed.steps[0], instruction: "Put Paris in view in God's Eye View", done_when: "the place readout shows Paris", way_hint: { skill: "Search and fly to a place", inputs: { place: "Paris" } } };
-  assert.match(planQuality(plan([elsewhere, watch]), ctx)!, /the objective names "Singapore Changi Airport" but no step does/);
+  assert.equal(planQuality(plan([elsewhere, watch]), ctx), undefined);
+  assert.equal(planQuality(plan([{ ...watch, for_min: 3 }]), ctx), undefined);
+  // what is still refused is a real error, when the answer is read: no steps, an app that is not the mission's, a skill that does not exist
+  assert.ok(!parsePlanReply(JSON.stringify({ steps: [] }), ctx).ok);
+  assert.ok(!parsePlanReply(JSON.stringify({ steps: [{ ...agentLayer, app_origin: "http://elsewhere.test" }] }), ctx).ok);
+  assert.ok(!parsePlanReply(JSON.stringify({ steps: [{ ...agentLayer, way_hint: { skill: "Teleport", inputs: {} } }] }), ctx).ok);
 });
 
 test("stepActions and skillFits read words only", () => {

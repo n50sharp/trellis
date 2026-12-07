@@ -1,3 +1,6 @@
+// R161 (Cheng 7 Dec: "The planning outputs are too restrictive ... I only want the planning to give a more general guideline so that agent can
+// work it out.") changed this file on purpose: inputs that do not fit the skill, or are missing, no longer refuse or send back the plan. The
+// plan is read as a guideline: the misfit way_hint is dropped (the agent works the step out), nothing is refused, no repair turn is spent.
 // v1.0.12 (Changi demo): a step's way_hint inputs must fit what the chosen skill declares. The planner once gave area "Changi" (a plain
 // name) to "Aircraft in area", whose tool wants area as {lat, lon, radius_km}: the app refused it at run time and the step failed. The check
 // is in the plan's own refusal (parseStepExtras), so the repair turn sends it back to the planner. The skill card is a FAKE map app's;
@@ -54,18 +57,20 @@ const stepWith = (skill: string, inputs: Record<string, unknown>, asString = fal
 const reply = (...steps: Array<Record<string, unknown>>) => JSON.stringify({ steps });
 const AREA = '{"lat":1.3644,"lon":103.9915,"radius_km":30}';
 
-test("a plain name for an object input is refused, naming the step, the input and the fields wanted", async () => {
+test("a plain name for an object input drops the hint instead of refusing the plan (R161)", async () => {
   const ctx = await ctxOf();
   const filler = { ...on, instruction: "Turn on the Live Flights layer", goal: "aircraft show", done_when: "the switch says ON", way_hint: { skill: "Turn on live flight", inputs: {} } };
   const two = parsePlanReply(reply(filler, filler, stepWith("command:Aircraft in area", { area: "Changi" })), ctx);
-  assert.deepEqual(two, { ok: false, error: 'step 3 gives area "Changi" but the skill "Aircraft in area" needs area as {lat, lon, radius_km}' });
-  // the same for a skill written without the command: prefix, and as a JSON string
-  assert.equal(parsePlanReply(reply(stepWith("Aircraft in area", { area: "Changi" })), ctx).ok, false);
-  const str = parsePlanReply(reply(stepWith("command:Aircraft in area", { area: "Changi" }, true)), ctx);
-  assert.deepEqual(str, { ok: false, error: 'step 1 gives area "Changi" but the skill "Aircraft in area" needs area as {lat, lon, radius_km}' });
-  // text that starts like JSON but is not an object is no object either
-  assert.equal(parsePlanReply(reply(stepWith("command:Aircraft in area", { area: "[1.36, 103.99]" })), ctx).ok, false);
-  assert.equal(parsePlanReply(reply(stepWith("command:Aircraft in area", { area: '{"lat": ' })), ctx).ok, false);
+  assert.ok(two.ok);
+  assert.equal(two.steps.length, 3);
+  assert.equal(two.steps[2]!.way_hint, undefined, "the agent decides how");
+  assert.deepEqual(two.steps[0]!.way_hint, { skill: "Turn on live flight", inputs: {} }, "a fitting hint is kept");
+  // the same for a skill written without the command: prefix, as a JSON string, and text that is no object
+  for (const r of [reply(stepWith("Aircraft in area", { area: "Changi" })), reply(stepWith("command:Aircraft in area", { area: "Changi" }, true)), reply(stepWith("command:Aircraft in area", { area: "[1.36, 103.99]" })), reply(stepWith("command:Aircraft in area", { area: '{"lat": ' }))]) {
+    const p = parsePlanReply(r, ctx);
+    assert.ok(p.ok);
+    assert.equal(p.steps[0]!.way_hint, undefined);
+  }
 });
 
 test("the owner reads the refusal as one plain line", () => {
@@ -85,10 +90,10 @@ test("a JSON object, a JSON string of an object, dotted keys and place + lat + l
   // ... and the missing-inputs check does not take that object for a blank ("{place}" is one)
   const whole = parsePlanReply(reply(stepWith("command:Aircraft in area", { area: AREA })), ctx);
   assert.ok(whole.ok);
-  assert.doesNotMatch(planQuality(whole.steps, ctx) ?? "", /leaves inputs/);
+  assert.equal(planQuality(whole.steps, ctx), undefined);
   const blank = parsePlanReply(reply(stepWith("command:Aircraft in area", { area: "{place}" })), ctx);
   assert.ok(blank.ok);
-  assert.match(planQuality(blank.steps, ctx) ?? "", /leaves inputs of "Aircraft in area" empty \(area\)/);
+  assert.equal(planQuality(blank.steps, ctx), undefined, "R161: a blank is no reason to send the plan back");
   assert.equal(ok({ area: AREA }, true).area, AREA);
   assert.ok(ok({ area: AREA.replace(/"/g, '\\"') }).area);
   // dotted keys, with the place's name as one of them
@@ -100,10 +105,11 @@ test("a JSON object, a JSON string of an object, dotted keys and place + lat + l
   ok({ area: "<from step 1>" });
 });
 
-test("a number input given text is refused; numbers, @fields and text inputs that look like numbers are accepted", async () => {
+test("a number input given text drops the hint; numbers, @fields and text inputs that look like numbers keep it", async () => {
   const ctx = await ctxOf();
   const run = (inputs: Record<string, string>) => parsePlanReply(reply(stepWith("command:Recent aircraft", inputs)), ctx);
-  assert.deepEqual(run({ limit: "many" }), { ok: false, error: 'step 1 gives limit "many" but the skill "Recent aircraft" needs limit as a number' });
+  const many = run({ limit: "many" });
+  assert.ok(many.ok && many.steps[0]!.way_hint === undefined, "R161: dropped, not refused");
   assert.ok(run({ limit: "10" }).ok);
   assert.ok(run({ limit: "2.5" }).ok);
   assert.ok(run({ limit: "@count" }).ok);
@@ -118,17 +124,18 @@ test("a command's text input is never a number, whatever its example looks like;
   assert.ok(flight.ok, flight.ok ? "" : flight.error);
   assert.ok(run("command:Flight by number", { flight: "321" }).ok);
   // the learned argument was the number 5: text is refused
-  assert.deepEqual(run("command:Recent aircraft", { limit: "many" }), { ok: false, error: 'step 1 gives limit "many" but the skill "Recent aircraft" needs limit as a number' });
+  const many = run("command:Recent aircraft", { limit: "many" });
+  assert.ok(many.ok && many.steps[0]!.way_hint === undefined, "R161: dropped, not refused");
   // the prompt calls only the learned number a number
   const prompt = planningPrompt(ctx);
   assert.match(prompt, /command "Flight by number" .*inputs=\[flight \(e\.g\. "321"\)\]/);
 });
 
-test("a missing input with no saved default is still sent back as an empty input", async () => {
+test("a missing input is no reason to send the plan back (R161)", async () => {
   const ctx = await ctxOf();
   const p = parsePlanReply(reply(stepWith("command:Aircraft in area", {})), ctx);
   assert.ok(p.ok, "not a fit problem: nothing was given");
-  assert.match(planQuality(p.steps, ctx) ?? "", /step 1 leaves inputs of "Aircraft in area" empty \(area\)/);
+  assert.equal(planQuality(p.steps, ctx), undefined);
 });
 
 test("a skill with no declared inputs is not affected by what the plan gives it", async () => {
@@ -137,16 +144,13 @@ test("a skill with no declared inputs is not affected by what the plan gives it"
   assert.ok(p.ok, p.ok ? "" : p.error);
 });
 
-test("the repair turn is sent the refusal; the repaired plan is planned", async () => {
+test("a misfit input is planned at once: no refusal, no repair turn, the hint is dropped (R161)", async () => {
   const m = missions();
-  const replies = [reply(stepWith("command:Aircraft in area", { area: "Changi" })), reply(stepWith("command:Aircraft in area", { "area.place": "Changi", "area.lat": "1.3644", "area.lon": "103.9915", "area.radius_km": "30" }))];
   const prompts: string[] = [];
-  const out = await planMission({ ...deps(m), runTurn: async (r) => (prompts.push(r.prompt), { text: replies.shift()! }) }, "m-1");
+  const out = await planMission({ ...deps(m), runTurn: async (r) => (prompts.push(r.prompt), { text: reply(stepWith("command:Aircraft in area", { area: "Changi" })) }) }, "m-1");
   assert.equal(out.state, "planned");
-  assert.equal(prompts.length, 2);
-  assert.match(prompts[1]!, /Your plan was refused: step 1 gives area "Changi" but the skill "Aircraft in area" needs area as \{lat, lon, radius_km\}/);
-  const hint = (m.planned[0]!.steps as PlanStep[])[0]!.way_hint as { inputs: Record<string, string> };
-  assert.equal(hint.inputs["area.lat"], "1.3644");
+  assert.equal(prompts.length, 1);
+  assert.equal((m.planned[0]!.steps as PlanStep[])[0]!.way_hint, undefined);
 });
 
 test("the planner is shown which inputs are objects, with their fields, and which are numbers", async () => {
