@@ -121,6 +121,8 @@ export interface RawSnapshotData {
   frameText?: string;
   element_count?: number;
   truncated?: boolean;
+  /** R174: elements listed without a position because the page did not answer in time. */
+  unplaced?: number;
 }
 
 export interface SnapshotResult {
@@ -133,6 +135,8 @@ export interface SnapshotResult {
   element_count: number;
   viewport: { w: number; h: number };
   scope: RefScope;
+  /** R174: the page was busy and some elements are listed without a position (a partial read, taken in time). */
+  partial?: boolean;
 }
 
 export type RefResolveResult =
@@ -590,9 +594,12 @@ export function renderSnapshot(
     omitted > 0
       ? `… ${omitted} more element${omitted === 1 ? "" : "s"} — ${full ? "scroll to reveal more" : "scroll or take snapshot with full=true"}`
       : "";
+  const unplaced = Math.max(0, Math.floor(Number(raw.unplaced ?? 0)) || 0);
+  // R174: a busy page (a map drawing thousands of items) answered too slowly to place every element: say so, plainly, once
+  const busy = unplaced > 0 ? `(the page was busy: ${unplaced} of ${elementCount} element${elementCount === 1 ? "" : "s"} could not be placed in time and are listed without checking they are on screen)` : "";
   const elementBlock = shown.length
-    ? [...shown, ...(hint ? [hint] : [])].join("\n")
-    : hint || "(no interactive elements)";
+    ? [...(busy ? [busy] : []), ...shown, ...(hint ? [hint] : [])].join("\n")
+    : [busy, hint].filter(Boolean).join("\n") || "(no interactive elements)";
 
   const remaining = Math.max(0, innerLimit - elementBlock.length - 4);
   const headingBudget = Math.min(HEADINGS_MAX_CHARS, Math.floor(remaining * HEADINGS_FRACTION));
@@ -650,6 +657,7 @@ export function renderSnapshot(
     element_count: elementCount,
     viewport: raw.viewport,
     scope,
+    ...(unplaced > 0 ? { partial: true } : {}),
   };
 }
 
@@ -797,16 +805,36 @@ interface DomSnapshotDocument {
  * Best effort: a browser without DOMSnapshot gives none.
  */
 export async function findPointerNodes(cdp: CdpCaller, axBackendIds: Set<number>, callOpts: { timeoutMs?: number; signal?: AbortSignal }): Promise<CdpAxNode[]> {
-  let res: { documents?: DomSnapshotDocument[]; strings?: string[] } | null;
+  let res: DomSnapshotResult | null;
   try {
-    res = await cdp.send<{ documents?: DomSnapshotDocument[]; strings?: string[] }>(
-      "DOMSnapshot.captureSnapshot",
-      { computedStyles: ["cursor"] },
-      callOpts,
-    );
+    res = await cdp.send<DomSnapshotResult>("DOMSnapshot.captureSnapshot", { computedStyles: ["cursor"] }, callOpts);
   } catch {
     return [];
   }
+  return pointerNodesOf(res, axBackendIds);
+}
+
+interface DomSnapshotResult {
+  documents?: DomSnapshotDocument[];
+  strings?: string[];
+}
+
+/** R174: the elements under a <canvas> (the drawn map's own fallback content): never controls the agent can name or click. */
+function underCanvas(parent: number[], tagOf: (i: number) => string): Set<number> {
+  const out = new Set<number>();
+  for (let i = 0; i < parent.length; i += 1) {
+    for (let p = parent[i] ?? -1, guard = 0; p >= 0 && guard < 64; p = parent[p] ?? -1, guard += 1) {
+      if (tagOf(p) === "canvas") {
+        out.add(i);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** The pointer-only elements of one DOMSnapshot answer (see findPointerNodes). */
+export function pointerNodesOf(res: DomSnapshotResult | null | undefined, axBackendIds: Set<number>): CdpAxNode[] {
   const strings = Array.isArray(res?.strings) ? res!.strings! : [];
   const str = (i: number | undefined): string => (typeof i === "number" && i >= 0 ? strings[i] ?? "" : "");
   const out: CdpAxNode[] = [];
@@ -827,6 +855,9 @@ export async function findPointerNodes(cdp: CdpCaller, axBackendIds: Set<number>
       for (let k = 0; k + 1 < a.length; k += 2) out[str(a[k]).toLowerCase()] = str(a[k + 1]);
       return out;
     };
+    const tagOf = (i: number): string => str(nodes.nodeName?.[i]).toLowerCase();
+    // R174: a map drawn on a canvas is pictures, not controls: nothing inside a <canvas> is listed
+    const canvased = underCanvas(parent, tagOf);
     // Ancestors of real AX controls: a wrapper around a button is not a second control.
     const holdsControl = new Set<number>();
     backend.forEach((bid, i) => {
@@ -836,8 +867,8 @@ export async function findPointerNodes(cdp: CdpCaller, axBackendIds: Set<number>
     const picked = new Map<number, { attrs: Record<string, string>; text: string[] }>();
     for (let i = 0; i < backend.length; i += 1) {
       if (types[i] !== 1 || axBackendIds.has(backend[i]!)) continue;
-      const tag = str(nodes.nodeName?.[i]).toLowerCase();
-      if (!tag || NATIVE_INTERACTIVE_TAGS.has(tag) || tag.startsWith("#") || holdsControl.has(i)) continue;
+      const tag = tagOf(i);
+      if (!tag || NATIVE_INTERACTIVE_TAGS.has(tag) || tag === "canvas" || tag.startsWith("#") || holdsControl.has(i) || canvased.has(i)) continue;
       const attrs = attrsOf(i);
       const pointer = cursorOf.get(i) === "pointer";
       const parentPointer = (parent[i] ?? -1) >= 0 && cursorOf.get(parent[i]!) === "pointer";
@@ -865,6 +896,39 @@ export async function findPointerNodes(cdp: CdpCaller, axBackendIds: Set<number>
   return out;
 }
 
+/** R174: each element's tag and attributes from the one DOMSnapshot answer, so the read asks no DOM.describeNode per element. */
+function elementFacts(res: DomSnapshotResult | null | undefined): Map<number, { tag: string; attrs: Record<string, string> }> {
+  const out = new Map<number, { tag: string; attrs: Record<string, string> }>();
+  const strings = Array.isArray(res?.strings) ? res!.strings! : [];
+  const str = (i: number | undefined): string => (typeof i === "number" && i >= 0 ? strings[i] ?? "" : "");
+  for (const doc of res?.documents ?? []) {
+    const nodes = doc.nodes;
+    const backend = nodes?.backendNodeId ?? [];
+    for (let i = 0; i < backend.length; i += 1) {
+      if (nodes?.nodeType?.[i] !== 1) continue;
+      const tag = str(nodes.nodeName?.[i]).toLowerCase();
+      if (!tag) continue;
+      const a = nodes.attributes?.[i] ?? [];
+      const attrs: Record<string, string> = {};
+      for (let k = 0; k + 1 < a.length; k += 2) {
+        const key = str(a[k]).toLowerCase();
+        if (key) attrs[key] = str(a[k + 1]);
+      }
+      out.set(backend[i]!, { tag, attrs });
+    }
+  }
+  return out;
+}
+
+/**
+ * R174: the longest one page read spends placing its elements (ms, from the start of the read). On a busy page (a map drawing 11.6K aircraft)
+ * each DOM answer waits for the page's next frame; past this the elements not yet placed are listed without a position and the read says so.
+ * Kept under the step check's 4 s cap (mission runner CHECK_CAP_MS) so that check reads the same page the agent does.
+ */
+export const SNAPSHOT_DEADLINE_MS = 2_500;
+/** R174: element look-ups (DOM.getBoxModel, and DOM.describeNode when the DOM snapshot has no facts) in flight at once. */
+export const SNAPSHOT_LOOKUPS_IN_FLIGHT = 8;
+
 export interface CaptureSnapshotOptions {
   cdp: CdpCaller;
   refs: RefStore;
@@ -876,21 +940,46 @@ export interface CaptureSnapshotOptions {
   title?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** R174: time for placing the elements (default SNAPSHOT_DEADLINE_MS); the read then returns what it has. */
+  deadlineMs?: number;
 }
 
+/** R174: what one read of the page collected, before refs are minted and the text is rendered (two callers may share it). */
+export interface CollectedSnapshot {
+  url: string;
+  title: string;
+  viewport: { w: number; h: number };
+  candidates: SnapshotElementInput[];
+  headings: SnapshotHeading[];
+  textLines: string[];
+  frameTextLines: string[];
+  /** Elements listed without a position because the page did not answer in time. */
+  unplaced: number;
+}
+
+const isLate = (err: unknown): boolean => {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === "timeout" || code === "aborted";
+};
+
 /**
- * Captures an accessibility snapshot over CDP (`Accessibility.getFullAXTree` + `DOM.getBoxModel`),
- * filters interactive elements to the viewport by default, binds stable `e<N>` refs, and returns
- * a budget-bounded, untrusted-fenced snapshot.
+ * Collects the page over CDP: `Accessibility.getFullAXTree` (with the layout metrics, the frame tree and one `DOMSnapshot.captureSnapshot`,
+ * asked together), then each interactive element's box (`DOM.getBoxModel`) with up to SNAPSHOT_LOOKUPS_IN_FLIGHT look-ups at once, until
+ * the deadline. An element not placed in time is still listed (no box, not filtered to the viewport) and counted in `unplaced`.
  */
-export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<SnapshotResult> {
-  const { cdp, refs, scope, full = false, timeoutMs, signal } = options;
+export async function collectSnapshot(options: Omit<CaptureSnapshotOptions, "refs" | "budget" | "maxChars">): Promise<CollectedSnapshot> {
+  const { cdp, scope, full = false, timeoutMs, signal } = options;
+  const started = Date.now();
+  const deadline = started + Math.max(1, Math.floor(options.deadlineMs ?? SNAPSHOT_DEADLINE_MS));
+  const left = (): number => deadline - Date.now();
   const callOpts = { ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(signal ? { signal } : {}) };
+  // a look-up never outlives the read's deadline (nor its own time limit)
+  const boundedOpts = () => ({ timeoutMs: Math.max(1, Math.min(timeoutMs ?? Number.MAX_SAFE_INTEGER, left())), ...(signal ? { signal } : {}) });
 
   // D40: a Flutter web app paints its own buttons; turn its semantics tree on first so they show up here with names.
   await ensureFlutterSemantics((method, params) => cdp.send(method, params ?? {}, callOpts), cdp);
 
-  const [axRes, metricsRes, frameTreeRes] = await Promise.all([
+  const [axRes, metricsRes, frameTreeRes, domSnap] = await Promise.all([
     cdp.send<{ nodes?: CdpAxNode[] }>("Accessibility.getFullAXTree", {}, callOpts),
     cdp
       .send<{
@@ -903,6 +992,8 @@ export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<
     cdp
       .send<{ frameTree?: { frame?: { id?: string; url?: string; name?: string } } }>("Page.getFrameTree", {}, callOpts)
       .catch(() => null),
+    // R174: asked with the tree, not after it: pointer-only elements (R25) and every element's tag and attributes come from this one answer
+    cdp.send<DomSnapshotResult>("DOMSnapshot.captureSnapshot", { computedStyles: ["cursor"] }, boundedOpts()).catch(() => null),
   ]);
 
   const lv = metricsRes?.cssLayoutViewport ?? metricsRes?.layoutViewport ?? metricsRes?.cssVisualViewport ?? metricsRes?.visualViewport;
@@ -929,10 +1020,41 @@ export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<
 
   const axBackendIds = new Set<number>();
   for (const n of axNodes) if (!n.ignored && isInteractiveAxNode(n) && typeof n.backendDOMNodeId === "number") axBackendIds.add(n.backendDOMNodeId);
-  const pointerNodes = await findPointerNodes(cdp, axBackendIds, callOpts);
+  const pointerNodes = pointerNodesOf(domSnap, axBackendIds);
+  const facts = elementFacts(domSnap);
+  const all = [...axNodes, ...pointerNodes];
+
+  // R174: every element's box, up to SNAPSHOT_LOOKUPS_IN_FLIGHT at a time (one by one, each answer waited for a frame of a busy page), until the deadline
+  type Looked = { box?: Box; noBox?: true; late?: true; desc?: { nodeName?: string; attributes?: string[] } | null };
+  const looked = new Map<number, Looked>();
+  const ids = [...new Set(all.filter((n) => !n.ignored && isInteractiveAxNode(n) && typeof n.backendDOMNodeId === "number" && n.backendDOMNodeId > 0).map((n) => n.backendDOMNodeId!))];
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < ids.length) {
+      if (left() <= 0 || signal?.aborted) return;
+      const backendNodeId = ids[next++]!;
+      const bm = await cdp
+        .send<{ model?: { border?: number[]; content?: number[] } }>("DOM.getBoxModel", { backendNodeId }, boundedOpts())
+        .then((r) => ({ r }), (err: unknown) => ({ err }));
+      if ("err" in bm) {
+        looked.set(backendNodeId, isLate(bm.err) ? { late: true } : { noBox: true });
+        if (!full || isLate(bm.err)) continue;
+      }
+      const quad = "r" in bm ? (bm.r?.model?.border ?? bm.r?.model?.content) : undefined;
+      const box = quad ? quadToBox(quad) ?? undefined : undefined;
+      const shown = full ? !box || (box.w > 0 && box.h > 0) : !!box && boxInViewport(box, viewport);
+      // the tag and attributes of a listed element: from the DOM snapshot, else asked (only for an element that is listed)
+      const desc = shown && !facts.has(backendNodeId) && left() > 0
+        ? await cdp.send<{ node?: { nodeName?: string; attributes?: string[] } }>("DOM.describeNode", { backendNodeId }, boundedOpts()).catch(() => null)
+        : null;
+      looked.set(backendNodeId, "err" in bm ? { noBox: true, desc } : box ? { box, desc } : { desc });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(SNAPSHOT_LOOKUPS_IN_FLIGHT, ids.length) }, () => worker()));
+  let unplaced = 0;
 
   let lastHeading = "";
-  for (const node of [...axNodes, ...pointerNodes]) {
+  for (const node of all) {
     if (node.ignored) continue;
     const role = axString(node.role);
     const roleLower = role.toLowerCase();
@@ -961,33 +1083,35 @@ export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<
     let box: Box | undefined;
     let point: Point | undefined;
     const backendNodeId = typeof node.backendDOMNodeId === "number" ? node.backendDOMNodeId : undefined;
+    let placedInTime = true;
+    let desc: { nodeName?: string; attributes?: string[] } | null | undefined;
 
     if (backendNodeId !== undefined && backendNodeId > 0) {
-      try {
-        const bm = await cdp.send<{ model?: { border?: number[]; content?: number[] } }>(
-          "DOM.getBoxModel",
-          { backendNodeId },
-          callOpts,
-        );
-        const quad = bm?.model?.border ?? bm?.model?.content;
-        const parsedBox = quad ? quadToBox(quad) : null;
-        if (parsedBox) {
-          box = parsedBox;
-          point = {
-            x: Math.round((parsedBox.x + parsedBox.w / 2) * 100) / 100,
-            y: Math.round((parsedBox.y + parsedBox.h / 2) * 100) / 100,
-          };
-        }
-      } catch {
+      const got = looked.get(backendNodeId);
+      desc = got?.desc;
+      if (!got || got.late) {
+        // R174: the page did not answer in time: listed without a position, never dropped
+        placedInTime = false;
+      } else if (got.noBox) {
         // Node has no layout box (hidden/detached): skip in viewport-only mode.
         if (!full) continue;
+      } else if (got.box) {
+        box = got.box;
+        point = {
+          x: Math.round((got.box.x + got.box.w / 2) * 100) / 100,
+          y: Math.round((got.box.y + got.box.h / 2) * 100) / 100,
+        };
       }
     }
 
-    if (!full) {
-      if (!box || !boxInViewport(box, viewport)) continue;
-    } else if (box && (box.w <= 0 || box.h <= 0)) {
-      continue;
+    if (placedInTime) {
+      if (!full) {
+        if (!box || !boxInViewport(box, viewport)) continue;
+      } else if (box && (box.w <= 0 || box.h <= 0)) {
+        continue;
+      }
+    } else {
+      unplaced += 1;
     }
 
     let inputType = typeof axProp(node, "inputType") === "string" ? String(axProp(node, "inputType")) : undefined;
@@ -997,24 +1121,17 @@ export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<
     let href: string | undefined;
     let tagName: string | undefined;
 
-    if (backendNodeId !== undefined && backendNodeId > 0) {
-      const desc = await cdp
-        .send<{ node?: { nodeName?: string; attributes?: string[] } }>(
-          "DOM.describeNode",
-          { backendNodeId },
-          callOpts,
-        )
-        .catch(() => null);
-      if (desc?.node) {
-        tagName = desc.node.nodeName?.toLowerCase();
-        const attrs = parseAttributes(desc.node.attributes);
-        if (!inputType && attrs.type) inputType = attrs.type;
-        if (!autocomplete && attrs.autocomplete) autocomplete = attrs.autocomplete;
-        if (!placeholder && attrs.placeholder) placeholder = attrs.placeholder;
-        if (attrs.formaction) formAction = attrs.formaction;
-        // a link in another frame resolves against that frame's own page, which is not known here: only an absolute address counts
-        if ((tagName === "a" || tagName === "area") && attrs.href) href = linkTarget(attrs.href, frameId === scope.frameId ? url : "");
-      }
+    const known = backendNodeId !== undefined ? facts.get(backendNodeId) : undefined;
+    const fact = known ?? (desc?.nodeName ? { tag: desc.nodeName.toLowerCase(), attrs: parseAttributes(desc.attributes) } : undefined);
+    if (fact) {
+      tagName = fact.tag;
+      const attrs = fact.attrs;
+      if (!inputType && attrs.type) inputType = attrs.type;
+      if (!autocomplete && attrs.autocomplete) autocomplete = attrs.autocomplete;
+      if (!placeholder && attrs.placeholder) placeholder = attrs.placeholder;
+      if (attrs.formaction) formAction = attrs.formaction;
+      // a link in another frame resolves against that frame's own page, which is not known here: only an absolute address counts
+      if ((tagName === "a" || tagName === "area") && attrs.href) href = linkTarget(attrs.href, frameId === scope.frameId ? url : "");
     }
 
     const axVal = axString(node.value);
@@ -1060,26 +1177,45 @@ export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<
     });
   }
 
-  const minted = refs.replace(scope, candidates);
+  return { url, title, viewport, candidates, headings, textLines, frameTextLines, unplaced };
+}
+
+/** Mints the refs of a collected read and renders it within the budget. */
+export function renderCollected(
+  c: CollectedSnapshot,
+  options: { refs: RefStore; scope: RefScope; budget?: SnapshotBudgetKind; maxChars?: number; full?: boolean },
+): SnapshotResult {
+  const full = options.full === true;
+  const minted = options.refs.replace(options.scope, c.candidates);
   if (!minted.ok) {
     throw new Error(`Ref binding failed: ${minted.error}`);
   }
-
   const budgetKind: SnapshotBudgetKind = options.budget ?? (full ? "full" : "snapshot");
   return renderSnapshot(
     {
-      url,
-      title,
-      viewport,
-      nodes: candidates,
-      headings,
-      text: textLines.join("\n"),
-      frameText: frameTextLines.join("\n"),
-      element_count: candidates.length,
+      url: c.url,
+      title: c.title,
+      viewport: c.viewport,
+      nodes: c.candidates,
+      headings: c.headings,
+      text: c.textLines.join("\n"),
+      frameText: c.frameTextLines.join("\n"),
+      element_count: c.candidates.length,
       truncated: minted.truncated,
+      ...(c.unplaced > 0 ? { unplaced: c.unplaced } : {}),
     },
     minted.refs,
-    scope,
+    options.scope,
     { budget: budgetKind, maxChars: options.maxChars, full, truncated: minted.truncated },
   );
+}
+
+/**
+ * Captures an accessibility snapshot over CDP (`Accessibility.getFullAXTree` + `DOM.getBoxModel`),
+ * filters interactive elements to the viewport by default, binds stable `e<N>` refs, and returns
+ * a budget-bounded, untrusted-fenced snapshot. R174: bounded in time (see collectSnapshot).
+ */
+export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<SnapshotResult> {
+  const collected = await collectSnapshot(options);
+  return renderCollected(collected, options);
 }

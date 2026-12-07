@@ -37,13 +37,34 @@ function flag(v: unknown): string | true | undefined {
   return typeof v === "string" && v !== "" ? v : v === true ? true : undefined;
 }
 
+/**
+ * R174: the longest a finding waits for its evidence (ms). A page read of a busy map took 30 to 60 s, so two findings with page text ran into
+ * the tool's limit and the agent sent them again. Past this the finding is recorded without that evidence: a finding never holds the step.
+ */
+export const EVIDENCE_CAP_MS = 4_000;
+
+/** R174: what the agent is told when evidence was left out, so it does not send the finding again. */
+const NO_RESEND = "The finding is recorded: do not send it again.";
+
+/** `value` or undefined when the cap comes first; a late answer (or its error) is dropped. */
+async function withinMs<T>(value: Promise<T>, ms: number): Promise<T | undefined> {
+  value.catch(() => undefined);
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([value, new Promise<undefined>((res) => (timer = setTimeout(() => res(undefined), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** host: the node's pane host (agent-runtime passes its CorePaneHost); evidence needs it and core.blobPut. */
-export function missionTools(host?: (ctx: ToolContext) => PaneToolHost | undefined): ToolSpec[] {
+export function missionTools(host?: (ctx: ToolContext) => PaneToolHost | undefined, opts: { evidenceCapMs?: number } = {}): ToolSpec[] {
+  const evidenceCapMs = opts.evidenceCapMs ?? EVIDENCE_CAP_MS;
   const missionFinding: ToolSpec<FindingArgs> = {
     name: "mission_finding",
     toolset: MISSION_TOOLSET,
     description:
-      "Report something you found while doing your mission task. Ask for evidence (page_text: the page text, screenshot: an image of the app) and it is stored and linked to the finding. Set matched_interest when it matches what the mission watches for, goal_at_risk when a success criterion is at risk.",
+      "Report something you found while doing your mission task. Ask for evidence (page_text: the page text, screenshot: an image of the app) and it is stored and linked to the finding; evidence the page cannot give within a few seconds is left out and the finding is still recorded. Set matched_interest when it matches what the mission watches for, goal_at_risk when a success criterion is at risk. A finding is never needed to finish a step: send it once and never send the same finding again.",
     schema: obj({
       text: str({ minLength: 1, maxLength: 4000 }),
       evidence: opt(arr(oneOf([...EVIDENCE_KINDS]), { maxItems: 4 })),
@@ -53,7 +74,7 @@ export function missionTools(host?: (ctx: ToolContext) => PaneToolHost | undefin
     available: (ctx) => (ctx.mission ? true : "not a mission task turn"),
     policy: () => null,
     parallelSafe: false,
-    timeoutMs: 15_000,
+    timeoutMs: 8_000, // R174: short; the evidence has its own cap (EVIDENCE_CAP_MS) below this
     maxResultBytes: 2_000,
     replay: "unsafe",
     async run(a, ctx) {
@@ -62,22 +83,24 @@ export function missionTools(host?: (ctx: ToolContext) => PaneToolHost | undefin
       if (!ctx.core?.ledgerAppend) throw new ToolError("E_UNAVAILABLE", "no ledger on this node");
       if (typeof a.text !== "string" || a.text.trim() === "") throw new ToolError("E_BAD_REQUEST", "text must be a non-empty string");
       const evidence_refs: string[] = [];
+      const left_out: string[] = [];
       const wanted = [...new Set(a.evidence ?? [])];
       if (wanted.length > 0) {
         const h = host?.(ctx);
         if (!h || !m.pane_id) throw new ToolError("E_UNAVAILABLE", "evidence needs the task's open pane");
         if (!ctx.core.blobPut) throw new ToolError("E_UNAVAILABLE", "evidence needs blob storage on this node");
-        for (const kind of wanted) {
-          let ref: string | undefined;
+        const blobPut = ctx.core.blobPut;
+        const paneId = m.pane_id;
+        // R174: all evidence together, within one short cap; what is not there in time is left out (a busy page never holds the finding)
+        const capture = async (kind: (typeof EVIDENCE_KINDS)[number]): Promise<string | undefined> => {
           if (kind === "page_text") {
-            const snap = await h.snapshot(m.pane_id, ctx.agentId);
-            ref = shaRef(await ctx.core.blobPut(snap.text, { mediaType: "text/plain; charset=utf-8" }));
-          } else {
-            ref = firstRef(await h.act(m.pane_id, ctx.agentId, { kind: "screenshot" }, { intent: "finding evidence" }));
+            const snap = await h.snapshot(paneId, ctx.agentId);
+            return shaRef(await blobPut(snap.text, { mediaType: "text/plain; charset=utf-8" }));
           }
-          if (!ref) throw new ToolError("E_INTERNAL", `no ${kind} evidence stored`);
-          evidence_refs.push(ref);
-        }
+          return firstRef(await h.act(paneId, ctx.agentId, { kind: "screenshot" }, { intent: "finding evidence" }));
+        };
+        const got = await Promise.all(wanted.map((kind) => withinMs(capture(kind), evidenceCapMs).catch(() => undefined)));
+        got.forEach((ref, i) => (ref ? evidence_refs.push(ref) : left_out.push(wanted[i]!)));
       }
       const finding_id = `f-${globalThis.crypto.randomUUID()}`;
       const payload: Record<string, unknown> = { mission_id: m.mission_id, task_id: m.task_id, finding_id, text: a.text, evidence_refs };
@@ -86,7 +109,8 @@ export function missionTools(host?: (ctx: ToolContext) => PaneToolHost | undefin
       if (mi !== undefined) payload.matched_interest = mi;
       if (gr !== undefined) payload.goal_at_risk = gr;
       const r = await ctx.core.ledgerAppend([{ kind: "mission_finding", payload, session_id: ctx.sessionId, ...(ctx.turnId ? { turn_id: ctx.turnId } : {}) }]);
-      return { text: `finding ${finding_id} recorded`, details: { finding_id, event_id: r?.[0]?.event_id } };
+      const skipped = left_out.length > 0 ? ` The ${left_out.map((k) => (k === "page_text" ? "page text" : k)).join(" and ")} was not attached: the page did not give it in time. ${NO_RESEND}` : "";
+      return { text: `finding ${finding_id} recorded${skipped ? `.${skipped}` : ""}`, details: { finding_id, event_id: r?.[0]?.event_id, ...(left_out.length > 0 ? { evidence_left_out: left_out } : {}) } };
     },
   };
   return [missionFinding];

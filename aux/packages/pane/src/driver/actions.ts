@@ -22,7 +22,10 @@ import {
   type RefScope,
   RefStore,
   type SnapshotResult,
+  type CollectedSnapshot,
   captureSnapshot,
+  collectSnapshot,
+  renderCollected,
 } from "./snapshot.ts";
 
 /**
@@ -474,6 +477,8 @@ export class PaneDriver {
   private readonly getPageStateHook?: PaneDriverOptions["getPageState"];
   private readonly onApproval?: PaneDriverOptions["onApproval"];
   private modeGate?: ModeGate;
+  /** R174: the page read in flight (one for a viewport read, one for a full read); a read asked meanwhile shares it. */
+  private readonly reading = new Map<"view" | "full", Promise<CollectedSnapshot>>();
 
   /** Asks the gate about a made-up act (the operator batch confirmation); null when there is no gate. */
   modeProbe(info: ActInfo): ModeDecision | null {
@@ -531,18 +536,38 @@ export class PaneDriver {
     this.refs.invalidatePane(this.state.paneId);
   }
 
+  /**
+   * R174: reads asked at the same time (the agent's pane_snapshot, the step check's look, a finding's page text) share one page read instead of
+   * queueing on a busy page; each gets it rendered at its own budget. A read with its own abort signal is not shared.
+   */
   async snapshot(options: { budget?: "turn" | "postAction" | "snapshot" | "full"; full?: boolean; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<SnapshotResult> {
-    await this.syncState();
-    return captureSnapshot({
-      cdp: this.cdp,
-      refs: this.refs,
-      scope: this.getScope(),
-      budget: options.budget,
-      full: options.full,
-      url: this.state.currentUrl || undefined,
-      timeoutMs: options.timeoutMs ?? this.defaultTimeoutMs,
-      signal: options.signal,
-    });
+    const full = options.full === true;
+    const key = full ? "full" : "view";
+    const read = async (): Promise<CollectedSnapshot> => {
+      await this.syncState();
+      return collectSnapshot({
+        cdp: this.cdp,
+        scope: this.getScope(),
+        full,
+        url: this.state.currentUrl || undefined,
+        timeoutMs: options.timeoutMs ?? this.defaultTimeoutMs,
+        signal: options.signal,
+      });
+    };
+    let shared = options.signal ? undefined : this.reading.get(key);
+    if (!shared) {
+      shared = read();
+      if (!options.signal) {
+        const mine = shared;
+        this.reading.set(key, mine);
+        const done = (): void => {
+          if (this.reading.get(key) === mine) this.reading.delete(key);
+        };
+        mine.then(done, done);
+      }
+    }
+    const collected = await shared;
+    return renderCollected(collected, { refs: this.refs, scope: this.getScope(), budget: options.budget, full });
   }
 
   async act(request: PaneActionRequest, options: ActionExecutionOptions = {}): Promise<PaneActionResult> {

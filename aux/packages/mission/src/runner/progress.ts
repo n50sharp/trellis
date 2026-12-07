@@ -58,7 +58,7 @@ export function inputsWords(inputs: unknown): string {
 }
 
 /** R148: one pane action in plain words, from the tool's arguments ("clicked \"Live Flights\"", "typed \"Changi\" into e12"). */
-function paneActWords(a: Record<string, unknown>): string {
+function paneActWords(a: Record<string, unknown>, tool?: string): string {
   const target = strOf(a["ref"]) ?? (typeof a["x"] === "number" ? `the point ${a["x"]},${a["y"]}` : undefined);
   switch (a["kind"]) {
     case "click":
@@ -77,6 +77,8 @@ function paneActWords(a: Record<string, unknown>): string {
       return "waited for the page";
     case "screenshot":
       return "took a picture of the page";
+    case "snapshot":
+      return "read the page";
     case "read":
       return `read ${strOf(a["op"]) ? `with the app's op ${q(a["op"])}` : strOf(a["text"]) ? q(a["text"]) : "the app"}`;
     case "batch": {
@@ -84,6 +86,8 @@ function paneActWords(a: Record<string, unknown>): string {
       return list.length > 0 ? list.slice(0, 4).map(paneActWords).join(", then ") + (list.length > 4 ? ` (+${list.length - 4} more)` : "") : "did several actions";
     }
     default:
+      // R174: a pane_act kind the tool does not have is a malformed call, not something done on the page ("did x on the page")
+      if (tool === "pane_act" && strOf(a["kind"])) return `called pane_act with kind ${q(a["kind"], 30)}, which it does not have`;
       return `did ${strOf(a["kind"]) ?? "an action"} on the page`;
   }
 }
@@ -94,7 +98,7 @@ export function actionWords(tool: string, args?: Record<string, unknown>): strin
   let words: string;
   switch (tool) {
     case "pane_act":
-      words = paneActWords(a);
+      words = paneActWords(a, "pane_act");
       break;
     case "pane_snapshot":
     case "desktop_snapshot":
@@ -132,6 +136,9 @@ export function outcomeWords(tool: string, ok: boolean | undefined, summary: str
   const err = lines.find((l) => /^error\b/i.test(l));
   // the pane tools' result starts with "step N kind: <what happened> (result ok)"; the page text after it is not for the chat
   const head = (lines[0] ?? "").replace(/^step \d+ \w+:\s*/i, "");
+  // R174: a call the tool's schema refused ("Validation failed for tool ...:" then "- kind: expected one of [...]"): the reason is the next line
+  const why = /^validation failed for tool\b/i.test(head) ? lines.find((l) => /^-\s*\S/.test(l))?.replace(/^-\s*/, "") : undefined;
+  if (ok === false && why) return `failed: the call was not valid: ${plainText(why, 160)}`;
   if (ok === false) return `failed: ${plainText(err ?? head, 120) || "no reason given"}`;
   if (tool === "pane_snapshot" || tool === "desktop_snapshot") return "ok";
   const nothing = lines.find((l) => /^nothing happened/i.test(l));

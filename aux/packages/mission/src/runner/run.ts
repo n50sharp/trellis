@@ -31,7 +31,7 @@ import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_words.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { ACTION_MAX, actionLine, clip, inputsWords, plainText, progressLine, RESULT_MAX, resultJson } from "./progress.ts";
-import { CHECK_CAP_MS, LATE, LAYER_ON_RULE, NO_RELOAD_RULE, SEARCH_BOX_RULE, isPlaceStep, lenientVerdict, placeEvidence, placesOf, withinCap, type PlaceAt } from "./step_check.ts";
+import { CHECK_CAP_MS, FINDING_RULE, LATE, LAYER_ON_RULE, NO_RELOAD_RULE, NO_SETTLE_WAIT_RULE, SEARCH_BOX_RULE, isPlaceStep, lenientVerdict, placeEvidence, placesOf, withinCap, type PlaceAt } from "./step_check.ts";
 import { ageWords, DEFAULT_STALE_AFTER_S, FROZEN_AFTER_CHECKS, isOld, stampInText } from "./fresh.ts";
 import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, notLiveLine, watchStaleQuestion, type NotLive, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan, skillPromptLines } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
@@ -379,6 +379,7 @@ export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Ar
   } else if (report) lines.push(`Tell the owner when: ${report}`);
   for (const n of notes) lines.push(`Owner note: ${n}`);
   lines.push(NO_RELOAD_RULE, LAYER_ON_RULE, SEARCH_BOX_RULE); // R168
+  lines.push(NO_SETTLE_WAIT_RULE, FINDING_RULE); // R174
   lines.push(CANVAS_APP_RULE); // D40
   lines.push(PLAIN_REPLY); // R69: the owner reads this answer in Agent Chat
   lines.push(
@@ -398,9 +399,10 @@ function stepTurnText(run: Run, body: Body, spec: StepSpec, again: string[] = []
   lines.push(`Do ONLY this step now: ${spec.instruction}`);
   if (spec.goal !== spec.instruction) lines.push(`Its goal: ${spec.goal}`);
   lines.push(...skills); // R160: the app's working skills and the rule to use one that fits (empty when the app has none)
-  lines.push(`Done when: ${spec.done_when}. Look at the page (pane_snapshot) after your last action; stop when the page shows this, and say what it shows. If it cannot be reached, say what the page shows instead.`);
+  lines.push(`Done when: ${spec.done_when}. The result of your last pane_act already shows the page (read it with pane_snapshot only when it did not); stop as soon as the page shows this, and say what it shows. If it cannot be reached, say what the page shows instead.`);
   lines.push(...again);
   lines.push(NO_RELOAD_RULE, LAYER_ON_RULE, SEARCH_BOX_RULE); // R168
+  lines.push(NO_SETTLE_WAIT_RULE, FINDING_RULE); // R174
   lines.push(CANVAS_APP_RULE);
   lines.push(PLAIN_REPLY);
   lines.push(`Use the tools ${MISSION_TOOLS.join(", ")}. If this step needs a tool you do not have, stop and say what you need in plain words.`);
