@@ -134,6 +134,12 @@ export interface StepPort {
   runSkill?(p: StepSkillCall): Promise<StepSkillResult>;
   /** The app's direct way for a step whose hint is "direct": an address change, or the step's command (D109c). */
   direct?(p: { pane_id: string; step: StepSpec; show?: boolean }): Promise<StepSkillResult>;
+  /**
+   * R154: the agent is about to work a page step on this pane: a dialog in the middle of the page is closed first, with a control that only closes it
+   * (Close, Skip, Not now; never Next, OK, Save, Confirm). `cleared` is what was pressed; `note` goes to the agent when a dialog stays that could not be
+   * closed safely (and says why). Absent: nothing is checked.
+   */
+  uncover?(p: { pane_id: string; step: StepSpec }): Promise<{ cleared: string[]; note?: string }>;
   /** The page structure now: one line per named element, e.g. `switch "Live Flights: ON"`. Never pixels. */
   look(pane_id: string): Promise<string[]>;
   /**

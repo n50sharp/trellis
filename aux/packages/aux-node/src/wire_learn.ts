@@ -65,6 +65,7 @@ import {
   type SkillTest,
   type StoredSkill,
 } from "../../mission/src/learn/index.ts";
+import { clearCoverWith } from "../../mission/src/learn/blocker.ts";
 import { applyTestRunsToCoverage } from "../../mission/src/learn/coverage.ts";
 import type { SourceTarget } from "../../mission/src/assist/source_chat.ts";
 import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedPromptLine, seedText, type SeedList } from "../../mission/src/learn/seed.ts";
@@ -84,6 +85,7 @@ import { synthesizeOps, type SynthCall, type SynthStep } from "../../mission/src
 import { exampleArgs } from "../../mission/src/learn/ops_verify.ts";
 import { LearnOpsService, type LearnOpsPorts } from "../../mission/src/learn/ops_review.ts";
 import { learnedOpsFromSkills } from "./panes.ts";
+import { coverProbe, pageCover } from "./cover_probe.ts";
 import { denyDownloads, type DownloadGuard } from "../../pane/src/driver/downloads.ts";
 import type { BrowserExtService } from "../../mission/src/browserext/service.ts";
 import { runApprovals as nodeRunApprovals, type RunApprovals } from "../../mission/src/trust/run_approvals.ts";
@@ -123,7 +125,7 @@ export interface LearnPaneController {
     | {
         app: string;
         actor: {
-          driver: { snapshot(): Promise<{ url: string; title: string; viewport: { w: number; h: number }; refs: Array<{ ref: string; role: string; name: string; sensitive?: boolean; /** a link's address (the pane driver's snapshot gives it for links) */ href?: string; box?: { x: number; y: number; w: number; h: number }; point?: { x: number; y: number } }> }> };
+          driver: { /** R154: the page node a ref is bound to */ backendNodeOf?(ref: string): number | undefined; snapshot(): Promise<{ url: string; title: string; viewport: { w: number; h: number }; refs: Array<{ ref: string; role: string; name: string; sensitive?: boolean; /** a link's address (the pane driver's snapshot gives it for links) */ href?: string; box?: { x: number; y: number; w: number; h: number }; point?: { x: number; y: number } }> }> };
           act(request: unknown, opts?: { intent?: string }): Promise<{ ok: boolean; result?: string; summary: string; error?: { code: string; message: string } }>;
           /** D41: ledgers one step of the owner's replay as pane_action (PaneActor.recordOwnerStep). */
           recordOwnerStep?(rec: { actor: string; kind: string; summary: string; ok: boolean; label?: string; point?: { x: number; y: number }; chars?: number; extra?: Record<string, unknown> }): Promise<unknown>;
@@ -264,6 +266,16 @@ export function learnPanePort(ctl: LearnPaneController, o: { login?: () => strin
       const title = ctl.list().find((i) => i.pane_id === paneId)?.title ?? "";
       return { name: appDisplayName({ title, pageTitle: pageTitles.get(paneId), url: p.app }), origin: p.app };
     },
+    // R154: what covers a click target (the page's hit test), so a replay closes a dialog or first-run screen instead of clicking under it
+    async covering(paneId, at) {
+      const p = ctl.get(paneId);
+      // the target is found by its node (the ref's), never by its text; a ref that cannot be resolved means "no cover" (the safe direction)
+      return p && at.ref ? coverProbe(p.page, at, p.actor.driver.backendNodeOf?.(at.ref)) : null;
+    },
+    async pageCover(paneId) {
+      const p = ctl.get(paneId);
+      return p ? pageCover(p.page) : null;
+    },
     async exec(paneId, action, as: ReplayAs, note?: ExecNote): Promise<ExecResult> {
       const p = ctl.get(paneId);
       if (!p) return { ok: false, error: "pane is closed" };
@@ -300,6 +312,7 @@ export function actorPanePort(base: LearnPanePort, io: SkillRunIO): LearnPanePor
   return {
     view: async (): Promise<PaneView> => toView((await io.view()) as unknown as RawSnapshot),
     app: (paneId) => base.app(paneId),
+    ...(base.covering ? { covering: (paneId: string, at: { x: number; y: number; name: string; ref?: string }) => base.covering!(paneId, at) } : {}),
     exec: async (_paneId, action): Promise<ExecResult> => {
       const req = action.kind === "click" || action.kind === "type" ? agentRequest(action) : action;
       return agentResult(await io.step(req as Record<string, unknown>));
@@ -446,6 +459,11 @@ export interface LearnWiring {
   commandTool(paneId: string, name: string): Promise<CommandTool | undefined>;
   /** v1.0.11: opens one of the pane app's own addresses in the pane (a command answer's view link), as the agent; throws when it cannot. */
   showAddress(paneId: string, url: string): Promise<void>;
+  /**
+   * R154: before the agent works a page step: a dialog in the middle of the page is closed with a control that only closes it (never one that commits);
+   * a dialog the step's own words name is left alone. `note` is for the agent when a dialog stays that could not be closed safely.
+   */
+  uncover(paneId: string, stepText: string): Promise<{ cleared: string[]; note?: string }>;
   /** R118: the address vocabulary stored for one app (or every app). */
   addressVocab(appOrigin?: string): AppAddressVocab[];
   /**
@@ -3273,6 +3291,21 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       const r = await panes.exec(paneId, { kind: "navigate", url }, "agent");
       if (!r.ok) throw new Error(r.error);
     },
+    async uncover(paneId, stepText) {
+      if (!panes.pageCover) return { cleared: [] };
+      const squash = (t: string): string => t.replace(/\s+/g, " ").trim().toLowerCase();
+      const said = squash(stepText);
+      const r = await clearCoverWith(() => panes.pageCover!(paneId), panes, paneId, {
+        as: "agent",
+        sleep: (ms) => new Promise<void>((done) => setTimeout(done, ms)),
+        settle: 250,
+        mine: (c) => squash(c.words).length >= 3 && said.includes(squash(c.words)),
+      });
+      const note = r.stuck
+        ? `A dialog ("${r.stuck.cover.words.slice(0, 60) || "no name"}") is open over the page and I did not close it: ${r.stuck.why}. If it is in your way, deal with it the way the app allows; never press anything in it that saves, confirms, deletes or discards unless this step asks for it.`
+        : undefined;
+      return { cleared: r.did, ...(note ? { note } : {}) };
+    },
     addressVocab: (appOrigin?: string) => service.addressVocab(appOrigin),
     stepLearn,
     http: { handle: async (req, res) => (sourceHttp ? await sourceHttp(req, res) : false) || handleLearnHttp(service, req, res, api) },
@@ -3355,6 +3388,10 @@ export function nodeStepPort(ledger?: AdviceLedger): StepPort {
     async look(paneId) {
       const w = nodeWiring;
       return w ? w.service.look(paneId) : [];
+    },
+    // R154: a dialog over the page is closed (close-only controls) before the agent works the step; nothing without a learning service
+    async uncover(p) {
+      return nodeWiring ? nodeWiring.uncover(p.pane_id, `${p.step.instruction} ${p.step.goal} ${p.step.done_when}`) : { cleared: [] };
     },
     // R122: the agent's live step becomes a skill; a skill a step ran keeps or fails its test result (nothing without a learning service)
     async learnBegin(p) {

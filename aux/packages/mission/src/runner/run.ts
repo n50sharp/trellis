@@ -401,6 +401,8 @@ export class MissionRunner {
   readonly #bySession = new Map<string, Run>();
   readonly #byTask = new Map<string, Run>();
   readonly #byPane = new Map<string, Run>();
+  /** R154: the mission+pane pairs whose page was already looked at for a dialog (once: a dialog a later step's or task's own work opens is never closed). */
+  readonly #uncovered = new Set<string>();
   /** Steer text kept for a task that was not running; given to its next turn. */
   readonly #notes = new Map<string, string[]>();
   /**
@@ -573,6 +575,7 @@ export class MissionRunner {
   async endMission(mission_id: string): Promise<string[]> {
     this.#approved.delete(mission_id);
     this.#ended.add(mission_id);
+    for (const k of [...this.#uncovered]) if (k.startsWith(`${mission_id}:`)) this.#uncovered.delete(k);
     // R127: a step of the ended mission still running here stops (a turn that never came back held the machine's next tasks)
     for (const run of this.#byTask.values()) if (run.mission_id === mission_id) this.#halt(run);
     const sessions = [...(this.#sessions.get(mission_id)?.values() ?? [])];
@@ -1358,6 +1361,32 @@ export class MissionRunner {
       }
     }
     tried.push("agent");
+    // R154: a dialog or first-run screen over the page is closed before the agent starts (close-only controls), so its first clicks do not land on it;
+    // done before learnBegin, so the closing is not kept as a step of the skill. A dialog that stays is told to the agent with the reason.
+    const coverTold: string[] = [];
+    // Only before the task's FIRST page action: not after this step's skill or direct way worked the pane (it may have opened the dialog the agent now
+    // works in), not when an earlier step ran, not in a Continue/resume task (the page is where the earlier work left it), not on a retry or the
+    // extra try. Once per mission and pane, so a later task never closes what an earlier one opened.
+    const firstAction = !tried.some((w) => w === "skill" || w === "direct") && !agentOnly && !again && (run.stepResults?.length ?? 0) === 0 && missionResumeStep(chatBodyOf(run.task)) === 1;
+    const uncoverKey = `${run.mission_id}:${run.pane_id}`;
+    if (port.uncover && firstAction && !chatOnly && !run.window_query && !this.#uncovered.has(uncoverKey)) {
+      this.#uncovered.add(uncoverKey);
+      try {
+        const u = await port.uncover({ pane_id: run.pane_id, step: spec });
+        if (u.cleared.length > 0) {
+          const pressed = u.cleared.map((c) => `"${c}"`).join(", then ");
+          await say(`closed a screen over the page first: pressed ${pressed}`);
+          // the agent is told what was closed, so it can open it again if the step needed it
+          coverTold.push(`Before you started I closed a screen over the page (pressed ${pressed}). If the step needed it, open it again.`);
+        }
+        if (u.note) {
+          coverTold.push(u.note);
+          await say(`a dialog is still over the page: ${u.note}`);
+        }
+      } catch (err) {
+        this.#onError(err);
+      }
+    }
     // R122: what the agent does on the page is followed, so a step it worked out live can become a skill (only when it is confirmed below)
     let token: string | undefined;
     if (!agentOnly && port.learnBegin) {
@@ -1380,7 +1409,7 @@ export class MissionRunner {
     };
     let out: MissionTurnOutcome;
     try {
-      const told = again ? stuckLines({ ...again.last, advice: again.advice }) : [];
+      const told = [...coverTold, ...(again ? stuckLines({ ...again.last, advice: again.advice }) : [])];
       out = await this.#stepTurn(run, this.#turnOf(run, req, stepTurnText(run, chatBodyOf(run.task), spec, told), wall_s), io, spec);
     } catch (err) {
       this.#onError(err);

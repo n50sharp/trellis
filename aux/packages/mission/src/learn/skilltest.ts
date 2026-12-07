@@ -53,6 +53,8 @@ const noHandOver = (m: string): string => m.replace(/\s*(Goal:|The skill wanted:
 /** The test result of one replay: working only when the run finished and (if the skill has an end state) the page showed it. */
 export function outcomeOfReplay(res: ReplayResult, data: LearnedSkillData, at: string): SkillTest {
   if (res.status === "done") {
+    // R154: an onboarding-only skill whose screen is already gone proves nothing either way: not "not working", just untested
+    if (res.already_past) return { status: "untested", reason: "nothing to do: the app was already past this first-run screen", at };
     if (data.goal?.end && !res.confirmed) {
       const reason = /I could not see[^.]*\./.exec(res.message)?.[0] ?? `I ran every step but never saw "${data.goal.end.label}" on the page`;
       return { status: "not_working", reason: reason.replace(/^I could not see/, "I could not see").slice(0, 300), at };
