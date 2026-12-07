@@ -15,7 +15,7 @@ export { better, meaningWords, nearCopy, nearCopyGroups } from "./near_copy.ts";
 export { DELETE_ALL_CONFIRM, deleteAllLearned, type DeleteAllResult, type RealmForgetAll } from "./delete_all.ts";
 export { createSkillTrials, neverTried, trialOrder, NEW_SKILL_LOOK_MS, TRIAL_NOT_ANSWERING, type SkillTrials, type SkillTrialsDeps, type TrialRound } from "./trials.ts";
 export { aroundOnPane, inPaneTurn, withinBound, type AroundKeeper } from "./pane_turn.ts";
-export { LearnService, type LearnServiceDeps, type LearnSession, type MergedCopy, type MergeShare } from "./service.ts";
+export { LearnService, PANE_NO_ANSWER, type LearnServiceDeps, type LearnSession, type MergedCopy, type MergeShare } from "./service.ts";
 export { handleLearnHttp } from "./http.ts";
 export {
   ApiLearnService,
