@@ -26,6 +26,8 @@ export interface WayLesson {
   failed: number;
   fails_in_row: number;
   why?: string;
+  /** R171: how many of `worked` were confirmed with the app's own check of a place step (R168 on); absent before R171. */
+  checked?: number;
   updated_at: string;
 }
 
@@ -55,7 +57,16 @@ export interface NoteLesson {
   updated_at: string;
 }
 
-export type PlanLesson = WayLesson | WordsLesson | NoteLesson;
+/** R171: what the owner said about the app (a plan change, an Agent Chat instruction): the planner's top lesson for it. */
+export interface OwnerLesson {
+  id: string;
+  kind: "owner";
+  text: string;
+  from: "change" | "chat";
+  updated_at: string;
+}
+
+export type PlanLesson = WayLesson | WordsLesson | NoteLesson | OwnerLesson;
 
 /** The lessons of one app as the planner reads them (PlanContext.planner_lessons). */
 export interface AppLessons {
@@ -226,10 +237,26 @@ export function learnedShown(learned: readonly LearnedShows[] | undefined, page:
 
 // ---- lessons in words ---------------------------------------------------------------------------------------------------------------
 
+/** R171: a place, search or show goal (where a skill's own run once said "done" from an open suggestion list, before R168). */
+export const PLACE_GOAL = /\b(?:in view|into view|zoom\w*|go to|fly|flies|search\w*|locat\w*|place|cent(?:er|re)d?|on the map|show\w*)\b/i;
+
+/**
+ * R171: the times a way worked that the planner may build on. A skill on a place step was "confirmed (skill)" from its own run before R168
+ * (an open suggestion list counted, the map never moved): only the tries confirmed since the strict check count (`checked`).
+ */
+export function trustedWorked(l: WayLesson): number {
+  if (l.way.kind !== "skill" || !PLACE_GOAL.test(l.goal)) return l.worked;
+  return Math.min(l.worked, l.checked ?? 0);
+}
+
 /** One lesson in plain words (what the owner reads and the planner is told). */
 export function lessonText(l: PlanLesson): string {
   if (l.kind === "note") return l.text;
+  if (l.kind === "owner") return `${l.from === "change" ? "the owner changed a plan" : "the owner said"}: "${clip(l.text, 400)}"`;
   if (l.kind === "way") {
+    if (l.worked > 0 && trustedWorked(l) === 0) {
+      return `${wayText(l.way)} was marked done for "${clip(l.goal, 90)}" ${l.worked} time${l.worked === 1 ? "" : "s"} by its own run, before the app's place check was strict: not proof that it works, do not give it as way_hint${l.failed ? ` (failed ${l.failed})` : ""}`;
+    }
     if (l.worked > 0) return `for "${clip(l.goal, 90)}" use ${wayText(l.way)}: it worked ${l.worked} time${l.worked === 1 ? "" : "s"}${l.failed ? `, failed ${l.failed}` : ""}`;
     return `${wayText(l.way)} failed for "${clip(l.goal, 90)}" (${l.failed} time${l.failed === 1 ? "" : "s"})${l.why ? `: ${clip(l.why, 120)}` : ""}`;
   }

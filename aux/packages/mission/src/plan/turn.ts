@@ -12,10 +12,11 @@
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { asCleanupStep, isCleanupStep } from "./cleanup.ts";
 import { applyOwnerChanges, ownerChangeLines } from "./owner_change.ts";
+import { ownerStyleHints, ownerStyleLines, ownerStyleSteps } from "./owner_style.ts";
 import { appOpenStep, chatOnlyStep } from "../runner/steps.ts";
 import { COMMAND_PREFIX, commandHint, commandOf, hintValue, objectText, readsEarlierAnswer, type StepCommand } from "./command_step.ts";
 import { appFor, missionPlan, originOf, type AppAbilities, type AppRecord, type AppSkill, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
-import { asksFor, clip, lessonText, sameGoal, sameOrigin, wayHintOf, wayKey, wayOfStep, wayText, type PlanLesson, type PlanWay, type WayLesson } from "../learn/plan_journal_words.ts";
+import { asksFor, clip, lessonText, sameGoal, sameOrigin, trustedWorked, wayHintOf, wayKey, wayOfStep, wayText, type PlanLesson, type PlanWay, type WayLesson } from "../learn/plan_journal_words.ts";
 
 /**
  * R112a: how a step is likely done: a working skill with its blanks filled from typed values, the app's direct way
@@ -107,9 +108,10 @@ function commandLines(ctx: PlanContext): string[] {
   if (!(ctx.app_abilities ?? []).some((a) => a.skills.some((k) => k.command))) return [];
   return [
     'A command is the app answering by itself, with no clicking and no looking at pictures. A step that finds, looks up, reads or follows something may name a command as its optional way_hint ({"skill":"command:<name>","inputs":{"<input>":"<value>"}}, <name> exactly as listed); the agent decides whether to use it.',
-    'Inputs: "@<field>" takes that field from the answer of the earlier command step (for example "@id"). "pick" chooses one record of a list answer by its answer fields, for example "on_ground=false; vertical_rate_mps>0; lowest altitude_m".',
+    'Inputs: "@<field>" takes that field from the answer of the earlier command step (for example "@id"). "pick" chooses one record of a list answer by its answer fields, for example "on_ground=false; vertical_rate_mps>0; lowest altitude_m"; give a pick only for what the owner asked for ("any" means any one: no pick).',
     `For a place give BOTH its name ("<input>.place") and your best latitude, longitude and radius_km ("<input>.lat", "<input>.lon", "<input>.radius_km"; 30 km for an airport): the numbers are used only if the app cannot use the name. These numbers go in inputs only, never in instruction or done_when.`,
-    "To follow or track something for a time: first a step that finds it with a command, then a watch step whose way_hint is a command that only reads about that one thing; it is read again every every_s seconds and each answer is one check.",
+    // R171: a data command never is the way to select or show; it reads about the thing already chosen on the screen
+    "To follow or track something for a time: it is chosen and selected on the app's screen first (the owner sees it), then a watch step; that watch's way_hint may be a command that only reads about that one thing (its track); it is read again every every_s seconds and each answer is one check.",
     "The machine posts every command's answer in the chat by itself, and when the owner watches the app a command's answer that links to a view of the app is opened there. So a command step never also says \"post the result in the chat\".",
   ];
 }
@@ -260,12 +262,23 @@ const LESSONS_SHOWN = 12;
  * show and how it shows a step done instead, a first-run screen to clear first. Empty when nothing was learned yet.
  */
 function lessonLines(ctx: PlanContext): string[] {
-  const list = (ctx.planner_lessons ?? []).filter((a) => a.lessons.length > 0);
-  if (list.length === 0) return [];
-  const out = ["What earlier missions taught you about these apps (your own planner lessons from how their steps went; guidance only):"];
+  const all = (ctx.planner_lessons ?? []).filter((a) => a.lessons.length > 0);
+  if (all.length === 0) return [];
+  const name = (a: (typeof all)[number]): string => `  app ${a.app_name ? `${a.app_name} (${a.app})` : a.app}:`;
+  const out: string[] = [];
+  // R171: what the owner said about an app (their plan changes and Agent Chat instructions, kept as lessons) comes first and wins
+  const told = all.filter((a) => a.lessons.some((l) => l.kind === "owner"));
+  if (told.length > 0) {
+    out.push("What the owner told you about these apps in earlier plans and chats (their own words; follow them, they win over every learned lesson below):");
+    for (const a of told) out.push(name(a), ...a.lessons.filter((l) => l.kind === "owner").slice(0, LESSONS_SHOWN).map((l) => `    - ${lessonText(l)}`));
+  }
+  const list = all.map((a) => ({ ...a, lessons: a.lessons.filter((l) => l.kind !== "owner") })).filter((a) => a.lessons.length > 0);
+  if (list.length === 0) return out;
+  out.push("What earlier missions taught you about these apps (your own planner lessons from how their steps went; guidance only):");
   for (const a of list) {
-    out.push(`  app ${a.app_name ? `${a.app_name} (${a.app})` : a.app}:`);
-    out.push(...a.lessons.slice(0, LESSONS_SHOWN).map((l) => `    - ${lessonText(l)}${l.kind === "way" && l.worked > 0 ? ` [way_hint ${wayHintOf(l.way)}]` : ""}`));
+    out.push(name(a));
+    // R171: a way is given as a way_hint to copy only when its worked count is trusted (a place step a skill confirmed before the strict check is not)
+    out.push(...a.lessons.slice(0, LESSONS_SHOWN).map((l) => `    - ${lessonText(l)}${l.kind === "way" && trustedWorked(l) > 0 ? ` [way_hint ${wayHintOf(l.way)}]` : ""}`));
   }
   out.push(
     "  For a step with the same goal, a way that worked may be given as way_hint (its inputs set to this mission's values); do not give a way that failed. Never word a done_when with words a lesson says the app does not show.",
@@ -302,8 +315,9 @@ export function planningPrompt(ctx: PlanContext): string {
     "Everything you need is in this message. Do not call any tool.",
     "",
     // R170: the owner's changes come first: above the objective, the skills, the lessons and any earlier plan
-    ...ownerChangeLines(ctx.owner_changes),
-    ...(ctx.owner_changes?.length ? [""] : []),
+    // R171: the owner's Agent Chat words for this mission are said in the same top block
+    ...ownerChangeLines(ctx.owner_changes, ctx.owner_notes),
+    ...(ctx.owner_changes?.length || ctx.owner_notes?.length ? [""] : []),
     `Mission: ${m.mission_id}`,
     `Objective: ${m.objective}`,
     "Success criteria (refer to them by number in criterion_refs):",
@@ -326,6 +340,7 @@ export function planningPrompt(ctx: PlanContext): string {
     ...pinLines(ctx),
     ...abilityLines(ctx),
     ...planStyleLines(),
+    ...ownerStyleLines(),
     ...commandLines(ctx),
     ...skillRuleLines(ctx),
     ...lessonLines(ctx),
@@ -365,7 +380,7 @@ export function repairPrompt(error: string, previous: string, ctx?: PlanContext)
     "Fix only what was refused. Keep every step's skill or command and its inputs, and keep every step on the machine it had.",
     ...(ctx ? pinLines(ctx) : []),
     // R170: a repair never brings back what the owner changed away from
-    ...(ctx ? ownerChangeLines(ctx.owner_changes) : []),
+    ...(ctx ? ownerChangeLines(ctx.owner_changes, ctx.owner_notes) : []),
     // R161: a repair only fixes the error; it never adds detail, a way or exact words back
     "Do not add detail: steps stay short plain guidelines.",
     "",
@@ -599,8 +614,10 @@ export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; step
     if (typeof app === "object") step.app_id = app.app_id;
     steps.push(step);
   }
-  dropOrphanCommands(steps, ctx);
-  return { ok: true, steps };
+  // R171: the owner's kind of plan: no part made from a skill name, no wrong skill, no data command as the way to show or select
+  const shaped = ownerStyleSteps(steps, ctx);
+  dropOrphanCommands(shaped, ctx);
+  return { ok: true, steps: shaped };
 }
 
 /**
@@ -673,8 +690,10 @@ export function keepFirstSkills(steps: PlanStep[], firstText: string, ctx: PlanC
     });
     return (best >= 0 ? restore(step, best) : undefined) ?? step;
   });
-  dropOrphanCommands(kept, ctx);
-  return kept;
+  // R171: a skill given back here passes the same hint checks as a read plan (a type-without-submit skill never returns to a place step)
+  const checked = ownerStyleHints(kept, ctx);
+  dropOrphanCommands(checked, ctx);
+  return checked;
 }
 
 /** R113l: the marker that makes a desktop refusal readable as the owner's one plain line (plainPlanFailure). */
@@ -993,6 +1012,14 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
   // R113m: a machine the owner picked that is not there: say so now, never plan the mission onto another machine
   if ((ctx.mission.machines?.length ?? 0) > 0 && pinnedMinions(ctx).length === 0) {
     return fail(deps, mission_id, `pinned_offline: ${pinnedOffline(ctx).join(", ")}`);
+  }
+  // R171: the owner's changes and Agent Chat instructions are kept as owner lessons of the mission's apps (they lead the next plans too)
+  if (ctx.owner_changes?.length || ctx.owner_notes?.length) {
+    try {
+      await deps.rememberOwner?.(ctx.allowed_apps, { changes: ctx.owner_changes ?? [], notes: ctx.owner_notes ?? [] });
+    } catch {
+      /* a journal that cannot be written must not stop planning */
+    }
   }
   let prompt = planningPrompt(ctx);
   let error = "";

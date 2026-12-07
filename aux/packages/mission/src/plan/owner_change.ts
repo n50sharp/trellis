@@ -58,16 +58,60 @@ interface StepLike {
   way_hint?: unknown;
 }
 
-/** Where the plan prompt says the owner's changes (before everything else the planner reads). */
-export function ownerChangeLines(changes: readonly string[] | undefined): string[] {
-  if (!changes || changes.length === 0) return [];
-  return [
-    "The owner changed the plan; these override everything else (the objective, the apps' skills, your lessons and any earlier plan):",
-    ...changes.map((c, i) => `  ${i + 1}. ${c}`),
-    "  - A change that names a step (\"Step N: ...\") is that step's words: step N says what the owner said, in their own words, and gets no way_hint unless the owner named that skill.",
-    "  - A change with no step number applies to the objective and to every step it concerns: change those steps to do what the owner asked.",
-    "  - Never put back a step, a skill or a way the owner changed away from, even if a lesson or an earlier plan used it.",
-  ];
+/**
+ * Where the plan prompt says the owner's changes (before everything else the planner reads). R171: the owner's Agent Chat instructions for
+ * the mission ("zoom to singapore", "type enter after that") are said in the same top block: they are how the owner wants it done.
+ */
+export function ownerChangeLines(changes: readonly string[] | undefined, notes?: readonly string[]): string[] {
+  const out: string[] = [];
+  if (changes && changes.length > 0) {
+    out.push(
+      "The owner changed the plan; these override everything else (the objective, the apps' skills, your lessons and any earlier plan):",
+      ...changes.map((c, i) => `  ${i + 1}. ${c}`),
+      "  - A change that names a step (\"Step N: ...\") is that step's words: step N says what the owner said, in their own words, and gets no way_hint unless the owner named that skill.",
+      "  - A change with no step number applies to the objective and to every step it concerns: change those steps to do what the owner asked.",
+      "  - Never put back a step, a skill or a way the owner changed away from, even if a lesson or an earlier plan used it.",
+    );
+  }
+  if (notes && notes.length > 0) {
+    out.push(
+      "The owner told you in Agent Chat how to do this mission and use its app (their own words, oldest first; they override the apps' skills, your lessons and any earlier plan):",
+      ...notes.map((c, i) => `  ${i + 1}. ${c}`),
+      "  - Put each of these into the steps it concerns, in the owner's words (a way to do a step, a word to type, a key to press after typing). Never plan a way the owner said not to use.",
+    );
+  }
+  return out;
+}
+
+/** A chat message that asks something or is a chat command, not an instruction. */
+const QUESTION = /\?\s*$|^\s*(?:why|what|how|when|where|who|which|is|are|can|could|do(?!\s+not\b)|does|did|will|would|should)\b/i;
+const NOTES_KEPT = 8;
+const NOTE_CHARS = 400;
+
+/**
+ * R171 (R170: "owner messages typed in Agent Chat with a mission selected before approval count as plan changes"): the owner's
+ * instructions in the Agent Chat sessions of one mission (assist.json: "assist-<screen>-<mission id>", and a new chat of it with an
+ * 8-letter suffix), oldest first, each once, the newest few. Questions, chat commands (/stop), side notes (/btw) and one-word lines are not
+ * instructions. Nothing here names an app.
+ */
+export function ownerChatNotes(history: Record<string, ReadonlyArray<{ role?: unknown; text?: unknown; side?: unknown; at?: unknown }>> | null | undefined, mission_id: string): string[] {
+  if (!history || typeof history !== "object" || !mission_id) return [];
+  const id = mission_id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const session = new RegExp(`^assist-[a-z]+-${id}(?:-[0-9a-f]{8})?$`);
+  const said: Array<{ text: string; at: string }> = [];
+  for (const [sid, list] of Object.entries(history)) {
+    if (!session.test(sid) || !Array.isArray(list)) continue;
+    for (const m of list) {
+      if (m?.role !== "owner" || m.side === true || typeof m.text !== "string") continue;
+      const text = m.text.replace(/\s+/g, " ").trim();
+      if (text.startsWith("/") || QUESTION.test(text) || text.split(" ").length < 2) continue;
+      said.push({ text: text.slice(0, NOTE_CHARS), at: typeof m.at === "string" ? m.at : "" });
+    }
+  }
+  said.sort((a, b) => a.at.localeCompare(b.at));
+  const out: string[] = [];
+  for (const s of said) if (!out.some((o) => norm(o) === norm(s.text))) out.push(s.text);
+  return out.slice(-NOTES_KEPT);
 }
 
 /**

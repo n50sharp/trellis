@@ -144,6 +144,8 @@ export interface PlanContext {
   planner_lessons?: AppLessons[];
   /** R170: what the owner changed in the plan (their Change words, in order), read from the mission's text; the top instruction of the plan. */
   owner_changes?: string[];
+  /** R171 (R170's chat part): what the owner told the agent in Agent Chat with this mission selected (instructions, oldest first); said with the changes. */
+  owner_notes?: string[];
 }
 
 /** Normalised http(s) origin, or null when `s` is not one. */
@@ -239,6 +241,10 @@ export interface PlanToolDeps {
   runOf?(mission_id: string): number;
   /** R158: the planner's own lessons for the mission's apps (the overlord's planner journal); planning works without. */
   plannerLessons?(apps: string[]): AppLessons[];
+  /** R171: the owner's Agent Chat instructions for this mission (owner_change.ts ownerChatNotes); planning works without. */
+  ownerNotes?(mission_id: string): string[];
+  /** R171: keeps the owner's changes and chat instructions as owner lessons of the mission's apps (the planner journal); optional. */
+  rememberOwner?(apps: string[], said: { changes: string[]; notes: string[] }): unknown;
 }
 
 /** mission.plan {mission_id}: the planning context for one mission. */
@@ -258,6 +264,12 @@ export async function missionPlan(deps: PlanToolDeps, params: { mission_id: stri
     planner_lessons = (deps.plannerLessons?.(allowedApps(m.apps ?? [])) ?? []).filter((a) => a.lessons.length > 0);
   } catch {
     /* a journal that cannot be read must not stop planning */
+  }
+  let owner_notes: string[] = [];
+  try {
+    owner_notes = (deps.ownerNotes?.(id) ?? []).filter((n) => typeof n === "string" && n.trim() !== "");
+  } catch {
+    /* a chat history that cannot be read must not stop planning */
   }
   return {
     mission: {
@@ -282,6 +294,8 @@ export async function missionPlan(deps: PlanToolDeps, params: { mission_id: stri
     ...(planner_lessons.length > 0 ? { planner_lessons } : {}),
     // R170: the Change words live in the mission's text; the planner reads the objective, which is a separate field
     ...(ownerChangesOf(m.text).length > 0 ? { owner_changes: ownerChangesOf(m.text) } : {}),
+    // R171: the owner's Agent Chat words for this mission reach the planner with the changes
+    ...(owner_notes.length > 0 ? { owner_notes } : {}),
   };
 }
 
