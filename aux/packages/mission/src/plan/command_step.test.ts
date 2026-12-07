@@ -13,7 +13,7 @@ const mem = (o: Record<string, string | number> = {}) => new Map<string, string 
 
 test("the three way_hint forms name the same command; other hints are not commands", () => {
   assert.deepEqual(commandOf("command:Track"), { name: "Track", inputs: {} });
-  assert.deepEqual(commandOf({ skill: "command:Track", inputs: { icao24: "@id", n: 5, on: true, bad: { x: 1 } } }), { name: "Track", inputs: { icao24: "@id", n: "5", on: "true" } });
+  assert.deepEqual(commandOf({ skill: "command:Track", inputs: { icao24: "@id", n: 5, on: true, obj: { x: 1 }, list: [1], none: null } }), { name: "Track", inputs: { icao24: "@id", n: "5", on: "true", obj: '{"x":1}' } });
   assert.deepEqual(commandOf({ command: "Track", inputs: { a: "b" } }), { name: "Track", inputs: { a: "b" } });
   assert.deepEqual(commandOf({ command: "command:Track" }), { name: "Track", inputs: {} });
   for (const h of ["direct", "agent", "command:", "command:  ", { skill: "Track" }, ["command:Track"], null, undefined]) assert.equal(commandOf(h), undefined, JSON.stringify(h));

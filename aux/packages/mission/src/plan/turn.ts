@@ -12,7 +12,7 @@
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { asCleanupStep, isCleanupStep } from "./cleanup.ts";
 import { appOpenStep, chatOnlyStep } from "../runner/steps.ts";
-import { commandHint, commandOf, hintValue, type StepCommand } from "./command_step.ts";
+import { commandHint, commandOf, hintValue, objectText, type StepCommand } from "./command_step.ts";
 import { appFor, missionPlan, originOf, type AppAbilities, type AppRecord, type AppSkill, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
 
 /**
@@ -118,10 +118,66 @@ function wayWords(k: AppSkill): string {
   return "learned skill";
 }
 
-/** R140: a skill's inputs with their example values. */
+/**
+ * How a skill declares one input, as far as the planner's card says: an object with fields (the command's dotted inputs, else an example
+ * that is a JSON object), a number (its example is one), or nothing (text: anything fits).
+ */
+type InputShape = { kind: "object"; fields: string[] } | { kind: "number" };
+function inputShape(k: AppSkill, name: string): InputShape | undefined {
+  const dotted = (k.command?.inputs ?? []).filter((n) => n.startsWith(`${name}.`)).map((n) => n.slice(name.length + 1));
+  if (dotted.length > 0) return { kind: "object", fields: dotted };
+  const ex = k.examples?.[name]?.trim() ?? "";
+  if (ex.startsWith("{")) {
+    // an example cut at 60 characters no longer parses: its keys are still readable
+    const fields = [...ex.matchAll(/"([^"]+)"\s*:/g)].map((m) => m[1]!);
+    return fields.length > 0 ? { kind: "object", fields } : undefined;
+  }
+  // a number only where the app's tool declared one (the example of a skill learned by watching is what the owner typed: "321" may be text);
+  // a JSON number has no leading zero ("018956" is a postcode)
+  return k.command && /^-?(0|[1-9]\d*)(\.\d+)?$/.test(ex) && !IDENTITY_INPUT.test(name) ? { kind: "number" } : undefined;
+}
+
+/** The input names a skill declares (a command's dotted inputs as their first part). */
+function declaredInputs(k: AppSkill): string[] {
+  return [...new Set([...k.inputs, ...(k.command?.inputs ?? []).map((n) => n.split(".")[0]!)])];
+}
+
+/** R140: a skill's inputs with their example values; an object input with its fields, a number input as a number. */
 function inputWords(k: AppSkill): string {
-  const names = k.command ? k.command.inputs : k.inputs;
-  return names.map((n) => (k.examples?.[n] ? `${n} (e.g. "${k.examples[n]}")` : n)).join(", ");
+  if (!k.command) return k.inputs.map((n) => (k.examples?.[n] ? `${n} (e.g. "${k.examples[n]}")` : n)).join(", ");
+  const tops = [...new Set(k.command.inputs.map((n) => n.split(".")[0]!))];
+  return tops
+    .map((n) => {
+      const shape = inputShape(k, n);
+      if (shape?.kind === "object") {
+        const all = shape.fields.map((f) => `${n}.${f}`).join(", ");
+        return `${n} as {${shape.fields.join(", ")}} (give ${all}, or ${n} as one JSON object, never a plain name)`;
+      }
+      const ex = k.examples?.[n];
+      return ex ? `${n} (${shape?.kind === "number" ? "a number, " : ""}e.g. "${ex}")` : n;
+    })
+    .join(", ");
+}
+
+/**
+ * v1.0.12: why an input the step gives cannot fit what the skill declares, in the planner's words; undefined when all fit. An object input
+ * must be given as a JSON object (written as text, also escaped twice) or by its dotted fields ("area.lat"), never as a plain name; a number
+ * input as a number or an "@field" of an earlier answer. A blank is left to the missing-inputs check.
+ */
+function inputMisfit(n: number, k: AppSkill, inputs: Record<string, string>): string | undefined {
+  for (const name of declaredInputs(k)) {
+    const value = inputs[name];
+    if (value === undefined || BLANK_VALUE.test(value) || value.startsWith("@")) continue;
+    const shape = inputShape(k, name);
+    if (!shape) continue;
+    if (shape.kind === "object") {
+      const isObject = objectText(value) !== undefined;
+      if (!isObject) return `step ${n} gives ${name} "${value.slice(0, 40)}" but the skill "${k.name}" needs ${name} as {${shape.fields.join(", ")}}`;
+    } else if (value.trim() === "" || !Number.isFinite(Number(value))) {
+      return `step ${n} gives ${name} "${value.slice(0, 40)}" but the skill "${k.name}" needs ${name} as a number`;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -347,12 +403,18 @@ function parseStepExtras(s: Record<string, unknown>, n: number, ctx: PlanContext
   const known = (ctx.app_abilities ?? []).filter((a) => a.app === app_origin || appFor([app_origin], a.app) !== undefined);
   const command = commandStep(hint, known.flatMap((a) => a.skills), known.length > 0, out.kind === "watch");
   if (typeof command === "string") return `step ${n}: ${command}`;
-  if (command) out.way_hint = commandHint(command);
-  else if (hint !== undefined && hint !== null) {
+  if (command) {
+    out.way_hint = commandHint(command);
+    const skill = known.flatMap((a) => a.skills).find((k) => k.name === command.name);
+    const misfit = skill && inputMisfit(n, skill, command.inputs);
+    if (misfit) return misfit;
+  } else if (hint !== undefined && hint !== null) {
     if (hint === "direct" || hint === "agent") out.way_hint = hint;
     else if (hint && typeof hint === "object" && typeof (hint as { skill?: unknown }).skill === "string" && (hint as { skill: string }).skill.trim() !== "") {
       const h = hint as { skill: string; inputs?: unknown };
-      const inputs = h.inputs ?? {};
+      // an object input written as a JSON object is kept as its JSON text (as commandOf does)
+      const given = h.inputs ?? {};
+      const inputs = typeof given === "object" && !Array.isArray(given) ? Object.fromEntries(Object.entries(given).map(([k, x]) => [k, x && typeof x === "object" && !Array.isArray(x) ? JSON.stringify(x) : x])) : given;
       if (typeof inputs !== "object" || Array.isArray(inputs) || !Object.values(inputs as object).every((x) => typeof x === "string")) {
         return `step ${n}: way_hint inputs must be text values`;
       }
@@ -360,6 +422,9 @@ function parseStepExtras(s: Record<string, unknown>, n: number, ctx: PlanContext
       if (known.length > 0 && !known.some((a) => a.skills.some((k) => k.name === h.skill))) {
         return `step ${n}: way_hint skill "${h.skill}" is not a working skill of this app`;
       }
+      const skill = known.flatMap((a) => a.skills).find((k) => k.name === h.skill);
+      const misfit = skill && inputMisfit(n, skill, inputs as Record<string, string>);
+      if (misfit) return misfit;
       out.way_hint = { skill: h.skill, inputs: { ...(inputs as Record<string, string>) } };
     } else return `step ${n}: way_hint must be direct, agent or a skill with its inputs`;
   }
@@ -432,7 +497,7 @@ const SECOND_ACTION = new RegExp(`(?:[.;]\\s+|,\\s*(?:and\\s+|then\\s+)?|\\b(?:a
 const FIRST_ACTION = new RegExp(`^\\s*(?:(?:on|in|from|for|with) [^,]{0,80},\\s*)?(?:please\\s+)?(${ACTION})\\b`, "i");
 /** An argument that names one thing by its id: the runner takes it from an earlier answer (command_step.ts), so the plan may leave it out. */
 const IDENTITY_INPUT = /^(id|icao24|hex|mmsi|callsign|registration|tail|tail_number|norad.*)$|_id$/i;
-const BLANK_VALUE = /^\s*$|^<.*>$|^\{.*\}$|\bfrom step\b/i;
+const BLANK_VALUE = /^\s*$|^<.*>$|^\{[^:"]*\}$|\bfrom step\b/i;
 /** A capitalised name in the mission's words ("Singapore Changi Airport"), not the first word of a sentence. */
 const NAME_RUN = /(?<![.!?]\s|^)\b([A-Z][a-z]+(?:'s)?(?:\s+[A-Z][a-z]+(?:'s)?)*)/g;
 const DURATION = /\b(\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?)\b/i;
@@ -880,6 +945,9 @@ export function plainPlanFailure(reason: string): string {
   const bad = /^plan_invalid:\s*(invalid JSON: [^\n]{1,60})$/.exec(reason);
   if (bad) return `I could not plan this mission: ${bad[1]}.`;
   // R143: name the step and what was wrong with it, in plain words (the owner only ever saw "one of the steps was not usable")
+  // v1.0.12: an input that does not fit what the skill declares is said whole (it names the step, the input and the fields wanted)
+  const fit = /(step \d+ gives .+ but the skill ".+" needs .+)$/.exec(reason);
+  if (fit) return `I could not plan this mission: ${fit[1]}.`;
   const step = /step (\d+): (.+)$/.exec(reason);
   if (step) return `I could not plan this mission: step ${step[1]} ${stepProblem(step[2]!)}.`;
   // Anything else (a step with no instruction, a bad assignee, bad criterion refs...) would show ids or field names: say it plainly.

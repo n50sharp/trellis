@@ -58,6 +58,8 @@ export function commandOf(hint0: unknown): StepCommand | undefined {
     for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
       if (typeof v === "string") inputs[k] = v;
       else if (typeof v === "number" || typeof v === "boolean") inputs[k] = String(v);
+      // an object input written as a JSON object (not as text) is kept as its JSON text: coerce reads it back as the object
+      else if (isObj(v)) inputs[k] = JSON.stringify(v);
     }
   }
   return { name: name.trim(), inputs };
@@ -87,16 +89,26 @@ const BLANK = /^\s*$|^<.*>$|^\{[^:"]+\}$|\bfrom step\b/i;
 /** Keys that say where to look: giving one of them replaces the learned place as a whole. */
 const LOCATORS = ["place", "bbox", "lat"];
 
+/** The object a plan's text holds: JSON text, also with its quotes escaped (\"lat\"); undefined when it is no JSON object. */
+export function objectText(value: string): Obj | undefined {
+  if (!value.trim().startsWith("{")) return undefined;
+  for (const body of [value, value.replace(/\\"/g, '"')]) {
+    try {
+      const parsed: unknown = JSON.parse(body);
+      if (isObj(parsed)) return parsed;
+    } catch {
+      // try the next reading; kept as text when none parses
+    }
+  }
+  return undefined;
+}
+
 /** Text from a plan as the value the command wants (Hermes arg_coercion: kept as text when it does not parse). */
 function coerce(key: string, value: string, learned: unknown): unknown {
   if (typeof learned === "string" || identity(key) || key === "place") return value;
-  if (isObj(learned) && value.trim().startsWith("{")) {
-    try {
-      const parsed = JSON.parse(value);
-      if (isObj(parsed)) return parsed;
-    } catch {
-      // keep as text when it does not parse
-    }
+  if (isObj(learned)) {
+    const parsed = objectText(value);
+    if (parsed) return parsed;
   }
   if (key === "bbox") {
     const parts = value.replace(/[[\]]/g, "").split(",").map(Number);
