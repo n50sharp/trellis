@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { createAssist } from "./assist.ts";
 import { handleAssist } from "./api.ts";
 import { createChatApprovals } from "./approvals.ts";
+import { formatPlanDetail } from "../plan/plan_words.ts";
 
 const T0 = new Date("2026-12-04T12:00:00.000Z");
 const clock = (): (() => Date) => {
@@ -67,13 +68,11 @@ test("R112c: postPlan creates one plain approval message with numbered steps, do
   assert.equal(msg.approval.state, "pending");
   assert.equal(msg.approval.mission_id, "m-changi");
   assert.equal(msg.approval.revision, 1);
-  assert.match(msg.text, /1\. Go to Changi Airport/);
-  assert.match(msg.text, /ryzen/);
-  assert.match(msg.text, /https:\/\/map\.example\.test/);
-  assert.match(msg.text, /done when: The map's place readout shows Changi/i);
-  assert.match(msg.text, /2\. Follow the aircraft/);
-  assert.match(msg.text, /effibit01/);
-  assert.match(msg.text, /every 30 s for 10 min/);
+  // R161 (changed on purpose): one short line per step; machine, app address and done-when are in the full form only (plan_words.ts { full: true })
+  assert.match(msg.text, /^Step 1: Go to Changi Airport$/m);
+  assert.match(msg.text, /^Step 2: Follow the aircraft for 10 min$/m);
+  assert.doesNotMatch(msg.text, /ryzen|effibit01|map\.example\.test|done when|every 30 s/i);
+  assert.match(formatPlanDetail({ mission_id: "m-changi", title: "T", steps: [{ step_no: 1, instruction: "Go to Changi Airport", assignee: "minion:ryzen", app_origin: "https://map.example.test", done_when: "The map's place readout shows Changi" }] }, { full: true }), /ryzen[\s\S]*map\.example\.test[\s\S]*Done when: The map's place readout shows Changi/);
   assert.equal(chat.messages().length, 1);
 });
 
