@@ -71,7 +71,7 @@ import type { SourceTarget } from "../../mission/src/assist/source_chat.ts";
 import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedPromptLine, seedText, type SeedList } from "../../mission/src/learn/seed.ts";
 import { cdpSeedProbe, cdpToolFetch, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
 import { toolClient, tryTool, type ToolClient, type ToolApproval, type ToolClientOptions, type ToolFetch, type ToolMemory, type ToolTried } from "../../mission/src/learn/tool_way.ts";
-import { commandInputNames, createCommandWay, type CommandTool } from "../../mission/src/plan/command_step.ts";
+import { commandInputNames, createCommandWay, showCommandName, type CommandTool } from "../../mission/src/plan/command_step.ts";
 import { parseStaleAfterS } from "../../mission/src/runner/fresh.ts";
 import type { AbilitySkill } from "../../mission/src/plan/abilities.ts";
 import { EXPLORE_DEFAULT_MS, FeatureList, noteAct, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
@@ -458,6 +458,8 @@ export interface LearnWiring {
   skillCard(appOrigin?: string): Promise<Array<AbilitySkill & { status: "working" | "not_working" | "untested" }>>;
   /** D109c: the command skill (the app's own tool) of the pane's app, by skill name or tool name; never another app's. */
   commandTool(paneId: string, name: string): Promise<CommandTool | undefined>;
+  /** R165: the pane app's own show command (a learned read command whose name says it shows, flies to, zooms to ...), other than `not`; undefined when it has none. */
+  showTool(paneId: string, not: string): Promise<CommandTool | undefined>;
   /** v1.0.11: opens one of the pane app's own addresses in the pane (a command answer's view link), as the agent; throws when it cannot. */
   showAddress(paneId: string, url: string): Promise<void>;
   /**
@@ -3284,6 +3286,17 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       const { id: skill, title } = s.info;
       return { title: s.info.name, way: s.data.tool!, client, approve: (ask) => toolsPort.approve({ ...ask, skill, title, app: s.info.app.name }) };
     },
+    async showTool(paneId, not) {
+      const app = panes.app(paneId);
+      if (!app) return undefined;
+      const origin = new URL(app.origin).origin;
+      const here = (await service.listWithData()).filter((s) => s.data.tool && s.info.app.origin === origin && s.data.tool.steps.length === 1 && s.data.tool.steps[0]!.kind === "read");
+      const s = here.find((x) => x.info.name.toLowerCase() !== not.trim().toLowerCase() && showCommandName(x.info.name));
+      const client = s ? toolClientFor(s.info.app.origin, paneId, { maxChars: 20_000 }) : undefined;
+      if (!s || !client) return undefined;
+      const { id: skill, title } = s.info;
+      return { title: s.info.name, way: s.data.tool!, client, approve: (ask) => toolsPort.approve({ ...ask, skill, title, app: s.info.app.name }) };
+    },
     async showAddress(paneId, url) {
       const app = panes.app(paneId);
       if (!app) throw new Error("the pane is closed");
@@ -3378,6 +3391,8 @@ export function nodeStepPort(ledger?: AdviceLedger): StepPort {
       if (!nodeWiring) throw new Error("this machine's learning service is not running");
       await nodeWiring.showAddress(paneId, url);
     },
+    // R165: an answer with no view address is shown with the app's own show command (a read), when it has one
+    showTool: async (paneId, not) => nodeWiring?.showTool(paneId, not),
   });
   return {
     direct: (p) => commands.direct(p),

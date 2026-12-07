@@ -21,6 +21,7 @@ const ANSWERS: Record<string, unknown> = {
   list_orders: [{ id: "ord-1", total: 2 }],
   track: { points: Array.from({ length: 400 }, (_v, i) => point(i + 1)) },
   clear_cache: { done: true },
+  set_view: { ok: true },
 };
 
 function pane(paneId: string, app: string) {
@@ -84,7 +85,7 @@ async function setup() {
   const o = await w.service.start({ name: "Other", pane_id: "p2" });
   await w.service.cut(o.id, "Other things", { objective: "Other things", tool: way("other_things", {}, "read", ["id"]) });
   calls.length = 0;
-  return { w, approvals, brokenId: broken.skill.id, close: () => (w.close(), fs.rmSync(stateDir, { recursive: true, force: true })) };
+  return { w, approvals, sessionId: s.id, brokenId: broken.skill.id, close: () => (w.close(), fs.rmSync(stateDir, { recursive: true, force: true })) };
 }
 
 /** Waits for the owner's approval card and answers it. */
@@ -175,6 +176,34 @@ test("D109c: a change command is not called when refused, never by watchCommand,
     const done = await allowed;
     assert.equal(done.status, "done", done.message);
     assert.deepEqual(calls.map((c) => c.tool), ["clear_cache"]);
+  } finally {
+    t.close();
+  }
+});
+
+test("R165: a command's answer with no view link is shown with the app's own show command (a read), through the real wiring; nothing to show with says so", async () => {
+  const t = await setup();
+  try {
+    const port = nodeStepPort();
+    // no show command yet: the answer is read in the background and the line says so
+    const before = await port.direct!({ pane_id: "p1", step: spec("Order track") });
+    assert.equal(before.status, "done", before.message);
+    assert.match(before.message!, /; ran in the background, nothing shown on the app screen$/);
+    // the app has a learned read command that shows a place: the track's position moves the view
+    await t.w.service.cut(t.sessionId, "Show in gods eye view", { objective: "Show a place", tool: way("set_view", { lat: 0, lon: 0, zoom: 10 }, "read") });
+    calls.length = 0;
+    const res = await port.direct!({ pane_id: "p1", step: spec("Order track") });
+    assert.equal(res.status, "done", res.message);
+    assert.match(res.message!, /; shown on the app screen \(ran "Show in gods eye view"\)$/);
+    assert.deepEqual(calls.map((c) => c.tool), ["track", "set_view"]);
+    const view = calls[1]!.args as { lat: number; lon: number; zoom: number };
+    assert.ok(typeof view.lat === "number" && view.lat > 0 && view.lon === 2 && view.zoom === 10, JSON.stringify(view));
+    assert.equal(t.approvals.pending().length, 0, "a view move asks nobody");
+    // a command that changes something is never used to move the view
+    await t.w.service.cut(t.sessionId, "Show the cache", { objective: "x", tool: way("clear_cache", { lat: 0 }, "change") });
+    calls.length = 0;
+    await port.direct!({ pane_id: "p1", step: spec("Order track") });
+    assert.deepEqual(calls.map((c) => c.tool), ["track", "set_view"], "clear_cache was not called");
   } finally {
     t.close();
   }

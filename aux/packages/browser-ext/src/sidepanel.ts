@@ -26,6 +26,7 @@ import {
   getAssistSessionId,
   isLearnCapReached,
   missionLabel,
+  newestMissionLine,
   pollAssistMission,
   requestNodeHostPermission,
   resetAssistSessionId,
@@ -380,10 +381,12 @@ async function decideApprovalInChat(requestId: string, decision: "approve" | "de
 }
 
 /** Takes what the node says into the chat: approvals that wait or were answered elsewhere, and whether the agent works. */
-export function applyPoll(view: { messages: AssistChatMessage[]; working: boolean; session_id?: string; steps?: ChatStepLine[] }): void {
-  const r = applyChatPoll({ messages: chatMessages, seen: seenChatSession }, view, waiting);
+export function applyPoll(view: { messages: AssistChatMessage[]; working: boolean; live?: boolean; session_id?: string; steps?: ChatStepLine[] }): void {
+  const r = applyChatPoll({ messages: chatMessages, seen: seenChatSession, cut: missionLineCut }, view, waiting);
   chatMessages = r.messages;
   seenChatSession = r.seen;
+  missionLineCut = r.cut;
+  missionLive = view.live === true; // R165: the selected mission is still talking: ask again every few seconds
   const workingChanged = r.working !== remoteWorking;
   remoteWorking = r.working;
   liveSteps = r.steps; // R124: the live lines ride on this same poll
@@ -394,6 +397,8 @@ export function applyPoll(view: { messages: AssistChatMessage[]; working: boolea
   }
 }
 
+let missionLive = false;
+let missionLineCut = "";
 let pollInFlight = false;
 async function pollChat(): Promise<void> {
   if (!currentState.nodeOrigin || !currentState.sessionToken || currentState.status !== "connected" || pollInFlight) return;
@@ -419,7 +424,7 @@ async function pollChat(): Promise<void> {
 let lastChatPollAt = 0;
 setInterval(() => {
   const now = Date.now();
-  const every = chatPollDelayMs(chatMessages, { waiting, remoteWorking, nowMs: now });
+  const every = chatPollDelayMs(chatMessages, { waiting, remoteWorking, nowMs: now, live: missionLive });
   if (every > 0 && now - lastChatPollAt >= every - 100) {
     lastChatPollAt = now;
     void pollChat();
@@ -579,6 +584,7 @@ async function startNewChat(): Promise<void> {
   } else {
     resetAssistSessionId(extStorage, currentMission?.id ?? null);
   }
+  missionLineCut = newestMissionLine(chatMessages, missionLineCut); // R165: the mission lines shown so far stay hidden
   chatMessages = [];
   liveSteps = [];
   chatError.textContent = "";

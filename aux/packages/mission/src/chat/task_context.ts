@@ -194,6 +194,16 @@ export interface WorkRecorder {
   event(kind: string, payload: unknown): void;
   /** Newest first. Never cached: a copy of what the runner has said so far. */
   tasks(): WorkTask[];
+  /** R165: every progress line the runner sent, oldest first, with its time (the minion page's Agent Chat lists them). */
+  lines?(): WorkLine[];
+}
+
+/** R165: one progress line of a task (a step start, an action and its outcome, a result). */
+export interface WorkLine {
+  id: string;
+  task_id: string;
+  at: string;
+  text: string;
 }
 
 /**
@@ -204,6 +214,8 @@ export function createWorkRecorder(o: { now?: () => number; max?: number } = {})
   const now = o.now ?? Date.now;
   const max = o.max ?? 30;
   const byId = new Map<string, WorkTask>();
+  const lines: WorkLine[] = [];
+  let lineNo = 0;
   const iso = (): string => new Date(now()).toISOString();
   const ensure = (id: string): WorkTask => {
     let t = byId.get(id);
@@ -242,6 +254,8 @@ export function createWorkRecorder(o: { now?: () => number; max?: number } = {})
         const text = str(p.text);
         if (live(t)) t.state = "running";
         if (text) {
+          lines.push({ id: `wl-${++lineNo}`, task_id: id, at: iso(), text: text.trim().slice(0, 600) });
+          if (lines.length > 200) lines.splice(0, lines.length - 200);
           (t.notes ??= []).push(clip(text, 200));
           if (t.notes.length > 10) t.notes.splice(0, t.notes.length - 10);
           const n = stepFromSummary(text);
@@ -264,6 +278,7 @@ export function createWorkRecorder(o: { now?: () => number; max?: number } = {})
         t.ended_at = iso();
       }
     },
+    lines: () => lines.map((l) => ({ ...l })),
     tasks: () => [...byId.values()].reverse().map((t) => ({ ...t, ...(t.notes ? { notes: [...t.notes] } : {}), ...(t.steps ? { steps: [...t.steps] } : {}) })),
   };
 }

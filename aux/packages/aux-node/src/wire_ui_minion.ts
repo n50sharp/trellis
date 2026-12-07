@@ -1039,6 +1039,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       isolation: createIsolationController({ coreCall: (m, p) => w.port.call(m, p) }),
       ...(w.control ? { approvals: w.control.approvals } : {}),
       toolFeed,
+      workLines: () => ((w.work as Pick<WorkRecorder, "tasks" | "lines"> | undefined) ?? machineWork).lines?.() ?? [], // R165: what this machine's runner says about its task, in Agent Chat of this page and the side panel
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),
       ...(paneHost && canvas ? { panesHost: paneHost, canvas, nodeId } : {}),
       restart: composeHttp(addonContext.handler, createMinionAgentsHttp({ tasks: tracker.tasks, steer: steerLocal, login: () => "owner" }), createRestartHttpHandler({ coreCall: (m, p) => w.port.call(m, p), role: "minion" })),

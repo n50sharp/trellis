@@ -6,7 +6,9 @@
 //                               identifier left over from exploring; a place name gets its numbers as a second form
 //   - createCommandWay          direct (once step) and watch (one reading per check) over a ToolClient
 //   - viewAddress               v1.0.11: the app's own address an answer names for showing it (a view link); direct opens it in the
-//                               pane when the owner watches the tab or the step is about showing something, so the owner SEES the answer
+//                               pane, so the owner SEES the answer. R165: in every pane (not only an attached tab or a showing step);
+//                               an answer with no link is shown with the app's own show command (a learned read command, fed from the
+//                               answer), else the line says it ran in the background
 // Reused: Kheira learn/tool_way.ts runToolWay (reads run free, a change asks first) and rememberValues (what one answer says fills the
 // next call). The text-to-number/true-false coercion, with the text kept when it does not parse, is ported from Hermes Agent
 // tools/arg_coercion.py _coerce_number / _coerce_boolean (MIT, Nous Research).
@@ -383,10 +385,15 @@ export interface CommandPorts {
   now?: () => number;
   /** R166: data whose own time is older than this many seconds is not live (default 300). */
   staleAfterS?: number;
+  /**
+   * R165: the app's own show command (a learned command whose name says it shows, flies to, zooms to or centres on something; "Show in gods
+   * eye view"), other than `not` (the command just run). Undefined when the app has none. Only a read is ever run for a view.
+   */
+  showTool?(pane_id: string, not: string): Promise<CommandTool | undefined>;
 }
 
 export interface CommandWay {
-  /** The runner's direct way for a once step with a command. `show`: the owner watches the pane, so a view the answer links to is opened. */
+  /** The runner's direct way for a once step with a command. `show` (default true; false keeps the view as it is): a view the answer links to is opened in the pane. */
   direct(p: { pane_id: string; step: StepSpec; show?: boolean }): Promise<StepSkillResult>;
   /** One check of a watch step with a command: a read, never a change. */
   watch(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
@@ -400,8 +407,24 @@ export interface CommandWay {
 
 type Asked = { status: "done"; data: unknown; text: string; title: string; origin?: string } | { status: "failed" | "needs_input"; message: string };
 
-/** A step whose words are about showing something on the app's screen (a place in view, a thing on the map). */
-const SHOW_STEP = /\b(in(?:to)? view|show\w*|display\w*|fly to|zoom\w*|cent(?:er|re)\w*|pan to|move the (?:map|view|camera)|on the (?:map|screen|globe))\b/i;
+/** R165: a learned command's name that says it puts something on the app's screen. */
+const SHOW_COMMAND = /\b(show\w*|display\w*|fly(?:\s+to)?|go\s+to|zoom\w*|cent(?:er|re)\w*|focus\w*|locate|pan\s+to)\b/i;
+export const showCommandName = (name: string): boolean => SHOW_COMMAND.test(name);
+
+/**
+ * R165: the inputs that make the show command's call from an answer's values: each argument (or field of an object argument) the answer
+ * has a value under (lat, lon, ...) is taken from the answer; the rest keeps what the command was learned with. Empty: the answer holds
+ * nothing the command takes, so nothing is shown by guessing.
+ */
+export function showInputs(args: Record<string, unknown>, mem: ToolMemory): Record<string, string> {
+  const out: Record<string, string> = {};
+  const has = (k: string): boolean => !identity(k) && mem.has(norm(k));
+  for (const [k, v] of Object.entries(args)) {
+    if (isObj(v)) for (const sk of Object.keys(v)) if (has(sk)) out[`${k}.${sk}`] = `@${sk}`;
+    if (!isObj(v) && has(k)) out[k] = `@${k}`;
+  }
+  return out;
+}
 
 /**
  * v1.0.11: the address on the app's own origin that an answer gives for showing it, and that carries a view (a #fragment or ?query):
@@ -491,6 +514,33 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
     return { status: "done", data: r.data, text: r.text, title: tool.title, ...(tool.client.origin ? { origin: tool.client.origin } : {}) };
   }
 
+  /** R165: puts the answer on the app's screen and says how, in words for the chat line (starts with "; "). */
+  async function showAnswer(pane: string, cmd: StepCommand, a: Extract<Asked, { status: "done" }>, mem: ToolMemory): Promise<string> {
+    const view = ports.show ? viewAddress(a.data, a.text, a.origin) : undefined;
+    if (view) {
+      try {
+        await ports.show!(pane, view);
+        return "; shown on the app screen";
+      } catch (err) {
+        return `; could not show it on the app screen (${(err instanceof Error ? err.message : String(err)).slice(0, 60)})`;
+      }
+    }
+    const tool = ports.showTool ? await ports.showTool(pane, a.title).catch(() => undefined) : undefined;
+    const one = tool && tool.way.steps.length === 1 ? tool.way.steps[0]! : undefined;
+    if (tool && one && one.kind === "read" && tool.title !== a.title && tool.title !== cmd.name) {
+      const inputs = showInputs(one.args, mem);
+      if (Object.keys(inputs).length > 0) {
+        const { args, missing } = commandArgs(one.args, inputs, mem);
+        if (missing.length === 0) {
+          const r = await runToolWay({ ...tool.way, steps: [{ ...one, args }] }, { client: tool.client });
+          if (r.status === "done") return `; shown on the app screen (ran "${tool.title}")`;
+          return `; could not show it on the app screen ("${tool.title}": ${r.message.slice(0, 60)})`;
+        }
+      }
+    }
+    return "; ran in the background, nothing shown on the app screen";
+  }
+
   return {
     async direct({ pane_id, step, show }) {
       const cmd = step.command;
@@ -523,16 +573,9 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
       const listed = seen.row ? (rowsOf(a.data)?.length ?? 0) : 0;
       const notes = [listed > 1 ? `1 of ${listed}` : "", originNote(a.data)].filter(Boolean).join("; ");
       let line = `"${a.title}" answered${oldWords ? `, but its data is from ${oldWords}, so it is not current` : ""}: ${seen.target ? `${seen.target} ` : ""}${seen.detail}${notes ? ` (${notes})` : ""}`;
-      // v1.0.11: the owner watches the tab (or the step is about showing something): open the view the answer links to, so it shows
-      const view = ports.show && (show || SHOW_STEP.test(`${step.instruction} ${step.goal}`)) ? viewAddress(a.data, a.text, a.origin) : undefined;
-      if (view) {
-        try {
-          await ports.show!(pane_id, view);
-          line += "; shown in the app";
-        } catch (err) {
-          line += `; could not show it in the app (${(err instanceof Error ? err.message : String(err)).slice(0, 60)})`;
-        }
-      }
+      // v1.0.11: open the view the answer links to, so the owner sees it. R165: in every pane, not only an attached tab or a showing step;
+      // an answer with no view address is shown with the app's own show command when it has one; otherwise the line says it ran in the background.
+      if (show !== false) line += await showAnswer(pane_id, cmd, a, m.mem);
       return { status: "done", message: line, confirmed: line };
     },
     async watch({ pane_id, step, target }) {

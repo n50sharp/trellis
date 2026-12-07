@@ -1,0 +1,101 @@
+// R165 (Cheng 7 Dec: "why can't i see the interaction of what the Kheira trying to do, the verbose is zero ... nothing on the chat").
+// The mission's own chat feed (GET /mission/api/<id>/chat: step starts, "ran the skill ...", "ran the app command ...", "confirmed",
+// the Check lines) never reached Agent Chat: GET /mission/api/assist?screen=operate&mission_id=<id> held only the approval card.
+// The assist route now merges the mission's lines into the history it answers, for the Operate page and for the add-on's side panel
+// (the selected mission), and says `live` while the mission still talks so the panel asks again soon.
+// A real http server, the real createAssist, a fake mission feed that grows between polls.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { createAssist } from "./assist.ts";
+import { handleAssist } from "./api.ts";
+import { missionLinesOf, type MissionFeedLine } from "./mission_lines.ts";
+
+const T0 = Date.parse("2026-12-07T14:08:00.000Z");
+const iso = (s: number) => new Date(T0 + s * 1000).toISOString();
+const line = (n: number, text: string, extra: Partial<MissionFeedLine> = {}): MissionFeedLine => ({ msg_id: `ev-${n}`, from: "minion:n-local", type: "report", text, at: iso(n), ...extra });
+
+const STEPS: MissionFeedLine[] = [
+  line(1, "Step 1 of 3: Open the God's Eye View app"),
+  line(2, 'Step 1 of 3 · ran the skill "Open app" -> ok'),
+  line(3, "Step 1 of 3 confirmed (agent): page \"God's Eye View\""),
+  line(4, 'Step 2 of 3 · ran the app command "Aircraft in area" with area.place "Changi" -> ok: "Aircraft in area" answered: TGW684 (1 of 3); ran in the background'),
+];
+
+test("missionLinesOf: one agent line per feed line, in time order, with ids the panel already dedupes on", () => {
+  const out = missionLinesOf(STEPS, [], T0 + 10_000);
+  assert.deepEqual(out.lines.map((l) => l.text), STEPS.map((l) => l.text));
+  assert.deepEqual(out.lines.map((l) => l.msg_id), STEPS.map((l) => `agent:${l.msg_id}`), "same id the panel's own agent poll gives, so a line is never drawn twice");
+  assert.ok(out.lines.every((l) => l.role === "agent" && l.mission_line === true));
+  assert.equal(out.live, true, "a line from the last 2.5 minutes: the mission is talking");
+  assert.equal(missionLinesOf(STEPS, [], T0 + 10 * 60_000).live, false, "quiet for ten minutes: not live");
+});
+
+test("missionLinesOf: approval cards, empty lines and the owner's own words are handled", () => {
+  const feed: MissionFeedLine[] = [
+    line(1, "Waiting for your approval (Apprentice): click Save", { type: "approval", actions: [{ action: "approve" }] }),
+    line(2, "   "),
+    line(3, "order card", { msg_id: "order:r1", rows: [{ request_id: "r1" }] } as Partial<MissionFeedLine>),
+    line(4, "go on", { from: "human:ana", type: "text" }),
+    line(5, "Step 1 of 1 confirmed"),
+  ];
+  const out = missionLinesOf(feed, [], T0 + 10_000).lines;
+  assert.deepEqual(out.map((l) => [l.role, l.text]), [["owner", "go on"], ["agent", "Step 1 of 1 confirmed"]]);
+});
+
+test("missionLinesOf: the plan line is not doubled when the approval card already says Approved; it stays when nothing does", () => {
+  const plan = line(1, "Plan approved at 22:08. Running these steps:\n\n1. Open the app", { from: "overlord", type: "text" });
+  const card = [{ msg_id: "ap1", role: "agent" as const, text: "Approved at 22:08. Running now.\n\n1. Open the app", at: iso(0), patch: null }];
+  assert.equal(missionLinesOf([plan], card, T0).lines.length, 0);
+  assert.equal(missionLinesOf([plan], [], T0).lines.length, 1);
+});
+
+test("missionLinesOf: after New chat only the lines from then on show (R163: the old ones do not come back)", () => {
+  const hist = [{ msg_id: "n1", role: "agent" as const, text: "New chat started - earlier messages are forgotten. Talking to Kheira on Ryzen.", at: iso(3), patch: null }];
+  const out = missionLinesOf(STEPS, hist, T0 + 10_000).lines;
+  assert.deepEqual(out.map((l) => l.text), [STEPS[2]!.text, STEPS[3]!.text], "lines from the new chat's first message on");
+});
+
+async function serve(feed: { list: MissionFeedLine[] }, selected: { id: string; name: string } | null = null) {
+  const assist = createAssist({});
+  const srv = http.createServer(async (req, res) => {
+    const ok = await handleAssist(req, res, {
+      assist,
+      owner: () => "human:ana",
+      selectedMission: () => selected,
+      missionFeed: (id) => (id === "m-1" ? feed.list : []),
+      now: () => T0 + 20_000,
+    });
+    if (!ok) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  return { base, close: () => srv.close() };
+}
+type View = { messages: Array<{ msg_id: string; role: string; text: string; mission_line?: boolean }>; live?: boolean };
+const get = async (base: string, qs: string): Promise<View> => (await (await fetch(`${base}/mission/api/assist?${qs}`)).json()) as View;
+
+test("Operate page Agent Chat with the mission selected lists the mission's step lines; a line added later shows on the next poll", async () => {
+  const feed = { list: STEPS.slice(0, 2) };
+  const s = await serve(feed);
+  try {
+    const a = await get(s.base, "screen=operate&mission_id=m-1");
+    assert.deepEqual(a.messages.map((m) => m.text), STEPS.slice(0, 2).map((l) => l.text));
+    assert.equal(a.live, true);
+    feed.list = STEPS;
+    const b = await get(s.base, "screen=operate&mission_id=m-1");
+    assert.deepEqual(b.messages.map((m) => m.text), STEPS.map((l) => l.text), "the next poll brings the new lines");
+    // another mission, and a screen with no mission, never get them
+    assert.deepEqual((await get(s.base, "screen=operate&mission_id=m-2")).messages, []);
+    assert.deepEqual((await get(s.base, "screen=team")).messages, []);
+  } finally { s.close(); }
+});
+
+test("the add-on's side panel (screen browser, the node's selected mission) lists the same lines", async () => {
+  const s = await serve({ list: STEPS }, { id: "m-1", name: "Test Mission 3" });
+  try {
+    const g = await get(s.base, "screen=browser");
+    assert.deepEqual(g.messages.map((m) => m.text), STEPS.map((l) => l.text));
+  } finally { s.close(); }
+});
