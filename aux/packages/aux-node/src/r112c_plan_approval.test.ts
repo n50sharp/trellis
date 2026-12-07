@@ -101,8 +101,9 @@ test("R112c: createMission posts one plan approval message; Change re-plans; App
     const msgs1 = chatApprovals.messages().filter((m) => m.approval.mission_id === id);
     assert.ok(msgs1.length === 1, `expected 1 plan message, got ${msgs1.length}; prompts=${prompts.length} errors=${errors.map(String).join(";")} plan=${JSON.stringify(h.web.getPlan(id))}`);
     assert.equal(msgs1[0]!.approval.state, "pending");
-    assert.match(msgs1[0]!.text, /1\. Go to Changi/);
-    assert.match(msgs1[0]!.text, /every 30 s for 10 min/);
+    // R161 (changed on purpose): the card is one short line per step; a watch says how long, the "every 30 s" detail is not in the card
+    assert.match(msgs1[0]!.text, /^Step 1: Go to Changi for 10 min$/m);
+    assert.doesNotMatch(msgs1[0]!.text, /every 30 s|Done when|Machine:/);
 
     // Change with owner's words -> re-plans and posts r2
     await chatApprovals.decide(msgs1[0]!.approval.request_id, "change", "cheng", "Watch for 5 minutes instead");

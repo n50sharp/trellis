@@ -32,7 +32,7 @@ import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_wor
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { ACTION_MAX, actionLine, clip, inputsWords, plainText, progressLine, RESULT_MAX, resultJson } from "./progress.ts";
 import { CHECK_CAP_MS, LATE, lenientVerdict, placesOf, withinCap, type PlaceAt } from "./step_check.ts";
-import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
+import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan, skillPromptLines } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
@@ -382,7 +382,7 @@ export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Ar
 }
 
 /** R112d: the turn text for ONE planned step: its goal and done-when (the agent works the page until the page shows it). */
-function stepTurnText(run: Run, body: Body, spec: StepSpec, again: string[] = []): string {
+function stepTurnText(run: Run, body: Body, spec: StepSpec, again: string[] = [], skills: string[] = []): string {
   const lines = [`Mission ${run.mission_id}, task ${run.task.task_id}.`];
   const objective = str(body["objective"]) ?? str(run.task["objective"]);
   if (objective) lines.push(`Mission objective: ${objective}`);
@@ -390,6 +390,7 @@ function stepTurnText(run: Run, body: Body, spec: StepSpec, again: string[] = []
   lines.push(...appRuleLines(run));
   lines.push(`Do ONLY this step now: ${spec.instruction}`);
   if (spec.goal !== spec.instruction) lines.push(`Its goal: ${spec.goal}`);
+  lines.push(...skills); // R160: the app's working skills and the rule to use one that fits (empty when the app has none)
   lines.push(`Done when: ${spec.done_when}. Look at the page (pane_snapshot) after your last action; stop when the page shows this, and say what it shows. If it cannot be reached, say what the page shows instead.`);
   lines.push(...again);
   lines.push(CANVAS_APP_RULE);
@@ -1453,7 +1454,7 @@ export class MissionRunner {
     let out: MissionTurnOutcome;
     try {
       const told = [...coverTold, ...(again ? stuckLines({ ...again.last, advice: again.advice }) : [])];
-      out = await this.#stepTurn(run, this.#turnOf(run, req, stepTurnText(run, chatBodyOf(run.task), spec, told), wall_s), io, spec);
+      out = await this.#stepTurn(run, this.#turnOf(run, req, stepTurnText(run, chatBodyOf(run.task), spec, told, await this.#skillLines(run, port)), wall_s), io, spec);
     } catch (err) {
       this.#onError(err);
       out = { stop_reason: BLOCK_AGENT_CRASH, detail: err instanceof Error ? err.message : String(err) };
@@ -1485,6 +1486,17 @@ export class MissionRunner {
     const learned = await endLearn(c.confirmed);
     const evidence = lacking && !c.confirmed ? `the agent's answer in the chat names no ${lacking}; ${c.evidence}` : c.evidence;
     return result("agent", c.confirmed, evidence, { ...(learned ? { learned } : {}), ...(c.lenient ? { lenient: true } : {}) });
+  }
+
+  /** R160: the step prompt's lines about the app's working skills (StepPort.appSkills); none when the port cannot say or it fails. */
+  async #skillLines(run: Run, port: StepPort): Promise<string[]> {
+    if (!port.appSkills) return [];
+    try {
+      return skillPromptLines(await port.appSkills({ app: run.app.source === "web" ? run.app.origin : run.app.app_id }));
+    } catch (err) {
+      this.#onError(err);
+      return [];
+    }
   }
 
   /**

@@ -160,8 +160,9 @@ export interface ChatApprovalsDeps {
 }
 
 /**
- * R112c / R140 / R147: the plan the owner approves, every step in full (number and words, machine, the skill or app command with every
- * input or plainly no skill and why, done when, a watch's timing): plan/plan_words.ts, shared with the mission chat line on start.
+ * R112c / R140 / R147 / R161: the plan the owner approves: a head line, then ONE plain line per step ("Step 2: Zoom to ... (skill: ...)",
+ * the skill named only when a learned skill will be used): plan/plan_words.ts, shared with the mission chat line on start. The R147
+ * blocks (machine, inputs, done when) are not in the card.
  */
 export function formatPlanSummary(p: PlanApprovalInput): string {
   return formatPlanDetail(p);

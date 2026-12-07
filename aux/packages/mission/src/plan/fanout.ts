@@ -101,8 +101,8 @@ async function cleanupMachines(deps: FanoutDeps, groups: Map<string, MissionStep
 }
 
 /**
- * R147 / R148(b): once the plan starts, the mission chat keeps the whole plan as a normal message (every step in full: machine, skill or app
- * command with its inputs, done when), marked with the time it was approved, so it stays after the approval card in Agent Chat closes.
+ * R147 / R148(b) / R161: once the plan starts, the mission chat keeps the whole plan as a normal message (the same short lines as the
+ * approval card: one plain line per step), marked with the time it was approved, so it stays after the approval card in Agent Chat closes.
  * Machines are named as fleet.status names them. A chat that cannot be written never stops the start.
  */
 async function sayPlan(deps: FanoutDeps, mission: { mission_id: string; name?: string | null; objective: string | null; text?: string }, rows: MissionStepRow[], approved: boolean): Promise<void> {

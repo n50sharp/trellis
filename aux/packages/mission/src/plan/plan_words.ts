@@ -3,6 +3,12 @@
 // every input (or plainly that no skill is used, and why), what "done" means, and for a watch how often and how long. No JSON, no ids.
 // Used by the plan approval card in Agent Chat (assist/approvals.ts) and the mission chat line once the plan starts (plan/fanout.ts).
 // Nothing here names an app.
+//
+// R161 (Cheng 7 Dec: "The planner output should be straight forward and let the agents work on it ... Step 1: Open ... Wait for the
+// loading to complete. Step 2: Zoom to ... Step 3: Type ... Step 4: select any of the aircraft ... and track it."): what the owner reads
+// by default is SHORT: one plain line per step ("Step 2: Zoom to Singapore Changi Airport (skill: Show in gods eye view)"), the skill
+// named in brackets only when a learned skill will be used. The R147 blocks (machine, skill/command inputs, goal, done when, timing) are
+// still built here (planStepLines / formatPlanDetail({ full: true }) / planStepDetail), but nothing owner-facing asks for them by default.
 
 import { isCleanupStep } from "./cleanup.ts";
 import { chatOnlyStep } from "../runner/steps.ts";
@@ -103,6 +109,8 @@ export function wayLine(s: PlanWordsStep): string {
 export interface PlanStepDetail {
   step_no: number;
   instruction: string;
+  /** R161: the short line the owner reads by default ("Step 2: Zoom to ... (skill: ...)"); the fields below are for an explicit expand. */
+  line: string;
   /** The skill or app command with every input, or "No skill: ..." and why (wayLine). */
   way: string;
   done_when: string;
@@ -119,6 +127,7 @@ export function planStepDetail(s: PlanWordsStep, n: number): PlanStepDetail {
   return {
     step_no: s.step_no || n,
     instruction,
+    line: planStepLine(s, n),
     way: wayLine(s),
     done_when: (s.done_when || s.goal || s.instruction).trim(),
     ...(goal && goal !== instruction ? { goal } : {}),
@@ -137,11 +146,48 @@ export function planStepLines(s: PlanWordsStep, n: number, names?: Record<string
   return lines;
 }
 
-/** R147: the whole plan: a head line, then every step in full (a blank line between steps). */
-export function formatPlanDetail(p: { title?: string; mission_id: string; steps: PlanWordsStep[]; machines?: Record<string, string> }): string {
-  const head = `Plan for ${p.title ? p.title.trim().slice(0, 80) : p.mission_id} (${p.steps.length} step${p.steps.length === 1 ? "" : "s"}):`;
-  const steps = [...p.steps].sort((a, b) => a.step_no - b.step_no).map((s, i) => planStepLines(s, i + 1, p.machines).join("\n"));
-  return [head, ...steps].join("\n\n");
+/** R161: the name of the learned skill or app command a step will use, "" when it uses none (the agent works the page itself). */
+export function stepSkillName(s: PlanWordsStep): string {
+  if (isCleanupStep(s.instruction)) return "";
+  const h = hintOf(s);
+  if (!h || typeof h !== "object") return "";
+  return (h.skill.startsWith(COMMAND) ? h.skill.slice(COMMAND.length) : h.skill).trim();
+}
+
+/** A sentence's closing full stop(s) dropped; whitespace tidied. */
+const plain = (t: string): string => t.replace(/\s+/g, " ").trim().replace(/[\s.]+$/, "");
+/** The old planner marks at the end of a step's words ("No tested skill yet.", "May use: ..."): an owner never needs them. */
+const OLD_MARKS = /\s*\bno tested skill yet\b\.?|\s*\bmay use\s*:[^.]*\.?/gi;
+const HAS_TIME = /\b(?:min(?:ute)?s?|hours?|hrs?|seconds?|secs?)\b/i;
+
+/**
+ * R161: one step as the owner says it: "Step 2: Zoom to Singapore Changi Airport (skill: Show in gods eye view)". The skill (or app
+ * command) is named only when one will be used; a watch says how long when its words do not.
+ */
+export function planStepLine(s: PlanWordsStep, n: number): string {
+  let words = plain(s.instruction.replace(OLD_MARKS, " "));
+  if (words === "") words = plain(s.instruction);
+  if (s.kind === "watch" && typeof s.for_min === "number" && !HAS_TIME.test(words)) words += ` for ${s.for_min} min`;
+  const skill = stepSkillName(s);
+  return `Step ${s.step_no || n}: ${words}${skill ? ` (skill: ${skill})` : ""}`;
+}
+
+/**
+ * R161: the whole plan as the owner reads it: a head line (with the "use a skill if available" policy), then one short line per step.
+ * `full: true` is the R147 form (every step in full, a blank line between steps); nothing asks for it by default.
+ */
+export function formatPlanDetail(
+  p: { title?: string; mission_id: string; steps: PlanWordsStep[]; machines?: Record<string, string> },
+  opts: { full?: boolean } = {},
+): string {
+  const count = `${p.steps.length} step${p.steps.length === 1 ? "" : "s"}`;
+  const name = p.title ? p.title.trim().slice(0, 80) : p.mission_id;
+  const sorted = [...p.steps].sort((a, b) => a.step_no - b.step_no);
+  if (opts.full) {
+    const steps = sorted.map((s, i) => planStepLines(s, i + 1, p.machines).join("\n"));
+    return [`Plan for ${name} (${count}):`, ...steps].join("\n\n");
+  }
+  return [`Plan for ${name} (${count}; agents use a learned skill when one fits):`, ...sorted.map((s, i) => planStepLine(s, i + 1))].join("\n");
 }
 
 /** "08:15": the hour and minute of a time on this machine's clock; "" for no time. */

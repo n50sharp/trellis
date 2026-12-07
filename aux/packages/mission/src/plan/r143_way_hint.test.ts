@@ -93,7 +93,8 @@ test("R143: the plan is planned on the first turn from the real answer, every sk
 test("R143: the prompt shows way_hint as an object, never quoted, and the repair prompt says to keep skills and machines", async () => {
   const ctx = await ctxOf();
   const prompt = planningPrompt(ctx);
-  assert.match(prompt, /"way_hint":\{"skill":"<working skill, or command:<name>>","inputs":\{"<blank>":"<value>"\}\}/);
+  // R161: way_hint is optional and sits last in the shape; still an object, never quoted
+  assert.match(prompt, /"way_hint":\{"skill":"<optional: a listed skill that may help>","inputs":\{"<blank>":"<value>"\}\}/);
   assert.doesNotMatch(prompt, /"way_hint":"/, "no quoted way_hint in the shape");
   assert.match(prompt, /never as a quoted string/);
   const repair = repairPrompt("step 2: criterion_refs must be integers", realAnswer, ctx);

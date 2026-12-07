@@ -36,7 +36,7 @@ test("MAJOR 1: area given as a raw JSON object is kept as JSON text, reaches the
   assert.ok(p.ok, p.ok ? "" : p.error);
   const kept = (p.steps[0]!.way_hint as { inputs: Record<string, string> }).inputs;
   assert.equal(kept["area"], JSON.stringify(AREA));
-  assert.doesNotMatch(planQuality(p.steps, ctx) ?? "", /leaves inputs/);
+  assert.equal(planQuality(p.steps, ctx), undefined);
   const out = commandArgs({ area: { lat: 1.3, lon: 103.9, radius_km: 30 } }, kept, new Map());
   assert.deepEqual(out.args["area"], AREA, "the runner sends the object the planner gave, not the learned area");
   // a skill without a command takes a raw object too (it was refused as 'inputs must be text values')
@@ -76,10 +76,12 @@ test("MAJOR 2: a skill learned by watching (no command) never refuses text becau
   assert.ok(r2.ok, r2.ok ? "" : r2.error);
 });
 
-test("MAJOR 2b: a command's number input is still checked; a digits-only text example with a leading zero is not a number", async () => {
+test("MAJOR 2b: a command's number input is still checked (R161: the hint is dropped when it fails); a digits-only text example with a leading zero is not a number", async () => {
   const ctx = await ctxOf();
   const run = (skill: string, inputs: Record<string, string>) => parsePlanReply(reply(step(skill, inputs)), ctx);
-  assert.deepEqual(run("command:Recent aircraft", { limit: "many" }), { ok: false, error: 'step 1 gives limit "many" but the skill "Recent aircraft" needs limit as a number' });
+  // R161: a misfit input drops the hint instead of refusing the plan
+  const many = run("command:Recent aircraft", { limit: "many" });
+  assert.ok(many.ok && many.steps[0]!.way_hint === undefined);
   assert.ok(run("command:Recent aircraft", { limit: "10" }).ok);
   assert.ok(run("command:Find a postcode area", { postcode: "S018956" }).ok);
 });
@@ -98,8 +100,8 @@ test("OK: no false refusal for dotted keys, place+lat+lon, @field, blanks, {plac
   }
   const s = parsePlanReply(JSON.stringify({ steps: [{ ...step("x", {}), way_hint: JSON.stringify({ skill: "command:Aircraft in area", inputs: { area: JSON.stringify(AREA) } }) }] }), ctx);
   assert.ok(s.ok, s.ok ? "" : s.error);
-  // a JS-style object (unquoted keys) is refused, correctly: the runner cannot parse it either
+  // a JS-style object (unquoted keys): the runner cannot parse it, so (R161) the hint is dropped and the agent works the step out
   const js = parsePlanReply(reply(step("command:Aircraft in area", { area: "{lat: 1.36, lon: 103.99}" })), ctx);
-  assert.equal(js.ok, false);
+  assert.ok(js.ok && js.steps[0]!.way_hint === undefined);
   assert.equal(typeof commandArgs({ area: { lat: 1 } }, { area: "{lat: 1.36, lon: 103.99}" }, new Map()).args["area"], "string");
 });

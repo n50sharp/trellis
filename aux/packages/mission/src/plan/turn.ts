@@ -87,15 +87,17 @@ export type PlanOutcome =
 /**
  * The answer shape; the first four fields are the old plan, the rest is R112a (all optional on read). R143: way_hint is shown as a JSON
  * object, never inside quotes: shown quoted, the planner wrote every skill as a string and the plan was refused.
+ * R161: a SHORT plan: one plain line per step; goal is no longer asked for (an old answer with one is still read), done_when is optional
+ * and short, kind/every_s/for_min only matter for a watch.
  */
 const PLAN_SHAPE =
-  '{"steps":[{"instruction":"...","goal":"<plain words>","done_when":"<what the page must show>","kind":"once|watch","every_s":30,"for_min":10,' +
-  '"way_hint":{"skill":"<working skill, or command:<name>>","inputs":{"<blank>":"<value>"}},' +
-  '"assignee":"minion:<id>|capability:<c>","app_origin":"<allowed app>","criterion_refs":[1]}]}';
+  '{"steps":[{"instruction":"<one plain line: what to achieve>","assignee":"minion:<id>|capability:<c>","app_origin":"<allowed app>","criterion_refs":[1],' +
+  '"done_when":"<optional: one loose sentence the agent can judge>","kind":"once|watch","every_s":30,"for_min":10,' +
+  '"way_hint":{"skill":"<optional: a listed skill that may help>","inputs":{"<blank>":"<value>"}}}]}';
 
 /** R143: how way_hint is written, said right under the answer shape. */
 const WAY_HINT_FORM =
-  'way_hint is a JSON object {"skill":...,"inputs":{...}} written as an object, never as a quoted string; only when no listed skill fits it is the word "agent".';
+  'way_hint is optional. When you give one it is a JSON object {"skill":...,"inputs":{...}} written as an object, never as a quoted string, naming a skill that is listed; leave it out when you are not sure (the agent decides).';
 
 const goalLine = (s: string): string => s.replace(/\s+/g, " ").trim().slice(0, 300);
 
@@ -103,7 +105,7 @@ const goalLine = (s: string): string => s.replace(/\s+/g, " ").trim().slice(0, 3
 function commandLines(ctx: PlanContext): string[] {
   if (!(ctx.app_abilities ?? []).some((a) => a.skills.some((k) => k.command))) return [];
   return [
-    'A command is the app answering by itself, with no clicking and no looking at pictures. For every step a command fits (finding, looking up, reading or following something) use it before any skill or the page: way_hint {"skill":"command:<name>","inputs":{"<input>":"<value>"}}, with <name> exactly as listed.',
+    'A command is the app answering by itself, with no clicking and no looking at pictures. A step that finds, looks up, reads or follows something may name a command as its optional way_hint ({"skill":"command:<name>","inputs":{"<input>":"<value>"}}, <name> exactly as listed); the agent decides whether to use it.',
     'Inputs: "@<field>" takes that field from the answer of the earlier command step (for example "@id"). "pick" chooses one record of a list answer by its answer fields, for example "on_ground=false; vertical_rate_mps>0; lowest altitude_m".',
     `For a place give BOTH its name ("<input>.place") and your best latitude, longitude and radius_km ("<input>.lat", "<input>.lon", "<input>.radius_km"; 30 km for an airport): the numbers are used only if the app cannot use the name. These numbers go in inputs only, never in instruction or done_when.`,
     "To follow or track something for a time: first a step that finds it with a command, then a watch step whose way_hint is a command that only reads about that one thing; it is read again every every_s seconds and each answer is one check.",
@@ -181,21 +183,29 @@ function inputMisfit(n: number, k: AppSkill, inputs: Record<string, string>): st
   return undefined;
 }
 
-/**
- * R140 (Cheng): the rules that make every step name the skill it is done with, so the machine's agent does not guess. Said whenever an app
- * has skills listed; the plan is also checked in code (planQuality) and re-planned once when a step has no skill though one fits.
- */
+/** R140 / R161: how the planner picks skills (said only when an app has skills listed); the plan is also checked in code (planQuality). */
 function skillRuleLines(ctx: PlanContext): string[] {
   if (!(ctx.app_abilities ?? []).some((a) => a.skills.length > 0)) return [];
   return [
-    "Choosing skills (the plan must be detailed, so the machine's agent does not guess):",
-    "  - For EVERY step pick the exact skill or command from the list of the machine that step is assigned to, and put it in way_hint with concrete inputs taken from the objective.",
-    "  - When a skill needs something first (a layer turned on, a panel open, the view on the place), plan that as its own earlier step with the skill that does it.",
-    "  - One action per step: one skill call, or one thing for the agent to do. Never combine two actions such as \"run X and pick Y\" unless one skill does both (a command's \"pick\" input chooses one record of its own answer: that is one step).",
-    "  - done_when must be something the chosen skill's answer, or the page right after it, can show.",
-    '  - Use "agent" only when no listed skill fits (no tested skill yet): then the instruction says exactly what the agent must do on the page, done_when says how to check it on the page, and the instruction ends with "No tested skill yet." (and "May use: <skill names>" when a listed skill helps).',
-    "  - Fill every input of the chosen skill with a concrete value from the objective; never leave a blank or a <placeholder>.",
-    "  - Cover every part the objective asks for: its place, its target, its duration (a watch step that runs exactly that long) and its result.",
+    "Use skills if available: the machine's agent sees the app's skill list when it works a step, and decides itself which skill to use and how.",
+    "  - A step is a guideline of what to achieve, not an order of how: do NOT choose the way, the app command or its inputs for the agent.",
+    '  - way_hint is optional: give it only when one listed skill clearly is the way (its exact listed name, inputs from the objective); never invent a skill name. Otherwise leave it out.',
+  ];
+}
+
+/**
+ * R161 (Cheng 7 Dec: "The planner output should be straight forward and let the agents work on it ... Step 1: Open <app>. Wait for the
+ * loading to complete. Step 2: Zoom to <place>. Step 3: Type <words>. Step 4: select any of the aircraft ... and track it."): the plan is a
+ * SHORT list of plain action steps. Always said, with or without skills.
+ */
+function planStyleLines(): string[] {
+  return [
+    "Plan style: write a SHORT plan the agents carry out, usually 3 to 6 steps, one plain line each, in the owner's own way of saying it.",
+    '  - Example: "Open <app> and wait for the loading to complete" / "Zoom to <place>" / "Type <words> and submit" / "Select any <thing> and track it for <duration>".',
+    "  - Merge small actions that belong together into ONE step: open the app and wait for it to load; type something and submit it; zoom or put a place in view. Never split typing and submitting into two steps.",
+    '  - Say a tracking or following step as a watch ("kind":"watch") and say how long in the step words and in for_min (from the objective, every_s 30 unless the owner said otherwise).',
+    "  - Each step is a general guideline of what to achieve in plain words, never a prescription of how: no clicks, no exact page words, no machine or skill notes inside the instruction.",
+    "  - done_when is optional: at most one loose sentence the agent can judge for itself (\"the map shows the Changi area\", \"live flights are visible\"), never exact words the page must print.",
   ];
 }
 
@@ -213,7 +223,7 @@ export function watchedMission(ctx: PlanContext): boolean {
 function watchedLines(ctx: PlanContext): string[] {
   if (!watchedMission(ctx)) return [];
   return [
-    "The owner watches the app on their own screen while this runs (it is attached in their browser, or they asked to see the steps). Commands answer without changing what the app shows, so ALSO plan the on-screen steps, each a step of its own: put the objective's place in view in the app; turn on the app's layer or view that shows the things the objective is about; once the target is chosen, select or follow it on the app's screen. Use the listed skill that does each (it shows a place, turns a layer on, selects or follows a thing), else \"agent\". Keep commands for finding, reading and tracking.",
+    "The owner watches the app on their own screen while this runs (it is attached in their browser, or they asked to see the steps). Commands answer without changing what the app shows, so the plan ALSO changes what the app shows, inside its short steps: the objective's place in view in the app; the app's layer or view that shows the things the objective is about; once the target is chosen, it selected or followed on the app's screen. The agent chooses how (a listed skill that does it, else the page itself).",
   ];
 }
 
@@ -251,13 +261,13 @@ const LESSONS_SHOWN = 12;
 function lessonLines(ctx: PlanContext): string[] {
   const list = (ctx.planner_lessons ?? []).filter((a) => a.lessons.length > 0);
   if (list.length === 0) return [];
-  const out = ["What earlier missions taught you about these apps (your own planner lessons from how their steps went; follow them):"];
+  const out = ["What earlier missions taught you about these apps (your own planner lessons from how their steps went; guidance only):"];
   for (const a of list) {
     out.push(`  app ${a.app_name ? `${a.app_name} (${a.app})` : a.app}:`);
     out.push(...a.lessons.slice(0, LESSONS_SHOWN).map((l) => `    - ${lessonText(l)}${l.kind === "way" && l.worked > 0 ? ` [way_hint ${wayHintOf(l.way)}]` : ""}`));
   }
   out.push(
-    "  For a step with the same goal, use the way that worked (its inputs set to this mission's values), never a way that failed. Word every done_when the way the app shows it, never with words a lesson says the app does not show.",
+    "  For a step with the same goal, a way that worked may be given as way_hint (its inputs set to this mission's values); do not give a way that failed. Never word a done_when with words a lesson says the app does not show.",
   );
   return out;
 }
@@ -265,46 +275,6 @@ function lessonLines(ctx: PlanContext): string[] {
 /** R158: the planner's lessons about the app a step uses. */
 function lessonsOf(ctx: PlanContext, app: string): PlanLesson[] {
   return (ctx.planner_lessons ?? []).filter((a) => sameOrigin(a.app, app)).flatMap((a) => a.lessons);
-}
-
-/**
- * R158: what the planner's lessons say is wrong with a plan, for the one repair turn: a step whose goal had a way that worked uses another
- * one (only a way still listed for its machine is named); a step uses a way that failed twice for that goal and never worked; a done_when
- * asks for words the app is known not to show for that goal (a sure lesson: refused twice, the agent or the owner said so).
- */
-function lessonIssues(steps: PlanStep[], ctx: PlanContext): string[] {
-  if (!(ctx.planner_lessons ?? []).some((a) => a.lessons.length > 0)) return [];
-  const issues: string[] = [];
-  for (const step of steps) {
-    if (isCleanupStep(step.instruction)) continue;
-    const lessons = lessonsOf(ctx, step.app_origin);
-    if (lessons.length === 0) continue;
-    const n = step.step_no;
-    const about = (g: string): boolean => sameGoal(g, step.goal ?? step.instruction) || sameGoal(g, step.instruction);
-    const mine = wayOfStep(step);
-    const ways = lessons.filter((l): l is WayLesson => l.kind === "way" && about(l.goal));
-    const skills = skillsFor(step, ctx);
-    const listed = (w: PlanWay): boolean => w.kind === "agent" || skills.length === 0 || skills.some((k) => k.name === w.name);
-    const mineWorked = ways.some((l) => wayKey(l.way) === wayKey(mine) && l.worked > l.failed);
-    const best = ways.filter((l) => l.worked > l.failed && listed(l.way)).sort((a, b) => b.worked - a.worked)[0];
-    if (best && !mineWorked && wayKey(best.way) !== wayKey(mine)) {
-      issues.push(`step ${n}: for this goal ${wayText(best.way)} worked ${best.worked} time${best.worked === 1 ? "" : "s"} in an earlier mission: use it (way_hint ${wayHintOf(best.way)}, its inputs set to this mission's values)`);
-    } else {
-      const failed = ways.find((l) => wayKey(l.way) === wayKey(mine) && l.worked === 0 && l.failed >= 2);
-      if (failed) issues.push(`step ${n} uses ${wayText(mine)}, which failed ${failed.failed} times for this goal before${failed.why ? ` (${clip(failed.why, 100)})` : ""}: choose another way`);
-    }
-    const done = step.done_when ?? "";
-    for (const l of lessons) {
-      if (l.kind !== "words" || !l.sure || !(about(l.goal) || sameGoal(l.want, done))) continue;
-      const asked = l.missing.filter((w) => asksFor(done, w));
-      if (asked.length === 0) continue;
-      issues.push(
-        `step ${n}'s done_when asks for ${asked.map((w) => `"${w}"`).join(", ")}, which the app does not show for this (it shows: ${l.shown.slice(0, 2).join("; ") || "other words"}): word done_when the way the app shows it`,
-      );
-      break;
-    }
-  }
-  return issues;
 }
 
 /** R113m: the machines the owner picked, said to the planner (empty when none were picked). */
@@ -351,21 +321,22 @@ export function planningPrompt(ctx: PlanContext): string {
       : ["  (none online; assign by capability:<c>)"]),
     ...pinLines(ctx),
     ...abilityLines(ctx),
+    ...planStyleLines(),
     ...commandLines(ctx),
     ...skillRuleLines(ctx),
     ...lessonLines(ctx),
     ...watchedLines(ctx),
     ...(ctx.run && ctx.run > 1
-      ? ["This mission ran before and is being run again. Prefer the working skills listed above: they were learned from the last run, so use one for every step it fits and keep the agent on the page for the steps no skill covers."]
+      ? ["This mission ran before and is being run again. The working skills listed above were learned from the last run; the agent will use them where they fit. Keep the steps short guidelines as before."]
       : []),
     "",
-    "Work backwards from the result the objective wants: say what must be true on the page before the last step can happen, then what must be true before that, and so on back to the start. Write the steps in time order.",
+    "Work backwards from the result the objective wants (what must be true before the last step, then before that) and write the steps in time order.",
     "Put the objective's place, target, duration and wanted result into the steps themselves (for example: go to the place, find the target, follow it for the duration, report the result).",
-    "Every step has: goal (what it achieves, plain words) and done_when (what the page must show when the step is done, something you can read from the page's structure such as a name, a switch saying ON, a selected item or a text, never how it looks).",
+    "done_when, when you give it, is one loose sentence about what the owner would see when the step is done; the agent judges it itself. Never exact page words.",
     // D109a: an invented exact number (a coordinate) can never be confirmed on a page, so a step that was done pauses the mission
     "done_when names what the page SHOWS when done (a place name, a panel title, a switch ON). Never put coordinates, ids or values you made up or invented into instruction, goal or done_when: name the place or the thing instead. Use numbers only when the owner gave them.",
     'kind is "once" for a step that is done and then checked, or "watch" for a step that repeats a check: a watch has every_s (seconds between checks, 30 unless the owner said otherwise) and for_min (how many minutes it runs, from the objective).',
-    'way_hint says how the step is likely done: a command listed above ("command:<name>"), else a working skill listed above with its inputs filled from the objective ({"skill":"<name>","inputs":{"<blank>":"<value>"}}), else "agent" (the agent works it out on the page). Never name an app that is not listed under Allowed apps, and never name a skill that is not listed above.',
+    'way_hint (optional) is a hint of how the step may be done: a command listed above ("command:<name>") or a working skill listed above with its inputs filled from the objective ({"skill":"<name>","inputs":{"<blank>":"<value>"}}); the agent may use another way. Never name an app that is not listed under Allowed apps, and never name a skill that is not listed above.',
     "",
     "Answer with JSON only, no prose:",
     PLAN_SHAPE,
@@ -389,8 +360,8 @@ export function repairPrompt(error: string, previous: string, ctx?: PlanContext)
     // R143: a repair once answered every step with "direct": the skills and machines are kept, only what was refused changes
     "Fix only what was refused. Keep every step's skill or command and its inputs, and keep every step on the machine it had.",
     ...(ctx ? pinLines(ctx) : []),
-    // R158: a refusal from the planner's lessons names the way or the done_when words to change; the lessons come along
-    ...(ctx && lessonLines(ctx).length > 0 ? ["When the refusal says a step should use another way or other done_when words, change that step as it says.", ...lessonLines(ctx)] : []),
+    // R161: a repair only fixes the error; it never adds detail, a way or exact words back
+    "Do not add detail: steps stay short plain guidelines.",
     "",
     "Your previous answer was:",
     previous.slice(0, 4000),
@@ -477,8 +448,8 @@ function parseStepExtras(s: Record<string, unknown>, n: number, ctx: PlanContext
   if (command) {
     out.way_hint = commandHint(command);
     const skill = known.flatMap((a) => a.skills).find((k) => k.name === command.name);
-    const misfit = skill && inputMisfit(n, skill, command.inputs);
-    if (misfit) return misfit;
+    // R161: inputs that do not fit the skill: the hint is dropped, the agent works the step out (never a refusal)
+    if (skill && inputMisfit(n, skill, command.inputs)) delete out.way_hint;
   } else if (hint !== undefined && hint !== null) {
     if (hint === "direct" || hint === "agent") out.way_hint = hint;
     else if (hint && typeof hint === "object" && typeof (hint as { skill?: unknown }).skill === "string" && (hint as { skill: string }).skill.trim() !== "") {
@@ -494,9 +465,8 @@ function parseStepExtras(s: Record<string, unknown>, n: number, ctx: PlanContext
         return `step ${n}: way_hint skill "${h.skill}" is not a working skill of this app`;
       }
       const skill = known.flatMap((a) => a.skills).find((k) => k.name === h.skill);
-      const misfit = skill && inputMisfit(n, skill, inputs as Record<string, string>);
-      if (misfit) return misfit;
-      out.way_hint = { skill: h.skill, inputs: { ...(inputs as Record<string, string>) } };
+      // R161: inputs that do not fit the skill: no hint, the agent works the step out (never a refusal)
+      if (!(skill && inputMisfit(n, skill, inputs as Record<string, string>))) out.way_hint = { skill: h.skill, inputs: { ...(inputs as Record<string, string>) } };
     } else return `step ${n}: way_hint must be direct, agent or a skill with its inputs`;
   }
   return out;
@@ -544,13 +514,6 @@ function fitScore(step: { instruction: string; goal?: string }, skill: { name: s
   return hits >= Math.max(1, Math.ceil(name.length * 0.6)) && (name.length === 1 || hits >= 2) ? hits / name.length + hits / 100 : 0;
 }
 
-/** The listed skills that fit a step best (all with the best score). */
-function bestFits(step: PlanStep, skills: AppSkill[]): AppSkill[] {
-  const scored = skills.map((k) => ({ k, s: fitScore(step, k) })).filter((x) => x.s > 0);
-  const top = Math.max(0, ...scored.map((x) => x.s));
-  return scored.filter((x) => x.s === top).map((x) => x.k);
-}
-
 /** The skills listed for a step's app on the machine it is assigned to (any machine's for a capability step). */
 function skillsFor(step: PlanStep, ctx: PlanContext): AppSkill[] {
   const node = step.assignee.startsWith("minion:") ? step.assignee.slice("minion:".length) : undefined;
@@ -559,9 +522,6 @@ function skillsFor(step: PlanStep, ctx: PlanContext): AppSkill[] {
     .flatMap((a) => a.skills);
 }
 
-/** A step about what the app SHOWS (a place in view, a layer on, a thing selected or followed on the screen). */
-const SCREEN_STEP = /\b(in(?:to)? view|show\w*|turn\w* on|switch\w* on|enable\w*|select\w*|highlight\w*|follow\w* .{0,40}\bon the (?:map|screen|globe)|fly to|zoom\w*|cent(?:er|re)\w*|move the (?:map|view|camera))\b/i;
-
 /** R140: verbs that start one action of a step ("open", "turn on", "pick"...): two of them joined by and/then are two actions. */
 const ACTION = "open|turn|switch|enable|disable|select|click|press|search|find|look up|read|run|ask|pick|choose|follow|track|show|put|move|zoom|fly|post|tell|say|report|write|type|enter|go";
 const SECOND_ACTION = new RegExp(`(?:[.;]\\s+|,\\s*(?:and\\s+|then\\s+)?|\\b(?:and|then)\\s+)(?:also\\s+)?(${ACTION})\\b`, "gi");
@@ -569,9 +529,6 @@ const FIRST_ACTION = new RegExp(`^\\s*(?:(?:on|in|from|for|with) [^,]{0,80},\\s*
 /** An argument that names one thing by its id: the runner takes it from an earlier answer (command_step.ts), so the plan may leave it out. */
 const IDENTITY_INPUT = /^(id|icao24|hex|mmsi|callsign|registration|tail|tail_number|norad.*)$|_id$/i;
 const BLANK_VALUE = /^\s*$|^<.*>$|^\{[^:"]*\}$|\bfrom step\b/i;
-/** A capitalised name in the mission's words ("Singapore Changi Airport"), not the first word of a sentence. */
-const NAME_RUN = /(?<![.!?]\s|^)\b([A-Z][a-z]+(?:'s)?(?:\s+[A-Z][a-z]+(?:'s)?)*)/g;
-const DURATION = /\b(\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?)\b/i;
 
 /** R140: the actions a step's words ask for, in order ("run", "pick"): more than one is a combined step. */
 export function stepActions(instruction: string): string[] {
@@ -582,94 +539,18 @@ export function stepActions(instruction: string): string[] {
   return [...(f ? [f[1]!.toLowerCase()] : []), ...rest];
 }
 
-/** The listed skill a step's way_hint names (a command by its name after "command:"). */
-function hintedSkill(step: PlanStep, ctx: PlanContext): AppSkill | undefined {
-  const hint = step.way_hint;
-  if (!hint || typeof hint !== "object") return undefined;
-  const name = commandOf(hint)?.name ?? hint.skill;
-  return skillsFor(step, ctx).find((k) => k.name === name);
-}
-
-/** R140: the inputs a chosen skill needs that the step does not give (or gives as a blank). */
-function missingInputs(step: PlanStep, k: AppSkill): string[] {
-  const hint = step.way_hint as { skill: string; inputs: Record<string, string> };
-  const given = Object.entries(hint.inputs ?? {});
-  const blank = given.filter(([key, v]) => key !== "pick" && BLANK_VALUE.test(v)).map(([key]) => key);
-  const filled = new Set(given.filter(([, v]) => !BLANK_VALUE.test(v)).map(([key]) => key.split(".")[0]!));
-  if (k.command) {
-    const tops = [...new Set(k.command.inputs.map((n) => n.split(".")[0]!))];
-    // a place written bare ("place", "lat") while the command takes it inside its one object argument counts for that argument
-    const objectTop = tops.length === 1 && k.command.inputs.some((n) => n.includes(".")) ? tops[0] : undefined;
-    const bare = given.some(([key, v]) => !BLANK_VALUE.test(v) && ["place", "lat", "lon", "radius_km", "bbox"].includes(key));
-    return [...new Set([...blank, ...tops.filter((t) => !filled.has(t) && !IDENTITY_INPUT.test(t) && !(t === objectTop && bare))])];
-  }
-  return [...new Set([...blank, ...k.inputs.filter((n) => !filled.has(n))])];
-}
-
-/** R140: true when the step's done_when names something the chosen skill's answer (its fields, goal, name or the step's own inputs) can show. */
-function doneWhenFits(step: PlanStep, k: AppSkill): boolean {
-  const want = new Set(fitWords(step.done_when ?? ""));
-  if (want.size === 0) return false;
-  const hint = step.way_hint as { inputs?: Record<string, string> };
-  const can = new Set(fitWords([k.name, k.goal, ...(k.command?.answers ?? []).map((f) => f.replace(/_/g, " ")), ...Object.values(hint.inputs ?? {})].join(" ")));
-  return [...want].some((w) => can.has(w));
-}
-
 /**
- * R140 (Cheng): the planner's self-check, in code. What makes a valid plan not accurate enough, in words for the ONE repair turn; undefined
- * when it is fine. Per step: one action (no "run X and pick Y", unless the second is the chosen command's own pick); a listed skill when one
- * fits (an agent step must say exactly what to do and how to check it); every input of the chosen skill filled; a done_when the chosen
- * skill's answer can show. For the plan: the objective's names (its place, its app) and its duration (a watch step that long) are
- * covered, and (v1.0.11) a mission the owner watches changes what the app shows. Steps that only post in the chat, open the app or clean
- * up are not checked for skills; a step whose app has no listed skill on its machine, and a plan with no skills listed at all, not at all. Nothing here names an app: skill names and fields come from the app's own list.
+ * R161 (Cheng 7 Dec: "The planning outputs are too restrictive and may not be correct. This caused the agent to fail. I only want the planning
+ * to give a more general guideline so that agent can work it out."): the planner's self-check no longer sends a plan back for anything the
+ * agent can work out: not for missing detail, inputs, a way (skill or command) or a done-when, nor for several actions in one step, a
+ * skill that fits but is not named, the objective's names or its duration. (R140 and R158 checked all of these in code; they were removed on
+ * purpose.) What is still refused is a real error, and that happens when the answer is read (parsePlanReply / parseStepExtras): no steps,
+ * a step with no machine or an app that is not the mission's, and a named skill that does not exist. A skill hint whose inputs do not fit is
+ * dropped there (the agent decides), not refused. The planner's lessons (R158) and the app's skills still reach the planner as guidance in
+ * the prompt. Returns undefined: nothing to fix, so no repair turn can add detail back.
  */
-export function planQuality(steps: PlanStep[], ctx: PlanContext): string | undefined {
-  // R158: what the planner learned from earlier missions comes first (a plan for apps with no listed skills is checked against it too)
-  const learned = lessonIssues(steps, ctx);
-  // a plan for apps with no listed skills is planned from the objective and the page as before: nothing here to check it against
-  if (!(ctx.app_abilities ?? []).some((a) => a.skills.length > 0)) return learned.length ? learned.slice(0, 8).join("; ") : undefined;
-  const issues: string[] = [...learned];
-  for (const step of steps) {
-    if (isCleanupStep(step.instruction) || skillsFor(step, ctx).length === 0) continue;
-    const n = step.step_no;
-    const hint = step.way_hint;
-    const k = hintedSkill(step, ctx);
-    const command = hint && typeof hint === "object" ? commandOf(hint) : undefined;
-    const acts = stepActions(step.instruction);
-    const extra = acts.slice(1).filter((a) => !(command?.inputs["pick"] && /^(pick|choose|select)$/.test(a)));
-    if (acts.length > 1 && extra.length > 0) issues.push(`step ${n} does ${acts.length} things (${acts.join(", ")}): one action per step${command ? "; the machine posts the command's answer in the chat itself" : ""}`);
-    if (hint && typeof hint === "object") {
-      if (k) {
-        const miss = missingInputs(step, k);
-        if (miss.length > 0) issues.push(`step ${n} leaves inputs of "${k.name}" empty (${miss.join(", ")}): give concrete values`);
-        if (!doneWhenFits(step, k)) issues.push(`step ${n}'s done_when names nothing "${k.name}" answers or shows${k.command?.answers ? ` (it answers ${k.command.answers.slice(0, 8).join(", ")})` : ""}`);
-      }
-      continue;
-    }
-    const spec = { instruction: step.instruction, goal: step.goal ?? step.instruction, done_when: step.done_when ?? step.instruction, kind: step.kind ?? "once" };
-    if (chatOnlyStep(spec) || appOpenStep(spec)) continue;
-    const fit = bestFits(step, skillsFor(step, ctx));
-    if (fit.length > 0 && !/\bmay use\s*:/i.test(step.instruction)) {
-      issues.push(`step ${n} is left to ${hint === "agent" ? "the agent" : "no skill"} but the listed ${fit.map((s) => `"${s.name}"`).slice(0, 3).join(" or ")} fits it: name it in way_hint with its inputs (or keep "agent" and end the instruction with "May use: <skill names>")`);
-    } else if (step.kind !== "watch" && (!step.done_when || step.done_when.trim() === step.instruction.trim() || step.instruction.trim().split(/\s+/).length < 5)) {
-      issues.push(`step ${n} is left to the agent: say exactly what it must do on the page, and in done_when how to check it there`);
-    }
-  }
-  // the objective's parts: its duration, and its names (a place, a thing, the app), each somewhere in the plan
-  const objective = ctx.mission.objective ?? "";
-  const dur = DURATION.exec(objective);
-  if (dur) {
-    const min = Number(dur[1]) * (/^h/i.test(dur[2]!) ? 60 : 1);
-    if (!steps.some((st) => st.kind === "watch" && typeof st.for_min === "number" && Math.abs(st.for_min - min) <= 0.5)) issues.push(`the objective asks for ${dur[0]}: add a watch step with for_min ${min}`);
-  }
-  const planWords = new Set(fitWords(steps.map((st) => [st.instruction, st.goal ?? "", st.done_when ?? "", ...(st.way_hint && typeof st.way_hint === "object" ? Object.values(st.way_hint.inputs ?? {}) : [])].join(" ")).join(" ")));
-  const names = [...new Set([...objective.matchAll(NAME_RUN)].map((m) => m[1]!))].filter((nm) => fitWords(nm).length > 0);
-  const lost = names.filter((nm) => !fitWords(nm).every((w) => planWords.has(w)));
-  if (lost.length > 0) issues.push(`the objective names ${lost.map((nm) => `"${nm}"`).join(", ")} but no step does: cover it`);
-  if (watchedMission(ctx) && (ctx.app_abilities ?? []).length > 0 && !steps.some((st) => st.kind !== "watch" && SCREEN_STEP.test(`${st.instruction} ${st.goal ?? ""}`))) {
-    issues.push("the owner watches the app, but no step changes what it shows: add the on-screen steps (the place in view, the layer that shows the things on, the target selected or followed), each with the skill that does it");
-  }
-  return issues.length ? issues.slice(0, 8).join("; ") : undefined;
+export function planQuality(_steps: PlanStep[], _ctx: PlanContext): string | undefined {
+  return undefined;
 }
 
 /** Validates an agent reply against the planning context; steps are numbered 1..n in order. */
@@ -1088,7 +969,7 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
   }
   let prompt = planningPrompt(ctx);
   let error = "";
-  // R140: a valid first plan that is not detailed enough gets the one repair turn; it is still used when that repair answer is unusable
+  // R140 / R161: a valid first plan with something to fix (not detail: a skill that fits left unused, an empty input, a part of the objective left out, a planner lesson) gets the one repair turn; it is still used when that repair answer is unusable
   let first: { steps: PlanStep[]; text: string } | undefined;
   // R143: the first answer when it was refused: a repaired step that lost its skill gets it back from there
   let refused: string | undefined;
@@ -1109,7 +990,7 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
       if (thin) {
         first = { steps: parsed.steps, text };
         error = `plan_detail: ${thin}`;
-        prompt = repairPrompt(`it is not detailed enough: ${thin}`, text, ctx);
+        prompt = repairPrompt(`it needs a fix before it is shown: ${thin}`, text, ctx);
         continue;
       }
     }

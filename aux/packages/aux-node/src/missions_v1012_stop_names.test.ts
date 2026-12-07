@@ -221,7 +221,10 @@ test("v1012: a bare Stop with no `to` posted in the mission chat ends the main m
   }
 });
 
-test("v1012: the plan card and the re-plan card name the machine, not its node id", async () => {
+// R161 (changed on purpose): the plan card is one short line per step and names no machine by default (R144's names are in the full form,
+// formatPlanDetail { full: true }, covered by plan/r144_machines.test.ts and r147_plan_detail.test.ts); what must still hold is that no node id
+// or machine word leaks into the card the owner reads.
+test("v1012: the plan card and the re-plan card show plain step lines, no node id or machine block", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v1012-names-"));
   const core = new FakeCore2();
   const chatApprovals = createChatApprovals({ runApprovals: null, decide: async () => {} });
@@ -237,13 +240,13 @@ test("v1012: the plan card and the re-plan card name the machine, not its node i
     for (let i = 0; i < 100 && !chatApprovals.messages().some((m) => m.approval.mission_id === id); i++) await new Promise((r) => setTimeout(r, 10));
     const m1 = chatApprovals.messages().filter((m) => m.approval.mission_id === id);
     assert.equal(m1.length, 1);
-    assert.match(m1[0]!.text, /NGOM-RYZEN5800X/, m1[0]!.text);
-    assert.doesNotMatch(m1[0]!.text, /Machine: ryzen\b/, m1[0]!.text);
+    assert.match(m1[0]!.text, /^Step 1: Go to Changi$/m, m1[0]!.text);
+    assert.doesNotMatch(m1[0]!.text, /Machine:|minion:|\bryzen\b/i, m1[0]!.text);
     await chatApprovals.decide(m1[0]!.approval.request_id, "change", "cheng", "Watch for 5 minutes instead");
     const m2 = chatApprovals.messages().filter((m) => m.approval.mission_id === id);
     assert.equal(m2.length, 2);
-    assert.match(m2[1]!.text, /NGOM-RYZEN5800X/, m2[1]!.text);
-    assert.doesNotMatch(m2[1]!.text, /Machine: ryzen\b/, m2[1]!.text);
+    assert.match(m2[1]!.text, /^Step 1: Go to Changi and watch 5 min$/m, m2[1]!.text);
+    assert.doesNotMatch(m2[1]!.text, /Machine:|minion:|\bryzen\b/i, m2[1]!.text);
   } finally {
     await h.close();
     fs.rmSync(dir, { recursive: true, force: true });
