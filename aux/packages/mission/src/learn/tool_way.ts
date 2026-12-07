@@ -220,6 +220,12 @@ export function rememberValues(data: unknown, mem: ToolMemory, depth = 0): void 
 
 /** A safe value for a look-up of one input, or undefined when nothing the app said (or its own type) gives one. Order: its example, what the app told us, a listed choice, its own words, then its type. */
 export function guessValue(p: SeedParam, mem?: ToolMemory, inherited?: string | number | boolean): string | number | boolean | undefined {
+  const v = guessRaw(p, mem, inherited);
+  // a string input is learned as text, whatever the answer or example said ("321" for a flight number, not the number 321); an input with no declared type keeps what it was given
+  return p.type === "string" && typeof v === "number" ? String(v) : v;
+}
+
+function guessRaw(p: SeedParam, mem?: ToolMemory, inherited?: string | number | boolean): string | number | boolean | undefined {
   if (p.example !== undefined) return p.example;
   const numeric = p.type === "number" || p.type === "integer";
   const fits = (v: unknown): v is string | number | boolean => (numeric ? typeof v === "number" : p.type === "boolean" ? typeof v === "boolean" : p.type === "string" || p.type === undefined ? typeof v === "string" || typeof v === "number" : false);
