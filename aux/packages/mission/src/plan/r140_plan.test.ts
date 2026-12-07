@@ -156,14 +156,16 @@ test("the plan the owner approves says which skill or app command each step uses
   const parsed = parsePlanReply(JSON.stringify(detailed), ctx);
   assert.ok(parsed.ok);
   const text = formatPlanSummary({ mission_id: "m-1", revision: 1, title: "Changi", steps: parsed.steps.map((s) => ({ ...s, app: { name: "God's Eye View" } })), machines: { n_eff: "effibit01" } });
-  const lines = text.split("\n");
-  assert.equal(lines[0], "Plan for Changi (7 steps):");
-  assert.match(lines[1]!, /^1\. Put Singapore Changi Airport in view in God's Eye View \(on effibit01, God's Eye View, using the skill "Search and fly to a place" with Singapore Changi Airport\) — done when:/);
-  assert.match(lines[2]!, /\(on effibit01, God's Eye View, using the skill "Turn on live flight"\)/);
-  assert.match(lines[3]!, /using the app command "Aircraft in area" with Singapore Changi Airport, 1\.35\)/);
-  assert.match(lines[4]!, /using the skill "Follow an aircraft on the map"\)/, "a value from an earlier answer (@callsign) is not shown as a value");
-  assert.match(lines[6]!, /using the app command "Get aircraft track" at every check\) — done when: .*; watch every 30 s for 10 min$/);
-  assert.match(lines[7]!, /\(on effibit01, God's Eye View, Kheira's agent works it out \(no tested skill yet\)\)/);
-  // no names known: the node id, as before
-  assert.match(formatPlanSummary({ mission_id: "m", revision: 1, steps: [{ step_no: 1, instruction: "x", assignee: "minion:n_eff" }] }), /\(on n_eff, Kheira's agent works it out/);
+  // R147: every step in full, one block per step (the R140 one-line form is replaced)
+  const blocks = text.split("\n\n");
+  assert.equal(blocks[0], "Plan for Changi (7 steps):");
+  assert.match(blocks[1]!, /^1\. Put Singapore Changi Airport in view in God's Eye View\n   Machine: effibit01, in God's Eye View\n   Skill: "Search and fly to a place" with place: Singapore Changi Airport\.\n/);
+  assert.match(blocks[1]!, /\n   Done when: the place readout shows Singapore Changi Airport$/);
+  assert.match(blocks[2]!, /Skill: "Turn on live flight" \(it needs no inputs\)\./);
+  assert.match(blocks[3]!, /App command: "Aircraft in area" \(the app answers by itself, no clicks\) with area place: Singapore Changi Airport, area lat: 1\.35, area lon: 103\.99, area radius km: 30, choose by "on_ground=false; vertical_rate_mps>0; lowest altitude_m"\./);
+  assert.match(blocks[4]!, /Skill: "Follow an aircraft on the map" with callsign: the callsign an earlier step found\./, "a value from an earlier answer is said in words");
+  assert.match(blocks[6]!, /App command: "Get aircraft track" .*, run again at every check\.\n.*\n   Done when: .*\n   Repeats: checks every 30 s for 10 min$/);
+  assert.match(blocks[7]!, /No skill: the machine writes this in the chat itself\./);
+  // no names known: the node id, as before; an agent step says plainly why no skill
+  assert.match(formatPlanSummary({ mission_id: "m", revision: 1, steps: [{ step_no: 1, instruction: "x", assignee: "minion:n_eff" }] }), /Machine: n_eff\n   No skill: the agent works the page itself, because no tested skill of this app does this step yet\./);
 });

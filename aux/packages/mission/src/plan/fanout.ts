@@ -8,6 +8,7 @@
 
 import { isCleanupStep } from "./cleanup.ts";
 import { appFor, missionPlan, onlineMinions, type AppRecord, type MissionStepRow, type PlanToolDeps } from "./parse.ts";
+import { clockWords, formatPlanDetail } from "./plan_words.ts";
 import { parsePlanReply, type PlanStep } from "./turn.ts";
 
 /** The E31 queue create call (`FleetTasks.create` from @trellis/fleet/queue fits). */
@@ -94,6 +95,29 @@ async function cleanupMachines(deps: FanoutDeps, groups: Map<string, MissionStep
   }
   for (const a of cleaned) out.delete(a);
   return [...out];
+}
+
+/**
+ * R147 / R148(b): once the plan starts, the mission chat keeps the whole plan as a normal message (every step in full: machine, skill or app
+ * command with its inputs, done when), marked with the time it was approved, so it stays after the approval card in Agent Chat closes.
+ * Machines are named as fleet.status names them. A chat that cannot be written never stops the start.
+ */
+async function sayPlan(deps: FanoutDeps, mission: { mission_id: string; name?: string | null; objective: string | null; text?: string }, rows: MissionStepRow[], approved: boolean): Promise<void> {
+  if (!deps.missions.say) return;
+  const machines: Record<string, string> = {};
+  try {
+    for (const m of onlineMinions(await deps.fleetStatus())) if (m.name) machines[m.node_id] = m.name;
+  } catch {
+    /* the node ids are said instead */
+  }
+  const at = clockWords(new Date());
+  const head = approved ? `Plan approved${at ? ` at ${at}` : ""}. Running these steps:` : `Plan started${at ? ` at ${at}` : ""}. Running these steps:`;
+  const title = (mission.name || mission.objective || mission.text || "").trim();
+  try {
+    await deps.missions.say(mission.mission_id, `${head}\n\n${formatPlanDetail({ mission_id: mission.mission_id, ...(title ? { title } : {}), steps: rows, machines })}`);
+  } catch {
+    /* the mission runs without the line */
+  }
 }
 
 /**
@@ -209,6 +233,7 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
       by: params.by ?? "overlord",
     });
     await deps.missions.transition({ mission_id, to: "running", reason: "started", by: params.by ?? "overlord" });
+    await sayPlan(deps, mission, ordered, params.plan_approved === true);
   }
   return { state: "running", steps: started };
 }

@@ -18,6 +18,7 @@
 // every open approval of the chat, run and Learn ones too, as "cancelled" with stopped: true ("Stopped: ...").
 import type http from "node:http";
 
+import { clockWords, formatPlanDetail } from "../plan/plan_words.ts";
 import { runApprovals as nodeRunApprovals, type RunApproval, type RunApprovals } from "../trust/run_approvals.ts";
 
 /** R113k: how long ANY approval waits for the owner, in total. The pane controller (APPROVAL_HOLD_MS) and the run approvals use the same 15 minutes. */
@@ -158,52 +159,12 @@ export interface ChatApprovalsDeps {
   timer?: (fn: () => void, ms: number) => () => void;
 }
 
-function machineWords(assignee: string, names?: Record<string, string>): string {
-  if (assignee.startsWith("minion:")) {
-    const id = assignee.slice("minion:".length);
-    return names?.[id] || id;
-  }
-  if (assignee.startsWith("capability:")) return `any ${assignee.slice("capability:".length)} machine`;
-  return assignee;
-}
-
-function appWords(s: PlanApprovalStep): string {
-  if (s.app && typeof s.app === "object" && s.app.name) return s.app.name;
-  if (typeof s.app === "string" && s.app) return s.app;
-  return s.app_origin || s.app_id || "";
-}
-
-/** R140: the step's skill the plan names, in the owner's words (or that the machine's agent works it out, as no tested skill does it yet). */
-function wayWords(s: PlanApprovalStep): string {
-  const h = s.way_hint;
-  if (h && typeof h === "object" && typeof h.skill === "string" && h.skill.trim()) {
-    const name = h.skill.trim();
-    const command = name.startsWith("command:");
-    const inputs = Object.entries(h.inputs ?? {})
-      .filter(([k, v]) => k !== "pick" && typeof v === "string" && v.trim() && !/^@/.test(v))
-      .map(([, v]) => v.trim())
-      .slice(0, 2);
-    const each = s.kind === "watch" ? " at every check" : "";
-    return `using the ${command ? "app command" : "skill"} "${command ? name.slice("command:".length).trim() : name}"${inputs.length ? ` with ${inputs.join(", ")}` : ""}${each}`;
-  }
-  return "Kheira's agent works it out (no tested skill yet)";
-}
-
-/** R112c: plain-words summary of a planned mission for the Agent Chat approval message. */
+/**
+ * R112c / R140 / R147: the plan the owner approves, every step in full (number and words, machine, the skill or app command with every
+ * input or plainly no skill and why, done when, a watch's timing): plan/plan_words.ts, shared with the mission chat line on start.
+ */
 export function formatPlanSummary(p: PlanApprovalInput): string {
-  const head = `Plan for ${p.title ? p.title.trim().slice(0, 80) : p.mission_id} (${p.steps.length} step${p.steps.length === 1 ? "" : "s"}):`;
-  const lines = [...p.steps]
-    .sort((a, b) => a.step_no - b.step_no)
-    .map((s, i) => {
-      const app = appWords(s);
-      // R140: the owner sees which skill each step uses (a clean-up step closes the apps itself)
-      const how = /^\s*clean[- ]?up\b/i.test(s.instruction) ? "" : `, ${wayWords(s)}`;
-      const where = `on ${machineWords(s.assignee, p.machines)}${app ? `, ${app}` : ""}${how}`;
-      const done = s.done_when || s.goal || s.instruction;
-      const watch = s.kind === "watch" && typeof s.for_min === "number" ? `; watch every ${s.every_s ?? 30} s for ${s.for_min} min` : "";
-      return `${s.step_no || i + 1}. ${s.instruction} (${where}) — done when: ${done}${watch}`;
-    });
-  return [head, ...lines].join("\n");
+  return formatPlanDetail(p);
 }
 
 /** The plain reason a closed approval cannot be answered any more. */
@@ -224,8 +185,11 @@ export function approvalText(a: ChatApproval): string {
     switch (a.state) {
       case "pending":
         return `${what}\n\nApprove to run, Change to revise, or Cancel to stop.`;
-      case "approved":
-        return `Approved: ${title} Running now.`;
+      case "approved": {
+        // R148(b) (Cheng: "the plan when approved should remain the chat and not disappear"): the approved plan keeps every step
+        const at = clockWords(a.decided_at);
+        return `Approved${at ? ` at ${at}` : ""}. Running now.\n\n${what}`;
+      }
       case "changed":
         return `Change requested: ${title} Re-planning.`;
       case "cancelled":
@@ -367,6 +331,13 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       if (Number.isFinite(at) && t - at >= limit) e.a = { ...e.a, state: "expired" };
     }
   };
+  // R148(b): past the limit the oldest message goes, but a plan (the owner's record of what was approved) only when nothing else is left
+  const trim = (): void => {
+    while (items.size > max) {
+      const victim = [...items].find(([, e]) => e.a.kind !== "plan")?.[0] ?? (items.keys().next().value as string);
+      items.delete(victim);
+    }
+  };
   const subs = new Set<(n: ApprovalNoticeIn) => void>();
   let planHandler: PlanDecisionHandler | undefined = deps.onPlanDecision;
 
@@ -400,7 +371,7 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       // A decision the owner already gave in the chat stays (the notice that follows says the same).
       if (cur && cur.a.state === "cancelled") return; // the run was stopped: a notice that follows does not reopen it
       items.set(n.request_id, { at: cur?.at ?? now().toISOString(), a, ...(n.pane_id || cur?.pane_id ? { pane_id: n.pane_id || cur?.pane_id } : {}) });
-      while (items.size > max) items.delete(items.keys().next().value as string);
+      trim();
       for (const fn of [...subs]) {
         try {
           fn(n);
@@ -480,7 +451,7 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       };
       const entry = { at: now().toISOString(), a };
       items.set(request_id, entry);
-      while (items.size > max) items.delete(items.keys().next().value as string);
+      trim();
       return message(request_id, entry);
     },
     async decide(requestId, decision, by, note) {
