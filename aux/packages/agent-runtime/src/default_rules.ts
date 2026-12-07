@@ -92,16 +92,19 @@ function normalizeOwnerNames(extra?: string | readonly string[]): string[] {
 }
 
 /**
- * R149: drops the agent's own name at the start of a reply, as the model writes it. Case does not matter, and neither does a doubled
- * letter: Ryzen's Welcome name was saved as "Ooverlord" while the model wrote "overlord:", so an exact match left BOTH
- * ("Ooverlord: overlord: OK"). A leading "<token>:" is the name when it equals it after lower-casing and collapsing runs of one letter.
+ * R149: drops the agent's own name at the start of a reply, as the model writes it. Case does not matter, and the model may write the
+ * SAVED name with a doubled run cut down to fewer letters: Ryzen's Welcome name was "Ooverlord" while the model wrote "overlord:", so
+ * an exact match left BOTH ("Ooverlord: overlord: OK"). One direction only: a leading "<token>:" is the name when the saved name,
+ * with some of its doubled runs shortened, can produce it ("Ooverlord" -> "overlord"). A real word that merely has MORE doubles
+ * than the name ("Book:" for "Bok", "All:" for "Al") is not the name and stays.
  */
 function stripAgentName(text: string, name: string): string {
   const exact = new RegExp(`^${escapeRegExp(name)}:\\s*`, "i");
   if (exact.test(text)) return text.replace(exact, "");
-  const key = (x: string) => x.toLowerCase().replace(/(.)\1+/gu, "$1");
   const m = /^([^\s:]{1,64}):\s*/u.exec(text);
-  return m && key(m[1]!) === key(name) ? text.slice(m[0].length) : text;
+  if (!m) return text;
+  const runs = [...name.toLowerCase().matchAll(/(.)\1*/gsu)].map((r) => `${escapeRegExp(r[1]!)}{1,${r[0].length}}`);
+  return new RegExp(`^${runs.join("")}$`, "iu").test(m[1]!) ? text.slice(m[0].length) : text;
 }
 
 /**

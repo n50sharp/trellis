@@ -20,13 +20,14 @@ test("R149: a plain reply gets the name once, exactly as before v1.0.12 (OK -> \
 test("R149: a reply that already starts with the name (any case, one letter doubled either way) is not prefixed twice", () => {
   assert.equal(applyNamePrefix("overlord: OK", "Ooverlord"), "Ooverlord: OK");
   assert.equal(applyNamePrefix("Ooverlord: OK", "Ooverlord"), "Ooverlord: OK");
-  assert.equal(applyNamePrefix("Ooverlord: OK", "overlord"), "overlord: OK");
+  // one direction only (review F1): the reverse (name "overlord", reply "Ooverlord:") is not the name
+  assert.equal(applyNamePrefix("Ooverlord: OK", "overlord"), "overlord: Ooverlord: OK");
   assert.equal(applyNamePrefix("overlord: Ooverlord: OK", "Ooverlord"), "Ooverlord: OK");
   assert.equal(applyNamePrefix("Kheira: done", "Kheira"), "Kheira: done");
 });
 
 test("R149: the first character of the name or of the text is never split or doubled", () => {
-  for (const [text, name] of [["OK", "overlord"], ["OK", "Ooverlord"], ["Reading the code...", "Ooverlord"], ["overlord: OK", "Ooverlord"], ["Ooverlord: OK", "overlord"]] as const) {
+  for (const [text, name] of [["OK", "overlord"], ["OK", "Ooverlord"], ["Reading the code...", "Ooverlord"], ["overlord: OK", "Ooverlord"]] as const) {
     const out = applyNamePrefix(text, name);
     assert.ok(out.startsWith(`${name}: `), `${text} / ${name} -> ${out}`);
     const rest = out.slice(name.length + 2);
