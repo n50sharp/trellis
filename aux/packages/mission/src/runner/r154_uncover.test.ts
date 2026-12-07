@@ -12,7 +12,7 @@ import type { MissionAgentPort, MissionTurnOutcome, MissionTurnRequest, TurnIO }
 
 type Sent = { kind: string; payload: Record<string, unknown> };
 
-function rig(o: { agent: (req: MissionTurnRequest, io: TurnIO, n: number) => Promise<MissionTurnOutcome>; steps: StepPort; pauseWaitMs?: number }) {
+function rig(o: { agent: (req: MissionTurnRequest, io: TurnIO, n: number) => Promise<MissionTurnOutcome>; steps: StepPort; pauseWaitMs?: number; resumeFrom?: number }) {
   const sent: Sent[] = [];
   const turns: MissionTurnRequest[] = [];
   const sender: minion.FleetSender = { send: async (kind, payload) => void sent.push({ kind, payload: payload as Record<string, unknown> }) };
@@ -34,8 +34,8 @@ function rig(o: { agent: (req: MissionTurnRequest, io: TurnIO, n: number) => Pro
     scheduleEvery: () => () => undefined,
   });
   mr.install(runner);
-  const assign = (steps_meta: unknown[]) =>
-    runner.assign({ task_id: "t1", run_id: "run-t1", mission_id: "mis-1", app_id: "app-1", app: { app_id: "app-1", source: "web", origin: APP, name: APP_NAME }, body: JSON.stringify({ mission_id: "mis-1", app_origin: APP, instruction: "do the steps", steps: steps_meta.map((s) => (s as { instruction: string }).instruction), steps_meta }) } as never);
+  const assign = (steps_meta: unknown[], task_id = "t1") =>
+    runner.assign({ task_id, run_id: `run-${task_id}`, mission_id: "mis-1", app_id: "app-1", app: { app_id: "app-1", source: "web", origin: APP, name: APP_NAME }, body: JSON.stringify({ mission_id: "mis-1", app_origin: APP, instruction: "do the steps", ...(o.resumeFrom ? { resume_from_step: o.resumeFrom } : {}), steps: steps_meta.map((s) => (s as { instruction: string }).instruction), steps_meta }) } as never);
   const progress = (): Sent[] => sent.filter((s) => s.kind === "task.progress");
   const lines = (): string[] => progress().map((s) => String(s.payload["text"] ?? ""));
   const tries = (): Array<Record<string, unknown>> => progress().flatMap((s) => (s.payload["step_try"] ? [s.payload["step_try"] as Record<string, unknown>] : []));
@@ -94,4 +94,39 @@ test("R154: a port without a cover check runs the step as before", async () => {
   await r.runner.idle();
   assert.equal(r.turns.length, 1);
   assert.ok(!r.lines().some((l) => /closed a screen|still over the page/.test(l)));
+});
+
+test("R154 F8: the agent is told what was closed (so it can open it again)", async () => {
+  const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...PAGE], uncover: async () => ({ cleared: ["Skip tour"] }) } });
+  await r.assign([liveStep({ done_shows: LEARNED })]);
+  await r.runner.idle();
+  assert.equal(r.turns.length, 1);
+  assert.ok(r.turns[0]!.text.includes('Before you started I closed a screen over the page (pressed "Skip tour")'), r.turns[0]!.text);
+});
+
+test("R154 F8: not after an earlier step ran (the first page action only), even when that step was an agent step", async () => {
+  let n = 0;
+  const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...PAGE], uncover: async () => (n++, { cleared: [] }) } });
+  await r.assign([liveStep({ done_shows: LEARNED }), liveStep({ done_shows: LEARNED })]);
+  await r.runner.idle();
+  assert.equal(n, 1, "once, before step 1 only");
+});
+
+test("R154 F8: not in a Continue / resume task (the page is where the earlier work left it)", async () => {
+  let n = 0;
+  const r = rig({ resumeFrom: 2, agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...PAGE], uncover: async () => (n++, { cleared: [] }) } });
+  await r.assign([liveStep({ done_shows: LEARNED }), liveStep({ done_shows: LEARNED })]);
+  await r.runner.idle();
+  assert.equal(r.turns.length, 1, r.lines().join("\n"));
+  assert.equal(n, 0);
+});
+
+test("R154 F8: not in a later task of the same mission on the same pane (once per mission and pane)", async () => {
+  let n = 0;
+  const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...PAGE], uncover: async () => (n++, { cleared: [] }) } });
+  await r.assign([liveStep({ done_shows: LEARNED })]);
+  await r.runner.idle();
+  await r.assign([liveStep({ done_shows: LEARNED })], "t2");
+  await r.runner.idle();
+  assert.equal(n, 1);
 });

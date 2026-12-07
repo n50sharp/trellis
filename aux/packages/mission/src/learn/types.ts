@@ -299,6 +299,9 @@ export interface CoverProbe {
   /** An alertdialog: it asks for a decision. */
   alert?: boolean;
   modal?: boolean;
+  /** How many editable fields the overlay holds (input, textarea, select, contenteditable, password) and whether any has something typed. */
+  fields?: number;
+  filled?: boolean;
   /** The named controls inside the overlay with the point of each (viewport px). */
   controls: Array<{ name: string; x: number; y: number }>;
   /** Names of every named element inside the overlay: left out when asking "did the page change". */

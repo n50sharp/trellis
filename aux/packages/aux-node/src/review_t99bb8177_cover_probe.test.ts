@@ -215,3 +215,20 @@ test("R154: the page-level probe (the runner, before an agent page step) finds o
   assert.equal(c?.words, "Tips");
   assert.deepEqual(c?.controls.map((x) => x.name), ["Close"]);
 });
+
+test("R154 F8: the page-level probe counts the editable fields of a dialog and whether one is filled (a compose box is never closed on a guess)", () => {
+  const g = godsEye();
+  const close = new El("BUTTON", { "aria-label": "Close" }, "×", "static", { x: 670, y: 210, width: 20, height: 20 });
+  const subject = new El("INPUT", { type: "text" }, "", "static", { x: 320, y: 260, width: 300, height: 20 });
+  subject.value = "Q3 numbers";
+  const send = new El("INPUT", { type: "submit" }, "", "static", { x: 320, y: 400, width: 60, height: 20 });
+  const dlg = new El("DIV", { role: "dialog" }, "", "fixed", { x: 300, y: 200, width: 400, height: 250 }).add(new El("H2", {}, "New message"), subject, send, close);
+  g.app.add(dlg);
+  const c = pageProbe(g.app, dlg.children[0]!);
+  assert.equal(c?.fields, 1);
+  assert.equal(c?.filled, true);
+  const tip = new El("DIV", { role: "dialog" }, "", "fixed", { x: 300, y: 200, width: 400, height: 250 }).add(new El("H2", {}, "Tips"), close);
+  const g2 = godsEye();
+  g2.app.add(tip);
+  assert.equal(pageProbe(g2.app, tip.children[0]!)?.fields, undefined);
+});

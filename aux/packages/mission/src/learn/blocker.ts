@@ -15,7 +15,7 @@ const DISMISS = /^(?:skip|dismiss|close|not now|no,? thanks|no thank you|maybe l
 /** Words in a control's name that commit or start something: never pressed, even when the rest of the name looks like a dismiss. */
 const COMMIT = /\b(?:next|continue|ok|okay|done|finish|proceed|start|enter|launch|explore|submit|save|confirm|yes|delete|discard|accept|agree|apply|pay|buy|purchase|send|publish|remove|reset|allow|sign)\b/i;
 /** A cover that asks the owner to decide something: nothing in it is pressed. */
-const DECISION = /\b(?:unsaved|discard|delete|remove|confirm|are you sure|permanently|cannot be undone|can['’]?t be undone|payment|purchase|checkout|order|subscribe|sign out|log ?out|overwrite|leave this page)\b/i;
+const DECISION = /\b(?:unsaved|discard|delete|remove|confirm|are you sure|permanently|cannot be undone|can['’]?t be undone|payment|purchase|checkout|order|subscribe|sign out|log ?out|sign ?in|log ?in|password|overwrite|leave this page)\b/i;
 
 export const isDismissControl = (name: string): boolean => {
   const n = name.replace(/\s+/g, " ").trim();
@@ -27,6 +27,8 @@ export function safeControls(c: CoverProbe): { controls: CoverProbe["controls"] 
   if (c.alert) return { why: "it is an alert asking for a decision" };
   const asked = DECISION.exec(`${c.words} ${c.text}`);
   if (asked) return { why: `it asks for a decision (it mentions "${asked[0]}")` };
+  // a dialog with a field to type in (a compose box, a rename, a login) may hold what someone typed: closing it can throw that away
+  if ((c.fields ?? 0) > 0) return { why: `it holds ${c.fields === 1 ? "a field" : "fields"} to type in${c.filled ? " (with something typed)" : ""}, and closing it could lose that` };
   const controls = c.controls.filter((x) => isDismissControl(x.name));
   if (controls.length > 0) return { controls };
   const names = c.controls.slice(0, 5).map((x) => `"${x.name.slice(0, 40)}"`);

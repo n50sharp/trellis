@@ -15,6 +15,14 @@ const FACTS = `
     const words = (own(cover) || (head && head.innerText) || text.slice(0, 40)).replace(/\\s+/g, " ").trim().slice(0, 60);
     const alert = cover.getAttribute("role") === "alertdialog" || !!cover.querySelector('[role="alertdialog"]') || !!cover.closest('[role="alertdialog"]');
     const modal = cover.getAttribute("aria-modal") === "true" || cover.tagName === "DIALOG";
+    let fields = 0, filled = false;
+    for (const e of cover.querySelectorAll('input,textarea,select,[contenteditable],[role=textbox],[role=combobox],[role=searchbox]')) {
+      const kind = String((e.getAttribute && e.getAttribute("type")) || "text").toLowerCase();
+      if (e.tagName === "INPUT" && ["button", "submit", "reset", "image", "checkbox", "radio", "hidden"].includes(kind)) continue;
+      if (e.getAttribute && e.getAttribute("contenteditable") === "false") continue;
+      fields++;
+      if (String(e.value || "").trim() || String(e.getAttribute("contenteditable") !== null ? e.innerText || "" : "").trim()) filled = true;
+    }
     const controls = [], names = [];
     for (const e of cover.querySelectorAll('button,[role="button"],a[href],input[type=button],input[type=submit],[tabindex]:not([tabindex="-1"])')) {
       const b = e.getBoundingClientRect();
@@ -24,7 +32,7 @@ const FACTS = `
       names.push(name);
       if (controls.length < 30) controls.push({ name, x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) });
     }
-    return { by: (own(top) || top.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 60), words, text, alert, modal, controls, names: names.slice(0, 60) };
+    return { by: (own(top) || top.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 60), words, text, alert, modal, fields, filled, controls, names: names.slice(0, 60) };
   };
   const deepTop = (x, y) => {
     let top = document.elementFromPoint(x, y);
@@ -95,6 +103,7 @@ export function parseCover(v: unknown): CoverProbe | null {
     text: typeof o.text === "string" ? o.text : "",
     ...(o.alert === true ? { alert: true } : {}),
     ...(o.modal === true ? { modal: true } : {}),
+    ...(typeof o.fields === "number" && o.fields > 0 ? { fields: Math.floor(o.fields), ...(o.filled === true ? { filled: true } : {}) } : {}),
     controls,
     ...(Array.isArray(o.names) ? { names: o.names.filter((n): n is string => typeof n === "string") } : {}),
   };
