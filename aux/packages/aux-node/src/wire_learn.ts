@@ -3382,6 +3382,13 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       return id ? toolClientFor(origin, id, { maxChars: 90_000 }) : undefined;
     },
     approve: (ask) => toolsPort.approve({ tool: ask.tool, args: ask.args, words: ask.words, skill: ask.skill.name, title: ask.skill.name, app: ask.skill.app.name }),
+    // R178: the agent's show command opens its view link in the same pane the call ran from, like the runner's R165 direct way (showAddress)
+    show: async ({ origin, agentId, paneId, url }) => {
+      const id = commandPane(origin, agentId, paneId);
+      if (!id) return undefined;
+      await wiring.showAddress(id, url);
+      return id;
+    },
     ...(staleEnv !== undefined ? { staleAfterS: staleEnv } : {}),
   });
   setNodeCommandOps(commandHost);

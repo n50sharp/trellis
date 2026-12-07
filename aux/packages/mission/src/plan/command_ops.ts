@@ -7,12 +7,14 @@
 //   - call: the agent's args (nested or dotted) through commandArgs (an id is never taken from what exploring saw), runToolWay (a change asks
 //     through `approve`; without it a change is never called), from the agent's pane on the app (`client`)
 //   - the answer carries a note on how old its data is (R166 times): current, or NOT current with what to do; never a silent stale pick
+//   - R178: a show command ("Show in gods eye view") opens the view its answer links to in the agent's pane (`show`), as the runner's R165
+//     direct way does; the answer says so (Ryzen v1.0.17: it "only handed back a target address and didn't actually move the map")
 // Nothing here names an app.
 
 import type { AppOpCallView, AppOpHost, AppOpInfoView } from "../../../tools/src/app_op.ts";
 import { runToolWay, type ToolApproval, type ToolClient, type ToolWay } from "../learn/tool_way.ts";
 import { ageWords, DEFAULT_STALE_AFTER_S, isOld } from "../runner/fresh.ts";
-import { answerAge, commandArgs, isIdentityKey } from "./command_step.ts";
+import { answerAge, commandArgs, isIdentityKey, showCommandName, viewAddress } from "./command_step.ts";
 
 /** One learned command of an app (a skill whose way is the app's own tool). */
 export interface CommandSkillView {
@@ -36,6 +38,11 @@ export interface CommandOpsPorts {
   /** Asks the owner before a command that changes something (the node's run approvals). Absent: such a command is never called. */
   approve?(ask: ToolApproval & { skill: CommandSkillView; agentId: string }): Promise<boolean>;
   now?(): number;
+  /**
+   * R178: opens `url` (the app's own view address a show command answered) in the pane the call ran from (`paneId`, else the agent's pane on
+   * the app, as `client`); the pane used. Absent: a show command's answer is only handed back.
+   */
+  show?(p: { origin: string; agentId: string; paneId?: string; url: string }): Promise<string | undefined>;
   /** Data older than this many seconds is not current (default 300, as the runner). */
   staleAfterS?: number;
 }
@@ -133,6 +140,18 @@ export function commandOps(ports: CommandOpsPorts): AppOpHost & { handles(app: s
     const want = squash(op);
     return list.find((s) => squash(s.name) === want) ?? list.find((s) => namesOf(s).some((n) => squash(n) === want));
   };
+  /** R178: opens a show command's view link in the pane; the words for the answer's note, "" when it is not a show command or has no view link. */
+  const showView = async (s: CommandSkillView, kind: string, data: unknown, text: string, agentId: string, paneId: string | undefined): Promise<string> => {
+    if (!ports.show || kind !== "read" || !showCommandName(s.name)) return "";
+    const url = viewAddress(data, text, s.app.origin);
+    if (!url) return "";
+    try {
+      const pane = await ports.show({ origin: s.app.origin, agentId, ...(paneId ? { paneId } : {}), url });
+      return pane ? `shown on the app screen: opened ${url} in pane ${pane}, so the map has moved there.` : `not shown on the app screen: ${s.app.name} has no open pane here.`;
+    } catch (err) {
+      return `not shown on the app screen: opening its view failed (${(err instanceof Error ? err.message : String(err)).slice(0, 80)}).`;
+    }
+  };
   return {
     // the last list read; a node with no commands for the app answers false (the desktop host routes by this)
     handles: (app) => known.some((s) => sameAppKey(app, s.app)),
@@ -183,7 +202,9 @@ export function commandOps(ports: CommandOpsPorts): AppOpHost & { handles(app: s
       if (r.status === "failed" && fallback) r = await run(fallback);
       if (r.status === "declined") return { ok: false, code: "op_declined", message: r.message, step: { tier: "API" } };
       if (r.status !== "done") return { ok: false, code: "op_failed", message: r.message, step: { tier: "API" } };
-      const note = ageNote(r.data, ports.now?.() ?? Date.now(), limitS);
+      // R178: a show command's view link is opened in the pane, so the map really moves (the runner's R165 direct way does the same)
+      const shown = await showView(s, step.kind, r.data, r.text ?? "", req.agentId, req.paneId && req.paneId !== "*" ? req.paneId : undefined);
+      const note = [shown, shown ? "" : ageNote(r.data, ports.now?.() ?? Date.now(), limitS)].filter(Boolean).join(" ");
       return { ok: true, tagged: { trust: "untrusted", source: "app-op", op: s.name, kind: step.kind, data: r.data ?? r.text, ...(note ? { note } : {}) }, step: { tier: "API", via: "command" } };
     },
   };

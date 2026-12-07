@@ -201,8 +201,62 @@ const rowOf = (line: string): Row => {
   // R174: a button named \"<thing>: <STATE>\" is a state readout (God's Eye View's layer rows: button \"Live Flights: ON\"), never an action's label
   return { role: role === "button" && STATE_BUTTON_RE.test(m[2]!) ? "status" : role, text, line };
 };
-/** R174: \"Live Flights: ON\", \"Live Flights: 11.6K · FALLBACK · adsb.lol\", \"Rail: OFF\": a name, a colon, then a state word (with a count or source around it). */
-const STATE_BUTTON_RE = /^[^:]{2,60}:[^:]*\b(?:ON|OFF|FALLBACK|STALE|LIVE|ACTIVE|ENABLED|DISABLED)\b/;
+/**
+ * R174: \"Live Flights: ON\", \"Live Flights: 11.6K · FALLBACK · adsb.lol\", \"Rail: OFF\": a name, a colon, then a state word (with a count or source around it).
+ * R178: also the dotted form with no colon (\"Live Flights · 11.6K · ON · OpenSky Network\").
+ */
+const STATE_BUTTON_RE = /^[^:]{2,60}:[^:]*\b(?:ON|OFF|FALLBACK|STALE|LIVE|ACTIVE|ENABLED|DISABLED)\b|^[^:·•|]{2,60}\s[·•|]\s[^:]*\b(?:ON|OFF|FALLBACK|STALE)\b/;
+
+/**
+ * R178: kinds of things a map layer shows, so a step's words find the layer's own row when they name it differently (\"live aircraft\" for the
+ * row \"Live Flights: ON\"). Words, not app names.
+ */
+const LAYER_KINDS: readonly (readonly string[])[] = [
+  ["aircraft", "airplane", "aeroplane", "plane", "flight", "jet", "airliner", "adsb"],
+  ["vessel", "ship", "boat", "maritime", "marine", "ais"],
+  ["train", "rail", "railway"],
+  ["satellite", "sat"],
+  ["camera", "cctv", "webcam"],
+  ["fire", "wildfire", "hotspot"],
+  ["earthquake", "quake", "seismic"],
+  ["weather", "radar", "rain", "cloud"],
+];
+/** R178: words that say how a layer's data comes (live, real time), never what it shows: alone they never tie a row to a step. */
+const LAYER_WEAK = new Set(["live", "real", "time", "data", "feed", "feeds", "new", "all", "current", "latest", "the"]);
+const single = (w: string): string => (w.length > 4 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
+const kindOf = (w: string): string => {
+  const one = single(w);
+  const g = LAYER_KINDS.findIndex((k) => k.includes(one) || k.includes(w));
+  return g >= 0 ? `#${g}` : one;
+};
+/** R178: a row that reads a layer's or switch's own state: \"<name>: <STATE>\" (or the dotted form), or a switch/checkbox with its [on]/[off] mark. */
+const isLayerState = (r: Row): boolean => (STATE_ROLES.has(r.role) && STATE_BUTTON_RE.test(r.text)) || (CONTROL_ROLES.has(r.role) && /\[(?:on|off)\]\s*$/.test(r.text));
+/** R178: the layer's name in its state row (\"Live Flights: ON\" -> \"Live Flights\"). */
+const layerName = (r: Row): string => r.text.replace(/\s*\[(?:on|off)\]\s*$/, "").split(/:|\s[·•|]\s/)[0] ?? "";
+
+/**
+ * R178: the state rows of the layer a turn-on/off step is about, found by what the layer shows (aircraft = flights = planes) and not only by the
+ * step's exact words: Changi run v1.0.17 step 3 \"Turn the live aircraft layer on\" (done-when \"live aircraft are showing on the map around the
+ * airport\") was refused three times while the page read button \"Live Flights: ON\" (then FALLBACK), because only the word \"live\" was shared.
+ * A row needs one word for the kind of thing it shows in common with the step (\"live\" alone never: \"Live Vessels\" is not the aircraft layer);
+ * the best-matching rows win.
+ */
+function layerRows(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, rows: Row[]): { rows: Row[]; subject: string[] } {
+  const stepWords = new Set(words(`${step.instruction} ${step.goal} ${step.done_when}`));
+  const kinds = new Set([...stepWords].filter((w) => !LAYER_WEAK.has(w) && !GENERIC.has(w)).map(kindOf));
+  const scored = rows
+    .filter(isLayerState)
+    .map((r) => {
+      const name = words(layerName(r));
+      const strong = name.filter((w) => !LAYER_WEAK.has(w) && !GENERIC.has(w) && kinds.has(kindOf(w))).length;
+      const weak = name.filter((w) => LAYER_WEAK.has(w) && stepWords.has(w)).length;
+      return { r, name, strong, score: strong * 2 + weak };
+    })
+    .filter((x) => x.strong > 0);
+  const best = Math.max(0, ...scored.map((x) => x.score));
+  const top = scored.filter((x) => x.score === best);
+  return { rows: top.map((x) => x.r), subject: [...new Set(top.flatMap((x) => x.name))] };
+}
 
 /** Rows whose words are state, never an action's label (\"Turn Live Flights off\" is a button that turns it off). */
 const STATE_ROLES = new Set(["switch", "checkbox", "radio", "menuitemcheckbox", "menuitemradio", "text", "status", "heading", "listitem", "cell", "row", "option", "tab", "img", "label", "generic", "paragraph"]);
@@ -233,9 +287,19 @@ const staleOn = (s: string): boolean => STALE_RE.test(s) && /\d/.test(s) && !OFF
  * The thing a state step is about, from the most exact words to the loosest: a quoted phrase of the done-when ("Live Flights"), the names in
  * it, the names in the instruction or the goal, else plain words. The page rows that carry all of its words (most of them when it has more than two).
  */
-function subjectRows(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, rows: Row[]): { rows: Row[]; subject: string[] } {
+function subjectRows(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, rows: Row[], layerFirst = true): { rows: Row[]; subject: string[] } {
   const d = wordsOf(step.done_when);
   const quoted = d.exact.filter((x) => x !== "ON" && x !== "OFF" && /[a-z]/.test(x) && !/\d/.test(x));
+  // R178: a turn-on/off step is about its layer's own state row (\"Live Flights: ON\"), whatever words the done-when uses for it; a quoted name
+  // in the done-when still comes first
+  if (layerFirst && wantedState(step)) {
+    const q = quoted.map((w) => w.toLowerCase());
+    const byQuote = q.length > 0 && rows.some((r) => STATE_ROLES.has(r.role) && q.every((w) => r.text.toLowerCase().includes(w)));
+    if (!byQuote) {
+      const layer = layerRows(step, rows);
+      if (layer.rows.length > 0) return layer;
+    }
+  }
   const groups = [quoted, d.names, wordsOf(step.instruction).names, wordsOf(step.goal).names];
   const plain = [...wordsOf(step.instruction).plain, ...wordsOf(step.goal).plain, ...d.plain].filter((w) => !GENERIC.has(w));
   const match = (g: string[], named: boolean): { rows: Row[]; subject: string[] } => {
@@ -276,7 +340,11 @@ function wantedState(step: Pick<StepSpec, "instruction" | "goal" | "done_when">)
 function failureOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, rows: Row[], places: readonly PlaceAt[]): string {
   const bad = rows.find((r) => (r.role === "alert" ? ERROR_ALERT_RE.test(r.text) : ["text", "status", "heading", "paragraph", "dialog"].includes(r.role) && ERROR_RE.test(r.text.trim())));
   if (bad) return `error text on the page: ${clip(bad.line, 80)}`;
-  const { rows: subj, subject } = subjectRows(step, rows);
+  // R178: the layer's own state row, and (as before) the rows the step's words name: an error or an OFF in either is evidence
+  const first = subjectRows(step, rows);
+  const plainSubj = subjectRows(step, rows, false);
+  const subj = [...new Set([...first.rows, ...plainSubj.rows])];
+  const subject = [...new Set([...first.subject, ...plainSubj.subject])];
   // review t99bb8177 (R159 F2/F4): an error anywhere in a state row that carries the step's subject or place ("Live Flights failed to turn on",
   // "Singapore Changi Airport not found"); the anchored form above is kept for rows about something else
   const place = placeOfStep(step, places);
@@ -310,29 +378,50 @@ function failureOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, r
   return "";
 }
 
+/** The subject rows that read the wanted state (and a count line of the page for a turn-on), joined for the chat; "" when none does. */
+function stateShown(subj: Row[], subject: string[], want: "on" | "off", page: readonly string[]): string {
+  const counted = COUNT_RE.test(page.join("\n"));
+  const hit = subj.filter((r) => {
+    const s = stateText(r, subject);
+    // owner rule: FALLBACK is working, whatever words follow it, with or without a count
+    if (want === "on" && FALLBACK_RE.test(s)) return true;
+    // R168: STALE with a count is on too (the data is old, the layer works)
+    if (want === "on" && staleOn(s)) return true;
+    // review t99bb8177: "not enabled" / "failed to turn on" is never evidence that the step worked
+    if (negated(s, want)) return false;
+    if (want === "off") return OFF_RE.test(s);
+    // on / active / enabled; a backup feed (backup, limited) counts as on when it shows a count
+    if (!ON_RE.test(s) || OFF_RE.test(s)) return false;
+    return !/\b(?:backup|limited)\b/i.test(s) || counted || /\d/.test(s);
+  });
+  if (hit.length === 0) return "";
+  const count = want === "on" ? page.find((l) => COUNT_RE.test(l)) : undefined;
+  return [...hit.map((r) => r.line), ...(count && !hit.some((r) => r.line === count) ? [count] : [])].slice(0, 3).join("; ");
+}
+
+/**
+ * R178: a turn-on/off step is done when its layer's own state control reads the wanted state (\"Live Flights: ON\", \"Live Flights: FALLBACK\",
+ * \"Live Flights: 14.4K · STALE\"; owner rule: FALLBACK is working), even when the done-when names it differently (\"live aircraft are showing
+ * on the map\"). The evidence line, else \"\" (not a layer step, no state row of that layer, or the page shows it failed: an explicit OFF, error
+ * text). The runner checks the agent's own \"could not\" (R175 saidNotDone) BEFORE this: a step the agent says it could not do is never confirmed.
+ */
+export function layerStateShown(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, page: readonly string[]): string {
+  const want = wantedState(step);
+  if (!want) return "";
+  const rows = page.map(rowOf);
+  const layer = layerRows(step, rows);
+  if (layer.rows.length === 0) return "";
+  if (failureOf(step, rows, [])) return "";
+  return stateShown(layer.rows, layer.subject, want, page);
+}
+
 /** Page evidence that the step is in the state it was asked for: the lines that show it, else "". */
 function shownOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, rows: Row[], page: string[], places: readonly PlaceAt[], before?: readonly string[]): string {
   const want = wantedState(step);
   if (want) {
     const { rows: subj, subject } = subjectRows(step, rows);
-    const counted = COUNT_RE.test(page.join("\n"));
-    const hit = subj.filter((r) => {
-      const s = stateText(r, subject);
-      // owner rule: FALLBACK is working, whatever words follow it, with or without a count
-      if (want === "on" && FALLBACK_RE.test(s)) return true;
-      // R168: STALE with a count is on too (the data is old, the layer works)
-      if (want === "on" && staleOn(s)) return true;
-      // review t99bb8177: "not enabled" / "failed to turn on" is never evidence that the step worked
-      if (negated(s, want)) return false;
-      if (want === "off") return OFF_RE.test(s);
-      // on / active / enabled; a backup feed (backup, limited) counts as on when it shows a count
-      if (!ON_RE.test(s) || OFF_RE.test(s)) return false;
-      return !/\b(?:backup|limited)\b/i.test(s) || counted || /\d/.test(s);
-    });
-    if (hit.length > 0) {
-      const count = want === "on" ? page.find((l) => COUNT_RE.test(l)) : undefined;
-      return [...hit.map((r) => r.line), ...(count && !hit.some((r) => r.line === count) ? [count] : [])].slice(0, 3).join("; ");
-    }
+    const shown = stateShown(subj, subject, want, page);
+    if (shown) return shown;
   }
   const at = positionsOf(page);
   const place = placeOfStep(step, places);
@@ -421,9 +510,4 @@ export function lenientVerdict(p: {
   const ev = evidencePage(p.step.done_when, p.page, p.typed);
   const shown = shownOf(p.step, ev.map(rowOf), ev, p.places ?? [], p.before);
   return shown ? { accept: true, evidence: shown } : { accept: false, evidence: "" };
-}
-
-/** R178 red step: not built yet (the tests name it). */
-export function layerStateShown(_step: Pick<StepSpec, "instruction" | "goal" | "done_when">, _page: readonly string[]): string {
-  return "";
 }
