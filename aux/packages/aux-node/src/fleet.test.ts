@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { assignPayload } from "../../fleet/src/dispatch/index.ts";
-import { loadFleetConfig, startFleet, type FleetCorePort, type FleetDelivery, type FleetHandle } from "./fleet.ts";
+import { loadFleetConfig, nodePaneAgent, startFleet, type FleetCorePort, type FleetDelivery, type FleetHandle } from "./fleet.ts";
 
 function tmp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "t106-"));
@@ -259,6 +259,20 @@ test("config: [fleet] agent names the minion default agent", () => {
   fs.writeFileSync(path.join(dir, "aux.toml"), '[fleet]\nagent = "ops"\n');
   assert.equal(loadFleetConfig(dir, "minion").agent, "ops");
   assert.equal(loadFleetConfig(undefined, "minion").agent, undefined);
+});
+
+// R150: the agent a node's own hidden pane (a shared skill's test run) is opened for: one that exists on THIS node.
+test("R150: nodePaneAgent: a minion's configured or first agent; 'overlord' only where that agent exists", async () => {
+  const list = (...names: string[]) => async () => names.map((agent) => ({ agent }));
+  assert.equal(await nodePaneAgent({ listAgents: list("coder") }), "coder", "a minion with one agent 'coder'");
+  assert.equal(await nodePaneAgent({ listAgents: list("coder", "ops"), configAgent: "ops" }), "ops", "[fleet] agent wins on a minion");
+  assert.equal(await nodePaneAgent({ listAgents: list("coder", "overlord") }), "overlord", "the overlord node has the agent 'overlord'");
+  assert.equal(await nodePaneAgent({ listAgents: list("coder", "overlord"), configAgent: "ops" }), "overlord");
+  assert.equal(await nodePaneAgent({ listAgents: list() }), undefined, "no agent: nothing to give");
+  const errors: unknown[] = [];
+  assert.equal(await nodePaneAgent({ listAgents: async () => { throw new Error("down"); }, onError: (e) => errors.push(e) }), undefined);
+  assert.equal(errors.length, 1);
+  assert.equal(await nodePaneAgent({ listAgents: async () => { throw new Error("down"); }, configAgent: "ops" }), "ops", "a configured agent needs no list");
 });
 
 test("no core: nothing starts", async () => {
