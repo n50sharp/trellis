@@ -130,7 +130,9 @@ function fakeFeedApp() {
       if (name === "Earthquakes" || ref.includes("e1") || !layerOn) {
         layerOn = true;
         nodes[0] = { ...nodes[0]!, pressed: true };
-        fireFetch(FEED, bigBody);
+        // R152: the page's request goes out just after the click returns (as a real page does); before, the owner's per-host card held the first
+        // call until the click was recorded, which this test relied on without saying so
+        setTimeout(() => fireFetch(FEED, bigBody), 5);
         return { ok: true, result: "ok", summary: "Clicked Earthquakes" };
       }
       return { ok: true, result: "ok", summary: "Clicked About" };
