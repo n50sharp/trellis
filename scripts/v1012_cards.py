@@ -134,7 +134,7 @@ CARDS = [
   out="skill inputs (card skillin)."),
  dict(key="skillin", who="t3-agy", pts=3, after=["run2", "explore"],
   title="v1.0.12 app-command skills take the mission's inputs, not the test values; step text and origin line right",
-  owns=[f"{P}/mission/src/learn/source/**", f"{P}/skills/src/**", f"{P}/mission/src/runner/command_step*.ts", LEARN],
+  owns=[f"{P}/mission/src/learn/source/**", f"{P}/skills/src/**", f"{P}/mission/src/plan/command_step*.ts", f"{P}/mission/src/learn/replay*.ts", f"{P}/mission/src/learn/skillfile*.ts", f"{P}/mission/src/learn/tool_way*.ts", LEARN],
   accept=f"{F} --filter @trellis/mission --filter @trellis/skills test && echo accept-ok",
   steps=["Why: the owner saw skills 'not used properly'. Ryzen's skill file C:\\ProgramData\\Trellis\\auxstate\\skills\\learned-god-s-eye-view-"
          "aircraft-in-area\\SKILL.md (copy: /home/ngom/.hermes/cache/scratch/skillfile/aircraft-in-area-SKILL.md) made by 'use source code' "
