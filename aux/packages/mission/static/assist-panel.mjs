@@ -1185,6 +1185,11 @@ export function mountAssist(el, opts = {}) {
   /** The message text right after the owner's click (the next poll brings the server's own wording). */
   function decidedText(msg, state) {
     if (msg.approval?.late) return msg.text;
+    // R148(b): an approved plan keeps every step in the chat, marked with the time it was approved (the server's text says the same)
+    if (msg.approval?.kind === "plan" && state === "approved" && msg.approval.summary) {
+      const t = clock(msg.approval.decided_at);
+      return `Approved${t ? ` at ${t}` : ""}. Running now.\n\n${String(msg.approval.summary).replace(/\s*\.+\s*$/, "")}`;
+    }
     return orderText(state, msg.approval?.summary || msg.approval?.label || "this", msg.approval?.stopped === true);
   }
 

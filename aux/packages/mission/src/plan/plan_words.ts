@@ -1,0 +1,125 @@
+// R147 (Cheng 7 Dec: "i want to know the steps from the planning in details and the skills to use to execute the plan."): a mission's plan
+// in the owner's words, every step in full: its number and words, the machine (by name) and app, the skill or app command it uses with
+// every input (or plainly that no skill is used, and why), what "done" means, and for a watch how often and how long. No JSON, no ids.
+// Used by the plan approval card in Agent Chat (assist/approvals.ts) and the mission chat line once the plan starts (plan/fanout.ts).
+// Nothing here names an app.
+
+import { isCleanupStep } from "./cleanup.ts";
+import { chatOnlyStep } from "../runner/steps.ts";
+
+export interface PlanWordsStep {
+  step_no: number;
+  instruction: string;
+  assignee: string;
+  app_id?: string | null;
+  app_origin?: string | null;
+  app?: { name?: string | null; origin?: string | null; app_id?: string | null } | string | null;
+  goal?: string;
+  done_when?: string;
+  kind?: "once" | "watch";
+  every_s?: number;
+  for_min?: number;
+  way_hint?: "direct" | "agent" | { skill: string; inputs?: Record<string, string> } | string | null;
+}
+
+const COMMAND = "command:";
+
+/** A machine's name as the owner says it: the trellis-m- / trellis-overlord- prefix of its registry name left out. */
+export function shortMachineName(name: string): string {
+  const short = name.replace(/^trellis-(?:m|overlord)-/i, "");
+  return short.length >= 3 ? short : name;
+}
+
+/** The machine a step runs on, by name when known ("effibit01"), else its id; a capability step says what kind of machine. */
+export function machineWords(assignee: string, names?: Record<string, string>): string {
+  if (assignee.startsWith("minion:")) {
+    const id = assignee.slice("minion:".length);
+    return names?.[id] ? shortMachineName(names[id]) : id;
+  }
+  if (assignee.startsWith("capability:")) return `any ${assignee.slice("capability:".length)} machine`;
+  return assignee;
+}
+
+export function appWords(s: PlanWordsStep): string {
+  if (s.app && typeof s.app === "object" && s.app.name) return s.app.name;
+  if (typeof s.app === "string" && s.app) return s.app;
+  return s.app_origin || s.app_id || "";
+}
+
+/** The step's way as an object, a skill written as a JSON string read too (R143). */
+function hintOf(s: PlanWordsStep): { skill: string; inputs: Record<string, string> } | "direct" | "agent" | undefined {
+  let h: unknown = s.way_hint;
+  if (typeof h === "string" && h.trim().startsWith("{")) {
+    try {
+      h = JSON.parse(h.trim());
+    } catch {
+      /* left as words */
+    }
+  }
+  if (h && typeof h === "object" && typeof (h as { skill?: unknown }).skill === "string" && (h as { skill: string }).skill.trim()) {
+    const raw = (h as { inputs?: unknown }).inputs;
+    const inputs: Record<string, string> = {};
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") inputs[k] = String(v);
+    }
+    return { skill: (h as { skill: string }).skill.trim(), inputs };
+  }
+  if (typeof h === "string" && /^\s*direct\s*$/i.test(h)) return "direct";
+  if (typeof h === "string" && /^\s*agent\s*$/i.test(h)) return "agent";
+  return undefined;
+}
+
+/** One input in plain words: "place: Changi", "area lat: 1.35", "callsign: the callsign an earlier step found", "choose by \"lowest altitude_m\"". */
+function inputWords(key: string, value: string): string {
+  const v = value.trim();
+  if (key === "pick") return `choose by "${v}"`;
+  const name = key.replace(/[._]/g, " ");
+  if (v.startsWith("@")) return `${name}: the ${v.slice(1).replace(/_/g, " ")} an earlier step found`;
+  return `${name}: ${v}`;
+}
+
+/** R147: the line that says how the step is done: the skill or app command with every input, or that no skill is used and why. */
+export function wayLine(s: PlanWordsStep): string {
+  if (isCleanupStep(s.instruction)) return "No skill: the clean-up closes the apps this mission opened by itself.";
+  const h = hintOf(s);
+  if (h && typeof h === "object") {
+    const command = h.skill.startsWith(COMMAND);
+    const name = command ? h.skill.slice(COMMAND.length).trim() : h.skill;
+    const inputs = Object.entries(h.inputs).filter(([, v]) => v.trim() !== "");
+    const with_ = inputs.length ? ` with ${inputs.map(([k, v]) => inputWords(k, v)).join(", ")}` : " (it needs no inputs)";
+    const each = s.kind === "watch" ? ", run again at every check" : "";
+    return command
+      ? `App command: "${name}" (the app answers by itself, no clicks)${with_}${each}.`
+      : `Skill: "${name}"${with_}${each}.`;
+  }
+  const spec = { instruction: s.instruction, goal: s.goal ?? s.instruction, done_when: s.done_when ?? s.instruction, kind: s.kind ?? "once" };
+  if (chatOnlyStep(spec)) return "No skill: the machine writes this in the chat itself.";
+  const may = /\bmay use\s*:\s*([^.]+)/i.exec(s.instruction)?.[1]?.trim();
+  if (h === "direct") return "No skill: the agent works the page itself, the app's own direct way (no learned skill is needed for it).";
+  return `No skill: the agent works the page itself, because no tested skill of this app does this step yet${may ? ` (it may use ${may})` : ""}.`;
+}
+
+/** R147: one step in full, as lines: "1. <words>", then the machine and app, the skill or app command, done when, and a watch's timing. */
+export function planStepLines(s: PlanWordsStep, n: number, names?: Record<string, string>): string[] {
+  const app = appWords(s);
+  const lines = [`${s.step_no || n}. ${s.instruction.trim()}`, `   Machine: ${machineWords(s.assignee, names)}${app ? `, in ${app}` : ""}`, `   ${wayLine(s)}`];
+  const goal = s.goal?.trim();
+  if (goal && goal !== s.instruction.trim()) lines.push(`   Goal: ${goal}`);
+  lines.push(`   Done when: ${(s.done_when || s.goal || s.instruction).trim()}`);
+  if (s.kind === "watch") lines.push(`   Repeats: checks every ${s.every_s ?? 30} s for ${typeof s.for_min === "number" ? `${s.for_min} min` : "the time the mission says"}`);
+  return lines;
+}
+
+/** R147: the whole plan: a head line, then every step in full (a blank line between steps). */
+export function formatPlanDetail(p: { title?: string; mission_id: string; steps: PlanWordsStep[]; machines?: Record<string, string> }): string {
+  const head = `Plan for ${p.title ? p.title.trim().slice(0, 80) : p.mission_id} (${p.steps.length} step${p.steps.length === 1 ? "" : "s"}):`;
+  const steps = [...p.steps].sort((a, b) => a.step_no - b.step_no).map((s, i) => planStepLines(s, i + 1, p.machines).join("\n"));
+  return [head, ...steps].join("\n\n");
+}
+
+/** "08:15": the hour and minute of a time on this machine's clock; "" for no time. */
+export function clockWords(at: string | Date | undefined): string {
+  const d = at instanceof Date ? at : at ? new Date(at) : undefined;
+  if (!d || Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}

@@ -12,7 +12,7 @@
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { asCleanupStep, isCleanupStep } from "./cleanup.ts";
 import { appOpenStep, chatOnlyStep } from "../runner/steps.ts";
-import { commandHint, commandOf, type StepCommand } from "./command_step.ts";
+import { commandHint, commandOf, hintValue, type StepCommand } from "./command_step.ts";
 import { appFor, missionPlan, originOf, type AppAbilities, type AppRecord, type AppSkill, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
 
 /**
@@ -74,6 +74,8 @@ export interface PlanTurnDeps extends PlanToolDeps {
   /** D32: posts a line into the mission's chat history (shared by all screens); falls back to missions.say. */
   say?: (mission_id: string, text: string) => Promise<unknown>;
   onPlanGap?: (mission_id: string, gap: { step?: number; need: string }) => unknown;
+  /** R143: where a failed plan's reason is logged (default: one JSON line on stderr, the aux log). */
+  log?: (entry: Record<string, unknown>) => void;
 }
 
 export type PlanOutcome =
@@ -81,11 +83,18 @@ export type PlanOutcome =
   /** The plan failed; the mission is still draft. `reason` is the technical cause, `said` the plain line the owner got. */
   | { state: "draft"; reason: string; said: string };
 
-/** The answer shape; the first four fields are the old plan, the rest is R112a (all optional on read). */
+/**
+ * The answer shape; the first four fields are the old plan, the rest is R112a (all optional on read). R143: way_hint is shown as a JSON
+ * object, never inside quotes: shown quoted, the planner wrote every skill as a string and the plan was refused.
+ */
 const PLAN_SHAPE =
   '{"steps":[{"instruction":"...","goal":"<plain words>","done_when":"<what the page must show>","kind":"once|watch","every_s":30,"for_min":10,' +
-  '"way_hint":"direct|agent|{\\"skill\\":\\"<working skill>\\",\\"inputs\\":{\\"<blank>\\":\\"<value>\\"}}",' +
+  '"way_hint":{"skill":"<working skill, or command:<name>>","inputs":{"<blank>":"<value>"}},' +
   '"assignee":"minion:<id>|capability:<c>","app_origin":"<allowed app>","criterion_refs":[1]}]}';
+
+/** R143: how way_hint is written, said right under the answer shape. */
+const WAY_HINT_FORM =
+  'way_hint is a JSON object {"skill":...,"inputs":{...}} written as an object, never as a quoted string; only when no listed skill fits it is the word "agent".';
 
 const goalLine = (s: string): string => s.replace(/\s+/g, " ").trim().slice(0, 300);
 
@@ -184,6 +193,13 @@ function pinLines(ctx: PlanContext): string[] {
   ];
 }
 
+/** R144: the other names a machine answers to (its short name, its host name), so the planner links "effibit01" to trellis-m-effibit01. */
+function alsoCalled(n: MinionInfo): string {
+  const own = new Set([n.node_id.toLowerCase(), (n.name ?? "").toLowerCase()]);
+  const other = machineNames(n).filter((x) => !own.has(x));
+  return other.length ? ` also called ${other.join(", ")}` : "";
+}
+
 export function planningPrompt(ctx: PlanContext): string {
   const m = ctx.mission;
   const lines = [
@@ -206,7 +222,7 @@ export function planningPrompt(ctx: PlanContext): string {
     ...(ctx.minions.length
       ? ctx.minions.map(
           (n) =>
-            `  minion:${n.node_id}${n.name ? ` name=${n.name}` : ""} capabilities=[${n.capabilities.join(", ")}] pane_apps=[${n.pane_apps.join(", ")}]`,
+            `  minion:${n.node_id}${n.name ? ` name=${n.name}` : ""} capabilities=[${n.capabilities.join(", ")}] pane_apps=[${n.pane_apps.join(", ")}]${alsoCalled(n)}`,
         )
       : ["  (none online; assign by capability:<c>)"]),
     ...pinLines(ctx),
@@ -228,6 +244,7 @@ export function planningPrompt(ctx: PlanContext): string {
     "",
     "Answer with JSON only, no prose:",
     PLAN_SHAPE,
+    WAY_HINT_FORM,
     "A desktop app (an app in the list above that is a desktop app, not a web address) goes only to a machine whose capabilities include desktop; a web app step may use the tab the owner attached on that machine, which the machine decides when it runs.",
     "At least one step. A step no minion can do yet is still planned, assigned by the capability it needs.",
     "If the objective or sub-objectives name an online machine (by name), assign those steps to that machine (minion:<id>).",
@@ -238,11 +255,15 @@ export function planningPrompt(ctx: PlanContext): string {
   return lines.join("\n");
 }
 
-export function repairPrompt(error: string, previous: string): string {
+export function repairPrompt(error: string, previous: string, ctx?: PlanContext): string {
   return [
     `Your plan was refused: ${error}`,
     "Answer again with the corrected plan as ONE JSON object only: no prose before or after it, no code fence, no tool calls. Same format:",
     PLAN_SHAPE,
+    WAY_HINT_FORM,
+    // R143: a repair once answered every step with "direct": the skills and machines are kept, only what was refused changes
+    "Fix only what was refused. Keep every step's skill or command and its inputs, and keep every step on the machine it had.",
+    ...(ctx ? pinLines(ctx) : []),
     "",
     "Your previous answer was:",
     previous.slice(0, 4000),
@@ -321,7 +342,8 @@ function parseStepExtras(s: Record<string, unknown>, n: number, ctx: PlanContext
     out.every_s = every;
     out.for_min = s.for_min;
   }
-  const hint = s.way_hint;
+  // R143: a skill written as a JSON string is the skill it holds
+  const hint = hintValue(s.way_hint);
   const known = (ctx.app_abilities ?? []).filter((a) => a.app === app_origin || appFor([app_origin], a.app) !== undefined);
   const command = commandStep(hint, known.flatMap((a) => a.skills), known.length > 0, out.kind === "watch");
   if (typeof command === "string") return `step ${n}: ${command}`;
@@ -555,6 +577,34 @@ export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; step
   return { ok: true, steps };
 }
 
+/**
+ * R143: after a refused first answer the repair turn once answered every step with "direct" (8 of 8 skills lost, Ryzen 7 Dec 01:07).
+ * A repaired step with no skill ("direct", "agent" or none) keeps the skill or command the first answer gave the same step (the same
+ * instruction, else the same place when both plans have as many steps), when that skill passes the same checks as any plan step.
+ */
+export function keepFirstSkills(steps: PlanStep[], firstText: string, ctx: PlanContext): PlanStep[] {
+  let raw: unknown[];
+  try {
+    const v = (extractJson(firstText) as { steps?: unknown })?.steps;
+    raw = Array.isArray(v) ? v : [];
+  } catch {
+    return steps;
+  }
+  if (raw.length === 0) return steps;
+  const norm = (t: unknown): string => (typeof t === "string" ? t.replace(/\s+/g, " ").trim().toLowerCase() : "");
+  const rows = raw.map((r) => (r && typeof r === "object" ? (r as Record<string, unknown>) : {}));
+  return steps.map((step, i) => {
+    if ((step.way_hint && typeof step.way_hint === "object") || isCleanupStep(step.instruction)) return step;
+    const same = rows.find((r) => norm(r.instruction) === norm(step.instruction)) ?? (rows.length === steps.length ? rows[i] : undefined);
+    const hint = hintValue(same?.way_hint);
+    if (!hint || typeof hint !== "object") return step;
+    const fields: Record<string, unknown> = { ...step, way_hint: hint };
+    const extra = parseStepExtras(fields, step.step_no, ctx, step.app_origin);
+    if (typeof extra === "string" || !extra.way_hint || typeof extra.way_hint !== "object") return step;
+    return { ...step, way_hint: extra.way_hint };
+  });
+}
+
 /** R113l: the marker that makes a desktop refusal readable as the owner's one plain line (plainPlanFailure). */
 const NO_DESKTOP = "no desktop: ";
 
@@ -578,10 +628,31 @@ export function desktopRefusal(app: AppRecord | undefined, assignee: string, ctx
   return null;
 }
 
-/** True when `want` (a machine name or node id, any letter case) is this minion. */
+/** The Kheira tailnet prefixes of a machine's registry name ("trellis-m-effibit01" is the owner's "effibit01"). */
+const NODE_PREFIX = /^trellis-(?:m|overlord)-/i;
+
+/**
+ * R144: every name a machine answers to, lower case: its node id, its name and other names (registry, host, Windows host name), and
+ * each of those without the trellis-m- / trellis-overlord- prefix. A short name under 3 letters is left out (it would match anything).
+ */
+export function machineNames(n: MinionInfo): string[] {
+  const out = new Set<string>([n.node_id.toLowerCase()]);
+  for (const raw of [n.name, ...(n.aliases ?? [])]) {
+    const full = (raw ?? "").trim().toLowerCase();
+    if (!full) continue;
+    out.add(full);
+    const short = full.replace(NODE_PREFIX, "");
+    if (short.length >= 3) out.add(short);
+  }
+  return [...out];
+}
+
+/** True when `want` (a machine's name, short name, host name or node id, any letter case) is this minion. */
 function isMachine(n: MinionInfo, want: string): boolean {
   const w = want.trim().toLowerCase();
-  return w !== "" && (n.node_id.toLowerCase() === w || (n.name ?? "").toLowerCase() === w);
+  if (w === "") return false;
+  const names = machineNames(n);
+  return names.includes(w) || names.includes(w.replace(NODE_PREFIX, ""));
 }
 
 /** R113m: the online machines among the ones the owner picked for the mission, in the order the owner picked them. */
@@ -628,16 +699,22 @@ export function applyPinnedMachines(
   return { steps: out, gaps };
 }
 
-/** R48: online minions whose plain name appears in the objective or sub-objectives. */
+/**
+ * R48: online minions whose plain name appears in the objective or sub-objectives. R144: any name the machine answers to counts, its
+ * short name too ("Run it on effibit01" names trellis-m-effibit01); never its node id, which the owner does not write.
+ */
 export function namedOnlineMinions(ctx: PlanContext): MinionInfo[] {
   const texts = [ctx.mission.objective, ...(ctx.mission.sub_objectives ?? [])].filter(Boolean);
   if (texts.length === 0) return [];
-  return ctx.minions.filter((m) => {
-    if (!m.name) return false;
-    const escaped = m.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp(`(?<![a-zA-Z0-9_-])${escaped}(?![a-zA-Z0-9_-])`, "i");
-    return texts.some((t) => re.test(t));
-  });
+  return ctx.minions.filter((m) =>
+    machineNames(m)
+      .filter((nm) => nm !== m.node_id.toLowerCase())
+      .some((nm) => {
+        const escaped = nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const re = new RegExp(`(?<![a-zA-Z0-9_-])${escaped}(?![a-zA-Z0-9_-])`, "i");
+        return texts.some((t) => re.test(t));
+      }),
+  );
 }
 
 function lackReason(target: MinionInfo, step: PlanStep, ctx: PlanContext): string | null {
@@ -716,6 +793,28 @@ async function turn(deps: PlanTurnDeps, req: TurnRequest): Promise<{ reply?: Tur
   }
 }
 
+/** R143: what was wrong with one step, in the owner's words (no field names); the step number is said before it. */
+function stepProblem(detail: string): string {
+  const name = (s: string): string => `"${s.replace(/\.\s+/g, " ").trim().slice(0, 40)}"`;
+  const skill = /^way_hint skill "(.+?)" is not a working skill/.exec(detail);
+  if (skill) return `names the skill ${name(skill[1]!)}, which this app has not learned`;
+  const cmd = /^way_hint command "(.+?)" is not a command/.exec(detail);
+  if (cmd) return `names the app command ${name(cmd[1]!)}, which this app does not have`;
+  const changes = /^a watch only repeats a command that reads, and "(.+?)" changes/.exec(detail);
+  if (changes) return `watches with ${name(changes[1]!)}, which changes something in the app`;
+  if (/^way_hint inputs must be text/.test(detail)) return "gives its skill's inputs in a form I cannot read";
+  if (/^way_hint must be/.test(detail)) return "names its skill in a form I cannot read";
+  if (/^instruction is required/.test(detail)) return "says nothing to do";
+  if (/^assignee must be/.test(detail)) return "does not say which machine does it";
+  if (/^criterion_refs/.test(detail)) return "points at the success criteria in a way I cannot read";
+  if (/^goal must be text/.test(detail)) return "gives its goal in a form I cannot read";
+  if (/^done_when must be text/.test(detail)) return "gives its done check in a form I cannot read";
+  if (/^kind must be/.test(detail)) return "is neither a one-time step nor a watch";
+  if (/needs for_min/.test(detail)) return "is a watch that does not say how long to watch";
+  if (/^(every_s|for_min) must be/.test(detail)) return "gives a watch time I cannot use";
+  return "was not usable";
+}
+
 /** The plan failure for the owner: the outcome first in one short plain line, no ids or codes (R69: the same rule as PLAIN_REPLY in chat/plain_reply.ts, which the planning prompt hands the planner for its owner-facing text). */
 export function plainPlanFailure(reason: string): string {
   const app = /step (\d+): app_origin (\S+) is not one of the mission's apps/.exec(reason);
@@ -747,6 +846,9 @@ export function plainPlanFailure(reason: string): string {
   // The planner's answer was not JSON: the detail ("no JSON object in the answer") is plain words, so it stays.
   const bad = /^plan_invalid:\s*(invalid JSON: [^\n]{1,60})$/.exec(reason);
   if (bad) return `I could not plan this mission: ${bad[1]}.`;
+  // R143: name the step and what was wrong with it, in plain words (the owner only ever saw "one of the steps was not usable")
+  const step = /step (\d+): (.+)$/.exec(reason);
+  if (step) return `I could not plan this mission: step ${step[1]} ${stepProblem(step[2]!)}.`;
   // Anything else (a step with no instruction, a bad assignee, bad criterion refs...) would show ids or field names: say it plainly.
   return "I could not plan this mission: one of the steps was not usable.";
 }
@@ -763,12 +865,25 @@ export function addressesIn(...texts: Array<string | null | undefined>): string[
   return out;
 }
 
-/** D28: the plan failed. The mission stays draft; the reason goes on the mission and into its chat. */
+/** R143: one structured JSON line on stderr (the aux log), as aux-node's writeLogLine writes it. */
+function logLine(entry: Record<string, unknown>): void {
+  try {
+    process.stderr.write(`${JSON.stringify({ ts: new Date().toISOString(), ...entry })}\n`);
+  } catch {
+    /* a log line never breaks planning */
+  }
+}
+
+/**
+ * D28: the plan failed. The mission stays draft; the reason goes on the mission and into its chat. R143: the technical reason is kept
+ * too (the mission_updated event's plan_reason, and one aux log line), so a refused plan can be read back later; the owner reads `said`.
+ */
 async function fail(deps: PlanTurnDeps, mission_id: string, reason: string): Promise<PlanOutcome> {
   const said = plainPlanFailure(reason);
+  (deps.log ?? logLine)({ level: "warn", msg: "mission plan failed", mission_id, reason: reason.slice(0, 2000), said });
   const problems: unknown[] = [];
   try {
-    await deps.missions.record("mission_updated", { mission_id, plan_error: said, by: "overlord" });
+    await deps.missions.record("mission_updated", { mission_id, plan_error: said, plan_reason: reason.slice(0, 2000), by: "overlord" });
   } catch (e) {
     problems.push(e);
   }
@@ -801,6 +916,8 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
   let error = "";
   // R140: a valid first plan that is not detailed enough gets the one repair turn; it is still used when that repair answer is unusable
   let first: { steps: PlanStep[]; text: string } | undefined;
+  // R143: the first answer when it was refused: a repaired step that lost its skill gets it back from there
+  let refused: string | undefined;
   for (let attempt = 1; attempt <= 2; attempt++) {
     let r: { reply?: TurnReply; error?: unknown };
     try {
@@ -818,7 +935,7 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
       if (thin) {
         first = { steps: parsed.steps, text };
         error = `plan_detail: ${thin}`;
-        prompt = repairPrompt(`it is not detailed enough: ${thin}`, text);
+        prompt = repairPrompt(`it is not detailed enough: ${thin}`, text, ctx);
         continue;
       }
     }
@@ -828,7 +945,9 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
       planText = first.text;
     }
     if (parsed.ok) {
-      const adjusted = applyNamedMachine(parsed.steps, ctx);
+      const steps = refused && planText === text ? keepFirstSkills(parsed.steps, refused, ctx) : parsed.steps;
+      // R113m / R144: the machines the owner picked win after a repair turn too
+      const adjusted = applyNamedMachine(steps, ctx);
       const revision = ctx.mission.plan_revision + 1;
       await deps.missions.record("mission_planned", {
         mission_id,
@@ -848,7 +967,8 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
       return { state: "planned", revision, steps: adjusted.steps };
     }
     error = parsed.error;
-    prompt = repairPrompt(error, text);
+    if (attempt === 1) refused = text;
+    prompt = repairPrompt(error, text, ctx);
   }
   return fail(deps, mission_id, `plan_invalid: ${error}`);
 }

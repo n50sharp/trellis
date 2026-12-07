@@ -37,6 +37,8 @@ export interface MissionFields {
   sub_objectives?: string[];
   roles?: MissionRole[];
   systems?: string[];
+  /** R113m / R144: the machines the owner picked for the mission (name, short name or node id). */
+  machines?: string[];
 }
 
 export interface MissionRole {
