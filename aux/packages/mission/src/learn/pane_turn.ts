@@ -48,3 +48,29 @@ export function aroundOnPane<T>(paneId: string, keeper: AroundKeeper, hold: () =
     }
   });
 }
+
+/**
+ * F4 (review): a turn is not held for ever. `run` gets a signal that aborts when `ms` is up; the turn then ends with `onExpiry()` and a later
+ * answer of `run` is dropped (it settles nothing, so it cannot overwrite a newer result). `run` stops its own work when it sees the signal.
+ */
+export function withinBound<T>(ms: number, run: (gone: AbortSignal) => Promise<T>, onExpiry: () => T): Promise<T> {
+  const gone = new AbortController();
+  return new Promise<T>((resolve, reject) => {
+    let over = false;
+    const timer = setTimeout(() => {
+      over = true;
+      gone.abort();
+      resolve(onExpiry());
+    }, Math.max(1, ms));
+    run(gone.signal).then(
+      (v) => {
+        clearTimeout(timer);
+        if (!over) resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        if (!over) reject(e);
+      },
+    );
+  });
+}
