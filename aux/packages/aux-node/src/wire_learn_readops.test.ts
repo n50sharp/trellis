@@ -17,6 +17,7 @@ import { createLearnWiring, nodeExploreSession, type LearnPaneController } from 
 import { startServices } from "./wire_services.ts";
 import { createAuxTurns } from "./wire_turns.ts";
 
+setHostResolver(async () => ["93.184.216.34"]); // no real DNS in tests: every outside feed name points to a public address
 const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const APP = "https://map.example.test";
 const FEED = "https://quakes-feed.org/quakes.json";
@@ -33,7 +34,7 @@ function bigQuakesPayload(): string {
   return body;
 }
 
-function fakeFeedApp(o: { manualFeed?: boolean } = {}) {
+function fakeFeedApp() {
   const scope = { paneId: "p1", leaseId: "l1", frameId: "main", documentGeneration: 1 };
   const store = new RefStore();
   const nodes: SnapshotElementInput[] = [
@@ -130,9 +131,7 @@ function fakeFeedApp(o: { manualFeed?: boolean } = {}) {
       if (name === "Earthquakes" || ref.includes("e1") || !layerOn) {
         layerOn = true;
         nodes[0] = { ...nodes[0]!, pressed: true };
-        // R152: with manualFeed the test sends the feed request itself once the click is recorded (as a real page's request arrives after it);
-        // before, the owner's per-host card held the first call until then, which these tests relied on without saying so
-        if (!o.manualFeed) fireFetch(FEED, bigBody);
+        fireFetch(FEED, bigBody);
         return { ok: true, result: "ok", summary: "Clicked Earthquakes" };
       }
       return { ok: true, result: "ok", summary: "Clicked About" };
@@ -149,7 +148,7 @@ function fakeFeedApp(o: { manualFeed?: boolean } = {}) {
 
 test("R117: exploring a fake app whose layer polls a big outside feed keeps one trimmed read op linked to the layer switch, with no per-host card (R152)", async () => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "learn-r117-"));
-  const app = fakeFeedApp({ manualFeed: true });
+  const app = fakeFeedApp();
   const approvals = createRunApprovals();
   const hostPrompts: string[] = [];
   const egressFetch: OpFetch = async (url) => {
@@ -200,8 +199,6 @@ test("R117: exploring a fake app whose layer polls a big outside feed keeps one 
     const r1 = await app.ctl.get("p1")!.actor.act({ kind: "click", ref: quakeRef });
     assert.equal(r1.ok, true, `act failed: ${r1.summary}`);
     // R152: the one explore card covers the public data the app itself loads: no card for the outside feed host
-    await tick(20);
-    app.firePoll();
     await tick(40);
     assert.equal(approvals.pending().find((p) => p.what.includes("quakes-feed.org")), undefined, "no card for quakes-feed.org");
 
@@ -277,7 +274,7 @@ test("R117: startServices with nodeLearnedOps egressFetch + proposeChange saves 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "learn-r117-svc-"));
   const stateDir = path.join(dir, "state");
   const FEED2 = "https://alerts-feed.org/alerts.json";
-  const app = fakeFeedApp({ manualFeed: true });
+  const app = fakeFeedApp();
   nodeRunApprovals.setMissionMode("m-r117-svc", "advisor");
   const proposals: Array<{ name: string; files: Array<{ path: string; content: string }> }> = [];
   const egressFetch: OpFetch = async (url) => {
@@ -329,8 +326,6 @@ test("R117: startServices with nodeLearnedOps egressFetch + proposeChange saves 
     const snap1 = (await app.ctl.get("p1")!.actor.driver.snapshot()) as { refs: Array<{ ref: string; name: string }> };
     const quakeRef = snap1.refs.find((r) => r.name === "Earthquakes")!.ref;
     await app.ctl.get("p1")!.actor.act({ kind: "click", ref: quakeRef });
-    await tick(20);
-    app.firePoll();
     await tick(40); // R152: the outside feed host asks no card of its own
     assert.equal(nodeRunApprovals.pending().find((p) => p.what.includes("quakes-feed.org")), undefined);
     const end1 = await port.finish(st1.session_id);

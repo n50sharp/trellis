@@ -9,10 +9,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { setHostResolver } from "./explore_hosts.ts";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { RefStore, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 import { createLearnWiring, exploreApprovalText, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
 
+// no real DNS in tests: the .test names point to a public address, 192.168.* is an address itself
+setHostResolver(async (h) => (h.endsWith(".test") ? ["93.184.216.34"] : undefined));
 const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const APP = "https://orders.example.test";
 const BODY = JSON.stringify({ items: [{ id: "a", name: "Oslo" }, { id: "b", name: "Lima" }] });
