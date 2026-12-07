@@ -64,7 +64,7 @@ test("R154: the agent's page step starts only after the cover check closed a dia
 test("R154: a dialog that stays is told to the agent with the reason (and in the chat); the step still runs", async () => {
   const note = 'A dialog ("Choose your mode") is open over the page and I did not close it: none of its controls only closes it ("NEXT"). If it is in your way, deal with it the way the app allows.';
   const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...PAGE], uncover: async () => ({ cleared: [], note }) } });
-  await r.assign([liveStep()]);
+  await r.assign([liveStep({ done_shows: LEARNED })]);
   await r.runner.idle();
   assert.equal(r.turns.length, 1);
   assert.ok(r.turns[0]!.text.includes('A dialog ("Choose your mode") is open over the page and I did not close it'), r.turns[0]!.text);
