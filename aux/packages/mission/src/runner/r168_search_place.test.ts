@@ -67,7 +67,9 @@ test("R168a: placeEvidence: near, far, and moved-since-before when no coordinate
   assert.equal(placeEvidence(step, DROPDOWN, places), "");
   assert.equal(placeEvidence(step, DROPDOWN, [], DROPDOWN), "", "unmoved");
   assert.match(placeEvidence(step, AT_CHANGI, [], DROPDOWN), /the map shows a position/);
-  assert.equal(placeEvidence(step, ["option \"Go to X\""], []), "", "no readout: nothing proven");
+  const drop = ['combobox "Search places: Singapore Changi Airport"', 'option "Go to Singapore Changi Airport PLACE OR COORDINATES"'];
+  assert.equal(placeEvidence(step, drop, []), "", "the box and its dropdown prove nothing");
+  assert.match(placeEvidence(step, ['text "Singapore Changi Airport"'], []), /Changi/, "a readout row with the name, no coordinates on the page");
   assert.equal(isPlaceStep(step), true);
   assert.equal(isPlaceStep({ instruction: "Turn the Live Flights layer on", goal: "", done_when: "Live Flights shows ON" }), false);
 });

@@ -100,7 +100,7 @@ const resultOf = (r: Rig): { step_results: Array<Record<string, unknown>>; summa
 test("a once step uses its skill (with its inputs) and confirms; the agent is not asked", async () => {
   const r = rig({
     skill: async () => {
-      r.page.lines = ['textbox "Place readout: Changi Airport"'];
+      r.page.lines = ['text "Place readout: Changi Airport"'];
       return { status: "done", message: "Done." };
     },
   });
@@ -122,7 +122,7 @@ test("a failing skill falls back to the agent on the page, and the agent's finis
   const r = rig({
     skill: async () => ({ status: "needs_agent", message: "A step could not be matched." }),
     agent: (_req, page) => {
-      page.lines = ['textbox "Place readout: Changi Airport"'];
+      page.lines = ['text "Place readout: Changi Airport"'];
     },
   });
   await r.assign({ instruction: "do the steps", steps_meta: [goStep] });
@@ -188,7 +188,7 @@ test("Retry tries the same step again", async () => {
   const r = rig({
     agent: (_req, page) => {
       tries++;
-      if (tries === 3) page.lines = ['textbox "Place readout: Changi Airport"'];
+      if (tries === 3) page.lines = ['text "Place readout: Changi Airport"'];
     },
   });
   await r.assign({ instruction: "do the steps", steps_meta: [{ ...goStep, way_hint: "agent" }] });

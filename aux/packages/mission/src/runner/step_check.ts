@@ -263,7 +263,11 @@ export function isPlaceStep(step: Pick<StepSpec, "instruction" | "goal" | "done_
  */
 export function placeEvidence(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, page: string[], places: readonly PlaceAt[], before?: readonly string[]): string {
   const at = positionsOf(page);
-  if (at.length === 0) return "";
+  if (at.length === 0) {
+    // no coordinates on the page: the place's name in a readout row (text, heading, status), never in a box, option or list of suggestions
+    const readout = page.filter((l) => ["text", "heading", "status", "paragraph", "generic", "label"].includes(rowOf(l).role));
+    return placeShown(step.done_when, readout) ? clip(readout.find((l) => placeShown(step.done_when, [l])) ?? "the page shows the place", 140) : "";
+  }
   const place = placeOfStep(step, places);
   if (place) {
     const near = at.find((p) => Math.abs(p.lat - place.lat) <= NEAR && Math.abs(p.lon - place.lon) <= NEAR);
