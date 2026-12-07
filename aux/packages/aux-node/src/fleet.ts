@@ -123,6 +123,35 @@ export function loadFleetConfig(configDir: string | undefined, role: string): Fl
   return cfg;
 }
 
+/** The node's default agent: `[fleet] agent` in aux.toml, else the first local agent (what a task.assign for a named minion runs on). */
+export async function nodeDefaultAgent(o: { listAgents: () => Promise<Array<{ agent: string }>>; configAgent?: string; onError?: (err: unknown) => void }): Promise<string | undefined> {
+  if (o.configAgent) return o.configAgent;
+  try {
+    return (await o.listAgents())[0]?.agent;
+  } catch (err) {
+    o.onError?.(err);
+    return undefined;
+  }
+}
+
+/**
+ * R150: the agent a pane that nobody else holds is opened for (a shared skill's hidden test pane). Core opens a pane only for an agent account
+ * that exists on THIS node: the overlord node (Ryzen) has "overlord"; a minion has only its own agents (e.g. "coder"), so it gets its default
+ * agent, never "overlord".
+ */
+export async function nodePaneAgent(o: { listAgents: () => Promise<Array<{ agent: string }>>; configAgent?: string; onError?: (err: unknown) => void }): Promise<string | undefined> {
+  let names: string[];
+  try {
+    names = (await o.listAgents()).map((a) => a.agent); // one look per pane open
+  } catch (err) {
+    if (!o.configAgent) o.onError?.(err);
+    return o.configAgent; // the list is not available: the configured agent, unverified
+  }
+  if (names.includes("overlord")) return "overlord";
+  // a [fleet] agent that is not an account here (stale or mistyped aux.toml) would be refused by core (E_NOT_FOUND): the first agent that exists
+  return o.configAgent && names.includes(o.configAgent) ? o.configAgent : names[0];
+}
+
 const noAgents: AgentsPort = {
   listAgents: async () => [],
   runTurn: async () => {
@@ -417,15 +446,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
   const runner = new TaskRunner({ sender, agents, onError, ...(mr ? { storeResult: mr.storeResult() } : {}) });
   // A task.assign for a named minion carries no agent (send.ts resolveAssignee): it runs on the node's default
   // agent, `[fleet] agent` in aux.toml, else the first local agent.
-  const defaultAgent = async (): Promise<string | undefined> => {
-    if (config.agent) return config.agent;
-    try {
-      return (await agents.listAgents())[0]?.agent;
-    } catch (err) {
-      onError(err);
-      return undefined;
-    }
-  };
+  const defaultAgent = (): Promise<string | undefined> => nodeDefaultAgent({ listAgents: () => agents.listAgents(), onError, ...(config.agent ? { configAgent: config.agent } : {}) });
   const intake = async (payload: unknown): Promise<void> => {
     machineWork.assign(payload); // R86
     let p = payload;

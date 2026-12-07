@@ -486,6 +486,11 @@ export interface LearnWiringOptions {
   probeGraceMs?: number;
   /** How often the wiring looks whether the pane is still open (ms). */
   closePollMs?: number;
+  /**
+   * R150: the agent a hidden skill-test pane is opened for when no pane here is held by one (wire_services: fleet.ts nodePaneAgent, "overlord"
+   * on the overlord node, the minion's own default agent on a minion). Absent or no answer: "overlord", as before.
+   */
+  defaultAgent?: () => Promise<string | undefined>;
   /** R134: how often an arrived skill is looked for (default 2 s; a look does nothing unless something changed). */
   arrivalEveryMs?: number;
   /**
@@ -3131,8 +3136,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     try {
       // v1.0.12 (card t_13f3b8df item 7): core opens a pane only for an agent account that exists (proc validatePane -> findAgent answers
       // E_NOT_FOUND for "kheira-skill-test", so click skills waited forever). The pane goes to an agent already holding a pane here, else
-      // "overlord" (as explore's open() does); the test identity stays in the stamp.
-      const agentId = ctl.list().map((p) => p.agent_id?.trim() ?? "").find((x) => x !== "" && x !== SKILL_TEST_AGENT) ?? "overlord";
+      // (R150) this node's own default agent: a minion has no "overlord" account (only e.g. "coder"), so a hard-coded "overlord" never opened
+      // and every shared click skill stayed 'untested here: app not open'. "overlord" is the last resort. The test identity stays in the stamp.
+      const held = ctl.list().map((p) => p.agent_id?.trim() ?? "").find((x) => x !== "" && x !== SKILL_TEST_AGENT);
+      const agentId = held ?? (await o.defaultAgent?.().catch(() => undefined)) ?? "overlord";
       const opened = (await ctl.open({ agentId, url, stamp: { source: "skill_test", url, title: "skill test", opened_by: SKILL_TEST_AGENT }, trellisOnly: true })) as { pane?: { pane_id?: string } } | undefined;
       paneId = opened?.pane?.pane_id;
     } catch (e) {

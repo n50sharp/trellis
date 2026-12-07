@@ -117,7 +117,10 @@ function fakeExt() {
 
 // ---- this machine ---------------------------------------------------------------------------------------------------
 
-function machine(t: TestContext, o: { gateLint?: string; ext?: ReturnType<typeof fakeExt>; canOpen?: boolean } = {}) {
+function machine(
+  t: TestContext,
+  o: { gateLint?: string; ext?: ReturnType<typeof fakeExt>; canOpen?: boolean; /** the agent accounts this node has (default: overlord and coder) */ agents?: string[]; /** the node's default agent (what wire_services hands in) */ defaultAgent?: () => Promise<string | undefined> } = {},
+) {
   const env = process.env[SHARED_SKILLS_ENV];
   delete process.env[SHARED_SKILLS_ENV];
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "learn-arrival-"));
@@ -130,7 +133,7 @@ function machine(t: TestContext, o: { gateLint?: string; ext?: ReturnType<typeof
   if (o.canOpen) {
     app.ctl.open = async (params) => {
       // like core's validatePane -> findAgent (core/internal/proc/pane.go): a pane for an agent account that does not exist is refused
-      if (!["overlord", "coder"].includes(String(params["agentId"]))) throw Object.assign(new Error(`proc: agent "${String(params["agentId"])}" does not exist`), { code: "E_NOT_FOUND" });
+      if (!(o.agents ?? ["overlord", "coder"]).includes(String(params["agentId"]))) throw Object.assign(new Error(`proc: agent "${String(params["agentId"])}" does not exist`), { code: "E_NOT_FOUND" });
       app.hidden.opened.push(params);
       app.hidden.id = `h${app.hidden.opened.length}`;
       return { pane: { pane_id: app.hidden.id } };
@@ -152,7 +155,7 @@ function machine(t: TestContext, o: { gateLint?: string; ext?: ReturnType<typeof
   });
   setNodeSkillShare(share);
   const approvals = createRunApprovals();
-  const w = createLearnWiring({ controller: app.ctl, browserExt: (o.ext?.service ?? null) as never, downloadWaitMs: 5, stateDir, append, settleMs: 0, approvals, mode: () => "advisor", machine: () => "here", closePollMs: 20, arrivalEveryMs: 20 })!;
+  const w = createLearnWiring({ controller: app.ctl, browserExt: (o.ext?.service ?? null) as never, downloadWaitMs: 5, stateDir, append, settleMs: 0, approvals, mode: () => "advisor", machine: () => "here", closePollMs: 20, arrivalEveryMs: 20, ...(o.defaultAgent ? { defaultAgent: o.defaultAgent } : {}) })!;
   assert.ok(w);
   t.after(() => {
     w.close();
@@ -630,4 +633,76 @@ test("R142: a hidden pane that does not open leaves 'untested here: app not open
   assert.equal(asked, 1);
   assert.deepEqual(m.app.hidden.closed, ["h-dead"], "the pane an unreachable address left open is closed");
   assert.deepEqual(ext.touched, []);
+});
+
+// R150: on a minion the only agent is e.g. "coder" ("overlord" is not an account there): core refuses a pane for an agent that does not exist
+// (E_NOT_FOUND), so the hidden test pane fell back to "overlord", never opened, and every shared click skill stayed 'untested here: app not open'.
+const withTab = async (m: ReturnType<typeof machine>, ext: ReturnType<typeof fakeExt>) => {
+  await m.share.list();
+  m.app.state.open = false; // no Kheira pane of the app is open here
+  ext.state.tabs = [{ pane_id: "x-1", url: `${HERE}/map` }];
+};
+
+test("R150: on a minion whose only agent is 'coder' and with no pane open, an arrived click skill gets its hidden test pane for 'coder' and is tested", async (t) => {
+  const ext = fakeExt();
+  const m = machine(t, { ext, canOpen: true, agents: ["coder"], defaultAgent: async () => "coder" });
+  await withTab(m, ext);
+  const pkg = await clicks("Flights");
+  await m.share.install(pkg, [pkg.content_sha]);
+
+  await until("the evidence of the test run", () => fs.existsSync(m.evidenceFile()));
+  assert.equal(m.data().test?.status, "working", m.data().test?.reason ?? "");
+  assert.deepEqual(m.app.hidden.opened.map((o) => o["agentId"]), ["coder"]);
+  assert.deepEqual(m.app.hidden.closed, ["h1"], "closed right after the run");
+  assert.equal((JSON.parse(fs.readFileSync(m.evidenceFile(), "utf8")) as Record<string, unknown>)["where"], "hidden pane");
+});
+
+test("R150: an arrived skill with clicks and a read command needs a pane, not only the tab: its hidden pane goes to 'coder' too", async (t) => {
+  const ext = fakeExt();
+  const m = machine(t, { ext, canOpen: true, agents: ["coder"], defaultAgent: async () => "coder" });
+  await withTab(m, ext);
+  // a skill with both clicks and a read command: it needs a pane, not only the tab
+  const pkg = await remote(skillData(THERE, [click("Flights")], { tool: { via: "mcp", endpoint: "/mcp", steps: [{ tool: "list_quakes", args: {}, kind: "read" }], fields: ["id"] } }));
+  await m.share.install(pkg, [pkg.content_sha]);
+  await until("the evidence of the test run", () => fs.existsSync(m.evidenceFile()));
+  assert.notEqual(m.data().test?.reason, "untested here: app not open");
+  assert.deepEqual(m.app.hidden.opened.map((o) => o["agentId"]), ["coder"]);
+});
+
+test("R150: an agent that already holds a pane here is still the one the hidden pane goes to", async (t) => {
+  const ext = fakeExt();
+  const m = machine(t, { ext, canOpen: true, agents: ["coder", "ops"], defaultAgent: async () => "coder" });
+  await withTab(m, ext);
+  const list = m.app.ctl.list;
+  m.app.ctl.list = (agent) => [...list(agent), ...(agent ? [] : [{ pane_id: "q9", title: "Other", app: "http://127.0.0.1:49999", agent_id: "ops", source: "mission_task", in_canvas: "none" }])];
+  const pkg = await clicks("Flights");
+  await m.share.install(pkg, [pkg.content_sha]);
+  await until("the evidence of the test run", () => fs.existsSync(m.evidenceFile()));
+  assert.deepEqual(m.app.hidden.opened.map((o) => o["agentId"]), ["ops"]);
+});
+
+test("R150: on the overlord node 'overlord' is still the agent of the hidden test pane", async (t) => {
+  const ext = fakeExt();
+  const m = machine(t, { ext, canOpen: true, agents: ["overlord"], defaultAgent: async () => "overlord" });
+  await withTab(m, ext);
+  const pkg = await clicks("Flights");
+  await m.share.install(pkg, [pkg.content_sha]);
+  await until("the evidence of the test run", () => fs.existsSync(m.evidenceFile()));
+  assert.equal(m.data().test?.status, "working", m.data().test?.reason ?? "");
+  assert.deepEqual(m.app.hidden.opened.map((o) => o["agentId"]), ["overlord"]);
+});
+
+test("R150: a minion that has no default agent to give still tries 'overlord' (as before) and says 'app not open' when core refuses", async (t) => {
+  const ext = fakeExt();
+  const m = machine(t, { ext, canOpen: true, agents: ["coder"], defaultAgent: async () => undefined });
+  let asked = 0;
+  const open = m.app.ctl.open!;
+  m.app.ctl.open = async (p) => {
+    asked++;
+    return open(p);
+  };
+  await withTab(m, ext);
+  const pkg = await clicks("Flights");
+  await m.share.install(pkg, [pkg.content_sha]);
+  await until("the app-not-open reason", () => m.data().test?.reason === "untested here: app not open" && asked === 1);
 });

@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { assignPayload } from "../../fleet/src/dispatch/index.ts";
-import { loadFleetConfig, startFleet, type FleetCorePort, type FleetDelivery, type FleetHandle } from "./fleet.ts";
+import { loadFleetConfig, nodeDefaultAgent, nodePaneAgent, startFleet, type FleetCorePort, type FleetDelivery, type FleetHandle } from "./fleet.ts";
 
 function tmp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "t106-"));
@@ -259,6 +259,41 @@ test("config: [fleet] agent names the minion default agent", () => {
   fs.writeFileSync(path.join(dir, "aux.toml"), '[fleet]\nagent = "ops"\n');
   assert.equal(loadFleetConfig(dir, "minion").agent, "ops");
   assert.equal(loadFleetConfig(undefined, "minion").agent, undefined);
+});
+
+// R150: the agent a node's own hidden pane (a shared skill's test run) is opened for: one that exists on THIS node.
+test("R150: nodePaneAgent: a minion's configured or first agent; 'overlord' only where that agent exists", async () => {
+  const list = (...names: string[]) => async () => names.map((agent) => ({ agent }));
+  assert.equal(await nodePaneAgent({ listAgents: list("coder") }), "coder", "a minion with one agent 'coder'");
+  assert.equal(await nodePaneAgent({ listAgents: list("coder", "ops"), configAgent: "ops" }), "ops", "[fleet] agent wins on a minion");
+  assert.equal(await nodePaneAgent({ listAgents: list("coder", "overlord") }), "overlord", "the overlord node has the agent 'overlord'");
+  assert.equal(await nodePaneAgent({ listAgents: list("coder", "overlord"), configAgent: "ops" }), "overlord");
+  assert.equal(await nodePaneAgent({ listAgents: list() }), undefined, "no agent: nothing to give");
+  const errors: unknown[] = [];
+  assert.equal(await nodePaneAgent({ listAgents: async () => { throw new Error("down"); }, onError: (e) => errors.push(e) }), undefined);
+  assert.equal(errors.length, 1);
+  assert.equal(await nodePaneAgent({ listAgents: async () => { throw new Error("down"); }, configAgent: "ops" }), "ops", "a configured agent is used unverified only when the list is not available");
+});
+
+// R150 review F2 (Chief Engineer RV-150a/b, card t_5778eaf0), with the fixed expectations
+test("R150 F2: a [fleet] agent that is not an account on this node is not handed to core as a pane agent", async () => {
+  const list = (...names: string[]) => async () => names.map((agent) => ({ agent }));
+  assert.equal(await nodePaneAgent({ listAgents: list("coder"), configAgent: "ghost" }), "coder");
+});
+
+test("R150 F2: Ryzen keeps 'overlord'; minion configured/unconfigured; startMinion's task default unchanged; one agent list per pane open", async () => {
+  const list = (...names: string[]) => async () => names.map((agent) => ({ agent }));
+  assert.equal(await nodePaneAgent({ listAgents: list("overlord", "coder"), configAgent: "coder" }), "overlord");
+  assert.equal(await nodePaneAgent({ listAgents: list("coder", "ops"), configAgent: "ops" }), "ops");
+  assert.equal(await nodePaneAgent({ listAgents: list("coder", "ops") }), "coder");
+  assert.equal(await nodeDefaultAgent({ listAgents: list("coder", "ops"), configAgent: "ghost" }), "ghost");
+  assert.equal(await nodeDefaultAgent({ listAgents: list("coder", "ops") }), "coder");
+  let errs = 0;
+  assert.equal(await nodeDefaultAgent({ listAgents: async () => { throw new Error("down"); }, onError: () => errs++ }), undefined);
+  assert.equal(errs, 1);
+  let calls = 0;
+  await nodePaneAgent({ listAgents: async () => { calls++; return [{ agent: "coder" }]; } });
+  assert.equal(calls, 1, "the agent list is read once per pane open");
 });
 
 test("no core: nothing starts", async () => {
