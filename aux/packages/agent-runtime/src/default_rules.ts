@@ -92,6 +92,22 @@ function normalizeOwnerNames(extra?: string | readonly string[]): string[] {
 }
 
 /**
+ * R149: drops the agent's own name at the start of a reply, as the model writes it. Case does not matter, and the model may write the
+ * SAVED name with a doubled run cut down to fewer letters: Ryzen's Welcome name was "Ooverlord" while the model wrote "overlord:", so
+ * an exact match left BOTH ("Ooverlord: overlord: OK"). One direction only: a leading "<token>:" is the name when the saved name,
+ * with some of its doubled runs shortened, can produce it ("Ooverlord" -> "overlord"). A real word that merely has MORE doubles
+ * than the name ("Book:" for "Bok", "All:" for "Al") is not the name and stays.
+ */
+function stripAgentName(text: string, name: string): string {
+  const exact = new RegExp(`^${escapeRegExp(name)}:\\s*`, "i");
+  if (exact.test(text)) return text.replace(exact, "");
+  const m = /^([^\s:]{1,64}):\s*/u.exec(text);
+  if (!m) return text;
+  const runs = [...name.toLowerCase().matchAll(/(.)\1*/gsu)].map((r) => `${escapeRegExp(r[1]!)}{1,${r[0].length}}`);
+  return new RegExp(`^${runs.join("")}$`, "iu").test(m[1]!) ? text.slice(m[0].length) : text;
+}
+
+/**
  * Rule 4 in code: "<Name>: " in front of text shown to the owner, once.
  * Strips any repeated leading "<Name>:" and any leading owner address ("ngom:", "Cheng,", or ownerNames)
  * while leaving empty text, JSON payloads, and the rest of the reply untouched.
@@ -100,11 +116,10 @@ export function applyNamePrefix(text: string, name: string, ownerNames?: string 
   const n = name.trim() || DEFAULT_AGENT_NAME;
   let t = text.trimStart();
   if (t === "" || looksLikeJson(t)) return text;
-  const agentRe = new RegExp(`^${escapeRegExp(n)}:\\s*`, "i");
   const owners = normalizeOwnerNames(ownerNames);
   const ownerRe = owners.length > 0 ? new RegExp(`^(?:${owners.map(escapeRegExp).join("|")})[:,]\\s*`, "i") : null;
   for (;;) {
-    const afterAgent = t.replace(agentRe, "");
+    const afterAgent = stripAgentName(t, n);
     const afterOwner = ownerRe ? afterAgent.replace(ownerRe, "") : afterAgent;
     if (afterOwner === t) break;
     t = afterOwner;
