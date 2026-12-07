@@ -3218,7 +3218,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         const reads = step.kind === "read";
         // R141: only this machine's own test run makes a skill "working" (a read the app answered while exploring is not one): the new skill
         // test run (trials) runs it right away
-        return { ...c, command: { tool: step.tool, inputs: commandInputNames(step.args), reads_only: reads, ...(way.fields ? { answers: way.fields.slice(0, 30) } : {}) } };
+        // v1.0.12: which arguments the tool took as numbers (the plan check refuses text for those only; "321" learned as text stays text)
+        const numbers = Object.entries(step.args).filter(([, v]) => typeof v === "number").map(([k]) => k);
+        return { ...c, command: { tool: step.tool, inputs: commandInputNames(step.args), reads_only: reads, ...(way.fields ? { answers: way.fields.slice(0, 30) } : {}), ...(numbers.length ? { numbers } : {}) } };
       });
     },
     async commandTool(paneId, name) {
