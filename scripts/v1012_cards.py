@@ -132,6 +132,37 @@ CARDS = [
   test="with an exploring session running, a chat 'stop' ends it (isExploring false after), the turn is cancelled and one plain line is posted; "
        "without exploring, 'stop' behaves as before; covered for the overlord chat and a minion chat",
   out="skill inputs (card skillin)."),
+ dict(key="planlearn", who="t3-claude", pts=8, after=[],
+  title="v1.0.13 R158: the planner learns from each mission what worked and what failed, and uses it for the next plan",
+  owns=[f"{P}/mission/src/plan/**", f"{P}/mission/src/runner/**", f"{P}/mission/src/missions/**", f"{P}/mission/src/learn/plan_journal*.ts",
+        f"{P}/aux-node/src/missions*.ts", f"{P}/mission/static/mission*.mjs", f"{P}/mission/static/learn*.mjs", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why: the owner (Cheng) 7 Dec, verbatim: \"The planner need to have skill to learn and improve on how he craft what work and what does not as well\" "
+         "and \"Add the planner learning into the current build and start building and install\". " + ROW.format(ids="R153|R154|R155|R157|R158"),
+         "Live evidence, three Changi runs today on v1.0.12 (read them): docs/e2e-ryzen/2026-12-07/changi-run1-effibit01-chat.json (effibit01: step 1 app command "
+         "'Show in gods eye view' with area put the map on Changi in one go; step 3 refused because done-when wanted 'switched ON' but the app showed "
+         "'Live Flights: FALLBACK' with a live aircraft count) and changi-run3-chat.json (Ryzen: the planner did NOT reuse that app command, it typed into the "
+         "search box; step 3 refused 3 times because done-when said 'a readout names Singapore Changi Airport' and the app never prints the name although the "
+         "map sat on the airport's coordinates). Steps after 3 never ran in any run.",
+         "Build a planner journal per app, like the self-improving explore skill (D110a, trail ask \"explore skill journal\"): after every mission step ends "
+         "(confirmed, refused, stopped, owner Retry/Skip), record the step words, the way used (skill / app command + inputs / agent on page), the done-when text, "
+         "the outcome, and when refused what the page actually showed. Keep it as a planner skill on the machine that plans (overlord), per app, with plain lessons: "
+         "'for <goal> use <way>, it worked N times', '<way> failed: <why>', 'the app shows <state> as <words> (e.g. Live Flights: FALLBACK + count = on; "
+         "position readout 1.35N 103.99E = at Changi; it never prints the airport name)', 'clear the first-run Welcome overlay first'.",
+         "Use it when planning (plan/turn.ts prompt and planQuality): put the app's lessons in the planning prompt; prefer ways that worked for the same goal "
+         "(e.g. the 'Show in gods eye view' command for putting a place on the map); never word a done-when with words the journal says the app does not show; "
+         "word it the way the app shows it. Also in the step check (runner done-when judge): accept a state the journal recorded as the app's way of showing "
+         "done (R153).",
+         "Owner can see and edit it: the planner skill shows on Watch/Learn's Learned skills (or the mission page) as a plain list of lessons per app with "
+         "Delete per lesson; a lesson whose way failed twice in a row after it was learned is dropped automatically.",
+         "Works when the planner runs on Ryzen (overlord + its own n-local minion) and for steps that ran on a minion (effibit01): the minion's step outcomes "
+         "already reach the overlord mission chat; record from there.",
+         "Tests first: (1) a refused step with page evidence becomes a lesson; (2) the next plan for the same app and goal names the way that worked and a "
+         "done-when in the app's words; (3) a 'FALLBACK + count' state is accepted as on once learned; (4) delete-all of skills does not delete planner lessons "
+         "unless asked; (5) a lesson that failed twice is dropped. Run the unit tests in a subagent as your brief says."],
+  test="a mission's refused step with page evidence becomes a planner lesson; the next plan for the same app uses the way that worked and words done-when "
+       "the way the app shows it; the step check accepts the learned state",
+  out="R153 done-check words, R154 first-run overlay, R155 blocked mission state, R157 offline machine (other helpers, same batch)."),
  dict(key="skillin", who="t3-agy", pts=3, after=["run2", "explore"],
   title="v1.0.12 app-command skills take the mission's inputs, not the test values; step text and origin line right",
   owns=[f"{P}/mission/src/learn/source/**", f"{P}/skills/src/**", f"{P}/mission/src/plan/command_step*.ts", f"{P}/mission/src/learn/replay*.ts", f"{P}/mission/src/learn/skillfile*.ts", f"{P}/mission/src/learn/tool_way*.ts", LEARN],
