@@ -11,7 +11,8 @@ import { capText, CAP_REASONS } from "../runner/cap_text.ts";
 import { missionWallSeconds } from "../runner/run.ts";
 import type { TasksPort } from "./fanout.ts";
 
-export type BlockKind = "approval" | "cap" | "error";
+// R155: "question" = a step waits for the owner's Retry / Skip / Stop in the chat (the task is still running on its machine)
+export type BlockKind = "approval" | "cap" | "error" | "question";
 
 /** What a blocked mission shows (GET of a mission carries it as `block`). */
 export interface MissionBlock {
@@ -42,9 +43,12 @@ export interface BlockedTask {
 const CAP_KINDS: readonly string[] = ["wall_cap", "turn_cap", "tool_cap", "token_cap"];
 /** The block reasons that wait for the owner in Agent Chat (a capability the machine lacks is approved there). */
 const APPROVAL_REASONS: readonly string[] = ["capability_gap"];
+/** R155: the plain line of a mission whose step waits for the owner's Retry / Skip / Stop. */
+export const questionText = (step: number, steps: number): string => `Waiting for you: step ${step} of ${steps} could not be confirmed. Reply Retry (try it again), Skip (go on to the next step) or Stop (end the mission) in Agent Chat.`;
 
 export const APPROVAL_BLOCK_TEXT = "Waiting for you: approve or deny it in Agent Chat.";
 export const APPROVAL_REFUSAL = "This mission is waiting for an approval: approve or deny it in Agent Chat.";
+export const QUESTION_REFUSAL = "This mission is waiting for your answer: reply Retry, Skip or Stop in Agent Chat.";
 export const NOTHING_TO_CONTINUE = "Nothing to continue: no task of this mission stopped on a cap or an error.";
 
 export interface BlockInput {
@@ -74,6 +78,9 @@ export function blockOf(i: BlockInput): MissionBlock | undefined {
   const step = Math.min(steps, whole(t.step) ?? 1);
   if (APPROVAL_REASONS.includes(t.reason)) {
     return { kind: "approval", text: t.detail?.trim() || APPROVAL_BLOCK_TEXT, task_id: t.task_id, node: t.node, step, steps };
+  }
+  if (t.reason === "owner_question" || t.reason.startsWith("owner_question@")) {
+    return { kind: "question", text: t.detail?.trim() || questionText(step, steps), task_id: t.task_id, node: t.node, step, steps };
   }
   const kind: BlockKind = CAP_KINDS.includes(t.reason) ? "cap" : "error";
   const line = t.detail?.trim() || capText({ reason: CAP_REASONS.includes(t.reason) ? t.reason : "error", step, steps, ...(kind === "error" && !CAP_REASONS.includes(t.reason) ? { detail: t.reason } : {}) });
@@ -139,6 +146,7 @@ function nodeOf(block: MissionBlock, task: ResumeTask): string {
 /** Continue: one new task on the same machine, the same body plus resume_from_step = the step it stopped at. */
 export async function continueBlocked(deps: ContinueDeps, p: ContinueParams): Promise<ContinueResult> {
   if (p.block.kind === "approval") throw new ResumeRefused(APPROVAL_REFUSAL);
+  if (p.block.kind === "question") throw new ResumeRefused(QUESTION_REFUSAL);
   if (!p.block.task_id) throw new ResumeRefused(NOTHING_TO_CONTINUE);
   const node = nodeOf(p.block, p.task);
   if (!node) throw new ResumeRefused("Cannot continue: this task has no machine to go back to.");

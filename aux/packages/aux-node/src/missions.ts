@@ -53,7 +53,8 @@ import { nodeLearnSkillCard, nodeStepPort } from "./wire_learn.ts";
 import type { StepPort } from "../../mission/src/runner/index.ts";
 import type { WorkRequest } from "../../mission/src/assist/index.ts";
 import { postMissionChatLine } from "../../mission/src/assist/index.ts";
-import { APPROVAL_REFUSAL, blockOf, continueBlocked, continueText, stopReason, type BlockedTask, type MissionBlock } from "../../mission/src/plan/resume.ts";
+import { APPROVAL_REFUSAL, blockOf, continueBlocked, continueText, QUESTION_REFUSAL, stopReason, type BlockedTask, type MissionBlock } from "../../mission/src/plan/resume.ts";
+import { isOwnerQuestion } from "../../mission/src/findings/consume.ts";
 import { runApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { createMissionHandler } from "../../mission/src/web/routes.ts";
 import { MissionWebError, type MissionWebService } from "../../mission/src/web/types.ts";
@@ -61,6 +62,9 @@ import type { MissionRequestHandler } from "../../canvas/src/server/index.ts";
 import { createGapHandler, type TaskBlockedGap } from "../../mission/src/gap/index.ts";
 import { createRollout } from "../../mission/src/changes/rollout.ts";
 import { ledgerFirstSender, socketFleetCore, type FleetCorePort } from "./fleet.ts";
+import { PlanJournalStore, stepTriesFromResults, stepTryFrom } from "../../mission/src/learn/plan_journal.ts";
+import { handlePlannerHttp } from "../../mission/src/learn/plan_journal_http.ts";
+import { isCleanupStep } from "../../mission/src/plan/cleanup.ts";
 
 /** One ledger event as ledger.read returns it (the fields the projections read). */
 export interface MissionLedgerEvent {
@@ -685,7 +689,11 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const stepTabs = createStepTabs(onError);
   let selfOut: { send(kind: string, payload: Record<string, unknown>): Promise<unknown> } | null = null;
   const selfProgress = {
-    send: async (kind: string, payload: Record<string, unknown>): Promise<unknown> => (selfOut ? selfOut.send(kind, payload) : { msg_id: "self" }),
+    send: async (kind: string, payload: Record<string, unknown>): Promise<unknown> => {
+      // R158: a step of this machine's own minion (n-local) ended: its try goes to the planner journal (a remote one comes by the fleet bus)
+      if (kind === "task.progress" && payload["step_try"]) recordStepTry(payload);
+      return selfOut ? selfOut.send(kind, payload) : { msg_id: "self" };
+    },
   };
   const local = ctx.appHost
     ? localMissionRunner(ctx, port, config, onError, selfProgress, (mid, tid, sr) => onLocalStepResults?.(mid, tid, sr), stepTabs)
@@ -703,6 +711,41 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const missions = new Missions({ store: missionStore, append });
   const taskStore = new TaskStore(dbPath(ctx.stateDir, "fleet.db"));
   const tasks = new FleetTasks({ store: taskStore, append });
+
+  // R158: the planner learns from every mission step (learn/plan_journal.ts): one planner skill per app on this machine, the one that
+  // plans, kept outside the skills folder (deleting all learned skills never touches it). Steps of this machine's own minion come through
+  // selfProgress, a remote minion's (effibit01) through the fleet bus below; a machine that sends no step_try is read from its step results.
+  const plannerJournal = ctx.stateDir ? new PlanJournalStore(path.join(ctx.stateDir, "planner")) : null;
+  const stepTryHeard = new Set<string>(); // `<task>/<step>` a step_try brought: that task's step results then add nothing for it
+  const appOfTask = (task_id: string): { app?: string; app_name?: string; mission_id?: string } => {
+    const t = task_id ? taskStore.get(task_id) : null;
+    const a = t?.app ?? null;
+    const app = typeof a?.["origin"] === "string" ? a["origin"] : typeof a?.["app_id"] === "string" ? a["app_id"] : undefined;
+    return { ...(app ? { app } : {}), ...(typeof a?.["name"] === "string" ? { app_name: a["name"] } : {}), ...(t?.mission_id ? { mission_id: t.mission_id } : {}) };
+  };
+  const recordStepTry = (payload: Record<string, unknown>): void => {
+    if (!plannerJournal) return;
+    try {
+      const t = stepTryFrom(payload, { ...appOfTask(typeof payload["task_id"] === "string" ? payload["task_id"] : ""), nowIso: new Date().toISOString() });
+      if (!t) return;
+      stepTryHeard.add(`${t.task_id}/${t.step}`);
+      plannerJournal.record(t);
+    } catch (err) {
+      onError(err);
+    }
+  };
+  const journalStepResults = (missionId: string, taskId: string, stepResults: StepResult[]): void => {
+    if (!plannerJournal) return;
+    try {
+      const known = appOfTask(taskId);
+      if (!known.app) return;
+      const rows = missions.get({ mission_id: missionId }).tasks;
+      const p = { mission_id: missionId, task_id: taskId, app: known.app, ...(known.app_name ? { app_name: known.app_name } : {}), nowIso: new Date().toISOString(), heard: stepTryHeard };
+      for (const t of stepTriesFromResults(p, rows, stepResults, isCleanupStep)) plannerJournal.record(t);
+    } catch (err) {
+      onError(err);
+    }
+  };
 
   const consumer = new FindingsConsumer(missionStore);
   // R87: what each task_blocked event said (the plain line, the step), for the mission view's `block`; refilled from the ledger on a restart.
@@ -801,6 +844,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       const r = await stopRunningMission(mission_id, by);
       return { said: r.said };
     },
+    // R155: a bare Stop in the mission chat ends the mission as well as telling the runner
+    stopIfOpen: (mission_id, by) => stopIfOpen(mission_id, by),
   });
   const judge = new GoalJudge({ missions: missions as never, append });
   // Operations pages (spec 010 T121): machines and approvals, routed before the mission handlers.
@@ -859,6 +904,9 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     say: async (mission_id: string, text: string) => {
       if (ctx.stateDir) await postMissionChatLine(ctx.stateDir, mission_id, text);
     },
+    // R158: the planner reads its own lessons for the mission's apps, and a started step carries how its app showed it done before
+    plannerLessons: (apps: string[]) => plannerJournal?.lessonsFor(apps) ?? [],
+    learnedShows: (app: string, step: { instruction: string; goal?: string; done_when?: string }) => plannerJournal?.learnedShows(app, step) ?? [],
   };
   let selfIdCache = "";
   const getSelfId = async (): Promise<string> => {
@@ -1037,6 +1085,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
    * (D48: each closes only the windows THIS mission opened: the owner's attached tabs and opened apps stay) and makes the single end report
    * (R112f) say it was stopped and what was done.
    */
+  const STOPPED_SAID = "I stopped the mission on every machine. Your attached tabs and the apps you opened are still open. The end report says what was done.";
   const stopRunningMission = async (missionId: string, actor: string): Promise<{ mission_id: string; state: "failed"; reason: string; said: string }> => {
     const { mission } = missions.get({ mission_id: missionId });
     if (mission.state !== "running") throw new MissionWebError("E_CONFLICT", "The mission is not running, so there is nothing to stop.");
@@ -1045,7 +1094,20 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     const { cancelAll } = await taskCanceller(reason);
     await cancelAll(missionId);
     await missions.transition({ mission_id: missionId, to: "failed", reason, by: actor });
-    return { mission_id: missionId, state: "failed", reason, said: "I stopped the mission on every machine. Your attached tabs and the apps you opened are still open. The end report says what was done." };
+    return { mission_id: missionId, state: "failed", reason, said: STOPPED_SAID };
+  };
+  /**
+   * R155: the owner's bare Stop in a mission's chat (Agent Chat to a machine or the Mission agent, or the mission chat) ends the mission itself:
+   * a running one is stopped as the Stop button does it, a blocked one (a step waiting for Retry / Skip / Stop, a cap, an error) is stopped through
+   * its block. Null when the mission is neither running nor blocked: there is nothing to end. Before, the Stop only reached the machine's runner
+   * or its model ("Stopped - nothing was changed on screen") and the mission stayed running until it was archived.
+   */
+  const stopIfOpen = async (missionId: string, actor: string): Promise<{ said: string } | null> => {
+    const { mission } = missions.get({ mission_id: missionId });
+    if (mission.state === "running") return { said: (await stopRunningMission(missionId, actor)).said };
+    if (mission.state !== "blocked") return null;
+    await web.stopMission!(missionId, actor);
+    return { said: STOPPED_SAID };
   };
   const web: MissionWebService = {
     listMissions: (opts) => missions.list(opts?.includeArchived ? { includeArchived: true } : {}).missions.map((m) => withBlock(m as never)) as never,
@@ -1142,6 +1204,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         const block = blockFor(mission as never);
         if (!block) throw new MissionWebError("E_CONFLICT", "This mission is not blocked: there is nothing to continue.");
         if (block.kind === "approval") throw new MissionWebError("E_CONFLICT", APPROVAL_REFUSAL);
+        if (block.kind === "question") throw new MissionWebError("E_CONFLICT", QUESTION_REFUSAL); // R155: the step still runs; the owner answers in the chat
         const old = taskStore.get(block.task_id);
         if (!old) throw new MissionWebError("E_CONFLICT", "Nothing to continue: the task that stopped is gone.");
         const login = actor.replace(/^human:/, "") || "the owner";
@@ -1157,6 +1220,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         return webErr(err);
       }
     },
+    stopIfOpen, // R155
     /** R87: stop a blocked mission: it ends failed with the reason; the end push closes its panes (applyEvent sees the end state). */
     async stopMission(missionId, actor) {
       try {
@@ -1426,6 +1490,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     let byTask = stepResultsByMission.get(key);
     if (!byTask) stepResultsByMission.set(key, (byTask = new Map()));
     byTask.set(taskId, stepResults);
+    // R158: a task's end that is not a ledger replay (persist): its steps the planner journal has not heard of yet
+    if (persist) journalStepResults(missionId, taskId, stepResults);
     if (persist) {
       void append([
         {
@@ -1455,6 +1521,11 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
           ...(n(q.steps) !== undefined ? { steps: n(q.steps)! } : {}),
           ...(ev.node_id ? { node: ev.node_id } : {}),
         });
+      }
+      if (ev.kind === "task_progress" && typeof q.task_id === "string" && isOwnerQuestion(q.text)) {
+        // R155: a step waits for the owner's Retry / Skip / Stop: the mission is blocked on it (findings/consume.ts); the block names the step
+        const at = /\bstep (\d+) of (\d+)/.exec(String(q.text));
+        blockInfo.set(q.task_id, { reason: "owner_question", ...(at ? { step: Number(at[1]), steps: Number(at[2]) } : {}), ...(ev.node_id ? { node: ev.node_id } : {}) });
       }
       if (ev.kind === "task_assigned" && typeof q.body === "string" && q.body.includes("resume_of")) {
         // R87: a Continue's task takes over from the blocked one (also when the ledger is replayed after a restart)
@@ -1695,6 +1766,11 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     if (d.envelope.kind === "task.progress") rollout.onMinionReport(from);
     // R112f: fleet/src/dispatch/consume.ts strips extra fields when writing task_result / task_blocked to the
     // overlord ledger, so capture step_results directly from the delivered fleet envelope and persist them.
+    // R158: a remote minion's step ended (its chat line carries step_try): the planner journal records it
+    if (d.envelope.kind === "task.progress") {
+      const p = d.envelope.payload as Record<string, unknown> | undefined;
+      if (p?.["step_try"]) recordStepTry(p);
+    }
     if (d.envelope.kind === "task.result" || d.envelope.kind === "task.blocked") {
       const p = d.envelope.payload as Record<string, unknown> | undefined;
       if (p && typeof p.task_id === "string" && Array.isArray(p.step_results)) {
@@ -1704,9 +1780,32 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
   });
   const offlineBlocked = new Set<string>();
+  /** R157: a task that only closes what the mission opened on a machine (fan-out's clean-up task; not a work task that ends with a clean-up step). */
+  const cleanupOnly = (body: string): boolean => {
+    try {
+      return (JSON.parse(body) as { cleanup?: unknown } | null)?.cleanup === true;
+    } catch {
+      return false;
+    }
+  };
   const degradedTick = async () => {
     try {
       const running = taskStore.list({ state: "running" }).filter((t) => t.mission_id);
+      // R157: this machine runs its own steps and sends no heartbeat to itself: it is never offline while it runs
+      const self = await getSelfId();
+      if (self) lastSeen[self] = Date.now();
+      // R157: only the machines a mission's steps use can block it (a clean-up task waits on machines the plan never uses)
+      const used: Record<string, string[]> = {};
+      for (const mid of new Set(running.map((t) => t.mission_id!))) {
+        const nodes = new Set<string>();
+        for (const t of taskStore.list({ mission_id: mid })) {
+          if (cleanupOnly(t.body)) continue;
+          if (t.assignee) nodes.add(t.assignee.startsWith("minion:") ? t.assignee.slice("minion:".length) : t.assignee);
+          const claimed = taskStore.runs(t.task_id).at(-1)?.claimed_by;
+          if (claimed) nodes.add(claimed);
+        }
+        used[mid] = [...nodes];
+      }
       const ms: Record<string, { state: never; reason?: string }> = {};
       for (const m of missions.list({}).missions) {
         ms[m.mission_id] = { state: m.state as never, ...(offlineBlocked.has(m.mission_id) ? { reason: REASON_OFFLINE } : {}) };
@@ -1715,6 +1814,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         tasks: running.map((t) => ({ task_id: t.task_id, mission_id: t.mission_id!, state: t.state, minion: t.assignee })),
         lastSeen,
         missions: ms,
+        used,
         now: Date.now(),
       });
       for (const mv of out.missions) {
@@ -1761,6 +1861,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     busHandlers: cleanupBusHandlers(cleanup.service),
     cleanup,
     async http(req, res) {
+      if (await handlePlannerHttp(plannerJournal, req, res)) return true; // R158: the planner's lessons, seen and edited by the owner
       if (await ops.http(req, res)) return true;
       if (await unwireTail.http(req, res)) return true;
       if (await unwireVoice.http(req, res)) return true;

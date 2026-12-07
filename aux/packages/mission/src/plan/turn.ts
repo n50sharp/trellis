@@ -14,6 +14,7 @@ import { asCleanupStep, isCleanupStep } from "./cleanup.ts";
 import { appOpenStep, chatOnlyStep } from "../runner/steps.ts";
 import { commandHint, commandOf, hintValue, objectText, type StepCommand } from "./command_step.ts";
 import { appFor, missionPlan, originOf, type AppAbilities, type AppRecord, type AppSkill, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
+import { asksFor, clip, lessonText, sameGoal, sameOrigin, wayHintOf, wayKey, wayOfStep, wayText, type PlanLesson, type PlanWay, type WayLesson } from "../learn/plan_journal_words.ts";
 
 /**
  * R112a: how a step is likely done: a working skill with its blanks filled from typed values, the app's direct way
@@ -239,6 +240,73 @@ function abilityLines(ctx: PlanContext): string[] {
   return out;
 }
 
+/** R158: at most this many lessons per app go into the planning prompt (the journal ranks them, best first). */
+const LESSONS_SHOWN = 12;
+
+/**
+ * R158 (Cheng: "The planner need to have skill to learn and improve on how he craft what work and what does not"): the planner's own
+ * lessons from earlier missions of these apps (learn/plan_journal.ts): ways that worked and failed for a goal, the words an app does not
+ * show and how it shows a step done instead, a first-run screen to clear first. Empty when nothing was learned yet.
+ */
+function lessonLines(ctx: PlanContext): string[] {
+  const list = (ctx.planner_lessons ?? []).filter((a) => a.lessons.length > 0);
+  if (list.length === 0) return [];
+  const out = ["What earlier missions taught you about these apps (your own planner lessons from how their steps went; follow them):"];
+  for (const a of list) {
+    out.push(`  app ${a.app_name ? `${a.app_name} (${a.app})` : a.app}:`);
+    out.push(...a.lessons.slice(0, LESSONS_SHOWN).map((l) => `    - ${lessonText(l)}${l.kind === "way" && l.worked > 0 ? ` [way_hint ${wayHintOf(l.way)}]` : ""}`));
+  }
+  out.push(
+    "  For a step with the same goal, use the way that worked (its inputs set to this mission's values), never a way that failed. Word every done_when the way the app shows it, never with words a lesson says the app does not show.",
+  );
+  return out;
+}
+
+/** R158: the planner's lessons about the app a step uses. */
+function lessonsOf(ctx: PlanContext, app: string): PlanLesson[] {
+  return (ctx.planner_lessons ?? []).filter((a) => sameOrigin(a.app, app)).flatMap((a) => a.lessons);
+}
+
+/**
+ * R158: what the planner's lessons say is wrong with a plan, for the one repair turn: a step whose goal had a way that worked uses another
+ * one (only a way still listed for its machine is named); a step uses a way that failed twice for that goal and never worked; a done_when
+ * asks for words the app is known not to show for that goal (a sure lesson: refused twice, the agent or the owner said so).
+ */
+function lessonIssues(steps: PlanStep[], ctx: PlanContext): string[] {
+  if (!(ctx.planner_lessons ?? []).some((a) => a.lessons.length > 0)) return [];
+  const issues: string[] = [];
+  for (const step of steps) {
+    if (isCleanupStep(step.instruction)) continue;
+    const lessons = lessonsOf(ctx, step.app_origin);
+    if (lessons.length === 0) continue;
+    const n = step.step_no;
+    const about = (g: string): boolean => sameGoal(g, step.goal ?? step.instruction) || sameGoal(g, step.instruction);
+    const mine = wayOfStep(step);
+    const ways = lessons.filter((l): l is WayLesson => l.kind === "way" && about(l.goal));
+    const skills = skillsFor(step, ctx);
+    const listed = (w: PlanWay): boolean => w.kind === "agent" || skills.length === 0 || skills.some((k) => k.name === w.name);
+    const mineWorked = ways.some((l) => wayKey(l.way) === wayKey(mine) && l.worked > l.failed);
+    const best = ways.filter((l) => l.worked > l.failed && listed(l.way)).sort((a, b) => b.worked - a.worked)[0];
+    if (best && !mineWorked && wayKey(best.way) !== wayKey(mine)) {
+      issues.push(`step ${n}: for this goal ${wayText(best.way)} worked ${best.worked} time${best.worked === 1 ? "" : "s"} in an earlier mission: use it (way_hint ${wayHintOf(best.way)}, its inputs set to this mission's values)`);
+    } else {
+      const failed = ways.find((l) => wayKey(l.way) === wayKey(mine) && l.worked === 0 && l.failed >= 2);
+      if (failed) issues.push(`step ${n} uses ${wayText(mine)}, which failed ${failed.failed} times for this goal before${failed.why ? ` (${clip(failed.why, 100)})` : ""}: choose another way`);
+    }
+    const done = step.done_when ?? "";
+    for (const l of lessons) {
+      if (l.kind !== "words" || !l.sure || !(about(l.goal) || sameGoal(l.want, done))) continue;
+      const asked = l.missing.filter((w) => asksFor(done, w));
+      if (asked.length === 0) continue;
+      issues.push(
+        `step ${n}'s done_when asks for ${asked.map((w) => `"${w}"`).join(", ")}, which the app does not show for this (it shows: ${l.shown.slice(0, 2).join("; ") || "other words"}): word done_when the way the app shows it`,
+      );
+      break;
+    }
+  }
+  return issues;
+}
+
 /** R113m: the machines the owner picked, said to the planner (empty when none were picked). */
 function pinLines(ctx: PlanContext): string[] {
   const picked = pinnedMinions(ctx);
@@ -285,6 +353,7 @@ export function planningPrompt(ctx: PlanContext): string {
     ...abilityLines(ctx),
     ...commandLines(ctx),
     ...skillRuleLines(ctx),
+    ...lessonLines(ctx),
     ...watchedLines(ctx),
     ...(ctx.run && ctx.run > 1
       ? ["This mission ran before and is being run again. Prefer the working skills listed above: they were learned from the last run, so use one for every step it fits and keep the agent on the page for the steps no skill covers."]
@@ -320,6 +389,8 @@ export function repairPrompt(error: string, previous: string, ctx?: PlanContext)
     // R143: a repair once answered every step with "direct": the skills and machines are kept, only what was refused changes
     "Fix only what was refused. Keep every step's skill or command and its inputs, and keep every step on the machine it had.",
     ...(ctx ? pinLines(ctx) : []),
+    // R158: a refusal from the planner's lessons names the way or the done_when words to change; the lessons come along
+    ...(ctx && lessonLines(ctx).length > 0 ? ["When the refusal says a step should use another way or other done_when words, change that step as it says.", ...lessonLines(ctx)] : []),
     "",
     "Your previous answer was:",
     previous.slice(0, 4000),
@@ -553,9 +624,11 @@ function doneWhenFits(step: PlanStep, k: AppSkill): boolean {
  * up are not checked for skills; a step whose app has no listed skill on its machine, and a plan with no skills listed at all, not at all. Nothing here names an app: skill names and fields come from the app's own list.
  */
 export function planQuality(steps: PlanStep[], ctx: PlanContext): string | undefined {
+  // R158: what the planner learned from earlier missions comes first (a plan for apps with no listed skills is checked against it too)
+  const learned = lessonIssues(steps, ctx);
   // a plan for apps with no listed skills is planned from the objective and the page as before: nothing here to check it against
-  if (!(ctx.app_abilities ?? []).some((a) => a.skills.length > 0)) return undefined;
-  const issues: string[] = [];
+  if (!(ctx.app_abilities ?? []).some((a) => a.skills.length > 0)) return learned.length ? learned.slice(0, 8).join("; ") : undefined;
+  const issues: string[] = [...learned];
   for (const step of steps) {
     if (isCleanupStep(step.instruction) || skillsFor(step, ctx).length === 0) continue;
     const n = step.step_no;

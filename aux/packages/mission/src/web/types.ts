@@ -179,6 +179,11 @@ export interface MissionWebService {
   /** R87: stop a blocked mission (owner login): it ends failed with "stopped by <login>: <block text>". */
   stopMission?(missionId: string, actor: string): Promise<StopMissionResult> | StopMissionResult;
   /**
+   * R155: the owner's bare Stop in a mission's chat: a running or blocked mission is ended like the Stop button does it, and `said` is the plain line
+   * for the chat; null when the mission is neither running nor blocked (nothing to end).
+   */
+  stopIfOpen?(missionId: string, actor: string): Promise<{ said: string } | null>;
+  /**
    * R122: set an ended mission (done, or stopped) up again: the same mission goes back to draft and is planned again for a new run, with the
    * skills learned last time (owner login). Anything not ended answers E_CONFLICT.
    */

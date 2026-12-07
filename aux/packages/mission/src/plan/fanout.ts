@@ -10,6 +10,7 @@ import { isCleanupStep } from "./cleanup.ts";
 import { appFor, missionPlan, onlineMinions, type AppRecord, type MissionStepRow, type PlanToolDeps } from "./parse.ts";
 import { clockWords, formatPlanDetail } from "./plan_words.ts";
 import { parsePlanReply, type PlanStep } from "./turn.ts";
+import type { LearnedShows } from "../runner/steps.ts";
 
 /** The E31 queue create call (`FleetTasks.create` from @trellis/fleet/queue fits). */
 export interface TasksPort {
@@ -32,6 +33,8 @@ export interface ModesPort {
 export interface FanoutDeps extends PlanToolDeps {
   tasks: TasksPort;
   modes?: ModesPort;
+  /** R158: how the app showed a step like this done before (the overlord's planner journal); sent as steps_meta done_shows. */
+  learnedShows?(app: string, step: { instruction: string; goal?: string; done_when?: string }): LearnedShows[];
 }
 
 export interface PlanEditParams {
@@ -156,7 +159,18 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
     ...(r.every_s !== undefined ? { every_s: r.every_s } : {}),
     ...(r.for_min !== undefined ? { for_min: r.for_min } : {}),
     ...(r.way_hint !== undefined ? { way_hint: r.way_hint } : {}),
+    ...showsOf(r),
   });
+  // R158: a learned state for the step (none when the journal is not there or cannot be read: the step check works as before)
+  const showsOf = (r: MissionStepRow): { done_shows?: LearnedShows[] } => {
+    if (!deps.learnedShows || isCleanupStep(r.instruction)) return {};
+    try {
+      const shows = deps.learnedShows(r.app_origin ?? r.app_id ?? "", { instruction: r.instruction, ...(r.goal !== undefined ? { goal: r.goal } : {}), ...(r.done_when !== undefined ? { done_when: r.done_when } : {}) });
+      return shows.length > 0 ? { done_shows: shows } : {};
+    } catch {
+      return {};
+    }
+  };
   const create = async (title: string, body: Record<string, unknown>, assignee: string, key: string, app_origin: string) =>
     deps.tasks.create({ idempotency_key: key, title, body: JSON.stringify(body), assignee, mission_id, app: appRecord(appFor(mission.apps, app_origin), app_origin) });
 

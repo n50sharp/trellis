@@ -10,6 +10,7 @@
 // mission_finding land here. A task event of a mission task moves the mission:
 //   first claimed/running task           -> running   (from planned)
 //   any task blocked (not final)         -> blocked
+//   a step waits for the owner's Retry/Skip/Stop -> blocked (R155: the task's progress line is the question; its next line takes it back)
 //   no task blocked and work under way   -> running   (from blocked, e.g. after a re-issue)
 //   every task done/accepted/blocked-final -> judging
 // The derived state is written straight to the projection (no extra ledger event), so a replay of the same events
@@ -21,6 +22,17 @@ import type { MissionStore } from "../store/store.ts";
 
 export const FINDINGS_PROJECTION = "fleet.mission_findings";
 export const FINDINGS_EVENT_KINDS = ["mission_finding", "task_assigned", "task_claimed", "task_progress", "task_result", "task_blocked"] as const;
+
+/**
+ * R155: block_reason of a task that waits for the owner's Retry / Skip / Stop (kept in the task state, never sent as a task_blocked event).
+ * The row holds `owner_question@<run_id>`: the machine renews its lease by sending task.claim again (a task_claimed event of the same run), which
+ * must not clear the question; a claim of another run (the task was started again) does.
+ */
+export const OWNER_QUESTION = "owner_question";
+export const isOwnerQuestionReason = (r: string | null | undefined): boolean => typeof r === "string" && (r === OWNER_QUESTION || r.startsWith(`${OWNER_QUESTION}@`));
+/** R155: the closing words of the runner's question to the owner (runner/steps.ts pausedQuestion, watchPausedQuestion, and its "I did not understand that" reprompt). */
+const OWNER_QUESTION_RE = /Reply Retry \([^)]*\), Skip \([^)]*\) or Stop \(end the mission\)\./;
+export const isOwnerQuestion = (text: unknown): boolean => typeof text === "string" && OWNER_QUESTION_RE.test(text);
 
 const BLOB_REF_RE = /^sha256:[0-9a-f]{64}$/;
 
@@ -244,11 +256,17 @@ export class FindingsConsumer {
       case "task_assigned":
         state = "todo";
         break;
-      case "task_claimed":
+      case "task_claimed": {
         state = "claimed";
+        // R155: a lease renewal of the run that asked is not an answer: the task still waits for the owner
+        const now = this.store.stmt("SELECT state, block_reason FROM mission_task_states WHERE task_id = ?").get(taskId) as Row | undefined;
+        const run = typeof p.run_id === "string" ? p.run_id : "";
+        if (now && now.state === "blocked" && run !== "" && now.block_reason === `${OWNER_QUESTION}@${run}`) state = null;
         break;
+      }
       case "task_progress":
-        state = p.op === "comment" || p.op === "attach" ? null : "running";
+        state = p.op === "comment" || p.op === "attach" ? null : isOwnerQuestion(p.text) ? "blocked" : "running";
+        if (state === "blocked") block_reason = typeof p.run_id === "string" && p.run_id !== "" ? `${OWNER_QUESTION}@${p.run_id}` : OWNER_QUESTION; // R155: not final; the machine's next progress line (the owner answered) moves it back
         break;
       case "task_result":
         state = typeof p.outcome === "string" && p.outcome !== "" ? p.outcome : "done";
