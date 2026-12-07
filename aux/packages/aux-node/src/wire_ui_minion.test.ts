@@ -921,3 +921,16 @@ test("D100: wireMinionPages / createMinionChat reads the connected add-on status
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("R149: a minion's own chat (and n-local's) says the agent's name once; \"Ooverlord\" saved + model's \"overlord:\" is one name, not two", async () => {
+  const { createMinionChat } = await import("./wire_ui_minion.ts");
+  const replies = ["overlord: OK", "OK", "Ooverlord: OK", "overlord: Ooverlord: OK"];
+  let idx = 0;
+  const chat = createMinionChat({
+    turns: async () => ({ turn: async () => ({ stop_reason: "end", text: replies[idx++]! }) }),
+    agent: async () => "worker",
+    agentName: () => "Ooverlord",
+  });
+  for (const n of ["1", "2", "3", "4"]) assert.equal(await chat.ask(n), "Ooverlord: OK");
+  assert.deepEqual(chat.history().filter((m) => m.role === "agent").map((m) => m.text), ["Ooverlord: OK", "Ooverlord: OK", "Ooverlord: OK", "Ooverlord: OK"]);
+});
