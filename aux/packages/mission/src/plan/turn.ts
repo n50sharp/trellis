@@ -12,7 +12,7 @@
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { asCleanupStep, isCleanupStep } from "./cleanup.ts";
 import { appOpenStep, chatOnlyStep } from "../runner/steps.ts";
-import { commandHint, commandOf, hintValue, type StepCommand } from "./command_step.ts";
+import { commandHint, commandOf, hintValue, objectText, type StepCommand } from "./command_step.ts";
 import { appFor, missionPlan, originOf, type AppAbilities, type AppRecord, type AppSkill, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
 
 /**
@@ -132,7 +132,9 @@ function inputShape(k: AppSkill, name: string): InputShape | undefined {
     const fields = [...ex.matchAll(/"([^"]+)"\s*:/g)].map((m) => m[1]!);
     return fields.length > 0 ? { kind: "object", fields } : undefined;
   }
-  return /^-?\d+(\.\d+)?$/.test(ex) && !IDENTITY_INPUT.test(name) ? { kind: "number" } : undefined;
+  // a number only where the app's tool declared one (the example of a skill learned by watching is what the owner typed: "321" may be text);
+  // a JSON number has no leading zero ("018956" is a postcode)
+  return k.command && /^-?(0|[1-9]\d*)(\.\d+)?$/.test(ex) && !IDENTITY_INPUT.test(name) ? { kind: "number" } : undefined;
 }
 
 /** The input names a skill declares (a command's dotted inputs as their first part). */
@@ -169,14 +171,7 @@ function inputMisfit(n: number, k: AppSkill, inputs: Record<string, string>): st
     const shape = inputShape(k, name);
     if (!shape) continue;
     if (shape.kind === "object") {
-      const isObject = [value, value.replace(/\\"/g, '"')].some((t) => {
-        try {
-          const v: unknown = JSON.parse(t);
-          return !!v && typeof v === "object" && !Array.isArray(v);
-        } catch {
-          return false;
-        }
-      });
+      const isObject = objectText(value) !== undefined;
       if (!isObject) return `step ${n} gives ${name} "${value.slice(0, 40)}" but the skill "${k.name}" needs ${name} as {${shape.fields.join(", ")}}`;
     } else if (value.trim() === "" || !Number.isFinite(Number(value))) {
       return `step ${n} gives ${name} "${value.slice(0, 40)}" but the skill "${k.name}" needs ${name} as a number`;
@@ -417,7 +412,9 @@ function parseStepExtras(s: Record<string, unknown>, n: number, ctx: PlanContext
     if (hint === "direct" || hint === "agent") out.way_hint = hint;
     else if (hint && typeof hint === "object" && typeof (hint as { skill?: unknown }).skill === "string" && (hint as { skill: string }).skill.trim() !== "") {
       const h = hint as { skill: string; inputs?: unknown };
-      const inputs = h.inputs ?? {};
+      // an object input written as a JSON object is kept as its JSON text (as commandOf does)
+      const given = h.inputs ?? {};
+      const inputs = typeof given === "object" && !Array.isArray(given) ? Object.fromEntries(Object.entries(given).map(([k, x]) => [k, x && typeof x === "object" && !Array.isArray(x) ? JSON.stringify(x) : x])) : given;
       if (typeof inputs !== "object" || Array.isArray(inputs) || !Object.values(inputs as object).every((x) => typeof x === "string")) {
         return `step ${n}: way_hint inputs must be text values`;
       }
