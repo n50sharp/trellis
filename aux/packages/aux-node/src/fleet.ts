@@ -140,12 +140,16 @@ export async function nodeDefaultAgent(o: { listAgents: () => Promise<Array<{ ag
  * agent, never "overlord".
  */
 export async function nodePaneAgent(o: { listAgents: () => Promise<Array<{ agent: string }>>; configAgent?: string; onError?: (err: unknown) => void }): Promise<string | undefined> {
+  let names: string[];
   try {
-    if ((await o.listAgents()).some((a) => a.agent === "overlord")) return "overlord";
+    names = (await o.listAgents()).map((a) => a.agent); // one look per pane open
   } catch (err) {
     if (!o.configAgent) o.onError?.(err);
+    return o.configAgent; // the list is not available: the configured agent, unverified
   }
-  return o.configAgent ? o.configAgent : (await nodeDefaultAgent({ ...o, onError: () => undefined }));
+  if (names.includes("overlord")) return "overlord";
+  // a [fleet] agent that is not an account here (stale or mistyped aux.toml) would be refused by core (E_NOT_FOUND): the first agent that exists
+  return o.configAgent && names.includes(o.configAgent) ? o.configAgent : names[0];
 }
 
 const noAgents: AgentsPort = {
