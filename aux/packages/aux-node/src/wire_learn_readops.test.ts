@@ -145,7 +145,7 @@ function fakeFeedApp() {
   return { ctl, actor, firePoll: () => fireFetch(FEED, bigBody), fireUrl: (url: string, body: string) => fireFetch(url, body) };
 }
 
-test("R117: exploring a fake app whose layer polls a big outside feed keeps one trimmed read op linked to the layer switch, after one approval for that host", async () => {
+test("R117: exploring a fake app whose layer polls a big outside feed keeps one trimmed read op linked to the layer switch, with no per-host card (R152)", async () => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "learn-r117-"));
   const app = fakeFeedApp();
   const approvals = createRunApprovals();
@@ -197,13 +197,9 @@ test("R117: exploring a fake app whose layer polls a big outside feed keeps one 
     const aboutRef = snap1.refs.find((r) => r.name === "About")!.ref;
     const r1 = await app.ctl.get("p1")!.actor.act({ kind: "click", ref: quakeRef });
     assert.equal(r1.ok, true, `act failed: ${r1.summary}`);
-    // Approve the outside feed host once when prompted
-    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-    const hostCard = approvals.pending().find((p) => p.what.includes("quakes-feed.org"));
-    assert.ok(hostCard, "expected one owner approval card for quakes-feed.org");
-    hostPrompts.push(hostCard.what);
-    assert.ok(approvals.decide(hostCard.id, "approve", "owner"));
-    await tick(20);
+    // R152: the one explore card covers the public data the app itself loads: no card for the outside feed host
+    await tick(40);
+    assert.equal(approvals.pending().find((p) => p.what.includes("quakes-feed.org")), undefined, "no card for quakes-feed.org");
 
     // Step 1: click About, then timer polls the outside feed twice more
     await app.ctl.get("p1")!.actor.act({ kind: "click", ref: aboutRef });
@@ -214,7 +210,7 @@ test("R117: exploring a fake app whose layer polls a big outside feed keeps one 
 
     // No second approval card for feed.example.test
     assert.equal(approvals.pending().length, 0);
-    assert.equal(hostPrompts.length, 1);
+    assert.equal(hostPrompts.length, 0, "no per-host card at all (R152)");
 
     const end = await port.finish(st.session_id);
     assert.ok(end.ops && end.ops.kept.length === 1, `expected 1 kept read op, got ${JSON.stringify(end.ops)}`);
@@ -329,11 +325,8 @@ test("R117: startServices with nodeLearnedOps egressFetch + proposeChange saves 
     const snap1 = (await app.ctl.get("p1")!.actor.driver.snapshot()) as { refs: Array<{ ref: string; name: string }> };
     const quakeRef = snap1.refs.find((r) => r.name === "Earthquakes")!.ref;
     await app.ctl.get("p1")!.actor.act({ kind: "click", ref: quakeRef });
-    for (let i = 0; i < 100 && nodeRunApprovals.pending().length < 1; i++) await tick();
-    const host1 = nodeRunApprovals.pending().find((p) => p.what.includes("quakes-feed.org"));
-    assert.ok(host1);
-    assert.ok(nodeRunApprovals.decide(host1.id, "approve", "owner"));
-    await tick(20);
+    await tick(40); // R152: the outside feed host asks no card of its own
+    assert.equal(nodeRunApprovals.pending().find((p) => p.what.includes("quakes-feed.org")), undefined);
     const end1 = await port.finish(st1.session_id);
     assert.equal(end1.ops?.kept.length, 1);
     assert.equal(proposals.length, 1);
@@ -350,11 +343,8 @@ test("R117: startServices with nodeLearnedOps egressFetch + proposeChange saves 
     const aboutRef = snap1.refs.find((r) => r.name === "About")!.ref;
     await app.ctl.get("p1")!.actor.act({ kind: "click", ref: aboutRef });
     app.fireUrl(FEED2, JSON.stringify({ alerts: [{ id: "a1", level: "info" }] }));
-    for (let i = 0; i < 100 && nodeRunApprovals.pending().length < 1; i++) await tick();
-    const host2 = nodeRunApprovals.pending().find((p) => p.what.includes("alerts-feed.org"));
-    assert.ok(host2);
-    assert.ok(nodeRunApprovals.decide(host2.id, "approve", "owner"));
-    await tick(20);
+    await tick(40);
+    assert.equal(nodeRunApprovals.pending().find((p) => p.what.includes("alerts-feed.org")), undefined);
     await port.finish(st2.session_id);
     assert.equal(proposals.length, 2);
     const md2 = proposals[1]!.files.find((f) => f.path === "SKILL.md")!.content;
