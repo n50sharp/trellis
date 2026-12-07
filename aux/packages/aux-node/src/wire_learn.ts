@@ -103,6 +103,7 @@ import { nodeSkillShare, nodeSkillSync, type SkillShare } from "../../mission/sr
 import type { ShareAnswer, ShareEntry, ShareList } from "../../mission/src/plan/skills_remote.ts";
 import { scanPackage, shouldAllowInstall } from "../../skills/src/scan.ts";
 import { recordPatch, recordUse, usageFile } from "../../skills/src/usage.ts";
+import { addHostMemory, createHostApprover, readHostMemory } from "./explore_hosts.ts";
 import { EXPLORE_PREFIX, ExplorePlan, appBuild, continuedFrom, forgetCovered, itemKey, loadExplore, methodPromptText, saveRun, startFresh, TIMEOUT_MAX_MS, type Continued, type ExploreSkillPort, type ItemTrail, type LoadedExplore } from "../../mission/src/learn/explore_skill.ts";
 import { atomicWrite } from "../../skills/src/common.ts";
 import { setCleanupStore } from "./cleanup_hook.ts";
@@ -810,7 +811,7 @@ export function decodeLearnHint(appName: string | undefined): { hint?: LearnHint
 
 /** R108: the one approval card when the agent explores an app on its own. */
 export function exploreApprovalText(app: string, machine: string, minutes: number): string {
-  return `Explore ${app} on ${machine} by itself for up to ${minutes} minutes. It only looks around (menus, links, search) and never saves, sends, buys or deletes anything. It records its steps and this app's data calls, with secrets removed, into skills you can keep or delete. Password fields are never recorded or typed. Stop any time.`;
+  return `Explore ${app} on ${machine} by itself for up to ${minutes} minutes. It only looks around (menus, links, search) and never saves, sends, buys or deletes anything. It reads the public data the app itself loads from other sites, without asking again for each site. It records its steps and this app's data calls, with secrets removed, into skills you can keep or delete. Password fields are never recorded or typed. Stop any time.`;
 }
 
 /** Raw capture store: <stateDir>/learn-api/<session>.json (0600), purged after 7 days. */
@@ -1438,41 +1439,30 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
 
   const preapprovedApi = new Set<string>();
   const approvedOriginsByPane = new Map<string, Set<string>>();
-  const hostApprovalsByPane = new Map<string, Map<string, Promise<boolean>>>();
   let hostAsk = 0;
-  const approveHostFor = (paneId: string, onApproved?: (origin: string) => void) => {
-    let byHost = hostApprovalsByPane.get(paneId);
-    if (!byHost) hostApprovalsByPane.set(paneId, (byHost = new Map()));
+  // R152: the one explore card covers the public data the app itself loads (aux-node/src/explore_hosts.ts): a read of another site is allowed
+  // without a card, its host is remembered for the app (<state>/learn-hosts) and its origin joins the run's allowed origins; a card is asked
+  // only for a host that is not a public address, or for anything that would send or change data.
+  const hostsDir = path.join(stateDir, "learn-hosts");
+  const approveHostFor = (paneId: string, appOrigin: string, onApproved?: (origin: string) => void) => {
     let origins = approvedOriginsByPane.get(paneId);
     if (!origins) approvedOriginsByPane.set(paneId, (origins = new Set()));
-    return (info: { host: string; origin: string; url: string; method: string }): Promise<boolean> => {
-      const key = info.host.toLowerCase();
-      const cached = byHost!.get(key);
-      if (cached) return cached;
-      const appName = panes.app(paneId)?.name ?? info.host;
-      const task = `learn-host:${key}:${++hostAsk}`;
-      const p = (async () => {
-        const { decision } = approvals.request({
-          mission_id: approvals.currentMode()?.mission_id ?? "learn-api",
-          task_id: task,
-          minion: (o.machine ?? (() => "this machine"))(),
-          what: `Allow reading public data from ${info.host} while exploring ${appName}?`,
-        });
-        const d = await Promise.race([
-          decision,
-          new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), o.agentApprovalWaitMs ?? 170_000).unref?.()),
-        ]);
+    return createHostApprover({
+      appName: panes.app(paneId)?.name ?? appOrigin,
+      remembered: (host) => readHostMemory(hostsDir, appOrigin).has(host),
+      remember: (host) => addHostMemory(hostsDir, appOrigin, host),
+      onAllowed: (origin) => {
+        origins!.add(origin);
+        onApproved?.(origin);
+      },
+      ask: async (what) => {
+        const task = `learn-host:${paneId}:${++hostAsk}`;
+        const { decision } = approvals.request({ mission_id: approvals.currentMode()?.mission_id ?? "learn-api", task_id: task, minion: (o.machine ?? (() => "this machine"))(), what });
+        const d = await Promise.race([decision, new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), o.agentApprovalWaitMs ?? 170_000).unref?.())]);
         if (d === "timeout") approvals.cancelTask(task);
-        if (d === "approve") {
-          origins!.add(info.origin);
-          onApproved?.(info.origin);
-          return true;
-        }
-        return false;
-      })();
-      byHost!.set(key, p);
-      return p;
-    };
+        return d === "approve";
+      },
+    });
   };
   const baseApiApprove = apiLearnApprove(approvals, { minion: (o.machine ?? (() => "this machine"))(), mission: () => approvals.currentMode()?.mission_id });
   const ports: ApiLearnPorts = {
@@ -1522,7 +1512,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       const pane = ctl.get(p.pane_id);
       if (!pane) throw new Error("pane is closed");
       if (typeof pane.page.on !== "function") throw new Error("this pane cannot be listened to");
-      const approveHost = p.anyMode === true ? approveHostFor(p.pane_id, p.onApprovedOrigin) : undefined;
+      const approveHost = p.anyMode === true ? approveHostFor(p.pane_id, p.origin, p.onApprovedOrigin) : undefined;
       const cap = new NetCapture(pane.page as NetSession, { origin: p.origin, now, ...(approveHost ? { approveHost } : {}), onCall: (c) => p.onCall(c as unknown as ApiCall) });
       await cap.start();
       // the pane controller has no close event for a pane: look now and then, so a closed app ends the session
@@ -1761,7 +1751,6 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       apiRes = { session: { id: "", pane_id: w.paneId, app: w.app, state: "stopped", started_at: "", ends_at: w.endsAt, seen: 0, calls: 0, writes: 0, dropped: {} }, reason: "cap", duration_ms: 0, endpoints: [], linked: 0, capture: null, message: `Stopped watching ${w.app.name}.` };
     } finally {
       approvedOriginsByPane.delete(w.paneId);
-      hostApprovalsByPane.delete(w.paneId);
     }
     const saved: LearnedSkillInfo[] = [];
     let steps = 0;
