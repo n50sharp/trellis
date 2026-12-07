@@ -130,7 +130,8 @@ test("R170: the owner's changes are read from the mission text, in order, and th
   assert.deepEqual(ownerChangesOf(t), ["Step 2: use Go to Singapore Changi Airport", "type enter after step 3"]);
   assert.deepEqual(ownerChangesOf("no change here"), []);
   assert.deepEqual(stepOfChange("Step 2: use Go to Singapore Changi Airport"), { step: 2, words: "Go to Singapore Changi Airport" });
-  assert.deepEqual(stepOfChange("use zoom for step 2"), { step: 2, words: "use zoom for step 2" });
+  assert.deepEqual(stepOfChange("use zoom for step 2"), { step: 2, words: "use zoom" });
+  assert.equal(stepOfChange("type enter after step 3"), undefined, "an added step is the planner's work");
   assert.equal(stepOfChange("also zoom to Singapore first"), undefined);
 });
 
@@ -138,7 +139,7 @@ test("R170: the plan card starts with \"Changed as you asked\" and shows the own
   const m = missions(text("Step 2: use Go to Singapore Changi Airport"));
   const out = await planMission({ ...deps(m), runTurn: async () => ({ text: OLD_PLAN }) } as never, "m-1");
   const steps = (out as { steps: PlanStep[] }).steps;
-  const chat = createChatApprovals({ decide: async () => undefined });
+  const chat = createChatApprovals({ runApprovals: null, decide: async () => {} });
   const msg = chat.postPlan({ mission_id: "m-1", revision: 1, title: "Changi", steps, changes: ownerChangesOf(text("Step 2: use Go to Singapore Changi Airport")) });
   assert.match(msg.text, /^Changed as you asked: Step 2: use Go to Singapore Changi Airport/);
   assert.match(msg.approval.summary, /^Changed as you asked: Step 2: use Go to Singapore Changi Airport/);

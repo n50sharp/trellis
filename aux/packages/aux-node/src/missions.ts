@@ -32,6 +32,7 @@ import { buildMissionReport, type MissionReport } from "../../mission/src/kanban
 import { createKanbanHandler, type KanbanHandler } from "../../mission/src/kanban/api.ts";
 import { Alerts, memoryNotifications, type NotificationsPort } from "../../mission/src/chat/alerts.ts";
 import { MissionChat, handleChatHttp, type ChatTask } from "../../mission/src/chat/api.ts";
+import { ownerChangesOf } from "../../mission/src/plan/owner_change.ts";
 import { setLocalSteer } from "../../mission/src/chat/minion_agents.ts";
 import { GoalJudge, JUDGE_EVENT_KINDS, handleJudgeHttp, judgeMission } from "../../mission/src/judge/index.ts";
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
@@ -991,6 +992,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         revision: mission.plan_revision,
         title: mission.name || mission.objective || mission.text,
         steps: [...rows].sort((a, b) => a.step_no - b.step_no),
+        changes: ownerChangesOf(mission.text),
         // v1.0.12 review: the re-plan card names machines too (before: "Machine: n-local" on Ryzen)
         ...(Object.keys(planMachines()).length > 0 ? { machines: planMachines() } : {}),
       });
@@ -1012,6 +1014,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         revision: mission.plan_revision,
         title: mission.name || mission.objective || mission.text,
         steps: [...rows].sort((a, b) => a.step_no - b.step_no),
+        changes: ownerChangesOf(mission.text),
         // R140: the plan names machines by name (planning read the fleet just before)
         ...(Object.keys(planMachines()).length > 0 ? { machines: planMachines() } : {}),
       });

@@ -11,6 +11,7 @@
 
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { asCleanupStep, isCleanupStep } from "./cleanup.ts";
+import { applyOwnerChanges, ownerChangeLines } from "./owner_change.ts";
 import { appOpenStep, chatOnlyStep } from "../runner/steps.ts";
 import { COMMAND_PREFIX, commandHint, commandOf, hintValue, objectText, readsEarlierAnswer, type StepCommand } from "./command_step.ts";
 import { appFor, missionPlan, originOf, type AppAbilities, type AppRecord, type AppSkill, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
@@ -300,6 +301,9 @@ export function planningPrompt(ctx: PlanContext): string {
     "You are the overlord planner. Plan this mission into steps, each one task for one minion.",
     "Everything you need is in this message. Do not call any tool.",
     "",
+    // R170: the owner's changes come first: above the objective, the skills, the lessons and any earlier plan
+    ...ownerChangeLines(ctx.owner_changes),
+    ...(ctx.owner_changes?.length ? [""] : []),
     `Mission: ${m.mission_id}`,
     `Objective: ${m.objective}`,
     "Success criteria (refer to them by number in criterion_refs):",
@@ -360,6 +364,8 @@ export function repairPrompt(error: string, previous: string, ctx?: PlanContext)
     // R143: a repair once answered every step with "direct": the skills and machines are kept, only what was refused changes
     "Fix only what was refused. Keep every step's skill or command and its inputs, and keep every step on the machine it had.",
     ...(ctx ? pinLines(ctx) : []),
+    // R170: a repair never brings back what the owner changed away from
+    ...(ctx ? ownerChangeLines(ctx.owner_changes) : []),
     // R161: a repair only fixes the error; it never adds detail, a way or exact words back
     "Do not add detail: steps stay short plain guidelines.",
     "",
@@ -1021,7 +1027,8 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
       planText = first.text;
     }
     if (parsed.ok) {
-      const steps = refused && planText === text ? keepFirstSkills(parsed.steps, refused, ctx) : parsed.steps;
+      // R170: the step the owner changed takes their words and only a skill they named, whatever a lesson, a rerun or the repair's kept skills added
+      const steps = applyOwnerChanges(refused && planText === text ? keepFirstSkills(parsed.steps, refused, ctx) : parsed.steps, ctx.owner_changes);
       // R113m / R144: the machines the owner picked win after a repair turn too
       const adjusted = applyNamedMachine(steps, ctx);
       const revision = ctx.mission.plan_revision + 1;

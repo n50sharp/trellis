@@ -6,6 +6,7 @@
 // The mission store (T102, store/api.ts `Missions`) and the E31 queue (`FleetTasks`) are injected through the small
 // structural ports below, so this module depends on neither implementation.
 
+import { ownerChangesOf } from "./owner_change.ts";
 import type { AppLessons } from "../learn/plan_journal_words.ts";
 
 /** App record (spec 009 decision 2): a plain http(s) origin string means source web. */
@@ -141,6 +142,8 @@ export interface PlanContext {
   watched?: boolean;
   /** R158: what earlier missions taught the planner about these apps (learn/plan_journal.ts), per app. */
   planner_lessons?: AppLessons[];
+  /** R170: what the owner changed in the plan (their Change words, in order), read from the mission's text; the top instruction of the plan. */
+  owner_changes?: string[];
 }
 
 /** Normalised http(s) origin, or null when `s` is not one. */
@@ -277,6 +280,8 @@ export async function missionPlan(deps: PlanToolDeps, params: { mission_id: stri
     app_abilities,
     ...((deps.runOf?.(id) ?? 1) > 1 ? { run: deps.runOf!(id) } : {}),
     ...(planner_lessons.length > 0 ? { planner_lessons } : {}),
+    // R170: the Change words live in the mission's text; the planner reads the objective, which is a separate field
+    ...(ownerChangesOf(m.text).length > 0 ? { owner_changes: ownerChangesOf(m.text) } : {}),
   };
 }
 
