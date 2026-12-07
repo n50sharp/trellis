@@ -422,3 +422,8 @@ export function lenientVerdict(p: {
   const shown = shownOf(p.step, ev.map(rowOf), ev, p.places ?? [], p.before);
   return shown ? { accept: true, evidence: shown } : { accept: false, evidence: "" };
 }
+
+/** R178 red step: not built yet (the tests name it). */
+export function layerStateShown(_step: Pick<StepSpec, "instruction" | "goal" | "done_when">, _page: readonly string[]): string {
+  return "";
+}
