@@ -75,6 +75,7 @@ import type { AbilitySkill } from "../../mission/src/plan/abilities.ts";
 import { EXPLORE_DEFAULT_MS, FeatureList, noteAct, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
 import { exploreObjectives, pageReady, SAVED_STATE_NOT_PUT_BACK, type KnownSkill, type ObjectiveSurface } from "../../mission/src/learn/objective.ts";
 import { siteStateKeeper, type SiteStateKeeper, type SiteStatePage } from "../../mission/src/learn/site_state.ts";
+import { aroundOnPane, inPaneTurn } from "../../mission/src/learn/pane_turn.ts";
 import { stopExploring } from "../../mission/src/learn/explore_stop.ts";
 import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted, SkillTestRun } from "../../mission/src/assist/explore_chat.ts";
 import { NetCapture, type NetSession } from "../../pane/src/driver/netcapture.ts";
@@ -2618,16 +2619,22 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           continue;
         }
         // D108j: each test run starts from the owner's saved state, not from what exploring or the run before left
-        if (!unsafeReason(data)) {
-          await keeper?.putBack();
-          ran = true;
-        }
-        const t = await service.verify(sk.id, paneId, { limitMs: Math.max(1, left) }).catch((e: unknown) => ({ status: "untested" as const, reason: `the test run could not start (${(e as Error)?.message ?? String(e)})` }));
+        // R151: put back -> test run -> put back is one turn on the pane, so another test run's keep / put back never lands in the middle
+        const safe = !unsafeReason(data);
+        if (safe) ran = true;
+        const t = await inPaneTurn(paneId, async () => {
+          if (safe) await keeper?.putBack();
+          try {
+            return await service.verify(sk.id, paneId, { limitMs: Math.max(1, left) });
+          } finally {
+            if (safe) await keeper?.putBack().catch(() => false);
+          }
+        }).catch((e: unknown) => ({ status: "untested" as const, reason: `the test run could not start (${(e as Error)?.message ?? String(e)})` }));
         out.push(row(t));
       }
       // D108j: the test runs press things too, so the saved state is put back once more after the last one
       const last = out[out.length - 1];
-      if (ran && keeper && !(await keeper.putBack()) && last) last.words = `${last.words}. After the test runs I could not put the app's saved settings back as they were; please check the app`;
+      if (ran && keeper && !(await inPaneTurn(paneId ?? "", () => keeper.putBack())) && last) last.words = `${last.words}. After the test runs I could not put the app's saved settings back as they were; please check the app`;
       keptState.delete(sessionId);
       const origin = sessionOrigin.get(sessionId);
       if (origin) {
@@ -3146,17 +3153,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return { pane_id: id, close: () => close(id, "skill_test") };
   };
   /** A test run with the app's saved state put back afterwards, and the Learn API capture of the pane held meanwhile. */
-  const testAround = async <T>(paneId: string, origin: string, run: () => Promise<T>): Promise<T> => {
-    const keeper = siteStateKeeper(() => ctl.get(paneId)?.page as SiteStatePage | undefined, origin);
-    await keeper.keep();
-    const release = api.hold(paneId);
-    try {
-      return await run();
-    } finally {
-      release();
-      await keeper.putBack().catch(() => false);
-    }
-  };
+  // R151: keep -> run -> put back is ONE turn on the pane (pane_turn.ts): two test runs on one pane never keep or put back around each other's run
+  const testAround = <T>(paneId: string, origin: string, run: () => Promise<T>): Promise<T> =>
+    aroundOnPane(paneId, siteStateKeeper(() => ctl.get(paneId)?.page as SiteStatePage | undefined, origin), () => api.hold(paneId), run);
+
   const arrival = createSkillArrival({
     share: nodeSkillShare,
     service,

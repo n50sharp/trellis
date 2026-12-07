@@ -15,6 +15,7 @@ import { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, keptSte
 import { aliasPatches, buildSkillText, cleanName, legacyBlankPatches, parseSkillText, refilePatches, renamePatches, repairedText, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
 import { outcomeOfReplay, testWords, unsafeReason } from "./skilltest.ts";
 import { dropIdleOpeners } from "./idle_opener.ts";
+import { inPaneTurn } from "./pane_turn.ts";
 import { nearCopy, nearCopyGroups } from "./near_copy.ts";
 import type { VocabStore } from "./vocab.ts";
 import {
@@ -117,23 +118,6 @@ export function originOf(u: string): string {
 
 const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
 
-// R151: the test runs of skills on ONE pane go one after another. The pane takes one act at a time (pane.act answers "another pane.act is
-// running on this pane" to a second one), and several callers test skills of the same pane: the chat's pass after exploring, the new-skill
-// trials, the check-up, the arrival test. Run at the same time, they collided and the collision was stored as "not working yet". The queue is
-// per process (not per service: the arrival test stages skills in a service of its own), which is where the pane's controller is too: the
-// main machine (overlord + n-local in one process) and a minion each queue their own panes.
-const paneTurns = new Map<string, Promise<unknown>>();
-async function inPaneTurn<T>(paneId: string, run: () => Promise<T>): Promise<T> {
-  const before = paneTurns.get(paneId) ?? Promise.resolve();
-  const mine = before.catch(() => undefined).then(run);
-  const tail = mine.catch(() => undefined);
-  paneTurns.set(paneId, tail);
-  try {
-    return await mine;
-  } finally {
-    if (paneTurns.get(paneId) === tail) paneTurns.delete(paneId);
-  }
-}
 /** The pane was held by something else (the controller's refusal, in its words or the code's): not a fault of the skill. */
 const PANE_BUSY = /another pane\.act is running|controller_busy/i;
 /** How many times a test run is started again when the pane was busy, and how long it waits between (ms). */
