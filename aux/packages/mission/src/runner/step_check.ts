@@ -106,7 +106,11 @@ const OFF_RE = /\[off\]|(?:^|[^A-Za-z])(?:off|disabled|inactive|hidden)\b/i;
 const ON_RE = /\[on\]|(?:^|[^A-Za-z])(?:on|active|enabled|activated|visible|showing|connected|online|live|fallback|backup|limited)\b/i;
 const COUNT_RE = /\b\d[\d,]*\s*(?:aircraft|flights?|planes?|vessels?|ships?|targets?|items?|results?|markers?|objects?|tracks?)\b/i;
 const ERROR_RE = /^(?:error\b|failed\b|failure\b|something went wrong|could not\b|couldn't\b|unable to\b|not found\b|no results?\b|request failed|timed out)/i;
-const ERROR_ALERT_RE = /\b(?:error|failed|failure|could not|couldn't|unable to|not found|timed out)\b/i;
+const ERROR_ALERT_RE = /\b(?:error|failed|failure|could not|couldn't|unable to|not found|timed out|no results?)\b/i;
+/** Review t99bb8177: a negation or failure word in a state's text (\"not enabled\", \"failed to turn on\"): never the state being on. */
+const NEG_RE = /\b(?:not|no|never|isn['’]?t|wasn['’]?t|failed|failure|unable|could ?n['’]?o?t|cannot|can['’]?t|error)\b/i;
+const negated = (s: string): boolean => NEG_RE.test(s.replace(/\bno (?:errors?|problems?|issues?)\b/gi, " "));
+const CONTROL_ROLES = new Set(["switch", "checkbox", "menuitemcheckbox"]);
 
 /**
  * The thing a state step is about, from the most exact words to the loosest: a quoted phrase of the done-when ("Live Flights"), the names in
@@ -143,17 +147,32 @@ function wantedState(step: Pick<StepSpec, "instruction" | "goal" | "done_when">)
 function failureOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, rows: Row[], places: readonly PlaceAt[]): string {
   const bad = rows.find((r) => (r.role === "alert" ? ERROR_ALERT_RE.test(r.text) : ["text", "status", "heading", "paragraph", "dialog"].includes(r.role) && ERROR_RE.test(r.text.trim())));
   if (bad) return `error text on the page: ${clip(bad.line, 80)}`;
+  const { rows: subj, subject } = subjectRows(step, rows);
+  // review t99bb8177 (R159 F2/F4): an error anywhere in a state row that carries the step's subject or place ("Live Flights failed to turn on",
+  // "Singapore Changi Airport not found"); the anchored form above is kept for rows about something else
+  const place = placeOfStep(step, places);
+  const placeWords = place ? words(place.name) : [];
+  const carries = (r: Row): boolean => subj.includes(r) || (placeWords.length > 0 && STATE_ROLES.has(r.role) && placeWords.filter((w) => r.text.toLowerCase().includes(w)).length * 2 >= placeWords.length);
+  const said = rows.find((r) => carries(r) && ERROR_ALERT_RE.test(r.text));
+  if (said) return `error text on the page: ${clip(said.line, 80)}`;
   const want = wantedState(step);
   if (want) {
-    const { rows: subj, subject } = subjectRows(step, rows);
     const states = subj.map((r) => ({ r, s: stateText(r, subject) }));
-    const on = states.some(({ s }) => ON_RE.test(s) && !OFF_RE.test(s));
+    // review t99bb8177 (R159 F3): the switch's own state wins over the text rows around it
+    if (want === "off") {
+      const ctl = subj.filter((r) => CONTROL_ROLES.has(r.role));
+      const stillOn = ctl.find((r) => /\[on\]\s*$/.test(r.text));
+      if (stillOn && !ctl.some((r) => /\[off\]\s*$/.test(r.text))) return `still ON: ${clip(stillOn.line, 80)}`;
+    }
+    // review t99bb8177 (R159 F1): "not enabled", "failed to turn on" is failure evidence for a turn-on step
+    const no = want === "on" ? states.find(({ s }) => negated(s)) : undefined;
+    if (no) return `the page says it did not work: ${clip(no.r.line, 80)}`;
+    const on = states.some(({ s }) => ON_RE.test(s) && !OFF_RE.test(s) && !negated(s));
     const off = states.find(({ s }) => OFF_RE.test(s));
     if (want === "on" && off && !on) return `an explicit OFF: ${clip(off.r.line, 80)}`;
-    if (want === "off" && on && !off) return `still ON: ${clip(states.find(({ s }) => ON_RE.test(s))!.r.line, 80)}`;
+    if (want === "off" && on && !off) return `still ON: ${clip(states.find(({ s }) => ON_RE.test(s) && !negated(s))!.r.line, 80)}`;
   }
   const at = positionsOf(rows.map((r) => r.line));
-  const place = placeOfStep(step, places);
   if (place && at.length > 0 && at.every((p) => Math.abs(p.lat - place.lat) > FAR || Math.abs(p.lon - place.lon) > FAR)) {
     return `the map shows another place than ${place.name}: ${at.map((p) => `${p.lat}, ${p.lon}`).slice(0, 2).join("; ")}`;
   }
@@ -161,13 +180,15 @@ function failureOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, r
 }
 
 /** Page evidence that the step is in the state it was asked for: the lines that show it, else "". */
-function shownOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, rows: Row[], page: string[], places: readonly PlaceAt[]): string {
+function shownOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, rows: Row[], page: string[], places: readonly PlaceAt[], before?: readonly string[]): string {
   const want = wantedState(step);
   if (want) {
     const { rows: subj, subject } = subjectRows(step, rows);
     const counted = COUNT_RE.test(page.join("\n"));
     const hit = subj.filter((r) => {
       const s = stateText(r, subject);
+      // review t99bb8177: text with a negation or failure word ("not enabled", "could not be turned off") is never evidence that the step worked
+      if (negated(s)) return false;
       if (want === "off") return OFF_RE.test(s);
       // on / active / enabled; a backup feed (FALLBACK, limited) counts as on when it shows a count
       if (!ON_RE.test(s) || OFF_RE.test(s)) return false;
@@ -184,8 +205,11 @@ function shownOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, row
     const near = at.find((p) => Math.abs(p.lat - place.lat) <= NEAR && Math.abs(p.lon - place.lon) <= NEAR);
     if (near) return `the map is at ${near.lat}, ${near.lon}, which is ${place.name}`;
   } else if (at.length > 0 && MAP_MOVE_RE.test(`${step.instruction} ${step.goal} ${step.done_when}`) && !want) {
-    // the place's coordinates are not known to the runner: a position readout on the page, with the agent's word, is the page having moved
-    return `the map shows a position: ${at.slice(0, 1).map((p) => `${p.lat}, ${p.lon}`).join("")}`;
+    // the place's coordinates are not known to the runner: a position readout on the page, with the agent's word, is the page having moved,
+    // when it is not the position the page showed before the action (review t99bb8177 R159 F4; error text was refused by failureOf)
+    const was = before ? positionsOf([...before]) : [];
+    const unmoved = was.length > 0 && at.every((p) => was.some((q) => Math.abs(p.lat - q.lat) < 1e-6 && Math.abs(p.lon - q.lon) < 1e-6));
+    if (!unmoved) return `the map shows a position: ${at.slice(0, 1).map((p) => `${p.lat}, ${p.lon}`).join("")}`;
   }
   if (placeShown(step.done_when, page)) {
     const w = wordsOf(step.done_when);
@@ -214,12 +238,14 @@ export function lenientVerdict(p: {
   said?: string;
   readable: boolean;
   places?: readonly PlaceAt[];
+  /** The page as it was before the step (the last read of an earlier check), when the runner has one. */
+  before?: readonly string[];
 }): Verdict {
   if (!saidDone(p.said)) return { accept: false, evidence: "" };
   if (!p.readable) return { accept: true, evidence: "the page could not be read in time, so the agent's own check stands" };
   const rows = p.page.map(rowOf);
   const failure = failureOf(p.step, rows, p.places ?? []);
   if (failure) return { accept: false, failure, evidence: "" };
-  const shown = shownOf(p.step, rows, p.page, p.places ?? []);
+  const shown = shownOf(p.step, rows, p.page, p.places ?? [], p.before);
   return shown ? { accept: true, evidence: shown } : { accept: false, evidence: "" };
 }
