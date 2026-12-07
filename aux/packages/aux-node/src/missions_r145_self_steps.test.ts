@@ -97,18 +97,24 @@ test("R145: a mission step run on the main machine moves to running, posts 'Step
       runTurn: runTurn as never,
       appHost: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] } as never,
       missionAgent: {
-        runTurn: async (req: { text?: string }) => {
+        runTurn: async (req: { text?: string }, io: { step(s: Record<string, unknown>): Promise<unknown> }) => {
           turns++;
-          // step 3's turn is busy when the owner says Stop
-          if (/Live Flights/.test(req.text ?? "")) return new Promise((res) => (hung = res as never));
-          if (/Changi/.test(req.text ?? "")) page.push('text "Singapore Changi Airport (WSSS)"');
+          // step 3's turn is busy when the owner says Stop; R148: its first action already shows in the chat
+          if (/Live Flights/.test(req.text ?? "")) {
+            await io.step({ tools: ["pane_act"], summary: 'step 9 click: click "DATA LIBRARY" (result ok)', action: 'clicked "DATA LIBRARY"', outcome: "ok: the DATA LIBRARY panel opened", ok: true });
+            return new Promise((res) => (hung = res as never));
+          }
+          if (/Changi/.test(req.text ?? "")) {
+            page.push('text "Singapore Changi Airport (WSSS)"');
+            return { stop_reason: "end", text: "The map is on Changi at lat 1.3500, lon 103.9900. Step done: yes" };
+          }
           return { stop_reason: "end", text: "Done on the page. Step done: yes" };
         },
       } as never,
       missionSteps: { look: async () => [...page] } as never,
       onError,
     })) as MissionsHandle;
-    const created = (await missions.web!.createMission({ text: "Changi", objective: "Changi", fields: { systems: [MAP] } as never }, "human:cheng")) as { mission: { mission_id: string } };
+    const created = (await missions.web!.createMission({ text: "Changi", fields: { systems: [MAP] } as never }, "human:cheng")) as { mission: { mission_id: string } };
     const id = created.mission.mission_id;
     await until(() => (missions!.web!.getPlan(id) as { mission: { state: string } } | null)?.mission.state === "planned", "planned");
     await missions.web!.startMission(id, "human:cheng");
@@ -147,10 +153,13 @@ test("R145: a mission step run on the main machine moves to running, posts 'Step
     } finally {
       store.close();
     }
-    const states = missions.web!.missionStatus!(id) as { task_states: Array<{ task_id: string; state: string }> };
+    const states = (missions.web as unknown as { missionStatus(id: string): { task_states: Array<{ task_id: string; state: string }> } }).missionStatus(id);
     assert.equal(states.task_states.find((t) => t.task_id === task)?.state, "running", "mission_task_states says running");
     const chatLines = missions.chat!.list(id).map((m) => m.text);
     assert.ok(chatLines.some((l) => /^Step 1 of 3: /.test(l)), `the chat shows the step lines:\n${chatLines.join("\n")}`);
+    // R148a on the main machine too: the step's result data, and each action with its outcome
+    assert.ok(chatLines.includes("Step 2 of 3 · result: The map is on Changi at lat 1.3500, lon 103.9900."), chatLines.join("\n"));
+    assert.ok(chatLines.includes('Step 3 of 3 · clicked "DATA LIBRARY" -> ok: the DATA LIBRARY panel opened'), chatLines.join("\n"));
 
     // (b) the owner's Stop to minion:<this machine> is taken (no E_CONFLICT) and ends the run at step 3: no later step runs
     await missions.chat!.post(id, { text: "Stop", to: `minion:${SELF}` }, "human:cheng");

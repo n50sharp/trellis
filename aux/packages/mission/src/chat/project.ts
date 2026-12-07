@@ -208,10 +208,21 @@ function closed(actions: ChatAction[], state: string, by?: string): ChatAction[]
 const REQUEST_MAX = 140;
 const FENCE = /```[\s\S]*?(```|$)/g;
 
-/** A runner step trace ("step 2: ... (pane_act)"), pane-fenced text, or the kept-note line: not for Agent Chat. */
+/**
+ * A runner step trace ("step 2: ... (pane_act)"), pane-fenced text, or the kept-note line: not for Agent Chat. R148: the readable
+ * action lines of a step ("Step 3 of 7 · clicked \"Live Flights\" -> ok: ...", "Action 4 · ...") and its result line are not traces:
+ * they ARE the step's verbose story in the chat.
+ */
 function isTraceLine(text: string): boolean {
   const t = text.trim();
   return /^step \d+:/i.test(t) || t.includes("```") || t === "not running, note kept";
+}
+
+/** R148: the longest progress line the chat shows; a pane's untrusted wrapper never shows. */
+const PROGRESS_LINE_MAX = 600;
+function readableLine(text: string): string {
+  const t = text.replace(/<\/?untrusted[^>]*>/gi, " ").replace(/[ \t]+/g, " ").trim();
+  return t.length <= PROGRESS_LINE_MAX ? t : t.slice(0, PROGRESS_LINE_MAX - 1).trimEnd() + "…";
 }
 
 /** The plain answer: a stored summary JSON gives its summary; fenced pane text and step lines are cut out. */
@@ -289,7 +300,7 @@ function toMessage(ev: ChatEvent, ctx: ChatContext): ChatMessage | null {
       // Step traces ("step 3: ... (pane_act)", pane-fenced text, kept-note lines) stay in Terminal / Steps.
       const line = first(p, "text", "step", "summary", "progress");
       if (!line || isTraceLine(line)) return null;
-      return { ...base, from: minionOf(ev, p, t), type: "report", refs, text: line };
+      return { ...base, from: minionOf(ev, p, t), type: "report", refs, text: readableLine(line) };
     }
     case "task_result": {
       const answer = plainAnswer(first(p, "text", "summary", "result"));

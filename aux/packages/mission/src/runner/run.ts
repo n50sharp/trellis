@@ -29,7 +29,7 @@
 import type { minion } from "@trellis/fleet";
 import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
-import { clip, progressLine, resultJson } from "./progress.ts";
+import { ACTION_MAX, actionLine, clip, inputsWords, plainText, progressLine, RESULT_MAX, resultJson } from "./progress.ts";
 import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
@@ -214,6 +214,13 @@ interface Tried {
   result: StepResult;
   said?: string;
   page: string[];
+}
+
+/** R148: what came of a skill or app command, in plain words ("done: <what it saw or said>", "failed: <why>"). */
+function skillOutcome(res: StepSkillResult): string {
+  const said = plainText(res.status === "done" ? (res.confirmed ?? res.message) : res.message, 160);
+  const word = res.status === "done" ? "done" : res.status === "failed" ? "failed" : res.status === "needs_input" ? "needs an input" : "left to the agent";
+  return said ? `${word}: ${said}` : word;
 }
 
 /** D109b: a whole message that only says stop (never a sentence that merely holds the word). */
@@ -775,8 +782,12 @@ export class MissionRunner {
       step: async (s: AgentStep): Promise<Steer[]> => {
         run.steps++;
         const said = stepFromSummary(s.summary);
-        if (said !== undefined && said > (run.stepNow ?? 0)) run.stepNow = said; // R87: highest N seen
-        await report(progressLine(s, run.steps));
+        // R87: highest N seen (an old plan's turn numbers its own steps; a planned run's step is the runner's own: R148)
+        if (run.stepTotal === undefined && said !== undefined && said > (run.stepNow ?? 0)) run.stepNow = said;
+        // R148: in a planned step each action the agent takes and its outcome is a chat line ("Step 3 of 7 · clicked ... -> ok: ...");
+        // a turn of an old plan (no planned steps) says them as "Action n" when its agent port names the action, else the trace as before
+        const planned = run.stepTotal !== undefined && run.stepNow !== undefined && !run.watching;
+        await report(planned ? actionLine(`Step ${run.stepNow} of ${run.stepTotal}`, s) : s.action ? actionLine(`Action ${run.steps}`, s) : progressLine(s, run.steps));
         return run.steers.splice(0);
       },
     };
@@ -1161,6 +1172,8 @@ export class MissionRunner {
     const tried: StepWay[] = [];
     const hint = spec.way_hint;
     const clock = this.#o.watchClock?.now ?? (() => Date.now());
+    // R148: one readable chat line of this step (an action and its outcome, or what the step got)
+    const say = (text: string, max = ACTION_MAX): Promise<void> => this.#reporter(run)(clip(`Step ${spec.n} of ${run.stepTotal ?? spec.n} · ${text}`, max));
     const t0 = clock();
     let seen: string[] = [];
     let said: string | undefined;
@@ -1205,12 +1218,15 @@ export class MissionRunner {
     if (!agentOnly && !chatOnly && hint && typeof hint === "object" && port.runSkill) {
       tried.push("skill");
       let res: StepSkillResult;
+      const inputs = inputsWords(hint.inputs);
       try {
         res = await port.runSkill({ pane_id: run.pane_id, name: hint.skill, inputs: hint.inputs });
       } catch (err) {
         this.#onError(err);
         res = { status: "failed", message: err instanceof Error ? err.message : String(err) };
       }
+      // R148: the skill, its inputs and what came of it, in the chat
+      await say(`ran the skill "${hint.skill}"${inputs ? ` with ${inputs}` : ""} -> ${skillOutcome(res)}`);
       let ok = false;
       let evidence = "";
       if (res.status === "done") {
@@ -1238,6 +1254,9 @@ export class MissionRunner {
         this.#onError(err);
         res = { status: "failed", message: err instanceof Error ? err.message : String(err) };
       }
+      // R148: the app's command (or its direct way), its inputs and what came of it, in the chat
+      const cmdInputs = inputsWords(spec.command?.inputs);
+      await say(`${spec.command ? `ran the app command "${spec.command.name}"${cmdInputs ? ` with ${cmdInputs}` : ""}` : "used the app's direct way"} -> ${skillOutcome(res)}`);
       if (res.status === "done") {
         const c = await check(res);
         if (c.confirmed) return result("direct", true, c.evidence);
@@ -1283,6 +1302,9 @@ export class MissionRunner {
       return { out };
     }
     said = out.text?.trim();
+    // R148: what the step got (the agent's own answer: counts, flight numbers, positions), as a readable chat line
+    const got = plainText(said, RESULT_MAX);
+    if (got) await say(`result: ${got}`, RESULT_MAX + 40);
     // a step that only posts in the chat is done when the agent posted it: the app's page can never show the chat
     // R146: only a step whose whole job is the chat post (chatOnlyStep never takes a page-state step), and not when the agent itself says it did not do it
     if (chatOnlyStep(spec) && !/step done\s*:[\s*_]*no\b/i.test(said ?? "") && (said ?? "").replace(/step done\s*:\s*\w+/gi, "").trim().length >= 20) {
