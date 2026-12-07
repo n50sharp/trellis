@@ -36,7 +36,13 @@ export const NO_RELOAD_RULE =
   "Never reload or refresh the app while you work a step: no F5, no Ctrl+R, no location.reload, no opening the same address again. A reload throws away the page and your pane. " +
   "Never toggle a layer or switch that already reads on during a step.";
 export const LAYER_ON_RULE =
-  "A layer or switch whose row reads ON, FALLBACK or STALE with a count (for example \"14.4K - STALE\") is on: say Step done: yes and move on. Old or backup data is still working data. Do not re-toggle it, and do not refuse it because the map is not over the place.";
+  "A layer or switch whose row reads ON, FALLBACK or STALE with a count (for example \"14.4K - STALE\") is on: say Step done: yes at once and move on. Old or backup data is still working data. Do not re-toggle it, and do not refuse it because the map is not over the place.";
+/** R174: the agent added \"Give the feed time to connect\" and \"Let the flight feed settle\" waits (2 min each on a busy map) to a step that was done. */
+export const NO_SETTLE_WAIT_RULE =
+  "Do not wait for a feed, layer or map to connect, load or settle: pane_act already waits for the page and shows what changed. Wait only when the step itself asks you to wait. When a page read fails or is slow, use what the last action showed instead of reading again and again.";
+/** R174: two findings timed out on a busy page and the agent sent them again; a finding is a note, never part of the step. */
+export const FINDING_RULE =
+  "A finding (mission_finding) is optional and never needed to finish a step: send it once, and if it fails do not send it again.";
 export const SEARCH_BOX_RULE =
   "When you type into a search or location box to put a place in view or to search, replace what is in the box (type with clear: true, not on top of old text) and press Enter (submit: true) in the same action. Typing alone does not move the map. Then read the page and check the map moved.";
 
@@ -105,8 +111,14 @@ const FAR = 1;
 type Row = { role: string; text: string; line: string };
 const rowOf = (line: string): Row => {
   const m = /^(\w+)\s+"(.*)"(?:\s+\[(on|off)\])?\s*$/.exec(line);
-  return m ? { role: m[1]!.toLowerCase(), text: `${m[2]}${m[3] ? ` [${m[3]}]` : ""}`, line } : { role: "", text: line, line };
+  if (!m) return { role: "", text: line, line };
+  const role = m[1]!.toLowerCase();
+  const text = `${m[2]}${m[3] ? ` [${m[3]}]` : ""}`;
+  // R174: a button named \"<thing>: <STATE>\" is a state readout (God's Eye View's layer rows: button \"Live Flights: ON\"), never an action's label
+  return { role: role === "button" && STATE_BUTTON_RE.test(m[2]!) ? "status" : role, text, line };
 };
+/** R174: \"Live Flights: ON\", \"Live Flights: 11.6K · FALLBACK · adsb.lol\", \"Rail: OFF\": a name, a colon, then a state word (with a count or source around it). */
+const STATE_BUTTON_RE = /^[^:]{2,60}:[^:]*\b(?:ON|OFF|FALLBACK|STALE|LIVE|ACTIVE|ENABLED|DISABLED)\b/;
 
 /** Rows whose words are state, never an action's label (\"Turn Live Flights off\" is a button that turns it off). */
 const STATE_ROLES = new Set(["switch", "checkbox", "radio", "menuitemcheckbox", "menuitemradio", "text", "status", "heading", "listitem", "cell", "row", "option", "tab", "img", "label", "generic", "paragraph"]);
