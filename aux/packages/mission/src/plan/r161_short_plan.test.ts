@@ -125,11 +125,11 @@ test("R161: planQuality refuses nothing: a plan is a general guideline the agent
   // a hint whose inputs do not fit is dropped, not refused
   const odd = plan([{ ...zoom, way_hint: { skill: "command:Get aircraft track", inputs: { icao24: "" } } }]);
   assert.ok(odd.length === 1);
-  // real errors: no steps, an app that is not the mission's, a skill that does not exist
+  // real errors: no steps, an app that is not the mission's
   assert.ok(!parsePlanReply(JSON.stringify({ steps: [] }), ctx).ok);
   assert.ok(!parsePlanReply(JSON.stringify({ steps: [{ ...zoom, app_origin: "http://elsewhere.test" }] }), ctx).ok);
   const unknown = parsePlanReply(JSON.stringify({ steps: [{ ...zoom, way_hint: { skill: "Teleport", inputs: {} } }] }), ctx);
-  assert.ok(!unknown.ok && /not a working skill/.test(unknown.error));
+  assert.ok(unknown.ok && unknown.steps[0]!.way_hint === undefined, "R172: a skill that does not exist drops the hint");
   // a repair after a real error does not ask for detail back
   const repair = (await import("./turn.ts")).repairPrompt("step 1: app_origin is required", CHANGI_ANSWER, ctx);
   assert.match(repair, /Do not add detail: steps stay short plain guidelines\./);

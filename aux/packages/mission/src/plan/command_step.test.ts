@@ -185,10 +185,8 @@ const hintOf = (r: ReturnType<typeof plan>) => {
   return r.steps[0]!.way_hint;
 };
 
-test("plan check: an unknown command is refused when the app has abilities, taken as written when none are listed", () => {
-  const refused = plan("command:Nope", listed);
-  assert.ok(!refused.ok);
-  assert.match(refused.error, /command "Nope" is not a command of this app/);
+test("plan check: an unknown command drops the hint (R172) when the app has abilities, taken as written when none are listed", () => {
+  assert.equal(hintOf(plan("command:Nope", listed)), undefined);
   assert.deepEqual(hintOf(plan({ command: "Nope", inputs: { a: "1" } }, ctx(undefined))), { skill: "command:Nope", inputs: { a: "1" } });
 });
 

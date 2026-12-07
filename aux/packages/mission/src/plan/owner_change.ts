@@ -71,6 +71,7 @@ export function ownerChangeLines(changes: readonly string[] | undefined, notes?:
       "  - A change that names a step (\"Step N: ...\") is that step's words: step N says what the owner said, in their own words, and gets no way_hint unless the owner named that skill.",
       "  - A change with no step number applies to the objective and to every step it concerns: change those steps to do what the owner asked.",
       "  - Never put back a step, a skill or a way the owner changed away from, even if a lesson or an earlier plan used it.",
+      "  - A change is the owner's words, not a skill name unless it matches a listed skill exactly: \"use Go to Singapore Changi Airport\" is plain words for the step, never a way_hint skill.",
     );
   }
   if (notes && notes.length > 0) {

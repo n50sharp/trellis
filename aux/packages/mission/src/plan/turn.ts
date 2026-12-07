@@ -466,6 +466,8 @@ function parseStepExtras(s: Record<string, unknown>, n: number, ctx: PlanContext
   const known = (ctx.app_abilities ?? []).filter((a) => a.app === app_origin || appFor([app_origin], a.app) !== undefined);
   const command = commandStep(hint, known.flatMap((a) => a.skills), known.length > 0, out.kind === "watch");
   if (typeof command === "string") return `step ${n}: ${command}`;
+  // R172: a command name the app does not have: the hint is dropped, the agent works the step out (never a refusal)
+  if (command === UNKNOWN_HINT) return out;
   if (command) {
     out.way_hint = commandHint(command);
     const skill = known.flatMap((a) => a.skills).find((k) => k.name === command.name);
@@ -475,15 +477,14 @@ function parseStepExtras(s: Record<string, unknown>, n: number, ctx: PlanContext
     if (hint === "direct" || hint === "agent") out.way_hint = hint;
     else if (hint && typeof hint === "object" && typeof (hint as { skill?: unknown }).skill === "string" && (hint as { skill: string }).skill.trim() !== "") {
       const h = hint as { skill: string; inputs?: unknown };
+      // R172: a skill name the app has not learned: no hint, the agent picks from the app's working skills at run time (never a refusal).
+      // Checked against the app's listed working skills, when any are listed for it (nothing to check against otherwise).
+      if (known.length > 0 && !known.some((a) => a.skills.some((k) => k.name === h.skill))) return out;
       // an object input written as a JSON object is kept as its JSON text (as commandOf does)
       const given = h.inputs ?? {};
       const inputs = typeof given === "object" && !Array.isArray(given) ? Object.fromEntries(Object.entries(given).map(([k, x]) => [k, x && typeof x === "object" && !Array.isArray(x) ? JSON.stringify(x) : x])) : given;
       if (typeof inputs !== "object" || Array.isArray(inputs) || !Object.values(inputs as object).every((x) => typeof x === "string")) {
         return `step ${n}: way_hint inputs must be text values`;
-      }
-      // Check the skill name against the app's listed working skills, when any are listed for it (nothing to check against otherwise).
-      if (known.length > 0 && !known.some((a) => a.skills.some((k) => k.name === h.skill))) {
-        return `step ${n}: way_hint skill "${h.skill}" is not a working skill of this app`;
       }
       const skill = known.flatMap((a) => a.skills).find((k) => k.name === h.skill);
       // R161: inputs that do not fit the skill: no hint, the agent works the step out (never a refusal)
@@ -493,11 +494,14 @@ function parseStepExtras(s: Record<string, unknown>, n: number, ctx: PlanContext
   return out;
 }
 
+/** R172: commandStep's answer for a command name the app does not list: the step keeps no hint. */
+const UNKNOWN_HINT = Symbol("unknown hint");
+
 /**
  * D109c: the command a step's hint means, with the listed skill name: written as a command, or as a skill or tool name that is one.
- * undefined: not a command. A string: why the plan is refused.
+ * undefined: not a command. UNKNOWN_HINT: a command the app lacks (R172: hint dropped). A string: why the plan is refused.
  */
-function commandStep(hint: unknown, skills: AppAbilities["skills"], listed: boolean, watch: boolean): StepCommand | undefined | string {
+function commandStep(hint: unknown, skills: AppAbilities["skills"], listed: boolean, watch: boolean): StepCommand | typeof UNKNOWN_HINT | undefined | string {
   const asked = commandOf(hint);
   const h = hint && typeof hint === "object" ? (hint as { skill?: unknown; inputs?: unknown }) : undefined;
   const plain = !asked && typeof h?.skill === "string" ? h.skill : undefined;
@@ -505,7 +509,7 @@ function commandStep(hint: unknown, skills: AppAbilities["skills"], listed: bool
   if (name === undefined) return undefined;
   const found = skills.find((k) => k.command && k.name === name) ?? skills.find((k) => k.command?.tool === name);
   // nothing listed for the app: there is nothing to check a command against, so it is taken as written
-  if (!found) return asked ? (listed ? `way_hint command "${name}" is not a command of this app` : asked) : undefined;
+  if (!found) return asked ? (listed ? UNKNOWN_HINT : asked) : undefined;
   if (watch && !found.command!.reads_only) return `a watch only repeats a command that reads, and "${found.name}" changes something`;
   return { name: found.name, inputs: asked?.inputs ?? commandOf({ command: found.name, inputs: h?.inputs })!.inputs };
 }

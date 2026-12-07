@@ -223,7 +223,7 @@ test("bad new fields are refused with the step number", async () => {
   assert.match(err(one({ done_when: 5 })), /step 1: done_when must be text/);
   assert.match(err(one({ goal: "  " })), /step 1: goal must be text/);
   assert.match(err(one({ way_hint: "teleport" })), /step 1: way_hint must be direct, agent or a skill/);
-  assert.match(err(one({ way_hint: { skill: "Not a skill", inputs: {} } })), /step 1: way_hint skill "Not a skill" is not a working skill of this app/);
+  assert.equal(err(one({ way_hint: { skill: "Not a skill", inputs: {} } })), "", "R172: an unknown skill name drops the hint, never refuses");
   assert.match(err(one({ way_hint: { skill: "Go to [place]", inputs: { place: 3 } } })), /step 1: way_hint inputs must be text values/);
   // every_s and for_min on a once step are accepted and dropped, not an error.
   const dropped = one({ every_s: 10, for_min: 2 });

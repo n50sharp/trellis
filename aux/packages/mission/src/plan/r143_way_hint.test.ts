@@ -74,11 +74,12 @@ test("R143: the real answer shape (way_hint as a JSON string) is read as the ski
   const p2 = parsePlanReply(twice, ctx);
   assert.ok(p2.ok, p2.ok ? "" : p2.error);
   assert.deepEqual(hints(p2.steps), ["Search and fly to a place", "agent"]);
-  // a string that is no skill is still refused, and a skill the app does not have too
+  // a string that is no skill is still refused; a skill the app does not have (R172) drops the hint
   const junk = parsePlanReply(JSON.stringify({ steps: [{ ...detailed[0], way_hint: "use the search box" }] }), ctx);
   assert.equal(junk.ok, false);
   const unknown = parsePlanReply(JSON.stringify({ steps: [{ ...detailed[0], way_hint: JSON.stringify({ skill: "Teleport", inputs: {} }) }] }), ctx);
-  assert.deepEqual(unknown, { ok: false, error: 'step 1: way_hint skill "Teleport" is not a working skill of this app' });
+  assert.ok(unknown.ok, unknown.ok ? "" : unknown.error);
+  assert.equal(unknown.steps[0]!.way_hint, undefined);
 });
 
 test("R143: the plan is planned on the first turn from the real answer, every skill kept (no repair turn)", async () => {
@@ -125,14 +126,14 @@ test("R143: a repair turn that answers every step with \"direct\" keeps the skil
 
 test("R143: a refused plan says which step and what was wrong, and the reason is kept on the event and in the aux log", async () => {
   const m = missions();
-  const bad = JSON.stringify({ steps: [detailed[0], { ...detailed[1], way_hint: JSON.stringify({ skill: "Teleport", inputs: {} }) }] });
+  const bad = JSON.stringify({ steps: [detailed[0], { ...detailed[1], way_hint: "use the search box" }] });
   const replies = [bad, bad];
   const logged: Array<Record<string, unknown>> = [];
   const out = await planMission({ ...deps(m), log: (e) => void logged.push(e), runTurn: async () => ({ text: replies.shift()! }) }, "m-1");
   assert.equal(out.state, "draft");
-  const reason = 'plan_invalid: step 2: way_hint skill "Teleport" is not a working skill of this app';
+  const reason = "plan_invalid: step 2: way_hint must be direct, agent or a skill with its inputs";
   assert.equal((out as { reason: string }).reason, reason);
-  assert.equal(m.said.at(-1), 'I could not plan this mission: step 2 names the skill "Teleport", which this app has not learned.');
+  assert.equal(m.said.at(-1), "I could not plan this mission: step 2 names its skill in a form I cannot read.");
   assert.equal(m.updated.at(-1)!.plan_reason, reason, "the technical reason is on the mission_updated event");
   assert.equal(m.updated.at(-1)!.plan_error, m.said.at(-1));
   assert.deepEqual(logged, [{ level: "warn", msg: "mission plan failed", mission_id: "m-1", reason, said: m.said.at(-1) }]);
