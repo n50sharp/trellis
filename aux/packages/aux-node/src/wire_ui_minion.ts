@@ -3,6 +3,7 @@
 // (minion branch) next to wireTailMinion.
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
 import { createExploreChat, matchExplore, splitCanvasHint, type ExplorePaneRow, type ExploreSessionPort } from "../../mission/src/assist/explore_chat.ts";
+import { createChatExploreStops, isExploreStop, stopExploringTurn, STOPPED_EXPLORING } from "../../mission/src/assist/explore_chat_stop.ts";
 import { exploreSkillText, nodeExploreSession, nodeSourceHost } from "./wire_learn.ts";
 import { createNodeSourceChat, type NodeSourceChat } from "./wire_source_chat.ts";
 import { createFindingsFeed, createTaskContext, machineWork, withTaskContext, type WorkRecorder, type WorkTask } from "../../mission/src/chat/task_context.ts";
@@ -84,6 +85,8 @@ export interface UiMinionDeps {
   approvals?: Pick<ChatApprovals, "subscribe">;
   /** R49: one turn of this machine's own agent for Agent Chat on the overlord (keeps its session). Absent: the machine answers that it cannot. */
   chatTurn?: (req: { agent: string; prompt: string; session_id: string }) => Promise<string>;
+  /** v1.0.12 (card t_f0c00ad9): cancels that chat turn (a stop of the exploring it runs); absent = the turn ends by itself. */
+  chatCancel?: (req: { agent: string; session_id: string }) => Promise<unknown>;
   /** R86: the short, fresh note of this machine's mission work (mission/src/chat/task_context.ts), built again for every chat turn; it goes in front of the owner's words. */
   taskContext?: () => Promise<string>;
   /** R76 (jevroute): where fast.json, fast-shadow.json and the skills folder are (default: this node's aux state dir; a missing fast.json means off). */
@@ -277,6 +280,12 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
       const said = await minionSourceChat().run({ prompt: req.prompt, session_id: req.session_id, ...(chatAgent ? { agent: chatAgent } : {}) });
       if (said !== null) return said;
     }
+    // v1.0.12 (card t_f0c00ad9): the overlord's chat sends a bare "stop" here while this node explores for that chat: it ends the
+    // exploring session (explore_stop.ts) and never reaches the agent
+    if (!req.session_id.startsWith("work:")) {
+      const stopped = stopExploringTurn(splitCanvasHint(req.prompt).text, req.session_id);
+      if (stopped !== null) return stopped;
+    }
     if (req.session_id.startsWith("work:") || !matchExplore(splitCanvasHint(req.prompt).text)) return normalTurn(req);
     const session = nodeExploreSession();
     if (!session) return "This machine cannot explore an app right now (its learning service is not running), so I did not start.";
@@ -284,6 +293,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     const done = await createExploreChat({
       session,
       turn: async (t) => ({ text: await ownTurn({ agent: req.agent, prompt: t.prompt, session_id: t.session_id }) }),
+      ...(deps.chatCancel ? { cancel: async (session_id: string) => { const agent = chatAgent ?? (await deps.agent().catch(() => undefined)); if (agent) await deps.chatCancel!({ agent, session_id }); } } : {}),
       skillText: () => exploreSkillText(deps.stateDir ? resolveAuxStateDir(deps.stateDir) : undefined),
     })({ text: req.prompt, session_id: req.session_id, ...(chatAgent ? { agent: chatAgent } : {}) });
     return done ?? normalTurn(req);
@@ -563,7 +573,20 @@ export function createMinionChat(deps: {
     // the turn's own result; only a reply the fast path itself gave (mode "on") has no turn behind it
     return out ?? { stop_reason: "end", text: reply };
   };
-  const exploreAsk = async (agent: string, text: string): Promise<string> => {
+  // v1.0.12 (card t_f0c00ad9): this chat's exploring requests, so a bare "stop" typed while one runs ends it (explore_chat_stop.ts)
+  const exploreStops = createChatExploreStops();
+  const exploreAsk = async (agent: string, text: string): Promise<{ say: string; stopped: boolean }> => {
+    const chat = sessionId;
+    const run = exploreStops.begin(chat, chat);
+    let say = "";
+    try {
+      say = await exploreAskInner(agent, text);
+    } finally {
+      run.end(say);
+    }
+    return { say, stopped: run.stopped() };
+  };
+  const exploreAskInner = async (agent: string, text: string): Promise<string> => {
     const ex = deps.explore!;
     const session = ex.session();
     if (!session) return "This machine cannot explore an app right now (its learning service is not running), so I did not start.";
@@ -582,6 +605,11 @@ export function createMinionChat(deps: {
           turn?.end();
         }
       },
+      // v1.0.12 (card t_f0c00ad9): a stop (chat "stop", /stop, Watch/Learn's Stop) cancels the running agent turn
+      cancel: async (session_id: string) => {
+        const t = (await deps.turns()) as Partial<Pick<AuxTurns, "cancel">>;
+        await t.cancel?.(agent, session_id);
+      },
       ...(ex.skillText ? { skillText: ex.skillText } : {}),
       ...(ex.now ? { now: ex.now } : {}),
       ...(ex.setTimer ? { setTimer: ex.setTimer } : {}),
@@ -594,6 +622,14 @@ export function createMinionChat(deps: {
       if (!agent) throw new CoreError({ code: "E_UNAVAILABLE", message: "No agent is running on this machine yet." });
       const asked = generation; // D101: an answer that arrives after New chat belongs to the old chat and is not put in the new one
       push("owner", text);
+      // v1.0.12 (card t_f0c00ad9): a bare "stop" while this chat explores ends the exploring session (its turn is cancelled) and gets
+      // ONE line, the session's own; "stop" with nothing exploring goes to the agent as before
+      if (isExploreStop(text) && exploreStops.running(sessionId)) {
+        let say = (await exploreStops.stop(sessionId)) ?? STOPPED_EXPLORING;
+        if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
+        if (asked === generation) push("agent", say);
+        return say;
+      }
       // R134 SRC-3: "use source code <folder>" on this machine's own page chat: the same flow, after ONE approval card
       if (minionSourceChat().asks(text)) {
         let say = await minionSourceChat().run({ prompt: text, session_id: sessionId, agent });
@@ -605,9 +641,11 @@ export function createMinionChat(deps: {
       }
       // D78: an explore request is Kheira's, in code (the same path as Agent Chat on the overlord)
       if (deps.explore && matchExplore(text)) {
-        let say = await exploreAsk(agent, text);
+        const ran = await exploreAsk(agent, text);
+        let say = ran.say;
         if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
-        if (asked === generation) push("agent", say);
+        // the chat's "stop" already posted this closing line as its one reply
+        if (asked === generation && !ran.stopped) push("agent", say);
         return say;
       }
       // The owner asked for whatever the agent does in this turn: its pane actions pass the trust-mode gate

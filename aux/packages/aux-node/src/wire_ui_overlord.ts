@@ -668,6 +668,8 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         return createExploreChat({
           session,
           turn: async (req) => { const out = await runTurn({ mission_id: `assist:${req.session_id}`, prompt: withPlainRule(req.prompt, req.session_id), attempt: 1, profile: "overlord" } as never); return { text: out.text, ...(out.stop_reason !== undefined ? { stop_reason: out.stop_reason } : {}) }; },
+          // v1.0.12 (card t_f0c00ad9): a stop (chat "stop", Watch/Learn's Stop) cancels the running agent turn, the same way /stop does
+          ...(deps.control?.cancel ? { cancel: async (session_id: string) => void (await deps.control!.cancel!(session_id)) } : {}),
           skillText: () => exploreSkillText(deps.stateDir ? resolveAuxStateDir(deps.stateDir) : undefined),
         })({ text, session_id, ...(canvasPane ? { canvasPane } : {}) });
       },

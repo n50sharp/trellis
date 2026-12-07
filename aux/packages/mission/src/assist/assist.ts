@@ -14,6 +14,7 @@ import { formatCanvasContext, formatMachinesBlock, normalizeCanvasContext, type 
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { CANVAS_APP_RULE } from "../runner/canvas_rule.ts";
 import { canvasHint, matchExplore } from "./explore_chat.ts";
+import { createChatExploreStops, isExploreStop, STOPPED_EXPLORING } from "./explore_chat_stop.ts";
 import { matchSource } from "./source_chat.ts";
 import { isCleanupStep } from "../plan/cleanup.ts";
 import type { ChatStep } from "./steps.ts";
@@ -706,6 +707,8 @@ export function createAssist(deps: AssistDeps): Assist {
   const stopEpoch = new Map<string, number>();
   // R123: /steer text kept for the next turn of a chat (no live agent port, or nothing running)
   const pendingSteers = new Map<string, PendingSteers>();
+  // v1.0.12 (card t_f0c00ad9): the exploring requests running per chat, so a bare "stop" typed in that chat ends them (explore_chat_stop.ts)
+  const exploreStops = createChatExploreStops();
   const serial = serialWrites;
   const load = async () => (store ? store.read() : mem);
   const save = async (d: Record<string, AssistMessage[]>) => {
@@ -790,8 +793,11 @@ export function createAssist(deps: AssistDeps): Assist {
     // `to: machine:<node>` caught them, and on Ryzen (6 Dec, v1.0.10) the helper's model answered them itself.
     const inCode = askedMachine ? "" : await inCodeMachine();
     const toMachine = askedMachine || inCode;
-    if (!toMachine && !deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
     const sid = await currentSessionId(screen, input.mission_id, input.session_id);
+    // v1.0.12 (card t_f0c00ad9): a bare "stop" typed while this chat's exploring runs ends the exploring session (its agent turn is
+    // cancelled by explore_chat.ts) and gets ONE plain line; any other message, or "stop" with nothing exploring, goes on as before
+    if (isExploreStop(text) && exploreStops.running(sid)) return stopChatExploring();
+    if (!toMachine && !deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
     // R135: mission work (take_work, hand-offs) only while the selected mission still takes it; a closed one is plain chat
     const workOpen = !!(deps.work && input.mission_id) && (await Promise.resolve(deps.work!.open ? deps.work!.open(input.mission_id!) : true).catch(() => true)) !== false;
     // D48: a machine gets ONE hand-off per request (all its steps in one task); only a clean-up step may follow it.
@@ -819,6 +825,30 @@ export function createAssist(deps: AssistDeps): Assist {
       const n = (inflight.get(sid) ?? 1) - 1;
       if (n <= 0) inflight.delete(sid);
       else inflight.set(sid, n);
+    }
+    async function stopChatExploring(): Promise<AssistAnswer> {
+      const prefix = `chat:${sid}:`;
+      // the stop marks the runs stopped first (synchronously), so the exploring request's own answer is not posted a second time
+      const stopping = exploreStops.stop(sid, {
+        ...(deps.machineTurn ? { forward: (key: string) => deps.machineTurn!(key.startsWith(prefix) ? key.slice(prefix.length) : key, text, key) } : {}),
+      });
+      const msg_id = `am_${randomUUID().slice(0, 8)}`;
+      await serial(async () => {
+        const data = await load();
+        const list = data[sid] ?? [];
+        list.push({ msg_id: `${msg_id}o`, role: "owner", text, at: now().toISOString() });
+        data[sid] = list.slice(-KEEP);
+        await save(data);
+      });
+      const say = ((await stopping) ?? "").trim() || STOPPED_EXPLORING;
+      return serial(async () => {
+        const data = await load();
+        const list = data[sid] ?? [];
+        list.push({ msg_id, role: "agent", text: say, patch: null, at: now().toISOString() });
+        data[sid] = list.slice(-KEEP);
+        await save(data);
+        return { msg_id, say, patch: null };
+      });
     }
     // R135: the machine whose in-code path takes an explore / "use source code" request sent to the helper or the Mission agent ("" = none:
     // the turn goes on as before). Explore: the machine of the app the owner looks at (main canvas, else a canvas pane of this machine, else
@@ -871,10 +901,20 @@ export function createAssist(deps: AssistDeps): Assist {
               if (main?.node_id && main.pane_id) looking.push({ node: main.node_id, pane_id: main.pane_id });
               for (const c of input.canvas ?? []) if (!looking.some((l) => l.node === c.node && l.pane_id === c.pane_id)) looking.push({ node: c.node, pane_id: c.pane_id });
             }
-            const explored = asksExplore && deps.exploreChat ? await deps.exploreChat({ node: m.node, text, session_id: `chat:${sid}:${m.node}`, canvas: looking }) : null;
-            const onThatMachine = looking.find((l) => l.node === m.node);
-            const sent = asksExplore && onThatMachine ? `${text}\n${canvasHint(onThatMachine.pane_id)}` : text;
-            const raw = explored !== null ? explored.trim() : (await deps.machineTurn(m.node, withWork ? `${workPreamble()}\n\nOwner: ${sent}` : sent, `chat:${sid}:${m.node}`)).trim();
+            // v1.0.12 (card t_f0c00ad9): the exploring run is known to this chat, so a bare "stop" typed while it runs ends it
+            const run = asksExplore ? exploreStops.begin(sid, `chat:${sid}:${m.node}`) : null;
+            let raw = "";
+            try {
+              const explored = asksExplore && deps.exploreChat ? await deps.exploreChat({ node: m.node, text, session_id: `chat:${sid}:${m.node}`, canvas: looking }) : null;
+              const onThatMachine = looking.find((l) => l.node === m.node);
+              const sent = asksExplore && onThatMachine ? `${text}\n${canvasHint(onThatMachine.pane_id)}` : text;
+              if (explored === null) run?.there(); // the machine's own node runs it: a stop is sent there
+              raw = explored !== null ? explored.trim() : (await deps.machineTurn(m.node, withWork ? `${workPreamble()}\n\nOwner: ${sent}` : sent, `chat:${sid}:${m.node}`)).trim();
+            } finally {
+              run?.end(raw);
+            }
+            // the chat's "stop" already posted this run's closing line as its one reply
+            if (run?.stopped()) return { msg_id, say: raw || STOPPED_EXPLORING, patch: null };
             say = raw || `${label} had nothing to say`;
             if (withWork) {
               let parsed: { say?: unknown; take_work?: unknown } | null = null;
