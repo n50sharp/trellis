@@ -75,9 +75,9 @@ test("rename always EPERM: the in-place fallback still saves assist.json and the
   const dir = tmp("b");
   try {
     setAssistWriteOptionsForTest(failingIo(Infinity).options);
-    const a = createAssist({ stateDir: dir, agentName: () => "", runTurn: async () => '{"say":"Done.","patch":null}' });
+    const a = createAssist({ stateDir: dir, agentName: () => "", runTurn: async () => '{"say":"Hello there.","patch":null}' });
     const out = await a.ask({ screen: "operate", text: "hello" });
-    assert.equal(out.say, "Done.");
+    assert.equal(out.say, "Hello there.");
     assert.match(fs.readFileSync(path.join(dir, "assist.json"), "utf8"), /Done\./);
     assert.deepEqual(leftovers(dir), []);
   } finally {
