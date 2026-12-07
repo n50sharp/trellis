@@ -399,22 +399,6 @@ function stateShown(subj: Row[], subject: string[], want: "on" | "off", page: re
   return [...hit.map((r) => r.line), ...(count && !hit.some((r) => r.line === count) ? [count] : [])].slice(0, 3).join("; ");
 }
 
-/**
- * R178: a turn-on/off step is done when its layer's own state control reads the wanted state (\"Live Flights: ON\", \"Live Flights: FALLBACK\",
- * \"Live Flights: 14.4K · STALE\"; owner rule: FALLBACK is working), even when the done-when names it differently (\"live aircraft are showing
- * on the map\"). The evidence line, else \"\" (not a layer step, no state row of that layer, or the page shows it failed: an explicit OFF, error
- * text). The runner checks the agent's own \"could not\" (R175 saidNotDone) BEFORE this: a step the agent says it could not do is never confirmed.
- */
-export function layerStateShown(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, page: readonly string[]): string {
-  const want = wantedState(step);
-  if (!want) return "";
-  const rows = page.map(rowOf);
-  const layer = layerRows(step, rows);
-  if (layer.rows.length === 0) return "";
-  if (failureOf(step, rows, [])) return "";
-  return stateShown(layer.rows, layer.subject, want, page);
-}
-
 /** Page evidence that the step is in the state it was asked for: the lines that show it, else "". */
 function shownOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, rows: Row[], page: string[], places: readonly PlaceAt[], before?: readonly string[]): string {
   const want = wantedState(step);

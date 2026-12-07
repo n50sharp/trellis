@@ -117,7 +117,8 @@ test("pane_act kind read with no matching op says to use the page; a named op sk
   const bare = await s.call("pane_act", { pane_id: "p-1", kind: "read" });
   assert.match(text(bare), /E_BAD_REQUEST kind read needs text/);
   const ghost = await s.call("pane_act", { pane_id: "p-9", kind: "read", text: "item" });
-  assert.match(text(ghost), /E_NOT_FOUND no open pane p-9/);
+  // R178: a pane id that is not open reads the agent's only open pane, and says so (it was E_NOT_FOUND no open pane p-9)
+  assert.match(text(ghost), /pane "p-9" is not open: used pane p-1, your only open pane/);
   assert.ok(!s.log.some((l) => l.m === "act"));
   s.done();
 });

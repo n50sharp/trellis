@@ -31,7 +31,7 @@ import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_words.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { ACTION_MAX, actionLine, clip, inputsWords, plainText, progressLine, RESULT_MAX, resultJson } from "./progress.ts";
-import { CHECK_CAP_MS, FINDING_RULE, LATE, LAYER_ON_RULE, NO_RELOAD_RULE, NO_SETTLE_WAIT_RULE, SEARCH_BOX_RULE, evidencePage, isPlaceStep, layerStateShown, lenientVerdict, notDoneWords, nothingChosen, placeEvidence, placesOf, saidNotDone, withinCap, type PlaceAt } from "./step_check.ts";
+import { CHECK_CAP_MS, FINDING_RULE, LATE, LAYER_ON_RULE, NO_RELOAD_RULE, NO_SETTLE_WAIT_RULE, SEARCH_BOX_RULE, evidencePage, isPlaceStep, lenientVerdict, notDoneWords, nothingChosen, placeEvidence, placesOf, saidNotDone, withinCap, type PlaceAt } from "./step_check.ts";
 import { ageWords, DEFAULT_STALE_AFTER_S, FROZEN_AFTER_CHECKS, isOld, stampInText } from "./fresh.ts";
 import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, nothingChosenQuestion, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, notLiveLine, watchStaleQuestion, type NotLive, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan, skillPromptLines } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
@@ -1532,12 +1532,6 @@ export class MissionRunner {
       if (res && !res.picked && isPlaceStep(spec, run.places ?? [])) {
         const ev = readable ? placeEvidence(spec, page, run.places ?? [], run.stepStartPage) : "";
         return ev ? { confirmed: true, evidence: ev } : { confirmed: false, evidence: readable ? "the map did not move to the place" : "the map could not be read in time" };
-      }
-      // R178: a turn-on/off layer step is done when the layer's own state control reads it (\"Live Flights: ON\" / \"FALLBACK\" / \"STALE\", with or
-      // without a count), whatever words the done-when uses (\"live aircraft are showing on the map\"). After the R175 \"could not\" check above.
-      if (!confirmed && readable) {
-        const layer = layerStateShown(spec, page);
-        if (layer) return { confirmed: true, evidence: `the layer reads so: ${layer}` };
       }
       // R158 / R153: the app showed a step like this done this way before (the planner journal's learned state, sent with the plan)
       if (!confirmed) {

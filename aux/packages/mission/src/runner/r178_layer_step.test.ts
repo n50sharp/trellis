@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { minion } from "@trellis/fleet";
 
 import { createMissionRunner } from "./run.ts";
-import { evidencePage, layerStateShown, lenientVerdict, saidNotDone } from "./step_check.ts";
+import { evidencePage, lenientVerdict, saidNotDone } from "./step_check.ts";
 import type { StepPort } from "./steps.ts";
 import type { MissionAgentPort, MissionTurnOutcome, MissionTurnRequest, TurnIO } from "./types.ts";
 
@@ -63,7 +63,6 @@ test("R178: the layer's own row ('Live Flights: ON' / 'FALLBACK') confirms 'live
     assert.equal(v.accept, true, `${state}: ${JSON.stringify(v)}`);
     assert.match(v.evidence, new RegExp(`Live Flights: ${state}`));
     assert.ok(!/Live Vessels/.test(v.evidence), v.evidence);
-    assert.match(layerStateShown(STEP3, page), new RegExp(`button "Live Flights: ${state}"`));
   }
   // R175's subject filter never drops the layer's state control on a layer step
   assert.ok(evidencePage(STEP3.done_when, PAGE_ON).includes('button "Live Flights: ON"'));
@@ -71,19 +70,17 @@ test("R178: the layer's own row ('Live Flights: ON' / 'FALLBACK') confirms 'live
   for (const row of ['button "Live Flights: 11.6K · ON · OpenSky Network · just now"', 'button "Live Flights · 11.6K · ON · OpenSky Network"', 'button "Live Flights: 14.4K — STALE · OpenSky Network"', 'switch "Live Flights" [on]']) {
     const page = ['page "God\'s Eye View"', HUD, row, 'button "Live Vessels: OFF"'];
     assert.ok(evidencePage(STEP3.done_when, page).includes(row), row);
-    assert.notEqual(layerStateShown(STEP3, page), "", row);
     assert.equal(lenientVerdict({ step: STEP3, page, said: SAID_1, readable: true }).accept, true, row);
   }
   // other words for the same layer: planes, flights
-  assert.notEqual(layerStateShown({ instruction: "Switch the planes layer on.", goal: "", done_when: "Planes are drawn on the map." }, PAGE_ON), "");
+  assert.match(lenientVerdict({ step: { instruction: "Switch the planes layer on.", goal: "", done_when: "Planes are drawn on the map." }, page: [...PAGE_ON], said: "Done. Step done: yes", readable: true }).evidence, /Live Flights: ON/);
   // the aircraft layer OFF (another layer ON) is refused: never the vessels row for an aircraft step
   const off = ['page "God\'s Eye View"', HUD, 'button "Live Flights: OFF"', 'button "Live Vessels: ON"'];
-  assert.equal(layerStateShown(STEP3, off), "");
   const refused = lenientVerdict({ step: STEP3, page: off, said: SAID_1, readable: true });
   assert.equal(refused.accept, false, JSON.stringify(refused));
   assert.match(refused.failure ?? "", /explicit OFF: button "Live Flights: OFF"/);
   // no aircraft layer row at all: nothing to confirm by
-  assert.equal(layerStateShown(STEP3, ['page "God\'s Eye View"', HUD, 'button "Live Vessels: ON"']), "");
+  assert.equal(lenientVerdict({ step: STEP3, page: ['page "God\'s Eye View"', HUD, 'button "Live Vessels: ON"'], said: SAID_1, readable: true }).accept, false);
 });
 
 // ---- a real mission runner on the real TaskRunner, fake host / agent / page port at the edge (as r175_r177_step_check)
@@ -129,17 +126,17 @@ test("R178: the runner confirms step 3 on its first try when the page reads 'Liv
   await r.assign([once(STEP3)]);
   await r.runner.idle();
   const all = r.lines().join("\n");
-  assert.ok(r.lines().some((l) => /^Step 1 of 1 confirmed \(agent\): the layer reads so: button "Live Flights: ON"/.test(l)), all);
+  assert.ok(r.lines().some((l) => /^Step 1 of 1 confirmed \(agent, lenient\): button "Live Flights: ON"/.test(l)), all);
   assert.ok(!/not confirmed yet|I stopped at step/.test(all), all);
   assert.equal(r.turns.length, 1);
 });
 
-test("R178: 'Live Flights: FALLBACK' confirms it too, even with no 'Step done' line (owner rule: Fallback is still working)", async () => {
-  const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID_2.replace(/\n\nStep done: yes$/, "") }), steps: { look: async () => [...PAGE_FALLBACK] } });
+test("R178: 'Live Flights: FALLBACK' confirms it too (owner rule: Fallback is still working; run: the 2nd and 3rd refusals)", async () => {
+  const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID_2 }), steps: { look: async () => [...PAGE_FALLBACK] } });
   await r.assign([once(STEP3)]);
   await r.runner.idle();
   const all = r.lines().join("\n");
-  assert.ok(r.lines().some((l) => /^Step 1 of 1 confirmed \(agent\): the layer reads so: button "Live Flights: FALLBACK"/.test(l)), all);
+  assert.ok(r.lines().some((l) => /^Step 1 of 1 confirmed \(agent, lenient\): button "Live Flights: FALLBACK"/.test(l)), all);
   assert.ok(!/I stopped at step/.test(all), all);
 });
 
