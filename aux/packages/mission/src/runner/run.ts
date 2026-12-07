@@ -950,9 +950,9 @@ export class MissionRunner {
     // D109b: the stuck state of the step being worked: when it began, whether its one extra try is spent, what the last try ended with
     let stuck: { step: number; since: number; extraUsed: boolean; last?: LastTry } | undefined;
     const stoppedAt = (spec: StepSpec): MissionTurnOutcome => ({ stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner at step ${spec.n} of ${total}: ${spec.instruction}`, 500) });
-    // R158: each end of a once step (confirmed, with doubt, refused and paused, skipped) goes to the overlord's planner journal on its chat line
+    // R158: each end of a once step (confirmed, with doubt, refused and paused, skipped, stopped, blocked) goes to the overlord's planner journal on its chat line
     const ends = new Map<number, number>();
-    const stepTry = (spec: StepSpec, t: Tried, r: StepResult, outcome: "confirmed" | "doubt" | "refused" | "skipped"): Record<string, unknown> => {
+    const stepTry = (spec: StepSpec, t: Tried, r: StepResult, outcome: "confirmed" | "doubt" | "refused" | "skipped" | "stopped" | "blocked"): Record<string, unknown> => {
       const seq = (ends.get(spec.n) ?? 0) + 1;
       ends.set(spec.n, seq);
       const app = run.app.source === "web" ? run.app.origin : run.app.app_id;
@@ -975,9 +975,16 @@ export class MissionRunner {
         },
       };
     };
+    // R158b: a step the owner stops ends with a stopped try (neither worked nor failed: what the page showed, for the journal's entry); a step
+    // that was not tried yet in this pass (the Stop came before it began) has nothing to tell. A try the Stop cut short has no page of its own.
+    const stopped = async (spec: StepSpec, tried?: Tried | { out: MissionTurnOutcome }): Promise<MissionTurnOutcome> => {
+      const t: Tried = tried && "result" in tried ? tried : { page: [], result: { step: spec.n, instruction: spec.instruction, way: "none", tried: [], confirmed: false, evidence: "stopped by the owner" } };
+      if (tried) await report(clip(`Step ${spec.n} of ${total} stopped by you.`), stepTry(spec, t, t.result, "stopped"));
+      return stoppedAt(spec);
+    };
     while (i < total) {
       const spec = specs[i]!;
-      if (run.stopAsked) return stoppedAt(spec);
+      if (run.stopAsked) return stopped(spec);
       run.stepNow = spec.n;
       run.stepSince = this.#now();
       await report(clip(`Step ${spec.n} of ${total}: ${spec.instruction}`));
@@ -994,7 +1001,7 @@ export class MissionRunner {
       const since = stuck.since;
       const again = async (last: LastTry): Promise<{ last: LastTry; advice: string[] }> => ({ last, advice: await this.#adviceFor(run, since) });
       let tried = await this.#tryStep(run, req, io, port, spec, wall_s, stuck.last ? await again(stuck.last) : undefined);
-      if (run.stopAsked) return stoppedAt(spec);
+      if (run.stopAsked) return stopped(spec, tried);
       if ("out" in tried) return tried.out;
       // a step that saves, sends, deletes, buys or uploads is never repeated or passed without the owner: it may already have happened
       const careful = SENSITIVE_STEP_RE.test(`${spec.instruction} ${spec.goal}`);
@@ -1003,7 +1010,7 @@ export class MissionRunner {
         stuck.last = lastTryOf(tried);
         await report(clip(`Step ${spec.n} of ${total} is not confirmed yet: trying a different way once.`));
         const extra = await this.#tryStep(run, req, io, port, spec, wall_s, await again(stuck.last), true);
-        if (run.stopAsked) return stoppedAt(spec);
+        if (run.stopAsked) return stopped(spec, "result" in extra ? extra : tried);
         if ("out" in extra) {
           // an extra try that ran out of time or broke must not make things worse: the owner is asked, as before
           if (extra.out.capability_gap || extra.out.stop_reason === "cancelled") return extra.out;
@@ -1039,7 +1046,9 @@ export class MissionRunner {
         i++;
         continue;
       }
-      if (answer === "stop") return stoppedAt(spec);
+      if (answer === "stop") return stopped(spec, tried);
+      // R158b: nobody answered: the task ends blocked on this step; the journal hears it as blocked (the refusal, counted once)
+      await report(clip(`Step ${spec.n} of ${total}: no answer, so this task ends here, blocked on this step.`), stepTry(spec, tried, r, "blocked"));
       return { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) };
     }
     delete run.capStep;
