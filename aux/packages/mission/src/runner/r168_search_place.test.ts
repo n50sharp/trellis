@@ -61,7 +61,7 @@ test("R168a: a skill step is confirmed when the map reads near the place", async
 });
 
 test("R168a: placeEvidence: near, far, and moved-since-before when no coordinates are known; isPlaceStep skips layer steps", () => {
-  const step = { instruction: "Put Singapore Changi Airport in view on the map.", goal: "", done_when: "Changi is in view" };
+  const step = { instruction: "Put Singapore Changi Airport in view on the map.", goal: "", done_when: "The map is centred on Singapore Changi Airport" };
   const places = [{ name: "Singapore Changi Airport", lat: 1.35, lon: 103.99 }];
   assert.match(placeEvidence(step, AT_CHANGI, places), /Changi/);
   assert.equal(placeEvidence(step, DROPDOWN, places), "");
