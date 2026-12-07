@@ -52,9 +52,9 @@ test("R173: a find step without a select word (R171 used to add 'show it selecte
 
 test("R173: data commands stay for reading the details and the track of an aircraft already chosen", async () => {
   const [info, track, findInfo] = await plan([
-    { ...on, instruction: "Look up that aircraft's callsign, airline and where it is flying to", way_hint: { skill: "command:Get aircraft info", inputs: { icao24: "@id" } } },
-    { ...on, instruction: "Follow that same aircraft for ten minutes", kind: "watch", every_s: 30, for_min: 10, way_hint: { skill: "command:Get aircraft track", inputs: { icao24: "@id" } } },
-    { ...on, instruction: "Find the airline of the selected aircraft", way_hint: { skill: "command:Get aircraft info", inputs: { icao24: "@id" } } },
+    { ...on, instruction: "Look up that aircraft's callsign, airline and where it is flying to", way_hint: { skill: "command:Get aircraft info", inputs: { icao24: "76cd71" } } },
+    { ...on, instruction: "Follow that same aircraft for ten minutes", kind: "watch", every_s: 30, for_min: 10, way_hint: { skill: "command:Get aircraft track", inputs: { icao24: "76cd71" } } },
+    { ...on, instruction: "Find the airline of the selected aircraft", way_hint: { skill: "command:Get aircraft info", inputs: { icao24: "76cd71" } } },
   ]);
   assert.equal(skillOf(info!), "command:Get aircraft info");
   assert.equal(skillOf(track!), "command:Get aircraft track");

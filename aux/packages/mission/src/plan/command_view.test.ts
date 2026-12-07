@@ -125,7 +125,7 @@ test("R165: a show command that changes something is never run for a view; nothi
 test("a view that cannot be opened still answers, and says so", async () => {
   const way: ToolWay = { via: "mcp", endpoint: "/mcp", steps: [{ tool: "t", args: {}, kind: "read" }] };
   const tool: CommandTool = { title: "Aircraft in area", way, client: { origin: APP, call: async () => ({ ok: true, data: areaAnswer }) } as unknown as CommandTool["client"] };
-  const cmd = createCommandWay({ find: async () => tool, show: async () => { throw new Error("pane is closed"); } });
+  const cmd = createCommandWay({ find: async () => tool, now: () => Date.parse("2026-12-06T09:00:00Z"), show: async () => { throw new Error("pane is closed"); } });
   const res = await cmd.direct({ pane_id: "p", step: pickStep, show: true });
   assert.equal(res.status, "done");
   assert.match(res.message, /could not show it on the app screen \(pane is closed\)$/);

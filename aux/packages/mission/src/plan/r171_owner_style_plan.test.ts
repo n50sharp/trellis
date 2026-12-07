@@ -155,7 +155,7 @@ test("R171: the planning prompt carries the owner's planning rules", async () =>
   assert.match(prompt, /Steps come only from the objective and the owner's words/);
   assert.match(prompt, /Never add a step, or a part of a step, because a skill or a command exists/);
   assert.match(prompt, /press Enter/);
-  assert.match(prompt, /A command that only reads data is never the way to show or select something/);
+  assert.match(prompt, /A command that only reads data is never the way to find, pick or select something/);
   assert.match(prompt, /types or fills a box without submitting never goes on a place, search or show step/);
   assert.match(prompt, /When unsure, leave way_hint out/);
   assert.match(prompt, /"any" means any one/);

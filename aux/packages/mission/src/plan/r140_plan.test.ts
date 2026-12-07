@@ -57,7 +57,7 @@ const detailed = {
   steps: [
     { ...on, instruction: "Put Singapore Changi Airport in view in God's Eye View", goal: "the map shows Changi", done_when: "the place readout shows Singapore Changi Airport", way_hint: { skill: "Search and fly to a place", inputs: { place: "Singapore Changi Airport" } } },
     { ...on, instruction: "Turn on the Live Flights layer", goal: "aircraft show on the map", done_when: "the Live Flights switch says ON", way_hint: { skill: "Turn on live flight", inputs: {} } },
-    { ...on, instruction: "Find one aircraft leaving Changi: airborne, climbing, lowest", goal: "one departing aircraft is chosen", done_when: "the answer names the chosen aircraft's callsign with on_ground false and a climbing vertical rate", way_hint: { skill: "command:Aircraft in area", inputs: { "area.place": "Singapore Changi Airport", "area.lat": "1.35", "area.lon": "103.99", "area.radius_km": "30", pick: "on_ground=false; vertical_rate_mps>0; lowest altitude_m" } } },
+    { ...on, instruction: "List the aircraft leaving Changi: airborne, climbing, lowest", goal: "one departing aircraft is chosen", done_when: "the answer names the chosen aircraft's callsign with on_ground false and a climbing vertical rate", way_hint: { skill: "command:Aircraft in area", inputs: { "area.place": "Singapore Changi Airport", "area.lat": "1.35", "area.lon": "103.99", "area.radius_km": "30", pick: "on_ground=false; vertical_rate_mps>0; lowest altitude_m" } } },
     { ...on, instruction: "Follow the chosen aircraft on the map", goal: "the owner sees it", done_when: "the aircraft is selected on the map and the camera follows it", way_hint: { skill: "Follow an aircraft on the map", inputs: { callsign: "@callsign" } } },
     { ...on, instruction: "Look up the chosen aircraft's operator and route", goal: "its airline and destination are known", done_when: "the answer shows its operator and route", way_hint: { skill: "command:Get aircraft info", inputs: { icao24: "@id" } } },
     { ...on, instruction: "Track the chosen aircraft for 10 minutes", goal: "its track over 10 minutes", done_when: "each answer has newer track points", kind: "watch", every_s: 30, for_min: 10, way_hint: { skill: "command:Get aircraft track", inputs: { icao24: "@id" } } },
@@ -161,8 +161,8 @@ test("the plan the owner approves is one short line per step, naming a skill onl
   assert.equal(lines.length, 8, "a head line and one line per step, no blank lines, no blocks");
   assert.equal(lines[1], "Step 1: Put Singapore Changi Airport in view in God's Eye View (skill: Search and fly to a place)");
   assert.equal(lines[2], "Step 2: Turn on the Live Flights layer (skill: Turn on live flight)");
-  // R173: a step that finds / picks an aircraft takes no background data command (and R171's added words are gone)
-  assert.equal(lines[3]!, "Step 3: Find one aircraft leaving Changi: airborne, climbing, lowest");
+  // R173 (R171 added "show it selected" here): the step that lists the aircraft keeps its command; a find/pick step would lose it
+  assert.equal(lines[3]!, "Step 3: List the aircraft leaving Changi: airborne, climbing, lowest (skill: Aircraft in area)", "an app command reads as a skill, without the command: prefix");
   assert.equal(lines[6], "Step 6: Track the chosen aircraft for 10 minutes (skill: Get aircraft track)");
   assert.equal(lines[7], "Step 7: Post the result in the chat: callsign, airline, destination and a short track summary", "an agent step names no skill");
   assert.doesNotMatch(text, /Machine:|Done when|Goal:|Repeats:|No skill|inputs|@callsign|area place/, "none of the R147 detail by default");

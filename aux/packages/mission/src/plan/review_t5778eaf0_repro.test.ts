@@ -26,7 +26,7 @@ const status = async () => ({ nodes: [{ node_id: "n_eff", name: "m", state: "act
 const deps = (m = missions()) => ({ missions: m, fleetStatus: status, appAbilities: collectAppAbilities(async () => ({ skills: CARD })), log: () => {} });
 const ctxOf = (): Promise<PlanContext> => missionPlan(deps(), { mission_id: "m-1" });
 const on = { assignee: "minion:n_eff", app_origin: APP, criterion_refs: [1] };
-const step = (skill: string, inputs: Record<string, unknown>) => ({ ...on, instruction: "Find one aircraft leaving Changi", goal: "one departing aircraft is chosen", done_when: "the answer names the chosen aircraft's callsign", way_hint: { skill, inputs } });
+const step = (skill: string, inputs: Record<string, unknown>) => ({ ...on, instruction: "List the aircraft leaving Changi", goal: "one departing aircraft is chosen", done_when: "the answer names the chosen aircraft's callsign", way_hint: { skill, inputs } });
 const reply = (...steps: unknown[]) => JSON.stringify({ steps });
 const AREA = { lat: 1.3644, lon: 103.9915, radius_km: 30 };
 

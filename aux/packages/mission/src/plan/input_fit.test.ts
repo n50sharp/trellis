@@ -49,7 +49,7 @@ const ctxOf = (): Promise<PlanContext> => missionPlan(deps(), { mission_id: "m-1
 const on = { assignee: "minion:n_eff", app_origin: APP, criterion_refs: [1] };
 const stepWith = (skill: string, inputs: Record<string, unknown>, asString = false) => ({
   ...on,
-  instruction: "Find one aircraft leaving Changi: airborne, climbing, lowest",
+  instruction: "List the aircraft leaving Changi: airborne, climbing, lowest",
   goal: "one departing aircraft is chosen",
   done_when: "the answer names the chosen aircraft's callsign",
   way_hint: asString ? JSON.stringify({ skill, inputs }) : { skill, inputs },

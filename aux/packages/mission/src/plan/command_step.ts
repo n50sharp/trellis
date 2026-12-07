@@ -568,7 +568,7 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
       // R173: still old after the second look: the step is NOT done by this answer. Its pick is not remembered (no later step follows it), not posted,
       // not shown; the agent is handed the step and picks from the live screen (Changi run 3 picked QFA2 from a 5-hour-old answer).
       if (oldWords) {
-        return { status: "needs_agent", stale: oldWords, message: `"${a.title}" answered, but its data is from ${oldWords}, so it is not current; I did not use it and do this on the app's screen` };
+        return { status: "needs_agent", stale: oldWords, message: `"${a.title}": data not current, from ${oldWords}; not used, done on the app's screen` };
       }
       if (seen.row) {
         m.mem = new Map();

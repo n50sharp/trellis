@@ -80,7 +80,7 @@ const plannerReply = JSON.stringify({
   steps: [
     {
       ...base,
-      instruction: "Find an aircraft that has just left Changi airport",
+      instruction: "List the aircraft that have just left Changi airport",
       done_when: "an aircraft leaving Changi is chosen",
       way_hint: { skill: "command:Aircraft in an area", inputs: { "area.place": "Changi Airport", "area.lat": 1.36, "area.lon": 103.99, "area.radius_km": 30, pick: "on_ground=false; vertical_rate_mps>0; lowest altitude_m" } },
     },
