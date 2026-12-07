@@ -228,3 +228,12 @@ test("R108: status after the time limit says what exploring saved by itself", as
   assert.match(text(r), /Look around/);
   t.done();
 });
+
+test("R142: the tool tells the agent to give the owner a way forward when learning is refused outside Apprentice", () => {
+  const [spec] = appLearnTools(() => undefined);
+  const said = spec!.description;
+  assert.match(said, /explore <app>/);
+  assert.match(said, /use source code <folder>/);
+  assert.match(said, /neither needs a mode/);
+  assert.match(said, /Never answer only that learning needs Apprentice mode/);
+});
