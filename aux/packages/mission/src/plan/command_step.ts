@@ -92,6 +92,8 @@ const BLANK = /^\s*$|^<.*>$|^\{[^:"]+\}$|\bfrom step\b/i;
  * `taken`: the inputs the skill's command takes, when known.
  */
 export function readsEarlierAnswer(inputs: Record<string, string>, taken?: readonly string[]): boolean {
+  // a literal value for one identity key is enough: commandArgs skips the other identity keys (namedOne)
+  if (Object.entries(inputs).some(([k, v]) => identity(k) && !v.startsWith("@") && !BLANK.test(v))) return false;
   if (Object.entries(inputs).some(([k, v]) => v.startsWith("@") || (identity(k) && BLANK.test(v)))) return true;
   return (taken ?? []).some((k) => identity(k) && !(k in inputs));
 }

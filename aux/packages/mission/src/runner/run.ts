@@ -199,7 +199,7 @@ interface Run {
   places?: PlaceAt[];
   /** Review t99bb8177: the page the last readable check saw, and the one the current step started from (for a map move with no known coordinates). */
   lastSeen?: string[];
-  stepStartPage?: string[];
+  stepStartPage?: string[] | undefined;
   /** D109b: the owner said that Stop. */
   stopAsked?: boolean;
   /** R146: set while a planned step's agent turn runs: ends the wait on it at once (the owner's Stop, archive). */
@@ -1001,7 +1001,6 @@ export class MissionRunner {
       const spec = specs[i]!;
       if (run.stopAsked) return stopped(spec);
       run.stepNow = spec.n;
-      if (run.lastSeen) run.stepStartPage = run.lastSeen;
       run.stepSince = this.#now();
       await report(clip(`Step ${spec.n} of ${total}: ${spec.instruction}`));
       if (spec.kind === "watch") {
@@ -1013,7 +1012,11 @@ export class MissionRunner {
         i++;
         continue;
       }
-      if (stuck?.step !== spec.n) stuck = { step: spec.n, since: Date.now(), extraUsed: false };
+      if (stuck?.step !== spec.n) {
+        stuck = { step: spec.n, since: Date.now(), extraUsed: false };
+        // the page this step starts from; not reset on the owner's Retry of the same step (the refused tries may have moved the page)
+        run.stepStartPage = run.lastSeen;
+      }
       const since = stuck.since;
       const again = async (last: LastTry): Promise<{ last: LastTry; advice: string[] }> => ({ last, advice: await this.#adviceFor(run, since) });
       let tried = await this.#tryStep(run, req, io, port, spec, wall_s, stuck.last ? await again(stuck.last) : undefined);

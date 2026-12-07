@@ -107,9 +107,18 @@ const ON_RE = /\[on\]|(?:^|[^A-Za-z])(?:on|active|enabled|activated|visible|show
 const COUNT_RE = /\b\d[\d,]*\s*(?:aircraft|flights?|planes?|vessels?|ships?|targets?|items?|results?|markers?|objects?|tracks?)\b/i;
 const ERROR_RE = /^(?:error\b|failed\b|failure\b|something went wrong|could not\b|couldn't\b|unable to\b|not found\b|no results?\b|request failed|timed out)/i;
 const ERROR_ALERT_RE = /\b(?:error|failed|failure|could not|couldn't|unable to|not found|timed out|no results?)\b/i;
-/** Review t99bb8177: a negation or failure word in a state's text (\"not enabled\", \"failed to turn on\"): never the state being on. */
-const NEG_RE = /\b(?:not|no|never|isn['’]?t|wasn['’]?t|failed|failure|unable|could ?n['’]?o?t|cannot|can['’]?t|error)\b/i;
-const negated = (s: string): boolean => NEG_RE.test(s.replace(/\bno (?:errors?|problems?|issues?)\b/gi, " "));
+const NO_PROBLEM_RE = /\bno (?:errors?|problems?|issues?)\b/gi;
+/** v1.0.14: an error word in a row's text, \"no error(s)\" taken out first. */
+const errorIn = (t: string): boolean => ERROR_ALERT_RE.test(t.replace(NO_PROBLEM_RE, " "));
+/**
+ * Review t99bb8177: a negation just before the state word (\"not enabled\", \"failed to turn on\", \"could not be turned on\"), never a negation
+ * elsewhere in the text (\"ON (not limited)\", \"FALLBACK (no live feed)\"). `want` is the state word's side.
+ */
+const NEG_ON_RE = /\b(?:not|never|isn['’]?t|wasn['’]?t|failed to|unable to|could ?n['’]?o?t|cannot|can['’]?t)\s+(?:\w+\s+){0,2}(?:on|enabled|active|activated|live)\b/i;
+const NEG_OFF_RE = /\b(?:not|never|isn['’]?t|wasn['’]?t|failed to|unable to|could ?n['’]?o?t|cannot|can['’]?t)\s+(?:\w+\s+){0,2}(?:off|disabled|inactive|hidden|deactivated)\b/i;
+const negated = (s: string, want: "on" | "off" = "on"): boolean => (want === "on" ? NEG_ON_RE : NEG_OFF_RE).test(s);
+/** v1.0.14 owner rule (\"Fallback is still working not no live feed\"): FALLBACK, with any words after it, is a working ON state. */
+const FALLBACK_RE = /\bfallback\b/i;
 const CONTROL_ROLES = new Set(["switch", "checkbox", "menuitemcheckbox"]);
 
 /**
@@ -153,7 +162,7 @@ function failureOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, r
   const place = placeOfStep(step, places);
   const placeWords = place ? words(place.name) : [];
   const carries = (r: Row): boolean => subj.includes(r) || (placeWords.length > 0 && STATE_ROLES.has(r.role) && placeWords.filter((w) => r.text.toLowerCase().includes(w)).length * 2 >= placeWords.length);
-  const said = rows.find((r) => carries(r) && ERROR_ALERT_RE.test(r.text));
+  const said = rows.find((r) => carries(r) && !FALLBACK_RE.test(r.text) && errorIn(r.text));
   if (said) return `error text on the page: ${clip(said.line, 80)}`;
   const want = wantedState(step);
   if (want) {
@@ -164,13 +173,15 @@ function failureOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, r
       const stillOn = ctl.find((r) => /\[on\]\s*$/.test(r.text));
       if (stillOn && !ctl.some((r) => /\[off\]\s*$/.test(r.text))) return `still ON: ${clip(stillOn.line, 80)}`;
     }
-    // review t99bb8177 (R159 F1): "not enabled", "failed to turn on" is failure evidence for a turn-on step
-    const no = want === "on" ? states.find(({ s }) => negated(s)) : undefined;
+    // review t99bb8177 (R159 F1): "not enabled", "failed to turn on" is failure evidence for a turn-on step, unless the switch itself says [on]
+    const fb = (s: string): boolean => FALLBACK_RE.test(s);
+    const ctlOn = subj.some((r) => CONTROL_ROLES.has(r.role) && /\[on\]\s*$/.test(r.text));
+    const no = want === "on" && !ctlOn ? states.find(({ s }) => !fb(s) && negated(s)) : undefined;
     if (no) return `the page says it did not work: ${clip(no.r.line, 80)}`;
-    const on = states.some(({ s }) => ON_RE.test(s) && !OFF_RE.test(s) && !negated(s));
-    const off = states.find(({ s }) => OFF_RE.test(s));
+    const on = states.some(({ s }) => fb(s) || (ON_RE.test(s) && !OFF_RE.test(s) && !negated(s)));
+    const off = states.find(({ s }) => !fb(s) && OFF_RE.test(s));
     if (want === "on" && off && !on) return `an explicit OFF: ${clip(off.r.line, 80)}`;
-    if (want === "off" && on && !off) return `still ON: ${clip(states.find(({ s }) => ON_RE.test(s) && !negated(s))!.r.line, 80)}`;
+    if (want === "off" && on && !off) return `still ON: ${clip(states.find(({ s }) => fb(s) || (ON_RE.test(s) && !negated(s)))!.r.line, 80)}`;
   }
   const at = positionsOf(rows.map((r) => r.line));
   if (place && at.length > 0 && at.every((p) => Math.abs(p.lat - place.lat) > FAR || Math.abs(p.lon - place.lon) > FAR)) {
@@ -187,12 +198,14 @@ function shownOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, row
     const counted = COUNT_RE.test(page.join("\n"));
     const hit = subj.filter((r) => {
       const s = stateText(r, subject);
-      // review t99bb8177: text with a negation or failure word ("not enabled", "could not be turned off") is never evidence that the step worked
-      if (negated(s)) return false;
+      // owner rule: FALLBACK is working, whatever words follow it, with or without a count
+      if (want === "on" && FALLBACK_RE.test(s)) return true;
+      // review t99bb8177: "not enabled" / "failed to turn on" is never evidence that the step worked
+      if (negated(s, want)) return false;
       if (want === "off") return OFF_RE.test(s);
-      // on / active / enabled; a backup feed (FALLBACK, limited) counts as on when it shows a count
+      // on / active / enabled; a backup feed (backup, limited) counts as on when it shows a count
       if (!ON_RE.test(s) || OFF_RE.test(s)) return false;
-      return !/\b(?:fallback|backup|limited)\b/i.test(s) || counted || /\d/.test(s);
+      return !/\b(?:backup|limited)\b/i.test(s) || counted || /\d/.test(s);
     });
     if (hit.length > 0) {
       const count = want === "on" ? page.find((l) => COUNT_RE.test(l)) : undefined;
