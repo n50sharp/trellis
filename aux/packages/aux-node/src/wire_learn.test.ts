@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { SkillStore, driversForApp, parseSkillText } from "@trellis/skills";
 import http from "node:http";
 import net from "node:net";
+import { NEEDS_APPRENTICE_MESSAGE } from "../../mission/src/learn/apilearn.ts";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { runApprovalKind, runApprovalMessage } from "../../mission/src/assist/approvals.ts";
 import { startPaneSocket, type PaneRpcController } from "./panes.ts";
@@ -351,7 +352,7 @@ test("Learn API over HTTP: 403 with the plain answer outside Apprentice; start /
     const no = await call("POST", "/mission/api/learn/api/start", { pane_id: "p1" });
     assert.equal(no.status, 403);
     assert.equal(no.json.error.code, "E_NEEDS_APPRENTICE");
-    assert.equal(no.json.error.message, "Learning needs Apprentice mode. Switch to Apprentice on the overlord?");
+    assert.equal(no.json.error.message, NEEDS_APPRENTICE_MESSAGE);
 
     t.setMode("advisor");
     const pending = call("POST", "/mission/api/learn/api/start", { pane_id: "p1" });

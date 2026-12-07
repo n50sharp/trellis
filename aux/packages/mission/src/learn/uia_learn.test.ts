@@ -38,7 +38,7 @@ function rig(over: Partial<UiaLearnPorts> = {}) {
 }
 
 test("refused outside Apprentice, for an unknown window, and for an elevated app, each with a plain reason", async () => {
-  await assert.rejects(rig({ mode: () => "operator" }).svc.start({ window: { cls: "Notepad" } }), /Learning needs Apprentice mode/);
+  await assert.rejects(rig({ mode: () => "operator" }).svc.start({ window: { cls: "Notepad" } }), /need Apprentice mode/);
   await assert.rejects(rig().svc.start({ window: { cls: "Nothing" } }), /not open on this desktop/);
   await assert.rejects(rig().svc.start({ window: {} }), /say which window/);
   const el = rig({ elevated: async () => true });

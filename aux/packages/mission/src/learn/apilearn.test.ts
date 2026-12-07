@@ -307,3 +307,10 @@ test("D97: calls made while the capture is held (a skill's test run) are not kep
   assert.deepEqual(doc.calls.map((c) => c.path), ["/api/orders", "/api/after"]);
   assert.equal(svc.hold("p1").length, 0); // no capture left: nothing to hold
 });
+
+test("R142: the refusal says what to do instead: explore and use source code need no mode, or switch to Apprentice", () => {
+  assert.match(NEEDS_APPRENTICE_MESSAGE, /need Apprentice mode/);
+  assert.match(NEEDS_APPRENTICE_MESSAGE, /"explore <app>"/);
+  assert.match(NEEDS_APPRENTICE_MESSAGE, /"use source code <folder>"/);
+  assert.match(NEEDS_APPRENTICE_MESSAGE, /switch to Apprentice on the overlord/);
+});

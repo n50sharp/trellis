@@ -20,7 +20,12 @@ export const APPRENTICE_MODE = "advisor";
 export const API_LEARN_CAP_MS = 10 * 60 * 1000;
 /** The raw capture is kept this long (for audit and re-learn), then purged. */
 export const API_CAPTURE_KEEP_MS = 7 * 24 * 3600 * 1000;
-export const NEEDS_APPRENTICE_MESSAGE = "Learning needs Apprentice mode. Switch to Apprentice on the overlord?";
+/**
+ * R142: the refusal says plainly what the owner can do instead (the agent passes it on in Agent Chat): exploring and use source code
+ * need no mode; or switch to Apprentice.
+ */
+export const NEEDS_APPRENTICE_MESSAGE =
+  "Watching you and learning an app's API need Apprentice mode. Without it I can still learn an app: say \"explore <app>\" and I explore it myself, or \"use source code <folder>\" and I learn it from its code. Or switch to Apprentice on the overlord and ask again.";
 
 /** A captured call as this module needs it (pane/src/driver/netcapture.ts CapturedCall, structurally). */
 export interface ApiCall {

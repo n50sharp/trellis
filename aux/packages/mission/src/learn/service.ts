@@ -737,8 +737,9 @@ export class LearnService {
    * `port` runs the steps instead of the service's own pane port; `limitMs` stops the run between steps when the time is used up.
    * `handOver` (the check-up, D102): a run that stops on a step the page no longer has hands the goal to the agent like a skill run does,
    * so the agent's own finish of the goal on that pane repairs the skill through `repairAct` (D97). Only the last such run on a pane stays armed.
+   * `stay` (R142): the start page is not loaded first: a command-only test run through the owner's attached tab leaves the page as it is.
    */
-  async verify(id: string, paneId: string, o: { port?: LearnPanePort; limitMs?: number; signal?: AbortSignal; handOver?: boolean } = {}): Promise<SkillTest> {
+  async verify(id: string, paneId: string, o: { port?: LearnPanePort; limitMs?: number; signal?: AbortSignal; handOver?: boolean; stay?: boolean } = {}): Promise<SkillTest> {
     const s = await this.get(id);
     const at = this.now().toISOString();
     const unsafe = unsafeReason(s.data);
@@ -757,7 +758,7 @@ export class LearnService {
         const signal = o.signal && timer ? AbortSignal.any([o.signal, timer]) : (o.signal ?? timer);
         try {
           // fresh start: the skill's own start address, even when the pane is on it already (a panel may be open, a switch already flipped)
-          if (s.data.start_url && !s.data.steps.some((x) => x.kind === "navigate")) {
+          if (s.data.start_url && !o.stay && !s.data.steps.some((x) => x.kind === "navigate")) {
             const r = await port.exec(paneId, { kind: "navigate", url: s.data.start_url }, "agent", { skill: s.info.id, title: s.info.title, step: -1, steps: s.data.steps.length });
             if (!r.ok) throw new Error(`could not open the start page: ${r.error}`);
             await (this.deps.sleep ?? ((ms: number) => new Promise<void>((r2) => setTimeout(r2, ms))))(this.deps.settleMs ?? 250);
