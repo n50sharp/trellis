@@ -1,0 +1,170 @@
+// R145 (Ryzen v1.0.11, missions m-01M9656T7BKD2ENJMNCE6MF6H0 and m-01M966Y9DYFVBVE8RGV06FW520): a mission run on the main machine
+// (assignee minion:<the overlord's own node>, fleet.ts selfRunner) stayed `claimed` for its whole run, posted no "Step n of m:" line,
+// and the chat's Stop to it was refused (E_CONFLICT "... is claimed"). Cause: missions.ts built the overlord's mission runner with a
+// no-op progress sender. Here the real overlord wiring runs one: startMissions + startFleet on the same state dir and ledger, the
+// fleet's dispatch sends the step to its own TaskRunner; fakes only for the core, the app host, the page and the agent.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import { TaskStore } from "../../fleet/src/queue/index.ts";
+import { startFleet, type FleetDelivery, type FleetHandle } from "./fleet.ts";
+import { startMissions, type MissionsHandle } from "./missions.ts";
+
+const MAP = "http://127.0.0.1:42003";
+const SELF = "ryz";
+
+interface Ev {
+  seq: number;
+  event_id: string;
+  kind: string;
+  ts: string;
+  payload: Record<string, unknown>;
+}
+
+/** The overlord's core: one ledger, fleet.status naming this node, fleet.send recorded. Serves the missions and the fleet service. */
+class FakeCore {
+  ledger: Ev[] = [];
+  sent: Array<{ kind: string; to: string; payload: Record<string, unknown> }> = [];
+  async hello() {
+    return { role: "overlord", node_id: SELF };
+  }
+  async call<T>(method: string, params?: unknown): Promise<T> {
+    if (method === "fleet.status") {
+      return { node_id: SELF, nodes: [{ node_id: SELF, name: "ryzen", state: "active", online: true, scopes: ["work"], capabilities: ["web"], pane_apps: [MAP] }] } as T;
+    }
+    if (method === "fleet.send") {
+      this.sent.push(params as never);
+      return { msg_id: `m-${this.sent.length}` } as T;
+    }
+    if (method === "blob.put") return { sha256: "sha256:00" } as T;
+    if (method === "ledger.append") return (await this.ledgerAppend((params as { events: Array<{ kind: string; payload?: unknown }> }).events)) as T;
+    if (method === "core.hello") return { node_id: SELF, role: "overlord" } as T;
+    throw new Error(`unexpected ${method}`);
+  }
+  subscribe(_kinds: string[], _cb: (d: FleetDelivery) => void) {
+    return () => {};
+  }
+  async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
+    return events.map((e) => {
+      const seq = this.ledger.length + 1;
+      const ev: Ev = { seq, event_id: `ev-${seq}`, kind: e.kind, ts: new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> };
+      this.ledger.push(ev);
+      return { event_id: ev.event_id, seq, hash: "h" };
+    });
+  }
+  async ledgerRead(from: number, limit: number) {
+    return this.ledger.filter((e) => e.seq >= from).slice(0, limit);
+  }
+  async reply() {}
+}
+
+const STEPS = [
+  { instruction: "Open God's Eye View at the attached app address", done_when: 'the page "God\'s Eye View" is open' },
+  { instruction: "Move the map view to Singapore Changi Airport (WSSS)", done_when: "the map shows Singapore Changi Airport" },
+  { instruction: "In the DATA LIBRARY panel, switch the Live Flights layer ON", done_when: "the Live Flights layer is ON" },
+];
+
+async function until(fn: () => boolean, what: string, ms = 3000): Promise<void> {
+  for (let t = 0; t < ms && !fn(); t += 10) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(fn(), `condition not met in time: ${what}`);
+}
+
+test("R145: a mission step run on the main machine moves to running, posts 'Step 1 of N' lines in the chat, and the chat's Stop ends it", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r145-"));
+  const core = new FakeCore();
+  const errors: unknown[] = [];
+  const onError = (e: unknown) => void errors.push(e);
+  // the planner puts every step on the main machine (as the Ryzen runs did)
+  const runTurn = async () => ({ text: JSON.stringify({ steps: STEPS.map((s) => ({ ...s, assignee: `minion:${SELF}`, app_origin: MAP, kind: "once", way_hint: "agent" })) }) });
+  // the page: the app is open; after step 1 the map is on Changi; the Live Flights layer stays OFF
+  const page = ['page "God\'s Eye View"', 'switch "Live Flights: OFF"'];
+  let turns = 0;
+  let hung: ((out: { stop_reason: string }) => void) | undefined;
+  const cancels: string[] = [];
+  let missions: MissionsHandle | undefined;
+  let fleet: FleetHandle | undefined;
+  try {
+    missions = (await startMissions({
+      core: null,
+      missionsCore: core as never,
+      stateDir: dir,
+      configDir: dir,
+      pollMs: 60_000,
+      abilitiesTimeoutMs: 20,
+      runTurn: runTurn as never,
+      appHost: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] } as never,
+      missionAgent: {
+        runTurn: async (req: { text?: string }) => {
+          turns++;
+          // step 3's turn is busy when the owner says Stop
+          if (/Live Flights/.test(req.text ?? "")) return new Promise((res) => (hung = res as never));
+          if (/Changi/.test(req.text ?? "")) page.push('text "Singapore Changi Airport (WSSS)"');
+          return { stop_reason: "end", text: "Done on the page. Step done: yes" };
+        },
+      } as never,
+      missionSteps: { look: async () => [...page] } as never,
+      onError,
+    })) as MissionsHandle;
+    const created = (await missions.web!.createMission({ text: "Changi", objective: "Changi", fields: { systems: [MAP] } as never }, "human:cheng")) as { mission: { mission_id: string } };
+    const id = created.mission.mission_id;
+    await until(() => (missions!.web!.getPlan(id) as { mission: { state: string } } | null)?.mission.state === "planned", "planned");
+    await missions.web!.startMission(id, "human:cheng");
+    const task = String(core.ledger.find((e) => e.kind === "task_assigned" && e.payload.mission_id === id)!.payload.task_id);
+
+    // the overlord's fleet service: its own TaskRunner takes the step (selfRunner), wrapped by the mission runner (as wire_services.ts)
+    fleet = (await startFleet({
+      core: null,
+      fleetCore: core as never,
+      stateDir: dir,
+      configDir: dir,
+      tickMs: 3_600_000,
+      agents: {
+        listAgents: async () => [{ agent: "overlord" }],
+        runTurn: async () => ({ stop_reason: "end", text: "not a mission turn" }),
+        cancelTurn: async (_a: string, s: string) => {
+          cancels.push(s);
+          hung?.({ stop_reason: "cancelled" });
+        },
+      } as never,
+      paneController: {} as never,
+      missionRunner: missions.runner!,
+      onError,
+    })) as FleetHandle;
+    await fleet.tick();
+    await until(() => hung !== undefined, "step 3's turn runs");
+    await missions.poll();
+
+    // (a) the step lines reach the queue and the chat, and the task is running (no longer claimed)
+    const progress = core.ledger.filter((e) => e.kind === "task_progress" && e.payload.task_id === task).map((e) => String(e.payload.text));
+    assert.ok(progress.some((l) => /^Step 1 of 3: /.test(l)), progress.join("\n"));
+    assert.ok(progress.some((l) => /^Step 2 of 3 confirmed/.test(l)), progress.join("\n"));
+    const store = new TaskStore(path.join(dir, "fleet.db"));
+    try {
+      assert.equal(store.get(task)?.state, "running", "the main machine's task is running, like a minion's");
+    } finally {
+      store.close();
+    }
+    const states = missions.web!.missionStatus!(id) as { task_states: Array<{ task_id: string; state: string }> };
+    assert.equal(states.task_states.find((t) => t.task_id === task)?.state, "running", "mission_task_states says running");
+    const chatLines = missions.chat!.list(id).map((m) => m.text);
+    assert.ok(chatLines.some((l) => /^Step 1 of 3: /.test(l)), `the chat shows the step lines:\n${chatLines.join("\n")}`);
+
+    // (b) the owner's Stop to minion:<this machine> is taken (no E_CONFLICT) and ends the run at step 3: no later step runs
+    await missions.chat!.post(id, { text: "Stop", to: `minion:${SELF}` }, "human:cheng");
+    await fleet.runner?.idle?.();
+    await until(() => core.ledger.some((e) => e.kind === "task_blocked" && e.payload.task_id === task), "the task ends");
+    const blocked = core.ledger.find((e) => e.kind === "task_blocked" && e.payload.task_id === task)!;
+    assert.equal(blocked.payload.block_reason, "owner_stopped");
+    assert.ok(cancels.length >= 1, "the running agent turn was cancelled");
+    const before = turns;
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(turns, before, "no later turn");
+  } finally {
+    await fleet?.close();
+    await missions?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
