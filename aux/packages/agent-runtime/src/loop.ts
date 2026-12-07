@@ -99,7 +99,7 @@ import {
   EXPLORE_SKILL_REFUSAL,
   parseExploreMark,
 } from "./types.ts";
-import { loadRules } from "./default_rules.ts";
+import { loadRules, withBuiltInRules } from "./default_rules.ts";
 import { addTurnUsage, computeCallUsage, emptyTurnUsage, estimateMessagesChars } from "./usage.ts";
 
 export interface AgentRuntimeOptions {
@@ -867,7 +867,7 @@ export class AgentRuntime {
     const notesSnap = await this.notes.snapshot(sessionId);
     const skillIdx = skillIndex(await this.skills.list());
     const prefixParts: PrefixParts = {
-      persona: buildSystemPrompt(this.profile, (this.profile.rules ?? loadRules(this.stateDir))),
+      persona: buildSystemPrompt(this.profile, withBuiltInRules(this.profile.rules ?? loadRules(this.stateDir))),
       notes: notesSnap.block,
       skillIndex: skillIdx,
       toolFrame: TOOL_USE_FRAME,
