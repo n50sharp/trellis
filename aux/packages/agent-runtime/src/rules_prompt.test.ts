@@ -82,6 +82,9 @@ for (const [kind, persona, role] of [
     // R160: the standing rule to use learned skills is in the prompt of every agent kind
     assert.match(sys, /5\. Use learned skills: before you work a page or app step/);
     assert.match(sys, /Always say in the chat which skill you used, or that none fit\./);
+    // R169: the built-in never-fabricate rule is in the prompt of every agent kind, once
+    assert.match(sys, /Never fabricate \(built in, always on\)/);
+    assert.equal(sys.split("Never fabricate").length - 1, 1);
   });
 }
 
@@ -106,4 +109,17 @@ test("rules delivered in the bus.hello profile win over the state dir (the agent
   assert.ok(!sys.includes("State copy.") && !sys.includes("Least attention"));
   const none = await systemPromptFor("worker", "P5.", (d) => ensureRulesFile(d), "");
   assert.ok(!none.includes("Least attention") && none.includes("P5."));
+});
+
+test("R169: every agent kind keeps Never fabricate and rule 5 when rules.md is edited, emptied, or the profile rules are empty/custom", async () => {
+  for (const role of ["overlord", "assistant", "worker", "missioner"]) {
+    const edited = await systemPromptFor(role, "PE.", (d) => writeFileSync(join(d, "rules.md"), "Owner rule."));
+    assert.match(edited, /Owner rule\./);
+    assert.match(edited, /Never fabricate \(built in, always on\)/);
+    assert.match(edited, /Use learned skills/);
+    assert.match(await systemPromptFor(role, "PF.", (d) => writeFileSync(join(d, "rules.md"), ""), ""), /Never fabricate/);
+    const custom = await systemPromptFor(role, "PG.", () => {}, "Node rule: Ada: ");
+    assert.match(custom, /Node rule: Ada: /);
+    assert.equal(custom.split("Never fabricate").length - 1, 1);
+  }
 });

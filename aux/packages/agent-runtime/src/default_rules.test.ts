@@ -3,7 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { DEFAULT_RULES_TEXT, applyNamePrefix, ensureRulesFile, loadRules, readAgentName } from "./default_rules.ts";
+import { DEFAULT_RULES_TEXT, applyNamePrefix, ensureRulesFile, loadRules, readAgentName, withBuiltInRules } from "./default_rules.ts";
+
+// R169: the default texts older builds wrote (Ryzen held the first one: rule 4 without "(once only; ...)")
+const RYZEN_OLD_DEFAULT = DEFAULT_RULES_TEXT.split("\n").filter((l) => !l.startsWith("5. ")).join("\n").replace(' (once only; never address the owner by name at the start)', "");
+const R31_OLD_DEFAULT = RYZEN_OLD_DEFAULT.replace(" Never say an action is done unless a step in this turn ran and the fresh screen shows the result.", "");
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "rules-"));
 
@@ -90,4 +94,48 @@ test("R47: strips leading owner address and repeated agent prefix; rule 4 forbid
   assert.equal(applyNamePrefix("alice: check this", "Overlord", "human:alice@example.ts.net"), "Overlord: check this");
   assert.equal(applyNamePrefix("Cheng is away", "Overlord"), "Overlord: Cheng is away");
   assert.equal(applyNamePrefix("Normal reply.", "Overlord"), "Overlord: Normal reply.");
+});
+
+test("R169: any older default rules.md (Ryzen's text, the R31 text, CRLF) is upgraded to the current rules, edited ones keep the owner text", () => {
+  assert.ok(!RYZEN_OLD_DEFAULT.includes("once only") && !R31_OLD_DEFAULT.includes("Never say an action is done"));
+  for (const old of [RYZEN_OLD_DEFAULT, R31_OLD_DEFAULT, RYZEN_OLD_DEFAULT.replace(/\n/g, "\r\n")]) {
+    const d = tmp();
+    const f = path.join(d, "rules.md");
+    fs.writeFileSync(f, old);
+    ensureRulesFile(d);
+    assert.equal(fs.readFileSync(f, "utf8"), DEFAULT_RULES_TEXT);
+    assert.match(loadRules(d), /5\. Use learned skills/);
+  }
+  const d = tmp();
+  fs.writeFileSync(path.join(d, "rules.md"), RYZEN_OLD_DEFAULT.replace("Least attention", "Least noise"));
+  ensureRulesFile(d);
+  assert.match(fs.readFileSync(path.join(d, "rules.md"), "utf8"), /Least noise/);
+  assert.doesNotMatch(fs.readFileSync(path.join(d, "rules.md"), "utf8"), /Use learned skills/);
+});
+
+test("R169: an old default is read as the current rules at once, before the node rewrites the file", () => {
+  const d = tmp();
+  fs.writeFileSync(path.join(d, "rules.md"), RYZEN_OLD_DEFAULT);
+  assert.match(loadRules(d), /5\. Use learned skills/);
+  assert.match(loadRules(d), /\(once only; never address the owner by name at the start\)/);
+});
+
+test("R169: an edited, emptied or missing rules.md still gets the built-in Never fabricate and rule 5; no duplicate", () => {
+  const d = tmp();
+  fs.writeFileSync(path.join(d, "rules.md"), "Owner rule for {{name}}.");
+  const edited = loadRules(d);
+  assert.match(edited, /^Owner rule for Kheira\./);
+  assert.match(edited, /Never fabricate \(built in, always on\): never say a step, action, search or mission is done, found, tracked, confirmed or working unless a tool result or the fresh page in this turn shows it\./);
+  assert.match(edited, /answer only from that mission's own record and live lines/);
+  assert.match(edited, /Use learned skills/);
+  assert.ok(!edited.includes("Least attention"));
+  fs.writeFileSync(path.join(d, "rules.md"), "");
+  assert.match(loadRules(d), /Never fabricate/);
+  assert.match(loadRules(tmp()), /Never fabricate/);
+  // the owner copied the block into rules.md: it renders once
+  fs.writeFileSync(path.join(d, "rules.md"), `Own.\n${loadRules(tmp())}`);
+  const copied = loadRules(d);
+  assert.equal(copied.split("Never fabricate").length - 1, 1);
+  assert.equal(copied.split("Use learned skills").length - 1, 1);
+  assert.equal(withBuiltInRules(withBuiltInRules("x")), withBuiltInRules("x"));
 });
