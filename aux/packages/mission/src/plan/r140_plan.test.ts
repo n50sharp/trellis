@@ -161,8 +161,8 @@ test("the plan the owner approves is one short line per step, naming a skill onl
   assert.equal(lines.length, 8, "a head line and one line per step, no blank lines, no blocks");
   assert.equal(lines[1], "Step 1: Put Singapore Changi Airport in view in God's Eye View (skill: Search and fly to a place)");
   assert.equal(lines[2], "Step 2: Turn on the Live Flights layer (skill: Turn on live flight)");
-  // R171: a step that picks with a background data command also shows the pick on the app's screen
-  assert.match(lines[3]!, /^Step 3: Find one aircraft leaving Changi: airborne, climbing, lowest and show it selected on the app's screen \(skill: Aircraft in area\)$/, "an app command reads as a skill, without the command: prefix");
+  // R173: a step that finds / picks an aircraft takes no background data command (and R171's added words are gone)
+  assert.equal(lines[3]!, "Step 3: Find one aircraft leaving Changi: airborne, climbing, lowest");
   assert.equal(lines[6], "Step 6: Track the chosen aircraft for 10 minutes (skill: Get aircraft track)");
   assert.equal(lines[7], "Step 7: Post the result in the chat: callsign, airline, destination and a short track summary", "an agent step names no skill");
   assert.doesNotMatch(text, /Machine:|Done when|Goal:|Repeats:|No skill|inputs|@callsign|area place/, "none of the R147 detail by default");

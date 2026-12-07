@@ -94,8 +94,8 @@ test("R171: tonight's Changi answer becomes the owner's kind of plan: no invente
   assert.match(steps[1]!.instruction, /Singapore Changi Airport in view/);
   assert.notEqual(skillOf(steps[1]!), TYPE_SKILL);
   for (const s of steps) assert.notEqual(skillOf(s), TYPE_SKILL);
-  // 3. the background data command may pick the aircraft only when the step also shows the pick on the app's screen
-  for (const s of steps.filter((x) => skillOf(x) === "command:Aircraft in area")) assert.match(s.instruction, /show it selected on the app's screen/);
+  // 3. R173: a find/select step never takes the background data command (R171 kept it with "show it selected on the app's screen")
+  for (const s of steps.filter((x) => skillOf(x) === "command:Aircraft in area")) assert.fail(`a find step kept the data command: ${s.instruction}`);
   assert.equal(steps[2]!.instruction, "Turn the live aircraft layer on so aircraft are drawn over the airport");
   assert.equal(steps[4]!.kind, "watch");
   // the card the owner approves

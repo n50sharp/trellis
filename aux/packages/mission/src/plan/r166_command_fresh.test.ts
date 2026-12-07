@@ -56,21 +56,27 @@ test("R166: a pick prefers an aircraft with fresh data over a lower one whose da
   assert.equal(app.calls.at(-1)!.args["icao24"], "sia5id");
 });
 
-test("R166: when every listed aircraft is old, the find step looks again once, then says plainly the data is not current", async () => {
+test("R166/R173: when every listed aircraft is old, the find step looks again once, then says plainly the data is not current and leaves the step to the agent (no pick kept)", async () => {
   const app = fakeApp({ rows: () => [row("qfa2id", "QFA2", 183, "2026-12-07T12:32:59Z"), row("vozid", "VOZ9", 300, "2026-12-07T12:20:00Z")] });
   const way = createCommandWay(opts(app));
   const got = await way.direct({ pane_id: "p", step: findStep() });
   assert.equal(app.calls.length, 2, "one more look, no more");
-  assert.equal(got.status, "done");
-  assert.match(got.message, /QFA2/);
+  assert.equal(got.status, "needs_agent", "old data never finishes the step");
+  assert.doesNotMatch(got.message, /QFA2|VOZ9/, "the old pick is never posted");
   assert.match(got.message, /12:32Z/);
   assert.match(got.message, /over an hour old/);
   assert.match(got.message, /not current/);
+  assert.match(String((got as { stale?: string }).stale), /over an hour old/);
+  // nothing from the old data is remembered for the watch that follows
+  const read = await way.watch({ pane_id: "p", step: trackStep() });
+  assert.equal(read.readable, false);
+  assert.equal(app.calls.filter((c) => c.tool === "get_aircraft_track").length, 0);
 });
 
-test("R166: the answer's own time (observed_at) counts when the records carry none", async () => {
+test("R166/R173: the answer's own time (observed_at) counts when the records carry none", async () => {
   const app = fakeApp({ rows: () => [row("qfa2id", "QFA2", 183, undefined)], answerStamp: "2026-12-07T12:32:59Z" });
   const got = await createCommandWay(opts(app)).direct({ pane_id: "p", step: findStep() });
+  assert.equal(got.status, "needs_agent");
   assert.match(got.message, /12:32Z, over an hour old/);
   assert.match(got.message, /not current/);
 });
