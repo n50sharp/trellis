@@ -330,6 +330,9 @@ function parseCreateInput(body: Record<string, unknown>): CreateMissionInput {
   if (roles) fields.roles = roles;
   const systems = asStringList(src.systems, "systems");
   if (systems) fields.systems = systems;
+  // R144: the machines the owner picked (R113m pin) reach the store; they were dropped here, so every mission was unpinned
+  const machines = asStringList(src.machines, "machines");
+  if (machines && machines.length > 0) fields.machines = machines;
 
   const out: CreateMissionInput = Object.keys(fields).length > 0 ? { text, fields } : { text };
   if (name) out.name = name;
@@ -359,7 +362,8 @@ function parseUpdateInput(body: Record<string, unknown>): UpdateMissionInput {
     if (typeof v !== "string") throw new MissionWebError("E_BAD_REQUEST", `${k} must be a string`);
     fields[k] = v.trim();
   }
-  for (const k of ["success_criteria", "constraints", "interests", "sub_objectives", "systems"] as const) {
+  // R144: machines too (an empty list unpins the mission)
+  for (const k of ["success_criteria", "constraints", "interests", "sub_objectives", "systems", "machines"] as const) {
     const v = asStringList(src[k], k);
     if (v) fields[k] = v;
   }

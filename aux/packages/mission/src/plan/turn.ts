@@ -193,6 +193,13 @@ function pinLines(ctx: PlanContext): string[] {
   ];
 }
 
+/** R144: the other names a machine answers to (its short name, its host name), so the planner links "effibit01" to trellis-m-effibit01. */
+function alsoCalled(n: MinionInfo): string {
+  const own = new Set([n.node_id.toLowerCase(), (n.name ?? "").toLowerCase()]);
+  const other = machineNames(n).filter((x) => !own.has(x));
+  return other.length ? ` also called ${other.join(", ")}` : "";
+}
+
 export function planningPrompt(ctx: PlanContext): string {
   const m = ctx.mission;
   const lines = [
@@ -215,7 +222,7 @@ export function planningPrompt(ctx: PlanContext): string {
     ...(ctx.minions.length
       ? ctx.minions.map(
           (n) =>
-            `  minion:${n.node_id}${n.name ? ` name=${n.name}` : ""} capabilities=[${n.capabilities.join(", ")}] pane_apps=[${n.pane_apps.join(", ")}]`,
+            `  minion:${n.node_id}${n.name ? ` name=${n.name}` : ""} capabilities=[${n.capabilities.join(", ")}] pane_apps=[${n.pane_apps.join(", ")}]${alsoCalled(n)}`,
         )
       : ["  (none online; assign by capability:<c>)"]),
     ...pinLines(ctx),
@@ -621,10 +628,31 @@ export function desktopRefusal(app: AppRecord | undefined, assignee: string, ctx
   return null;
 }
 
-/** True when `want` (a machine name or node id, any letter case) is this minion. */
+/** The Kheira tailnet prefixes of a machine's registry name ("trellis-m-effibit01" is the owner's "effibit01"). */
+const NODE_PREFIX = /^trellis-(?:m|overlord)-/i;
+
+/**
+ * R144: every name a machine answers to, lower case: its node id, its name and other names (registry, host, Windows host name), and
+ * each of those without the trellis-m- / trellis-overlord- prefix. A short name under 3 letters is left out (it would match anything).
+ */
+export function machineNames(n: MinionInfo): string[] {
+  const out = new Set<string>([n.node_id.toLowerCase()]);
+  for (const raw of [n.name, ...(n.aliases ?? [])]) {
+    const full = (raw ?? "").trim().toLowerCase();
+    if (!full) continue;
+    out.add(full);
+    const short = full.replace(NODE_PREFIX, "");
+    if (short.length >= 3) out.add(short);
+  }
+  return [...out];
+}
+
+/** True when `want` (a machine's name, short name, host name or node id, any letter case) is this minion. */
 function isMachine(n: MinionInfo, want: string): boolean {
   const w = want.trim().toLowerCase();
-  return w !== "" && (n.node_id.toLowerCase() === w || (n.name ?? "").toLowerCase() === w);
+  if (w === "") return false;
+  const names = machineNames(n);
+  return names.includes(w) || names.includes(w.replace(NODE_PREFIX, ""));
 }
 
 /** R113m: the online machines among the ones the owner picked for the mission, in the order the owner picked them. */
@@ -671,16 +699,22 @@ export function applyPinnedMachines(
   return { steps: out, gaps };
 }
 
-/** R48: online minions whose plain name appears in the objective or sub-objectives. */
+/**
+ * R48: online minions whose plain name appears in the objective or sub-objectives. R144: any name the machine answers to counts, its
+ * short name too ("Run it on effibit01" names trellis-m-effibit01); never its node id, which the owner does not write.
+ */
 export function namedOnlineMinions(ctx: PlanContext): MinionInfo[] {
   const texts = [ctx.mission.objective, ...(ctx.mission.sub_objectives ?? [])].filter(Boolean);
   if (texts.length === 0) return [];
-  return ctx.minions.filter((m) => {
-    if (!m.name) return false;
-    const escaped = m.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp(`(?<![a-zA-Z0-9_-])${escaped}(?![a-zA-Z0-9_-])`, "i");
-    return texts.some((t) => re.test(t));
-  });
+  return ctx.minions.filter((m) =>
+    machineNames(m)
+      .filter((nm) => nm !== m.node_id.toLowerCase())
+      .some((nm) => {
+        const escaped = nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const re = new RegExp(`(?<![a-zA-Z0-9_-])${escaped}(?![a-zA-Z0-9_-])`, "i");
+        return texts.some((t) => re.test(t));
+      }),
+  );
 }
 
 function lackReason(target: MinionInfo, step: PlanStep, ctx: PlanContext): string | null {

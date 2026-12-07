@@ -62,6 +62,8 @@ export type FleetStatusFn = () => Promise<unknown>;
 export interface MinionInfo {
   node_id: string;
   name?: string;
+  /** R144: every other name the machine goes by (registry name, host name, the Windows host name), so the owner's word for it matches. */
+  aliases?: string[];
   capabilities: string[];
   pane_apps: string[];
 }
@@ -207,9 +209,11 @@ export function onlineMinions(status: unknown): MinionInfo[] {
       (typeof info.host === "string" && info.host) ||
       hostCap ||
       undefined;
+    const aliases = [...new Set([n.name, n.host, info.name, info.host, hostCap].filter((x): x is string => typeof x === "string" && x.trim() !== "" && x !== name))];
     out.push({
       node_id: n.node_id,
       ...(name ? { name } : {}),
+      ...(aliases.length ? { aliases } : {}),
       capabilities: caps,
       pane_apps: strings(n.pane_apps ?? info.pane_apps),
     });
