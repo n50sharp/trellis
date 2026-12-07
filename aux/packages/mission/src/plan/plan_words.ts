@@ -99,14 +99,41 @@ export function wayLine(s: PlanWordsStep): string {
   return `No skill: the agent works the page itself, because no tested skill of this app does this step yet${may ? ` (it may use ${may})` : ""}.`;
 }
 
+/** R147: one step's detail in plain words (the parts the chat card and the mission page's plan both show). */
+export interface PlanStepDetail {
+  step_no: number;
+  instruction: string;
+  /** The skill or app command with every input, or "No skill: ..." and why (wayLine). */
+  way: string;
+  done_when: string;
+  /** Only when it says more than the step's words. */
+  goal?: string;
+  /** A watch's timing: "checks every 30 s for 10 min". */
+  repeats?: string;
+}
+
+/** R147: a step's detail, the same words planStepLines writes (also on the mission page's plan, kanban/project.ts). */
+export function planStepDetail(s: PlanWordsStep, n: number): PlanStepDetail {
+  const instruction = s.instruction.trim();
+  const goal = s.goal?.trim();
+  return {
+    step_no: s.step_no || n,
+    instruction,
+    way: wayLine(s),
+    done_when: (s.done_when || s.goal || s.instruction).trim(),
+    ...(goal && goal !== instruction ? { goal } : {}),
+    ...(s.kind === "watch" ? { repeats: `checks every ${s.every_s ?? 30} s for ${typeof s.for_min === "number" ? `${s.for_min} min` : "the time the mission says"}` } : {}),
+  };
+}
+
 /** R147: one step in full, as lines: "1. <words>", then the machine and app, the skill or app command, done when, and a watch's timing. */
 export function planStepLines(s: PlanWordsStep, n: number, names?: Record<string, string>): string[] {
   const app = appWords(s);
-  const lines = [`${s.step_no || n}. ${s.instruction.trim()}`, `   Machine: ${machineWords(s.assignee, names)}${app ? `, in ${app}` : ""}`, `   ${wayLine(s)}`];
-  const goal = s.goal?.trim();
-  if (goal && goal !== s.instruction.trim()) lines.push(`   Goal: ${goal}`);
-  lines.push(`   Done when: ${(s.done_when || s.goal || s.instruction).trim()}`);
-  if (s.kind === "watch") lines.push(`   Repeats: checks every ${s.every_s ?? 30} s for ${typeof s.for_min === "number" ? `${s.for_min} min` : "the time the mission says"}`);
+  const d = planStepDetail(s, n);
+  const lines = [`${d.step_no}. ${d.instruction}`, `   Machine: ${machineWords(s.assignee, names)}${app ? `, in ${app}` : ""}`, `   ${d.way}`];
+  if (d.goal) lines.push(`   Goal: ${d.goal}`);
+  lines.push(`   Done when: ${d.done_when}`);
+  if (d.repeats) lines.push(`   Repeats: ${d.repeats}`);
   return lines;
 }
 

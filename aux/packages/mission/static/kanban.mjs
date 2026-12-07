@@ -63,6 +63,30 @@ function minionButton(doc, board, minion, navigate) {
   return b;
 }
 
+/**
+ * R147 ("the same detail on the mission page's plan"): every plan step of the card in the owner's words: the step, the skill or app
+ * command with its inputs (or "No skill: ..." and why), what "done" means and a watch's timing; the same words as the plan card in
+ * Agent Chat (the server writes them: plan/plan_words.ts planStepDetail). null when the card has no step detail.
+ */
+export function planSteps(doc, steps) {
+  if (!Array.isArray(steps) || steps.length === 0) return null;
+  const list = node(doc, "ol", "kanban-plan-steps");
+  let n = 0;
+  for (const d of steps) {
+    if (!d || typeof d.instruction !== "string") continue;
+    const li = node(doc, "li", "kanban-plan-step");
+    li.dataset.step = String(d.step_no ?? "");
+    li.append(node(doc, "p", "kanban-step kanban-plan-step-words", `${d.step_no}. ${d.instruction}`));
+    if (d.way) li.append(node(doc, "p", "kanban-progress kanban-plan-step-way", d.way));
+    if (d.goal) li.append(node(doc, "p", "kanban-progress kanban-plan-step-goal", `Goal: ${d.goal}`));
+    if (d.done_when) li.append(node(doc, "p", "kanban-progress kanban-plan-step-done", `Done when: ${d.done_when}`));
+    if (d.repeats) li.append(node(doc, "p", "kanban-progress kanban-plan-step-repeats", `Repeats: ${d.repeats}`));
+    list.append(li);
+    n += 1;
+  }
+  return n > 0 ? list : null;
+}
+
 function renderCard(doc, board, card, column, navigate) {
   const el = node(doc, "article", "card kanban-card");
   el.dataset.taskId = card.task_id;
@@ -81,6 +105,8 @@ function renderCard(doc, board, card, column, navigate) {
   if (plainBlock) el.append(node(doc, "p", "kanban-progress kanban-block", plainBlock));
   if (card.progress) el.append(node(doc, "p", "kanban-progress", card.progress));
   if (card.last_step) el.append(node(doc, "p", "kanban-step", card.last_step));
+  const plan = planSteps(doc, card.steps);
+  if (plan) el.append(plan);
 
   if (column === "needs_you" && card.msg_id) {
     const a = node(doc, "a", "kanban-chat-link", "Open in chat");

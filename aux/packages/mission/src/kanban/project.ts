@@ -9,6 +9,7 @@
 // The app of a card is whatever the task's app record names; no app is known here.
 
 import { capDetail } from "../runner/cap_text.ts";
+import { planStepDetail, type PlanStepDetail, type PlanWordsStep } from "../plan/plan_words.ts";
 import type { MissionReport } from "./report.ts";
 
 export const COLUMNS = ["todo", "assigned", "in_progress", "needs_you", "done"] as const;
@@ -38,6 +39,12 @@ export interface KanbanCard {
   pane_id?: string;
   /** Open chat action (alert or approval) waiting on the owner. */
   msg_id?: string;
+  /**
+   * R147 ("the same detail on the mission page's plan"): every plan step this task does, in the owner's words: the step, the skill or
+   * app command with its inputs (or "No skill: ..." and why) and what "done" means, the same words as the plan card in Agent Chat
+   * (plan/plan_words.ts planStepDetail). Absent when the task carries no step detail.
+   */
+  steps?: PlanStepDetail[];
 }
 
 export interface MinionStatus {
@@ -84,12 +91,38 @@ interface TaskRow {
   progress: string;
   last_step: string;
   pane_id?: string;
+  steps?: PlanStepDetail[];
   seq: number;
 }
 
 type P = Record<string, unknown>;
 
 const s = (p: P, k: string): string | undefined => (typeof p[k] === "string" && p[k] !== "" ? (p[k] as string) : undefined);
+
+/** R147: the plan steps of a task, from the steps_meta its task_assigned body carries (plan/fanout.ts), in the owner's words. */
+function stepDetailsOf(p: P): PlanStepDetail[] | undefined {
+  let b: unknown = p["body"];
+  if (typeof b === "string") {
+    try {
+      b = JSON.parse(b);
+    } catch {
+      return undefined;
+    }
+  }
+  const meta = b && typeof b === "object" ? (b as P)["steps_meta"] : undefined;
+  if (!Array.isArray(meta)) return undefined;
+  const assignee = s(p, "assignee") ?? "";
+  const out: PlanStepDetail[] = [];
+  meta.forEach((m, i) => {
+    if (!m || typeof m !== "object" || typeof (m as P).instruction !== "string" || !((m as P).instruction as string).trim()) return;
+    try {
+      out.push(planStepDetail({ ...(m as PlanWordsStep), assignee }, i + 1));
+    } catch {
+      // a bad step never breaks the board
+    }
+  });
+  return out.length > 0 ? out : undefined;
+}
 
 /** Column of a task state (decision 6). blockFinal: the block ends the task; openAction: a chat action waits on the owner. */
 export function columnOf(state: string, opts: { blockFinal?: boolean; openAction?: boolean } = {}): Column {
@@ -232,6 +265,7 @@ export class KanbanProjection {
         const mission_id = s(p, "mission_id");
         if (!mission_id || t) return null;
         const parents = Array.isArray(p.parents) && p.parents.length > 0;
+        const steps = stepDetailsOf(p);
         this.tasks.set(task_id, {
           task_id,
           mission_id,
@@ -243,6 +277,7 @@ export class KanbanProjection {
           block_final: false,
           progress: "",
           last_step: "",
+          ...(steps ? { steps } : {}),
           seq: ev.seq ?? this.tasks.size,
         });
         return mission_id;
@@ -378,6 +413,7 @@ export class KanbanProjection {
     if (t.block_detail !== undefined && t.state === "blocked") card.block_detail = t.block_detail;
     if (t.pane_id && !this.clearedPanes.has(`${t.task_id} ${t.pane_id}`)) card.pane_id = t.pane_id;
     if (msg_id !== undefined && column === "needs_you") card.msg_id = msg_id;
+    if (t.steps) card.steps = t.steps.map((d) => ({ ...d }));
     return { column, card };
   }
 

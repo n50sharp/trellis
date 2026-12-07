@@ -331,10 +331,16 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       if (Number.isFinite(at) && t - at >= limit) e.a = { ...e.a, state: "expired" };
     }
   };
-  // R148(b): past the limit the oldest message goes, but a plan (the owner's record of what was approved) only when nothing else is left
+  // R148(b): past the limit the oldest message goes, but a plan (the owner's record of what was approved) only when nothing else is left.
+  // v1.0.12 review F2: a PENDING approval never goes (the owner must still see its Approve / Deny card; it closes by itself at the time
+  // limit and can go then): the oldest closed run / learn / pane card first, then the oldest closed plan. When every card is still
+  // pending the list may stay over the limit until they close. (Same idea as Hermes tools/approval.py _denial_tally: idle entries go
+  // first, the live ones stay.)
   const trim = (): void => {
     while (items.size > max) {
-      const victim = [...items].find(([, e]) => e.a.kind !== "plan")?.[0] ?? (items.keys().next().value as string);
+      const closed = [...items].filter(([, e]) => e.a.state !== "pending");
+      const victim = (closed.find(([, e]) => e.a.kind !== "plan") ?? closed[0])?.[0];
+      if (victim === undefined) return;
       items.delete(victim);
     }
   };

@@ -579,8 +579,10 @@ export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; step
 
 /**
  * R143: after a refused first answer the repair turn once answered every step with "direct" (8 of 8 skills lost, Ryzen 7 Dec 01:07).
- * A repaired step with no skill ("direct", "agent" or none) keeps the skill or command the first answer gave the same step (the same
- * instruction, else the same place when both plans have as many steps), when that skill passes the same checks as any plan step.
+ * A repaired step with no skill ("direct", "agent" or none) keeps the skill or command the first answer gave the same step, when that
+ * skill passes the same checks as any plan step. The same step is the one with the same words; else (v1.0.12 review F1: a repair that
+ * reorders or rewords steps got the skills swapped by position) the first-answer skill whose name fits this step's words best
+ * (fitScore, the R140 check), each first-answer skill given to one step only. A step no skill fits keeps what the repair said.
  */
 export function keepFirstSkills(steps: PlanStep[], firstText: string, ctx: PlanContext): PlanStep[] {
   let raw: unknown[];
@@ -593,15 +595,39 @@ export function keepFirstSkills(steps: PlanStep[], firstText: string, ctx: PlanC
   if (raw.length === 0) return steps;
   const norm = (t: unknown): string => (typeof t === "string" ? t.replace(/\s+/g, " ").trim().toLowerCase() : "");
   const rows = raw.map((r) => (r && typeof r === "object" ? (r as Record<string, unknown>) : {}));
-  return steps.map((step, i) => {
-    if ((step.way_hint && typeof step.way_hint === "object") || isCleanupStep(step.instruction)) return step;
-    const same = rows.find((r) => norm(r.instruction) === norm(step.instruction)) ?? (rows.length === steps.length ? rows[i] : undefined);
-    const hint = hintValue(same?.way_hint);
-    if (!hint || typeof hint !== "object") return step;
-    const fields: Record<string, unknown> = { ...step, way_hint: hint };
+  // every skill the first answer gave, with the words of its step; each one goes back to one step at most
+  const offers = rows
+    .map((r) => ({ words: norm(r.instruction), hint: hintValue(r.way_hint) }))
+    .filter((o): o is { words: string; hint: Record<string, unknown> } => !!o.hint && typeof o.hint === "object" && typeof (o.hint as { skill?: unknown }).skill === "string");
+  const used = new Set<number>();
+  const needs = (step: PlanStep): boolean => !(step.way_hint && typeof step.way_hint === "object") && !isCleanupStep(step.instruction);
+  const restore = (step: PlanStep, k: number): PlanStep | undefined => {
+    const fields: Record<string, unknown> = { ...step, way_hint: offers[k]!.hint };
     const extra = parseStepExtras(fields, step.step_no, ctx, step.app_origin);
-    if (typeof extra === "string" || !extra.way_hint || typeof extra.way_hint !== "object") return step;
+    if (typeof extra === "string" || !extra.way_hint || typeof extra.way_hint !== "object") return undefined;
+    used.add(k);
     return { ...step, way_hint: extra.way_hint };
+  };
+  // first the steps the repair kept word for word
+  const out: Array<PlanStep | undefined> = steps.map((step) => {
+    if (!needs(step)) return step;
+    const k = offers.findIndex((o, j) => !used.has(j) && o.words !== "" && o.words === norm(step.instruction));
+    return k >= 0 ? restore(step, k) : undefined;
+  });
+  // then a reworded step gets the first-answer skill that fits its words, or none
+  return steps.map((step, i) => {
+    if (out[i]) return out[i]!;
+    let best = -1;
+    let score = 0;
+    offers.forEach((o, j) => {
+      if (used.has(j)) return;
+      const s = fitScore(step, { name: String(o.hint.skill).replace(/^command:/i, "") });
+      if (s > score) {
+        score = s;
+        best = j;
+      }
+    });
+    return (best >= 0 ? restore(step, best) : undefined) ?? step;
   });
 }
 
@@ -702,19 +728,26 @@ export function applyPinnedMachines(
 /**
  * R48: online minions whose plain name appears in the objective or sub-objectives. R144: any name the machine answers to counts, its
  * short name too ("Run it on effibit01" names trellis-m-effibit01); never its node id, which the owner does not write.
+ * v1.0.12 review (CE "short-name match collision"): a short name that is a plain word ("web", trellis-m-web without its prefix) counts
+ * only as "on <name>" / "machine <name>" ("on the machine web"); a short name with a digit or a hyphen (effibit01) and every name the
+ * machine is registered under (trellis-m-web, a host name such as NGOM-RYZEN5800X) count anywhere, so "Open the web app" pins nothing.
  */
 export function namedOnlineMinions(ctx: PlanContext): MinionInfo[] {
   const texts = [ctx.mission.objective, ...(ctx.mission.sub_objectives ?? [])].filter(Boolean);
   if (texts.length === 0) return [];
-  return ctx.minions.filter((m) =>
-    machineNames(m)
+  return ctx.minions.filter((m) => {
+    // the names the machine is registered under (registry, host, aliases) count anywhere, as before R144; only a short name made by
+    // leaving out the trellis-m- prefix needs "on" / "machine" in front of it when it is a plain word
+    const full = new Set([m.name, ...(m.aliases ?? [])].map((x) => (x ?? "").trim().toLowerCase()).filter(Boolean));
+    return machineNames(m)
       .filter((nm) => nm !== m.node_id.toLowerCase())
       .some((nm) => {
         const escaped = nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const re = new RegExp(`(?<![a-zA-Z0-9_-])${escaped}(?![a-zA-Z0-9_-])`, "i");
+        const lead = full.has(nm) || /[0-9-]/.test(nm) ? "" : "(?<![a-zA-Z0-9_-])(?:on\\s+(?:the\\s+)?(?:machine\\s+)?|machine\\s+)";
+        const re = new RegExp(`${lead}(?<![a-zA-Z0-9_-])${escaped}(?![a-zA-Z0-9_-])`, "i");
         return texts.some((t) => re.test(t));
-      }),
-  );
+      });
+  });
 }
 
 function lackReason(target: MinionInfo, step: PlanStep, ctx: PlanContext): string | null {

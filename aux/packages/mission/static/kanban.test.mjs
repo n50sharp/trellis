@@ -116,3 +116,38 @@ test("R87: a block without a plain line shows today's 'blocked: reason'", () => 
   const card = el.querySelectorAll(".kanban-card").find((c) => c.dataset.taskId === "t3");
   assert.match(card.textContent, /blocked: capability_gap/);
 });
+
+test("R147: a card with steps lists each plan step with its skill, inputs and Done when", async () => {
+  const { planSteps } = await import("./kanban.mjs");
+  const withSteps = {
+    ...board,
+    columns: {
+      ...board.columns,
+      todo: [
+        {
+          task_id: "t9", title: "plan", minion: "m1", app: "App A", state: "ready", degraded: false, progress: "", last_step: "",
+          steps: [
+            { step_no: 1, instruction: "Put Changi in view", way: 'Skill: "Search and fly to a place" with place: Changi.', done_when: "The map shows Changi", goal: "see Changi" },
+            { step_no: 2, instruction: "Watch it", way: "No skill: the agent works the page itself.", done_when: "newer points", repeats: "checks every 30 s for 10 min" },
+          ],
+        },
+      ],
+    },
+  };
+  const doc = new FakeDocument();
+  const el = doc.createElement("div");
+  renderBoard(el, withSteps, { doc, navigate: () => {} });
+  const card = el.querySelectorAll(".kanban-card").find((c) => c.dataset.taskId === "t9");
+  const lis = card.querySelectorAll(".kanban-plan-step");
+  assert.equal(lis.length, 2);
+  assert.match(lis[0].textContent, /1\. Put Changi in view/);
+  assert.match(lis[0].textContent, /Skill: "Search and fly to a place" with place: Changi\./);
+  assert.match(lis[0].textContent, /Goal: see Changi/);
+  assert.match(lis[0].textContent, /Done when: The map shows Changi/);
+  assert.match(lis[1].textContent, /Repeats: checks every 30 s for 10 min/);
+  assert.equal(card.querySelectorAll(".kanban-plan-steps").length, 1);
+  // a card without steps gets no list; planSteps(null) is null
+  assert.equal(el.querySelectorAll(".kanban-card").find((c) => c.dataset.taskId === "t2").querySelector(".kanban-plan-steps"), null);
+  assert.equal(planSteps(doc, undefined), null);
+  assert.equal(planSteps(doc, []), null);
+});

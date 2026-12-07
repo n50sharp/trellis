@@ -51,8 +51,8 @@ test("R148(b): after Approve the plan stays in the chat as a full message marked
   chat.postPlan({ mission_id: "m-1", revision: 1, title: "Changi departure", steps: STEPS, machines: { n_eff: "trellis-m-effibit01" } });
   const out = await chat.decide("plan:m-1:r1", "approve", "cheng");
   assert.equal(out.state, "approved");
-  // the mission's clicks then ask for many approvals (more than the chat keeps): the approved plan is not the one pushed out
-  for (let i = 0; i < 12; i++) chat.notice({ request_id: `pane-${i}`, state: "pending", pane_id: "p1", step: 1, kind: "click", label: "click", summary: `click ${i}`, wait_ms: 60_000, deadline: now().getTime() + 60_000 });
+  // the mission's clicks then ask for many approvals (more than the chat keeps; closed ones, a pending card is never dropped): the approved plan is not the one pushed out
+  for (let i = 0; i < 12; i++) chat.notice({ request_id: `pane-${i}`, state: "approved", pane_id: "p1", step: 1, kind: "click", label: "click", summary: `click ${i}`, wait_ms: 60_000, deadline: now().getTime() + 60_000 });
   const msgs = chat.messages();
   assert.equal(msgs.length, 5);
   const plan = msgs.find((m) => m.approval.kind === "plan");
