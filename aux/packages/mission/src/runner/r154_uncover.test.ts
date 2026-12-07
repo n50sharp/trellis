@@ -55,7 +55,7 @@ test("R154: the agent's page step starts only after the cover check closed a dia
     agent: async () => (order.push("agent"), { stop_reason: "end", text: SAID }),
     steps: { look: async () => [...PAGE], uncover: async (p) => (order.push(`uncover:${p.pane_id}`), { cleared: ["Close"] }) },
   });
-  await r.assign([liveStep()]);
+  await r.assign([liveStep({ done_shows: LEARNED })]);
   await r.runner.idle();
   assert.deepEqual(order.slice(0, 2), ["uncover:pane-1", "agent"], order.join(","));
   assert.ok(r.lines().some((l) => /^Step 1 of 1 · closed a screen over the page first: pressed "Close"/.test(l)), r.lines().join("\n"));
@@ -90,7 +90,7 @@ test("R154: a cover check that throws never stops the step", async () => {
 
 test("R154: a port without a cover check runs the step as before", async () => {
   const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...PAGE] } });
-  await r.assign([liveStep()]);
+  await r.assign([liveStep({ done_shows: LEARNED })]);
   await r.runner.idle();
   assert.equal(r.turns.length, 1);
   assert.ok(!r.lines().some((l) => /closed a screen|still over the page/.test(l)));
