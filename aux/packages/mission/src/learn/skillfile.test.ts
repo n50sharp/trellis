@@ -1,7 +1,8 @@
 // R134 sharing fields in a learned SKILL.md (docs/design/2026-12-06-r134-use-source-code.md 1.3, 1.4).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSkillText, parseSkillText, sharePatches, skillJson } from "./skillfile.ts";
+import { buildSkillText, parseSkillText, renamePatches, sharePatches, skillJson } from "./skillfile.ts";
+import { toolStepWords } from "./tool_way.ts";
 import type { LearnedSkillData } from "./types.ts";
 
 const META = { uid: "a".repeat(32), content_sha: "b".repeat(64), made_on: "ryzen", made_by: "explore" };
@@ -47,4 +48,27 @@ test("sharePatches adds the sharing fields to an existing skill text", () => {
   }
   const { info } = parse(text);
   for (const [k, v] of Object.entries(META)) assert.equal((info as unknown as Record<string, unknown>)[k], v, `info.${k}`);
+});
+
+test("v1.0.12: made_by=source uses 'Read from the app's code' description and toolStepWords formats object args", () => {
+  const src: LearnedSkillData = {
+    v: 1,
+    app: { name: "God's Eye View", origin: "http://127.0.0.1:42003" },
+    name: "Aircraft in area",
+    start_url: "http://127.0.0.1:42003/",
+    steps: [],
+    inputs: [{ name: "area", example: '{"lat":37.5013,"lon":-94.9984,"radius_km":1000.05}' }],
+    tool: { via: "mcp", endpoint: "/mcp", steps: [{ tool: "aircraft_in_area", args: { area: { lat: 37.5013, lon: -94.9984, radius_km: 1000.05 } }, kind: "read" }] },
+    made_by: "source",
+  };
+  const text = buildSkillText(src);
+  assert.match(text, /^description: "Read from the app's code: God's Eye View: Aircraft in area\./m);
+  assert.equal(text.includes("Learned by watching the owner"), false);
+  assert.equal(text.includes("[object Object]"), false);
+  assert.match(text, /area=\{"lat":37\.5013,"lon":-94\.9984,"radius_km":1000\.05\}/);
+  assert.equal(toolStepWords(src.tool!.steps[0]!).includes("[object Object]"), false);
+
+  let renamed = text;
+  for (const p of renamePatches(src, "Planes nearby")) renamed = renamed.replace(p.from, () => p.to);
+  assert.match(renamed, /^description: "Read from the app's code: God's Eye View: Planes nearby\./m);
 });

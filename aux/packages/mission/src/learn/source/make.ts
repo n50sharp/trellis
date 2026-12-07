@@ -204,10 +204,37 @@ interface Command {
   params: SeedParam[];
 }
 
+function formatInputExample(v: unknown): string {
+  if (v === undefined) return "";
+  if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return String(v);
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return String(v);
+  }
+}
+
+function commandInputs(params: SeedParam[], args: Record<string, unknown>): SkillInput[] {
+  const out: SkillInput[] = [];
+  const seen = new Set<string>();
+  for (const p of params) {
+    if (!p.required && !(p.name in args)) continue;
+    seen.add(p.name);
+    const val = p.name in args ? args[p.name] : (p.example ?? p.choice ?? p.hint);
+    out.push({ name: p.name, example: formatInputExample(val) });
+  }
+  for (const [k, v] of Object.entries(args)) {
+    if (seen.has(k)) continue;
+    out.push({ name: k, example: formatInputExample(v) });
+  }
+  return out;
+}
+
 function commandRow(c: Command, input: SourceMakeInput, at: string, r: { outcome: SourceOutcome; words: string; way: ToolWay; fields: string[]; ms: number; reason?: string }): SourceRow {
   const { fact } = c;
   const status: SkillTest["status"] = r.outcome === "works" ? "working" : r.outcome === "failed" ? "not_working" : "untested";
   const way: ToolWay = r.fields.length > 0 ? { ...r.way, fields: r.fields } : r.way;
+  const inputs = commandInputs(c.params, way.steps[0]?.args ?? {});
   const about = redactSourceText(fact.description ?? fact.title ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
   const title = (fact.title ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
   const check: DoneCheck | undefined = c.kind === "read" ? { kind: "data", op: c.name, fields: r.fields } : undefined;
@@ -217,6 +244,7 @@ function commandRow(c: Command, input: SourceMakeInput, at: string, r: { outcome
     name: c.name,
     start_url: input.startUrl,
     steps: [],
+    ...(inputs.length > 0 ? { inputs } : {}),
     goal: { text: c.name, objective: c.name, ...(check && r.fields.length > 0 ? { check } : {}) },
     tool: way,
     test: { status, ...(r.reason ? { reason: r.reason } : {}), at },
@@ -540,6 +568,7 @@ async function updateSkill(row: SourceRow, deps: SourceMakeDeps): Promise<boolea
   const next: LearnedSkillData = {
     ...was,
     ...(row.kind === "command" ? { tool: fresh.tool! } : { direct: fresh.direct! }),
+    ...(row.kind === "command" && fresh.inputs?.length && !was.inputs?.length ? { inputs: fresh.inputs } : {}),
     goal: { ...goal, ...(check ? { check } : {}) },
     ...(fresh.test && (fresh.test.status !== "untested" || !was.test) ? { test: fresh.test } : {}),
     steps_version: version + 1,

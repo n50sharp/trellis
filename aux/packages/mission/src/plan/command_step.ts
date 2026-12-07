@@ -82,14 +82,22 @@ const ID_KEY = /^(id|icao24|hex|mmsi)$|_id$|[a-z]Id$/;
 /** An argument that names one particular thing: its learned value belongs to whatever was there while exploring, so it is never reused. */
 const IDENTITY_KEY = /^(callsign|registration|tail|tail_number|norad.*)$/i;
 const identity = (k: string): boolean => ID_KEY.test(k) || IDENTITY_KEY.test(k);
-/** A value the planner left as a blank ("<from step 1>"). */
-const BLANK = /^\s*$|^<.*>$|^\{.*\}$|\bfrom step\b/i;
+/** A value the planner left as a blank ("<from step 1>", "{place}"), never a JSON object like {"lat":1.36}. */
+const BLANK = /^\s*$|^<.*>$|^\{[^:"]+\}$|\bfrom step\b/i;
 /** Keys that say where to look: giving one of them replaces the learned place as a whole. */
 const LOCATORS = ["place", "bbox", "lat"];
 
 /** Text from a plan as the value the command wants (Hermes arg_coercion: kept as text when it does not parse). */
 function coerce(key: string, value: string, learned: unknown): unknown {
   if (typeof learned === "string" || identity(key) || key === "place") return value;
+  if (isObj(learned) && value.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(value);
+      if (isObj(parsed)) return parsed;
+    } catch {
+      // keep as text when it does not parse
+    }
+  }
   if (key === "bbox") {
     const parts = value.replace(/[[\]]/g, "").split(",").map(Number);
     return parts.length === 4 && parts.every(Number.isFinite) ? parts : value;

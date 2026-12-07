@@ -239,4 +239,8 @@ test("an empty side list does not make an answer empty; a missing id is named on
   assert.match(got.message, /Airbus A320/);
   assert.deepEqual(commandArgs({ icao24: "x" }, { icao24: "@id" }, new Map()).missing, ["icao24"]);
   assert.equal(pickRow([{ id: "a", on_ground: true }, { id: "b", on_ground: false }], "on_ground == false")?.["id"], "b");
+  assert.deepEqual(
+    commandArgs({ area: { lat: 37.5, lon: -94.9, radius_km: 1000 } }, { area: '{"lat":1.36,"lon":103.99,"radius_km":25}' }, new Map()).args,
+    { area: { lat: 1.36, lon: 103.99, radius_km: 25 } },
+  );
 });

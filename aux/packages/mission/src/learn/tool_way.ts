@@ -418,10 +418,21 @@ export type ToolRunResult =
   /** a call did not work */
   | { status: "failed"; message: string; calls: number };
 
+function argText(v: unknown): string {
+  if (v !== null && typeof v === "object") {
+    try {
+      return JSON.stringify(v);
+    } catch {
+      return String(v);
+    }
+  }
+  return String(v);
+}
+
 export function toolStepWords(step: ToolStep): string {
   const a = Object.entries(step.args ?? {})
     .slice(0, 4)
-    .map(([k, v]) => `${k}=${cut(String(v), 30)}`)
+    .map(([k, v]) => `${k}=${cut(argText(v), 80)}`)
     .join(", ");
   return `${step.kind === "read" ? "look with" : "change something with"} the app's tool "${step.tool}"${a ? ` (${a})` : ""}`;
 }

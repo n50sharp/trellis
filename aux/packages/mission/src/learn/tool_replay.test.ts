@@ -100,3 +100,42 @@ test("R116: a read tool that fails falls back to the clicks; with no steps it fa
   assert.equal(r2.status, "failed", r2.message);
   assert.deepEqual(p2.clicks, []);
 });
+
+test("v1.0.12: source-made command skill run with step inputs calls the tool with step inputs, not saved test args", async () => {
+  const seenArgs: Array<Record<string, unknown>> = [];
+  const f: ToolFetch = async (_url, init) => {
+    const b = JSON.parse(init?.body ?? "{}") as { method?: string; id?: number; params?: { arguments?: Record<string, unknown> } };
+    if (b.method === "tools/call") {
+      seenArgs.push(b.params?.arguments ?? {});
+      return { status: 200, text: JSON.stringify({ jsonrpc: "2.0", id: b.id, result: { content: [{ type: "text", text: JSON.stringify([{ callsign: "SIA321" }]) }] } }) };
+    }
+    return { status: 200, text: JSON.stringify({ jsonrpc: "2.0", id: b.id, result: {} }) };
+  };
+  const areaSkill: { id: string; title: string; data: LearnedSkillData } = {
+    id: "learned-god-s-eye-view-aircraft-in-area",
+    title: "God's Eye View: Aircraft in area",
+    data: {
+      v: 1,
+      app: { name: "God's Eye View", origin: "http://x.test" },
+      name: "Aircraft in area",
+      start_url: START,
+      steps: [],
+      inputs: [{ name: "area", example: '{"lat":37.5013,"lon":-94.9984,"radius_km":1000.05}' }],
+      tool: { via: "mcp", endpoint: "/mcp", steps: [{ tool: "aircraft_in_area", args: { area: { lat: 37.5013, lon: -94.9984, radius_km: 1000.05 } }, kind: "read" }] },
+      made_by: "source",
+    },
+  };
+  const client = toolClient("http://x.test", f);
+
+  await replaySkill(new Fake(), "p1", areaSkill, { ...OPT, inputs: { area: "Changi" }, tools: { client } });
+  await replaySkill(new Fake(), "p1", areaSkill, { ...OPT, inputs: { area: '{"lat":1.36,"lon":103.99,"radius_km":25}' }, tools: { client } });
+  await replaySkill(new Fake(), "p1", areaSkill, { ...OPT, inputs: { "area.lat": "1.36", "area.lon": "103.99", "area.radius_km": "25" }, tools: { client } });
+  await replaySkill(new Fake(), "p1", areaSkill, { ...OPT, tools: { client } });
+
+  assert.deepEqual(seenArgs, [
+    { area: "Changi" },
+    { area: { lat: 1.36, lon: 103.99, radius_km: 25 } },
+    { area: { lat: 1.36, lon: 103.99, radius_km: 25 } },
+    { area: { lat: 37.5013, lon: -94.9984, radius_km: 1000.05 } },
+  ]);
+});

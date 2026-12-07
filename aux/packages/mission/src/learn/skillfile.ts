@@ -72,10 +72,15 @@ export function stepWords(s: LearnStep): string {
   }
 }
 
+const descPrefix = (data: Pick<LearnedSkillData, "made_by">): string =>
+  data.made_by === "source" ? "Read from the app's code" : "Learned by watching the owner";
+
 /** `id` keeps the folder name a skill already has (a renamed or shared skill is not named after its spoken name). */
 export function buildSkillText(data: LearnedSkillData, opts: { version?: string; id?: string } = {}): string {
   const title = titleOf(data.app, data.name);
-  const description = `Learned by watching the owner: ${title}. Steps are replayed on ${data.app.origin}; targets are found by role and name first.`;
+  const description = data.made_by === "source"
+    ? `${descPrefix(data)}: ${title}. Runs on ${data.app.origin}.`
+    : `${descPrefix(data)}: ${title}. Steps are replayed on ${data.app.origin}; targets are found by role and name first.`;
   const words = data.steps.length === 0 && data.tool ? data.tool.steps.map((s, i) => `${i + 1}. ${toolStepWords(s)}`).join("\n") : data.steps.map((s, i) => `${i + 1}. ${stepWords(s)}`).join("\n");
   const runLine = `Run it by name ("${data.name}") with the learn API (POST /mission/api/learn/run), or do the steps below with pane_act: pane_snapshot first, click each target by its name (text), type, press and scroll as listed.`;
   return [
@@ -186,7 +191,7 @@ export function refilePatches(data: LearnedSkillData, appName: string): Array<{ 
   return [
     { from: `app_name: ${q(data.app.name)}`, to: `app_name: ${q(appName)}` },
     { from: `# ${oldTitle}\n`, to: `# ${newTitle}\n` },
-    { from: `Learned by watching the owner: ${esc(oldTitle)}.`, to: `Learned by watching the owner: ${esc(newTitle)}.` },
+    { from: `${descPrefix(data)}: ${esc(oldTitle)}.`, to: `${descPrefix(data)}: ${esc(newTitle)}.` },
     { from: JSON.stringify(data), to: JSON.stringify(next) },
   ];
 }
@@ -328,7 +333,7 @@ export function legacyBlankPatches(s: StoredSkill): Array<{ from: string; to: st
     patches.push(
       { from: `spoken_name: ${q(raw.name)}`, to: `spoken_name: ${q(blanked.name)}` },
       { from: `# ${oldTitle}\n`, to: `# ${newTitle}\n` },
-      { from: `Learned by watching the owner: ${esc(oldTitle)}.`, to: `Learned by watching the owner: ${esc(newTitle)}.` },
+      { from: `${descPrefix(raw)}: ${esc(oldTitle)}.`, to: `${descPrefix(raw)}: ${esc(newTitle)}.` },
       { from: `Run it by name ("${raw.name}")`, to: `Run it by name ("${blanked.name}")` },
     );
     if (raw.goal && blanked.goal && raw.goal.text !== blanked.goal.text) {
@@ -353,7 +358,7 @@ export function renamePatches(data: LearnedSkillData, nextName: string): Array<{
     { from: `spoken_name: ${q(data.name)}`, to: `spoken_name: ${q(nextName)}` },
     { from: `# ${oldTitle}\n`, to: `# ${newTitle}\n` },
     { from: JSON.stringify(data), to: JSON.stringify(next) },
-    { from: `Learned by watching the owner: ${esc(oldTitle)}.`, to: `Learned by watching the owner: ${esc(newTitle)}.` },
+    { from: `${descPrefix(data)}: ${esc(oldTitle)}.`, to: `${descPrefix(data)}: ${esc(newTitle)}.` },
     { from: `Run it by name ("${data.name}")`, to: `Run it by name ("${nextName}")` },
     ...(data.goal ? [{ from: `Goal: ${data.goal.text}\n`, to: `Goal: ${nextName}\n` }] : []),
   ];

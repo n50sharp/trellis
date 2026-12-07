@@ -586,3 +586,75 @@ test("leftOutLine names what was left out and why; the progress line is sent onc
   assert.deepEqual(d2.skipped, []);
   assert.equal(all.progress.some((l) => l.startsWith("Left out")), false);
 });
+
+test("v1.0.12: source-made command declares required/used inputs from tool schema and formats object step text", async () => {
+  const w = await world({
+    facts: {
+      ...makeFacts(FORECAST_ABOUT, []),
+      tools: [
+        {
+          name: "aircraft_in_area",
+          title: "Aircraft in area",
+          declaredRead: true,
+          inputSchema: {
+            type: "object",
+            required: ["area"],
+            properties: {
+              area: {
+                type: "object",
+                required: ["lat", "lon"],
+                properties: {
+                  lat: { type: "number", example: 37.5013 },
+                  lon: { type: "number", example: -94.9984 },
+                  radius_km: { type: "number", example: 1000.05 },
+                },
+              },
+              military_only: { type: "boolean" },
+            },
+          },
+        },
+      ],
+    },
+  });
+  const seed: SeedList = {
+    app: { name: "God's Eye View", origin: ORIGIN },
+    items: [
+      {
+        name: "Aircraft in area",
+        kind: "read",
+        evidence: [],
+        tool: {
+          via: "mcp",
+          endpoint: "/mcp",
+          name: "aircraft_in_area",
+          params: [
+            {
+              name: "area",
+              required: true,
+              type: "object",
+              parts: [
+                { name: "lat", required: true, type: "number", example: 37.5013 },
+                { name: "lon", required: true, type: "number", example: -94.9984 },
+                { name: "radius_km", required: false, type: "number", example: 1000.05 },
+              ],
+            },
+            { name: "military_only", required: false, type: "boolean" },
+          ],
+        },
+      },
+    ],
+  };
+  const draft = await draftSourceSkills(
+    { ...w.input, seed },
+    { ...w.deps, client: { origin: ORIGIN, call: async (_way, step) => ({ ok: true, data: [{ callsign: "UAL1", area: step.args["area"] }] }) } },
+  );
+  const row = draft.rows.find((r) => r.id === "command:aircraft_in_area")!;
+  assert.ok(row);
+  assert.equal(row.data.inputs?.length, 1);
+  assert.equal(row.data.inputs?.[0]?.name, "area");
+  assert.ok(row.data.inputs?.[0]?.example.includes("37.5013"));
+  const text = buildSkillText(row.data);
+  assert.match(text, /^description: "Read from the app's code:/m);
+  assert.match(text, /^Inputs: area \(example:/m);
+  assert.equal(text.includes("[object Object]"), false);
+});
