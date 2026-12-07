@@ -92,6 +92,8 @@ export interface WatchReading {
   detail: string;
   /** R166: the time the data itself is from (ms since the epoch), when the answer says so. Absent: the runner reads a time out of `detail`, else the data is taken as live. */
   at_ms?: number;
+  /** R173: this reading came from the agent looking at the screen (not the app command): the rest of the watch is read that way. */
+  screen?: boolean;
 }
 
 /** R112f: one target followed during a watch step, with from/to times and what changed. */
@@ -133,6 +135,8 @@ export interface StepSkillResult {
   confirmed?: string;
   /** The page's elements when a step could not be matched. */
   page?: string[];
+  /** R173: the app command answered with data that is not current ("12:32Z, over 5 hours old"): the step is not done by it, the agent does it on screen. */
+  stale?: string;
 }
 
 export interface StepPort {

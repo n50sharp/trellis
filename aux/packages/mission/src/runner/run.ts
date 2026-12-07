@@ -232,6 +232,9 @@ interface Tried {
   page: string[];
 }
 
+/** R173: the command watch's reading says no earlier answer gave it the thing to follow (command_step.ts commandArgs). */
+const NO_PICK_RE = /no earlier answer gave it/i;
+
 /** R148: what came of a skill or app command, in plain words ("done: <what it saw or said>", "failed: <why>"). */
 function skillOutcome(res: StepSkillResult): string {
   const said = plainText(res.status === "done" ? (res.confirmed ?? res.message) : res.message, 160);
@@ -1110,7 +1113,11 @@ export class MissionRunner {
     };
     run.watching = { stop: stopWatch };
     // D109c: a watch step with an app command is read by that command (watchCommand), not by looking at the page.
-    const nodeRead = (spec.command && port.watchCommand ? port.watchCommand : port.watchRead)?.bind(port);
+    const commandRead = spec.command && port.watchCommand ? port.watchCommand.bind(port) : undefined;
+    const portRead = (commandRead ?? port.watchRead)?.bind(port);
+    // R173: a command watch whose data is old (and the agent read the live screen instead), or that has no pick to follow, is read from the screen from then on
+    let viaScreen = false;
+    let nodeRead = portRead;
     const lines: string[] = [];
     const pictures: WatchResult["pictures"] = [];
     const spans: Array<{ target: string; from_s: number; to_s: number; first_detail: string; last_detail: string }> = [];
@@ -1189,6 +1196,18 @@ export class MissionRunner {
         try {
           if (nodeRead) {
             reading = await nodeRead({ pane_id: run.pane_id, step: spec, ...(target ? { target } : {}) });
+            // R173: the command cannot read it because no earlier answer gave it the aircraft (a stale pick was not kept): the agent follows it on screen
+            if (commandRead && !viaScreen && !reading.readable && NO_PICK_RE.test(reading.detail)) {
+              viaScreen = true;
+              nodeRead = undefined;
+              await report(clip(`The app command has no aircraft to follow (${reading.detail}), so I follow it on the app's screen.`, 200));
+              readingTurn = true;
+              try {
+                reading = await this.#watchViaAgent(run, req, spec, target, Math.max(1, Math.min(WATCH_READ_WALL_S, Math.floor((deadline - clock.now()) / 1000))));
+              } finally {
+                readingTurn = false;
+              }
+            }
           } else {
             readingTurn = true;
             try {
@@ -1220,6 +1239,12 @@ export class MissionRunner {
           if (stopped) break;
           if (alt && alt.readable && !judge(alt, 1)) {
             await report(clip(`The data was not current, so I looked another way and now have fresh data${alt.target ? ` on ${alt.target}` : ""}: ${alt.detail}`, 200));
+            // R173: the agent read the live screen because the command's data was old: the command is not read again, the screen is followed
+            if (alt.screen && commandRead && !viaScreen) {
+              viaScreen = true;
+              nodeRead = undefined;
+              await report("The app command's data was old, so I follow the aircraft on the app's screen from now on.");
+            }
             live = alt;
             why = undefined;
             lastSig = undefined;
@@ -1360,7 +1385,7 @@ export class MissionRunner {
     p.turning(true);
     try {
       const got = await this.#watchViaAgent(p.run, p.req, p.spec, undefined, Math.max(1, Math.min(WATCH_READ_WALL_S, left_s)), { target: p.target, reason: p.reason });
-      return p.fresh(got) ? got : undefined;
+      return p.fresh(got) ? { ...got, screen: true } : undefined;
     } catch (err) {
       this.#onError(err);
       return undefined;
@@ -1376,6 +1401,7 @@ export class MissionRunner {
     lines.push(`Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${where}, pane ${run.pane_id}. Use that pane (pane_snapshot); never open the same app a second time.`);
     lines.push(`You are watching: ${spec.instruction}`);
     lines.push(`Goal: ${spec.goal}`);
+    if (spec.command) lines.push(`The app's command cannot give this now: read where the aircraft is from the app's own panel for the selected aircraft (its position, altitude and the time it shows).`);
     if (notLive) {
       // R166: the app command's data is not live: the agent reads what the page itself shows now, and says the time it shows
       lines.push(`The data the app's command gave${notLive.target ? ` for ${notLive.target}` : ""} is not current: ${notLive.reason}. Do not use it. (A layer or feed shown as FALLBACK, a backup feed, is a WORKING state: judge only by the times, never call it failed.) Read the LIVE layer on the page itself (the map or list as it shows now), pick a target that fits the goal and is moving now${notLive.target ? ` (not ${notLive.target})` : ""}, and end \"detail\" with \"at HH:MM:SSZ\", the time the page shows for it, when it shows one.`);
@@ -1521,6 +1547,8 @@ export class MissionRunner {
       }
       if (ok) return result("skill", true, evidence, { skill: hint.skill });
     }
+    // R173: what the agent is told when the step's command answered with data that is not current
+    const staleTold: string[] = [];
     if (!agentOnly && !chatOnly && hint === "direct" && port.direct) {
       tried.push("direct");
       let res: StepSkillResult;
@@ -1541,6 +1569,8 @@ export class MissionRunner {
         const c = await check(res);
         if (c.confirmed) return result("direct", true, c.evidence);
       }
+      // R173: old data never finishes the step; the agent does it on the screen, told why (and never given the old pick)
+      if (res.stale) staleTold.push(`The app command's data was ${res.stale}; it is not current and is not used; pick from the live map on screen: look at what the app shows now, click one that fits the step, and read its name from the app's own panel. Do not use any answer the command gave.`);
     }
     tried.push("agent");
     // R154: a dialog or first-run screen over the page is closed before the agent starts (close-only controls), so its first clicks do not land on it;
@@ -1591,7 +1621,7 @@ export class MissionRunner {
     };
     let out: MissionTurnOutcome;
     try {
-      const told = [...coverTold, ...(again ? stuckLines({ ...again.last, advice: again.advice }) : [])];
+      const told = [...staleTold, ...coverTold, ...(again ? stuckLines({ ...again.last, advice: again.advice }) : [])];
       out = await this.#stepTurn(run, this.#turnOf(run, req, stepTurnText(run, chatBodyOf(run.task), spec, told, await this.#skillLines(run, port)), wall_s), io, spec);
     } catch (err) {
       this.#onError(err);

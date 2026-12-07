@@ -19,7 +19,7 @@ export function ownerStyleLines(): string[] {
     '  - Never add a step, or a part of a step, because a skill or a command exists (no "open a panel", "look up its details" or "read its route" unless the objective or the owner asks for it).',
     '  - Do not narrow what the owner asked: "any" means any one; add no conditions the owner did not say (airborne, climbing, lowest, nearest).',
     "  - What the owner watches happens on the app's screen. Show, zoom, put in view, turn on and select steps use the app's visible ways: its search box (type the words, then press Enter in the same step), or its own command that moves the view.",
-    "  - A command that only reads data is never the way to show or select something: it answers in the background and nothing changes on the screen. It may help read the details or the track of the thing already chosen on the screen. If a step picks something from such data, the same step also shows the pick selected on the app's screen, and uses fresh data (never an old snapshot).",
+    "  - A command that only reads data is never the way to find, pick or select something, nor to show it: it answers in the background, nothing changes on the screen, and its data may be old. Find, pick and select steps are done on the app's screen (look at the live map, click one, read its name from the app's own panel), with no way_hint. A data command may only read the details or the track of the thing already chosen on the screen.",
     "  - way_hint only when that skill's own goal does exactly this step's goal. A skill that only types or fills a box without submitting never goes on a place, search or show step. A skill whose test did not pass is never named.",
     "  - When unsure, leave way_hint out: the agent sees the app's working skills when it works the step and chooses one itself.",
   ];
@@ -63,10 +63,8 @@ const SHOW_STEP = /\b(?:zoom|in view|into view|show|display|turn (?:\w+ ){0,4}on
 const SELECT_STEP = /\b(?:select|highlight|click)\b/i;
 /** A step that picks one thing out of many. */
 const PICK_STEP = /\b(?:find|identify|pick|choose|settle on|spot)\b/i;
-/** The step already says the pick is shown on the screen. */
-const ON_SCREEN = /\bon (?:the |its |the app'?s? )?(?:screen|map|globe)\b|\bin the app\b|\bon screen\b|\bselect(?:s|ed)? it\b|\bshow(?:s|n)? it\b/i;
-/** R171: what a step that picks from data adds, so the owner sees the pick. */
-export const SHOW_PICK = " and show it selected on the app's screen";
+/** R173: a step about the thing already chosen ("that aircraft", "the selected one"): reading its details or track, not choosing. */
+const CHOSEN = /\b(?:that|this|the same)\s+(?:same\s+)?(?:\w+\s+)?(?:aircraft|plane|flight|ship|vessel|vehicle|one|item|thing|target)\b|\bthe\s+(?:selected|chosen|highlighted|picked|tracked|followed)\b|\bthe\s+\w+\s+(?:already\s+)?(?:chosen|selected|picked)\b/i;
 /** A part of a step about waiting for the app or its loading is never an invented part. */
 const WAITING = /\b(?:wait|load)/i;
 
@@ -140,8 +138,9 @@ function fixHint<T extends StepLike>(step: T, ctx: PlanContext): T {
   }
   const command = skills.find((k) => k.command && k.name === bare);
   if (!command?.command?.reads_only || VIEW_WORDS.test(`${command.name} ${command.goal}`) || step.kind === "watch") return step;
-  if (PICK_STEP.test(step.instruction)) return ON_SCREEN.test(step.instruction) ? step : reword(step, `${step.instruction.replace(/[\s.]+$/, "")}${SHOW_PICK}`);
-  if (SELECT_STEP.test(step.instruction) || SHOW_STEP.test(step.instruction)) {
+  // R173: a find / pick / select / show step is done on the screen (the data may be hours old; Changi run 3 picked QFA2 from a 5-hour-old answer)
+  if (CHOSEN.test(step.instruction)) return step;
+  if (PICK_STEP.test(step.instruction) || SELECT_STEP.test(step.instruction) || SHOW_STEP.test(step.instruction)) {
     const out = { ...step };
     delete out.way_hint;
     return out;

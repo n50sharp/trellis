@@ -565,6 +565,11 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
         }
       }
       const oldWords = seen.at !== undefined && isOld(seen.at, clock(), limitS) ? ageWords(seen.at, clock()) : undefined;
+      // R173: still old after the second look: the step is NOT done by this answer. Its pick is not remembered (no later step follows it), not posted,
+      // not shown; the agent is handed the step and picks from the live screen (Changi run 3 picked QFA2 from a 5-hour-old answer).
+      if (oldWords) {
+        return { status: "needs_agent", stale: oldWords, message: `"${a.title}" answered, but its data is from ${oldWords}, so it is not current; I did not use it and do this on the app's screen` };
+      }
       if (seen.row) {
         m.mem = new Map();
         rememberValues(seen.row, m.mem);
@@ -574,7 +579,7 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
       // v1.0.11: how many the answer listed and where/when its data is from, so a step's chat line carries the count, source and time
       const listed = seen.row ? (rowsOf(a.data)?.length ?? 0) : 0;
       const notes = [listed > 1 ? `1 of ${listed}` : "", originNote(a.data)].filter(Boolean).join("; ");
-      let line = `"${a.title}" answered${oldWords ? `, but its data is from ${oldWords}, so it is not current` : ""}: ${seen.target ? `${seen.target} ` : ""}${seen.detail}${notes ? ` (${notes})` : ""}`;
+      let line = `"${a.title}" answered: ${seen.target ? `${seen.target} ` : ""}${seen.detail}${notes ? ` (${notes})` : ""}`;
       // v1.0.11: open the view the answer links to, so the owner sees it. R165: in every pane, not only an attached tab or a showing step;
       // an answer with no view address is shown with the app's own show command when it has one; otherwise the line says it ran in the background.
       if (show !== false) line += await showAnswer(pane_id, cmd, a, m.mem);
