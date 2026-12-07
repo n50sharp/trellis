@@ -90,6 +90,8 @@ export interface WatchReading {
   target?: string;
   /** Plain words: what the page shows about the target (position, altitude, state...). */
   detail: string;
+  /** R166: the time the data itself is from (ms since the epoch), when the answer says so. Absent: the runner reads a time out of `detail`, else the data is taken as live. */
+  at_ms?: number;
 }
 
 /** R112f: one target followed during a watch step, with from/to times and what changed. */
@@ -182,6 +184,11 @@ export interface StepPort {
    * watchRead on purpose: a port with watchRead reads EVERY watch, and only command steps can be read this way.
    */
   watchCommand?(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
+  /**
+   * R166: the data a watch reads went old or froze: look once more for a FRESH target (the find command run again), other than `target`.
+   * Undefined when nothing fresher is found or there is no way to look. Never changes anything in the app.
+   */
+  watchRefresh?(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading | undefined>;
 }
 
 /** R160: at most this many of the app's skills go into a step prompt (the card lists them best first). */
@@ -229,6 +236,33 @@ export function checkLine(p: { n: number; at_s: number; of_s: number; reading: W
   else if (prev && prev.detail === reading.detail) body = `${now}: no change, ${reading.detail}`;
   else body = `${now}: ${reading.detail}${prev ? ` (was ${prev.detail})` : ""}`;
   return clip(`${head}${body}`, 200);
+}
+
+/** R166: why a check's data is not taken as live: old (its own time is past the limit) or frozen (the same reading over several checks). */
+export type NotLive = { kind: "old"; words: string } | { kind: "frozen"; checks: number; words?: string };
+
+/**
+ * R166: the ONE line a watch posts at a check whose data is not live. It says so plainly and never says "following" or "no change":
+ * `Check 1 (0:00 of 10:00): QFA2: the data is from 12:57Z, over an hour old, so this is not live (position -0.2130, 105.8257, altitude 8534 m).`
+ */
+export function notLiveLine(p: { n: number; at_s: number; of_s: number; reading: WatchReading; why: NotLive }): string {
+  const head = `Check ${p.n} (${clockText(p.at_s)} of ${clockText(p.of_s)}): `;
+  const who = p.reading.target ? `${p.reading.target}: ` : "";
+  const seen = p.reading.detail.replace(/,?\s*\bat \d\d:\d\d(?::\d\d)?Z\b/g, "").trim();
+  const what = seen ? ` (${seen})` : "";
+  const body =
+    p.why.kind === "old"
+      ? `the data is from ${p.why.words}, so this is not live${what}.`
+      : `the data has not changed for ${p.why.checks} checks${p.why.words ? ` (still from ${p.why.words})` : ""}, so it may not be live${what}.`;
+  return clip(`${head}${who}${body}`, 200);
+}
+
+/** R166: the ONE plain question when a watch could only get data that is not live, after trying another way. */
+export function watchStaleQuestion(p: { step: number; steps: number; instruction: string; at_s: number; detail: string }): string {
+  return (
+    `I stopped watching at ${clockText(p.at_s)} in step ${p.step} of ${p.steps}: "${clip(p.instruction, 100)}". The data I can read is not live (${clip(p.detail, 120)}) and I tried another way. ` +
+    `Nothing else is running. Reply Retry (read it again), Skip (end the watch and go on to the next step) or Stop (end the mission).`
+  );
 }
 
 /** R112e: the ONE plain question when a watch could not read the page at two checks in a row. */

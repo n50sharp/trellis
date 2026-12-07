@@ -32,7 +32,8 @@ import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_wor
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { ACTION_MAX, actionLine, clip, inputsWords, plainText, progressLine, RESULT_MAX, resultJson } from "./progress.ts";
 import { CHECK_CAP_MS, LATE, lenientVerdict, placesOf, withinCap, type PlaceAt } from "./step_check.ts";
-import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan, skillPromptLines } from "./steps.ts";
+import { ageWords, DEFAULT_STALE_AFTER_S, FROZEN_AFTER_CHECKS, isOld, stampInText } from "./fresh.ts";
+import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, notLiveLine, watchStaleQuestion, type NotLive, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan, skillPromptLines } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
@@ -95,6 +96,8 @@ export interface MissionRunnerOptions {
   pauseWaitMs?: number;
   /** R112e: the clock a watch step runs by (tests move it by hand). Default: Date.now and a real timer. */
   watchClock?: { now(): number; sleep(ms: number): Promise<void> };
+  /** R166: data a watch reads whose own time is older than this many seconds is not live (default 300 = 5 minutes). */
+  staleAfterS?: number;
   /** R159: the longest the check after an action may take (ms; default 4 s): one page read and the smarter check, together. */
   checkCapMs?: number;
   /** R159: how the check's cap waits (tests move a clock by hand). Default: a real timer. */
@@ -1113,6 +1116,23 @@ export class MissionRunner {
     let lastDetail = "";
     let k = 0;
     let ended: WatchResult["ended"] = "time";
+    // R166: data that is old (its own time past the limit) or frozen (identical over FROZEN_AFTER_CHECKS checks) is NOT live: it is told plainly,
+    // never called "following", gets ONE other try per such stretch (a fresh pick, else the agent reads the live page), then asks the owner
+    const limitS = this.#o.staleAfterS ?? DEFAULT_STALE_AFTER_S;
+    let lastSig: string | undefined;
+    let sameRun = 0;
+    let tried = false;
+    let notLive: string | undefined; // why the last check's data was not live (plain words), while it is not
+    const stampOf = (r: WatchReading): number | undefined => r.at_ms ?? stampInText(r.detail, clock.now());
+    const movesLike = (r: WatchReading): boolean => !/\bon the ground\b|\bparked\b|\bstationary\b/i.test(r.detail) && (stampOf(r) !== undefined || /\bposition\s+-?\d/i.test(r.detail));
+    const sigOf = (r: WatchReading): string => `${r.target ?? ""}|${r.detail}`;
+    const judge = (r: WatchReading, same: number): NotLive | undefined => {
+      if (!r.readable) return undefined;
+      const at = stampOf(r);
+      if (at !== undefined && isOld(at, clock.now(), limitS)) return { kind: "old", words: ageWords(at, clock.now()) };
+      if (same >= FROZEN_AFTER_CHECKS && movesLike(r)) return { kind: "frozen", checks: same, ...(at !== undefined ? { words: ageWords(at, clock.now()) } : {}) };
+      return undefined;
+    };
     const targetsOf = (): WatchTargetSpan[] =>
       spans.map((s) => ({
         target: s.target,
@@ -1123,7 +1143,7 @@ export class MissionRunner {
     const recordStopped = async (): Promise<void> => {
       if (n > 0 && pictures.at(-1)?.why !== "end") await picture("end");
       const targets = targetsOf();
-      const evidence = prev ? `${target ? `following ${target}: ` : ""}${prev.detail}` : lastDetail || `stopped at ${clockText(sec())}`;
+      const evidence = notLive ? `not live: ${notLive}` : prev ? `${target ? `following ${target}: ` : ""}${prev.detail}` : lastDetail || `stopped at ${clockText(sec())}`;
       run.stepResults?.push({
         step: spec.n,
         instruction: spec.instruction,
@@ -1178,25 +1198,81 @@ export class MissionRunner {
         }
         if (stopped) break;
         if (n === 1) await picture("start");
-        const line = checkLine({ n, at_s: sec(), of_s: forMs / 1000, reading, ...(prev ? { prev } : {}) });
+        const same = reading.readable && sigOf(reading) === lastSig ? sameRun + 1 : 1;
+        let why = judge(reading, same);
+        const line = why
+          ? notLiveLine({ n, at_s: sec(), of_s: forMs / 1000, reading, why })
+          : checkLine({ n, at_s: sec(), of_s: forMs / 1000, reading, ...(prev ? { prev } : {}) });
         lines.push(line);
         await report(line);
-        if (reading.readable) {
-          misses = 0;
-          if (n > 1 && reading.target !== undefined && reading.target !== target) await picture("change");
-          if (reading.target) {
-            const at_s = Math.round(sec());
-            const cur = spans.at(-1);
-            if (cur && cur.target === reading.target) {
-              cur.to_s = at_s;
-              cur.last_detail = reading.detail;
-            } else {
-              spans.push({ target: reading.target, from_s: at_s, to_s: at_s, first_detail: reading.detail, last_detail: reading.detail });
+        let live = reading;
+        if (why && !tried) {
+          // R166: another way, ONCE for this stretch of not-live data: a fresh pick (the find command again), else the agent reads the live page
+          tried = true;
+          const was = reading.target;
+          const reason = why.kind === "old" ? `its data is from ${why.words}` : `its reading has not changed for ${why.checks} checks`;
+          const alt = await this.#watchOtherWay({ run, req, port, spec, target: was, reason, viaAgent: nodeRead !== undefined, fresh: (r) => r.readable && !judge(r, 1), now: clock.now, deadline, turning: (on) => (readingTurn = on) });
+          if (stopped) break;
+          if (alt && alt.readable && !judge(alt, 1)) {
+            await report(clip(`The data was not live, so I looked another way and now have fresh data${alt.target ? ` on ${alt.target}` : ""}: ${alt.detail}`, 200));
+            live = alt;
+            why = undefined;
+            lastSig = undefined;
+            sameRun = 0;
+          } else {
+            await report(clip(`I looked another way and found nothing fresher: the data is still not live.`, 200));
+          }
+        }
+        if (why) {
+          // not live and nothing fresher: counts like a page that cannot be read (two in a row ask the owner), but nothing is followed
+          lastSig = reading.readable ? sigOf(reading) : lastSig;
+          sameRun = same;
+          misses++;
+          notLive = `${reading.target ? `${reading.target}: ` : ""}${why.kind === "old" ? `the data is from ${why.words}` : `the data has not changed for ${why.checks} checks`}`;
+          lastDetail = notLive;
+          if (misses >= 2) {
+            run.capStep = { step: spec.n, steps: total };
+            const question = watchStaleQuestion({ step: spec.n, steps: total, instruction: spec.instruction, at_s: sec(), detail: notLive });
+            run.watching = undefined;
+            const answer = await this.#pause(run, spec.n, question);
+            run.watching = { stop: stopWatch };
+            delete run.capStep;
+            misses = 0;
+            tried = false; // the owner said Retry: one more other try
+            if (answer === "stop") {
+              await recordStopped();
+              return { out: { stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner while watching at step ${spec.n} of ${total}: ${spec.instruction}`, 500) } };
+            }
+            if (answer === "timeout") return { out: { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) } };
+            if (answer === "skip") {
+              ended = "skipped";
+              await report(clip(`Skipping the rest of the watch in step ${spec.n} of ${total} as you said.`));
+              break;
             }
           }
-          target = reading.target;
-          prev = { ...(reading.target ? { target: reading.target } : {}), detail: reading.detail };
-          lastDetail = reading.detail;
+        } else if (live.readable) {
+          misses = 0;
+          notLive = undefined;
+          if (live === reading) {
+            lastSig = sigOf(reading);
+            sameRun = same;
+          }
+          // fresh and changing again: a later not-live stretch gets its own other try
+          if (live !== reading || same === 1) tried = false;
+          if (n > 1 && live.target !== undefined && live.target !== target) await picture("change");
+          if (live.target) {
+            const at_s = Math.round(sec());
+            const cur = spans.at(-1);
+            if (cur && cur.target === live.target) {
+              cur.to_s = at_s;
+              cur.last_detail = live.detail;
+            } else {
+              spans.push({ target: live.target, from_s: at_s, to_s: at_s, first_detail: live.detail, last_detail: live.detail });
+            }
+          }
+          target = live.target;
+          prev = { ...(live.target ? { target: live.target } : {}), detail: live.detail };
+          lastDetail = live.detail;
         } else {
           misses++;
           lastDetail = reading.detail;
@@ -1242,19 +1318,64 @@ export class MissionRunner {
     const readable = lines.length > 0 && prev !== undefined;
     const targets = targetsOf();
     const watch: WatchResult = { checks: n, lines, pictures, ended, ...(target ? { target } : {}), ...(targets.length > 0 ? { targets } : {}) };
-    const evidence = prev ? `${target ? `following ${target}: ` : "nothing followed: "}${prev.detail}` : lastDetail || "the page could not be read";
+    // R166: a watch that ends on data that is not live says that, never "following"; it is not a confirmed watch
+    const evidence = notLive ? `the data is not live: ${notLive}` : prev ? `${target ? `following ${target}: ` : "nothing followed: "}${prev.detail}` : lastDetail || "the page could not be read";
     await report(clip(`Watch done after ${n} check${n === 1 ? "" : "s"}${ended === "skipped" ? " (ended early as you said)" : ""}. ${evidence}`));
-    return { result: { step: spec.n, instruction: spec.instruction, way: "agent", tried: ["agent"], confirmed: readable, evidence: clip(evidence, 160), ...(ended === "skipped" ? { skipped: true } : {}), watch } };
+    return { result: { step: spec.n, instruction: spec.instruction, way: "agent", tried: ["agent"], confirmed: readable && !notLive, evidence: clip(evidence, 160), ...(ended === "skipped" ? { skipped: true } : {}), watch } };
+  }
+
+  /**
+   * R166: the data a watch reads is not live (old or frozen): ONE other try. First the port's fresh pick (the find command run again, never
+   * the target that went old); when that gives nothing fresh and the watch is read by a command, the agent reads the live page itself.
+   * Never changes anything in the app. Undefined when neither found fresh data.
+   */
+  async #watchOtherWay(p: {
+    run: Run;
+    req: minion.TurnRequest;
+    port: StepPort;
+    spec: StepSpec;
+    target: string | undefined;
+    reason: string;
+    viaAgent: boolean;
+    fresh: (r: WatchReading) => boolean;
+    now: () => number;
+    deadline: number;
+    turning: (on: boolean) => void;
+  }): Promise<WatchReading | undefined> {
+    if (p.port.watchRefresh) {
+      try {
+        const got = await p.port.watchRefresh({ pane_id: p.run.pane_id, step: p.spec, ...(p.target ? { target: p.target } : {}) });
+        if (got && p.fresh(got)) return got;
+      } catch (err) {
+        this.#onError(err);
+      }
+    }
+    const left_s = Math.floor((p.deadline - p.now()) / 1000);
+    if (!p.viaAgent || left_s < 5) return undefined;
+    p.turning(true);
+    try {
+      const got = await this.#watchViaAgent(p.run, p.req, p.spec, undefined, Math.max(1, Math.min(WATCH_READ_WALL_S, left_s)), { target: p.target, reason: p.reason });
+      return p.fresh(got) ? got : undefined;
+    } catch (err) {
+      this.#onError(err);
+      return undefined;
+    } finally {
+      p.turning(false);
+    }
   }
 
   /** R112e: one watch check done by the machine's agent: it looks at the page, keeps the target while it shows, else picks a new one that fits the goal. */
-  async #watchViaAgent(run: Run, req: minion.TurnRequest, spec: StepSpec, target: string | undefined, wall_s: number): Promise<WatchReading> {
+  async #watchViaAgent(run: Run, req: minion.TurnRequest, spec: StepSpec, target: string | undefined, wall_s: number, notLive?: { target: string | undefined; reason: string }): Promise<WatchReading> {
     const lines = [`Mission ${run.mission_id}, task ${run.task.task_id}.`];
     const where = run.app.source === "web" ? `web app at ${run.app.origin}` : `desktop app (${run.app.command}) on the virtual desktop`;
     lines.push(`Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${where}, pane ${run.pane_id}. Use that pane (pane_snapshot); never open the same app a second time.`);
     lines.push(`You are watching: ${spec.instruction}`);
     lines.push(`Goal: ${spec.goal}`);
-    lines.push(target ? `The target you follow: ${target}. Look at the page for it. If it is still there, keep it. If it is gone, pick a new one that fits the goal (select it on the page if the app needs that) and say so.` : `You have no target yet. Look at the page for what fits the goal (the thing already selected, else pick one that fits) and select it if the app needs that.`);
+    if (notLive) {
+      // R166: the app command's data is not live: the agent reads what the page itself shows now, and says the time it shows
+      lines.push(`The data the app's command gave${notLive.target ? ` for ${notLive.target}` : ""} is not live: ${notLive.reason}. Do not use it. Read the LIVE layer on the page itself (the map or list as it shows now), pick a target that fits the goal and is moving now${notLive.target ? ` (not ${notLive.target})` : ""}, and end \"detail\" with \"at HH:MM:SSZ\", the time the page shows for it, when it shows one.`);
+    }
+    lines.push(notLive ? `You have no target yet. Look at the page for what fits the goal and select it if the app needs that.` : target ? `The target you follow: ${target}. Look at the page for it. If it is still there, keep it. If it is gone, pick a new one that fits the goal (select it on the page if the app needs that) and say so.` : `You have no target yet. Look at the page for what fits the goal (the thing already selected, else pick one that fits) and select it if the app needs that.`);
     lines.push(`This is ONE quick check: look, do not wander. Answer with ONE line of JSON and nothing else: {"readable":true,"target":"<its name>","detail":"<what the page shows about it now, in a few plain words>"}. Use "readable":false when the page cannot be read, and leave "target" out when nothing fits.`);
     lines.push(CANVAS_APP_RULE);
     lines.push(`Use the tools ${MISSION_TOOLS.join(", ")}.`);
