@@ -10,7 +10,7 @@
 //   - stuckLines / saidDone / placeShown  D109b: the one extra try of a stuck step, and when it goes on "with doubt"
 //     (the wording "choose a different approach" and the hard cap come from Hermes agent/tool_guardrails.py, MIT, Nous Research)
 
-import { commandOf, type StepCommand } from "../plan/command_step.ts";
+import { commandOf, hintValue, type StepCommand } from "../plan/command_step.ts";
 import { clip } from "./progress.ts";
 
 export type StepWay = "skill" | "direct" | "agent";
@@ -199,7 +199,9 @@ function str(v: unknown): string | undefined {
   return typeof v === "string" && v.trim() !== "" ? v : undefined;
 }
 
-function wayOf(v: unknown): StepSpec["way_hint"] | undefined {
+function wayOf(v0: unknown): StepSpec["way_hint"] | undefined {
+  // R143: a skill the planner wrote as a JSON string is the skill it holds
+  const v = hintValue(v0);
   if (v === "direct" || v === "agent") return v;
   if (v && typeof v === "object") {
     const o = v as Record<string, unknown>;

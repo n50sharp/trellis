@@ -23,8 +23,30 @@ export interface StepCommand {
   inputs: Record<string, string>;
 }
 
+/**
+ * R143: a way_hint as the plan means it. The planner often writes a skill as a JSON *string* ("way_hint":"{\"skill\":\"Go to a place\",
+ * \"inputs\":{...}}"), sometimes escaped twice; that string is read as the object it holds. "Agent" / " direct " read as the words.
+ * Anything else is returned as it is (and refused by whoever checks it).
+ */
+export function hintValue(hint: unknown): unknown {
+  if (typeof hint !== "string") return hint;
+  const t = hint.trim();
+  if (/^(direct|agent)$/i.test(t)) return t.toLowerCase();
+  if (!t.startsWith("{") || !t.endsWith("}")) return hint;
+  for (const body of [t, t.replace(/\\"/g, '"')]) {
+    try {
+      const v: unknown = JSON.parse(body);
+      if (v && typeof v === "object" && !Array.isArray(v)) return v;
+    } catch {
+      /* try the next reading */
+    }
+  }
+  return hint;
+}
+
 /** The command a step's way_hint names: "command:<name>", {skill:"command:<name>",inputs} or {command:"<name>",inputs}. */
-export function commandOf(hint: unknown): StepCommand | undefined {
+export function commandOf(hint0: unknown): StepCommand | undefined {
+  const hint = hintValue(hint0);
   const o = hint && typeof hint === "object" && !Array.isArray(hint) ? (hint as Record<string, unknown>) : undefined;
   const text = typeof hint === "string" ? hint : o?.["skill"];
   let name = typeof text === "string" && text.startsWith(COMMAND_PREFIX) ? text.slice(COMMAND_PREFIX.length) : undefined;
