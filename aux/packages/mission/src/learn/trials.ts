@@ -13,7 +13,7 @@
 // The test run is the one of the skill check-up and of arrivals (service.verify, D96/D102/R134). Replaces R140's slow background loop.
 
 import { unsafeReason } from "./skilltest.ts";
-import type { LearnService, MergedCopy } from "./service.ts";
+import { PANE_NO_ANSWER, type LearnService, type MergedCopy } from "./service.ts";
 import type { LearnedSkillData, LearnedSkillInfo, SkillTest } from "./types.ts";
 
 type Sk = { info: LearnedSkillInfo; data: LearnedSkillData };
@@ -121,6 +121,8 @@ export function createSkillTrials(d: SkillTrialsDeps): SkillTrials {
         down.add(s.info.id);
         result = await d.service.markTest(s.info.id, { status: "untested", reason: TRIAL_NOT_ANSWERING });
       }
+      // R151 (F4): a pane that never answered an act is not the skill's fault either: it is tried again when the open apps change
+      if (result.status === "untested" && result.reason === PANE_NO_ANSWER) down.add(s.info.id);
       apps.add(s.info.app.origin);
       out.tested.push({ skill: s.info.id, title: s.info.title, result });
       await d.audit?.("learn_new_skill_test", { skill: s.info.id, status: result.status, ...(result.reason ? { reason: result.reason.slice(0, 200) } : {}) });

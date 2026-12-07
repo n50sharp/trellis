@@ -203,7 +203,7 @@ test("the test run closes a first-visit card with Escape before its first step, 
   assert.ok(!plain.kinds.includes("key"), plain.kinds.join(", "));
 });
 
-test("a run that is stopped (aborted signal, tiny limit) is not working, and verify never throws", async () => {
+test("a run that is stopped (aborted signal) is not working, a tiny limit leaves it untested, and verify never throws", async () => {
   const a = await recordCloudLayer();
   const ac = new AbortController();
   ac.abort();
@@ -213,7 +213,9 @@ test("a run that is stopped (aborted signal, tiny limit) is not working, and ver
   const b = await recordCloudLayer();
   const slow = new LearnService({ panes: b.pane, store: b.store, settleMs: 20, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) });
   const t2 = await slow.verify(b.id, "p1", { limitMs: 1 });
-  assert.equal(t2.status, "not_working");
+  // R151: time used up before the first step ran says nothing about the skill: untested, never "not working yet"
+  assert.equal(t2.status, "untested");
+  assert.match(t2.reason ?? "", /time was up/);
   const c = await a.svc.verify("learned-nope", "p1").then(() => "ok", (e: Error) => e.message);
   assert.notEqual(c, "ok"); // an unknown skill is the caller's error, not a test result
 });
