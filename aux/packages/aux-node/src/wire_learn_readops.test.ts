@@ -11,6 +11,7 @@ import { SHARED_SKILLS_ENV } from "@trellis/skills";
 import { RefStore, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 import { setNodeLearnedOps } from "../../pane/src/controller/app_ops.ts";
 import type { OpFetch } from "../../pane/src/driver/op_call.ts";
+import { setHostResolver } from "./explore_hosts.ts";
 import { learnedOpsFromSkills } from "./panes.ts";
 import { sharedSkillsDir } from "./skills_home.ts";
 import { createLearnWiring, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
