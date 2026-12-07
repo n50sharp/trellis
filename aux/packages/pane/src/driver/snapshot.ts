@@ -1045,7 +1045,7 @@ export async function collectSnapshot(options: Omit<CaptureSnapshotOptions, "ref
       const shown = full ? !box || (box.w > 0 && box.h > 0) : !!box && boxInViewport(box, viewport);
       // the tag and attributes of a listed element: from the DOM snapshot, else asked (only for an element that is listed)
       const desc = shown && !facts.has(backendNodeId) && left() > 0
-        ? await cdp.send<{ node?: { nodeName?: string; attributes?: string[] } }>("DOM.describeNode", { backendNodeId }, boundedOpts()).catch(() => null)
+        ? await cdp.send<{ node?: { nodeName?: string; attributes?: string[] } }>("DOM.describeNode", { backendNodeId }, boundedOpts()).then((r) => r?.node ?? null, () => null)
         : null;
       looked.set(backendNodeId, "err" in bm ? { noBox: true, desc } : box ? { box, desc } : { desc });
     }
