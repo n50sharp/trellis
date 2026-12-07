@@ -43,7 +43,9 @@ test("R160: a rules.md that still holds exactly the old four rules gets the fift
   // the owner's edit of the four rules (a word changed) stays as it is
   fs.writeFileSync(f, four.replace("Least attention", "Least noise"));
   ensureRulesFile(d);
-  assert.doesNotMatch(loadRules(d), /Use learned skills/);
+  assert.match(loadRules(d), /^Rules for every reply:\n1\. Least noise/, "the owner text stays first");
+  assert.match(loadRules(d), /Use learned skills/, "R169: the built-in rule 5 is still added after it");
+  assert.doesNotMatch(fs.readFileSync(f, "utf8"), /Use learned skills/, "and the file is not touched");
   assert.match(fs.readFileSync(f, "utf8"), /Least noise/);
 });
 
@@ -69,10 +71,12 @@ test("rules.md is created once; owner edits win; empty file = no rules", () => {
   assert.equal(fs.readFileSync(f, "utf8"), DEFAULT_RULES_TEXT);
   fs.writeFileSync(f, "Be brief, {{name}}.");
   ensureRulesFile(d);
-  assert.equal(loadRules(d), "Be brief, Kheira.");
+  assert.match(loadRules(d), /^Be brief, Kheira\.\n/);
+  assert.ok(!loadRules(d).includes("Least attention"));
   fs.writeFileSync(f, "");
   ensureRulesFile(d);
-  assert.equal(loadRules(d), "");
+  assert.equal(fs.readFileSync(f, "utf8"), "", "an empty file stays empty");
+  assert.ok(!loadRules(d).includes("Least attention") && loadRules(d).startsWith("5. Use learned skills"), "R169: only the built-in rules are left");
 });
 
 test("name prefix once, never on JSON", () => {

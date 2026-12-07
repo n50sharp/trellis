@@ -54,7 +54,7 @@ export function isUneditedDefault(text: string): boolean {
 
 /** The owner's rules text plus the built-in rules (rule 5, never fabricate), each added only when the text does not already carry it (no duplicate). */
 export function withBuiltInRules(text: string): string {
-  const parts = [text.trim()];
+  const parts = [text.trim() ? text.replace(/\s*[\r\n]+$/, "") : ""]; // a trailing space on the owner's last line stays (a profile rule may end in "Ada: ")
   if (!text.includes(SKILL_RULE_MARK)) parts.push(SKILL_RULE);
   if (!text.includes(NEVER_FABRICATE_MARK)) parts.push(NEVER_FABRICATE_RULE);
   return parts.filter(Boolean).join("\n");
