@@ -88,6 +88,13 @@ export interface ApiLearnPorts {
   approve(req: ApiLearnApproval): Promise<{ approved: boolean; message?: string }>;
   /** Starts the Network capture on the pane's existing pipe. `onClosed` fires when the pane goes away. */
   openCapture(p: { pane_id: string; origin: string; anyMode?: boolean; onApprovedOrigin?: (origin: string) => void; onCall: (c: ApiCall) => void; onClosed: () => void }): Promise<ApiCaptureHandle>;
+  /**
+   * v1.0.12 (card t_13f3b8df item 3): a quick look that the pane/tab answers, asked BEFORE the card (the capture itself opens only after the
+   * owner's yes). Rejects when it cannot be captured (no card is asked then). `late` is for a tab that has not answered yet: it resolves
+   * to the error if the look fails while the card is open (the card is withdrawn and the reason said), else to undefined.
+   * Without this port the capture itself is opened before the card.
+   */
+  probe?(p: { pane_id: string; origin: string }): Promise<void | { late?: Promise<Error | undefined> }>;
   /** Stores the raw masked capture (blob store); keeps it 7 days. */
   saveCapture(id: string, doc: unknown): Promise<{ ref: string; sha256: string; bytes: number; expires_at: string }>;
   /** Ledger events learn_api_started / _capture / _stopped. Best effort: a failure never ends the session. */
@@ -189,6 +196,8 @@ interface Live {
   lastSteps: ApiStepRef[];
   /** D97 (D96 review): times the capture is held (the skill's test run replays the app: its own calls are not the owner's) */
   holds: Array<{ from: number; to?: number }>;
+  /** v1.0.12: calls (by their number) the capture saw while the approval card was open: never kept, never counted */
+  early: Set<number>;
   ending?: Promise<ApiLearnResult>;
 }
 
@@ -206,6 +215,16 @@ function defaultTimer(fn: () => void, ms: number): () => void {
   const t = setTimeout(fn, ms);
   t.unref?.();
   return () => clearTimeout(t);
+}
+
+/** v1.0.12: what to do when the app cannot be looked at (said before any card is asked). */
+export const CANNOT_START_HINT = "I did not ask for your approval and nothing was recorded: reload the app (or attach its tab again in the Kheira add-on), then try again";
+/** v1.0.12: the same, when the capture failed after the owner's yes (the card was answered). */
+export const FAILED_AFTER_YES_HINT = "Nothing was recorded: reload the app (or attach its tab again in the Kheira add-on), then try again";
+
+/** v1.0.12: an error's words for the owner, without a trailing full stop (they are put inside a sentence). */
+function plainWhy(e: unknown): string {
+  return ((e instanceof Error ? e.message : String(e)) || "it did not answer").replace(/[.\s]+$/, "");
 }
 
 /** The card the owner approves (proposal 3.3 step 2). */
@@ -263,36 +282,75 @@ export class ApiLearnService {
     const capMs = this.deps.capMs ?? API_LEARN_CAP_MS;
     const minutes = Math.max(1, Math.round(capMs / 60_000));
     this.starting.add(paneId);
+    let handle: ApiCaptureHandle | undefined;
+    let kept = false;
     try {
+      const rec: { live?: Live; closed?: boolean; early: Set<number> } = { early: new Set() };
+      // v1.0.12 (card t_13f3b8df item 3): a pane or tab that cannot be captured (Ryzen's attached tab that answered nothing: "the browser
+      // did not answer in 30 s") is said plainly and costs no card; before, the card came first, the capture failed after the owner's yes,
+      // and every retry asked a new card. With a probe port the quick look comes first and the capture opens after the yes (nothing is
+      // listened to while the card is open); without one the capture itself opens first, calls seen while the card is open are dropped
+      // (rec.live is unset until the owner approves), and a "no" closes it again: nothing is kept without the owner's yes.
+      const open = (hint: string): Promise<ApiCaptureHandle> =>
+        ports
+          .openCapture({
+            pane_id: paneId,
+            origin: app.origin,
+            ...(p.anyMode === true ? { anyMode: true } : {}),
+            onApprovedOrigin: (orig) => rec.live?.approvedOrigins.add(orig),
+            onCall: (c) => {
+              if (!rec.live) rec.early.add(c.n);
+              this.onCall(rec.live, c);
+            },
+            onClosed: () => {
+              rec.closed = true;
+              if (rec.live) void this.endLive(rec.live, "pane_closed").catch(() => {});
+            },
+          })
+          .catch((e: unknown) => {
+            throw new LearnError("E_NOT_FOUND", `cannot look at the app's network: ${plainWhy(e)}. ${hint}`);
+          });
+      let lateWhy: string | undefined;
+      let cardSignal = p.signal;
+      if (ports.probe) {
+        const looked = await ports.probe({ pane_id: paneId, origin: app.origin }).catch((e: unknown) => {
+          throw new LearnError("E_NOT_FOUND", `cannot look at the app's network: ${plainWhy(e)}. ${CANNOT_START_HINT}`);
+        });
+        const late = looked && typeof looked === "object" ? looked.late : undefined;
+        if (late) {
+          // the tab did not answer yet: the card is asked, and withdrawn if the look fails while it is open
+          const withdraw = new AbortController();
+          void late.then((e) => {
+            if (!e) return;
+            lateWhy = plainWhy(e);
+            withdraw.abort();
+          });
+          cardSignal = p.signal ? AbortSignal.any([p.signal, withdraw.signal]) : withdraw.signal;
+        }
+      } else {
+        handle = await open(CANNOT_START_HINT);
+      }
       const machine = ports.machine?.() || "this machine";
-      const ans = await ports.approve({ pane_id: paneId, app, what: approvalText(app.name, machine, minutes), minutes, ...(p.signal ? { signal: p.signal } : {}) });
+      const ans = await ports.approve({ pane_id: paneId, app, what: approvalText(app.name, machine, minutes), minutes, ...(cardSignal ? { signal: cardSignal } : {}) });
+      if (lateWhy !== undefined) throw new LearnError("E_NOT_FOUND", `cannot look at the app's network: ${lateWhy}. I withdrew the approval request and nothing was recorded: reload the app (or attach its tab again in the Kheira add-on), then try again`);
       if (!ans.approved) throw new LearnError("E_DENIED", ans.message || "the owner did not approve learning this app's API; nothing was recorded");
       if (p.anyMode !== true && ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE); // the owner switched mode while the card was open
+      handle ??= await open(FAILED_AFTER_YES_HINT);
+      if (rec.closed) throw new LearnError("E_NOT_FOUND", "the app was closed while the approval card was open; nothing was recorded");
       const id = this.deps.newId?.() ?? `la-${this.now().toString(36)}-${(++this.seq).toString(36)}`;
       const startedMs = this.now();
       const links = new Map<number, { index: number; kind: string; at: number }>();
-      const rec: { live?: Live } = {};
-      const handle = await ports.openCapture({
-        pane_id: paneId,
-        origin: app.origin,
-        ...(p.anyMode === true ? { anyMode: true } : {}),
-        onApprovedOrigin: (orig) => rec.live?.approvedOrigins.add(orig),
-        onCall: (c) => this.onCall(rec.live, c),
-        onClosed: () => {
-          if (rec.live) void this.endLive(rec.live, "pane_closed").catch(() => {});
-        },
-      }).catch((e: unknown) => {
-        throw new LearnError("E_NOT_FOUND", `cannot look at the app's network: ${(e as Error).message}`);
-      });
       const info: ApiLearnSession = { id, pane_id: paneId, app, state: "learning", started_at: new Date(startedMs).toISOString(), ends_at: new Date(startedMs + capMs).toISOString(), seen: 0, calls: 0, writes: 0, dropped: {} };
-      const live: Live = { autoName: custom === "", explore: p.anyMode === true, approvedOrigins: new Set(), info, handle, cancelTimer: () => {}, startedMs, links, firstLinkByEndpoint: new Map(), liveCalls: [], flushed: 0, batch: [], lastSteps: [], holds: [] };
+      const live: Live = { autoName: custom === "", explore: p.anyMode === true, approvedOrigins: new Set(), info, handle, cancelTimer: () => {}, startedMs, links, firstLinkByEndpoint: new Map(), liveCalls: [], flushed: 0, batch: [], lastSteps: [], holds: [], early: rec.early };
       rec.live = live;
       this.live.set(id, live);
       live.cancelTimer = (this.deps.timer ?? defaultTimer)(() => void this.endLive(live, "cap").catch(() => {}), capMs);
+      kept = true;
       await this.audit("learn_api_started", { session_id: id, pane_id: paneId, app: app.origin, cap_s: Math.round(capMs / 1000), mode: ports.mode() });
       return this.view(live);
     } finally {
       this.starting.delete(paneId);
+      if (!kept && handle) await handle.stop().catch(() => undefined);
     }
   }
 
@@ -328,7 +386,8 @@ export class ApiLearnService {
 
   private view(l: Live): ApiLearnSession {
     const c = l.handle.counts();
-    return { ...l.info, seen: c.seen, calls: c.kept, writes: c.writes, dropped: c.dropped };
+    const early = l.early.size;
+    return { ...l.info, seen: Math.max(0, c.seen - early), calls: Math.max(0, c.kept - early), writes: c.writes, dropped: c.dropped };
   }
 
   private onCall(l: Live | undefined, c: ApiCall): void {
@@ -442,10 +501,11 @@ export class ApiLearnService {
       if (now?.name && nowOrigin === l.info.app.origin) l.info.app = { ...l.info.app, name: now.name };
     }
     await this.flush(l);
-    const calls = l.holds.length ? sum.calls.filter((c) => !heldAt(l, c.t)) : sum.calls;
+    const calls = sum.calls.filter((c) => !l.early.has(c.n) && !(l.holds.length && heldAt(l, c.t)));
     const writes = calls.filter((c) => c.write).length;
     const dur = Math.max(0, sum.stopped_at - l.startedMs);
-    l.info.seen = sum.seen;
+    const seenNow = Math.max(0, sum.seen - l.early.size);
+    l.info.seen = seenNow;
     l.info.calls = calls.length;
     l.info.writes = writes;
     l.info.dropped = sum.dropped;
@@ -468,7 +528,7 @@ export class ApiLearnService {
       reason,
       started_at: sum.started_at,
       stopped_at: sum.stopped_at,
-      seen: sum.seen,
+      seen: seenNow,
       dropped: sum.dropped,
       steps,
       calls: linkedCalls,
@@ -487,7 +547,7 @@ export class ApiLearnService {
       app: l.info.app.origin,
       reason,
       duration_ms: dur,
-      seen: sum.seen,
+      seen: seenNow,
       calls: calls.length,
       writes,
       dropped: sum.dropped,
@@ -506,7 +566,7 @@ export class ApiLearnService {
       } else by.set(key, { method: c.method, host: c.host, path: c.path, count: 1, write: c.write, ...(link ? { step: link.index } : {}) });
     }
     const why = reason === "cap" ? "the 10-minute limit was reached" : reason === "pane_closed" ? "the app was closed" : reason === "node_stop" ? "Stop was pressed" : "you stopped it";
-    const message = `Stopped learning ${l.info.app.name}'s API (${why}): ${calls.length} data call${calls.length === 1 ? "" : "s"} captured${writes ? `, ${writes} that change something (seen, not saved)` : ""}, ${sum.seen - calls.length} other request${sum.seen - calls.length === 1 ? "" : "s"} dropped.`;
+    const message = `Stopped learning ${l.info.app.name}'s API (${why}): ${calls.length} data call${calls.length === 1 ? "" : "s"} captured${writes ? `, ${writes} that change something (seen, not saved)` : ""}, ${seenNow - calls.length} other request${seenNow - calls.length === 1 ? "" : "s"} dropped.`;
     const result: ApiLearnResult = { session: this.view2(l), reason, duration_ms: dur, endpoints: [...by.values()], linked: l.links.size, capture, ...(warning ? { warning } : {}), message };
     // R75-3: candidate ops, one check each, one review card. A node Stop saves nothing (proposal 3.6: "nothing saved"); a
     // failure here never fails the stop. The wait is bounded: a slow check goes on in the background and the card shows up.

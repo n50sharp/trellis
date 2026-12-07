@@ -1058,11 +1058,11 @@ test("D73: Kheira starts exploring in operator mode with ONE card; the guard is 
   assert.equal(kept.saved.title, "Shop: Open the reports");
   await t.pane.actor.act({ kind: "type", ref: "e2", text: "1042" });
   await settle();
-  // Kheira ends it: what was left is saved as a skill named after the app
+  // Kheira ends it. v1.0.12 (card t_13f3b8df item 6): what was left has no goal, so it is NOT saved as a skill named after the app
   const end = await s.finish(st.session_id);
   assert.equal(end.refused, 1);
-  assert.deepEqual(end.saved.map((x) => x.title).sort(), ["Shop: Open the reports", "Shop: Shop"]);
-  assert.deepEqual((await t.w.service.list()).map((x) => x.title).sort(), ["Shop: Open the reports", "Shop: Shop"]);
+  assert.deepEqual(end.saved.map((x) => x.title).sort(), ["Shop: Open the reports"]);
+  assert.deepEqual((await t.w.service.list()).map((x) => x.title).sort(), ["Shop: Open the reports"]);
   assert.deepEqual(s.status(st.session_id).active, false);
   assert.equal(t.pane.actor.act, t.pane.original);
   t.w.close();
@@ -1086,7 +1086,9 @@ test("D73: denied -> E_DENIED, nothing recorded, the pane's act is untouched; fi
   for (let i = 0; i < 160 && s.status(st.session_id).active; i++) await new Promise((r) => setTimeout(r, 50));
   assert.equal(s.status(st.session_id).active, false);
   const end = await s.finish(st.session_id);
-  assert.deepEqual(end.saved.map((x) => x.title), ["Shop: Shop"]);
+  // v1.0.12 (item 6): the limit ended it; the click left over has no goal, so no "Shop: Shop" skill is saved
+  assert.deepEqual(end.saved.map((x) => x.title), []);
+  assert.deepEqual((await t.w.service.list()).map((x) => x.title), []);
   t.w.close();
 });
 
@@ -1139,10 +1141,9 @@ test("D73: minion chat 'explore this app': ONE card, session + guard are on BEFO
   assert.ok(turns.slice(1).every((r) => /Keep exploring, \d+ minutes? left/.test(r.prompt)), "follow-up turns keep the agent going");
   const out = sent.find((s) => s.payload?.request_id === "d2")!;
   assert.match(out.payload.agent_turn_result.text, /Learned skills/);
-  assert.match(out.payload.agent_turn_result.text, /Shop: Shop/);
   // R110b: after the agent's turns Kheira sweeps the features it saw (one skill each): the Reports menu, the quarterly link, the link that stays on the site
   const titles = (await t.w.service.list()).map((x) => x.title).sort();
-  assert.ok(titles.includes("Shop: Shop"), titles.join(" | "));
+  assert.ok(!titles.includes("Shop: Shop"), `v1.0.12 item 6: no goal-less leftover named after the app: ${titles.join(" | ")}`);
   assert.ok(titles.includes("Shop: Use Reports") && titles.includes("Shop: Use Quarterly numbers"), titles.join(" | "));
   assert.ok(!titles.some((x) => /Delete/.test(x)), "the Delete button is never swept");
   assert.match(out.payload.agent_turn_result.text, /Shop: Use Reports/);

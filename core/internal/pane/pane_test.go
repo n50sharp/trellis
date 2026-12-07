@@ -94,6 +94,9 @@ func TestBuildArgvGolden(t *testing.T) {
 		"--disable-default-apps",
 		"--disable-background-networking",
 		"--disable-gpu",
+		"--use-angle=swiftshader",
+		"--enable-unsafe-swiftshader",
+		"--ignore-gpu-blocklist",
 		"--hide-scrollbars",
 		"--mute-audio",
 	)
@@ -214,5 +217,24 @@ func TestVerifyBinary(t *testing.T) {
 	err = VerifyBinary(Config{Enabled: true, ChromiumPath: bin + ".missing", ChromiumSHA256: goodHex})
 	if !errors.As(err, &te) || te.Code != errs.E_UNAVAILABLE {
 		t.Fatalf("VerifyBinary(missing) = %v, want E_UNAVAILABLE", err)
+	}
+}
+
+// v1.0.12 (card t_13f3b8df item 1): God's Eye View's WebGL map (Cesium) never finished loading in Kheira's pane on Ryzen,
+// so clicks on the map did nothing. Headless Chromium with --disable-gpu needs the software GL flags (as
+// bench/explore-score/run-explore.mjs already uses) or WebGL never gets a context.
+func TestBuildArgvSoftwareWebGL(t *testing.T) {
+	cfg := Config{Enabled: true, ChromiumPath: "/opt/trellis/chromium/chrome-headless-shell", ChromiumSHA256: strings.Repeat("a", 64)}
+	ag := accounts.Agent{Name: "overlord", OSUser: "trellis-a-overlord", Home: "/var/lib/trellis/agents/overlord"}
+	for _, goos := range []string{"linux", "windows", "darwin"} {
+		argv, err := buildArgvForOS(goos, cfg, ag, "http://127.0.0.1:42003", Viewport{W: 1440, H: 900}, 20001)
+		if err != nil {
+			t.Fatalf("%s: %v", goos, err)
+		}
+		for _, want := range []string{"--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"} {
+			if !slices.Contains(argv, want) {
+				t.Errorf("%s argv missing %q (WebGL pages never load): %q", goos, want, argv)
+			}
+		}
 	}
 }

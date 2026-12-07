@@ -23,6 +23,7 @@ export {
   API_CAPTURE_KEEP_MS,
   NEEDS_APPRENTICE_MESSAGE,
   approvalText,
+  CANNOT_START_HINT,
   type ApiCall,
   type ApiStoppedEvent,
   type ApiSynthesizer,

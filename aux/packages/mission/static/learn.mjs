@@ -642,7 +642,9 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
   }
 
-  const isExtPane = (p) => p?.source === "browser_ext";
+  // v1.0.12: an attached browser tab (add-on id x-<tab>-<hex>) always takes the add-on routes, even when a page forgot its source:
+  // the local Watch/Learn routes never hear the owner's clicks on a tab and ask a "Record this app's data calls" card for nothing
+  const isExtPane = (p) => p?.source === "browser_ext" || /^x-[A-Za-z0-9_-]+-[0-9a-f]{6}$/.test(String(p?.pane_id ?? ""));
 
   function ensureApiTimer() {
     if (!startTimer || pollMs <= 0 || apiTimer !== null || destroyed) return;

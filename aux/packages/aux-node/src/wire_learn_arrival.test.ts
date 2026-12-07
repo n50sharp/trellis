@@ -83,7 +83,7 @@ function fakeApp() {
   const ctl: LearnPaneController = {
     list: (agent) => [
       ...(!state.open || (agent && agent !== "coder") ? [] : [{ pane_id: state.pane, title: APP, app: HERE, agent_id: "coder", source: "owner_open_app", in_canvas: "main" }]),
-      ...(hidden.id && !agent ? [{ pane_id: hidden.id, title: APP, app: HERE, agent_id: "kheira-skill-test", source: "mission_task", in_canvas: "none" }] : []),
+      ...(hidden.id && !agent ? [{ pane_id: hidden.id, title: APP, app: HERE, agent_id: String(hidden.opened.at(-1)?.["agentId"] ?? "overlord"), source: "mission_task", in_canvas: "none" }] : []),
     ],
     get: (id) => ((state.open && id === state.pane) || (hidden.id && id === hidden.id) ? { app: HERE, actor, page } : undefined),
   };
@@ -129,6 +129,8 @@ function machine(t: TestContext, o: { gateLint?: string; ext?: ReturnType<typeof
   const app = fakeApp();
   if (o.canOpen) {
     app.ctl.open = async (params) => {
+      // like core's validatePane -> findAgent (core/internal/proc/pane.go): a pane for an agent account that does not exist is refused
+      if (!["overlord", "coder"].includes(String(params["agentId"]))) throw Object.assign(new Error(`proc: agent "${String(params["agentId"])}" does not exist`), { code: "E_NOT_FOUND" });
       app.hidden.opened.push(params);
       app.hidden.id = `h${app.hidden.opened.length}`;
       return { pane: { pane_id: app.hidden.id } };
@@ -583,7 +585,9 @@ test("R142: an arrived click skill while the app is only the owner's tab: a hidd
   assert.equal(m.data().test?.status, "working", m.data().test?.reason ?? "");
   assert.equal(m.app.hidden.opened.length, 1);
   const open = m.app.hidden.opened[0]!;
-  assert.deepEqual([open["url"], open["trellisOnly"], open["agentId"]], [`${HERE}/map`, true, "kheira-skill-test"]);
+  // v1.0.12 (card t_13f3b8df item 7): opened on an agent that exists (core refuses "kheira-skill-test"); the test identity is in the stamp
+  assert.deepEqual([open["url"], open["trellisOnly"], open["agentId"]], [`${HERE}/map`, true, "overlord"]);
+  assert.equal((open["stamp"] as Record<string, string>)["opened_by"], "kheira-skill-test");
   assert.notEqual((open["stamp"] as Record<string, string>)["source"], "owner_open_app", "not shown as a pane the owner opened");
   assert.deepEqual(m.app.hidden.closed, ["h1"], "closed right after the run");
   assert.equal(m.app.acts.filter((a) => a.kind === "click").length, 1, "the click ran in the hidden pane");

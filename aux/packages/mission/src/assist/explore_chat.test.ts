@@ -159,7 +159,12 @@ test("hard stop at the limit: a turn still running is cancelled and the session 
       fire = fn;
       return () => undefined;
     },
-    cancel: async (sid) => void log.push(`cancel:${sid}`),
+    // v1.0.12 (item 5): Kheira waits for the cancelled turn to END before her own pass; a real cancel ends it, so the fake does too
+    // (a fake that never ends the turn would wait on the settle timer, which this fake clock never fires)
+    cancel: async (sid) => {
+      log.push(`cancel:${sid}`);
+      release({ text: "late" });
+    },
     prompt: () => "p",
     turn: () => new Promise((resolve) => (release = resolve)),
   });
@@ -167,7 +172,6 @@ test("hard stop at the limit: a turn still running is cancelled and the session 
   await new Promise((r) => setImmediate(r));
   fire!();
   const out = await done;
-  release({ text: "late" });
   assert.deepEqual(log, ["cancel:chat:x", "finish"]);
   assert.match(out ?? "", /Learned skills/);
 });

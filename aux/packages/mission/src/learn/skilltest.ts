@@ -59,6 +59,9 @@ export function outcomeOfReplay(res: ReplayResult, data: LearnedSkillData, at: s
     }
     // R115: an objective found by exploring is working only when its done-check showed
     if (data.goal?.check && !data.goal.end && !res.confirmed) return { status: "not_working", reason: `I ran every step but never saw that ${checkWords(data.goal.check)}`.slice(0, 300), at };
+    // v1.0.12 (card t_13f3b8df item 6): a skill with no goal at all (exploring's leftovers) proves nothing by running: on Ryzen every click
+    // was sent and the page never changed, yet it read "working". Never working then: untested, and the agent asks before it runs it.
+    if (!data.goal?.text?.trim() && !data.goal?.end && !data.goal?.check && !res.confirmed) return { status: "untested", reason: "every step ran, but this skill has no goal, so I could not tell whether it worked", at };
     return { status: "working", ...(data.goal?.end || data.goal?.check ? {} : { reason: "every step ran; this skill has no end state to check" }), at };
   }
   const why = res.status === "needs_agent" ? noHandOver(res.message) : res.message;

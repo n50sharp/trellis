@@ -14,6 +14,7 @@ import { looksLikeAddress } from "../learn/app_name.ts";
 import { applyTestRunsToCoverage, formatCoverageReport } from "../learn/coverage.ts";
 import { continuedLine, type Continued } from "../learn/explore_skill.ts";
 import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, skippedMessage, type SweepResult } from "../learn/explore.ts";
+import { onExploreStop } from "../learn/explore_stop.ts";
 
 /** The minutes asked for; default 15, at most 30 (R110b: the same limits as every explore path, learn/explore.ts exploreLimitMs). */
 export const EXPLORE_CHAT_DEFAULT_MINUTES = EXPLORE_DEFAULT_MS / 60_000;
@@ -117,12 +118,55 @@ function namedIn(ask: string, r: ExplorePaneRow): boolean {
   return want.every((w) => have.has(w));
 }
 
+// v1.0.12 (card t_13f3b8df item 2): the owner's words say where: "in Kheira's own pane (not my attached browser tab)" or "in my tab".
+const NOT_TAB_RE = /\b(?:not|never|don'?t use|do not use)\s+(?:in\s+|on\s+|through\s+)?(?:my|the)\s+(?:own\s+)?(?:attached\s+)?(?:browser\s+|edge\s+|chrome\s+|firefox\s+)?tab\b/i;
+const KHEIRA_PANE_RE = /\bkheira[\u2019']?s?\b[^.!?]{0,60}?\bpane\b|\b(?:own|app|kheira)\s+pane\b/i;
+const MY_TAB_RE = /\b(?:my|the attached)\s+(?:own\s+)?(?:attached\s+)?(?:browser\s+|edge\s+|chrome\s+|firefox\s+)?tab\b|\bin my (?:own )?browser\b/i;
+
+/** Where the owner's words ask to explore: Kheira's own pane, the owner's attached browser tab, or not said. */
+export function explorePlace(ask: string | undefined): "pane" | "tab" | undefined {
+  if (!ask) return undefined;
+  if (NOT_TAB_RE.test(ask) || KHEIRA_PANE_RE.test(ask)) return "pane";
+  return MY_TAB_RE.test(ask) ? "tab" : undefined;
+}
+
+const originOf = (s: string | undefined): string => {
+  try {
+    return s && /^https?:\/\//i.test(s) ? new URL(s).origin : "";
+  } catch {
+    return "";
+  }
+};
+/** Do two rows show the same app? Same site when both have one, else the same shown name. */
+function sameApp(a: ExplorePaneRow, b: ExplorePaneRow): boolean {
+  const oa = originOf(a.url) || originOf(a.app);
+  const ob = originOf(b.url) || originOf(b.app);
+  if (oa && ob) return oa === ob;
+  const na = words(nameOf(a)).join(" ");
+  return na !== "" && na === words(nameOf(b)).join(" ");
+}
+
 /**
- * The app to explore, or the plain chat line to answer with when there is no single one. In this order: the one app the owner's
- * words name; the tab the owner attached in the browser add-on (`addonPane`, when the add-on chat asked); the canvas app (`canvasPane`);
- * the only app the owner opened; the only one shown in a canvas.
+ * The app to explore, or the plain chat line to answer with when there is no single one.
+ * v1.0.12: Kheira's own pane comes first. An attached browser tab that shows the same app as a Kheira pane is dropped (exploring
+ * in the owner's own tab clicked in it and, on Ryzen, the tab was dead), unless the owner's words ask for "my tab"; words that say
+ * "Kheira's pane" / "not my tab" keep only Kheira panes. Then, in this order: the one app the owner's words name; the tab the owner
+ * attached in the browser add-on (`addonPane`, when the add-on chat asked); the canvas app (`canvasPane`); the only app the owner
+ * opened; the only one shown in a canvas.
  */
-export function chooseExplorePane(rows: readonly ExplorePaneRow[], canvasPane?: string, ask?: string, addonPane?: string): { pane: ExplorePaneRow } | { say: string } {
+export function chooseExplorePane(all: readonly ExplorePaneRow[], canvasPane?: string, ask?: string, addonPane?: string): { pane: ExplorePaneRow } | { say: string } {
+  const place = explorePlace(ask);
+  const kheira = all.filter((r) => r.via_addon !== true);
+  const tabs = all.filter((r) => r.via_addon === true);
+  let rows: readonly ExplorePaneRow[];
+  if (place === "pane") {
+    if (kheira.length === 0) return { say: "I do not see an app open in Kheira's own pane on this machine, so I did not start. Open the app with the Open app button, then ask me again." };
+    rows = kheira;
+  } else if (place === "tab" && tabs.length > 0) {
+    rows = tabs;
+  } else {
+    rows = [...kheira, ...tabs.filter((t) => !kheira.some((k) => sameApp(k, t)))];
+  }
   if (ask) {
     const named = rows.filter((r) => namedIn(ask, r));
     if (named.length === 1) return { pane: named[0]! };
@@ -212,8 +256,11 @@ export interface ExploreSessionPort {
    * the owner gave can still be used. A port without it simply runs the agent's next turn as it is.
    */
   resume?(session_id: string): void;
-  /** Ends it when it still runs (saving what was recorded as a skill named after the app) and says what it saved. */
-  finish(session_id: string): Promise<ExploreEnded>;
+  /**
+   * Ends it when it still runs (saving what was recorded as a skill named after the app) and says what it saved.
+   * v1.0.12: `{ save: false }` is the owner's Stop: it ends the session and saves nothing more.
+   */
+  finish(session_id: string, o?: { save?: boolean }): Promise<ExploreEnded>;
   /**
    * D96: after finish, gives every skill the session saved ONE test run in the same pane, from the skill's start (unsafe ones are never
    * run), and answers how each went. It stops when `limitMs` is used up; the skills it did not reach stay untested. Never throws for one skill.
@@ -269,7 +316,18 @@ export interface ExploreChatDeps {
   maxRounds?: number;
   /** D108d: a new round starts only when at least this much time is left (default 45 s). */
   minRoundMs?: number;
+  /** v1.0.12: how long Kheira waits for the agent's turn to end after its time is up, before her own pass would use the same pane (default 30 s). */
+  settleMs?: number;
 }
+
+/** v1.0.12: the one line the owner gets after a Stop. */
+export const stoppedLine = (app: string): string => `Stopped exploring ${app} as you asked: nothing more was pressed, tested or saved.`;
+
+/** v1.0.12: a turn that ended because the owner stopped it (/stop, the chat's Stop): thrown as E_CANCELLED or an abort. */
+const isCancelled = (e: unknown): boolean => {
+  const x = e as { code?: unknown; name?: unknown } | null;
+  return x?.code === "E_CANCELLED" || x?.name === "AbortError";
+};
 
 /** D96: the share of the time left after the agent's half that the feature sweep may use; the rest is kept for the skills' test runs. */
 export const TEST_RESERVE_SHARE = 0.8;
@@ -434,6 +492,31 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
       if (code === "E_DENIED") return `You did not approve exploring ${name}, so I did not start, and nothing was recorded.`;
       return `I could not start exploring ${name}: ${(e as Error)?.message ?? String(e)}`;
     }
+    // v1.0.12 (card t_13f3b8df item 4): the owner's stop (Watch/Learn's Stop, /stop, "stop" in chat, the caller's signal) ends the WHOLE
+    // session: no more turns, no feature pass, no test runs, no review, nothing more saved, and one plain line. Before, it ended the
+    // agent turn only, and finish -> verify (test runs that click) -> review still ran and "finished ... saved" arrived after the stop.
+    const halt = new AbortController();
+    const onOuter = (): void => halt.abort();
+    if (i.signal?.aborted) halt.abort();
+    else i.signal?.addEventListener("abort", onOuter, { once: true });
+    const unStop = onExploreStop([i.session_id, s.session_id, s.pane_id], () => halt.abort());
+    try {
+      return await exploreRun(i, ask, s, halt);
+    } finally {
+      unStop();
+      i.signal?.removeEventListener("abort", onOuter);
+    }
+  };
+
+  async function exploreRun(i: { text: string; session_id: string }, ask: string, s: ExploreStarted, halt: AbortController): Promise<string> {
+    const stopSignal = new Promise<"stop">((resolve) => {
+      if (halt.signal.aborted) resolve("stop");
+      else halt.signal.addEventListener("abort", () => resolve("stop"), { once: true });
+    });
+    const ownerStop = async (): Promise<string> => {
+      await Promise.resolve(deps.session.finish(s.session_id, { save: false })).catch(() => undefined);
+      return stoppedLine(s.app);
+    };
     // (c) only now the agent runs
     const until = Date.parse(s.ends_at);
     const startedAt = now();
@@ -447,6 +530,8 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     let reserveMs = 0;
     const hasSweep = typeof deps.session.sweep === "function";
     const maxRounds = hasSweep ? Math.max(1, deps.maxRounds ?? 6) : 1;
+    /** v1.0.12 (item 5): the agent's turn did not end after its time was up: Kheira's own pass and the test runs never use the same pane then */
+    let turnBusy = false;
     // D108d: rounds. Each round is the agent looking around (until it says stop, stalls, or its share of the time is used) and then Kheira's
     // pass over the features seen. When the agent ended early and the pass has gone through everything, the time the owner gave is still
     // there: another round starts, until it is used, a round finds nothing new, or the rounds are used up.
@@ -475,10 +560,31 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
           const prompt = deps.prompt ? deps.prompt(input) : explorePrompt(input, skill);
           const running = deps.turn({ prompt, session_id: i.session_id });
           running.catch(() => undefined);
-          const got = await Promise.race([running, hardStop]);
+          const got = await Promise.race([running, hardStop, stopSignal]);
           turns++;
-          if (got === "limit") {
+          if (got === "stop") {
             await Promise.resolve(deps.cancel?.(i.session_id)).catch(() => undefined);
+            break;
+          }
+          if (got === "limit") {
+            // v1.0.12 (card t_13f3b8df item 5): the turn is cancelled AND has ended before Kheira's pass touches the pane: two hands on one
+            // page clicked over each other (the sweep started while the agent turn still clicked). A turn that does not end in time
+            // leaves the pane to the agent: no pass and no test runs this session.
+            await Promise.resolve(deps.cancel?.(i.session_id)).catch(() => undefined);
+            let stopSettle: (() => void) | undefined;
+            const settled = await Promise.race([
+              running.then(() => "done" as const, () => "done" as const),
+              stopSignal,
+              new Promise<"busy">((resolve) => {
+                stopSettle = timer(() => resolve("busy"), deps.settleMs ?? 30_000);
+              }),
+            ]);
+            stopSettle?.();
+            if (settled === "busy") turnBusy = true;
+            break;
+          }
+          if (got.stop_reason === "cancelled") {
+            halt.abort(); // the owner's /stop ended the turn: the whole session stops
             break;
           }
           said = got.text?.trim() ? got.text : said;
@@ -492,11 +598,17 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
           kind = "again";
         }
       } catch (e) {
-        failed = (e as Error)?.message ?? String(e);
+        if (isCancelled(e)) halt.abort();
+        else failed = (e as Error)?.message ?? String(e);
       } finally {
         stopTimer?.();
       }
       kind = "again";
+      if (halt.signal.aborted) return ownerStop();
+      if (turnBusy) {
+        sweep = mergeSweeps(sweep, { saved: [], skipped: [], timeUp: false, notRun: "the agent was still busy on the page when its time was up, and two of us never press the same page at once", message: "" });
+        break;
+      }
       if (failed || !hasSweep) break;
       // R110b: the agent has mapped what it can (or its half of the time is up): Kheira sweeps the features it saw, one skill each, in the time left
       try {
@@ -505,7 +617,8 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
           const all = Math.max(0, until - now());
           reserveMs = deps.session.verify ? all - Math.floor(all * TEST_RESERVE_SHARE) : 0;
         }
-        const r = await deps.session.sweep!(s.session_id, Math.max(0, until - reserveMs - now()), round);
+        const r = await Promise.race([deps.session.sweep!(s.session_id, Math.max(0, until - reserveMs - now()), round), stopSignal]);
+        if (r === "stop") return ownerStop();
         const progressed = r.saved.length > 0 || r.skipped.length > 0 || (r as SweepSummary).updated?.length || (r as SweepSummary).alreadyCovered?.length || (r as SweepSummary).viaTool?.length || deps.session.status(s.session_id).steps > stepsBefore;
         sweep = mergeSweeps(sweep, r);
         if (r.timeUp || r.notRun) break;
@@ -516,16 +629,20 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
         break;
       }
     }
+    if (halt.signal.aborted) return ownerStop();
     // Kheira ends it when the agent did not, and saves what was recorded as a Learned skill named after the app
     const end = await deps.session.finish(s.session_id);
     // D96: each saved skill gets one test run in the time that is left (sweep first, then tests; the rest stay untested)
     let tests: SkillTestRun[] | undefined;
-    if (deps.session.verify && end.saved.length > 0) {
-      tests = await Promise.resolve(deps.session.verify(s.session_id, Math.max(0, until - now()))).catch(() => undefined);
+    if (deps.session.verify && end.saved.length > 0 && !turnBusy && !halt.signal.aborted) {
+      const t = await Promise.race([Promise.resolve(deps.session.verify(s.session_id, Math.max(0, until - now()))).catch(() => undefined), stopSignal]);
+      if (t === "stop") return stoppedLine(s.app);
+      tests = t;
     }
+    if (halt.signal.aborted) return stoppedLine(s.app);
     // D110a: the run goes into the app's exploring skill (journal + reviewed method) and the closing line says what was continued
     const continued = await Promise.resolve(deps.session.review?.(s.session_id, tests ?? [])).catch(() => undefined);
     const closing = exploreClosing(s.app, end, said, failed, sweep, tests, { ms: now() - startedAt, minutes: s.minutes }, continued);
     return sweepFailed ? `${closing}\n\nI could not go through the list of clickable features (${sweepFailed.slice(0, 200)}), so some features may not have their own skill.` : closing;
-  };
+  }
 }

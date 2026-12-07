@@ -28,6 +28,7 @@ import {
   LearnError,
   LearnService,
   NEEDS_APPRENTICE_MESSAGE,
+  CANNOT_START_HINT,
   agentEvents,
   appDisplayName,
   checkupSkills,
@@ -74,6 +75,7 @@ import type { AbilitySkill } from "../../mission/src/plan/abilities.ts";
 import { EXPLORE_DEFAULT_MS, FeatureList, noteAct, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
 import { exploreObjectives, pageReady, SAVED_STATE_NOT_PUT_BACK, type KnownSkill, type ObjectiveSurface } from "../../mission/src/learn/objective.ts";
 import { siteStateKeeper, type SiteStateKeeper, type SiteStatePage } from "../../mission/src/learn/site_state.ts";
+import { stopExploring } from "../../mission/src/learn/explore_stop.ts";
 import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted, SkillTestRun } from "../../mission/src/assist/explore_chat.ts";
 import { NetCapture, type NetSession } from "../../pane/src/driver/netcapture.ts";
 import { callOp, type OpFetch, type OpLike } from "../../pane/src/driver/op_call.ts";
@@ -478,6 +480,10 @@ export interface LearnWiringOptions {
   onStop?: (fn: () => void) => () => void;
   now?: () => number;
   capMs?: number;
+  /** v1.0.12: how long an attached browser tab may take to answer the check before any approval card (default 10 s). */
+  probeMs?: number;
+  /** v1.0.12: how long the check waits before the card goes up anyway (a later failure withdraws it; default 750 ms). */
+  probeGraceMs?: number;
   /** How often the wiring looks whether the pane is still open (ms). */
   closePollMs?: number;
   /** R134: how often an arrived skill is looked for (default 2 s; a look does nothing unless something changed). */
@@ -1475,6 +1481,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (preapprovedApi.delete(req.pane_id)) return { approved: true };
       return baseApiApprove(req);
     },
+    // v1.0.12 (item 3): an add-on tab is asked before the card; the capture opens after the owner's yes (askTab)
+    probe: async (p) => {
+      const r = await askTab(p.pane_id);
+      return r.late ? { late: r.late } : undefined;
+    },
     async openCapture(p): Promise<ApiCaptureHandle> {
       if (ext?.isExtId(p.pane_id)) {
         const startedAt = now();
@@ -1730,6 +1741,12 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       throw new LearnError("E_CONFLICT", `"${skill}" already exists in this app: pick another name`);
     }
     clearTimeout(w.timer);
+    // v1.0.12 (card t_13f3b8df item 4): the owner's Watch/Learn Stop on a session Kheira's chat explores ends the WHOLE exploring session
+    // (the chat's loop stops: no more turns, feature pass, test runs, review or saves). Kheira's own finish comes as reason "kheira".
+    if (w.kheira && w.explore && eo.reason === "owner") {
+      stopExploring(w.sessionId);
+      stopExploring(w.paneId);
+    }
     w.restore();
     watches.delete(w.paneId);
     ownSessions.delete(w.sessionId);
@@ -1750,7 +1767,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     try {
       steps = service.status(w.sessionId).steps;
       if (eo.reason !== "owner" && skill) skill = await uniqueName(w.app.origin, skill);
-      const res = await service.stop(w.sessionId, eo.save && steps > 0, skill);
+      // v1.0.12 (card t_13f3b8df item 6): the steps left over when Kheira's exploring ends (her finish, the time limit) have no goal: saved,
+      // they became skills named only after the app ("God's Eye View: God's Eye View") that tested "working" whatever the page did. They
+      // are not saved; the agent's own named saves and the feature pass's skills were already kept (w.kept). The owner's Stop still saves.
+      const goalless = w.kheira && w.explore && eo.reason !== "owner";
+      const res = await service.stop(w.sessionId, eo.save && !goalless && steps > 0, skill);
       if (res.skill) saved.push(res.skill);
     } catch (e) {
       await service.stop(w.sessionId, false).catch(() => undefined);
@@ -1901,6 +1922,61 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     waitMs?: number;
   }
 
+  /**
+   * v1.0.12 (card t_13f3b8df item 3): an attached browser tab that does not answer (Ryzen: "read EPIPE", "the browser did not answer in
+   * 30 s") is found BEFORE any approval card, and said plainly. Before, the card came first, the start failed after the owner's yes with
+   * nothing in Agent Chat, and every retry asked a new card. Only add-on tabs are asked here: Kheira's own pane is on this machine's pipe.
+   * The add-on's own page read answers only when the tab's pipe is alive (panes.view keeps a dead tab's listed title). A read that fails
+   * within the grace time (default 750 ms) throws: no card. One that has not answered by then lets the card go up; `late` resolves to its
+   * error if it fails later (the card is then withdrawn), else to undefined. An add-on without a page read is not asked.
+   */
+  const askTab = async (paneId: string): Promise<{ title?: string; late?: Promise<Error | undefined> }> => {
+    const read = (ext as { snapshot?: (id: string) => Promise<{ title?: unknown }> } | undefined)?.snapshot;
+    if (ext?.isExtId(paneId) !== true || typeof read !== "function") return {};
+    const ms = o.probeMs ?? 10_000;
+    const graceMs = Math.min(ms, o.probeGraceMs ?? 750);
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const outcome = new Promise<{ snap?: { title?: unknown }; err?: Error }>((resolve) => {
+      limit = setTimeout(() => resolve({ err: new Error(`it did not answer in ${Math.max(1, Math.round(ms / 1000))} s`) }), ms);
+      limit.unref?.();
+      Promise.resolve()
+        .then(() => read.call(ext, paneId))
+        .then(
+          (snap) => resolve({ snap: snap ?? {} }),
+          (e: unknown) => resolve({ err: e instanceof Error ? e : new Error(String(e)) }),
+        );
+    }).finally(() => clearTimeout(limit));
+    const first = await Promise.race([
+      outcome,
+      new Promise<undefined>((resolve) => {
+        grace = setTimeout(() => resolve(undefined), graceMs);
+        grace.unref?.();
+      }),
+    ]).finally(() => clearTimeout(grace));
+    if (!first) return { late: outcome.then((r) => r.err) };
+    if (first.err) throw first.err;
+    const t = first.snap?.title;
+    const title = typeof t === "string" && t.trim() ? t.trim() : (await panes.view(paneId).catch(() => undefined))?.title;
+    return title ? { title } : {};
+  };
+  const notAnswering = (label: string, e: unknown): LearnError => {
+    const why = ((e as Error)?.message ?? String(e)).replace(/[.\s]+$/, "");
+    return new LearnError("E_UNAVAILABLE", `your browser tab with ${label} is not answering (${why}). ${CANNOT_START_HINT}`);
+  };
+  /** The tab's look for Watch/Learn and exploring: the plain refusal, or the page title and a racer that resolves only to a late failure. */
+  const probeTab = async (paneId: string, label: string): Promise<{ title?: string; lateFail?: Promise<LearnError> }> => {
+    let r: Awaited<ReturnType<typeof askTab>>;
+    try {
+      r = await askTab(paneId);
+    } catch (e) {
+      throw notAnswering(label, e);
+    }
+    if (!r.late) return r.title ? { title: r.title } : {};
+    const lateFail = r.late.then((e) => (e ? notAnswering(label, e) : new Promise<never>(() => {})));
+    return { lateFail };
+  };
+
   const startWatch = (agent: string, paneId: string, hint: LearnHint, appNameIn: string | undefined, signal: AbortSignal | undefined, so: StartOpts = {}): Promise<unknown> => {
     const prior = pendingStarts.get(paneId);
     if (prior) return prior; // one card for one pane, whoever asks
@@ -1947,7 +2023,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     const found = panes.app(paneId);
     if (!found) throw new LearnError("E_NOT_FOUND", `no open pane ${paneId}`);
     // D74/D78: the app's real name: the name given at Open app, else the page title (never just its address), else the host
-    const pageTitle = await panes.view(paneId).then((v) => v.title, () => undefined);
+    const looked = isExt ? await probeTab(paneId, appNameIn?.trim() || found.name || "the app") : undefined;
+    const pageTitle = isExt ? looked?.title : await panes.view(paneId).then((v) => v.title, () => undefined);
     const app = { name: appDisplayName({ given: appNameIn, ...(ext?.isExtId(paneId) ? { title: pageTitle, pageTitle: found.name } : { title: found.name, pageTitle }), url: found.origin, friendly: ext?.isExtId(paneId) === true }), origin: originOfUrl(found.origin) || found.origin };
     const skillName = hint.skill?.trim() || (so.kheira ? app.name : hint.explore ? "Look around" : "Watched steps");
     // R110b: 15 minutes unless the minutes are asked for, 30 at most, on every path (explore or watch)
@@ -1977,7 +2054,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
             waitTimer.unref?.();
           })
         : undefined;
-      const d = await Promise.race([decision, aborted, ...(late ? [late] : [])]);
+      // v1.0.12 (item 3): a tab whose look fails while the card is open withdraws the card and says why
+      const d = await Promise.race([decision, aborted, ...(late ? [late] : []), ...(looked?.lateFail ? [looked.lateFail] : [])]);
+      if (d instanceof LearnError) throw d;
       if (d === "abort") throw new LearnError("E_DENIED", "stopped waiting for the owner's approval; nothing was recorded");
       if (d === "timeout") throw new LearnError("E_TIMEOUT", "the owner did not answer in time, so I withdrew the approval request and nothing was recorded. Ask the owner again when they are at the screen");
       if (d !== "approve") {
@@ -2398,9 +2477,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           return skill;
         },
       };
-      // what the agent did itself so far is its own skill (named after the app); the first feature must not carry it
+      // what the agent did itself so far must not start the first feature. v1.0.12 (card t_13f3b8df item 6): it is dropped, not saved: it
+      // has no goal, and saved it became a skill named only after the app ("Shop: Shop") that tested "working" whatever the page did
       refreshAppName(w);
-      await surface.save(w.app.name).catch(() => undefined);
+      await service.drop(w.sessionId).catch(() => undefined);
       await surface.look().then((v) => w.features.add(v), () => 0);
       // R115: the sweep works down the seed list (R114) and then the visible features: one objective + done-check per skill. A skill of an
       // objective the app already has is updated (service.cut with the objective), never added twice.
@@ -2496,11 +2576,12 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         return { active: false, steps: 0 };
       }
     },
-    async finish(sessionId) {
+    async finish(sessionId, fo) {
       const w = [...watches.values()].find((x) => x.sessionId === sessionId);
       if (w) {
         refreshAppName(w);
-        await endWatch(w, { skill: w.app.name, save: true, reason: "kheira" });
+        // v1.0.12 (item 4): { save: false } is the owner's Stop: the session ends and nothing more is saved
+        await endWatch(w, { skill: w.app.name, save: fo?.save !== false, reason: "kheira" });
       }
       await endingNow.get(sessionId)?.catch(() => undefined);
       return ended.get(sessionId) ?? { saved: [], steps: 0, refused: 0 };
@@ -2726,6 +2807,27 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         if (!found) throw new LearnError("E_NOT_FOUND", "that tab is not attached");
         const appLabel = ((appName && !looksLikeAddress(appName) ? appName.trim() : "") || found.name || found.origin).slice(0, 60);
         const minutes = Math.max(1, Math.round(capMs / 60_000));
+        // the one approval the data-call start joins (R106) is registered BEFORE the tab is looked at: a "Record this app's data calls"
+        // asked at the same moment must wait for this card, never ask its own (v1.0.12: the look made the two race, and the second card hung)
+        let settle!: (d: "approve" | "deny" | LearnError) => void;
+        const promise = new Promise<"approve" | "deny" | LearnError>((resolve) => (settle = resolve)).then((d): "approve" | "deny" => {
+          if (d instanceof LearnError) throw d;
+          return d;
+        });
+        promise.catch(() => undefined);
+        const entry: PendingWatchApproval = { promise, apiJoined: false };
+        watchApprovals.set(paneId, entry);
+        const clear = (): void => {
+          if (watchApprovals.get(paneId) === entry) watchApprovals.delete(paneId);
+        };
+        let looked: Awaited<ReturnType<typeof probeTab>>;
+        try {
+          looked = await probeTab(paneId, appLabel); // v1.0.12: a dead tab is said plainly and costs no card
+        } catch (e) {
+          settle(e instanceof LearnError ? e : notAnswering(appLabel, e));
+          clear();
+          throw e;
+        }
         const task = `learn-rec:${paneId}:${++recApprovalSeq}`;
         const { decision, approval } = approvals.request({
           mission_id: approvals.currentMode()?.mission_id ?? "learn-rec",
@@ -2733,12 +2835,13 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           minion: machineName,
           what: watchLearnApprovalText(appLabel, machineName, minutes),
         });
-        const promise = decision.then((d): "approve" | "deny" => (d === "approve" ? "approve" : "deny"));
-        const entry: PendingWatchApproval = { promise, apiJoined: false };
-        watchApprovals.set(paneId, entry);
-        const d = await promise.finally(() => {
-          if (watchApprovals.get(paneId) === entry) watchApprovals.delete(paneId);
-        });
+        // v1.0.12 (item 3): a tab that had not answered when the card went up and then fails withdraws the card and says why
+        const d = await Promise.race([decision.then((x): "approve" | "deny" => (x === "approve" ? "approve" : "deny")), ...(looked.lateFail ? [looked.lateFail] : [])]).finally(clear);
+        settle(d);
+        if (d instanceof LearnError) {
+          approvals.cancelTask(task);
+          throw d;
+        }
         if (d !== "approve") {
           if (runApprovalRanOut(approval)) throw new LearnError("E_TIMEOUT", RAN_OUT_MESSAGE);
           throw new LearnError("E_DENIED", "the owner did not approve watching and learning this tab; nothing was recorded");
@@ -3026,7 +3129,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     if (typeof ctl.open !== "function" || !close) return undefined;
     let paneId: string | undefined;
     try {
-      const opened = (await ctl.open({ agentId: SKILL_TEST_AGENT, url, stamp: { source: "skill_test", url, title: "skill test" }, trellisOnly: true })) as { pane?: { pane_id?: string } } | undefined;
+      // v1.0.12 (card t_13f3b8df item 7): core opens a pane only for an agent account that exists (proc validatePane -> findAgent answers
+      // E_NOT_FOUND for "kheira-skill-test", so click skills waited forever). The pane goes to an agent already holding a pane here, else
+      // "overlord" (as explore's open() does); the test identity stays in the stamp.
+      const agentId = ctl.list().map((p) => p.agent_id?.trim() ?? "").find((x) => x !== "" && x !== SKILL_TEST_AGENT) ?? "overlord";
+      const opened = (await ctl.open({ agentId, url, stamp: { source: "skill_test", url, title: "skill test", opened_by: SKILL_TEST_AGENT }, trellisOnly: true })) as { pane?: { pane_id?: string } } | undefined;
       paneId = opened?.pane?.pane_id;
     } catch (e) {
       // an address that does not answer keeps its pane open (E_UNREACHABLE carries the id): it is closed here too

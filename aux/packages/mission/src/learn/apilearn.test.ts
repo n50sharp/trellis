@@ -149,8 +149,12 @@ test("Apprentice: one approval card with the plain-words text, then capture; 3 d
 test("a denied card records nothing; a second start while one runs, or while the card is open, is a conflict", async () => {
   const denied = rig({ approve: async () => ({ approved: false, message: "the owner denied this" }) });
   await assert.rejects(denied.svc.start({ pane_id: "p1" }), (e: LearnError) => e.code === "E_DENIED" && /denied/.test(e.message));
-  assert.equal(denied.st.opened, 0);
+  // v1.0.12: the capture is opened before the card (a dead tab costs no card); a "no" closes it again and keeps nothing
+  assert.equal(denied.st.opened, 1);
+  assert.equal(denied.st.stopped, 1);
   assert.equal(denied.st.audit.length, 0);
+  assert.equal(denied.st.saved.length, 0);
+  assert.equal(denied.svc.status().learning, false);
 
   let release: (v: { approved: boolean }) => void = () => {};
   const slow = rig({ approve: () => new Promise((r) => (release = r)) });
@@ -171,7 +175,23 @@ test("the owner leaving Apprentice while the card is open: nothing is captured",
     },
   });
   await assert.rejects(r.svc.start({ pane_id: "p1" }), (e: LearnError) => e.code === "E_NEEDS_APPRENTICE");
-  assert.equal(r.st.opened, 0);
+  // v1.0.12: opened before the card, closed again: nothing kept
+  assert.equal(r.st.opened, 1);
+  assert.equal(r.st.stopped, 1);
+  assert.equal(r.st.saved.length, 0);
+  assert.equal(r.svc.status().learning, false);
+});
+
+test("v1.0.12: calls seen while the card is open are never kept; a capture that cannot open asks no card", async () => {
+  let release: (v: { approved: boolean }) => void = () => {};
+  const r = rig({ approve: () => new Promise((res) => (release = res)) });
+  const p = r.svc.start({ pane_id: "p1" });
+  for (let i = 0; i < 50 && r.st.approvals.length === 0; i++) await new Promise((res) => setImmediate(res));
+  r.st.onCall(call(1, 1100, "/api/before-yes"));
+  release({ approved: true });
+  await p;
+  r.st.onCall(call(2, 1200, "/api/after-yes"));
+  assert.equal(r.svc.status().sessions[0]!.calls, 1);
 });
 
 test("the 10-minute cap ends the session by itself; so does a closed pane; Stop (node) ends all", async () => {

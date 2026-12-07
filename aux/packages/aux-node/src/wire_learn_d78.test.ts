@@ -265,9 +265,15 @@ test("D78: exploring on an add-on tab: one card, the tab's pane_act is wrapped (
     assert.equal(navs.length, 1, JSON.stringify(ran));
     assert.ok(String(navs[0]!["url"]).startsWith("http://127.0.0.1:42003"), String(navs[0]!["url"]));
 
+    // a skill saved by name while exploring is filed under the app's name
+    const kept = await t.w.service.cut(st.session_id, "Open machines");
+    assert.equal(kept.skill.app.name, "God's Eye View");
+    await wrap!(call({ kind: "click", ref: "e1" }));
     const end = await t.port.finish(st.session_id);
-    assert.ok(end.saved.some((s) => s.name === "God's Eye View"), JSON.stringify(end.saved));
-    assert.ok((await t.w.service.list()).some((x) => x.name === "God's Eye View" && x.app.name === "God's Eye View"));
+    // v1.0.12 (card t_13f3b8df item 6): the click left over has no goal, so no skill named only after the app is saved
+    assert.ok(!end.saved.some((s) => s.name === "God's Eye View"), JSON.stringify(end.saved));
+    const list = await t.w.service.list();
+    assert.ok(list.length >= 1 && list.every((x) => x.app.name === "God's Eye View" && x.name !== "God's Eye View"), JSON.stringify(list.map((x) => x.title)));
     assert.equal(extActWrapFor("x-7-abcdef"), undefined, "the wrap is removed when exploring ends");
   } finally {
     t.w.close();
@@ -286,9 +292,14 @@ test("D78b: an add-on tab titled by its address (127.0.0.1:42003) is filed under
     const st = await go;
     assert.equal(st.app, "God's Eye View");
     await extActWrapFor("x-7-abcdef")!({ paneId: "x-7-abcdef", agentId: "missioner", request: { kind: "click", ref: "e1" }, opts: undefined, run: async () => ({ ok: true, step: 1, kind: "click", summary: "done" }) });
+    // v1.0.12 (item 6): leftovers are not saved, so the filing is checked on a skill saved by name while exploring
+    const kept = await t.w.service.cut(st.session_id, "Open machines");
+    assert.equal(kept.skill.app.name, "God's Eye View");
     const end = await t.port.finish(st.session_id);
-    assert.ok(end.saved.length >= 1 && end.saved.every((s) => s.name === "God's Eye View"), JSON.stringify(end.saved));
-    for (const x of await t.w.service.list()) assert.equal(x.app.name, "God's Eye View");
+    assert.ok(!end.saved.some((s) => s.name === "God's Eye View"), JSON.stringify(end.saved));
+    const list = await t.w.service.list();
+    assert.ok(list.length >= 1, "the named skill is kept");
+    for (const x of list) assert.equal(x.app.name, "God's Eye View");
   } finally {
     t.w.close();
   }
@@ -343,6 +354,8 @@ test("D74/D78: a pane titled with its address is filed under its page title; a r
       const st = await go;
       assert.equal(st.app, "God's Eye View");
       await t.pane.actor.act({ kind: "click", ref: "e1" });
+      // v1.0.12 (item 6): leftovers are not saved: the filing is checked on a skill saved by name while exploring
+      await t.w.service.cut(st.session_id, "Open machines");
       const end = await t.port.finish(st.session_id);
       const list = await t.w.service.list();
       assert.ok(list.length >= 1);
@@ -363,8 +376,11 @@ test("D74/D78: a pane titled with its address is filed under its page title; a r
       const st = await go;
       assert.equal(st.app, "Mission Control");
       await t.pane.actor.act({ kind: "click", ref: "e1" });
+      await t.w.service.cut(st.session_id, "Open machines");
       await t.port.finish(st.session_id);
-      for (const x of await t.w.service.list()) assert.equal(x.app.name, "Mission Control");
+      const list = await t.w.service.list();
+      assert.ok(list.length >= 1);
+      for (const x of list) assert.equal(x.app.name, "Mission Control");
     } finally {
       t.w.close();
     }

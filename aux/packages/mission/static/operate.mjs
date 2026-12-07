@@ -2179,7 +2179,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
         const key = shownKey[slot];
         if (!key || isMinionOnly(key)) return null; // a pane on another machine is watched, not taken over here
         const pane = [...state.ownerPanes, ...state.agentPanes, ...state.panes].find((p) => paneOptionKey(p) === key);
-        return { pane_id: key.split("\0")[1] || key, label: pane ? pane.title || pane.app || pane.pane_id : "", frame };
+        // v1.0.12: the pane's source goes with it (as minion-operate.mjs does), so an attached browser tab uses the add-on's Watch/Learn routes
+        return { pane_id: key.split("\0")[1] || key, label: pane ? pane.title || pane.app || pane.pane_id : "", ...(pane?.source ? { source: pane.source } : {}), frame };
       },
     });
   }
