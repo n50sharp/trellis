@@ -142,8 +142,8 @@ test("R171: the owner's own 4-step plan passes unchanged (R161 short plans kept)
 });
 
 test("R171: a refused first answer cannot bring the type-without-submit skill back through the repair (keepFirstSkills)", async () => {
-  // refused: step 2 names a skill the app does not have; the repair drops the hint of step 1, keepFirstSkills would give it back
-  const first = JSON.stringify({ steps: [{ ...on, instruction: "Put Singapore Changi Airport in view on the map", way_hint: { skill: TYPE_SKILL, inputs: { place: "Changi" } } }, { ...on, instruction: "x", way_hint: { skill: "Teleport", inputs: {} } }] });
+  // refused: step 2 names its hint in a form nobody can read (R172: an unknown skill name no longer refuses); the repair drops the hint of step 1, keepFirstSkills would give it back
+  const first = JSON.stringify({ steps: [{ ...on, instruction: "Put Singapore Changi Airport in view on the map", way_hint: { skill: TYPE_SKILL, inputs: { place: "Changi" } } }, { ...on, instruction: "x", way_hint: "use the search box" }] });
   const answers = [first, JSON.stringify({ steps: [{ ...on, instruction: "Put Singapore Changi Airport in view on the map" }] })];
   const out = await planMission({ ...deps(), runTurn: async () => ({ text: answers.shift()! }) } as never, "m-1");
   const steps = (out as { steps: PlanStep[] }).steps;

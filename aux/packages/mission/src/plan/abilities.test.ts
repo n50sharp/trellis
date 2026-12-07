@@ -57,7 +57,8 @@ test("a plan for that app gets way_hint naming the skill with its input", async 
     JSON.stringify({ steps: [{ instruction: "x", assignee: "minion:n1", app_origin: APP, way_hint: { skill: "Fly to [city]", inputs: { city: "Paris" } } }] }),
     ctx,
   );
-  assert.equal(invented.ok, false, "a skill the machine does not have is refused");
+  assert.ok(invented.ok, "R172: a skill the machine does not have drops the hint, the plan is kept");
+  assert.equal((invented as { steps: Array<{ way_hint?: unknown }> }).steps[0]!.way_hint, undefined);
 });
 
 test("a machine that does not answer, or answers too slowly, is left out; planning goes on", async () => {

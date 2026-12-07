@@ -135,10 +135,11 @@ test("self-check (R161): a fitting skill left to the agent, empty inputs, a done
   const elsewhere = { ...detailed.steps[0], instruction: "Put Paris in view in God's Eye View", done_when: "the place readout shows Paris", way_hint: { skill: "Search and fly to a place", inputs: { place: "Paris" } } };
   assert.equal(planQuality(plan([elsewhere, watch]), ctx), undefined);
   assert.equal(planQuality(plan([{ ...watch, for_min: 3 }]), ctx), undefined);
-  // what is still refused is a real error, when the answer is read: no steps, an app that is not the mission's, a skill that does not exist
+  // what is still refused is a real error, when the answer is read: no steps, an app that is not the mission's (a skill that does not exist drops its hint, R172)
   assert.ok(!parsePlanReply(JSON.stringify({ steps: [] }), ctx).ok);
   assert.ok(!parsePlanReply(JSON.stringify({ steps: [{ ...agentLayer, app_origin: "http://elsewhere.test" }] }), ctx).ok);
-  assert.ok(!parsePlanReply(JSON.stringify({ steps: [{ ...agentLayer, way_hint: { skill: "Teleport", inputs: {} } }] }), ctx).ok);
+  const teleport = parsePlanReply(JSON.stringify({ steps: [{ ...agentLayer, way_hint: { skill: "Teleport", inputs: {} } }] }), ctx);
+  assert.ok(teleport.ok && teleport.steps[0]!.way_hint === undefined);
 });
 
 test("stepActions and skillFits read words only", () => {
