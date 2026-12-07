@@ -16,7 +16,7 @@ import { FEATURE_ROLES, sameControl, skippedMessage, sweepMessage, type ExploreV
 import { featureSkillName } from "./explore.ts";
 import { switchBase, switchLabels } from "./goal.ts";
 import type { SeedItem, SeedList } from "./seed.ts";
-import type { ExplorePlan, ItemTrail, Way } from "./explore_skill.ts";
+import { itemKey, type ExplorePlan, type ItemTrail, type Way } from "./explore_skill.ts";
 import { toolWords } from "./tool_way.ts";
 import { cardButtons, itemSkillName } from "./items.ts";
 import { learnVocabFromChange } from "./vocab.ts";
@@ -437,6 +437,8 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   };
   // D110a: what the exploring skill's plan says; the way last tried and the presses spent on the item in hand
   const plan = o.plan;
+  // R152: the journal's "covered" is checked against the skills saved NOW; a plan built without them gets the ones this pass was given
+  if (plan && o.known && !plan.ctx.known) plan.ctx.known = new Map(o.known.map((k) => [itemKey(k.name), k.status]));
   const cur: { p0: number; way?: Way; earlier: Array<{ way: Way; why: string }>; available: Way[]; text?: string; control?: string } = { p0: 0, earlier: [], available: [] };
   const pushCov = (c: SeedCoverageItem): void => {
     coverage.push({ ...c, ...(cur.way ? { way: cur.way } : {}), presses: Math.max(0, tried - cur.p0), ...(cur.earlier.length ? { earlier: [...cur.earlier] } : {}), available: [...cur.available], ...(cur.text !== undefined ? { text: cur.text } : {}), ...(cur.control ? { control: cur.control } : {}) });

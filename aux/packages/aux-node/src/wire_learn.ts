@@ -103,7 +103,7 @@ import { nodeSkillShare, nodeSkillSync, type SkillShare } from "../../mission/sr
 import type { ShareAnswer, ShareEntry, ShareList } from "../../mission/src/plan/skills_remote.ts";
 import { scanPackage, shouldAllowInstall } from "../../skills/src/scan.ts";
 import { recordPatch, recordUse, usageFile } from "../../skills/src/usage.ts";
-import { ExplorePlan, appBuild, continuedFrom, itemKey, loadExplore, methodPromptText, saveRun, startFresh, TIMEOUT_MAX_MS, type Continued, type ExploreSkillPort, type ItemTrail, type LoadedExplore } from "../../mission/src/learn/explore_skill.ts";
+import { EXPLORE_PREFIX, ExplorePlan, appBuild, continuedFrom, forgetCovered, itemKey, loadExplore, methodPromptText, saveRun, startFresh, TIMEOUT_MAX_MS, type Continued, type ExploreSkillPort, type ItemTrail, type LoadedExplore } from "../../mission/src/learn/explore_skill.ts";
 import { atomicWrite } from "../../skills/src/common.ts";
 import { setCleanupStore } from "./cleanup_hook.ts";
 import type { StepPort } from "../../mission/src/runner/steps.ts";
@@ -1380,6 +1380,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     // R141: a saved skill is test-run right away (trials below); "delete all" writes a backup of the folders first
     onSaved: () => trialsRef.saved?.(),
     backup: (ids) => backupLearnedSkills(stateDir, ids, new Date(now())),
+    // R152: what exploring remembers as covered by the deleted skills goes too (its method is kept); the plan also checks it at use time
+    afterDeleteAll: (apps) => forgetCoveredBy(apps),
     ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}),
   });
 
@@ -2363,6 +2365,37 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     writeFile: (id, relPath, content) => exploreStore.writeFile(id, relPath, content),
     used: (id) => recordUse(usageFile(skillsRootDir(stateDir)), id, new Date(now())),
     patched: (id) => recordPatch(usageFile(skillsRootDir(stateDir)), id, new Date(now())),
+  };
+  /**
+   * R152: "delete all learned skills" removed the skills of these apps, so what exploring remembers as covered by them is dropped: the covered
+   * items of each app's explore-<app> journal (found by the app's origin in the skill, so a renamed app is found too; its method stays) and the
+   * covered rows of the last coverage report. Best effort: the exploring plan also checks "covered" against the skills saved now.
+   */
+  const forgetCoveredBy = async (apps: ReadonlyArray<{ name: string; origin: string }>): Promise<void> => {
+    const origins = new Set(apps.map((a) => a.origin));
+    const nowIso = new Date(now()).toISOString();
+    const dirs = await fs.readdir(skillsRootDir(stateDir)).catch(() => [] as string[]);
+    for (const id of dirs.filter((d) => d.startsWith(EXPLORE_PREFIX))) {
+      try {
+        const text = (await exploreFiles.read(id)) ?? "";
+        const origin = [...origins].find((x) => text.includes(JSON.stringify(x)));
+        const name = /^app_name:\s*(".*")\s*$/m.exec(text)?.[1];
+        if (origin && name) await forgetCovered(exploreFiles, { name: JSON.parse(name) as string, origin }, nowIso);
+      } catch {
+        // one app's journal that cannot be read or written does not stop the others
+      }
+    }
+    for (const origin of origins) {
+      try {
+        const cur = seedsNow.get(origin) ?? seedStore.load(origin);
+        if (!cur?.coverage?.some((c) => c.status === "covered")) continue;
+        const next: SeedList = { ...cur, coverage: cur.coverage.filter((c) => c.status !== "covered") };
+        seedsNow.set(origin, next);
+        seedStore.save(next);
+      } catch {
+        // best effort
+      }
+    }
   };
   interface ExploreRun {
     app: { name: string; origin: string };
