@@ -94,8 +94,12 @@ test("R171: tonight's Changi answer becomes the owner's kind of plan: no invente
   assert.match(steps[1]!.instruction, /Singapore Changi Airport in view/);
   assert.notEqual(skillOf(steps[1]!), TYPE_SKILL);
   for (const s of steps) assert.notEqual(skillOf(s), TYPE_SKILL);
-  // 3. R173: a find/select step never takes the background data command (R171 kept it with "show it selected on the app's screen")
-  for (const s of steps.filter((x) => skillOf(x) === "command:Aircraft in area")) assert.fail(`a find step kept the data command: ${s.instruction}`);
+  // 3. R173: a find/select step never takes the background data command (R171 kept it with "show it selected on the app's screen").
+  // R176: except on an app with its own show command (this list has "Show in gods eye view"): the runner takes the pick only from current data and
+  // shows it on the screen with that command, so the find step keeps the read, with no words added (a canvas-only map has no other way)
+  assert.equal(skillOf(steps[3]!), "command:Aircraft in area");
+  assert.doesNotMatch(steps[3]!.instruction, /show it selected/);
+  for (const s of steps.filter((x) => skillOf(x) === "command:Aircraft in area" && x !== steps[3])) assert.fail(`another step took the data command: ${s.instruction}`);
   assert.equal(steps[2]!.instruction, "Turn the live aircraft layer on so aircraft are drawn over the airport");
   assert.equal(steps[4]!.kind, "watch");
   // the card the owner approves
@@ -105,7 +109,7 @@ test("R171: tonight's Changi answer becomes the owner's kind of plan: no invente
   assert.doesNotMatch(card, /data layers|Type \[place\]/);
 });
 
-test("R171: a select step never takes a background data command as its way; a show step takes the app's view command, not a data command", async () => {
+test("R171/R176: a zoom step never takes a data command; a select step takes it only with the app's show command; a show step takes the app's view command", async () => {
   const ctx = await ctxOf();
   const answer = JSON.stringify({
     steps: [
@@ -117,7 +121,8 @@ test("R171: a select step never takes a background data command as its way; a sh
   const p = parsePlanReply(answer, ctx);
   assert.ok(p.ok, p.ok ? "" : p.error);
   assert.equal(skillOf(p.steps[0]!), "", "a data command does not zoom the map");
-  assert.equal(skillOf(p.steps[1]!), "", "a data command does not select on the screen");
+  // R176: the app has its own show command, so the select step keeps the read (the runner shows the current pick with the show command)
+  assert.equal(skillOf(p.steps[1]!), "command:Aircraft in area", "a current read shown with the app's show command selects on a canvas-only map");
   assert.equal(p.steps[1]!.instruction, "Select any aircraft around Singapore");
   assert.equal(skillOf(p.steps[2]!), "command:Show in gods eye view", "the app's own view command is a visible way");
 });

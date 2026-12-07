@@ -7,7 +7,7 @@
 // Here: the planner's rules for that (said in the prompt) and the checks on its answer (run after it is read, again after the repair turn's
 // kept skills). A skill or command the owner named (an owner change or chat word, R170) is never taken away here. Nothing here names an app.
 
-import { COMMAND_PREFIX } from "./command_step.ts";
+import { COMMAND_PREFIX, showCommandName } from "./command_step.ts";
 import { namedByOwner } from "./owner_change.ts";
 import { appFor, type AppSkill, type PlanContext } from "./parse.ts";
 
@@ -19,7 +19,9 @@ export function ownerStyleLines(): string[] {
     '  - Never add a step, or a part of a step, because a skill or a command exists (no "open a panel", "look up its details" or "read its route" unless the objective or the owner asks for it).',
     '  - Do not narrow what the owner asked: "any" means any one; add no conditions the owner did not say (airborne, climbing, lowest, nearest).',
     "  - What the owner watches happens on the app's screen. Show, zoom, put in view, turn on and select steps use the app's visible ways: its search box (type the words, then press Enter in the same step), or its own command that moves the view.",
-    "  - A command that only reads data is never the way to find, pick or select something, nor to show it: it answers in the background, nothing changes on the screen, and its data may be old. Find, pick and select steps are done on the app's screen (look at the live map, click one, read its name from the app's own panel), with no way_hint. A data command may only read the details or the track of the thing already chosen on the screen.",
+    "  - A command that only reads data is never the way to find, pick or select something on its own, nor to show it: it answers in the background, nothing changes on the screen, and its data may be old. Find, pick and select steps are done on the app's screen (look at the live map, click one, read its name from the app's own panel), with no way_hint. A data command may otherwise only read the details or the track of the thing already chosen.",
+    // R176: the fresh command + show-on-screen path (a canvas-only map has no text to read or click, and a machine may have no image model)
+    "  - One exception: when the app has its own show command (one that flies to, shows or centres on a place), a find, pick or select step may name the app's read command that lists the things around the place, with the place's inputs. Use it when the app draws its items only on a map or canvas, with no text on the page to read or click. The runner takes the pick only from current data, shows it on the screen with the show command and posts its name; data that is not current is looked at once more and never used without saying how old it is.",
     "  - way_hint only when that skill's own goal does exactly this step's goal. A skill that only types or fills a box without submitting never goes on a place, search or show step. A skill whose test did not pass is never named.",
     "  - When unsure, leave way_hint out: the agent sees the app's working skills when it works the step and chooses one itself.",
   ];
@@ -140,6 +142,11 @@ function fixHint<T extends StepLike>(step: T, ctx: PlanContext): T {
   if (!command?.command?.reads_only || VIEW_WORDS.test(`${command.name} ${command.goal}`) || step.kind === "watch") return step;
   // R173: a find / pick / select / show step is done on the screen (the data may be hours old; Changi run 3 picked QFA2 from a 5-hour-old answer)
   if (CHOSEN.test(step.instruction)) return step;
+  // R176: except a find / pick / select step of an app that has its own show command: the runner uses the read only when its data is current, shows
+  // the pick on the screen with that command (R165) and posts its name. An app that draws its things only on a map canvas has no other way (Ryzen
+  // v1.0.16 run 1: no page text for any aircraft, no image model). A step that only shows still uses the app's visible ways.
+  const showable = skills.some((k) => k.command?.reads_only && k.name !== command.name && showCommandName(k.name));
+  if (showable && (PICK_STEP.test(step.instruction) || SELECT_STEP.test(step.instruction))) return step;
   if (PICK_STEP.test(step.instruction) || SELECT_STEP.test(step.instruction) || SHOW_STEP.test(step.instruction)) {
     const out = { ...step };
     delete out.way_hint;

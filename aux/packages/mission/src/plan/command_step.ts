@@ -87,6 +87,8 @@ const ID_KEY = /^(id|icao24|hex|mmsi)$|_id$|[a-z]Id$/;
 /** An argument that names one particular thing: its learned value belongs to whatever was there while exploring, so it is never reused. */
 const IDENTITY_KEY = /^(callsign|registration|tail|tail_number|norad.*)$/i;
 const identity = (k: string): boolean => ID_KEY.test(k) || IDENTITY_KEY.test(k);
+/** R176: an input that names one particular thing (an id, a callsign): its learned value is never offered as a default. */
+export const isIdentityKey = identity;
 /** A value the planner left as a blank ("<from step 1>", "{place}"), never a JSON object like {"lat":1.36}. */
 const BLANK = /^\s*$|^<.*>$|^\{[^:"]+\}$|\bfrom step\b/i;
 /**
@@ -316,6 +318,19 @@ function answerStamp(data: unknown): number | undefined {
     if (ms !== undefined) return ms;
   }
   return undefined;
+}
+
+/**
+ * R176: how old an answer's data is, for an agent that ran the command itself (app_op): the newest and oldest time its records (or, with no
+ * records, the answer) carry, and how many records there are with a time. Undefined times: the answer says none.
+ */
+export function answerAge(data: unknown): { newest?: number; oldest?: number; stamped: number; rows: number } {
+  const rows = rowsOf(data) ?? [];
+  const whole = answerStamp(data);
+  const times = rows.map((r) => rowStamp(r) ?? whole).filter((t): t is number => t !== undefined);
+  if (times.length === 0 && whole !== undefined) times.push(whole);
+  if (times.length === 0) return { stamped: 0, rows: rows.length };
+  return { newest: Math.max(...times), oldest: Math.min(...times), stamped: times.length, rows: rows.length };
 }
 
 /** R166: how a pick or a read treats the age of data: `limitS` seconds at `now`; `proven`: only a record with a time that is fresh counts; `avoid`: a thing never taken. */
@@ -583,7 +598,8 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
       // v1.0.11: open the view the answer links to, so the owner sees it. R165: in every pane, not only an attached tab or a showing step;
       // an answer with no view address is shown with the app's own show command when it has one; otherwise the line says it ran in the background.
       if (show !== false) line += await showAnswer(pane_id, cmd, a, m.mem);
-      return { status: "done", message: line, confirmed: line };
+      // R176: a pick out of a current list is the step's evidence (a canvas-only map shows no text for it)
+      return { status: "done", message: line, confirmed: line, ...(seen.row && seen.target ? { picked: seen.target } : {}) };
     },
     async watch({ pane_id, step, target }) {
       const cmd = step.command;
