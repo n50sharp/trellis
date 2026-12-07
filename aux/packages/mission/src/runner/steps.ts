@@ -70,6 +70,8 @@ export interface StepResult {
   skipped?: boolean;
   /** D109b: the check never passed, but the try said it did the step and the page shows its place: counted as done, with doubt. */
   doubt?: boolean;
+  /** R159: confirmed on the agent's own "Step done: yes" because the page did not show the step failed (shown in the chat line as "agent, lenient"). */
+  lenient?: boolean;
   /** R112e: a timed watch step: every check's line and the pictures, kept for the report. */
   watch?: WatchResult;
   /** R122: seconds the step took (all ways tried), for the "what improved" line of the next run's report. */

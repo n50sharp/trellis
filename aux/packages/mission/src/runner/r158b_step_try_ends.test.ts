@@ -50,6 +50,8 @@ function rig(o: { agent: (req: MissionTurnRequest, io: TurnIO, n: number) => Pro
 }
 
 const SAID = "I switched the Live Flights layer: the data layers panel shows Live Flights: FALLBACK with 69 aircraft. Step done: yes";
+// R159: a FALLBACK page with a count is accepted on the agent's word; these tests need it refused, so the node's own smarter check (final) says only "Live Flights: ON" counts
+const ONLY_ON: StepPort["confirm"] = async (_step, p) => p.some((l) => /Live Flights: ON/.test(l));
 const OFF = ['page "God\'s Eye View"', 'heading "Data layers"', ...LIVE_PAGE_69];
 const ON = ['page "God\'s Eye View"', 'heading "Data layers"', 'switch "Live Flights: ON"', 'text "69 aircraft"'];
 const liveStep = () => ({ instruction: LIVE.instruction, goal: LIVE.goal, done_when: LIVE.done_when, kind: "once", way_hint: "agent" });
@@ -73,7 +75,7 @@ function journalOf(r: ReturnType<typeof rig>, t: TestContext): PlanJournalStore 
 const agentWay = (store: PlanJournalStore): WayLesson | undefined => store.read(APP).lessons.find((l): l is WayLesson => l.kind === "way" && l.way.kind === "agent");
 
 test("R158b (1): the owner's Stop to the paused question sends step_try stopped after the refused one; the journal keeps the refusal and adds no count", async (t) => {
-  const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...OFF] }, pauseWaitMs: 5000 });
+  const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...OFF], confirm: ONLY_ON }, pauseWaitMs: 5000 });
   const run = r.assign([liveStep()]);
   await until("the paused question", () => r.tries().some((x) => x["outcome"] === "refused"));
   assert.equal(await r.mr.steer({ task_id: "t1", text: "Stop", by: "human:owner" } as never), "steered");
@@ -103,7 +105,7 @@ test("R158b (1): the owner's Stop while the step's agent turn is busy sends step
       await io.step({ summary: "Step 1: opening the DATA LIBRARY panel", tools: ["pane_act"] });
       return new Promise<MissionTurnOutcome>((res) => (release = () => res({ stop_reason: "cancelled" })));
     },
-    steps: { look: async () => [...OFF] },
+    steps: { look: async () => [...OFF], confirm: ONLY_ON },
   });
   void r.assign([liveStep()]);
   await until("the agent's turn", () => r.turns.length === 1);
@@ -128,7 +130,7 @@ test("R158b (1): a Stop before any step began sends no step_try (nothing was tri
 });
 
 test("R158b (1): a paused question nobody answers ends the task blocked and sends step_try blocked after the refused one; the journal counts one refusal", async (t) => {
-  const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...OFF] }, pauseWaitMs: 30 });
+  const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...OFF], confirm: ONLY_ON }, pauseWaitMs: 30 });
   await r.assign([liveStep()]);
   await r.runner.idle();
   assert.equal(r.blocked()?.["block_reason"], "step_unconfirmed");

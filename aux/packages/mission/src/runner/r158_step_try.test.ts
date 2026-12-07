@@ -52,6 +52,9 @@ function rig(o: { agent: (req: MissionTurnRequest, io: TurnIO, n: number) => Pro
 const SAID = "I switched the Live Flights layer: the data layers panel shows Live Flights: FALLBACK with 69 aircraft. Step done: yes";
 const PAGE = ['page "God\'s Eye View"', 'heading "Data layers"', ...LIVE_PAGE_69];
 const LEARNED = [{ want: LIVE.done_when, shows: LIVE_PAGE_76 }];
+// R159: a FALLBACK page with a count is accepted on the agent's word (r159_fast_lenient_check.test.ts); the refusal tests below put the node's own
+// smarter check in front (StepPort.confirm is final), the way aux-node's journal tests do: only "Live Flights: ON" counts for it
+const ONLY_ON: StepPort["confirm"] = async (_step, p) => p.some((l) => /Live Flights: ON/.test(l));
 const liveStep = (extra: Record<string, unknown> = {}) => ({ instruction: LIVE.instruction, goal: LIVE.goal, done_when: LIVE.done_when, kind: "once", way_hint: "agent", ...extra });
 
 async function until(what: string, ok: () => boolean, ms = 3000): Promise<void> {
@@ -109,7 +112,7 @@ test("R158 (3): a step with the learned state is confirmed when the page shows '
 });
 
 test("R158 (3): without the learned state the same page is refused; the paused question carries step_try refused with the page lines", async () => {
-  const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...PAGE] } });
+  const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...PAGE], confirm: ONLY_ON } });
   await r.assign([liveStep()]);
   await r.runner.idle();
   assert.ok(!r.lines().some((l) => /^Step 1 of 1 confirmed/.test(l)), r.lines().join("\n"));
@@ -140,7 +143,7 @@ test("R158 (3): without the learned state the same page is refused; the paused q
 });
 
 test("R158 (3): the owner's Skip sends step_try skipped; recorded with the refusal, the next run's check accepts FALLBACK as on", async (t) => {
-  const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...PAGE] }, pauseWaitMs: 5000 });
+  const r = rig({ agent: async () => ({ stop_reason: "end", text: SAID }), steps: { look: async () => [...PAGE], confirm: ONLY_ON }, pauseWaitMs: 5000 });
   const run = r.assign([liveStep()]);
   await until("the paused question", () => r.tries().some((x) => x["outcome"] === "refused"));
   assert.equal(await r.mr.steer({ task_id: "t1", text: "Skip", by: "human:owner" } as never), "steered");

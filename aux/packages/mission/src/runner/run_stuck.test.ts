@@ -1,4 +1,7 @@
 // D109b (builds on R112d, see steps.test.ts): a stuck mission step tries the advisers' way once by itself before asking the owner.
+// R159: a try that says "Step done: yes" on a page that shows the step's place (or does not show it failed) is accepted at once as "confirmed
+// (agent, lenient)" (r159_fast_lenient_check.test.ts): no extra try to verify it. The tests below use a "Step done: no" first try, or a page that
+// shows an explicit failure, for the paths that still need the extra try and the doubt pass.
 // An unconfirmed once step gets exactly ONE more agent turn (what was tried, what the page shows, what the earlier try said, the
 // posted advice, "DIFFERENT way"). Still unconfirmed, it passes "with doubt" only when that try says "Step done: yes" AND the page
 // shows the step's place; otherwise the same one question. Steps that save/send/delete/buy/purchase/upload get neither.
@@ -317,7 +320,7 @@ test("the owner's Retry gets what was tried, the page and freshly fetched advice
   await ended(r);
 });
 
-test("after the extra try, 'Step done: yes' on a page that shows the step's place goes on with doubt, with no question", async () => {
+test("R159: 'Step done: yes' on a page that shows the step's place is accepted at the first try (agent, lenient): no extra try, no question", async () => {
   const r = rig({
     page: [...cardPlace],
     agent: (req, page) => {
@@ -328,19 +331,31 @@ test("after the extra try, 'Step done: yes' on a page that shows the step's plac
   assert.equal(confirmDoneWhen(cardStep.done_when, cardPlace).confirmed, false, "the check itself does not confirm this page");
   await r.assign({ instruction: "do the steps", steps_meta: [cardStep, liveStep] });
   await ended(r);
-  assert.equal(r.turns.length, 3, "a first try that says yes still gets the extra try; then step 2");
+  assert.equal(r.turns.length, 2, "step 1 once, then step 2: no extra try to verify");
   assert.equal(questions(r).length, 0);
-  assert.ok(progress(r).some((t) => /Step 1 of 2 confirmed with doubt: /.test(t)), progress(r).join(" | "));
+  assert.equal(retried(r).length, 0);
+  assert.ok(progress(r).some((t) => /Step 1 of 2 confirmed \(agent, lenient\): /.test(t)), progress(r).join(" | "));
   assert.ok(r.sent.some((s) => s.kind === "task.result"));
   const [first, second] = resultOf(r).step_results;
   assert.equal(first!["confirmed"], true);
-  assert.equal(first!["doubt"], true);
-  assert.match(String(first!["evidence"]), /^with doubt: /);
+  assert.equal(first!["lenient"], true);
   assert.equal(second!["confirmed"], true);
-  assert.notEqual(second!["doubt"], true);
+  assert.notEqual(second!["lenient"], true);
 });
 
-test("an owner Retry that says 'Step done: yes' on the step's place also passes with doubt", async () => {
+test("a first try that says 'Step done: no' still gets the one extra try; the extra try's 'yes' on the step's place is accepted (lenient)", async () => {
+  const r = rig({ page: [...cardPlace], agent: (_req, _page, n) => (n === 1 ? NO : YES) });
+  await r.assign({ instruction: "do the steps", steps_meta: [cardStep] });
+  await ended(r);
+  assert.equal(r.turns.length, 2);
+  assert.equal(retried(r).length, 1);
+  assert.equal(questions(r).length, 0);
+  const [s] = resultOf(r).step_results;
+  assert.equal(s!["confirmed"], true);
+  assert.equal(s!["lenient"], true);
+});
+
+test("an owner Retry that says 'Step done: yes' on the step's place passes on the agent's word (lenient)", async () => {
   const r = rig({ page: [...cardPlace], agent: (_req, _page, n) => (n < 3 ? NO : YES) });
   await r.assign({ instruction: "do the steps", steps_meta: [cardStep] });
   await until(() => questions(r).length === 1, "the owner's question");
@@ -351,24 +366,23 @@ test("an owner Retry that says 'Step done: yes' on the step's place also passes 
   assert.equal(questions(r).length, 1);
   const [s] = resultOf(r).step_results;
   assert.equal(s!["confirmed"], true);
-  assert.equal(s!["doubt"], true);
-  assert.match(String(s!["evidence"]), /^with doubt: /);
+  assert.equal(s!["lenient"], true);
 });
 
-test("matching coordinates count as the step's place for a doubt pass", async () => {
+test("matching coordinates count as the step's place: accepted at the first try (lenient)", async () => {
   const done_when = 'the "Terminal 3" card shows at lat 1.36, lon 103.99';
   const page = ['status "lat 1.36, lon 103.99"'];
   assert.equal(confirmDoneWhen(done_when, page).confirmed, false);
   const r = rig({ page, agent: () => YES });
   await r.assign({ instruction: "do the steps", steps_meta: [{ ...cardStep, done_when }] });
   await ended(r);
-  assert.equal(r.turns.length, 2);
+  assert.equal(r.turns.length, 1);
   assert.equal(questions(r).length, 0);
-  assert.equal(resultOf(r).step_results[0]!["doubt"], true);
+  assert.equal(resultOf(r).step_results[0]!["lenient"], true);
 });
 
 const noDoubt: Array<{ name: string; done_when: string; page: string[]; says: (n: number) => string }> = [
-  { name: "the extra try gives no 'Step done: yes' line (only the first try did)", done_when: cardStep.done_when, page: cardPlace, says: (n) => (n === 1 ? YES : "Looks done to me.") },
+  { name: "the extra try gives no 'Step done: yes' line", done_when: cardStep.done_when, page: cardPlace, says: (n) => (n === 1 ? NO : "Looks done to me.") },
   { name: "the extra try says 'Step done: no'", done_when: cardStep.done_when, page: cardPlace, says: () => NO },
   { name: "the page shows another place", done_when: cardStep.done_when, page: ['heading "Haneda Airport"', 'tab "Arrivals"'], says: () => YES },
   { name: "the page shows only a minority of what was asked", done_when: cardStep.done_when, page: ['heading "Changi Airport"', 'tab "Arrivals"'], says: () => YES },
@@ -411,7 +425,7 @@ for (const word of ["stop", "Stop."]) {
       page: [...cardPlace],
       agent: () => YES,
       onSend: async (s, self) => {
-        if (said || !/confirmed with doubt/.test(String(s.payload["text"] ?? ""))) return;
+        if (said || !/confirmed \(agent, lenient\)/.test(String(s.payload["text"] ?? ""))) return;
         said = true;
         await self.say(word);
       },
@@ -422,7 +436,7 @@ for (const word of ["stop", "Stop."]) {
     const blocked = r.sent.find((s) => s.kind === "task.blocked");
     assert.ok(blocked, "the task ends blocked");
     assert.equal(blocked!.payload["block_reason"], "owner_stopped");
-    assert.equal(r.turns.length, 2, "step 2 did not run");
+    assert.equal(r.turns.length, 1, "step 2 did not run");
     assert.ok(!r.sent.some((s) => s.kind === "task.result"));
   });
 }
@@ -443,7 +457,7 @@ test("'stop' sent while the step after a doubt pass is running ends the task bef
   const blocked = r.sent.find((s) => s.kind === "task.blocked");
   assert.ok(blocked, "the task ends blocked");
   assert.equal(blocked!.payload["block_reason"], "owner_stopped");
-  assert.equal(r.turns.length, 3, "step 3 did not run");
+  assert.equal(r.turns.length, 2, "step 3 did not run");
   assert.ok(!r.turns.some((t) => /Open the weather panel/.test(t.text)));
 });
 
@@ -456,16 +470,16 @@ test("after a doubt pass, a longer message that only mentions stop does not end 
       return YES;
     },
     onSend: async (s, self) => {
-      if (said || !/confirmed with doubt/.test(String(s.payload["text"] ?? ""))) return;
+      if (said || !/confirmed \(agent, lenient\)/.test(String(s.payload["text"] ?? ""))) return;
       said = true;
       await self.say("do not stop the live feed once it is on");
     },
   });
   await r.assign({ instruction: "do the steps", steps_meta: [cardStep, liveStep] });
   await ended(r);
-  assert.ok(said, "the step passed with doubt");
+  assert.ok(said, "the step passed on the agent's word");
   assert.ok(r.sent.some((s) => s.kind === "task.result"));
-  assert.equal(r.turns.length, 3);
+  assert.equal(r.turns.length, 2);
 });
 
 // Steps that change or spend something: one agent turn, then the question. The word sits in the instruction or in the goal.
