@@ -116,7 +116,7 @@ test("R159: FALLBACK with no aircraft count anywhere is not accepted (a backup f
 });
 
 const SHOW_STEP = {
-  instruction: "Open the God's Eye View map on Singapore Changi Airport so the airport is in view.",
+  instruction: "Show Singapore Changi Airport on the map with the app's own command.",
   goal: "Singapore Changi Airport is in view on the map",
   done_when: "The map view is centred on Singapore Changi Airport",
   kind: "once",
@@ -271,8 +271,8 @@ test("R159 step_check: places from the plan's command inputs, positions read fro
   const places = [{ name: "Singapore Changi Airport", lat: 1.35, lon: 103.99 }];
   const said = "Step done: yes";
   assert.equal(lenientVerdict({ step, page: ['text "1.35N 103.99E"'], said, readable: true, places }).accept, true);
-  assert.equal(lenientVerdict({ step, page: ['text "1.20N 103.80E"'], said, readable: true, places }).accept, false, "between near and far: neither");
-  assert.equal(lenientVerdict({ step, page: ['text "1.20N 103.80E"'], said, readable: true, places }).failure, undefined);
+  assert.equal(lenientVerdict({ step, page: ['text "1.70N 104.50E"'], said, readable: true, places }).accept, false, "between near and far: neither");
+  assert.equal(lenientVerdict({ step, page: ['text "1.70N 104.50E"'], said, readable: true, places }).failure, undefined);
   assert.match(lenientVerdict({ step, page: ['text "35.55N 139.78E"'], said, readable: true, places }).failure ?? "", /another place/);
 });
 
