@@ -16,7 +16,9 @@ const CARD: AbilitySkill[] = [
   // the tool's area is an object: the card says so by its dotted inputs (and its example is the JSON the skill was made with)
   { name: "Aircraft in area", inputs: ["area"], goal: "Lists the aircraft inside an area (command)", status: "working", examples: { area: '{"lat":1.3644,"lon":103.9915,"radius_km":30}' }, command: { tool: "aircraft_in_area", inputs: ["area.lat", "area.lon", "area.radius_km"], reads_only: true, answers: ["id", "callsign", "lat", "lon"] } },
   // a number input, and a text input whose example only looks like a number
-  { name: "Recent aircraft", inputs: ["limit", "callsign"], goal: "Lists the latest aircraft seen (command)", status: "working", examples: { limit: "5", callsign: "7" }, command: { tool: "recent_aircraft", inputs: ["limit", "callsign"], reads_only: true, answers: ["id"] } },
+  { name: "Recent aircraft", inputs: ["limit", "callsign"], goal: "Lists the latest aircraft seen (command)", status: "working", examples: { limit: "5", callsign: "7" }, command: { tool: "recent_aircraft", inputs: ["limit", "callsign"], reads_only: true, answers: ["id"], numbers: ["limit"] } },
+  // a command whose learned argument was the TEXT "321" (a flight number): its example is digits only, the argument is not a number
+  { name: "Flight by number", inputs: ["flight"], goal: "Shows one flight (command)", status: "working", examples: { flight: "321" }, command: { tool: "flight_by_number", inputs: ["flight"], reads_only: true, answers: ["id"] } },
 ];
 
 function missions(): MissionsPort & { planned: Array<Record<string, unknown>>; said: string[] } {
@@ -106,6 +108,20 @@ test("a number input given text is refused; numbers, @fields and text inputs tha
   assert.ok(run({ limit: "2.5" }).ok);
   assert.ok(run({ limit: "@count" }).ok);
   assert.ok(run({ limit: "5", callsign: "SIA318" }).ok, "callsign's example is a number but it is text");
+});
+
+test("a command's text input is never a number, whatever its example looks like; a learned number argument still is", async () => {
+  const ctx = await ctxOf();
+  const run = (skill: string, inputs: Record<string, string>) => parsePlanReply(reply(stepWith(skill, inputs)), ctx);
+  // the learned argument was the string "321": SQ321 is sent as text by the runner, so the plan check lets it through
+  const flight = run("command:Flight by number", { flight: "SQ321" });
+  assert.ok(flight.ok, flight.ok ? "" : flight.error);
+  assert.ok(run("command:Flight by number", { flight: "321" }).ok);
+  // the learned argument was the number 5: text is refused
+  assert.deepEqual(run("command:Recent aircraft", { limit: "many" }), { ok: false, error: 'step 1 gives limit "many" but the skill "Recent aircraft" needs limit as a number' });
+  // the prompt calls only the learned number a number
+  const prompt = planningPrompt(ctx);
+  assert.match(prompt, /command "Flight by number" .*inputs=\[flight \(e\.g\. "321"\)\]/);
 });
 
 test("a missing input with no saved default is still sent back as an empty input", async () => {

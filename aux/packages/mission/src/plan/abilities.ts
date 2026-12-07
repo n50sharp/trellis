@@ -41,7 +41,8 @@ function commandField(c: AppCommand | undefined): { command?: AppCommand } {
   const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 30) : []);
   if (!c || typeof c.tool !== "string") return {};
   const answers = list(c.answers);
-  return { command: { tool: c.tool, inputs: list(c.inputs), reads_only: c.reads_only === true, ...(answers.length ? { answers } : {}) } };
+  const numbers = list(c.numbers);
+  return { command: { tool: c.tool, inputs: list(c.inputs), reads_only: c.reads_only === true, ...(answers.length ? { answers } : {}), ...(numbers.length ? { numbers } : {}) } };
 }
 
 /** R140: the example values of a skill card, kept only when shaped right (text, short, at most 12). */

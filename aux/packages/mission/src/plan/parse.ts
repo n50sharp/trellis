@@ -104,6 +104,8 @@ export interface AppCommand {
   inputs: string[];
   /** False when it changes something, so it asks the owner first. */
   reads_only: boolean;
+  /** Top-level inputs whose learned argument was a number (the tool takes a number there); absent: not said (an older machine), none checked. */
+  numbers?: string[];
   /** Field names its answer had. */
   answers?: string[];
 }

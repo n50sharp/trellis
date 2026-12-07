@@ -132,9 +132,9 @@ function inputShape(k: AppSkill, name: string): InputShape | undefined {
     const fields = [...ex.matchAll(/"([^"]+)"\s*:/g)].map((m) => m[1]!);
     return fields.length > 0 ? { kind: "object", fields } : undefined;
   }
-  // a number only where the app's tool declared one (the example of a skill learned by watching is what the owner typed: "321" may be text);
-  // a JSON number has no leading zero ("018956" is a postcode)
-  return k.command && /^-?(0|[1-9]\d*)(\.\d+)?$/.test(ex) && !IDENTITY_INPUT.test(name) ? { kind: "number" } : undefined;
+  // a number only where the app's tool took a number as the learned argument (command.numbers): a digits-only example says nothing, it is
+  // what the owner typed or what the exploring sent ("321" for the flight SQ321 is text)
+  return k.command?.numbers?.includes(name) && !IDENTITY_INPUT.test(name) ? { kind: "number" } : undefined;
 }
 
 /** The input names a skill declares (a command's dotted inputs as their first part). */

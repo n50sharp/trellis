@@ -12,7 +12,7 @@ const CARD: AbilitySkill[] = [
   { name: "Aircraft in area", inputs: ["area"], goal: "Lists the aircraft inside an area (command)", status: "working", examples: { area: '{"lat":1.3644,"lon":103.9915,"radius_km":30}' }, command: { tool: "aircraft_in_area", inputs: ["area.lat", "area.lon", "area.radius_km"], reads_only: true, answers: ["id", "callsign", "lat", "lon"] } },
   // a command whose text input had a digits-only example, and one whose number input did
   { name: "Find a postcode area", inputs: ["postcode"], goal: "Lists the aircraft over a postcode (command)", status: "working", examples: { postcode: "018956" }, command: { tool: "over_postcode", inputs: ["postcode"], reads_only: true, answers: ["id"] } },
-  { name: "Recent aircraft", inputs: ["limit"], goal: "Lists the latest aircraft seen (command)", status: "working", examples: { limit: "5" }, command: { tool: "recent_aircraft", inputs: ["limit"], reads_only: true, answers: ["id"] } },
+  { name: "Recent aircraft", inputs: ["limit"], goal: "Lists the latest aircraft seen (command)", status: "working", examples: { limit: "5" }, command: { tool: "recent_aircraft", inputs: ["limit"], reads_only: true, answers: ["id"], numbers: ["limit"] } },
   // learned by WATCHING (no command, no tool schema): the owner typed a flight number "321" into the search box
   { name: "Search a flight", inputs: ["flight"], goal: "The map shows the flight searched for", status: "working", way: "clicks", examples: { flight: "321" } },
   { name: "Find a postcode", inputs: ["postcode"], goal: "The map shows the postcode searched for", status: "working", way: "clicks", examples: { postcode: "018956" } },
@@ -47,7 +47,7 @@ test("MAJOR 1: area given as a raw JSON object is kept as JSON text, reaches the
   assert.equal(parsePlanReply(reply({ ...step("Search a flight", { flight: [1, 2] }), instruction: "Search the flight SQ321" }), ctx).ok, false);
 });
 
-test("MAJOR 1b: a planner that answers with a raw-object area gets a plan on the first turn (no 'empty' repair)", async () => {
+test("MAJOR 1b: a planner that answers with a raw-object area gets a plan with no 'empty' repair", async () => {
   const m = missions();
   const prompts: string[] = [];
   const out = await planMission({ ...deps(m), runTurn: async (r: { prompt: string }) => (prompts.push(r.prompt), { text: reply(step("command:Aircraft in area", { area: AREA })) }) } as never, "m-1");

@@ -78,6 +78,7 @@ async function setup() {
   const save = (name: string, tool: ToolWay) => w.service.cut(s.id, name, { objective: name, tool });
   await save("List orders", way("list_orders", { filter: { state: "open", limit: 5 } }, "read", ["id", "total"]));
   await save("Order track", way("track", {}, "read"));
+  await save("Recent flights", way("recent_flights", { limit: 5, flight: "321" }, "read", ["id"]));
   await save("Clear cache", way("clear_cache", { all: true }, "change", ["done"]));
   const broken = await save("Broken read", way("broken", {}, "read", ["id"]));
   const o = await w.service.start({ name: "Other", pane_id: "p2" });
@@ -99,7 +100,10 @@ test("D109c: the skill card says each command's tool, inputs, whether it only re
     assert.equal((await t.w.service.verify(t.brokenId, "p1")).status, "not_working");
     const card = await nodeLearnSkillCard(APP);
     const by = Object.fromEntries(card.map((c) => [c.name, c]));
-    assert.deepEqual(Object.keys(by).sort(), ["Broken read", "Clear cache", "List orders", "Order track"]);
+    assert.deepEqual(Object.keys(by).sort(), ["Broken read", "Clear cache", "List orders", "Order track", "Recent flights"]);
+    // v1.0.12: the card says which arguments the tool took as numbers (the learned number 5), not the text "321"
+    assert.deepEqual(by["Recent flights"]!.command, { tool: "recent_flights", inputs: ["limit", "flight"], reads_only: true, answers: ["id"], numbers: ["limit"] });
+    assert.equal(by["List orders"]!.command!.numbers, undefined, "a number inside an object argument is not a top-level input");
     assert.deepEqual(by["List orders"]!.command, { tool: "list_orders", inputs: ["filter.state", "filter.limit"], reads_only: true, answers: ["id", "total"] });
     // R141: only this machine's own test run makes a skill working (the new-skill test run does it right away), not a read seen while exploring
     assert.equal(by["List orders"]!.status, "untested", "an untested read the app answered while explored is still untested");
