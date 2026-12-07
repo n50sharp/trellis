@@ -566,6 +566,12 @@ export class PaneDriver {
     return this.runSingle(request, options);
   }
 
+  /** R154: the page node a ref is bound to (for a hit test that must know the target by its node, not its text); undefined when the ref is unknown or stale. */
+  backendNodeOf(ref: string): number | undefined {
+    const r = this.refs.resolve(this.getScope(), ref);
+    return r.ok ? r.target.backendDOMNodeId : undefined;
+  }
+
   private async syncState(): Promise<DriverPageState> {
     if (this.getPageStateHook) {
       const patch = await this.getPageStateHook();

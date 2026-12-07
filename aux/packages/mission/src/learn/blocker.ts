@@ -54,19 +54,29 @@ const MAX_CLEAR = 3;
 export async function clearCover(
   port: LearnPanePort,
   paneId: string,
-  at: { x: number; y: number; name: string },
+  at: { x: number; y: number; name: string; ref?: string },
   o: { as: ReplayAs; note?: ExecNote; sleep: (ms: number) => Promise<void>; settle: number },
 ): Promise<ClearResult> {
+  if (!port.covering) return { did: [] };
+  return clearCoverWith(() => port.covering!(paneId, at), port, paneId, o);
+}
+
+/** The same, for any way of asking what covers (the runner asks about the page, not about one target). */
+export async function clearCoverWith(
+  ask: () => Promise<CoverProbe | null>,
+  port: Pick<LearnPanePort, "exec">,
+  paneId: string,
+  o: { as: ReplayAs; note?: ExecNote; sleep: (ms: number) => Promise<void>; settle: number; /** a cover whose words this says true for is left alone (the step works in it) */ mine?: (c: CoverProbe) => boolean },
+): Promise<ClearResult> {
   const did: string[] = [];
-  if (!port.covering) return { did };
   for (let n = 0; n <= MAX_CLEAR; n++) {
     let cover: CoverProbe | null;
     try {
-      cover = await port.covering(paneId, at);
+      cover = await ask();
     } catch {
       return { did }; // the pane could not be asked: the click goes as it did before R154
     }
-    if (!cover) return { did };
+    if (!cover || o.mine?.(cover)) return { did };
     const safe = safeControls(cover);
     if ("why" in safe) return { did, stuck: { cover, why: safe.why } };
     if (n === MAX_CLEAR) return { did, stuck: { cover, why: `it was still there after ${MAX_CLEAR} presses` } };

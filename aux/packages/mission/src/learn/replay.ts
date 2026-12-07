@@ -411,7 +411,7 @@ export async function replaySkill(
     const label = t.name.trim() || step.kind;
     let res: Awaited<ReturnType<typeof clearCover>>;
     try {
-      res = await clearCover(port, paneId, { x: c.x, y: c.y, name: t.name }, { as: o.as, note: { skill: skill.id, title: skill.title, step: i, steps: steps.length }, sleep, settle });
+      res = await clearCover(port, paneId, { x: c.x, y: c.y, name: t.name, ...(found.ref ? { ref: found.ref.ref } : {}) }, { as: o.as, note: { skill: skill.id, title: skill.title, step: i, steps: steps.length }, sleep, settle });
     } catch (e) {
       return fail(i, step, "", `The pane is gone: ${(e as Error).message}`);
     }
@@ -518,7 +518,7 @@ export async function replaySkill(
       const at = pointOf(found);
       let cov: Awaited<ReturnType<NonNullable<LearnPanePort["covering"]>>> = null;
       try {
-        cov = at ? await port.covering!(paneId, { ...at, name: t!.name }) : null;
+        cov = at ? await port.covering!(paneId, { ...at, name: t!.name, ...(found.ref ? { ref: found.ref.ref } : {}) }) : null;
       } catch {
         cov = null;
       }

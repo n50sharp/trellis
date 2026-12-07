@@ -283,7 +283,9 @@ export interface LearnPanePort {
    * R154: the pane's hit test at a click target's point (viewport px): what covers the element named `name` there, or null when the target is
    * the element on top (or nothing is known). A port that cannot hit-test leaves this out and no cover is ever assumed.
    */
-  covering?(paneId: string, at: { x: number; y: number; name: string }): Promise<CoverProbe | null>;
+  covering?(paneId: string, at: { x: number; y: number; name: string; /** the snapshot ref of the target: the pane finds the target's node by it (never by its text) */ ref?: string }): Promise<CoverProbe | null>;
+  /** R154: the dialog in the middle of the page, when there is one (no target: for a page step the agent is about to work). */
+  pageCover?(paneId: string): Promise<CoverProbe | null>;
 }
 
 /** R154: an overlay (dialog, aria-modal box, fixed layer) that the pane's hit test found on top of a click target. */
