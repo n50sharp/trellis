@@ -117,6 +117,31 @@ export function originOf(u: string): string {
 
 const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
 
+// R151: the test runs of skills on ONE pane go one after another. The pane takes one act at a time (pane.act answers "another pane.act is
+// running on this pane" to a second one), and several callers test skills of the same pane: the chat's pass after exploring, the new-skill
+// trials, the check-up, the arrival test. Run at the same time, they collided and the collision was stored as "not working yet". The queue is
+// per process (not per service: the arrival test stages skills in a service of its own), which is where the pane's controller is too: the
+// main machine (overlord + n-local in one process) and a minion each queue their own panes.
+const paneTurns = new Map<string, Promise<unknown>>();
+async function inPaneTurn<T>(paneId: string, run: () => Promise<T>): Promise<T> {
+  const before = paneTurns.get(paneId) ?? Promise.resolve();
+  const mine = before.catch(() => undefined).then(run);
+  const tail = mine.catch(() => undefined);
+  paneTurns.set(paneId, tail);
+  try {
+    return await mine;
+  } finally {
+    if (paneTurns.get(paneId) === tail) paneTurns.delete(paneId);
+  }
+}
+/** The pane was held by something else (the controller's refusal, in its words or the code's): not a fault of the skill. */
+const PANE_BUSY = /another pane\.act is running|controller_busy/i;
+/** How many times a test run is started again when the pane was busy, and how long it waits between (ms). */
+const BUSY_TRIES = 4;
+const BUSY_WAIT_MS = 1500;
+/** The reason of a test run that never got the pane: the skill stays untested and is tried again later. */
+export const PANE_BUSY_REASON = "the pane was busy with something else, so I could not test it yet";
+
 /** D97: a skill run that handed over to the agent, on one pane: what the agent does next is recorded as the candidate new steps. */
 interface RepairTurn {
   skill: string;
@@ -752,41 +777,59 @@ export class LearnService {
         result = { status: "untested", reason: "the app was not open in that pane, so I could not test it", at };
       } else {
         const port = o.port ?? this.deps.panes;
-        // D102: a check-up run that cannot finish may hand the goal to the agent (D97): a new run on this pane ends an earlier hand-over
-        if (o.handOver) this.repairs.delete(paneId);
-        const timer = o.limitMs !== undefined ? AbortSignal.timeout(Math.max(1, o.limitMs)) : undefined;
-        const signal = o.signal && timer ? AbortSignal.any([o.signal, timer]) : (o.signal ?? timer);
-        try {
-          // fresh start: the skill's own start address, even when the pane is on it already (a panel may be open, a switch already flipped)
-          if (s.data.start_url && !o.stay && !s.data.steps.some((x) => x.kind === "navigate")) {
-            const r = await port.exec(paneId, { kind: "navigate", url: s.data.start_url }, "agent", { skill: s.info.id, title: s.info.title, step: -1, steps: s.data.steps.length });
-            if (!r.ok) throw new Error(`could not open the start page: ${r.error}`);
-            await (this.deps.sleep ?? ((ms: number) => new Promise<void>((r2) => setTimeout(r2, ms))))(this.deps.settleMs ?? 250);
-            // D108g: and the page is ready before the first step: an app still starting shows its buttons but does not act on a click yet
-            const look = async () => (await port.view(paneId, { refs: true })) as unknown as ExploreView;
-            const ready = pageReady({ surface: { look, act: async () => ({ ok: true }), save: async () => "" }, now: () => this.now().getTime(), ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}), ...(this.deps.settleMs === 0 ? { readyGapMs: 0 } : {}) });
-            const shown = await ready().catch(() => undefined);
-            // a fresh copy of the app may show its first-visit card over everything: Escape puts it away, as it had been while exploring
-            if (shown?.refs.some((x) => isPopupDismiss(x.name))) {
-              await port.exec(paneId, { kind: "key", key: "Escape" }, "agent", { skill: s.info.id, title: s.info.title, step: -1, steps: s.data.steps.length });
-              await ready().catch(() => undefined);
+        const nap = this.deps.sleep ?? ((ms: number) => new Promise<void>((r2) => setTimeout(r2, ms)));
+        // R151: one test run at a time on a pane; the time limit starts when this run's turn does, not while it waits for the one before
+        result = await inPaneTurn(paneId, async () => {
+          const t0 = this.now().getTime();
+          for (let n = 1; ; n++) {
+            const left = o.limitMs === undefined ? undefined : o.limitMs - (this.now().getTime() - t0);
+            // a busy pane that did not free up in time stays busy: never "the time was up" for a run that was refused
+            if (n > 1 && left !== undefined && left <= 0) return { status: "untested", reason: PANE_BUSY_REASON, at };
+            let out: SkillTest;
+            // D102: a check-up run that cannot finish may hand the goal to the agent (D97): a new run on this pane ends an earlier hand-over
+            if (o.handOver) this.repairs.delete(paneId);
+            const timer = left !== undefined ? AbortSignal.timeout(Math.max(1, left)) : undefined;
+            const signal = o.signal && timer ? AbortSignal.any([o.signal, timer]) : (o.signal ?? timer);
+            try {
+              // fresh start: the skill's own start address, even when the pane is on it already (a panel may be open, a switch already flipped)
+              if (s.data.start_url && !o.stay && !s.data.steps.some((x) => x.kind === "navigate")) {
+                const r = await port.exec(paneId, { kind: "navigate", url: s.data.start_url }, "agent", { skill: s.info.id, title: s.info.title, step: -1, steps: s.data.steps.length });
+                if (!r.ok) throw new Error(`could not open the start page: ${r.error}`);
+                await nap(this.deps.settleMs ?? 250);
+                // D108g: and the page is ready before the first step: an app still starting shows its buttons but does not act on a click yet
+                const look = async () => (await port.view(paneId, { refs: true })) as unknown as ExploreView;
+                const ready = pageReady({ surface: { look, act: async () => ({ ok: true }), save: async () => "" }, now: () => this.now().getTime(), ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}), ...(this.deps.settleMs === 0 ? { readyGapMs: 0 } : {}) });
+                const shown = await ready().catch(() => undefined);
+                // a fresh copy of the app may show its first-visit card over everything: Escape puts it away, as it had been while exploring
+                if (shown?.refs.some((x) => isPopupDismiss(x.name))) {
+                  await port.exec(paneId, { kind: "key", key: "Escape" }, "agent", { skill: s.info.id, title: s.info.title, step: -1, steps: s.data.steps.length });
+                  await ready().catch(() => undefined);
+                }
+              }
+              const res = await replaySkill(port, paneId, { id: s.info.id, title: s.info.title, data: s.data }, {
+                as: "agent",
+                ...(this.deps.settleMs !== undefined ? { settleMs: this.deps.settleMs } : {}),
+                ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+                ...(signal ? { signal } : {}),
+                ...(s.data.tool ? (() => { const t = this.toolsFor(s.info.app.origin, paneId, { id: s.info.id, title: s.info.title, app: s.info.app.name }, false); return t ? { tools: t } : {}; })() : {}),
+              });
+              out = outcomeOfReplay(res, s.data, at);
+              // R151: the time was used up before the first step could run: that says nothing about the skill (it is not "not working yet")
+              if (res.status === "failed" && res.steps.length === 0 && timer?.aborted && !o.signal?.aborted && /^Stopped before step 1$/.test(res.message)) out = { status: "untested", reason: "the time was up before the test could start", at };
+              // D102: the agent finishes what the check-up run could not (D97 rules: only a skill with an end state to confirm; nothing that saves, sends or deletes)
+              if (o.handOver && res.status === "needs_agent" && res.failed_step && goalStepIndex(s.data.steps) >= 0) await this.armRepair(paneId, s.info, res.failed_step.index);
+            } catch (e) {
+              out = { status: "not_working", reason: `the test run stopped: ${(e as Error).message}`.slice(0, 300), at };
             }
+            // the pane was held by something else (a repair, an act of the owner's agent): not the skill's fault; wait and run it again
+            if (out.status !== "not_working" || !PANE_BUSY.test(out.reason ?? "")) return out;
+            if (n >= BUSY_TRIES || o.signal?.aborted) return { status: "untested", reason: PANE_BUSY_REASON, at };
+            await nap(BUSY_WAIT_MS);
           }
-          const res = await replaySkill(port, paneId, { id: s.info.id, title: s.info.title, data: s.data }, {
-            as: "agent",
-            ...(this.deps.settleMs !== undefined ? { settleMs: this.deps.settleMs } : {}),
-            ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
-            ...(signal ? { signal } : {}),
-            ...(s.data.tool ? (() => { const t = this.toolsFor(s.info.app.origin, paneId, { id: s.info.id, title: s.info.title, app: s.info.app.name }, false); return t ? { tools: t } : {}; })() : {}),
-          });
-          result = outcomeOfReplay(res, s.data, at);
-          // D102: the agent finishes what the check-up run could not (D97 rules: only a skill with an end state to confirm; nothing that saves, sends or deletes)
-          if (o.handOver && res.status === "needs_agent" && res.failed_step && goalStepIndex(s.data.steps) >= 0) await this.armRepair(paneId, s.info, res.failed_step.index);
-        } catch (e) {
-          result = { status: "not_working", reason: `the test run stopped: ${(e as Error).message}`.slice(0, 300), at };
-        }
+        });
       }
     }
+
     try {
       for (const p of testPatches(s.data, result)) await this.deps.store.patch(id, p.from, p.to);
     } catch {
