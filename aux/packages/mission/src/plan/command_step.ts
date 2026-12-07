@@ -143,7 +143,12 @@ export interface CommandArgs {
   fallback?: Obj;
   /** Identifiers nothing gave a value for: the call is not made. */
   missing: string[];
+  /** R179: arguments the command does not take, left out of the call (dotted: \"area.lat2\"). */
+  dropped?: string[];
 }
+
+/** R179: the place words an object argument may carry even when the command was learned with only some of them (a place by name or numbers). */
+const PLACE_KEYS = ["place", "bbox", "lat", "lon", "radius_km"];
 
 export function commandArgs(learned: Obj, inputs: Record<string, string>, mem: ToolMemory): CommandArgs {
   const missing: string[] = [];
@@ -191,6 +196,29 @@ export function commandArgs(learned: Obj, inputs: Record<string, string>, mem: T
     const old = learned[k];
     args[k] = isObj(v) && isObj(old) && !LOCATORS.some((l) => l in v) ? { ...old, ...v } : v;
   }
+  // R179: an argument the command does not take (not in the shape it was learned with, the inputs app_op lists) is dropped and named, never
+  // sent: the app refused the whole call (\"arguments.area has unknown property lat2\"). The place words stay (a place by name or numbers).
+  const dropped: string[] = [];
+  if (Object.keys(learned).length > 0) {
+    for (const [k, v] of Object.entries(args)) {
+      if (!(k in learned)) {
+        // an id the plan names the thing by (icao24 for a command learned with callsign) is how it says which one: kept
+        if (!PLACE_KEYS.includes(k) && !identity(k)) {
+          dropped.push(k);
+          delete args[k];
+        }
+        continue;
+      }
+      const shape = learned[k];
+      if (!isObj(v) || !isObj(shape) || Object.keys(shape).length === 0) continue;
+      const kept: Obj = {};
+      for (const [sk, sv] of Object.entries(v)) {
+        if (sk in shape || PLACE_KEYS.includes(sk) || identity(sk)) kept[sk] = sv;
+        else dropped.push(`${k}.${sk}`);
+      }
+      args[k] = kept;
+    }
+  }
   // a place by name and by numbers: the name first, the numbers when the app cannot use the name
   let fallback: Obj | undefined;
   const split = (o: Obj): { byName: Obj; byNumbers: Obj } | undefined => {
@@ -199,15 +227,16 @@ export function commandArgs(learned: Obj, inputs: Record<string, string>, mem: T
     const { place: _place, bbox: _bbox, ...rest } = byName;
     return { byName, byNumbers: { ...rest, lat, lon, radius_km: radius_km ?? PLACE_RADIUS_KM } };
   };
+  const gone = dropped.length > 0 ? { dropped } : {};
   const top = split(args);
-  if (top) return { args: top.byName, fallback: top.byNumbers, missing: [...new Set(missing)] };
+  if (top) return { args: top.byName, fallback: top.byNumbers, missing: [...new Set(missing)], ...gone };
   for (const [k, v] of Object.entries(args)) {
     const s = isObj(v) ? split(v) : undefined;
     if (!s) continue;
     fallback = { ...args, [k]: s.byNumbers };
     args[k] = s.byName;
   }
-  return { args, ...(fallback ? { fallback } : {}), missing: [...new Set(missing)] };
+  return { args, ...(fallback ? { fallback } : {}), missing: [...new Set(missing)], ...gone };
 }
 
 // ---- reading an answer -------------------------------------------------------------------------------------------------------------
@@ -489,6 +518,39 @@ export function viewAddress(data: unknown, text: string, origin: string | undefi
   return undefined;
 }
 
+/**
+ * R179: the address that changes ONLY the view of the app already open at `current`: on the same page (origin, path and query) the new
+ * link's hash settings are laid over the current ones and every setting the link does not name is kept (God's Eye View keeps its layers in
+ * the hash, \"&l=f&lo=f.e.1_k.o.n\"; the show link \"#v=2&lat=..&lon=..\" has none, and opening it as given switched Live Flights off). The
+ * result differs from `current` only in its hash, so opening it is a same-document move (no reload). Another page, or a hash that is not
+ * key=value settings: `next` as it is.
+ */
+export function viewOnlyAddress(current: string | undefined, next: string): string {
+  let cur: URL;
+  let nxt: URL;
+  try {
+    cur = new URL(current ?? "");
+    nxt = new URL(next);
+  } catch {
+    return next;
+  }
+  if (cur.origin !== nxt.origin || cur.pathname !== nxt.pathname || (nxt.search && nxt.search !== cur.search)) return next;
+  const settings = (h: string): Array<[string, string]> | undefined => {
+    const body = h.replace(/^#/, "");
+    if (!body) return [];
+    const parts = body.split("&");
+    if (!parts.every((p) => /^[^=&]+=[^&]*$/.test(p))) return undefined;
+    return parts.map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)]);
+  };
+  const was = settings(cur.hash);
+  const want = settings(nxt.hash);
+  if (!want || want.length === 0) return next;
+  const keys = new Set(want.map(([k]) => k));
+  const kept = (was ?? []).filter(([k]) => !keys.has(k));
+  const hash = [...want, ...kept].map(([k, v]) => `${k}=${v}`).join("&");
+  return `${cur.origin}${cur.pathname}${cur.search}#${hash}`;
+}
+
 /** v1.0.11: where an answer's data came from and when, when it says so ("source OpenSky, at 08:56:12Z"); words only from the answer. */
 function originNote(data: unknown): string {
   const layers = isObj(data) ? [data, ...(isObj(data["data"]) ? [data["data"] as Obj] : [])] : [];
@@ -550,7 +612,19 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
         const { args, missing } = commandArgs(one.args, inputs, mem);
         if (missing.length === 0) {
           const r = await runToolWay({ ...tool.way, steps: [{ ...one, args }] }, { client: tool.client });
-          if (r.status === "done") return `; shown on the app screen (ran "${tool.title}")`;
+          if (r.status === "done") {
+            // R179: the show command's own answer is a view link (\"Show in gods eye view\" hands back http://<app>/#v=2&lat=..): it is opened in the
+            // pane, or the map never moves (R178 fixed this for the agent's call; the runner's way only ran the command)
+            const link = ports.show ? viewAddress(r.data, r.text ?? "", tool.client.origin) : undefined;
+            if (link) {
+              try {
+                await ports.show!(pane, link);
+              } catch (err) {
+                return `; could not show it on the app screen ("${tool.title}": ${(err instanceof Error ? err.message : String(err)).slice(0, 60)})`;
+              }
+            }
+            return `; shown on the app screen (ran "${tool.title}")`;
+          }
           return `; could not show it on the app screen ("${tool.title}": ${r.message.slice(0, 60)})`;
         }
       }
@@ -597,7 +671,12 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
       let line = `"${a.title}" answered: ${seen.target ? `${seen.target} ` : ""}${seen.detail}${notes ? ` (${notes})` : ""}`;
       // v1.0.11: open the view the answer links to, so the owner sees it. R165: in every pane, not only an attached tab or a showing step;
       // an answer with no view address is shown with the app's own show command when it has one; otherwise the line says it ran in the background.
-      if (show !== false) line += await showAnswer(pane_id, cmd, a, m.mem);
+      const how = show !== false ? await showAnswer(pane_id, cmd, a, m.mem) : "";
+      line += how;
+      // R179 (owner, 8 Dec 07:25): a pick is done by the app's current data naming it AND its show/select call working; a show that failed
+      // leaves the step not confirmed (the line says why; the pick stays remembered for the follow step)
+      // (`picked` kept without `confirmed`: a map that merely sits over the place is never taken as this step's proof, R175)
+      if (seen.row && /could not show it/.test(how)) return { status: "done", message: line, ...(seen.target ? { picked: seen.target } : {}) };
       // R176: a pick out of a current list is the step's evidence (a canvas-only map shows no text for it)
       return { status: "done", message: line, confirmed: line, ...(seen.row && seen.target ? { picked: seen.target } : {}) };
     },

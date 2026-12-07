@@ -71,7 +71,7 @@ import type { SourceTarget } from "../../mission/src/assist/source_chat.ts";
 import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedPromptLine, seedText, type SeedList } from "../../mission/src/learn/seed.ts";
 import { cdpSeedProbe, cdpToolFetch, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
 import { toolClient, tryTool, type ToolClient, type ToolApproval, type ToolClientOptions, type ToolFetch, type ToolMemory, type ToolTried } from "../../mission/src/learn/tool_way.ts";
-import { commandInputNames, createCommandWay, showCommandName, type CommandTool } from "../../mission/src/plan/command_step.ts";
+import { commandInputNames, createCommandWay, showCommandName, viewOnlyAddress, type CommandTool } from "../../mission/src/plan/command_step.ts";
 import { parseStaleAfterS } from "../../mission/src/runner/fresh.ts";
 import type { AbilitySkill } from "../../mission/src/plan/abilities.ts";
 import { EXPLORE_DEFAULT_MS, FeatureList, noteAct, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
@@ -1346,6 +1346,29 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const ctl: LearnPaneController = o.controller ?? { list: () => [], get: () => undefined };
   const stateDir = o.stateDir;
   const basePanes = learnPanePort(ctl, { ...(o.login ? { login: o.login } : {}) });
+  /**
+   * R179: the address the pane's page is on NOW (the app moves its own hash as the map moves: \"&alt=54545&l=f&lo=..\"; the pane list keeps the
+   * last address Kheira opened). A desktop pane is asked (location.href, at most 1.5 s), else the pane list's or the add-on tab's address.
+   */
+  const liveAddress = async (paneId: string): Promise<string | undefined> => {
+    const p = ctl.get(paneId);
+    if (p) {
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        const r = (await Promise.race([
+          p.page.send("Runtime.evaluate", { expression: "location.href", returnByValue: true }),
+          new Promise<undefined>((done) => (timer = setTimeout(() => done(undefined), 1500))),
+        ])) as { result?: { value?: unknown } } | undefined;
+        if (typeof r?.result?.value === "string" && r.result.value) return r.result.value;
+      } catch {
+        // the pane list's address below
+      } finally {
+        clearTimeout(timer);
+      }
+      return ctl.list().find((x) => x.pane_id === paneId)?.url;
+    }
+    return ext?.list().find((t) => t.pane_id === paneId)?.url;
+  };
   // D104: the page's real title of an add-on tab, kept from the last look (the tab list may still hold the address it had when attached)
   const extPageTitles = new Map<string, string>();
   const panes: LearnPanePort = ext
@@ -3303,7 +3326,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (!app) throw new Error("the pane is closed");
       // only the app's own address: an answer never sends the owner's tab to another site
       if (new URL(url).origin !== new URL(app.origin).origin) throw new Error("that address is not this app's");
-      const r = await panes.exec(paneId, { kind: "navigate", url }, "agent");
+      // R179: only the view changes: on the page already open, the link's view settings are laid over the address the pane is on (its layers
+      // and other settings kept) and only the hash moves, a same-document change; the app is never reloaded and no layer is switched off
+      const r = await panes.exec(paneId, { kind: "navigate", url: viewOnlyAddress(await liveAddress(paneId), url) }, "agent");
       if (!r.ok) throw new Error(r.error);
     },
     async uncover(paneId, stepText) {
@@ -3446,9 +3471,9 @@ export function nodeStepPort(ledger?: AdviceLedger): StepPort {
       const res = await w.service.replay(p.name, p.pane_id, "agent", p.signal, undefined, p.inputs, p.search ? { search: true } : {});
       return { status: res.status, message: res.message, ...(res.confirmed ? { confirmed: res.confirmed } : {}), ...(res.page ? { page: res.page } : {}) };
     },
-    async look(paneId) {
+    async look(paneId, keep) {
       const w = nodeWiring;
-      return w ? w.service.look(paneId) : [];
+      return w ? w.service.look(paneId, keep ?? []) : [];
     },
     // R154: a dialog over the page is closed (close-only controls) before the agent works the step; nothing without a learning service
     async uncover(p) {

@@ -7,7 +7,9 @@
 // Here: the planner's rules for that (said in the prompt) and the checks on its answer (run after it is read, again after the repair turn's
 // kept skills). A skill or command the owner named (an owner change or chat word, R170) is never taken away here. Nothing here names an app.
 
-import { COMMAND_PREFIX, showCommandName } from "./command_step.ts";
+import { COMMAND_PREFIX, PLACE_RADIUS_KM, isIdentityKey, showCommandName } from "./command_step.ts";
+import { knownPlaceIn } from "../runner/known_places.ts";
+import { kindsIn } from "../runner/kinds.ts";
 import { namedByOwner } from "./owner_change.ts";
 import { appFor, type AppSkill, type PlanContext } from "./parse.ts";
 
@@ -19,9 +21,10 @@ export function ownerStyleLines(): string[] {
     '  - Never add a step, or a part of a step, because a skill or a command exists (no "open a panel", "look up its details" or "read its route" unless the objective or the owner asks for it).',
     '  - Do not narrow what the owner asked: "any" means any one; add no conditions the owner did not say (airborne, climbing, lowest, nearest).',
     "  - What the owner watches happens on the app's screen. Show, zoom, put in view, turn on and select steps use the app's visible ways: its search box (type the words, then press Enter in the same step), or its own command that moves the view.",
-    "  - A command that only reads data is never the way to find, pick or select something on its own, nor to show it: it answers in the background, nothing changes on the screen, and its data may be old. Find, pick and select steps are done on the app's screen (look at the live map, click one, read its name from the app's own panel), with no way_hint. A data command may otherwise only read the details or the track of the thing already chosen.",
-    // R176: the fresh command + show-on-screen path (a canvas-only map has no text to read or click, and a machine may have no image model)
-    "  - One exception: when the app has its own show command (one that flies to, shows or centres on a place), a find, pick or select step may name the app's read command that lists the things around the place, with the place's inputs. Use it when the app draws its items only on a map or canvas, with no text on the page to read or click. The runner takes the pick only from current data, shows it on the screen with the show command and posts its name; data that is not current is looked at once more and never used without saying how old it is.",
+    "  - A command that only reads data is never the way to find, pick or select something on its own, nor to show it: alone it answers in the background and nothing changes on the screen. An app with no such read and show commands has its find, pick and select steps done on the app's screen (look at the live map, click one, read its name from the app's own panel), with no way_hint.",
+    // R179 (owner, 8 Dec 07:25: \"For picking use context which will produce the live flights callsign name, just choose one and select or track
+    // that callsign\"); R176 before it: the fresh command + show-on-screen path, now the first way for every find/pick/select step that has it
+    "  - The owner's rule for find, pick and select steps (it comes first): when the app has a read command that lists the live things around a place (their callsigns, names or ids) and its own show command (one that flies to, shows, selects or centres on something), the step names that read command with the place's inputs. The runner chooses one name from current data, shows it on the screen with the show command and posts its name; a later follow or track step names the app's track or info command for that same thing (its id comes from the pick). No clicking on map pixels and no typing into the app's ask box to pick. Data that is not current is looked at once more and never used without saying how old it is. This is also the way when the app draws its items only on a map or canvas.",
     "  - way_hint only when that skill's own goal does exactly this step's goal. A skill that only types or fills a box without submitting never goes on a place, search or show step. A skill whose test did not pass is never named.",
     "  - When unsure, leave way_hint out: the agent sees the app's working skills when it works the step and chooses one itself.",
   ];
@@ -155,9 +158,113 @@ function fixHint<T extends StepLike>(step: T, ctx: PlanContext): T {
   return step;
 }
 
-/** R171: the hint checks alone (after the repair turn's kept skills, which may bring a hint back). */
+/** R171: the hint checks alone (after the repair turn's kept skills, which may bring a hint back), then R179's owner pick rule. */
 export function ownerStyleHints<T extends StepLike>(steps: T[], ctx: PlanContext): T[] {
-  return steps.map((s) => fixHint(s, ctx));
+  return ownerPickWay(
+    steps.map((s) => fixHint(s, ctx)),
+    ctx,
+  );
+}
+
+// ---- R179: the owner's pick rule ---------------------------------------------------------------------------------------------------
+
+/** R175/R179: a watch that follows the thing an earlier step chose ("Follow that same aircraft", "keep tracking it"). */
+const FOLLOWS = /\b(?:that|the|this) same\b|\b(?:follow|track|watch|keep)\w*\s+(?:it|that|this|the (?:chosen|selected|picked|same))\b/i;
+const leafOf = (input: string): string => input.slice(input.lastIndexOf(".") + 1);
+const isLat = (i: string): boolean => /^(?:lat|latitude)$/i.test(leafOf(i));
+const isLon = (i: string): boolean => /^(?:lon|lng|longitude)$/i.test(leafOf(i));
+const isRadius = (i: string): boolean => /^radius(?:_km)?$/i.test(leafOf(i));
+const isPlaceName = (i: string): boolean => /^(?:place|location|where)$/i.test(leafOf(i));
+/** A step with no way of its own (none, "agent" or "direct"): only such a step gets the owner's pick way. */
+const noWay = (h: unknown): boolean => h === undefined || h === null || h === "" || (typeof h === "string" && /^(?:agent|direct)$/i.test(h.trim()));
+
+/** The place the plan is about, with its coordinates: a step's command inputs that carry them, else a well-known place its words name. */
+function planPlace<T extends StepLike>(step: T, steps: T[], ctx: PlanContext): { name: string; lat: number; lon: number } | undefined {
+  for (const s of steps) {
+    const h = s.way_hint;
+    const inputs = h && typeof h === "object" ? ((h as { inputs?: Record<string, unknown> }).inputs ?? {}) : {};
+    const lat = Object.entries(inputs).find(([k]) => isLat(k))?.[1];
+    const lon = Object.entries(inputs).find(([k]) => isLon(k))?.[1];
+    if (lat !== undefined && lon !== undefined && Number.isFinite(Number(lat)) && Number.isFinite(Number(lon))) {
+      const name = Object.entries(inputs).find(([k]) => isPlaceName(k))?.[1];
+      return { name: typeof name === "string" ? name : "", lat: Number(lat), lon: Number(lon) };
+    }
+  }
+  const known = knownPlaceIn(`${step.instruction} ${step.goal ?? ""}`) ?? knownPlaceIn([...steps.map((s) => s.instruction), ctx.mission.objective].join(" "));
+  return known ? { name: known.name, lat: known.lat, lon: known.lon } : undefined;
+}
+
+/** The app's read command that lists the live things of the kind a step picks, around a place (never a show command, never one that needs an id). */
+function listCommandFor(words_: string, skills: AppSkill[]): AppSkill | undefined {
+  const kinds = kindsIn(words_);
+  if (kinds.size === 0) return undefined;
+  return skills.find((k) => {
+    const c = k.command;
+    if (!c?.reads_only || showCommandName(k.name) || c.inputs.some((i) => isIdentityKey(leafOf(i)))) return false;
+    if (!(c.inputs.some(isLat) && c.inputs.some(isLon)) && !c.inputs.some(isPlaceName)) return false;
+    return [...kindsIn(`${k.name} ${k.goal}`)].some((x) => kinds.has(x));
+  });
+}
+
+/** The app's read command that reads ONE thing by its id (track or info) of that kind; a follow/track step prefers a track command. */
+function trackCommandFor(words_: string, kinds: Set<string>, skills: AppSkill[]): AppSkill | undefined {
+  const fits = skills.filter((k) => {
+    const c = k.command;
+    if (!c?.reads_only || showCommandName(k.name) || !c.inputs.some((i) => isIdentityKey(leafOf(i)))) return false;
+    return [...kindsIn(`${k.name} ${k.goal}`)].some((x) => kinds.has(x));
+  });
+  const follows = /\b(?:follow|track)\w*/i.test(words_);
+  return fits.find((k) => follows === /\btrack\w*/i.test(k.name)) ?? fits[0];
+}
+
+/**
+ * R179 (owner, 8 Dec 07:25, verbatim: "For picking use context which will produce the live flights callsign name, just choose one and select or
+ * track that callsign"): a find / pick / select once step with no way of its own, on an app that has a read command listing the live things of
+ * that kind around a place AND its own show command, runs that read command with the plan's place (the runner chooses one name from current
+ * data, shows it with the show command, posts it; old data is never used, R173). A later watch that follows "that same" thing, with no way of
+ * its own, reads it with the app's track or info command (its id is filled from the pick). Changi run v1.0.18 step 4 went to the agent, which
+ * clicked map pixels and typed into the app's ask box, and was refused three times. A step a skill or the owner already named keeps it.
+ */
+function ownerPickWay<T extends StepLike>(steps: T[], ctx: PlanContext): T[] {
+  let picked: { kinds: Set<string> } | undefined;
+  return steps.map((step) => {
+    const skills = appSkills(step, ctx);
+    const words_ = `${step.instruction} ${step.goal ?? ""}`;
+    const showable = skills.some((k) => k.command?.reads_only && showCommandName(k.name));
+    const h = step.way_hint;
+    const named = hintSkill(h);
+    if (named.startsWith(COMMAND_PREFIX) && step.kind !== "watch" && (PICK_STEP.test(step.instruction) || SELECT_STEP.test(step.instruction))) {
+      const cmd = skills.find((k) => k.command && k.name === named.slice(COMMAND_PREFIX.length));
+      if (cmd && listCommandFor(words_, [cmd])) picked = { kinds: kindsIn(`${words_} ${cmd.name} ${cmd.goal}`) };
+      return step;
+    }
+    if (!showable || !noWay(h)) return step;
+    if (step.kind !== "watch" && (PICK_STEP.test(step.instruction) || SELECT_STEP.test(step.instruction)) && !CHOSEN.test(step.instruction)) {
+      const list = listCommandFor(words_, skills);
+      const place = list ? planPlace(step, steps, ctx) : undefined;
+      if (!list || !place) return step;
+      const inputs: Record<string, string> = {};
+      for (const i of list.command!.inputs) {
+        if (isLat(i)) inputs[i] = String(place.lat);
+        else if (isLon(i)) inputs[i] = String(place.lon);
+        else if (isRadius(i)) inputs[i] = String(PLACE_RADIUS_KM);
+      }
+      if (Object.keys(inputs).length === 0) {
+        const at = list.command!.inputs.find(isPlaceName);
+        if (!at || !place.name) return step;
+        inputs[at] = place.name;
+      }
+      picked = { kinds: kindsIn(`${words_} ${list.name} ${list.goal}`) };
+      return { ...step, way_hint: { skill: `${COMMAND_PREFIX}${list.name}`, inputs } };
+    }
+    if (step.kind === "watch" && picked && FOLLOWS.test(step.instruction)) {
+      const track = trackCommandFor(words_, picked.kinds, skills);
+      if (!track) return step;
+      // no inputs: the id (icao24, callsign) is filled from the pick's own record (commandArgs reads the earlier answer)
+      return { ...step, way_hint: { skill: `${COMMAND_PREFIX}${track.name}`, inputs: {} } };
+    }
+    return step;
+  });
 }
 
 /** R171: every check on a read plan: invented parts out, then the hint checks. The step count and order never change here. */

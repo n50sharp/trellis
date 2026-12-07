@@ -11,6 +11,7 @@ import { saidDone, wordsOf, placeShown, type StepSpec } from "./steps.ts";
 import { clip } from "./progress.ts";
 import { positionsOf } from "./positions.ts";
 import { knownPlaceIn } from "./known_places.ts";
+import { kindOf } from "./kinds.ts";
 
 /** R159: the longest the check after an action may take (ms): one page read and the smarter check, together. */
 export const CHECK_CAP_MS = 4000;
@@ -161,6 +162,80 @@ const FIRST_PERSON_NOT_DONE_RE = /\bI (?:could ?n['’]?o?t|can ?not|can['’]t|
 
 /** R175: rows that act or take input (a button's label is what it does, a box shows what was typed), never the state of something. */
 const CONTROL_ROLES_EV = new Set(["button", "link", "combobox", "textbox", "searchbox", "menuitem", "option", "listbox", "spinbutton"]);
+/**
+ * R179: the look's rows of the page's plain text (learn/service.ts look): `title` for a heading line of a panel or card (\"## SIA934\"),
+ * `panel` for its other short lines (\"Singapore Airlines · Airliner\"). Never a control, never a state row.
+ */
+export const PANEL_ROLES = new Set(["panel", "title"]);
+
+/**
+ * R179: the one thing an agent's answer names as its pick: callsign-, flight-, registration- or id-like tokens (\"SIA934\", \"9V-MBT\",
+ * \"76b454\"), in the order written, at most 6. Words only from the answer.
+ */
+export function namedThings(said: string | undefined): string[] {
+  const t = (said ?? "").replace(/step done\s*:[\s*_]*\w+/gi, " ");
+  const out: string[] = [];
+  const add = (x: string): void => {
+    if (!out.some((y) => y.toLowerCase() === x.toLowerCase())) out.push(x);
+  };
+  // letters and digits together (SIA934, QFA2, 9V-MBT); not a number with a unit (12,000ft, 375kt, 10km) or a time (06:08)
+  for (const m of t.matchAll(/\b(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{1,9}[A-Z0-9]\b/g)) {
+    if (/^\d+(?:FT|KT|KM|M|NM|MPH|KMH|S|H|MIN|Z|UTC)$/i.test(m[0])) continue;
+    add(m[0]);
+  }
+  // a hex id (an ICAO 24-bit address: 76b454)
+  for (const m of t.matchAll(/\b(?=[a-f0-9]*\d)(?=[a-f0-9]*[a-f])[a-f0-9]{6}\b/g)) add(m[0]);
+  return out.slice(0, 6);
+}
+
+/** R179: a step that picks, chooses or selects one thing (not a turn-on/off step). */
+const PICKS_RE = /\b(?:select|pick|choose|identify|spot)\w*\b/i;
+
+/**
+ * R179 (Changi run v1.0.18 step 4, refused three times while the app's own details card was on screen): a select/pick step is shown done
+ * when the page's own text names the thing the agent says it chose (its callsign, name or id): a heading of a panel or card (\"## SIA934\"),
+ * or a text line that says more than the name alone. Never a control (a button, a box, a list of nearby things: \"SIA246 46 km\"), never the
+ * address. When the agent typed that name itself in this step, a second thing its answer names (an airline, a code) must be on the page too.
+ * \"\" when the page does not show it.
+ */
+export function pickShown(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, said: string | undefined, page: readonly string[], typed: readonly string[] = []): string {
+  if (wantedState(step) || !PICKS_RE.test(`${step.instruction} ${step.goal} ${step.done_when}`)) return "";
+  const ids = namedThings(said);
+  if (ids.length === 0) return "";
+  const rows = page.map(rowOf).filter((r) => r.role !== "page" && r.role !== "address" && !CONTROL_ROLES_EV.has(r.role));
+  const has = (text: string, id: string): boolean => new RegExp(`(?:^|[^A-Za-z0-9])${id.replace(/[-]/g, "\\-")}(?:$|[^A-Za-z0-9])`, "i").test(text);
+  for (const id of ids) {
+    const head = rows.find((r) => r.role === "title" || r.role === "heading" ? has(r.text, id) : false);
+    const line = head ?? rows.find((r) => has(r.text, id) && words(r.text.replace(new RegExp(id, "ig"), " ")).length >= 1);
+    if (!line) continue;
+    const typedIt = typed.some((t) => has(t, id));
+    if (typedIt) {
+      // the name came back from the agent's own typing: a second fact of its answer must show (an airline, a 3-letter code), on another line
+      const facts = factsOf(said, id);
+      const second = rows.find((r) => r !== line && facts.some((f) => r.text.toLowerCase().includes(f.toLowerCase())));
+      if (!second) continue;
+      return clip(`the page shows ${id}: ${line.line}; ${second.line}`, 160);
+    }
+    return clip(`the page shows ${id}: ${line.line}`, 160);
+  }
+  return "";
+}
+
+/** R179: the words whose lines the step check's page read keeps whatever its size (the names and facts the agent's answer gives), at most 12. */
+export function pickWords(said: string | undefined): string[] {
+  const ids = namedThings(said);
+  return [...new Set([...ids, ...factsOf(said, ids[0] ?? "")])].slice(0, 12);
+}
+
+/** R179: the other things an answer names besides `id`: other ids, 3-letter codes (SIN, DPS) and capitalised names of two words or more. */
+function factsOf(said: string | undefined, id: string): string[] {
+  const t = said ?? "";
+  const out = new Set<string>();
+  for (const x of namedThings(t)) if (x.toLowerCase() !== id.toLowerCase()) out.add(x);
+  for (const m of t.matchAll(/\b[A-Z]{3}\b/g)) out.add(m[0]);
+  for (const m of t.matchAll(/\b[A-Z][a-z]+(?:[ -][A-Z][a-z]+)+\b/g)) out.add(m[0]);
+  return [...out].filter((x) => x.length >= 3);
+}
 
 /**
  * R175: the page rows that can be evidence for a step's done-when. A control row (a button, a link, a box, a menu item, an option) is
@@ -175,6 +250,12 @@ export function evidencePage(doneWhen: string, page: readonly string[], typed: r
   const echoes = typed.map((x) => x.replace(/…$/, "").trim().toLowerCase()).filter((x) => x.length >= 8);
   return page.filter((line) => {
     const m = /^(\w+)\s+"(.*)"(?:\s+\[(on|off)\])?\s*$/.exec(line);
+    // R179: a line of the page's plain text (a panel or a card, read by the look) counts only when it names the step's subject: a busy page's
+    // text carries most plain words somewhere, and that is never evidence
+    if (m && PANEL_ROLES.has(m[1]!)) {
+      const label = m[2]!.toLowerCase();
+      return named.some((x) => label.includes(x)) || plain.filter((x) => label.includes(x)).length >= 2;
+    }
     if (!m || !CONTROL_ROLES_EV.has(m[1]!.toLowerCase())) return true;
     if (m[3] || STATE_BUTTON_RE.test(m[2]!)) return true;
     const label = m[2]!.toLowerCase();
@@ -211,24 +292,9 @@ const STATE_BUTTON_RE = /^[^:]{2,60}:[^:]*\b(?:ON|OFF|FALLBACK|STALE|LIVE|ACTIVE
  * R178: kinds of things a map layer shows, so a step's words find the layer's own row when they name it differently (\"live aircraft\" for the
  * row \"Live Flights: ON\"). Words, not app names.
  */
-const LAYER_KINDS: readonly (readonly string[])[] = [
-  ["aircraft", "airplane", "aeroplane", "plane", "flight", "jet", "airliner", "adsb"],
-  ["vessel", "ship", "boat", "maritime", "marine", "ais"],
-  ["train", "rail", "railway"],
-  ["satellite", "sat"],
-  ["camera", "cctv", "webcam"],
-  ["fire", "wildfire", "hotspot"],
-  ["earthquake", "quake", "seismic"],
-  ["weather", "radar", "rain", "cloud"],
-];
+// (the kinds themselves live in kinds.ts since R179: the planner's owner rules read them too)
 /** R178: words that say how a layer's data comes (live, real time), never what it shows: alone they never tie a row to a step. */
 const LAYER_WEAK = new Set(["live", "real", "time", "data", "feed", "feeds", "new", "all", "current", "latest", "the"]);
-const single = (w: string): string => (w.length > 4 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
-const kindOf = (w: string): string => {
-  const one = single(w);
-  const g = LAYER_KINDS.findIndex((k) => k.includes(one) || k.includes(w));
-  return g >= 0 ? `#${g}` : one;
-};
 /** R178: a row that reads a layer's or switch's own state: \"<name>: <STATE>\" (or the dotted form), or a switch/checkbox with its [on]/[off] mark. */
 const isLayerState = (r: Row): boolean => (STATE_ROLES.has(r.role) && STATE_BUTTON_RE.test(r.text)) || (CONTROL_ROLES.has(r.role) && /\[(?:on|off)\]\s*$/.test(r.text));
 /** R178: the layer's name in its state row (\"Live Flights: ON\" -> \"Live Flights\"). */
@@ -490,6 +556,9 @@ export function lenientVerdict(p: {
   const rows = p.page.map(rowOf);
   const failure = failureOf(p.step, rows, p.places ?? []);
   if (failure) return { accept: false, failure, evidence: "" };
+  // R179: a select/pick step whose chosen thing (the callsign or id the agent named) is on the page's own text: a details card, a panel heading
+  const picked = pickShown(p.step, p.said, p.page, p.typed);
+  if (picked) return { accept: true, evidence: picked };
   // R175: a button or box that does not name the step's subject (or repeats what the agent typed) is never evidence
   const ev = evidencePage(p.step.done_when, p.page, p.typed);
   const shown = shownOf(p.step, ev.map(rowOf), ev, p.places ?? [], p.before);

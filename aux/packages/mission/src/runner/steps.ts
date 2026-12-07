@@ -156,7 +156,8 @@ export interface StepPort {
    */
   uncover?(p: { pane_id: string; step: StepSpec }): Promise<{ cleared: string[]; note?: string }>;
   /** The page structure now: one line per named element, e.g. `switch "Live Flights: ON"`. Never pixels. */
-  look(pane_id: string): Promise<string[]>;
+  /** R179: `keep`: words (the names the agent's answer gives) whose page-text lines are always read, however big the page. */
+  look(pane_id: string, keep?: readonly string[]): Promise<string[]>;
   /**
    * D109b: the recommendation lines posted for this mission (missioner or minion) since `since_ms` (Date.now() time the step began),
    * given to the extra try and to the owner's Retry. Absent: only the words steered to the task are given.
@@ -231,7 +232,8 @@ export function skillPromptLines(skills: Array<{ name: string; goal?: string; in
         'Run an (app command) with app_op: app is this app\'s address, op is the command\'s name, args are its inputs (e.g. {"area": {"lat": 1.36, "lon": 103.99, "radius_km": 30}}); app_op with no op lists the commands and their inputs. A command that only reads runs without asking; one that changes something asks the owner first. Its answer says how old its data is.',
         ...(show
           ? [
-              `When the app draws the things only on a map or canvas (no text for them on the page), find one with the app's read command, show your pick on the screen with "${show.name.trim()}" (its lat and lon from the answer), and post its name and details from the answer with how old the data is. If the data is not current, run the command once more; if it is still old, use the freshest source you can reach and say plainly how old it is. Never give an old pick as current.`,
+              // R179 (owner, 8 Dec 07:25): the pick comes from the app's own live data, for every find/pick/select step, not only a canvas-only map
+              `To find, pick or select one thing (the owner's way, first): run the app's read command that lists the live things around the place, choose ONE name from its current answer (a callsign, name or id), show it on the screen with "${show.name.trim()}" (its lat and lon from the answer), and post its name and details from the answer with how old the data is; to follow or track it later, use the app's track or info command with its id. Do not click map pixels or type into the app's ask box to pick. This is also the way when the app draws the things only on a map or canvas. If the data is not current, run the command once more; if it is still old, use the freshest source you can reach and say plainly how old it is. Never give an old pick as current.`,
             ]
           : []),
       ]

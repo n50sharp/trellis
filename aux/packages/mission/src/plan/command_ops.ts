@@ -14,7 +14,7 @@
 import type { AppOpCallView, AppOpHost, AppOpInfoView } from "../../../tools/src/app_op.ts";
 import { runToolWay, type ToolApproval, type ToolClient, type ToolWay } from "../learn/tool_way.ts";
 import { ageWords, DEFAULT_STALE_AFTER_S, isOld } from "../runner/fresh.ts";
-import { answerAge, commandArgs, isIdentityKey, showCommandName, viewAddress } from "./command_step.ts";
+import { answerAge, commandArgs, commandInputNames, isIdentityKey, showCommandName, viewAddress } from "./command_step.ts";
 
 /** One learned command of an app (a skill whose way is the app's own tool). */
 export interface CommandSkillView {
@@ -192,7 +192,7 @@ export function commandOps(ports: CommandOpsPorts): AppOpHost & { handles(app: s
         return { ok: false, code: "op_not_found", message: names.length ? `${req.app} has no command "${req.op}". Its commands: ${names.join(", ")}` : `${req.app} has no learned commands on this machine` };
       }
       const step = oneStep(s)!;
-      const { args, fallback, missing } = commandArgs(step.args, inputsOf(isObj(req.args) ? req.args : {}), new Map());
+      const { args, fallback, missing, dropped } = commandArgs(step.args, inputsOf(isObj(req.args) ? req.args : {}), new Map());
       if (missing.length > 0) return { ok: false, code: "op_bad_args", message: `"${s.name}" needs ${missing.join(", ")}: give it in args (from an earlier answer); a value from exploring is never used for it` };
       const client = await ports.client(s.app.origin, req.agentId, req.paneId && req.paneId !== "*" ? req.paneId : undefined);
       if (!client) return { ok: false, code: "op_no_pane", message: `${s.app.name} is not open on this machine: open ${s.app.origin} with pane_open first` };
@@ -204,7 +204,9 @@ export function commandOps(ports: CommandOpsPorts): AppOpHost & { handles(app: s
       if (r.status !== "done") return { ok: false, code: "op_failed", message: r.message, step: { tier: "API" } };
       // R178: a show command's view link is opened in the pane, so the map really moves (the runner's R165 direct way does the same)
       const shown = await showView(s, step.kind, r.data, r.text ?? "", req.agentId, req.paneId && req.paneId !== "*" ? req.paneId : undefined);
-      const note = [shown, shown ? "" : ageNote(r.data, ports.now?.() ?? Date.now(), limitS)].filter(Boolean).join(" ");
+      // R179: arguments the command does not take were left out of the call (the app refused "area.lat2"), and the answer says which
+      const left = dropped && dropped.length > 0 ? `Left out ${dropped.join(", ")}: "${s.name}" does not take ${dropped.length === 1 ? "it" : "them"} (its inputs: ${commandInputNames(step.args).join(", ") || "none"}).` : "";
+      const note = [left, shown, shown ? "" : ageNote(r.data, ports.now?.() ?? Date.now(), limitS)].filter(Boolean).join(" ");
       return { ok: true, tagged: { trust: "untrusted", source: "app-op", op: s.name, kind: step.kind, data: r.data ?? r.text, ...(note ? { note } : {}) }, step: { tier: "API", via: "command" } };
     },
   };

@@ -31,7 +31,7 @@ import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_words.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { ACTION_MAX, actionLine, clip, inputsWords, plainText, progressLine, RESULT_MAX, resultJson } from "./progress.ts";
-import { CHECK_CAP_MS, FINDING_RULE, LATE, LAYER_ON_RULE, NO_RELOAD_RULE, NO_SETTLE_WAIT_RULE, SEARCH_BOX_RULE, evidencePage, isPlaceStep, lenientVerdict, notDoneWords, nothingChosen, placeEvidence, placesOf, saidNotDone, withinCap, type PlaceAt } from "./step_check.ts";
+import { CHECK_CAP_MS, FINDING_RULE, LATE, LAYER_ON_RULE, NO_RELOAD_RULE, NO_SETTLE_WAIT_RULE, SEARCH_BOX_RULE, evidencePage, isPlaceStep, lenientVerdict, notDoneWords, nothingChosen, pickWords, placeEvidence, placesOf, saidNotDone, withinCap, type PlaceAt } from "./step_check.ts";
 import { ageWords, DEFAULT_STALE_AFTER_S, FROZEN_AFTER_CHECKS, isOld, stampInText } from "./fresh.ts";
 import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, nothingChosenQuestion, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, notLiveLine, watchStaleQuestion, type NotLive, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan, skillPromptLines } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
@@ -1489,7 +1489,8 @@ export class MissionRunner {
       let base = confirmDoneWhen(spec.done_when, page);
       let confirmed = false as boolean;
       const read = async (): Promise<void> => {
-        const looked = await port.look(run.pane_id);
+        // R179: the lines that carry the names the agent's answer gives (its pick's callsign, airline) are always read
+        const looked = await port.look(run.pane_id, pickWords(said));
         // R175: a button or box that does not name the step's subject, or that repeats what the agent typed, is never evidence; a check that
         // is not confirmed still says what the whole page shows
         const ev = confirmDoneWhen(spec.done_when, evidencePage(spec.done_when, looked, run.typedNow ?? []));

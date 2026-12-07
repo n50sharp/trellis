@@ -2,7 +2,7 @@
 // Skills live in the existing skills store (LearnStorePort), tied to the app's origin like any app driver skill.
 
 import { looksLikeAddress } from "./app_name.ts";
-import { readoutLines } from "../runner/positions.ts";
+import { panelLines, readoutLines } from "../runner/positions.ts";
 import { mergeDirectWays } from "./direct.ts";
 import { Recorder, type RecInputEvent } from "./recorder.ts";
 import type { ExploreView } from "./explore.ts";
@@ -471,7 +471,7 @@ export class LearnService {
    * R112d: the page structure of the pane now, one line per named element (`switch "Live Flights: ON" [on]`), never pixels. A mission step's
    * done-when is checked against these lines. Password-like fields are left out.
    */
-  async look(paneId: string): Promise<string[]> {
+  async look(paneId: string, keep: readonly string[] = []): Promise<string[]> {
     const v = await this.deps.panes.view(paneId, { refs: true });
     const lines: string[] = [];
     if (v.title) lines.push(`page "${v.title.slice(0, 80)}"`);
@@ -479,13 +479,19 @@ export class LearnService {
     if (v.url) lines.push(`address "${v.url.slice(0, 300)}"`);
     // R177: a map's position readout is page text, not a named element ("NORMAL METRO SECTOR 1.35N 104.00E", "01°21'51\"N 103°59'29\"E"):
     // without it the step check never saw that a search had moved the map to the place
-    for (const t of readoutLines(v.text)) lines.push(`text "${t}"`);
+    const readouts = readoutLines(v.text);
+    for (const t of readouts) lines.push(`text "${t}"`);
+    const names = new Set<string>();
     for (const r of v.refs) {
       if (r.sensitive || !r.name) continue;
+      names.add(r.name.replace(/\s+/g, " ").trim().toLowerCase());
       const on = r.checked === true || r.pressed === true ? " [on]" : r.checked === false || r.pressed === false ? " [off]" : "";
       lines.push(`${r.role} "${r.name.replace(/\s+/g, " ").slice(0, 80)}"${on}`);
       if (lines.length >= 120) break;
     }
+    // R179: the page's short plain-text lines (a details card, a panel: "## SIA934", "Singapore Airlines · Airliner"), not only its controls:
+    // Changi run v1.0.18 step 4 was refused three times while the app's own card named the aircraft the agent had selected
+    lines.push(...panelLines(v.text, names, new Set(readouts), keep));
     return lines;
   }
 

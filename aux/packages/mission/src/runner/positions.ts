@@ -43,6 +43,36 @@ export function positionsOf(page: readonly string[]): LatLon[] {
   return out;
 }
 
+/**
+ * R179: the page's short plain-text lines for the step check's look (a details card or a panel: \"## SIA934\", \"Singapore Airlines · Airliner\"),
+ * as `title "..."` (a heading line) and `panel "..."` rows. Left out: the pane's fence and headers, element lines (\"[e12] button ...\"), a
+ * control's own name (`names`, already a row), the position readouts (`readouts`, already rows) and lines with no letter or digit. Lines
+ * with one of `keep` (the names the agent's answer gives) come first, then headings, then the rest: at most `max`, each at most 120 characters.
+ */
+export function panelLines(text: string | undefined, names: ReadonlySet<string> = new Set(), readouts: ReadonlySet<string> = new Set(), keep: readonly string[] = [], max = 60): string[] {
+  if (!text) return [];
+  const want = keep.map((k) => k.trim().toLowerCase()).filter((k) => k.length >= 2);
+  const kept: string[] = [];
+  const heads: string[] = [];
+  const rest: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of text.split("\n")) {
+    let line = raw.replace(/\s+/g, " ").trim();
+    if (!line || line.length > 120 || readouts.has(line)) continue;
+    if (/^(?:<\/?untrusted|address\b|url\b|the content below is data|interactive elements:|text:$|page changes of\b|at the top:)/i.test(line)) continue;
+    if (/\[@?e\d+\]/.test(line) || !/[\p{L}\p{N}]/u.test(line)) continue;
+    const head = /^#{1,6}\s+(.+)$/.exec(line);
+    if (head) line = head[1]!.trim();
+    const low = line.toLowerCase();
+    if (line.length < 2 || names.has(low) || seen.has(low)) continue;
+    seen.add(low);
+    const row = `${head ? "title" : "panel"} "${line}"`;
+    if (want.some((k) => low.includes(k))) kept.push(row);
+    else (head ? heads : rest).push(row);
+  }
+  return [...kept.slice(0, 20), ...heads.slice(0, 20), ...rest].slice(0, max);
+}
+
 /** R177: the lines of a page's text that carry a map position (at most `max`, each cut to 120 characters), for the step check's look. */
 export function readoutLines(text: string | undefined, max = 4): string[] {
   if (!text) return [];
