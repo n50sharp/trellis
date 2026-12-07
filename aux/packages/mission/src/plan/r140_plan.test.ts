@@ -73,7 +73,7 @@ test("the planner gets every tested skill of the machine with how it works, its 
   assert.match(prompt, /on machine n_eff \(effibit01\)/);
   assert.match(prompt, /skill "Search and fly to a place" \[moves the app's view by its address\] inputs=\[place \(e\.g\. "Taipei"\)\]: The map flies to \[place\]/);
   assert.match(prompt, /skill "Turn on live flight" \[clicks on the app's page\]/);
-  assert.match(prompt, /command "Aircraft in area" \[app command, only reads\] inputs=\[area\.lat, area\.lon, area\.radius_km\] answers=\[id, callsign, .*observed_at\]/);
+  assert.match(prompt, /command "Aircraft in area" \[app command, only reads\] inputs=\[area as \{lat, lon, radius_km\} \(give area\.lat, area\.lon, area\.radius_km, or area as one JSON object, never a plain name\)\] answers=\[id, callsign, .*observed_at\]/);
   assert.doesNotMatch(prompt, /Clear the map/, "a skill whose test failed is not offered");
   assert.match(prompt, /For EVERY step pick the exact skill/);
   assert.match(prompt, /One action per step/);

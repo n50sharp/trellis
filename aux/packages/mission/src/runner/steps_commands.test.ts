@@ -124,7 +124,7 @@ function rig(steps: StepPort) {
 test("the Changi objective is planned and watched through the app's own commands, read-only", async () => {
   const ctx = await context();
   const prompt = planningPrompt(ctx);
-  assert.match(prompt, /command "Aircraft in an area".*inputs=\[area\.lat, area\.lon, area\.radius_km\].*Lists the aircraft inside an area/);
+  assert.match(prompt, /command "Aircraft in an area".*inputs=\[area as \{lat, lon, radius_km\} \(give area\.lat, area\.lon, area\.radius_km, or area as one JSON object, never a plain name\)\].*Lists the aircraft inside an area/);
   assert.match(prompt, /command "Aircraft track"/);
   assert.match(prompt, /command:<name>/);
 
