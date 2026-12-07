@@ -6,7 +6,8 @@
 // deleting all learned skills (learn/delete_all.ts), sharing and the curator never touch it; only the owner's own Delete on a lesson, or
 // "delete all planner lessons" (PlanJournalStore.clear), removes lessons.
 //
-// What is recorded (recordTry): after every once step ends (confirmed, confirmed with doubt, refused and paused, skipped by the owner),
+// What is recorded (recordTry): after every once step ends (confirmed, confirmed with doubt, refused and paused, skipped by the owner,
+// stopped by the owner, blocked because nobody answered the paused question),
 // the step words, the way planned (the app's command with its inputs, a skill, or the agent on the page), the done-when, the outcome and
 // the page lines about the step. Lessons (plan_journal_words.ts):
 //   way    "for <goal> use <way>: it worked N times" / "<way> failed for <goal>: <why>"; a way that worked and then fails twice in a row
@@ -16,6 +17,10 @@
 //          on with doubt) a plan that words a done-when that way again is sent back. Once accepted, <shown> is the app's own way of showing
 //          that step done: the step check accepts it (learnedShown, sent in the task body as steps_meta done_shows).
 //   note   "clear the app's first-run screen first" (the agent said such an overlay was in the way).
+// R158b: a step the owner stopped is an entry only (neither worked nor failed: the owner ended it, the way was not judged); a blocked end
+// (the paused question timed out) is the refusal, counted once (the refused try that asked the question already counted it). An owner Retry is
+// balanced like a Skip: when the same step then ends confirmed in the same run, the refusal that asked the question is taken back from the
+// way that did it (the retry pattern is the lesson), so the lesson reads "worked 1", not "worked 1, failed 1".
 //
 // Taken from Kheira's own explore journal (learn/explore_skill.ts, D110a): one skill per app with references/journal.json, an item's
 // key the same under every spelling, GAVE_UP_AFTER = 2 as the "failed twice" rule, and the SKILL.md frontmatter flag that keeps it off
@@ -62,7 +67,7 @@ const LESSONS_KEPT = 40;
 const DROPPED_KEPT = 20;
 const PAGE_KEPT = 5;
 
-export type TryOutcome = "confirmed" | "doubt" | "refused" | "skipped";
+export type TryOutcome = "confirmed" | "doubt" | "refused" | "skipped" | "stopped" | "blocked";
 
 /** What one ended step tells the planner. The runner sends it as `step_try` on the step's chat line (task.progress). */
 export interface StepTry {
@@ -89,6 +94,8 @@ export interface StepTry {
   page?: string[];
   /** The agent's own answer, clipped. */
   said?: string;
+  /** R158b: the way keys whose failure of this refused try a later confirmed end of the same step (an owner Retry) took back. */
+  taken_back?: string[];
   at: string;
 }
 
@@ -174,6 +181,39 @@ function wayFailed(j: PlanJournal, goal: string, way: PlanWay, why: string, at: 
   return [`${wayText(way)} failed for "${clip(goal, 80)}"`];
 }
 
+
+/** The failures one refused try counted: the planned way, and the agent when it was tried after a planned app way (see recordTry). */
+const failedWays = (e: Pick<StepTry, "way" | "tried">): PlanWay[] => [e.way, ...(e.way.kind !== "agent" && e.tried.includes("agent") ? [{ kind: "agent" } as PlanWay] : [])];
+
+/** Takes one failure back from a way lesson (the owner went on, or a Retry then did it); a lesson left with nothing counted is removed. */
+function takeBack(j: PlanJournal, goal: string, way: PlanWay): void {
+  const l = j.lessons.find((x): x is WayLesson => x.kind === "way" && wayKey(x.way) === wayKey(way) && sameGoal(x.goal, goal));
+  if (!l || l.failed <= 0) return;
+  l.failed--;
+  l.fails_in_row = Math.max(0, l.fails_in_row - 1);
+  if (l.failed === 0) delete l.why;
+  if (l.worked === 0 && l.failed === 0) j.lessons = j.lessons.filter((x) => x !== l);
+}
+
+/** The same step of the same run (an owner Retry runs it again in the run). */
+const sameStepRun = (a: StepTry, b: StepTry): boolean => a.mission_id === b.mission_id && a.task_id === b.task_id && (a.run_id ?? "") === (b.run_id ?? "") && a.step === b.step;
+
+/**
+ * R158b: the step just ended confirmed (or with doubt) by `did` after the owner's Retry: the refused tries of this step in this run counted
+ * `did` as failed, which it was not (the retry worked). Takes those failures back, once each. A failure of another way stays: it did fail.
+ */
+function balanceRetry(j: PlanJournal, t: StepTry, did: PlanWay, goal: string): void {
+  for (const e of j.entries) {
+    if (e.outcome !== "refused" || !sameStepRun(e, t)) continue;
+    const key = wayKey(did);
+    for (const w of failedWays(e)) {
+      if (wayKey(w) !== key || (e.taken_back ?? []).includes(key)) continue;
+      takeBack(j, goal, w);
+      e.taken_back = [...(e.taken_back ?? []), key];
+    }
+  }
+}
+
 /**
  * Records one ended step in the app's journal and updates its lessons. Returns what was learned in plain words (empty for a try seen
  * before: the same try may arrive on the chat line and with the task's end, and counts once).
@@ -191,6 +231,7 @@ export function recordTry(j: PlanJournal, t: StepTry): string[] {
   if ((t.outcome === "confirmed" || t.outcome === "doubt") && t.used !== "none") {
     // the way that did it worked; a planned app way the runner went past failed first (the retry pattern is the lesson)
     const did: PlanWay = t.used === "agent" ? { kind: "agent" } : t.way;
+    balanceRetry(j, t, did, goal);
     if (did.kind !== "agent" || t.way.kind === "agent" || t.tried.length > 1) {
       const l = wayLesson(j, goal, did, t.at);
       l.worked++;
@@ -200,15 +241,18 @@ export function recordTry(j: PlanJournal, t: StepTry): string[] {
     }
     if (t.used === "agent" && t.way.kind !== "agent" && t.tried.some((w) => w !== "agent")) learned.push(...wayFailed(j, goal, t.way, `the agent had to do it instead (${t.evidence})`, t.at));
   }
-  if (t.outcome === "refused") {
+  // a blocked end (nobody answered the paused question) is the refusal when no refused try of this step in this run was heard (the runner
+  // sends one with the question, so then it was counted there); a stopped end is neither: the owner ended the step, no way was judged
+  const refusal = t.outcome === "refused" || (t.outcome === "blocked" && !j.entries.some((e) => e.outcome === "refused" && sameStepRun(e, t)));
+  if (refusal) {
     learned.push(...wayFailed(j, goal, t.way, t.evidence, t.at));
     if (t.way.kind !== "agent" && t.tried.includes("agent")) wayFailed(j, goal, { kind: "agent" }, t.evidence, t.at);
   }
-  if ((t.outcome === "refused" || t.outcome === "skipped" || t.outcome === "doubt") && page.length > 0) {
+  if ((refusal || t.outcome === "skipped" || t.outcome === "doubt") && page.length > 0) {
     const missing = missingWords(t.done_when, page);
     if (missing.length > 0) {
       const l = wordsLesson(j, t, missing, page);
-      if (t.outcome === "refused") l.refused++;
+      if (refusal) l.refused++;
       if (t.outcome === "skipped" && l.accepted !== "owner") l.accepted = "skip";
       if (t.outcome === "doubt" && !l.accepted) l.accepted = "doubt";
       const said = t.said ?? "";
@@ -219,12 +263,7 @@ export function recordTry(j: PlanJournal, t: StepTry): string[] {
   if (t.outcome === "skipped") {
     // the owner went on: the refusal before it was the check's words, not the way, so it is not held against the way
     const before = [...j.entries].reverse().find((e) => e.outcome === "refused" && e.mission_id === t.mission_id && e.task_id === t.task_id && e.step === t.step);
-    const l = before ? j.lessons.find((x): x is WayLesson => x.kind === "way" && wayKey(x.way) === wayKey(before.way) && sameGoal(x.goal, goal)) : undefined;
-    if (l && l.failed > 0) {
-      l.failed--;
-      l.fails_in_row = Math.max(0, l.fails_in_row - 1);
-      if (l.worked === 0 && l.failed === 0) j.lessons = j.lessons.filter((x) => x !== l);
-    }
+    if (before) takeBack(j, goal, before.way);
   }
   const overlay = OVERLAY.exec(t.said ?? "");
   if (overlay) {
@@ -433,7 +472,7 @@ export class PlanJournalStore {
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v : undefined);
 const strs = (v: unknown, max: number): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, max) : []);
-const OUTCOMES = new Set<TryOutcome>(["confirmed", "doubt", "refused", "skipped"]);
+const OUTCOMES = new Set<TryOutcome>(["confirmed", "doubt", "refused", "skipped", "stopped", "blocked"]);
 const USED = new Set(["skill", "direct", "agent", "none"]);
 
 function planWayOf(v: unknown): PlanWay {

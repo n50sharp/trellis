@@ -115,7 +115,8 @@ test("R158 (3): without the learned state the same page is refused; the paused q
   assert.ok(!r.lines().some((l) => /^Step 1 of 1 confirmed/.test(l)), r.lines().join("\n"));
   assert.equal(r.blocked()?.["block_reason"], "step_unconfirmed");
   const tries = r.tries();
-  assert.equal(tries.length, 1, JSON.stringify(tries));
+  // R158b: nobody answers the question (pauseWaitMs 30), so the task ends blocked: its own step_try blocked follows the refused one
+  assert.deepEqual(tries.map((x) => x["outcome"]), ["refused", "blocked"], JSON.stringify(tries));
   const t = tries[0]!;
   assert.equal(t["outcome"], "refused");
   assert.equal(t["step"], 1);
