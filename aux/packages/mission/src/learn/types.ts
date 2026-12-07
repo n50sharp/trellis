@@ -249,6 +249,8 @@ export interface PaneView {
   title: string;
   viewport: { w: number; h: number };
   refs: PaneRef[];
+  /** R177: the page's own text (what is not a named element: a map's position readout), when the pane gave it. */
+  text?: string;
 }
 
 /** A concrete action for the pane: the pane driver's action shapes (click by ref, text or point). */

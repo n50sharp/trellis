@@ -126,7 +126,7 @@ export interface LearnPaneController {
     | {
         app: string;
         actor: {
-          driver: { /** R154: the page node a ref is bound to */ backendNodeOf?(ref: string): number | undefined; snapshot(): Promise<{ url: string; title: string; viewport: { w: number; h: number }; refs: Array<{ ref: string; role: string; name: string; sensitive?: boolean; /** a link's address (the pane driver's snapshot gives it for links) */ href?: string; box?: { x: number; y: number; w: number; h: number }; point?: { x: number; y: number } }> }> };
+          driver: { /** R154: the page node a ref is bound to */ backendNodeOf?(ref: string): number | undefined; snapshot(): Promise<{ url: string; title: string; viewport: { w: number; h: number }; /** R177: the page text (a map's position readout) */ text?: string; refs: Array<{ ref: string; role: string; name: string; sensitive?: boolean; /** a link's address (the pane driver's snapshot gives it for links) */ href?: string; box?: { x: number; y: number; w: number; h: number }; point?: { x: number; y: number } }> }> };
           act(request: unknown, opts?: { intent?: string }): Promise<{ ok: boolean; result?: string; summary: string; error?: { code: string; message: string } }>;
           /** D41: ledgers one step of the owner's replay as pane_action (PaneActor.recordOwnerStep). */
           recordOwnerStep?(rec: { actor: string; kind: string; summary: string; ok: boolean; label?: string; point?: { x: number; y: number }; chars?: number; extra?: Record<string, unknown> }): Promise<unknown>;
@@ -180,10 +180,10 @@ async function execAsOwner(page: { send(m: string, p?: Record<string, unknown>):
   }
 }
 
-type RawSnapshot = { url: string; title: string; viewport: { w: number; h: number }; refs: Array<{ ref: string; role: string; name: string; sensitive?: boolean; /** D94: aria-checked / aria-pressed, when the page shows one */ checked?: boolean | "mixed"; pressed?: boolean; box?: { x: number; y: number; w: number; h: number }; point?: { x: number; y: number } }> };
+type RawSnapshot = { url: string; title: string; viewport: { w: number; h: number }; /** R177: the page text, readouts included */ text?: string; refs: Array<{ ref: string; role: string; name: string; sensitive?: boolean; /** D94: aria-checked / aria-pressed, when the page shows one */ checked?: boolean | "mixed"; pressed?: boolean; box?: { x: number; y: number; w: number; h: number }; point?: { x: number; y: number } }> };
 
 function toView(s: RawSnapshot): PaneView {
-  return { url: s.url, title: s.title, viewport: s.viewport, refs: s.refs.map((r) => ({ ref: r.ref, role: r.role, name: r.name, ...(r.sensitive ? { sensitive: true } : {}), ...(r.box ? { box: r.box } : {}), ...(r.point ? { point: r.point } : {}), ...(r.checked === true || r.checked === false ? { checked: r.checked } : {}), ...(typeof r.pressed === "boolean" ? { pressed: r.pressed } : {}) })) };
+  return { url: s.url, title: s.title, viewport: s.viewport, refs: s.refs.map((r) => ({ ref: r.ref, role: r.role, name: r.name, ...(r.sensitive ? { sensitive: true } : {}), ...(r.box ? { box: r.box } : {}), ...(r.point ? { point: r.point } : {}), ...(r.checked === true || r.checked === false ? { checked: r.checked } : {}), ...(typeof r.pressed === "boolean" ? { pressed: r.pressed } : {}) })), ...(typeof s.text === "string" && s.text ? { text: s.text } : {}) };
 }
 
 /** D94: the agent's run_skill knows done / failed / needs_input; a replay that needs the agent is a failed run whose message holds the hand-over (goal, failed step, what the page shows). */
@@ -1380,7 +1380,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           }
           const vp = /Viewport: (\d+)x(\d+) CSS px/.exec(text);
           const url = typeof snap?.url === "string" && snap.url ? snap.url : tab.url;
-          return { url, title, viewport: vp ? { w: Number(vp[1]), h: Number(vp[2]) } : { w: 1280, h: 800 }, refs: wantRefs ? extPaneRefs(text) : [] };
+          return { url, title, viewport: vp ? { w: Number(vp[1]), h: Number(vp[2]) } : { w: 1280, h: 800 }, refs: wantRefs ? extPaneRefs(text) : [], ...(wantRefs && text ? { text } : {}) };
         },
         app(paneId) {
           const local = basePanes.app(paneId);

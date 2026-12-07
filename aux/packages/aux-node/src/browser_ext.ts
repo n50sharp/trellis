@@ -17,6 +17,7 @@ import { OPEN_TAB_ADDRESS_NOT_CONNECTED } from "../../mission/src/browserext/ser
 import { createFilePairingStore, PAIRING_FILE, type PairingStore } from "../../mission/src/browserext/pairing_store.ts";
 import { APP_WINDOW_HOST, appWindowMarker, noAnswerNote, notSetUpNote } from "../../mission/src/openapp/auto.ts";
 import { canonicalJson } from "../../pane/src/driver/safety.ts";
+import { placeholderNavigateRefusal } from "../../pane/src/controller/act.ts";
 import { fenceUntrustedPageText } from "../../pane/src/driver/sensitive.ts";
 import { OverlayPublisher, type SerialPublisher } from "../../pane/src/live/index.ts";
 import { SHOT_MAX_CHARS, SHOT_QUALITIES } from "./fleet_panes.ts";
@@ -655,6 +656,10 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
             if (!b.act) throw unavailable("pane_act");
             return b.act(paneId, agentId, request, opts);
           }
+          // R177: an add-on tab is never sent to a placeholder / reserved address either (a batch's navigate steps included)
+          const steps = request && (request as { kind?: unknown }).kind === "batch" && Array.isArray((request as { actions?: unknown }).actions) ? ((request as { actions: unknown[] }).actions) : [request];
+          const fake = steps.map((a) => placeholderNavigateRefusal(a)).find(Boolean);
+          if (fake) return { ok: false, step: 0, kind: "navigate", summary: "navigate refused (placeholder_address)", error: { code: "placeholder_address", message: fake } };
           const wrap = extActWraps.get(paneId);
           const r = wrap
             ? ((await wrap({ paneId, agentId, request, opts, run: (req) => service.act(paneId, agentId, req ?? request, opts) })) as Awaited<ReturnType<typeof service.act>>)

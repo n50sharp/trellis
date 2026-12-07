@@ -368,7 +368,8 @@ describe("A10 pane controller", () => {
     const start = core.sink.log.length;
     const blockedHost = await ctl.act(id, AGENT, {
       kind: "navigate",
-      url: "http://blocked.invalid:8443/secret/path?token=leaked-query",
+      // R177: not a .invalid host any more (a navigate there is refused as a placeholder address before CDP); .test reaches CDP the same way
+      url: "http://blocked.test:8443/secret/path?token=leaked-query",
     });
     assert.equal(blockedHost.ok, true, JSON.stringify(blockedHost));
     assert.ok(core.sink.log.slice(start).includes("cdp:Page.navigate"), "navigate must reach CDP/tunnel");

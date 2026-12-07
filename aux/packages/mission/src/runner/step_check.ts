@@ -9,6 +9,8 @@
 
 import { saidDone, wordsOf, placeShown, type StepSpec } from "./steps.ts";
 import { clip } from "./progress.ts";
+import { positionsOf } from "./positions.ts";
+import { knownPlaceIn } from "./known_places.ts";
 
 /** R159: the longest the check after an action may take (ms): one page read and the smarter check, together. */
 export const CHECK_CAP_MS = 4000;
@@ -74,36 +76,118 @@ export function placesOf(specs: ReadonlyArray<Pick<StepSpec, "command" | "way_hi
   return out;
 }
 
-/** The map positions a page shows: the address (lat=..&lon=..), a readout (1.35N 103.99E, lat 1.36, lon 103.99). */
-export function positionsOf(page: string[]): Array<{ lat: number; lon: number }> {
-  const out: Array<{ lat: number; lon: number }> = [];
-  const add = (lat: number, lon: number): void => {
-    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) out.push({ lat, lon });
-  };
-  const N = String.raw`(-?\d{1,3}(?:\.\d+)?)`;
-  for (const l of page) {
-    for (const m of l.matchAll(new RegExp(String.raw`lat(?:itude)?\s*[:=]?\s*${N}[^\d-]{1,12}(?:lon|lng|longitude)\s*[:=]?\s*${N}`, "gi"))) add(Number(m[1]), Number(m[2]));
-    for (const m of l.matchAll(new RegExp(String.raw`(?:lon|lng|longitude)\s*[:=]?\s*${N}[^\d-]{1,12}lat(?:itude)?\s*[:=]?\s*${N}`, "gi"))) add(Number(m[2]), Number(m[1]));
-    for (const m of l.matchAll(/(\d{1,2}(?:\.\d+)?)\s*°?\s*([NS])[\s,;/]+(\d{1,3}(?:\.\d+)?)\s*°?\s*([EW])\b/gi)) {
-      add(Number(m[1]) * (m[2]!.toUpperCase() === "S" ? -1 : 1), Number(m[3]) * (m[4]!.toUpperCase() === "W" ? -1 : 1));
-    }
-  }
-  return out;
-}
+/** The map positions a page shows: the address (lat=..&lon=..), a readout (1.35N 103.99E, 1.35°N 104.00°E, lat 1.36, lon 103.99, 01°21'51"N 103°59'29"E). */
+export { positionsOf } from "./positions.ts";
 
 const words = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
 
-/** The known place a step is about: at least half of the place's name words are in the step's words. */
+/**
+ * R177: a step whose whole job is to move the map to a place (put it in view, zoom, fly, centre, go to), not one that does something
+ * else on the map there (select, pick, watch, follow, turn a layer on): only such a step is judged by a well-known place's coordinates.
+ */
+function movesMapTo(step: Pick<StepSpec, "instruction" | "goal" | "done_when">): boolean {
+  if (wantedState(step)) return false;
+  const t = `${step.instruction} ${step.goal} ${step.done_when}`;
+  return /\b(?:in|into) view\b|\bzoom\w*|\bfl(?:y|ies|ew)\b|\bcent(?:re|er)\w*|\bgo(?:es)? to\b|\bnavigate\w*|\bmove the map\b|\bpan to\b/i.test(t) && !ACTS_ON_MAP_RE.test(t);
+}
+
+/**
+ * The known place a step is about: a place of the plan (at least half of its name words are in the step's words), else (R177) a
+ * well-known place the step names in words, for a step that moves the map there (KNOWN_PLACES).
+ */
 function placeOfStep(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, places: readonly PlaceAt[]): PlaceAt | undefined {
-  const have = new Set(words(`${step.instruction} ${step.goal} ${step.done_when}`));
-  return places.find((p) => {
+  const text = `${step.instruction} ${step.goal} ${step.done_when}`;
+  const have = new Set(words(text));
+  const planned = places.find((p) => {
     const w = words(p.name);
     return w.length > 0 && w.filter((x) => have.has(x)).length * 2 >= w.length;
+  });
+  if (planned || !movesMapTo(step)) return planned;
+  const known = knownPlaceIn(text);
+  return known ? { name: known.name, lat: known.lat, lon: known.lon } : undefined;
+}
+
+/**
+ * R175 (never fabricate, Cheng 7 Dec, enforced in code): the agent's own answer says it did not do the step. True when its last
+ * "Step done:" line says no; when the answer's first line (its outcome) says it could not / was unable / failed / can't confirm / found
+ * nothing to select; or, with no "Step done: yes", when it says so anywhere in the first person (\"I couldn't ...\"). A side note in a
+ * done step (\"the listed commands could not be called here, so I did it by hand\") is not that.
+ */
+export function saidNotDone(text: string | undefined): boolean {
+  const t = (text ?? "").trim();
+  if (!t) return false;
+  const verdict = [...t.matchAll(/step done\s*:[\s*_]*(yes|no)\b/gi)].at(-1)?.[1]?.toLowerCase();
+  if (verdict === "no") return true;
+  const body = t.replace(/step done\s*:[\s*_]*\w+/gi, " ").replace(/^\s*[\w.-]{1,30}:\s+/, "");
+  const lead = body.split(/(?<=[.!?])\s+|\s+[—–]\s+|\s+-\s+|\n/)[0] ?? "";
+  if (NOT_DONE_RE.test(lead) && !/\b(?:so I|instead|but I (?:did|then)|then I)\b/i.test(lead)) return true;
+  return verdict !== "yes" && FIRST_PERSON_NOT_DONE_RE.test(body);
+}
+/** R175: the agent's own words that say it was not done (its first line, at most 100 characters), for the chat and the owner question. */
+export function notDoneWords(text: string | undefined): string {
+  const body = (text ?? "").replace(/step done\s*:[\s*_]*\w+/gi, " ").replace(/^\s*[\w.-]{1,30}:\s+/, "").trim();
+  const lead = body.split(/(?<=[.!?])\s+|\s+[—–]\s+|\s+-\s+|\n/)[0] ?? "";
+  return clip(lead.replace(/\s+/g, " ").trim() || "it says it was not done", 100);
+}
+
+/** R175: a watch step that follows something an earlier step chose (\"Follow that same aircraft\", \"keep tracking it\"). */
+const FOLLOWS_EARLIER_RE = /\b(?:that|the|this) same\b|\b(?:follow|track|watch|keep)\w*\s+(?:it|that|this|the (?:chosen|selected|picked|same))\b/i;
+/** R175: a step that chooses the thing a later step follows. */
+const CHOOSES_RE = /\b(?:pick|select|choose|chose|identify|find|spot)\w*\b/i;
+
+/**
+ * R175: a watch step that follows \"that same X\" when nothing was chosen: the earlier step that was to choose it was skipped or not
+ * done in this run. Undefined when the watch has something to follow, when no earlier step chooses (a watch that picks its own target),
+ * or when it cannot be told (the choosing step ran in an earlier task of a resumed mission).
+ */
+export function nothingChosen(
+  spec: Pick<StepSpec, "n" | "instruction" | "goal">,
+  earlier: ReadonlyArray<Pick<StepSpec, "n" | "instruction" | "goal" | "kind">>,
+  results: ReadonlyArray<{ step: number; confirmed: boolean; skipped?: boolean }>,
+): { chooser: number; why: string } | undefined {
+  if (!FOLLOWS_EARLIER_RE.test(`${spec.instruction} ${spec.goal}`)) return undefined;
+  const chooser = [...earlier].reverse().find((s) => s.kind !== "watch" && CHOOSES_RE.test(`${s.instruction} ${s.goal}`));
+  if (!chooser) return undefined;
+  const r = results.find((x) => x.step === chooser.n);
+  if (!r) return undefined;
+  if (r.skipped) return { chooser: chooser.n, why: `step ${chooser.n}, which was to choose it, was skipped` };
+  if (!r.confirmed) return { chooser: chooser.n, why: `step ${chooser.n}, which was to choose it, was not done` };
+  return undefined;
+}
+
+const NOT_DONE_RE =
+  /\b(?:could ?n['’]?o?t|can ?not|can['’]t|unable to|not able to|was ?n['’]?o?t able|failed to|did ?n['’]?o?t (?:manage|work|get|find)|not (?:done|confirmed|verified)|nothing (?:to|could be|can be|was) (?:select|pick|choose|follow|find|found)\w*|no \w+(?: \w+)? (?:is |are |was |were )?(?:readable|selectable|found|visible))\b/i;
+const FIRST_PERSON_NOT_DONE_RE = /\bI (?:could ?n['’]?o?t|can ?not|can['’]t|was ?n['’]?o?t able|am not able|was unable|am unable|failed to|did ?n['’]?o?t manage)\b/i;
+
+/** R175: rows that act or take input (a button's label is what it does, a box shows what was typed), never the state of something. */
+const CONTROL_ROLES_EV = new Set(["button", "link", "combobox", "textbox", "searchbox", "menuitem", "option", "listbox", "spinbutton"]);
+
+/**
+ * R175: the page rows that can be evidence for a step's done-when. A control row (a button, a link, a box, a menu item, an option) is
+ * evidence only when it names the step's subject (a name or quoted phrase of the done-when, or two of its plain words) and is not the
+ * text the agent itself typed in this step (a search history chip, an echo); a control that reads a state (\"Live Flights: ON\", an
+ * [on]/[off] mark) is always kept. Page, address and text rows are kept as they are.
+ */
+export function evidencePage(doneWhen: string, page: readonly string[], typed: readonly string[] = []): string[] {
+  const w = wordsOf(doneWhen);
+  const named = [...w.names, ...w.exact.filter((x) => x !== "ON" && x !== "OFF")].map((x) => x.toLowerCase());
+  const plain = w.plain;
+  const echoes = typed.map((x) => x.replace(/…$/, "").trim().toLowerCase()).filter((x) => x.length >= 8);
+  return page.filter((line) => {
+    const m = /^(\w+)\s+"(.*)"(?:\s+\[(on|off)\])?\s*$/.exec(line);
+    if (!m || !CONTROL_ROLES_EV.has(m[1]!.toLowerCase())) return true;
+    if (m[3] || STATE_BUTTON_RE.test(m[2]!)) return true;
+    const label = m[2]!.toLowerCase();
+    if (echoes.some((e) => label.includes(e) || (label.length >= 8 && e.includes(label)))) return false;
+    return named.some((x) => label.includes(x)) || plain.filter((x) => label.includes(x)).length >= 2;
   });
 }
 
 /** A step that moves the map view to somewhere (zoom, fly, centre, search for a place), told by its words. */
 const MAP_MOVE_RE = /\b(?:zoom\w*|fl(?:y|ies|ew)|cent(?:re|er)\w*|pan\w*|map|view|location|coordinates?|readout|navigate\w*)\b/i;
+
+/** R175: a step that does something on the map (select, pick, watch, follow, track), not one that only moves it. */
+const ACTS_ON_MAP_RE = /\b(?:select|pick|watch|follow|track)\w*/i;
 
 const NEAR = 0.25;
 const FAR = 1;
@@ -153,12 +237,24 @@ function subjectRows(step: Pick<StepSpec, "instruction" | "goal" | "done_when">,
   const d = wordsOf(step.done_when);
   const quoted = d.exact.filter((x) => x !== "ON" && x !== "OFF" && /[a-z]/.test(x) && !/\d/.test(x));
   const groups = [quoted, d.names, wordsOf(step.instruction).names, wordsOf(step.goal).names];
-  const named = groups.find((g) => g.length > 0);
   const plain = [...wordsOf(step.instruction).plain, ...wordsOf(step.goal).plain, ...d.plain].filter((w) => !GENERIC.has(w));
-  const subject = [...new Set((named ?? plain).map((w) => w.toLowerCase()))];
-  if (subject.length === 0) return { rows: [], subject };
-  const need = named ? (subject.length <= 2 ? subject.length : Math.ceil(subject.length / 2)) : Math.min(2, subject.length);
-  return { rows: rows.filter((r) => STATE_ROLES.has(r.role) && subject.filter((w) => r.text.toLowerCase().includes(w)).length >= need), subject };
+  const match = (g: string[], named: boolean): { rows: Row[]; subject: string[] } => {
+    const subject = [...new Set(g.map((w) => w.toLowerCase()))];
+    if (subject.length === 0) return { rows: [], subject };
+    const need = named ? (subject.length <= 2 ? subject.length : Math.ceil(subject.length / 2)) : Math.min(2, subject.length);
+    return { rows: rows.filter((r) => STATE_ROLES.has(r.role) && subject.filter((w) => r.text.toLowerCase().includes(w)).length >= need), subject };
+  };
+  // R175: a name that only says where (\"aircraft flying around Changi\") and is on no state row does not hide the row the step is about
+  // (\"Live Flights: ON\"): the next group of words is tried, the plain words last
+  let first: { rows: Row[]; subject: string[] } | undefined;
+  for (const g of groups) {
+    if (g.length === 0) continue;
+    const got = match(g, true);
+    if (got.rows.length > 0) return got;
+    first ??= got;
+  }
+  const loose = match(plain, false);
+  return loose.rows.length > 0 || !first ? loose : first;
 }
 
 /** What a state row says about the thing, the subject's own words taken out (\"Live Flights: FALLBACK\" -> \": FALLBACK\"). */
@@ -243,7 +339,8 @@ function shownOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, row
   if (place) {
     const near = at.find((p) => Math.abs(p.lat - place.lat) <= NEAR && Math.abs(p.lon - place.lon) <= NEAR);
     if (near) return `the map is at ${near.lat}, ${near.lon}, which is ${place.name}`;
-  } else if (at.length > 0 && MAP_MOVE_RE.test(`${step.instruction} ${step.goal} ${step.done_when}`) && !want) {
+  } else if (at.length > 0 && MAP_MOVE_RE.test(`${step.instruction} ${step.goal} ${step.done_when}`) && !want && !ACTS_ON_MAP_RE.test(`${step.instruction} ${step.goal} ${step.done_when}`)) {
+    // R175: never for a step that does something ON the map (select, pick, follow an aircraft): a moved map is no evidence of that
     // the place's coordinates are not known to the runner: a position readout on the page, with the agent's word, is the page having moved,
     // when it is not the position the page showed before the action (review t99bb8177 R159 F4; error text was refused by failureOf)
     const was = before ? positionsOf([...before]) : [];
@@ -310,12 +407,18 @@ export function lenientVerdict(p: {
   places?: readonly PlaceAt[];
   /** The page as it was before the step (the last read of an earlier check), when the runner has one. */
   before?: readonly string[];
+  /** R175: what the agent typed in this step (an echo of it on the page is never evidence). */
+  typed?: readonly string[];
 }): Verdict {
   if (!saidDone(p.said)) return { accept: false, evidence: "" };
+  // R175: the agent's answer says it could not do it: never accepted on its word, whatever the page shows
+  if (saidNotDone(p.said)) return { accept: false, evidence: "" };
   if (!p.readable) return { accept: true, evidence: "the page could not be read in time, so the agent's own check stands" };
   const rows = p.page.map(rowOf);
   const failure = failureOf(p.step, rows, p.places ?? []);
   if (failure) return { accept: false, failure, evidence: "" };
-  const shown = shownOf(p.step, rows, p.page, p.places ?? [], p.before);
+  // R175: a button or box that does not name the step's subject (or repeats what the agent typed) is never evidence
+  const ev = evidencePage(p.step.done_when, p.page, p.typed);
+  const shown = shownOf(p.step, ev.map(rowOf), ev, p.places ?? [], p.before);
   return shown ? { accept: true, evidence: shown } : { accept: false, evidence: "" };
 }

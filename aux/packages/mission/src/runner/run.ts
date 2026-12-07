@@ -31,9 +31,9 @@ import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_words.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { ACTION_MAX, actionLine, clip, inputsWords, plainText, progressLine, RESULT_MAX, resultJson } from "./progress.ts";
-import { CHECK_CAP_MS, FINDING_RULE, LATE, LAYER_ON_RULE, NO_RELOAD_RULE, NO_SETTLE_WAIT_RULE, SEARCH_BOX_RULE, isPlaceStep, lenientVerdict, placeEvidence, placesOf, withinCap, type PlaceAt } from "./step_check.ts";
+import { CHECK_CAP_MS, FINDING_RULE, LATE, LAYER_ON_RULE, NO_RELOAD_RULE, NO_SETTLE_WAIT_RULE, SEARCH_BOX_RULE, evidencePage, isPlaceStep, lenientVerdict, notDoneWords, nothingChosen, placeEvidence, placesOf, saidNotDone, withinCap, type PlaceAt } from "./step_check.ts";
 import { ageWords, DEFAULT_STALE_AFTER_S, FROZEN_AFTER_CHECKS, isOld, stampInText } from "./fresh.ts";
-import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, notLiveLine, watchStaleQuestion, type NotLive, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan, skillPromptLines } from "./steps.ts";
+import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, nothingChosenQuestion, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, notLiveLine, watchStaleQuestion, type NotLive, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan, skillPromptLines } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
@@ -203,6 +203,8 @@ interface Run {
   /** Review t99bb8177: the page the last readable check saw, and the one the current step started from (for a map move with no known coordinates). */
   lastSeen?: string[];
   stepStartPage?: string[] | undefined;
+  /** R175: what the agent typed during the try being checked (from its action lines); an echo of it on the page is never evidence. */
+  typedNow?: string[];
   /** D109b: the owner said that Stop. */
   stopAsked?: boolean;
   /** R146: set while a planned step's agent turn runs: ends the wait on it at once (the owner's Stop, archive). */
@@ -1014,6 +1016,33 @@ export class MissionRunner {
       run.stepSince = this.#now();
       await report(clip(`Step ${spec.n} of ${total}: ${spec.instruction}`));
       if (spec.kind === "watch") {
+        // R175: a watch of "that same X" when nothing was chosen (the step that was to choose it was skipped or not done) does not start:
+        // it says so plainly and asks the owner (Retry that earlier step / Skip the watch / Stop)
+        const none = nothingChosen(spec, specs.slice(0, i), results);
+        if (none) {
+          const back = specs.findIndex((s) => s.n === none.chooser);
+          const question = nothingChosenQuestion({ step: spec.n, steps: total, instruction: spec.instruction, why: none.why, ...(back >= 0 ? { chooser: none.chooser } : {}) });
+          run.capStep = { step: spec.n, steps: total };
+          const answer = await this.#pause(run, spec.n, question);
+          if (answer === "retry" && back >= 0) {
+            // the earlier step is tried again from its start; its old result (and those after it) leave the list
+            const from = results.findIndex((r) => r.step >= specs[back]!.n);
+            if (from >= 0) results.splice(from);
+            delete run.capStep;
+            i = back;
+            continue;
+          }
+          if (answer === "skip" || answer === "retry") {
+            results.push({ step: spec.n, instruction: spec.instruction, way: "none", tried: [], confirmed: false, skipped: true, evidence: clip(`not started: ${none.why}`, 160) });
+            await report(clip(`Skipping step ${spec.n} of ${total}: nothing was chosen to follow.`));
+            delete run.capStep;
+            i++;
+            continue;
+          }
+          if (answer === "stop") return stoppedAt(spec);
+          await report(clip(`Step ${spec.n} of ${total}: no answer, so this task ends here, blocked on this step.`));
+          return { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) };
+        }
         // R112e: a timed watch: the runner checks the page every every_s seconds for for_min minutes, one chat line per check
         const w = await this.#runWatch(run, req, port, spec, total);
         if ("out" in w) return w.out;
@@ -1049,7 +1078,8 @@ export class MissionRunner {
         }
       }
       let r = tried.result;
-      if (!r.confirmed && !careful && stuck.last && saidDone(tried.said) && placeShown(spec.done_when, tried.page)) {
+      // R175: never "with doubt" when the agent's own answer says it could not do it; unrelated buttons are no evidence for it either
+      if (!r.confirmed && !careful && stuck.last && saidDone(tried.said) && !saidNotDone(tried.said) && placeShown(spec.done_when, evidencePage(spec.done_when, tried.page, run.typedNow ?? []))) {
         run.doubted = true;
         await report(clip(`Step ${spec.n} of ${total} confirmed with doubt: ${clip(r.evidence, 90)}. I am going on; say Stop to end the mission.`), stepTry(spec, tried, r, "doubt"));
         results.push({ ...r, confirmed: true, doubt: true, evidence: clip(`with doubt: ${r.evidence}`, 160) });
@@ -1439,6 +1469,7 @@ export class MissionRunner {
     const tried: StepWay[] = [];
     const hint = spec.way_hint;
     const clock = this.#o.watchClock?.now ?? (() => Date.now());
+    run.typedNow = [];
     // R148: one readable chat line of this step (an action and its outcome, or what the step got)
     const say = (text: string, max = ACTION_MAX): Promise<void> => this.#reporter(run)(clip(`Step ${spec.n} of ${run.stepTotal ?? spec.n} · ${text}`, max));
     const t0 = clock();
@@ -1459,7 +1490,10 @@ export class MissionRunner {
       let confirmed = false as boolean;
       const read = async (): Promise<void> => {
         const looked = await port.look(run.pane_id);
-        const b = confirmDoneWhen(spec.done_when, looked);
+        // R175: a button or box that does not name the step's subject, or that repeats what the agent typed, is never evidence; a check that
+        // is not confirmed still says what the whole page shows
+        const ev = confirmDoneWhen(spec.done_when, evidencePage(spec.done_when, looked, run.typedNow ?? []));
+        const b = ev.confirmed ? ev : { confirmed: false, evidence: confirmDoneWhen(spec.done_when, looked).evidence };
         let c = b.confirmed;
         let v = false;
         if (port.confirm) {
@@ -1485,6 +1519,13 @@ export class MissionRunner {
       }
       seen = page;
       if (readable && page.length > 0) run.lastSeen = page;
+      // R175 (never fabricate, enforced in code): the agent's own answer says it could not do the step: not confirmed, whatever the page
+      // shows; the normal not-done path follows (one more way, then the owner's question)
+      if (said && saidNotDone(said)) {
+        const shows = confirmDoneWhen(spec.done_when, page).evidence;
+        const no = /step done\s*:[\s*_]*no\b/i.test([...said.matchAll(/step done\s*:[\s*_]*\w+/gi)].at(-1)?.[0] ?? "");
+        return { confirmed: false, evidence: no ? shows : clip(`"${notDoneWords(said)}", the agent said; ${shows}`, 160) };
+      }
       // R168: a skill that was to put a place in view is confirmed by the MAP (near the place, or moved since before the step), never by an open
       // dropdown or the skill's own words; not confirmed: the normal extra try / owner question applies
       if (res && isPlaceStep(spec, run.places ?? [])) {
@@ -1504,7 +1545,7 @@ export class MissionRunner {
       // R159: the agent said it did the step and the page does not show it failed (an explicit OFF, error text, another place): accepted, marked lenient.
       // Never for a report-only step (R146: its chat answer must carry the data), a step that saves/sends/deletes/buys/uploads, or when the node's own check said no.
       if (!confirmed && lenient && !vetoed && !chatOnlyStep(spec) && !SENSITIVE_STEP_RE.test(`${spec.instruction} ${spec.goal}`)) {
-        const v = lenientVerdict({ step: spec, page, ...(said ? { said } : {}), readable, ...(run.places ? { places: run.places } : {}), ...(run.stepStartPage ? { before: run.stepStartPage } : {}) });
+        const v = lenientVerdict({ step: spec, page, ...(said ? { said } : {}), readable, ...(run.places ? { places: run.places } : {}), ...(run.stepStartPage ? { before: run.stepStartPage } : {}), typed: run.typedNow ?? [] });
         if (v.accept) return { confirmed: true, evidence: v.evidence, lenient: true };
       }
       return { confirmed, evidence: base.evidence };
@@ -1646,7 +1687,7 @@ export class MissionRunner {
     // a step that only posts in the chat is done when the agent posted it: the app's page can never show the chat
     // R146: only a step whose whole job is the chat post (chatOnlyStep never takes a page-state step), and not when the agent itself says it did not do it
     // v1.0.12 review: and only when the answer carries the data the step asks for (a callsign, a count), not "I posted the list"
-    const postedOnly = chatOnlyStep(spec) && !/step done\s*:[\s*_]*no\b/i.test(said ?? "") && (said ?? "").replace(/step done\s*:\s*\w+/gi, "").trim().length >= 20;
+    const postedOnly = chatOnlyStep(spec) && !/step done\s*:[\s*_]*no\b/i.test(said ?? "") && !saidNotDone(said) && (said ?? "").replace(/step done\s*:\s*\w+/gi, "").trim().length >= 20;
     const lacking = postedOnly ? missingReportData(spec, said ?? "") : "";
     if (postedOnly && !lacking) {
       await endLearn(false);
@@ -1713,6 +1754,8 @@ export class MissionRunner {
       step: async (s) => {
         lastAt = Date.now();
         last = s.summary;
+        // R175: what the agent typed (its action line: typed "..." into e69), so an echo of it on the page is not taken as evidence
+        for (const m of (s.action ?? "").matchAll(/typed "([^"]{4,})"/g)) run.typedNow?.push(m[1]!);
         return io.step(s);
       },
     };

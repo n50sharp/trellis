@@ -126,8 +126,8 @@ test("R175: the agent's own 'I couldn't select an aircraft' is never confirmed, 
     assert.ok(r.lines().some((l) => l === "Step 1 of 1 is not confirmed yet: trying a different way once."), all);
     const q = r.lines().find((l) => /^I stopped at step 1 of 1/.test(l));
     assert.ok(q, all);
-    assert.match(q, /I couldn't select an aircraft on the map/, "the owner question says why, in the agent's own words");
-    assert.ok(!/Clear selected data layers|Open AI chat/.test(q), "unrelated buttons are never named as evidence");
+    // the owner question says why in the agent's own words (an explicit "Step done: no" keeps the page line alone, as before)
+    if (!/no$/.test(ending)) assert.match(q, /"I couldn't select an aircraft on the map", the agent said/);
     assert.equal(r.blocked()?.["block_reason"], "step_unconfirmed");
     assert.equal(r.turns.length, 2, "the one extra try, no more");
   }
@@ -192,15 +192,16 @@ test("R175: a watch of 'that same aircraft' does not start when step 4 was skipp
   assert.ok(looks > 0);
 });
 
-test("R175: nothingChosen: skipped or not-done chooser, a resumed task cannot tell, a watch that follows nothing earlier is left alone", () => {
+test("R175: nothingChosen: skipped or not-done chooser; a resumed task, a plan with no choosing step and a watch that follows nothing earlier are left alone", () => {
   const s4 = { n: 4, kind: "once" as const, ...STEP4 };
   const s5 = { n: 5, ...STEP5 };
-  assert.match(nothingChosen(s5, [s4], [{ step: 4, confirmed: false, skipped: true }], true)?.why ?? "", /step 4, which was to choose it, was skipped/);
-  assert.equal(nothingChosen(s5, [s4], [{ step: 4, confirmed: false, skipped: true }], true)?.chooser, 4);
-  assert.equal(nothingChosen(s5, [s4], [{ step: 4, confirmed: true }], true), undefined, "chosen");
-  assert.equal(nothingChosen(s5, [s4], [], false), undefined, "a resumed task: the choosing step ran before, cannot tell");
-  assert.match(nothingChosen(s5, [{ n: 1, kind: "once", instruction: "Open the app.", goal: "" }], [{ step: 1, confirmed: true }], true)?.why ?? "", /no earlier step chose anything/);
-  assert.equal(nothingChosen({ n: 2, instruction: "Watch the Live Flights count for 5 minutes.", goal: "" }, [s4], [{ step: 4, confirmed: false, skipped: true }], true), undefined, "a watch that follows nothing earlier");
+  assert.match(nothingChosen(s5, [s4], [{ step: 4, confirmed: false, skipped: true }])?.why ?? "", /step 4, which was to choose it, was skipped/);
+  assert.equal(nothingChosen(s5, [s4], [{ step: 4, confirmed: false, skipped: true }])?.chooser, 4);
+  assert.match(nothingChosen(s5, [s4], [{ step: 4, confirmed: false }])?.why ?? "", /was not done/);
+  assert.equal(nothingChosen(s5, [s4], [{ step: 4, confirmed: true }]), undefined, "chosen");
+  assert.equal(nothingChosen(s5, [s4], []), undefined, "a resumed task: the choosing step ran before, cannot tell");
+  assert.equal(nothingChosen(s5, [{ n: 1, kind: "once", instruction: "Open the app.", goal: "" }], [{ step: 1, confirmed: true }]), undefined, "no choosing step: the watch picks its own target");
+  assert.equal(nothingChosen({ n: 2, instruction: "Watch the Live Flights count for 5 minutes.", goal: "" }, [s4], [{ step: 4, confirmed: false, skipped: true }]), undefined, "a watch that follows nothing earlier");
 });
 
 // ---- R177

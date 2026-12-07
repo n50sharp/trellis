@@ -139,6 +139,26 @@ export function missionReloadRefusal(missionId: string | undefined, ownerChat: b
   return "Reloading the app (F5, Ctrl+R, a reload) is not allowed during a mission step: it throws away the page you are working and your pane. Read the page again with pane_snapshot, and work with what it shows. A layer or switch that reads ON, FALLBACK or STALE with a count is on: say Step done: yes and move on.";
 }
 
+/**
+ * R177: a navigate to a placeholder or reserved address (a host under .invalid, or one named "placeholder") never reaches the page: in the
+ * Changi run an agent's "different way" sent the app's pane to http://p11w.placeholder.invalid/ and lost the app. The plain note to the
+ * agent, or undefined when the address is a real one. Checked for every navigate, a batch's included.
+ */
+export function placeholderNavigateRefusal(a: unknown): string | undefined {
+  const x = a as { kind?: unknown; url?: unknown } | null | undefined;
+  if (!x || typeof x !== "object" || x.kind !== "navigate" || typeof x.url !== "string") return undefined;
+  let host = "";
+  try {
+    host = new URL(x.url.trim()).hostname.toLowerCase().replace(/\.$/, "");
+  } catch {
+    return undefined; // not an address: the URL guard answers it
+  }
+  if (!host) return undefined;
+  const labels = host.split(".");
+  if (labels.at(-1) !== "invalid" && !labels.some((l) => /placeholder/.test(l))) return undefined;
+  return `${x.url.slice(0, 120)} is a placeholder address, not a real page, so I did not go there: it would take the pane off the app you are working. Stay on the page the pane shows (read it with pane_snapshot) and use its own controls, or navigate only to a real address of the app.`;
+}
+
 export type StepResult = "ok" | "failed" | "waiting" | "denied" | "drafted";
 export type ApprovalState = "pending" | "approved" | "denied" | "expired";
 
@@ -622,6 +642,9 @@ export class PaneActor {
     // R168: a mission step never reloads the app (F5, Ctrl+R, a reload): the page and the pane's state are lost, and the step is nowhere nearer done
     const reload = missionReloadRefusal(this.o.ev.stamp?.mission_id, this.ownerChat(), a0);
     if (reload) return { ok: false, step, kind: (a0 as { kind?: string }).kind ?? "key", summary: `${(a0 as { kind?: string }).kind ?? "key"} refused (reload_refused)`, error: { code: "reload_refused", message: reload } };
+    // R177: never to a placeholder / reserved address (any pane, any actor): the page would be lost for nothing
+    const fake = placeholderNavigateRefusal(a0);
+    if (fake) return { ok: false, step, kind: "navigate", summary: "navigate refused (placeholder_address)", error: { code: "placeholder_address", message: fake } };
     // R25: a click by text becomes a click on a ref, and a stale ref is re-found by role and name before the step runs.
     let a: BatchStepAction = a0;
     let healedNote = "";

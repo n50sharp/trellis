@@ -280,6 +280,17 @@ export function watchPausedQuestion(p: { step: number; steps: number; instructio
   );
 }
 
+/**
+ * R175: the ONE plain question when a watch of "that same X" has nothing to follow (the step that was to choose it was skipped or not
+ * done): it did not start. Retry goes back to that earlier step; without one, only Skip or Stop.
+ */
+export function nothingChosenQuestion(p: { step: number; steps: number; instruction: string; why: string; chooser?: number }): string {
+  const replies = p.chooser !== undefined
+    ? `Reply Retry (try step ${p.chooser} again), Skip (skip this watch and go on) or Stop (end the mission).`
+    : `Reply Skip (skip this watch and go on) or Stop (end the mission).`;
+  return `I did not start step ${p.step} of ${p.steps}: "${clip(p.instruction, 100)}". Nothing was chosen to follow: ${p.why}. Nothing else is running. ${replies}`;
+}
+
 /** R112e: the JSON a machine's agent answers a watch check with: the first {...} in its text, read into a WatchReading (unreadable when it says none). */
 export function readingOf(text: string | undefined): WatchReading {
   const t = text ?? "";
