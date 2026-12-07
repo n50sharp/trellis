@@ -31,6 +31,8 @@ import {
 
 const CDP_VERSION = "1.3";
 const FRAME_MIN_INTERVAL_MS = 500; // max 2 fps
+/** v1.0.15: how long an attached tab is kept painting after the agent's last read or act on it (2 min). */
+const KEEP_LIVE_MS = 120_000;
 const STALE_NODE_RE =
   /could not find node|no node with given id|node with given id|node is detached|does not belong to the document|no node found for given backend id|could not find object/i;
 
@@ -187,6 +189,14 @@ export interface DriverOptions {
   recompressTimeoutMs?: number;
   /** R127: a tab whose screencast said nothing for this long has its screencast restarted when a picture is asked (ms; default 8000). */
   staleFrameMs?: number;
+  /**
+   * v1.0.15: while an agent reads or acts on a tab it is kept painting (CDP focus emulation), so the canvas shows the agent's work
+   * even when the tab is in the background; it is let go this long after the agent's last read or act (ms; default 120000).
+   */
+  keepLiveMs?: number;
+  /** v1.0.15 test seam: the timer that lets a kept-live tab go (default setTimeout / clearTimeout). */
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (id: unknown) => void;
 }
 
 /** D103: how a picture is lowered: `step` points of quality at a time down to `floor`, then the size shrinks (default: 15 down to 5, and from 10 on). */
@@ -293,6 +303,11 @@ export class DebuggerTabDriver {
   private netCaptures = new Map<number, ExtNetCapture>();
   private watchMeTabs = new Map<number, { scriptId?: string }>();
   private refStore = new RefStore();
+  /** v1.0.15: tabs kept painting for the agent, with the timer that lets each go. */
+  private keptLive = new Map<number, unknown>();
+  private keepLiveMs: number;
+  private setTimer: (fn: () => void, ms: number) => unknown;
+  private clearTimer: (id: unknown) => void;
 
   constructor(opts: DriverOptions) {
     this.chrome = opts.chrome;
@@ -301,6 +316,13 @@ export class DebuggerTabDriver {
     this.shotWaitMs = opts.shotWaitMs ?? SHOT_WAIT_MS;
     this.recompressTimeoutMs = opts.recompressTimeoutMs ?? RECOMPRESS_TIMEOUT_MS;
     this.staleFrameMs = opts.staleFrameMs ?? STALE_FRAME_MS;
+    this.keepLiveMs = opts.keepLiveMs ?? KEEP_LIVE_MS;
+    this.setTimer = opts.setTimer ?? ((fn, ms) => {
+      const t = setTimeout(fn, ms);
+      (t as { unref?: () => void }).unref?.();
+      return t;
+    });
+    this.clearTimer = opts.clearTimer ?? ((id) => clearTimeout(id as ReturnType<typeof setTimeout>));
     this.onFrame = opts.onFrame;
     this.onTabAttached = opts.onTabAttached;
     this.onTabUpdated = opts.onTabUpdated;
@@ -445,6 +467,9 @@ export class DebuggerTabDriver {
       void cap.stop(false).catch(() => {});
     }
     this.watchMeTabs.delete(tabId);
+    const keep = this.keptLive.get(tabId);
+    if (keep !== undefined) this.clearTimer(keep);
+    this.keptLive.delete(tabId);
     this.attached.delete(tabId);
     this.lastFrameAt.delete(tabId);
     this.lastFrames.delete(tabId);
@@ -524,6 +549,31 @@ export class DebuggerTabDriver {
       await this.send(tabId, "Page.removeScriptToEvaluateOnNewDocument", { identifier: entry.scriptId }).catch(() => {});
     }
     await this.send(tabId, "Runtime.removeBinding", { name: WATCH_ME_BINDING }).catch(() => {});
+  }
+
+  /**
+   * v1.0.15 (Cheng 7 Dec: "it not showing what the agents is doing on the canvas at all"): Chrome does not paint a tab that is not
+   * in front (requestAnimationFrame stops and Page.startScreencast sends nothing), and the owner watches the Kheira page in the same
+   * browser, so the agent's clicks on an attached tab never reached the canvas (and a WebGL app like God's Eye View did not even draw
+   * its map). While an agent reads or acts on a tab, focus emulation makes Chrome render it as if it were in front; it is let go
+   * keepLiveMs after the agent's last read or act. No tab is switched, focused or moved, and a refusal never fails the agent's work.
+   */
+  private async keepLive(tabId: number): Promise<void> {
+    const prev = this.keptLive.get(tabId);
+    if (prev !== undefined) this.clearTimer(prev);
+    const timer = this.setTimer(() => {
+      if (this.keptLive.get(tabId) !== timer) return;
+      this.keptLive.delete(tabId);
+      if (this.attached.has(tabId)) void this.send(tabId, "Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => {});
+    }, this.keepLiveMs);
+    this.keptLive.set(tabId, timer);
+    if (prev !== undefined) return;
+    try {
+      await this.send(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true });
+    } catch (err) {
+      if ((err as { code?: string })?.code === "detached") throw err;
+      /* a browser that does not allow it: the agent still works, the canvas shows what the browser paints */
+    }
   }
 
   /**
@@ -683,6 +733,7 @@ export class DebuggerTabDriver {
 
   async snapshot(tabId: number, budget?: number | SnapshotBudgetKind): Promise<RenderedSnapshot> {
     const tabInfo = this.assertAttached(tabId);
+    await this.keepLive(tabId);
 
     // D40: a Flutter web app paints its own buttons; turn its semantics tree on first so they appear with names.
     await ensureFlutterSemantics((method, params) => this.send(tabId, method, params as Record<string, unknown> | undefined), tabInfo);
@@ -889,6 +940,7 @@ export class DebuggerTabDriver {
 
   async act(tabId: number, action: BrowserAction): Promise<Record<string, unknown>> {
     this.assertAttached(tabId);
+    await this.keepLive(tabId);
     const kind = action?.kind;
 
     switch (kind) {
