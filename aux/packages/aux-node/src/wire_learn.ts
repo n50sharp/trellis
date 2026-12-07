@@ -84,6 +84,7 @@ import { synthesizeOps, type SynthCall, type SynthStep } from "../../mission/src
 import { exampleArgs } from "../../mission/src/learn/ops_verify.ts";
 import { LearnOpsService, type LearnOpsPorts } from "../../mission/src/learn/ops_review.ts";
 import { learnedOpsFromSkills } from "./panes.ts";
+import { coverProbe } from "./cover_probe.ts";
 import { denyDownloads, type DownloadGuard } from "../../pane/src/driver/downloads.ts";
 import type { BrowserExtService } from "../../mission/src/browserext/service.ts";
 import { runApprovals as nodeRunApprovals, type RunApprovals } from "../../mission/src/trust/run_approvals.ts";
@@ -177,10 +178,10 @@ async function execAsOwner(page: { send(m: string, p?: Record<string, unknown>):
   }
 }
 
-type RawSnapshot = { url: string; title: string; /** R154: the page's own words (headings and text), cut short in toView */ text?: string; viewport: { w: number; h: number }; refs: Array<{ ref: string; role: string; name: string; sensitive?: boolean; /** D94: aria-checked / aria-pressed, when the page shows one */ checked?: boolean | "mixed"; pressed?: boolean; box?: { x: number; y: number; w: number; h: number }; point?: { x: number; y: number } }> };
+type RawSnapshot = { url: string; title: string; viewport: { w: number; h: number }; refs: Array<{ ref: string; role: string; name: string; sensitive?: boolean; /** D94: aria-checked / aria-pressed, when the page shows one */ checked?: boolean | "mixed"; pressed?: boolean; box?: { x: number; y: number; w: number; h: number }; point?: { x: number; y: number } }> };
 
 function toView(s: RawSnapshot): PaneView {
-  return { url: s.url, title: s.title, viewport: s.viewport, ...(typeof s.text === "string" && s.text !== "" ? { text: s.text.slice(0, 6000) } : {}), refs: s.refs.map((r) => ({ ref: r.ref, role: r.role, name: r.name, ...(r.sensitive ? { sensitive: true } : {}), ...(r.box ? { box: r.box } : {}), ...(r.point ? { point: r.point } : {}), ...(r.checked === true || r.checked === false ? { checked: r.checked } : {}), ...(typeof r.pressed === "boolean" ? { pressed: r.pressed } : {}) })) };
+  return { url: s.url, title: s.title, viewport: s.viewport, refs: s.refs.map((r) => ({ ref: r.ref, role: r.role, name: r.name, ...(r.sensitive ? { sensitive: true } : {}), ...(r.box ? { box: r.box } : {}), ...(r.point ? { point: r.point } : {}), ...(r.checked === true || r.checked === false ? { checked: r.checked } : {}), ...(typeof r.pressed === "boolean" ? { pressed: r.pressed } : {}) })) };
 }
 
 /** D94: the agent's run_skill knows done / failed / needs_input; a replay that needs the agent is a failed run whose message holds the hand-over (goal, failed step, what the page shows). */
@@ -264,6 +265,11 @@ export function learnPanePort(ctl: LearnPaneController, o: { login?: () => strin
       const title = ctl.list().find((i) => i.pane_id === paneId)?.title ?? "";
       return { name: appDisplayName({ title, pageTitle: pageTitles.get(paneId), url: p.app }), origin: p.app };
     },
+    // R154: what covers a click target (the page's hit test), so a replay closes a dialog or first-run screen instead of clicking under it
+    async covering(paneId, at) {
+      const p = ctl.get(paneId);
+      return p ? coverProbe(p.page, at) : null;
+    },
     async exec(paneId, action, as: ReplayAs, note?: ExecNote): Promise<ExecResult> {
       const p = ctl.get(paneId);
       if (!p) return { ok: false, error: "pane is closed" };
@@ -300,6 +306,7 @@ export function actorPanePort(base: LearnPanePort, io: SkillRunIO): LearnPanePor
   return {
     view: async (): Promise<PaneView> => toView((await io.view()) as unknown as RawSnapshot),
     app: (paneId) => base.app(paneId),
+    ...(base.covering ? { covering: (paneId: string, at: { x: number; y: number; name: string }) => base.covering!(paneId, at) } : {}),
     exec: async (_paneId, action): Promise<ExecResult> => {
       const req = action.kind === "click" || action.kind === "type" ? agentRequest(action) : action;
       return agentResult(await io.step(req as Record<string, unknown>));

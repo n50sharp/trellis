@@ -6,7 +6,7 @@ export { appDisplayName, looksLikeAddress, siteName } from "./app_name.ts";
 export { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, FeatureList, agentEvents, exploreCheck, exploreLimitMs, exploreViewFromText, noteAct, sweepFeatures, sweepMessage, type Feature, type SweepResult, type ExploreVerdict, type ExploreView } from "./explore.ts";
 export { deriveGoal, switchLabels, switchPlan } from "./goal.ts";
 export { applySkillBlanks, plannerSkillCard, resolveSkillInputs, substituteDirect, substituteText, substituteUrl, unblankName } from "./params.ts";
-export { clearBlockers, findBlocker, onboardingOnly, type Blocker, type ClearResult } from "./blocker.ts";
+export { clearCover, isDismissControl, safeControls, type ClearResult } from "./blocker.ts";
 export { findTarget, replaySkill, type Found, type ReplayOptions, type Via } from "./replay.ts";
 export { outcomeOfReplay, testAdvice, testWords, unsafeReason } from "./skilltest.ts";
 export { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, repairedSteps, repairedWords } from "./repair.ts";

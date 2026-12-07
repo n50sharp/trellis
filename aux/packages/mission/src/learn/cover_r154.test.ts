@@ -1,187 +1,192 @@
-// R154 (Changi run, 7 Dec 16:50): a learned click skill ran under the app's first-run "Welcome / Choose your mode" screen, the click did not take,
-// and the run said "done". Fake page: a first-run screen (Next -> Explore manually -> Enter -> Not now) or a dialog over a Live flights switch.
+// R154 (Changi run, 7 Dec 16:50) reworked after the Chief Engineer's review (F1-F4): a dialog or first-run screen that really covers a
+// click target (the pane's hit test says so) is closed with a control that only closes it; a commit-type control (Next, OK, Start ...) is
+// never pressed; a cover that asks for a decision is left alone; page words never make a cover; a missing control is a hand-over, not "done".
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { replaySkill } from "./replay.ts";
 import { outcomeOfReplay } from "./skilltest.ts";
-import { findBlocker, onboardingOnly } from "./blocker.ts";
-import type { ExecAction, ExecResult, LearnPanePort, LearnStep, LearnTarget, PaneRef, PaneView } from "./types.ts";
+import { isDismissControl, safeControls } from "./blocker.ts";
+import type { CoverProbe, ExecAction, ExecResult, LearnPanePort, LearnStep, LearnTarget, PaneRef, PaneView } from "./types.ts";
 
 const tgt = (name: string, role = "button"): LearnTarget => ({ role, name, point: { x: 10, y: 10 }, vw: 1000, vh: 800 });
 const click = (name: string): LearnStep => ({ kind: "click", target: tgt(name) });
-const skill = (steps: LearnStep[], name = "turn on live flights") => ({ id: "s", title: "Flights: Turn on live flights", data: { v: 1 as const, app: { name: "x", origin: "http://x.test" }, name, start_url: "http://x.test/", steps } });
-const run = (p: LearnPanePort, steps: LearnStep[]) => replaySkill(p, "p1", skill(steps), { as: "agent", settleMs: 0, sleep: async () => {} });
+const skill = (steps: LearnStep[], extra: { onboarding?: boolean } = {}) => ({ id: "s", title: "Flights: Turn on live flights", data: { v: 1 as const, app: { name: "x", origin: "http://x.test" }, name: "turn on live flights", start_url: "http://x.test/", steps, ...extra } });
+const run = (p: LearnPanePort, steps: LearnStep[], extra: { onboarding?: boolean } = {}) => replaySkill(p, "p1", skill(steps, extra), { as: "agent", settleMs: 0, sleep: async () => {} });
 
-/** A page with a Live flights button that only reacts when nothing covers it; the cover is a first-run flow or a dialog. */
+type Ctl = { name: string; x: number; y: number };
+const probe = (words: string, controls: Ctl[], more: Partial<CoverProbe> = {}): CoverProbe => ({ by: "Welcome card", words, text: `${words} text`, controls, names: controls.map((c) => c.name), ...more });
+
+/** A page with a Live flights button that only reacts when nothing covers it. `cover` is what the pane's hit test sees on top. */
 class Fake implements LearnPanePort {
   clicks: string[] = [];
   live = false;
-  /** first-run flow: 0 = Next screen, 1 = choose start screen, 2 = Enter screen, 3 = Stories prompt (Not now), -1 = gone */
-  stage: number;
-  /** "flow" = first-run words + buttons; "dialog" = a dialog role with a box; "none" = a first-run screen with no control at all */
-  kind: "flow" | "dialog" | "bare";
-  hasClose: boolean;
-  constructor(stage: number, kind: "flow" | "dialog" | "bare" = "flow", hasClose = true) {
-    this.stage = stage;
-    this.kind = kind;
-    this.hasClose = hasClose;
+  cover: CoverProbe | undefined;
+  /** what pressing a control of the cover does: "close" puts the cover away; "stage" swaps the cover for another one */
+  effects = new Map<string, "close" | "commit">();
+  /** the first N hit tests answer "not covered" although the cover is there (it arrived late) */
+  blindProbes = 0;
+  probes = 0;
+  /** a click on Live flights opens this legit dialog (the page changes with it) */
+  opensOnClick?: PaneRef[];
+  extraRefs: PaneRef[] = [];
+  constructor(cover?: CoverProbe) {
+    this.cover = cover;
+    for (const c of cover?.controls ?? []) this.effects.set(c.name, /^(close|dismiss|skip|not now|×)$/i.test(c.name) ? "close" : "commit");
   }
   async view(): Promise<PaneView> {
-    const refs: PaneRef[] = [{ ref: "e1", role: "button", name: "Live flights", box: { x: 20, y: 20, w: 100, h: 30 }, pressed: this.live }];
-    let text = "God's Eye View map";
-    if (this.stage >= 0 && this.kind === "flow") {
-      text = "Welcome Choose your mode";
-      if (this.stage === 0) refs.push({ ref: "e20", role: "button", name: "NEXT" });
-      if (this.stage === 1) refs.push({ ref: "e21", role: "button", name: "EXPLORE MANUALLY Begin with a clean globe" }, { ref: "e22", role: "button", name: "Space missions" });
-      if (this.stage === 2) refs.push({ ref: "e23", role: "button", name: "Enter God mode" });
-      if (this.stage === 3) refs.push({ ref: "e24", role: "button", name: "Not now" });
-    }
-    if (this.stage >= 0 && this.kind === "dialog") {
-      refs.push({ ref: "e30", role: "dialog", name: "Tips", box: { x: 400, y: 300, w: 300, h: 200 } });
-      if (this.hasClose) refs.push({ ref: "e31", role: "button", name: "Close", box: { x: 650, y: 310, w: 30, h: 20 } });
-    }
-    if (this.stage >= 0 && this.kind === "bare") text = "Welcome to the app";
-    return { url: "http://x.test/", title: "t", viewport: { w: 1000, h: 800 }, refs, text };
+    const refs: PaneRef[] = [{ ref: "e1", role: "button", name: "Live flights", box: { x: 20, y: 20, w: 100, h: 30 }, pressed: this.live }, ...this.extraRefs];
+    for (const n of this.cover?.names ?? []) refs.push({ ref: "c-" + n, role: "button", name: n });
+    return { url: "http://x.test/", title: "t", viewport: { w: 1000, h: 800 }, refs };
   }
   app() {
     return { name: "x", origin: "http://x.test" };
   }
+  async covering(): Promise<CoverProbe | null> {
+    this.probes++;
+    if (this.probes <= this.blindProbes) return null;
+    return this.cover ?? null;
+  }
   async exec(_p: string, a: ExecAction): Promise<ExecResult> {
     if (a.kind !== "click") return { ok: true };
-    this.clicks.push(a.text ?? "?");
-    const covered = this.stage >= 0;
     if (a.ref === "e1") {
-      if (!covered) this.live = !this.live; // under the cover the click is swallowed and the pane still says ok
+      this.clicks.push("Live flights");
+      if (!this.cover) {
+        this.live = !this.live;
+        if (this.opensOnClick) this.extraRefs = this.opensOnClick;
+      }
       return { ok: true };
     }
-    if (a.ref === "e20") this.stage = 1;
-    else if (a.ref === "e21") this.stage = 2;
-    else if (a.ref === "e23") this.stage = 3;
-    else if (a.ref === "e24" || a.ref === "e31") this.stage = -1;
+    const c = this.cover?.controls.find((x) => x.x === a.x && x.y === a.y);
+    this.clicks.push(c?.name ?? `?${a.x},${a.y}`);
+    if (c && this.effects.get(c.name) === "close") this.cover = undefined;
     return { ok: true };
   }
 }
 
-test("R154: a first-run screen over the page is put away (Next, Explore manually, Enter, Not now), said in the run's line, then the click takes", async () => {
-  const p = new Fake(0);
-  const r = await run(p, [click("Live flights")]);
-  assert.equal(r.status, "done", r.message);
-  assert.deepEqual(p.clicks, ["NEXT", "EXPLORE MANUALLY Begin with a clean globe", "Enter God mode", "Not now", "Live flights"]);
-  assert.equal(p.live, true);
-  assert.deepEqual(r.cleared, ["NEXT", "EXPLORE MANUALLY Begin with a clean globe", "Enter God mode", "Not now"]);
-  assert.match(r.message, /put away a screen that covered the page: pressed "NEXT", then "EXPLORE MANUALLY/);
-});
+const close: Ctl = { name: "Close", x: 650, y: 310 };
+const next: Ctl = { name: "NEXT", x: 500, y: 450 };
+const enter: Ctl = { name: "Enter God mode", x: 600, y: 450 };
 
-test("R154: a dialog over the target is closed with its Close control, then the click takes", async () => {
-  const p = new Fake(0, "dialog");
+test("R154: a cover found by the pane's hit test is closed with its Close control only (never NEXT), then the click takes, said in the run's line", async () => {
+  const p = new Fake(probe("Welcome", [next, close, enter]));
   const r = await run(p, [click("Live flights")]);
   assert.equal(r.status, "done", r.message);
   assert.deepEqual(p.clicks, ["Close", "Live flights"]);
   assert.equal(p.live, true);
+  assert.deepEqual(r.cleared, ["Close"]);
+  assert.match(r.message, /put away a screen that covered the page: pressed "Close"/);
 });
 
-test("R154: a page with nothing over it is left alone: no extra clicks", async () => {
-  const p = new Fake(-1);
+test("R154 F1: a cover with only commit controls (Next, Enter ...) is handed over plainly: nothing is pressed, nothing is clicked under it", async () => {
+  const p = new Fake(probe("Choose your mode", [next, enter]));
   const r = await run(p, [click("Live flights")]);
-  assert.equal(r.status, "done", r.message);
-  assert.deepEqual(p.clicks, ["Live flights"]);
-  assert.equal(r.cleared, undefined);
+  assert.equal(r.status, "needs_agent");
+  assert.deepEqual(p.clicks, []);
+  assert.equal(p.live, false);
+  assert.match(r.message, /Live flights is under the "Choose your mode" screen, and none of its controls only closes it \("NEXT", "Enter God mode"\), so I clicked nothing under it/);
 });
 
-test("R154: a dialog with no dismiss control is said plainly and nothing is clicked under it", async () => {
-  const p = new Fake(0, "dialog", false);
+test("R154 F2: an alertdialog (Unsaved changes: OK / Keep editing) is never pressed", async () => {
+  const p = new Fake(probe("Unsaved changes", [{ name: "OK", x: 1, y: 1 }, { name: "Keep editing", x: 2, y: 2 }, close], { alert: true }));
   const r = await run(p, [click("Live flights")]);
   assert.notEqual(r.status, "done");
   assert.deepEqual(p.clicks, []);
-  assert.equal(p.live, false);
-  assert.match(r.message, /Live flights is under the "Tips" dialog, and I found no Close, Not now, Skip or Next control on it, so I clicked nothing under it/);
+  assert.match(r.message, /alert asking for a decision/);
 });
 
-test("R154: a first-run screen that is only words (no control) is not guessed at: the click runs as before", async () => {
-  const p = new Fake(0, "bare");
+test("R154 F2: a dialog whose words ask for a decision (unsaved, discard, delete, payment) is never pressed, even its Close", async () => {
+  for (const words of ["Discard your draft?", "Delete this project", "Confirm payment", "Unsaved changes", "Complete your purchase", "Checkout"]) {
+    const p = new Fake(probe(words, [close, { name: "Cancel", x: 3, y: 3 }]));
+    const r = await run(p, [click("Live flights")]);
+    assert.notEqual(r.status, "done", words);
+    assert.deepEqual(p.clicks, [], words);
+    assert.match(r.message, /it asks for a decision/, words);
+  }
+});
+
+test("R154 F1/F3: no cover from the pane means nothing is pressed whatever the page says (Welcome back, Stories, Continue to payment)", async () => {
+  const p = new Fake();
+  p.extraRefs = [{ ref: "n", role: "button", name: "Next" }, { ref: "c", role: "button", name: "Continue to payment" }, { ref: "k", role: "button", name: "Close" }];
+  const r = await run(p, [click("Live flights")]);
+  assert.equal(r.status, "done", r.message);
+  assert.deepEqual(p.clicks, ["Live flights"]);
+  assert.equal(r.cleared, undefined);
+});
+
+test("R154: a port that cannot hit-test never assumes a cover: the click runs as before", async () => {
+  const p = new Fake(probe("Welcome", [close]));
+  (p as unknown as { covering?: unknown }).covering = undefined;
   const r = await run(p, [click("Live flights")]);
   assert.deepEqual(p.clicks, ["Live flights"]);
   assert.equal(r.cleared, undefined);
 });
 
-test("R154: a screen that appears after the look swallows the click: it is not reported done; it is cleared and the click repeated", async () => {
-  // the looks before the click are clear, then the first-run screen shows up and the click goes under it
-  class Late extends Fake {
-    looks = 0;
-    override async view(): Promise<PaneView> {
-      this.looks++;
-      if (this.looks <= 2) { // 1 = the start look, 2 = the step's look
-        const s = this.stage;
-        this.stage = -1;
-        const v = await super.view();
-        this.stage = s;
-        return v;
-      }
-      return super.view();
-    }
-  }
-  const p = new Late(3);
+test("R154: a cover that arrives after the look swallows the click: it is closed and the click repeated, never reported done in between", async () => {
+  const p = new Fake(probe("Tips", [close]));
+  p.blindProbes = 1; // the hit test before the click saw nothing; the one after the click sees the cover
   const r = await run(p, [click("Live flights")]);
   assert.equal(r.status, "done", r.message);
-  assert.deepEqual(p.clicks, ["Live flights", "Not now", "Live flights"]);
+  assert.deepEqual(p.clicks, ["Live flights", "Close", "Live flights"]);
   assert.equal(p.live, true);
 });
 
-test("R154: a screen that appears after the look and has nothing safe to press: the swallowed click is not reported done", async () => {
-  class Late extends Fake {
-    looks = 0;
-    override async view(): Promise<PaneView> {
-      this.looks++;
-      if (this.looks <= 2) { // 1 = the start look, 2 = the step's look
-        const s = this.stage;
-        this.stage = -1;
-        const v = await super.view();
-        this.stage = s;
-        return v;
-      }
-      return super.view();
-    }
-  }
-  const p = new Late(0, "dialog", false);
+test("R154: a late cover that only offers commit controls: the swallowed click is not reported done", async () => {
+  const p = new Fake(probe("Choose your mode", [next, enter]));
+  p.blindProbes = 1;
   const r = await run(p, [click("Live flights")]);
   assert.notEqual(r.status, "done");
   assert.equal(p.live, false);
-  assert.match(r.message, /Live flights|covered/);
-  assert.match(r.message, /I clicked Live flights, but the "Tips" dialog covered it, so the click did not take/);
+  assert.deepEqual(p.clicks, ["Live flights"]);
+  assert.match(r.message, /I clicked Live flights, but the "Choose your mode" screen covered it, so the click did not take/);
 });
 
-test("R154: an onboarding-only skill whose first control is gone is 'already past this', not a failure and not 'not working'", async () => {
-  const p = new Fake(-1);
-  const steps = [click("NEXT"), click("EXPLORE MANUALLY"), click("Enter God mode")];
-  assert.equal(onboardingOnly(steps), true);
-  const data = skill(steps).data;
-  const r = await run(p, steps);
+test("R154: a click that opens a legit dialog over the target (the page changed with it) is done; nothing is pressed", async () => {
+  const p = new Fake();
+  p.opensOnClick = [{ ref: "d", role: "heading", name: "Flight options" }, { ref: "f", role: "textbox", name: "Callsign" }];
+  const real = p.covering.bind(p);
+  p.covering = async () => (p.clicks.length > 0 ? probe("Flight options", [close]) : real());
+  const r = await run(p, [click("Live flights")]);
+  assert.equal(r.status, "done", r.message);
+  assert.deepEqual(p.clicks, ["Live flights"]);
+});
+
+test("R154 F4: a missing control is a hand-over, never done, however it is named (Start, Continue, OK, Launch, Explore, Close)", async () => {
+  for (const name of ["Start", "Continue", "OK", "Launch", "Explore", "Close", "NEXT"]) {
+    const p = new Fake();
+    const r = await run(p, [click(name)]);
+    assert.equal(r.status, "needs_agent", name);
+    assert.equal(r.already_past, undefined, name);
+  }
+});
+
+test("R154 F4: a skill that exploring saved as onboarding (the explicit flag) whose first control is gone is 'already past this', untested, not a failure", async () => {
+  const p = new Fake();
+  const steps = [click("NEXT"), click("Enter God mode")];
+  const r = await run(p, steps, { onboarding: true });
   assert.equal(r.status, "done", r.message);
   assert.equal(r.already_past, true);
   assert.match(r.message, /^Nothing to do, already past this: NEXT is not on the page/);
   assert.deepEqual(p.clicks, []);
-  const t = outcomeOfReplay(r, data, "now");
+  const t = outcomeOfReplay(r, skill(steps, { onboarding: true }).data, "now");
   assert.equal(t.status, "untested");
   assert.match(t.reason ?? "", /already past this first-run screen/);
 });
 
-test("R154: an onboarding-only skill still runs its own controls when the screen is up (they are never cleared away as a cover)", async () => {
-  const p = new Fake(0);
-  const r = await run(p, [click("NEXT"), click("EXPLORE MANUALLY Begin with a clean globe"), click("Enter God mode"), click("Not now")]);
+test("R154: an onboarding-flagged skill runs its own controls when they are there, and never probes for a cover over them", async () => {
+  const p = new Fake();
+  p.extraRefs = [{ ref: "n", role: "button", name: "NEXT" }];
+  const r = await run(p, [click("NEXT")], { onboarding: true });
   assert.equal(r.status, "done", r.message);
-  assert.deepEqual(p.clicks, ["NEXT", "EXPLORE MANUALLY Begin with a clean globe", "Enter God mode", "Not now"]);
-  assert.equal(r.already_past, undefined);
+  assert.equal(p.probes, 0);
 });
 
-test("R154: a skill with a click that is not first-run vocabulary is never 'already past'; a missing control still hands over", async () => {
-  const p = new Fake(-1);
-  const r = await run(p, [click("NEXT"), click("Live flights")]);
-  assert.equal(r.status, "needs_agent");
-  assert.equal(r.already_past, undefined);
+test("R154: isDismissControl accepts only controls that just close; every commit-type name is refused", () => {
+  for (const ok of ["Close", "close", "×", "x", "✕", "Dismiss", "Skip", "SKIP · ESC", "Not now", "No thanks", "Maybe later", "Got it", "Close dialog", "Skip tour"]) assert.equal(isDismissControl(ok), true, ok);
+  for (const no of ["Next", "NEXT", "Continue", "Continue to payment", "OK", "Done", "Finish", "Proceed", "Start", "Start free trial", "Enter God mode", "Launch instance", "Explore", "Explore manually", "Submit", "Save", "Confirm", "Yes", "Delete", "Discard", "Skip and continue", "Close and discard", "Accept", ""]) assert.equal(isDismissControl(no), false, no);
 });
 
-test("R154: findBlocker never takes a dialog the skill works in, and never offers a control the skill clicks", () => {
-  const v: PaneView = { url: "u", title: "", viewport: { w: 1000, h: 800 }, refs: [{ ref: "d", role: "dialog", name: "Tips", box: { x: 0, y: 0, w: 500, h: 500 } }, { ref: "b", role: "button", name: "Close", box: { x: 10, y: 10, w: 20, h: 20 } }] };
-  assert.ok(findBlocker(v, new Set()));
-  assert.equal(findBlocker(v, new Set(["close"])), undefined);
+test("R154: safeControls refuses an alert and a decision text before looking at any control", () => {
+  assert.ok("why" in safeControls(probe("Tips", [close], { alert: true })));
+  assert.ok("why" in safeControls(probe("Tips", [close], { text: "Your draft has unsaved changes" })));
+  assert.deepEqual("controls" in safeControls(probe("Tips", [close, next])) ? (safeControls(probe("Tips", [close, next])) as { controls: Ctl[] }).controls.map((c) => c.name) : [], ["Close"]);
 });

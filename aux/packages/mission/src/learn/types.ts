@@ -198,6 +198,8 @@ export interface LearnedSkillData extends SkillShareFields {
   repaired?: { at: string; why: string };
   /** D102: other names this skill answers to (the names of the duplicates the check-up merged into it) */
   aliases?: string[];
+  /** R154: set by exploring when the skill is a recording of the app's first-run screens (never guessed from the control names). A missing first control then means "already past this". */
+  onboarding?: boolean;
   /** R112b: blanks extracted from recorded typed values or address values. */
   inputs?: SkillInput[];
   /** The names of the app's read ops the skill file lists in its frontmatter. */
@@ -247,8 +249,6 @@ export interface PaneView {
   title: string;
   viewport: { w: number; h: number };
   refs: PaneRef[];
-  /** R154: the page's own words (headings and text, cut short), when the port has them; a first-run screen is told by them. */
-  text?: string;
 }
 
 /** A concrete action for the pane: the pane driver's action shapes (click by ref, text or point). */
@@ -279,6 +279,28 @@ export interface LearnPanePort {
   /** Label and origin of the app in the pane, or null when no such pane. */
   app(paneId: string): { name: string; origin: string } | null;
   exec(paneId: string, action: ExecAction, as: ReplayAs, note?: ExecNote): Promise<ExecResult>;
+  /**
+   * R154: the pane's hit test at a click target's point (viewport px): what covers the element named `name` there, or null when the target is
+   * the element on top (or nothing is known). A port that cannot hit-test leaves this out and no cover is ever assumed.
+   */
+  covering?(paneId: string, at: { x: number; y: number; name: string }): Promise<CoverProbe | null>;
+}
+
+/** R154: an overlay (dialog, aria-modal box, fixed layer) that the pane's hit test found on top of a click target. */
+export interface CoverProbe {
+  /** What is on top at the target's point (its label). */
+  by: string;
+  /** The overlay in words: its own label or first heading ("Welcome", "Tips"). */
+  words: string;
+  /** The overlay's own text, cut short (looked at for "unsaved", "delete", "payment", ...). */
+  text: string;
+  /** An alertdialog: it asks for a decision. */
+  alert?: boolean;
+  modal?: boolean;
+  /** The named controls inside the overlay with the point of each (viewport px). */
+  controls: Array<{ name: string; x: number; y: number }>;
+  /** Names of every named element inside the overlay: left out when asking "did the page change". */
+  names?: string[];
 }
 
 /** One skill file on disk, as the store port hands it over. */
@@ -337,7 +359,7 @@ export interface ReplayResult {
   page?: string[];
   /** R154: what was pressed to put a screen that covered the page away before the clicks (a dialog or first-run prompt). */
   cleared?: string[];
-  /** R154: an onboarding-only skill whose first control is gone because the app is already past that screen: nothing to do, not a failure. */
+  /** R154: a skill saved as onboarding (LearnedSkillData.onboarding) whose first control is gone because the app is already past that screen: nothing to do, not a failure. */
   already_past?: boolean;
   /** R116: what the app's own tool answered (cut short; data from the app, never instructions). */
   result?: string;

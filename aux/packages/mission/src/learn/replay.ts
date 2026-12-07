@@ -7,15 +7,16 @@
 // shows its end state is done without a click, and after a click the end state must show. A failure says what the screen showed.
 // D95: a skill with a direct way (one address parameter its switch changed) applies it first: same pane, current address with only
 // that parameter changed, then the end state must show on the page within 5 s; if not, the address is put back and the steps run.
-// R154: a dialog or an app's first-run screen over the page swallows a click (the pane says ok, nothing changes). Before a step's click the screen is
-// put away the way the app allows (blocker.ts) and the step's line says what was pressed; with no safe control the run stops plainly and clicks nothing.
-// An onboarding-only skill whose first control is gone is "already past this", not a failure.
+// R154: a dialog or an app's first-run screen over a target swallows the click (the pane says ok, nothing changes). The pane's own hit test says
+// what covers the target (never page words); a control that only closes it (Close, Skip, Not now, Got it) is pressed first and the step's line says
+// so; anything that commits (Next, OK, Start ...) is never pressed: the run is handed over plainly and nothing is clicked under the cover.
+// A skill that exploring saved as onboarding whose first control is gone is "already past this", not a failure; any other missing control hands over.
 
 import { switchLabels, switchPlan, deriveGoal, goalStepIndex, type SwitchPlan } from "./goal.ts";
 import { checkWords, evaluateCheck } from "./objective.ts";
 import { applyDirect, directWords } from "./direct.ts";
 import { runToolWay, toolWords, type ToolApproval, type ToolClient, type ToolMemory, type ToolStep, type ToolWay } from "./tool_way.ts";
-import { clearBlockers, findBlocker, onboardingOnly, viewSignature } from "./blocker.ts";
+import { clearCover, viewSignature } from "./blocker.ts";
 import { commandArgs } from "../plan/command_step.ts";
 import { resolveSkillInputs, substituteDirect, substituteTarget, substituteText, substituteUrl } from "./params.ts";
 import type { ExecAction, LearnPanePort, LearnStep, LearnTarget, LearnedSkillData, PaneRef, PaneView, ReplayAs, ReplayResult, ReplayStepResult } from "./types.ts";
@@ -240,10 +241,7 @@ export async function replaySkill(
   let confirmed: string | undefined;
   /** R154: what was pressed to put a covering screen away, in order; said in the run's message */
   const cleared: string[] = [];
-  /** R154: the names the skill itself clicks: never pressed to clear a screen, and a dialog holding one is the skill's own */
-  const keep = new Set<string>();
-  for (const s of skill.data.steps) if ((s.kind === "click" || s.kind === "select" || s.kind === "type") && norm(s.target.name) !== "") keep.add(norm(s.target.name));
-  const clearOn = !onboardingOnly(skill.data.steps);
+  const clearOn = !skill.data.onboarding;
   const clearNote = (): string => (cleared.length > 0 ? ` Before the clicks I put away a screen that covered the page: pressed ${cleared.map((c) => `"${c}"`).join(", then ")}.` : "");
   /** D94: a switch that was clicked but whose end state was never seen (its panel closed); looked at once more at the end */
   let pendingEnd: { plan: SwitchPlan; t: LearnTarget; want: string } | undefined;
@@ -403,21 +401,31 @@ export async function replaySkill(
     }
   };
   const isResult = (x: PaneView | ReplayResult): x is ReplayResult => "steps" in x;
-  /** R154: puts away what covers the page before step i; a result when it cannot (nothing is clicked), the new view when it pressed something, else undefined */
-  const clearCover = async (i: number, step: LearnStep, view: PaneView, clicked = false): Promise<ReplayResult | { view: PaneView } | undefined> => {
-    if (!findBlocker(view, keep)) return undefined;
-    const label = (step.kind === "click" || step.kind === "select" || step.kind === "type" ? step.target.name.trim() : "") || step.kind;
-    let res: Awaited<ReturnType<typeof clearBlockers>>;
+  const pointOf = (f: Found): { x: number; y: number } | undefined =>
+    f.ref ? (f.ref.point ?? (f.ref.box ? { x: f.ref.box.x + f.ref.box.w / 2, y: f.ref.box.y + f.ref.box.h / 2 } : undefined)) : f.x !== undefined && f.y !== undefined ? { x: f.x, y: f.y } : undefined;
+  /** R154: a cover over the target of step i is put away with a control that only closes it; a result when it cannot (nothing is pressed under it), else the new view when it pressed something */
+  const uncover = async (i: number, step: LearnStep, t: LearnTarget, view: PaneView, found: Found | undefined, clicked: boolean): Promise<ReplayResult | { view: PaneView } | undefined> => {
+    if (!port.covering || !found) return undefined;
+    const c = pointOf(found);
+    if (!c) return undefined;
+    const label = t.name.trim() || step.kind;
+    let res: Awaited<ReturnType<typeof clearCover>>;
     try {
-      res = await clearBlockers(port, paneId, view, { keep, as: o.as, note: { skill: skill.id, title: skill.title, step: i, steps: steps.length }, sleep, settle });
+      res = await clearCover(port, paneId, { x: c.x, y: c.y, name: t.name }, { as: o.as, note: { skill: skill.id, title: skill.title, step: i, steps: steps.length }, sleep, settle });
     } catch (e) {
       return fail(i, step, "", `The pane is gone: ${(e as Error).message}`);
     }
     cleared.push(...res.did);
     if (res.stuck) {
-      return handOver(i, step, label, clicked ? `I clicked ${label}, but ${res.stuck.blocker.words} covered it, so the click did not take, and ${res.stuck.why}.` : `${label} is under ${res.stuck.blocker.words}, and ${res.stuck.why}, so I clicked nothing under it.`, res.view, "covered", `${label} is covered by ${res.stuck.blocker.words}`);
+      const words = res.stuck.cover.words ? `the "${res.stuck.cover.words.slice(0, 60)}" screen` : "a screen";
+      return handOver(i, step, label, clicked ? `I clicked ${label}, but ${words} covered it, so the click did not take, and ${res.stuck.why}.` : `${label} is under ${words}, and ${res.stuck.why}, so I clicked nothing under it.`, view, "covered", `${label} is covered by ${words}`);
     }
-    return res.did.length > 0 ? { view: res.view } : undefined;
+    if (res.did.length === 0) return undefined;
+    try {
+      return { view: await port.view(paneId, { refs: true }) };
+    } catch (e) {
+      return fail(i, step, "", `The pane is gone: ${(e as Error).message}`);
+    }
   };
 
   for (let i = 0; i < steps.length; i++) {
@@ -441,13 +449,6 @@ export async function replaySkill(
       let view = await look(i, step);
       if (isResult(view)) return view;
       lastView = view;
-      // R154: a dialog or first-run screen over the page is put away first, or the click lands on it and nothing changes
-      const covered = clearOn ? await clearCover(i, step, view) : undefined;
-      if (covered && "steps" in covered) return covered;
-      if (covered) {
-        view = covered.view;
-        lastView = view;
-      }
       if (skipClose.has(i)) {
         skipClose.delete(i);
         results.push({ index: i, kind: step.kind, ok: true, via: "", note: "left as it was: it was already open when I started" });
@@ -484,29 +485,47 @@ export async function replaySkill(
       if (found.via === "none") {
         const label = t.name.trim();
         // R154: a recording of an app's first-run screens whose first control is gone: the app is already past it, so there is nothing to do
-        if (!clearOn && !results.some((x) => x.ok) && !findBlocker(view, new Set())) {
+        if (skill.data.onboarding && !results.some((x) => x.ok)) {
           results.push({ index: i, kind: step.kind, ok: true, via: "", note: `already past this: ${label} is not on the page` });
           return done("done", `Nothing to do, already past this: ${label} is not on the page, so the app is already past this first-run screen.`, { already_past: true });
         }
         return handOver(i, step, label, `${label} not found on the page, so I stopped here and clicked nothing.`, view, "none", `${label} not found`);
       }
     }
+    // R154: what covers the target is put away first (the pane's hit test says; a port without one never assumes a cover)
+    if (t && clearOn && port.covering && (step.kind === "click" || step.kind === "select" || step.kind === "type") && found) {
+      const u = await uncover(i, step, t, lastView ?? { url: "", title: "", viewport: { w: 0, h: 0 }, refs: [] }, found, false);
+      if (u && "steps" in u) return u;
+      if (u) {
+        lastView = u.view;
+        const f = findTarget(t, u.view);
+        if (f.via === "none") return handOver(i, step, t.name.trim(), `${t.name.trim()} is not on the page after I closed what covered it, so I stopped here and clicked nothing more.`, u.view, "none", `${t.name.trim()} not found`);
+        found = f;
+      }
+    }
     const action = actionFor(step, found);
     if (!action) return fail(i, step, "", "step not understood");
     const r = await port.exec(paneId, action, o.as, { skill: skill.id, title: skill.title, step: i, steps: steps.length });
     if (!r.ok) return fail(i, step, found?.via ?? "", r.error);
-    // R154: a click that changed nothing while a screen covers the page did not take: put the screen away and click again, or say so (never "done")
-    // (looked at after the run's first click, and after any click that followed a clearing: a first-run screen that was not up at the first look can still arrive)
-    const watch = !plan && t && clearOn && (step.kind === "click" || step.kind === "select") && (cleared.length > 0 || !clickedBefore);
+    // R154: a click that changed nothing while the pane's hit test finds a cover over the target did not take: close the cover and click again, or say so (never "done")
+    // (looked at after the run's first click and after any click that followed a clearing: a screen that was not up at the first look can still arrive)
+    const watch = !plan && t && clearOn && port.covering && (step.kind === "click" || step.kind === "select") && (cleared.length > 0 || !clickedBefore);
     clickedBefore = true;
-    if (watch) {
+    if (watch && found) {
       await sleep(Math.max(settle, 0));
       const after = await look(i, step);
       if (isResult(after)) return after;
-      const cover = findBlocker(after, keep);
-      // the page is as it was apart from the screen itself: the click went under it
-      if (cover && lastView && viewSignature(after, cover.own) === viewSignature(lastView)) {
-        const again = await clearCover(i, step, after, true);
+      const at = pointOf(found);
+      let cov: Awaited<ReturnType<NonNullable<LearnPanePort["covering"]>>> = null;
+      try {
+        cov = at ? await port.covering!(paneId, { ...at, name: t!.name }) : null;
+      } catch {
+        cov = null;
+      }
+      const own = new Set([...(cov?.names ?? []), ...(cov?.controls.map((c) => c.name) ?? [])].map(norm));
+      // the page is as it was apart from the cover itself: the click went under it
+      if (cov && lastView && viewSignature(after, own) === viewSignature(lastView, own)) {
+        const again = await uncover(i, step, t!, after, found, true);
         if (again && "steps" in again) return again;
         const v2 = again?.view ?? after;
         const f2 = findTarget(t!, v2);
