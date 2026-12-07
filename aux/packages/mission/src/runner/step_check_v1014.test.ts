@@ -29,3 +29,20 @@ test("v1.0.14: no known coordinates: a readout equal to the one before the step 
   assert.equal(lenientVerdict({ step, page: ['text "1.35N 103.99E"'], before, said, readable: true }).accept, true);
   assert.equal(lenientVerdict({ step, page: ['text "1.35N 103.99E"'], said, readable: true }).accept, true);
 });
+
+// v1.0.14 lows (review t99bb8177 re-check) and the owner rule "Fallback is still working not no live feed"
+test("v1.0.14 lows: FALLBACK with any reason text is a working ON, with or without a count", () => {
+  for (const page of [['switch "Live Flights: FALLBACK (no live feed)"'], ['switch "Live Flights: FALLBACK (no live feed)"', 'text "69 aircraft"'], ['switch "Live Flights: FALLBACK (feed failed, not live)"'], ['switch "Live Flights: FALLBACK"']]) {
+    const v = lenientVerdict({ step: liveStep, page, said, readable: true });
+    assert.equal(v.accept, true, `${page.join(" | ")} refused: ${v.failure ?? v.evidence}`);
+  }
+});
+
+test("v1.0.14 lows: a negation counts only just before the ON word; a control that says [on] wins; failure wording still refused", () => {
+  assert.equal(lenientVerdict({ step: liveStep, page: ['switch "Live Flights" [on]', 'status "Live Flights: not enabled"'], said, readable: true }).accept, true);
+  assert.equal(lenientVerdict({ step: liveStep, page: ['status "Live Flights: ON (not limited)"'], said, readable: true }).accept, true);
+  assert.equal(lenientVerdict({ step: liveStep, page: ['status "Live Flights: ON, no problem"'], said, readable: true }).accept, true);
+  for (const row of ['switch "Live Flights: not enabled"', 'status "Live Flights: could not turn on"', 'status "Live Flights: failed to turn on"', 'status "Live Flights: never active"']) {
+    assert.equal(lenientVerdict({ step: liveStep, page: [row], said, readable: true }).accept, false, row);
+  }
+});

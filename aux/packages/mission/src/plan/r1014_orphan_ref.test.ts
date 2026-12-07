@@ -10,3 +10,9 @@ test("v1.0.14: readsEarlierAnswer: '@field' and a blank or missing identity inpu
   assert.equal(readsEarlierAnswer({ icao24: "7c6b2d" }, ["icao24"]), false);
   assert.equal(readsEarlierAnswer({ "area.lat": "1.36", "area.lon": "103.99" }, ["area.lat", "area.lon", "area.radius_km"]), false);
 });
+
+test("v1.0.14 lows: a literal identity value keeps the hint even when the skill takes another identity input too", () => {
+  assert.equal(readsEarlierAnswer({ icao24: "7c6b2d" }, ["icao24", "callsign"]), false);
+  assert.equal(readsEarlierAnswer({ icao24: "7c6b2d", callsign: "@callsign" }, ["icao24", "callsign"]), false);
+  assert.equal(readsEarlierAnswer({ icao24: "@id" }, ["icao24", "callsign"]), true);
+});

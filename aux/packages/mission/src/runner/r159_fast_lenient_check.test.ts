@@ -108,11 +108,12 @@ test("R159: error text on the page is refused, even with a FALLBACK row and a co
   assert.equal(r.blocked()?.["block_reason"], "step_unconfirmed");
 });
 
-test("R159: FALLBACK with no aircraft count anywhere is not accepted (a backup feed that shows nothing is not on)", async () => {
+// v1.0.14 owner rule: "Fallback is still working not no live feed": FALLBACK is a working ON state, with or without a count
+test("R159: FALLBACK with no aircraft count anywhere is accepted (owner rule: Fallback is still working)", async () => {
   const r = rig({ agent: say(SAID), steps: { look: async () => ['page "God\'s Eye View"', 'switch "Live Flights: FALLBACK"'] } });
   await r.assign([liveStep()]);
   await r.runner.idle();
-  assert.ok(!stepLine(r.lines(), 1, 1, "confirmed"), r.lines().join("\n"));
+  assert.ok(stepLine(r.lines(), 1, 1, "confirmed"), r.lines().join("\n"));
 });
 
 const SHOW_STEP = {
@@ -230,7 +231,7 @@ test("R159: a slow read is cut at the cap in real time too (20 ms cap, a read th
   assert.ok(stepLine(r.lines(), 1, 1, "confirmed (agent, lenient)"), r.lines().join("\n"));
 });
 
-test("R159 step_check: state synonyms are on (on / active / enabled / FALLBACK + count); an explicit OFF is a failure; no count is neither", () => {
+test("R159 step_check: state synonyms are on (on / active / enabled / FALLBACK + count); an explicit OFF is a failure", () => {
   const step = { instruction: "Turn the live flights layer on.", goal: "Live flights show", done_when: "The Live Flights layer is switched ON and an aircraft count is shown." };
   const said = "Done. Step done: yes";
   const v = (page: string[], o: { said?: string; readable?: boolean } = {}) => lenientVerdict({ step, page, said: o.said ?? said, readable: o.readable ?? true });
@@ -238,8 +239,8 @@ test("R159 step_check: state synonyms are on (on / active / enabled / FALLBACK +
     assert.equal(v([row]).accept, true, row);
   }
   assert.equal(v(['switch "Live Flights: FALLBACK"', 'text "76 aircraft"']).accept, true);
-  assert.equal(v(['switch "Live Flights: FALLBACK"']).accept, false, "a backup feed with no count");
-  assert.equal(v(['switch "Live Flights: FALLBACK"']).failure, undefined, "...is not a failure either");
+  assert.equal(v(['switch "Live Flights: FALLBACK"']).accept, true, "FALLBACK with no count is still working (owner rule)");
+  assert.equal(v(['switch "Live Flights: FALLBACK"']).failure, undefined, "...and not a failure");
   for (const row of ['switch "Live Flights: OFF"', 'switch "Live Flights" [off]', 'checkbox "Live Flights: disabled"']) {
     const r = v([row, 'text "76 aircraft"']);
     assert.equal(r.accept, false, row);
