@@ -33,6 +33,7 @@
 //     that shifted under the owner still deletes the lesson they clicked.
 // pi: nothing fits (its packages hold provider and agent-loop code, no journal or lesson store).
 
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -382,8 +383,7 @@ export class PlanJournalStore {
     const folder = path.join(this.#dir, folderName(j.app));
     fs.mkdirSync(path.join(folder, "references"), { recursive: true });
     const file = path.join(folder, PLAN_JOURNAL_FILE);
-    fs.writeFileSync(`${file}.tmp`, JSON.stringify(j, null, 1));
-    fs.renameSync(`${file}.tmp`, file);
+    atomicWriteJsonSync(file, j, { space: 1 });
     fs.writeFileSync(path.join(folder, "SKILL.md"), plannerSkillMd(j));
   }
 

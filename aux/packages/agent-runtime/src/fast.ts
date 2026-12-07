@@ -10,6 +10,7 @@
 //   - replaces a DECISION, never an approval: the caller still runs the same tool, principal, trust mode and approvals;
 //   - on any doubt, error or timeout answers {fallback: reason} and the caller takes today's big-model path.
 // It never throws. One `fast_decision` audit event per decision (ids, numbers and a hash; never the text sent).
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -285,10 +286,7 @@ export function createFastDecider(deps: FastDeciderDeps): FastDecider {
   function saveToday(): void {
     if (!deps.todayFile) return;
     try {
-      mkdirSync(dirname(deps.todayFile), { recursive: true });
-      const tmp = `${deps.todayFile}.tmp`;
-      writeFileSync(tmp, JSON.stringify(today));
-      renameSync(tmp, deps.todayFile);
+      atomicWriteJsonSync(deps.todayFile, today);
     } catch {
       /* the counters are a convenience; the in-memory numbers still hold */
     }

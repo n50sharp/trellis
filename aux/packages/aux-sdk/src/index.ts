@@ -9,6 +9,19 @@
 
 export const SDK_VERSION = "0.0.0";
 
+// R162: the one atomic state-file write (temp + rename, retried on Windows EPERM/EACCES/EBUSY, in-place fallback).
+export {
+  atomicWriteFile,
+  atomicWriteFileSync,
+  atomicWriteJson,
+  atomicWriteJsonSync,
+  isTransientRenameError,
+  renameWithRetry,
+  renameWithRetrySync,
+  TRANSIENT_RENAME_CODES,
+} from "./atomic_file.ts";
+export type { AtomicIo, AtomicJsonOptions, AtomicRetry, AtomicWriteOptions } from "./atomic_file.ts";
+
 export {
   CoreClient,
   createCoreClient,

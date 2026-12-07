@@ -7,6 +7,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { atomicWriteJson, type AtomicWriteOptions } from "@trellis/aux-sdk";
 import { checkedLine, evidenceNote } from "./evidence.ts";
 import { extUpdateMessage, getRegisteredBrowserStatus, type ExtStatusSummary } from "../browserext/service.ts";
 import type { ChatTaskInfo } from "../chat/project.ts";
@@ -112,6 +113,10 @@ export interface AssistDeps {
   /** Where assist.json lives (<aux state>/assist.json) when no store is injected. */
   stateDir?: string;
   store?: AssistStore;
+  /** R162: where a failed save is logged (default console.error). */
+  log?: (line: string) => void;
+  /** R162: pause before the one more try after a failed save, in ms (default 300). */
+  saveRetryMs?: number;
   now?: () => Date;
   /** Operate screen: a snapshot of the running mission (fields, plan steps, last 10 chat messages, machines online). */
   context?: (mission_id: string) => Promise<unknown>;
@@ -294,6 +299,16 @@ export interface Assist {
   newChatInfo?(screen: AssistScreen, missionId?: string): Promise<NewChatResult>;
   currentSessionId(screen: AssistScreen, missionId?: string): Promise<string>;
 }
+
+/** R162: saving assist.json failed twice (the real error is already logged); the owner is told one plain line instead. */
+export class SaveFailed extends Error {
+  causeError: unknown;
+  constructor(causeError: unknown) {
+    super("could not save the chat");
+    this.causeError = causeError;
+  }
+}
+export const SAVE_FAILED_LINE = "I could not save that just now, trying again.";
 
 export class AssistError extends Error {
   code: string;
@@ -586,6 +601,13 @@ function retryPrompt(ownerText: string): string {
   ].join("\n");
 }
 
+// R162: options for every assist state write (retry pauses, fake fs in tests); empty in production.
+let assistWriteOpts: AtomicWriteOptions = {};
+/** Test hook: make the assist state writes use a fake fs / zero retry pauses. Pass {} to put the real ones back. */
+export function setAssistWriteOptionsForTest(o: AtomicWriteOptions): void {
+  assistWriteOpts = o;
+}
+
 function fileStore(dir: string): AssistStore {
   const file = path.join(dir, "assist.json");
   return {
@@ -600,9 +622,8 @@ function fileStore(dir: string): AssistStore {
       await fs.mkdir(dir, { recursive: true });
       // Write a temp file and rename it over assist.json: a read that lands mid-write used to see half a file,
       // read() turned that into {} and the next write saved only the new message, wiping the chat history.
-      const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-      await fs.writeFile(tmp, JSON.stringify(data));
-      await fs.rename(tmp, file);
+      // R162: the shared write retries the rename on Windows EPERM/EACCES/EBUSY and falls back to an in-place write.
+      await atomicWriteJson(file, data, assistWriteOpts);
     },
   };
 }
@@ -700,9 +721,7 @@ export async function postMissionChatLine(stateDir: string, missionId: string, t
     data[sid] = list.slice(-KEEP);
     await fs.mkdir(stateDir, { recursive: true });
     // temp file + rename, like fileStore.write: a reader must never see half a file (it reads as {} and the history is lost)
-    const tmp = `${histFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(data));
-    await fs.rename(tmp, histFile);
+    await atomicWriteJson(histFile, data, assistWriteOpts);
     return true;
   });
 }
@@ -722,9 +741,34 @@ export function createAssist(deps: AssistDeps): Assist {
   const exploreStops = createChatExploreStops();
   const serial = serialWrites;
   const load = async () => (store ? store.read() : mem);
+  // R162: a failed save (Windows EPERM while something else holds assist.json) is logged and tried once more; the owner never
+  // sees the raw error as the agent's answer. After the second failure SaveFailed is thrown: ask() turns it into one plain line.
+  const log = deps.log ?? ((line: string) => console.error(line));
   const save = async (d: Record<string, AssistMessage[]>) => {
-    if (store) await store.write(d);
-    else mem = d;
+    if (!store) {
+      mem = d;
+      return;
+    }
+    try {
+      await store.write(d);
+    } catch (e1) {
+      log(`[assist] could not save the chat, trying again: ${(e1 as Error)?.message ?? e1}`);
+      await new Promise((r) => setTimeout(r, deps.saveRetryMs ?? 300));
+      try {
+        await store.write(d);
+      } catch (e2) {
+        log(`[assist] could not save the chat: ${(e2 as Error)?.message ?? e2}`);
+        throw new SaveFailed(e2);
+      }
+    }
+  };
+  // for a save that comes after the answer exists: the answer still goes to the owner; the failure is only logged
+  const saveKeep = async (d: Record<string, AssistMessage[]>) => {
+    try {
+      await save(d);
+    } catch (e) {
+      if (!(e instanceof SaveFailed)) throw e;
+    }
   };
   const loadSessions = async (): Promise<Record<string, string>> => {
     if (!sessionsFile) return activeSessions;
@@ -741,9 +785,7 @@ export function createAssist(deps: AssistDeps): Assist {
     }
     await fs.mkdir(deps.stateDir!, { recursive: true });
     // temp file + rename: a half-read sessions map reads as {} and every chat would open its default (empty-looking) session
-    const tmp = `${sessionsFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(d));
-    await fs.rename(tmp, sessionsFile);
+    await atomicWriteJson(sessionsFile, d, assistWriteOpts);
   };
   // per chat session: the estimated size of its runtime session and how many times it rolled
   let memUsage: Record<string, { size: number; run: number }> = {};
@@ -762,9 +804,7 @@ export function createAssist(deps: AssistDeps): Assist {
       return;
     }
     await fs.mkdir(deps.stateDir!, { recursive: true });
-    const tmp = `${usageFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(d));
-    await fs.rename(tmp, usageFile);
+    await atomicWriteJson(usageFile, d, assistWriteOpts);
   };
   const currentSessionId = async (screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<string> => {
     const clean = explicitSessionId?.trim();
@@ -779,7 +819,15 @@ export function createAssist(deps: AssistDeps): Assist {
       const next = `${key}-${randomUUID().slice(0, 8)}`;
       const map = await loadSessions();
       map[key] = next;
-      await saveSessions(map);
+      // R163: if the sessions map cannot be saved even after the shared retry, the new session id still goes to the chat window,
+      // which sends it with every message and every history read; the old session's messages stay hidden either way.
+      try {
+        await saveSessions(map);
+      } catch (e1) {
+        log(`[assist] could not save the new chat id, trying again: ${(e1 as Error)?.message ?? e1}`);
+        await new Promise((r) => setTimeout(r, deps.saveRetryMs ?? 300));
+        await saveSessions(map).catch((e2) => log(`[assist] could not save the new chat id: ${(e2 as Error)?.message ?? e2}`));
+      }
       const agent = (deps.agentName ? deps.agentName() : deps.stateDir ? readAgentName(deps.stateDir) : DEFAULT_AGENT_NAME).trim() || DEFAULT_AGENT_NAME;
       const machine = (deps.machineName ? deps.machineName() : os.hostname()).trim() || "this machine";
       const rawModel = deps.model ? deps.model()?.trim() : undefined;
@@ -788,7 +836,7 @@ export function createAssist(deps: AssistDeps): Assist {
       const message: AssistMessage = { msg_id: `am_${randomUUID().slice(0, 8)}`, role: "agent", text, patch: null, at: now().toISOString() };
       const data = await load();
       data[next] = [message];
-      await save(data);
+      await saveKeep(data);
       return { session_id: next, agent, machine, model, message };
     });
   const newChat = async (screen: AssistScreen, missionId?: string): Promise<string> => (await newChatInfo(screen, missionId)).session_id;
@@ -816,13 +864,19 @@ export function createAssist(deps: AssistDeps): Assist {
     // D24: the owner's line goes into the shared history now, before the agent turn runs, so other screens' polls show it
     // within seconds; `working` tells them the agent is answering. The agent's reply is added when it lands.
     const msg_id = `am_${randomUUID().slice(0, 8)}`;
-    await serial(async () => {
+    const savedOwner = await serial(async () => {
       const data = await load();
       const list = data[sid] ?? [];
       list.push({ msg_id: `${msg_id}o`, role: "owner", text, at: now().toISOString() });
       data[sid] = list.slice(-KEEP);
       await save(data);
+      return true;
+    }).catch((e) => {
+      if (e instanceof SaveFailed) return false;
+      throw e;
     });
+    // R162: the owner's line could not be saved (logged by save): one plain line, never the raw error
+    if (!savedOwner) return { msg_id, say: SAVE_FAILED_LINE, patch: null };
     inflight.set(sid, (inflight.get(sid) ?? 0) + 1);
     const epoch0 = stopEpoch.get(sid) ?? 0;
     const stopped = (): boolean => (stopEpoch.get(sid) ?? 0) !== epoch0;
@@ -849,7 +903,7 @@ export function createAssist(deps: AssistDeps): Assist {
         const list = data[sid] ?? [];
         list.push({ msg_id: `${msg_id}o`, role: "owner", text, at: now().toISOString() });
         data[sid] = list.slice(-KEEP);
-        await save(data);
+        await saveKeep(data);
       });
       const say = ((await stopping) ?? "").trim() || STOPPED_EXPLORING;
       return serial(async () => {
@@ -857,7 +911,7 @@ export function createAssist(deps: AssistDeps): Assist {
         const list = data[sid] ?? [];
         list.push({ msg_id, role: "agent", text: say, patch: null, at: now().toISOString() });
         data[sid] = list.slice(-KEEP);
-        await save(data);
+        await saveKeep(data);
         return { msg_id, say, patch: null };
       });
     }
@@ -991,7 +1045,7 @@ export function createAssist(deps: AssistDeps): Assist {
         const list = data[sid] ?? [];
         list.push({ msg_id, role: "agent", text: say, patch: null, at: now().toISOString() });
         data[sid] = list.slice(-KEEP);
-        await save(data);
+        await saveKeep(data);
         return { msg_id, say, patch: null };
       });
       }
@@ -1061,7 +1115,7 @@ export function createAssist(deps: AssistDeps): Assist {
       const list = data[sid] ?? [];
       list.push({ msg_id, role: "agent", text: ended, patch: null, at: now().toISOString() });
       data[sid] = list.slice(-KEEP);
-      await save(data);
+      await saveKeep(data);
       return { msg_id, say: ended, patch: null };
     });
     const snapshot = screen === "operate" && input.mission_id && deps.context ? await deps.context(input.mission_id) : undefined;
@@ -1228,7 +1282,7 @@ export function createAssist(deps: AssistDeps): Assist {
       const at = now().toISOString();
       list.push({ msg_id, role: "agent", text: parsed!.say, patch: parsed!.patch, at });
       data[sid] = list.slice(-KEEP);
-      await save(data);
+      await saveKeep(data);
       return { msg_id, say: parsed!.say, patch: parsed!.patch, ...(acted ? { acted } : {}) };
     });
     }
@@ -1306,7 +1360,7 @@ export function createAssist(deps: AssistDeps): Assist {
       const list = data[session_id] ?? [];
       list.push({ msg_id: `am_${randomUUID().slice(0, 8)}`, role: "agent", text, patch: null, at: now().toISOString() });
       data[session_id] = list.slice(-KEEP);
-      await save(data);
+      await saveKeep(data);
     });
   /** R123: the runtime session a chat's agent turns run in now (a chat that rolled over continues in `sid~rN`). */
   const runtimeSession = async (sid: string): Promise<string> => {
@@ -1346,7 +1400,7 @@ export function createAssist(deps: AssistDeps): Assist {
       if (input.command !== "steer" && result.kind !== "usage") list.push({ msg_id: `${msg_id}o`, role: "owner", text: typed, ...(result.side ? { side: true } : {}), at: now().toISOString() });
       list.push({ msg_id, role: "agent", text: result.say, patch: null, ...(result.side ? { side: true } : {}), at: now().toISOString() });
       data[sid] = list.slice(-KEEP);
-      await save(data);
+      await saveKeep(data);
     });
     return { ...result, msg_id };
   }

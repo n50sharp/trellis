@@ -2,6 +2,7 @@
 // Minions send their Tailscale page_url to the overlord using existing M2O kind `terminal.out`
 // (schema payloads/terminal.out.json allows extra fields); the overlord records it per node_id
 // and attaches it to fleet.status nodes so the Team page can link to each machine's Trellis page.
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -105,10 +106,7 @@ export function createFleetStatusTracker(opts?: {
   const persist = (): void => {
     if (!file) return;
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(pageUrls), null, 2));
-      fs.renameSync(tmp, file);
+      atomicWriteJsonSync(file, Object.fromEntries(pageUrls), { space: 2 });
     } catch {
       /* best-effort persistence */
     }

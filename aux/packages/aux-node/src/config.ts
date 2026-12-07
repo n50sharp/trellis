@@ -3,6 +3,7 @@
 // - docs/spec/05-design.md section 8 (Config files: agents/<agent>.toml)
 // - schema/v1/aux-api.json (transport.aux_config, model.list, model.set, bus.hello.result.profile)
 
+import { atomicWriteFileSync } from "@trellis/aux-sdk";
 import { resolveMaxOutput, resolveWindow, upgradeLegacyMaxOutput, upgradeLegacyWindow } from "../../agent-runtime/src/model_table.ts";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -728,23 +729,9 @@ export function rewriteAgentModel(configDir: string, agent: string, model: strin
   }
 
   const nextContent = outTokens.join("");
-  const tmpName = `.${agent}.toml.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
-  const tmpPath = path.join(agentsDir, tmpName);
   try {
-    const fd = fs.openSync(tmpPath, "w", 0o644);
-    try {
-      fs.writeFileSync(fd, nextContent, "utf8");
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    fs.renameSync(tmpPath, filePath);
+    atomicWriteFileSync(filePath, nextContent, { mode: 0o644 }); // R162: retried rename on Windows EPERM, temp never left
   } catch (err: unknown) {
-    try {
-      fs.rmSync(tmpPath, { force: true });
-    } catch {
-      // Ignore cleanup error.
-    }
     throw err;
   }
 }

@@ -31,7 +31,7 @@ test("assist.json is never seen half-written while the chat is saved, so the his
     const hist = JSON.parse(fs.readFileSync(path.join(dir, "assist.json"), "utf8")) as Record<string, Array<{ text: string }>>;
     const all = Object.values(hist).flat().map((m) => m.text).join("\n");
     for (let i = 0; i < 15; i++) assert.match(all, new RegExp(`message ${i}\\b`), `message ${i} kept`);
-    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".tmp")), [], "no temp files left");
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".tmp") || f.includes("trellis-tmp")), [], "no temp files left");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -57,7 +57,7 @@ test("postMissionChatLine also replaces assist.json whole, so a reader never see
     reading = false;
     await reader;
     assert.equal(bad, 0, "no half-written reads");
-    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".tmp")), []);
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".tmp") || f.includes("trellis-tmp")), []);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

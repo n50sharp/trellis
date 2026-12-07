@@ -151,10 +151,12 @@ export function approvalNote(a, nowMs) {
   return "";
 }
 
-function buildAssistUrl(base, screen, missionId) {
+function buildAssistUrl(base, screen, missionId, sessionId) {
   const qs = new URLSearchParams();
   qs.set("screen", screen || "mission");
   if (missionId) qs.set("mission_id", missionId);
+  // R163: after New chat every history read names the new session, so an old session's messages never come back
+  if (sessionId) qs.set("session_id", sessionId);
   return `${base}/assist?${qs.toString()}`;
 }
 
@@ -1122,7 +1124,7 @@ export function mountAssist(el, opts = {}) {
     if (!doFetch || closed || pollInFlight || doc?.visibilityState === "hidden") return;
     pollInFlight = true;
     try {
-      const res = await doFetch(buildAssistUrl(base, screen, missionId), { headers: { Accept: "application/json" } });
+      const res = await doFetch(buildAssistUrl(base, screen, missionId, customSessionId), { headers: { Accept: "application/json" } });
       if (!res.ok) return;
       const data = await res.json();
       await applyAssistPoll(data);
@@ -1162,7 +1164,7 @@ export function mountAssist(el, opts = {}) {
       if (unsubPoll) return;
       unsubPoll = opts.feed.subscribe({
         key: `${base}:assist:${screen}:${missionId}`,
-        getUrl: () => buildAssistUrl(base, screen, missionId),
+        getUrl: () => buildAssistUrl(base, screen, missionId, customSessionId),
         getIntervalMs: currentPollIntervalMs,
         fetch: doFetch,
         onData: (data) => void applyAssistPoll(data),
@@ -1552,7 +1554,7 @@ export function mountAssist(el, opts = {}) {
       return;
     }
     try {
-      const res = await doFetch(buildAssistUrl(base, screen, missionId), {
+      const res = await doFetch(buildAssistUrl(base, screen, missionId, customSessionId), {
         headers: { Accept: "application/json" },
       });
       if (res.status === 404) {
@@ -2038,11 +2040,29 @@ export function mountAssist(el, opts = {}) {
     void submitPrompt();
   });
 
+  // R163: a fresh chat id made here, used when the node could not save New chat (it is sent with every message and history read)
+  function localChatSessionId() {
+    const rand = typeof globalThis.crypto?.randomUUID === "function" ? globalThis.crypto.randomUUID().slice(0, 8) : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    return `assist-${screen || "mission"}${missionId ? `-${missionId}` : ""}-${rand}`;
+  }
+
   async function newChat() {
     chatGeneration += 1; // D101 review: a reply still on its way from before New chat is dropped
     liveSteps = []; // R124: the old chat's step lines go too
     let nextMessages = [];
     if (doFetch) {
+      // R163: whatever goes wrong on the node (on Windows the sessions file could not be saved: EPERM), the owner still gets an empty
+      // chat now: a new session id made here is used for every message and every history read, and the raw error is not shown.
+      const startLocally = () => {
+        customSessionId = localChatSessionId();
+        seenChatSession = customSessionId;
+        nextMessages = [{
+          msg_id: `new-${Date.now()}`,
+          role: "agent",
+          text: "New chat started - earlier messages are forgotten. I could not save it on the node just now; if this page reloads, press New chat again.",
+          at: new Date().toISOString(),
+        }];
+      };
       try {
         const res = await doFetch(`${base}/assist/new`, {
           method: "POST",
@@ -2056,33 +2076,37 @@ export function mountAssist(el, opts = {}) {
           return currentSessionId();
         }
         if (!res.ok) {
-          const errBody = await res.json().catch(() => null);
-          errorLine.textContent = errBody?.error?.message ?? `HTTP ${res.status}`;
+          startLocally();
+        } else {
+          const data = await res.json().catch(() => null);
+          if (typeof data?.session_id === "string" && data.session_id) {
+            customSessionId = data.session_id;
+            seenChatSession = data.session_id; // D101: our own New chat is not a change another window made
+          } else {
+            customSessionId = localChatSessionId(); // an answer without an id: still never fall back to the old session
+            seenChatSession = customSessionId;
+          }
+          if (data?.message && typeof data.message.text === "string") {
+            nextMessages = [data.message];
+          } else if (typeof data?.agent === "string" || typeof data?.model === "string") {
+            const agent = data.agent || "Kheira";
+            const where = data.machine ? ` on ${data.machine}` : "";
+            const what = data.model ? `model ${data.model}` : "model not set";
+            nextMessages = [{
+              msg_id: `new-${Date.now()}`,
+              role: "agent",
+              text: `New chat started - earlier messages are forgotten. Talking to ${agent}${where}, ${what}.`,
+              at: new Date().toISOString(),
+            }];
+          }
+        }
+      } catch (err) {
+        if (err?.name === "TypeError") { // the node did not answer at all: nothing changed there, keep the chat as it is
+          errorLine.textContent = "I could not reach the node just now. Try New chat again in a moment.";
           setStatus("error");
           return currentSessionId();
         }
-        const data = await res.json().catch(() => null);
-        if (typeof data?.session_id === "string" && data.session_id) {
-          customSessionId = data.session_id;
-          seenChatSession = data.session_id; // D101: our own New chat is not a change another window made
-        }
-        if (data?.message && typeof data.message.text === "string") {
-          nextMessages = [data.message];
-        } else if (typeof data?.agent === "string" || typeof data?.model === "string") {
-          const agent = data.agent || "Kheira";
-          const where = data.machine ? ` on ${data.machine}` : "";
-          const what = data.model ? `model ${data.model}` : "model not set";
-          nextMessages = [{
-            msg_id: `new-${Date.now()}`,
-            role: "agent",
-            text: `New chat started - earlier messages are forgotten. Talking to ${agent}${where}, ${what}.`,
-            at: new Date().toISOString(),
-          }];
-        }
-      } catch (err) {
-        errorLine.textContent = err?.message ?? String(err);
-        setStatus("error");
-        return currentSessionId();
+        startLocally();
       }
     }
     pickTalk(null); // R62: New chat is a drop point for the chosen agent

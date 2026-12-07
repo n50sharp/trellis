@@ -12,6 +12,7 @@
 // answers /mission/api/<id>/kanban, /mission/api/kanban, /mission/api/stream, chat and confirm/override.
 // [mission] apps (aux.toml) lists the origins a mission task may open on this node by default; empty by default.
 
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
@@ -1454,9 +1455,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       clearCardPane: (task_id) => {
         if (!projection.clearPaneRef(task_id)) return;
         if (!clearedFile) return;
-        fs.mkdirSync(path.dirname(clearedFile), { recursive: true });
-        fs.writeFileSync(`${clearedFile}.tmp`, JSON.stringify(projection.clearedPaneRefs()));
-        fs.renameSync(`${clearedFile}.tmp`, clearedFile);
+        atomicWriteJsonSync(clearedFile, projection.clearedPaneRefs());
       },
     },
     onError,

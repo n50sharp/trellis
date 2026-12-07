@@ -29,6 +29,7 @@ import {
   pollAssistMission,
   requestNodeHostPermission,
   resetAssistSessionId,
+  startNewChatSession,
   sendAssistMessage,
   setAssistSessionId,
   startNewAssistChat,
@@ -560,28 +561,21 @@ let chatGeneration = 0;
 async function startNewChat(): Promise<void> {
   chatGeneration += 1; // D101 review: a reply still on its way from before New chat is dropped
   if (currentState.nodeOrigin) {
-    try {
-      const res = await startNewAssistChat({
-        nodeOrigin: currentState.nodeOrigin,
-        sessionToken: currentState.sessionToken,
-        missionId: currentMission?.id ?? null,
-      });
-      if (!res.supported) {
-        newChatBtn.hidden = true;
-        newChatBtn.disabled = true;
-        chatError.textContent = "New chat is not supported on this node.";
-        return;
-      }
-      if (res.session_id) {
-        seenChatSession = res.session_id; // D101: our own New chat is not a change another window made
-        setAssistSessionId(extStorage, currentMission?.id ?? null, res.session_id);
-      } else {
-        resetAssistSessionId(extStorage, currentMission?.id ?? null);
-      }
-    } catch (err) {
-      chatError.textContent = (err as Error).message;
+    // R163: the panel always gets a fresh session (a node that could not save New chat, e.g. Windows EPERM, no longer leaves the
+    // old messages on screen with a raw error); startNewChatSession keeps the id in storage for every later read and send
+    const res = await startNewChatSession({
+      nodeOrigin: currentState.nodeOrigin,
+      sessionToken: currentState.sessionToken,
+      missionId: currentMission?.id ?? null,
+      storage: extStorage,
+    });
+    if (!res.supported) {
+      newChatBtn.hidden = true;
+      newChatBtn.disabled = true;
+      chatError.textContent = "New chat is not supported on this node.";
       return;
     }
+    seenChatSession = res.session_id; // D101: our own New chat is not a change another window made
   } else {
     resetAssistSessionId(extStorage, currentMission?.id ?? null);
   }

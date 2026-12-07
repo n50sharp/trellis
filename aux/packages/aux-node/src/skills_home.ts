@@ -7,6 +7,7 @@
 //    into it once; D77: a shipped text that changed replaces the machine's copy unless the owner edited that copy.
 // Prototype rule (Cheng): no new allow-lists or approval gates; terminal still asks per command as before.
 
+import { atomicWriteFileSync } from "@trellis/aux-sdk";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -105,9 +106,7 @@ export async function upgradeOldToolsets(
   if (plan.length === 0) return [];
   if (audit) await audit(plan.map((p) => p.change));
   for (const p of plan) {
-    const tmp = `${p.file}.tmp-${process.pid}`;
-    fs.writeFileSync(tmp, p.text);
-    fs.renameSync(tmp, p.file);
+    atomicWriteFileSync(p.file, p.text); // R162: retried rename on Windows EPERM, temp never left
   }
   return plan.map((p) => p.change);
 }
