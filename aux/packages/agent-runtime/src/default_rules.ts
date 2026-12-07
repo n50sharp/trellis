@@ -92,6 +92,19 @@ function normalizeOwnerNames(extra?: string | readonly string[]): string[] {
 }
 
 /**
+ * R149: drops the agent's own name at the start of a reply, as the model writes it. Case does not matter, and neither does a doubled
+ * letter: Ryzen's Welcome name was saved as "Ooverlord" while the model wrote "overlord:", so an exact match left BOTH
+ * ("Ooverlord: overlord: OK"). A leading "<token>:" is the name when it equals it after lower-casing and collapsing runs of one letter.
+ */
+function stripAgentName(text: string, name: string): string {
+  const exact = new RegExp(`^${escapeRegExp(name)}:\\s*`, "i");
+  if (exact.test(text)) return text.replace(exact, "");
+  const key = (x: string) => x.toLowerCase().replace(/(.)\1+/gu, "$1");
+  const m = /^([^\s:]{1,64}):\s*/u.exec(text);
+  return m && key(m[1]!) === key(name) ? text.slice(m[0].length) : text;
+}
+
+/**
  * Rule 4 in code: "<Name>: " in front of text shown to the owner, once.
  * Strips any repeated leading "<Name>:" and any leading owner address ("ngom:", "Cheng,", or ownerNames)
  * while leaving empty text, JSON payloads, and the rest of the reply untouched.
@@ -100,11 +113,10 @@ export function applyNamePrefix(text: string, name: string, ownerNames?: string 
   const n = name.trim() || DEFAULT_AGENT_NAME;
   let t = text.trimStart();
   if (t === "" || looksLikeJson(t)) return text;
-  const agentRe = new RegExp(`^${escapeRegExp(n)}:\\s*`, "i");
   const owners = normalizeOwnerNames(ownerNames);
   const ownerRe = owners.length > 0 ? new RegExp(`^(?:${owners.map(escapeRegExp).join("|")})[:,]\\s*`, "i") : null;
   for (;;) {
-    const afterAgent = t.replace(agentRe, "");
+    const afterAgent = stripAgentName(t, n);
     const afterOwner = ownerRe ? afterAgent.replace(ownerRe, "") : afterAgent;
     if (afterOwner === t) break;
     t = afterOwner;
