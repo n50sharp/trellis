@@ -31,6 +31,7 @@ import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_words.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { ACTION_MAX, actionLine, clip, inputsWords, plainText, progressLine, RESULT_MAX, resultJson } from "./progress.ts";
+import { CHECK_CAP_MS, LATE, lenientVerdict, placesOf, withinCap, type PlaceAt } from "./step_check.ts";
 import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
@@ -94,6 +95,10 @@ export interface MissionRunnerOptions {
   pauseWaitMs?: number;
   /** R112e: the clock a watch step runs by (tests move it by hand). Default: Date.now and a real timer. */
   watchClock?: { now(): number; sleep(ms: number): Promise<void> };
+  /** R159: the longest the check after an action may take (ms; default 4 s): one page read and the smarter check, together. */
+  checkCapMs?: number;
+  /** R159: how the check's cap waits (tests move a clock by hand). Default: a real timer. */
+  checkSleep?: (ms: number) => Promise<void>;
   /**
    * R136: a step of this mission starts its turn here (awaited before the first agent turn, page check or pane action). The node moves the
    * owner's attached tabs to this mission now (wire_services.ts bindBrowserTabMission stepStarted), not on its next 3 s sync: in those
@@ -188,8 +193,10 @@ interface Run {
   stepResults?: StepResult[];
   /** D109b: what was steered to this task, and when: advice for a stuck step's next try. */
   heard?: Array<{ at: number; text: string }>;
-  /** D109b: a step of this run went on with doubt: from then a bare "Stop" ends the task. */
+  /** D109b: a step of this run went on with doubt (R159: or on the agent's word): from then a bare "Stop" ends the task. */
   doubted?: boolean;
+  /** R159: the places the plan's steps name with coordinates, for a step that moves the map to one of them. */
+  places?: PlaceAt[];
   /** D109b: the owner said that Stop. */
   stopAsked?: boolean;
   /** R146: set while a planned step's agent turn runs: ends the wait on it at once (the owner's Stop, archive). */
@@ -948,6 +955,7 @@ export class MissionRunner {
     const total = specs.length;
     const results: StepResult[] = (run.stepResults = []);
     run.stepTotal = total;
+    run.places = placesOf(specs);
     const wall_s = missionWallSeconds(1, this.#o.agentWallS);
     let i = missionResumeStep(body) - 1;
     // D109b: the stuck state of the step being worked: when it began, whether its one extra try is spent, what the last try ended with
@@ -1033,7 +1041,9 @@ export class MissionRunner {
       }
       if (r.confirmed) {
         results.push(r);
-        await report(clip(`Step ${spec.n} of ${total} confirmed (${r.way === "none" ? "already so" : r.way}): ${r.evidence}`), stepTry(spec, tried, r, "confirmed"));
+        // R159: accepted on the agent's word (the page did not show it failed): said so in the line, and a bare Stop then ends the task (as after a doubt)
+        if (r.lenient) run.doubted = true;
+        await report(clip(`Step ${spec.n} of ${total} confirmed (${r.way === "none" ? "already so" : r.way}${r.lenient ? ", lenient" : ""}): ${r.evidence}`), stepTry(spec, tried, r, r.lenient ? "doubt" : "confirmed"));
         i++;
         continue;
       }
@@ -1055,7 +1065,7 @@ export class MissionRunner {
       return { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) };
     }
     delete run.capStep;
-    const lines = results.map((r) => `Step ${r.step}: ${r.instruction}: ${r.skipped ? "skipped by the owner" : r.doubt ? `done with doubt (${r.way})` : r.confirmed ? `done (${r.way === "none" ? "already so" : r.way})` : "not confirmed"}. ${r.evidence}`);
+    const lines = results.map((r) => `Step ${r.step}: ${r.instruction}: ${r.skipped ? "skipped by the owner" : r.doubt ? `done with doubt (${r.way})` : r.confirmed ? `done (${r.way === "none" ? "already so" : r.way}${r.lenient ? ", lenient" : ""})` : "not confirmed"}. ${r.evidence}`);
     return { stop_reason: "end", text: lines.join("\n") };
   }
 
@@ -1280,23 +1290,41 @@ export class MissionRunner {
       ...(said ? { said } : {}),
       result: { step: spec.n, instruction: spec.instruction, way, tried: [...tried], confirmed, evidence: clip(evidence, 160), secs: Math.max(0, Math.round((clock() - t0) / 1000)), ...extra },
     });
-    const check = async (res?: StepSkillResult): Promise<{ confirmed: boolean; evidence: string }> => {
+    // R159: ONE page read (look and the smarter check together) under a hard cap; a read that fails or runs out of time is "not read", never a refusal.
+    // `lenient`: the agent's own "Step done: yes" counts when the page does not show the step failed (lenientVerdict).
+    const check = async (res?: StepSkillResult, lenient = false): Promise<{ confirmed: boolean; evidence: string; lenient?: boolean }> => {
       let page: string[] = [];
+      let readable = true as boolean;
+      let vetoed = false as boolean;
+      let base = confirmDoneWhen(spec.done_when, page);
+      let confirmed = false as boolean;
+      const read = async (): Promise<void> => {
+        const looked = await port.look(run.pane_id);
+        const b = confirmDoneWhen(spec.done_when, looked);
+        let c = b.confirmed;
+        let v = false;
+        if (port.confirm) {
+          try {
+            c = await port.confirm(spec, looked);
+            v = !c;
+          } catch (err) {
+            this.#onError(err);
+          }
+        }
+        // set together, only when the whole read finished in time
+        page = looked;
+        base = b;
+        confirmed = c;
+        vetoed = v;
+      };
       try {
-        page = await port.look(run.pane_id);
+        const got = await withinCap(read(), this.#o.checkCapMs ?? CHECK_CAP_MS, this.#o.checkSleep);
+        if (got === LATE) readable = false;
       } catch (err) {
         this.#onError(err);
+        readable = false;
       }
       seen = page;
-      const base = confirmDoneWhen(spec.done_when, page);
-      let confirmed = base.confirmed;
-      if (port.confirm) {
-        try {
-          confirmed = await port.confirm(spec, page);
-        } catch (err) {
-          this.#onError(err);
-        }
-      }
       // R158 / R153: the app showed a step like this done this way before (the planner journal's learned state, sent with the plan)
       if (!confirmed) {
         const learned = learnedShown(spec.done_shows, page);
@@ -1307,6 +1335,12 @@ export class MissionRunner {
       // R127: a step that opens the app is done when the pane shows the app (its title or address), not only when every panel shows
       const app = !confirmed && appOpen ? appShownOnPage(page, run.app, spec.done_when) : undefined;
       if (app) return { confirmed: true, evidence: `the app is open: ${app}` };
+      // R159: the agent said it did the step and the page does not show it failed (an explicit OFF, error text, another place): accepted, marked lenient.
+      // Never for a report-only step (R146: its chat answer must carry the data), a step that saves/sends/deletes/buys/uploads, or when the node's own check said no.
+      if (!confirmed && lenient && !vetoed && !chatOnlyStep(spec) && !SENSITIVE_STEP_RE.test(`${spec.instruction} ${spec.goal}`)) {
+        const v = lenientVerdict({ step: spec, page, ...(said ? { said } : {}), readable, ...(run.places ? { places: run.places } : {}) });
+        if (v.accept) return { confirmed: true, evidence: v.evidence, lenient: true };
+      }
       return { confirmed, evidence: base.evidence };
     };
     // v1.0.11: a step that posts in the chat AND names the app's command or skill ("run Aircraft in area ... and post the result in chat") runs
@@ -1447,10 +1481,10 @@ export class MissionRunner {
       await endLearn(false);
       return result("agent", true, "the agent posted it in the chat");
     }
-    const c = await check();
+    const c = await check(undefined, !lacking);
     const learned = await endLearn(c.confirmed);
     const evidence = lacking && !c.confirmed ? `the agent's answer in the chat names no ${lacking}; ${c.evidence}` : c.evidence;
-    return result("agent", c.confirmed, evidence, learned ? { learned } : {});
+    return result("agent", c.confirmed, evidence, { ...(learned ? { learned } : {}), ...(c.lenient ? { lenient: true } : {}) });
   }
 
   /**
