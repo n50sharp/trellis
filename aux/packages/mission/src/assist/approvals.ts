@@ -50,6 +50,8 @@ export interface PlanApprovalInput {
   steps: PlanApprovalStep[];
   /** R140: machine names by node id, so a step says "on effibit01", not the node id. */
   machines?: Record<string, string>;
+  /** R170: what the owner changed (their Change words): the card starts with them as "Changed as you asked". */
+  changes?: string[];
 }
 
 export type PlanDecisionHandler = (p: {
@@ -165,7 +167,8 @@ export interface ChatApprovalsDeps {
  * blocks (machine, inputs, done when) are not in the card.
  */
 export function formatPlanSummary(p: PlanApprovalInput): string {
-  return formatPlanDetail(p);
+  const changed = (p.changes ?? []).filter((c) => c.trim() !== "");
+  return [...(changed.length ? [`Changed as you asked: ${changed.join("; ")}`] : []), formatPlanDetail(p)].join("\n\n");
 }
 
 /** The plain reason a closed approval cannot be answered any more. */
@@ -182,7 +185,9 @@ export function approvalText(a: ChatApproval): string {
   // the summary often ends with its own full stop; the lines below add one, so drop it here ("Stop any time.." seen on effibit01)
   const what = words(a).replace(/\s*\.+\s*$/, "");
   if (a.kind === "plan") {
-    const title = what.split("\n")[0] || what;
+    // R170: the card may start with "Changed as you asked: ..."; the title is still the plan's own head line
+    const lines = what.split("\n");
+    const title = lines.find((l) => l.startsWith("Plan for ")) || lines[0] || what;
     switch (a.state) {
       case "pending":
         return `${what}\n\nApprove to run, Change to revise, or Cancel to stop.`;

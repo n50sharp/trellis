@@ -32,6 +32,7 @@ import { buildMissionReport, type MissionReport } from "../../mission/src/kanban
 import { createKanbanHandler, type KanbanHandler } from "../../mission/src/kanban/api.ts";
 import { Alerts, memoryNotifications, type NotificationsPort } from "../../mission/src/chat/alerts.ts";
 import { MissionChat, handleChatHttp, type ChatTask } from "../../mission/src/chat/api.ts";
+import { ownerChangesOf, ownerChatNotes } from "../../mission/src/plan/owner_change.ts";
 import { setLocalSteer } from "../../mission/src/chat/minion_agents.ts";
 import { GoalJudge, JUDGE_EVENT_KINDS, handleJudgeHttp, judgeMission } from "../../mission/src/judge/index.ts";
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
@@ -910,6 +911,19 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     },
     // R158: the planner reads its own lessons for the mission's apps, and a started step carries how its app showed it done before
     plannerLessons: (apps: string[]) => plannerJournal?.lessonsFor(apps) ?? [],
+    // R171 (R170's chat part): the owner's Agent Chat instructions for the mission (assist.json) reach the planner, and are kept as owner lessons
+    ownerNotes: (mission_id: string) => {
+      if (!ctx.stateDir) return [];
+      try {
+        return ownerChatNotes(JSON.parse(fs.readFileSync(path.join(ctx.stateDir, "assist.json"), "utf8")), mission_id);
+      } catch {
+        return [];
+      }
+    },
+    rememberOwner: (apps: string[], said: { changes: string[]; notes: string[] }) => {
+      const items = [...said.changes.map((text) => ({ text, from: "change" as const })), ...said.notes.map((text) => ({ text, from: "chat" as const }))];
+      for (const app of apps) plannerJournal?.rememberOwner(app, items);
+    },
     learnedShows: (app: string, step: { instruction: string; goal?: string; done_when?: string }) => plannerJournal?.learnedShows(app, step) ?? [],
   };
   let selfIdCache = "";
@@ -991,6 +1005,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         revision: mission.plan_revision,
         title: mission.name || mission.objective || mission.text,
         steps: [...rows].sort((a, b) => a.step_no - b.step_no),
+        changes: ownerChangesOf(mission.text),
         // v1.0.12 review: the re-plan card names machines too (before: "Machine: n-local" on Ryzen)
         ...(Object.keys(planMachines()).length > 0 ? { machines: planMachines() } : {}),
       });
@@ -1012,6 +1027,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         revision: mission.plan_revision,
         title: mission.name || mission.objective || mission.text,
         steps: [...rows].sort((a, b) => a.step_no - b.step_no),
+        changes: ownerChangesOf(mission.text),
         // R140: the plan names machines by name (planning read the fleet just before)
         ...(Object.keys(planMachines()).length > 0 ? { machines: planMachines() } : {}),
       });

@@ -43,13 +43,16 @@ import {
   goalWords,
   lessonText,
   missingWords,
+  PLACE_GOAL,
   sameGoal,
   sameOrigin,
+  trustedWorked,
   wayKey,
   wayOfStep,
   wayText,
   type LearnedShows,
   type NoteLesson,
+  type OwnerLesson,
   type PlanLesson,
   type PlanWay,
   type WayLesson,
@@ -236,6 +239,8 @@ export function recordTry(j: PlanJournal, t: StepTry): string[] {
     if (did.kind !== "agent" || t.way.kind === "agent" || t.tried.length > 1) {
       const l = wayLesson(j, goal, did, t.at);
       l.worked++;
+      // R171: a place step a skill confirmed now passed the app's own place check (R168): this one is trusted (trustedWorked)
+      if (did.kind === "skill" && PLACE_GOAL.test(goal)) l.checked = (l.checked ?? 0) + 1;
       l.fails_in_row = 0;
       l.updated_at = t.at;
       learned.push(`${wayText(did)} worked for "${clip(goal, 80)}"`);
@@ -280,10 +285,38 @@ export function recordTry(j: PlanJournal, t: StepTry): string[] {
   }
   if (j.lessons.length > LESSONS_KEPT) {
     // the least used go first; a lesson the owner accepted is kept
-    const rank = (l: PlanLesson): number => (l.kind === "words" ? (l.accepted ? 1000 : l.refused) : l.kind === "way" ? l.worked * 2 + l.failed : l.seen);
+    // R171: what the owner said is never pushed out by learned lessons
+    const rank = (l: PlanLesson): number => (l.kind === "owner" ? 1e6 : l.kind === "words" ? (l.accepted ? 1000 : l.refused) : l.kind === "way" ? l.worked * 2 + l.failed : l.seen);
     j.lessons = [...j.lessons].sort((a, b) => rank(b) - rank(a) || b.updated_at.localeCompare(a.updated_at)).slice(0, LESSONS_KEPT);
   }
   return learned;
+}
+
+/** R171: at most this many owner lessons per app (the newest). */
+const OWNER_KEPT = 12;
+
+/**
+ * R171: keeps what the owner said about the app (their plan changes and Agent Chat instructions for a mission of it) as owner lessons, each
+ * once (the same words are one lesson, keyed like every lesson by a fingerprint). Returns how many were new.
+ */
+export function rememberOwnerSaid(j: PlanJournal, said: ReadonlyArray<{ text: string; from: "change" | "chat" }>, at: string): number {
+  let added = 0;
+  for (const s of said) {
+    const text = clip(s.text ?? "", 400);
+    if (!text) continue;
+    const id = idOf("owner", text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim());
+    if (j.lessons.some((l) => l.id === id)) continue;
+    const lesson: OwnerLesson = { id, kind: "owner", text, from: s.from === "change" ? "change" : "chat", updated_at: at };
+    j.lessons.push(lesson);
+    added++;
+  }
+  const owner = j.lessons.filter((l): l is OwnerLesson => l.kind === "owner");
+  if (owner.length > OWNER_KEPT) {
+    const old = new Set(owner.slice(0, owner.length - OWNER_KEPT));
+    j.lessons = j.lessons.filter((l) => !old.has(l as OwnerLesson));
+  }
+  if (added > 0) j.updated_at = at;
+  return added;
 }
 
 /** The owner says a refused step's page was the step done ("This was done"): its words lesson becomes the app's way of showing it. */
@@ -302,9 +335,13 @@ export function deleteLesson(j: PlanJournal, id: string): boolean {
   return j.lessons.length + j.dropped.length < before;
 }
 
-/** The lessons a plan reads, best first: ways that worked, the app's sure words, notes, the rest. */
+/**
+ * The lessons a plan reads, best first: what the owner said (R171), ways that worked, the app's sure words, notes, the rest. R171: a way
+ * whose "worked" is not trusted (a place step a skill confirmed before the strict check) goes with the rest.
+ */
 export function rankedLessons(j: Pick<PlanJournal, "lessons">): PlanLesson[] {
-  const order = (l: PlanLesson): number => (l.kind === "way" && l.worked > 0 ? 0 : l.kind === "words" ? (l.sure ? 1 : 3) : l.kind === "note" ? 2 : 4);
+  const order = (l: PlanLesson): number =>
+    l.kind === "owner" ? -1 : l.kind === "way" && trustedWorked(l) > 0 ? 0 : l.kind === "words" ? (l.sure ? 1 : 3) : l.kind === "note" ? 2 : 4;
   return [...j.lessons].sort((a, b) => order(a) - order(b) || b.updated_at.localeCompare(a.updated_at));
 }
 
@@ -449,6 +486,15 @@ export class PlanJournalStore {
   /** Deletes one lesson (app may be empty: then every app is looked in). */
   remove(app: string, id: string): boolean {
     return this.#change(app, (j) => deleteLesson(j, id));
+  }
+
+  /** R171: keeps the owner's words about an app as its owner lessons; returns how many were new. */
+  rememberOwner(app: string, said: ReadonlyArray<{ text: string; from: "change" | "chat" }>): number {
+    if (!app || said.length === 0) return 0;
+    const j = this.#find(app)[0] ?? this.read(app);
+    const n = rememberOwnerSaid(j, said, this.#now().toISOString());
+    if (n > 0) this.write(j);
+    return n;
   }
 
   /** The owner's "This was done" on a words lesson. */

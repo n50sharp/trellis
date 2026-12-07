@@ -7,3 +7,4 @@ export * from "./turn.ts";
 export * from "./fanout.ts";
 export * from "./work.ts";
 export * from "./cleanup.ts";
+export * from "./owner_change.ts";
