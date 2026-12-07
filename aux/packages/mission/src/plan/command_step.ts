@@ -12,6 +12,7 @@
 // tools/arg_coercion.py _coerce_number / _coerce_boolean (MIT, Nous Research).
 
 import { rememberValues, runToolWay, type ToolApproval, type ToolClient, type ToolMemory, type ToolWay } from "../learn/tool_way.ts";
+import { ageWords, DEFAULT_STALE_AFTER_S, isOld, stampMs } from "../runner/fresh.ts";
 import type { StepSkillResult, StepSpec, WatchReading } from "../runner/steps.ts";
 
 export const COMMAND_PREFIX = "command:";
@@ -241,8 +242,8 @@ function describe(row: Obj): string {
   if (climb !== undefined && Math.abs(climb) > 0.5) out.push(climb > 0 ? "climbing" : "descending");
   const speed = num(row, "speed_mps");
   if (speed !== undefined) out.push(`speed ${Math.round(speed)} m/s`);
-  const at = /T(\d\d:\d\d:\d\d)/.exec(String(row["time"] ?? row["timestamp"] ?? ""))?.[1];
-  if (at) out.push(`at ${at}Z`);
+  const when = stampMs(row["time"] ?? row["timestamp"]);
+  if (when !== undefined) out.push(`at ${new Date(when).toISOString().slice(11, 19)}Z`);
   return out.join(", ");
 }
 
@@ -281,7 +282,7 @@ export function pickRow(rows: Obj[], pick: string | undefined): Obj | undefined 
 
 /** The newest record of a series (a track): by its time, else the last one. */
 function latest(rows: Obj[]): Obj {
-  const when = (r: Obj): number => Date.parse(String(r["time"] ?? r["timestamp"] ?? "")) || 0;
+  const when = (r: Obj): number => stampMs(r["time"] ?? r["timestamp"]) ?? 0;
   return rows.reduce((best, r) => (when(r) >= when(best) ? r : best), rows[0]!);
 }
 
@@ -291,7 +292,39 @@ function summaryOf(data: unknown, answer: string): string {
   return (s ?? plain).slice(0, 160);
 }
 
+/** R166: the time a record says its data is from: the newest of its time fields (ISO text or epoch). */
+const ROW_TIME = /^(time|timestamp|ts|observed_at|as_of|updated_at|fetched_at|last_seen|last_contact|seen_at|position_time)$/i;
+function rowStamp(row: Obj): number | undefined {
+  let best: number | undefined;
+  for (const [k, v] of Object.entries(row)) {
+    if (!ROW_TIME.test(k)) continue;
+    const ms = stampMs(v);
+    if (ms !== undefined && (best === undefined || ms > best)) best = ms;
+  }
+  return best;
+}
+
+/** R166: the time the whole answer says its data is from (observed_at, as_of, fetched_at, updated_at, or a top-level time). */
+function answerStamp(data: unknown): number | undefined {
+  const layers = isObj(data) ? [data, ...(isObj(data["data"]) ? [data["data"] as Obj] : [])] : [];
+  for (const o of layers) {
+    const ms = rowStamp(Object.fromEntries(Object.entries(o).filter(([, v]) => !isObj(v) && !Array.isArray(v))));
+    if (ms !== undefined) return ms;
+  }
+  return undefined;
+}
+
+/** R166: how a pick or a read treats the age of data: `limitS` seconds at `now`; `proven`: only a record with a time that is fresh counts; `avoid`: a thing never taken. */
+interface Fresh {
+  now: number;
+  limitS: number;
+  proven?: boolean;
+  avoid?: string;
+}
+
 interface Seen {
+  /** R166: the time the data is from (the record's, else the answer's); absent when the answer says none. */
+  at?: number;
   target?: string;
   detail: string;
   /** The record chosen from a list of named things (remembered for the next command). */
@@ -300,18 +333,30 @@ interface Seen {
   found: boolean;
 }
 
-function see(data: unknown, answer: string, pick: string | undefined, target: string | undefined, known: string | undefined): Seen {
+function see(data: unknown, answer: string, pick: string | undefined, target: string | undefined, known: string | undefined, fresh?: Fresh): Seen {
   const rows = rowsOf(data);
   const named = rows?.filter((r) => labelOf(r) !== undefined) ?? [];
+  const whole = answerStamp(data);
+  const stampOf = (r: Obj): number | undefined => rowStamp(r) ?? whole;
   if (rows && named.length > 0) {
-    const same = target ? named.find((r) => isNamed(r, target)) : undefined;
-    const row = same ?? pickRow(named, pick);
+    const same = target && !fresh?.avoid ? named.find((r) => isNamed(r, target)) : undefined;
+    // R166: a fresh pick is preferred over an old one (a record with no time at all is not called old, unless only proven fresh counts)
+    let pool = named;
+    if (!same && fresh) {
+      const live = named.filter((r) => (fresh.proven ? stampOf(r) !== undefined : true) && !isOld(stampOf(r), fresh.now, fresh.limitS) && !(fresh.avoid && isNamed(r, fresh.avoid)));
+      pool = live.length > 0 || fresh.proven ? live : named;
+    }
+    const row = same ?? pickRow(pool, pick);
     if (!row) return { detail: `${named.length} answered, none fits ${pick}`, found: false };
-    return { target: same ? target! : labelOf(row)!, detail: describe(row) || summaryOf(data, answer), row, found: true };
+    const at = stampOf(row);
+    return { ...(at !== undefined ? { at } : {}), target: same ? target! : labelOf(row)!, detail: describe(row) || summaryOf(data, answer), row, found: true };
   }
   const who = target ?? known;
   const one = rows && rows.length > 0 ? latest(rows) : isObj(data) && hasPosition(data) ? data : undefined;
-  if (one) return { ...(who ? { target: who } : {}), detail: describe(one) || summaryOf(data, answer), found: true };
+  if (one) {
+    const at = stampOf(one);
+    return { ...(at !== undefined ? { at } : {}), ...(who ? { target: who } : {}), detail: describe(one) || summaryOf(data, answer), found: true };
+  }
   const said = summaryOf(data, answer);
   if (rows) return { detail: said || "the answer lists nothing", found: false };
   const detail = said || JSON.stringify(data ?? "").slice(0, 160);
@@ -334,6 +379,10 @@ export interface CommandPorts {
   find(pane_id: string, name: string): Promise<CommandTool | undefined>;
   /** v1.0.11: open one of the app's own addresses in the pane (the view an answer links to). Absent: answers are never shown. */
   show?(pane_id: string, url: string): Promise<void>;
+  /** R166: the clock data is judged by (tests move it). Default: Date.now. */
+  now?: () => number;
+  /** R166: data whose own time is older than this many seconds is not live (default 300). */
+  staleAfterS?: number;
 }
 
 export interface CommandWay {
@@ -341,6 +390,12 @@ export interface CommandWay {
   direct(p: { pane_id: string; step: StepSpec; show?: boolean }): Promise<StepSkillResult>;
   /** One check of a watch step with a command: a read, never a change. */
   watch(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
+  /**
+   * R166: the data a watch reads went old or froze: the find command of the step before is run again (a read, never a change) and a FRESH
+   * pick other than `target` is returned, and remembered so the watch reads it from then on. Undefined when there is no earlier find
+   * command on this pane, or nothing fresh (a record with a time inside the limit) is listed.
+   */
+  refresh(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading | undefined>;
 }
 
 type Asked = { status: "done"; data: unknown; text: string; title: string; origin?: string } | { status: "failed" | "needs_input"; message: string };
@@ -409,8 +464,10 @@ function originNote(data: unknown): string {
 
 export function createCommandWay(ports: CommandPorts): CommandWay {
   /** What the earlier commands on a pane answered. */
-  const memory = new Map<string, { mem: ToolMemory; label?: string }>();
-  const of = (pane: string): { mem: ToolMemory; label?: string } => {
+  const memory = new Map<string, { mem: ToolMemory; label?: string; find?: StepCommand }>();
+  const limitS = ports.staleAfterS ?? DEFAULT_STALE_AFTER_S;
+  const clock = (): number => ports.now?.() ?? Date.now();
+  const of = (pane: string): { mem: ToolMemory; label?: string; find?: StepCommand } => {
     let m = memory.get(pane);
     if (!m) {
       if (memory.size >= 50) memory.delete(memory.keys().next().value!);
@@ -438,20 +495,34 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
     async direct({ pane_id, step, show }) {
       const cmd = step.command;
       if (!cmd) return { status: "failed", message: "this step names no command" };
-      const a = await call(pane_id, cmd, false);
+      let a = await call(pane_id, cmd, false);
       if (a.status !== "done") return { status: a.status, message: a.message };
       const m = of(pane_id);
-      const seen = see(a.data, a.text, cmd.inputs["pick"], undefined, m.label);
+      const fresh = (): Fresh => ({ now: clock(), limitS });
+      let seen = see(a.data, a.text, cmd.inputs["pick"], undefined, m.label, fresh());
       if (!seen.found) return { status: "failed", message: `"${a.title}" answered but ${seen.detail}` };
+      // R166: the pick is old data (the Ryzen run picked QFA2 from data an hour old): look once more for a fresher answer, then say so plainly
+      if (isOld(seen.at, clock(), limitS)) {
+        const again = await call(pane_id, cmd, false);
+        if (again.status === "done") {
+          const s2 = see(again.data, again.text, cmd.inputs["pick"], undefined, m.label, fresh());
+          if (s2.found) {
+            a = again;
+            seen = s2;
+          }
+        }
+      }
+      const oldWords = seen.at !== undefined && isOld(seen.at, clock(), limitS) ? ageWords(seen.at, clock()) : undefined;
       if (seen.row) {
         m.mem = new Map();
         rememberValues(seen.row, m.mem);
         m.label = seen.target!;
+        m.find = cmd;
       } else rememberValues(a.data, m.mem);
       // v1.0.11: how many the answer listed and where/when its data is from, so a step's chat line carries the count, source and time
       const listed = seen.row ? (rowsOf(a.data)?.length ?? 0) : 0;
       const notes = [listed > 1 ? `1 of ${listed}` : "", originNote(a.data)].filter(Boolean).join("; ");
-      let line = `"${a.title}" answered: ${seen.target ? `${seen.target} ` : ""}${seen.detail}${notes ? ` (${notes})` : ""}`;
+      let line = `"${a.title}" answered${oldWords ? `, but its data is from ${oldWords}, so it is not current` : ""}: ${seen.target ? `${seen.target} ` : ""}${seen.detail}${notes ? ` (${notes})` : ""}`;
       // v1.0.11: the owner watches the tab (or the step is about showing something): open the view the answer links to, so it shows
       const view = ports.show && (show || SHOW_STEP.test(`${step.instruction} ${step.goal}`)) ? viewAddress(a.data, a.text, a.origin) : undefined;
       if (view) {
@@ -470,7 +541,20 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
       const a = await call(pane_id, cmd, true);
       if (a.status !== "done") return { readable: false, detail: a.message };
       const seen = see(a.data, a.text, cmd.inputs["pick"], target, of(pane_id).label);
-      return { readable: seen.found, ...(seen.target ? { target: seen.target } : {}), detail: seen.detail };
+      return { readable: seen.found, ...(seen.target ? { target: seen.target } : {}), detail: seen.detail, ...(seen.at !== undefined ? { at_ms: seen.at } : {}) };
+    },
+    async refresh({ pane_id, target }) {
+      const m = of(pane_id);
+      const find = m.find;
+      if (!find) return undefined;
+      const a = await call(pane_id, find, true);
+      if (a.status !== "done") return undefined;
+      const seen = see(a.data, a.text, find.inputs["pick"], undefined, undefined, { now: clock(), limitS, proven: true, ...(target ? { avoid: target } : {}) });
+      if (!seen.found || !seen.row || seen.at === undefined || isOld(seen.at, clock(), limitS)) return undefined;
+      m.mem = new Map();
+      rememberValues(seen.row, m.mem);
+      m.label = seen.target!;
+      return { readable: true, target: seen.target!, detail: seen.detail, at_ms: seen.at };
     },
   };
 }

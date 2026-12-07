@@ -23,6 +23,7 @@ import type { CoreClient, LedgerAppendEventInput } from "@trellis/aux-sdk";
 import { BLOCK_CANCELLED, onTask, type TaskContext, type TaskHook } from "../../fleet/src/minion/index.ts";
 import { FleetTasks, TaskStore } from "../../fleet/src/queue/index.ts";
 import { MissionStore, Missions } from "../../mission/src/index.ts";
+import { parseStaleAfterS } from "../../mission/src/runner/fresh.ts";
 import { createMissionRunner, type AppHost, type MissionAgentPort, type MissionRunner, type StepResult } from "../../mission/src/runner/index.ts";
 import { FindingsConsumer, findingToolHandlers, type FindingContext, type FindingPane } from "../../mission/src/findings/index.ts";
 import { isDesktopPaneId } from "../../mission/src/openapp/minion.ts";
@@ -402,6 +403,8 @@ function localMissionRunner(
     // Steer answers and step progress of mission tasks are task.* too: ledger first, as the TaskRunner's (fleet.ts).
     sender: sender as never,
     onError,
+    // R166: a watch's data older than this many seconds is not live (KHEIRA_STALE_AFTER_S; default 300)
+    ...(parseStaleAfterS(process.env["KHEIRA_STALE_AFTER_S"]) !== undefined ? { staleAfterS: parseStaleAfterS(process.env["KHEIRA_STALE_AFTER_S"])! } : {}),
     ...(ctx.onStepStart ? { onStepStart: ctx.onStepStart } : {}),
     // R112d: a plan's once steps run one by one (skill, direct way, agent on the page) with their done-when checked from page structure
     // D109e: the port reads this node's ledger, so a stuck step's extra try gets the mission's recommendation lines

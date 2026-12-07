@@ -72,6 +72,7 @@ import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedPromptLine, s
 import { cdpSeedProbe, cdpToolFetch, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
 import { toolClient, tryTool, type ToolClient, type ToolApproval, type ToolClientOptions, type ToolFetch, type ToolMemory, type ToolTried } from "../../mission/src/learn/tool_way.ts";
 import { commandInputNames, createCommandWay, type CommandTool } from "../../mission/src/plan/command_step.ts";
+import { parseStaleAfterS } from "../../mission/src/runner/fresh.ts";
 import type { AbilitySkill } from "../../mission/src/plan/abilities.ts";
 import { EXPLORE_DEFAULT_MS, FeatureList, noteAct, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
 import { exploreObjectives, pageReady, SAVED_STATE_NOT_PUT_BACK, type KnownSkill, type ObjectiveSurface } from "../../mission/src/learn/objective.ts";
@@ -3368,7 +3369,10 @@ export async function nodeLearnSkillCard(appOrigin?: string): Promise<Array<Abil
  */
 export function nodeStepPort(ledger?: AdviceLedger): StepPort {
   // v1.0.11: an answer's view link is opened in the pane (the owner's attached tab shows what the command found)
+  // R166: data older than this many seconds is not live (KHEIRA_STALE_AFTER_S; default 300)
+  const staleAfterS = parseStaleAfterS(process.env["KHEIRA_STALE_AFTER_S"]);
   const commands = createCommandWay({
+    ...(staleAfterS !== undefined ? { staleAfterS } : {}),
     find: async (paneId, name) => nodeWiring?.commandTool(paneId, name),
     show: async (paneId, url) => {
       if (!nodeWiring) throw new Error("this machine's learning service is not running");
@@ -3378,6 +3382,8 @@ export function nodeStepPort(ledger?: AdviceLedger): StepPort {
   return {
     direct: (p) => commands.direct(p),
     watchCommand: (p) => commands.watch(p),
+    // R166: a watch whose data went old or froze looks once for a fresh pick (the find command again)
+    watchRefresh: (p) => commands.refresh(p),
     ...(ledger ? { advice: (p: { mission_id: string; since_ms: number }) => recommendationLines(ledger, p.mission_id, p.since_ms) } : {}),
     async runSkill(p) {
       const w = nodeWiring;
