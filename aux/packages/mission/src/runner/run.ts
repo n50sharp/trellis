@@ -28,6 +28,7 @@
 
 import type { minion } from "@trellis/fleet";
 import { CANVAS_APP_RULE } from "./canvas_rule.ts";
+import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_words.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { ACTION_MAX, actionLine, clip, inputsWords, plainText, progressLine, RESULT_MAX, resultJson } from "./progress.ts";
 import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
@@ -949,6 +950,31 @@ export class MissionRunner {
     // D109b: the stuck state of the step being worked: when it began, whether its one extra try is spent, what the last try ended with
     let stuck: { step: number; since: number; extraUsed: boolean; last?: LastTry } | undefined;
     const stoppedAt = (spec: StepSpec): MissionTurnOutcome => ({ stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner at step ${spec.n} of ${total}: ${spec.instruction}`, 500) });
+    // R158: each end of a once step (confirmed, with doubt, refused and paused, skipped) goes to the overlord's planner journal on its chat line
+    const ends = new Map<number, number>();
+    const stepTry = (spec: StepSpec, t: Tried, r: StepResult, outcome: "confirmed" | "doubt" | "refused" | "skipped"): Record<string, unknown> => {
+      const seq = (ends.get(spec.n) ?? 0) + 1;
+      ends.set(spec.n, seq);
+      const app = run.app.source === "web" ? run.app.origin : run.app.app_id;
+      return {
+        step_try: {
+          step: spec.n,
+          seq,
+          app,
+          ...(run.app.name ? { app_name: run.app.name } : {}),
+          instruction: spec.instruction,
+          goal: spec.goal,
+          done_when: spec.done_when,
+          way: wayOfStep(spec),
+          used: r.way,
+          tried: r.tried,
+          outcome,
+          evidence: r.evidence,
+          page: pageLinesFor(spec, t.page),
+          ...(t.said ? { said: clip(t.said, 400) } : {}),
+        },
+      };
+    };
     while (i < total) {
       const spec = specs[i]!;
       if (run.stopAsked) return stoppedAt(spec);
@@ -989,7 +1015,7 @@ export class MissionRunner {
       let r = tried.result;
       if (!r.confirmed && !careful && stuck.last && saidDone(tried.said) && placeShown(spec.done_when, tried.page)) {
         run.doubted = true;
-        await report(clip(`Step ${spec.n} of ${total} confirmed with doubt: ${clip(r.evidence, 90)}. I am going on; say Stop to end the mission.`));
+        await report(clip(`Step ${spec.n} of ${total} confirmed with doubt: ${clip(r.evidence, 90)}. I am going on; say Stop to end the mission.`), stepTry(spec, tried, r, "doubt"));
         results.push({ ...r, confirmed: true, doubt: true, evidence: clip(`with doubt: ${r.evidence}`, 160) });
         delete run.capStep;
         i++;
@@ -997,18 +1023,18 @@ export class MissionRunner {
       }
       if (r.confirmed) {
         results.push(r);
-        await report(clip(`Step ${spec.n} of ${total} confirmed (${r.way === "none" ? "already so" : r.way}): ${r.evidence}`));
+        await report(clip(`Step ${spec.n} of ${total} confirmed (${r.way === "none" ? "already so" : r.way}): ${r.evidence}`), stepTry(spec, tried, r, "confirmed"));
         i++;
         continue;
       }
       stuck.last = lastTryOf(tried);
       run.capStep = { step: spec.n, steps: total };
       const question = pausedQuestion({ step: spec.n, steps: total, instruction: spec.instruction, done_when: spec.done_when, tried: r.tried, evidence: r.evidence });
-      const answer = await this.#pause(run, spec.n, question);
+      const answer = await this.#pause(run, spec.n, question, stepTry(spec, tried, r, "refused"));
       if (answer === "retry") continue;
       if (answer === "skip") {
         results.push({ ...r, skipped: true });
-        await report(clip(`Skipping step ${spec.n} of ${total} as you said.`));
+        await report(clip(`Skipping step ${spec.n} of ${total} as you said.`), stepTry(spec, tried, r, "skipped"));
         delete run.capStep;
         i++;
         continue;
@@ -1259,6 +1285,11 @@ export class MissionRunner {
           this.#onError(err);
         }
       }
+      // R158 / R153: the app showed a step like this done this way before (the planner journal's learned state, sent with the plan)
+      if (!confirmed) {
+        const learned = learnedShown(spec.done_shows, page);
+        if (learned) return { confirmed: true, evidence: `the app shows it done the way it did before: ${learned}` };
+      }
       // a skill whose own end state the replay SAW is confirmed by that, even when the step's words name it differently
       if (!confirmed && res?.status === "done" && res.confirmed) return { confirmed: true, evidence: `the skill saw: ${res.confirmed}` };
       // R127: a step that opens the app is done when the pane shows the app (its title or address), not only when every panel shows
@@ -1471,8 +1502,8 @@ export class MissionRunner {
   }
 
   /** R112d: the task is paused: ONE chat message with the question, then it waits for the owner's Retry / Skip / Stop (steer), or the wait runs out. */
-  async #pause(run: Run, step: number, question: string): Promise<OwnerReply | "timeout"> {
-    await this.#reporter(run)(question);
+  async #pause(run: Run, step: number, question: string, extra?: Record<string, unknown>): Promise<OwnerReply | "timeout"> {
+    await this.#reporter(run)(question, extra);
     const wait = this.#o.pauseWaitMs ?? DEFAULT_PAUSE_WAIT_MS;
     return await new Promise<OwnerReply | "timeout">((resolve) => {
       const timer = setTimeout(() => done("timeout"), wait);
@@ -1499,14 +1530,16 @@ export class MissionRunner {
     return line;
   }
 
-  #reporter(run: Run): (text: string) => Promise<void> {
-    return async (text) => {
+  /** R158: `extra` rides on the chat line's payload (step_try: what the ended step tells the overlord's planner journal). */
+  #reporter(run: Run): (text: string, extra?: Record<string, unknown>) => Promise<void> {
+    return async (text, extra) => {
       try {
         await this.#o.sender.send("task.progress", {
           task_id: run.task.task_id,
           run_id: run.task.run_id,
           mission_id: run.mission_id,
           text,
+          ...(extra ?? {}),
         });
       } catch (err) {
         this.#onError(err);

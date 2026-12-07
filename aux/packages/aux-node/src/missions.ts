@@ -61,6 +61,9 @@ import type { MissionRequestHandler } from "../../canvas/src/server/index.ts";
 import { createGapHandler, type TaskBlockedGap } from "../../mission/src/gap/index.ts";
 import { createRollout } from "../../mission/src/changes/rollout.ts";
 import { ledgerFirstSender, socketFleetCore, type FleetCorePort } from "./fleet.ts";
+import { PlanJournalStore, stepTriesFromResults, stepTryFrom } from "../../mission/src/learn/plan_journal.ts";
+import { handlePlannerHttp } from "../../mission/src/learn/plan_journal_http.ts";
+import { isCleanupStep } from "../../mission/src/plan/cleanup.ts";
 
 /** One ledger event as ledger.read returns it (the fields the projections read). */
 export interface MissionLedgerEvent {
@@ -685,7 +688,11 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const stepTabs = createStepTabs(onError);
   let selfOut: { send(kind: string, payload: Record<string, unknown>): Promise<unknown> } | null = null;
   const selfProgress = {
-    send: async (kind: string, payload: Record<string, unknown>): Promise<unknown> => (selfOut ? selfOut.send(kind, payload) : { msg_id: "self" }),
+    send: async (kind: string, payload: Record<string, unknown>): Promise<unknown> => {
+      // R158: a step of this machine's own minion (n-local) ended: its try goes to the planner journal (a remote one comes by the fleet bus)
+      if (kind === "task.progress" && payload["step_try"]) recordStepTry(payload);
+      return selfOut ? selfOut.send(kind, payload) : { msg_id: "self" };
+    },
   };
   const local = ctx.appHost
     ? localMissionRunner(ctx, port, config, onError, selfProgress, (mid, tid, sr) => onLocalStepResults?.(mid, tid, sr), stepTabs)
@@ -703,6 +710,41 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const missions = new Missions({ store: missionStore, append });
   const taskStore = new TaskStore(dbPath(ctx.stateDir, "fleet.db"));
   const tasks = new FleetTasks({ store: taskStore, append });
+
+  // R158: the planner learns from every mission step (learn/plan_journal.ts): one planner skill per app on this machine, the one that
+  // plans, kept outside the skills folder (deleting all learned skills never touches it). Steps of this machine's own minion come through
+  // selfProgress, a remote minion's (effibit01) through the fleet bus below; a machine that sends no step_try is read from its step results.
+  const plannerJournal = ctx.stateDir ? new PlanJournalStore(path.join(ctx.stateDir, "planner")) : null;
+  const stepTryHeard = new Set<string>(); // `<task>/<step>` a step_try brought: that task's step results then add nothing for it
+  const appOfTask = (task_id: string): { app?: string; app_name?: string; mission_id?: string } => {
+    const t = task_id ? taskStore.get(task_id) : null;
+    const a = t?.app ?? null;
+    const app = typeof a?.["origin"] === "string" ? a["origin"] : typeof a?.["app_id"] === "string" ? a["app_id"] : undefined;
+    return { ...(app ? { app } : {}), ...(typeof a?.["name"] === "string" ? { app_name: a["name"] } : {}), ...(t?.mission_id ? { mission_id: t.mission_id } : {}) };
+  };
+  const recordStepTry = (payload: Record<string, unknown>): void => {
+    if (!plannerJournal) return;
+    try {
+      const t = stepTryFrom(payload, { ...appOfTask(typeof payload["task_id"] === "string" ? payload["task_id"] : ""), nowIso: new Date().toISOString() });
+      if (!t) return;
+      stepTryHeard.add(`${t.task_id}/${t.step}`);
+      plannerJournal.record(t);
+    } catch (err) {
+      onError(err);
+    }
+  };
+  const journalStepResults = (missionId: string, taskId: string, stepResults: StepResult[]): void => {
+    if (!plannerJournal) return;
+    try {
+      const known = appOfTask(taskId);
+      if (!known.app) return;
+      const rows = missions.get({ mission_id: missionId }).tasks;
+      const p = { mission_id: missionId, task_id: taskId, app: known.app, ...(known.app_name ? { app_name: known.app_name } : {}), nowIso: new Date().toISOString(), heard: stepTryHeard };
+      for (const t of stepTriesFromResults(p, rows, stepResults, isCleanupStep)) plannerJournal.record(t);
+    } catch (err) {
+      onError(err);
+    }
+  };
 
   const consumer = new FindingsConsumer(missionStore);
   // R87: what each task_blocked event said (the plain line, the step), for the mission view's `block`; refilled from the ledger on a restart.
@@ -859,6 +901,9 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     say: async (mission_id: string, text: string) => {
       if (ctx.stateDir) await postMissionChatLine(ctx.stateDir, mission_id, text);
     },
+    // R158: the planner reads its own lessons for the mission's apps, and a started step carries how its app showed it done before
+    plannerLessons: (apps: string[]) => plannerJournal?.lessonsFor(apps) ?? [],
+    learnedShows: (app: string, step: { instruction: string; goal?: string; done_when?: string }) => plannerJournal?.learnedShows(app, step) ?? [],
   };
   let selfIdCache = "";
   const getSelfId = async (): Promise<string> => {
@@ -1426,6 +1471,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     let byTask = stepResultsByMission.get(key);
     if (!byTask) stepResultsByMission.set(key, (byTask = new Map()));
     byTask.set(taskId, stepResults);
+    // R158: a task's end that is not a ledger replay (persist): its steps the planner journal has not heard of yet
+    if (persist) journalStepResults(missionId, taskId, stepResults);
     if (persist) {
       void append([
         {
@@ -1695,6 +1742,11 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     if (d.envelope.kind === "task.progress") rollout.onMinionReport(from);
     // R112f: fleet/src/dispatch/consume.ts strips extra fields when writing task_result / task_blocked to the
     // overlord ledger, so capture step_results directly from the delivered fleet envelope and persist them.
+    // R158: a remote minion's step ended (its chat line carries step_try): the planner journal records it
+    if (d.envelope.kind === "task.progress") {
+      const p = d.envelope.payload as Record<string, unknown> | undefined;
+      if (p?.["step_try"]) recordStepTry(p);
+    }
     if (d.envelope.kind === "task.result" || d.envelope.kind === "task.blocked") {
       const p = d.envelope.payload as Record<string, unknown> | undefined;
       if (p && typeof p.task_id === "string" && Array.isArray(p.step_results)) {
@@ -1761,6 +1813,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     busHandlers: cleanupBusHandlers(cleanup.service),
     cleanup,
     async http(req, res) {
+      if (await handlePlannerHttp(plannerJournal, req, res)) return true; // R158: the planner's lessons, seen and edited by the owner
       if (await ops.http(req, res)) return true;
       if (await unwireTail.http(req, res)) return true;
       if (await unwireVoice.http(req, res)) return true;

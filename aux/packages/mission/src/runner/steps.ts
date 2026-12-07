@@ -15,6 +15,29 @@ import { clip } from "./progress.ts";
 
 export type StepWay = "skill" | "direct" | "agent";
 
+/** R158: a learned way the app shows a step done (the planner journal, learn/plan_journal.ts), sent in steps_meta done_shows. */
+export interface LearnedShows {
+  /** The done-when it was learned for. */
+  want: string;
+  /** The page lines that show it done (numbers that change are matched loosely, positions within 0.1: plan_journal_words.ts lineMatches). */
+  shows: string[];
+}
+
+/** The learned states of a task body's step meta (steps_meta[].done_shows), cleaned. */
+export function learnedShowsOf(v: unknown): LearnedShows[] {
+  if (!Array.isArray(v)) return [];
+  const out: LearnedShows[] = [];
+  for (const o of v) {
+    if (!o || typeof o !== "object") continue;
+    const want = (o as { want?: unknown }).want;
+    const shows = (o as { shows?: unknown }).shows;
+    if (!Array.isArray(shows)) continue;
+    const lines = shows.filter((s): s is string => typeof s === "string" && s.trim() !== "").slice(0, 3);
+    if (lines.length > 0) out.push({ want: typeof want === "string" ? want : "", shows: lines });
+  }
+  return out.slice(0, 3);
+}
+
 /** One planned step as the task body carries it (R112a PlanStep fields, defaults filled). */
 export interface StepSpec {
   /** 1-based position among the task's own (non clean-up) steps. */
@@ -28,6 +51,8 @@ export interface StepSpec {
   way_hint?: "direct" | "agent" | { skill: string; inputs: Record<string, string> };
   /** D109c: the app's own command that does this step (way_hint is then "direct"). */
   command?: StepCommand;
+  /** R158: how the app showed a step like this done before (the planner journal's learned states): the check accepts them too. */
+  done_shows?: LearnedShows[];
 }
 
 /** What one step ended with, kept for the report. */
@@ -230,6 +255,7 @@ export function specsOf(body: Record<string, unknown>): StepSpec[] {
     if (!instruction) return;
     const command = commandOf(o["way_hint"]);
     const way = command ? "direct" : wayOf(o["way_hint"]);
+    const shows = learnedShowsOf(o["done_shows"]);
     out.push({
       n: i + 1,
       instruction,
@@ -240,6 +266,7 @@ export function specsOf(body: Record<string, unknown>): StepSpec[] {
       ...(typeof o["for_min"] === "number" ? { for_min: o["for_min"] } : {}),
       ...(way !== undefined ? { way_hint: way } : {}),
       ...(command ? { command } : {}),
+      ...(shows.length > 0 ? { done_shows: shows } : {}),
     });
   });
   return out;
@@ -258,7 +285,7 @@ interface Num {
   label?: "lat" | "lon";
 }
 
-interface Words {
+export interface Words {
   /** Quoted phrases, ON/OFF and other ALL CAPS words, ids such as SQ321: must be on the page as written. */
   exact: string[];
   /** Names inside the sentence (a place, a panel). */
@@ -280,7 +307,8 @@ function numberAt(raw: string, index: number, input: string): Num {
   return { raw, value: Number(raw.replace(/,/g, "")), ...(label ? { label: label.startsWith("lat") ? "lat" : "lon" } : {}) };
 }
 
-function wordsOf(doneWhen: string): Words {
+/** The words a done-when asks the page for (exported for the planner journal, learn/plan_journal_words.ts). */
+export function wordsOf(doneWhen: string): Words {
   const exact: string[] = [];
   const names: string[] = [];
   const plain: string[] = [];

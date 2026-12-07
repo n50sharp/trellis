@@ -86,6 +86,9 @@ export function mountLearn(doc, slot, ctx = {}) {
     // R134: this node shares skills with other machines, and the skills still waiting for their app here
     sharing: false,
     waiting: [],
+    // R158: the planner's lessons per app (null: this machine does not plan, the section stays hidden)
+    planner: null,
+    confirmLesson: "",
     msg: "",
     msgTone: "",
   };
@@ -145,7 +148,12 @@ export function mountLearn(doc, slot, ctx = {}) {
   const list = el(doc, "ul", "learn-list");
   const opsHead = el(doc, "h3", "learn-ops-head", "Learned ops");
   const opsList = el(doc, "ul", "learn-ops-list");
-  panel.append(reviewCard, msg, intro, startBox, recBox, listHead, list, opsHead, opsList);
+  // R158: what the mission planner learned from earlier missions, per app, each lesson with Delete
+  const planHead = el(doc, "h3", "learn-plan-head", "Planner lessons");
+  const planNote = el(doc, "p", "learn-plan-note", "What the mission planner learned from earlier missions in each app. It uses these when it plans; delete one to stop that.");
+  const planList = el(doc, "ul", "learn-plan-list");
+  planHead.hidden = planNote.hidden = planList.hidden = true;
+  panel.append(reviewCard, msg, intro, startBox, recBox, listHead, list, opsHead, opsList, planHead, planNote, planList);
   root.append(toggle, panel);
   slot.replaceChildren(root);
   slot.dataset.learnMounted = "1";
@@ -271,6 +279,77 @@ export function mountLearn(doc, slot, ctx = {}) {
       const empty = el(doc, "li", "learn-empty", "Nothing learned yet.");
       list.replaceChildren(empty);
     } else list.replaceChildren(...rows);
+  }
+
+  /** R158: the planner's lessons, per app: the lesson in plain words, Delete (asks once more), and "This was done" for a refused page. */
+  function renderPlanner() {
+    const apps = st.planner;
+    const shown = Array.isArray(apps);
+    planHead.hidden = planNote.hidden = planList.hidden = !shown;
+    if (!shown) return;
+    const rows = [];
+    for (const a of apps) {
+      const lessons = Array.isArray(a?.lessons) ? a.lessons : [];
+      if (lessons.length === 0) continue;
+      const li = el(doc, "li", "learn-plan-app");
+      li.dataset.app = a.app;
+      li.append(el(doc, "span", "learn-plan-app-name", a.app_name || a.app));
+      const ul = el(doc, "ul", "learn-plan-lessons");
+      for (const l of lessons) {
+        const item = el(doc, "li", "learn-plan-item");
+        item.dataset.lesson = l.id;
+        item.append(el(doc, "span", "learn-plan-text", l.text));
+        const acts = el(doc, "span", "learn-item-actions");
+        if (l.kind === "words" && !l.accepted) {
+          const ok = el(doc, "button", "btn sm learn-plan-accept", "This was done");
+          ok.type = "button";
+          ok.title = "The page showed the step done: accept it next time";
+          ok.addEventListener("click", () => void lessonAction("accept", a.app, l.id));
+          acts.append(ok);
+        }
+        const sure = st.confirmLesson === l.id;
+        const del = el(doc, "button", `btn sm learn-plan-delete${sure ? " btn-danger" : ""}`, sure ? "Really delete?" : "Delete");
+        del.type = "button";
+        del.addEventListener("click", () => {
+          if (st.confirmLesson !== l.id) {
+            st.confirmLesson = l.id;
+            renderPlanner();
+            return;
+          }
+          void lessonAction("delete", a.app, l.id);
+        });
+        acts.append(del);
+        item.append(acts);
+        ul.append(item);
+      }
+      li.append(ul);
+      rows.push(li);
+    }
+    if (rows.length === 0) planList.replaceChildren(el(doc, "li", "learn-empty", "Nothing learned yet: the planner learns from each mission's steps."));
+    else planList.replaceChildren(...rows);
+  }
+
+  async function refreshPlanner() {
+    if (!doFetch || destroyed) return;
+    try {
+      const data = await api(doFetch, `${apiBase}/planner/lessons`);
+      st.planner = Array.isArray(data?.apps) ? data.apps : [];
+    } catch {
+      st.planner = null; // this machine does not plan missions
+    }
+    renderPlanner();
+  }
+
+  async function lessonAction(action, app, id) {
+    if (!doFetch) return;
+    st.confirmLesson = "";
+    try {
+      const data = await api(doFetch, `${apiBase}/planner/lessons/${action}`, { method: "POST", body: JSON.stringify({ app, id }) });
+      setMsg(data?.message || (action === "delete" ? "Lesson deleted." : "Noted."), "ok");
+    } catch (err) {
+      setMsg(err?.message || "That did not work.", "bad");
+    }
+    await refreshPlanner();
   }
 
   function collectOps(skills, topOps, reviewMessages) {
@@ -640,6 +719,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     } catch {
       // the list stays as it was
     }
+    await refreshPlanner();
   }
 
   // v1.0.12: an attached browser tab (add-on id x-<tab>-<hex>) always takes the add-on routes, even when a page forgot its source:

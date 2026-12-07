@@ -6,6 +6,8 @@
 // The mission store (T102, store/api.ts `Missions`) and the E31 queue (`FleetTasks`) are injected through the small
 // structural ports below, so this module depends on neither implementation.
 
+import type { AppLessons } from "../learn/plan_journal_words.ts";
+
 /** App record (spec 009 decision 2): a plain http(s) origin string means source web. */
 export type AppRecord =
   | string
@@ -137,6 +139,8 @@ export interface PlanContext {
   app_abilities?: AppAbilities[];
   /** v1.0.11: the owner watches the app while it runs (absent: the mission's words decide, turn.ts watchedMission). */
   watched?: boolean;
+  /** R158: what earlier missions taught the planner about these apps (learn/plan_journal.ts), per app. */
+  planner_lessons?: AppLessons[];
 }
 
 /** Normalised http(s) origin, or null when `s` is not one. */
@@ -230,6 +234,8 @@ export interface PlanToolDeps {
   appAbilities?: (p: { apps: AppRecord[]; minions: MinionInfo[]; mission_id?: string }) => Promise<AppAbilities[]> | AppAbilities[];
   /** R122: which run of the mission this is (1 = the first; each set-up-again adds one). Plans a rerun with the last run's skills, and keys its tasks apart. */
   runOf?(mission_id: string): number;
+  /** R158: the planner's own lessons for the mission's apps (the overlord's planner journal); planning works without. */
+  plannerLessons?(apps: string[]): AppLessons[];
 }
 
 /** mission.plan {mission_id}: the planning context for one mission. */
@@ -243,6 +249,12 @@ export async function missionPlan(deps: PlanToolDeps, params: { mission_id: stri
     app_abilities = (await deps.appAbilities?.({ apps: m.apps ?? [], minions, mission_id: id })) ?? [];
   } catch {
     /* a skills store that is down must not stop planning: the planner then plans without skill names */
+  }
+  let planner_lessons: AppLessons[] = [];
+  try {
+    planner_lessons = (deps.plannerLessons?.(allowedApps(m.apps ?? [])) ?? []).filter((a) => a.lessons.length > 0);
+  } catch {
+    /* a journal that cannot be read must not stop planning */
   }
   return {
     mission: {
@@ -264,6 +276,7 @@ export async function missionPlan(deps: PlanToolDeps, params: { mission_id: stri
     minions,
     app_abilities,
     ...((deps.runOf?.(id) ?? 1) > 1 ? { run: deps.runOf!(id) } : {}),
+    ...(planner_lessons.length > 0 ? { planner_lessons } : {}),
   };
 }
 
