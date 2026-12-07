@@ -122,7 +122,8 @@ test("R170: a change with no step number goes to the prompt, never guessed into 
   assert.match(prompts[0]!, /also zoom to Singapore first/);
   assert.match(prompts[0]!, /no step number/i);
   assert.equal(steps[1]!.instruction, "Put Singapore Changi Airport in view on the map");
-  assert.equal(skillOf(steps[1]!), TYPE_SKILL);
+  // R171: the skill that types without submitting never stays on a place step (the owner did not name it); before R171 it stayed here
+  assert.equal(skillOf(steps[1]!), "");
 });
 
 test("R170: the owner's changes are read from the mission text, in order, and the step they name", () => {
