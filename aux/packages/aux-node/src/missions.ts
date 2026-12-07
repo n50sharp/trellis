@@ -1840,7 +1840,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const unwireUi = wireUiOverlord({ ...(ctx.abilitiesTimeoutMs ? { skillsTimeoutMs: ctx.abilitiesTimeoutMs } : {}), port, append, ...(ctx.core?.endpoint ? { coreEndpoint: ctx.core.endpoint } : {}), router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
     ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), ...(ctx.assistControl ? { control: ctx.assistControl } : {}), config: loadTailConfig(ctx.configDir), onError,
     ...(ctx.configDir ? { configDir: ctx.configDir } : {}), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}),
-    ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}), ...(ctx.localDesktop ? { localDesktop: ctx.localDesktop } : {}), ...(ctx.browserTabs ? { browserTabs: ctx.browserTabs } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}) }); // spec 015 T211
+    ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}), ...(ctx.localDesktop ? { localDesktop: ctx.localDesktop } : {}), ...(ctx.browserTabs ? { browserTabs: ctx.browserTabs } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}),
+    missionFeed: (id) => chat.list(id) }); // spec 015 T211; R165: the mission's lines in Agent Chat
   uiAskSkills = unwireUi.askSkills;
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
   const unwireVoice = wireVoiceOverlord({ onError }); // R77: /mission/api/voice/{status,assets}; the socket upgrades in panes.ts

@@ -1393,8 +1393,9 @@ export class MissionRunner {
       tried.push("direct");
       let res: StepSkillResult;
       try {
-        // v1.0.11: in the owner's attached tab the answer is also SHOWN (a command that answers the app's own view address opens it there)
-        const got = await this.#untilStop(run, port.direct({ pane_id: run.pane_id, step: spec, ...(run.attached ? { show: true } : {}) }));
+        // v1.0.11: the answer is also SHOWN (a command that answers the app's own view address opens it in the pane).
+        // R165: in every pane, not only the owner's attached tab: a data command that ran in the background changed nothing on the app screen
+        const got = await this.#untilStop(run, port.direct({ pane_id: run.pane_id, step: spec, show: true }));
         if (got === CUT) return result("direct", false, "stopped by the owner during the app's direct way");
         res = got;
       } catch (err) {

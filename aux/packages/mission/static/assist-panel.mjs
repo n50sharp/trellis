@@ -194,6 +194,12 @@ export function mountAssist(el, opts = {}) {
   const appliedMsgs = new WeakSet();
   const pollMs = typeof opts.pollMs === "number" ? opts.pollMs : 1500;
   const idlePollMs = typeof opts.idlePollMs === "number" && opts.idlePollMs > 0 ? opts.idlePollMs : 0;
+  // R165: while the mission's own lines keep arriving (the server says `live`) the panel asks every few seconds, not every idlePollMs
+  const livePollMs = typeof opts.livePollMs === "number" && opts.livePollMs > 0 ? opts.livePollMs : 3000;
+  let missionLive = false;
+  // R165: New chat hides the mission lines shown so far (when this window's own New chat id was never saved on the node, its history cannot say where the chat began)
+  let missionLineCut = "";
+  const missionLineHidden = (m) => m?.mission_line === true && missionLineCut !== "" && String(m.at ?? "") <= missionLineCut;
   const nowMs = opts.now ?? (() => Date.now());
   const agentsPollMs = typeof opts.agentsPollMs === "number" ? opts.agentsPollMs : (opts.feed ? 30_000 : 0);
   let lastAgentsAt = -Infinity;
@@ -1035,6 +1041,7 @@ export function mountAssist(el, opts = {}) {
         }
         seenChatSession = chatSession;
       }
+      missionLive = data?.live === true;
       const fresh = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.approval) : [];
       const chatData = screen === "operate" && missionId ? await fetchMissionChat() : undefined;
       for (const m of orderRowMessagesFromData(chatData ?? null, fresh)) fresh.push(m);
@@ -1056,6 +1063,7 @@ export function mountAssist(el, opts = {}) {
       const rest = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.msg_id && !m.approval) : [];
       let lastOwner = null;
       for (const m of rest) {
+        if (missionLineHidden(m)) continue;
         if (m.role === "owner") lastOwner = m;
         const known = messages.find((x) => x.msg_id === m.msg_id);
         if (known) {
@@ -1072,7 +1080,7 @@ export function mountAssist(el, opts = {}) {
           if (m.at) mine.at = m.at;
           continue;
         }
-        if (m.role === "agent") {
+        if (m.role === "agent" && !m.mission_line) {
           const dup = findAgentReplyForQuestion(messages, m.text, lastOwner);
           if (dup) {
             dup.msg_id = m.msg_id;
@@ -1085,7 +1093,8 @@ export function mountAssist(el, opts = {}) {
         changed = true;
         if (m.kind === "announcement" || m.announcement) {
           emitAnnouncement(m.text);
-        } else if (m.role === "agent" && m.text) {
+        } else if (m.role === "agent" && m.text && !m.mission_line) {
+          // R165: a mission line is shown, never read aloud or counted as the helper's reply
           emitReply(m.text);
           if (talking && pendingSpokenReply) {
             pendingSpokenReply = false;
@@ -1142,8 +1151,8 @@ export function mountAssist(el, opts = {}) {
     // R113k: an approval that ended (answered, ran out of time, stopped) keeps nothing polling fast
     const open = messages.filter((m) => approvalIsOpen(m?.approval, now));
     const pending = open.length > 0;
-    if (!waiting && !remoteWorking && !pending && !talkTo && !idlePollMs) return 0;
-    const ms = waiting || remoteWorking || pending || talkTo ? pollMs : idlePollMs;
+    if (!waiting && !remoteWorking && !pending && !talkTo && !idlePollMs && !missionLive) return 0;
+    const ms = waiting || remoteWorking || pending || talkTo ? pollMs : missionLive ? Math.min(livePollMs, idlePollMs || livePollMs) : idlePollMs;
     // R113k: with an approval open longer than 1 minute the panel asks at most every 5 s
     const longOpen = open.some((m) => now - Date.parse(m.at) > APPROVAL_SLOW_AFTER_MS);
     return longOpen ? Math.max(ms, APPROVAL_SLOW_POLL_MS) : ms;
@@ -1573,7 +1582,8 @@ export function mountAssist(el, opts = {}) {
         throw err;
       }
       const data = await res.json();
-      messages = Array.isArray(data?.messages) ? data.messages : [];
+      messages = (Array.isArray(data?.messages) ? data.messages : []).filter((m) => !missionLineHidden(m));
+      missionLive = data?.live === true;
       if (typeof data?.session_id === "string" && data.session_id) seenChatSession = data.session_id; // D101
       if (screen === "operate" && missionId) {
         messages.push(...orderRowMessagesFromData(await fetchMissionChat(), messages));
@@ -2110,6 +2120,7 @@ export function mountAssist(el, opts = {}) {
       }
     }
     pickTalk(null); // R62: New chat is a drop point for the chosen agent
+    for (const m of messages) if (m?.mission_line === true && String(m.at ?? "") > missionLineCut) missionLineCut = String(m.at);
     messages = nextMessages;
     hasLoadedOnce = false;
     waiting = false;

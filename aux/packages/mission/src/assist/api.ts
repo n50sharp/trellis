@@ -3,6 +3,7 @@
 import type http from "node:http";
 import { AssistError, type Assist, type AssistScreen, type CanvasPane } from "./assist.ts";
 import { type ChatApprovals, handleChatApprovalHttp } from "./approvals.ts";
+import { missionLinesOf, type MissionFeedLine } from "./mission_lines.ts";
 
 export interface AssistApiDeps {
   assist: Assist;
@@ -11,6 +12,12 @@ export interface AssistApiDeps {
   approvals?: ChatApprovals;
   /** The mission selected on the Operation page (card t_88ec307b): the browser side panel chats in its context. */
   selectedMission?: () => { id: string; name: string } | null | undefined;
+  /**
+   * R165: the mission's own chat lines (GET /mission/api/<id>/chat). Agent Chat of the Operate page with that mission, and the add-on's
+   * side panel on the selected mission, list them with the history, so the owner sees each step, action and result there.
+   */
+  missionFeed?: (mission_id: string) => readonly MissionFeedLine[] | Promise<readonly MissionFeedLine[]>;
+  now?: () => number;
 }
 
 /** The canvas panes the page says are open; only string fields, at most 20. */
@@ -141,11 +148,27 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const mission = screen === "browser" && !asked ? deps.selectedMission?.() ?? null : null;
       const messages = await deps.assist.history(screen, asked ?? mission?.id, sid);
       // Approvals the agent waits on are chat messages too (Approve / Deny); oldest first among the history.
-      const withApprovals = deps.approvals ? [...messages, ...deps.approvals.messages()].sort((x, y) => String(x.at).localeCompare(String(y.at))) : messages;
+      const withApprovals0 = deps.approvals ? [...messages, ...deps.approvals.messages()].sort((x, y) => String(x.at).localeCompare(String(y.at))) : messages;
+      // R165: the mission's step lines (what it clicked, typed, ran, and what came of it) are part of this chat while the mission is shown
+      const shownMission = screen === "operate" || screen === "browser" ? asked ?? mission?.id : undefined;
+      let live = false;
+      let withApprovals = withApprovals0;
+      if (shownMission && deps.missionFeed) {
+        try {
+          const feed = await deps.missionFeed(shownMission);
+          const m = missionLinesOf(feed, withApprovals0, (deps.now ?? Date.now)());
+          const have = new Set(withApprovals0.map((x) => x.msg_id));
+          const fresh = m.lines.filter((x) => !have.has(x.msg_id));
+          if (fresh.length) withApprovals = [...withApprovals0, ...fresh].sort((x, y) => String(x.at).localeCompare(String(y.at)));
+          live = m.live;
+        } catch {
+          // the mission's lines are an extra: the chat still answers without them
+        }
+      }
       const working = deps.assist.working ? await deps.assist.working(screen, asked ?? mission?.id, sid) : false;
       // R124: the live step lines of the turn that runs now ride on this poll (no route of their own)
       const steps = working && deps.assist.steps ? await deps.assist.steps(screen, asked ?? mission?.id, sid) : [];
-      send(res, 200, { messages: withApprovals, ...(working ? { working: true } : {}), ...(steps.length ? { steps } : {}), ...(screen === "browser" ? { mission: mission ?? null } : {}) });
+      send(res, 200, { messages: withApprovals, ...(working ? { working: true } : {}), ...(live ? { live: true } : {}), ...(steps.length ? { steps } : {}), ...(screen === "browser" ? { mission: mission ?? null } : {}) });
     } else {
       const b = await readBody(req);
       // R50: a message to a machine's agent works in the selected mission too (a job given there is that mission's work)

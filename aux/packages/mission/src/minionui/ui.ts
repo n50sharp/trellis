@@ -129,6 +129,8 @@ export interface MinionUiDeps {
   runApprovals?: RunApprovals;
   /** R77: this machine's voice route (status and browser files here; the socket upgrade is minion_pages.ts); default: a new one on the node's voice pack folder. */
   voice?: VoiceServer;
+  /** R165: the lines this machine's runner sent for its tasks (chat/task_context.ts WorkRecorder.lines); Agent Chat of this page and the add-on's side panel list them. */
+  workLines?: () => ReadonlyArray<{ id: string; at: string; text: string }>;
 }
 
 export interface MinionUi {
@@ -484,7 +486,14 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         const session_id = deps.chat?.session?.() ?? chatSession;
         // R124: the live step lines ride on this poll (no route of their own)
         const liveSteps = working ? deps.chat?.steps?.() ?? [] : [];
-        return json(res, 200, { messages: runs.length === 0 ? have : [...have, ...runs].sort((a, b) => a.at.localeCompare(b.at)), session_id, ...(working ? { working: true } : {}), ...(liveSteps.length ? { steps: liveSteps } : {}) }), true;
+        // R165: what the runner says about this machine's tasks (a step starts, the skill or command it ran, what came of it), as chat lines;
+        // after New chat only the lines from then on, and "live" while the newest is recent so the panel asks again soon
+        const taskLines = (deps.workLines?.() ?? []).filter((l) => l.at > chatSince && !seen.has(`agent:${l.id}`));
+        const lineMsgs = taskLines.map((l) => ({ msg_id: `agent:${l.id}`, role: "agent" as const, text: l.text, patch: null, at: l.at, mission_line: true }));
+        const newest = taskLines.length ? Date.parse(taskLines[taskLines.length - 1]!.at) : NaN;
+        const live = Number.isFinite(newest) && now().getTime() - newest < 150_000;
+        const all0 = runs.length === 0 && lineMsgs.length === 0 ? have : [...have, ...runs, ...lineMsgs].sort((a, b) => a.at.localeCompare(b.at));
+        return json(res, 200, { messages: all0, ...(live ? { live: true } : {}), session_id, ...(working ? { working: true } : {}), ...(liveSteps.length ? { steps: liveSteps } : {}) }), true;
       }
       // R80: Approve / Deny of a run approval message (a page without agent control; with it, minion_pages answers this route first).
       if (p === "/mission/api/assist/approval" && m === "POST") {

@@ -27,6 +27,8 @@ export interface AssistChatMessage {
   side?: boolean;
   /** R124: what the agent did to give this answer, step by step; the panel folds it into one "N steps" line. */
   steps?: ChatStepLine[];
+  /** R165: a line of the selected mission's own chat (a step starts, an action and its outcome, a result). */
+  mission_line?: boolean;
 }
 
 /** R124: one plain line of what the agent is doing (the node's assist/steps.ts ChatStep). */
@@ -174,7 +176,7 @@ export function resetAssistSessionId(storage: StorageLike | null | undefined, mi
 export async function fetchAssistView(
   opts: { nodeOrigin: string; sessionToken?: string; missionId?: string | null; sessionId?: string | null },
   fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<{ messages: AssistChatMessage[]; mission: AssistMission | null; working: boolean; session_id?: string; steps?: ChatStepLine[] }> {
+): Promise<{ messages: AssistChatMessage[]; mission: AssistMission | null; working: boolean; live?: boolean; session_id?: string; steps?: ChatStepLine[] }> {
   const origin = normalizeNodeOrigin(opts.nodeOrigin);
   const qs = new URLSearchParams({ screen: "browser" });
   if (opts.missionId) qs.set("mission_id", opts.missionId);
@@ -187,6 +189,7 @@ export async function fetchAssistView(
     messages?: AssistChatMessage[];
     mission?: AssistMission | null;
     working?: boolean;
+    live?: boolean;
     session_id?: string;
     steps?: ChatStepLine[];
     error?: { code?: string; message?: string };
@@ -199,6 +202,7 @@ export async function fetchAssistView(
     messages: Array.isArray(data.messages) ? data.messages : [],
     mission: data.mission && typeof data.mission.id === "string" && data.mission.id ? data.mission : null,
     working: data.working === true,
+    ...(data.live === true ? { live: true } : {}),
     ...(typeof data.session_id === "string" && data.session_id ? { session_id: data.session_id } : {}),
   };
 }
@@ -215,13 +219,13 @@ export async function pollAssistMission(
     storage?: StorageLike | null;
   },
   fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<{ mission: AssistMission | null; changed: boolean; messages?: AssistChatMessage[]; view: { messages: AssistChatMessage[]; working: boolean; session_id?: string; steps?: ChatStepLine[] } }> {
+): Promise<{ mission: AssistMission | null; changed: boolean; messages?: AssistChatMessage[]; view: { messages: AssistChatMessage[]; working: boolean; live?: boolean; session_id?: string; steps?: ChatStepLine[] } }> {
   const v = await fetchAssistView(
     { nodeOrigin: opts.nodeOrigin, sessionToken: opts.sessionToken },
     fetchImpl,
   );
   // D76/R109: the same read tells the chat which approvals wait and whether the agent works
-  const view = { messages: v.messages, working: v.working, ...(v.session_id ? { session_id: v.session_id } : {}), ...(v.steps ? { steps: v.steps } : {}) };
+  const view = { messages: v.messages, working: v.working, ...(v.live ? { live: true } : {}), ...(v.session_id ? { session_id: v.session_id } : {}), ...(v.steps ? { steps: v.steps } : {}) };
   const changed = (v.mission?.id ?? "") !== (opts.currentMission?.id ?? "");
   if (!changed) return { mission: v.mission, changed: false, view };
   const nextSid = getAssistSessionId(opts.storage, v.mission?.id ?? null);
@@ -414,6 +418,8 @@ export function approvalNote(a: ChatApprovalInfo, nowMs: number): string {
 
 /** R113k: how long an approval may be open before the side panel slows its poll, and the slowest it then polls. */
 export const CHAT_POLL_FAST_MS = 1500;
+/** R165: how often the panel asks while the selected mission's lines keep coming. */
+export const CHAT_POLL_LIVE_MS = 3000;
 export const CHAT_POLL_SLOW_AFTER_MS = 60_000;
 export const CHAT_POLL_SLOW_MS = 5000;
 
@@ -422,9 +428,10 @@ export const CHAT_POLL_SLOW_MS = 5000;
  * approval is open, but at most every 5 s once an approval has been open for more than a minute. An approval that ended (answered,
  * ran out of time, stopped) keeps nothing polling.
  */
-export function chatPollDelayMs(messages: AssistChatMessage[], o: { waiting: boolean; remoteWorking: boolean; nowMs: number }): number {
+export function chatPollDelayMs(messages: AssistChatMessage[], o: { waiting: boolean; remoteWorking: boolean; nowMs: number; live?: boolean }): number {
   const open = messages.filter((m) => approvalIsOpen(m.approval, o.nowMs));
-  if (!o.waiting && !o.remoteWorking && open.length === 0) return 0;
+  // R165: the node says the selected mission is still talking: its new lines show within a few seconds
+  if (!o.waiting && !o.remoteWorking && open.length === 0) return o.live ? CHAT_POLL_LIVE_MS : 0;
   const longOpen = open.some((m) => o.nowMs - Date.parse(m.at) > CHAT_POLL_SLOW_AFTER_MS);
   return longOpen ? CHAT_POLL_SLOW_MS : CHAT_POLL_FAST_MS;
 }
@@ -520,6 +527,7 @@ export function applyApprovalDecision(
 /**
  * Takes the approval messages of a poll into the chat (new ones added, known ones updated: an answer given on a Kheira page
  * shows here too). The first answer wins: a poll that still reads the old pending row never brings the buttons back.
+ * R165: the lines of the selected mission's own chat (`mission_line`) are taken too, once each, unless New chat hid them (`cut`).
  * Other lines of the poll are not taken: the add-on adds its own messages and the agent's reply itself.
  * Answers whether the chat changed and whether the node says the agent is working on something this panel does not wait on.
  */
@@ -527,9 +535,15 @@ export function mergeAssistPoll(
   messages: AssistChatMessage[],
   data: { messages?: AssistChatMessage[]; working?: boolean },
   waiting = false,
+  cut = "",
 ): { messages: AssistChatMessage[]; changed: boolean; working: boolean } {
   const next = [...messages];
   let changed = false;
+  for (const m of Array.isArray(data.messages) ? data.messages : []) {
+    if (!m?.mission_line || !m.msg_id || m.approval || (cut && String(m.at ?? "") <= cut) || next.some((x) => x.msg_id === m.msg_id)) continue;
+    next.push(m);
+    changed = true;
+  }
   for (const m of (Array.isArray(data.messages) ? data.messages : []).filter((x) => x?.approval && x.msg_id)) {
     const i = next.findIndex((x) => x.msg_id === m.msg_id);
     if (i < 0) {
@@ -554,15 +568,24 @@ export function mergeAssistPoll(
  * approvals that still wait. A node that names none (the overlord) never empties the chat.
  */
 export function applyChatPoll(
-  state: { messages: AssistChatMessage[]; seen: string | null },
+  state: { messages: AssistChatMessage[]; seen: string | null; cut?: string },
   view: { messages?: AssistChatMessage[]; working?: boolean; session_id?: string; steps?: ChatStepLine[] },
   waiting = false,
-): { messages: AssistChatMessage[]; changed: boolean; working: boolean; seen: string | null; steps: ChatStepLine[] } {
+): { messages: AssistChatMessage[]; changed: boolean; working: boolean; seen: string | null; steps: ChatStepLine[]; cut: string } {
   const sid = typeof view.session_id === "string" && view.session_id ? view.session_id : null;
   const cleared = sid !== null && state.seen !== null && state.seen !== sid && state.messages.length > 0;
-  const r = mergeAssistPoll(cleared ? [] : state.messages, view, waiting);
+  // R165: a chat that starts over hides the mission lines it showed
+  const cut = cleared ? newestMissionLine(state.messages, state.cut ?? "") : state.cut ?? "";
+  const r = mergeAssistPoll(cleared ? [] : state.messages, view, waiting, cut);
   // R124: the live step lines of the poll (the node sends them only while the agent works)
-  return { messages: r.messages, changed: r.changed || cleared, working: r.working, seen: sid ?? state.seen, steps: Array.isArray(view.steps) ? view.steps : [] };
+  return { messages: r.messages, changed: r.changed || cleared, working: r.working, seen: sid ?? state.seen, steps: Array.isArray(view.steps) ? view.steps : [], cut };
+}
+
+/** R165: the time of the newest mission line in a chat (or `from`): New chat hides every mission line up to it. */
+export function newestMissionLine(messages: readonly AssistChatMessage[], from = ""): string {
+  let cut = from;
+  for (const m of messages) if (m.mission_line && String(m.at ?? "") > cut) cut = String(m.at);
+  return cut;
 }
 
 /**

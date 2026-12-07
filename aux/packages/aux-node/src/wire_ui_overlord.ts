@@ -10,6 +10,7 @@ import path from "node:path";
 import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, type ChatApprovals, type WorkDone } from "../../mission/src/assist/index.ts";
 import { getRegisteredBrowserStatus, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
+import type { MissionFeedLine } from "../../mission/src/assist/mission_lines.ts";
 import { createExploreChat } from "../../mission/src/assist/explore_chat.ts";
 import { createStepFeed, chatKey } from "../../mission/src/assist/steps.ts";
 import { exploreSkillText, nodeExploreSession, nodeSourceHost } from "./wire_learn.ts";
@@ -108,6 +109,8 @@ export interface UiOverlordDeps {
   /** Approvals Agent Chat lists with Approve / Deny (card t_340f7b05): the overlord's own panes announce into it and a
    * minion's notices arrive over the fleet while its pane action waits. The page decides through the core canvas route. */
   approvals?: ChatApprovals;
+  /** R165: the mission's own chat lines, merged into Agent Chat of the Operate page and the side panel (missions.ts: MissionChat.list). */
+  missionFeed?: (mission_id: string) => readonly MissionFeedLine[];
   /** D5: the node's context meter bound to GET /mission/api/context (default: the node's one, fed by api.ts). */
   contextMeter?: ContextMeterPort;
   /** Receives the `terminal` SSE event {request_id, state}. */
@@ -738,7 +741,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       clear: (chat_id) => { chatTurns.delete(chat_id); clearedChats.add(chat_id); },
     }));
     assistRef = assist;
-    return (req, res) => handleAssist({ assist, owner, ...(deps.approvals ? { approvals: deps.approvals } : {}), selectedMission: () => (deps.router as { selection?: { get(): { id: string; name: string } | null } } | undefined)?.selection?.get() ?? null }, req, res);
+    return (req, res) => handleAssist({ assist, owner, ...(deps.approvals ? { approvals: deps.approvals } : {}), ...(deps.missionFeed ? { missionFeed: deps.missionFeed } : {}), selectedMission: () => (deps.router as { selection?: { get(): { id: string; name: string } | null } } | undefined)?.selection?.get() ?? null }, req, res);
   });
 
   mount("team", () => {
