@@ -200,6 +200,11 @@ export interface AssistWork {
 }
 
 const STOP_RE = /^\s*(please\s+)?(stop|cancel|end|quit)(\s+(the\s+)?(watch|watching|monitoring|checking|job|work|mission|it|this|everything|all))?[\s.!]*$/i;
+/**
+ * R155 (review F5): the words that end a whole mission (irreversible): a bare Stop, "stop it", or "stop/end/cancel/abort the mission" (the same words as
+ * chat/api.ts BARE_STOP_RE and STOP_MISSION_RE). STOP_RE above is for watch jobs and takes "cancel", "end", "quit", "stop watching"...; those never end a mission.
+ */
+const ENDS_MISSION_RE = /^\s*(?:(?:stop|stop it)|(?:please\s+)?(?:stop|end|cancel|abort)\s+(?:the\s+|this\s+|my\s+)?(?:whole\s+)?mission(?:\s+now)?)\s*[.!]*\s*$/i;
 const STATUS_RE = /^\s*(what('s| is) the )?(status|how('s| is) it going|any news|any update)[?\s.!]*$/i;
 
 /** R50: the part of a machine agent's prompt that lets it accept a chat instruction as mission work. */
@@ -269,7 +274,7 @@ export interface NewChatResult {
 }
 
 export interface Assist {
-  ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[]; to?: string }): Promise<AssistAnswer>;
+  ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; mission_implicit?: boolean; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[]; to?: string }): Promise<AssistAnswer>;
   history(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<AssistMessage[]>;
   /** D24: true while an agent turn for this chat is running (the owner's message is already in the history). */
   working?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<boolean>;
@@ -788,7 +793,7 @@ export function createAssist(deps: AssistDeps): Assist {
     });
   const newChat = async (screen: AssistScreen, missionId?: string): Promise<string> => (await newChatInfo(screen, missionId)).session_id;
 
-  async function ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[]; to?: string }): Promise<AssistAnswer> {
+  async function ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; mission_implicit?: boolean; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[]; to?: string }): Promise<AssistAnswer> {
     const { screen, text } = input;
     if (!["mission", "team", "operate", "browser"].includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen must be mission, team, operate or browser");
     if (typeof text !== "string" || text.trim() === "") throw new AssistError("E_BAD_REQUEST", "text is required");
@@ -1031,7 +1036,8 @@ export function createAssist(deps: AssistDeps): Assist {
     }
     // R155: a bare Stop in a mission's chat ends the mission (the plain line to say), or null: nothing to end, the Stop goes on to the agent
     async function endMissionOnStop(): Promise<string | null> {
-      if (!deps.stopMission || !input.mission_id || !STOP_RE.test(text)) return null;
+      if (!deps.stopMission || !input.mission_id || !ENDS_MISSION_RE.test(text)) return null;
+      if (input.mission_implicit) return null; // the mission is the Operate page's selection filled in on another screen: not what this chat is about
       if (deps.work?.status(input.mission_id)) return null; // a watch job of this mission: Stop ends the job (below), as before
       try {
         return await deps.stopMission(input.mission_id, input.by || "human:owner");
