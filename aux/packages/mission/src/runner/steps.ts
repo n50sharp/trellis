@@ -10,7 +10,7 @@
 //   - stuckLines / saidDone / placeShown  D109b: the one extra try of a stuck step, and when it goes on "with doubt"
 //     (the wording "choose a different approach" and the hard cap come from Hermes agent/tool_guardrails.py, MIT, Nous Research)
 
-import { commandOf, hintValue, type StepCommand } from "../plan/command_step.ts";
+import { commandOf, hintValue, showCommandName, type StepCommand } from "../plan/command_step.ts";
 import { clip } from "./progress.ts";
 
 export type StepWay = "skill" | "direct" | "agent";
@@ -137,6 +137,11 @@ export interface StepSkillResult {
   page?: string[];
   /** R173: the app command answered with data that is not current ("12:32Z, over 5 hours old"): the step is not done by it, the agent does it on screen. */
   stale?: string;
+  /**
+   * R176: the app command picked this one thing (its name) out of a list whose data is current. The pick is the step's evidence even when the
+   * step's words mention the map: a canvas-only map shows no text for it, and the R168 place check is for a step that moves the map.
+   */
+  picked?: string;
 }
 
 export interface StepPort {
@@ -206,17 +211,36 @@ export const SKILLS_IN_PROMPT = 12;
  * say which. No lines when the app has no working skill (nothing to use, nothing to say).
  */
 export function skillPromptLines(skills: Array<{ name: string; goal?: string; inputs?: string[]; command?: boolean }> | undefined): string[] {
-  const list = (skills ?? []).filter((k) => typeof k.name === "string" && k.name.trim() !== "").slice(0, SKILLS_IN_PROMPT);
+  const named = (skills ?? []).filter((k) => typeof k.name === "string" && k.name.trim() !== "");
+  const list = named.slice(0, SKILLS_IN_PROMPT);
   if (list.length === 0) return [];
+  // R176: the app's show command is always listed (it is how a pick gets on the screen of a canvas-only map), even past the cap
+  const showCmd = named.find((k) => k.command && showCommandName(k.name));
+  if (showCmd && !list.includes(showCmd)) list.push(showCmd);
   const row = (k: (typeof list)[number]): string => {
     const goal = (k.goal ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
     const blanks = (k.inputs ?? []).filter((i) => typeof i === "string" && i.trim() !== "").slice(0, 6);
     return `  - "${k.name.trim()}"${k.command ? " (app command)" : ""}${blanks.length ? ` [needs: ${blanks.join(", ")}]` : ""}${goal ? `: ${goal}` : ""}`;
   };
+  // R176: the agent is told HOW to run an app command (run 1 on Ryzen: it could not, and fell back to another site's data), and, when the app
+  // has its own show command, how to pick on an app that draws its things only on a map or canvas (no page text to read or click)
+  const commands = list.filter((k) => k.command);
+  const show = commands.find((k) => showCommandName(k.name));
+  const commandLines = commands.length
+    ? [
+        'Run an (app command) with app_op: app is this app\'s address, op is the command\'s name, args are its inputs (e.g. {"area": {"lat": 1.36, "lon": 103.99, "radius_km": 30}}); app_op with no op lists the commands and their inputs. A command that only reads runs without asking; one that changes something asks the owner first. Its answer says how old its data is.',
+        ...(show
+          ? [
+              `When the app draws the things only on a map or canvas (no text for them on the page), find one with the app's read command, show your pick on the screen with "${show.name.trim()}" (its lat and lon from the answer), and post its name and details from the answer with how old the data is. If the data is not current, run the command once more; if it is still old, use the freshest source you can reach and say plainly how old it is. Never give an old pick as current.`,
+            ]
+          : []),
+      ]
+    : [];
   return [
     "Learned skills of this app that work (use skills before working the page):",
     ...list.map(row),
     "Check this list first. If a skill fits this step, use it (do the step the way that skill does it; its words say what it achieves). If none fits, do the step yourself on the page. Say in your answer which skill you used, or that none fit.",
+    ...commandLines,
   ];
 }
 

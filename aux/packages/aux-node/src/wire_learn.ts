@@ -85,7 +85,8 @@ import { callOp, type OpFetch, type OpLike } from "../../pane/src/driver/op_call
 import { synthesizeOps, type SynthCall, type SynthStep } from "../../mission/src/learn/ops_synth.ts";
 import { exampleArgs } from "../../mission/src/learn/ops_verify.ts";
 import { LearnOpsService, type LearnOpsPorts } from "../../mission/src/learn/ops_review.ts";
-import { learnedOpsFromSkills } from "./panes.ts";
+import { learnedOpsFromSkills, setNodeCommandOps } from "./panes.ts";
+import { commandOps } from "../../mission/src/plan/command_ops.ts";
 import { coverProbe, pageCover } from "./cover_probe.ts";
 import { denyDownloads, type DownloadGuard } from "../../pane/src/driver/downloads.ts";
 import type { BrowserExtService } from "../../mission/src/browserext/service.ts";
@@ -3334,7 +3335,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         if (ownOpen) ctl.open = rawOpen;
         else delete (ctl as { open?: unknown }).open;
       }
-      if (nodeWiring === wiring) nodeWiring = null;
+      if (nodeWiring === wiring) {
+        nodeWiring = null;
+        setNodeCommandOps(null);
+      }
       unSessions();
       ext?.setLearnHandler(null);
       for (const live of extRec.values()) clearTimeout(live.timer);
@@ -3352,6 +3356,35 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   };
   // D41: an agent's run_skill (pane.act kind run_skill) is run here, through the pane actor that holds the lease
   setSkillRunner(runSkill);
+  // R176: the agent's app_op and pane_act kind read see the app's learned commands too (Ryzen v1.0.16: "has no learned ops" while the runner ran
+  // them). Same skills and same client as commandTool above; a call goes from the agent's pane on the app, else any pane or attached tab of it.
+  const originOnlyOf = (u: string): string => {
+    try {
+      return new URL(u).origin;
+    } catch {
+      return "";
+    }
+  };
+  const commandPane = (origin: string, agentId: string, paneId?: string): string | undefined => {
+    const onApp = (id: string): boolean => originOnlyOf(panes.app(id)?.origin ?? "") === origin;
+    if (paneId) return onApp(paneId) ? paneId : undefined;
+    const own = ctl.list().filter((p) => onApp(p.pane_id));
+    return (own.find((p) => p.agent_id === agentId) ?? own[0])?.pane_id ?? (ext?.list() ?? []).find((t) => originOnlyOf(t.url ?? "") === origin)?.pane_id;
+  };
+  const staleEnv = parseStaleAfterS(process.env["KHEIRA_STALE_AFTER_S"]);
+  const commandHost = commandOps({
+    commands: async () =>
+      (await service.listWithData())
+        .filter((s) => s.data.tool)
+        .map((s) => ({ name: s.info.name, title: s.info.title, ...(s.info.aliases ? { aliases: s.info.aliases } : {}), goal: s.data.goal?.objective ?? s.data.goal?.text ?? "", app: s.info.app, way: s.data.tool! })),
+    client: (origin, agentId, paneId) => {
+      const id = commandPane(origin, agentId, paneId);
+      return id ? toolClientFor(origin, id, { maxChars: 90_000 }) : undefined;
+    },
+    approve: (ask) => toolsPort.approve({ tool: ask.tool, args: ask.args, words: ask.words, skill: ask.skill.name, title: ask.skill.name, app: ask.skill.app.name }),
+    ...(staleEnv !== undefined ? { staleAfterS: staleEnv } : {}),
+  });
+  setNodeCommandOps(commandHost);
   nodeWiring = wiring;
   return wiring;
 }

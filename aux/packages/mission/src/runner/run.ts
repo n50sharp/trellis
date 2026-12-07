@@ -1487,7 +1487,8 @@ export class MissionRunner {
       if (readable && page.length > 0) run.lastSeen = page;
       // R168: a skill that was to put a place in view is confirmed by the MAP (near the place, or moved since before the step), never by an open
       // dropdown or the skill's own words; not confirmed: the normal extra try / owner question applies
-      if (res && isPlaceStep(spec, run.places ?? [])) {
+      // R176: not for an app command's pick out of current data (the map may draw it only on its canvas; the pick is the evidence)
+      if (res && !res.picked && isPlaceStep(spec, run.places ?? [])) {
         const ev = readable ? placeEvidence(spec, page, run.places ?? [], run.stepStartPage) : "";
         return ev ? { confirmed: true, evidence: ev } : { confirmed: false, evidence: readable ? "the map did not move to the place" : "the map could not be read in time" };
       }
@@ -1571,8 +1572,13 @@ export class MissionRunner {
         const c = await check(res);
         if (c.confirmed) return result("direct", true, c.evidence);
       }
-      // R173: old data never finishes the step; the agent does it on the screen, told why (and never given the old pick)
-      if (res.stale) staleTold.push(`The app command's data was ${res.stale}; it is not current and is not used; pick from the live map on screen: look at what the app shows now, click one that fits the step, and read its name from the app's own panel. Do not use any answer the command gave.`);
+      // R173: old data never finishes the step; the agent does it, told why (and never given the old pick).
+      // R176: on an app that draws its things only on a map or canvas the screen has nothing to read or click: the agent looks again with the app's
+      // commands, else uses the freshest source it can reach, and always says how old the data it gives is (never a silent stale pick)
+      if (res.stale)
+        staleTold.push(
+          `The app command's data was ${res.stale}; it is not current and its pick is not used; pick from the live map on screen when the page shows the things as text: look at what the app shows now, click one that fits the step, and read its name from the app's own panel. When the app draws them only on a map or canvas (no text for them on the page), run the app's read command once more with app_op; if its data is still old, use the freshest source you can reach and say plainly how old the data you give is. Never post a pick from old data as if it were current.`,
+        );
     }
     tried.push("agent");
     // R154: a dialog or first-run screen over the page is closed before the agent starts (close-only controls), so its first clicks do not land on it;

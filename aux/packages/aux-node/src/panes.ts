@@ -59,7 +59,7 @@ import type { OpFetch, OpLike } from "../../pane/src/driver/op_call.ts";
 import { scopePanesToMission } from "../../mission/src/browserext/index.ts";
 import { overlordVoiceUpgrade } from "./wire_voice.ts";
 import { isDesktopPaneId } from "../../mission/src/openapp/minion.ts";
-import { composeAppOpHosts, type AppOpCallView, type AppOpHost, type AppOpInfoView } from "../../tools/src/app_op.ts";
+import { composeAppOpHosts, withAppCommands, type AppOpCallView, type AppOpHost, type AppOpInfoView } from "../../tools/src/app_op.ts";
 import { askOwnerToRun, type OwnerAskNotice } from "../../tools/src/owner_ask.ts";
 import type { ModeGate } from "../../pane/src/index.ts";
 import { createNodeDesktop, desktopSupported, helperLayer, isDesktopApp, type NodeDesktop, type UiaOpLike, type DesktopOpRunnerDeps } from "../../pane/src/desktop/index.ts";
@@ -765,14 +765,25 @@ async function appOpRpc(ctl: PaneRpcController, agentId: string, paneId: string 
     if (action === "call") return { ok: false, code: "op_unavailable", message: NO_DESKTOP_MESSAGE, step: { tier: "UIA" } } satisfies AppOpCallView;
     throw new PaneRpcError("E_UNAVAILABLE", NO_DESKTOP_MESSAGE);
   }
-  if (!ctl.appOp && !deskHost?.handles?.(app)) throw new PaneRpcError("E_UNAVAILABLE", "this node has no pane controller for learned ops");
-  const host = composeAppOpHosts(webOpHost(ctl), deskHost)!;
+  // R176: the app's learned commands (the ones the mission runner runs) join the learned ops, by the same app key (origin or app name)
+  const commands = isDesktopApp(app) ? undefined : (nodeCommandOps ?? undefined);
+  if (!ctl.appOp && !commands && !deskHost?.handles?.(app)) throw new PaneRpcError("E_UNAVAILABLE", "this node has no pane controller for learned ops");
+  const host = composeAppOpHosts(withAppCommands(webOpHost(ctl), commands), deskHost)!;
   if (action === "list") return host.list(app, agentId);
   if (action === "match") return (typeof rq.text === "string" && host.match ? await host.match(app, rq.text, agentId) : undefined) ?? null;
   return host.call({ agentId, ...(sessionId ? { sessionId } : {}), app, op: op!, args: args ?? {}, ...(paneId && paneId !== "*" ? { paneId } : {}), signal });
 }
 
 const NO_DESKTOP_MESSAGE = "no Windows desktop session on this node";
+
+/**
+ * R176: the node's learned commands of its apps for the agent (mission plan/command_ops.ts over the learn wiring's skills). Set by the learn
+ * wiring (wire_learn.ts createLearnWiring) and cleared when it closes; null on a node without it (the agent then sees only the learned ops).
+ */
+let nodeCommandOps: AppOpHost | null = null;
+export function setNodeCommandOps(h: AppOpHost | null): void {
+  nodeCommandOps = h;
+}
 
 /** The pane controller's learned ops as an AppOpHost (the web half of composeAppOpHosts). */
 function webOpHost(ctl: PaneRpcController): AppOpHost | undefined {
