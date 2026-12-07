@@ -112,6 +112,26 @@ CARDS = [
          "Tests first. Run the unit tests in a subagent as your brief says."],
   test="each review repro fails before and passes after, for both a minion task and an n-local task",
   out="planner (card plan2); exploring (card explore); skill inputs (card skillin)."),
+ dict(key="stopx", who="t3-claude", pts=2, after=[],
+  title="v1.0.12 typing 'stop' in Agent Chat ends a running exploring session (overlord and minion chat)",
+  owns=[f"{P}/mission/src/assist/assist.ts", f"{P}/mission/src/assist/assist*.test.ts", f"{P}/mission/src/assist/explore_chat*.ts",
+        f"{P}/mission/src/learn/explore_stop*.ts", f"{P}/aux-node/src/wire_ui_minion.ts", f"{P}/aux-node/src/wire_ui_overlord.ts",
+        f"{P}/aux-node/src/wire_ui_*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why: Reach's review of the exploring card (merged 0c07af6b) found that typing a bare 'stop' (or 'stop exploring') in Agent Chat "
+         "does not end a running exploring session: only /stop (a cancelled turn) and the Watch/Learn Stop button call stopExploring. "
+         "learn/explore_stop.ts says a bare 'stop' word ends it, but nothing routes chat text to stopExploring/isExploring. "
+         "Cheng stops things by typing 'stop' in the chat.",
+         "Where chat text is handled: trail ask 'agent chat message explore stop'; assist.ts (overlord) and the minion chat path "
+         "(aux-node wire_ui_minion.ts / wire_ui_overlord.ts). When an exploring session is running for that chat's pane/agent "
+         "(isExploring), a bare 'stop' / 'stop it' / 'stop exploring' (same words as runner/run.ts BARE_STOP_RE) calls stopExploring, "
+         "cancels the agent turn, and replies one plain line ('Stopped exploring. Kept N skills.' or what the session reports). "
+         "Any other message, or 'stop' with no exploring running, goes the ordinary way.",
+         "Must work on Ryzen's main machine (overlord + its own n-local minion on one machine) AND a minion's own chat.",
+         "Tests first. Run the unit tests in a subagent as your brief says."],
+  test="with an exploring session running, a chat 'stop' ends it (isExploring false after), the turn is cancelled and one plain line is posted; "
+       "without exploring, 'stop' behaves as before; covered for the overlord chat and a minion chat",
+  out="skill inputs (card skillin)."),
  dict(key="skillin", who="t3-agy", pts=3, after=["run2", "explore"],
   title="v1.0.12 app-command skills take the mission's inputs, not the test values; step text and origin line right",
   owns=[f"{P}/mission/src/learn/source/**", f"{P}/skills/src/**", f"{P}/mission/src/runner/command_step*.ts", LEARN],
