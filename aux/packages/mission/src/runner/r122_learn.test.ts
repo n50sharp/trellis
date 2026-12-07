@@ -113,7 +113,7 @@ test("an unconfirmed live step is ended as not confirmed: nothing is saved", asy
 test("a step that used a skill and confirmed tells the port so (its test result is kept); the agent is not recorded", async () => {
   const r = rig({
     skill: () => {
-      r.page.lines = ['textbox "Place readout: Changi Airport"'];
+      r.page.lines = ['text "Place readout: Changi Airport"'];
       return { status: "done", message: "Done." };
     },
   });
@@ -128,7 +128,7 @@ test("a step that used a skill and confirmed tells the port so (its test result 
 });
 
 test("a skill that failed is told as not confirmed (it goes to repair), then the agent does the step and it is recorded", async () => {
-  const r = rig({ skill: () => ({ status: "needs_agent", message: "the page changed" }), agentWorks: (p) => (p.lines = ['textbox "Place readout: Changi Airport"']), learned: "Go to [place]" });
+  const r = rig({ skill: () => ({ status: "needs_agent", message: "the page changed" }), agentWorks: (p) => (p.lines = ['text "Place readout: Changi Airport"']), learned: "Go to [place]" });
   await r.assign({ instruction: "do the steps", steps_meta: [skillStep] });
   await r.runner.idle();
   assert.deepEqual(r.calls.order, ["skill", "used", "begin", "agent", "end"]);

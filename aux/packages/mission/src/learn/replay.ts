@@ -177,6 +177,12 @@ function sameLocation(a: string, b: string): boolean {
 
 export interface ReplayOptions {
   as: ReplayAs;
+  /**
+   * R168 (owner rule: "for step 2, you need to follow with an enter and not just type the location"): the step puts a place in view or searches.
+   * Every typed box is cleared first (never typed on top of old text) and the last typing of the skill is followed by Enter, unless the skill
+   * presses Enter itself right after.
+   */
+  search?: boolean;
   /** Pause after a step so the page can react (ms); tests pass 0. */
   settleMs?: number;
   sleep?: (ms: number) => Promise<void>;
@@ -503,10 +509,19 @@ export async function replaySkill(
         found = f;
       }
     }
-    const action = actionFor(step, found);
+    let action = actionFor(step, found);
     if (!action) return fail(i, step, "", "step not understood");
+    let submitted = false;
+    if (o.search && action.kind === "type") {
+      const later = steps.slice(i + 1);
+      const enterNext = later[0]?.kind === "key" && /^(?:enter|return)$/i.test(later[0].key);
+      const lastType = !later.some((x) => x.kind === "type");
+      submitted = lastType && !enterNext;
+      action = { ...action, clear: true, ...(submitted ? { submit: true } : {}) };
+    }
     const r = await port.exec(paneId, action, o.as, { skill: skill.id, title: skill.title, step: i, steps: steps.length });
     if (!r.ok) return fail(i, step, found?.via ?? "", r.error);
+    if (submitted) await sleep(Math.max(settle, 1000)); // R168: the map needs a moment to fly to the place
     // R154: a click that changed nothing while the pane's hit test finds a cover over the target did not take: close the cover and click again, or say so (never "done")
     // (looked at after the run's first click and after any click that followed a clearing: a screen that was not up at the first look can still arrive)
     const watch = !plan && t && clearOn && port.covering && (step.kind === "click" || step.kind === "select") && (cleared.length > 0 || !clickedBefore);

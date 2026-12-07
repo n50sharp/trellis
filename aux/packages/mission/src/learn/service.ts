@@ -644,7 +644,7 @@ export class LearnService {
   }
 
   /** `port` runs the steps instead of the service's own pane port (an agent's run_skill goes through the pane actor that holds the lease). */
-  async replay(query: string, paneId: string, as: ReplayAs = "owner", signal?: AbortSignal, port?: LearnPanePort, inputs?: Record<string, string>): Promise<ReplayResult> {
+  async replay(query: string, paneId: string, as: ReplayAs = "owner", signal?: AbortSignal, port?: LearnPanePort, inputs?: Record<string, string>, opts: { search?: boolean } = {}): Promise<ReplayResult> {
     if (!paneId) throw new LearnError("E_BAD_REQUEST", "pane_id is required");
     // D97: a new run of the agent on this pane ends an earlier hand-over
     if (as === "agent") this.repairs.delete(paneId);
@@ -660,6 +660,7 @@ export class LearnService {
       ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
       ...(signal ? { signal } : {}),
       ...(inputs ? { inputs } : {}),
+      ...(opts.search ? { search: true } : {}),
       ...(s.data.tool ? (() => { const t = this.toolsFor(originOf(app.origin), paneId, { id: s.info.id, title: s.info.title, app: s.info.app.name }, true); return t ? { tools: t } : {}; })() : {}),
     });
     this.deps.audit?.("learn_replayed", { skill: s.info.id, as, status: res.status });

@@ -119,6 +119,26 @@ const ACTUATING = new Set([
 type PageCdp = CdpCaller & { waitForEvent?: PaneDriverWait };
 type PaneDriverWait = NonNullable<ConstructorParameters<typeof PaneDriver>[0]["cdp"]["waitForEvent"]>;
 
+/** R168: key presses that reload the page (F5, Ctrl/Cmd+R, Ctrl+Shift+R, Ctrl+F5). */
+export function isReloadAction(a: unknown): boolean {
+  const x = a as { kind?: unknown; key?: unknown; modifiers?: unknown } | null | undefined;
+  if (!x || typeof x !== "object") return false;
+  if (x.kind === "reload") return true;
+  if (x.kind !== "key" || typeof x.key !== "string") return false;
+  const key = x.key.trim().toLowerCase();
+  const mods = Array.isArray(x.modifiers) ? x.modifiers.map((m) => String(m).toLowerCase()) : [];
+  if (key === "f5") return true;
+  const combo = mods.length > 0 ? mods : key.includes("+") ? key.split("+").slice(0, -1) : [];
+  const last = key.includes("+") ? key.split("+").pop()! : key;
+  return last === "r" && combo.some((m) => m === "control" || m === "ctrl" || m === "meta" || m === "cmd" || m === "command");
+}
+
+/** R168: the plain note to the agent when a mission step asks to reload the app; undefined when the action is allowed. Generic: no app is named. */
+export function missionReloadRefusal(missionId: string | undefined, ownerChat: boolean, a: unknown): string | undefined {
+  if (!missionId || ownerChat || !isReloadAction(a)) return undefined;
+  return "Reloading the app (F5, Ctrl+R, a reload) is not allowed during a mission step: it throws away the page you are working and your pane. Read the page again with pane_snapshot, and work with what it shows. A layer or switch that reads ON, FALLBACK or STALE with a count is on: say Step done: yes and move on.";
+}
+
 export type StepResult = "ok" | "failed" | "waiting" | "denied" | "drafted";
 export type ApprovalState = "pending" | "approved" | "denied" | "expired";
 
@@ -599,6 +619,9 @@ export class PaneActor {
 
   private async stepRun(a0: BatchStepAction, intent: string | undefined, signal: AbortSignal): Promise<StepOutcome> {
     const step = ++this.stepNo;
+    // R168: a mission step never reloads the app (F5, Ctrl+R, a reload): the page and the pane's state are lost, and the step is nowhere nearer done
+    const reload = missionReloadRefusal(this.o.ev.stamp?.mission_id, this.ownerChat(), a0);
+    if (reload) return { ok: false, step, kind: (a0 as { kind?: string }).kind ?? "key", summary: `${(a0 as { kind?: string }).kind ?? "key"} refused (reload_refused)`, error: { code: "reload_refused", message: reload } };
     // R25: a click by text becomes a click on a ref, and a stale ref is re-found by role and name before the step runs.
     let a: BatchStepAction = a0;
     let healedNote = "";

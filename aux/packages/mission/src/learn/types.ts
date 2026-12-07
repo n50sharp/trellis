@@ -254,7 +254,7 @@ export interface PaneView {
 /** A concrete action for the pane: the pane driver's action shapes (click by ref, text or point). */
 export type ExecAction =
   | { kind: "click"; ref?: string; text?: string; x?: number; y?: number; button?: "left" | "middle" | "right"; clickCount?: number }
-  | { kind: "type"; ref?: string; x?: number; y?: number; text: string }
+  | { kind: "type"; ref?: string; x?: number; y?: number; text: string; /** R168: replace what is in the box (select all, then type) */ clear?: boolean; /** R168: press Enter after typing */ submit?: boolean }
   | { kind: "key"; key: string; modifiers?: string[] }
   | { kind: "scroll"; x?: number; y?: number; dx: number; dy: number }
   | { kind: "navigate"; url: string };

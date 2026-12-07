@@ -3403,7 +3403,7 @@ export function nodeStepPort(ledger?: AdviceLedger): StepPort {
     async runSkill(p) {
       const w = nodeWiring;
       if (!w) throw new Error("this machine's learning service is not running");
-      const res = await w.service.replay(p.name, p.pane_id, "agent", p.signal, undefined, p.inputs);
+      const res = await w.service.replay(p.name, p.pane_id, "agent", p.signal, undefined, p.inputs, p.search ? { search: true } : {});
       return { status: res.status, message: res.message, ...(res.confirmed ? { confirmed: res.confirmed } : {}), ...(res.page ? { page: res.page } : {}) };
     },
     async look(paneId) {

@@ -122,6 +122,8 @@ export interface StepSkillCall {
   name: string;
   inputs: Record<string, string>;
   signal?: AbortSignal;
+  /** R168: the step puts a place in view / searches: a typed box is cleared first and Enter follows the typing (owner rule). */
+  search?: boolean;
 }
 /** A learned skill's replay result, narrowed (mission/src/learn ReplayResult). */
 export interface StepSkillResult {

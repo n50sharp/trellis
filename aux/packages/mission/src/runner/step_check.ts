@@ -31,6 +31,15 @@ export async function withinCap<T>(work: Promise<T>, ms: number, sleep?: (ms: nu
   }
 }
 
+/** R168: standing rules of a mission agent (step prompt and the whole-task prompt). Plain words, no app named. */
+export const NO_RELOAD_RULE =
+  "Never reload or refresh the app while you work a step: no F5, no Ctrl+R, no location.reload, no opening the same address again. A reload throws away the page and your pane. " +
+  "Never toggle a layer or switch that already reads on during a step.";
+export const LAYER_ON_RULE =
+  "A layer or switch whose row reads ON, FALLBACK or STALE with a count (for example \"14.4K - STALE\") is on: say Step done: yes and move on. Old or backup data is still working data. Do not re-toggle it, and do not refuse it because the map is not over the place.";
+export const SEARCH_BOX_RULE =
+  "When you type into a search or location box to put a place in view or to search, replace what is in the box (type with clear: true, not on top of old text) and press Enter (submit: true) in the same action. Typing alone does not move the map. Then read the page and check the map moved.";
+
 /** A place a step of the plan names with its coordinates. */
 export interface PlaceAt {
   name: string;
@@ -120,6 +129,9 @@ const negated = (s: string, want: "on" | "off" = "on"): boolean => (want === "on
 /** v1.0.14 owner rule (\"Fallback is still working not no live feed\"): FALLBACK, with any words after it, is a working ON state. */
 const FALLBACK_RE = /\bfallback\b/i;
 const CONTROL_ROLES = new Set(["switch", "checkbox", "menuitemcheckbox"]);
+/** R168: a layer row that reads STALE with a number (\"14.4K — STALE · OpenSky Network · Source snapshot 4 min old\") is on: it has data, only old. */
+const STALE_RE = /\bstale\b/i;
+const staleOn = (s: string): boolean => STALE_RE.test(s) && /\d/.test(s) && !OFF_RE.test(s.replace(/\b\d+\s*(?:min|sec|s|h)\w*\s+old\b/gi, " "));
 
 /**
  * The thing a state step is about, from the most exact words to the loosest: a quoted phrase of the done-when ("Live Flights"), the names in
@@ -178,10 +190,10 @@ function failureOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, r
     const ctlOn = subj.some((r) => CONTROL_ROLES.has(r.role) && /\[on\]\s*$/.test(r.text));
     const no = want === "on" && !ctlOn ? states.find(({ s }) => !fb(s) && negated(s)) : undefined;
     if (no) return `the page says it did not work: ${clip(no.r.line, 80)}`;
-    const on = states.some(({ s }) => fb(s) || (ON_RE.test(s) && !OFF_RE.test(s) && !negated(s)));
+    const on = states.some(({ s }) => fb(s) || staleOn(s) || (ON_RE.test(s) && !OFF_RE.test(s) && !negated(s)));
     const off = states.find(({ s }) => !fb(s) && OFF_RE.test(s));
     if (want === "on" && off && !on) return `an explicit OFF: ${clip(off.r.line, 80)}`;
-    if (want === "off" && on && !off) return `still ON: ${clip(states.find(({ s }) => fb(s) || (ON_RE.test(s) && !negated(s)))!.r.line, 80)}`;
+    if (want === "off" && on && !off) return `still ON: ${clip(states.find(({ s }) => fb(s) || staleOn(s) || (ON_RE.test(s) && !negated(s)))!.r.line, 80)}`;
   }
   const at = positionsOf(rows.map((r) => r.line));
   if (place && at.length > 0 && at.every((p) => Math.abs(p.lat - place.lat) > FAR || Math.abs(p.lon - place.lon) > FAR)) {
@@ -200,6 +212,8 @@ function shownOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, row
       const s = stateText(r, subject);
       // owner rule: FALLBACK is working, whatever words follow it, with or without a count
       if (want === "on" && FALLBACK_RE.test(s)) return true;
+      // R168: STALE with a count is on too (the data is old, the layer works)
+      if (want === "on" && staleOn(s)) return true;
       // review t99bb8177: "not enabled" / "failed to turn on" is never evidence that the step worked
       if (negated(s, want)) return false;
       if (want === "off") return OFF_RE.test(s);
@@ -231,6 +245,37 @@ function shownOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, row
     return clip(lines.slice(0, 3).join("; ") || "the page shows the step's place", 140);
   }
   return "";
+}
+
+/**
+ * R168: a step that puts a place in view on the map (zoom, centre, search for a place, \"in view\"), told by its words; never a layer or switch step.
+ * Its proof is the map: a skill that only typed and left the dropdown open has not done it.
+ */
+export function isPlaceStep(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, places: readonly PlaceAt[] = []): boolean {
+  if (wantedState(step)) return false;
+  const t = `${step.instruction} ${step.goal} ${step.done_when}`;
+  return MAP_MOVE_RE.test(t) && (placeOfStep(step, places) !== undefined || /\b(?:in|into) view\b|\bsearch\w*\b|\bfind\b|\blocate\b|\bgo to\b|\bfly\b/i.test(t));
+}
+
+/**
+ * R168: the page evidence that a place-in-view step worked, else "": the map reads near the place's coordinates (the lenient place check of an
+ * agent step), or, when no coordinates are known for it, the position the page reads is not the one it read before the step. An open dropdown is no evidence.
+ */
+export function placeEvidence(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, page: string[], places: readonly PlaceAt[], before?: readonly string[]): string {
+  const at = positionsOf(page);
+  if (at.length === 0) {
+    // no coordinates on the page: the place's name in a readout row (text, heading, status), never in a box, option or list of suggestions
+    const readout = page.filter((l) => ["text", "heading", "status", "paragraph", "generic", "label"].includes(rowOf(l).role));
+    return placeShown(step.done_when, readout) ? clip(readout.find((l) => placeShown(step.done_when, [l])) ?? "the page shows the place", 140) : "";
+  }
+  const place = placeOfStep(step, places);
+  if (place) {
+    const near = at.find((p) => Math.abs(p.lat - place.lat) <= NEAR && Math.abs(p.lon - place.lon) <= NEAR);
+    return near ? `the map is at ${near.lat}, ${near.lon}, which is ${place.name}` : "";
+  }
+  const was = before ? positionsOf([...before]) : [];
+  const unmoved = was.length > 0 && at.every((p) => was.some((q) => Math.abs(p.lat - q.lat) < 1e-6 && Math.abs(p.lon - q.lon) < 1e-6));
+  return unmoved ? "" : `the map shows a position: ${at.slice(0, 1).map((p) => `${p.lat}, ${p.lon}`).join("")}`;
 }
 
 export interface Verdict {
