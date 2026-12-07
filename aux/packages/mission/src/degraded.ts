@@ -19,6 +19,11 @@ export interface DegradedInput {
   lastSeen: Record<string, number | undefined>;
   /** Current mission state and, when blocked, why. */
   missions: Record<string, { state: MissionState; reason?: string }>;
+  /**
+   * R157: the machines (node ids) each mission's steps use. Only these can block the mission: a task on any other machine (a clean-up task waiting on
+   * a machine the plan never uses) is not shown degraded and never blocks it. A mission missing here is not limited (every machine of its running tasks counts).
+   */
+  used?: Record<string, readonly string[]>;
   now: number;
   intervalMs?: number;
 }
@@ -35,7 +40,8 @@ const nodeId = (m: string) => (m.startsWith("minion:") ? m.slice("minion:".lengt
 export function degraded(input: DegradedInput): { tasks: DegradedTask[]; missions: MissionMove[] } {
   const tasks = input.tasks.map((t) => {
     const minion = nodeId(t.minion);
-    const off = t.state === "running" && minionOffline(input.lastSeen[minion], input.now, input.intervalMs);
+    const used = input.used?.[t.mission_id];
+    const off = t.state === "running" && (!used || used.includes(minion)) && minionOffline(input.lastSeen[minion], input.now, input.intervalMs);
     return { task_id: t.task_id, mission_id: t.mission_id, minion, degraded: off };
   });
   const hit = new Set(tasks.filter((t) => t.degraded).map((t) => t.mission_id));

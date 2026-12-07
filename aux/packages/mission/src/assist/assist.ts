@@ -153,6 +153,12 @@ export interface AssistDeps {
   machineTasks?: (mission_id: string) => Promise<ChatTaskInfo[]> | ChatTaskInfo[];
   /** R50: chat instructions become mission work (tasks on a machine, watch jobs). Absent: agents only reply. */
   work?: AssistWork;
+  /**
+   * R155: a bare "Stop" typed in a mission's chat (to a machine, to the Mission agent, or in the helper's own chat) ends the mission itself and the
+   * answer is the returned line. Null when the mission is neither running nor blocked: the Stop is then answered as before. Before, the machine's
+   * model answered "Stopped - nothing was changed on screen" and the mission kept running until it was archived.
+   */
+  stopMission?: (mission_id: string, by: string) => Promise<string | null>;
   /** R54: aux config dir (agents/*.toml) for reading the real configured model. */
   configDir?: string;
   /** R54: override for the configured model id (default: read from configDir/agents/*.toml or stateDir/welcome.json). */
@@ -874,6 +880,8 @@ export function createAssist(deps: AssistDeps): Assist {
       let say: string;
       let name = "Kheira";
       let plain = false; // a plain status line (offline, unknown) carries no agent name
+      const ended = await endMissionOnStop();
+      if (ended) { plain = true; return finish(ended); }
       if (toMachine) {
         const m = findMachine(await Promise.resolve(deps.machines?.() ?? []).catch(() => []), toMachine);
         const label = m ? friendlyMachineName(m.name, m.node) : friendlyMachineName(toMachine, toMachine);
@@ -1021,6 +1029,16 @@ export function createAssist(deps: AssistDeps): Assist {
         return { label, ok: false, result: `I could not hand that to ${label}: ${(err as Error)?.message ?? err}` };
       }
     }
+    // R155: a bare Stop in a mission's chat ends the mission (the plain line to say), or null: nothing to end, the Stop goes on to the agent
+    async function endMissionOnStop(): Promise<string | null> {
+      if (!deps.stopMission || !input.mission_id || !STOP_RE.test(text)) return null;
+      if (deps.work?.status(input.mission_id)) return null; // a watch job of this mission: Stop ends the job (below), as before
+      try {
+        return await deps.stopMission(input.mission_id, input.by || "human:owner");
+      } catch (err) {
+        return (err as Error)?.message || "I could not stop the mission.";
+      }
+    }
     // R86: the machines block of the selected mission, fresh for every turn; a feed that fails or a mission with no tasks gives none.
     async function machinesBlockFor(mission_id: string): Promise<string> {
       if (!deps.machineTasks) return "";
@@ -1031,6 +1049,15 @@ export function createAssist(deps: AssistDeps): Assist {
       }
     }
     async function answer(): Promise<AssistAnswer> {
+    const ended = await endMissionOnStop();
+    if (ended) return serial(async () => {
+      const data = await load();
+      const list = data[sid] ?? [];
+      list.push({ msg_id, role: "agent", text: ended, patch: null, at: now().toISOString() });
+      data[sid] = list.slice(-KEEP);
+      await save(data);
+      return { msg_id, say: ended, patch: null };
+    });
     const snapshot = screen === "operate" && input.mission_id && deps.context ? await deps.context(input.mission_id) : undefined;
     const earlier = deps.sessionFallback ? ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
     // The page the owner is looking at, read fresh for every operate turn: "what is on the screen" is answered from it

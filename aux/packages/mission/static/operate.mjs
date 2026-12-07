@@ -249,6 +249,10 @@ export function startAvailability(mission, { sampleMode = false, judgement = nul
       if (!block || block.kind === "approval") {
         return { word, canStart: false, reason: "It is blocked and waiting for you. Approve or deny it in Agent Chat.", hint: "", canContinue: false, canStop: false, continueHint: "" };
       }
+      if (block.kind === "question") {
+        // R155: a step waits for the owner's Retry / Skip / Stop in Agent Chat; Continue would start the step a second time, Stop ends the mission
+        return { word, canStart: false, reason: String(block.text || "").trim() || "Waiting for you: reply Retry, Skip or Stop in Agent Chat.", hint: "", canContinue: false, canStop: true, continueHint: "" };
+      }
       const reason = String(block.text || "").trim() || "This mission is blocked.";
       const canContinue = block.task_id !== "" || Boolean(block.node);
       const continueHint = block.node && block.step

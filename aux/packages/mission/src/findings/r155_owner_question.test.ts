@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MissionStore } from "../store/store.ts";
 import type { MissionEvent } from "../store/projection.ts";
-import { FindingsConsumer, isOwnerQuestion, OWNER_QUESTION } from "./consume.ts";
+import { FindingsConsumer, isOwnerQuestion, isOwnerQuestionReason } from "./consume.ts";
 import { pausedQuestion, watchPausedQuestion } from "../runner/steps.ts";
 import { blockOf } from "../plan/resume.ts";
 
@@ -60,11 +60,23 @@ test("R155: a question waiting for the owner moves the mission to blocked; the m
     assert.ok(asked.applied, asked.reason);
     assert.equal(c.store.get("m-1")!.state, "blocked", "a step waiting for Retry / Skip / Stop is a blocked mission");
     const row = c.taskStates("m-1").find((t) => t.task_id === "t-1")!;
-    assert.deepEqual([row.state, row.block_reason, row.final], ["blocked", OWNER_QUESTION, false]);
+    assert.deepEqual([row.state, row.final], ["blocked", false]);
+    assert.equal(isOwnerQuestionReason(row.block_reason), true, String(row.block_reason));
     // the owner said Retry: the machine goes on with the step
     c.apply(ev("task_progress", { task_id: "t-1", run_id: "r-1", text: "Step 3 of 7: Turn the live flights layer on" }));
     assert.equal(c.store.get("m-1")!.state, "running");
     assert.equal(c.taskStates("m-1").find((t) => t.task_id === "t-1")!.state, "running");
+  }));
+
+test("R155: the machine's lease renewal (task.claim of the same run) does not clear the question; a claim of a new run does", () =>
+  withConsumer((c) => {
+    start(c);
+    c.apply(ev("task_progress", { task_id: "t-1", run_id: "r-1", text: QUESTION }));
+    c.apply(ev("task_claimed", { task_id: "t-1", run_id: "r-1", claimed_by: "eff", lease_expires: "2026-12-07T10:20:00Z" }));
+    assert.equal(c.store.get("m-1")!.state, "blocked", "a lease renewal is not an answer");
+    assert.equal(c.taskStates("m-1").find((t) => t.task_id === "t-1")!.state, "blocked");
+    c.apply(ev("task_claimed", { task_id: "t-1", run_id: "r-2", claimed_by: "eff" }));
+    assert.equal(c.store.get("m-1")!.state, "running", "the task was started again: nothing waits any more");
   }));
 
 test("R155: the same question again after a Retry blocks the mission again; the block says what to reply and is not a Continue", () =>

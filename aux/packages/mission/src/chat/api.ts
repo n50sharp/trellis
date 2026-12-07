@@ -79,6 +79,11 @@ export interface MissionChatOptions {
    * opened apps stay) and returns the plain line to say back. Throws a plain E_CONFLICT when the mission is not running.
    */
   stopMission?: (mission_id: string, by: string) => Promise<{ said: string }>;
+  /**
+   * R155: the owner's bare "Stop" in the mission chat also ends the mission itself (every step on every machine is cancelled; the mission fails as
+   * "stopped"). Resolves null when the mission is neither running nor blocked (nothing to end); throws a plain message when it cannot be stopped.
+   */
+  stopIfOpen?: (mission_id: string, by: string) => Promise<{ said: string } | null>;
 }
 
 /** R113m: the owner asks to stop the whole mission ("stop mission", "please stop the mission now"). A bare "stop" is not it: it may mean one step. */
@@ -265,6 +270,8 @@ export class MissionChat {
           const assignee = t.task?.assignee ?? t.assignee;
           if (!assignee) throw fail("E_CONFLICT", `${t.name} has no task in mission ${mission_id} to start again`);
           restart = { assignee, app: t.task?.app ?? null };
+        } else if (BARE_STOP_RE.test(text) && this.o.stopIfOpen) {
+          // R155: Stop to a step that already stopped (blocked, nothing running to steer) still ends the mission, below
         } else {
           const what = t.task ? ` (its task "${t.task.instruction ?? t.task.task_id}" is ${t.task.state})` : "";
           throw fail("E_CONFLICT", `${t.name} has no running task in mission ${mission_id}${what}. Start it again to send this.`);
@@ -294,6 +301,16 @@ export class MissionChat {
           }
         }
         if (missed.length > 0) await this.say(mission_id, "overlord", `I could not pass your Stop on: ${missed.join("; ")}`);
+      }
+      if (BARE_STOP_RE.test(text) && this.o.stopIfOpen) {
+        // R155: the Stop also ends the mission: before, it only reached the runner and a mission whose step no longer ran stayed running/blocked
+        let said: string | null;
+        try {
+          said = (await this.o.stopIfOpen(mission_id, by))?.said ?? null;
+        } catch (err) {
+          said = err instanceof Error && err.message ? err.message : "I could not stop the mission.";
+        }
+        if (said) await this.say(mission_id, "overlord", said);
       }
       if (restart) {
         const created = await this.newTask(mission_id, `resume/${msg_id}`, restart.assignee, text, restart.app);

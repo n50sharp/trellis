@@ -2701,6 +2701,15 @@ test("R87: startAvailability keeps approval text for approval/missing block and 
   assert.equal(offline.canStop, true);
 });
 
+test("R155: a step that waits for the owner's Retry / Skip / Stop shows its plain line and Stop, never Continue (the step still runs)", () => {
+  const text = "Waiting for you: step 3 of 7 could not be confirmed. Reply Retry (try it again), Skip (go on to the next step) or Stop (end the mission) in Agent Chat.";
+  const q = startAvailability({ state: "blocked", block: { kind: "question", text, task_id: "t1", node: "effibit01", step: 3, steps: 7 } });
+  assert.equal(q.canStart, false);
+  assert.equal(q.reason, text);
+  assert.equal(q.canContinue, false);
+  assert.equal(q.canStop, true);
+});
+
 test("R87: approval block hides Continue/Stop; cap block shows plain line, Continue posts /continue, Stop asks then posts /stop, buttons hide while posting", async () => {
   const doc = makeOperateDom();
   const capLine = "Ran out of time on step 2 of 5 (Verify checkout) after 10 minutes";
