@@ -917,17 +917,30 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       return node;
     }
   };
+  /**
+   * R140 / v1.0.12 review: the machine names a plan card shows, by node id. The main machine's own node (Ryzen's n-local, fleet.ts
+   * selfRunner) is often not a row of fleet.status, so it is named by this computer's host name, never by its id.
+   */
+  const planMachines = (): Record<string, string> => {
+    const names: Record<string, string> = Object.fromEntries(nodeNames);
+    const host = os.hostname();
+    if (selfIdCache && !names[selfIdCache] && host) names[selfIdCache] = host;
+    return names;
+  };
   const planAndPost = async (missionId: string): Promise<void> => {
     const runTurn = ctx.runTurn;
     if (!runTurn) return;
     const out = await planMission({ ...(planDeps as never), runTurn, planned_by: "overlord" }, missionId);
     if (out.state === "planned" && ctx.chatApprovals?.postPlan) {
+      await getSelfId().catch(() => "");
       const { mission, tasks: rows } = missions.get({ mission_id: missionId });
       ctx.chatApprovals.postPlan({
         mission_id: missionId,
         revision: mission.plan_revision,
         title: mission.name || mission.objective || mission.text,
         steps: [...rows].sort((a, b) => a.step_no - b.step_no),
+        // v1.0.12 review: the re-plan card names machines too (before: "Machine: n-local" on Ryzen)
+        ...(Object.keys(planMachines()).length > 0 ? { machines: planMachines() } : {}),
       });
     }
   };
@@ -948,7 +961,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         title: mission.name || mission.objective || mission.text,
         steps: [...rows].sort((a, b) => a.step_no - b.step_no),
         // R140: the plan names machines by name (planning read the fleet just before)
-        ...(nodeNames.size > 0 ? { machines: Object.fromEntries(nodeNames) } : {}),
+        ...(Object.keys(planMachines()).length > 0 ? { machines: planMachines() } : {}),
       });
     }
     return true;

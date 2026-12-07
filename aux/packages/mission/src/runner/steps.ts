@@ -418,22 +418,58 @@ export function chatOnlyStep(spec: Pick<StepSpec, "instruction" | "goal" | "done
     || /^\s*(post|write|give|report|summari[sz]e)\w*\s+(the |a )?(result|summary|report|findings)\b/i.test(spec.instruction);
 }
 
-/** R146: words that act on the app's page (switch a layer, select an item, open a panel, move the map). */
-const PAGE_ACT_RE =
-  /\b(?:switch(?:es|ed|ing)?|turn(?:s|ed|ing)?\b(?=[^.]{0,60}\b(?:on|off)\b)|toggl\w*|enabl\w*|disabl\w*|select(?:s|ed|ing)?|highlight\w*|open(?:s|ed|ing)?|click\w*|press(?:es|ed|ing)?|tap(?:s|ped|ping)?|expand\w*|collaps\w*|zoom\w*|pan(?:s|ned|ning)?\s+to|scroll\w*|drag\w*|mov(?:e|es|ed|ing)\s+the\s+(?:map|view|globe|camera)|search(?:es|ed|ing)?\s+for|filter\w*|fly\s+to|navigat\w*|go\s+to)\b/i;
-/** R146: words that name a state of the page (layer on, item selected, panel open, place in view, something shown) - not a line in the chat. */
+/**
+ * R146 / v1.0.12 review: a verb that CHANGES the app's page, said as an order: at the start of a clause (the instruction's start, after
+ * . ; : , or after and/then/to/so/first/also/please), in its plain form, and followed by what it acts on (the/a/its/one/this, a Name,
+ * a number) or by its particle (on/off/in/out/to/for). So "switch the Live Flights layer ON", "and open its details panel", "Move the
+ * map view to ..." are page changes, while "the number of aircraft visible", "the selected aircraft's flight number", "open questions",
+ * "whether the layer is ON or OFF" and "the details panel was open" only name things a report step talks about.
+ */
+const PAGE_ACT_VERBS = ["switch", "turn", "toggle", "enable", "disable", "select", "highlight", "open", "click", "press", "tap", "expand", "collapse", "zoom", "pan", "scroll", "drag", "move", "search", "filter", "fly", "navigate", "go"];
+// case-sensitive on purpose: "[A-Z0-9]" is a Name or a number ("Open God's Eye View"), never a plain word ("open questions")
+const PAGE_ACT_RE = new RegExp(
+  `(?:^|[.;:!?,]\\s*|\\b(?:[Aa]nd|[Tt]hen|to|so|[Ff]irst|[Aa]lso|[Pp]lease)\\s+)` +
+    `(?:${PAGE_ACT_VERBS.map((v) => `[${v[0]}${v[0]!.toUpperCase()}]${v.slice(1)}`).join("|")})\\s+` +
+    `(?:(?:on|off|in|out|to|into|for|up|down|onto)\\b|(?:the|a|an|its|their|one|this|that|each|every|any|some)\\s|[A-Z0-9])`,
+);
+/**
+ * R146: a done-when that says the page is in a state ("the Live Flights layer is ON", "the details panel is open", "the map shows
+ * Changi"): a predicate, not an adjective ("a chat line lists the enabled layers" names no page state), and not about the chat.
+ */
 const PAGE_STATE_RE =
-  /\b(?:(?:is|are|be|stays?|reads?|shows?|turned|switched|set)\s+(?:on|off)|selected|highlighted|in view|on screen|(?:is|are|stays?)\s+open|opened|(?:is|are|be|stays?)\s+shown|visible|displayed|enabled|disabled|checked|expanded|cent(?:red|ered)|zoomed)\b(?!\s+(?:in|into|on|to)\s+(?:the\s+|this\s+)?(?:mission\s+)?chat\b)/i;
+  /\b(?:(?:is|are|be|stays?|becomes?|reads?|turned|switched|set|now)\s+(?:on|off|open|opened|selected|highlighted|visible|displayed|enabled|disabled|checked|expanded|shown|cent(?:red|ered)|zoomed|in view|on screen)|(?:map|page|view|panel|card|layer|switch|screen|globe|app)\s+(?:shows?|reads?|displays?))\b(?![^.]{0,40}\b(?:in|into|on|to)\s+(?:the\s+|this\s+)?(?:mission\s+)?chat\b)/i;
 
 /**
- * R146: a step whose instruction or done-when changes or names the state of the app's page ("switch the Live Flights layer ON",
- * "select one aircraft so it becomes the selected/highlighted aircraft and open its details panel"). It is confirmed by reading the
- * page (or the skill's own result), never by a chat post alone: the effibit01 Changi run confirmed "switch the Live Flights layer ON
- * and post a chat line ..." because the agent posted it, while the next checks read the layer OFF.
+ * R146: a step whose instruction changes the app's page by its verb ("switch the Live Flights layer ON", "select one aircraft ... and
+ * open its details panel", "Move the map view to ...") or whose done-when says the page is in a state ("the Live Flights layer is
+ * ON"). It is confirmed by reading the page (or the skill's own result), never by a chat post alone: the effibit01 Changi run
+ * confirmed "switch the Live Flights layer ON and post a chat line ..." because the agent posted it, while the next checks read the
+ * layer OFF. v1.0.12 review: told by the verb and the done-when's predicate, not by any page word anywhere in the step (a report step
+ * about "the selected aircraft's flight number" or "open questions" stays a report step).
  */
 export function pageStateStep(spec: Pick<StepSpec, "instruction" | "goal" | "done_when">): boolean {
-  const t = `${spec.instruction} ${spec.goal} ${spec.done_when}`;
-  return PAGE_ACT_RE.test(t) || PAGE_STATE_RE.test(t) || /\b(?:ON|OFF)\b/.test(t);
+  return PAGE_ACT_RE.test(spec.instruction) || PAGE_STATE_RE.test(spec.done_when ?? "");
+}
+
+/** v1.0.12 review (R146b step 4): the data a report step asks for, each with what its answer must hold to carry it. */
+const ASKED_DATA: Array<{ asks: RegExp; carries: RegExp }> = [
+  // a callsign, flight number or registration has a digit (SQ321, 3K685, 9V-SKA); "none found" is an answer too
+  { asks: /\b(?:call\s*signs?|flight\s+(?:numbers?|no\.?)|registrations?|tail\s+numbers?)\b/i, carries: /\d|\b(?:none|zero|nothing)\b|\bno\s+(?:\w+\s+){0,2}(?:aircraft|flights?|departures?|arrivals?|callsigns?|results?|data)\b/i },
+  // a count, an altitude, a heading, a speed or a position is a number ("zero", "none" for a count of nothing)
+  { asks: /\b(?:count|how many|number of|altitudes?|headings?|speeds?|positions?|coordinates|latitude|longitude)\b/i, carries: /\d|\b(?:none|zero|nothing|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b|\bno\s+(?:\w+\s+){0,2}(?:aircraft|flights?|departures?|arrivals?|results?|data)\b/i },
+];
+
+/**
+ * v1.0.12 review (R146b): a report step that asks for data ("record each one's callsign ... and post the list plus the count",
+ * "post the selected aircraft's flight number") is confirmed by the agent's chat answer only when that answer carries the data: the
+ * effibit01 run confirmed step 4 "the agent posted it in the chat" with a reply naming no aircraft and no count while Live Flights was
+ * OFF. A step that asks for no data (a summary, "say the feed was limited") is carried by any answer. Returns what is missing, or "".
+ */
+export function missingReportData(spec: Pick<StepSpec, "instruction" | "done_when">, said: string): string {
+  const asked = `${spec.instruction} ${spec.done_when ?? ""}`;
+  const reply = said.replace(/step done\s*:\s*\w+/gi, " ");
+  const missing = ASKED_DATA.filter((d) => d.asks.test(asked) && !d.carries.test(reply)).map((d) => asked.match(d.asks)?.[0]?.toLowerCase() ?? "");
+  return missing.filter(Boolean).join(" and ");
 }
 
 /** Lower case words of a name or title, curly quotes made plain ("God’s Eye View" -> "god s eye view"). */

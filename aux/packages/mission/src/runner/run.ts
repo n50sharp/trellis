@@ -30,7 +30,7 @@ import type { minion } from "@trellis/fleet";
 import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { ACTION_MAX, actionLine, clip, inputsWords, plainText, progressLine, RESULT_MAX, resultJson } from "./progress.ts";
-import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
+import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
@@ -193,6 +193,8 @@ interface Run {
   stopAsked?: boolean;
   /** R146: set while a planned step's agent turn runs: ends the wait on it at once (the owner's Stop, archive). */
   cutTurn?: () => void;
+  /** v1.0.12 review: set while a skill replay or the app's direct way runs: the owner's Stop ends the wait on it at once (no agent turn to cancel). */
+  cutWay?: () => void;
   /** R112e: set while a watch step runs: the owner's Stop ends the watch at once (steer), whatever the watch is waiting on. */
   watching?: { stop(): void };
   /** v1.0.11: the planned steps' count, and when (runner clock) the step being worked was posted as begun: a cap line says that step's real minutes. */
@@ -224,6 +226,8 @@ function skillOutcome(res: StepSkillResult): string {
 }
 
 /** D109b: a whole message that only says stop (never a sentence that merely holds the word). */
+/** v1.0.12 review: what #untilStop gives back when the owner's Stop came first. */
+const CUT: unique symbol = Symbol("cut");
 const BARE_STOP_RE = /^\s*(stop|stop the mission|stop it|end the mission)\s*[.!]*\s*$/i;
 /** D109b: the newest advice lines given to a try, and the longest one of them. */
 const ADVICE_MAX = 6;
@@ -398,6 +402,14 @@ export class MissionRunner {
   readonly #byPane = new Map<string, Run>();
   /** Steer text kept for a task that was not running; given to its next turn. */
   readonly #notes = new Map<string, string[]>();
+  /**
+   * v1.0.12 review (R145/R146a): a task in the hook whose run is not registered yet (waiting for the run approval, opening its app).
+   * The owner's bare Stop then marks it, and the hook blocks it owner_stopped instead of running every step (before, the Stop was kept
+   * as a note and ignored).
+   */
+  readonly #opening = new Map<string, { stop: boolean }>();
+  /** v1.0.12 review: the plain detail for a task stopped before its run began (no run holds it any more when task.blocked goes out). */
+  readonly #stoppedEarly = new Map<string, string>();
   /** D39: the final answer text per task, kept from storeResult until task.result goes out (the blob stays on this machine). */
   readonly #answers = new Map<string, string>();
   /** R68: the agent turns (agent + session) each mission ran on this machine: the panes they opened are the mission's. */
@@ -432,6 +444,27 @@ export class MissionRunner {
   readonly hook: minion.TaskHook = async (task, ctx) => {
     const mission_id = str(task.mission_id);
     if (!mission_id) return undefined;
+    // v1.0.12 review: a bare Stop the owner sent before this task reached the machine (kept as a note) stops it here
+    if ((this.#notes.get(task.task_id) ?? []).some((n) => BARE_STOP_RE.test(n))) {
+      this.#notes.delete(task.task_id);
+      return this.#stopBeforeRun(task);
+    }
+    const opening = { stop: false };
+    this.#opening.set(task.task_id, opening);
+    try {
+      return await this.#openRun(task, ctx, mission_id, opening);
+    } finally {
+      if (this.#opening.get(task.task_id) === opening) this.#opening.delete(task.task_id);
+    }
+  };
+
+  /** v1.0.12 review: the owner stopped the task before its run began: it ends blocked owner_stopped, no step runs. */
+  #stopBeforeRun(task: TaskAssign): minion.TaskHookResult {
+    this.#stoppedEarly.set(task.task_id, "Stopped by the owner before step 1 started.");
+    return { block: BLOCK_OWNER_STOPPED };
+  }
+
+  async #openRun(task: TaskAssign, ctx: minion.TaskContext, mission_id: string, opening: { stop: boolean }): Promise<minion.TaskHookResult | undefined> {
     this.#ended.delete(mission_id); // R122: a rerun of an ended mission runs here again
     const body = parseBody(task.body);
     // R73 Apprentice: the owner approves on THIS machine before a run is carried out. D48: one approval per mission run on a machine:
@@ -443,7 +476,9 @@ export class MissionRunner {
     if (needsRunApproval(mode)) {
       const planApproved = body["plan_approved"] === true;
       if (!planApproved || taskNeedsStepApproval(body)) {
-        if ((await this.#approval(task, mission_id, body, mode!)) === "deny") return { block: BLOCK_OWNER_DENIED };
+        const d = await this.#approval(task, mission_id, body, mode!);
+        if (opening.stop) return this.#stopBeforeRun(task);
+        if (d === "deny") return { block: BLOCK_OWNER_DENIED };
       }
     } else this.#approved.delete(mission_id);
     const chatWork = body["chat_work"] === true; // R50: work taken from Agent Chat has no planned app; the agent opens what it needs
@@ -488,6 +523,7 @@ export class MissionRunner {
       this.#onError(err);
       return { block: BLOCK_APP_CRASH };
     }
+    if (opening.stop) return this.#stopBeforeRun(task);
     const prev = this.#byTask.get(task.task_id);
     if (prev) this.#forget(prev);
     const hint = pane_id ? this.#hints.get(pane_id) : undefined;
@@ -509,7 +545,7 @@ export class MissionRunner {
       this.#onError(err);
     }
     return { text: turnTextFor(run, body, notes, openPanes) };
-  };
+  }
 
   /** D48: the owner's approval for this mission's runs on this machine: asked once, then remembered until the mission ends or its mode changes. */
   async #approval(task: TaskAssign, mission_id: string, body: Body, mode: string): Promise<"approve" | "deny"> {
@@ -552,7 +588,14 @@ export class MissionRunner {
   /** R127: stop a task of this runner now (its mission was stopped or archived): returns false when it is not running here. */
   stopTask(task_id: string): boolean {
     const run = this.#byTask.get(task_id);
-    if (!run) return false;
+    if (!run) {
+      // v1.0.12 review: a task still waiting for its run approval or opening its app stops there (no step runs)
+      const opening = this.#opening.get(task_id);
+      if (!opening) return false;
+      opening.stop = true;
+      runApprovals.cancelTask(task_id);
+      return true;
+    }
     this.#halt(run);
     return true;
   }
@@ -570,7 +613,14 @@ export class MissionRunner {
     } catch (err) {
       this.#onError(err);
     }
-    if (!watching && this.#cancelTurn && run.running && run.agent && run.session_id) this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
+    // v1.0.12 review: a skill replay or direct way in flight ends now too; no agent turn runs then, so no cancelTurn is sent for one
+    const replaying = run.cutWay;
+    try {
+      replaying?.();
+    } catch (err) {
+      this.#onError(err);
+    }
+    if (!watching && !replaying && this.#cancelTurn && run.running && run.agent && run.session_id) this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
   }
 
   /** R73: the task waits here for the owner; the overlord's Agent Chat is told (task.progress) and says where to approve. */
@@ -626,6 +676,9 @@ export class MissionRunner {
         // text rides in the task.result payload itself; the overlord chat shows it from there.
         const answer = typeof task_id === "string" ? this.#answers.get(task_id) : undefined;
         if (typeof task_id === "string" && (kind === "task.result" || kind === "task.blocked")) this.#answers.delete(task_id);
+        const early = typeof task_id === "string" && kind === "task.blocked" ? this.#stoppedEarly.get(task_id) : undefined;
+        if (early && typeof task_id === "string") this.#stoppedEarly.delete(task_id);
+        if (!run && early && payload["block_reason"] === BLOCK_OWNER_STOPPED && payload["detail"] === undefined) return inner.send(kind, { ...payload, detail: early });
         if (!run) return inner.send(kind, kind === "task.result" && answer && payload["text"] === undefined ? { ...payload, text: answer } : payload);
         const p: Record<string, unknown> = { ...payload, mission_id: run.mission_id };
         // A mission task's result is judged with the mission (goal judgement + owner confirm, scenario 7), not
@@ -663,6 +716,13 @@ export class MissionRunner {
     const run = this.#byTask.get(payload.task_id);
     // D109b: words posted to the task are advice for a stuck step's next try (a bare Retry / Skip / Stop says nothing)
     if (run && (!replyOf(payload.text) || payload.text.trim().split(/\s+/).length > 3)) (run.heard ??= []).push({ at: Date.now(), text: payload.text });
+    const opening = run ? undefined : this.#opening.get(payload.task_id);
+    if (opening && BARE_STOP_RE.test(payload.text)) {
+      // v1.0.12 review: the task is still waiting for its run approval or opening its app: it stops there, no step runs
+      opening.stop = true;
+      runApprovals.cancelTask(payload.task_id);
+      return "steered";
+    }
     if (run && BARE_STOP_RE.test(payload.text)) {
       // R146: the owner's bare Stop ends the run at ANY step, as archive does (stopTask): the question it waits on, its watch or the
       // agent's turn ends and no later step runs. Before, only a doubted step, a watch or a paused question heard it; mid-step it went
@@ -1220,7 +1280,9 @@ export class MissionRunner {
       let res: StepSkillResult;
       const inputs = inputsWords(hint.inputs);
       try {
-        res = await port.runSkill({ pane_id: run.pane_id, name: hint.skill, inputs: hint.inputs });
+        const got = await this.#untilStop(run, port.runSkill({ pane_id: run.pane_id, name: hint.skill, inputs: hint.inputs }));
+        if (got === CUT) return result("skill", false, "stopped by the owner during the skill replay", { skill: hint.skill });
+        res = got;
       } catch (err) {
         this.#onError(err);
         res = { status: "failed", message: err instanceof Error ? err.message : String(err) };
@@ -1249,7 +1311,9 @@ export class MissionRunner {
       let res: StepSkillResult;
       try {
         // v1.0.11: in the owner's attached tab the answer is also SHOWN (a command that answers the app's own view address opens it there)
-        res = await port.direct({ pane_id: run.pane_id, step: spec, ...(run.attached ? { show: true } : {}) });
+        const got = await this.#untilStop(run, port.direct({ pane_id: run.pane_id, step: spec, ...(run.attached ? { show: true } : {}) }));
+        if (got === CUT) return result("direct", false, "stopped by the owner during the app's direct way");
+        res = got;
       } catch (err) {
         this.#onError(err);
         res = { status: "failed", message: err instanceof Error ? err.message : String(err) };
@@ -1307,13 +1371,38 @@ export class MissionRunner {
     if (got) await say(`result: ${got}`, RESULT_MAX + 40);
     // a step that only posts in the chat is done when the agent posted it: the app's page can never show the chat
     // R146: only a step whose whole job is the chat post (chatOnlyStep never takes a page-state step), and not when the agent itself says it did not do it
-    if (chatOnlyStep(spec) && !/step done\s*:[\s*_]*no\b/i.test(said ?? "") && (said ?? "").replace(/step done\s*:\s*\w+/gi, "").trim().length >= 20) {
+    // v1.0.12 review: and only when the answer carries the data the step asks for (a callsign, a count), not "I posted the list"
+    const postedOnly = chatOnlyStep(spec) && !/step done\s*:[\s*_]*no\b/i.test(said ?? "") && (said ?? "").replace(/step done\s*:\s*\w+/gi, "").trim().length >= 20;
+    const lacking = postedOnly ? missingReportData(spec, said ?? "") : "";
+    if (postedOnly && !lacking) {
       await endLearn(false);
       return result("agent", true, "the agent posted it in the chat");
     }
     const c = await check();
     const learned = await endLearn(c.confirmed);
-    return result("agent", c.confirmed, c.evidence, learned ? { learned } : {});
+    const evidence = lacking && !c.confirmed ? `the agent's answer in the chat names no ${lacking}; ${c.evidence}` : c.evidence;
+    return result("agent", c.confirmed, evidence, learned ? { learned } : {});
+  }
+
+  /**
+   * v1.0.12 review (R146a): waits for a skill replay or the app's direct way, or for the owner's Stop (#halt calls run.cutWay), whichever
+   * comes first. A replay cut short goes on in the background; its end (or error) is dropped.
+   */
+  async #untilStop<T>(run: Run, work: Promise<T>): Promise<T | typeof CUT> {
+    if (run.stopAsked) {
+      work.catch(this.#onError);
+      return CUT;
+    }
+    let cut: (() => void) | undefined;
+    const stopped = new Promise<typeof CUT>((res) => (cut = () => res(CUT)));
+    run.cutWay = cut;
+    try {
+      const got = await Promise.race([work, stopped]);
+      if (got === CUT) work.catch(this.#onError);
+      return got;
+    } finally {
+      if (run.cutWay === cut) run.cutWay = undefined;
+    }
   }
 
   /** The runner's clock (the watch clock in tests). */

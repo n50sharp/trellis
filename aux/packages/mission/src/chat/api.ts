@@ -82,6 +82,12 @@ export interface MissionChatOptions {
 }
 
 /** R113m: the owner asks to stop the whole mission ("stop mission", "please stop the mission now"). A bare "stop" is not it: it may mean one step. */
+/**
+ * v1.0.12 review (R146a): the owner's bare "Stop" typed in the mission chat with the Talk-to picker on its default (no `to`). It goes
+ * to every running or claimed task of the mission (the main machine's own runner and each minion), where the runner ends the run at
+ * any step (runner/run.ts BARE_STOP_RE takes the same words).
+ */
+export const BARE_STOP_RE = /^\s*(?:stop|stop it)\s*[.!]*\s*$/i;
 export const STOP_MISSION_RE = /^\s*(?:please\s+)?(?:stop|end|cancel|abort)\s+(?:the\s+|this\s+|my\s+)?(?:whole\s+)?mission(?:\s+now)?\s*[.!]?\s*$/i;
 
 /** One agent the owner can talk to (R45): a task of the mission, on the main machine or a minion. */
@@ -276,6 +282,19 @@ export class MissionChat {
         return this.list(mission_id).find((m) => m.msg_id === msg_id)!;
       }
       if (steer) await this.steerTask(steer, text, by);
+      if (!to && BARE_STOP_RE.test(text)) {
+        // v1.0.12 review: before, a bare Stop with no `to` was only a chat line: nothing was steered and the run went on
+        const live = this.o.tasks.list(mission_id).filter((t) => t.state === "running" || t.state === "claimed");
+        const missed: string[] = [];
+        for (const t of live) {
+          try {
+            await this.steerTask(t, text, by);
+          } catch (err) {
+            missed.push(err instanceof Error && err.message ? err.message : String(err));
+          }
+        }
+        if (missed.length > 0) await this.say(mission_id, "overlord", `I could not pass your Stop on: ${missed.join("; ")}`);
+      }
       if (restart) {
         const created = await this.newTask(mission_id, `resume/${msg_id}`, restart.assignee, text, restart.app);
         await this.say(mission_id, by, `start again ${created}: ${text}`);
