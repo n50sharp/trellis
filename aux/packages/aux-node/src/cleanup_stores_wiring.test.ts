@@ -7,7 +7,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { startCanvasServer } from "../../canvas/src/server/index.ts";
 import type { CoreBridge } from "../../canvas/src/server/types.ts";
@@ -188,15 +188,20 @@ test("d) an approval whose window is gone is found and cancelled; one of a live 
 });
 
 test("e) a chat marked working past the turn limit is found and its working mark cleared; a chat within the limit is untouched", async () => {
-  const t = await boot({ chatTurnLimitMs: 400, hangTurn: true });
+  // The limit is far above any real run time, and the clock jump past it is made with a mocked Date: no real wait decides the outcome
+  // (a 400 ms real limit plus sleep(150)/sleep(500) lost the race on a loaded machine: the chat was already past the limit, or not yet marked).
+  const LIMIT = 60_000;
+  const t = await boot({ chatTurnLimitMs: LIMIT, hangTurn: true });
   const ask = reqRaw(t.sock, "POST", "/mission/api/assist", { screen: "team", text: "hello", session_id: "chat-stuck" });
   ask.done.catch(() => {});
   try {
-    await sleep(150);
     const working = async () => (await req(t.sock, "GET", "/mission/api/assist?screen=team&session_id=chat-stuck")).json?.working === true;
+    // wait for the real signal (the turn has started and the chat is marked), not for a guessed delay
+    const deadline = Date.now() + 15_000;
+    while (!(await working()) && Date.now() < deadline) await sleep(20);
     assert.equal(await working(), true, "the turn that never answers keeps the chat marked working");
     assert.deepEqual((await t.items()).filter((i) => i.kind === "chat_working"), [], "within the limit: nothing to clean");
-    await sleep(500);
+    mock.timers.enable({ apis: ["Date"], now: Date.now() + LIMIT + 1_000 });
     const found = (await t.items()).filter((i) => i.kind === "chat_working");
     assert.equal(found.length, 1, JSON.stringify(found));
     assert.equal(found[0]!.dead, true);
@@ -204,7 +209,7 @@ test("e) a chat marked working past the turn limit is found and its working mark
     assert.equal(await working(), false, "the working mark is off");
     assert.deepEqual((await t.items()).filter((i) => i.kind === "chat_working"), []);
     assert.equal(t.logLines().filter((l) => JSON.stringify(l).includes("chat_working")).length, 1);
-  } finally { ask.abort(); await t.stop(); }
+  } finally { mock.timers.reset(); ask.abort(); await t.stop(); }
 });
 
 test("f) the sweep never closes a live app; it goes only on POST clean with approved:true", async () => {
