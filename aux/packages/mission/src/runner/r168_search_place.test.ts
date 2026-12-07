@@ -66,7 +66,11 @@ test("R168a: placeEvidence: near, far, and moved-since-before when no coordinate
   assert.match(placeEvidence(step, AT_CHANGI, places), /Changi/);
   assert.equal(placeEvidence(step, DROPDOWN, places), "");
   assert.equal(placeEvidence(step, DROPDOWN, [], DROPDOWN), "", "unmoved");
-  assert.match(placeEvidence(step, AT_CHANGI, [], DROPDOWN), /the map shows a position/);
+  // R177: Changi is a well-known place now (its coordinates come from the step's words); a place with no known coordinates still uses moved-since-before
+  assert.match(placeEvidence(step, AT_CHANGI, [], DROPDOWN), /which is Singapore Changi Airport/);
+  const unknown = { instruction: "Put Serangoon Gardens in view on the map.", goal: "", done_when: "The map is centred on Serangoon Gardens" };
+  assert.match(placeEvidence(unknown, AT_CHANGI, [], DROPDOWN), /the map shows a position/);
+  assert.equal(placeEvidence(unknown, DROPDOWN, [], DROPDOWN), "", "unmoved");
   const drop = ['combobox "Search places: Singapore Changi Airport"', 'option "Go to Singapore Changi Airport PLACE OR COORDINATES"'];
   assert.equal(placeEvidence(step, drop, []), "", "the box and its dropdown prove nothing");
   assert.match(placeEvidence(step, ['text "Singapore Changi Airport"'], []), /Changi/, "a readout row with the name, no coordinates on the page");

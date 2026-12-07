@@ -168,7 +168,8 @@ test("R159: changi run 3 step 3: the map on 1.35N 103.99E and 'Step done: yes' i
   await r.runner.idle();
   const line = stepLine(r.lines(), 1, 1, "confirmed");
   assert.ok(line, r.lines().join("\n"));
-  assert.match(line, /confirmed \(agent, lenient\): the map shows a position: 1\.35, 103\.99/);
+  // R177: Changi's coordinates are known from the step's words now, so the evidence names the place (was: "the map shows a position")
+  assert.match(line, /confirmed \(agent, lenient\): the map is at 1\.35, 103\.99, which is Singapore Changi Airport/);
   assert.equal(r.turns.length, 1);
   assert.equal(looks, 1);
 });
