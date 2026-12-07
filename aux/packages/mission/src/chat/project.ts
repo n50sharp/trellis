@@ -464,10 +464,11 @@ export function projectChat(events: Iterable<ChatEvent>, ctx: ChatContext, opts:
   const raised = new Set<string>();
   const approvals = new Map<string, ChatMessage>();
   const muted = ctx.muted?.(opts.mission_id) ?? false;
-  for (const ev of sorted) {
-    trustProjector?.(ev, out, ctx, opts);
-    const m = toMessage(ev, ctx);
-    if (!m || m.mission_id !== opts.mission_id) continue;
+  // R168: while a mission step is running (a "Step n of m" line was posted and the task has not ended), a minion's suggestion card is dropped and a
+  // finding is held; the held findings are posted when the task ends (result or blocked).
+  const stepping = new Set<string>();
+  const held: Array<{ ev: ChatEvent; m: ChatMessage }> = [];
+  const emit = (ev: ChatEvent, m: ChatMessage): void => {
     if (m.type === "approval" && m.refs.request_id) {
       const p = (ev.payload ?? {}) as P;
       const open = approvals.get(m.refs.request_id);
@@ -482,7 +483,7 @@ export function projectChat(events: Iterable<ChatEvent>, ctx: ChatContext, opts:
     if (m.type === "finding" || ev.kind === "task_blocked") {
       const hit = muted ? null : (ctx.alertFor?.(ev, m.mission_id) ?? null);
       if (hit) {
-        if (raised.has(hit.key)) continue; // deduped: one alert per mission + finding (or task)
+        if (raised.has(hit.key)) return; // deduped: one alert per mission + finding (or task)
         raised.add(hit.key);
         m.type = "alert";
         m.severity = hit.severity;
@@ -491,6 +492,27 @@ export function projectChat(events: Iterable<ChatEvent>, ctx: ChatContext, opts:
       }
     }
     out.push(m);
+  };
+  const stepKey = (mission: string, task: string | undefined): string => `${mission}|${task ?? ""}`;
+  const missionStepping = (mission: string): boolean => [...stepping].some((k) => k.startsWith(`${mission}|`));
+  for (const ev of sorted) {
+    const evMission = s((ev.payload ?? {}) as P, "mission_id");
+    if (ev.kind === "mission_recommendation" && evMission && missionStepping(evMission)) continue; // R168: no suggestion card while a step runs
+    trustProjector?.(ev, out, ctx, opts);
+    const m = toMessage(ev, ctx);
+    if (!m || m.mission_id !== opts.mission_id) continue;
+    if (ev.kind === "task_progress" && /^Step \d+ of \d+\b/.test(m.text)) stepping.add(stepKey(m.mission_id, m.refs.task_id));
+    if (ev.kind === "task_result" || ev.kind === "task_blocked") {
+      stepping.delete(stepKey(m.mission_id, m.refs.task_id));
+      emit(ev, m);
+      if (!missionStepping(m.mission_id)) for (const h of held.splice(0)) emit(h.ev, h.m);
+      continue;
+    }
+    if (m.type === "finding" && missionStepping(m.mission_id)) {
+      held.push({ ev, m });
+      continue;
+    }
+    emit(ev, m);
   }
   let res = opts.minion ? out.filter((m) => forMinion(m, opts.minion!, ctx)) : out;
   if (opts.after) {

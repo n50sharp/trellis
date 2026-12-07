@@ -31,7 +31,7 @@ import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_words.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { ACTION_MAX, actionLine, clip, inputsWords, plainText, progressLine, RESULT_MAX, resultJson } from "./progress.ts";
-import { CHECK_CAP_MS, LATE, lenientVerdict, placesOf, withinCap, type PlaceAt } from "./step_check.ts";
+import { CHECK_CAP_MS, LATE, LAYER_ON_RULE, NO_RELOAD_RULE, SEARCH_BOX_RULE, isPlaceStep, lenientVerdict, placeEvidence, placesOf, withinCap, type PlaceAt } from "./step_check.ts";
 import { ageWords, DEFAULT_STALE_AFTER_S, FROZEN_AFTER_CHECKS, isOld, stampInText } from "./fresh.ts";
 import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, notLiveLine, watchStaleQuestion, type NotLive, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan, skillPromptLines } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
@@ -378,6 +378,7 @@ export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Ar
     lines.push(`This is a watch job: do the first look now. After you, the machine's agent re-checks every ${every} minutes and tells the owner in Agent Chat${report ? ` when ${report}` : ""}. Say in your result what you saw.`);
   } else if (report) lines.push(`Tell the owner when: ${report}`);
   for (const n of notes) lines.push(`Owner note: ${n}`);
+  lines.push(NO_RELOAD_RULE, LAYER_ON_RULE, SEARCH_BOX_RULE); // R168
   lines.push(CANVAS_APP_RULE); // D40
   lines.push(PLAIN_REPLY); // R69: the owner reads this answer in Agent Chat
   lines.push(
@@ -399,6 +400,7 @@ function stepTurnText(run: Run, body: Body, spec: StepSpec, again: string[] = []
   lines.push(...skills); // R160: the app's working skills and the rule to use one that fits (empty when the app has none)
   lines.push(`Done when: ${spec.done_when}. Look at the page (pane_snapshot) after your last action; stop when the page shows this, and say what it shows. If it cannot be reached, say what the page shows instead.`);
   lines.push(...again);
+  lines.push(NO_RELOAD_RULE, LAYER_ON_RULE, SEARCH_BOX_RULE); // R168
   lines.push(CANVAS_APP_RULE);
   lines.push(PLAIN_REPLY);
   lines.push(`Use the tools ${MISSION_TOOLS.join(", ")}. If this step needs a tool you do not have, stop and say what you need in plain words.`);
@@ -1455,6 +1457,12 @@ export class MissionRunner {
       }
       seen = page;
       if (readable && page.length > 0) run.lastSeen = page;
+      // R168: a skill that was to put a place in view is confirmed by the MAP (near the place, or moved since before the step), never by an open
+      // dropdown or the skill's own words; not confirmed: the normal extra try / owner question applies
+      if (res && isPlaceStep(spec, run.places ?? [])) {
+        const ev = readable ? placeEvidence(spec, page, run.places ?? [], run.stepStartPage) : "";
+        return ev ? { confirmed: true, evidence: ev } : { confirmed: false, evidence: readable ? "the map did not move to the place" : "the map could not be read in time" };
+      }
       // R158 / R153: the app showed a step like this done this way before (the planner journal's learned state, sent with the plan)
       if (!confirmed) {
         const learned = learnedShown(spec.done_shows, page);
@@ -1487,7 +1495,7 @@ export class MissionRunner {
       let res: StepSkillResult;
       const inputs = inputsWords(hint.inputs);
       try {
-        const got = await this.#untilStop(run, port.runSkill({ pane_id: run.pane_id, name: hint.skill, inputs: hint.inputs }));
+        const got = await this.#untilStop(run, port.runSkill({ pane_id: run.pane_id, name: hint.skill, inputs: hint.inputs, ...(isPlaceStep(spec, run.places ?? []) ? { search: true } : {}) }));
         if (got === CUT) return result("skill", false, "stopped by the owner during the skill replay", { skill: hint.skill });
         res = got;
       } catch (err) {
