@@ -128,3 +128,21 @@ test("R122: the skill's spoken name is the step's own words, short", () => {
   assert.equal(stepSkillTitle({ instruction: "Turn on Live Flights." }), "Turn on Live Flights");
   assert.equal(stepSkillTitle({ instruction: "x".repeat(200) }).length, 80);
 });
+
+test("R160: the step port lists only the app's WORKING skills for the step prompt (an untested or failed one is not offered)", async () => {
+  await withWiring(async (w, pane) => {
+    const s = await w.service.start({ name: "Go to Changi", pane_id: "p1" });
+    await w.service.events(s.id, [{ type: "down", x: 150, y: 35, button: "left", clicks: 1 }, ...Array.from("Changi").map((c) => ({ type: "key_down" as const, key: c, code: `Key${c}`, text: c }))]);
+    await w.service.stop(s.id);
+    void pane;
+    const port = nodeStepPort();
+    const name = (await nodeLearnSkillCard(APP))[0]!.name;
+    await port.skillResult!({ pane_id: "p1", name, confirmed: false, message: "the page changed" });
+    assert.deepEqual(await port.appSkills!({ app: APP }), [], "a skill that failed its test is not offered");
+    await port.skillResult!({ pane_id: "p1", name, confirmed: true, message: "Done." });
+    const list = await port.appSkills!({ app: APP });
+    assert.deepEqual(list.map((k) => k.name), [name]);
+    assert.ok(typeof list[0]!.goal === "string" && Array.isArray(list[0]!.inputs));
+    assert.deepEqual(await port.appSkills!({ app: "http://other.test" }), [], "another app's skills are never offered");
+  });
+});

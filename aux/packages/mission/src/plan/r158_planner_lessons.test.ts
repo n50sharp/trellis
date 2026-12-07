@@ -161,7 +161,7 @@ test("R158 (2): planMission sends the bad plan back once with the lessons, and r
   assert.equal(prompts.length, 2, "one repair turn");
   assert.ok(prompts[0]!.includes(`[way_hint ${HINT_TEXT}]`), "the first prompt already names the way that worked");
   const repair = prompts[1]!;
-  assert.match(repair, /^Your plan was refused: it is not detailed enough: step 1: for this goal the app command "Show in gods eye view"/);
+  assert.match(repair, /^Your plan was refused: it needs a fix before it is shown: step 1: for this goal the app command "Show in gods eye view"/);
   assert.ok(repair.includes(`step 1's done_when asks for "Changi", "Airport"`), repair);
   assert.match(repair, /When the refusal says a step should use another way or other done_when words, change that step as it says\./);
   assert.ok(repair.includes(`[way_hint ${HINT_TEXT}]`), "the lessons come along in the repair prompt");

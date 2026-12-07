@@ -170,10 +170,39 @@ export interface StepPort {
   /** R122: a step tried a learned skill: confirmed keeps its test result (it works), not confirmed hands it to the skill repair. */
   skillResult?(p: { pane_id: string; name: string; confirmed: boolean; message: string }): Promise<void>;
   /**
+   * R160: the app's learned skills that WORK on this machine (name, what it does, its blanks; the app's own commands too). They are listed in
+   * the step prompt the agent gets, so it uses one that fits before working the page itself. `app` is the app's origin (web) or id (desktop).
+   * Absent or empty: the prompt says nothing about skills.
+   */
+  appSkills?(p: { app: string }): Promise<Array<{ name: string; goal?: string; inputs?: string[]; command?: boolean }>>;
+  /**
    * D109c: one check of a watch step that has a `command`: the command is read again and its answer is the reading. Kept apart from
    * watchRead on purpose: a port with watchRead reads EVERY watch, and only command steps can be read this way.
    */
   watchCommand?(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
+}
+
+/** R160: at most this many of the app's skills go into a step prompt (the card lists them best first). */
+export const SKILLS_IN_PROMPT = 12;
+
+/**
+ * R160 (Cheng 7 Dec: "The agent did not using the skill learn at all ... Need to add in standing rules to use skill."): the lines of a step
+ * prompt that list the app's working skills and tell the agent what to do with them: use one that fits, else do the step itself, and always
+ * say which. No lines when the app has no working skill (nothing to use, nothing to say).
+ */
+export function skillPromptLines(skills: Array<{ name: string; goal?: string; inputs?: string[]; command?: boolean }> | undefined): string[] {
+  const list = (skills ?? []).filter((k) => typeof k.name === "string" && k.name.trim() !== "").slice(0, SKILLS_IN_PROMPT);
+  if (list.length === 0) return [];
+  const row = (k: (typeof list)[number]): string => {
+    const goal = (k.goal ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
+    const blanks = (k.inputs ?? []).filter((i) => typeof i === "string" && i.trim() !== "").slice(0, 6);
+    return `  - "${k.name.trim()}"${k.command ? " (app command)" : ""}${blanks.length ? ` [needs: ${blanks.join(", ")}]` : ""}${goal ? `: ${goal}` : ""}`;
+  };
+  return [
+    "Learned skills of this app that work (use skills before working the page):",
+    ...list.map(row),
+    "Check this list first. If a skill fits this step, use it (do the step the way that skill does it; its words say what it achieves). If none fits, do the step yourself on the page. Say in your answer which skill you used, or that none fit.",
+  ];
 }
 
 /** m:ss of a number of seconds. */

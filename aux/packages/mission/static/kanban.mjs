@@ -64,9 +64,10 @@ function minionButton(doc, board, minion, navigate) {
 }
 
 /**
- * R147 ("the same detail on the mission page's plan"): every plan step of the card in the owner's words: the step, the skill or app
- * command with its inputs (or "No skill: ..." and why), what "done" means and a watch's timing; the same words as the plan card in
- * Agent Chat (the server writes them: plan/plan_words.ts planStepDetail). null when the card has no step detail.
+ * R147 / R161: every plan step of the card in the owner's words. By default ONE short line per step (the same line as the plan card in
+ * Agent Chat, "Step 2: Zoom to ... (skill: ...)"); the skill or app command with its inputs, the goal, what "done" means and a watch's
+ * timing sit in a "Details" element that is closed until the owner opens it. The server writes the words: plan/plan_words.ts
+ * planStepDetail. null when the card has no step detail.
  */
 export function planSteps(doc, steps) {
   if (!Array.isArray(steps) || steps.length === 0) return null;
@@ -76,11 +77,16 @@ export function planSteps(doc, steps) {
     if (!d || typeof d.instruction !== "string") continue;
     const li = node(doc, "li", "kanban-plan-step");
     li.dataset.step = String(d.step_no ?? "");
-    li.append(node(doc, "p", "kanban-step kanban-plan-step-words", `${d.step_no}. ${d.instruction}`));
-    if (d.way) li.append(node(doc, "p", "kanban-progress kanban-plan-step-way", d.way));
-    if (d.goal) li.append(node(doc, "p", "kanban-progress kanban-plan-step-goal", `Goal: ${d.goal}`));
-    if (d.done_when) li.append(node(doc, "p", "kanban-progress kanban-plan-step-done", `Done when: ${d.done_when}`));
-    if (d.repeats) li.append(node(doc, "p", "kanban-progress kanban-plan-step-repeats", `Repeats: ${d.repeats}`));
+    li.append(node(doc, "p", "kanban-step kanban-plan-step-words", typeof d.line === "string" && d.line ? d.line : `Step ${d.step_no}: ${d.instruction}`));
+    if (d.way || d.goal || d.done_when || d.repeats) {
+      const more = node(doc, "details", "kanban-plan-step-details");
+      more.append(node(doc, "summary", "kanban-plan-step-summary", "Details"));
+      if (d.way) more.append(node(doc, "p", "kanban-progress kanban-plan-step-way", d.way));
+      if (d.goal) more.append(node(doc, "p", "kanban-progress kanban-plan-step-goal", `Goal: ${d.goal}`));
+      if (d.done_when) more.append(node(doc, "p", "kanban-progress kanban-plan-step-done", `Done when: ${d.done_when}`));
+      if (d.repeats) more.append(node(doc, "p", "kanban-progress kanban-plan-step-repeats", `Repeats: ${d.repeats}`));
+      li.append(more);
+    }
     list.append(li);
     n += 1;
   }

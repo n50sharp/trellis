@@ -79,6 +79,9 @@ for (const [kind, persona, role] of [
     assert.ok(r < sys.indexOf(`Role: ${role}`), "rules come before the role line");
     assert.match(sys, /Start every reply with your name: \\"Ada: \\"/);
     assert.ok(!sys.includes("{{name}}"));
+    // R160: the standing rule to use learned skills is in the prompt of every agent kind
+    assert.match(sys, /5\. Use learned skills: before you work a page or app step/);
+    assert.match(sys, /Always say in the chat which skill you used, or that none fit\./);
   });
 }
 

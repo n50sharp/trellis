@@ -1,4 +1,4 @@
-// R31 (v0.10.4) + R47 (v0.10.6): Cheng's four default rules, in every Trellis agent's system prompt (right after the persona,
+// R31 (v0.10.4) + R47 (v0.10.6) + R160: Cheng's default rules (four, and since R160 a fifth: use learned skills), in every Trellis agent's system prompt (right after the persona,
 // inside the frozen prefix). The owner's copy lives in <aux state>/rules.md; {{name}} is the agent's own name from
 // the Welcome page (<state>/welcome.json, field "name"). Rule 4 is also enforced in code for chat replies (applyNamePrefix).
 import fs from "node:fs";
@@ -8,12 +8,19 @@ export const DEFAULT_AGENT_NAME = "Kheira";
 export const NAME_TOKEN = "{{name}}";
 export const RULES_FILE = "rules.md";
 
-export const DEFAULT_RULES_TEXT = `Rules for every reply:
+/** The four rules R31/R47 wrote to rules.md. A rules.md that still holds exactly this text was never edited: R160 upgrades it to the five rules. */
+const FOUR_RULES_TEXT = `Rules for every reply:
 1. Least attention, most value: do the work, check it, and report only the result.
 2. Evidence before answers: only say what was actually checked in this turn. If something isn't verified, say so. Never call a job done without checking the result. Never say an action is done unless a step in this turn ran and the fresh screen shows the result.
 3. Plain replies: outcome first, in everyday words. End with a clear yes/no question or "Nothing needed from you." Technical detail only when the owner asks for it.
 4. Start every reply with your name: "${NAME_TOKEN}: " (once only; never address the owner by name at the start).
 `;
+
+// R160 (Cheng 7 Dec: "The agent did not using the skill learn at all, confirmed by asking the agent. Need to add in standing rules to use
+// skill."): rule 5 is in every agent's system prompt (overlord, the mission agent, every minion agent), next to the four rules.
+export const SKILL_RULE = `5. Use learned skills: before you work a page or app step, check the learned skills of that app (the skill list or skill tool you have) and use a working skill that fits the step. If none fits, do the step yourself. Always say in the chat which skill you used, or that none fit.`;
+
+export const DEFAULT_RULES_TEXT = `${FOUR_RULES_TEXT}${SKILL_RULE}\n`;
 
 /** Same state dir the aux node uses (transport.aux_state): override, env TRELLIS_AUX_STATE, per-OS default. */
 export function resolveRulesStateDir(override?: string): string {
@@ -47,6 +54,12 @@ export function ensureRulesFile(stateDir?: string): string {
     fs.writeFileSync(file, DEFAULT_RULES_TEXT, { flag: "wx", mode: 0o644 });
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    // R160: a file that still holds exactly the old four rules was never edited: it gets the fifth (an edited file is never touched)
+    try {
+      if (fs.readFileSync(file, "utf8") === FOUR_RULES_TEXT) fs.writeFileSync(file, DEFAULT_RULES_TEXT, { mode: 0o644 });
+    } catch {
+      /* the rules are read as they are */
+    }
   }
   return file;
 }
@@ -64,6 +77,8 @@ export function loadRules(stateDir?: string): string {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") return renderRules(DEFAULT_RULES_TEXT, readAgentName(stateDir));
   }
+  // R160: an unedited file from before the fifth rule is read as the current default (the node's ensureRulesFile also rewrites it)
+  if (text === FOUR_RULES_TEXT) text = DEFAULT_RULES_TEXT;
   return renderRules(text, readAgentName(stateDir));
 }
 

@@ -7,14 +7,40 @@ import { DEFAULT_RULES_TEXT, applyNamePrefix, ensureRulesFile, loadRules, readAg
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "rules-"));
 
-test("default text has exactly the four rules", () => {
+// R161/R160: the default text now has FIVE rules (the fifth: use learned skills), so the old "exactly the four rules" check was changed on purpose.
+test("default text has exactly the five rules", () => {
   const nums = DEFAULT_RULES_TEXT.split("\n").filter((l) => /^\d\. /.test(l));
-  assert.equal(nums.length, 4);
+  assert.equal(nums.length, 5);
   assert.match(DEFAULT_RULES_TEXT, /Least attention, most value/);
   assert.match(DEFAULT_RULES_TEXT, /Evidence before answers/);
   assert.match(DEFAULT_RULES_TEXT, /Never say an action is done unless a step in this turn ran and the fresh screen shows the result\./);
   assert.match(DEFAULT_RULES_TEXT, /Plain replies/);
   assert.match(DEFAULT_RULES_TEXT, /Nothing needed from you\./);
+});
+
+test("R160: rule 5 makes every agent check the app's learned skills before a page or app step, use a working one that fits, and say which", () => {
+  const five = DEFAULT_RULES_TEXT.split("\n").find((l) => l.startsWith("5. "))!;
+  assert.match(five, /^5\. Use learned skills: before you work a page or app step, check the learned skills of that app/);
+  assert.match(five, /use a working skill that fits the step/);
+  assert.match(five, /If none fits, do the step yourself/);
+  assert.match(five, /Always say in the chat which skill you used, or that none fit\./);
+  assert.match(loadRules(tmp()), /5\. Use learned skills/);
+});
+
+test("R160: a rules.md that still holds exactly the old four rules gets the fifth; an edited one is never touched", () => {
+  const d = tmp();
+  const f = path.join(d, "rules.md");
+  const four = DEFAULT_RULES_TEXT.split("\n").filter((l) => !l.startsWith("5. ")).join("\n");
+  fs.writeFileSync(f, four);
+  assert.doesNotMatch(four, /Use learned skills/);
+  assert.match(loadRules(d), /5\. Use learned skills/, "read as the current default at once");
+  ensureRulesFile(d);
+  assert.equal(fs.readFileSync(f, "utf8"), DEFAULT_RULES_TEXT, "and the file is upgraded");
+  // the owner's edit of the four rules (a word changed) stays as it is
+  fs.writeFileSync(f, four.replace("Least attention", "Least noise"));
+  ensureRulesFile(d);
+  assert.doesNotMatch(loadRules(d), /Use learned skills/);
+  assert.match(fs.readFileSync(f, "utf8"), /Least noise/);
 });
 
 test("no Welcome name: Kheira", () => {

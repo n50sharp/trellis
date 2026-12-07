@@ -117,7 +117,7 @@ test("R87: a block without a plain line shows today's 'blocked: reason'", () => 
   assert.match(card.textContent, /blocked: capability_gap/);
 });
 
-test("R147: a card with steps lists each plan step with its skill, inputs and Done when", async () => {
+test("R147 / R161: a card with steps lists each plan step as one short line; skill, inputs, Done when sit in a closed Details", async () => {
   const { planSteps } = await import("./kanban.mjs");
   const withSteps = {
     ...board,
@@ -127,8 +127,9 @@ test("R147: a card with steps lists each plan step with its skill, inputs and Do
         {
           task_id: "t9", title: "plan", minion: "m1", app: "App A", state: "ready", degraded: false, progress: "", last_step: "",
           steps: [
-            { step_no: 1, instruction: "Put Changi in view", way: 'Skill: "Search and fly to a place" with place: Changi.', done_when: "The map shows Changi", goal: "see Changi" },
-            { step_no: 2, instruction: "Watch it", way: "No skill: the agent works the page itself.", done_when: "newer points", repeats: "checks every 30 s for 10 min" },
+            { step_no: 1, instruction: "Put Changi in view", line: "Step 1: Put Changi in view (skill: Search and fly to a place)", way: 'Skill: "Search and fly to a place" with place: Changi.', done_when: "The map shows Changi", goal: "see Changi" },
+            { step_no: 2, instruction: "Watch it", line: "Step 2: Watch it for 10 min", way: "No skill: the agent works the page itself.", done_when: "newer points", repeats: "checks every 30 s for 10 min" },
+            { step_no: 3, instruction: "Say it", line: "Step 3: Say it" },
           ],
         },
       ],
@@ -139,13 +140,21 @@ test("R147: a card with steps lists each plan step with its skill, inputs and Do
   renderBoard(el, withSteps, { doc, navigate: () => {} });
   const card = el.querySelectorAll(".kanban-card").find((c) => c.dataset.taskId === "t9");
   const lis = card.querySelectorAll(".kanban-plan-step");
-  assert.equal(lis.length, 2);
-  assert.match(lis[0].textContent, /1\. Put Changi in view/);
-  assert.match(lis[0].textContent, /Skill: "Search and fly to a place" with place: Changi\./);
-  assert.match(lis[0].textContent, /Goal: see Changi/);
-  assert.match(lis[0].textContent, /Done when: The map shows Changi/);
-  assert.match(lis[1].textContent, /Repeats: checks every 30 s for 10 min/);
+  assert.equal(lis.length, 3);
+  // by default: the short line only (the details are inside a Details element the owner opens)
+  const words = lis.map((li) => li.querySelector(".kanban-plan-step-words").textContent);
+  assert.deepEqual(words, ["Step 1: Put Changi in view (skill: Search and fly to a place)", "Step 2: Watch it for 10 min", "Step 3: Say it"]);
+  const details = lis.map((li) => li.querySelector(".kanban-plan-step-details"));
+  assert.ok(details[0] && details[1], "steps that have detail get a Details element");
+  assert.equal(details[2], null, "a step with no detail gets none");
+  assert.match(details[0].textContent, /Skill: "Search and fly to a place" with place: Changi\./);
+  assert.match(details[0].textContent, /Goal: see Changi/);
+  assert.match(details[0].textContent, /Done when: The map shows Changi/);
+  assert.match(details[1].textContent, /Repeats: checks every 30 s for 10 min/);
   assert.equal(card.querySelectorAll(".kanban-plan-steps").length, 1);
+  // an older server without `line`: "Step n: words"
+  const old = planSteps(doc, [{ step_no: 4, instruction: "Do it" }]);
+  assert.match(old.textContent, /Step 4: Do it/);
   // a card without steps gets no list; planSteps(null) is null
   assert.equal(el.querySelectorAll(".kanban-card").find((c) => c.dataset.taskId === "t2").querySelector(".kanban-plan-steps"), null);
   assert.equal(planSteps(doc, undefined), null);

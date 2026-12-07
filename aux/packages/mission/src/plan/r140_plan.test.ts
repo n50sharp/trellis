@@ -1,11 +1,19 @@
 // R140 (Cheng): "the plan must be detailed, else a lot of guessing by the agent": every step names the exact skill or app command of its
 // machine (prerequisites as their own steps), one action per step, inputs filled, a done_when the skill's answer can show, the objective's
 // parts covered; a plan that is not is re-planned once (checked in code: planQuality). The approval text names each step's skill.
+// R161 (Cheng 7 Dec: the plan is a SHORT list of plain steps the agents carry out) changed this file on purpose, test by test:
+//   - the planning prompt test: asks for a short plan and "use skills if available" instead of "pick the exact skill for EVERY step / One
+//     action per step / No tested skill yet" (the detailed-plan wording the owner no longer wants);
+//   - the v1.0.10-shaped plan test: a step with several actions ("run, pick, post") is no longer refused (merging is wanted); the rest of
+//     the refusals stay (a fitting skill left to the agent, the 10 minutes, the owner watching), and the repair text is "needs a fix";
+//   - the rule-by-rule test: a done_when the chosen skill cannot show is no longer refused (done_when is optional and short now);
+//   - the approval text test: the plan card is one short line per step (the R147 blocks only come with { full: true }).
 // The app here is a FAKE skill list shaped like a map app's (commands that read aircraft, skills that move the view, turn a layer on and
 // follow a thing); the planner, the abilities card, the self-check and the approval text are the real ones.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { formatPlanSummary } from "../assist/approvals.ts";
+import { formatPlanDetail } from "./plan_words.ts";
 import { collectAppAbilities, type AbilitySkill } from "./abilities.ts";
 import { missionPlan, type MissionRecord, type MissionsPort, type PlanContext } from "./parse.ts";
 import { parsePlanReply, planMission, planningPrompt, planQuality, skillFits, stepActions, watchedMission, type PlanStep } from "./turn.ts";
@@ -75,9 +83,11 @@ test("the planner gets every tested skill of the machine with how it works, its 
   assert.match(prompt, /skill "Turn on live flight" \[clicks on the app's page\]/);
   assert.match(prompt, /command "Aircraft in area" \[app command, only reads\] inputs=\[area as \{lat, lon, radius_km\} \(give area\.lat, area\.lon, area\.radius_km, or area as one JSON object, never a plain name\)\] answers=\[id, callsign, .*observed_at\]/);
   assert.doesNotMatch(prompt, /Clear the map/, "a skill whose test failed is not offered");
-  assert.match(prompt, /For EVERY step pick the exact skill/);
-  assert.match(prompt, /One action per step/);
-  assert.match(prompt, /No tested skill yet\./);
+  // R161: a SHORT plan and "use skills if available", not the detailed-plan rules
+  assert.match(prompt, /write a SHORT plan the agents carry out/);
+  assert.match(prompt, /Use skills if available/);
+  assert.match(prompt, /Never split typing and submitting into two steps/);
+  assert.doesNotMatch(prompt, /For EVERY step pick the exact skill|One action per step|No tested skill yet\.|must be detailed/);
   assert.match(prompt, /The owner watches the app on their own screen/);
 });
 
@@ -90,12 +100,12 @@ test("the Changi plan the self-check accepts: view, layer on, find, follow on th
   assert.deepEqual(names, ["Search and fly to a place", "Turn on live flight", "command:Aircraft in area", "Follow an aircraft on the map", "command:Get aircraft info", "command:Get aircraft track", "agent"]);
 });
 
-test("the v1.0.10-shaped plan is refused by the self-check with what to fix, and re-planned once", async () => {
+test("the v1.0.10-shaped plan is refused by the self-check with what to fix (not for its combined step), and re-planned once", async () => {
   const ctx = await ctxOf();
   const parsed = parsePlanReply(JSON.stringify(thin), ctx);
   assert.ok(parsed.ok);
   const why = planQuality(parsed.steps, ctx)!;
-  assert.match(why, /step 2 does 3 things \(run, pick, post\): one action per step; the machine posts the command's answer in the chat itself/);
+  assert.doesNotMatch(why, /does 3 things|one action per step/, "R161: several actions in one step are merged on purpose, never refused");
   assert.match(why, /step 4 is left to the agent but the listed "Get aircraft track" fits it/);
   assert.match(why, /the objective asks for 10 mins: add a watch step with for_min 10/);
   assert.match(why, /the owner watches the app, but no step changes what it shows/);
@@ -106,7 +116,7 @@ test("the v1.0.10-shaped plan is refused by the self-check with what to fix, and
   const out = await planMission({ ...deps(m), runTurn: async (r) => (prompts.push(r.prompt), { text: replies.shift()! }) }, "m-1");
   assert.equal(out.state, "planned");
   assert.equal(prompts.length, 2);
-  assert.match(prompts[1]!, /Your plan was refused: it is not detailed enough: step 2 does 3 things/);
+  assert.match(prompts[1]!, /Your plan was refused: it needs a fix before it is shown: step 4 is left to the agent/);
   assert.equal((m.planned[0]!.steps as PlanStep[]).length, 7, "the re-planned plan is the one kept");
 });
 
@@ -120,7 +130,7 @@ test("a repair answer that cannot be used keeps the first valid plan; a second t
   }
 });
 
-test("self-check rules one by one: a fitting skill left to the agent, May use, empty inputs, a done_when the skill cannot show, a name not covered", async () => {
+test("self-check rules one by one: a fitting skill left to the agent, May use, empty inputs, a name not covered; a done_when the skill cannot show is fine (R161)", async () => {
   const ctx = await ctxOf();
   const plan = (steps: unknown[]): PlanStep[] => {
     const p = parsePlanReply(JSON.stringify({ steps }), ctx);
@@ -137,7 +147,7 @@ test("self-check rules one by one: a fitting skill left to the agent, May use, e
   const noArea = { ...detailed.steps[2], way_hint: { skill: "command:Aircraft in area", inputs: { pick: "on_ground=false" } } };
   assert.match(planQuality(plan([detailed.steps[0], noArea, watch]), ctx)!, /step 2 leaves inputs of "Aircraft in area" empty \(area\)/);
   const wrongCheck = { ...detailed.steps[4], done_when: "the weather panel opens" };
-  assert.match(planQuality(plan([...base, wrongCheck]), ctx)!, /step 3's done_when names nothing "Get aircraft info" answers or shows \(it answers aircraft, route, operator, destination\)/);
+  assert.equal(planQuality(plan([...base, wrongCheck]), ctx), undefined, "R161: done_when is optional and never held against the skill's answer");
   const elsewhere = { ...detailed.steps[0], instruction: "Put Paris in view in God's Eye View", done_when: "the place readout shows Paris", way_hint: { skill: "Search and fly to a place", inputs: { place: "Paris" } } };
   assert.match(planQuality(plan([elsewhere, watch]), ctx)!, /the objective names "Singapore Changi Airport" but no step does/);
 });
@@ -151,21 +161,29 @@ test("stepActions and skillFits read words only", () => {
   assert.ok(!skillFits({ instruction: "Select the chosen aircraft on the map" }, { name: "Get aircraft track" }));
 });
 
-test("the plan the owner approves says which skill or app command each step uses, the machine by name, and flags agent steps", async () => {
+test("the plan the owner approves is one short line per step, naming a skill only when one will be used (R161)", async () => {
   const ctx = await ctxOf();
   const parsed = parsePlanReply(JSON.stringify(detailed), ctx);
   assert.ok(parsed.ok);
   const text = formatPlanSummary({ mission_id: "m-1", revision: 1, title: "Changi", steps: parsed.steps.map((s) => ({ ...s, app: { name: "God's Eye View" } })), machines: { n_eff: "effibit01" } });
-  // R147: every step in full, one block per step (the R140 one-line form is replaced)
-  const blocks = text.split("\n\n");
+  const lines = text.split("\n");
+  assert.equal(lines[0], "Plan for Changi (7 steps; agents use a learned skill when one fits):");
+  assert.equal(lines.length, 8, "a head line and one line per step, no blank lines, no blocks");
+  assert.equal(lines[1], "Step 1: Put Singapore Changi Airport in view in God's Eye View (skill: Search and fly to a place)");
+  assert.equal(lines[2], "Step 2: Turn on the Live Flights layer (skill: Turn on live flight)");
+  assert.match(lines[3]!, /^Step 3: Find one aircraft leaving Changi: airborne, climbing, lowest \(skill: Aircraft in area\)$/, "an app command reads as a skill, without the command: prefix");
+  assert.equal(lines[6], "Step 6: Track the chosen aircraft for 10 minutes (skill: Get aircraft track)");
+  assert.equal(lines[7], "Step 7: Post the result in the chat: callsign, airline, destination and a short track summary", "an agent step names no skill");
+  assert.doesNotMatch(text, /Machine:|Done when|Goal:|Repeats:|No skill|inputs|@callsign|area place/, "none of the R147 detail by default");
+  // no names known and no skill: just the words
+  assert.equal(formatPlanSummary({ mission_id: "m", revision: 1, steps: [{ step_no: 1, instruction: "x", assignee: "minion:n_eff" }] }), "Plan for m (1 step; agents use a learned skill when one fits):\nStep 1: x");
+  // the R147 detail is still built, only on an explicit ask
+  const full = formatPlanDetail({ mission_id: "m-1", title: "Changi", steps: parsed.steps.map((s) => ({ ...s, app: { name: "God's Eye View" } })), machines: { n_eff: "effibit01" } }, { full: true });
+  const blocks = full.split("\n\n");
   assert.equal(blocks[0], "Plan for Changi (7 steps):");
   assert.match(blocks[1]!, /^1\. Put Singapore Changi Airport in view in God's Eye View\n   Machine: effibit01, in God's Eye View\n   Skill: "Search and fly to a place" with place: Singapore Changi Airport\.\n/);
-  assert.match(blocks[1]!, /\n   Done when: the place readout shows Singapore Changi Airport$/);
-  assert.match(blocks[2]!, /Skill: "Turn on live flight" \(it needs no inputs\)\./);
   assert.match(blocks[3]!, /App command: "Aircraft in area" \(the app answers by itself, no clicks\) with area place: Singapore Changi Airport, area lat: 1\.35, area lon: 103\.99, area radius km: 30, choose by "on_ground=false; vertical_rate_mps>0; lowest altitude_m"\./);
   assert.match(blocks[4]!, /Skill: "Follow an aircraft on the map" with callsign: the callsign an earlier step found\./, "a value from an earlier answer is said in words");
   assert.match(blocks[6]!, /App command: "Get aircraft track" .*, run again at every check\.\n.*\n   Done when: .*\n   Repeats: checks every 30 s for 10 min$/);
   assert.match(blocks[7]!, /No skill: the machine writes this in the chat itself\./);
-  // no names known: the node id, as before; an agent step says plainly why no skill
-  assert.match(formatPlanSummary({ mission_id: "m", revision: 1, steps: [{ step_no: 1, instruction: "x", assignee: "minion:n_eff" }] }), /Machine: n_eff\n   No skill: the agent works the page itself, because no tested skill of this app does this step yet\./);
 });

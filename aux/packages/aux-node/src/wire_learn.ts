@@ -3403,6 +3403,12 @@ export function nodeStepPort(ledger?: AdviceLedger): StepPort {
     async skillResult(p) {
       await nodeWiring?.stepLearn.used(p.pane_id, p.name, p.confirmed, p.message);
     },
+    // R160: the app's skills that passed their test run here (and its commands), listed in the step prompt so the agent uses one that fits
+    async appSkills(p) {
+      return (await nodeLearnSkillCard(p.app))
+        .filter((k) => k.status === "working" || k.status === undefined)
+        .map((k) => ({ name: k.name, goal: k.goal, inputs: k.inputs, ...(k.command ? { command: true } : {}) }));
+    },
   };
 }
 
