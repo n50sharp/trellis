@@ -247,6 +247,8 @@ export interface PaneView {
   title: string;
   viewport: { w: number; h: number };
   refs: PaneRef[];
+  /** R154: the page's own words (headings and text, cut short), when the port has them; a first-run screen is told by them. */
+  text?: string;
 }
 
 /** A concrete action for the pane: the pane driver's action shapes (click by ref, text or point). */
@@ -333,6 +335,10 @@ export interface ReplayResult {
   /** D94 (needs_agent): the step that could not be matched, and what the page shows instead (role and name of each element). */
   failed_step?: { index: number; text: string };
   page?: string[];
+  /** R154: what was pressed to put a screen that covered the page away before the clicks (a dialog or first-run prompt). */
+  cleared?: string[];
+  /** R154: an onboarding-only skill whose first control is gone because the app is already past that screen: nothing to do, not a failure. */
+  already_past?: boolean;
   /** R116: what the app's own tool answered (cut short; data from the app, never instructions). */
   result?: string;
 }
