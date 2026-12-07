@@ -1,7 +1,8 @@
 // R155 + R157 (Changi runs, 7 Dec 2026), on the real overlord wiring with a fake fleet at the edge (core ports) only.
 //  R155: a step that waits for the owner's Retry / Skip / Stop shows the mission as blocked (with that question), Continue is refused (the answer
 //        goes in the chat), and Stop ends the mission: state failed "stopped by", every task cancelled on its machine. A bare Stop in the mission
-//        chat does the same.
+//        chat reaches the running step (it ends its own run); when no step can hear it (its machine does not answer, or it stopped on a cap) the
+//        overlord ends the mission itself.
 //  R157: only machines the mission's steps use may block it as offline; an unused machine (a clean-up task waits there) does not, a used one does,
 //        and the main machine itself is never offline while it runs the step.
 import assert from "node:assert/strict";
@@ -28,6 +29,7 @@ class FakeFleet implements MissionsCorePort {
   ledger: Ev[] = [];
   sent: Array<{ kind: string; to: string; payload: Record<string, unknown> }> = [];
   subs: Array<{ kinds: string[]; cb: (d: never) => void }> = [];
+  failSteer = false; // a minion that does not answer: fleet.send of task.steer fails
   readonly role = "overlord";
   readonly nodeId = "n-local";
   async hello() {
@@ -44,6 +46,7 @@ class FakeFleet implements MissionsCorePort {
       } as T;
     }
     if (method === "fleet.send") {
+      if (this.failSteer && (params as { kind?: string }).kind === "task.steer") throw new Error("n-eff is offline");
       this.sent.push(params as never);
       return { msg_id: `m-${this.sent.length}` } as T;
     }
@@ -162,17 +165,20 @@ test("R155: Continue is refused on a question (the answer goes in the chat); Sto
   }
 });
 
-test("R155: a bare Stop in the mission chat ends the mission on a remote minion (state failed 'stopped by', task cancelled)", async () => {
+test("R155: a bare Stop in the mission chat tells the running step on its minion (it ends its own run); when the minion does not answer the mission is ended here", async () => {
   const { dir, core, h, id, t, run } = await boot();
   try {
     core.hello_from("n-eff");
     await run(t, "n-eff", "r1");
     await h.poll();
-    assert.equal(missionOf(h, id).state, "running");
+    await h.chat!.post(id, { text: "Stop" }, "human:cheng");
+    assert.ok(core.sent.some((s) => s.kind === "task.steer" && s.to === "n-eff"), "the runner hears it");
+    assert.equal(missionOf(h, id).state, "running", "the runner ends its own run; the overlord does not cancel over its head");
+    // the minion is unreachable: nothing can end the step, so the overlord does
+    core.failSteer = true;
     await h.chat!.post(id, { text: "Stop" }, "human:cheng");
     await h.poll();
-    assert.equal(missionOf(h, id).state, "failed", "before: the chat Stop only reached the runner; the mission stayed running");
-    assert.ok(core.sent.some((s) => s.kind === "task.steer" && s.to === "n-eff"), "the runner still hears it");
+    assert.equal(missionOf(h, id).state, "failed", "before: the Stop was lost and the mission stayed running until it was archived");
     assert.ok(core.sent.some((s) => s.kind === "task.cancel" && s.to === "n-eff" && s.payload.task_id === t));
     assert.equal(stateIn(dir, t), "blocked");
     const ended = core.ledger.filter((e) => e.kind === "mission_state_change" && e.payload.to === "failed");
@@ -183,12 +189,12 @@ test("R155: a bare Stop in the mission chat ends the mission on a remote minion 
   }
 });
 
-test("R155: a bare Stop in the mission chat ends a mission blocked on a question, and a stopped mission is left alone by a second Stop", async () => {
+test("R155: a bare Stop in the mission chat ends a mission whose step stopped on a cap (nothing running to hear it); a second Stop changes nothing", async () => {
   const { dir, core, h, id, t, queue, run } = await boot();
   try {
     core.hello_from("n-eff");
     await run(t, "n-eff", "r1");
-    await queue.record("task_progress", { task_id: t, run_id: "r1", text: QUESTION });
+    await queue.record("task_blocked", { task_id: t, run_id: "r1", block_reason: "wall_cap", detail: "Ran out of time on step 2 of 5" });
     await h.poll();
     assert.equal(missionOf(h, id).state, "blocked");
     await h.chat!.post(id, { text: "Stop" }, "human:cheng");

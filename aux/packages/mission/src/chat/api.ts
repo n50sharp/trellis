@@ -289,6 +289,7 @@ export class MissionChat {
         return this.list(mission_id).find((m) => m.msg_id === msg_id)!;
       }
       if (steer) await this.steerTask(steer, text, by);
+      let reached = steer ? 1 : 0; // R155: how many running steps heard the Stop (each ends its own run, owner_stopped, and the mission follows)
       if (!to && BARE_STOP_RE.test(text)) {
         // v1.0.12 review: before, a bare Stop with no `to` was only a chat line: nothing was steered and the run went on
         const live = this.o.tasks.list(mission_id).filter((t) => t.state === "running" || t.state === "claimed");
@@ -300,10 +301,12 @@ export class MissionChat {
             missed.push(err instanceof Error && err.message ? err.message : String(err));
           }
         }
+        reached += live.length - missed.length;
         if (missed.length > 0) await this.say(mission_id, "overlord", `I could not pass your Stop on: ${missed.join("; ")}`);
       }
-      if (BARE_STOP_RE.test(text) && this.o.stopIfOpen) {
-        // R155: the Stop also ends the mission: before, it only reached the runner and a mission whose step no longer ran stayed running/blocked
+      if (BARE_STOP_RE.test(text) && this.o.stopIfOpen && reached === 0) {
+        // R155: no running step heard the Stop (its machine did not answer, or the step already stopped: blocked on a cap or an error): the
+        // mission is ended here instead of staying running/blocked until it is archived. A step that heard it ends its own run (owner_stopped).
         let said: string | null;
         try {
           said = (await this.o.stopIfOpen(mission_id, by))?.said ?? null;
