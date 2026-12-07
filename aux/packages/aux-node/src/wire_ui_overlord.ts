@@ -464,6 +464,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       recordFinding?: (i: { mission_id: string; task_id: string; text: string }) => Promise<unknown>;
       cancelWorkTask?: (task_id: string, node: string) => Promise<unknown>;
       getPlan?: (id: string) => Promise<{ mission: Record<string, any> } | null> | { mission: Record<string, any> } | null;
+      stopIfOpen?: (mission_id: string, actor: string) => Promise<{ said: string } | null>;
     };
     let assistRef: { postAgent?: (sid: string, text: string) => Promise<void> } | null = null;
     let work: AssistWork | undefined;
@@ -647,6 +648,8 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       : undefined;
     const baseAssist = createAssist({
       ...(work ? { work } : {}),
+      // R155: a bare Stop typed in a mission's chat ends the mission (running or blocked) instead of going to the machine's model
+      ...(svc.stopIfOpen ? { stopMission: async (mission_id: string, by: string) => (await svc.stopIfOpen!(mission_id, by))?.said ?? null } : {}),
       ...(stepControl ? { control: stepControl } : {}),
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       machines: talkMachines,

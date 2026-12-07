@@ -53,7 +53,8 @@ import { nodeLearnSkillCard, nodeStepPort } from "./wire_learn.ts";
 import type { StepPort } from "../../mission/src/runner/index.ts";
 import type { WorkRequest } from "../../mission/src/assist/index.ts";
 import { postMissionChatLine } from "../../mission/src/assist/index.ts";
-import { APPROVAL_REFUSAL, blockOf, continueBlocked, continueText, stopReason, type BlockedTask, type MissionBlock } from "../../mission/src/plan/resume.ts";
+import { APPROVAL_REFUSAL, blockOf, continueBlocked, continueText, QUESTION_REFUSAL, stopReason, type BlockedTask, type MissionBlock } from "../../mission/src/plan/resume.ts";
+import { isOwnerQuestion } from "../../mission/src/findings/consume.ts";
 import { runApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { createMissionHandler } from "../../mission/src/web/routes.ts";
 import { MissionWebError, type MissionWebService } from "../../mission/src/web/types.ts";
@@ -843,6 +844,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       const r = await stopRunningMission(mission_id, by);
       return { said: r.said };
     },
+    // R155: a bare Stop in the mission chat ends the mission as well as telling the runner
+    stopIfOpen: (mission_id, by) => stopIfOpen(mission_id, by),
   });
   const judge = new GoalJudge({ missions: missions as never, append });
   // Operations pages (spec 010 T121): machines and approvals, routed before the mission handlers.
@@ -1082,6 +1085,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
    * (D48: each closes only the windows THIS mission opened: the owner's attached tabs and opened apps stay) and makes the single end report
    * (R112f) say it was stopped and what was done.
    */
+  const STOPPED_SAID = "I stopped the mission on every machine. Your attached tabs and the apps you opened are still open. The end report says what was done.";
   const stopRunningMission = async (missionId: string, actor: string): Promise<{ mission_id: string; state: "failed"; reason: string; said: string }> => {
     const { mission } = missions.get({ mission_id: missionId });
     if (mission.state !== "running") throw new MissionWebError("E_CONFLICT", "The mission is not running, so there is nothing to stop.");
@@ -1090,7 +1094,20 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     const { cancelAll } = await taskCanceller(reason);
     await cancelAll(missionId);
     await missions.transition({ mission_id: missionId, to: "failed", reason, by: actor });
-    return { mission_id: missionId, state: "failed", reason, said: "I stopped the mission on every machine. Your attached tabs and the apps you opened are still open. The end report says what was done." };
+    return { mission_id: missionId, state: "failed", reason, said: STOPPED_SAID };
+  };
+  /**
+   * R155: the owner's bare Stop in a mission's chat (Agent Chat to a machine or the Mission agent, or the mission chat) ends the mission itself:
+   * a running one is stopped as the Stop button does it, a blocked one (a step waiting for Retry / Skip / Stop, a cap, an error) is stopped through
+   * its block. Null when the mission is neither running nor blocked: there is nothing to end. Before, the Stop only reached the machine's runner
+   * or its model ("Stopped - nothing was changed on screen") and the mission stayed running until it was archived.
+   */
+  const stopIfOpen = async (missionId: string, actor: string): Promise<{ said: string } | null> => {
+    const { mission } = missions.get({ mission_id: missionId });
+    if (mission.state === "running") return { said: (await stopRunningMission(missionId, actor)).said };
+    if (mission.state !== "blocked") return null;
+    await web.stopMission!(missionId, actor);
+    return { said: STOPPED_SAID };
   };
   const web: MissionWebService = {
     listMissions: (opts) => missions.list(opts?.includeArchived ? { includeArchived: true } : {}).missions.map((m) => withBlock(m as never)) as never,
@@ -1187,6 +1204,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         const block = blockFor(mission as never);
         if (!block) throw new MissionWebError("E_CONFLICT", "This mission is not blocked: there is nothing to continue.");
         if (block.kind === "approval") throw new MissionWebError("E_CONFLICT", APPROVAL_REFUSAL);
+        if (block.kind === "question") throw new MissionWebError("E_CONFLICT", QUESTION_REFUSAL); // R155: the step still runs; the owner answers in the chat
         const old = taskStore.get(block.task_id);
         if (!old) throw new MissionWebError("E_CONFLICT", "Nothing to continue: the task that stopped is gone.");
         const login = actor.replace(/^human:/, "") || "the owner";
@@ -1202,6 +1220,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         return webErr(err);
       }
     },
+    stopIfOpen, // R155
     /** R87: stop a blocked mission: it ends failed with the reason; the end push closes its panes (applyEvent sees the end state). */
     async stopMission(missionId, actor) {
       try {
@@ -1503,6 +1522,11 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
           ...(ev.node_id ? { node: ev.node_id } : {}),
         });
       }
+      if (ev.kind === "task_progress" && typeof q.task_id === "string" && isOwnerQuestion(q.text)) {
+        // R155: a step waits for the owner's Retry / Skip / Stop: the mission is blocked on it (findings/consume.ts); the block names the step
+        const at = /\bstep (\d+) of (\d+)/.exec(String(q.text));
+        blockInfo.set(q.task_id, { reason: "owner_question", ...(at ? { step: Number(at[1]), steps: Number(at[2]) } : {}), ...(ev.node_id ? { node: ev.node_id } : {}) });
+      }
       if (ev.kind === "task_assigned" && typeof q.body === "string" && q.body.includes("resume_of")) {
         // R87: a Continue's task takes over from the blocked one (also when the ledger is replayed after a restart)
         try {
@@ -1756,9 +1780,32 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
   });
   const offlineBlocked = new Set<string>();
+  /** R157: a task that only closes what the mission opened on a machine (fan-out's clean-up task; not a work task that ends with a clean-up step). */
+  const cleanupOnly = (body: string): boolean => {
+    try {
+      return (JSON.parse(body) as { cleanup?: unknown } | null)?.cleanup === true;
+    } catch {
+      return false;
+    }
+  };
   const degradedTick = async () => {
     try {
       const running = taskStore.list({ state: "running" }).filter((t) => t.mission_id);
+      // R157: this machine runs its own steps and sends no heartbeat to itself: it is never offline while it runs
+      const self = await getSelfId();
+      if (self) lastSeen[self] = Date.now();
+      // R157: only the machines a mission's steps use can block it (a clean-up task waits on machines the plan never uses)
+      const used: Record<string, string[]> = {};
+      for (const mid of new Set(running.map((t) => t.mission_id!))) {
+        const nodes = new Set<string>();
+        for (const t of taskStore.list({ mission_id: mid })) {
+          if (cleanupOnly(t.body)) continue;
+          if (t.assignee) nodes.add(t.assignee.startsWith("minion:") ? t.assignee.slice("minion:".length) : t.assignee);
+          const claimed = taskStore.runs(t.task_id).at(-1)?.claimed_by;
+          if (claimed) nodes.add(claimed);
+        }
+        used[mid] = [...nodes];
+      }
       const ms: Record<string, { state: never; reason?: string }> = {};
       for (const m of missions.list({}).missions) {
         ms[m.mission_id] = { state: m.state as never, ...(offlineBlocked.has(m.mission_id) ? { reason: REASON_OFFLINE } : {}) };
@@ -1767,6 +1814,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         tasks: running.map((t) => ({ task_id: t.task_id, mission_id: t.mission_id!, state: t.state, minion: t.assignee })),
         lastSeen,
         missions: ms,
+        used,
         now: Date.now(),
       });
       for (const mv of out.missions) {

@@ -158,6 +158,8 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
         form: b.form,
         ...(b.context !== undefined ? { context: b.context } : {}),
         ...(typeof b.mission_id === "string" ? { mission_id: b.mission_id } : mission ? { mission_id: mission.id } : {}),
+        // R155 (review F6): the mission came from the node's Operate selection, not from this page (Team, mission setup): a Stop here is never about it
+        ...(mission && typeof b.mission_id !== "string" && b.screen !== "browser" && b.screen !== "operate" ? { mission_implicit: true } : {}),
         ...(typeof b.session_id === "string" && b.session_id.trim() ? { session_id: b.session_id.trim() } : {}),
         ...(Array.isArray(b.canvas) ? { canvas: canvasOf(b.canvas) } : {}),
         ...(typeof b.to === "string" && b.to ? { to: b.to } : {}),
