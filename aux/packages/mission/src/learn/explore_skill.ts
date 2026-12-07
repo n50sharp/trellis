@@ -266,7 +266,14 @@ export class ExplorePlan {
     const lastStale = e.ways.length > 0 && stale(e.ways[e.ways.length - 1]!, this.ctx, ask.text);
     switch (e.last) {
       case "covered": {
-        const status = e.skill ? this.ctx.known?.get(itemKey(e.skill)) : undefined;
+        const known = this.ctx.known;
+        // R152: "covered" is the journal's memory of an earlier run; it counts only while a saved, WORKING skill still covers the item (checked now,
+        // not remembered). Skills deleted since (delete all, or removed by another machine's sync) leave the item to be explored again. An entry
+        // that never named its skill cannot be confirmed here: it is tried, and the pass finds the working skill by its objective if one exists.
+        const status = e.skill ? coveringStatus(known, e.skill) : undefined;
+        if (known && !e.skill) return { ...base, action: "try", priority: 1, again: true, newWay: false, reopened: "no saved skill is known to cover it" };
+        if (known && status === undefined) return { ...base, action: "try", priority: 1, again: true, newWay: false, reopened: "its skill is no longer saved" };
+        if (known && status === "untested") return { ...base, action: "try", priority: 1, again: true, newWay: false, reopened: "its skill has not been test-run yet" };
         if (status === "not_working") return { ...base, action: "try", priority: 1, again: true, newWay: false, reopened: "its skill's test run failed" };
         return { ...base, action: "skip", priority: 2, skip: "covered", skipWhy: e.skill ? `already covered by ${e.skill}` : "already covered", again: true };
       }
@@ -285,6 +292,11 @@ export class ExplorePlan {
       }
     }
   }
+}
+
+/** R152: the test status of the saved skill a journal entry names (undefined: no such skill is saved now). The app's name before a colon is not part of it. */
+function coveringStatus(known: PlanCtx["known"], skill: string): "working" | "not_working" | "untested" | undefined {
+  return known?.get(itemKey(skill)) ?? known?.get(itemKey(skill.replace(/^[^:]*:\s*/, "")));
 }
 
 function safeTest(re: string, text: string): boolean {
@@ -741,6 +753,24 @@ export async function startFresh(port: ExploreSkillPort, app: { name: string; or
   await port.writeFile(cur.id, JOURNAL_FILE, JSON.stringify(j, null, 1));
   if (cur.method.skips.length > 0) await writeMethod(port, app, cur, { ...cur.method, skips: [] });
   return true;
+}
+
+/**
+ * R152: after "delete all learned skills" the journal's covered items point at skills that are gone. They are dropped (the item is new again, so
+ * the next run explores it); what failed, was not reached or was left alone stays, and so does the method (its ways, skip rules, timeouts).
+ * Returns how many covered items were forgotten.
+ */
+export async function forgetCovered(port: ExploreSkillPort, app: { name: string; origin: string }, nowIso: string): Promise<number> {
+  const cur = await loadExplore(port, app, nowIso);
+  if (!cur.exists) return 0;
+  const items: Record<string, JournalItem> = {};
+  let n = 0;
+  for (const [k, v] of Object.entries(cur.journal.items)) {
+    if (v.last === "covered") n++;
+    else items[k] = v;
+  }
+  if (n > 0) await port.writeFile(cur.id, JOURNAL_FILE, JSON.stringify({ ...cur.journal, updated_at: nowIso, items }, null, 1));
+  return n;
 }
 
 // ---- the owner's words ------------------------------------------------------------------------------------------------------------

@@ -79,6 +79,11 @@ export interface LearnServiceDeps {
    * refuses: nothing is deleted without a backup first.
    */
   backup?: (ids: string[]) => Promise<string>;
+  /**
+   * R152: told after "delete all" with the apps whose skills were really deleted (not the ones that stayed), so the node forgets what it
+   * remembers as covered by them (the exploring skill's journal, the last coverage report). Best effort: a failure here never undoes a delete.
+   */
+  afterDeleteAll?: (apps: LearnedApp[]) => Promise<void> | void;
   /** R141: a skill was saved or its steps replaced: the node test-runs it right away (mission/src/learn/trials.ts). */
   onSaved?: (id: string) => void;
 }
@@ -567,7 +572,8 @@ export class LearnService {
   async deleteAll(scope: "all" | "here" = "all"): Promise<{ deleted: string[]; kept: Array<{ skill: string; reason: string }>; backup: string }> {
     if (!this.deps.backup) throw new LearnError("E_UNAVAILABLE", "no backup can be written on this machine, so no skill was deleted");
     if (this.recording()) throw new LearnError("E_CONFLICT", "an app is being watched or explored right now: stop that first, then delete the skills");
-    const ids = (await this.all()).map((s) => s.info.id);
+    const every = await this.all();
+    const ids = every.map((s) => s.info.id);
     const backup = await this.deps.backup(ids); // throws: nothing is deleted
     const share = this.deps.share?.() ?? null;
     await share?.list().catch(() => undefined); // records each folder's identity before it goes (as Delete does)
@@ -584,6 +590,16 @@ export class LearnService {
       await share?.forget(id, scope).catch(() => undefined);
     }
     this.repairs.clear();
+    // R152: what the node remembers as covered by these skills goes with them (never for a skill that stayed: it still covers)
+    const apps = new Map<string, LearnedApp>();
+    for (const s of every) if (deleted.includes(s.info.id) && !kept.some((k) => k.skill === s.info.id)) apps.set(s.info.app.origin, s.info.app);
+    if (apps.size > 0) {
+      try {
+        await this.deps.afterDeleteAll?.([...apps.values()]);
+      } catch {
+        // the skills are deleted either way; the use-time check in the exploring plan covers what this could not clear
+      }
+    }
     this.deps.audit?.("learn_deleted_all", { deleted: deleted.length, kept: kept.length, scope, backup });
     return { deleted, kept, backup };
   }

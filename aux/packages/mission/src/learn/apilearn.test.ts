@@ -334,3 +334,34 @@ test("R142: the refusal says what to do instead: explore and use source code nee
   assert.match(NEEDS_APPRENTICE_MESSAGE, /"use source code <folder>"/);
   assert.match(NEEDS_APPRENTICE_MESSAGE, /switch to Apprentice on the overlord/);
 });
+
+// R152 (Chief Engineer review F3): a step is recorded after its act returns, with its time at the START of the act; a call the page sends DURING
+// the click arrives before the step exists. The call must still end up linked to that click, and its endpoint's later timer polls with it.
+test("R152: a call made during a click is linked to that click once the step is recorded (same-origin poll and its later polls)", async () => {
+  const { svc, st } = rig({ steps: [{ index: 0, kind: "click", at: 1000 }] });
+  await svc.start({ pane_id: "p1" });
+  // the page fetches while the second click (started at 1050) is still running: its step is not recorded yet
+  st.onCall(call(1, 1100, "/api/orders"));
+  st.steps = [{ index: 0, kind: "click", at: 1000 }, { index: 1, kind: "click", at: 1050 }]; // the act returned: the step lands
+  st.onCall(call(2, 1300, "/api/orders")); // the timer keeps polling
+  st.steps = [...st.steps, { index: 2, kind: "click", at: 1400 }]; // a later click
+  st.onCall(call(3, 1500, "/api/orders"));
+  const live = svc.snapshot("p1")!;
+  assert.deepEqual(live.calls.map((c) => c.step?.index), [1, 1, 1], "the live view links from the whole timeline");
+  const out = await svc.stop();
+  assert.equal(st.saved.length, 1);
+  assert.deepEqual(st.saved[0]!.doc.calls.map((c) => (c.step as { index: number } | null)?.index), [1, 1, 1], "so does the saved capture");
+  assert.equal(out.linked, 3);
+});
+
+test("R152: a call with no step started before it stays unlinked; a call after typing links to the typing, not to the click before", async () => {
+  const { svc, st } = rig({ steps: [] });
+  await svc.start({ pane_id: "p1" });
+  st.onCall(call(1, 900, "/api/early"));
+  st.steps = [{ index: 0, kind: "click", at: 1000 }, { index: 1, kind: "type", at: 1200, text: "ua123", words: 'Type "ua123"' }];
+  st.onCall(call(2, 1100, "/api/orders"));
+  st.onCall(call(3, 1250, "/api/orders")); // right after typing: not inherited from the click
+  const out = await svc.stop();
+  assert.deepEqual(st.saved[0]!.doc.calls.map((c) => (c.step as { index: number } | null)?.index ?? null), [null, 0, 1]);
+  assert.equal(out.linked, 2);
+});
