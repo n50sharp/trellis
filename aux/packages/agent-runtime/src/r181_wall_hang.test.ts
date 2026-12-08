@@ -90,7 +90,7 @@ describe("R181: the wall time cap always ends the turn", () => {
       }
       throw Object.assign(new Error(`method not found: ${method}`), { code: "E_NOT_FOUND" });
     });
-    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["late"] });
+    // no model step is queued for this turn: it never reaches its model call
     const t0 = Date.now();
     const res = (await h.auxBus.call("turn.run", { session_id: "s-hang", turn_id: "t-1", text: "what is on the map right now?", wall_s: 0.2 })) as TurnRunResult;
     const took = Date.now() - t0;
