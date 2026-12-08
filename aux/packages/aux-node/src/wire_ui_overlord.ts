@@ -73,6 +73,36 @@ export function createChatAgentTurns(d: { sendRun: (node: string, payload: Recor
   };
 }
 
+/** The agent (profile) that runs the main machine's exploring turns: its pane acts reach the pane controller as this agent id. */
+export const OVERLORD_EXPLORE_AGENT = "overlord";
+
+/**
+ * D73 "explore this app" on the main machine. R180 review (t_4275cac2 item 1): the exploring run is bound to the agent that runs its
+ * turns (`agent`, as the minion's explore chat passes it), so that agent's pane acts are the exploring run's own (holds.bindAgent);
+ * without it every act of the explore was another session's and was refused with a second tab opened.
+ */
+export function overlordExploreChat(o: {
+  session: Parameters<typeof createExploreChat>[0]["session"];
+  /** The overlord's agent turn (RunTurnFn shape), run on OVERLORD_EXPLORE_AGENT for the chat session `assist:<session_id>`. */
+  runTurn: (req: { mission_id: string; prompt: string; attempt: number; profile: string; session_id: string }) => Promise<{ text: string; stop_reason?: string }>;
+  cancel?: (session_id: string) => Promise<void>;
+  skillText?: Parameters<typeof createExploreChat>[0]["skillText"];
+  /** Tests: the node's holds, timer and rounds (createExploreChat's own deps). */
+  extra?: Partial<Parameters<typeof createExploreChat>[0]>;
+}): (i: { text: string; session_id: string; canvasPane?: string }) => Promise<string | null> {
+  const chat = createExploreChat({
+    session: o.session,
+    turn: async (req) => {
+      const out = await o.runTurn({ mission_id: `assist:${req.session_id}`, prompt: req.prompt, attempt: 1, profile: OVERLORD_EXPLORE_AGENT, session_id: req.session_id });
+      return { text: out.text, ...(out.stop_reason !== undefined ? { stop_reason: out.stop_reason } : {}) };
+    },
+    ...(o.cancel ? { cancel: o.cancel } : {}),
+    ...(o.skillText ? { skillText: o.skillText } : {}),
+    ...(o.extra ?? {}),
+  } as Parameters<typeof createExploreChat>[0]);
+  return (i) => chat({ ...i, agent: OVERLORD_EXPLORE_AGENT });
+}
+
 export interface UiOverlordDeps {
   port: FleetCorePort;
   append: (events: Array<{ kind: string; payload: Record<string, unknown>; [k: string]: unknown }>) => Promise<unknown>;
@@ -699,9 +729,9 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         if (!session) return "This machine cannot explore an app right now (its learning service is not running), so I did not start.";
         let canvasPane: string | undefined;
         for (const c of canvas) if (await isSelf(c.node)) { canvasPane = c.pane_id; break; }
-        return createExploreChat({
+        return overlordExploreChat({
           session,
-          turn: async (req) => { const out = await runTurn({ mission_id: `assist:${req.session_id}`, prompt: withPlainRule(req.prompt, req.session_id), attempt: 1, profile: "overlord" } as never); return { text: out.text, ...(out.stop_reason !== undefined ? { stop_reason: out.stop_reason } : {}) }; },
+          runTurn: async ({ session_id: sid, ...req }) => runTurn({ ...req, prompt: withPlainRule(req.prompt, sid) } as never),
           // v1.0.12 (card t_f0c00ad9): a stop (chat "stop", Watch/Learn's Stop) cancels the running agent turn, the same way /stop does
           ...(deps.control?.cancel ? { cancel: async (session_id: string) => void (await deps.control!.cancel!(session_id)) } : {}),
           skillText: () => exploreSkillText(deps.stateDir ? resolveAuxStateDir(deps.stateDir) : undefined),

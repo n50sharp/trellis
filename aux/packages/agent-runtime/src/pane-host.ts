@@ -59,14 +59,18 @@ export class CorePaneHost implements PaneToolHost {
     return this.core.call("pane.open", { agent_id: p.agentId, ...(p.canvas ? { canvas: p.canvas } : {}), ...(p.sessionId ? { session_id: p.sessionId } : {}), url: p.url, ...(p.viewport ? { viewport: p.viewport } : {}) }, { timeoutMs: TIMEOUT_MS.open });
   }
 
-  snapshot(paneId: string, agentId: string, opts: { full?: boolean } = {}): Promise<{ text: string; url: string; note?: string }> {
+  // R180 review (4): pane.snapshot carries no chat session id (the core's fixed pane.snapshot params); a read claims no tab anyway
+  snapshot(paneId: string, agentId: string, opts: { full?: boolean; sessionId?: string } = {}): Promise<{ text: string; url: string; note?: string }> {
     return this.core.call("pane.snapshot", { agent_id: agentId, pane_id: paneId, ...(opts.full ? { full: true } : {}) }, { timeoutMs: TIMEOUT_MS.snapshot });
   }
 
-  act(paneId: string, agentId: string, request: Record<string, unknown>, opts: { intent?: string; signal?: AbortSignal } = {}): Promise<PaneActView> {
+  act(paneId: string, agentId: string, request: Record<string, unknown>, opts: { intent?: string; signal?: AbortSignal; sessionId?: string } = {}): Promise<PaneActView> {
+    // R180 review (4): the chat session id rides inside the request (the core forwards it as it is; its pane.act params are fixed), so
+    // the node holds a tab for this chat session, not for every chat of the agent. aux-node panes.ts takes it out before the act.
+    const req = opts.sessionId && request["session_id"] === undefined ? { ...request, session_id: opts.sessionId } : request;
     return this.core.call(
       "pane.act",
-      { agent_id: agentId, pane_id: paneId, request, ...(opts.intent ? { intent: opts.intent } : {}) },
+      { agent_id: agentId, pane_id: paneId, request: req, ...(opts.intent ? { intent: opts.intent } : {}) },
       { timeoutMs: TIMEOUT_MS.act, ...(opts.signal ? { signal: opts.signal } : {}) },
     );
   }

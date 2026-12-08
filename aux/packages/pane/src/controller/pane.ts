@@ -324,7 +324,9 @@ export class PaneController {
   }
 
   /** Snapshot for the agent; after a hand back it carries the owner's note once (lease table, human to agent). */
-  async snapshot(paneId: string, agentId: string, opts: { full?: boolean } = {}): Promise<{ text: string; url: string; note?: string; lease: PaneInfo["lease"] }> {
+  // R180 review (4): opts.sessionId (the agent's chat session) is read by the one-session-per-tab gate in front of this controller
+  // (mission/src/browserext/scope.ts); the controller itself does not use it
+  async snapshot(paneId: string, agentId: string, opts: { full?: boolean; sessionId?: string } = {}): Promise<{ text: string; url: string; note?: string; lease: PaneInfo["lease"] }> {
     const p = this.own(paneId, agentId);
     const l = p.lease.state();
     if (l.state !== "agent") {
@@ -337,7 +339,7 @@ export class PaneController {
     return { text: snap.text, url: snap.url, ...(note ? { note } : {}), lease: this.info(p).lease };
   }
 
-  async act(paneId: string, agentId: string, request: PaneActionRequest, opts: { intent?: string; signal?: AbortSignal } = {}): Promise<ActOutcome> {
+  async act(paneId: string, agentId: string, request: PaneActionRequest, opts: { intent?: string; signal?: AbortSignal; sessionId?: string } = {}): Promise<ActOutcome> {
     const p = this.own(paneId, agentId);
     this.syncGate(p);
     return p.actor.act(request, opts);

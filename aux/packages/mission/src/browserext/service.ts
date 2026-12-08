@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 
 import { hashToken, type PairingRecord, type PairingStore } from "./pairing_store.ts";
 import type { WsConn } from "./ws.ts";
+import { TabHolds, type PaneSession } from "./holds.ts";
 
 export const TICKET_TTL_MS = 30_000;
 /** D64: a pairing ends only when the owner unpairs or after this long with no connection (it was 12 hours and lived in memory only). */
@@ -124,6 +125,10 @@ export interface ExtPaneView {
   /** R180: the version and browser the add-on this tab came through said in its hello (the canvas says when it is older than Kheira). */
   ext_version?: string;
   ext_browser?: string;
+  /** R180: the one session (mission, chat session, exploring run) that holds this tab now; absent = free. */
+  session?: PaneSession;
+  /** R180: that session in plain words (session.label), the name the canvas labels the tab with. */
+  session_name?: string;
 }
 
 export interface ExtActView {
@@ -281,10 +286,13 @@ export class BrowserExtService {
   /** R99a: openTab calls waiting for an extension session with open_tab to say hello. */
   private readonly waiters = new Set<() => void>();
   private readonly statusSupplier = (): ExtStatusSummary => this.status();
+  /** R180: which session holds each pane of this node (the attached tabs and Kheira's own panes): one session per tab. */
+  readonly holds: TabHolds;
 
   constructor(opts: BrowserExtOptions) {
     this.o = opts;
     this.now = opts.now ?? Date.now;
+    this.holds = new TabHolds({ now: () => this.now() });
     registerBrowserStatusSupplier(this.statusSupplier);
     if (opts.store) {
       try {
@@ -434,6 +442,7 @@ export class BrowserExtService {
       next_step: t.step,
       ...(s.extVersion ? { ext_version: s.extVersion } : {}),
       ...(s.browser ? { ext_browser: s.browser } : {}),
+      ...(this.holds.holderOf(pid) ? { session: this.holds.holderOf(pid)!, session_name: this.holds.holderOf(pid)!.label } : {}),
     };
   }
 
@@ -655,11 +664,19 @@ export class BrowserExtService {
   /**
    * The owner selected another mission on the Operation page: every attached tab moves to it (or to none). One audit
    * row per moved tab ("tab moved to mission <name>"). Returns how many tabs moved.
+   * R180: a tab another live session holds (another mission, a chat session, an exploring run) is never moved: it stays with that
+   * session until it ends (R136's step start and the timer only move free tabs and the mission's own). `byOwner` (the owner's own pick
+   * on the Operation page) moves it anyway and ends that hold: the owner may always.
    */
-  async setMission(next: ExtMission | null): Promise<number> {
+  async setMission(next: ExtMission | null, opts: { byOwner?: boolean } = {}): Promise<number> {
     let moved = 0;
     for (const s of this.sessions.values()) {
       for (const [id, t] of s.tabs) {
+        const holder = this.holds.holderOf(this.paneId(s, id));
+        if (holder && !(next && holder.kind === "mission" && holder.id === next.id)) {
+          if (!opts.byOwner) continue;
+          this.holds.release(this.paneId(s, id));
+        }
         if ((t.mission?.id ?? "") === (next?.id ?? "")) {
           if (t.mission && next && t.mission.name !== next.name) t.mission = next;
           continue;

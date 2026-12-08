@@ -99,7 +99,9 @@ test("a mission the overlord said ended no longer scopes the agent, even while i
   await r.idle();
 });
 
-test("a later step uses the owner's tab attached meanwhile, not the hidden pane an earlier step of the mission opened", async () => {
+// R180 (3) replaced this R127 rule: the pane is chosen once at the mission's start and kept (the canvas shows it, so it is not hidden);
+// a tab attached later is not switched to. A new mission that starts after the tab is attached uses the tab (r180_one_pane.test.ts).
+test("R180: a later step keeps the pane the mission chose at its start, even when the owner attached a tab meanwhile", async () => {
   let attached: string | undefined;
   const opened: string[] = [];
   const turns: MissionTurnRequest[] = [];
@@ -128,13 +130,13 @@ test("a later step uses the owner's tab attached meanwhile, not the hidden pane 
   await r.assign(task("t2", "mis-1"));
   await r.idle();
   assert.equal(turns[0]!.pane_id, "p-hidden");
-  assert.equal(turns[1]!.pane_id, "x-128650724-b85548", "the step works in the tab the owner sees");
-  assert.match(turns[1]!.text, /attached/i);
-  // with no tab attached the D48 reuse is unchanged: one pane per app per mission
-  attached = undefined;
-  await r.assign(task("t3", "mis-1"));
+  assert.equal(turns[1]!.pane_id, "p-hidden", "the mission's one pane, kept across steps (no switch mid-mission)");
+  assert.deepEqual(opened, ["p-hidden"], "chosen once");
+  // a new mission that starts after the tab is attached uses the owner's tab from its start
+  await r.assign(task("t3", "mis-2"));
   await r.idle();
-  assert.equal(turns[2]!.pane_id, "x-128650724-b85548", "the tab stays the mission's pane while it is open (isOpen)");
+  assert.equal(turns[2]!.pane_id, "x-128650724-b85548", "the next mission starts in the tab the owner sees");
+  assert.match(turns[2]!.text, /attached/i);
 });
 
 // ---- (3) a step that opens the app ------------------------------------------------------------------------------------------------

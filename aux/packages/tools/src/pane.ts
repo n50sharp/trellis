@@ -57,8 +57,9 @@ export interface PaneActView extends PaneStepView {
 /** What the tools need from A10 (implemented by @trellis/pane PaneController). Errors carry `code`. */
 export interface PaneToolHost {
   open(p: { agentId: string; sessionId?: string; url: string; viewport?: { w: number; h: number }; canvas?: AgentCanvas; real_browser?: boolean }): Promise<{ pane: PaneView; snapshot?: string }>;
-  snapshot(paneId: string, agentId: string, opts?: { full?: boolean }): Promise<{ text: string; url: string; title?: string; note?: string }>;
-  act(paneId: string, agentId: string, request: Record<string, unknown>, opts?: { intent?: string; signal?: AbortSignal }): Promise<PaneActView>;
+  /** sessionId: the agent's chat session (R180 review item 4: one session per tab; two chats of one agent are two sessions). */
+  snapshot(paneId: string, agentId: string, opts?: { full?: boolean; sessionId?: string }): Promise<{ text: string; url: string; title?: string; note?: string }>;
+  act(paneId: string, agentId: string, request: Record<string, unknown>, opts?: { intent?: string; signal?: AbortSignal; sessionId?: string }): Promise<PaneActView>;
   yieldLease(paneId: string, agentId: string, reason?: string): Promise<PaneLeaseView>;
   /** D17: show an already open pane of this agent in a canvas slot (recorded in the ledger as this tool call). */
   canvasShow(paneId: string, agentId: string, canvas: AgentCanvas): Promise<{ pane_id: string; canvas: AgentCanvas }>;
@@ -299,7 +300,7 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined, 
   };
   /** One read of `pane_id` (pane_snapshot, pane_act kind snapshot). */
   const snapshotOf = async (h: PaneToolHost, ctx: ToolContext, pane_id: string, full?: boolean): Promise<{ text: string; details: Record<string, unknown> }> => {
-    const r = await h.snapshot(pane_id, ctx.agentId, { full: full }).catch(err);
+    const r = await h.snapshot(pane_id, ctx.agentId, { full: full, ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}) }).catch(err);
     let page = r.text;
     let note = r.note;
     if (ctx.pageViews) {
@@ -342,7 +343,7 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined, 
   const actIn = async (h0: PaneToolHost, ctx: ToolContext, pane_id: string, a: Record<string, unknown> & { kind: string }, intent: string | undefined, request: Record<string, unknown>, signal: AbortSignal): Promise<{ text: string; isError?: boolean; details?: unknown }> => {
     if (a.kind === "read") return readByOp(h0, ctx, { ...a, pane_id } as Record<string, unknown> & { pane_id: string }, signal);
     if (a.kind === "snapshot") return snapshotOf(h0, ctx, pane_id);
-    const r = await h0.act(pane_id, ctx.agentId, request, { ...(intent ? { intent } : {}), signal }).catch(err);
+    const r = await h0.act(pane_id, ctx.agentId, request, { ...(intent ? { intent } : {}), signal, ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}) }).catch(err);
     const lines = r.steps ? [r.summary, ...r.steps.map(stepLine), ...(r.error ? [`error ${r.error.code}: ${r.error.message}`] : [])] : [stepLine(r)];
     const views = ctx.pageViews;
     if (r.snapshot && views) {
