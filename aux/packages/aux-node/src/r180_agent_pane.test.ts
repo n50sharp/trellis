@@ -2,8 +2,8 @@
 // it." / "it should be nothing is hidden, all should be able to display in the canvas by slection"). In the v1.0.19 Changi run the
 // agent acted 81 times in the owner's Ryzen Chrome tab while the canvas beside the chat showed effibit01's old tab (a saved choice).
 // Now an agent acting on a pane (pane_act / pane_snapshot / pane_open, whoever opened the pane) puts it on its mission's Main canvas
-// (the runner names the mission), and on the minion page's one canvas; the owner's own pick holds until the agent acts on a different
-// pane. A step on another machine says its pane on its chat lines (acting_pane), which the main machine turns into the same move.
+// (the runner names the mission), and on the minion page's one canvas; the owner's own pick then stays until the owner changes it (R180
+// part A, Cheng 8 Dec: "Never; your pick stays until you change it"), the agent moving to another pane does not take it back. A step on another machine says its pane on its chat lines (acting_pane), which the main machine turns into the same move.
 // Every pane the machine knows is listed, hidden headless ones too, with the add-on version of an attached tab.
 // Real pane socket, real HTTP, a fake pane controller.
 import assert from "node:assert/strict";
@@ -65,7 +65,7 @@ function rpc(socketPath: string, method: string, params: unknown): Promise<any> 
   });
 }
 
-test("R180: the agent's pane goes on its mission's Main canvas and the minion canvas; the owner's pick holds until the agent moves", async () => {
+test("R180: the agent's pane goes on its mission's Main canvas and the minion canvas; the owner's pick holds even when the agent moves", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r180-"));
   const ctl = fakeController();
   const sock = path.join(dir, "pane.sock");
@@ -92,13 +92,14 @@ test("R180: the agent's pane goes on its mission's Main canvas and the minion ca
     assert.equal(tab.ext_version, "1.0.14", "the tab's add-on version reaches the page (canvas notice)");
     assert.equal(tab.ext_browser, "chrome");
 
-    // the saved choice: effibit01's old tab
-    await post("mis-run", { op: "slot", slot: "main", key: effOld });
+    // no owner pick yet (a fresh machine): the canvases follow the agent
+    minionCanvas.clear();
+    assert.equal((await get("mis-run")).owner_pick, undefined);
     // the mission's agent works in the owner's attached tab (it did not open it)
     assert.equal((await rpc(sock, "pane.snapshot", { agent_id: "m1", pane_id: "x-225253689-cc5072" })).result.text, "God's Eye View");
     await settle();
     v = await get("mis-run");
-    assert.equal(v.slots.main, ryzenTab, "the canvas shows the pane the agent acts in, not the saved choice");
+    assert.equal(v.slots.main, ryzenTab, "the canvas shows the pane the agent acts in");
     assert.equal(v.agent_pane, ryzenTab);
     assert.equal((await get("mis-sel")).slots.main, undefined, "the step's own mission, not the page's pick, gets it");
     assert.equal(minionCanvas.get().main?.endsWith("\0x-225253689-cc5072"), true, "the minion page's canvas follows the same rule");
@@ -110,18 +111,23 @@ test("R180: the agent's pane goes on its mission's Main canvas and the minion ca
     await rpc(sock, "pane.act", { agent_id: "m1", pane_id: "x-225253689-cc5072", request: { kind: "click", ref: "e1" } });
     await settle();
     assert.equal((await get("mis-run")).slots.main, effOld, "the owner's pick holds");
+    assert.equal((await get("mis-run")).owner_pick, true);
     assert.equal(minionCanvas.get().main, "n-ryzen\0p-other", "the owner's pick holds on the minion page too");
+    assert.equal(minionCanvas.get().owner_pick, true);
 
-    // the agent acts on a different pane: both canvases follow it
+    // the agent acts on a different pane: the owner's pick still holds on both canvases (the view names where the agent is)
     await rpc(sock, "pane.act", { agent_id: "m1", pane_id: "p-hidden", request: { kind: "click", ref: "e2" } });
     await settle();
-    assert.equal((await get("mis-run")).slots.main, "n-ryzen\0p-hidden");
-    assert.equal(minionCanvas.get().main?.endsWith("\0p-hidden"), true);
+    v = await get("mis-run");
+    assert.equal(v.slots.main, effOld, "never; the pick stays until the owner changes it");
+    assert.equal(v.agent_pane, "n-ryzen\0p-hidden");
+    assert.equal(minionCanvas.get().main, "n-ryzen\0p-other");
 
     // a failed call (no such pane) moves nothing
     await rpc(sock, "pane.snapshot", { agent_id: "m1", pane_id: "p-gone" });
     await settle();
-    assert.equal((await get("mis-run")).slots.main, "n-ryzen\0p-hidden");
+    assert.equal((await get("mis-run")).slots.main, effOld);
+    assert.equal((await get("mis-run")).agent_pane, "n-ryzen\0p-hidden");
 
     // Agent Chat's helper (no running step) works on the mission the page shows
     await rpc(sock, "pane.snapshot", { agent_id: "helper", pane_id: "p-other" });
@@ -135,8 +141,20 @@ test("R180: the agent's pane goes on its mission's Main canvas and the minion ca
     const before = minionCanvas.get().main;
     emitPaneUse(use!);
     await settle();
-    assert.equal((await get("mis-run")).slots.main, effOld);
+    assert.equal((await get("mis-run")).slots.main, effOld, "the owner's pick holds");
+    assert.equal((await get("mis-run")).agent_pane, effOld, "the other machine's pane is where the agent is now");
     assert.equal(minionCanvas.get().main, before, "another machine's pane never moves this machine's own minion canvas");
+
+    // the owner picks the agent's own pane (on both pages): the canvases follow the agent again
+    await post("mis-run", { op: "slot", slot: "main", key: effOld });
+    assert.equal((await get("mis-run")).owner_pick, undefined);
+    minionCanvas.setMain("n-ryzen\0p-other"); // the pane the minion's agent acted in last (Agent Chat's helper above)
+    assert.equal(minionCanvas.get().owner_pick, undefined);
+    await rpc(sock, "pane.act", { agent_id: "m1", pane_id: "p-hidden", request: { kind: "click", ref: "e3" } });
+    await rpc(sock, "pane.act", { agent_id: "m1", pane_id: "x-225253689-cc5072", request: { kind: "click", ref: "e4" } });
+    await settle();
+    assert.equal((await get("mis-run")).slots.main, ryzenTab, "following again");
+    assert.equal(minionCanvas.get().main?.endsWith("\0x-225253689-cc5072"), true, "the minion canvas follows again");
   } finally {
     unResolve();
     await new Promise<void>((r) => server.close(() => r()));

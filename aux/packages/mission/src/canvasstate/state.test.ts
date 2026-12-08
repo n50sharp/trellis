@@ -32,7 +32,7 @@ test("minion canvas: nothing chosen reads empty, then the last set value", () =>
   const c = createMinionCanvas();
   assert.deepEqual(c.get(), {});
   c.setMain("n\0p");
-  assert.deepEqual(c.get(), { main: "n\0p" });
+  assert.deepEqual(c.get(), { main: "n\0p", owner_pick: true }, "R180 part A: a set pane is the owner's pick");
   c.setMain("");
   assert.deepEqual(c.get(), { main: "" });
 });

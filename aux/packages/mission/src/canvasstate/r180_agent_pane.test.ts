@@ -11,31 +11,34 @@ import { test } from "node:test";
 import { CURRENT_EXT_VERSION } from "../browserext/service.ts";
 import { cleanRow, createCanvasState } from "./index.ts";
 
-test("R180: the agent's pane becomes the main slot; the owner's pick holds until the agent acts on a different pane", async () => {
+test("R180: the agent's pane becomes the main slot while no owner pick holds; the owner's pick then holds even when the agent moves", async () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cs180-")), "canvas-state.json");
   const s = createCanvasState({ file, livePanes: () => [] });
-  // the saved choice from an earlier run: effibit01's old God's Eye View tab
-  await s.setSlot("m1", "main", "n-eff\0x-128651180-b85548");
+  // no pick yet: a new pane of the agent moves the canvas
   assert.equal(await s.agentUsesPane("m1", "n-ryzen\0x-225253689-cc5072"), true, "a new pane of the agent moves the canvas");
   let v = await s.view("m1");
   assert.equal(v.slots.main, "n-ryzen\0x-225253689-cc5072");
   assert.equal(v.agent_pane, "n-ryzen\0x-225253689-cc5072", "the view names the agent's pane");
+  assert.equal(v.owner_pick, undefined);
 
   // the owner picks another pane: the agent acting again on the SAME pane does not take it back
   await s.setSlot("m1", "main", "n-eff\0x-128651180-b85548");
   assert.equal(await s.agentUsesPane("m1", "n-ryzen\0x-225253689-cc5072"), false);
   assert.equal((await s.view("m1")).slots.main, "n-eff\0x-128651180-b85548", "the owner's pick holds");
 
-  // the agent acts on a different pane: the canvas follows it again
-  assert.equal(await s.agentUsesPane("m1", "n-ryzen\0p-hidden"), true);
+  // the agent acts on a different pane: the owner's pick still holds, the agent's pane is only remembered
+  assert.equal(await s.agentUsesPane("m1", "n-ryzen\0p-hidden"), true, "the view changed (agent_pane)");
   v = await s.view("m1");
-  assert.equal(v.slots.main, "n-ryzen\0p-hidden");
+  assert.equal(v.slots.main, "n-eff\0x-128651180-b85548", "never; the pick stays until the owner changes it");
   assert.equal(v.agent_pane, "n-ryzen\0p-hidden");
+  assert.equal(v.owner_pick, true);
   assert.equal((await s.view("m2")).agent_pane, undefined, "another mission is untouched");
 
-  // kept on the machine: a restart remembers which pane the agent is in (so the owner's pick still holds after it)
+  // kept on the machine: a restart remembers the agent's pane and the owner's pick
   const again = createCanvasState({ file, livePanes: () => [] });
-  assert.equal((await again.view("m1")).agent_pane, "n-ryzen\0p-hidden");
+  const w = await again.view("m1");
+  assert.equal(w.agent_pane, "n-ryzen\0p-hidden");
+  assert.equal(w.owner_pick, true);
   assert.equal(await again.agentUsesPane("m1", "n-ryzen\0p-hidden"), false);
 });
 

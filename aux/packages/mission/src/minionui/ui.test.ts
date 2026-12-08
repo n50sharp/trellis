@@ -434,10 +434,17 @@ test("R44: the minion canvas pane is kept on the machine; every screen reads it"
   const s = await start(tmp(), { cur: { state: "none" } as JoinInfo });
   try {
     const { minionCanvas } = await import("../canvasstate/minion.ts");
+    minionCanvas.clear();
     minionCanvas.setMain("");
     assert.deepEqual((await s.call("GET", "/mission/api/minion/canvas")).body, { main: "" });
-    assert.deepEqual((await s.call("POST", "/mission/api/minion/canvas", { key: "n1\0p2" })).body, { main: "n1\0p2" });
-    assert.deepEqual((await s.call("GET", "/mission/api/minion/canvas")).body, { main: "n1\0p2" });
+    // R180 part A: a pane other than the agent's is the owner's pick and holds (owner_pick)
+    assert.deepEqual((await s.call("POST", "/mission/api/minion/canvas", { key: "n1\0p2" })).body, { main: "n1\0p2", owner_pick: true });
+    assert.deepEqual((await s.call("GET", "/mission/api/minion/canvas")).body, { main: "n1\0p2", owner_pick: true });
+    // the agent's own pane: the canvas follows the agent again (no owner_pick)
+    minionCanvas.agentUses("n1\0p3");
+    assert.deepEqual((await s.call("GET", "/mission/api/minion/canvas")).body, { main: "n1\0p2", owner_pick: true }, "the pick holds against the agent");
+    assert.deepEqual((await s.call("POST", "/mission/api/minion/canvas", { key: "n1\0p3" })).body, { main: "n1\0p3" });
+    minionCanvas.clear();
     assert.equal((await s.call("POST", "/mission/api/minion/canvas", { key: 5 })).status, 400);
   } finally {
     await s.close();

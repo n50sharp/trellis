@@ -32,7 +32,7 @@ function makeOperateDom() {
     return el;
   };
   for (const [tag, id] of [["select", "mission-picker"], ["select", "pane-picker-main"], ["iframe", "canvas-frame-main"], ["div", "canvas-empty-main"],
-    ["img", "canvas-shot-main"], ["p", "canvas-shot-note-main"], ["p", "canvas-ext-note-main"], ["div", "learn-slot-main"], ["div", "open-app-slot-main"]]) add(tag, id);
+    ["img", "canvas-shot-main"], ["p", "canvas-shot-note-main"], ["p", "canvas-ext-note-main"], ["p", "canvas-agent-note-main"], ["div", "learn-slot-main"], ["div", "open-app-slot-main"]]) add(tag, id);
   return doc;
 }
 
@@ -89,10 +89,14 @@ test("R180 (Operation page): the canvas shows the pane the agent acts in, every 
     if (u.pathname === "/mission/api/missions/m-1/canvas-state") {
       if (method === "POST") {
         const b = JSON.parse(init.body);
-        if (b.op === "slot") server.slots = { ...server.slots, [b.slot]: b.key };
+        if (b.op === "slot") {
+          server.slots = { ...server.slots, [b.slot]: b.key };
+          // the main machine's rule (state.ts ownerPicks): the owner's pick holds unless it is the agent's pane or ""
+          server.owner_pick = Boolean(b.key) && b.key !== server.agent_pane;
+        }
         server.rev++;
       }
-      return json(200, { rev: `r-${server.rev}`, slots: server.slots, owner_panes: [], agent_panes: agentPanes, ext_current: "1.0.19", ...(server.agent_pane ? { agent_pane: server.agent_pane } : {}) });
+      return json(200, { rev: `r-${server.rev}`, slots: server.slots, owner_panes: [], agent_panes: agentPanes, ext_current: "1.0.19", ...(server.agent_pane ? { agent_pane: server.agent_pane } : {}), ...(server.owner_pick ? { owner_pick: true } : {}) });
     }
     if (u.pathname.startsWith("/canvas/")) {
       embeds.push(u.searchParams.get("pane"));
@@ -137,15 +141,40 @@ test("R180 (Operation page): the canvas shows the pane the agent acts in, every 
   assert.match(note.textContent, /^This tab's Chrome add-on is 1\.0\.14, Kheira is 1\.0\.19/);
 
   // the owner picks effibit01's tab: it holds (the agent still works in the same Ryzen tab)
+  const agentNote = doc.getElementById("canvas-agent-note-main");
+  assert.equal(agentNote.hidden, true, "the canvas shows the agent's pane: no 'agent is working in' line");
   picker.value = EFF_OLD;
   picker.dispatch("change");
   await flush();
   assert.equal(server.slots.main, EFF_OLD);
+  assert.equal(server.owner_pick, true);
   await canvasTimers[0]();
   await flush();
-  assert.equal(picker.value, EFF_OLD, "the owner's pick holds until the agent moves");
-  assert.ok(frames.at(-1) === EFF_OLD || frames.length === 0, "a minion's tab is watched as pictures of that tab");
+  assert.equal(picker.value, EFF_OLD, "the owner's pick holds");
+  assert.ok(frames.includes(EFF_OLD), `a minion's tab is watched as pictures of that tab; asked for ${JSON.stringify(frames)}`);
+  assert.equal(frames.at(-1), EFF_OLD);
   assert.equal(note.hidden, true);
+  assert.equal(agentNote.hidden, false, "the canvas shows the owner's pick, not the agent's pane: a line says where the agent is");
+  assert.match(agentNote.textContent, /^The agent is working in God's Eye View · ryzen · owner tab/);
+
+  // Cheng 8 Dec: "Never; your pick stays until you change it": the agent moves to another pane, the pick still holds
+  server.agent_pane = "n-ryzen\0p-hidden";
+  server.rev++;
+  await canvasTimers[0]();
+  await flush();
+  assert.equal(picker.value, EFF_OLD, "the agent moved to another pane: the owner's pick stays");
+  assert.match(agentNote.textContent, /^The agent is working in Orders console/);
+  assert.equal(agentNote.hidden, false);
+
+  // the owner picks the agent's own pane: the canvas follows the agent again, and the line goes away
+  picker.value = "n-ryzen\0p-hidden";
+  picker.dispatch("change");
+  await flush();
+  assert.equal(server.owner_pick, false);
+  await canvasTimers[0]();
+  await flush();
+  assert.equal(picker.value, "n-ryzen\0p-hidden");
+  assert.equal(agentNote.hidden, true);
   op.close();
 });
 

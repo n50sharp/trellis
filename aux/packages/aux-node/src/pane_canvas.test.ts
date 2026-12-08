@@ -91,7 +91,9 @@ test("two screens share the slots; pane_open with canvas lands in the slot and s
     assert.deepEqual(opens[0].stamp, { in_canvas: "second" });
     await settle();
     const [va, vb] = [await a.get(), await b.get()];
-    assert.equal(va.slots.main, "ov.example.test\0p1");
+    assert.equal(va.slots.main, key, "R180 part A: the owner's pick (Open app) holds; the agent's new app does not take the canvas");
+    assert.equal(va.owner_pick, true);
+    assert.equal(va.agent_pane, "ov.example.test\0p1", "the view names where the agent is");
     assert.equal(va.slots.second, undefined, "R180 item 6: no second slot in any view");
     assert.deepEqual(va, vb, "both screens see the same state");
     assert.deepEqual(vb.agent_panes.map((p: any) => [p.node_id, p.pane_id, p.agent_id]), [["ov.example.test", "p1", "helper"]], "the agent's app is in the pickers");
@@ -101,7 +103,11 @@ test("two screens share the slots; pane_open with canvas lands in the slot and s
     const shown = await rpc(sock, "pane.canvas_show", { agent_id: "helper", pane_id: "p1", canvas: "main" });
     assert.deepEqual(shown.result, { pane_id: "p1", canvas: "main" });
     await settle();
+    assert.equal((await b.get()).slots.main, key, "canvas_show is an agent move: the owner's pick holds");
+    // the owner picks the agent's own pane on screen A: both screens show it and the canvas follows the agent again
+    await a.post({ op: "slot", slot: "main", key: "ov.example.test\0p1" });
     assert.equal((await b.get()).slots.main, "ov.example.test\0p1");
+    assert.equal((await b.get()).owner_pick, undefined);
     assert.equal(minionCanvas.get().main?.endsWith("\0p1"), true, "the minion page's one canvas follows an agent's main slot too");
     assert.equal((await rpc(sock, "pane.canvas_show", { agent_id: "other", pane_id: "p1", canvas: "main" })).error.data.code, "E_NOT_FOUND");
     assert.equal((await rpc(sock, "pane.canvas_show", { agent_id: "helper", pane_id: "p1", canvas: "third" })).error.data.code, "E_BAD_REQUEST");
