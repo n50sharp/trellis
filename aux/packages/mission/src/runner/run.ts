@@ -211,6 +211,8 @@ interface Run {
   typedNow?: string[];
   /** D109b: the owner said that Stop. */
   stopAsked?: boolean;
+  /** R180: the run's agent turn came back (its work here is over): it no longer keeps the mission's tab hold live. */
+  turnDone?: boolean;
   /** R146: set while a planned step's agent turn runs: ends the wait on it at once (the owner's Stop, archive). */
   cutTurn?: () => void;
   /** v1.0.12 review: set while a skill replay or the app's direct way runs: the owner's Stop ends the wait on it at once (no agent turn to cancel). */
@@ -526,11 +528,12 @@ export class MissionRunner {
     try {
       if (app !== NO_APP) {
         // D48: ONE pane per app per machine per mission: a later step of the mission reuses the pane an earlier one opened.
+        // R180 (3): the pane is chosen once, when the mission first opens the app here (host.open: a free attached tab, else a new one),
+        // and kept for the whole mission: no switch to a tab attached later (R127's switch left the steps on two panes). It is given up
+        // only when it closed or another live session holds it now (host.hold false: its hold went stale and another session took it).
         const key = appKeyOf(app);
         const known = this.#panes.get(mission_id)?.get(key);
-        // R127: the owner's attached tab of this app wins over a pane an earlier step opened before the tab was attached (a hidden pane)
-        const tab = url ? this.#o.host.attachedTab?.(url) : undefined;
-        if (known && (!tab || tab === known) && (!this.#o.host.isOpen || this.#o.host.isOpen(known))) {
+        if (known && (!this.#o.host.isOpen || this.#o.host.isOpen(known)) && (!this.#o.host.hold || this.#o.host.hold({ pane_id: known, mission_id }))) {
           pane_id = known;
         } else {
           const opened = await this.#o.host.open({
@@ -553,7 +556,11 @@ export class MissionRunner {
       this.#onError(err);
       return { block: BLOCK_APP_CRASH };
     }
-    if (opening.stop) return this.#stopBeforeRun(task);
+    if (opening.stop) {
+      // R180: the pane it just took is free again (no step of this task will use it)
+      if (pane_id && ![...this.#byTask.values()].some((r) => r.mission_id === mission_id && !r.turnDone)) this.#release(mission_id);
+      return this.#stopBeforeRun(task);
+    }
     const prev = this.#byTask.get(task.task_id);
     if (prev) this.#forget(prev);
     const hint = pane_id ? this.#hints.get(pane_id) : undefined;
@@ -608,6 +615,7 @@ export class MissionRunner {
     const sessions = [...(this.#sessions.get(mission_id)?.values() ?? [])];
     this.#panes.delete(mission_id);
     this.#sessions.delete(mission_id);
+    this.#release(mission_id); // R180: the mission ended: the tabs it held are free
     try {
       return (await this.#o.host.closeMission?.({ mission_id, sessions })) ?? [];
     } catch (err) {
@@ -683,7 +691,7 @@ export class MissionRunner {
       ...(inner.steerTurn ? { steerTurn: (agent: string, session_id: string, text: string, by: string) => inner.steerTurn!(agent, session_id, text, by) } : {}),
       runTurn: (req) => {
         const run = this.#bySession.get(req.session_id);
-        return run ? this.#runMission(run, req) : inner.runTurn(req);
+        return run ? this.#runMission(run, req).finally(() => this.#turnEnded(run)) : inner.runTurn(req);
       },
     };
   }
@@ -726,7 +734,11 @@ export class MissionRunner {
         if (kind === "task.blocked" && run.capStep) Object.assign(p, run.capStep); // R87: step and steps as numbers beside the plain line
         if ((kind === "task.result" || kind === "task.blocked") && run.stepResults && run.stepResults.length > 0) p["step_results"] = run.stepResults;
         // R68: a task's end closes nothing: the apps stay open until the owner's clean-up step (or the owner) closes them.
-        if (kind === "task.blocked" || kind === "task.result") this.#forget(run);
+        if (kind === "task.blocked" || kind === "task.result") {
+          this.#forget(run);
+          // R180: the mission's work here ended, stopped or failed: its tabs are free (a later task of it holds its pane again if still free)
+          if (!run.turnDone && ![...this.#byTask.values()].some((r) => r.mission_id === run.mission_id && !r.turnDone)) this.#release(run.mission_id);
+        }
         const sent = await inner.send(kind, p);
         // After the send: the needs_change block must land after the minion's own capability_gap block.
         if (kind === "task.blocked" && payload["block_reason"] === BLOCK_CAPABILITY_GAP && this.#o.onGap) {
@@ -828,6 +840,33 @@ export class MissionRunner {
       if (run.running || !found?.running) found = run;
     }
     return found?.mission_id;
+  }
+
+  /** R180: whether the mission's session is live here: true while a task of it works here, false once it ended or its work here came back, else undefined (a stale time decides). */
+  missionLive(mission_id: string): boolean | undefined {
+    if (this.#ended.has(mission_id)) return false;
+    let seen = false;
+    for (const run of this.#byTask.values()) {
+      if (run.mission_id !== mission_id) continue;
+      if (!run.turnDone) return true;
+      seen = true;
+    }
+    return seen ? false : undefined; // every run of it here came back: its work here is over
+  }
+
+  /** R180: a run's turn came back (done, failed or stopped): with no other run of its mission still working here, its tabs are free. */
+  #turnEnded(run: Run): void {
+    run.turnDone = true;
+    if (![...this.#byTask.values()].some((r) => r !== run && r.mission_id === run.mission_id && !r.turnDone)) this.#release(run.mission_id);
+  }
+
+  /** R180: frees the panes the mission held on this machine (host.release); never throws. */
+  #release(mission_id: string): void {
+    try {
+      this.#o.host.release?.({ mission_id });
+    } catch (err) {
+      this.#onError(err);
+    }
   }
 
   /** The mission this node's latest running task belongs to (a minion has no Operation page: it is the mission the overlord has running here). */

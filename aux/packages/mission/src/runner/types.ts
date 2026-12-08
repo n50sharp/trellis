@@ -42,8 +42,8 @@ export interface AppHost {
   /** D48: true while the pane is still open; a reused pane the owner closed meanwhile is opened again. Absent: assumed open. */
   isOpen?(pane_id: string): boolean;
   /**
-   * R127: the pane of the tab the owner attached for this web app (same origin) right now, else undefined. A step uses it rather than a
-   * pane an earlier step of the mission opened before the tab was attached (that pane is hidden from the owner).
+   * R127: the pane of the tab the owner attached for this web app (same origin) right now, else undefined. R180 (3): the runner no longer
+   * switches a running mission to it (the pane chosen at the mission's start is kept); host.open picks a free attached tab at the start.
    */
   attachedTab?(url: string): string | undefined;
   /**
@@ -51,6 +51,13 @@ export interface AppHost {
    * `app` = the web origin or the desktop command. The agent is told about them so it reuses a pane instead of opening another.
    */
   openPanes?(p: { mission_id: string; sessions: Array<{ agent: string; session_id: string }> }): Array<{ pane_id: string; app: string }>;
+  /**
+   * R180: holds the pane for the mission (one session per tab) before a later step reuses it; false when another live session (another
+   * mission, a chat session, an exploring run) holds it now: the step then opens its own. Absent: always true.
+   */
+  hold?(p: { pane_id: string; mission_id: string }): boolean;
+  /** R180: the mission's session on this machine is over (its task here ended, stopped or failed, or the mission ended): its panes are free. */
+  release?(p: { mission_id: string }): void;
 }
 
 /** One agent step (a tool batch) as the agent loop reports it. */
