@@ -1,0 +1,5 @@
+02:11:11 == e2e-effibit01 Part A start 2026-12-07
+02:12:13 [M1] FAIL Changi mission within 5 minutes :: FAIL: the plan is not on effibit01, cancelled it: Plan for Changi mission e2e 07 Dec 02:11 (7 steps):
+1. Open http://127.0.0.1:42003 in a pane and bring the page up, then post a chat line saying the m; never happened: approved, first_step, aircraft, tracking | tracking never started (last -, best 0:43) | plan 0:28, approved -, first step -, aircraft -, tracking - | watch checks 0, end report no, mission planned | other approvals approved 0 | stop: never started (planned): archived, HTTP 200; leftovers: 0 new, none to clear
+02:12:13 [M1b] FAIL Every step of the mission shown in chat :: plan had 7 step(s); no chat line for step(s) [1, 2, 3, 4, 5, 6, 7]
+02:12:13 E2E_EFF_END PASS 0 FAIL 2 SKIP 0  report /home/ngom/fleet-workspaces/trellis-harness/trellis/docs/e2e-effibit01-wa/2026-12-07/report.md

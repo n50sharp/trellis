@@ -1,0 +1,55 @@
+18:05:32 effibit01 Kheira 1.0.4; staging the test Edge on effibit01
+18:05:46   effibit01: EXT_FROM a 1.0.4 C:\ProgramData\Trellis\aux\a\packages\browser-ext\dist\trellis-browser-ext.zip
+18:05:46   effibit01: EXT_VERSION 1.0.4
+18:05:46   effibit01: EDGE Edg/158.0.4370.45
+18:05:46   effibit01: EDGE_PID 77820 session 1
+18:05:46   effibit01: SETUP_OK
+18:06:44 CLEANUP effibit01 clean-up: OWNER_EDGE_PROCS 29; CLEAN_OK
+18:07:42 effibit01 Kheira 1.0.4; staging the test Edge on effibit01
+18:07:55   effibit01: EXT_FROM a 1.0.4 C:\ProgramData\Trellis\aux\a\packages\browser-ext\dist\trellis-browser-ext.zip
+18:07:55   effibit01: EXT_VERSION 1.0.4
+18:07:55   effibit01: EDGE Edg/158.0.4370.45
+18:07:55   effibit01: EDGE_PID 81156 session 1
+18:07:55   effibit01: SETUP_OK
+18:09:25 CLEANUP effibit01 clean-up: OWNER_EDGE_PROCS 29; CLEAN_OK
+18:09:46 effibit01 Kheira 1.0.4; staging the test Edge on effibit01
+18:09:59   effibit01: EXT_FROM a 1.0.4 C:\ProgramData\Trellis\aux\a\packages\browser-ext\dist\trellis-browser-ext.zip
+18:09:59   effibit01: EXT_VERSION 1.0.4
+18:09:59   effibit01: EDGE Edg/158.0.4370.45
+18:09:59   effibit01: EDGE_PID 71988 session 1
+18:09:59   effibit01: SETUP_OK
+18:11:25 CLEANUP effibit01 clean-up: OWNER_EDGE_PROCS 29; CLEAN_OK
+18:12:00 effibit01 Kheira 1.0.4; staging the test Edge on effibit01
+18:12:13   effibit01: EXT_FROM a 1.0.4 C:\ProgramData\Trellis\aux\a\packages\browser-ext\dist\trellis-browser-ext.zip
+18:12:13   effibit01: EXT_VERSION 1.0.4
+18:12:13   effibit01: EDGE Edg/158.0.4370.45
+18:12:13   effibit01: EDGE_PID 55216 session 1
+18:12:13   effibit01: SETUP_OK
+18:12:58 CLEANUP effibit01 clean-up: OWNER_EDGE_PROCS 29; CLEAN_OK
+18:13:59 effibit01 Kheira 1.0.4; staging the test Edge on effibit01
+18:14:11   effibit01: EXT_FROM a 1.0.4 C:\ProgramData\Trellis\aux\a\packages\browser-ext\dist\trellis-browser-ext.zip
+18:14:11   effibit01: EXT_VERSION 1.0.4
+18:14:11   effibit01: EDGE Edg/158.0.4370.45
+18:14:11   effibit01: EDGE_PID 42568 session 1
+18:14:11   effibit01: SETUP_OK
+18:14:44 CLEANUP effibit01 clean-up: OWNER_EDGE_PROCS 29; CLEAN_OK
+20:32:53 == e2e-effibit01 Part B start 2026-12-04 run 87573
+20:32:54 effibit01 Kheira 1.0.4; staging the test Edge on effibit01
+20:35:54 HARNESS ERROR: TimeoutExpired: Command '['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', 'effibit', 'New-Item -ItemType Directory -Force C:\\ProgramData\\KheiraTest\\app | Out-Null']' timed out after 180 seconds
+20:35:54 [B1] FAIL not run :: harness error before this check: Command '['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', 'effibit', 'New-Item -ItemType Directory -Force C:\\ProgramData\\KheiraTest\\app | 
+20:50:02 == e2e-effibit01 Part B start 2026-12-04 run 88602
+20:50:03 effibit01 Kheira 1.0.4; staging the test Edge on effibit01
+20:50:18   effibit01: EXT_FROM a 1.0.4 C:\ProgramData\Trellis\aux\a\packages\browser-ext\dist\trellis-browser-ext.zip
+20:50:18   effibit01: EXT_VERSION 1.0.4
+20:50:18   effibit01: EDGE Edg/158.0.4370.45
+20:50:18   effibit01: EDGE_PID 44304 session 1
+20:50:18   effibit01: SETUP_OK
+20:50:22 test Edge up; add-on ndjdkmafhfmbifekjljifpfjpnoijmip v1.0.4 ENABLED (Kheira 1.0.4)
+20:50:27 paired the test add-on with effibit01 (Connected to n-local)
+20:50:32 side panel chat: mission None, session minion-page-1-mx8zeqhr
+20:50:44 [B1] FAIL Attach a tab in the add-on: on effibit01 canvas + overlord within 5 s :: side panel listed it after 0.4 s; effibit01 lists x-1722915662-f9ccd1 'Kheira Test App' after 0.5 s, overlord after 0.8 s; canvas frames 2->2; overlord picture HTTP 200 20023 chars | aux log: {"ts":"2026-12-04T12:50:35.556Z","level":"warn","msg":"panes","error":"browser extension: the link to Trellis on this machine is down (overlay: read EPIPE); the canvas stops updating until it recovers (+0 more)
+20:51:15 could not attach the test app tab again
+20:51:20 CLEANUP test add-on unpaired: panel disconnected True, its panes left [], pairing f9ccd1 still stored on effibit01: False
+20:51:20 test Edge closed
+20:51:32 CLEANUP effibit01 clean-up: OWNER_EDGE_PROCS 30; CLEAN_OK
+20:51:32 E2E_EFF_B_END PASS 0 FAIL 1 SKIP 0  report /home/ngom/fleet-workspaces/trellis-harness/trellis/docs/e2e-effibit01/2026-12-04/report-partb.md

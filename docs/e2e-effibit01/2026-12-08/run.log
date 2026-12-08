@@ -1,0 +1,19 @@
+08:46:36 == e2e-effibit01 Part A start 2026-12-08
+08:46:36 waiting for the God's Eye View tab to be attached in the add-on on effibit01 ...
+08:47:12 [A1] PASS Health: expected version, add-on tab attached :: version 1.0.19, God's Eye View tab attached: True
+08:47:34 [A5] PASS Overlord sees effibit01's attached tab live :: overlord lists the tab; picture updated 2026-12-08T00:47:20.468Z -> 2026-12-08T00:47:30.560Z
+08:49:38 [A3] FAIL Canvas keeps one size with both pages open (2 min) :: 156 reads, sizes seen [(992.0000610351562, 809), (992.0000610351562, 812), (992.0000610351562, 813)], frames 5->154, overlord pictures asked {'ok': 53, 'err': 7}
+08:52:43 [A2] PASS Pages stay put, no reload, light polling (3 min) :: reloads {'m': 0, 'o': 0}, requests/s {'m': 2.73, 'o': 1.81}, 'slow' notes 0
+08:53:22 [A4] PASS effibit01 canvas comes back after being hidden :: picture back after 0.9 s (live=True)
+08:53:41 [A6] PASS One question, one answer (page + history) :: answer on screen 1x, 'pong' in history once: True
+08:53:41 [A7] PASS Thinking shows while the agent answers :: 'Thinking' seen while waiting: True
+08:53:48 [A6b] FAIL 4 more questions, each answered once (API) :: 4 more questions over the page API: #0 HTTP 500 {"error": {"code": "E_INTERNAL", "message": "turn already running for session minion-page-1-mxdzisjl"}} doubles=0; #1 HTTP 500 {"error": {"code": "E_INTERNAL", "message": "turn already running for session minion-page-1-mxdzisjl"}} doubles=0; #2 HTTP 500 {"error": {"code": "E_INTERNAL", "message": "turn already running for session minion-page-1-mxdzisjl"}} doubles=0; #3 HTTP 500 {"error": {"code": "E_INTERNAL", "message": "turn already running for session minion-page-1-mxdzisjl"}} doubles=0
+08:53:53 [A8] FAIL Agent knows the attached tab is open :: HTTP 500 answer (1 s): {"error": {"code": "E_INTERNAL", "message": "turn already running for session minion-page-1-mxdzisjl"}}
+08:54:08 [A12] PASS Agent opens example.com (one pane, no loop error) :: new panes [('Example Domain', 'browser_ext')]; answer: Minion1: Opened https://example.com in a new pane (x-128651185-b85548) — it loaded the Example Domain page.
+
+Note: no action was run on the screen in 
+08:54:19 [A13] PASS Owner Open app (example.com) :: open-app HTTP 200 {"pane_id": "p-01M99J9N9661RQYH90TB3A9Q18", "url": "https://example.com/", "title": "example.com", "node_id": "n_zdccf6cctgfax3lto5fz4dih5q", "source"; new panes 2
+08:54:45 [A10] PASS Run learned skill 'Turn on live flight' :: HTTP 200 after 21 s: Minion1: Live Flights is now ON. Verified three ways: the toggle reads "Live Flights: ON", the URL hash now carries the flights flag `l=f`, and the feed label shows "OpenSky Network · 18s ago" with 8.
+08:54:53 [A11] PASS Skill whose button is gone ends with a plain error :: run again with Live Flights already ON: HTTP 200 in 1 s: {"skill": "learned-god-s-eye-view-turn-on-live-flights", "title": "God's Eye View: Turn on Live Flights", "status": "done", "steps": [{"index": 0, "kind": "click", "ok": true, "via": "", "note": "DATA LAYERS: already open, so I did not click it"}, {"
+08:55:10 [A9] PASS 'stop' ends a long turn :: long turn ended 3 s after 'stop': True, page working=None
+08:55:20 [A15] PASS Exploring asks once :: 1 approval(s): ["I need your approval to do this: Explore God's Eye View on EffiBit01 by itself for up to 8 minutes. It only looks around"]

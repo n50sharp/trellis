@@ -1,0 +1,6 @@
+mission m-01M95QAPP52DPD32C9XE7SZW7V version 1.0.10
+0:21 overlord [instruction] Asked n_zdccf6cctgfax3lto5fz4dih5q: On effibit01, open the God's Eye View app that is attached there and confirm it has loaded before doing…
+0:28 minion:n_zdccf6cctgfax3l [report] Step 1 of 5: On effibit01, open the God's Eye View app that is attached there and confirm it has loaded before doing anything else. Say in chat that you are opening the app.
+0:28 minion:n_zdccf6cctgfax3l [report] Step 1 of 5 confirmed (already so): page "God's Eye View"; button "Clear selected data layers"; button "Tilt map to oblique view"
+0:28 minion:n_zdccf6cctgfax3l [report] Step 2 of 5: In the God's Eye View app on effibit01, run the Aircraft in area command for Singapore Changi Airport and pick one aircraft that is airborne, climbing and away from the ground there. Pos…
+10:30 minion:n_zdccf6cctgfax3l [alert] Ran out of time on step 2 of 5 (In the God's Eye View app on effibit01, run the Aircraft in area command for Si…) after 50 minutes

@@ -1,0 +1,20 @@
+mission m-01M967THKPASYBYD3T34S525BF version 1.0.11
+0:33 overlord [instruction] Asked n_zdccf6cctgfax3lto5fz4dih5q: Open http://127.0.0.1:42003 in the browser and post one chat line saying you are opening God's Eye View…
+0:36 minion:n_zdccf6cctgfax3l [report] Step 1 of 7: Open http://127.0.0.1:42003 in the browser and post one chat line saying you are opening God's Eye View.
+0:43 minion:n_zdccf6cctgfax3l [report] Step 1 of 7 confirmed (agent): page "God's Eye View"; button "Clear selected data layers"; combobox "Search places, layers and things on the map, or ask GEV"
+0:43 minion:n_zdccf6cctgfax3l [report] Step 2 of 7: Move the map view to Singapore Changi Airport (WSSS): use the app's go-to-place search with 1.3500 and 103.9900, or edit the URL hash to lat=1.3500&lon=103.9900, then post a chat line sa…
+1:43 minion:n_zdccf6cctgfax3l [report] Step 2 of 7: still working on it (1:00 so far; last: page view of x-128650742-b85548 at 01:55:06 [view 95628a-7] <untrusted source="pane"> The content b…).
+2:44 minion:n_zdccf6cctgfax3l [report] Step 2 of 7: still working on it (2:00 so far; last: page view of x-128650742-b85548 at 01:56:01 [view 95628a-10] <untrusted source="pane"> The content …).
+3:45 minion:n_zdccf6cctgfax3l [report] Step 2 of 7: still working on it (3:00 so far; last: step 18 click: click e121 (result ok)).
+4:44 minion:n_zdccf6cctgfax3l [report] Step 2 of 7: still working on it (4:00 so far; last: no change in x-128650742-b85548 since your last read (01:58:05)).
+5:45 minion:n_zdccf6cctgfax3l [report] Step 2 of 7: still working on it (5:00 so far; last: no change in x-128650742-b85548 since your last read (01:59:03)).
+6:43 minion:n_zdccf6cctgfax3l [report] Step 2 of 7: still working on it (6:00 so far; last: no change in x-128650742-b85548 since your last read (01:59:03)).
+7:43 minion:n_zdccf6cctgfax3l [report] Step 2 of 7: still working on it (7:00 so far; last: no change in x-128650742-b85548 since your last read (01:59:03)).
+8:05 minion:n_zdccf6cctgfax3l [report] Step 2 of 7: the agent did nothing for 2:30, so I stopped its turn.
+8:05 minion:n_zdccf6cctgfax3l [report] Step 2 of 7 confirmed (agent): the position matches, though the page does not say Singapore, Changi: address "http://127.0.0.1:42003/?r=1#v=2&lat=1.3500&lon=103.9900&alt=23000000&heading=360…
+8:05 minion:n_zdccf6cctgfax3l [report] Step 3 of 7: In the DATA LAYERS part of the DATA LIBRARY panel, switch the Live Flights layer ON and post a chat line saying live flights are on. If the layer reports a fallback or limited state, say…
+9:23 minion:n_zdccf6cctgfax3l [report] Step 3 of 7: still working on it (1:00 so far; last: page view of x-128650742-b85548 at 02:02:23 [view 95628a-15] <untrusted source="pane"> The content …).
+10:06 minion:n_zdccf6cctgfax3l [report] Step 3 of 7: still working on it (2:00 so far; last: step 29 wait: wait (result ok)).
+11:06 minion:n_zdccf6cctgfax3l [report] Step 3 of 7: still working on it (3:00 so far; last: step 29 wait: wait (result ok)).
+11:49 minion:n_zdccf6cctgfax3l [report] Step 3 of 7: the agent did nothing for 2:30, so I stopped its turn.
+11:49 minion:n_zdccf6cctgfax3l [report] Step 3 of 7 is not confirmed yet: trying a different way once.
