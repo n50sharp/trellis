@@ -95,7 +95,7 @@ test("node with panes: the pane tools and app_op are registered and call the cor
 
     const act = await reg.runTool("pane_act", { pane_id: "p1", kind: "click", ref: "e1", intent: "press go" }, c);
     assert.match(text(act), /stale_ref/);
-    assert.deepEqual(actCalls(core)[0]!.params, { agent_id: "coder", pane_id: "p1", request: { kind: "click", ref: "e1" }, intent: "press go" });
+    assert.deepEqual(actCalls(core)[0]!.params, { agent_id: "coder", pane_id: "p1", request: { kind: "click", ref: "e1", session_id: "s-1" }, intent: "press go" }); // R180 review (4): the chat session id rides in the request
 
     assert.match(text(await reg.runTool("pane_snapshot", { pane_id: "p1" }, c)), /Next/);
     assert.match(text(await reg.runTool("pane_lease", { pane_id: "p1", op: "yield", reason: "stuck" }, c)), /lease paused/);

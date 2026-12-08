@@ -125,7 +125,12 @@ const task = (task_id: string, mission_id: string) =>
 function runnerRig(holds: TabHolds, agent: MissionAgentPort, cancelTurn: () => Promise<void> = async () => {}) {
   let n = 0;
   const host: AppHost = {
-    open: async () => ({ pane_id: `p-${++n}` }),
+    // like paneAppHost (wire_services.ts): every open path takes the pane for the mission
+    open: async (p) => {
+      const pane_id = `p-${++n}`;
+      holds.claim(pane_id, { kind: "mission", id: p.mission_id });
+      return { pane_id };
+    },
     close: async () => {},
     isOpen: () => true,
     hold: ({ pane_id, mission_id }) => holds.claim(pane_id, { kind: "mission", id: mission_id }).ok,
