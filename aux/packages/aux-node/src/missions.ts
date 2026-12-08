@@ -407,6 +407,8 @@ function localMissionRunner(
     // R166: a watch's data older than this many seconds is not live (KHEIRA_STALE_AFTER_S; default 300)
     ...(parseStaleAfterS(process.env["KHEIRA_STALE_AFTER_S"]) !== undefined ? { staleAfterS: parseStaleAfterS(process.env["KHEIRA_STALE_AFTER_S"])! } : {}),
     ...(ctx.onStepStart ? { onStepStart: ctx.onStepStart } : {}),
+    // R183: the pause between plan steps (KHEIRA_STEP_PAUSE_MS; default 3000, 0 = none)
+    ...(/^\d+$/.test(process.env["KHEIRA_STEP_PAUSE_MS"] ?? "") ? { stepPauseMs: Number(process.env["KHEIRA_STEP_PAUSE_MS"]) } : {}),
     // R112d: a plan's once steps run one by one (skill, direct way, agent on the page) with their done-when checked from page structure
     // D109e: the port reads this node's ledger, so a stuck step's extra try gets the mission's recommendation lines
     // R112e: ...and a timed watch step keeps a small picture (a stored frame of the pane) at its start, on each target change and at its end

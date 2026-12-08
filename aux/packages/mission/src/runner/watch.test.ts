@@ -61,6 +61,7 @@ function rig(o: {
       : {}),
   };
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] },
     agent,
     allowOrigin: () => true,
@@ -268,6 +269,7 @@ test("R112e review: owner Stop during a running agent-read watch check cancels t
   const sender = { send: async (kind: string, payload: Record<string, unknown>) => { sent.push({ kind, payload }); } };
   const clock = { now: 1_000_000 };
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] },
     agent: {
       runTurn: () => new Promise((res) => { releaseTurn = res; }),

@@ -91,6 +91,7 @@ function rig(o: {
       : {}),
   };
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] },
     agent,
     allowOrigin: () => true,

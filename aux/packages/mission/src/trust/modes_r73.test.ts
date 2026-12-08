@@ -79,6 +79,7 @@ function machine(node: string) {
   const sent: Array<{ kind: string; payload: Record<string, unknown> }> = [];
   const agent: MissionAgentPort = { runTurn: async () => ({ stop_reason: "end", text: "ok" }) };
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: { open: async () => ({ pane_id: `pane-${node}` }), close: async () => {} },
     agent,
     allowOrigin: () => true,

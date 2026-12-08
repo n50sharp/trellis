@@ -7,6 +7,7 @@ import { runApprovals } from "../trust/run_approvals.ts";
 function makeRig() {
   const sent: Array<{ kind: string; payload: Record<string, unknown> }> = [];
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     node: "ryzen",
     host: {
       open: async () => ({ pane_id: "p1" }),

@@ -128,7 +128,7 @@ test("the real runner gives the continued task a wall for the steps left", async
       return { stop_reason: "end", text: "done" };
     },
   };
-  const mr = createMissionRunner({ host: { open: async () => ({ pane_id: "p1" }), close: async () => undefined, closeMission: async () => [] }, agent, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender });
+  const mr = createMissionRunner({ stepPauseMs: 0, host: { open: async () => ({ pane_id: "p1" }), close: async () => undefined, closeMission: async () => [] }, agent, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender });
   const runner = new minion.TaskRunner({
     sender: mr.sender(sender),
     agents: mr.agents({ listAgents: async () => [{ agent: "m1" }], runTurn: async () => ({ stop_reason: "end", text: "plain" }), cancelTurn: async () => undefined }),
@@ -148,7 +148,7 @@ test("a progress note without a step number on a continued task still names the 
   const sent: Array<{ kind: string; payload: Record<string, unknown> }> = [];
   const sender: minion.FleetSender = { send: async (kind, payload) => void sent.push({ kind, payload }) as never };
   const agent: MissionAgentPort = { runTurn: async () => ({ stop_reason: "wall_cap" }) };
-  const mr = createMissionRunner({ host: { open: async () => ({ pane_id: "p1" }), close: async () => undefined, closeMission: async () => [] }, agent, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender });
+  const mr = createMissionRunner({ stepPauseMs: 0, host: { open: async () => ({ pane_id: "p1" }), close: async () => undefined, closeMission: async () => [] }, agent, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender });
   const runner = new minion.TaskRunner({
     sender: mr.sender(sender),
     agents: mr.agents({ listAgents: async () => [{ agent: "m1" }], runTurn: async () => ({ stop_reason: "end", text: "plain" }), cancelTurn: async () => undefined }),

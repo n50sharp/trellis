@@ -137,7 +137,7 @@ test("R165: the runner asks the command way to show answers in every pane, the o
     const steps: StepPort = { look: async () => [], direct: async (p) => (asked.push(p.show), { status: "done", message: "m", confirmed: '"Aircraft in area" answered: TGW684' }) };
     const agent: MissionAgentPort = { runTurn: async () => ({ stop_reason: "end", text: "x" }) };
     const sender: minion.FleetSender = { send: async () => undefined };
-    const mr = createMissionRunner({ host: { open: async () => ({ pane_id: "ext-1", ...(attached ? { attached: true } : {}) }), close: async () => undefined, closeMission: async () => [] }, agent, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender, steps });
+    const mr = createMissionRunner({ stepPauseMs: 0, host: { open: async () => ({ pane_id: "ext-1", ...(attached ? { attached: true } : {}) }), close: async () => undefined, closeMission: async () => [] }, agent, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender, steps });
     const runner = new minion.TaskRunner({ sender: mr.sender(sender), agents: mr.agents({ listAgents: async () => [{ agent: "m1" }], runTurn: async () => ({ stop_reason: "end", text: "plain" }), cancelTurn: async () => undefined }), defaultAgent: "m1", storeResult: mr.storeResult(async () => "sha256:plain"), scheduleEvery: () => () => undefined });
     mr.install(runner);
     await runner.assign({ task_id: `t-${attached}`, run_id: "r", mission_id: `mis-${attached}`, app_id: "a", app: { app_id: "a", source: "web", origin: APP, name: "Map" }, body: JSON.stringify({ app_origin: APP, instruction: "x", steps_meta: [{ instruction: "Find a climbing aircraft", done_when: "x", way_hint: "command:Aircraft in area" }] }) } as never);
