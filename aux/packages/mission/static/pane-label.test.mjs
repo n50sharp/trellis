@@ -37,7 +37,7 @@ test("D49: labels show you, extension, overlord, and 'by mission' only when a mi
   );
   assert.equal(
     paneLabel({ pane_id: "x-1", title: "God's Eye View", source: "browser_ext", opened_by: "owner", active_at: "2026-11-30T09:15:00.000Z" }, { utc: true }),
-    "God's Eye View · extension · 09:15",
+    "God's Eye View · owner tab · 09:15", // R180: an attached tab is the owner's tab
   );
   assert.equal(
     paneLabel({ pane_id: "p2", title: "Grafana", opened_by: "overlord" }, { utc: true }),

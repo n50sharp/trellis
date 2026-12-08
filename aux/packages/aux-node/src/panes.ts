@@ -2,7 +2,7 @@
 // docs/spec/05-design.md 10.1-10.7): starts A10 PaneController + live loop when [pane] is enabled,
 // and starts the @trellis/canvas HTTP server on the overlord. Defect t_5ed8bddd: serves the agent pane tools
 // (pane.open, pane.snapshot, pane.act, pane.lease, pane.list) on the node-local pane socket the core proxies to.
-import { emitPaneCanvas, slotOf } from "./pane_canvas.ts";
+import { emitPaneCanvas, emitPaneUse, slotOf } from "./pane_canvas.ts";
 import { agentLearn } from "./wire_learn.ts";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -988,6 +988,8 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
       const realBrowser = typeof p.real_browser === "boolean" ? p.real_browser : undefined;
       const r = await ctl.open({ agentId, url, ...(sessionId ? { sessionId } : {}), ...(viewport ? { viewport } : {}), ...(slot ? { stamp: { in_canvas: slot } } : {}), ...(realBrowser !== undefined ? { real_browser: realBrowser } : {}) } as never);
       if (slot) emitPaneCanvas({ agent_id: agentId, pane_id: r.pane.pane_id, slot, opened: true, app: r.pane.app, url: r.pane.url, ...(r.pane.title ? { title: r.pane.title } : {}) });
+      // R180: the agent works in the pane it opened: the Main canvas follows it (unless it asked for Canvas 2 itself)
+      if (slot !== "second") emitPaneUse({ agent_id: agentId, pane_id: r.pane.pane_id });
       return r;
     }
     case "pane.canvas_show": {
@@ -1003,8 +1005,12 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
       emitPaneCanvas({ agent_id: agentId, pane_id: paneId, slot, opened: false, app: mine.app, url: mine.url, ...(mine.title ? { title: mine.title } : {}) });
       return { pane_id: paneId, canvas: canvasRaw };
     }
-    case "pane.snapshot":
-      return ctl.snapshot(paneStr(p, "pane_id", method)!, agentId, { full: p.full === true });
+    case "pane.snapshot": {
+      const paneId = paneStr(p, "pane_id", method)!;
+      const snap = await ctl.snapshot(paneId, agentId, { full: p.full === true });
+      emitPaneUse({ agent_id: agentId, pane_id: paneId }); // R180: the agent looks at this pane: the canvas shows it (whoever opened it)
+      return snap;
+    }
     case "pane.act": {
       const paneId = paneStr(p, "pane_id", method)!;
       const req = p.request;
@@ -1021,7 +1027,9 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
       // R100a: the vision tool asks any pane for kind "screenshot"; a window Open app started answers from this node's desktop
       if (desktop && isDesktopPaneId(paneId) && (rq as { kind?: unknown }).kind === "screenshot") return desktopShotRpc(desktop, paneId);
       const intent = paneStr(p, "intent", method, false);
-      return ctl.act(paneId, agentId, req as Parameters<PaneController["act"]>[2], { ...(intent ? { intent } : {}), signal });
+      const acted = await ctl.act(paneId, agentId, req as Parameters<PaneController["act"]>[2], { ...(intent ? { intent } : {}), signal });
+      emitPaneUse({ agent_id: agentId, pane_id: paneId }); // R180: the agent acts in this pane: the canvas shows it (whoever opened it)
+      return acted;
     }
     case "pane.op":
       return appOpRpc(ctl, agentId, paneStr(p, "pane_id", method, false), p, signal, method, desktop);

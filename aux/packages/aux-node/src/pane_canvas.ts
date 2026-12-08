@@ -33,6 +33,71 @@ export function emitPaneCanvas(e: PaneCanvasEvent): void {
   }
 }
 
+// ---- R180: one canvas beside the chat shows the pane the agent acts in ----------------------------------------------------------
+// An agent acting on a pane (pane_act / pane_snapshot / pane_open through panes.ts, whoever opened the pane: an owner's attached tab
+// counts), a step starting on its pane (the runner's onPaneUse), or a step on another machine (its chat line's acting_pane, missions.ts)
+// is a "pane use". The main machine's Operation page listener (wire_ui_overlord.ts) puts it on its mission's Main canvas when it is
+// another pane than the agent last used (canvas state agentUsesPane), so the owner's own pick holds until the agent moves. This
+// machine's minion page canvas follows the same rule for this machine's own panes.
+
+export interface PaneUseEvent {
+  pane_id: string;
+  /** the agent that acted (absent when the runner says it) */
+  agent_id?: string;
+  /** the mission of the step (the runner's); filled from the agent through setPaneUseMission when absent */
+  mission_id?: string;
+  /** set only for a pane on ANOTHER machine (a remote step's chat line); absent = this machine's own pane */
+  node_id?: string;
+}
+
+const useSubs = new Set<(e: PaneUseEvent) => void>();
+let missionOfUse: ((agent: string, paneId: string) => string | undefined) | null = null;
+let lastLocalPane = "";
+
+export function onPaneUse(fn: (e: PaneUseEvent) => void): () => void {
+  useSubs.add(fn);
+  return () => void useSubs.delete(fn);
+}
+
+/** The node's mission runner answers which mission an agent's running step belongs to (and remembers the pane for its chat lines). */
+export function setPaneUseMission(fn: ((agent: string, paneId: string) => string | undefined) | null): () => void {
+  missionOfUse = fn;
+  return () => {
+    if (missionOfUse === fn) missionOfUse = null;
+  };
+}
+
+/** The pane an agent on this machine last acted on ("" = none yet): the minion page names it "agent is here". */
+export function agentPaneHere(): string {
+  return lastLocalPane;
+}
+
+export function emitPaneUse(e: PaneUseEvent): void {
+  if (!e.pane_id) return;
+  let mission_id = e.mission_id;
+  if (!mission_id && e.agent_id && missionOfUse) {
+    try {
+      mission_id = missionOfUse(e.agent_id, e.pane_id);
+    } catch { /* a resolver failure must not break the pane call */ }
+  }
+  if (e.node_id === undefined && e.pane_id !== lastLocalPane) {
+    lastLocalPane = e.pane_id;
+    minionCanvas.setMain(`\0${e.pane_id}`);
+  }
+  const ev: PaneUseEvent = { ...e, ...(mission_id ? { mission_id } : {}) };
+  for (const fn of [...useSubs]) {
+    try { fn(ev); } catch { /* a listener must not break the pane call */ }
+  }
+}
+
+/** R180: a remote step's chat line (task.progress) that names its pane, as a pane use of that machine; null when it names none. */
+export function paneUseOfProgress(from: string, payload: Record<string, unknown> | undefined): PaneUseEvent | null {
+  const pane = payload?.["acting_pane"];
+  const mission = payload?.["mission_id"];
+  if (!from || typeof pane !== "string" || !pane || typeof mission !== "string" || !mission) return null;
+  return { node_id: from, mission_id: mission, pane_id: pane.slice(0, 128) };
+}
+
 /** The agent-facing names (main, canvas2) as the Operation page's slots. */
 export function slotOf(v: unknown): CanvasSlotName | null {
   return v === "main" ? "main" : v === "canvas2" ? "second" : null;

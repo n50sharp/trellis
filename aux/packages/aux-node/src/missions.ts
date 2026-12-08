@@ -40,6 +40,7 @@ import { REASON_OFFLINE, degraded } from "../../mission/src/degraded.ts";
 import { createOps } from "../../mission/src/ops/index.ts";
 import { cleanupStore, setCleanupMinion, setCleanupOut } from "./cleanup_hook.ts";
 import { minionCanvas } from "../../mission/src/canvasstate/minion.ts";
+import { emitPaneUse, paneUseOfProgress, setPaneUseMission } from "./pane_canvas.ts";
 import { cleanupBusHandlers, createCleanupMinion, createCleanupRemote, createNodeCleanup, type NodeCleanup, type NodePane } from "../../mission/src/cleanup/index.ts";
 import { loadNotifyConfig, loadTailConfig, loadTrustConfig, parseTomlSubset } from "./config.ts";
 import { wireChangesOverlord } from "./wire_changes_overlord.ts";
@@ -407,6 +408,8 @@ function localMissionRunner(
     // R166: a watch's data older than this many seconds is not live (KHEIRA_STALE_AFTER_S; default 300)
     ...(parseStaleAfterS(process.env["KHEIRA_STALE_AFTER_S"]) !== undefined ? { staleAfterS: parseStaleAfterS(process.env["KHEIRA_STALE_AFTER_S"])! } : {}),
     ...(ctx.onStepStart ? { onStepStart: ctx.onStepStart } : {}),
+    // R180: a step starting on its pane puts that pane on the mission's canvas (main machine) and on this machine's minion page canvas
+    onPaneUse: (e) => emitPaneUse(e),
     // R112d: a plan's once steps run one by one (skill, direct way, agent on the page) with their done-when checked from page structure
     // D109e: the port reads this node's ledger, so a stuck step's extra try gets the mission's recommendation lines
     // R112e: ...and a timed watch step keeps a small picture (a stored frame of the pane) at its start, on each target change and at its end
@@ -492,7 +495,9 @@ function localMissionRunner(
     const entry = activeByTask.get(taskId);
     if (entry && cancelLocalTurn) await cancelLocalTurn(entry.agent, entry.session_id);
   };
-  return { runner, hook, handlers, cancelTask, stop: () => (unhook(), unEnded(), unMode()) };
+  // R180: an agent acting on a pane (pane socket, panes.ts) is matched to its running step's mission here; the run's chat lines then name it
+  const unPaneUse = setPaneUseMission((agent, paneId) => runner.notePaneUse(agent, paneId));
+  return { runner, hook, handlers, cancelTask, stop: () => (unhook(), unEnded(), unMode(), unPaneUse()) };
 }
 
 /**
@@ -1788,6 +1793,9 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     if (d.envelope.kind === "task.progress") {
       const p = d.envelope.payload as Record<string, unknown> | undefined;
       if (p?.["step_try"]) recordStepTry(p);
+      // R180: a step on another machine names the pane its agent acts in: the mission's canvas here follows it
+      const use = paneUseOfProgress(from, p);
+      if (use) emitPaneUse(use);
     }
     if (d.envelope.kind === "task.result" || d.envelope.kind === "task.blocked") {
       const p = d.envelope.payload as Record<string, unknown> | undefined;

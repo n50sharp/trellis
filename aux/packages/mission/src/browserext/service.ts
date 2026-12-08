@@ -121,6 +121,9 @@ export interface ExtPaneView {
   in_canvas: "main" | "second" | "none";
   lease: { state: "agent"; holder: string };
   next_step: number;
+  /** R180: the version and browser the add-on this tab came through said in its hello (the canvas says when it is older than Kheira). */
+  ext_version?: string;
+  ext_browser?: string;
 }
 
 export interface ExtActView {
@@ -429,6 +432,8 @@ export class BrowserExtService {
       in_canvas: this.canvas.main === pid ? "main" : this.canvas.second === pid ? "second" : "none",
       lease: { state: "agent", holder: "agent" },
       next_step: t.step,
+      ...(s.extVersion ? { ext_version: s.extVersion } : {}),
+      ...(s.browser ? { ext_browser: s.browser } : {}),
     };
   }
 
@@ -738,8 +743,11 @@ export class BrowserExtService {
     for (const s of this.sessions.values()) {
       if (!s.ws) continue;
       connected = true;
-      browser = s.browser || browser;
-      ext = s.extVersion || ext;
+      // R180: with two add-ons connected the OLDEST one is named (a current second add-on hid the Ryzen 1.0.14 one)
+      if (s.extVersion && (!ext || versionOlder(s.extVersion, ext))) {
+        ext = s.extVersion;
+        browser = s.browser || browser;
+      } else if (!browser) browser = s.browser || browser;
     }
     return { connected, ...(browser ? { browser } : {}), ...(ext ? { ext_version: ext } : {}), current_ext_version: CURRENT_EXT_VERSION, tabs: this.list() };
   }

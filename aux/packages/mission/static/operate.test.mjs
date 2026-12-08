@@ -1900,7 +1900,8 @@ test("R51: the pickers list a minion's panes under its name; picking one shows a
   const picker = doc.getElementById("pane-picker-main");
   const group = picker.querySelectorAll("optgroup")[0];
   assert.equal(group.label, "effibit01");
-  assert.deepEqual(group.querySelectorAll("option").map((o) => o.textContent), ["Orders console · by mission", "CRM"]);
+  // R180: every entry names its machine (the closed picker shows only the entry, not the group)
+  assert.deepEqual(group.querySelectorAll("option").map((o) => o.textContent), ["Orders console · effibit01 · by mission", "CRM · effibit01"]);
 
   // picking one shows the live view, not the canvas frame; the choice is shared (posted to the canvas state)
   picker.value = "n-eff\0pa";
@@ -1982,7 +1983,7 @@ test("D34: with no pane chosen the overlord shows the most recently active minio
   // nothing was picked: the newest pane (the owner's attached tab) is on screen, named by machine and tab title
   const picker = doc.getElementById("pane-picker-main");
   assert.equal(picker.value, "n-eff\0x-1-ab");
-  assert.match(picker.querySelectorAll("optgroup")[0].querySelectorAll("option").map((o) => o.textContent)[1], /^God's Eye View · extension · \d{2}:\d{2}$/);
+  assert.match(picker.querySelectorAll("optgroup")[0].querySelectorAll("option").map((o) => o.textContent)[1], /^God's Eye View · effibit01 · owner tab · \d{2}:\d{2}$/); // R180: machine + "owner tab"
   assert.equal(doc.getElementById("canvas-shot-main").hidden, false);
   assert.match(doc.getElementById("canvas-shot-main").src, /^data:image\/jpeg;base64,S\d+$/);
   assert.equal(doc.getElementById("canvas-frame-main").hidden, true);

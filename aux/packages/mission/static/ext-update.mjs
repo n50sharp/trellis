@@ -22,6 +22,41 @@ export function extUpdateParts(status) {
   };
 }
 
+/** R180: true when dotted version `v` is older than `current` (a missing or odd version is not compared). */
+export function versionOlder(v, current) {
+  const parse = (x) => (typeof x === "string" ? x.trim().replace(/^v/i, "") : "").split(".").map((n) => Number.parseInt(n, 10));
+  const a = parse(v);
+  const b = parse(current);
+  if (!a.length || !b.length || a.some((n) => !Number.isFinite(n)) || b.some((n) => !Number.isFinite(n))) return false;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) return x < y;
+  }
+  return false;
+}
+
+/**
+ * R180: the plain notice the canvas shows over a tab whose add-on is older than Kheira's (the Ryzen 1.0.14 add-on had no keep-painting
+ * fix, so its tab froze at its start view); "" for a current add-on or a pane that is not an attached tab.
+ */
+export function extOlderNotice(pane, current) {
+  const ext = typeof pane?.ext_version === "string" ? pane.ext_version.trim() : "";
+  const cur = typeof current === "string" ? current.trim() : "";
+  if (!ext || !cur || !versionOlder(ext, cur)) return "";
+  const { name, possessive } = extBrowserLabel(pane.ext_browser);
+  const own = name === "browser" ? "This tab's add-on" : `This tab's ${name} add-on`;
+  return `${own} is ${ext}, Kheira is ${cur}: the picture may stop moving. Open ${possessive} extensions page and press Reload on the Kheira add-on.`;
+}
+
+/** R180: shows or hides the canvas notice for the pane on screen. */
+export function renderExtOlderNotice(noteEl, pane, current) {
+  if (!noteEl) return;
+  const text = pane ? extOlderNotice(pane, current) : "";
+  noteEl.textContent = text;
+  noteEl.hidden = !text;
+}
+
 export function renderExtUpdateBanner(doc, bannerEl, status) {
   if (!bannerEl || !doc) return;
   const parts = extUpdateParts(status);

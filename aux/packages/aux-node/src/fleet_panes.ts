@@ -26,7 +26,8 @@ export function listPaneRows(panes: FleetPanes): string {
     if (!pane_id) return [];
     const app = s(p.app, 2048);
     const row: Record<string, string> = { pane_id, app, url: s(p.url, 2048) || app, title: s(p.title) || app };
-    for (const k of ["source", "agent_id", "opened_by"] as const) if (s(p[k])) row[k] = s(p[k]);
+    // R180: nothing hidden: every pane is listed (hidden headless ones too) with its mission, session and an attached tab's add-on version
+    for (const k of ["source", "agent_id", "opened_by", "mission_id", "mission_name", "session_name", "ext_version", "ext_browser"] as const) if (s(p[k])) row[k] = s(p[k]);
     // D34: how recently the pane came to be, so the overlord can show the freshest one first
     const at = s(p.opened_at, 40) || s(p.active_at, 40);
     if (at) row.active_at = at;
