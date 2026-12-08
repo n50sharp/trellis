@@ -14,6 +14,7 @@ import type { AgentsPort, TurnOutcome, TurnRequest as FleetTurnRequest } from ".
 import type { AgentControlTurns } from "../../mission/src/assist/control.ts";
 import { PLANNER_PROFILE, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import { actionWords, outcomeWords, type MissionAgentPort } from "../../mission/src/runner/index.ts";
+import { STILL_ANSWERING_LINE } from "../../mission/src/assist/turn_queue.ts";
 
 /** The slice of the aux.v1 client the turn runner needs (a JsonRpcPeer in production, a fake in tests). */
 export interface AuxRpc {
@@ -122,6 +123,19 @@ function blocksText(content: unknown): string {
     .join("");
 }
 
+/**
+ * R181: the error of a failed turn keeps the runtime's code (an E_CONFLICT used to become a plain Error, so the page answered
+ * HTTP 500 E_INTERNAL). A turn refused because the session still runs one says so in plain words (the page answers 409).
+ */
+export function turnError(data: Record<string, unknown> | undefined): Error & { code?: string } {
+  const code = typeof data?.code === "string" && data.code ? data.code : undefined;
+  let message = typeof data?.message === "string" && data.message ? data.message : "agent turn failed";
+  if (code === "E_CONFLICT" && /turn already running/i.test(message)) message = STILL_ANSWERING_LINE;
+  const err = new Error(message) as Error & { code?: string };
+  if (code) err.code = code;
+  return err;
+}
+
 /** Connects to the aux socket (unix path or Windows pipe) and subscribes to all agent events. */
 export async function connectAuxRpc(socketPath: string): Promise<AuxRpc> {
   const socket = await new Promise<net.Socket>((resolve, reject) => {
@@ -169,7 +183,7 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
       w.resolve({ stop_reason: stop, text: w.text });
     } else if (ev.type === "error") {
       waiters.delete(turn_id);
-      w.reject(new Error(typeof ev.data?.message === "string" ? ev.data.message : "agent turn failed"));
+      w.reject(turnError(ev.data));
     }
   };
 

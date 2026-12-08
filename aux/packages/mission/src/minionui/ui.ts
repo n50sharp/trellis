@@ -92,6 +92,7 @@ export interface MinionChat {
   steps?(): ChatStep[];
   /** R123: /stop, /steer and /btw. Never waits behind the running turn; the line it returns is already in `history()`. */
   command?(name: "stop" | "steer" | "btw", text: string, by: string): Promise<ChatCommandResult & { msg_id?: string }>;
+  // R181: `ask` of a message sent while the agent still answers waits for its turn (one at a time, in order); it is never refused.
 }
 
 export interface MinionUiDeps {
