@@ -9,7 +9,7 @@
 import { mountCardSize } from "./card-size.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { paneLabel } from "./pane-label.mjs";
-import { isAgentOpenedPane, sameAppPane } from "./canvas-slots.mjs";
+import { isAgentHere, isAgentOpenedPane, sameAppPane } from "./canvas-slots.mjs";
 import { renderExtOlderNotice } from "./ext-update.mjs";
 import { createRestartController } from "./restart.mjs";
 
@@ -276,6 +276,7 @@ export function mountMinionOperate(opts = {}) {
     picker: byId("pane-picker"),
     frame: byId("canvas-frame"),
     extNote: byId("canvas-ext-note"),
+    agentNote: byId("canvas-agent-note"),
     canvasEmpty: byId("canvas-empty"),
     openSlot: byId("open-app-slot"),
     learnSlot: byId("learn-slot-main"),
@@ -285,6 +286,10 @@ export function mountMinionOperate(opts = {}) {
   let nodeId = "local";
   let selected = ""; // pane key; "" = nothing chosen yet
   let chosenNone = false;
+  // R180 part A (Cheng: "Never; your pick stays until you change it"): true while the owner's pick holds; the agent's panes then
+  // never move the canvas by themselves. Picking the agent's own pane (or No pane) follows the agent again.
+  let ownerPick = false;
+  const paneIdOf = (key) => (typeof key === "string" ? key.slice(key.indexOf("\0") + 1) : "");
   let paintedSig = "";
   let machineName = ""; // R180: this machine's name (picker entries)
   let agentPane = ""; // R180: the pane this machine's agent last acted in ("agent is here")
@@ -432,6 +437,13 @@ export function mountMinionOperate(opts = {}) {
     openApp?.setClosable(Boolean(selected) && closable(selected));
     // R180: a tab whose add-on is older than Kheira says so inside the canvas
     renderExtOlderNotice(dom.extNote, selected ? panes.find((p) => paneKey(p) === selected) ?? null : null, extCurrent);
+    // R180 part A: the canvas shows another pane than the one the agent works in: a small plain line says where the agent is
+    const agentAt = agentPane ? panes.find((p) => isAgentHere(p, agentPane)) ?? null : null;
+    if (dom.agentNote) {
+      const away = Boolean(agentAt) && paneIdOf(selected) !== agentAt.pane_id;
+      dom.agentNote.textContent = away ? `The agent is working in ${paneLabel(agentAt, labelOpts)}` : "";
+      dom.agentNote.hidden = !away;
+    }
     const href = embedHref(selected);
     if (dom.frame) {
       if (href && dom.frame.getAttribute("src") !== href) dom.frame.setAttribute("src", href);
@@ -451,6 +463,7 @@ export function mountMinionOperate(opts = {}) {
       const res = await doFetch("/mission/api/minion/canvas", { headers: { Accept: "application/json" } });
       if (!res?.ok) return;
       const data = await res.json();
+      ownerPick = data?.owner_pick === true;
       if (typeof data?.main !== "string" || data.main === lastSharedMain) return;
       lastSharedMain = data.main;
       if (data.main === "") {
@@ -506,7 +519,7 @@ export function mountMinionOperate(opts = {}) {
     }
     for (const p of newAgentPanes) {
       const current = selected ? panes.find((x) => paneKey(x) === selected) ?? null : null;
-      if (!selected || sameAppPane(current, p)) {
+      if (!ownerPick && (!selected || sameAppPane(current, p))) {
         selected = paneKey(p);
         chosenNone = false;
       }
@@ -571,6 +584,7 @@ export function mountMinionOperate(opts = {}) {
   dom.picker?.addEventListener("change", () => {
     selected = dom.picker.value || "";
     chosenNone = !selected;
+    ownerPick = Boolean(selected) && paneIdOf(selected) !== paneIdOf(agentPane);
     shareMain(selected);
     paintCanvas();
     void learnHandle?.refresh?.();

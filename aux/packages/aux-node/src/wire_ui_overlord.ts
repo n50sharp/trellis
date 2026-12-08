@@ -970,12 +970,13 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     disposers.push(onPaneCanvas((e) => {
       const sel = (deps.router as { selection?: { get(): { id: string } | null } } | undefined)?.selection?.get();
       if (!sel?.id) return;
-      // R180 item 6: an agent that names the old second canvas gets the one canvas
-      void resolveSelf().then((node) => state.setSlot(sel.id, "main", `${node || "overlord"}\0${e.pane_id}`)).catch(onError);
+      // R180 item 6: an agent that names the old second canvas gets the one canvas. R180 part A: it is the agent's move, so the
+      // owner's own pick holds (agentUsesPane, not setSlot, which is the owner's pick)
+      void resolveSelf().then((node) => state.agentUsesPane(sel.id, `${node || "overlord"}\0${e.pane_id}`)).catch(onError);
     }));
     // R180: the pane an agent acts in (a step's own pane, an owner's attached tab it works in, a step on another machine) goes on the
-    // Main canvas of the step's mission (Agent Chat's helper: the mission the page shows, or No mission); the owner's own pick holds
-    // until the agent acts on a different pane (state.agentUsesPane).
+    // Main canvas of the step's mission (Agent Chat's helper: the mission the page shows, or No mission). R180 part A: the owner's own
+    // pick holds until the owner changes it; picking the agent's pane makes it follow again (state.agentUsesPane).
     disposers.push(onPaneUse((e) => {
       const sel = (deps.router as { selection?: { get(): { id: string } | null } } | undefined)?.selection?.get();
       const mission = e.mission_id || sel?.id || NO_MISSION_CANVAS_ID;

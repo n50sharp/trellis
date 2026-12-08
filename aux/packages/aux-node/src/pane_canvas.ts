@@ -27,7 +27,8 @@ export function onPaneCanvas(fn: (e: PaneCanvasEvent) => void): () => void {
 
 export function emitPaneCanvas(e: PaneCanvasEvent): void {
   // the minion page has one canvas (Main canvas): an agent's main slot is what it shows (R44 item 4)
-  if (e.slot === "main") minionCanvas.setMain(`${e.node_id ?? ""}\0${e.pane_id}`);
+  // R180 part A: an agent showing a pane is an agent move: it does not override the owner's own pick
+  if (e.slot === "main") minionCanvas.agentUses(`${e.node_id ?? ""}\0${e.pane_id}`);
   for (const fn of [...subs]) {
     try { fn(e); } catch { /* a listener must not break the pane call */ }
   }
@@ -36,9 +37,9 @@ export function emitPaneCanvas(e: PaneCanvasEvent): void {
 // ---- R180: one canvas beside the chat shows the pane the agent acts in ----------------------------------------------------------
 // An agent acting on a pane (pane_act / pane_snapshot / pane_open through panes.ts, whoever opened the pane: an owner's attached tab
 // counts), a step starting on its pane (the runner's onPaneUse), or a step on another machine (its chat line's acting_pane, missions.ts)
-// is a "pane use". The main machine's Operation page listener (wire_ui_overlord.ts) puts it on its mission's Main canvas when it is
-// another pane than the agent last used (canvas state agentUsesPane), so the owner's own pick holds until the agent moves. This
-// machine's minion page canvas follows the same rule for this machine's own panes.
+// is a "pane use". The main machine's Operation page listener (wire_ui_overlord.ts) puts it on its mission's one canvas unless the
+// owner picked a pane (canvas state agentUsesPane, R180 part A: "Never; your pick stays until you change it"; picking the agent's
+// pane resumes following). This machine's minion page canvas follows the same rule for this machine's own panes (minion.ts).
 
 export interface PaneUseEvent {
   pane_id: string;
@@ -80,9 +81,10 @@ export function emitPaneUse(e: PaneUseEvent): void {
       mission_id = missionOfUse(e.agent_id, e.pane_id);
     } catch { /* a resolver failure must not break the pane call */ }
   }
-  if (e.node_id === undefined && e.pane_id !== lastLocalPane) {
+  if (e.node_id === undefined) {
     lastLocalPane = e.pane_id;
-    minionCanvas.setMain(`\0${e.pane_id}`);
+    // R180 part A: followed unless the owner's own pick holds (minion.ts agentUses)
+    minionCanvas.agentUses(`\0${e.pane_id}`);
   }
   const ev: PaneUseEvent = { ...e, ...(mission_id ? { mission_id } : {}) };
   for (const fn of [...useSubs]) {

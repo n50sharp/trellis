@@ -4,6 +4,10 @@
 // Open app (owner_panes) plus the apps any agent opened (agent_panes, read live from the pane controller, so a chat helper's
 // or task agent's pane is in the pickers of every screen). Slot values: undefined = never chosen (the page picks a default),
 // "" = explicitly empty, else the pane key `<node_id>\0<pane_id>`.
+// R180 part A (Cheng 8 Dec, "Never; your pick stays until you change it"): with no owner pick the main slot follows the pane the
+// mission's agent acts in (agentUsesPane). The owner's pick (setSlot / addOwnerPane, owner_pick) then stays until the owner changes
+// it: a new step or the agent moving to another pane does not move the canvas. Picking the agent's own pane, "No pane", closing
+// the picked pane or the clean-up forgetting the slot makes the canvas follow the agent again.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
@@ -41,6 +45,8 @@ export interface CanvasView {
   agent_panes: CanvasPaneRow[];
   /** R180: the pane this mission's agent last acted on (`<node>\0<pane>`): the picker names it "agent is here". */
   agent_pane?: string;
+  /** R180 part A: true while the owner's own pick holds (the agent's panes do not move the canvas). */
+  owner_pick?: true;
   /** R180: the add-on version this Kheira ships; a tab whose add-on is older gets a notice in the canvas. */
   ext_current: string;
 }
@@ -49,6 +55,8 @@ interface MissionRec {
   slots: { main?: string; second?: string };
   owner_panes: CanvasPaneRow[];
   agent_pane?: string;
+  /** R180 part A: the main slot is the owner's pick (set by the owner, not the agent's pane); absent in files of older Kheiras = follow. */
+  owner_pick?: boolean;
 }
 
 export const paneKey = (p: { node_id?: string; pane_id?: string }): string => `${p.node_id ?? ""}\0${p.pane_id ?? ""}`;
@@ -93,8 +101,8 @@ export interface CanvasState {
   view(missionId: string): Promise<CanvasView>;
   setSlot(missionId: string, slot: SlotName, key: string): Promise<void>;
   /**
-   * R180: the mission's agent acted on pane `key`. A pane other than the one it last acted on becomes the Main canvas (true); the same
-   * pane again changes nothing (false), so the owner's own pick holds until the agent moves to a different pane.
+   * R180: the mission's agent acted on pane `key`: it is remembered as the agent's pane and, unless the owner's pick holds
+   * (owner_pick), becomes the main slot. True when the view changed.
    */
   agentUsesPane(missionId: string, key: string): Promise<boolean>;
   addOwnerPane(missionId: string, row: CanvasPaneRow, slot?: SlotName): Promise<void>;
@@ -105,6 +113,12 @@ export interface CanvasState {
   rowRefs(): Array<{ mission_id: string; key: string; node_id: string; pane_id: string; title?: string }>;
   /** R111b: forgets the choice of a slot (it goes back to "never chosen", so the page picks a default again). */
   clearSlot(missionId: string, slot: SlotName): Promise<void>;
+}
+
+/** R180 part A: the owner picked `key` for the main slot: it holds, unless it is the agent's own pane or "No pane" (follow again). */
+function ownerPicks(r: MissionRec, key: string): void {
+  if (key && key !== r.agent_pane) r.owner_pick = true;
+  else delete r.owner_pick;
 }
 
 export function createCanvasState(d: CanvasStateDeps = {}): CanvasState {
@@ -129,21 +143,33 @@ export function createCanvasState(d: CanvasStateDeps = {}): CanvasState {
       const liveKeys = new Set(live.map(paneKey));
       const slots: CanvasView["slots"] = {};
       for (const s of ["main", "second"] as const) if (r.slots[s] !== undefined) slots[s] = r.slots[s];
-      const body = { slots, owner_panes: r.owner_panes, agent_panes, ...(r.agent_pane ? { agent_pane: r.agent_pane } : {}), ext_current: CURRENT_EXT_VERSION };
+      const body = {
+        slots, owner_panes: r.owner_panes, agent_panes, ...(r.agent_pane ? { agent_pane: r.agent_pane } : {}),
+        ...(r.owner_pick === true ? { owner_pick: true as const } : {}), ext_current: CURRENT_EXT_VERSION,
+      };
       const rev = crypto.createHash("sha1").update(JSON.stringify(body)).digest("hex").slice(0, 12);
       return { rev, ...body };
     },
     async setSlot(missionId, slot, key) {
-      rec(missionId).slots[slot] = key;
+      const r = rec(missionId);
+      r.slots[slot] = key;
+      if (slot === "main") ownerPicks(r, key);
       save();
     },
     async agentUsesPane(missionId, key) {
       const r = rec(missionId);
-      if (!key || r.agent_pane === key) return false;
-      r.agent_pane = key;
-      r.slots.main = key;
-      save();
-      return true;
+      if (!key) return false;
+      let changed = false;
+      if (r.agent_pane !== key) {
+        r.agent_pane = key;
+        changed = true;
+      }
+      if (r.owner_pick !== true && r.slots.main !== key) {
+        r.slots.main = key;
+        changed = true;
+      }
+      if (changed) save();
+      return changed;
     },
     async addOwnerPane(missionId, row, slot) {
       const r = rec(missionId);
@@ -151,6 +177,7 @@ export function createCanvasState(d: CanvasStateDeps = {}): CanvasState {
       if (at >= 0) r.owner_panes[at] = row;
       else r.owner_panes.push(row);
       if (slot) r.slots[slot] = paneKey(row);
+      if (slot === "main") ownerPicks(r, paneKey(row));
       save();
     },
     slotRefs() {
@@ -176,11 +203,13 @@ export function createCanvasState(d: CanvasStateDeps = {}): CanvasState {
       const r = recs[missionId];
       if (!r || r.slots[slot] === undefined) return;
       delete r.slots[slot];
+      if (slot === "main") delete r.owner_pick;
       save();
     },
     async removeOwnerPane(missionId, key) {
       const r = rec(missionId);
       r.owner_panes = r.owner_panes.filter((p) => paneKey(p) !== key);
+      if (r.slots.main === key) delete r.owner_pick; // the picked pane is gone: the canvas follows the agent again
       for (const s of ["main", "second"] as const) if (r.slots[s] === key) r.slots[s] = "";
       save();
     },

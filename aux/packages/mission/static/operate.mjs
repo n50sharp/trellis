@@ -24,7 +24,7 @@ import { renderFindings, renderFindingsList } from "./tabs-findings.mjs";
 import { filterPanelPanes } from "./tabs-live.mjs";
 import { paneLabel } from "./pane-label.mjs";
 import { createTabRegistry } from "./tabs.mjs";
-import { isAgentOpenedPane, sameAppPane } from "./canvas-slots.mjs";
+import { isAgentHere, isAgentOpenedPane, sameAppPane } from "./canvas-slots.mjs";
 
 const API_BASE = "/mission/api";
 const MISSION_STORAGE_KEY = "trellis.operate.mission";
@@ -522,6 +522,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     shotNoteMain: getById("canvas-shot-note-main"),
     // R180: the notice inside each canvas when the tab on screen comes through an add-on older than Kheira
     extNoteMain: getById("canvas-ext-note-main"),
+    agentNoteMain: getById("canvas-agent-note-main"),
     openAppSlotMain: getById("open-app-slot-main"),
     learnSlotMain: getById("learn-slot-main"),
     terminalSlot: getById("terminal-slot"),
@@ -547,6 +548,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     // R180: every machine's name (picker entries), the pane the mission's agent acts in, Kheira's add-on version
     machineNames: {},
     agentPaneKey: "",
+    ownerPick: false,
     extCurrent: "",
     serverSlots: {},
     canvasServer: false,
@@ -600,6 +602,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     state.canvasRev = v.rev;
     // R180: the pane the mission's agent acts in ("agent is here") and the add-on version this Kheira ships
     state.agentPaneKey = typeof v.agent_pane === "string" ? v.agent_pane : "";
+    // R180 part A: the owner's pick holds until the owner changes it (no automatic switch while it does)
+    state.ownerPick = v.owner_pick === true;
     if (typeof v.ext_current === "string") state.extCurrent = v.ext_current;
     state.ownerPanes = v.owner_panes.filter((p) => p && p.pane_id && p.node_id);
     state.agentPanes = v.agent_panes.filter((p) => p && p.pane_id && p.node_id);
@@ -711,6 +715,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
     stopCanvasPoll();
     if (state.sampleMode || !doFetch) return;
     const canvasMs = opts.canvasPollMs ?? 12000;
+    // R180 part A (review #5): the canvas follows the agent within ~2 s: while a mission runs the shared state is read every 2 s
+    // (with ?rev=, so an unchanged state is a tiny answer), else every 12 s
+    const canvasLiveMs = opts.canvasLivePollMs ?? 2000;
+    const canvasEvery = () => (canvasLiveMs > 0 && state.missions.some((m) => m?.state === "running") ? Math.min(canvasLiveMs, canvasMs) : canvasMs);
     const minionMs = opts.minionListMs ?? 20000;
     const browserMs = opts.browserStatusMs ?? 60000;
     if (canvasMs > 0) {
@@ -720,6 +728,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
           ? `${canvasStateUrl()}${state.canvasRev ? `?rev=${encodeURIComponent(state.canvasRev)}` : ""}`
           : ""),
         intervalMs: canvasMs,
+        getIntervalMs: canvasEvery,
         fetch: doFetch,
         onData: (v) => {
           if (state.sampleMode || v?.unchanged || !isCanvasView(v)) return;
@@ -1764,6 +1773,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const autoMain = staying("main") || autoKeys[0] || "";
     const defaultMain = keys[0] ?? autoMain;
 
+    // R180 part A: while the owner's pick holds, nothing switches the canvas by itself (not a new step, not the agent moving)
+    if (state.canvasServer && state.ownerPick) autoAgentKey.main = "";
     let mainKey = autoAgentKey.main ||
       (savedMain === "__none__" ? "" : savedMain ? (hasPaneKey(savedMain) ? savedMain : "") : defaultMain);
 
@@ -1784,15 +1795,26 @@ export function mountOperate(rootOrDoc, opts = {}) {
       }
     }
     const findPaneByKey = (k) => (k ? allKnownPanes.find((p) => paneOptionKey(p) === k) ?? null : null);
+    const ownerPickHolds = state.canvasServer && state.ownerPick;
     for (const p of newAgentPanes) {
       const k = paneOptionKey(p);
-      if (!mainKey || sameAppPane(findPaneByKey(mainKey), p)) {
+      if (!ownerPickHolds && (!mainKey || sameAppPane(findPaneByKey(mainKey), p))) {
         mainKey = k;
         autoAgentKey.main = k;
       }
     }
 
+    // R180 part A: the canvas shows the owner's pick, not the agent's pane: a small plain line says where the agent works
+    const agentPane = state.agentPaneKey ? allKnownPanes.find((p) => isAgentHere(p, state.agentPaneKey)) ?? null : null;
+    renderAgentNote(el.agentNoteMain, agentPane && !isAgentHere(findPaneByKey(mainKey), state.agentPaneKey) ? entryText(agentPane) : "");
+
     await applyCanvasChoice("main", el.panePickerMain, el.frameMain, el.emptyMain, mainKey, keep);
+  }
+
+  function renderAgentNote(noteEl, label) {
+    if (!noteEl) return;
+    noteEl.textContent = label ? `The agent is working in ${label}` : "";
+    noteEl.hidden = !label;
   }
 
   function renderMissionPicker() {
@@ -1961,6 +1983,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     state.canvasServer = false;
     state.canvasRev = "";
     state.serverSlots = {};
+    state.ownerPick = false;
     state.agentPanes = [];
     shownKey.main = "";
     loadOwnerPanes();
@@ -2209,6 +2232,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
       autoAgentKey[slot] = "";
       if (state.canvasServer) {
         state.serverSlots = { ...state.serverSlots, [slot]: val };
+        // R180 part A: the owner's pick holds; picking the agent's own pane (or No pane) follows the agent again
+        state.ownerPick = Boolean(val) && val !== state.agentPaneKey;
         void postCanvas({ op: "slot", slot, key: val });
       } else {
         writeStorage(storage, paneStorageKey(state.selectedId, slot), val || "__none__");
