@@ -58,7 +58,7 @@ test("add, replace, remove with § separators; memory_write appended first with 
   }
 });
 
-test("budget: defaults 2200/1375, profile override, refusal shows current and limit, file untouched", async () => {
+test("budget: defaults 6600/4125, profile override, refusal shows current and limit, file untouched", async () => {
   const d = setup();
   try {
     assert.equal(d.notes.limit("memory"), DEFAULT_BUDGETS.memory_chars);
@@ -68,7 +68,7 @@ test("budget: defaults 2200/1375, profile override, refusal shows current and li
   }
   const t = setup({ memory_chars: 40 });
   try {
-    assert.equal(t.notes.limit("user"), 1375, "missing key uses the default");
+    assert.equal(t.notes.limit("user"), 4125, "missing key uses the default");
     await t.call({ action: "add", file: "memory", text: "a".repeat(30) });
     const before = snapshotTree(t.home);
     const events = t.ledger.events.length;
@@ -83,6 +83,23 @@ test("budget: defaults 2200/1375, profile override, refusal shows current and li
   }
 });
 
+test("R182: a stored budget of exactly the old default 2200/1375 is raised; another value is kept", () => {
+  const a = setup({ memory_chars: 2200, user_chars: 1375 });
+  try {
+    assert.equal(a.notes.limit("memory"), 6600);
+    assert.equal(a.notes.limit("user"), 4125);
+  } finally {
+    rmrf(a.home);
+  }
+  const b = setup({ memory_chars: 3000, user_chars: 2000 });
+  try {
+    assert.equal(b.notes.limit("memory"), 3000);
+    assert.equal(b.notes.limit("user"), 2000);
+  } finally {
+    rmrf(b.home);
+  }
+});
+
 test("snapshot is frozen per session: writes show only in the next session", async () => {
   const t = setup();
   try {
@@ -90,7 +107,7 @@ test("snapshot is frozen per session: writes show only in the next session", asy
     const s1 = await t.notes.snapshot("sess-1");
     assert.equal(s1.memory, "First fact.");
     assert.equal(s1.user, "");
-    assert.match(s1.block, /MEMORY\.md, 11\/2200 chars\)\nFirst fact\.$/);
+    assert.match(s1.block, /MEMORY\.md, 11\/6600 chars\)\nFirst fact\.$/);
     assert.ok(Object.isFrozen(s1));
 
     await t.call({ action: "add", file: "memory", text: "Second fact." });

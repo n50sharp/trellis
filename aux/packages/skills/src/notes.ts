@@ -1,6 +1,6 @@
 // Curated prompt memory (card T032 item 3; story E02-S01, docs/spec/01-prd.md): $HOME/notes/MEMORY.md (agent
 // notes) and $HOME/notes/USER.md (owner profile), schema/v1/aux-api.json `transport.agent_files` and profile
-// `notes {memory_chars (default 2200), user_chars (default 1375)}`.
+// `notes {memory_chars (default 6600), user_chars (default 4125)}`.
 //
 // Entries are separated by a line holding only `§` (Hermes format). The `notes` tool enforces the per-file
 // character budget, scans new text for injection (E10-S06, scan.ts; refusal E_POLICY_FORBID), and appends
@@ -18,14 +18,17 @@ import { atomicWrite, charCount, type AppendFn } from "./common.ts";
 
 export type NotesFile = "memory" | "user";
 export const NOTES_FILES: Record<NotesFile, string> = { memory: "MEMORY.md", user: "USER.md" };
-export const DEFAULT_BUDGETS = { memory_chars: 2200, user_chars: 1375 } as const;
+// R182: x3 (was 2200 / 1375).
+export const DEFAULT_BUDGETS = { memory_chars: 6600, user_chars: 4125 } as const;
+/** R182: a stored budget of exactly the old default is raised to the new default; any other value is the owner's. */
+const OLD_BUDGETS = { memory_chars: 2200, user_chars: 1375 } as const;
 export const ENTRY_SEP = "\n§\n";
 
 export interface NotesOptions {
   /** Agent home; notes live in `<home>/notes`. Default os.homedir(). */
   home?: string;
   append: AppendFn;
-  /** Profile `notes`; missing keys use the defaults (2200, 1375). */
+  /** Profile `notes`; missing keys use the defaults (6600, 4125). */
   budgets?: { memory_chars?: number; user_chars?: number };
   now?(): Date;
   scan?(text: string): ScanResult;
@@ -71,7 +74,9 @@ export class Notes {
   limit(file: NotesFile): number {
     const b = this.opts.budgets ?? {};
     const v = file === "memory" ? b.memory_chars : b.user_chars;
-    return typeof v === "number" && v > 0 ? v : file === "memory" ? DEFAULT_BUDGETS.memory_chars : DEFAULT_BUDGETS.user_chars;
+    const key = file === "memory" ? "memory_chars" : "user_chars";
+    if (typeof v === "number" && v > 0) return v === OLD_BUDGETS[key] ? DEFAULT_BUDGETS[key] : v;
+    return DEFAULT_BUDGETS[key];
   }
 
   pathOf(file: NotesFile): string {

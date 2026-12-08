@@ -27,7 +27,8 @@ export interface ResolvedProfile {
 }
 
 export const PROFILE_DEFAULTS = {
-  notes: { memory_chars: 2200, user_chars: 1375 },
+  // R182: x3 (was 2200 / 1375). A stored value that is exactly the old default is raised to the new one on load.
+  notes: { memory_chars: 6600, user_chars: 4125 },
   context: {
     // v0.10.2: 70% of the model's real window, no cap (a profile can still set a lower budget_cap)
     budget_ratio: 0.7,
@@ -71,6 +72,11 @@ export function effectiveToolsets(toolsets: readonly string[] | undefined): stri
   return out;
 }
 
+/** R182: a notes budget stored as exactly the old default is raised to the new default; any other value is the owner's. */
+function raiseOldNotesDefault(v: number, old: number, next: number): number {
+  return v === old ? next : v;
+}
+
 export function resolveProfile(p: AgentProfile): ResolvedProfile {
   const raw = p as AgentProfile & Record<string, unknown>;
   const notes = obj(raw.notes);
@@ -82,8 +88,8 @@ export function resolveProfile(p: AgentProfile): ResolvedProfile {
   return {
     skills: strs(raw.skills),
     notes: {
-      memory_chars: num(notes.memory_chars, D.notes.memory_chars),
-      user_chars: num(notes.user_chars, D.notes.user_chars),
+      memory_chars: raiseOldNotesDefault(num(notes.memory_chars, D.notes.memory_chars), 2200, D.notes.memory_chars),
+      user_chars: raiseOldNotesDefault(num(notes.user_chars, D.notes.user_chars), 1375, D.notes.user_chars),
     },
     context: {
       budget_ratio: num(ctx.budget_ratio, D.context.budget_ratio),
