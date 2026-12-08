@@ -85,13 +85,14 @@ test("two screens share the slots; pane_open with canvas lands in the slot and s
     assert.equal((await b.get()).slots.main, key);
     assert.deepEqual((await b.get()).owner_panes.map((p: any) => p.pane_id), ["px"]);
 
-    // an agent opens an app straight into Canvas 2 (pane_open canvas)
+    // an agent opens an app naming the old Canvas 2 (pane_open canvas): there is one canvas now, so it lands in Main
     const opened = await rpc(sock, "pane.open", { agent_id: "helper", url: "https://ngom-virtualbox.example.ts.net:51763/#/", canvas: "canvas2" });
     assert.equal(opened.result.pane.pane_id, "p1");
     assert.deepEqual(opens[0].stamp, { in_canvas: "second" });
     await settle();
     const [va, vb] = [await a.get(), await b.get()];
-    assert.equal(va.slots.second, "ov.example.test\0p1");
+    assert.equal(va.slots.main, "ov.example.test\0p1");
+    assert.equal(va.slots.second, undefined, "R180 item 6: no second slot in any view");
     assert.deepEqual(va, vb, "both screens see the same state");
     assert.deepEqual(vb.agent_panes.map((p: any) => [p.node_id, p.pane_id, p.agent_id]), [["ov.example.test", "p1", "helper"]], "the agent's app is in the pickers");
     assert.equal((await a.get(va.rev)).unchanged, true, "an unchanged rev answers short");
@@ -110,7 +111,8 @@ test("two screens share the slots; pane_open with canvas lands in the slot and s
     await a.post({ op: "remove_pane", key });
     assert.equal((await b.get()).owner_panes.length, 0);
     const saved = JSON.parse(fs.readFileSync(path.join(dir, "canvas-state.json"), "utf8"));
-    assert.equal(saved.mis1.slots.second, "ov.example.test\0p1");
+    assert.equal(saved.mis1.slots.main, "ov.example.test\0p1");
+    assert.equal(saved.mis1.slots.second, undefined);
     assert.equal((await fetch(url, { headers: {} })).status, 401);
   } finally {
     await new Promise<void>((r) => server.close(() => r()));

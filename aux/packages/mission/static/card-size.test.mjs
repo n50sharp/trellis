@@ -71,7 +71,7 @@ test("R43: operate.html and operate.css wire card-size slots, 16:9 scroll, and e
   const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
   assert.match(html, /id="operate-minimized-strip"/);
   assert.match(html, /id="card-size-slot-main"/);
-  assert.match(html, /id="card-size-slot-second"/);
+  assert.doesNotMatch(html, /id="card-size-slot-second"/, "R180 item 6: the Operation page has one canvas");
   assert.doesNotMatch(html, /id="card-size-slot-assist"/);
   assert.match(css, /\.canvas-view\s*\{[^}]*overflow:\s*auto/s);
   assert.match(css, /\.canvas-view iframe\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9/s);

@@ -520,19 +520,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
     emptyMain: getById("canvas-empty-main"),
     shotMain: getById("canvas-shot-main"),
     shotNoteMain: getById("canvas-shot-note-main"),
-    shotSecond: getById("canvas-shot-second"),
-    shotNoteSecond: getById("canvas-shot-note-second"),
     // R180: the notice inside each canvas when the tab on screen comes through an add-on older than Kheira
     extNoteMain: getById("canvas-ext-note-main"),
-    extNoteSecond: getById("canvas-ext-note-second"),
-    canvasSecond: getById("canvas-second"),
-    panePickerSecond: getById("pane-picker-second"),
     openAppSlotMain: getById("open-app-slot-main"),
-    openAppSlotSecond: getById("open-app-slot-second"),
     learnSlotMain: getById("learn-slot-main"),
-    learnSlotSecond: getById("learn-slot-second"),
-    frameSecond: getById("canvas-frame-second"),
-    emptySecond: getById("canvas-empty-second"),
     terminalSlot: getById("terminal-slot"),
     kanban: getById("kanban"),
     opsTabs: getById("ops-tabs"),
@@ -579,9 +570,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
     resetting: false,
   };
 
-  const probeSeq = { main: 0, second: 0 };
-  const openAppHandles = { main: null, second: null };
-  const learnHandles = { main: null, second: null };
+  // R180 item 6 (Cheng 8 Dec): the page has ONE canvas ("main"); its picker lists every pane, so any pane is shown by choosing it
+  const probeSeq = { main: 0 };
+  const openAppHandles = { main: null };
+  const learnHandles = { main: null };
   const ownerPanesKey = (missionId) => `trellis.operate.openapps.${missionId || "none"}`;
   function loadOwnerPanes() {
     try {
@@ -596,12 +588,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
   // R138c: with "No mission" the shared canvas state lives under the no-mission id (_none), like Open app; every screen on No mission shares it
   const canvasStateUrl = () => `${apiBase}/missions/${encodeURIComponent(state.selectedId || NO_MISSION_APP_ID)}/canvas-state`;
-  const shownKey = { main: "", second: "" };
+  const shownKey = { main: "" };
   let agentMissionId = "";
   let seededAgentPanes = false;
   const seenAgentKeys = new Set();
-  const autoAgentKey = { main: "", second: "" };
-  let lastServerSlots = { main: undefined, second: undefined };
+  const autoAgentKey = { main: "" };
+  let lastServerSlots = { main: undefined };
   const askedPaneLists = new Set();
   function applyCanvasView(v) {
     state.canvasServer = true;
@@ -611,7 +603,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (typeof v.ext_current === "string") state.extCurrent = v.ext_current;
     state.ownerPanes = v.owner_panes.filter((p) => p && p.pane_id && p.node_id);
     state.agentPanes = v.agent_panes.filter((p) => p && p.pane_id && p.node_id);
-    state.serverSlots = v.slots && typeof v.slots === "object" ? v.slots : {};
+    // R180 item 6: only the one canvas's slot is read; a second slot saved by an older Kheira is ignored
+    state.serverSlots = v.slots && typeof v.slots === "object" && v.slots.main !== undefined ? { main: v.slots.main } : {};
   }
   const isCanvasView = (v) => Boolean(v) && typeof v.rev === "string" && Array.isArray(v.owner_panes) && Array.isArray(v.agent_panes);
   /** Reads the shared canvas state; true when it changed (the pickers need a redraw). */
@@ -646,7 +639,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
   // every screen on this mission follows the shared canvas state: a short poll (R44)
   // ---- R51: watch what a minion's agents see (read-only picture of a pane, about every 1.5 s while on screen) ----
-  const slotVisible = (slot) => doc.visibilityState !== "hidden" && (slot !== "second" || !el.canvasSecond?.hidden) && !(cardSizeHandle?.getState?.().minimized ?? []).includes(slot);
+  const slotVisible = (slot) => doc.visibilityState !== "hidden" && !(cardSizeHandle?.getState?.().minimized ?? []).includes(slot);
   const shotEvery = opts.shotSetInterval ?? (typeof setInterval === "function" ? setInterval : null);
   const shotStop = opts.shotClearInterval ?? (typeof clearInterval === "function" ? clearInterval : null);
   const fetchShot = async (node, pane) => {
@@ -655,7 +648,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     return v.image;
   };
   const shotViews = {};
-  for (const [slot, img, note] of [["main", el.shotMain, el.shotNoteMain], ["second", el.shotSecond, el.shotNoteSecond]]) {
+  for (const [slot, img, note] of [["main", el.shotMain, el.shotNoteMain]]) {
     if (!img || !doFetch) continue;
     shotViews[slot] = createShotView({
       img, note, fetchFrame: fetchShot, every: shotEvery, stopEvery: shotStop, visible: () => slotVisible(slot),
@@ -793,7 +786,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
     cards: {
       main: { panel: getById("canvas-main"), slot: getById("card-size-slot-main") },
       terminal: { panel: getById("terminal-panel") },
-      second: { panel: getById("canvas-second"), slot: getById("card-size-slot-second") },
     },
   });
   let drawerTabs = null;
@@ -830,7 +822,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   function getCanvasContext() {
     return {
       main_canvas: canvasPaneSnapshot(el.panePickerMain),
-      second_canvas: canvasPaneSnapshot(el.panePickerSecond),
+      second_canvas: null, // R180 item 6: there is no second canvas (the field stays for the chat's context shape)
     };
   }
 
@@ -1507,11 +1499,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
     emptyEl.hidden = false;
   }
 
-  /** The panes both canvases show right now, for Agent Chat: {node, pane_id, app?, url?} (card t_9ecd4077). */
+  /** The pane the canvas shows right now, for Agent Chat: [{node, pane_id, app?}] (card t_9ecd4077; one canvas since R180 item 6). */
   function canvasPanes() {
     const seen = new Set();
     const out = [];
-    for (const picker of [el.panePickerMain, el.panePickerSecond]) {
+    for (const picker of [el.panePickerMain]) {
       const key = picker?.value || "";
       if (!key || seen.has(key)) continue;
       seen.add(key);
@@ -1527,7 +1519,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   async function applyCanvasChoice(slot, picker, frame, emptyEl, key, keep = false) {
     if (picker) picker.value = key;
     // R180: a tab whose add-on is older than Kheira says so inside the canvas (its picture may stop moving)
-    renderExtOlderNotice(slot === "second" ? el.extNoteSecond : el.extNoteMain, key ? findPaneByKey(key) : null, state.extCurrent);
+    renderExtOlderNotice(el.extNoteMain, key ? findPaneByKey(key) : null, state.extCurrent);
     openAppHandles[slot]?.setClosable(Boolean(key));
     if (!frame || !emptyEl) return;
     // a poll that changed nothing for this slot must not reload its app
@@ -1600,7 +1592,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     state.panes = state.panes.filter((p) => paneOptionKey(p) !== key);
     state.agentPanes = state.agentPanes.filter((p) => paneOptionKey(p) !== key);
     state.minionPanes = state.minionPanes.filter((p) => paneOptionKey(p) !== key);
-    for (const sl of ["main", "second"]) {
+    for (const sl of ["main"]) {
       if (state.serverSlots[sl] === key) {
         if (!(await postCanvas({ op: "slot", slot: sl, key: "" }))) {
           writeStorage(storage, paneStorageKey(state.selectedId, sl), "__none__");
@@ -1728,7 +1720,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
     };
 
     populate(el.panePickerMain);
-    populate(el.panePickerSecond);
 
     const allKnownPanes = [...livePanes, ...[...minionGroups.values()].flat()];
     renderStalePanes(allKnownPanes, labelOpts);
@@ -1738,10 +1729,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
       seededAgentPanes = false;
       seenAgentKeys.clear();
       autoAgentKey.main = "";
-      autoAgentKey.second = "";
-      lastServerSlots = { main: undefined, second: undefined };
+      lastServerSlots = { main: undefined };
     }
-    for (const sl of ["main", "second"]) {
+    for (const sl of ["main"]) {
       if (state.serverSlots[sl] !== lastServerSlots[sl]) {
         lastServerSlots[sl] = state.serverSlots[sl];
         autoAgentKey[sl] = "";
@@ -1752,12 +1742,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const minionKeys = [...minionGroups.values()].flat().map(paneOptionKey);
     const hasPaneKey = (k) => Boolean(k) && (keys.includes(k) || minionKeys.includes(k));
     if (autoAgentKey.main && !hasPaneKey(autoAgentKey.main)) autoAgentKey.main = "";
-    if (autoAgentKey.second && !hasPaneKey(autoAgentKey.second)) autoAgentKey.second = "";
 
     // R44: the slots come from the main machine; the browser's own memory is only the fallback when it cannot be read
     const fromServer = (slot) => (state.serverSlots[slot] === undefined ? null : state.serverSlots[slot] === "" ? "__none__" : state.serverSlots[slot]);
     const savedMain = state.canvasServer ? fromServer("main") : readStorage(storage, paneStorageKey(state.selectedId, "main"));
-    const savedSecond = state.canvasServer ? fromServer("second") : readStorage(storage, paneStorageKey(state.selectedId, "second"));
     // R180: the main machine moved the canvas to a pane of another machine the page has not listed yet: read that machine's panes now
     // (not on the next slow list poll), so the canvas shows the agent's pane at once
     if (savedMain && savedMain !== "__none__" && !hasPaneKey(savedMain) && !askedPaneLists.has(savedMain)) {
@@ -1775,15 +1763,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const staying = (slot) => (autoKeys.includes(shownKey[slot]) ? shownKey[slot] : "");
     const autoMain = staying("main") || autoKeys[0] || "";
     const defaultMain = keys[0] ?? autoMain;
-    const autoSecond = staying("second") || autoKeys.find((k) => k !== defaultMain) || "";
-    const defaultSecond = keys.length > 1 ? keys[1] : autoSecond;
 
     let mainKey = autoAgentKey.main ||
       (savedMain === "__none__" ? "" : savedMain ? (hasPaneKey(savedMain) ? savedMain : "") : defaultMain);
-    let secondKey = autoAgentKey.second ||
-      (savedSecond === "__none__" ? "" : savedSecond ? (hasPaneKey(savedSecond) ? savedSecond : "") : defaultSecond);
 
-    // D78: any pane an agent opens (source mission_task or agent) is put on the canvas when it is empty or shows the same app.
+    // D78: any pane an agent opens (source mission_task or agent) is put on the canvas when it is empty or shows the same app;
+    // otherwise it is listed in the picker (R180 item 6: no second canvas to spill into; the server moves the canvas to the pane the agent acts in).
     const allAgentPanes = allKnownPanes.filter((p) => isAgentOpenedPane(p, state.agentPaneKey));
     const newAgentPanes = [];
     if (!seededAgentPanes) {
@@ -1804,16 +1789,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
       if (!mainKey || sameAppPane(findPaneByKey(mainKey), p)) {
         mainKey = k;
         autoAgentKey.main = k;
-      } else if (!secondKey || sameAppPane(findPaneByKey(secondKey), p)) {
-        secondKey = k;
-        autoAgentKey.second = k;
       }
     }
 
-    await Promise.all([
-      applyCanvasChoice("main", el.panePickerMain, el.frameMain, el.emptyMain, mainKey, keep),
-      applyCanvasChoice("second", el.panePickerSecond, el.frameSecond, el.emptySecond, secondKey, keep),
-    ]);
+    await applyCanvasChoice("main", el.panePickerMain, el.frameMain, el.emptyMain, mainKey, keep);
   }
 
   function renderMissionPicker() {
@@ -1984,7 +1963,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
     state.serverSlots = {};
     state.agentPanes = [];
     shownKey.main = "";
-    shownKey.second = "";
     loadOwnerPanes();
     // The owner's choice reaches the node (attached browser tabs join it); also posted for the restored selection on first load.
     if (!state.sampleMode && doFetch) {
@@ -2125,7 +2103,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       });
       if (!state.canvasServer) saveOwnerPanes();
     }
-    const slot = pane.canvas === "second" ? "second" : "main";
+    const slot = "main"; // R180 item 6: one canvas
     const row = state.ownerPanes.find((p) => paneOptionKey(p) === key);
     if (!(await postCanvas({ op: "add_pane", pane: row, slot }))) writeStorage(storage, paneStorageKey(state.selectedId, slot), key);
     await renderPanePickers();
@@ -2139,14 +2117,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (at >= 0) state.ownerPanes[at] = row;
     else state.ownerPanes.push(row);
     if (!state.canvasServer) saveOwnerPanes();
-    const slot = pane.canvas === "second" ? "second" : "main";
+    const slot = "main"; // R180 item 6: one canvas
     if (!(await postCanvas({ op: "add_pane", pane: row, slot }))) writeStorage(storage, paneStorageKey(state.selectedId, slot), key);
     await renderPanePickers();
   }
 
   /** "Try again" on a failed pane: close it on the machine, then open the same address once more. */
-  async function retryFailedApp(slot) {
-    const picker = slot === "second" ? el.panePickerSecond : el.panePickerMain;
+  async function retryFailedApp(slot = "main") {
+    const picker = el.panePickerMain;
     const pane = state.ownerPanes.find((p) => paneOptionKey(p) === (picker?.value || ""));
     if (!pane?.nav_error) return false;
     await onAppClose(slot);
@@ -2157,7 +2135,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   /** "Close app" on a canvas showing an owner-opened pane: ask the machine to close it, drop it from both pickers. */
   // machine=false: the app is already gone (the canvas said "This app was closed"), so the machine is not asked again.
   async function onAppClose(slot, { machine = true } = {}) {
-    const picker = slot === "second" ? el.panePickerSecond : el.panePickerMain;
+    const picker = el.panePickerMain;
     const key = picker?.value || "";
     const owned = state.ownerPanes.some((p) => paneOptionKey(p) === key);
     // D19: Close app works on whatever the canvas shows (an owner app, an agent's app, an attached browser tab)
@@ -2183,15 +2161,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
     } else if (!shared) {
       state.ownerPanes = state.ownerPanes.filter((p) => paneOptionKey(p) !== key);
       saveOwnerPanes();
-      for (const sl of ["main", "second"]) {
-        const sp = sl === "second" ? el.panePickerSecond : el.panePickerMain;
-        if ((sp?.value || "") === key) writeStorage(storage, paneStorageKey(state.selectedId, sl), "__none__");
-      }
+      if ((el.panePickerMain?.value || "") === key) writeStorage(storage, paneStorageKey(state.selectedId, "main"), "__none__");
     }
     await renderPanePickers();
   }
 
-  for (const [slot, slotEl] of [["main", el.openAppSlotMain], ["second", el.openAppSlotSecond]]) {
+  for (const [slot, slotEl] of [["main", el.openAppSlotMain]]) {
     if (!slotEl) continue;
     openAppHandles[slot] = mountOpenApp(doc, slotEl, {
       canvas: slot,
@@ -2206,7 +2181,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
 
   // R72 "Watch me": learn by watching, shown in Apprentice mode only (the control hides itself in the other modes).
-  for (const [slot, slotEl, frame] of [["main", el.learnSlotMain, el.frameMain], ["second", el.learnSlotSecond, el.frameSecond]]) {
+  for (const [slot, slotEl, frame] of [["main", el.learnSlotMain, el.frameMain]]) {
     if (!slotEl || state.sampleMode) continue;
     learnHandles[slot] = mountLearn(doc, slotEl, {
       apiBase,
@@ -2245,7 +2220,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
 
   wirePaneControl("main", el.panePickerMain, el.frameMain, el.emptyMain);
-  wirePaneControl("second", el.panePickerSecond, el.frameSecond, el.emptySecond);
 
   el.drawerToggleBtn?.addEventListener("click", () => setDrawerOpen(!state.drawerOpen));
   el.menuDrawerBtn?.addEventListener("click", () => {
@@ -2424,26 +2398,20 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (ev?.data?.type === "trellis-canvas-height") {
       const h = Number(ev.data.height);
       if (!Number.isFinite(h) || h <= 0) return;
-      const target =
-        el.frameSecond && ev.source && ev.source === el.frameSecond.contentWindow
-          ? el.frameSecond
-          : el.frameMain && (!ev.source || ev.source === el.frameMain.contentWindow)
-            ? el.frameMain
-            : null;
+      const target = el.frameMain && (!ev.source || ev.source === el.frameMain.contentWindow) ? el.frameMain : null;
       if (target?.style) target.style.height = `${Math.ceil(h)}px`;
       return;
     }
     if (ev?.data?.type === "trellis-canvas-closed") {
       // D66: the canvas stream said this app was closed: stop showing it (the slot must not keep pointing at a closed pane).
-      const slot = el.frameSecond && ev.source && ev.source === el.frameSecond.contentWindow ? "second" : "main";
-      const picker = slot === "second" ? el.panePickerSecond : el.panePickerMain;
+      const slot = "main";
+      const picker = el.panePickerMain;
       const named = ev.data.node_id && ev.data.pane_id ? `${ev.data.node_id}\0${ev.data.pane_id}` : "";
       if (picker?.value && (!named || picker.value === named)) void onAppClose(slot, { machine: false });
       return;
     }
     if (ev?.data?.type !== "trellis-canvas-retry") return;
-    const slot = el.frameSecond && ev.source && ev.source === el.frameSecond.contentWindow ? "second" : "main";
-    void retryFailedApp(slot);
+    void retryFailedApp("main");
   };
   win?.addEventListener?.("message", onMessage);
 
@@ -2472,7 +2440,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     // D66: how many never-ending requests this page holds (page stream + one per canvas on screen)
     connectionBudget() {
       const minimized = cardSizeHandle?.getState?.().minimized ?? [];
-      const canvases = [["main", el.frameMain], ["second", el.frameSecond]].map(([slot, frame]) => ({
+      const canvases = [["main", el.frameMain]].map(([slot, frame]) => ({
         visible: !minimized.includes(slot),
         held: Boolean(frame) && !frame.hidden && Boolean(frame.getAttribute?.("src") || frame.src),
       }));
@@ -2495,9 +2463,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       pageLoader.destroy();
       setBrowserDialogOpen(false);
       openAppHandles.main?.close();
-      openAppHandles.second?.close();
       learnHandles.main?.destroy();
-      learnHandles.second?.destroy();
       stopCanvasPoll();
       pageFeed.destroy();
       doc.removeEventListener?.("visibilitychange", onVisibility);

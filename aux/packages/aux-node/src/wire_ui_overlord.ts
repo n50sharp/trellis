@@ -20,7 +20,7 @@ import { ChatWork, fileWorkStore, type QuickPort, type QuickSettings, type WorkJ
 import { createFastDecider, createFastSettingsReader, FAST_SETTINGS_FILE, FAST_TODAY_FILE, readFastToday } from "../../agent-runtime/src/fast.ts";
 import { handleFast, type FastSettingsView } from "../../mission/src/fast/api.ts";
 import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
-import { createCanvasState, dedupePanesById, handleCanvasState, type CanvasPaneRow } from "../../mission/src/canvasstate/index.ts";
+import { createCanvasState, dedupePanesById, handleCanvasState, type CanvasPaneRow, type CanvasState } from "../../mission/src/canvasstate/index.ts";
 import { onPaneCanvas, onPaneUse } from "./pane_canvas.ts";
 import { NO_MISSION_ID as NO_MISSION_CANVAS_ID } from "../../mission/src/openapp/service.ts";
 import { createOpenApp, createOpenAppMinion, createPermitStore, handleOpenApp, validateAppUrl, type MinionAnswer } from "../../mission/src/openapp/index.ts";
@@ -172,6 +172,32 @@ function decodeBlob(r: unknown): string {
   if (typeof o.text === "string") return o.text;
   if (typeof o.data === "string") return o.encoding === "utf8" ? o.data : Buffer.from(o.data, "base64").toString("utf8");
   return "";
+}
+
+/**
+ * R180 item 6 (Cheng 8 Dec, "Remove the second canvas"): the Operation page has ONE canvas. A second slot that an older Kheira saved in
+ * canvas-state.json is left out of every view (it loads without error and is simply not shown); setting the second slot over the API
+ * answers 400 (the shared state code still knows the old slot, so the clean-up finder can clear a stale one).
+ */
+export function oneCanvasState(inner: CanvasState): CanvasState {
+  const noSecond = (): never => {
+    throw Object.assign(new Error("there is one canvas: slot must be main"), { status: 400, code: "E_BAD_REQUEST" });
+  };
+  return {
+    ...inner,
+    async view(missionId) {
+      const v = await inner.view(missionId);
+      return { ...v, slots: v.slots.main === undefined ? {} : { main: v.slots.main } };
+    },
+    async setSlot(missionId, slot, key) {
+      if (slot !== "main") noSecond();
+      return inner.setSlot(missionId, slot, key);
+    },
+    async addOwnerPane(missionId, row, slot) {
+      if (slot !== undefined && slot !== "main") noSecond();
+      return inner.addOwnerPane(missionId, row, slot);
+    },
+  };
 }
 
 export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
@@ -912,7 +938,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       selfNode = typeof hello?.node_id === "string" ? hello.node_id : "";
       return selfNode;
     };
-    const state = createCanvasState({
+    const state = oneCanvasState(createCanvasState({
       ...(deps.stateDir ? { file: path.join(deps.stateDir, "canvas-state.json") } : {}),
       livePanes: async (): Promise<CanvasPaneRow[]> => {
         const ctl = localPanes() as unknown as { list?: () => Array<Record<string, unknown>> } | null | undefined;
@@ -940,11 +966,12 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
           } as CanvasPaneRow];
         }));
       },
-    });
+    }));
     disposers.push(onPaneCanvas((e) => {
       const sel = (deps.router as { selection?: { get(): { id: string } | null } } | undefined)?.selection?.get();
       if (!sel?.id) return;
-      void resolveSelf().then((node) => state.setSlot(sel.id, e.slot, `${node || "overlord"}\0${e.pane_id}`)).catch(onError);
+      // R180 item 6: an agent that names the old second canvas gets the one canvas
+      void resolveSelf().then((node) => state.setSlot(sel.id, "main", `${node || "overlord"}\0${e.pane_id}`)).catch(onError);
     }));
     // R180: the pane an agent acts in (a step's own pane, an owner's attached tab it works in, a step on another machine) goes on the
     // Main canvas of the step's mission (Agent Chat's helper: the mission the page shows, or No mission); the owner's own pick holds

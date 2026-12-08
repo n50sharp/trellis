@@ -391,7 +391,8 @@ select:focus-visible {
   min-width: 0;
 }
 
-/* the bottom wrapper only groups Terminal + Canvas 2 for the min/max code; its panels are cells of .operate-left */
+/* the bottom wrapper only groups the Terminal for the min/max code; its panel is a cell of .operate-left.
+   R180 item 6 (Cheng 8 Dec): one canvas only, so the Terminal takes the whole bottom row */
 .operate-bottom {
   display: contents;
 }
@@ -402,21 +403,8 @@ select:focus-visible {
 }
 
 .operate-bottom > #terminal-panel {
-  grid-column: 1 / 2;
-  grid-row: var(--row-bottom);
-}
-
-.operate-bottom > #canvas-second {
-  grid-column: 2 / 3;
-  grid-row: var(--row-bottom);
-}
-
-/* ids carry the cell placement above, so the single-panel / maximized spans are id-level too */
-.operate-bottom.single-visible > #terminal-panel,
-.operate-bottom.single-visible > #canvas-second,
-.operate-left.has-maximized .operate-bottom > #terminal-panel,
-.operate-left.has-maximized .operate-bottom > #canvas-second {
   grid-column: 1 / -1;
+  grid-row: var(--row-bottom);
 }
 
 #assist-panel {
@@ -476,36 +464,6 @@ select:focus-visible {
 .canvas-controls select {
   max-width: 240px;
   min-width: 140px;
-}
-
-/* D35: Canvas 2 header stays on one line at 1440px (shrink/ellipsis title, compact buttons) */
-#canvas-second .panel-header {
-  padding: 10px 14px;
-  gap: 8px;
-}
-
-#canvas-second .panel-header h2 {
-  font-size: 15px;
-}
-
-#canvas-second .canvas-controls select {
-  min-width: 72px;
-  flex: 1 1 90px;
-  max-width: 150px;
-}
-
-#canvas-second .canvas-controls .btn {
-  height: 28px;
-  padding: 0 10px;
-  font-size: 12px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-#canvas-second .card-size-btn {
-  min-width: 24px;
-  min-height: 24px;
-  padding: 3px 5px;
 }
 
 .canvas-view {
@@ -742,20 +700,17 @@ select:focus-visible {
     padding-left: 8px;
     padding-right: 8px;
   }
-  .panel-header,
-  #canvas-second .panel-header {
+  .panel-header {
     flex-wrap: wrap;
     padding: 10px 14px;
     gap: 8px;
   }
-  .canvas-controls,
-  #canvas-second .canvas-controls {
+  .canvas-controls {
     flex-wrap: wrap;
     justify-content: flex-start;
     flex: 1 1 100%;
   }
-  .canvas-controls select,
-  #canvas-second .canvas-controls select {
+  .canvas-controls select {
     min-width: 0;
     flex: 1 1 120px;
     max-width: 100%;
@@ -1139,7 +1094,7 @@ select:focus-visible {
 .browser-status { margin: 0.25rem 0; }
 .browser-tabs { margin: 0 0 0.5rem 1.1rem; padding: 0; max-height: 8rem; overflow: auto; }
 
-/* R43: Maximize / minimize for Main Canvas, Terminal, and Canvas 2 (Agent Chat stays fixed) */
+/* R43: Maximize / minimize for Main Canvas and Terminal (Agent Chat stays fixed) */
 .card-size-actions {
   display: inline-flex;
   align-items: center;

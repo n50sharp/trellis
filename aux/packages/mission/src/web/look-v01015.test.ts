@@ -67,11 +67,12 @@ test("D35: dark themed scrollbars (scrollbar-color + ::-webkit-scrollbar) on ove
   }
 });
 
-test("D35: Canvas 2 header stays on one line, Terminal placeholder is not clipped, and Context used sits inside the chat card", () => {
+test("D35: the canvas header stays on one line, Terminal placeholder is not clipped, and Context used sits inside the chat card", () => {
   const operate = read("mission/static/operate.css");
   assert.match(operate, /\.panel-header\s*\{[^}]*flex-wrap:\s*nowrap/s);
   assert.match(operate, /\.panel-header\s+h2[^}]*text-overflow:\s*ellipsis/s);
-  assert.match(operate, /#canvas-second\b/);
+  assert.match(operate, /#canvas-main\b/);
+  assert.doesNotMatch(operate, /#canvas-second\b/);
   assert.match(operate, /#assist-panel\s*>\s*\.assist-slot\b/);
   assert.match(operate, /#assist-panel\s*>\s*\.context-meter\b/);
 

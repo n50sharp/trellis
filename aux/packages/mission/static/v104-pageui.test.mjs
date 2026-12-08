@@ -117,15 +117,10 @@ function makeOverlordDoc() {
   add("select", "mission-picker");
   add("span", "mission-state");
   add("select", "pane-picker-main");
-  add("select", "pane-picker-second");
   add("iframe", "canvas-frame-main");
-  add("iframe", "canvas-frame-second");
   add("div", "canvas-empty-main");
-  add("div", "canvas-empty-second");
   add("div", "open-app-slot-main");
-  add("div", "open-app-slot-second");
   add("div", "learn-slot-main");
-  add("div", "learn-slot-second");
   add("div", "kanban");
   add("div", "terminal");
   add("div", "assist-slot");
@@ -374,9 +369,7 @@ test("D91: a done mission card whose pane is gone adds no picker entry", async (
   await page.ready;
 
   const mainOpts = [...doc.getElementById("pane-picker-main").querySelectorAll("option")].map((o) => o.value);
-  const secondOpts = [...doc.getElementById("pane-picker-second").querySelectorAll("option")].map((o) => o.value);
   assert.deepEqual(mainOpts, [""], "dead board pane is not in Main Canvas picker");
-  assert.deepEqual(secondOpts, [""], "dead board pane is not in Second Canvas picker");
   page.close();
 });
 

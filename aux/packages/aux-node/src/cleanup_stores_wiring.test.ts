@@ -113,20 +113,24 @@ async function boot(opts: { chatTurnLimitMs?: number; hangTurn?: boolean } = {})
   return { dir, sock, missions, panes, closed, chatApprovals, sessions, ended, items, logLines, slotsOf, stop };
 }
 
-test("a) a canvas slot on a gone window is found and cleared; a slot of a live window stays", async () => {
+test("a) the canvas slot on a gone window is found and cleared; a slot of a live window stays; a second slot is refused", async () => {
   const t = await boot();
   try {
     const set = (m: string, slot: string, pane: string) => req(t.sock, "POST", `/mission/api/missions/${m}/canvas-state`, { op: "slot", slot, key: `a\0${pane}` });
     assert.equal((await set("m1", "main", "p-gone")).status, 200);
-    assert.equal((await set("m1", "second", "p-live")).status, 200);
+    assert.equal((await set("m1", "second", "p-live")).status, 400, "R180 item 6: there is one canvas, no second slot");
     const found = (await t.items()).filter((i) => i.kind === "canvas_slot");
     assert.equal(found.length, 1, JSON.stringify(found));
     assert.equal(found[0]!.dead, true);
     assert.match(found[0]!.text ?? "", /p-gone/);
     const cleared = await t.missions.cleanup!.local.sweep();
     assert.equal(cleared.filter((c) => c.kind === "canvas_slot").length, 1);
-    assert.deepEqual((await t.slotsOf("m1")).slots, { second: "a\0p-live" }, "the dead slot is forgotten, the live one stays");
+    assert.deepEqual((await t.slotsOf("m1")).slots, {}, "the dead slot is forgotten");
     assert.deepEqual((await t.items()).filter((i) => i.kind === "canvas_slot"), []);
+    assert.equal((await set("m1", "main", "p-live")).status, 200);
+    assert.deepEqual((await t.items()).filter((i) => i.kind === "canvas_slot"), [], "a slot of a live window is not a leftover");
+    await t.missions.cleanup!.local.sweep();
+    assert.deepEqual((await t.slotsOf("m1")).slots, { main: "a\0p-live" }, "the live one stays");
     assert.equal(t.logLines().filter((l) => JSON.stringify(l).includes("canvas_slot")).length, 1, "recorded once");
     await t.missions.cleanup!.local.sweep();
     assert.equal(t.logLines().filter((l) => JSON.stringify(l).includes("canvas_slot")).length, 1, "a second sweep records nothing more");

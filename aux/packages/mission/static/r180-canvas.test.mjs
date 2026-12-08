@@ -31,10 +31,8 @@ function makeOperateDom() {
     doc.body.appendChild(el);
     return el;
   };
-  for (const [tag, id] of [["select", "mission-picker"], ["select", "pane-picker-main"], ["select", "pane-picker-second"], ["iframe", "canvas-frame-main"],
-    ["iframe", "canvas-frame-second"], ["div", "canvas-empty-main"], ["div", "canvas-empty-second"], ["img", "canvas-shot-main"], ["img", "canvas-shot-second"],
-    ["p", "canvas-shot-note-main"], ["p", "canvas-shot-note-second"], ["p", "canvas-ext-note-main"], ["p", "canvas-ext-note-second"], ["div", "learn-slot-main"],
-    ["div", "learn-slot-second"], ["div", "open-app-slot-main"], ["div", "open-app-slot-second"]]) add(tag, id);
+  for (const [tag, id] of [["select", "mission-picker"], ["select", "pane-picker-main"], ["iframe", "canvas-frame-main"], ["div", "canvas-empty-main"],
+    ["img", "canvas-shot-main"], ["p", "canvas-shot-note-main"], ["p", "canvas-ext-note-main"], ["div", "learn-slot-main"], ["div", "open-app-slot-main"]]) add(tag, id);
   return doc;
 }
 

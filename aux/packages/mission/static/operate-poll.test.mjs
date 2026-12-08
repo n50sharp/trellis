@@ -118,10 +118,10 @@ function makeDoc() {
   const ids = [
     "mission-picker", "mission-state", "sample-tag", "start-mission-btn", "start-state",
     "start-reason", "continue-mission-btn", "stop-mission-btn", "goal-check-slot",
-    "pane-picker-main", "pane-picker-second", "canvas-second", "canvas-frame-main", "canvas-frame-second",
-    "canvas-empty-main", "canvas-empty-second", "canvas-shot-main", "canvas-shot-second",
-    "canvas-shot-note-main", "canvas-shot-note-second", "open-app-slot-main", "open-app-slot-second",
-    "learn-slot-main", "learn-slot-second", "assist-slot", "stage-bar",
+    "pane-picker-main", "canvas-frame-main",
+    "canvas-empty-main", "canvas-shot-main",
+    "canvas-shot-note-main", "open-app-slot-main",
+    "learn-slot-main", "assist-slot", "stage-bar",
     "mode-slot", "flow-slot", "terminal-slot", "ops-drawer", "ops-tabs",
     "context-meter",
   ];
@@ -215,7 +215,7 @@ test("D99: overlord Operation page makes <= 2.5 requests/s with 1 minion and 1 a
           rev: "1",
           owner_panes: [],
           agent_panes: [],
-          slots: { main: "n-1\0p-1", second: "" },
+          slots: { main: "n-1\0p-1" },
         }),
       };
     }
@@ -388,7 +388,7 @@ test("D106: overlord Operation page with 1 minion and 2 attached tabs idles unde
           rev: "1",
           owner_panes: [],
           agent_panes: [],
-          slots: { main: "n-1\0p-1", second: "n-1\0p-2" },
+          slots: { main: "n-1\0p-1" },
         }),
       };
     }
@@ -462,9 +462,8 @@ test("D106: overlord Operation page with 1 minion and 2 attached tabs idles unde
 
     const rps = total / 60;
     const frameCalls = counts.get("/mission/api/minion-panes/frame") ?? 0;
-    assert.ok(frameCalls >= 60, `expected both shown canvas pictures to refresh every 1-2 s (>= 60 calls in 60 s), got ${frameCalls}`);
+    assert.ok(frameCalls >= 30, `expected the shown canvas picture to refresh every 1-2 s (>= 30 calls in 60 s), got ${frameCalls}`);
     assert.match(doc.getElementById("canvas-shot-main").src, /^data:image\/png;base64,AA/);
-    assert.match(doc.getElementById("canvas-shot-second").src, /^data:image\/png;base64,AA/);
     assert.ok(
       rps < 2.0,
       `expected < 2.0 req/s idle with 1 minion and 2 attached tabs, got ${rps.toFixed(2)} (${total} in 60s): ${JSON.stringify(Object.fromEntries(counts))}`,
@@ -488,7 +487,7 @@ test("D106: overlord Operation page with 1 minion and 2 attached tabs idles unde
   }
 });
 
-test("slotVisible stops shotViews.second from polling /minion-panes/frame when canvas-second is hidden", async () => {
+test("only the one canvas polls /minion-panes/frame, even when an old saved canvas state still names a second slot", async () => {
   const timers = makeFakeTimers();
   const doc = makeDoc();
   const framePanes = [];
@@ -582,18 +581,10 @@ test("slotVisible stops shotViews.second from polling /minion-panes/frame when c
     await op.ready;
 
     await timers.advanceBy(2_000);
-    doc.getElementById("canvas-second").hidden = true;
     framePanes.length = 0;
     await timers.advanceBy(5_000);
-
-    assert.ok(framePanes.includes("p-1"), "main slot continues polling /minion-panes/frame");
-    assert.ok(!framePanes.includes("p-2"), `expected second slot not to poll while canvas-second is hidden, got ${JSON.stringify(framePanes)}`);
-
-    // Unhiding canvas-second allows shotViews.second to poll again
-    doc.getElementById("canvas-second").hidden = false;
-    framePanes.length = 0;
-    await timers.advanceBy(5_000);
-    assert.ok(framePanes.includes("p-2"), "second slot resumes polling /minion-panes/frame when canvas-second is unhidden");
+    assert.ok(framePanes.includes("p-1"), "the canvas polls /minion-panes/frame while shown");
+    assert.ok(!framePanes.includes("p-2"), `an old second slot is ignored, got ${JSON.stringify(framePanes)}`);
 
     op.close();
   } finally {
