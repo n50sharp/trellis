@@ -31,6 +31,7 @@ import { mountMissionHttp, nodeFindingPane, startMissions, type MissionsCorePort
 import { assistControlFromTurns } from "../../mission/src/assist/control.ts";
 import { agentControlOf, createAuxTurns, minionAgentsPort, missionAgentPort, overlordRunTurn, type AuxTurns } from "./wire_turns.ts";
 import type { AppHost } from "../../mission/src/runner/index.ts";
+import type { SessionRef, TabHolds } from "../../mission/src/browserext/holds.ts";
 import { NOT_WINDOWS_MESSAGE, DESKTOP_PANE_PREFIX, startDesktopApp, type OpenAppDesktop } from "../../mission/src/openapp/minion.ts";
 import { prepareRulesHome } from "./rules_home.ts";
 import { execApprovalBusHandlers } from "./agent_control.ts";
@@ -89,7 +90,14 @@ export interface PaneAppHostOptions {
   desktop?: () => PaneAppHostDesktop | null | undefined;
   /** The tabs the owner attached from their own browser (the add-on service's list); a web step of one of these apps uses the tab. */
   attachedTabs?: () => AttachedTab[];
+  /** R180: the node's pane holds (one session per tab: add-on service .holds); absent = no holds (as before). */
+  holds?: TabHolds;
+  /** R180: opens a new tab of the app in the owner's browser through the add-on (BrowserExtWiring.openTab) when every attached tab of it is another session's. */
+  openTab?: (url: string) => Promise<{ pane_id: string }>;
 }
+
+/** R180: how long a mission's own new tab waits for the add-on (it is connected: its other tab of the app is listed). */
+const OWN_TAB_WAIT_MS = 8_000;
 
 export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): AppHost {
   const attachedUsed = new Map<string, Set<string>>(); // mission_id -> the owner's attached tabs its steps use (never closed here)
@@ -170,24 +178,42 @@ export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): A
     return ids;
   };
   const tabOf = (origin: string): AttachedTab | undefined => attachedTabs().find((t) => originOf(t.url) === origin || originOf(t.app) === origin);
+  const missionSession = (mission_id: string): SessionRef => ({ kind: "mission", id: mission_id });
+  /** R180: holds the pane for the mission; false when another live session holds it. */
+  const take = (pane_id: string, mission_id: string): boolean => !opts.holds || opts.holds.claim(pane_id, missionSession(mission_id)).ok;
   return {
     async open(p) {
       if (p.source === "desktop") return openDesktop(p);
       if (p.source !== "web" || !p.url) throw new Error(`no ${p.source} app host on this node`);
       const origin = originOf(p.url);
-      // R113l: the owner attached a tab of this app in the add-on: the step uses it (it is theirs: never copied, never closed here)
-      const tab = tabOf(origin);
-      if (tab) {
+      const useTab = (pane_id: string): { pane_id: string; attached: true } => {
         const set = attachedUsed.get(p.mission_id) ?? new Set<string>();
-        set.add(tab.pane_id);
+        set.add(pane_id);
         attachedUsed.set(p.mission_id, set);
-        return { pane_id: tab.pane_id, attached: true };
+        return { pane_id, attached: true };
+      };
+      // R113l: the owner attached a tab of this app in the add-on: the step uses it (it is theirs: never copied, never closed here).
+      // R180 (5): only a tab no other live session holds (another mission, a chat session, an exploring run): one session per tab.
+      const tabs = attachedTabs().filter((t) => originOf(t.url) === origin || originOf(t.app) === origin);
+      const free = tabs.find((t) => take(t.pane_id, p.mission_id));
+      if (free) return useTab(free.pane_id);
+      if (tabs.length > 0 && opts.openTab) {
+        // R180: every tab of this app is another session's: the mission opens its own new tab of it in the owner's browser (add-on)
+        try {
+          const v = await opts.openTab(p.url);
+          if (v?.pane_id) {
+            take(v.pane_id, p.mission_id);
+            return useTab(v.pane_id);
+          }
+        } catch {
+          // the add-on could not open one: a Kheira pane of the app below (never the other session's tab)
+        }
       }
       const known = byTask.get(p.task_id)?.get(origin);
-      if (known && stillOpen(known)) return { pane_id: known };
+      if (known && stillOpen(known) && take(known, p.mission_id)) return { pane_id: known };
       // D48: another task of the same mission already has this app open here: use its pane
       for (const id of byMission.get(p.mission_id) ?? []) {
-        if (originOfPane.get(id) === origin && stillOpen(id)) {
+        if (originOfPane.get(id) === origin && stillOpen(id) && take(id, p.mission_id)) {
           let m = byTask.get(p.task_id);
           if (!m) byTask.set(p.task_id, (m = new Map()));
           m.set(origin, id);
@@ -205,9 +231,12 @@ export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): A
       const mine = byMission.get(p.mission_id) ?? new Set<string>();
       mine.add(id);
       byMission.set(p.mission_id, mine);
+      take(id, p.mission_id);
       return { pane_id: id };
     },
     isOpen: (pane_id) => stillOpen(pane_id),
+    hold: ({ pane_id, mission_id }) => take(pane_id, mission_id),
+    release: ({ mission_id }) => void opts.holds?.releaseSession(missionSession(mission_id)),
     attachedTab: (url) => tabOf(originOf(url))?.pane_id,
     openPanes({ mission_id, sessions }) {
       const tabs: Array<{ pane_id: string; app: string }> = [];
@@ -327,17 +356,22 @@ export function bindBrowserTabMission(
     const last = list[list.length - 1];
     return last ? { id: last.mission_id, name: nameOf(last) } : null;
   };
-  const sync = async (): Promise<void> => {
+  // R180: `byOwner` = the owner's own pick on the page (select): it moves even a tab another session holds (the owner may always); the
+  // timer's and a step's moves never take a tab from another live session (service.setMission skips it)
+  const sync = async (byOwner = false): Promise<void> => {
     try {
       const next = await desired();
       if (stopped || (next?.id ?? "") === (current?.id ?? "") && (next?.name ?? "") === (current?.name ?? "")) return;
       current = next;
-      await service.setMission(next);
+      await service.setMission(next, { byOwner: byOwner && !runner?.currentMission() });
     } catch (err) {
       onError?.(err);
     }
   };
   service.bindMission({ selected: () => current, ...(runner ? { ofAgent: (a: string) => runner.missionOfAgent(a) } : {}) });
+  // R180: a mission holds its tabs while it is live here (a task of it is here), and lets go when it ended; else a stale time decides
+  const holds = (service as { holds?: TabHolds }).holds;
+  if (holds && runner && typeof (runner as { missionLive?: unknown }).missionLive === "function") holds.setLiveness((s) => (s.kind === "mission" ? runner!.missionLive(s.id) : undefined));
   if (web) {
     (web as { selection?: unknown }).selection = {
       get: () => (explicit !== undefined ? explicit : current), // R139: the owner's pick, even while a step holds the tabs
@@ -348,7 +382,7 @@ export function bindBrowserTabMission(
           const m = list.find((x) => x.mission_id === id);
           explicit = m ? { id, name: nameOf(m) } : { id, name: id };
         }
-        await sync();
+        await sync(true);
       },
     };
   }
@@ -360,6 +394,7 @@ export function bindBrowserTabMission(
   // (desired() puts runner.currentMission() first), and the next sync after the step brings the tabs back to the page pick.
   const stepStarted = async (m: { id: string; name: string }): Promise<void> => {
     if (stopped) return;
+    holds?.setLabel({ kind: "mission", id: m.id }, m.name); // R180: the canvas labels the mission's tab with its name
     try {
       if ((current?.id ?? "") === m.id) return;
       current = m;
@@ -459,7 +494,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     missionsCore: opts.missionsCore,
     pollMs: opts.pollMs,
     missionAgent: missionAgentPort(lazy, opts.paneController?.ownerDenied ? { ownerDenied: (t) => opts.paneController!.ownerDenied!(t) } : {}),
-    ...(opts.paneController ? { appHost: paneAppHost(opts.paneController, { desktop: () => (opts.desktop ?? nodeDesktop)() as never, ...(opts.browserExt ? { attachedTabs: () => opts.browserExt!.service.list() } : {}) }), localPanes: opts.paneController } : {}),
+    ...(opts.paneController ? { appHost: paneAppHost(opts.paneController, { desktop: () => (opts.desktop ?? nodeDesktop)() as never, ...(opts.browserExt ? { attachedTabs: () => opts.browserExt!.service.list(), holds: opts.browserExt.service.holds, openTab: (url: string) => opts.browserExt!.openTab(url, { waitMs: OWN_TAB_WAIT_MS }) } : {}) }), localPanes: opts.paneController } : {}),
     localDesktop: opts.desktop ?? nodeDesktop,
     // R112e: the pane source (frames for a watch step's pictures and for findings' evidence) of this node's own panes and desktop
     ...(nodePane ? { pane: nodePane } : {}),

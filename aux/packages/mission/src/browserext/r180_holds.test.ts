@@ -113,4 +113,7 @@ test("the owner's own Take over still works on a pane a session holds", async ()
   const reply = await (r.scoped as unknown as { applyLease(q: { pane_id: string; to: string }): Promise<{ ok: boolean; state: string }> }).applyLease({ pane_id: "p-1", to: "human" });
   assert.deepEqual(reply, { ok: true, state: "human" });
   assert.ok(r.calls.includes("lease p-1 human"));
+  // a picture only (vision, a finding's frame) changes nothing in the tab: never refused, never a claim
+  await r.scoped.act("p-1", "assistant", { kind: "screenshot" });
+  assert.equal(r.holds.holderOf("p-1")?.id, "m-a");
 });

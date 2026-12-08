@@ -5,3 +5,5 @@ export type { BrowserExtHttp } from "./http.ts";
 export { acceptWebSocket } from "./ws.ts";
 export { scopePanesToMission } from "./scope.ts";
 export type { MissionScopeOptions } from "./scope.ts";
+export { TabHolds, HOLD_STALE_MS, sessionKey, heldElsewhereText, setNodeHolds, nodeHolds } from "./holds.ts";
+export type { PaneSession, SessionRef, SessionKind, SessionLiveness } from "./holds.ts";

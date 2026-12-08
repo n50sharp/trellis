@@ -56,7 +56,7 @@ import { loadSkills } from "../../skills/src/loader.ts";
 import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
 import { appOrigin, recordOpEvents, setNodeLearnedOps, type AppOpRequest, type LearnedOpsNode } from "../../pane/src/controller/app_ops.ts";
 import type { OpFetch, OpLike } from "../../pane/src/driver/op_call.ts";
-import { scopePanesToMission } from "../../mission/src/browserext/index.ts";
+import { nodeHolds, scopePanesToMission, setNodeHolds } from "../../mission/src/browserext/index.ts";
 import { overlordVoiceUpgrade } from "./wire_voice.ts";
 import { isDesktopPaneId } from "../../mission/src/openapp/minion.ts";
 import { composeAppOpHosts, withAppCommands, type AppOpCallView, type AppOpHost, type AppOpInfoView } from "../../tools/src/app_op.ts";
@@ -1172,6 +1172,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   const publisher = new SerialPublisher(coreApi);
   // D71: the pairing file goes in the folder given with --aux-state (ctx.stateDir), like the skills do
   const browserExt = createBrowserExt({ nodeId: () => nodeId, core: coreApi, publisher, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), ...(ctx.onError ? { onError: ctx.onError } : {}) });
+  setNodeHolds(browserExt.service.holds); // R180: one session per tab, for the explore chat too
   // Attached tabs belong to a mission (card t_88ec307b): a mission's agent meets only its mission's tabs.
   // D85: one memory of the add-on link for every controller of this node
   const addonLink = createAddonLink({
@@ -1181,7 +1182,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     missionOfAgent: (a) => browserExt.service.missionOfAgent(a),
   });
   const withTabs = <T extends object>(base: T | null): T =>
-    addonLink.wrap(scopePanesToMission(browserExt.panes<T>(base), { missionOfAgent: (a) => browserExt.service.missionOfAgent(a), isExtId: (id) => browserExt.service.isExtId(id) }));
+    addonLink.wrap(scopePanesToMission(browserExt.panes<T>(base), { missionOfAgent: (a) => browserExt.service.missionOfAgent(a), isExtId: (id) => browserExt.service.isExtId(id), holds: browserExt.service.holds })); // R180: one session per tab
   // The extension session upgrades on the overlord canvas server (a minion mounts it on its loopback page server).
   // R77: the voice socket (/mission/api/voice) shares the one upgrade handler: the browser extension first, then voice.
   canvas?.mountUpgrade((req, socket, head) => browserExt.http.upgrade(req, socket, head) || overlordVoiceUpgrade(req, socket, head));
@@ -1263,6 +1264,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
       await paneSocket?.close();
       await desktop?.close().catch(() => undefined);
       browserExt.service.close();
+      if (nodeHolds() === browserExt.service.holds) setNodeHolds(null);
       unsubLease?.();
       await controller?.closeAll("stop");
       coreApi.close();

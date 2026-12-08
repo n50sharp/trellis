@@ -15,6 +15,7 @@ import { applyTestRunsToCoverage, formatCoverageReport } from "../learn/coverage
 import { continuedLine, type Continued } from "../learn/explore_skill.ts";
 import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, skippedMessage, type SweepResult } from "../learn/explore.ts";
 import { onExploreStop } from "../learn/explore_stop.ts";
+import { heldElsewhereText, nodeHolds, type TabHolds } from "../browserext/holds.ts";
 
 /** The minutes asked for; default 15, at most 30 (R110b: the same limits as every explore path, learn/explore.ts exploreLimitMs). */
 export const EXPLORE_CHAT_DEFAULT_MINUTES = EXPLORE_DEFAULT_MS / 60_000;
@@ -318,6 +319,8 @@ export interface ExploreChatDeps {
   minRoundMs?: number;
   /** v1.0.12: how long Kheira waits for the agent's turn to end after its time is up, before her own pass would use the same pane (default 30 s). */
   settleMs?: number;
+  /** R180: the node's pane holds (one session per tab; default: the node's, holds.ts nodeHolds). */
+  holds?: TabHolds | null;
 }
 
 /** v1.0.12: the one line the owner gets after a Stop. */
@@ -482,6 +485,44 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
       picked = chooseExplorePane(rows, hint.pane ?? i.canvasPane, ask, i.addonPane);
     }
     if ("say" in picked) return picked.say;
+    let pane: ExplorePaneRow = picked.pane;
+    // R180 (5): exploring is a session of its own: a tab another live session holds (a mission, a chat) is not explored; its own tab of
+    // the app is opened instead (session.open), and held by this exploring run until it ends
+    const holds = deps.holds !== undefined ? deps.holds : nodeHolds();
+    let release = (): void => {};
+    if (holds) {
+      const me = { kind: "explore" as const, id: i.session_id, label: `exploring ${nameOf(pane)}` };
+      const held = pane.pane_id;
+      const holder = holds.holderOf(held);
+      // the chat that asked holds it (its agent looked at the tab first): that is this same conversation, so exploring takes it over
+      const ours = holder && ((holder.kind === me.kind && holder.id === me.id) || (holder.kind === "chat" && !!i.agent && holder.id === i.agent));
+      if (holder && !ours) {
+        const addr = [pane.url, pane.app].find((u): u is string => typeof u === "string" && /^https?:\/\//i.test(u));
+        if (!addr || !deps.session.open) return heldElsewhereText(held, holder, null, addr ? "this machine cannot open one" : "the app's address is not known");
+        try {
+          pane = await deps.session.open(addr, i.agent);
+        } catch (e) {
+          return heldElsewhereText(held, holder, null, (e as Error)?.message ?? String(e));
+        }
+      }
+      if (holder && ours && holder.kind === "chat") holds.release(held, holder);
+      release = i.agent ? holds.bindAgent(i.agent, me) : () => void holds.releaseSession(me);
+      holds.claim(pane.pane_id, me);
+    }
+    try {
+      return await exploreOn(i, pane, want, ask);
+    } finally {
+      release();
+    }
+  };
+
+  async function exploreOn(
+    i: { text: string; session_id: string; agent?: string; signal?: AbortSignal },
+    pane: ExplorePaneRow,
+    want: NonNullable<ReturnType<typeof matchExplore>>,
+    ask: string,
+  ): Promise<string> {
+    const picked = { pane };
     const name = nameOf(picked.pane);
     // (b) the ONE approval card, before anything else: denied or failed -> a plain line and no turn at all
     let s: ExploreStarted;
@@ -506,7 +547,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
       unStop();
       i.signal?.removeEventListener("abort", onOuter);
     }
-  };
+  }
 
   async function exploreRun(i: { text: string; session_id: string }, ask: string, s: ExploreStarted, halt: AbortController): Promise<string> {
     const stopSignal = new Promise<"stop">((resolve) => {
