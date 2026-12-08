@@ -191,22 +191,46 @@ export function namedThings(said: string | undefined): string[] {
 /** R179: a step that picks, chooses or selects one thing (not a turn-on/off step). */
 const PICKS_RE = /\b(?:select|pick|choose|identify|spot)\w*\b/i;
 
+/** R184: a heading row of the look (a card's or panel's own title). */
+const HEAD_ROLES = new Set(["title", "heading"]);
+/** R184: the plain text rows a panel or card holds under its heading (never a control, never a page or address row). */
+const PANEL_TEXT_ROLES = new Set(["panel", "text", "paragraph", "generic", "label", "status", ""]);
+/** R184: a heading over the app's AI-chat answer or over a list of results or nearby things: what sits under it is not the selected thing. */
+const NOT_DETAILS_HEAD_RE = /\b(?:ai|chat\w*|assistant|ask\w*|answer\w*|repl(?:y|ies)|conversation|messages?|results?|search\w*|suggest\w*|nearby|near|within|list\w*|found)\b/i;
+
+/**
+ * R184: the row at `i` sits in a details panel: going up the look, only text rows of a panel come before a heading, and that heading is not
+ * over the app's AI chat or a results/nearby list. A control or any other row in between, or no heading at all: not in a panel.
+ */
+function underDetailsHeading(all: readonly Row[], i: number): boolean {
+  for (let j = i - 1; j >= 0; j--) {
+    const r = all[j]!;
+    if (HEAD_ROLES.has(r.role)) return !NOT_DETAILS_HEAD_RE.test(r.text);
+    if (!PANEL_TEXT_ROLES.has(r.role)) return false;
+  }
+  return false;
+}
+
 /**
  * R179 (Changi run v1.0.18 step 4, refused three times while the app's own details card was on screen): a select/pick step is shown done
  * when the page's own text names the thing the agent says it chose (its callsign, name or id): a heading of a panel or card (\"## SIA934\"),
  * or a text line that says more than the name alone. Never a control (a button, a box, a list of nearby things: \"SIA246 46 km\"), never the
- * address. When the agent typed that name itself in this step, a second thing its answer names (an airline, a code) must be on the page too.
+ * address. R184: that text line only inside a details panel (right under its heading); a line under the app's AI-chat answer, a results or
+ * nearby list, or with no heading above it never counts (the chat naming a flight is not a selection). When the agent typed that name itself in this step, a second thing its answer names (an airline, a code) must be on the page too.
  * \"\" when the page does not show it.
  */
 export function pickShown(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, said: string | undefined, page: readonly string[], typed: readonly string[] = []): string {
   if (wantedState(step) || !PICKS_RE.test(`${step.instruction} ${step.goal} ${step.done_when}`)) return "";
   const ids = namedThings(said);
   if (ids.length === 0) return "";
-  const rows = page.map(rowOf).filter((r) => r.role !== "page" && r.role !== "address" && !CONTROL_ROLES_EV.has(r.role));
+  const all = page.map(rowOf);
+  const rows = all.filter((r) => r.role !== "page" && r.role !== "address" && !CONTROL_ROLES_EV.has(r.role));
   const has = (text: string, id: string): boolean => new RegExp(`(?:^|[^A-Za-z0-9])${id.replace(/[-]/g, "\\-")}(?:$|[^A-Za-z0-9])`, "i").test(text);
   for (const id of ids) {
-    const head = rows.find((r) => r.role === "title" || r.role === "heading" ? has(r.text, id) : false);
-    const line = head ?? rows.find((r) => has(r.text, id) && words(r.text.replace(new RegExp(id, "ig"), " ")).length >= 1);
+    const head = rows.find((r) => (HEAD_ROLES.has(r.role) ? has(r.text, id) : false));
+    // R184 (retro review t_b5a40ce0): a plain text row naming it counts only inside a details panel: right under a heading of that panel, with
+    // only that panel's own text rows between; never the app's AI-chat answer, a results or nearby list, or a line with no heading above it
+    const line = head ?? all.find((r, i) => PANEL_TEXT_ROLES.has(r.role) && has(r.text, id) && words(r.text.replace(new RegExp(id, "ig"), " ")).length >= 1 && underDetailsHeading(all, i));
     if (!line) continue;
     const typedIt = typed.some((t) => has(t, id));
     if (typedIt) {

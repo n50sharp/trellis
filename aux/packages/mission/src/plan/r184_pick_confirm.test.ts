@@ -6,8 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ToolStep, ToolWay } from "../learn/tool_way.ts";
 import { specsOf } from "../runner/steps.ts";
-import { lenientVerdict } from "../runner/step_check.ts";
-import { createCommandWay, type CommandPorts, type CommandTool } from "./command_step.ts";
+import { lenientVerdict, pickShown } from "../runner/step_check.ts";
+import { createCommandWay, picksOne, viewNamesRow, type CommandPorts, type CommandTool } from "./command_step.ts";
 
 const APP = "http://app.test:42003";
 const VIEW = `${APP}/#v=2&lat=1.3500&lon=103.9900&alt=54545&l=f`;
@@ -74,4 +74,58 @@ test("PROOF 3 (owner R179: no typing into the app's ask box to pick): the app's 
   ];
   const v = lenientVerdict({ step, page, said, readable: true, typed: ["list aircraft departing Changi airport now"] });
   assert.equal(v.accept, false, `a chat answer naming it is not a selection: ${JSON.stringify(v)}`);
+});
+
+// ---- R184 fix: what DOES confirm a pick, and what still does not ---------------------------------------------------------------------
+
+test("R184: the pick is shown with the show command for the picked row (its link opened, the area view not), and only then confirmed", async () => {
+  const a = appWithShow(areaAnswer);
+  const res = await a.cmd.direct({ pane_id: "p", step: pickStep, show: true });
+  assert.deepEqual(a.calls, ["aircraft_in_area", "show_in_gev"]);
+  assert.deepEqual(a.opened, [`${APP}/#v=2&lat=1.4079&lon=104.0178&sel=76d101`], "the show link, never the answer's area camera");
+  assert.equal(res.picked, "TGW684");
+  assert.ok(res.confirmed && /shown on the app screen \(ran "Show in gods eye view"\)/.test(res.confirmed), JSON.stringify(res));
+});
+
+test("R184: a view link of the answer that names the picked row opens and confirms it; the area camera alone never does", async () => {
+  const opened: string[] = [];
+  const sel = `${APP}/#v=2&lat=1.4079&lon=104.0178&sel=76d101`;
+  const answer = { ...areaAnswer, data: { ...areaAnswer.data, view: { ...areaAnswer.data.view, url: sel } } };
+  const way: ToolWay = { via: "mcp", endpoint: "/mcp", steps: [{ tool: "aircraft_in_area", args: { area: { lat: 0, lon: 0, radius_km: 10 } }, kind: "read" }] };
+  const tool: CommandTool = { title: "Aircraft in area", way, client: { origin: APP, call: async () => ({ ok: true, data: answer }) } as unknown as CommandTool["client"] };
+  const res = await createCommandWay({ find: async () => tool, now: NOW, show: async (_p, url) => void opened.push(url) }).direct({ pane_id: "p", step: pickStep, show: true });
+  assert.deepEqual(opened, [sel]);
+  assert.ok(res.confirmed, JSON.stringify(res));
+  assert.equal(viewNamesRow(sel, { id: "76d101", callsign: "TGW684" }), true);
+  assert.equal(viewNamesRow(VIEW, { id: "76d101", callsign: "TGW684" }), false, "the area camera names no aircraft");
+  assert.equal(viewNamesRow(VIEW, { id: 3500 }), false, "a short number is never taken from the camera's digits");
+});
+
+test("R184: with no show command the area view still opens for the owner, but the pick is NOT confirmed (normal not-confirmed path)", async () => {
+  const opened: string[] = [];
+  const way: ToolWay = { via: "mcp", endpoint: "/mcp", steps: [{ tool: "aircraft_in_area", args: { area: { lat: 0, lon: 0, radius_km: 10 } }, kind: "read" }] };
+  const tool: CommandTool = { title: "Aircraft in area", way, client: { origin: APP, call: async () => ({ ok: true, data: areaAnswer }) } as unknown as CommandTool["client"] };
+  const res = await createCommandWay({ find: async () => tool, now: NOW, show: async (_p, url) => void opened.push(url) }).direct({ pane_id: "p", step: pickStep, show: true });
+  assert.deepEqual(opened, [VIEW]);
+  assert.equal(res.status, "done");
+  assert.equal(res.confirmed, undefined, JSON.stringify(res));
+  assert.equal(res.picked, "TGW684");
+  assert.match(res.message, /area view only, TGW684 itself not shown on the app screen/);
+});
+
+test("R184: a pick step is told by its words; a step that only lists or reads is not one", () => {
+  assert.equal(picksOne(pickStep), true);
+  assert.equal(picksOne({ instruction: "Find an aircraft leaving Changi", done_when: "one is chosen" }), false);
+  assert.equal(picksOne({}), false);
+});
+
+test("R184: pickShown counts a heading, or a text line inside the details panel under it; never the AI chat, a results list, or a line after a control", () => {
+  const step = { instruction: "Pick any one aircraft leaving Changi and select it", goal: "", done_when: "One aircraft is selected" };
+  const said = "overlord: selected SIA934 on the map.\n\nStep done: yes";
+  assert.match(pickShown(step, said, ['title "SIA934"', 'panel "Singapore Airlines"']), /title "SIA934"/);
+  assert.match(pickShown(step, said, ['button "Close"', 'title "DETAILS"', 'panel "Singapore Airlines · Airliner"', 'panel "Flight SIA934 to DPS"']), /panel "Flight SIA934 to DPS"/);
+  assert.equal(pickShown(step, said, ['title "AI chat"', 'panel "Departing now: SIA934 Singapore Airlines"']), "", "the app's AI-chat answer");
+  assert.equal(pickShown(step, said, ['title "Flights within 250 km"', 'panel "SIA934 46 km"']), "", "a nearby list");
+  assert.equal(pickShown(step, said, ['title "DETAILS"', 'button "Open AI chat"', 'panel "Departing now: SIA934 Singapore Airlines"']), "", "a control between: not that panel");
+  assert.equal(pickShown(step, said, ['panel "Departing now: SIA934 Singapore Airlines"']), "", "no heading above it");
 });

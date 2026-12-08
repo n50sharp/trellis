@@ -60,14 +60,24 @@ test("the owner watches the tab: the command's answer is opened there, and the l
   const res = await cmd.direct({ pane_id: "ext-1", step: pickStep, show: true });
   assert.equal(res.status, "done");
   assert.deepEqual(shown, [{ pane: "ext-1", url: VIEW }]);
-  assert.match(res.message, /^"Aircraft in area" answered: TGW684 position 1\.4079, 104\.0178, altitude 853 m, climbing.*\(1 of 3; source OpenSky Network, at 08:56:12Z\); shown on the app screen$/);
+  // R184: the answer's AREA view is opened for the owner, but it does not show the pick: the pick is NOT confirmed (no show command here)
+  assert.match(res.message, /^"Aircraft in area" answered: TGW684 position 1\.4079, 104\.0178, altitude 853 m, climbing.*\(1 of 3; source OpenSky Network, at 08:56:12Z\); opened the answer's area view only, TGW684 itself not shown on the app screen \(ran in the background\)$/);
+  assert.equal(res.confirmed, undefined);
+  assert.equal(res.picked, "TGW684");
 });
 
 test("R165: the view opens whenever the answer names one (any pane, any step), unless the caller says show: false", async () => {
   const a = app(areaAnswer);
   const res = await a.cmd.direct({ pane_id: "p", step: pickStep });
   assert.deepEqual(a.shown, [{ pane: "p", url: VIEW }], "not attached and not a showing step: still shown");
-  assert.match(res.message, /shown on the app screen$/);
+  assert.match(res.message, /opened the answer's area view only, TGW684 itself not shown on the app screen \(ran in the background\)$/);
+  // a step that only lists (no pick words): the area view is the answer shown, and the answer is the step's evidence
+  const listStep = specsOf({ instruction: "x", steps_meta: [{ instruction: "Run the Aircraft in area command for Singapore Changi Airport", done_when: "x", way_hint: { skill: "command:Aircraft in area", inputs: { "area.place": "Changi" } } }] })[0]!;
+  const l = app(areaAnswer);
+  const listed = await l.cmd.direct({ pane_id: "p", step: listStep });
+  assert.deepEqual(l.shown, [{ pane: "p", url: VIEW }]);
+  assert.match(listed.message, /; shown on the app screen$/);
+  assert.equal(listed.confirmed, listed.message);
   const off = app(areaAnswer);
   const quiet = await off.cmd.direct({ pane_id: "p", step: pickStep, show: false });
   assert.deepEqual(off.shown, [], "show: false keeps the view as it is");
