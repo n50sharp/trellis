@@ -518,6 +518,27 @@ export function viewAddress(data: unknown, text: string, origin: string | undefi
   return undefined;
 }
 
+/** R184: a step that picks, selects or chooses one thing (its words say so), not a step that only lists or reads a list. */
+const PICK_STEP = /\b(?:select|pick|choose|identify|spot)\w*\b/i;
+export function picksOne(step: Partial<Pick<StepSpec, "instruction" | "goal" | "done_when">>): boolean {
+  return PICK_STEP.test([step.instruction, step.goal, step.done_when].filter((x): x is string => typeof x === "string").join(" "));
+}
+
+/**
+ * R184: an answer's view link that names the picked row (one of its names: callsign, registration, name, icao24, mmsi, id; at least 3
+ * characters, with a letter or at least 6 long, as a whole value in the address: \"sel=76d101\"), so opening it shows the pick and not only the area around it.
+ */
+export function viewNamesRow(url: string, row: Obj): boolean {
+  let addr: string;
+  try {
+    addr = decodeURIComponent(url);
+  } catch {
+    addr = url;
+  }
+  const esc = (v: string): string => v.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
+  return NAME_FIELDS.map((f) => text(row[f])).some((v) => v !== undefined && v.length >= 3 && (/[A-Za-z]/.test(v) || v.length >= 6) && new RegExp("(?:^|[^A-Za-z0-9])" + esc(v) + "(?:$|[^A-Za-z0-9])", "i").test(addr));
+}
+
 /**
  * R179: the address that changes ONLY the view of the app already open at `current`: on the same page (origin, path and query) the new
  * link's hash settings are laid over the current ones and every setting the link does not name is kept (God's Eye View keeps its layers in
@@ -593,15 +614,22 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
     return { status: "done", data: r.data, text: r.text, title: tool.title, ...(tool.client.origin ? { origin: tool.client.origin } : {}) };
   }
 
-  /** R165: puts the answer on the app's screen and says how, in words for the chat line (starts with "; "). */
-  async function showAnswer(pane: string, cmd: StepCommand, a: Extract<Asked, { status: "done" }>, mem: ToolMemory): Promise<string> {
+  /**
+   * R165: puts the answer on the app's screen and says how, in words for the chat line (starts with "; "). `shown` is true only when the
+   * thing was really put on the screen: for a pick (`row`, R184) that is the app's show command run for the picked row and working, or a view
+   * link of the answer that names the picked row (its id or callsign) opened; the answer's own AREA view is never proof of the pick.
+   */
+  async function showAnswer(pane: string, cmd: StepCommand, a: Extract<Asked, { status: "done" }>, mem: ToolMemory, row?: Obj, target?: string): Promise<{ how: string; shown: boolean }> {
+    const failed = (err: unknown, by?: string): string => `; could not show it on the app screen (${by ? `"${by}": ` : ""}${(err instanceof Error ? err.message : String(err)).slice(0, 60)})`;
     const view = ports.show ? viewAddress(a.data, a.text, a.origin) : undefined;
-    if (view) {
+    // R184: for a pick the answer's view opens first only when it names the picked row (a selection link); an area camera waits until the show
+    // command was tried
+    if (view && (!row || viewNamesRow(view, row))) {
       try {
         await ports.show!(pane, view);
-        return "; shown on the app screen";
+        return { how: "; shown on the app screen", shown: true };
       } catch (err) {
-        return `; could not show it on the app screen (${(err instanceof Error ? err.message : String(err)).slice(0, 60)})`;
+        return { how: failed(err), shown: false };
       }
     }
     const tool = ports.showTool ? await ports.showTool(pane, a.title).catch(() => undefined) : undefined;
@@ -620,16 +648,25 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
               try {
                 await ports.show!(pane, link);
               } catch (err) {
-                return `; could not show it on the app screen ("${tool.title}": ${(err instanceof Error ? err.message : String(err)).slice(0, 60)})`;
+                return { how: failed(err, tool.title), shown: false };
               }
             }
-            return `; shown on the app screen (ran "${tool.title}")`;
+            return { how: `; shown on the app screen (ran "${tool.title}")`, shown: true };
           }
-          return `; could not show it on the app screen ("${tool.title}": ${r.message.slice(0, 60)})`;
+          return { how: `; could not show it on the app screen ("${tool.title}": ${r.message.slice(0, 60)})`, shown: false };
         }
       }
     }
-    return "; ran in the background, nothing shown on the app screen";
+    // R184: a pick the show command could not put on the screen: the answer's area view still opens for the owner, but it is not the pick
+    if (view && row) {
+      try {
+        await ports.show!(pane, view);
+        return { how: `; opened the answer's area view only, ${target ?? "the pick"} itself not shown on the app screen (ran in the background)`, shown: false };
+      } catch (err) {
+        return { how: failed(err), shown: false };
+      }
+    }
+    return { how: "; ran in the background, nothing shown on the app screen", shown: false };
   }
 
   return {
@@ -671,13 +708,17 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
       let line = `"${a.title}" answered: ${seen.target ? `${seen.target} ` : ""}${seen.detail}${notes ? ` (${notes})` : ""}`;
       // v1.0.11: open the view the answer links to, so the owner sees it. R165: in every pane, not only an attached tab or a showing step;
       // an answer with no view address is shown with the app's own show command when it has one; otherwise the line says it ran in the background.
-      const how = show !== false ? await showAnswer(pane_id, cmd, a, m.mem) : "";
-      line += how;
-      // R179 (owner, 8 Dec 07:25): a pick is done by the app's current data naming it AND its show/select call working; a show that failed
-      // leaves the step not confirmed (the line says why; the pick stays remembered for the follow step)
+      const pick = seen.row && picksOne(step) ? seen.row : undefined;
+      const shown = show !== false ? await showAnswer(pane_id, cmd, a, m.mem, pick, seen.target) : { how: "", shown: false };
+      line += shown.how;
+      // R179 (owner, 8 Dec 07:25): a pick is done by the app's current data naming it AND its show/select call working.
+      // R184 (retro review t_b5a40ce0): only a show that really put the PICKED row on the screen confirms it; a show that failed, an area view,
+      // or "ran in the background, nothing shown" leaves the step not confirmed (the line says why; the pick stays remembered for the follow
+      // step, and the runner goes its normal not-confirmed way: the agent, one more try, the owner's question)
       // (`picked` kept without `confirmed`: a map that merely sits over the place is never taken as this step's proof, R175)
-      if (seen.row && /could not show it/.test(how)) return { status: "done", message: line, ...(seen.target ? { picked: seen.target } : {}) };
-      // R176: a pick out of a current list is the step's evidence (a canvas-only map shows no text for it)
+      if (pick && !shown.shown) return { status: "done", message: line, ...(seen.target ? { picked: seen.target } : {}) };
+      // R176: a pick out of a current list, shown by the app's show command, is the step's evidence (a canvas-only map shows no text for it);
+      // a step that only lists or reads (no pick words) is done by the answer itself
       return { status: "done", message: line, confirmed: line, ...(seen.row && seen.target ? { picked: seen.target } : {}) };
     },
     async watch({ pane_id, step, target }) {
