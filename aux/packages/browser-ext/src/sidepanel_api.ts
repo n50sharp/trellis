@@ -29,6 +29,10 @@ export interface AssistChatMessage {
   steps?: ChatStepLine[];
   /** R165: a line of the selected mission's own chat (a step starts, an action and its outcome, a result). */
   mission_line?: boolean;
+  /** R181: the owner's question waits on the node for the answer before it (drawn "waiting"). */
+  queued?: boolean;
+  /** R181: the owner's question never reached the agent (why, in plain words: "too many waiting"). */
+  notSent?: string;
 }
 
 /** R124: one plain line of what the agent is doing (the node's assist/steps.ts ChatStep). */
@@ -444,6 +448,8 @@ export interface ChatItem {
   note?: string;
   /** R123: a /btw side note. */
   side?: boolean;
+  /** R181: the small mark under an owner's question: "waiting" or "not sent: too many waiting". */
+  tag?: string;
   /** Present only on a pending approval: the buttons to draw. */
   approval?: { request_id: string; busy: boolean; actions: Array<{ decision: "approve" | "deny"; label: string }> };
   /** R124: the folded "N steps" line of a finished answer (its lines show when the owner opens it). */
@@ -466,6 +472,7 @@ export function buildChatItems(
   const now = opts.nowMs ?? Date.now();
   const items: ChatItem[] = messages.map((m) => {
     const item: ChatItem = { key: m.msg_id, role: m.role === "owner" ? "owner" : "agent", text: m.text, ...(m.side ? { side: true } : {}) };
+    if (m.role === "owner" && (m.notSent || m.queued)) item.tag = m.notSent ? `not sent: ${m.notSent}` : "waiting";
     const a = m.role === "agent" ? m.approval : undefined;
     if (a && typeof a === "object") {
       const note = approvalNote(a, now);
@@ -558,8 +565,78 @@ export function mergeAssistPoll(
     next[i] = m;
     changed = true;
   }
-  if (changed) next.sort((x, y) => String(x.at ?? "").localeCompare(String(y.at ?? "")));
+  if (changed) sortChat(next);
   return { messages: next, changed, working: data.working === true && !waiting };
+}
+
+/** By time; R181: a question still waiting for its turn stays below everything already answered or running. */
+export function sortChat(messages: AssistChatMessage[]): AssistChatMessage[] {
+  return messages.sort((x, y) => (x.queued ? 1 : 0) - (y.queued ? 1 : 0) || String(x.at ?? "").localeCompare(String(y.at ?? "")));
+}
+
+/**
+ * R181 review fix (t_92c8d907 #1, #3): the owner's questions of this panel whose answer has not come yet, oldest first. The owner may
+ * send while an answer runs: the node queues the question (mission/src/assist/turn_queue.ts) and answers it after the ones before it.
+ * Until then its line is drawn "waiting"; its answer goes right under it (before the next question); a full waiting list (409
+ * E_CONFLICT) marks it "not sent". The same rules as the Kheira pages' panel (mission/static/assist-panel.mjs).
+ */
+export interface OpenQuestions {
+  /** Adds the owner's line (waiting when an earlier question is still being answered) and returns it. */
+  ask(messages: AssistChatMessage[], text: string, nowIso?: string): AssistChatMessage;
+  /** The answer came: it goes under its question and the next waiting question starts. */
+  answer(messages: AssistChatMessage[], question: AssistChatMessage, answer: AssistChatMessage): void;
+  /** The send failed. True when the question's line itself says why (a 409: not sent), so no extra error line is needed. */
+  fail(question: AssistChatMessage, code: string | undefined, message: string): boolean;
+  /** The question's request ended (once only; answer and fail call it): the next waiting question starts just after `atIso`. */
+  settle(question: AssistChatMessage, atIso?: string): void;
+  busy(): boolean;
+  /** New chat / disconnect: the old chat's questions no longer count. */
+  reset(): void;
+}
+
+export function createOpenQuestions(): OpenQuestions {
+  const open: AssistChatMessage[] = [];
+  let n = 0;
+  const q: OpenQuestions = {
+    ask(messages, text, nowIso = new Date().toISOString()) {
+      const m: AssistChatMessage = { msg_id: `local-${Date.now()}-${++n}`, role: "owner", text, at: nowIso, ...(open.length > 0 ? { queued: true } : {}) };
+      messages.push(m);
+      open.push(m);
+      return m;
+    },
+    answer(messages, question, answer) {
+      q.settle(question, answer.at);
+      const qi = messages.indexOf(question);
+      if (qi < 0) {
+        messages.push(answer);
+        return;
+      }
+      let j = qi + 1;
+      while (j < messages.length && messages[j]?.role !== "owner") j++;
+      messages.splice(j, 0, answer);
+    },
+    fail(question, code, message) {
+      q.settle(question);
+      if (code !== "E_CONFLICT") return false;
+      question.queued = false;
+      question.notSent = /already waiting/i.test(message) ? "too many waiting" : "still answering";
+      return true;
+    },
+    settle(question, atIso = new Date().toISOString()) {
+      const i = open.indexOf(question);
+      if (i < 0) return;
+      open.splice(i, 1);
+      const next = open[0];
+      if (next?.queued) {
+        next.queued = false;
+        const t = Date.parse(atIso);
+        next.at = new Date((Number.isNaN(t) ? Date.now() : t) + 1).toISOString();
+      }
+    },
+    busy: () => open.length > 0,
+    reset: () => void open.splice(0),
+  };
+  return q;
 }
 
 /**

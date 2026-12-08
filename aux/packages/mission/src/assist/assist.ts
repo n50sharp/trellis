@@ -20,7 +20,7 @@ import { matchSource } from "./source_chat.ts";
 import { isCleanupStep } from "../plan/cleanup.ts";
 import type { ChatStep } from "./steps.ts";
 import { PendingSteers, runChatCommand, type ChatCommandName, type ChatCommandResult, type TranscriptLine } from "./commands.ts";
-import { ChatDropped, createChatQueue, droppedLine, NOT_SENT_STOPPED } from "./turn_queue.ts";
+import { ChatDropped, createChatQueue, droppedLine, NOT_SENT_STOPPED, waitingLine } from "./turn_queue.ts";
 
 export type AssistScreen = "mission" | "team" | "operate" | "browser";
 
@@ -884,7 +884,11 @@ export function createAssist(deps: AssistDeps): Assist {
     let epoch0 = stopEpoch.get(sid) ?? 0;
     const stopped = (): boolean => (stopEpoch.get(sid) ?? 0) !== epoch0;
     try {
-      return stopWord && chatQueue.busy(queueKey) ? await runNow() : await chatQueue.run(queueKey, runNow);
+      // R181 review fix (t_92c8d907 #2): a message that waits for a machine's or the Mission agent's long run (an exploring can take
+      // 15-30 min) says so in the chat at once; a message waiting for the helper's answer is shown "waiting" by the panel
+      const forWhat = queueKey === sid ? "" : toMachine ? `${toMachine}'s agent finishes your earlier request` : "the Mission agent finishes your earlier request";
+      const onWait = forWhat ? () => void postAgent(sid, waitingLine(text, forWhat)).catch(() => undefined) : undefined;
+      return stopWord && chatQueue.busy(queueKey) ? await runNow() : await chatQueue.run(queueKey, runNow, onWait ? { onWait } : undefined);
     } catch (e) {
       // R181: a stop came while this message waited: it never reached the agent and never went into the history
       if (e instanceof ChatDropped) return { msg_id, say: NOT_SENT_STOPPED, patch: null };
@@ -922,7 +926,7 @@ export function createAssist(deps: AssistDeps): Assist {
     // R181: the owner said stop while this chat answers: the waiting messages are dropped, the mission ends when the stop is about it
     // (R155), and the running turn is stopped like /stop (one owner line with the owner's own words, one answer)
     async function stopWhileBusy(): Promise<AssistAnswer> {
-      const dropped = chatQueue.drop(sid);
+      const dropped = chatQueue.dropChat(sid); // every agent of this chat, like /stop
       const ended = (await endMissionOnStop()) ?? "";
       const r = await command({
         screen,
@@ -1427,8 +1431,9 @@ export function createAssist(deps: AssistDeps): Assist {
     const typed = input.typed ?? `/${input.command}${arg ? ` ${arg}` : ""}`;
     // /stop marks the session stopped BEFORE the cancel goes out: a cancelled turn whose end arrives first must not post its partial reply
     if (input.command === "stop") stopEpoch.set(sid, (stopEpoch.get(sid) ?? 0) + 1);
-    // R181: /stop also drops the messages still waiting for their turn in this chat (a typed stop dropped them already)
-    const dropped = input.command === "stop" ? chatQueue.drop(sid) : 0;
+    // R181: /stop also drops the messages still waiting for their turn in this chat (a typed stop dropped them already); review fix
+    // (t_92c8d907 #4): for every agent the chat talks to (the helper, a machine's agent, the Mission agent), not the helper's only
+    const dropped = input.command === "stop" ? chatQueue.dropChat(sid) : 0;
     const extra = `${input.extra ?? ""}${droppedLine(dropped)}`;
     const result0 = await runChatCommand(
       { name: input.command, arg },

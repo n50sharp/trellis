@@ -44,6 +44,11 @@ export interface ChatQueue {
   waiting(key: string): number;
   /** A stop: every waiting message of `key` is dropped (rejects ChatDropped); the running one is not touched here. Returns how many. */
   drop(key: string): number;
+  /**
+   * R181 review fix (t_92c8d907 #4): a stop for the whole chat `chat`: drops what waits for every agent the chat talks to (key `chat`
+   * and every `chat|<agent>` key: a machine, the mission agent, the minion's exploring). Returns how many.
+   */
+  dropChat(chat: string): number;
 }
 
 interface Waiter {
@@ -61,7 +66,7 @@ export function createChatQueue(opts: { max?: number } = {}): ChatQueue {
     if (w) w.go();
     else chats.delete(key);
   };
-  return {
+  const q: ChatQueue = {
     async run(key, fn, hooks) {
       let c = chats.get(key);
       if (!c) chats.set(key, (c = { running: false, waiters: [] }));
@@ -89,7 +94,23 @@ export function createChatQueue(opts: { max?: number } = {}): ChatQueue {
       for (const w of dropped) w.fail(new ChatDropped());
       return dropped.length;
     },
+    dropChat(chat) {
+      let n = 0;
+      for (const key of [...chats.keys()]) if (key === chat || key.startsWith(`${chat}|`)) n += q.drop(key);
+      return n;
+    },
   };
+  return q;
+}
+
+/**
+ * R181 review fix (t_92c8d907 #2): the plain line a chat shows when a message has to wait for a long run of another agent session
+ * (an exploring, a machine's agent), so the owner never sees only "Thinking..." for minutes. `forWhat` names what it waits for.
+ */
+export function waitingLine(text: string, forWhat: string): string {
+  const t = text.trim().replace(/\s+/g, " ");
+  const short = t.length > 60 ? `${t.slice(0, 57)}...` : t;
+  return `Your message "${short}" waits until ${forWhat} ends; then I answer it. Say stop to end it and drop what waits.`;
 }
 
 /** The answer of a message that waited while New chat was pressed: it belongs to the old chat and was not sent. */
