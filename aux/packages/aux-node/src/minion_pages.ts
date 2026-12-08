@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 
 import { MISSION_STATIC_DIR } from "../../mission/src/index.ts";
 import { dedupePanesById } from "../../mission/src/canvasstate/index.ts";
+import { CURRENT_EXT_VERSION } from "../../mission/src/browserext/service.ts";
+import { agentPaneHere } from "./pane_canvas.ts";
 import { createMinionUi, type MinionUiDeps, type MinionUi } from "../../mission/src/minionui/index.ts";
 import { handleChatApprovalHttp, type ChatApprovals } from "../../mission/src/assist/index.ts";
 import { browserAppLine, browserMode } from "../../mission/src/openapp/auto.ts";
@@ -51,6 +53,8 @@ const PAGES: Record<string, string> = {
   "voice.css": "voice.css", // R77: voice button & status styles
   "card-size.mjs": "card-size.mjs", // R64: minion-operate.mjs imports it for the panel minimize / maximize buttons
   "pane-label.mjs": "pane-label.mjs", // D49: shared pane picker labels
+  "canvas-slots.mjs": "canvas-slots.mjs", // R180: the agent's pane / "agent is here" (minion-operate.mjs and pane-label.mjs import it)
+  "ext-update.mjs": "ext-update.mjs", // R180: the canvas notice for a tab whose add-on is older than Kheira
   "open-app.mjs": "open-app.mjs", // the Open app... widget of the overlord Operation page, on a local adapter
   "learn.mjs": "learn.mjs", // D41: "Watch me" (learn by watching) on the minion Operation page; minion-operate.mjs imports it
   "learn.css": "learn.css", // its styles (learn.mjs loads them next to itself; a file missing here is a 404 on the page, lesson v0.10.14)
@@ -258,6 +262,14 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
   const extZipPath = opts.extZipPath ?? EXT_ZIP_FILE;
   const onError = opts.onError ?? (() => {});
   let boundPort = 0;
+  // R180: the minion page's picker names this machine and the pane its agent acts in ("agent is here"); its canvas says when an
+  // attached tab's add-on is older than this Kheira
+  const minionPaneExtras = (): { node_name: string; agent_pane?: string; ext_current: string } => {
+    let node_name = "";
+    try { node_name = (opts.machineName ?? os.hostname)(); } catch { /* no name: the page shows none */ }
+    const here = agentPaneHere();
+    return { node_name, ...(here ? { agent_pane: here } : {}), ext_current: CURRENT_EXT_VERSION };
+  };
   const tailnet = createTailnetIdentity(opts.tailnetStatus ? { readStatus: opts.tailnetStatus } : undefined);
 
   const hostOk = async (req: http.IncomingMessage): Promise<boolean> => {
@@ -369,7 +381,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       const nodeId = await node();
       const localPanes = host.list().map((p) => ({ ...p, node_id: nodeId }));
       const extPanes = (opts.browserExt?.list?.() ?? []).map((p) => ({ ...p, node_id: nodeId }));
-      sendJson(res, 200, { node_id: nodeId, panes: dedupePanesById([...extPanes, ...localPanes]) });
+      sendJson(res, 200, { node_id: nodeId, ...minionPaneExtras(), panes: dedupePanesById([...extPanes, ...localPanes]) });
       return true;
     }
     if (pathname === "/mission/api/minion/open-app" && method === "POST") {
@@ -468,7 +480,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     if (pathname === "/mission/api/minion/panes" && method === "GET" && opts.browserExt) {
       const nodeId = (await opts.nodeId?.().catch(() => "")) || "local";
       const extPanes = (opts.browserExt.list?.() ?? []).map((p) => ({ ...p, node_id: nodeId }));
-      return sendJson(res, 200, { node_id: nodeId, panes: extPanes });
+      return sendJson(res, 200, { node_id: nodeId, ...minionPaneExtras(), panes: extPanes });
     }
     // D41: "Watch me" on the minion page: record, list, replay and rename the owner's learned skills of THIS machine's panes.
     // Host and Origin were checked above, like for every route here.

@@ -7,6 +7,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
+import { CURRENT_EXT_VERSION } from "../browserext/service.ts";
 
 export type SlotName = "main" | "second";
 
@@ -25,6 +26,11 @@ export interface CanvasPaneRow {
   mission_id?: string;
   mission_name?: string;
   agent_id?: string;
+  /** R180: the version and browser of the add-on an attached tab came through (the canvas says when it is older than Kheira's). */
+  ext_version?: string;
+  ext_browser?: string;
+  /** R180: the session using the pane (Agent Chat, a mission), for the picker label. */
+  session_name?: string;
   nav_error?: unknown;
 }
 
@@ -33,11 +39,16 @@ export interface CanvasView {
   slots: { main?: string; second?: string };
   owner_panes: CanvasPaneRow[];
   agent_panes: CanvasPaneRow[];
+  /** R180: the pane this mission's agent last acted on (`<node>\0<pane>`): the picker names it "agent is here". */
+  agent_pane?: string;
+  /** R180: the add-on version this Kheira ships; a tab whose add-on is older gets a notice in the canvas. */
+  ext_current: string;
 }
 
 interface MissionRec {
   slots: { main?: string; second?: string };
   owner_panes: CanvasPaneRow[];
+  agent_pane?: string;
 }
 
 export const paneKey = (p: { node_id?: string; pane_id?: string }): string => `${p.node_id ?? ""}\0${p.pane_id ?? ""}`;
@@ -63,7 +74,7 @@ export function cleanRow(raw: unknown): CanvasPaneRow | null {
   const node_id = str(r.node_id, 128);
   if (!pane_id || !node_id) return null;
   const out: CanvasPaneRow = { pane_id, node_id };
-  for (const k of ["node_name", "title", "origin", "app", "url", "source", "opened_by", "opened_at", "active_at", "mission_id", "mission_name", "agent_id"] as const) {
+  for (const k of ["node_name", "title", "origin", "app", "url", "source", "opened_by", "opened_at", "active_at", "mission_id", "mission_name", "agent_id", "ext_version", "ext_browser", "session_name"] as const) {
     const v = str(r[k], 2048);
     if (v) out[k] = v;
   }
@@ -81,6 +92,11 @@ export interface CanvasStateDeps {
 export interface CanvasState {
   view(missionId: string): Promise<CanvasView>;
   setSlot(missionId: string, slot: SlotName, key: string): Promise<void>;
+  /**
+   * R180: the mission's agent acted on pane `key`. A pane other than the one it last acted on becomes the Main canvas (true); the same
+   * pane again changes nothing (false), so the owner's own pick holds until the agent moves to a different pane.
+   */
+  agentUsesPane(missionId: string, key: string): Promise<boolean>;
   addOwnerPane(missionId: string, row: CanvasPaneRow, slot?: SlotName): Promise<void>;
   removeOwnerPane(missionId: string, key: string): Promise<void>;
   /** R111b: every slot that names a pane (an empty or never-chosen slot names none). */
@@ -113,13 +129,21 @@ export function createCanvasState(d: CanvasStateDeps = {}): CanvasState {
       const liveKeys = new Set(live.map(paneKey));
       const slots: CanvasView["slots"] = {};
       for (const s of ["main", "second"] as const) if (r.slots[s] !== undefined) slots[s] = r.slots[s];
-      const body = { slots, owner_panes: r.owner_panes, agent_panes };
+      const body = { slots, owner_panes: r.owner_panes, agent_panes, ...(r.agent_pane ? { agent_pane: r.agent_pane } : {}), ext_current: CURRENT_EXT_VERSION };
       const rev = crypto.createHash("sha1").update(JSON.stringify(body)).digest("hex").slice(0, 12);
       return { rev, ...body };
     },
     async setSlot(missionId, slot, key) {
       rec(missionId).slots[slot] = key;
       save();
+    },
+    async agentUsesPane(missionId, key) {
+      const r = rec(missionId);
+      if (!key || r.agent_pane === key) return false;
+      r.agent_pane = key;
+      r.slots.main = key;
+      save();
+      return true;
     },
     async addOwnerPane(missionId, row, slot) {
       const r = rec(missionId);

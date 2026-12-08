@@ -6,7 +6,7 @@ import { pageEventSource } from "./shared-es.mjs";
 import { connectionBudget } from "./connection-budget.mjs";
 import { getPageFeed } from "./live-feed.mjs";
 import { mountCardSize } from "./card-size.mjs";
-import { renderExtUpdateBanner } from "./ext-update.mjs";
+import { renderExtOlderNotice, renderExtUpdateBanner } from "./ext-update.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { missionLabel } from "./mission-label.mjs";
 import { renderAudit } from "./audit-tab.mjs";
@@ -522,6 +522,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
     shotNoteMain: getById("canvas-shot-note-main"),
     shotSecond: getById("canvas-shot-second"),
     shotNoteSecond: getById("canvas-shot-note-second"),
+    // R180: the notice inside each canvas when the tab on screen comes through an add-on older than Kheira
+    extNoteMain: getById("canvas-ext-note-main"),
+    extNoteSecond: getById("canvas-ext-note-second"),
     canvasSecond: getById("canvas-second"),
     panePickerSecond: getById("pane-picker-second"),
     openAppSlotMain: getById("open-app-slot-main"),
@@ -550,6 +553,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
     // R51: panes open on each online minion (last known rows are kept while a minion is offline) and which minions are offline
     minionPanes: [],
     minionNodes: {},
+    // R180: every machine's name (picker entries), the pane the mission's agent acts in, Kheira's add-on version
+    machineNames: {},
+    agentPaneKey: "",
+    extCurrent: "",
     serverSlots: {},
     canvasServer: false,
     canvasRev: "",
@@ -595,9 +602,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const seenAgentKeys = new Set();
   const autoAgentKey = { main: "", second: "" };
   let lastServerSlots = { main: undefined, second: undefined };
+  const askedPaneLists = new Set();
   function applyCanvasView(v) {
     state.canvasServer = true;
     state.canvasRev = v.rev;
+    // R180: the pane the mission's agent acts in ("agent is here") and the add-on version this Kheira ships
+    state.agentPaneKey = typeof v.agent_pane === "string" ? v.agent_pane : "";
+    if (typeof v.ext_current === "string") state.extCurrent = v.ext_current;
     state.ownerPanes = v.owner_panes.filter((p) => p && p.pane_id && p.node_id);
     state.agentPanes = v.agent_panes.filter((p) => p && p.pane_id && p.node_id);
     state.serverSlots = v.slots && typeof v.slots === "object" ? v.slots : {};
@@ -660,10 +671,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
   // R138c: a minion's panes (the owner's attached tabs, apps opened there) do not depend on a mission: listed with No mission too
   async function applyMachinesForMinionPanes(machines) {
     if (state.sampleMode || !doFetch) return false;
-    const before = JSON.stringify([state.minionPanes, state.minionNodes]);
+    const before = JSON.stringify([state.minionPanes, state.minionNodes, state.machineNames]);
     const nodes = {};
     const rows = [];
+    const names = {};
     for (const m of Array.isArray(machines) ? machines : []) {
+      // R180: every picker entry names its machine, the main machine's own panes too
+      if (m?.node_id) names[m.node_id] = m.name || m.host || m.node_id;
       if (!m?.node_id || m.role === "overlord" || m.overlord) continue;
       const name = m.name || m.host || m.node_id;
       const online = m.online === true;
@@ -680,7 +694,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
     state.minionNodes = nodes;
     state.minionPanes = rows;
-    return JSON.stringify([state.minionPanes, state.minionNodes]) !== before;
+    state.machineNames = names;
+    return JSON.stringify([state.minionPanes, state.minionNodes, state.machineNames]) !== before;
   }
   /** Reads which minions are online and the panes open on each; true when the list changed. Slow (every ~8 s), not every poll. */
   async function loadMinionPanes(force = false) {
@@ -1511,6 +1526,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   async function applyCanvasChoice(slot, picker, frame, emptyEl, key, keep = false) {
     if (picker) picker.value = key;
+    // R180: a tab whose add-on is older than Kheira says so inside the canvas (its picture may stop moving)
+    renderExtOlderNotice(slot === "second" ? el.extNoteSecond : el.extNoteMain, key ? findPaneByKey(key) : null, state.extCurrent);
     openAppHandles[slot]?.setClosable(Boolean(key));
     if (!frame || !emptyEl) return;
     // a poll that changed nothing for this slot must not reload its app
@@ -1666,7 +1683,23 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
     const minionName = (node) => state.minionNodes[node]?.name || minionGroups.get(node)?.[0]?.node_name || node;
 
-    const labelOpts = { missionName: (id) => state.missions.find((m) => m.mission_id === id)?.objective || "" };
+    // R180: each entry names its machine and "agent is here" / "owner tab" / its session; two entries never read the same
+    const machineOf = (pane) => {
+      const node = pane?.node_id || pane?.minion || "";
+      return state.machineNames[node] || state.minionNodes[node]?.name || pane?.node_name || "";
+    };
+    const labelOpts = { missionName: (id) => state.missions.find((m) => m.mission_id === id)?.objective || "", machine: machineOf, agentKey: state.agentPaneKey };
+    const labelOf = new Map();
+    const seenLabels = new Map();
+    for (const pane of [...livePanes, ...[...minionGroups.values()].flat()]) {
+      const text = formatPaneLabel(pane, labelOpts);
+      seenLabels.set(text, (seenLabels.get(text) ?? 0) + 1);
+      labelOf.set(paneOptionKey(pane), text);
+    }
+    const entryText = (pane) => {
+      const text = labelOf.get(paneOptionKey(pane)) ?? formatPaneLabel(pane, labelOpts);
+      return (seenLabels.get(text) ?? 0) > 1 ? `${text} · ${String(pane.pane_id).slice(-6)}` : text;
+    };
     const populate = (picker) => {
       if (!picker) return;
       picker.textContent = "";
@@ -1677,7 +1710,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       for (const pane of livePanes) {
         const opt = doc.createElement("option");
         opt.value = paneOptionKey(pane);
-        opt.textContent = formatPaneLabel(pane, labelOpts);
+        opt.textContent = entryText(pane);
         picker.appendChild(opt);
       }
       for (const [node, rows] of minionGroups) {
@@ -1687,7 +1720,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
         for (const pane of rows) {
           const opt = doc.createElement("option");
           opt.value = paneOptionKey(pane);
-          opt.textContent = formatPaneLabel(pane, labelOpts);
+          opt.textContent = entryText(pane);
           group.appendChild(opt);
         }
         picker.appendChild(group);
@@ -1725,6 +1758,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const fromServer = (slot) => (state.serverSlots[slot] === undefined ? null : state.serverSlots[slot] === "" ? "__none__" : state.serverSlots[slot]);
     const savedMain = state.canvasServer ? fromServer("main") : readStorage(storage, paneStorageKey(state.selectedId, "main"));
     const savedSecond = state.canvasServer ? fromServer("second") : readStorage(storage, paneStorageKey(state.selectedId, "second"));
+    // R180: the main machine moved the canvas to a pane of another machine the page has not listed yet: read that machine's panes now
+    // (not on the next slow list poll), so the canvas shows the agent's pane at once
+    if (savedMain && savedMain !== "__none__" && !hasPaneKey(savedMain) && !askedPaneLists.has(savedMain)) {
+      askedPaneLists.add(savedMain);
+      void loadMinionPanes(true).then((changed) => (changed ? renderPanePickers({ keep: true }) : undefined)).catch(() => {});
+    }
 
     // D34: nothing chosen yet and a minion has a pane its agent uses or a tab the owner attached: show it by itself,
     // the most recently active first (kept while it stays valid, so the picture does not jump), and the owner can still pick another
@@ -1745,7 +1784,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       (savedSecond === "__none__" ? "" : savedSecond ? (hasPaneKey(savedSecond) ? savedSecond : "") : defaultSecond);
 
     // D78: any pane an agent opens (source mission_task or agent) is put on the canvas when it is empty or shows the same app.
-    const allAgentPanes = allKnownPanes.filter(isAgentOpenedPane);
+    const allAgentPanes = allKnownPanes.filter((p) => isAgentOpenedPane(p, state.agentPaneKey));
     const newAgentPanes = [];
     if (!seededAgentPanes) {
       seededAgentPanes = true;

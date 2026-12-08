@@ -9,6 +9,8 @@
 import { mountCardSize } from "./card-size.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { paneLabel } from "./pane-label.mjs";
+import { isAgentOpenedPane, sameAppPane } from "./canvas-slots.mjs";
+import { renderExtOlderNotice } from "./ext-update.mjs";
 import { createRestartController } from "./restart.mjs";
 
 // R73: what the mode means on this machine (the same words as mode.mjs MINION_MODE_RULES; shown, never chosen here).
@@ -19,32 +21,7 @@ const LINK_LABEL = { none: "Not joined", pending: "Waiting", joined: "Joined" };
 
 const FINISHED_SHOWN = 20; // R83: finished tasks on screen at once
 
-function isAgentOpenedPane(pane) {
-  return Boolean(pane && (pane.source === "mission_task" || pane.source === "agent"));
-}
-
-function paneOriginOf(raw) {
-  if (typeof raw !== "string" || !raw.trim()) return "";
-  try {
-    const u = new URL(raw.trim());
-    return u.protocol === "http:" || u.protocol === "https:" ? u.origin.toLowerCase() : "";
-  } catch {
-    return "";
-  }
-}
-
-function sameAppPane(a, b) {
-  if (!a || !b) return false;
-  const oa = paneOriginOf(a.url) || paneOriginOf(a.origin) || paneOriginOf(a.app);
-  const ob = paneOriginOf(b.url) || paneOriginOf(b.origin) || paneOriginOf(b.app);
-  if (oa && ob) return oa === ob;
-  const appA = typeof a.app === "string" ? a.app.trim().toLowerCase() : "";
-  const appB = typeof b.app === "string" ? b.app.trim().toLowerCase() : "";
-  if (appA && appB) return appA === appB;
-  const titleA = typeof a.title === "string" ? a.title.trim().toLowerCase() : "";
-  const titleB = typeof b.title === "string" ? b.title.trim().toLowerCase() : "";
-  return Boolean(titleA && titleB && titleA === titleB);
-}
+// R180: the agent's pane and the same-app rule come from canvas-slots.mjs, shared with the Operation page
 const isFinished = (t) => t.state === "done" || t.state === "blocked";
 
 export function taskStateLabel(state) {
@@ -298,6 +275,7 @@ export function mountMinionOperate(opts = {}) {
     confirm: byId("reset-confirm"),
     picker: byId("pane-picker"),
     frame: byId("canvas-frame"),
+    extNote: byId("canvas-ext-note"),
     canvasEmpty: byId("canvas-empty"),
     openSlot: byId("open-app-slot"),
     learnSlot: byId("learn-slot-main"),
@@ -308,6 +286,9 @@ export function mountMinionOperate(opts = {}) {
   let selected = ""; // pane key; "" = nothing chosen yet
   let chosenNone = false;
   let paintedSig = "";
+  let machineName = ""; // R180: this machine's name (picker entries)
+  let agentPane = ""; // R180: the pane this machine's agent last acted in ("agent is here")
+  let extCurrent = ""; // R180: the add-on version this Kheira ships
   let seededAgentPanes = false;
   const seenAgentKeys = new Set();
   let openApp = null;
@@ -434,19 +415,23 @@ export function mountMinionOperate(opts = {}) {
     const keys = panes.map(paneKey);
     if (selected && !keys.includes(selected)) selected = "";
     if (!selected && !chosenNone && keys.length) selected = keys[0]; // newest first
-    const sig = JSON.stringify([panes.map((p) => [paneKey(p), paneLabel(p)]), selected]);
+    // R180: each entry names this machine and "agent is here" / "owner tab" / its session
+    const labelOpts = { machine: machineName, agentKey: agentPane };
+    const sig = JSON.stringify([panes.map((p) => [paneKey(p), paneLabel(p, labelOpts)]), selected]);
     if (sig !== paintedSig) {
       paintedSig = sig;
       const none = node(doc, "option", "", "No pane");
       none.value = "";
       dom.picker.replaceChildren(none, ...panes.map((p) => {
-        const o = node(doc, "option", "", paneLabel(p));
+        const o = node(doc, "option", "", paneLabel(p, labelOpts));
         o.value = paneKey(p);
         return o;
       }));
       dom.picker.value = selected;
     }
     openApp?.setClosable(Boolean(selected) && closable(selected));
+    // R180: a tab whose add-on is older than Kheira says so inside the canvas
+    renderExtOlderNotice(dom.extNote, selected ? panes.find((p) => paneKey(p) === selected) ?? null : null, extCurrent);
     const href = embedHref(selected);
     if (dom.frame) {
       if (href && dom.frame.getAttribute("src") !== href) dom.frame.setAttribute("src", href);
@@ -500,16 +485,20 @@ export function mountMinionOperate(opts = {}) {
     if (!dom.picker) return;
     panes = Array.isArray(data?.panes) ? data.panes : [];
     if (data?.node_id) nodeId = data.node_id;
+    // R180: this machine's name, the pane its agent acts in, and Kheira's add-on version
+    machineName = typeof data?.node_name === "string" ? data.node_name : machineName;
+    agentPane = typeof data?.agent_pane === "string" ? data.agent_pane : "";
+    if (typeof data?.ext_current === "string") extCurrent = data.ext_current;
     for (const p of panes) if (!p.node_id) p.node_id = nodeId;
     await loadSharedCanvas();
     const newAgentPanes = [];
     if (!seededAgentPanes) {
       seededAgentPanes = true;
-      for (const p of panes) if (isAgentOpenedPane(p)) seenAgentKeys.add(paneKey(p));
+      for (const p of panes) if (isAgentOpenedPane(p, agentPane)) seenAgentKeys.add(paneKey(p));
     } else {
       for (const p of panes) {
         const k = paneKey(p);
-        if (isAgentOpenedPane(p) && k && !seenAgentKeys.has(k)) {
+        if (isAgentOpenedPane(p, agentPane) && k && !seenAgentKeys.has(k)) {
           seenAgentKeys.add(k);
           newAgentPanes.push(p);
         }

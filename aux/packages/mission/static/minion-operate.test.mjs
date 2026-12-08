@@ -484,7 +484,7 @@ test("D88: existing Main Canvas picker shows attached browser_ext panes from /mi
   assert.equal(opts.length, 2);
   assert.equal(opts[0].value, "");
   assert.equal(opts[1].value, "n-1\0x-42-112233");
-  assert.match(opts[1].textContent, /Inbox · extension/);
+  assert.match(opts[1].textContent, /Inbox · owner tab/); // R180
   assert.equal(d.picker.value, "n-1\0x-42-112233");
   assert.equal(closable, true);
   assert.equal(d.frame.getAttribute("src"), "/canvas/?pane=n-1%00x-42-112233&embed=1");

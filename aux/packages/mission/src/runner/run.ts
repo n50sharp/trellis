@@ -109,6 +109,12 @@ export interface MissionRunnerOptions {
    */
   onStepStart?: (mission: { id: string; name: string }) => Promise<void> | void;
   /**
+   * R180: a step of this mission starts on its pane (called right after onStepStart, before the first agent turn). The node puts that pane
+   * on the mission's Main canvas (aux-node pane_canvas.ts emitPaneUse). Every chat line of the run also carries `acting_pane` (the pane the
+   * step's agent last acted on, see notePaneUse), so the main machine follows a step on another machine too. A failure never stops the step.
+   */
+  onPaneUse?: (e: { mission_id: string; pane_id: string }) => void;
+  /**
    * v1.0.11 Changi: a planned step's agent turn that does nothing (no tool step) for this long is stopped and said in the chat, and the
    * step goes on as a try that was not confirmed (ms; default 150 s). The v1.0.10 run sat 10 silent minutes on one step.
    */
@@ -187,6 +193,8 @@ interface Run {
   cleanup?: boolean;
   /** D48: the machine's one ordered task ends with the owner's clean-up step: the apps this mission opened here close when the steps end. */
   cleanupLast?: boolean;
+  /** R180: the pane this run's agent last acted on (its own pane when the step starts); carried on its chat lines as acting_pane. */
+  acting?: string;
   /** The agent and session of the running turn (set by #runMission): owner steers go straight to it. */
   agent?: string;
   session_id?: string;
@@ -813,6 +821,21 @@ export class MissionRunner {
     return run ? { ...payload, mission_id: run.mission_id, task_id: run.task.task_id } : payload;
   }
 
+  /**
+   * R180: the node saw `agent` act on `pane_id` (pane_act / pane_snapshot / pane_open, whoever opened the pane). The agent's running run
+   * remembers it (its next chat lines name it as acting_pane); answers that run's mission, or undefined when the agent runs for none.
+   */
+  notePaneUse(agent: string, pane_id: string): string | undefined {
+    let found: Run | undefined;
+    for (const run of this.#byTask.values()) {
+      if (run.agent !== agent || this.#ended.has(run.mission_id)) continue;
+      if (run.running || !found?.running) found = run;
+    }
+    if (!found) return undefined;
+    if (pane_id) found.acting = pane_id;
+    return found.mission_id;
+  }
+
   /** The mission a running task of this agent belongs to (undefined when the agent runs for none): scopes attached browser tabs. */
   missionOfAgent(agent: string): string | undefined {
     // R127: the agent's latest RUNNING run (else its latest run), never the first one kept: an older mission's run that never ended
@@ -853,6 +876,15 @@ export class MissionRunner {
       const n = parseBody(run.task.body)["mission_name"];
       try {
         await this.#o.onStepStart({ id: run.mission_id, name: typeof n === "string" && n ? n : run.mission_id });
+      } catch (err) {
+        this.#onError(err);
+      }
+    }
+    // R180: the step starts on its pane: the mission's canvas shows it (the owner may pick another until the agent moves to a different pane)
+    if (!run.cleanup && run.pane_id) {
+      run.acting = run.pane_id;
+      try {
+        this.#o.onPaneUse?.({ mission_id: run.mission_id, pane_id: run.pane_id });
       } catch (err) {
         this.#onError(err);
       }
@@ -1838,11 +1870,14 @@ export class MissionRunner {
   #reporter(run: Run): (text: string, extra?: Record<string, unknown>) => Promise<void> {
     return async (text, extra) => {
       try {
+        const acting = run.acting || run.pane_id;
         await this.#o.sender.send("task.progress", {
           task_id: run.task.task_id,
           run_id: run.task.run_id,
           mission_id: run.mission_id,
           text,
+          // R180: the pane the step's agent acts in, so the main machine shows it on the mission's canvas (a step on another machine too)
+          ...(acting ? { acting_pane: acting } : {}),
           ...(extra ?? {}),
         });
       } catch (err) {

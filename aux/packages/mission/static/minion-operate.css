@@ -1007,3 +1007,18 @@ body {
 .btn.btn-primary.learn-toggle.learn-live {
   color: var(--accent-ink);
 }
+
+/* R180: plain notice inside a canvas when the tab on screen comes through a browser add-on older than Kheira */
+.canvas-ext-note {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--accent, var(--border));
+}
+
+.canvas-ext-note[hidden] {
+  display: none;
+}

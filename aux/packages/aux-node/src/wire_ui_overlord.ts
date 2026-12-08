@@ -21,7 +21,8 @@ import { createFastDecider, createFastSettingsReader, FAST_SETTINGS_FILE, FAST_T
 import { handleFast, type FastSettingsView } from "../../mission/src/fast/api.ts";
 import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
 import { createCanvasState, dedupePanesById, handleCanvasState, type CanvasPaneRow } from "../../mission/src/canvasstate/index.ts";
-import { onPaneCanvas } from "./pane_canvas.ts";
+import { onPaneCanvas, onPaneUse } from "./pane_canvas.ts";
+import { NO_MISSION_ID as NO_MISSION_CANVAS_ID } from "../../mission/src/openapp/service.ts";
 import { createOpenApp, createOpenAppMinion, createPermitStore, handleOpenApp, validateAppUrl, type MinionAnswer } from "../../mission/src/openapp/index.ts";
 import type { OpenAppPanes } from "../../mission/src/openapp/minion.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../../mission/src/web/context_meter.ts";
@@ -931,6 +932,10 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
             ...(typeof p.active_at === "string" && p.active_at ? { active_at: p.active_at } : {}),
             ...(typeof p.mission_id === "string" && p.mission_id ? { mission_id: p.mission_id } : {}),
             ...(typeof p.mission_name === "string" && p.mission_name ? { mission_name: p.mission_name } : {}),
+            // R180: an attached tab's add-on version (the canvas says when it is older) and the session using a pane (picker label)
+            ...(typeof p.ext_version === "string" && p.ext_version ? { ext_version: p.ext_version } : {}),
+            ...(typeof p.ext_browser === "string" && p.ext_browser ? { ext_browser: p.ext_browser } : {}),
+            ...(typeof p.session_name === "string" && p.session_name ? { session_name: p.session_name } : {}),
             ...(p.nav_error ? { nav_error: p.nav_error } : {}),
           } as CanvasPaneRow];
         }));
@@ -940,6 +945,14 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       const sel = (deps.router as { selection?: { get(): { id: string } | null } } | undefined)?.selection?.get();
       if (!sel?.id) return;
       void resolveSelf().then((node) => state.setSlot(sel.id, e.slot, `${node || "overlord"}\0${e.pane_id}`)).catch(onError);
+    }));
+    // R180: the pane an agent acts in (a step's own pane, an owner's attached tab it works in, a step on another machine) goes on the
+    // Main canvas of the step's mission (Agent Chat's helper: the mission the page shows, or No mission); the owner's own pick holds
+    // until the agent acts on a different pane (state.agentUsesPane).
+    disposers.push(onPaneUse((e) => {
+      const sel = (deps.router as { selection?: { get(): { id: string } | null } } | undefined)?.selection?.get();
+      const mission = e.mission_id || sel?.id || NO_MISSION_CANVAS_ID;
+      void resolveSelf().then((node) => state.agentUsesPane(mission, `${e.node_id || node || "overlord"}\0${e.pane_id}`)).catch(onError);
     }));
     // R111b: the clean-up finder reads the slots and window rows from here (cleanup_hook.ts); a slot or row of a window that is gone is a dead reference
     disposers.push(setCleanupStore("canvas", {
