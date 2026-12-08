@@ -239,7 +239,7 @@ it("a chat session asking for a mission's tab is refused with a plain note and g
   assert.equal((await r.act("chat-assistant", own.pane_id)).result?.ok, true);
 });
 
-it("a stopped mission frees its tab at once, and a finished step's tab is free when its work ends: the next session uses it", async () => {
+it("a stopped mission frees its tab at once; a mission keeps its tab between its steps until it ends", async () => {
   const r = await rig();
   let held: string | undefined;
   let afterStop: unknown = "not read";
@@ -260,12 +260,14 @@ it("a stopped mission frees its tab at once, and a finished step's tab is free w
   assert.equal(r.row(r.ownerTab)?.session?.kind, "chat");
   await r.mr.endMission("mis-x"); // nothing of the chat's is freed by another session's end
   assert.equal(r.row(r.ownerTab)?.session?.kind, "chat");
-  // a later mission's step whose work ends: the tab is free again right after it
+  // a later mission's step whose work ends: the mission keeps the tab until it ends
   r.service.holds.releaseSession({ kind: "chat", id: "chat-assistant" });
   const paneC = await r.runStep("mis-c", "m1", async () => {
     assert.equal(r.row(r.ownerTab)?.session?.id, "mis-c");
   });
   assert.equal(paneC, r.ownerTab, "the next mission takes the free tab; no new tab");
-  assert.equal(r.row(r.ownerTab)?.session, undefined, "its work ended: the tab is free");
+  assert.equal(r.row(r.ownerTab)?.session?.id, "mis-c", "the mission holds its tab between its steps, until it ends");
+  await r.mr.endMission("mis-c");
+  assert.equal(r.row(r.ownerTab)?.session, undefined, "the mission ended: the tab is free");
   assert.deepEqual(r.opened, []);
 });

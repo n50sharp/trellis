@@ -1,6 +1,6 @@
 // R180 (3): the pane is chosen once, when the mission first opens its app on the machine, and kept for the whole mission: no switch to a
 // tab attached later (R127's switch put a mission's steps on two panes, one of them hidden). Step text and the agent's default pane name
-// that one pane. R180 (5): the mission's hold on its pane ends when its work here ends, stops or fails, or the mission ends.
+// that one pane. R180 (5) + review: the mission's hold on its pane lasts until the mission ends or is stopped (a task's result or failure frees nothing).
 // Real mission runner on the real TaskRunner; host, agent and sender are fakes at the edge.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -64,7 +64,7 @@ test("the mission keeps the pane it chose at its start for every step, even when
   for (const t of turns) assert.doesNotMatch(t.text, /x-128650724-b85548/, "the later tab is not offered to the mission");
 });
 
-test("a pane another live session took (the mission's hold went stale) is given up: the step opens its own", async () => {
+test("a pane another live session took (the owner moved it) is given up: the step opens its own", async () => {
   let free = true;
   let n = 0;
   const turns: MissionTurnRequest[] = [];
@@ -78,7 +78,7 @@ test("a pane another live session took (the mission's hold went stale) is given 
   assert.deepEqual(turns.map((t) => t.pane_id), ["p-1", "p-2"]);
 });
 
-test("the mission's tabs are freed when its work here ends, fails or is stopped, and when the mission ends", async () => {
+test("a task's result or failure does not free the mission's tabs; the mission's end does", async () => {
   const released: string[] = [];
   let outcome: "end" | "error" = "end";
   const host: AppHost = { open: async () => ({ pane_id: "p-1" }), close: async () => {}, isOpen: () => true, hold: () => true, release: ({ mission_id }) => void released.push(mission_id) };
@@ -86,15 +86,15 @@ test("the mission's tabs are freed when its work here ends, fails or is stopped,
   await r.assign(task("t1", "mis-1"));
   await r.idle();
   assert.ok(sent.some((s) => s.kind === "task.result"));
-  assert.deepEqual(released, ["mis-1"], "done: freed");
-  assert.equal(mr.missionLive("mis-1"), undefined, "no task of it here: its hold is no longer kept live");
+  assert.deepEqual(released, [], "done: the mission keeps its tab");
+  assert.equal(mr.missionLive("mis-1"), true, "the mission is live between its tasks");
   outcome = "error";
   await r.assign(task("t2", "mis-2"));
   await r.idle();
   assert.ok(sent.some((s) => s.kind === "task.blocked"));
-  assert.deepEqual(released, ["mis-1", "mis-2"], "failed: freed");
+  assert.deepEqual(released, [], "failed: still held");
   await mr.endMission("mis-3");
-  assert.deepEqual(released, ["mis-1", "mis-2", "mis-3"], "ended: freed");
+  assert.deepEqual(released, ["mis-3"], "ended: freed");
   assert.equal(mr.missionLive("mis-3"), false);
 });
 
