@@ -114,6 +114,11 @@ export interface AgentRuntimeOptions {
   retryBackoffsMs?: readonly number[];
   /** R82-C1: idle time after a turn before the session capsule is made. Default 30 min (SESSION_IDLE_MS); tests shorten it. */
   idleCapsuleMs?: number;
+  /**
+   * R181: how long after the wall time cap a turn may still take to wind down (the cap aborts its model and tool calls). Past it the
+   * turn ends anyway, even when a call has not returned. Default WALL_GRACE_MS; tests shorten it.
+   */
+  wallGraceMs?: number;
   /** Core broker calls (escalate, escalation.status, blob.get). Defaults to the core client. */
   broker?: BrokerCore;
   /** Checkpoint hook per session. Defaults to a Checkpointer under `<home>/checkpoints`. */
@@ -268,6 +273,54 @@ interface SessionEntry {
   followUps: Array<{ text: string; by: string }>;
 }
 
+/** R181: how long a turn may take to wind down after its wall time cap before it is ended anyway (default of wallGraceMs). */
+export const WALL_GRACE_MS = 30_000;
+
+/** Arguments as one string with sorted keys, so {a,b} and {b,a} compare equal. */
+function stableArgs(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableArgs).join(",")}]`;
+  if (v && typeof v === "object") {
+    return `{${Object.keys(v as Record<string, unknown>)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableArgs((v as Record<string, unknown>)[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+
+/**
+ * R181: the tools that only look (they change nothing), so a second identical call in one reply can only repeat the first. An act
+ * (a click, typing, a command) is never de-duplicated: two identical clicks in one reply may be meant.
+ */
+const LOOK_ONLY_TOOLS = new Set([
+  "pane_snapshot", "pane_list", "desktop_snapshot", "read_display", "read_file", "list_dir", "search_files", "web_fetch",
+  "vision_analyze", "skills_list", "skill_view", "history_search", "history_grep", "history_expand", "escalation_status", "mcp_tool_search",
+]);
+
+/**
+ * R181: an earlier tool call of the same reply with the same look-only tool and the same arguments (seen: one pane_snapshot asked
+ * twice in one reply), or undefined. Only the first of identical calls runs.
+ */
+export function sameCallEarlier(
+  reply: { content?: ReadonlyArray<unknown> } | undefined,
+  call: { id: string; name: string; arguments?: unknown },
+): { id: string; name: string } | undefined {
+  if (!LOOK_ONLY_TOOLS.has(call.name)) return undefined;
+  const want = stableArgs(call.arguments ?? {});
+  for (const c of reply?.content ?? []) {
+    const tc = c as { type?: string; id?: string; name?: string; arguments?: unknown };
+    if (tc?.type !== "toolCall" || typeof tc.id !== "string") continue;
+    if (tc.id === call.id) return undefined; // reached this call: nothing identical before it
+    if (tc.name === call.name && stableArgs(tc.arguments ?? {}) === want) return { id: tc.id, name: tc.name };
+  }
+  return undefined;
+}
+
+/** The tool result of a duplicate call: it did not run; the first identical call's result stands. */
+export function duplicateCallReason(twin: { id: string; name: string }): string {
+  return `Not run: the same ${twin.name} call with the same arguments is already in this reply (call ${twin.id}); use its result.`;
+}
+
 function sleepWithAbort(ms: number, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false);
   if (ms <= 0) return Promise.resolve(true);
@@ -374,6 +427,9 @@ export class AgentRuntime {
   private readonly compiler: ContextCompiler;
   private readonly retryBackoffsMs: readonly number[];
   private readonly idleCapsuleMs: number;
+  private readonly wallGraceMs: number;
+  /** R181: follow-ups of a session dropped after a hard wall stop, handed to the fresh session built for its next turn. */
+  private readonly carriedFollowUps = new Map<string, Array<{ text: string; by: string }>>();
   /** R82-C1: timing of the running turns, by turn id. */
   private readonly turnTimings = new Map<string, TurnTiming>();
   private defaultModel: CatalogModel;
@@ -404,6 +460,7 @@ export class AgentRuntime {
     this.registry = checkpointedRegistry(createDefaultRegistry(), (ctx) => this.checkpointerFor(ctx.sessionId));
     this.retryBackoffsMs = opts.retryBackoffsMs ?? DEFAULT_RETRY_BACKOFFS_MS;
     this.idleCapsuleMs = opts.idleCapsuleMs ?? SESSION_IDLE_MS;
+    this.wallGraceMs = opts.wallGraceMs ?? WALL_GRACE_MS;
 
     const initialModel = resolveCatalogModel(this.catalog, this.profile.model) ?? this.catalog[0];
     if (!initialModel) {
@@ -1025,7 +1082,7 @@ export class AgentRuntime {
           maxRetries: 0,
         });
       },
-      beforeToolCall: async ({ toolCall, args }) => {
+      beforeToolCall: async ({ assistantMessage, toolCall, args }) => {
         const turn = entry.activeTurn;
         if (!turn) return undefined;
 
@@ -1035,6 +1092,10 @@ export class AgentRuntime {
           turn.capHit = { reason: "wall_cap", detail: `wall time cap (${turn.wallS}s) reached` };
           return { block: true, reason: `E_CAP_REACHED wall time cap (${turn.wallS}s) reached`, terminate: true };
         }
+        // R181: the same call twice in one reply (seen: pane_snapshot of one pane, twice) runs once; the copy is answered without running
+        // and is not counted as a step
+        const twin = sameCallEarlier(assistantMessage, toolCall);
+        if (twin) return { block: true, reason: duplicateCallReason(twin) };
         // D73: inside an exploring session the turn runs by time, not by steps: no tool_calls cap, a hard stop at the session's limit,
         // and the agent's own skill tool is refused (what it finds is saved with app_learn save, into Learned skills)
         if (turn.explore) {
@@ -1113,8 +1174,9 @@ export class AgentRuntime {
       toolCtxState,
       toolCtx,
       steerQueue: [],
-      followUps: [],
+      followUps: this.carriedFollowUps.get(sessionId) ?? [],
     };
+    this.carriedFollowUps.delete(sessionId);
 
     agent.subscribe((ev) => this.onAgentEvent(entry, ev));
     this.sessions.set(sessionId, entry);
@@ -1633,6 +1695,11 @@ export class AgentRuntime {
     };
 
     let wallTimer: NodeJS.Timeout | undefined;
+    let hardTimer: NodeJS.Timeout | undefined;
+    // R181: wall_s + a short grace always ends the turn, even when a model or tool call has not returned (on v1.0.18 a turn hung
+    // 12.5 min on stalled model calls past its 600 s cap, and every later message of the chat was refused meanwhile)
+    let hardStop: Promise<"hard"> | undefined;
+    let hardStopped = false;
     const caps = this.profile.caps;
     const wallS = turn.wallS;
     if (wallS !== undefined && wallS > 0) {
@@ -1644,141 +1711,163 @@ export class AgentRuntime {
         session.agent.abort();
       }, wallS * 1000);
       wallTimer.unref();
+      hardStop = new Promise<"hard">((resolve) => {
+        hardTimer = setTimeout(() => resolve("hard"), wallS * 1000 + this.wallGraceMs);
+        hardTimer.unref();
+      });
     }
 
     try {
-      // A capsule that is already being written finishes first (a moment); one still waiting for its summary is dropped.
-      if (idleRun?.committing) await idleRun.done;
-      // B follows the model this turn starts on (a per-turn model or an earlier fallback changed it).
-      this.compiler.setBudget(this.budgetOf(turn.effectiveModel));
-      // Check epoch-boundary compaction (T2) if idle >= 5 min before this turn starts
-      if (session.lastTurnEndedAt !== undefined && session.ctxState.items.length > 0) {
-        const idleMs = Math.max(0, Date.now() - session.lastTurnEndedAt);
-        const d = decide(this.compiler.liveTokens(session.ctxState), this.compiler.config.budget, idleMs, false);
-        // R82-C1: d.action "session_capsule" (idle >= 30 min) is made by the idle timer, never here: a summary call
-        // at turn start would put the owner's reply behind it. If the timer's capsule is not ready, the turn goes on as before.
-        if (d.action === "compact" && d.immediate) {
-          await this.runCompaction(session, { trigger: d.trigger ?? "T2", turnId: turn.turnId });
+      const work = (async (): Promise<void> => {
+        // A capsule that is already being written finishes first (a moment); one still waiting for its summary is dropped.
+        if (idleRun?.committing) await idleRun.done;
+        // B follows the model this turn starts on (a per-turn model or an earlier fallback changed it).
+        this.compiler.setBudget(this.budgetOf(turn.effectiveModel));
+        // Check epoch-boundary compaction (T2) if idle >= 5 min before this turn starts
+        if (session.lastTurnEndedAt !== undefined && session.ctxState.items.length > 0) {
+          const idleMs = Math.max(0, Date.now() - session.lastTurnEndedAt);
+          const d = decide(this.compiler.liveTokens(session.ctxState), this.compiler.config.budget, idleMs, false);
+          // R82-C1: d.action "session_capsule" (idle >= 30 min) is made by the idle timer, never here: a summary call
+          // at turn start would put the owner's reply behind it. If the timer's capsule is not ready, the turn goes on as before.
+          if (d.action === "compact" && d.immediate) {
+            await this.runCompaction(session, { trigger: d.trigger ?? "T2", turnId: turn.turnId });
+          }
         }
-      }
 
-      // Detect any new/updated skills added externally mid-session; ride next user/tool message, keep prefix frozen.
-      const activeSkills = await this.skills.list();
-      const currentSkillIdx = skillIndex(activeSkills);
-      if (currentSkillIdx !== session.lastKnownSkillIndex) {
-        session.lastKnownSkillIndex = currentSkillIdx;
-        const nextPrefix = { ...session.ctxState.prefixParts, skillIndex: currentSkillIdx };
-        this.compiler.addContext(
-          session.ctxState,
-          `Skills updated:\n${currentSkillIdx || "(none)"}`,
-          nextPrefix,
-        );
-      }
-
-      // R125: name the learned skills of the app on the owner's pane, so a fitting one is run before hand work.
-      if (turn.ownerChat) {
-        const note = await this.ownerAppSkillsNote(activeSkills);
-        if (note) this.compiler.addContext(session.ctxState, note);
-      }
-
-      // T078: text from another agent or node is data: fenced, never a slash command, never trusted provenance.
-      const fromFleet = params.trigger === FLEET_TRIGGER;
-      const slash = fromFleet ? undefined : await slashSkill(params.text, activeSkills);
-      if (slash) void this.skills.recordUse(slash.skill); // B2: usage count for the skill index
-      let promptText = fromFleet ? fenceFleetText(params.text) : slash ? slash.text : params.text;
-      // Follow-ups the owner sent while no turn was running ride in front of this turn's prompt.
-      if (session.followUps.length > 0) {
-        const kept = session.followUps.splice(0);
-        promptText = `${kept.map((f) => `Follow-up from ${f.by}: ${f.text}`).join("\n")}\n\n${promptText}`;
-      }
-
-      // Ledger first: user_msg before any bus event or model call
-      const userReceipt = await this.appendLedgerReceipt(
-        "user_msg",
-        {
-          content: [{ type: "text", text: promptText }],
-          model: turn.effectiveModel.id,
-          ...(slash ? { skill: slash.skill } : {}),
-          ...(fromFleet ? { trigger: FLEET_TRIGGER } : {}),
-        },
-        turn.sessionId,
-        turn.turnId,
-      );
-      turn.userMsgEventId = userReceipt.event_id;
-      session.lastUserMsgEventId = userReceipt.event_id;
-      if (fromFleet) this.provenanceTable(turn.sessionId).register(userReceipt.event_id, FLEET_TRIGGER);
-      session.lastTurnId = turn.turnId;
-      session.viewSeq = Math.max(session.viewSeq + 1, userReceipt.seq);
-      await this.compiler.ingest(session.ctxState, {
-        event_id: userReceipt.event_id,
-        seq: session.viewSeq,
-        kind: "user_msg",
-        session_id: turn.sessionId,
-        turn_id: turn.turnId,
-        ts: new Date().toISOString(),
-        payload: {
-          content: [{ type: "text", text: promptText }],
-          ...(slash ? { skill: slash.skill } : {}),
-        },
-      });
-
-      // Budget stop: fail fast with the same line, without calling the model.
-      if (await this.stillBudgetStopped()) {
-        const b = this.budgetStopped!;
-        turn.budgetStop = { period: b.period, ...(b.budget ? { budget: b.budget } : {}), line: b.line, fresh: false };
-        return await this.finalizeTurn(session, turn);
-      }
-
-      let retrieval: RecallHit[] | undefined;
-      if (!isTrivialPrompt(params.text)) {
-        try {
-          const r = await busCall<{ hits?: RecallHitWire[] }>(
-            this.bus,
-            "memory.recall",
-            {
-              query: params.text,
-              k: this.resolved.context.retrieval.k,
-              max_tokens: this.resolved.context.retrieval.max_tokens,
-              session_id: turn.sessionId,
-            },
+        // Detect any new/updated skills added externally mid-session; ride next user/tool message, keep prefix frozen.
+        const activeSkills = await this.skills.list();
+        const currentSkillIdx = skillIndex(activeSkills);
+        if (currentSkillIdx !== session.lastKnownSkillIndex) {
+          session.lastKnownSkillIndex = currentSkillIdx;
+          const nextPrefix = { ...session.ctxState.prefixParts, skillIndex: currentSkillIdx };
+          this.compiler.addContext(
+            session.ctxState,
+            `Skills updated:\n${currentSkillIdx || "(none)"}`,
+            nextPrefix,
           );
-          const hits = r.hits ?? [];
-          if (hits.length > 0) {
-            retrieval = hits.map((h) => ({
-              id: h.ref,
-              text: h.text,
-              source: h.provider ?? "memory",
-            }));
-          }
-        } catch (err) {
-          if (!session.retrievalGuardEmitted) {
-            session.retrievalGuardEmitted = true;
-            const detail = `memory.recall unavailable (${err instanceof Error ? err.message : String(err)}); proceeding without automatic retrieval`;
-            const guardPayload = { kind: "unavailable", detail };
-            const guardLedgerId = await this.appendLedger("guard_notice", guardPayload, turn.sessionId, turn.turnId);
-            this.emitBusEvent(turn.sessionId, turn.turnId, "guard_notice", guardPayload, guardLedgerId);
+        }
+
+        // R125: name the learned skills of the app on the owner's pane, so a fitting one is run before hand work.
+        if (turn.ownerChat) {
+          const note = await this.ownerAppSkillsNote(activeSkills);
+          if (note) this.compiler.addContext(session.ctxState, note);
+        }
+
+        // T078: text from another agent or node is data: fenced, never a slash command, never trusted provenance.
+        const fromFleet = params.trigger === FLEET_TRIGGER;
+        const slash = fromFleet ? undefined : await slashSkill(params.text, activeSkills);
+        if (slash) void this.skills.recordUse(slash.skill); // B2: usage count for the skill index
+        let promptText = fromFleet ? fenceFleetText(params.text) : slash ? slash.text : params.text;
+        // Follow-ups the owner sent while no turn was running ride in front of this turn's prompt.
+        if (session.followUps.length > 0) {
+          const kept = session.followUps.splice(0);
+          promptText = `${kept.map((f) => `Follow-up from ${f.by}: ${f.text}`).join("\n")}\n\n${promptText}`;
+        }
+
+        // Ledger first: user_msg before any bus event or model call
+        const userReceipt = await this.appendLedgerReceipt(
+          "user_msg",
+          {
+            content: [{ type: "text", text: promptText }],
+            model: turn.effectiveModel.id,
+            ...(slash ? { skill: slash.skill } : {}),
+            ...(fromFleet ? { trigger: FLEET_TRIGGER } : {}),
+          },
+          turn.sessionId,
+          turn.turnId,
+        );
+        turn.userMsgEventId = userReceipt.event_id;
+        session.lastUserMsgEventId = userReceipt.event_id;
+        if (fromFleet) this.provenanceTable(turn.sessionId).register(userReceipt.event_id, FLEET_TRIGGER);
+        session.lastTurnId = turn.turnId;
+        session.viewSeq = Math.max(session.viewSeq + 1, userReceipt.seq);
+        await this.compiler.ingest(session.ctxState, {
+          event_id: userReceipt.event_id,
+          seq: session.viewSeq,
+          kind: "user_msg",
+          session_id: turn.sessionId,
+          turn_id: turn.turnId,
+          ts: new Date().toISOString(),
+          payload: {
+            content: [{ type: "text", text: promptText }],
+            ...(slash ? { skill: slash.skill } : {}),
+          },
+        });
+
+        // Budget stop: fail fast with the same line, without calling the model.
+        if (await this.stillBudgetStopped()) {
+          const b = this.budgetStopped!;
+          turn.budgetStop = { period: b.period, ...(b.budget ? { budget: b.budget } : {}), line: b.line, fresh: false };
+          return;
+        }
+
+        let retrieval: RecallHit[] | undefined;
+        if (!isTrivialPrompt(params.text)) {
+          try {
+            const r = await busCall<{ hits?: RecallHitWire[] }>(
+              this.bus,
+              "memory.recall",
+              {
+                query: params.text,
+                k: this.resolved.context.retrieval.k,
+                max_tokens: this.resolved.context.retrieval.max_tokens,
+                session_id: turn.sessionId,
+              },
+            );
+            const hits = r.hits ?? [];
+            if (hits.length > 0) {
+              retrieval = hits.map((h) => ({
+                id: h.ref,
+                text: h.text,
+                source: h.provider ?? "memory",
+              }));
+            }
+          } catch (err) {
+            if (!session.retrievalGuardEmitted) {
+              session.retrievalGuardEmitted = true;
+              const detail = `memory.recall unavailable (${err instanceof Error ? err.message : String(err)}); proceeding without automatic retrieval`;
+              const guardPayload = { kind: "unavailable", detail };
+              const guardLedgerId = await this.appendLedger("guard_notice", guardPayload, turn.sessionId, turn.turnId);
+              this.emitBusEvent(turn.sessionId, turn.turnId, "guard_notice", guardPayload, guardLedgerId);
+            }
           }
         }
-      }
 
-      turn.currentTurnInput = {
-        turn_id: turn.turnId,
-        text: promptText,
-        ...(retrieval ? { retrieval } : {}),
-        timestamp: 0,
-      };
+        turn.currentTurnInput = {
+          turn_id: turn.turnId,
+          text: promptText,
+          ...(retrieval ? { retrieval } : {}),
+          timestamp: 0,
+        };
 
-      // Immediate cap checks before invoking model
-      if (caps?.turns !== undefined && caps.turns <= 0) {
-        turn.capHit = { reason: "turn_cap", detail: `turns cap (${caps.turns}) reached` };
-      } else if (turn.wallS !== undefined && turn.wallS <= 0) {
+        // Immediate cap checks before invoking model
+        if (caps?.turns !== undefined && caps.turns <= 0) {
+          turn.capHit = { reason: "turn_cap", detail: `turns cap (${caps.turns}) reached` };
+        } else if (turn.wallS !== undefined && turn.wallS <= 0) {
+          turn.wallCapHit = true;
+          turn.capHit = { reason: "wall_cap", detail: `wall time cap (${turn.wallS}s) reached` };
+        }
+
+        if (!turn.capHit) {
+          timing.preEndedAt = performance.now();
+          await this.executeWithRetryAndFallback(session, turn, promptText);
+        }
+      })();
+
+      let outcome: "done" | "hard" = "done";
+      if (hardStop) outcome = await Promise.race([work.then(() => "done" as const), hardStop]);
+      else await work;
+      if (outcome === "hard") {
+        // The cap's abort did not end the turn within the grace: end it now. The call that still hangs may finish later; its
+        // events are dropped (no active turn) and the session's next turn starts on a fresh agent rebuilt from the ledger.
+        hardStopped = true;
+        void work.catch(() => undefined);
         turn.wallCapHit = true;
-        turn.capHit = { reason: "wall_cap", detail: `wall time cap (${turn.wallS}s) reached` };
-      }
-
-      if (!turn.capHit) {
-        timing.preEndedAt = performance.now();
-        await this.executeWithRetryAndFallback(session, turn, promptText);
+        if (!turn.capHit) turn.capHit = { reason: "wall_cap", detail: `wall time cap (${wallS}s) reached` };
+        turn.abortController.abort();
+        for (const abortChild of turn.childAborts) abortChild();
+        session.agent.abort();
+        console.error(`[agent] turn ${turn.turnId} of session ${turn.sessionId}: a call did not return ${Math.round(this.wallGraceMs / 1000)} s after the wall time cap (${wallS}s); the turn ends without it`);
       }
 
       return await this.finalizeTurn(session, turn);
@@ -1792,6 +1881,7 @@ export class AgentRuntime {
       return { stop_reason: "error", usage: turn.turnUsage };
     } finally {
       if (wallTimer) clearTimeout(wallTimer);
+      if (hardTimer) clearTimeout(hardTimer);
       session.toolCtxState.onGuardNotice = undefined;
       session.activeTurn = undefined;
       // A steer that arrived after the last model call has no next call to reach: keep it as a follow-up.
@@ -1801,6 +1891,11 @@ export class AgentRuntime {
         for (const l of late) void this.appendLedger("follow_up", { text: l.text, by: l.by }, session.sessionId, null).catch(() => {});
       }
       session.lastTurnEndedAt = Date.now();
+      if (hardStopped && this.sessions.get(session.sessionId) === session) {
+        // R181: the old agent may still hold the hung call (pi Agent runs one prompt at a time): the next turn gets a fresh one
+        this.sessions.delete(session.sessionId);
+        if (session.followUps.length > 0) this.carriedFollowUps.set(session.sessionId, session.followUps.splice(0));
+      }
       this.logTurnTiming(turn, timing);
       this.turnTimings.delete(turn.turnId);
       if (!unattended) this.armIdleCapsule(session);
@@ -2217,6 +2312,8 @@ export class AgentRuntime {
     let firstRun = true;
 
     for (;;) {
+      // R181: the wall cap (or a cancel) came between two model calls (a retry wait, a fallback move): no new call starts
+      if (turn.capHit || turn.cancelled) return;
       turn.lastAssistantMsg = undefined;
       if (firstRun) {
         firstRun = false;

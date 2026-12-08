@@ -33,7 +33,8 @@ function canvasOf(raw: unknown[]): CanvasPane[] {
 /** "stop", "please stop it", "cancel everything": the chat words that stop the work (assist.ts STOP_RE decides what else they mean). */
 const STOP_WORD = /^\s*(please\s+)?(stop|cancel|end|quit|abort)(\s+(the\s+)?(watch|watching|monitoring|checking|job|work|mission|it|this|that|everything|all|now))?[\s.!]*$/i;
 
-const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_UNAVAILABLE: 503 };
+// R181: E_CONFLICT (the chat's waiting list is full, or the agent was still answering) is a 409 with plain words, never a 500
+const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_CONFLICT: 409, E_UNAVAILABLE: 503 };
 
 function send(res: http.ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });

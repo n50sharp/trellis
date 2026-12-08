@@ -8,6 +8,7 @@ import { exploreSkillText, nodeExploreSession, nodeSourceHost } from "./wire_lea
 import { createNodeSourceChat, type NodeSourceChat } from "./wire_source_chat.ts";
 import { createFindingsFeed, createTaskContext, machineWork, withTaskContext, type WorkRecorder, type WorkTask } from "../../mission/src/chat/task_context.ts";
 import { createStepFeed, chatKey } from "../../mission/src/assist/steps.ts";
+import { ChatDropped, createChatQueue, droppedLine, NOT_SENT_NEW_CHAT, NOT_SENT_STOPPED } from "../../mission/src/assist/turn_queue.ts";
 import type { ChatStep } from "../../mission/src/assist/steps.ts";
 import { observeMissionSessions } from "../../mission/src/terminal/sessions.ts";
 import { createToolFeed } from "../../mission/src/terminal/toolfeed.ts";
@@ -544,6 +545,10 @@ export function createMinionChat(deps: {
   };
   // R123: how many of the owner's messages are being answered right now (/stop and /steer need to know)
   let running = 0;
+  // R181: the owner's messages of this chat run one at a time, in order (turn_queue.ts): a message sent while the agent still answers
+  // waits for its turn instead of being refused by the runtime ("turn already running", HTTP 500 before); its line goes into the chat
+  // when its turn starts, so every answer sits under its own question
+  const queue = createChatQueue();
   const currentExtNotice = (): string => extUpdateMessage(deps.browserStatus ? deps.browserStatus() : getRegisteredBrowserStatus(), true) ?? "";
   // O9: the owner's turn, watched by the node's JEV (watch mode records one fast_decision per finished turn and never changes the
   // answer; O9 review: explore requests' turns go through here too). The router sees the owner's own words; the note of this machine's work is added inside, as it always was.
@@ -617,11 +622,11 @@ export function createMinionChat(deps: {
     const said = await ask({ text, session_id: sessionId, agent, ...(addonPane ? { addonPane } : {}) });
     return said ?? "I could not tell what to explore.";
   };
-  const askInner = async (text: string, key: string): Promise<string> => {
+  const askInner = async (text: string, key: string, ownerLine: () => void): Promise<string> => {
       const agent = await deps.agent();
       if (!agent) throw new CoreError({ code: "E_UNAVAILABLE", message: "No agent is running on this machine yet." });
       const asked = generation; // D101: an answer that arrives after New chat belongs to the old chat and is not put in the new one
-      push("owner", text);
+      ownerLine(); // R181: the owner's line goes in when its turn starts, so the answer below it is its own
       // v1.0.12 (card t_f0c00ad9): a bare "stop" while this chat explores ends the exploring session (its turn is cancelled) and gets
       // ONE line, the session's own; "stop" with nothing exploring goes to the agent as before
       if (isExploreStop(text) && exploreStops.running(sessionId)) {
@@ -680,6 +685,20 @@ export function createMinionChat(deps: {
     ...(deps.approvals?.cancelAll ? { closeApprovals: () => void deps.approvals!.cancelAll!() } : {}),
     turns: async () => agentControlOf((await deps.turns()) as never),
   });
+  /** One owner message, now (its turn in the queue has come, or it is a stop that never waits). */
+  const runOne = async (text: string, ownerLine: () => void): Promise<string> => {
+    running++;
+    const key = chatKey(sessionId);
+    stepFeed.begin(key);
+    try {
+      return await askInner(text, key, ownerLine);
+    } finally {
+      stepFeed.end(key);
+      running--;
+    }
+  };
+  /** R181: /stop (or a bare "stop" typed while a turn runs): the messages still waiting are dropped, then the running turn is stopped. */
+  const stopNow = (by: string, typed?: string) => runCommand("stop", "", by, { ...(typed ? { typed } : {}), extra: droppedLine(queue.drop(sessionId)) });
   return {
     reset() {
       generation += 1;
@@ -694,19 +713,30 @@ export function createMinionChat(deps: {
         ? [...log, ...deps.approvals.messages().filter((m) => m.approval.state === "pending" || m.at >= since)].sort((a, b) => a.at.localeCompare(b.at))
         : log.slice(),
     async ask(text) {
-      running++;
-      const key = chatKey(sessionId);
-      stepFeed.begin(key);
+      const chat = sessionId;
+      // R181: a bare "stop" never waits behind the running turn: while this chat explores it ends the exploring (askInner, as before);
+      // while an ordinary turn runs it is the /stop command (the turn is cancelled, the messages still waiting are dropped)
+      if (isExploreStop(text) && queue.busy(chat) && !exploreStops.running(chat)) {
+        const r = await stopNow("owner", text);
+        return r.say;
+      }
+      if (isExploreStop(text) && exploreStops.running(chat)) return runOne(text, () => push("owner", text));
+      const asked = generation;
       try {
-        return await askInner(text, key);
-      } finally {
-        stepFeed.end(key);
-        running--;
+        return await queue.run(chat, async () => {
+          // D101: New chat was pressed while this message waited: it belongs to the old chat and is not sent
+          if (asked !== generation) return NOT_SENT_NEW_CHAT;
+          return runOne(text, () => push("owner", text));
+        });
+      } catch (e) {
+        if (e instanceof ChatDropped) return NOT_SENT_STOPPED;
+        throw e;
       }
     },
     steps: () => stepFeed.live(chatKey(sessionId)),
     /** R123: /stop, /steer and /btw of this page's Agent Chat and of the add-on's side panel. Never waits behind the running turn. */
     command: async (name, text, by) => {
+      if (name === "stop") return stopNow(by);
       const r = await runCommand(name, text, by);
       // R124: guidance that reached the running turn shows as a step line
       if (name === "steer" && r.kind === "steer" && r.queued === "steer") stepFeed.steer(chatKey(sessionId), text);

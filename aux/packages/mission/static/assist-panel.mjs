@@ -1077,7 +1077,11 @@ export function mountAssist(el, opts = {}) {
         const mine = m.role === "owner" ? messages.find((x) => String(x.msg_id).startsWith("local-") && x.text === m.text) : null;
         if (mine) {
           mine.msg_id = m.msg_id;
-          if (m.at) mine.at = m.at;
+          // R181: a message that waited for its turn takes the time its turn started, so it sits under the answer before it
+          if (m.at && m.at !== mine.at) {
+            mine.at = m.at;
+            changed = true;
+          }
           continue;
         }
         if (m.role === "agent" && !m.mission_line) {
