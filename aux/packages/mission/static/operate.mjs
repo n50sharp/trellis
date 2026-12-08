@@ -2234,6 +2234,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
         state.serverSlots = { ...state.serverSlots, [slot]: val };
         // R180 part A: the owner's pick holds; picking the agent's own pane (or No pane) follows the agent again
         state.ownerPick = Boolean(val) && val !== state.agentPaneKey;
+        if (val && val === state.agentPaneKey) renderAgentNote(el.agentNoteMain, ""); // shows the agent's pane now: no wait for the poll
         void postCanvas({ op: "slot", slot, key: val });
       } else {
         writeStorage(storage, paneStorageKey(state.selectedId, slot), val || "__none__");
