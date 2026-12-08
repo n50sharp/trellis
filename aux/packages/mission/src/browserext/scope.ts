@@ -5,13 +5,17 @@
 // its chat session. A session reading or acting in a pane another live session holds is refused with a plain note, and its own tab of
 // the same app is opened (the agent's pane_open path: a new tab in the owner's browser through the add-on while it is paired, else a
 // Kheira pane) and held for it. Its pane_list leaves out panes another session holds; every row carries `session` (its holder).
-import { heldElsewhereText, sessionKey, type PaneSession, type TabHolds } from "./holds.ts";
+// R180 review (t_4275cac2): a read (pane_snapshot) never opens a tab and never claims one: of another session's tab it is refused,
+// naming the session's own tab of the app when it already has one; its own tab opens only when it then acts (item 2). A chat session
+// is the agent's chat session id when the act names one (request.session_id -> opts.sessionId), so two chats of one agent are two
+// sessions (item 4).
+import { heldElsewhereText, isAgentsChat, sessionKey, type PaneSession, type TabHolds } from "./holds.ts";
 
 type PaneLike = { pane_id: string; source?: unknown; mission_id?: unknown; url?: unknown; app?: unknown };
 type Ctl = {
   list?: (agentId?: string) => unknown;
-  snapshot?: (paneId: string, agentId: string, opts?: { full?: boolean }) => Promise<unknown>;
-  act?: (paneId: string, agentId: string, request: Record<string, unknown>, opts?: { intent?: string; signal?: AbortSignal }) => Promise<unknown>;
+  snapshot?: (paneId: string, agentId: string, opts?: { full?: boolean; sessionId?: string }) => Promise<unknown>;
+  act?: (paneId: string, agentId: string, request: Record<string, unknown>, opts?: { intent?: string; signal?: AbortSignal; sessionId?: string }) => Promise<unknown>;
   open?: (p: Record<string, unknown>) => Promise<unknown>;
 };
 
@@ -39,7 +43,10 @@ const originOf = (u: string): string => {
 export function scopePanesToMission<T extends object>(base: T, o: MissionScopeOptions): T {
   const b = base as Ctl;
   const holds = o.holds;
-  const sessionOf = (agentId: string): PaneSession | undefined => (holds ? holds.sessionOfAgent(agentId, o.missionOfAgent(agentId)) : undefined);
+  const sessionOf = (agentId: string, chatSessionId?: string): PaneSession | undefined => (holds ? holds.sessionOfAgent(agentId, o.missionOfAgent(agentId), chatSessionId) : undefined);
+  /** The holder is `me`, or (a call naming no chat session: pane_list, pane_snapshot, an older tool path) one of this agent's own chat sessions. */
+  const isMine = (holder: PaneSession, me: PaneSession, agentId: string, chatSessionId?: string): boolean =>
+    sessionKey(holder) === sessionKey(me) || (!chatSessionId && me.kind === "chat" && isAgentsChat(holder, agentId));
   const heldBy = (paneId: string, me: PaneSession | undefined): boolean => {
     const h = holds && me ? holds.holderOf(paneId) : undefined;
     return !!h && sessionKey(h) === sessionKey(me!);
@@ -52,28 +59,37 @@ export function scopePanesToMission<T extends object>(base: T, o: MissionScopeOp
       const mission = o.missionOfAgent(agentId);
       const me = sessionOf(agentId);
       const rows = (all as PaneLike[]).filter((p) => {
-        if (holds && me && !holds.freeFor(p.pane_id, me)) return false; // R180: another live session's pane is not this agent's
+        const holder = holds && me ? holds.holderOf(p.pane_id) : undefined;
+        if (holder && !isMine(holder, me!, agentId)) return false; // R180: another live session's pane is not this agent's
         return mission === undefined || p.source !== "browser_ext" || p.mission_id === mission || heldBy(p.pane_id, me);
       });
       return decorate(rows);
     },
     async snapshot(paneId, agentId, opts) {
-      await gate(paneId, agentId);
+      // R180 review (2): a read changes nothing in the tab: another session's tab is refused, but no tab is opened for it and it claims none
+      await gate(paneId, agentId, "read", opts?.sessionId);
       return b.snapshot!(paneId, agentId, opts);
     },
     async act(paneId, agentId, request, opts) {
       // R180: a picture only (the vision tool, a finding's frame) changes nothing in the tab: it is neither refused nor a claim
-      await gate(paneId, agentId, (request as { kind?: unknown } | undefined)?.kind === "screenshot");
+      await gate(paneId, agentId, (request as { kind?: unknown } | undefined)?.kind === "screenshot" ? "look" : "act", opts?.sessionId);
       return b.act!(paneId, agentId, request, opts);
     },
   };
+  /** R180: the session's own pane of the same app (its mission's tab, the tab it got before), if it has one. */
+  function ownOf(p: PaneLike | undefined, me: PaneSession, all: PaneLike[]): { pane_id: string } | null {
+    const url = webUrl(p?.url) || webUrl(p?.app);
+    if (!url) return null;
+    const mine = all.find((x) => x.pane_id !== p?.pane_id && heldBy(x.pane_id, me) && originOf(webUrl(x.url) || webUrl(x.app)) === originOf(url));
+    return mine ? { pane_id: mine.pane_id } : null;
+  }
   /** R180: opens the session's own tab of the pane's app (the agent's pane_open path) and holds it for the session. */
   async function openOwn(p: PaneLike | undefined, agentId: string, me: PaneSession, all: PaneLike[]): Promise<{ pane: { pane_id: string } | null; failed?: string }> {
     const url = webUrl(p?.url) || webUrl(p?.app);
     if (!url) return { pane: null, failed: "the app's address is not known here" };
     // the session already has its own pane of this app (its mission's tab): that one, never a second copy
-    const mine = all.find((x) => x.pane_id !== p?.pane_id && heldBy(x.pane_id, me) && originOf(webUrl(x.url) || webUrl(x.app)) === originOf(url));
-    if (mine) return { pane: { pane_id: mine.pane_id } };
+    const mine = ownOf(p, me, all);
+    if (mine) return { pane: mine };
     if (!b.open) return { pane: null, failed: "this machine cannot open a tab" };
     try {
       const r = (await b.open({ agentId, url })) as { pane?: { pane_id?: unknown } } | undefined;
@@ -85,24 +101,26 @@ export function scopePanesToMission<T extends object>(base: T, o: MissionScopeOp
       return { pane: null, failed: err instanceof Error && err.message ? err.message : String(err) };
     }
   }
-  async function gate(paneId: string, agentId: string, look = false): Promise<void> {
+  /** mode act: an action (claims the pane, opens the own tab when refused); read: pane_snapshot (refused, opens nothing, claims nothing); look: a picture only. */
+  async function gate(paneId: string, agentId: string, mode: "act" | "read" | "look", chatSessionId?: string): Promise<void> {
     if (!holds && !o.isExtId(paneId)) return;
-    const who = sessionOf(agentId);
-    const me = look ? undefined : who;
+    const who = sessionOf(agentId, chatSessionId);
     const mission = o.missionOfAgent(agentId);
     if (!holds && mission === undefined) return;
     const all = (await Promise.resolve(b.list ? b.list(agentId) : [])) as PaneLike[];
-    const p = Array.isArray(all) ? all.find((x) => x.pane_id === paneId) : undefined;
-    if (holds && me) {
+    const rows = Array.isArray(all) ? all : [];
+    const p = rows.find((x) => x.pane_id === paneId);
+    if (holds && who && mode !== "look") {
       const holder = holds.holderOf(paneId);
-      if (holder && sessionKey(holder) !== sessionKey(me)) {
-        const got = await openOwn(p, agentId, me, Array.isArray(all) ? all : []);
-        throw Object.assign(new Error(heldElsewhereText(paneId, holder, got.pane, got.failed)), { code: "E_FORBIDDEN", held_by: holder, ...(got.pane ? { own_pane_id: got.pane.pane_id } : {}) });
+      if (holder && !isMine(holder, who, agentId, chatSessionId)) {
+        // R180 review (2): a refused read opens no tab: it names the session's own tab when it has one; the own tab opens on its first act
+        const got = mode === "act" ? await openOwn(p, agentId, who, rows) : { pane: ownOf(p, who, rows) };
+        throw Object.assign(new Error(heldElsewhereText(paneId, holder, got.pane, "failed" in got ? got.failed : undefined)), { code: "E_FORBIDDEN", held_by: holder, ...(got.pane ? { own_pane_id: got.pane.pane_id } : {}) });
       }
     }
     if (o.isExtId(paneId) && mission !== undefined && p && p.mission_id !== mission && !heldBy(paneId, who)) throw forbidden();
-    // R180: the pane is free or already this session's: it is this session's now (one session per tab)
-    if (holds && me && p) holds.claim(paneId, me);
+    // R180: an action in a pane that is free or already this session's makes it this session's (one session per tab); a read claims nothing
+    if (holds && who && p && mode === "act") holds.claim(paneId, who);
   }
   return new Proxy(base as object, {
     get(t, p) {

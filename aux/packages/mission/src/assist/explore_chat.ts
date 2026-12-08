@@ -15,7 +15,7 @@ import { applyTestRunsToCoverage, formatCoverageReport } from "../learn/coverage
 import { continuedLine, type Continued } from "../learn/explore_skill.ts";
 import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, skippedMessage, type SweepResult } from "../learn/explore.ts";
 import { onExploreStop } from "../learn/explore_stop.ts";
-import { heldElsewhereText, nodeHolds, type TabHolds } from "../browserext/holds.ts";
+import { chatSessionKey, heldElsewhereText, nodeHolds, type TabHolds } from "../browserext/holds.ts";
 
 /** The minutes asked for; default 15, at most 30 (R110b: the same limits as every explore path, learn/explore.ts exploreLimitMs). */
 export const EXPLORE_CHAT_DEFAULT_MINUTES = EXPLORE_DEFAULT_MS / 60_000;
@@ -495,7 +495,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
       const held = pane.pane_id;
       const holder = holds.holderOf(held);
       // the chat that asked holds it (its agent looked at the tab first): that is this same conversation, so exploring takes it over
-      const ours = holder && ((holder.kind === me.kind && holder.id === me.id) || (holder.kind === "chat" && !!i.agent && holder.id === i.agent));
+      const ours = holder && ((holder.kind === me.kind && holder.id === me.id) || (holder.kind === "chat" && !!i.agent && (holder.id === i.agent || holder.id === chatSessionKey(i.agent, i.session_id))));
       if (holder && !ours) {
         const addr = [pane.url, pane.app].find((u): u is string => typeof u === "string" && /^https?:\/\//i.test(u));
         if (!addr || !deps.session.open) return heldElsewhereText(held, holder, null, addr ? "this machine cannot open one" : "the app's address is not known");

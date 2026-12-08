@@ -1021,7 +1021,10 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
       // R100a: the vision tool asks any pane for kind "screenshot"; a window Open app started answers from this node's desktop
       if (desktop && isDesktopPaneId(paneId) && (rq as { kind?: unknown }).kind === "screenshot") return desktopShotRpc(desktop, paneId);
       const intent = paneStr(p, "intent", method, false);
-      return ctl.act(paneId, agentId, req as Parameters<PaneController["act"]>[2], { ...(intent ? { intent } : {}), signal });
+      // R180 review (4): the agent's chat session id rides in the request (agent-runtime pane-host.ts): it names the session that holds
+      // the tab (mission/src/browserext/scope.ts) and is not part of the action itself
+      const { session_id: chatSession, ...action } = req as Record<string, unknown>;
+      return ctl.act(paneId, agentId, action as Parameters<PaneController["act"]>[2], { ...(intent ? { intent } : {}), signal, ...(typeof chatSession === "string" && chatSession ? { sessionId: chatSession } : {}) });
     }
     case "pane.op":
       return appOpRpc(ctl, agentId, paneStr(p, "pane_id", method, false), p, signal, method, desktop);

@@ -27,8 +27,14 @@ export const HOLD_STALE_MS = 10 * 60_000;
 
 export const sessionKey = (s: { kind: SessionKind; id: string }): string => `${s.kind}:${s.id}`;
 
+/** R180 review (4): the id of an agent's chat session: `<agent>#<chat session id>`, or `<agent>` when the call names no session. */
+export const chatSessionKey = (agentId: string, chatSessionId?: string): string => (chatSessionId ? `${agentId}#${chatSessionId}` : agentId);
+
+/** R180 review (4): true when the holder is a chat session of this agent (any of its chats): a read that names no chat session is its own. */
+export const isAgentsChat = (h: { kind: SessionKind; id: string }, agentId: string): boolean => h.kind === "chat" && (h.id === agentId || h.id.startsWith(`${agentId}#`));
+
 const defaultLabel = (s: { kind: SessionKind; id: string }): string =>
-  s.kind === "mission" ? `mission ${s.id}` : s.kind === "explore" ? `exploring (${s.id})` : `chat with ${s.id}`;
+  s.kind === "mission" ? `mission ${s.id}` : s.kind === "explore" ? `exploring (${s.id})` : `chat with ${s.id.split("#")[0]}`;
 
 export interface TabHoldsOptions {
   now?: () => number;
@@ -136,12 +142,16 @@ export class TabHolds {
     };
   }
 
-  /** The session an agent's pane action belongs to: a bound one (exploring), else its mission's, else its chat session. */
-  sessionOfAgent(agentId: string, missionId: string | undefined): PaneSession {
+  /**
+   * The session an agent's pane action belongs to: a bound one (exploring), else its mission's, else its chat session. R180 review (4):
+   * with the chat session id the pane tool sends (pane.act request.session_id), two chat sessions of one agent are two sessions
+   * (chat:<agent>#<session>); without one (pane.snapshot carries none) it is the agent's chat (chat:<agent>).
+   */
+  sessionOfAgent(agentId: string, missionId: string | undefined, chatSessionId?: string): PaneSession {
     const bound = this.#agents.get(agentId);
     if (bound) return bound;
     if (missionId) return this.#full({ kind: "mission", id: missionId });
-    return this.#full({ kind: "chat", id: agentId });
+    return this.#full({ kind: "chat", id: chatSessionKey(agentId, chatSessionId) });
   }
 
   /** A pane row with its holder added as `session` and `session_name` (its label, what the canvas shows); a free pane's row is returned as it is. */
