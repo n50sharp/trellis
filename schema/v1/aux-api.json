@@ -1118,7 +1118,7 @@
         "version": "string"
       },
       "result": {
-        "profile": "object: agents/<agent>.toml as JSON {persona, role, model, fallback[], toolsets[], skills[] (enabled skill names; empty = all), caps {turns, tool_calls, input_tokens, wall_s}, notes {memory_chars (default 2200), user_chars (default 1375)}, context {budget_ratio 0.45, budget_cap 120000, tail_floor 20000, retrieval {k 5, max_tokens 3000}, tool_result_blob_tokens 8000} from context.toml, lanes {compaction|curation|search: {model, fallback[]}} from aux.toml lanes.<name>} (sprint 4 adds skills, notes, context, lanes; design section 8 defaults apply when a file or key is absent; a lane without a model uses the agent model)",
+        "profile": "object: agents/<agent>.toml as JSON {persona, role, model, fallback[], toolsets[], skills[] (enabled skill names; empty = all), caps {turns, tool_calls, input_tokens, wall_s}, notes {memory_chars (default 6600), user_chars (default 4125)}, context {budget_ratio 0.45, budget_cap 120000, tail_floor 20000, retrieval {k 5, max_tokens 3000}, tool_result_blob_tokens 8000} from context.toml, lanes {compaction|curation|search: {model, fallback[]}} from aux.toml lanes.<name>} (sprint 4 adds skills, notes, context, lanes; design section 8 defaults apply when a file or key is absent; a lane without a model uses the agent model)",
         "catalog": "model.list result models[]"
       },
       "notes": "first message; aux refuses any other first message. The agent gets its profile and the model catalog here (it cannot read aux config files)."

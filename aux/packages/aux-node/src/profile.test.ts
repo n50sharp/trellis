@@ -38,7 +38,7 @@ test("config defaults: no aux.toml, no context.toml, agent without skills/notes"
     toolsets: ["files"],
     caps: { turns: 10 },
     skills: [],
-    notes: { memory_chars: 2200, user_chars: 1375 },
+    notes: { memory_chars: 6600, user_chars: 4125 },
     context: {
       budget_ratio: 0.7,
       budget_cap: 1_000_000_000,
@@ -89,12 +89,22 @@ daily = "04:30"
   assert.deepEqual(ctx.handover, { daily: "04:30" });
   const p = loadBusProfile(configDir, "coder")!;
   assert.deepEqual(p.skills, ["deploy", "review"]);
-  assert.deepEqual(p.notes, { memory_chars: 3000, user_chars: 1375 });
+  assert.deepEqual(p.notes, { memory_chars: 3000, user_chars: 4125 });
   assert.equal(p.context.budget_ratio, 0.5);
   assert.equal((p.context as Record<string, unknown>).handover, undefined);
   assert.deepEqual(p.lanes.compaction, { model: "claude-haiku-4-5", fallback: ["gpt-4.1-mini"] });
   assert.deepEqual(p.lanes.curation, { model: "claude-sonnet-4-6", fallback: ["gpt-4.1"] });
   assert.deepEqual(p.lanes.search, { model: "claude-sonnet-4-6", fallback: [] });
+});
+
+test("R182: an agent profile holding exactly the old notes defaults 2200/1375 is raised to 6600/4125", (t) => {
+  const dir = tempDir(t);
+  const configDir = writeConfig(dir, {
+    "agents/old.toml": AGENT_TOML + `\n[notes]\nmemory_chars = 2200\nuser_chars = 1375\n`,
+    "agents/own.toml": AGENT_TOML + `\n[notes]\nmemory_chars = 2201\nuser_chars = 2000\n`,
+  });
+  assert.deepEqual(loadBusProfile(configDir, "old")!.notes, { memory_chars: 6600, user_chars: 4125 });
+  assert.deepEqual(loadBusProfile(configDir, "own")!.notes, { memory_chars: 2201, user_chars: 2000 });
 });
 
 test("config errors are E_BAD_REQUEST with the file and key", (t) => {
@@ -130,7 +140,7 @@ test("bus.hello result profile carries skills, notes, context and lanes; existin
     assert.deepEqual(profile.caps, { turns: 10 });
     assert.equal(profile.persona, "You are coder.");
     assert.deepEqual(profile.skills, ["deploy"]);
-    assert.deepEqual(profile.notes, { memory_chars: 2200, user_chars: 1375 });
+    assert.deepEqual(profile.notes, { memory_chars: 6600, user_chars: 4125 });
     assert.deepEqual((profile.context as { retrieval: unknown }).retrieval, { k: 5, max_tokens: 3000 });
     assert.deepEqual(profile.lanes, {
       compaction: { model: "claude-sonnet-4-6", fallback: ["gpt-4.1"] },
