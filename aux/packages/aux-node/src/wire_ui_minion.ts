@@ -8,6 +8,7 @@ import { exploreSkillText, nodeExploreSession, nodeSourceHost } from "./wire_lea
 import { createNodeSourceChat, type NodeSourceChat } from "./wire_source_chat.ts";
 import { createFindingsFeed, createTaskContext, machineWork, withTaskContext, type WorkRecorder, type WorkTask } from "../../mission/src/chat/task_context.ts";
 import { createStepFeed, chatKey } from "../../mission/src/assist/steps.ts";
+import { ChatDropped, createChatQueue, droppedLine, NOT_SENT_NEW_CHAT, NOT_SENT_STOPPED, waitingLine } from "../../mission/src/assist/turn_queue.ts";
 import type { ChatStep } from "../../mission/src/assist/steps.ts";
 import { observeMissionSessions } from "../../mission/src/terminal/sessions.ts";
 import { createToolFeed } from "../../mission/src/terminal/toolfeed.ts";
@@ -544,10 +545,15 @@ export function createMinionChat(deps: {
   };
   // R123: how many of the owner's messages are being answered right now (/stop and /steer need to know)
   let running = 0;
+  // R181: the owner's messages of this chat run one at a time, in order (turn_queue.ts): a message sent while the agent still answers
+  // waits for its turn instead of being refused by the runtime ("turn already running", HTTP 500 before); its line goes into the chat
+  // when its turn starts, so every answer sits under its own question
+  const queue = createChatQueue();
   const currentExtNotice = (): string => extUpdateMessage(deps.browserStatus ? deps.browserStatus() : getRegisteredBrowserStatus(), true) ?? "";
   // O9: the owner's turn, watched by the node's JEV (watch mode records one fast_decision per finished turn and never changes the
   // answer; O9 review: explore requests' turns go through here too). The router sees the owner's own words; the note of this machine's work is added inside, as it always was.
-  const ownerTurn = async (agent: string, text: string, forSession?: string): Promise<Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>>> => {
+  // `stepsOf`: the chat whose live step lines show this turn's steps (an exploring turn runs in its own agent session, R181)
+  const ownerTurn = async (agent: string, text: string, forSession?: string, stepsOf?: string): Promise<Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>>> => {
     const sid = forSession ?? sessionId;
     let out: Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>> | undefined;
     const run = async (req: { prompt: string; session_id: string }): Promise<string> => {
@@ -557,7 +563,7 @@ export function createMinionChat(deps: {
         ? `${note ? `${note}\n\n` : ""}Browser add-on update notice (if the owner asks about the browser add-on or why it did not work, tell them this exact line): ${extNotice}`
         : note;
       const fastEvent = deps.fast ? chatOnEvent(req.session_id) : undefined;
-      const stepEvent = stepFeed.observer(chatKey(req.session_id));
+      const stepEvent = stepFeed.observer(chatKey(stepsOf ?? req.session_id));
       const onEvent = (ev: TurnEvent): void => {
         stepEvent(ev);
         fastEvent?.(ev);
@@ -575,6 +581,10 @@ export function createMinionChat(deps: {
   };
   // v1.0.12 (card t_f0c00ad9): this chat's exploring requests, so a bare "stop" typed while one runs ends it (explore_chat_stop.ts)
   const exploreStops = createChatExploreStops();
+  // R181 review fix (t_92c8d907 #2): the exploring's agent turns run in their own agent session (like a machine's turn on the overlord),
+  // so the chat's agent session stays free and a question typed during a 15-30 min exploring is answered at once. The chat session id
+  // still names the exploring for its stops (isExploring, Watch/Learn's Stop); only the agent runtime session differs.
+  const exploreAgentSession = (chat: string): string => `${chat}~explore`;
   const exploreAsk = async (agent: string, text: string): Promise<{ say: string; stopped: boolean }> => {
     const chat = sessionId;
     const run = exploreStops.begin(chat, chat);
@@ -599,7 +609,7 @@ export function createMinionChat(deps: {
         // every turn is the owner's own request: the agent's pane actions pass the trust-mode gate (as in a normal chat turn)
         const turn = deps.ownerTurns?.begin(agent);
         try {
-          const out = await ownerTurn(agent, t.prompt, t.session_id);
+          const out = await ownerTurn(agent, t.prompt, exploreAgentSession(t.session_id), t.session_id);
           return { text: cleanReply(out.text ?? "").trim(), ...(out.stop_reason !== undefined ? { stop_reason: out.stop_reason } : {}) };
         } finally {
           turn?.end();
@@ -608,7 +618,7 @@ export function createMinionChat(deps: {
       // v1.0.12 (card t_f0c00ad9): a stop (chat "stop", /stop, Watch/Learn's Stop) cancels the running agent turn
       cancel: async (session_id: string) => {
         const t = (await deps.turns()) as Partial<Pick<AuxTurns, "cancel">>;
-        await t.cancel?.(agent, session_id);
+        await t.cancel?.(agent, exploreAgentSession(session_id));
       },
       ...(ex.skillText ? { skillText: ex.skillText } : {}),
       ...(ex.now ? { now: ex.now } : {}),
@@ -617,11 +627,11 @@ export function createMinionChat(deps: {
     const said = await ask({ text, session_id: sessionId, agent, ...(addonPane ? { addonPane } : {}) });
     return said ?? "I could not tell what to explore.";
   };
-  const askInner = async (text: string, key: string): Promise<string> => {
+  const askInner = async (text: string, key: string, ownerLine: () => void): Promise<string> => {
       const agent = await deps.agent();
       if (!agent) throw new CoreError({ code: "E_UNAVAILABLE", message: "No agent is running on this machine yet." });
       const asked = generation; // D101: an answer that arrives after New chat belongs to the old chat and is not put in the new one
-      push("owner", text);
+      ownerLine(); // R181: the owner's line goes in when its turn starts, so the answer below it is its own
       // v1.0.12 (card t_f0c00ad9): a bare "stop" while this chat explores ends the exploring session (its turn is cancelled) and gets
       // ONE line, the session's own; "stop" with nothing exploring goes to the agent as before
       if (isExploreStop(text) && exploreStops.running(sessionId)) {
@@ -680,6 +690,31 @@ export function createMinionChat(deps: {
     ...(deps.approvals?.cancelAll ? { closeApprovals: () => void deps.approvals!.cancelAll!() } : {}),
     turns: async () => agentControlOf((await deps.turns()) as never),
   });
+  /** One owner message, now (its turn in the queue has come, or it is a stop that never waits). */
+  const runOne = async (text: string, ownerLine: () => void): Promise<string> => {
+    running++;
+    const key = chatKey(sessionId);
+    stepFeed.begin(key);
+    try {
+      return await askInner(text, key, ownerLine);
+    } finally {
+      stepFeed.end(key);
+      running--;
+    }
+  };
+  /** R181: /stop (or a bare "stop" typed while a turn runs): the messages still waiting are dropped, then the running turn is stopped. */
+  // R181 review fix: drops what waits for the chat AND for its exploring (queue keys `chat` and `chat|explore`); a /stop also cancels
+  // the exploring's agent turn, as it did when that turn ran in the chat's own session
+  const stopNow = async (by: string, typed?: string) => {
+    const chat = sessionId;
+    const dropped = queue.dropChat(chat);
+    if (exploreStops.running(chat)) {
+      const agent = await deps.agent().catch(() => undefined);
+      const t = agent ? ((await deps.turns().catch(() => undefined)) as Partial<Pick<AuxTurns, "cancel">> | undefined) : undefined;
+      if (agent) await Promise.resolve(t?.cancel?.(agent, exploreAgentSession(chat))).catch(() => undefined);
+    }
+    return runCommand("stop", "", by, { ...(typed ? { typed } : {}), extra: droppedLine(dropped) });
+  };
   return {
     reset() {
       generation += 1;
@@ -694,19 +729,42 @@ export function createMinionChat(deps: {
         ? [...log, ...deps.approvals.messages().filter((m) => m.approval.state === "pending" || m.at >= since)].sort((a, b) => a.at.localeCompare(b.at))
         : log.slice(),
     async ask(text) {
-      running++;
-      const key = chatKey(sessionId);
-      stepFeed.begin(key);
+      const chat = sessionId;
+      // R181: a bare "stop" never waits behind the running turn: while this chat explores it ends the exploring (askInner, as before);
+      // while an ordinary turn runs it is the /stop command (the turn is cancelled, the messages still waiting are dropped)
+      if (isExploreStop(text) && queue.busy(chat) && !exploreStops.running(chat)) {
+        const r = await stopNow("owner", text);
+        return r.say;
+      }
+      if (isExploreStop(text) && exploreStops.running(chat)) {
+        queue.drop(`${chat}|explore`); // R181 review fix: an exploring request that waits behind this one is dropped with it
+        return runOne(text, () => push("owner", text));
+      }
+      const asked = generation;
+      // R181 review fix (t_92c8d907 #2): one queue per agent session, like the overlord (assist.ts queueKey): an exploring request waits
+      // only behind another exploring (and says so at once in the chat); any other message only behind the chat's own answers
+      const exploring = !!deps.explore && matchExplore(text);
+      const key = exploring ? `${chat}|explore` : chat;
+      const onWait = exploring ? () => void push("agent", waitingLine(text, "the exploring that runs now")) : undefined;
       try {
-        return await askInner(text, key);
-      } finally {
-        stepFeed.end(key);
-        running--;
+        return await queue.run(
+          key,
+          async () => {
+            // D101: New chat was pressed while this message waited: it belongs to the old chat and is not sent
+            if (asked !== generation) return NOT_SENT_NEW_CHAT;
+            return runOne(text, () => push("owner", text));
+          },
+          onWait ? { onWait } : undefined,
+        );
+      } catch (e) {
+        if (e instanceof ChatDropped) return NOT_SENT_STOPPED;
+        throw e;
       }
     },
     steps: () => stepFeed.live(chatKey(sessionId)),
     /** R123: /stop, /steer and /btw of this page's Agent Chat and of the add-on's side panel. Never waits behind the running turn. */
     command: async (name, text, by) => {
+      if (name === "stop") return stopNow(by);
       const r = await runCommand(name, text, by);
       // R124: guidance that reached the running turn shows as a step line
       if (name === "steer" && r.kind === "steer" && r.queued === "steer") stepFeed.steer(chatKey(sessionId), text);

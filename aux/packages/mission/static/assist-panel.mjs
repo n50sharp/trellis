@@ -186,6 +186,11 @@ export function mountAssist(el, opts = {}) {
   }
   let sending = false;
   let waiting = false;
+  // R181 review fix (t_92c8d907 #1): the owner may send while an answer runs; the server queues the message (turn_queue.ts) and
+  // answers it after the ones before it. These are the questions sent here whose POST is still open, oldest first, with the agent
+  // they went to (`key`: the server keeps one queue per agent, so only a question to the same agent waits).
+  let assistInflight = 0;
+  const inflightOwners = [];
   let hasLoadedOnce = false;
   let userScrolledUp = false;
   let lastMsgSignature = "";
@@ -374,7 +379,8 @@ export function mountAssist(el, opts = {}) {
   // R58: Send is off while the input is empty or a send is in flight
   function updateSend() {
     // R123: a command is never held back by the running turn
-    sendBtn.disabled = (sending && !parseChatCommand(input.value ?? "")) || (input.value ?? "").trim() === "";
+    // R181: nor is a question while only answers run here (the server queues it), so the owner can ask a few in a row
+    sendBtn.disabled = (sending && assistInflight === 0 && !parseChatCommand(input.value ?? "")) || (input.value ?? "").trim() === "";
   }
 
   function resizeInput() {
@@ -559,6 +565,11 @@ export function mountAssist(el, opts = {}) {
     // R124: what the agent did for this answer, folded into one "N steps" line the owner can open again
     if (role === "agent" && !msg.approval && Array.isArray(msg.steps) && msg.steps.length > 0 && isVerbose()) item.append(stepsFold(msg));
     item.append(textEl);
+    // R181: a question sent while the one before it is still answered waits its turn on the server; one that never got there says so
+    if (role === "owner" && (msg.queued || msg.notSent)) {
+      item.classList.add(msg.notSent ? "assist-msg-notsent" : "assist-msg-queued");
+      item.append(node(doc, "span", "assist-msg-queue-tag", msg.notSent ? `not sent: ${msg.notSent}` : "waiting"));
+    }
 
     if (role === "agent" && msg.approval && typeof msg.approval === "object") {
       item.classList.add("assist-msg-approval");
@@ -1000,6 +1011,23 @@ export function mountAssist(el, opts = {}) {
     }
   }
 
+  /** By time; R181: a question still waiting for its turn stays below everything that is already answered or running. */
+  function sortMessages() {
+    messages.sort((x, y) => (x?.queued ? 1 : 0) - (y?.queued ? 1 : 0) || String(x.at ?? "").localeCompare(String(y.at ?? "")));
+  }
+
+  /** R181: an answer goes right under its own question (before the next question), even when later questions were sent meanwhile. */
+  function insertAnswer(question, msg) {
+    const qi = messages.indexOf(question);
+    if (qi < 0) {
+      messages.push(msg);
+      return;
+    }
+    let j = qi + 1;
+    while (j < messages.length && messages[j]?.role !== "owner") j++;
+    messages.splice(j, 0, msg);
+  }
+
   /**
    * D85: returns the existing agent message for the same question turn if one already has `text`.
    * `question` is the preceding owner message (by msg_id or text) or null if before any owner message.
@@ -1077,7 +1105,16 @@ export function mountAssist(el, opts = {}) {
         const mine = m.role === "owner" ? messages.find((x) => String(x.msg_id).startsWith("local-") && x.text === m.text) : null;
         if (mine) {
           mine.msg_id = m.msg_id;
-          if (m.at) mine.at = m.at;
+          // R181: a message that waited for its turn takes the time its turn started, so it sits under the answer before it
+          if (m.at && m.at !== mine.at) {
+            mine.at = m.at;
+            changed = true;
+          }
+          // its line is in the server's chat: its turn has started, it no longer waits
+          if (mine.queued) {
+            mine.queued = false;
+            changed = true;
+          }
           continue;
         }
         if (m.role === "agent" && !m.mission_line) {
@@ -1102,7 +1139,7 @@ export function mountAssist(el, opts = {}) {
           }
         }
       }
-      if (changed) messages.sort((x, y) => String(x.at ?? "").localeCompare(String(y.at ?? "")));
+      if (changed) sortMessages();
       for (const m of fresh) {
         const i = messages.findIndex((x) => x.msg_id === m.msg_id);
         if (i < 0) {
@@ -1862,7 +1899,10 @@ export function mountAssist(el, opts = {}) {
     // R123: /new /stop /steer /btw are their own requests: they never wait behind the running turn (`sending`)
     const chatCmd = !spoken && doFetch ? parseChatCommand(text) : null;
     if (chatCmd) return runChatCmd(chatCmd);
-    if (!text || sending || !doFetch) return;
+    // R181 review fix (t_92c8d907 #1): while only answers to earlier questions run, the next question is sent at once (the server
+    // queues it in order); before, Send and Enter did nothing until the answer came, so "a few questions in a row" never left the box
+    if (!text || !doFetch) return;
+    if (sending && assistInflight === 0) return;
     const gen = chatGeneration;
     if (!spoken) closeMentions();
 
@@ -1889,8 +1929,45 @@ export function mountAssist(el, opts = {}) {
     waiting = true;
     emitAgentBusy(true);
     errorLine.textContent = "";
-    const ownerMsg = { msg_id: `local-${Date.now()}`, role: "owner", text, ...(spoken ? { spoken: true } : {}), at: new Date().toISOString() };
+    // R181: the server answers one question per agent at a time; a question to an agent that still answers one of ours waits its turn
+    const qKey = toAssist?.to ?? "";
+    const queued = inflightOwners.some((o) => o.key === qKey);
+    const ownerMsg = { msg_id: `local-${Date.now()}`, role: "owner", text, ...(spoken ? { spoken: true } : {}), ...(queued ? { queued: true } : {}), at: new Date().toISOString() };
     messages.push(ownerMsg);
+    inflightOwners.push({ msg: ownerMsg, key: qKey });
+    assistInflight += 1;
+    // the box is free for the next question at once (an answer must never wipe what the owner is typing meanwhile)
+    const typedHere = !spoken && typeof overrideText !== "string";
+    if (typedHere) {
+      input.value = "";
+      resizeInput();
+    }
+    /** This question's POST ended: the next question to the same agent starts now (it sits under this answer). */
+    let settled = false;
+    const settle = () => {
+      const t = Date.now();
+      const endedAt = new Date(t).toISOString(); // this answer's time; the next question's turn starts just after it
+      if (settled || gen !== chatGeneration) return endedAt; // once only; New chat reset the list
+      settled = true;
+      const i = inflightOwners.findIndex((o) => o.msg === ownerMsg);
+      if (i >= 0) inflightOwners.splice(i, 1);
+      assistInflight = Math.max(0, assistInflight - 1);
+      const next = inflightOwners.find((o) => o.key === qKey);
+      if (next?.msg.queued) {
+        next.msg.queued = false;
+        next.msg.at = new Date(t + 1).toISOString();
+      }
+      waiting = assistInflight > 0;
+      sending = assistInflight > 0;
+      return endedAt;
+    };
+    /** A question that failed gives its words back to an empty box, so the owner can send them again. */
+    const giveBack = () => {
+      if (typedHere && !(input.value ?? "").trim()) {
+        input.value = text;
+        resizeInput();
+      }
+    };
     setStatus("wait");
     draw();
     schedulePoll();
@@ -1920,13 +1997,17 @@ export function mountAssist(el, opts = {}) {
         const errBody = await res.json().catch(() => null);
         const code = errBody?.error?.code;
         const msg = errBody?.error?.message ?? `HTTP ${res.status}`;
-        waiting = false;
-        sending = false;
+        settle();
+        giveBack();
         pendingSpokenReply = false;
-        emitAgentBusy(remoteWorking);
+        emitAgentBusy(waiting || remoteWorking);
         if (talking) setVoiceUi(voiceMuted ? "muted" : "listening");
         setStatus("error");
-        if (code === "E_UNAVAILABLE") {
+        if (res.status === 409 && code === "E_CONFLICT") {
+          // R181 review fix (#3): the line already drawn says it never reached the agent (never an unanswered question)
+          ownerMsg.queued = false;
+          ownerMsg.notSent = /already waiting/i.test(msg) ? "too many waiting" : "still answering";
+        } else if (code === "E_UNAVAILABLE") {
           messages.push({
             msg_id: `err-${Date.now()}`,
             role: "agent",
@@ -1942,24 +2023,19 @@ export function mountAssist(el, opts = {}) {
       }
 
       const data = await res.json();
-      waiting = false;
-      sending = false;
+      const answeredAt = settle();
       const turnSteps = liveSteps;
       liveSteps = [];
       if (gen !== chatGeneration) { emitAgentBusy(remoteWorking); return; } // D101 review: New chat was pressed while this turn ran
-      emitAgentBusy(remoteWorking);
+      emitAgentBusy(waiting || remoteWorking);
       if (data && "tool" in data) emitToolStatus(data.tool);
-      if (!spoken) {
-        input.value = "";
-        resizeInput();
-      }
       sampleTag.hidden = true;
       setStatus("ok");
       const replyId = data?.msg_id ?? `agent-${Date.now()}`;
       const replyText = data?.say ?? "";
       // a poll may have brought this reply in already (another screen's poll or ours)
       if (!messages.some((m) => m.msg_id === replyId) && !findAgentReplyForQuestion(messages, replyText, ownerMsg)) {
-        messages.push({
+        insertAnswer(ownerMsg, {
           msg_id: replyId,
           role: "agent",
           ...(toAssist && (toAssist.label || toAssist.name) ? { agentName: targetLabel(toAssist) } : {}),
@@ -1967,7 +2043,7 @@ export function mountAssist(el, opts = {}) {
           text: replyText,
           patch: data?.patch ?? null,
           ...(Array.isArray(data?.steps) && data.steps.length > 0 ? { steps: data.steps } : turnSteps.length > 0 ? { steps: turnSteps } : {}),
-          at: new Date().toISOString(),
+          at: answeredAt,
         });
         if (replyText) {
           emitReply(replyText);
@@ -1984,10 +2060,10 @@ export function mountAssist(el, opts = {}) {
       }
       draw();
     } catch (err) {
-      waiting = false;
-      sending = false;
+      settle();
+      giveBack();
       pendingSpokenReply = false;
-      emitAgentBusy(remoteWorking);
+      emitAgentBusy(waiting || remoteWorking);
       if (talking) setVoiceUi(voiceMuted ? "muted" : "listening");
       setStatus("error");
       errorLine.textContent = err?.message ?? String(err);
@@ -2125,6 +2201,8 @@ export function mountAssist(el, opts = {}) {
     hasLoadedOnce = false;
     waiting = false;
     sending = false;
+    assistInflight = 0; // R181: the old chat's open questions no longer count (their answers are dropped by chatGeneration)
+    inflightOwners.length = 0;
     errorLine.textContent = "";
     setStatus("ok");
     draw(true);

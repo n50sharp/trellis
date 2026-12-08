@@ -28,7 +28,7 @@ function rig(look: () => string[], agentText = "I looked. Step done: yes") {
   const sender: minion.FleetSender = { send: async (kind, payload) => void sent.push({ kind, payload: payload as Record<string, unknown> }) };
   const agent: MissionAgentPort = { runTurn: async (req) => (turns.push(req), { stop_reason: "end", text: agentText } as MissionTurnOutcome) };
   const steps: StepPort = { runSkill: async (p) => (skillCalls.push(p), { status: "done", message: "typed" }), look: async () => look() };
-  const mr = createMissionRunner({ host: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] }, agent, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender, steps, pauseWaitMs: 30 });
+  const mr = createMissionRunner({ stepPauseMs: 0, host: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] }, agent, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender, steps, pauseWaitMs: 30 });
   const runner = new minion.TaskRunner({
     sender: mr.sender(sender),
     agents: mr.agents({ listAgents: async () => [{ agent: "m1" }], runTurn: async () => ({ stop_reason: "end", text: "plain" }), cancelTurn: async () => undefined }),

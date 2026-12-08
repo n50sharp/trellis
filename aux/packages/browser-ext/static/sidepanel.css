@@ -586,6 +586,22 @@
   opacity: 0.7;
 }
 
+/* R181: a question sent while the one before it is still answered waits its turn; one the server could not take says so */
+.assist-msg-queued {
+  opacity: 0.75;
+  border-style: dashed;
+}
+.assist-msg-notsent {
+  opacity: 0.75;
+}
+.assist-msg-queue-tag {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  opacity: 0.75;
+}
+
 /* R124 (Kheira v1.0.7): the agent's step lines: live under Thinking, folded into "N steps" on a finished answer */
 .assist-steps {
   list-style: none;

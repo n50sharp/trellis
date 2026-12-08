@@ -410,6 +410,8 @@ function localMissionRunner(
     ...(ctx.onStepStart ? { onStepStart: ctx.onStepStart } : {}),
     // R180: a step starting on its pane puts that pane on the mission's canvas (main machine) and on this machine's minion page canvas
     onPaneUse: (e) => emitPaneUse(e),
+    // R183: the pause between plan steps (KHEIRA_STEP_PAUSE_MS; default 3000, 0 = none)
+    ...(/^\d+$/.test(process.env["KHEIRA_STEP_PAUSE_MS"] ?? "") ? { stepPauseMs: Number(process.env["KHEIRA_STEP_PAUSE_MS"]) } : {}),
     // R112d: a plan's once steps run one by one (skill, direct way, agent on the page) with their done-when checked from page structure
     // D109e: the port reads this node's ledger, so a stuck step's extra try gets the mission's recommendation lines
     // R112e: ...and a timed watch step keeps a small picture (a stored frame of the pane) at its start, on each target change and at its end

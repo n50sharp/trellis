@@ -184,7 +184,8 @@ test("O9 review: every turn of an explore request in the minion chat goes throug
   assert.ok(r.prompts.length >= 1);
   assert.equal(r.watched.length, r.prompts.length, "one watched turn per agent turn");
   assert.ok(r.watched[0]!.prompt.includes("[kheira-explore"));
-  assert.equal(r.watched[0]!.session_id, "minion-page");
+  // R181 review fix: the exploring's turns run in their own agent session, so the chat's session stays free for questions
+  assert.equal(r.watched[0]!.session_id, "minion-page~explore");
   assert.equal(r.counts().begins, r.prompts.length, "the owner's turn still counts as the owner's");
   assert.equal(r.counts().ends, r.prompts.length);
   // a normal message is still watched once

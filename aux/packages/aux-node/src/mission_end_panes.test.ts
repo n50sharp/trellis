@@ -130,6 +130,7 @@ test("minion: the ended push calls closeMission for THAT mission only, and forge
   const closes: string[] = [];
   const opened: string[] = [];
   const runner = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: {
       open: async (p) => (opened.push(p.mission_id), { pane_id: `pane-${opened.length}` }),
       close: async () => {},

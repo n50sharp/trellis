@@ -55,12 +55,13 @@ test("minion chat: 'stop' while exploring ends it, cancels the agent turn and po
   const { chat, log } = rig();
   const running = chat.ask(ASK);
   const sid = chat.session();
-  await until(() => isExploring(sid) && log.includes(`turn ${sid}`));
+  // R181 review fix: the exploring's agent turn runs in its own agent session (`<chat>~explore`); the chat id still names the exploring
+  await until(() => isExploring(sid) && log.includes(`turn ${sid}~explore`));
 
   const said = await chat.ask("stop");
   assert.match(said, /^Stopped exploring God's Eye View as you asked/);
   assert.equal(isExploring(sid), false, "the exploring session ended");
-  assert.ok(log.includes(`cancel missioner ${sid}`), `the agent turn was cancelled: ${log.join(" | ")}`);
+  assert.ok(log.includes(`cancel missioner ${sid}~explore`), `the agent turn was cancelled: ${log.join(" | ")}`);
   assert.ok(log.includes("finish save=false"));
   await running;
   const h = chat.history().map((m) => `${m.role}: ${m.text}`);

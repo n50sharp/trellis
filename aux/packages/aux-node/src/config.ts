@@ -778,7 +778,13 @@ export const DEFAULT_CONTEXT: ContextConfig = Object.freeze({
   handover: Object.freeze({ daily: "03:00" }),
 }) as ContextConfig;
 
-export const DEFAULT_NOTES = Object.freeze({ memory_chars: 2200, user_chars: 1375 });
+// R182: x3 (was 2200 / 1375). A stored value that is exactly the old default is raised to the new one on load.
+export const DEFAULT_NOTES = Object.freeze({ memory_chars: 6600, user_chars: 4125 });
+const OLD_NOTES = Object.freeze({ memory_chars: 2200, user_chars: 1375 });
+
+function raiseOldNotes(v: number, key: "memory_chars" | "user_chars"): number {
+  return v === OLD_NOTES[key] ? DEFAULT_NOTES[key] : v;
+}
 
 export interface BusProfile extends AgentProfile {
   skills: string[];
@@ -940,8 +946,8 @@ export function loadBusProfile(configDir: string, agent: string): BusProfile | n
     ...(mcp.servers.length ? { mcp_servers: mcp.servers } : {}),
     skills: asStringArray(parsed.skills),
     notes: {
-      memory_chars: positive(f, "notes.memory_chars", notes.memory_chars, DEFAULT_NOTES.memory_chars, { int: true }),
-      user_chars: positive(f, "notes.user_chars", notes.user_chars, DEFAULT_NOTES.user_chars, { int: true }),
+      memory_chars: raiseOldNotes(positive(f, "notes.memory_chars", notes.memory_chars, DEFAULT_NOTES.memory_chars, { int: true }), "memory_chars"),
+      user_chars: raiseOldNotes(positive(f, "notes.user_chars", notes.user_chars, DEFAULT_NOTES.user_chars, { int: true }), "user_chars"),
     },
     context: { ...context, retrieval: { ...context.retrieval } },
     lanes,

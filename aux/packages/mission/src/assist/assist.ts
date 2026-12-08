@@ -20,6 +20,7 @@ import { matchSource } from "./source_chat.ts";
 import { isCleanupStep } from "../plan/cleanup.ts";
 import type { ChatStep } from "./steps.ts";
 import { PendingSteers, runChatCommand, type ChatCommandName, type ChatCommandResult, type TranscriptLine } from "./commands.ts";
+import { ChatDropped, createChatQueue, droppedLine, NOT_SENT_STOPPED, waitingLine } from "./turn_queue.ts";
 
 export type AssistScreen = "mission" | "team" | "operate" | "browser";
 
@@ -739,6 +740,10 @@ export function createAssist(deps: AssistDeps): Assist {
   const pendingSteers = new Map<string, PendingSteers>();
   // v1.0.12 (card t_f0c00ad9): the exploring requests running per chat, so a bare "stop" typed in that chat ends them (explore_chat_stop.ts)
   const exploreStops = createChatExploreStops();
+  // R181: the owner's messages of one chat are answered one at a time, in the order they came (turn_queue.ts, Hermes' busy queue):
+  // a message sent while the agent still answers waits for its turn instead of reaching the agent's busy session ("turn already
+  // running", HTTP 500 before). Its line goes into the history when its turn starts, so every answer sits under its own question.
+  const chatQueue = createChatQueue();
   const serial = serialWrites;
   const load = async () => (store ? store.read() : mem);
   // R162: a failed save (Windows EPERM while something else holds assist.json) is logged and tried once more; the owner never
@@ -857,39 +862,83 @@ export function createAssist(deps: AssistDeps): Assist {
     // cancelled by explore_chat.ts) and gets ONE plain line; any other message, or "stop" with nothing exploring, goes on as before
     if (isExploreStop(text) && exploreStops.running(sid)) return stopChatExploring();
     if (!toMachine && !deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
+    // R181: one waiting line per agent the chat talks to (the helper, a machine's agent, the mission agent): their turns run in
+    // different agent sessions, so a message to the helper never waits behind a machine's long exploring
+    const queueKey = toMachine ? `${sid}|machine:${toMachine}` : input.to === "mission" ? `${sid}|mission` : sid;
+    const stopWord = STOP_RE.test(text) || ENDS_MISSION_RE.test(text) || isExploreStop(text);
+    // R181: a stop typed while the helper is answering never waits behind the answer: it stops the running turn at once (as /stop
+    // does), drops the messages still waiting and, when it ends the selected mission (R155), ends that too. A stop to a busy machine or
+    // mission agent drops what waits for it and goes the ordinary way at once, as before.
+    if (stopWord && chatQueue.busy(queueKey)) {
+      if (queueKey === sid) return stopWhileBusy();
+      chatQueue.drop(queueKey);
+    }
     // R135: mission work (take_work, hand-offs) only while the selected mission still takes it; a closed one is plain chat
     const workOpen = !!(deps.work && input.mission_id) && (await Promise.resolve(deps.work!.open ? deps.work!.open(input.mission_id!) : true).catch(() => true)) !== false;
     // D48: a machine gets ONE hand-off per request (all its steps in one task); only a clean-up step may follow it.
     const handedNodes = new Set<string>();
-    // D24: the owner's line goes into the shared history now, before the agent turn runs, so other screens' polls show it
-    // within seconds; `working` tells them the agent is answering. The agent's reply is added when it lands.
+    // D24: the owner's line goes into the shared history when its turn starts (R181: at once when nothing else is being answered,
+    // else after the answer before it), before the agent turn runs, so other screens' polls show it within seconds; `working` tells
+    // them the agent is answering. The agent's reply is added when it lands.
     const msg_id = `am_${randomUUID().slice(0, 8)}`;
-    const savedOwner = await serial(async () => {
-      const data = await load();
-      const list = data[sid] ?? [];
-      list.push({ msg_id: `${msg_id}o`, role: "owner", text, at: now().toISOString() });
-      data[sid] = list.slice(-KEEP);
-      await save(data);
-      return true;
-    }).catch((e) => {
-      if (e instanceof SaveFailed) return false;
-      throw e;
-    });
-    // R162: the owner's line could not be saved (logged by save): one plain line, never the raw error
-    if (!savedOwner) return { msg_id, say: SAVE_FAILED_LINE, patch: null };
-    inflight.set(sid, (inflight.get(sid) ?? 0) + 1);
-    const epoch0 = stopEpoch.get(sid) ?? 0;
+    let epoch0 = stopEpoch.get(sid) ?? 0;
     const stopped = (): boolean => (stopEpoch.get(sid) ?? 0) !== epoch0;
     try {
-      return input.to || inCode ? await answerTo() : await answer();
+      // R181 review fix (t_92c8d907 #2): a message that waits for a machine's or the Mission agent's long run (an exploring can take
+      // 15-30 min) says so in the chat at once; a message waiting for the helper's answer is shown "waiting" by the panel
+      const forWhat = queueKey === sid ? "" : toMachine ? `${toMachine}'s agent finishes your earlier request` : "the Mission agent finishes your earlier request";
+      const onWait = forWhat ? () => void postAgent(sid, waitingLine(text, forWhat)).catch(() => undefined) : undefined;
+      return stopWord && chatQueue.busy(queueKey) ? await runNow() : await chatQueue.run(queueKey, runNow, onWait ? { onWait } : undefined);
     } catch (e) {
-      // /stop was typed while this turn ran: the command already said "Stopped."; nothing more is added to the chat
-      if (stopped() && (e as { code?: string }).code === "E_CANCELLED") return { msg_id, say: "Stopped.", patch: null };
+      // R181: a stop came while this message waited: it never reached the agent and never went into the history
+      if (e instanceof ChatDropped) return { msg_id, say: NOT_SENT_STOPPED, patch: null };
       throw e;
-    } finally {
-      const n = (inflight.get(sid) ?? 1) - 1;
-      if (n <= 0) inflight.delete(sid);
-      else inflight.set(sid, n);
+    }
+    // This message's turn (the earlier ones of the chat are answered).
+    async function runNow(): Promise<AssistAnswer> {
+      epoch0 = stopEpoch.get(sid) ?? 0;
+      const savedOwner = await serial(async () => {
+        const data = await load();
+        const list = data[sid] ?? [];
+        list.push({ msg_id: `${msg_id}o`, role: "owner", text, at: now().toISOString() });
+        data[sid] = list.slice(-KEEP);
+        await save(data);
+        return true;
+      }).catch((e) => {
+        if (e instanceof SaveFailed) return false;
+        throw e;
+      });
+      // R162: the owner's line could not be saved (logged by save): one plain line, never the raw error
+      if (!savedOwner) return { msg_id, say: SAVE_FAILED_LINE, patch: null };
+      inflight.set(sid, (inflight.get(sid) ?? 0) + 1);
+      try {
+        return input.to || inCode ? await answerTo() : await answer();
+      } catch (e) {
+        // /stop was typed while this turn ran: the command already said "Stopped."; nothing more is added to the chat
+        if (stopped() && (e as { code?: string }).code === "E_CANCELLED") return { msg_id, say: "Stopped.", patch: null };
+        throw e;
+      } finally {
+        const n = (inflight.get(sid) ?? 1) - 1;
+        if (n <= 0) inflight.delete(sid);
+        else inflight.set(sid, n);
+      }
+    }
+    // R181: the owner said stop while this chat answers: the waiting messages are dropped, the mission ends when the stop is about it
+    // (R155), and the running turn is stopped like /stop (one owner line with the owner's own words, one answer)
+    async function stopWhileBusy(): Promise<AssistAnswer> {
+      const dropped = chatQueue.dropChat(sid); // every agent of this chat, like /stop
+      const ended = (await endMissionOnStop()) ?? "";
+      const r = await command({
+        screen,
+        command: "stop",
+        text: "",
+        ...(input.mission_id ? { mission_id: input.mission_id } : {}),
+        ...(input.session_id ? { session_id: input.session_id } : {}),
+        ...(input.by ? { by: input.by } : {}),
+        typed: text,
+        extra: `${ended ? ` ${ended}` : ""}${droppedLine(dropped)}`,
+      });
+      return { msg_id: r.msg_id, say: r.say, patch: null };
     }
     async function stopChatExploring(): Promise<AssistAnswer> {
       const prefix = `chat:${sid}:`;
@@ -1351,6 +1400,7 @@ export function createAssist(deps: AssistDeps): Assist {
   }
 
   async function working(screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<boolean> {
+    // R181: a message waiting for its turn waits behind one that runs, which `inflight` counts
     return inflight.has(await currentSessionId(screen, missionId, explicitSessionId));
   }
 
@@ -1368,7 +1418,8 @@ export function createAssist(deps: AssistDeps): Assist {
     return u && u.run > 0 ? `${sid}~r${u.run}` : sid;
   };
 
-  async function command(input: { screen: AssistScreen; command: Exclude<ChatCommandName, "new">; text: string; mission_id?: string; session_id?: string; by?: string }): Promise<ChatCommandResult & { msg_id: string }> {
+  // R181: `typed` is the owner's own words when a bare "stop" typed in the chat runs as /stop; `extra` goes after the answer.
+  async function command(input: { screen: AssistScreen; command: Exclude<ChatCommandName, "new">; text: string; mission_id?: string; session_id?: string; by?: string; typed?: string; extra?: string }): Promise<ChatCommandResult & { msg_id: string }> {
     const { screen } = input;
     if (!["mission", "team", "operate", "browser"].includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen must be mission, team, operate or browser");
     if (input.command !== "stop" && input.command !== "steer" && input.command !== "btw") throw new AssistError("E_BAD_REQUEST", "command must be stop, steer or btw");
@@ -1377,10 +1428,14 @@ export function createAssist(deps: AssistDeps): Assist {
     const rt = await runtimeSession(sid);
     if (!pendingSteers.has(sid)) pendingSteers.set(sid, new PendingSteers());
     const pending = pendingSteers.get(sid)!;
-    const typed = `/${input.command}${arg ? ` ${arg}` : ""}`;
+    const typed = input.typed ?? `/${input.command}${arg ? ` ${arg}` : ""}`;
     // /stop marks the session stopped BEFORE the cancel goes out: a cancelled turn whose end arrives first must not post its partial reply
     if (input.command === "stop") stopEpoch.set(sid, (stopEpoch.get(sid) ?? 0) + 1);
-    const result = await runChatCommand(
+    // R181: /stop also drops the messages still waiting for their turn in this chat (a typed stop dropped them already); review fix
+    // (t_92c8d907 #4): for every agent the chat talks to (the helper, a machine's agent, the Mission agent), not the helper's only
+    const dropped = input.command === "stop" ? chatQueue.dropChat(sid) : 0;
+    const extra = `${input.extra ?? ""}${droppedLine(dropped)}`;
+    const result0 = await runChatCommand(
       { name: input.command, arg },
       {
         ...(deps.control?.cancel ? { cancel: () => deps.control!.cancel!(rt) } : {}),
@@ -1392,6 +1447,7 @@ export function createAssist(deps: AssistDeps): Assist {
       },
       { ...(input.by ? { by: input.by } : {}), pending },
     );
+    const result = extra ? { ...result0, say: `${result0.say}${extra}` } : result0;
     const msg_id = `am_${randomUUID().slice(0, 8)}`;
     await serial(async () => {
       const data = await load();

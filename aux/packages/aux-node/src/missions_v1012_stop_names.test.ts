@@ -15,6 +15,9 @@ import { TaskStore } from "../../fleet/src/queue/index.ts";
 import { startFleet, type FleetDelivery, type FleetHandle } from "./fleet.ts";
 import { startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
 
+// R183: the runner's 3 s pause between plan steps would slow these runs
+process.env["KHEIRA_STEP_PAUSE_MS"] = "0";
+
 const MAP = "http://127.0.0.1:42003";
 const SELF = "ryz";
 

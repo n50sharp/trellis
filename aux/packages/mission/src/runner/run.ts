@@ -59,6 +59,8 @@ export const BLOCK_OWNER_STOPPED = "owner_stopped";
 export const NOT_RUNNING_NOTE = "not running, note kept";
 /** R112d: how long a paused step waits for the owner's Retry / Skip / Stop before the task ends blocked (default 30 minutes). */
 export const DEFAULT_PAUSE_WAIT_MS = 30 * 60_000;
+/** R183: how long the runner waits after a plan step ends (confirmed, skipped or answered) before the next step starts (ms; default 3 s). */
+export const DEFAULT_STEP_PAUSE_MS = 3000;
 /** D39: the longest answer text carried in task.result (generous: a full machine answer, not a clip). */
 const ANSWER_CAP = 60_000;
 
@@ -121,6 +123,8 @@ export interface MissionRunnerOptions {
   stepIdleMs?: number;
   /** v1.0.11 Changi: while a planned step's agent turn works, one chat line this often says what it is doing (ms; default 60 s). */
   stepHeartbeatMs?: number;
+  /** R183: the pause after each plan step before the next one starts (ms; default 3000; 0 = none). Not after the last step; the owner's Stop ends it at once. */
+  stepPauseMs?: number;
 }
 
 /** v1.0.11 Changi: the stop reason of a step's agent turn the runner cut off for doing nothing (never sent: the step goes on unconfirmed). */
@@ -1041,9 +1045,15 @@ export class MissionRunner {
       if (tried) await report(clip(`Step ${spec.n} of ${total} stopped by you.`), stepTry(spec, t, t.result, "stopped"));
       return stoppedAt(spec);
     };
+    // R183: set where a step ends and the loop moves on to the next one: the next step starts after the pause
+    let pauseNext = false;
     while (i < total) {
       const spec = specs[i]!;
       if (run.stopAsked) return stopped(spec);
+      if (pauseNext) {
+        pauseNext = false;
+        if (!(await this.#pauseBetweenSteps(run))) return stopped(spec);
+      }
       run.stepNow = spec.n;
       run.stepSince = this.#now();
       await report(clip(`Step ${spec.n} of ${total}: ${spec.instruction}`));
@@ -1069,6 +1079,7 @@ export class MissionRunner {
             await report(clip(`Skipping step ${spec.n} of ${total}: nothing was chosen to follow.`));
             delete run.capStep;
             i++;
+            pauseNext = true;
             continue;
           }
           if (answer === "stop") return stoppedAt(spec);
@@ -1081,6 +1092,7 @@ export class MissionRunner {
         results.push(w.result);
         delete run.capStep;
         i++;
+        pauseNext = true;
         continue;
       }
       if (stuck?.step !== spec.n) {
@@ -1117,6 +1129,7 @@ export class MissionRunner {
         results.push({ ...r, confirmed: true, doubt: true, evidence: clip(`with doubt: ${r.evidence}`, 160) });
         delete run.capStep;
         i++;
+        pauseNext = true;
         continue;
       }
       if (r.confirmed) {
@@ -1125,6 +1138,7 @@ export class MissionRunner {
         if (r.lenient) run.doubted = true;
         await report(clip(`Step ${spec.n} of ${total} confirmed (${r.way === "none" ? "already so" : r.way}${r.lenient ? ", lenient" : ""}): ${r.evidence}`), stepTry(spec, tried, r, r.lenient ? "doubt" : "confirmed"));
         i++;
+        pauseNext = true;
         continue;
       }
       stuck.last = lastTryOf(tried);
@@ -1137,6 +1151,7 @@ export class MissionRunner {
         await report(clip(`Skipping step ${spec.n} of ${total} as you said.`), stepTry(spec, tried, r, "skipped"));
         delete run.capStep;
         i++;
+        pauseNext = true;
         continue;
       }
       if (answer === "stop") return stopped(spec, tried);
@@ -1768,6 +1783,20 @@ export class MissionRunner {
     } finally {
       if (run.cutWay === cut) run.cutWay = undefined;
     }
+  }
+
+  /**
+   * R183: the pause between two plan steps (stepPauseMs, default 3 s): the app settles and the agent sees the finished page. The owner's
+   * Stop (#halt calls run.cutWay) ends it at once. Returns false when the run was stopped meanwhile.
+   */
+  async #pauseBetweenSteps(run: Run): Promise<boolean> {
+    const ms = this.#o.stepPauseMs ?? DEFAULT_STEP_PAUSE_MS;
+    if (ms <= 0) return !run.stopAsked;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<void>((res) => (timer = setTimeout(res, ms)));
+    const got = await this.#untilStop(run, waited);
+    if (timer) clearTimeout(timer);
+    return got !== CUT && !run.stopAsked;
   }
 
   /** The runner's clock (the watch clock in tests). */

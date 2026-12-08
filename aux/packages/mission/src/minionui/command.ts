@@ -24,8 +24,17 @@ export interface MinionChatCommandDeps {
   pending?: PendingSteers;
 }
 
-export function createMinionChatCommand(deps: MinionChatCommandDeps): (name: "stop" | "steer" | "btw", text: string, by: string) => Promise<ChatCommandResult & { msg_id?: string }> {
-  return async (name, text, by) => {
+/**
+ * R181: `typed` is the owner's own words when a bare "stop" typed in the chat runs as /stop (the line shows what was typed);
+ * `extra` goes after the command's answer (a stop names the waiting messages it dropped).
+ */
+export interface MinionChatCommandOpts {
+  typed?: string;
+  extra?: string;
+}
+
+export function createMinionChatCommand(deps: MinionChatCommandDeps): (name: "stop" | "steer" | "btw", text: string, by: string, opts?: MinionChatCommandOpts) => Promise<ChatCommandResult & { msg_id?: string }> {
+  return async (name, text, by, opts) => {
     const arg = typeof text === "string" ? text.trim() : "";
     const agent = await deps.agent().catch(() => undefined);
     const sid = deps.sessionId();
@@ -55,9 +64,10 @@ export function createMinionChatCommand(deps: MinionChatCommandDeps): (name: "st
       { by, ...(deps.pending ? { pending: deps.pending } : {}) },
     );
     // /steer shows only its "steering: <text>" line; /stop and /btw show what the owner typed, then the answer
-    if (name !== "steer" && result.kind !== "usage") deps.push("owner", `/${name}${arg ? ` ${arg}` : ""}`, result.side);
-    deps.push("agent", result.say, result.side);
+    if (name !== "steer" && result.kind !== "usage") deps.push("owner", opts?.typed ?? `/${name}${arg ? ` ${arg}` : ""}`, result.side);
+    const said = opts?.extra ? { ...result, say: `${result.say}${opts.extra}` } : result;
+    deps.push("agent", said.say, said.side);
     const last = deps.history().at(-1);
-    return { ...result, ...(last ? { msg_id: last.msg_id } : {}) };
+    return { ...said, ...(last ? { msg_id: last.msg_id } : {}) };
   };
 }

@@ -13,6 +13,7 @@ import {
   type PermissionsApiLike,
   applyApprovalDecision,
   buildChatItems,
+  createOpenQuestions,
   chatPollDelayMs,
   commandUsage,
   parseChatCommand,
@@ -133,6 +134,8 @@ let chatMessages: AssistChatMessage[] = [];
 let seenChatSession: string | null = null;
 /** R109: a message of this panel is being answered (the "Thinking…" line shows until the answer lands). */
 let waiting = false;
+// R181 review fix (t_92c8d907 #1): the questions sent here whose answer has not come yet; the owner may send while one runs
+const openQuestions = createOpenQuestions();
 /** R109: the node says the agent works on something this panel does not wait on (an approval asked, a second window). */
 let remoteWorking = false;
 /** R124: the step lines of the running turn (from the poll), and which folded "N steps" lines the owner opened. */
@@ -323,6 +326,7 @@ export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): vo
       }
       const bubble = el("div", `assist-msg assist-msg-${it.role}${it.approval || it.note ? " assist-msg-approval" : ""}${it.side ? " assist-msg-side" : ""}`);
       if (it.side) bubble.append(el("span", "assist-msg-side-tag", "side note"));
+      if (it.tag) bubble.classList.add(it.tag === "waiting" ? "assist-msg-queued" : "assist-msg-notsent");
       if (it.steps) {
         const toggle = el("button", "assist-steps-toggle", it.steps.label);
         toggle.type = "button";
@@ -337,6 +341,7 @@ export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): vo
         if (it.steps.open) bubble.append(stepList(it.steps.lines));
       }
       bubble.append(el("p", "assist-msg-text", it.text));
+      if (it.tag) bubble.append(el("span", "assist-msg-queue-tag", it.tag));
       if (it.note) bubble.append(el("p", "assist-approval-note", it.note));
       if (it.approval) {
         const row = el("div", "assist-approval-actions");
@@ -565,6 +570,7 @@ async function loadChatHistory(): Promise<void> {
 let chatGeneration = 0;
 async function startNewChat(): Promise<void> {
   chatGeneration += 1; // D101 review: a reply still on its way from before New chat is dropped
+  openQuestions.reset();
   if (currentState.nodeOrigin) {
     // R163: the panel always gets a fresh session (a node that could not save New chat, e.g. Windows EPERM, no longer leaves the
     // old messages on screen with a raw error); startNewChatSession keeps the id in storage for every later read and send
@@ -708,6 +714,7 @@ disconnectBtn.addEventListener("click", async () => {
   if (res?.state) currentState = res.state;
   historyLoadedFor = "";
   chatMessages = [];
+  openQuestions.reset();
   remoteWorking = false;
   liveSteps = [];
   renderState();
@@ -744,20 +751,16 @@ chatForm.addEventListener("submit", async (e) => {
     return;
   }
   chatError.textContent = "";
-  chatSend.disabled = true;
   chatInput.value = "";
-  chatMessages.push({
-    msg_id: `local-${Date.now()}`,
-    role: "owner",
-    text,
-    at: new Date().toISOString(),
-  });
+  // R181 review fix (t_92c8d907 #1): Send stays on while an answer runs; this question is sent at once and drawn "waiting" when an
+  // earlier one is still being answered (the node queues it and answers in order)
+  const question = openQuestions.ask(chatMessages, text);
   waiting = true; // R109: "Thinking…" until the answer lands
   renderChat();
+  const gen = chatGeneration;
 
   try {
     await refreshActiveTab();
-    const gen = chatGeneration;
     const reply = await sendAssistMessage({
       nodeOrigin: currentState.nodeOrigin,
       sessionToken: currentState.sessionToken,
@@ -776,7 +779,8 @@ chatForm.addEventListener("submit", async (e) => {
     if (gen !== chatGeneration) return; // D101 review: New chat was pressed while this turn ran
     // R124: the answer keeps its steps (the node's full list, else the last lines this panel saw)
     const steps = reply.steps?.length ? reply.steps : liveSteps;
-    chatMessages.push({
+    // each answer goes right under its own question, also when later questions were sent meanwhile
+    openQuestions.answer(chatMessages, question, {
       msg_id: reply.msg_id,
       role: "agent",
       ...(steps.length ? { steps } : {}),
@@ -784,10 +788,13 @@ chatForm.addEventListener("submit", async (e) => {
       at: new Date().toISOString(),
     });
   } catch (err) {
-    chatError.textContent = (err as Error).message;
+    // a 409 (too many waiting) marks the question's own line "not sent"; anything else is the error line, as before
+    const e = err as Error & { code?: string };
+    if (gen !== chatGeneration || !openQuestions.fail(question, e.code, e.message)) chatError.textContent = e.message;
   } finally {
-    waiting = false;
-    liveSteps = [];
+    if (gen === chatGeneration) openQuestions.settle(question);
+    waiting = openQuestions.busy();
+    if (!waiting) liveSteps = [];
     chatSend.disabled = false;
     renderChat();
   }

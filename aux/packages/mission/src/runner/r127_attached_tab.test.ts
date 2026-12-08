@@ -46,7 +46,7 @@ test("an older mission's run that never came back does not hide the new mission'
     },
   };
   const host: AppHost = { open: async (p) => ({ pane_id: p.task_id === "old" ? "p-hidden" : "x-128650724-b85548" }), close: async () => {} };
-  const mr = createMissionRunner({ host, agent, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender: { send: async () => {} } });
+  const mr = createMissionRunner({ stepPauseMs: 0, host, agent, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender: { send: async () => {} } });
   const base = { list: (_agent?: string) => [...tabs, { pane_id: "p-hidden", source: "pane" }], snapshot: async (_id: string, _agent: string) => ({ text: "God's Eye View" }), act: async (_id: string, _agent: string, _req: object) => ({ ok: true }) };
   const scoped = scopePanesToMission(base, { missionOfAgent: (a) => mr.missionOfAgent(a), isExtId: (id) => id.startsWith("x-") });
   // two task runners for the same agent: the old one stays busy with the hung turn, the new mission's task runs on the other
@@ -80,7 +80,7 @@ test("a mission the overlord said ended no longer scopes the agent, even while i
   let started!: () => void;
   const begun = new Promise<void>((r) => (started = r));
   const agent: MissionAgentPort = { runTurn: async () => (started(), await hung, { stop_reason: "end", text: "late" }) };
-  const mr = createMissionRunner({ host: { open: async () => ({ pane_id: "p-hidden" }), close: async () => {}, closeMission: async () => [] }, agent, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender: { send: async () => {} } });
+  const mr = createMissionRunner({ stepPauseMs: 0, host: { open: async () => ({ pane_id: "p-hidden" }), close: async () => {}, closeMission: async () => [] }, agent, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender: { send: async () => {} } });
   const r = new minion.TaskRunner({
     sender: mr.sender({ send: async () => {} }),
     agents: mr.agents({ listAgents: async () => [{ agent: "m1" }], runTurn: async () => ({ stop_reason: "end", text: "x" }), cancelTurn: async () => {} }),
@@ -113,7 +113,7 @@ test("a later step uses the owner's tab attached meanwhile, not the hidden pane 
     isOpen: () => true,
     attachedTab: (url) => (new URL(url).origin === origin ? attached : undefined),
   };
-  const mr = createMissionRunner({ host, agent: { runTurn: async (req) => (turns.push(req), { stop_reason: "end", text: "done" }) }, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender: { send: async () => {} } });
+  const mr = createMissionRunner({ stepPauseMs: 0, host, agent: { runTurn: async (req) => (turns.push(req), { stop_reason: "end", text: "done" }) }, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender: { send: async () => {} } });
   const r = new minion.TaskRunner({
     sender: mr.sender({ send: async () => {} }),
     agents: mr.agents({ listAgents: async () => [{ agent: "m1" }], runTurn: async () => ({ stop_reason: "end", text: "x" }), cancelTurn: async () => {} }),
@@ -166,6 +166,7 @@ test("the Changi step 1 is confirmed by the attached tab showing the app, withou
   // the page read the live run got: the title and two buttons (a canvas-drawn app names few of its panels)
   const steps: StepPort = { look: async () => ['page "God\'s Eye View"', 'button "Clear selected data layers"', 'button "Tilt map to oblique view"'] };
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: { open: async () => ({ pane_id: "x-128650724-b85548", attached: true }), close: async () => {} },
     agent: { runTurn: async (req) => (turns.push(req), { stop_reason: "end", text: "Step done: yes" }) },
     allowOrigin: () => true,
@@ -201,6 +202,7 @@ test("a step to open the app on a pane that shows another page is not confirmed 
   const sent: Array<{ kind: string; payload: Record<string, unknown> }> = [];
   let page = ['page "Example Domain"', 'address "https://example.com/"'];
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: { open: async () => ({ pane_id: "p-1" }), close: async () => {} },
     agent: { runTurn: async (req) => (turns.push(req), (page = ['page "God\'s Eye View"', `address "${origin}/"`]), { stop_reason: "end", text: "Opened it. Step done: yes" }) },
     allowOrigin: () => true,
@@ -227,6 +229,7 @@ test("a step to open the app on a pane that shows another page is not confirmed 
 function pausedRig() {
   const sent: Array<{ kind: string; payload: Record<string, unknown> }> = [];
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: { open: async () => ({ pane_id: "x-128650724-b85548", attached: true }), close: async () => {} },
     agent: { runTurn: async (req) => ({ stop_reason: "end", text: req.task_id === "t1" ? "Tried. Step done: no" : "done" }) },
     allowOrigin: () => true,

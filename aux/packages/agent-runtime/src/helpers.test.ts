@@ -13,7 +13,7 @@ describe("profile defaults (step 1)", () => {
   test("absent sprint-4 keys take the contract defaults; lanes fall back to the agent model", () => {
     const r = resolveProfile({ model: "m1", fallback: ["m2"], toolsets: ["files"] });
     assert.deepEqual(r.skills, []);
-    assert.deepEqual(r.notes, { memory_chars: 2200, user_chars: 1375 });
+    assert.deepEqual(r.notes, { memory_chars: 6600, user_chars: 4125 });
     assert.deepEqual(r.context, {
       budget_ratio: 0.7,
       budget_cap: 1_000_000_000,
@@ -24,6 +24,13 @@ describe("profile defaults (step 1)", () => {
     });
     assert.deepEqual(r.lanes.compaction, { model: "m1", fallback: ["m2"] });
     assert.deepEqual(r.toolsets, ["files", "memory", "history"]);
+  });
+
+  test("R182: stored old defaults 2200/1375 are raised to 6600/4125; another owner value is kept", () => {
+    const old = resolveProfile({ model: "m1", notes: { memory_chars: 2200, user_chars: 1375 } } as never);
+    assert.deepEqual(old.notes, { memory_chars: 6600, user_chars: 4125 });
+    const own = resolveProfile({ model: "m1", notes: { memory_chars: 3000, user_chars: 2000 } } as never);
+    assert.deepEqual(own.notes, { memory_chars: 3000, user_chars: 2000 });
   });
 
   test("present keys win", () => {
@@ -37,7 +44,7 @@ describe("profile defaults (step 1)", () => {
     } as never);
     assert.deepEqual(r.skills, ["a"]);
     assert.equal(r.notes.memory_chars, 100);
-    assert.equal(r.notes.user_chars, 1375);
+    assert.equal(r.notes.user_chars, 4125);
     assert.equal(r.context.budget_cap, 5000);
     assert.deepEqual(r.context.retrieval, { k: 2, max_tokens: 3000 });
     assert.deepEqual(r.lanes.compaction, { model: "cheap", fallback: ["cheap2"] });

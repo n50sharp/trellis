@@ -39,6 +39,7 @@ function setup(agentRun: (req: MissionTurnRequest, io: TurnIO, h: Harness) => Pr
     },
   };
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     ...(extra as object),
     host: {
       open: async (p) => {
@@ -226,6 +227,7 @@ test("task.steer for a running task goes straight to the agent's turn.steer when
   const gate = new Promise<void>((r) => (release = r));
   const steered: Array<{ agent: string; session_id: string; text: string; by: string }> = [];
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: { open: async () => ({ pane_id: "pane-1" }), close: async () => {} },
     agent: {
       runTurn: async (_req, io) => {
@@ -329,6 +331,7 @@ test("capability gap calls onGap once with the need (T148)", async () => {
 
 test("agents() wrapper forwards steerTurn of the inner port for non-mission turns", async () => {
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: { open: async () => ({ pane_id: "p" }), close: async () => {} },
     agent: { runTurn: async () => ({ stop_reason: "end" }) },
     allowOrigin: () => true,
@@ -743,6 +746,7 @@ function setupWithIsOpen(isOpen: (id: string) => boolean) {
   const opened: Array<Record<string, unknown>> = [];
   const sender: minion.FleetSender = { send: async () => {} };
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: {
       open: async (p) => (opened.push({ ...p }), { pane_id: `pane-${opened.length}` }),
       close: async () => {},
@@ -770,6 +774,7 @@ test("D48: the agent is told which apps of the mission are already open, so its 
   const turns: MissionTurnRequest[] = [];
   const sender: minion.FleetSender = { send: async () => {} };
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: {
       open: async (p) => (opened.push({ ...p }), { pane_id: `pane-${opened.length}` }),
       close: async () => {},

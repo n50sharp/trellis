@@ -92,6 +92,7 @@ describe("R68 runner + pane host", () => {
     const preExisting = await ctl.open({ agentId: "a", url: "https://shop.example.test/attached", stamp: { source: "owner_open_app", opened_by: "owner", mission_id: "m1" } });
     const sender: minion.FleetSender = { send: async () => {} };
     const mr = createMissionRunner({
+      stepPauseMs: 0, // R183: no 3 s pause between steps in tests
       host: paneAppHost(ctl),
       agent: {
         runTurn: async (req) => {

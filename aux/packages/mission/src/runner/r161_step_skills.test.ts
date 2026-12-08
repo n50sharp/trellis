@@ -14,7 +14,7 @@ async function run(steps: StepPort, agent: (req: MissionTurnRequest, io: TurnIO)
   const sent: Array<{ kind: string; payload: Record<string, unknown> }> = [];
   const sender: minion.FleetSender = { send: async (kind, payload) => void sent.push({ kind, payload: payload as Record<string, unknown> }) };
   const agentPort: MissionAgentPort = { runTurn: (req, io) => agent(req, io) };
-  const mr = createMissionRunner({ host: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] }, agent: agentPort, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender, steps, pauseWaitMs: 30 });
+  const mr = createMissionRunner({ stepPauseMs: 0, host: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] }, agent: agentPort, allowOrigin: () => true, storeBlob: async () => "sha256:x", sender, steps, pauseWaitMs: 30 });
   const runner = new minion.TaskRunner({
     sender: mr.sender(sender),
     agents: mr.agents({ listAgents: async () => [{ agent: "m1" }], runTurn: async () => ({ stop_reason: "end", text: "plain" }), cancelTurn: async () => undefined }),

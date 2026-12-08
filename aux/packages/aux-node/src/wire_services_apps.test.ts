@@ -170,6 +170,7 @@ describe("R113l: a mission with a desktop step and an attached-tab step", () => 
     const sent: Array<{ kind: string; payload: Record<string, unknown> }> = [];
     const sender: minion.FleetSender = { send: async (kind, payload) => void sent.push({ kind, payload }) };
     const mr = createMissionRunner({
+      stepPauseMs: 0, // R183: no 3 s pause between steps in tests
       host,
       agent: { runTurn: async (req) => (turns.push(req), { stop_reason: "end", text: "done" }) },
       allowOrigin: () => true,
