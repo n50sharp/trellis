@@ -10,6 +10,9 @@ import { afterEach, describe, it } from "node:test";
 
 import { startMissions, type MissionLedgerEvent, type MissionsHandle } from "./missions.ts";
 
+// R183: the runner's 3 s pause between plan steps would slow these runs
+process.env["KHEIRA_STEP_PAUSE_MS"] = "0";
+
 const APP_ORIGIN = "http://app.test:4173";
 const OWN_LINE = "Adviser: type Changi Airport into the Search box";
 const OTHER_LINE = "Adviser: then press Enter in that box";

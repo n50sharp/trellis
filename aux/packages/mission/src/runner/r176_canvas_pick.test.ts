@@ -55,6 +55,7 @@ function rig(app: ReturnType<typeof fakeApp>, appSkills?: StepPort["appSkills"])
   // a canvas-only map: the page has no text for any aircraft
   const steps: StepPort = { look: async () => ['button "Layers"', 'combobox "Search places"'], direct: way.direct, watchCommand: way.watch, watchRefresh: way.refresh, ...(appSkills ? { appSkills } : {}) };
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] },
     agent, allowOrigin: () => true, storeBlob: async (t) => (blobs.push(t), "sha256:x"), sender, steps,
     watchClock: { now: () => clock.now, sleep: async (ms) => void (clock.now += ms) },

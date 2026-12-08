@@ -105,6 +105,7 @@ async function rig(withHook: boolean, page?: { missions: string[] }) {
   const hook: { started?: (m: { id: string; name: string }) => Promise<void> } = {};
   const turn: { during: () => Promise<void> } = { during: async () => {} };
   const mr = createMissionRunner({
+    stepPauseMs: 0, // R183: no 3 s pause between steps in tests
     host: { open: async () => ({ pane_id: panes.browserExt.service.list()[0]!.pane_id, attached: true }), close: async () => {} },
     agent: { runTurn: async () => (await turn.during(), { stop_reason: "end", text: "done" }) },
     allowOrigin: () => true,
