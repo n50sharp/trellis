@@ -176,7 +176,7 @@ async function rig() {
     });
     await agents.runTurn({ agent, session_id: `s-${id}`, turn_id: "u1", text: (hooked as { text: string }).text, trigger: "fleet" } as never);
     if (failed) throw failed;
-    return turns[turns.length - 1]!.pane_id;
+    return turns.filter((t) => t.mission === mission_id).at(-1)!.pane_id; // its own turn (a step can run inside another)
   };
   const act = (agent: string, pane_id: string) => paneCall(paneSocketPath, "pane.act", { agent_id: agent, pane_id, request: { kind: "click", ref: "e1" } });
   const listed = async (agent: string) => (((await paneCall(paneSocketPath, "pane.list", { agent_id: agent })).result?.panes ?? []) as Array<{ pane_id: string; session?: { kind: string; id: string; label: string } }>);
