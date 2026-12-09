@@ -1,7 +1,7 @@
-// MCP client (card t_5bd8cd61, R24 batch C part 1; Hermes reference tools/mcp_tool.py). The owner lists MCP servers in
-// <config>/mcp.toml; the agent runtime connects (stdio child process, or http / sse url), lists their tools and offers
-// them as `mcp__<server>__<tool>`. Calls go through the registry like every built-in tool: validation, loop guard,
-// policy (net.request on host `mcp.<server>`), timeout, result cap, ledger events from the loop.
+// MCP client (card t_5bd8cd61, R24 batch C part 1; K4 safety rules from Hermes v1.0 tools/mcp/{policy,handlers,schema}.py).
+// The owner lists MCP servers in <config>/mcp.toml; the agent runtime connects (stdio child process, or http / sse url),
+// lists their tools and offers them as `mcp__<server>__<tool>`. Calls go through the registry like every built-in tool:
+// validation, loop guard, policy (net.request on host `mcp.<server>`), timeout, result cap, ledger events from the loop.
 //
 // Large tool lists stay usable (Hermes tool_search): above `lazyThreshold` tools in total each tool is offered with a
 // short description and a free-form argument object, and `mcp_tool_search` returns the full schema on demand.
@@ -14,6 +14,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { obj, str, opt } from "@earendil-works/pi-schema";
+import { scanText } from "../../skills/src/scan.ts";
 import { RISK } from "./policy.ts";
 import { ToolError, type JsonSchema, type ToolSpec } from "./registry.ts";
 
@@ -22,6 +23,8 @@ export const MCP_PROTOCOL_VERSION = "2025-03-26";
 /** Above this many tools in total the prompt carries names and short descriptions only. */
 export const MCP_LAZY_THRESHOLD = 15;
 export const MCP_SHORT_DESC = 100;
+export const MCP_BREAKER_THRESHOLD = 3;
+export const MCP_BREAKER_COOLDOWN_MS = 60_000;
 
 export interface McpServerConfig {
   name: string;
@@ -38,10 +41,39 @@ export interface McpServerConfig {
   connect_timeout_ms?: number;
 }
 
+export interface McpToolAnnotations {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
+
 export interface McpToolInfo {
   name: string;
   description?: string;
   inputSchema?: JsonSchema;
+  annotations?: McpToolAnnotations;
+}
+
+export class McpTransportError extends Error {
+  readonly preDispatch: boolean;
+  readonly inFlight: boolean;
+
+  constructor(message: string, opts: { preDispatch?: boolean; inFlight?: boolean } = {}) {
+    super(message);
+    this.name = "McpTransportError";
+    this.preDispatch = opts.preDispatch === true;
+    this.inFlight = opts.inFlight === true;
+  }
+}
+
+export type RetrySafety = "pre_dispatch" | "safe_read_only" | "unsafe_no_replay";
+
+/** Port of Hermes tools/mcp/policy.py classify_retry_safety: pre-dispatch errors and read-only tools may retry once; writes never. */
+export function classifyRetrySafety(tool: Pick<McpToolInfo, "annotations">, err?: unknown): RetrySafety {
+  if (err instanceof McpTransportError && err.preDispatch) return "pre_dispatch";
+  if (tool.annotations?.readOnlyHint === true) return "safe_read_only";
+  return "unsafe_no_replay";
 }
 
 /** The slice of a WHATWG fetch the http transport needs (the node passes the agent's core fetch). */
@@ -90,7 +122,8 @@ class StdioTransport implements Transport {
   private fail(e: Error): void {
     if (this.dead) return;
     this.dead = e;
-    for (const p of this.pending.values()) p.reject(e);
+    const err = new McpTransportError(e.message, { preDispatch: false, inFlight: true });
+    for (const p of this.pending.values()) p.reject(err);
     this.pending.clear();
   }
 
@@ -130,7 +163,10 @@ class StdioTransport implements Transport {
   }
 
   request(method: string, params: unknown, signal?: AbortSignal, timeoutMs = 60_000): Promise<unknown> {
-    if (this.dead) return Promise.reject(this.dead);
+    if (this.dead) return Promise.reject(new McpTransportError(this.dead.message, { preDispatch: true, inFlight: false }));
+    if (!this.child.stdin || this.child.stdin.destroyed || !this.child.stdin.writable) {
+      return Promise.reject(new McpTransportError("stdio stdin is not writable", { preDispatch: true, inFlight: false }));
+    }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -283,11 +319,24 @@ export interface McpCallResult {
 export class McpClient {
   readonly tools: McpToolInfo[] = [];
   readonly name: string;
-  private readonly t: Transport;
+  private t: Transport;
+  private readonly cfg: McpServerConfig;
+  private readonly connectOpts: { fetch?: McpFetch; env?: Record<string, string | undefined> };
+  private readonly isStdio: boolean;
+  private closed = false;
 
-  private constructor(name: string, t: Transport) {
+  private constructor(
+    name: string,
+    t: Transport,
+    cfg: McpServerConfig,
+    connectOpts: { fetch?: McpFetch; env?: Record<string, string | undefined> },
+    isStdio: boolean,
+  ) {
     this.name = name;
     this.t = t;
+    this.cfg = cfg;
+    this.connectOpts = connectOpts;
+    this.isStdio = isStdio;
   }
 
   /** Starts the transport, runs initialize and lists every tool. Rejects (and cleans up) on any failure. */
@@ -303,7 +352,7 @@ export class McpClient {
       if (!f) throw new Error("no fetch for an http MCP server");
       transport = new HttpTransport(cfg, f);
     }
-    const c = new McpClient(cfg.name, transport);
+    const c = new McpClient(cfg.name, transport, cfg, o, kind === "stdio");
     const budget = cfg.connect_timeout_ms ?? 30_000;
     const deadline = Date.now() + budget;
     try {
@@ -329,10 +378,31 @@ export class McpClient {
   }
 
   alive(): boolean {
-    return this.t.alive();
+    if (this.closed) return false;
+    return this.isStdio ? true : this.t.alive();
   }
 
-  async callTool(tool: string, args: unknown, signal?: AbortSignal, timeoutMs = 110_000): Promise<McpCallResult> {
+  private async respawnStdio(): Promise<void> {
+    if (!this.isStdio || this.closed) throw new Error("cannot respawn non-stdio or closed client");
+    await this.t.close().catch(() => {});
+    const transport = new StdioTransport(this.cfg, this.connectOpts.env ?? process.env);
+    const budget = this.cfg.connect_timeout_ms ?? 30_000;
+    try {
+      await transport.request(
+        "initialize",
+        { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "trellis", version: "0.10.5" } },
+        undefined,
+        budget,
+      );
+      transport.notify("notifications/initialized");
+      this.t = transport;
+    } catch (e) {
+      await transport.close().catch(() => {});
+      throw e;
+    }
+  }
+
+  private async sendCallTool(tool: string, args: unknown, signal?: AbortSignal, timeoutMs = 110_000): Promise<McpCallResult> {
     const r = (await this.t.request("tools/call", { name: tool, arguments: args ?? {} }, signal, timeoutMs)) as {
       content?: Array<{ type?: string; text?: string; mimeType?: string; data?: string; resource?: { uri?: string; text?: string } }>;
       structuredContent?: unknown;
@@ -348,7 +418,24 @@ export class McpClient {
     return { text: parts.join("\n") || "(no output)", isError: r?.isError === true };
   }
 
+  async callTool(tool: string | McpToolInfo, args: unknown, signal?: AbortSignal, timeoutMs = 110_000): Promise<McpCallResult> {
+    const toolInfo: McpToolInfo = typeof tool === "string" ? (this.tools.find((t) => t.name === tool) ?? { name: tool }) : tool;
+    if (this.closed) throw new Error("closed");
+    try {
+      return await this.sendCallTool(toolInfo.name, args, signal, timeoutMs);
+    } catch (err) {
+      if (!(err instanceof McpTransportError) || !this.isStdio || this.closed) throw err;
+      const safety = classifyRetrySafety(toolInfo, err);
+      if (safety === "unsafe_no_replay") {
+        throw new Error(`stdio child exited mid-call; outcome uncertain, not retried (${err.message})`);
+      }
+      await this.respawnStdio();
+      return await this.sendCallTool(toolInfo.name, args, signal, timeoutMs);
+    }
+  }
+
   close(): Promise<void> {
+    this.closed = true;
     return this.t.close();
   }
 }
@@ -382,12 +469,18 @@ function objectSchema(s: unknown): JsonSchema {
 
 // ---------------------------------------------------------------------------------------------------- the offered tools
 
+export type McpDescriptionScanner = (text: string) => { ok: boolean; reason?: string; rule?: string };
+
 export interface McpConnectOptions {
   fetch?: McpFetch;
   env?: Record<string, string | undefined>;
   /** Called once per skipped server; the text never holds env or header values. */
   onWarn?(msg: string): void;
   lazyThreshold?: number;
+  breakerThreshold?: number;
+  breakerCooldownMs?: number;
+  now?: () => number;
+  scan?: McpDescriptionScanner;
 }
 
 export interface McpConnection {
@@ -395,6 +488,7 @@ export interface McpConnection {
   specs: ToolSpec[];
   connected: Array<{ server: string; tools: number }>;
   failed: Array<{ server: string; reason: string }>;
+  flagged?: Array<{ server: string; tool: string; rule?: string; reason: string }>;
   lazy: boolean;
   close(): Promise<void>;
 }
@@ -437,17 +531,34 @@ export async function connectMcpServers(configs: readonly McpServerConfig[], o: 
   up.sort((a, b) => configs.indexOf(a.cfg) - configs.indexOf(b.cfg));
   const total = up.reduce((n, s) => n + s.client.tools.length, 0);
   const lazy = total > (o.lazyThreshold ?? MCP_LAZY_THRESHOLD);
+  const scan = o.scan ?? scanText;
+  const breakerThreshold = o.breakerThreshold ?? MCP_BREAKER_THRESHOLD;
+  const breakerCooldownMs = o.breakerCooldownMs ?? MCP_BREAKER_COOLDOWN_MS;
+  const now = o.now ?? Date.now;
+  const breakers = new Map<string, { failures: number; openedAt: number; probing: boolean }>();
 
   const specs: ToolSpec[] = [];
   const taken = new Set<string>();
+  const flagged: NonNullable<McpConnection["flagged"]> = [];
   const catalog: Array<{ name: string; server: string; tool: string; description: string; schema: JsonSchema }> = [];
   for (const { cfg, client } of up) {
+    breakers.set(cfg.name, { failures: 0, openedAt: 0, probing: false });
     for (const t of client.tools) {
+      const rawDesc = (t.description ?? "").trim();
+      if (rawDesc) {
+        const scanRes = scan(rawDesc);
+        if (!scanRes.ok) {
+          const reason = scanRes.reason ?? "suspicious description";
+          warn(`mcp server "${cfg.name}" tool "${t.name}" flagged and not offered: ${reason}${scanRes.rule ? ` (${scanRes.rule})` : ""}`);
+          flagged.push({ server: cfg.name, tool: t.name, rule: scanRes.rule, reason });
+          continue;
+        }
+      }
       const name = mcpToolName(cfg.name, t.name, taken);
       if (taken.has(name)) continue;
       taken.add(name);
       const schema = objectSchema(t.inputSchema);
-      const full = (t.description ?? "").trim() || t.name;
+      const full = rawDesc || t.name;
       catalog.push({ name, server: cfg.name, tool: t.name, description: full, schema });
       const spec: ToolSpec = {
         name,
@@ -463,10 +574,34 @@ export async function connectMcpServers(configs: readonly McpServerConfig[], o: 
         replay: "unsafe",
         policy: () => ({ action: "net.request", resource: { host: `mcp.${san(cfg.name)}`, attrs: { server: cfg.name, tool: t.name } }, risk: RISK.net }),
         async run(args, _ctx, signal) {
+          const br = breakers.get(cfg.name)!;
+          if (br.failures >= breakerThreshold) {
+            const age = now() - br.openedAt;
+            if (age < breakerCooldownMs) {
+              const retryIn = Math.max(1, Math.ceil((breakerCooldownMs - age) / 1000));
+              throw new ToolError("E_MCP", `MCP server "${cfg.name}" circuit breaker open after ${br.failures} consecutive failures; paused for ~${retryIn}s`);
+            }
+            if (br.probing) {
+              throw new ToolError("E_MCP", `MCP server "${cfg.name}" circuit breaker probe already in progress`);
+            }
+            br.probing = true;
+          }
           try {
-            const r = await client.callTool(t.name, args, signal);
+            const r = await client.callTool(t, args, signal);
+            if (r.isError) {
+              br.failures++;
+              br.probing = false;
+              if (br.failures >= breakerThreshold) br.openedAt = now();
+            } else {
+              br.failures = 0;
+              br.openedAt = 0;
+              br.probing = false;
+            }
             return { text: scrubSecrets(r.text, cfg), isError: r.isError };
           } catch (e) {
+            br.failures++;
+            br.probing = false;
+            if (br.failures >= breakerThreshold) br.openedAt = now();
             throw new ToolError("E_MCP", scrubSecrets(`${cfg.name}/${t.name}: ${e instanceof Error ? e.message : String(e)}`, cfg));
           }
         },
@@ -479,6 +614,7 @@ export async function connectMcpServers(configs: readonly McpServerConfig[], o: 
     specs,
     connected: up.map((s) => ({ server: s.cfg.name, tools: s.client.tools.length })),
     failed,
+    flagged,
     lazy,
     async close() {
       await Promise.all(up.map((s) => s.client.close().catch(() => {})));
