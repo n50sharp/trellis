@@ -156,6 +156,19 @@ function escapeFence(t: string): string {
   return t.replace(/<\/?recalled-context/gi, (m) => m.replace("<", "&lt;"));
 }
 
+/**
+ * C6 (docs/78-v110-design.md 1 M3 point 3): ", since 2026-11-30, sure 0.8" after the ref. "sure" is the confidence,
+ * or the importance when no confidence is set; a part without a value is left out.
+ */
+function hitMeta(h: RecallHit): string {
+  let out = "";
+  const day = typeof h.valid_from === "string" ? /^(\d{4}-\d{2}-\d{2})(T|$)/.exec(h.valid_from)?.[1] : undefined;
+  if (day !== undefined) out += `, since ${day}`;
+  const sure = typeof h.confidence === "number" ? h.confidence : h.importance;
+  if (typeof sure === "number" && Number.isFinite(sure)) out += `, sure ${Number(sure.toFixed(2))}`;
+  return out;
+}
+
 export class ContextCompiler {
   readonly config: ResolvedConfig;
 
@@ -309,7 +322,7 @@ export class ContextCompiler {
     let used = count(`${open}\n${close}`);
     const lines: string[] = [];
     for (const h of hits.slice(0, k)) {
-      let line = `[${lines.length + 1}] (${escapeFence(h.source ?? "memory")} ${escapeFence(h.id)}) ${escapeFence(h.text)}`;
+      let line = `[${lines.length + 1}] (${escapeFence(h.source ?? "memory")} ${escapeFence(h.id)}${hitMeta(h)}) ${escapeFence(h.text)}`;
       const t = count(line) + 1;
       if (used + t > max_tokens) {
         line = headByTokens(line, Math.max(0, max_tokens - used - 1), count);

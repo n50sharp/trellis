@@ -26,6 +26,18 @@ export interface RecallHitWire {
   valid_from?: string;
   valid_to?: string;
   source_event_ids?: string[];
+  /** C6 (design 1 M3): item, capsule (a past episode) or event. */
+  source?: string;
+  /** C6: item importance 0..1. */
+  importance?: number;
+  /** C6: item confidence 0..1, only when the item has one. */
+  confidence?: number;
+}
+
+/** C6: "sure" shown with a hit: confidence, or importance when confidence is not set. */
+export function sureOf(h: { confidence?: number; importance?: number }): number | undefined {
+  const v = typeof h.confidence === "number" ? h.confidence : h.importance;
+  return typeof v === "number" && Number.isFinite(v) ? Number(v.toFixed(2)) : undefined;
 }
 
 function errCode(e: unknown): string {
@@ -63,7 +75,10 @@ export function formatHits(hits: readonly RecallHitWire[]): string {
   if (hits.length === 0) return "(no memories matched)";
   return hits
     .map((h, i) => {
-      const meta = [h.provider, h.scope, h.valid_from ? `since ${h.valid_from}` : ""].filter(Boolean).join(", ");
+      const sure = sureOf(h);
+      const meta = [h.provider, h.scope, h.valid_from ? `since ${h.valid_from}` : "", sure !== undefined ? `sure ${sure}` : ""]
+        .filter(Boolean)
+        .join(", ");
       return `[${i + 1}] ${h.ref}${meta ? ` (${meta})` : ""}: ${h.text}`;
     })
     .join("\n");

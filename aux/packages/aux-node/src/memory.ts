@@ -192,6 +192,43 @@ function optStrArray(p: Record<string, unknown>, key: string, method: string): s
   return v as string[];
 }
 
+/** C6: chunk sources automatic recall may search (skill chunks stay with the skills tools). */
+const RECALL_SOURCES = new Set(["item", "capsule", "event"]);
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** C6 recall plan params (rules made in agent-runtime recall_query.ts): queries, sources, max_capsules, date_hint. */
+function recallPlanParams(p: Record<string, unknown>, method: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const queries = optStrArray(p, "queries", method);
+  if (queries !== undefined) {
+    if (queries.length > 4 || queries.some((q) => q.length > 4000)) throw bad(`${method}: queries must be at most 4 strings of at most 4000 characters`);
+    out.queries = queries;
+  }
+  const sources = optStrArray(p, "sources", method);
+  if (sources !== undefined) {
+    if (sources.some((s) => !RECALL_SOURCES.has(s))) throw bad(`${method}: sources must be item, capsule or event`);
+    if (sources.length > 0) out.sources = [...new Set(sources)];
+  }
+  const mc = p.max_capsules;
+  if (mc !== undefined && mc !== null) {
+    if (typeof mc !== "number" || !Number.isInteger(mc) || mc < 0 || mc > 20) throw bad(`${method}: max_capsules must be an integer in 0..20`);
+    out.max_capsules = mc;
+  }
+  const dh = p.date_hint;
+  if (dh !== undefined && dh !== null) {
+    const h = dh as { from?: unknown; to?: unknown };
+    if (
+      typeof dh !== "object" || Array.isArray(dh) ||
+      typeof h.from !== "string" || typeof h.to !== "string" ||
+      !ISO_DAY.test(h.from) || !ISO_DAY.test(h.to) || h.from > h.to
+    ) {
+      throw bad(`${method}: date_hint must be {from, to} as YYYY-MM-DD with from <= to`);
+    }
+    out.date_hint = { from: h.from, to: h.to };
+  }
+  return out;
+}
+
 function optScope(p: Record<string, unknown>, key: string, method: string): Scope | undefined {
   const v = optStr(p, key, method);
   if (v !== undefined && !SCOPES.has(v)) throw bad(`${method}: ${key} must be node, project or fleet`);
@@ -214,6 +251,12 @@ export interface RecallWireHit {
   valid_from: string;
   valid_to?: string;
   source_event_ids: string[];
+  /** C6: what the hit is (item, capsule = a past episode, event). */
+  source?: string;
+  /** C6: the item's importance (0..1). */
+  importance?: number;
+  /** C6: the item's confidence (0..1), only when the item has one. */
+  confidence?: number;
 }
 
 export class MemoryService {
@@ -396,8 +439,9 @@ export class MemoryService {
       if (rawScopes.some((s) => !SCOPES.has(s))) throw bad(`${m}: scopes must be node, project or fleet`);
       scopes = rawScopes as Scope[];
     }
+    const plan = recallPlanParams(p, m);
     try {
-      const q: Record<string, unknown> = { text: query, now: this.#now() };
+      const q: Record<string, unknown> = { text: query, now: this.#now(), ...plan };
       if (k !== undefined) q.k = k;
       if (maxTokens !== undefined) q.max_tokens = maxTokens;
       if (scopes !== undefined && scopes.length > 0) q.scopes = scopes;
@@ -416,6 +460,9 @@ export class MemoryService {
             source_event_ids: [...h.source_event_ids],
           };
           if (h.valid_to !== null && h.valid_to !== undefined) out.valid_to = h.valid_to;
+          if (typeof h.source === "string") out.source = h.source;
+          if (typeof h.importance === "number") out.importance = h.importance;
+          if (typeof h.confidence === "number") out.confidence = h.confidence;
           return out;
         }),
       };

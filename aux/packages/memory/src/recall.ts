@@ -6,6 +6,8 @@
 //   E08-S04 (history search/expand/grep without a model call, grouped by capsule, automation below human)
 // - schema/v1/aux-api.json bus memory.recall, history.search, history.grep, history.expand; methods memory.list
 // - docs/spikes/X2-sqlite.md (bm25 is negative: ORDER BY ASC)
+// - docs/78-v110-design.md section 1 M3 points 1-3 (C6): several queries fused by RRF (the raw query is never lost),
+//   past episodes (capsules) capped in the top k and boosted by a date window, confidence and importance on hits.
 
 import { CoreError, type LedgerEvent } from "@trellis/aux-sdk";
 import type { NodeDb } from "./db.ts";
@@ -39,6 +41,12 @@ export const RECALL_WEIGHTS = {
   scope_boost: { node: 1, project: 0.7, fleet: 0.4 } as Record<Scope, number>,
   /** Importance of event and capsule chunks (items carry their own). */
   default_importance: 0.5,
+  /** C6: added to a capsule whose day falls in the query's date_hint window. */
+  date_boost: 0.3,
+  /** C6: with max_capsules set, a capsule outside the date window needs this many distinct query words. */
+  capsule_min_terms: 2,
+  /** C6: at most this many queries per recall (raw + expansions). */
+  max_queries: 4,
 } as const;
 
 export interface RecallQuery {
@@ -56,6 +64,15 @@ export interface RecallQuery {
   sources?: ChunkSource[];
   /** Clock for recency and validity (ms since epoch); tests pin it. */
   now?: number;
+  /**
+   * C6: more queries fused with `text` by RRF (for example [raw, previous user text + raw] on a follow-up).
+   * `text` always counts; duplicates are dropped.
+   */
+  queries?: string[];
+  /** C6: at most this many capsules in the top k; a capsule then needs the date window or enough query words. */
+  max_capsules?: number;
+  /** C6: day window (YYYY-MM-DD, inclusive) the prompt points at: capsules of those days are found and boosted. */
+  date_hint?: { from: string; to: string };
 }
 
 export interface RecallHit {
@@ -73,6 +90,10 @@ export interface RecallHit {
   /** "fleet" for items curated by the overlord (scope fleet). */
   from?: "fleet";
   tokens: number;
+  /** C6: the item's importance (0..1); events and capsules carry the default. */
+  importance?: number;
+  /** C6: the item's confidence (0..1), only when the item has one. */
+  confidence?: number;
 }
 
 /** One formatted recall line; fleet items are marked. */
@@ -88,6 +109,7 @@ interface ItemMeta {
   sensitivity: Sensitivity;
   text: string;
   importance: number;
+  confidence?: number | null;
   valid_from: string;
   valid_to: string | null;
   supersedes: string | null;
@@ -257,23 +279,46 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
   const k = intIn(q.k, 5, 1, 200);
   const W = RECALL_WEIGHTS;
   const filter = recallFilter(q, agent, nowIso);
+  const texts = queryTexts(q);
+  const dateWin = dateWindow(q.date_hint);
+  const capped = q.max_capsules !== undefined;
+  const maxCapsules = capped ? intIn(q.max_capsules, 1, 0, 200) : Infinity;
 
+  // One set of lists per query text (BM25 porter, BM25 trigram, vectors); all fused by RRF. The relevance is
+  // normalised by the best one query can reach, so a hit found by both the raw and the expanded query ranks higher
+  // and a single query scores exactly as before.
   const lists: { ids: string[]; weight: number }[] = [];
-  const pm = porterMatch(q.text);
-  if (pm !== null) lists.push({ ids: ftsList(db, "fts_chunks", pm, filter, W.top_n), weight: W.list_weight.porter });
-  const tm = trigramMatch(q.text);
-  if (tm !== null) lists.push({ ids: ftsList(db, "fts_chunks_tri", tm, filter, W.top_n), weight: W.list_weight.trigram });
-  const vec = q.text.trim().length > 0 ? await db.embeddings.search(q.text, W.top_n * 4) : null;
-  if (vec !== null) {
-    const near = vec.hits.filter((h) => h.score >= W.min_vec_score);
-    const ok = filterIds(db, near.map((h) => h.id), filter);
-    lists.push({ ids: near.filter((h) => ok.has(h.id)).slice(0, W.top_n).map((h) => h.id), weight: W.list_weight.vector });
+  let maxPerQuery = 0;
+  for (const text of texts) {
+    let sum = 0;
+    const pm = porterMatch(text);
+    if (pm !== null) {
+      lists.push({ ids: ftsList(db, "fts_chunks", pm, filter, W.top_n), weight: W.list_weight.porter });
+      sum += W.list_weight.porter;
+    }
+    const tm = trigramMatch(text);
+    if (tm !== null) {
+      lists.push({ ids: ftsList(db, "fts_chunks_tri", tm, filter, W.top_n), weight: W.list_weight.trigram });
+      sum += W.list_weight.trigram;
+    }
+    const vec = text.trim().length > 0 ? await db.embeddings.search(text, W.top_n * 4) : null;
+    if (vec !== null) {
+      const near = vec.hits.filter((h) => h.score >= W.min_vec_score);
+      const ok = filterIds(db, near.map((h) => h.id), filter);
+      lists.push({ ids: near.filter((h) => ok.has(h.id)).slice(0, W.top_n).map((h) => h.id), weight: W.list_weight.vector });
+      sum += W.list_weight.vector;
+    }
+    maxPerQuery = Math.max(maxPerQuery, sum);
   }
-  if (lists.length === 0) return [];
+  // Past episodes of the date window, found by date even when no word matches ("what happened on Tuesday?").
+  const dateIds = dateWin !== null && sourcesOf(q).includes("capsule") ? capsulesInWindow(db, dateWin, filter, W.top_n) : [];
+  if (lists.length === 0 && dateIds.length === 0) return [];
 
   const rrf = new Map<string, number>();
   for (const l of lists) rrfAdd(rrf, l.ids, W.rrf_k, l.weight);
-  const maxRrf = lists.reduce((s, l) => s + l.weight, 0) / (W.rrf_k + 1) || 1;
+  rrfAdd(rrf, dateIds, W.rrf_k, 1);
+  const maxRrf = (maxPerQuery || 1) / (W.rrf_k + 1);
+  const queryTerms = capped ? termSet(texts.join(" ")) : null;
 
   // Collapse chunks to their source (an item, event or capsule), keeping the best chunk.
   const chunkStmt = db.stmt(
@@ -289,14 +334,15 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
   }
 
   const itemStmt = db.stmt(
-    "SELECT item_id, agent_id, scope, project, sensitivity, text, importance, valid_from, valid_to, supersedes, source_event_ids " +
-      "FROM memory_items WHERE item_id = ?",
+    "SELECT item_id, agent_id, scope, project, sensitivity, text, importance, confidence, valid_from, valid_to, supersedes, " +
+      "source_event_ids FROM memory_items WHERE item_id = ?",
   );
   const capStmt = db.stmt("SELECT capsule_id, text, event_id, ts, sensitivity FROM capsules WHERE capsule_id = ?");
   const hits: RecallHit[] = [];
   for (const { row, rrf: r } of best.values()) {
     let hit: RecallHit;
     let importance: number = W.default_importance;
+    let boost = 0;
     if (row.source === "item") {
       const m = itemStmt.get(row.source_id) as ItemMeta | undefined;
       if (m === undefined) continue;
@@ -315,9 +361,14 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
         tokens: estimateTokens(m.text),
       };
       if (m.scope === "fleet") hit.from = "fleet";
+      if (typeof m.confidence === "number") hit.confidence = m.confidence;
     } else if (row.source === "capsule") {
       const c = capStmt.get(row.source_id) as { capsule_id: string; text: string; event_id: string; ts: string; sensitivity: Sensitivity } | undefined;
       if (c === undefined) continue;
+      const inWindow = dateWin !== null && capsuleInWindow(c.text, c.ts, dateWin);
+      // With a capsule cap (automatic recall), a past episode needs its day asked for or enough of the query's words.
+      if (queryTerms !== null && !inWindow && sharedTerms(queryTerms, c.text) < W.capsule_min_terms) continue;
+      if (inWindow) boost = W.date_boost;
       hit = {
         ref: c.capsule_id,
         text: c.text,
@@ -351,12 +402,107 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
     }
     const scopeBoost =
       hit.scope === "project" && q.project !== undefined ? 1 : (W.scope_boost[hit.scope] ?? 0);
+    hit.importance = importance;
     hit.score =
-      W.rel * (r / maxRrf) + W.rec * recency(hit.valid_from, now) + W.imp * importance + W.scope * scopeBoost;
+      W.rel * (r / maxRrf) + W.rec * recency(hit.valid_from, now) + W.imp * importance + W.scope * scopeBoost + boost;
     hits.push(hit);
   }
   hits.sort((a, b) => b.score - a.score || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
-  return cutToTokens(hits.slice(0, k), q.max_tokens);
+  const top: RecallHit[] = [];
+  let capsules = 0;
+  for (const h of hits) {
+    if (top.length >= k) break;
+    if (h.source === "capsule") {
+      if (capsules >= maxCapsules) continue;
+      capsules += 1;
+    }
+    top.push(h);
+  }
+  return cutToTokens(top, q.max_tokens);
+}
+
+function sourcesOf(q: RecallQuery): ChunkSource[] {
+  return q.sources !== undefined && q.sources.length > 0 ? q.sources : ["item"];
+}
+
+/** The query texts: `text` first, then `queries`, trimmed, without duplicates, at most max_queries. */
+function queryTexts(q: RecallQuery): string[] {
+  if (q.queries !== undefined && (!Array.isArray(q.queries) || q.queries.some((s) => typeof s !== "string"))) {
+    throw badRequest("recall: queries must be an array of strings");
+  }
+  const out: string[] = [];
+  for (const t of [q.text, ...(q.queries ?? [])]) {
+    const s = t.trim();
+    if (!out.includes(s)) out.push(s);
+  }
+  // keep the raw text even when it is empty (the old single-query behaviour), then the non-empty extra queries
+  return out.filter((s, i) => i === 0 || s.length > 0).slice(0, RECALL_WEIGHTS.max_queries);
+}
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 86_400_000;
+
+/** date_hint as [from 00:00, to + 1 day 00:00) in ms; null when absent. Bad dates are refused. */
+function dateWindow(h: RecallQuery["date_hint"]): { from: number; to: number } | null {
+  if (h === undefined) return null;
+  const from = typeof h?.from === "string" && ISO_DAY.test(h.from) ? Date.parse(`${h.from}T00:00:00.000Z`) : NaN;
+  const to = typeof h?.to === "string" && ISO_DAY.test(h.to) ? Date.parse(`${h.to}T00:00:00.000Z`) : NaN;
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) {
+    throw badRequest("recall: date_hint must be {from, to} as YYYY-MM-DD with from <= to");
+  }
+  return { from, to: to + DAY_MS };
+}
+
+/**
+ * The days a capsule covers: the ISO dates in its text when it names any ("Day summary 2026-11-17: ..."), else the
+ * day it was written and the day before (a capsule is written when its period ends).
+ */
+function capsuleInWindow(text: string, ts: string, w: { from: number; to: number }): boolean {
+  const named = text.match(/\b\d{4}-\d{2}-\d{2}\b/g);
+  if (named !== null) {
+    return named.some((d) => {
+      const t = Date.parse(`${d}T00:00:00.000Z`);
+      return Number.isFinite(t) && t >= w.from && t < w.to;
+    });
+  }
+  const t = Date.parse(ts);
+  if (!Number.isFinite(t)) return false;
+  const day = Math.floor(t / DAY_MS) * DAY_MS;
+  return (day >= w.from && day < w.to) || (day - DAY_MS >= w.from && day - DAY_MS < w.to);
+}
+
+/** Capsule chunks written in or just after the window (indexed read of chunks by source and time), newest first. */
+function capsulesInWindow(db: NodeDb, w: { from: number; to: number }, filter: Filter, n: number): string[] {
+  const sql =
+    "SELECT c.chunk_id AS chunk_id, c.text AS text, c.ts AS ts FROM chunks c " +
+    "LEFT JOIN memory_items m ON c.source = 'item' AND m.item_id = c.source_id " +
+    `WHERE c.source = 'capsule' AND c.ts >= ? AND c.ts < ? AND ${filter.sql} ORDER BY c.ts DESC, c.chunk_id ASC LIMIT ?`;
+  const rows = db
+    .stmt(sql)
+    .all(new Date(w.from).toISOString(), new Date(w.to + DAY_MS).toISOString(), ...filter.params, BigInt(n * 4)) as {
+    chunk_id: string;
+    text: string;
+    ts: string;
+  }[];
+  return rows.filter((r) => capsuleInWindow(r.text, r.ts, w)).slice(0, n).map((r) => r.chunk_id);
+}
+
+/** A light stem: the first 5 letters of a word (porter-like enough to match "decide"/"decided", "migrate"/"migration"). */
+function stem(w: string): string {
+  return w.length > 5 ? w.slice(0, 5) : w;
+}
+
+/** Distinct content-word stems of a text (words with a letter; bare numbers and date parts do not count). */
+function termSet(text: string): Set<string> {
+  return new Set(wordTokens(text).filter((w) => !STOPWORDS.has(w) && w.length > 1 && /\p{L}/u.test(w)).map(stem));
+}
+
+/** How many distinct query word stems occur in the text. */
+function sharedTerms(query: Set<string>, text: string): number {
+  const have = termSet(text);
+  let n = 0;
+  for (const t of query) if (have.has(t)) n += 1;
+  return n;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

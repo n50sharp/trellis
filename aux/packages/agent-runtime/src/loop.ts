@@ -79,6 +79,7 @@ import { REVIEW_TOOL_NAMES, ReviewScheduler, assistantText, runReview, type Revi
 import { resolveProfile, type ResolvedProfile } from "./profile.ts";
 import { redactSecrets } from "./redact.ts";
 import { isTrivialPrompt } from "./retrieval.ts";
+import { planRecall, recallParams } from "./recall_query.ts";
 import { DenialBreaker, DENIAL_BREAKER_TEXT, denialBreakerMessage, isDenial, resultCode } from "./denial.ts";
 import { buildProvenance, fenceFleetText, fenceToolContent, FLEET_TRIGGER, ProvenanceTable, UNTRUSTED_TOOLS, type ProvenanceEntry } from "./untrusted.ts";
 import {
@@ -269,6 +270,8 @@ interface SessionEntry {
   lastAsk?: string;
   /** B2: the last user message of the session; remember / notes source it when the post-turn review runs after the turn. */
   lastUserMsgEventId?: string;
+  /** C6: the previous user text of the session; a follow-up prompt is expanded with its head for recall (rules, no model). */
+  lastUserText?: string;
   /** B2: the tool context of this session (the review runs its memory / notes / skills tools with it). */
   toolCtx?: ToolContext;
   retrievalGuardEmitted?: boolean;
@@ -1823,26 +1826,33 @@ export class AgentRuntime {
         }
 
         let retrieval: RecallHit[] | undefined;
+        // C6 (design 1 M3, 6.1): the recall plan is rules only (recall_query.ts): a follow-up also searches with the
+        // previous user text head, past episodes (capsules) are allowed and capped, a date in the prompt boosts that
+        // day. No model call in the turn for recall.
+        const prevUserText = session.lastUserText;
         if (!isTrivialPrompt(params.text)) {
+          session.lastUserText = params.text;
           try {
+            const plan = planRecall(params.text, prevUserText !== undefined ? { prevUserText } : {});
             const r = await busCall<{ hits?: RecallHitWire[] }>(
               this.bus,
               "memory.recall",
-              {
-                query: params.text,
+              recallParams(plan, {
                 k: this.resolved.context.retrieval.k,
                 max_tokens: this.resolved.context.retrieval.max_tokens,
                 session_id: turn.sessionId,
-              },
+              }),
             );
             const hits = r.hits ?? [];
             if (hits.length > 0) {
               turn.recallIds = hits.map((h) => h.ref);
-              retrieval = hits.map((h) => ({
-                id: h.ref,
-                text: h.text,
-                source: h.provider ?? "memory",
-              }));
+              retrieval = hits.map((h) => {
+                const hit: RecallHit = { id: h.ref, text: h.text, source: h.source === "capsule" ? "past episode" : "memory" };
+                if (typeof h.valid_from === "string" && h.valid_from !== "") hit.valid_from = h.valid_from;
+                if (typeof h.confidence === "number") hit.confidence = h.confidence;
+                if (typeof h.importance === "number") hit.importance = h.importance;
+                return hit;
+              });
             }
           } catch (err) {
             if (!session.retrievalGuardEmitted) {

@@ -75,6 +75,11 @@ export interface RecallHit {
   id: string;
   text: string;
   source?: string;
+  /** C6 (docs/78-v110-design.md 1 M3 point 3): shown as "since YYYY-MM-DD". */
+  valid_from?: string;
+  /** C6: shown as "sure x"; importance is shown when confidence is not set. */
+  confidence?: number;
+  importance?: number;
 }
 
 /** Strings the caller supplies for the stable prefix; frozen for an epoch. */
