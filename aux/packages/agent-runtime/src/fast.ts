@@ -50,16 +50,29 @@ export const FAST_USD_PER_MTOK = 0.042;
 /** The top-two probability gap a pick must have. */
 export const FAST_MIN_MARGIN = 0.15;
 export const FAST_DEFAULT_FLOOR = 0.85;
-/** Confidence floor per EXACT jev model version. A version that is not listed is not trusted: the call falls back. */
+/** Confidence floor per jev major.minor (read through floorFor). A version that is not listed is not trusted: the call falls back. */
 export const FAST_FLOORS: Readonly<Record<string, number>> = Object.freeze({
   "jev-latest": 0.85,
   "jev-1.13": 0.85,
-  "jev-1.13-free": 0.85,
   "jev-1.14": 0.85,
-  "typesafe/jev-1.13": 0.85,
-  "typesafe/jev-1.14": 0.85,
-  "~typesafe/jev-latest": 0.85,
 });
+const SERVED_JEV = /^jev-(\d+)\.(\d+)(?:\.\d+)?(?:-free)?$/;
+
+/**
+ * v1.1.0 J1: the floor for a SERVED model id. api.typesafe.ai reports "jev-1.14.0" (patch part), Zen "jev-1.13-free",
+ * the catalog "typesafe/..." or "~typesafe/...": drop the provider prefix, then look up "jev-<major>.<minor>".
+ * Ported from Hermes plugins/hermes-jev/jevkit/policy.py version_of()/drifted(): versions compare on the parts both
+ * name, so jev-1.13-free matches jev-1.13.0. A major.minor that is not listed answers undefined (caller falls back).
+ */
+export function floorFor(model: string | undefined): number | undefined {
+  if (typeof model !== "string") return undefined;
+  const name = model.replace(/^~?typesafe\//, "");
+  if (Object.hasOwn(FAST_FLOORS, name)) return FAST_FLOORS[name];
+  const v = SERVED_JEV.exec(name);
+  if (!v) return undefined;
+  const key = `jev-${Number(v[1])}.${Number(v[2])}`;
+  return Object.hasOwn(FAST_FLOORS, key) ? FAST_FLOORS[key] : undefined;
+}
 const TIMEOUT_MS: Record<FastUse, number> = { route: 1500, slot: 1500, monitor: 3000 };
 /** The vendored client builds <base>/systemone; this host is never dialled, egressPath keeps only the path. */
 const EGRESS_BASE = "https://jev.trellis.invalid/";
@@ -456,7 +469,7 @@ export function createFastDecider(deps: FastDeciderDeps): FastDecider {
     if (!sorted.every((n) => typeof n === "number" && Number.isFinite(n)) || (probs as Record<string, number>)[a.choice]! < sorted[0]! - 1e-9) return fail("malformed", raw.info);
     const confidence = a.confidence as number;
     const margin = sorted[0]! - (sorted[1] ?? 0);
-    const floor = FAST_FLOORS[raw.info.model];
+    const floor = floorFor(raw.info.model);
     if (floor === undefined) return fail("unknown_model", raw.info, { confidence, margin });
     if (a.choice === NONE) return fail("none", raw.info, { confidence, margin, floor });
     if (confidence < floor) return fail("low_confidence", raw.info, { confidence, margin, floor });
@@ -484,7 +497,7 @@ export function createFastDecider(deps: FastDeciderDeps): FastDecider {
       await finish(settings.mode, q.use, q.ids, hash, raw.info, { decided: "rule", confidence: 0, margin: 0, floor: FAST_DEFAULT_FLOOR, fallback: "malformed" });
       return { fallback: "malformed" };
     }
-    await finish(settings.mode, q.use, q.ids, hash, raw.info, { decided: "rule", confidence: Math.max(p, 1 - p), margin: Math.abs(2 * p - 1), floor: FAST_FLOORS[raw.info.model] ?? FAST_DEFAULT_FLOOR });
+    await finish(settings.mode, q.use, q.ids, hash, raw.info, { decided: "rule", confidence: Math.max(p, 1 - p), margin: Math.abs(2 * p - 1), floor: floorFor(raw.info.model) ?? FAST_DEFAULT_FLOOR });
     return { p, model: raw.info.model, ms: raw.info.ms, mode: settings.mode === "shadow" ? "shadow" : "on" };
   }
 
