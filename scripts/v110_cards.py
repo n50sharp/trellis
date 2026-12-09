@@ -233,6 +233,29 @@ CARDS = [
        "inference host rules are unchanged",
   out="the sign-in flow itself (card N1b)."),
  # ------------------------------------------------------------------ wave 2
+ dict(key="c3b", who="t3-claude", pts=3, wave=3, after=["c3", "c17", "c5"],
+  title="v1.1.0 C3b skill writers default to the Agent Skills form; readers that match top-level keys read metadata too",
+  owns=[f"{P}/skills/src/skills.ts", f"{P}/mission/src/learn/skillfile.ts", f"{P}/mission/src/learn/skillfile*.test.ts",
+        f"{P}/tools/src/run_skill.ts", f"{P}/tools/src/run_skill*.test.ts", f"{P}/mission/src/learn/share_pack.ts",
+        f"{P}/mission/src/learn/share_pack*.test.ts", f"{P}/mission/src/learn/ops_review.ts", f"{P}/mission/src/learn/ops_review*.test.ts",
+        f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", f"{P}/aux-node/src/wire_services.test.ts",
+        f"{P}/skills/src/skills.test.ts", f"{P}/skills/src/learned.test.ts", f"{P}/skills/src/curator.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/skills --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/tools test && echo accept-ok",
+  steps=["Why: C3 (t_d9b1d677, merged) added the both-form reader, validateSkill, the migration and an off-by-default switch "
+         "(SkillsOptions.specForm, buildSkillText form 'spec'). Its review (Chief Engineer, cycle 1) asked that writers default to the new "
+         "form; C3's builder found that this breaks readers outside C3's files, which match top-level lines with regexes. Read C3's "
+         "Trail learning first: trail ask 'agent skills format front matter metadata'.",
+         "(1) Every reader that matches a top-level front-matter key reads metadata.* as well (metadata wins), through the C3 reader "
+         "(skills/src/loader.ts / spec.ts liftMetadata), never a new regex: tools/src/run_skill.ts hasLearnedSkills (learned), "
+         "mission/src/learn/share_pack.ts versionOf and driverText (version), mission/src/learn/ops_review.ts (version, app_origins, "
+         "read_ops), aux-node/src/wire_learn.ts (app_name). Tests for each, with a skill in the new form.",
+         "(2) Then set the writer defaults: SkillsOptions.specForm default true and buildSkillText default form 'spec'. Update the "
+         "existing tests that pin the old top-level lines (C3's notes list about 20: tools run_skill.test.ts, aux-node "
+         "wire_services.test.ts, wire_learn_keep_reads.test.ts, wire_learn_d108j.test.ts, skills skills.test.ts, learned.test.ts, "
+         "curator.test.ts); where a test is outside the final owns line, list it in your notes instead of leaving it red.",
+         "Tests first. Run the unit tests in a subagent as your brief says."],
+  test="a learned skill written in the new form is found by hasLearnedSkills, shared with its real version, and its read ops survive ops_review",
+  out="the curator life cycle (C5); skill run records (C13); rollback (C14)."),
  dict(key="c4", who="t3-claude", pts=5, wave=2, after=["k2"],
   title="v1.1.0 C4 outcome record for every turn (turn_outcome event + outcomes table), written after the reply",
   owns=["core/internal/events/events.go", "core/internal/events/events_test.go", "schema/v1/events.json", f"{P}/aux-sdk/src/types.ts",
@@ -547,7 +570,7 @@ CARDS = [
   test="MEMEVAL recall@5 on follow-up and temporal cases above the C2 baseline; no ability drops more than 0.02; injected tokens <= 3000; "
        "0 model calls in a turn for recall; reply lines within the ceilings",
   out="index-time enrichment by the background agent (later)."),
- dict(key="c13", who="t3-claude", pts=5, wave=4, after=["c12", "c4", "k2"],
+ dict(key="c13", who="t3-claude", pts=5, wave=4, after=["c12", "c4", "k2", "c3b"],
   title="v1.1.0 C13 record every skill run (owner, agent, test, check-up, mission proof, share test, text skills in turns)",
   owns=[f"{P}/mission/src/learn/skill_run.ts", f"{P}/mission/src/learn/skill_run.test.ts", f"{P}/mission/src/learn/service.ts",
         f"{P}/aux-node/src/wire_learn.ts", f"{P}/tools/src/run_skill.ts", f"{P}/tools/src/run_skill*.test.ts",
