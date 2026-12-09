@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -224,7 +225,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		var wait time.Duration
 		if credential, wait = h.pickCredential(p); credential == "" {
 			writeDetailed(w, http.StatusTooManyRequests, errs.New(errs.ERateLimited,
-				fmt.Sprintf("every credential of %s is cooling down", p.ProviderKey())), wait, nil)
+				fmt.Sprintf("every credential of %s is cooling down", p.ProviderKey())), wait, h.coolingDetails(p))
 			return http.StatusTooManyRequests, nil
 		}
 		purpose := strings.TrimSpace(r.Header.Get("X-Trellis-Purpose"))
@@ -284,8 +285,14 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		return http.StatusBadGateway, errs.New(errs.EProvider, "upstream request failed: "+err.Error())
 	}
 	defer resp.Body.Close()
-	if credential != "" && resp.StatusCode == http.StatusTooManyRequests {
-		h.credentialRateLimited(r.Context(), agentID, isAgent, lane, p, credential, resp.Header.Get("Retry-After"))
+	var body io.Reader = resp.Body
+	if credential != "" && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusPaymentRequired) {
+		// K3: the pool sizes the key's rest from the status, the headers and the start of the body; the
+		// client still gets every byte (the peek is put back in front of the rest).
+		peek, _ := io.ReadAll(io.LimitReader(resp.Body, limitPeekBytes))
+		body = io.MultiReader(bytes.NewReader(peek), resp.Body)
+		h.credentialLimited(r.Context(), agentID, isAgent, lane, p, credential,
+			budget.Failure{Status: resp.StatusCode, Header: resp.Header, Body: peek})
 	}
 
 	stripHop(resp.Header)
@@ -306,7 +313,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 	s := stream{rules: h.redact.snapshot()}
 	buf := make([]byte, 32*1024)
 	for {
-		n, rerr := resp.Body.Read(buf)
+		n, rerr := body.Read(buf)
 		if n > 0 {
 			if _, werr := w.Write(s.push(buf[:n])); werr != nil {
 				return resp.StatusCode, nil // client went away; the deferred cancel stops the upstream
@@ -324,6 +331,34 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 			panic(http.ErrAbortHandler) // truncate: the client must not take a cut stream for a whole one
 		}
 	}
+}
+
+// limitPeekBytes is how much of a refused model call's body the credential pool reads for its words.
+const limitPeekBytes = 16 << 10
+
+// credentialLimited puts the credential in the cooldown its kind of limit earns (K3, budget.ClassifyLimit)
+// after the provider answered 402 or 429. It replaces credentialRateLimited (budget.go, Retry-After only).
+func (h *Handler) credentialLimited(ctx context.Context, agentID string, isAgent bool, lane string, p *Profile, credential string, f budget.Failure) {
+	if len(p.Pool) == 0 && h.Pool == nil {
+		return
+	}
+	agent := ""
+	if isAgent {
+		agent = agentID
+	}
+	if _, _, err := h.pool().Limited(ctx, agent, lane, p.ProviderKey(), credential, p.Credentials(), f); err != nil {
+		h.record("egress: " + err.Error())
+	}
+}
+
+// coolingDetails names the kind and end of the cooldown that lifts first, for the refusal when every
+// credential is cooling down (the plan-limit message, card N1f, reads them).
+func (h *Handler) coolingDetails(p *Profile) map[string]any {
+	c, ok := h.pool().Cooling(p.ProviderKey(), p.Credentials())
+	if !ok {
+		return nil
+	}
+	return map[string]any{"cooldown_kind": c.Kind, "cooldown_until": c.Until.UTC().Format(time.RFC3339)}
 }
 
 func (h *Handler) decide(req policy.Request) policy.Decision {
