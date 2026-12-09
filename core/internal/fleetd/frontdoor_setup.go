@@ -89,6 +89,7 @@ func (r *Runtime) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ops/setup/approve/{node_id}", r.handleSetupApprove)
 	mux.HandleFunc("POST /ops/setup/provider", r.handleSetupProvider)
 	mux.HandleFunc("GET /ops/setup/provider", r.handleSetupProviderGet)
+	r.nousRoutes(mux) // frontdoor_nous.go (v1.1.0 N1b): POST start, GET status, POST signout under /ops/setup/nous/
 }
 
 func (r *Runtime) handleSetupClaim(w http.ResponseWriter, q *http.Request) {
