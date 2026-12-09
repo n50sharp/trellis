@@ -776,6 +776,25 @@ CARDS = [
        "1 per skill and undo brings them back; a skill that works again closes its notes; 3 identical explore attempts fold into 1 with "
        "n = 3; the review prompt carries the do-not-capture line and the notes naming the skill",
   out="the health view (C16)."),
+ dict(key="c15b", who="t3-claude", pts=3, wave=5, after=["c15", "c9", "c8"],
+  title="v1.1.0 C15b switch on the background skill-health review: bus methods and skill_health jobs from failed runs",
+  owns=[f"{P}/aux-node/src/memory.ts", f"{P}/aux-node/src/memory_health.test.ts", f"{P}/aux-node/src/agents.ts",
+        f"{P}/memory/src/projection.ts", f"{P}/memory/src/projection_health.test.ts", LEARN],
+  accept=ACC("aux-node", "memory", "agent-runtime"),
+  steps=["Why: C15 (background skill-health review, failure-note clean-up) is merged but ends 'skipped' on every machine: the "
+         "background agent may only read its own ledger events, so it needs three background-only bus methods, and nothing queues "
+         "per-skill skill_health jobs yet. Read C15's result notes and Trail learnings first: trail ask 'skill health review facts'.",
+         "(1) aux-node memory.ts: bus methods skill.health_facts {skill?, limit} -> {facts: SkillReviewFacts} (from memory/src/skill_runs.ts "
+         "skillHealth / whatChangedFor / skillFailures), skill.health_review {skill, first_bad_run, cause, action, why, by} -> append "
+         "skill_health_review, memory.agents -> {agents}. All refused for any caller but the background agent.",
+         "(2) Registration: add the three names to aux-node agents.ts BUS_EXTENSION_METHODS (background-only), test each through the "
+         "agent socket, not by calling the function.",
+         "(3) memory/src/projection.ts: when a skill_run makes a skill worked-then-failed (C12 health state), queue one skill_health bg "
+         "job for that skill (dedupe_key per skill), test it through the projection.",
+         "(4) One end-to-end test: a failing skill_run -> a queued skill_health job -> BackgroundRuntime runs it -> a skill_health_review "
+         "event is written. Run tests in a subagent as your brief says."],
+  test="a worked-then-failed skill gets one queued skill_health job, the background agent runs it and a skill_health_review event is written",
+  out="skill health view (C16), the after report (C11)."),
  dict(key="c10", who="t3-agy", pts=5, wave=5, after=["c9"],
   title="v1.1.0 C10 Memory page (overlord and minion): read-only lists with sources, refs and 'tell Kheira' hints",
   owns=[f"{P}/mission/static/memory.mjs", f"{P}/mission/static/memory.css", f"{P}/mission/static/memory.test.mjs",
@@ -796,7 +815,7 @@ CARDS = [
   test="the three lists, the changes list and the header render from a stub API on overlord and minion; every row has source, ref and "
        "hint; no action button exists",
   out="skill health badges and panel (C16)."),
- dict(key="c16", who="t3-agy", pts=5, wave=5, after=["c15", "c10"],
+ dict(key="c16", who="t3-agy", pts=5, wave=5, after=["c15b", "c15", "c10"],
   title="v1.1.0 C16 skill health view (read-only): badges, failure groups, what changed, the words to say in chat",
   owns=[f"{P}/mission/src/learn/health_http.ts", f"{P}/mission/src/learn/health_http.test.ts", f"{P}/mission/src/learn/http.ts",
         f"{P}/mission/static/learn.mjs", f"{P}/mission/static/learn.css", f"{P}/mission/static/learn_health.test.mjs",
