@@ -720,9 +720,11 @@ CARDS = [
   owns=[f"{P}/mission/src/memory/**", f"{P}/aux-node/src/memory.ts", f"{P}/aux-node/src/memory*.test.ts", f"{P}/aux-node/src/missions.ts",
         f"{P}/aux-node/src/minion_pages.ts", f"{P}/aux-node/src/api.ts", f"{P}/memory/src/recall.ts", f"{P}/tools/src/memory_manage.ts",
         f"{P}/tools/src/memory_manage.test.ts", f"{P}/tools/src/skill_health_tool.ts", f"{P}/tools/src/skill_health_tool.test.ts",
-        f"{P}/tools/src/registry.ts", LEARN],
+        f"{P}/tools/src/registry.ts", f"{P}/tools/src/index.ts", f"{P}/aux-node/src/agents.ts",
+        f"{P}/agent-runtime/src/background/jobs.ts", LEARN],
   accept=ACC("memory", "skills", "tools", "aux-node", "mission"),
-  steps=["Why: design section 1 M1, 6.5 and 6.9 'C9': the page is read-only; owner edits go through the agent in chat. " +
+  steps=["Registration (orchestrator lesson from C8/C13): every new tool goes into tools/src/index.ts builtinTools, every new agent bus method into aux-node/src/agents.ts BUS_EXTENSION_METHODS, every new background job kind into agent-runtime/src/background/jobs.ts JOB_RUNNERS; test each through the real path, not by calling the function directly.",
+         "Why: design section 1 M1, 6.5 and 6.9 'C9': the page is read-only; owner edits go through the agent in chat. " +
          TR("trail skeleton aux/packages/mission/src/learn/plan_journal_http.ts", "trail ask 'memory.list include_closed'",
             "trail ask 'toolset registration memory notes skills'"),
          "GET routes only, overlord (missions.ts http chain next to handlePlannerHttp) and minion (minion_pages.ts like nodeLearnHttp): "
