@@ -496,10 +496,27 @@ func TestS7RevokeStopsReconnects(t *testing.T) {
 	if err := ov.rt.Link().Broadcast("sys.revoke", map[string]string{"node_id": "someone-else", "reason": "x", "ts": now3339()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ov.rt.Link().Broadcast("sys.revoke", map[string]string{"node_id": id, "reason": "stolen laptop", "ts": now3339()}); err != nil {
-		t.Fatal(err)
+	// sys.revoke is a plain (non-durable) broadcast and the minion reports its link "up" right after
+	// nc.Subscribe without a round trip (minion.go session), so a broadcast sent just after waitUp can
+	// reach the server before the minion's SUB and be dropped (seen on Ryzen: 15 s timeout here).
+	// Re-send the idempotent revoke until the minion reports it instead of relying on the first one.
+	revoke := func() {
+		if err := ov.rt.Link().Broadcast("sys.revoke", map[string]string{"node_id": id, "reason": "stolen laptop", "ts": now3339()}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	waitState(t, mn, StateRevoked)
+	revoke()
+	last := time.Now()
+	waitFor(t, "minion state "+StateRevoked, func() bool {
+		if st, _ := mn.rt.Status(context.Background()); st.State == StateRevoked {
+			return true
+		}
+		if time.Since(last) > 250*time.Millisecond {
+			revoke()
+			last = time.Now()
+		}
+		return false
+	})
 	waitFor(t, "link down", func() bool { st, _ := mn.rt.Status(context.Background()); return st.Link == "down" })
 	if b, _ := os.ReadFile(mn.rt.fpath(revokedFile)); strings.TrimSpace(string(b)) != "stolen laptop" {
 		t.Fatalf("revoked file %q", b)

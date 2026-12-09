@@ -484,10 +484,13 @@ when { resource has scheme && resource.scheme == "tunnel" && resource.host == "s
 	}
 	defer w.Close()
 	rec := telemetry.NewRecorder(telemetry.Config{})
+	// A token unique to this run, so the after-Close probe below can tell our tunnel from any other
+	// tunnel test (another package or -count copy) that rebinds the freed port.
+	token := fmt.Sprintf("%s-%d-%d", testTunnelToken, os.Getpid(), time.Now().UnixNano())
 	tun := &egress.Tunnel{
 		Agent:  "coder",
 		PaneID: "pane-close",
-		Token:  testTunnelToken,
+		Token:  token,
 		Policy: tunnelPolicy(t, allowShop),
 		Audit:  &egress.TunnelAudit{Ledger: w, Recorder: rec},
 		LookupIP: func(context.Context, string) ([]netip.Addr, error) {
@@ -506,7 +509,7 @@ when { resource has scheme && resource.scheme == "tunnel" && resource.host == "s
 		t.Fatal(err)
 	}
 	defer c.Close()
-	_, err = fmt.Fprintf(c, "CONNECT shop.example:443 HTTP/1.1\r\nHost: shop.example:443\r\nProxy-Authorization: %s\r\n\r\n", basicAuth("pane-close", testTunnelToken))
+	_, err = fmt.Fprintf(c, "CONNECT shop.example:443 HTTP/1.1\r\nHost: shop.example:443\r\nProxy-Authorization: %s\r\n\r\n", basicAuth("pane-close", token))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -550,9 +553,34 @@ when { resource has scheme && resource.scheme == "tunnel" && resource.host == "s
 	case <-time.After(500 * time.Millisecond):
 		t.Fatal("upstream connection remained open after Close()")
 	}
-	if _, err := net.DialTimeout("tcp", tun.Addr(), 200*time.Millisecond); err == nil {
-		t.Fatal("listener still accepting after Close()")
+	// The listener must be gone. A bare "dial fails" check is wrong on a busy machine: the freed loopback
+	// port can be rebound at once by another process, so the dial succeeds although our listener is closed
+	// (Ryzen, 9 Dec: 332 of 4800 parallel runs, ss showed no LISTEN on the port and self=false every
+	// time). So ask whatever answers there for a tunnel with our unique token: only our own tunnel
+	// still serving (any 200, including the empty 200 ServeHTTP gives once closed) fails the test.
+	if code, ok := connectStatus(tun.Addr(), basicAuth("pane-close", token)); ok && code == http.StatusOK {
+		t.Fatal("listener still accepting after Close(): it answered CONNECT 200 with this tunnel's token")
 	}
+}
+
+// connectStatus dials addr and sends one authenticated CONNECT. ok is false when nothing usable answers
+// (dial refused, reset, timeout, or a reply that is not HTTP, such as an echo server's).
+func connectStatus(addr, auth string) (code int, ok bool) {
+	c, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
+	if err != nil {
+		return 0, false
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(time.Second))
+	if _, err := fmt.Fprintf(c, "CONNECT shop.example:443 HTTP/1.1\r\nHost: shop.example:443\r\nProxy-Authorization: %s\r\n\r\n", auth); err != nil {
+		return 0, false
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		return 0, false
+	}
+	resp.Body.Close()
+	return resp.StatusCode, true
 }
 
 func TestTunnelIdleTimeout(t *testing.T) {
