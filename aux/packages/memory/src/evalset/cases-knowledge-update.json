@@ -1,0 +1,98 @@
+[
+  {
+    "id": "ku-01",
+    "ability": "knowledge_update",
+    "ask": "When is the Aurora deployment freeze window?",
+    "agent_id": "ops",
+    "expect_refs": [
+      "it-ku-01-new"
+    ],
+    "expect_absent_refs": [
+      "it-ku-01-old"
+    ]
+  },
+  {
+    "id": "ku-02",
+    "ability": "knowledge_update",
+    "ask": "What is the primary artifact registry for Beacon?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "it-ku-02-new"
+    ],
+    "expect_absent_refs": [
+      "it-ku-02-old"
+    ]
+  },
+  {
+    "id": "ku-03",
+    "ability": "knowledge_update",
+    "ask": "Which embedding model does Zephyr search use by default?",
+    "agent_id": "researcher",
+    "expect_refs": [
+      "it-ku-03-new"
+    ],
+    "expect_absent_refs": [
+      "it-ku-03-old"
+    ]
+  },
+  {
+    "id": "ku-04",
+    "ability": "knowledge_update",
+    "ask": "What is the staging bastion host address and port?",
+    "agent_id": "ops",
+    "expect_refs": [
+      "it-ku-04-new"
+    ],
+    "expect_absent_refs": [
+      "it-ku-04-old"
+    ]
+  },
+  {
+    "id": "ku-05",
+    "ability": "knowledge_update",
+    "ask": "What is the maximum upload size on the media proxy?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "it-ku-05-new"
+    ],
+    "expect_absent_refs": [
+      "it-ku-05-old"
+    ]
+  },
+  {
+    "id": "ku-06",
+    "ability": "knowledge_update",
+    "ask": "Which email address receives the weekly metrics digest?",
+    "agent_id": "researcher",
+    "expect_refs": [
+      "it-ku-06-new"
+    ],
+    "expect_absent_refs": [
+      "it-ku-06-old"
+    ]
+  },
+  {
+    "id": "ku-07",
+    "ability": "knowledge_update",
+    "ask": "How long are staging logs retained in Loki?",
+    "agent_id": "ops",
+    "expect_refs": [
+      "it-ku-07-new"
+    ],
+    "expect_absent_refs": [
+      "it-ku-07-old"
+    ]
+  },
+  {
+    "id": "ku-08",
+    "ability": "knowledge_update",
+    "ask": "How does the feature flag service receive updates?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "it-ku-08-new"
+    ],
+    "expect_absent_refs": [
+      "it-ku-08-old"
+    ]
+  }
+]

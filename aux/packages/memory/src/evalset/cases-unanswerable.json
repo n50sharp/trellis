@@ -1,0 +1,56 @@
+[
+  {
+    "id": "ua-01",
+    "ability": "unanswerable",
+    "ask": "What is the Wi-Fi password for the Tokyo office?",
+    "agent_id": "overlord",
+    "expect_refs": [],
+    "expect_absent_refs": [],
+    "unanswerable": true
+  },
+  {
+    "id": "ua-02",
+    "ability": "unanswerable",
+    "ask": "Which Kubernetes cluster runs the GraphQL federation?",
+    "agent_id": "overlord",
+    "expect_refs": [],
+    "expect_absent_refs": [],
+    "unanswerable": true
+  },
+  {
+    "id": "ua-03",
+    "ability": "unanswerable",
+    "ask": "What is Bob Henderson's desk extension number?",
+    "agent_id": "overlord",
+    "expect_refs": [],
+    "expect_absent_refs": [],
+    "unanswerable": true
+  },
+  {
+    "id": "ua-04",
+    "ability": "unanswerable",
+    "ask": "How much did the Q4 Snowflake migration cost?",
+    "agent_id": "overlord",
+    "expect_refs": [],
+    "expect_absent_refs": [],
+    "unanswerable": true
+  },
+  {
+    "id": "ua-05",
+    "ability": "unanswerable",
+    "ask": "Which git branch holds the Rust rewrite of trellisd?",
+    "agent_id": "overlord",
+    "expect_refs": [],
+    "expect_absent_refs": [],
+    "unanswerable": true
+  },
+  {
+    "id": "ua-06",
+    "ability": "unanswerable",
+    "ask": "What is the PGP fingerprint for release-bot-2025?",
+    "agent_id": "overlord",
+    "expect_refs": [],
+    "expect_absent_refs": [],
+    "unanswerable": true
+  }
+]

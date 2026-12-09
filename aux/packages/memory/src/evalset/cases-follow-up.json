@@ -1,0 +1,68 @@
+[
+  {
+    "id": "fu-01",
+    "ability": "follow_up",
+    "ask": "What port and username does it use?",
+    "prev_turn": "We checked the Prometheus alertmanager for cluster-west earlier.",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "it-fu-01"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "fu-02",
+    "ability": "follow_up",
+    "ask": "Where does it write and how often?",
+    "prev_turn": "Look at the backup cron job for pg-analytics.",
+    "agent_id": "ops",
+    "expect_refs": [
+      "it-fu-02"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "fu-03",
+    "ability": "follow_up",
+    "ask": "Which tool and policy does it enforce?",
+    "prev_turn": "We added a GraphQL schema lint check in CI.",
+    "agent_id": "researcher",
+    "expect_refs": [
+      "it-fu-03"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "fu-04",
+    "ability": "follow_up",
+    "ask": "How many minutes is it?",
+    "prev_turn": "Review the Enterprise tier support escalation SLA.",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "it-fu-04"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "fu-05",
+    "ability": "follow_up",
+    "ask": "What MTU and listen port are configured?",
+    "prev_turn": "Check the WireGuard VPN gateway in Frankfurt.",
+    "agent_id": "ops",
+    "expect_refs": [
+      "it-fu-05"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "fu-06",
+    "ability": "follow_up",
+    "ask": "Which Python and httpx versions does it require?",
+    "prev_turn": "Check the Python SDK package trellis-client dependencies.",
+    "agent_id": "researcher",
+    "expect_refs": [
+      "it-fu-06"
+    ],
+    "expect_absent_refs": []
+  }
+]

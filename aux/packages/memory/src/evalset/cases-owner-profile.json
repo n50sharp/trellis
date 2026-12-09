@@ -1,0 +1,58 @@
+[
+  {
+    "id": "op-01",
+    "ability": "owner_profile",
+    "ask": "What is the owner's timezone and quiet hours?",
+    "agents": [
+      "overlord",
+      "researcher",
+      "ops"
+    ],
+    "expect_refs": [
+      "it-op-01"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "op-02",
+    "ability": "owner_profile",
+    "ask": "Which code editor does the owner prefer?",
+    "agents": [
+      "overlord",
+      "researcher",
+      "ops"
+    ],
+    "expect_refs": [
+      "it-op-02"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "op-03",
+    "ability": "owner_profile",
+    "ask": "What TypeScript coding style does the owner require?",
+    "agents": [
+      "overlord",
+      "researcher",
+      "ops"
+    ],
+    "expect_refs": [
+      "it-op-03"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "op-04",
+    "ability": "owner_profile",
+    "ask": "When is the owner's weekly engineering sync?",
+    "agents": [
+      "overlord",
+      "researcher",
+      "ops"
+    ],
+    "expect_refs": [
+      "it-op-04"
+    ],
+    "expect_absent_refs": []
+  }
+]

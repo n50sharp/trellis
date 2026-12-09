@@ -1,0 +1,82 @@
+[
+  {
+    "id": "tp-01",
+    "ability": "temporal",
+    "ask": "What did we benchmark on 2026-11-03?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "cap-day-1"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "tp-02",
+    "ability": "temporal",
+    "ask": "Which day summary mentions Aurora vacuum tuning and 14 ms pooler latency?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "cap-day-1"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "tp-03",
+    "ability": "temporal",
+    "ask": "What happened during the 2026-11-06 Zephyr load test?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "cap-day-2"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "tp-04",
+    "ability": "temporal",
+    "ask": "What were the results of the 2026-11-10 cluster-west failover drill?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "cap-day-3"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "tp-05",
+    "ability": "temporal",
+    "ask": "What was audited on 2026-11-13?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "cap-day-4"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "tp-06",
+    "ability": "temporal",
+    "ask": "What was decided in the 2026-11-17 architecture review?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "cap-day-5"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "tp-07",
+    "ability": "temporal",
+    "ask": "Which day's architecture review decided to replace Consul polling with SSE push?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "cap-day-5"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "tp-08",
+    "ability": "temporal",
+    "ask": "What migrations happened on 2026-11-20?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "cap-day-6"
+    ],
+    "expect_absent_refs": []
+  }
+]

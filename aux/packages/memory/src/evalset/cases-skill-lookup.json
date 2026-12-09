@@ -1,0 +1,42 @@
+[
+  {
+    "id": "sk-01",
+    "ability": "skill_lookup",
+    "ask": "How do I run the deploy-canary skill?",
+    "agent_id": "ops",
+    "expect_refs": [
+      "it-sk-01"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "sk-02",
+    "ability": "skill_lookup",
+    "ask": "What is the procedure for the rotate-tls-cert skill?",
+    "agent_id": "ops",
+    "expect_refs": [
+      "it-sk-02"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "sk-03",
+    "ability": "skill_lookup",
+    "ask": "How do I execute the db-snapshot-restore skill?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "it-sk-03"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "sk-04",
+    "ability": "skill_lookup",
+    "ask": "What does the incident-postmortem skill require?",
+    "agent_id": "researcher",
+    "expect_refs": [
+      "it-sk-04"
+    ],
+    "expect_absent_refs": []
+  }
+]

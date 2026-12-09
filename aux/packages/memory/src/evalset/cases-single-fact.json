@@ -1,0 +1,102 @@
+[
+  {
+    "id": "sf-01",
+    "ability": "single_fact",
+    "ask": "What host, port, and max_connections does the Aurora PostgreSQL database use?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "it-sf-01"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "sf-02",
+    "ability": "single_fact",
+    "ask": "What key prefix and eviction policy does the Zephyr staging Redis cache use?",
+    "agent_id": "ops",
+    "expect_refs": [
+      "it-sf-02"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "sf-03",
+    "ability": "single_fact",
+    "ask": "Which S3 bucket and region store Acme Corp monthly invoice exports?",
+    "agent_id": "researcher",
+    "expect_refs": [
+      "it-sf-03"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "sf-04",
+    "ability": "single_fact",
+    "ask": "How often is the TLS certificate for api.beacon.internal renewed?",
+    "agent_id": "ops",
+    "expect_refs": [
+      "it-sf-04"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "sf-05",
+    "ability": "single_fact",
+    "ask": "Where does the P1 outage alerting webhook post?",
+    "agent_id": "ops",
+    "expect_refs": [
+      "it-sf-05"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "sf-06",
+    "ability": "single_fact",
+    "ask": "When does the nightly warehouse-v2 ETL pipeline start?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "it-sf-06"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "sf-07",
+    "ability": "single_fact",
+    "ask": "What is the public gateway rate limit per API key?",
+    "agent_id": "researcher",
+    "expect_refs": [
+      "it-sf-07"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "sf-08",
+    "ability": "single_fact",
+    "ask": "Which HSM key alias signs the Windows desktop client build artifacts?",
+    "agent_id": "ops",
+    "expect_refs": [
+      "it-sf-08"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "sf-09",
+    "ability": "single_fact",
+    "ask": "Which Kafka topic and partition count does analytics-ingest-v3 read?",
+    "agent_id": "researcher",
+    "expect_refs": [
+      "it-sf-09"
+    ],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "sf-10",
+    "ability": "single_fact",
+    "ask": "When and where does the on-call rotation handoff happen?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "it-sf-10"
+    ],
+    "expect_absent_refs": []
+  }
+]

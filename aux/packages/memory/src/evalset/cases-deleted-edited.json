@@ -1,0 +1,48 @@
+[
+  {
+    "id": "de-01",
+    "ability": "deleted_or_edited",
+    "ask": "What is the temporary QA override token?",
+    "agent_id": "overlord",
+    "expect_refs": [],
+    "expect_absent_refs": [
+      "it-de-01"
+    ],
+    "unanswerable": true
+  },
+  {
+    "id": "de-02",
+    "ability": "deleted_or_edited",
+    "ask": "What is the legacy FTP dropbox host?",
+    "agent_id": "ops",
+    "expect_refs": [],
+    "expect_absent_refs": [
+      "it-de-02"
+    ],
+    "unanswerable": true
+  },
+  {
+    "id": "de-03",
+    "ability": "deleted_or_edited",
+    "ask": "When does the sprint demo call start?",
+    "agent_id": "overlord",
+    "expect_refs": [
+      "it-de-03-v2"
+    ],
+    "expect_absent_refs": [
+      "it-de-03-v1"
+    ]
+  },
+  {
+    "id": "de-04",
+    "ability": "deleted_or_edited",
+    "ask": "How long are CI preview environments retained?",
+    "agent_id": "researcher",
+    "expect_refs": [
+      "it-de-04-v2"
+    ],
+    "expect_absent_refs": [
+      "it-de-04-v1"
+    ]
+  }
+]

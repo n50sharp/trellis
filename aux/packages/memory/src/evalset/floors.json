@@ -1,0 +1,29 @@
+{
+  "baseline_commit": "6c939030",
+  "baseline": {
+    "recall_at5": 0.762,
+    "mrr": 0.704,
+    "stale_first": 0.000,
+    "abstain": 0.500,
+    "injected_tokens": 75,
+    "p95_ms": 5.64,
+    "reply_pre_p50": 2.0,
+    "reply_pre_p95": 11.0,
+    "reply_total_p95": 31.0,
+    "turn_cpu_ms": 22.52
+  },
+  "eval": {
+    "recall_at5": 0.76,
+    "mrr": 0.70,
+    "stale_first_max": 0.05,
+    "abstain": 0.50,
+    "injected_tokens_max": 95,
+    "p95_ms_max": 25.64
+  },
+  "reply_bench": {
+    "reply_pre_p50_ms_max": 22.0,
+    "reply_pre_p95_ms_max": 31.0,
+    "reply_total_p95_ms_max": 51.0,
+    "turn_cpu_ms_max": 42.52
+  }
+}
