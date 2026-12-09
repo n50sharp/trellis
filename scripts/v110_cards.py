@@ -799,9 +799,10 @@ CARDS = [
  dict(key="n1f", who="t3-claude", pts=3, wave=5, after=["n1c", "n1e", "k3"],
   title="v1.1.0 N1f Nous plan-limit and 'sign in again' messages; owner switch and automatic fallback to the API key",
   owns=[f"{P}/mission/src/welcome/**", f"{P}/mission/static/welcome.mjs", f"{P}/mission/static/welcome_nous.test.mjs",
-        f"{P}/mission/src/ui/welcome_nous.static.test.ts", "core/internal/nousauth/fallback.go", "core/internal/nousauth/fallback_test.go", LEARN],
+        f"{P}/mission/src/ui/welcome_nous.static.test.ts", "core/internal/nousauth/fallback.go", "core/internal/nousauth/fallback_test.go", LEARN, "core/internal/fleetd/ops.go", "core/internal/fleetd/ops_nous_test.go"],
   accept=ACC("mission", go=True),
-  steps=["Why: R190 'API key kept as fallback'; assessment section 2 point 5 and section 3 card 5. " +
+  steps=["From N1e's review (Chief Engineer): a minion's 'waiting for the overlord' Nous state (nousauth.MinionState) is only in a log line; show it on the minion status page through core/internal/fleetd/ops.go, with a test in ops_nous_test.go.",
+         "Why: R190 'API key kept as fallback'; assessment section 2 point 5 and section 3 card 5. " +
          TR("trail skeleton core/internal/nousauth", "trail ask 'pool cooldown kind until'"),
          "Config picks 'subscription' or 'api_key'. fallback.go: when the login is expired (N1d state) or the owner picks API key, stop "
          "refreshing and write nous_api_key back into the vault secret nous (overlord) and push it to minions (N1e channel); when no API "
