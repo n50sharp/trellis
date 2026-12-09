@@ -445,6 +445,8 @@ export async function agentLearn(c: AgentLearnCall): Promise<unknown> {
 }
 
 export interface LearnWiring {
+  /** C17 (design 6.3): an exploring pass, a recording, a Watch/Learn or a Learn API session is on (closes the machine gate). */
+  learningBusy?(): boolean;
   service: LearnService;
   /** R75-2: the Learn API session service (Apprentice only). */
   api: ApiLearnService;
@@ -525,6 +527,11 @@ export interface LearnWiringOptions {
   newSkillTestMs?: number;
   /** R141: true while a mission step runs on this node (wire_services: the runner's current mission): no skill test run then. */
   busy?: () => boolean;
+  /**
+   * C17 (docs/78-v110-design.md 6.3): the machine gate (background_gate.ts runnersBusy): true while any agent's turn runs,
+   * within 60 s after work, under machine load, or while a background job holds the slot. Skill trials and the arrival test wait.
+   */
+  backgroundBusy?: () => boolean;
   /** How long an exploring step waits for the browser to say a download was blocked (ms, default 150). */
   downloadWaitMs?: number;
   /**
@@ -3254,7 +3261,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     limitMs: TEST_RUN_MS,
   });
   arrival.hook();
-  const arrivalTimer = setInterval(() => void arrival.tick().catch(() => undefined), o.arrivalEveryMs ?? 2_000);
+  const arrivalTimer = setInterval(() => void (o.backgroundBusy?.() ? Promise.resolve() : arrival.tick()).catch(() => undefined), o.arrivalEveryMs ?? 2_000);
   arrivalTimer.unref?.();
 
   // R141: a learned skill is offered to the planner and agents only once its test run here worked, so every new skill (exploring, use source
@@ -3266,7 +3273,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     service,
     panes: () => testPanes().filter((p) => !p.tab), // Trellis's own panes only: the owner's tabs are left to the arrival test (R142)
     around: testAround,
-    busy: () => Boolean(o.busy?.()) || api.status().learning || stepRecs.size > 0 || watches.size > 0,
+    busy: () => Boolean(o.busy?.()) || Boolean(o.backgroundBusy?.()) || api.status().learning || stepRecs.size > 0 || watches.size > 0,
     paneBusy: (paneId) => service.repairing(paneId) !== undefined,
     skip: (s) => awaitsArrivalTest(s.data.test),
     limitMs: TEST_RUN_MS,
@@ -3278,6 +3285,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   trialTimer?.unref?.();
 
   const wiring: LearnWiring = {
+    learningBusy: () => api.status().learning || stepRecs.size > 0 || watches.size > 0,
     service,
     api,
     runSkill,

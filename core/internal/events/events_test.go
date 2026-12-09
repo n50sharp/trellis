@@ -196,6 +196,8 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindOpSaved,
 		KindFastDecision,
 		KindTurnOutcome,
+		KindBgJob,
+		KindBgJobRun,
 	}
 
 	goKinds := AllKinds()
@@ -358,6 +360,44 @@ func TestTurnOutcomeKind(t *testing.T) {
 		switch f {
 		case "content", "text", "prompt", "message", "reply":
 			t.Fatalf("turn_outcome must hold no free text beyond goal, found %q", f)
+		}
+	}
+}
+
+// C17 (v1.1.0, docs/78-v110-design.md 6.2): the background job queue kinds. bg_job_run carries no free text but a
+// masked error (300 chars); neither carries prompt or reply text.
+func TestBgJobKinds(t *testing.T) {
+	if BgJob != KindBgJob || BgJobRun != KindBgJobRun || KindBgJob != "bg_job" || KindBgJobRun != "bg_job_run" {
+		t.Fatalf("bg kinds: %q %q", KindBgJob, KindBgJobRun)
+	}
+	for _, k := range []string{KindBgJob, KindBgJobRun} {
+		if !IsValidKind(k) {
+			t.Fatalf("%s is not a valid kind", k)
+		}
+		found := false
+		for _, a := range AllKinds() {
+			if a == k {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s missing from AllKinds()", k)
+		}
+	}
+	cases := map[string][]string{
+		KindBgJob:    {"job_id", "kind", "for_agent", "ref", "not_before", "dedupe_key"},
+		KindBgJobRun: {"job_id", "kind", "for_agent", "status", "attempt", "ms", "model_calls", "cost_usd", "changes", "error"},
+	}
+	for kind, want := range cases {
+		got := PayloadFields(kind)
+		if m, e := diffKindSets(got, want); len(m) > 0 || len(e) > 0 {
+			t.Fatalf("%s fields: missing=%v extra=%v", kind, m, e)
+		}
+		for _, f := range got {
+			switch f {
+			case "content", "text", "prompt", "message", "reply":
+				t.Fatalf("%s must hold no free text, found %q", kind, f)
+			}
 		}
 	}
 }

@@ -34,11 +34,29 @@ import (
 //	coder = 2.5
 //
 // Other tables of the file are ignored (they belong to other core components).
+//
+// The background agent (C17, CHANGELOG R189 "No need to set token limit for the helpers") always has its own
+// entry: 0 (unlimited) unless [budget.agents] names it, so agent_daily_usd never applies to it. The node month
+// limit still covers its spend.
 type Config struct {
 	Location       *time.Location
 	AgentDailyUSD  float64
 	NodeMonthlyUSD float64
 	Agents         map[string]float64
+}
+
+// BackgroundAgent is the agent id of the per-machine background helper (docs/78-v110-design.md 6.2).
+const BackgroundAgent = "background"
+
+// withHelperDefaults gives the background agent an explicit unlimited day entry unless the owner set one.
+func withHelperDefaults(c Config) Config {
+	if c.Agents == nil {
+		c.Agents = map[string]float64{}
+	}
+	if _, ok := c.Agents[BackgroundAgent]; !ok {
+		c.Agents[BackgroundAgent] = 0
+	}
+	return c
 }
 
 // DefaultConfigPath is the core config file read by trellisd serve.
@@ -53,7 +71,7 @@ func DefaultConfigPath() string {
 func LoadConfig(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return Config{Location: time.UTC, Agents: map[string]float64{}}, nil
+		return withHelperDefaults(Config{Location: time.UTC, Agents: map[string]float64{}}), nil
 	}
 	if err != nil {
 		return Config{}, fmt.Errorf("read core config %q: %w", path, err)
@@ -113,7 +131,7 @@ func ParseConfig(data []byte) (Config, error) {
 			return Config{}, bad(n, "%v", err)
 		}
 	}
-	return c, nil
+	return withHelperDefaults(c), nil
 }
 
 func parseUSD(s string) (float64, error) {

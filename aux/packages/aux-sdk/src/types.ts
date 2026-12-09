@@ -76,6 +76,8 @@ export type EventKind =
   | "tombstone"
   | "config_change"
   | "turn_outcome"
+  | "bg_job"
+  | "bg_job_run"
   | (string & {});
 
 // --- C4 (v1.1.0 M2, docs/78-v110-design.md section 1 M2): the outcome record of one agent turn ---
@@ -117,6 +119,54 @@ export interface TurnOutcomePayload {
   ms: number;
   /** A later record for the same turn_id carrying the late owner_signal. */
   update?: boolean;
+}
+
+// --- C17 (v1.1.0, docs/78-v110-design.md 6.2): the background job queue ---
+
+/** Job kinds of the background agent (design 6.2). */
+export type BgJobKind =
+  | "review"
+  | "outcome_signal"
+  | "curator"
+  | "handover"
+  | "skill_health"
+  | "health_rollback"
+  | "health_sweep"
+  | "failure_notes"
+  | "usage_fold"
+  | "migrate_profile"
+  | "migrate_skill_format"
+  | "owner_change";
+
+/** Payload of ledger kind `bg_job`: only for a job no other record implies (owner_change). */
+export interface BgJobPayload {
+  job_id: string;
+  kind: BgJobKind | (string & {});
+  for_agent?: string;
+  ref: string;
+  /** ISO time before which the job is not handed out. */
+  not_before?: string;
+  /** A newer job with the same key replaces a waiting one. */
+  dedupe_key: string;
+}
+
+export type BgJobRunStatus = "started" | "stopped" | "done" | "failed" | "gave_up" | "skipped";
+
+/** Payload of ledger kind `bg_job_run`: one try of a background job (agent_id = "background"). */
+export interface BgJobRunPayload {
+  job_id: string;
+  kind?: BgJobKind | (string & {});
+  for_agent?: string;
+  status: BgJobRunStatus;
+  /** 1 for the first try; a stopped try does not count. */
+  attempt: number;
+  ms?: number;
+  model_calls?: number;
+  cost_usd?: number;
+  /** What the job changed, one plain line each ("saved fact item:3f2a"). */
+  changes?: string[];
+  /** Masked (aux-sdk redact), at most 300 characters. */
+  error?: string;
 }
 
 // --- Section 2.2: core.hello ---

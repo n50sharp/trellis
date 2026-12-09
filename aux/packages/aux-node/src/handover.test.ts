@@ -14,6 +14,8 @@ import { Scheduler, type CronJob, type DispatchResult } from "../../scheduler/sr
 import { startAuxApiServer } from "./api.ts";
 import { registerHandoverJobs, type HandoverClock, type HandoverTarget } from "./handover.ts";
 import type { MemLog } from "./memory.ts";
+import { Projector } from "../../memory/src/projection.ts";
+import { fixture } from "../../memory/src/testdata/helpers.ts";
 import { connect, helloAgent, startFakeCore, tempDir, tempEndpoint, waitFor, writeConfig } from "./testutil.ts";
 
 /** A clock the test moves by hand; it never fires timers (the harness below ticks the scheduler itself). */
@@ -60,17 +62,21 @@ class CronHandover {
     getRunningAgents: () => HandoverTarget[];
     log?: MemLog;
     jobs?: CronJob[];
+    useBackground?: boolean;
+    onLedger?: (events: ReadonlyArray<{ kind: string; payload?: unknown }>, ts: string) => void;
   }): Promise<CronHandover> {
     let seq = 0;
     let dispatch: ((job: Readonly<CronJob>, run: never) => Promise<DispatchResult>) | null = null;
     const scheduler = new Scheduler({
       clock: opts.clock,
       jobs: opts.jobs ?? [],
-      ledger: async (events) =>
-        events.map(() => {
+      ledger: async (events) => {
+        opts.onLedger?.(events as never, new Date(opts.clock.now()).toISOString());
+        return events.map(() => {
           const s = ++seq;
           return { event_id: `handover-${s}`, seq: s, hash: `sha256:${String(s).padStart(64, "0")}`, ts: new Date(opts.clock.now()).toISOString() };
-        }),
+        });
+      },
       dispatch: async (job, run) => (dispatch ? dispatch(job, run as never) : { ok: true }),
     });
     dispatch = (await registerHandoverJobs({
@@ -79,6 +85,8 @@ class CronHandover {
       getRunningAgents: opts.getRunningAgents,
       clock: opts.clock,
       ...(opts.log ? { log: opts.log } : {}),
+      // the legacy path (agents called) unless a test asks for the background queue (C17)
+      useBackground: () => opts.useBackground === true,
     })) as never;
     await scheduler.start();
     return new CronHandover(opts.clock, scheduler);
@@ -306,4 +314,32 @@ test("TRELLIS_AUX_HANDOVER_EVERY_S sends day then week every n seconds over the 
     await client.close();
     await core.close();
   }
+});
+
+// C17 (docs/78-v110-design.md 6.1, 6.2): with the background runtime installed, 03:00 calls no agent; the cron_run record
+// of the run makes one handover job per agent that spoke in the last day (memory projection.ts applyBg).
+test("C17: the 03:00 handover enqueues one handover job per agent and no longer calls context.handover", async (t) => {
+  const { db, ledger } = await fixture(t, { vectors: false });
+  // two agents spoke during Saturday night, the background agent too (it never gets a handover job)
+  for (const agent of ["overlord", "coder", "background"]) ledger.userMsg("hello", { agent_id: agent, ts: new Date("2026-11-15T01:00:00").toISOString() });
+  const calls: string[] = [];
+  const logs: string[] = [];
+  const cron = await CronHandover.start({
+    daily: "03:00",
+    clock: new FakeClock("2026-11-15T02:59:00"),
+    getRunningAgents: recorder(calls, "never"),
+    useBackground: true,
+    log: (_l, msg) => logs.push(msg),
+    onLedger: (events, ts) => {
+      for (const ev of events) ledger.push({ kind: ev.kind, payload: ev.payload as never, agent_id: null as never, ts });
+    },
+  });
+  await cron.advanceBy(60_000);
+  await cron.stop();
+  assert.deepEqual(calls, [], "no agent is called for the handover");
+  assert.ok(logs.includes("handover queued for the background agent"));
+  assert.ok(cron.jobs().some((j) => j.job_id === "system:background:daily"), "the daily background job is registered");
+  await new Projector({ db, read: ledger.read }).sync();
+  const jobs = db.db.prepare("SELECT kind, for_agent, ref FROM bg_jobs WHERE kind = 'handover' ORDER BY for_agent").all() as Array<{ for_agent: string; ref: string }>;
+  assert.deepEqual(jobs.map((j) => [j.for_agent, j.ref]), [["coder", "day"], ["overlord", "day"]]);
 });

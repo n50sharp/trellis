@@ -19,7 +19,9 @@ import os from "node:os";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import type { CoreClient } from "@trellis/aux-sdk";
+import { CoreError, type CoreClient } from "@trellis/aux-sdk";
+import { nodeBackground, startBackground } from "./background.ts";
+import type { BackgroundGate } from "./background_gate.ts";
 import { SHARED_SKILLS_ENV } from "@trellis/skills";
 import { randomUUID } from "node:crypto";
 import { FleetMemoryStore } from "../../fleet/src/fleetmem/store.ts";
@@ -450,6 +452,24 @@ export async function prepareSkillsHome(opts: Pick<ServicesOptions, "core" | "co
   }
 }
 
+/**
+ * C17 (docs/78-v110-design.md 6.3): what the R141 skill trials and the R142 arrival test wait for: a mission step on this
+ * node, or the machine gate (any agent's turn, the 60 s after work, machine load, or a background job holding the slot).
+ */
+export function skillRunnersBusy(missionBusy: () => boolean, gate: Pick<BackgroundGate, "runnersBusy">): () => boolean {
+  return () => missionBusy() || gate.runnersBusy();
+}
+
+/** C17: bg.next / bg.done for the background agent, served by this node's queue (background.ts); refused before it exists. */
+export function backgroundBusHandlers(): Record<string, (agent: string, params: unknown) => Promise<unknown>> {
+  const call = (method: "bg.next" | "bg.done") => async (agent: string, params: unknown): Promise<unknown> => {
+    const svc = nodeBackground().service;
+    if (!svc) throw new CoreError({ code: "E_UNAVAILABLE", message: "the background queue is not ready on this node", retryable: true });
+    return svc.busHandlers()[method]!(agent, params);
+  };
+  return { "bg.next": call("bg.next"), "bg.done": call("bg.done") };
+}
+
 export async function startServices(opts: ServicesOptions): Promise<ServicesHandle> {
   await prepareSkillsHome(opts);
   try {
@@ -511,6 +531,10 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     ...(opts.chatApprovals ? { chatApprovals: opts.chatApprovals } : {}),
     ...(missions && missions.runner ? { missionRunner: missions.runner } : {}),
   });
+  // C17: the machine gate is closed while a mission step runs here (design 6.3)
+  const bg = nodeBackground();
+  const missionBusy = (): boolean => Boolean(missions && missions.runner?.currentMission());
+  const unbusyMission = bg.gate.addBusy("mission", missionBusy);
   const tabBinding = opts.browserExt ? bindBrowserTabMission(opts.browserExt.service, missions, opts.onError) : null;
   if (tabBinding) tabSteps.started = (m) => tabBinding.stepStarted(m);
   const unbindTabs = tabBinding ?? (() => {});
@@ -552,6 +576,8 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     // R141: every new learned skill is test-run right away (looked for every 2 s), never while a mission step runs on this node
     newSkillTestMs: 2_000,
     busy: () => Boolean(missions && missions.runner?.currentMission()),
+    // C17: trials and the arrival test take the machine gate too (never during a chat turn, one background job at a time)
+    backgroundBusy: skillRunnersBusy(missionBusy, bg.gate),
     // the raw masked capture goes to the core blob store (blob.put takes 4 MiB a call; a bigger capture falls back to a 0600 file)
     ...(invoke?.invoke
       ? {
@@ -567,6 +593,10 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
       if (opts.core) await opts.core.ledgerAppend(events as never);
     },
   });
+  // C17: exploring, recording, Watch/Learn and Learn API sessions close the machine gate
+  const unbusyLearn = learn ? bg.gate.addBusy("learning", () => Boolean(learn.learningBusy?.())) : () => {};
+  // C17: the background agent is launched on demand (a CPU sampler of its process feeds the gate's load rules)
+  if (opts.core) startBackground(() => nodeBackground().service?.agentPid());
   // R75-3: the overlord has no change.propose bus method; its own Save goes through the same intake and review the minions' proposals do
   // (classify T1, gate re-run, change_proposed, then the owner approves in the change review). Opened on first use, same fleet.db.
   let overlordChanges: { store: FleetMemoryStore; service: ChangesService } | null = null;
@@ -613,8 +643,11 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     missions,
     learnOps,
     handlers: { ...(fleet ? fleet.handlers : {}), ...(missions ? missions.handlers : {}) },
-    busHandlers: { ...(opts.chatApprovals ? execApprovalBusHandlers(opts.chatApprovals) : {}), ...(fleet && fleet.busHandlers ? fleet.busHandlers : {}), ...(missions?.busHandlers ?? {}) },
+    busHandlers: { ...backgroundBusHandlers(), ...(opts.chatApprovals ? execApprovalBusHandlers(opts.chatApprovals) : {}), ...(fleet && fleet.busHandlers ? fleet.busHandlers : {}), ...(missions?.busHandlers ?? {}) },
     async close() {
+      unbusyMission();
+      unbusyLearn();
+      nodeBackground().service?.stop();
       unbindTabs();
       await learn?.api.stopAll("node_stop").catch(() => 0);
       learnOps?.close();

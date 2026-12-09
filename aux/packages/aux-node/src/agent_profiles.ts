@@ -428,3 +428,56 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
   try { appendAudit(configDir, auditEntries); } catch { /* the audit note is best effort; the upgrade itself is done */ }
   return { changed, notes: auditEntries.map((e) => e.note) };
 }
+
+// --- C17 (v1.1.0, docs/78-v110-design.md 6.2, 6.7): the built-in profile of the background agent ---
+
+export const BACKGROUND_PROFILE = "background";
+/** Design 6.2: memory, notes and skills only; no chat input, no persona of its own beyond this line. */
+export const BACKGROUND_TOOLSETS: readonly string[] = Object.freeze(["memory", "notes", "skills"]);
+export const BACKGROUND_PERSONA =
+  "You are Kheira's background helper on this machine. You run one queued job at a time while nobody works on the machine: " +
+  "reviews, skill care and handovers. You never chat with the owner and stop at once when told to.";
+
+/**
+ * Writes agents/background.toml once (overlord and minion alike) with the model of the node's main agent (overlord.toml,
+ * else the first profile that names a model). An existing file is the owner's: only its label line is kept current.
+ * Returns true when the file was written.
+ */
+export function ensureBackgroundProfile(configDir: string, opts: { machine?: string } = {}): boolean {
+  const dir = path.join(configDir, "agents");
+  const file = path.join(dir, `${BACKGROUND_PROFILE}.toml`);
+  const existing = readText(file);
+  const label = `label = ${JSON.stringify(`Background work · ${opts.machine ?? "this machine"}`)}`;
+  if (existing !== null) {
+    const next = /^\s*label\s*=.*$/m.test(existing) ? existing.replace(/^\s*label\s*=.*$/m, label) : existing.replace(/^(role\s*=.*)$/m, `$1\n${label}`);
+    if (next === existing) return false;
+    writeAtomic(file, next);
+    return true;
+  }
+  const modelOf = (text: string | null): string => (text ? (/^\s*model\s*=\s*"([^"]*)"/m.exec(text)?.[1] ?? "") : "");
+  let model = modelOf(readText(path.join(dir, "overlord.toml")));
+  if (!model && fs.existsSync(dir)) {
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".toml")).sort()) {
+      model = modelOf(readText(path.join(dir, f)));
+      if (model) break;
+    }
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  writeAtomic(
+    file,
+    [
+      `persona = ${JSON.stringify(BACKGROUND_PERSONA)}`,
+      `role = "background"`,
+      label,
+      ...(model ? [`model = ${JSON.stringify(model)}`] : []),
+      `toolsets = [${BACKGROUND_TOOLSETS.map((t) => JSON.stringify(t)).join(", ")}]`,
+      "toolsets_locked = true",
+      "",
+      "[learning]",
+      "review = false",
+      "curator = false",
+      "",
+    ].join("\n"),
+  );
+  return true;
+}

@@ -151,6 +151,20 @@ var builtinHardlineBytes []byte
 //go:embed builtin/nobundle.cedar
 var builtinNoBundleBytes []byte
 
+// K6b (C17, docs/78-v110-design.md 6.2): the background agent never writes to a remote repository. Compiled into the
+// hard line set, so a match is forbid with hardline=true whatever bundle is active.
+//
+//go:embed builtin/background.cedar
+var builtinBackgroundBytes []byte
+
+// hardlineSource is the hard line plus the built-in background forbid, compiled as one set.
+func hardlineSource() []byte {
+	out := make([]byte, 0, len(builtinHardlineBytes)+len(builtinBackgroundBytes)+1)
+	out = append(out, builtinHardlineBytes...)
+	out = append(out, '\n')
+	return append(out, builtinBackgroundBytes...)
+}
+
 var (
 	hardlineSet      *cedar.PolicySet
 	noBundleCompiled *compiledBundle
@@ -159,7 +173,7 @@ var (
 func init() {
 	rs, err := compileSchema(builtinSchemaBytes)
 	if err == nil {
-		hardlineSet, err = compilePolicySet(rs, "hardline.cedar", builtinHardlineBytes)
+		hardlineSet, err = compilePolicySet(rs, "hardline.cedar", hardlineSource())
 	}
 	var nbSet *cedar.PolicySet
 	if err == nil {

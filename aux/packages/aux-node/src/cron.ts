@@ -5,6 +5,8 @@
 // - docs/spec/05-design.md sections 3.2 (cron_job, cron_run, model_change), 3.4 (node.db cron_jobs), 5.1 (errors)
 // - specs/005-m1-agent-works-unattended/plan.md Design Decision 5 (cron lives in aux, grace 10m default)
 // - schema/v1/aux-api.json (cron.* methods, bus turn.run)
+// - docs/78-v110-design.md 6.2, 6.3 (C17): every bus event also reaches the machine gate (background_gate.ts), and the
+//   service attaches the background job queue (background.ts) with this node's agent manager, node.db and core
 
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -30,10 +32,14 @@ import {
 import type { AgentManager, BusEventPayload } from "./agents.ts";
 import { loadAgentProfile, validateAgentName } from "./config.ts";
 import type { MemLog, MemoryService } from "./memory.ts";
+import { attachBackground, nodeBackground } from "./background.ts";
+import { BG_DAILY_JOB_ID } from "../../memory/src/projection.ts";
 
 export const HANDOVER_DAY_JOB_ID = "system:handover:day";
 export const HANDOVER_WEEK_JOB_ID = "system:handover:week";
-export const SYSTEM_JOB_IDS: ReadonlySet<string> = new Set([HANDOVER_DAY_JOB_ID, HANDOVER_WEEK_JOB_ID]);
+/** C17: the daily run whose cron_run record makes the curator, health_sweep and failure_notes background jobs. */
+export const BACKGROUND_DAILY_JOB_ID = BG_DAILY_JOB_ID;
+export const SYSTEM_JOB_IDS: ReadonlySet<string> = new Set([HANDOVER_DAY_JOB_ID, HANDOVER_WEEK_JOB_ID, BACKGROUND_DAILY_JOB_ID]);
 
 const SHA256_REF_RE = /^sha256:[0-9a-f]{64}$/;
 const MAX_TIMER_MS = 2_147_483_647;
@@ -249,6 +255,24 @@ export class CronService {
       jobs: initialJobs,
       dispatch: (job, run) => this.#dispatchJob(job, run),
     });
+
+    // C17: the background job queue of this node (one per process; the last CronService made wins)
+    attachBackground({
+      db: () => {
+        try {
+          const d = this.#memory.db;
+          return d && !d.closed ? d : null;
+        } catch {
+          return null;
+        }
+      },
+      sync: () => this.#memory.sync(),
+      append: (events) => this.#core.ledgerAppend(events as LedgerAppendEventInput[]),
+      agents: this.#agents,
+      configDir: this.#configDir,
+      stateDir: opts.stateDir,
+      log: (level, msg, fields) => this.#log(level, msg, fields),
+    });
   }
 
   /** Register a handler for built-in system handover jobs (`system:handover:*`). */
@@ -260,6 +284,7 @@ export class CronService {
 
   /** Forward agent bus events here so active cron turns collect assistant output. */
   handleBusEvent(ev: BusEventPayload): void {
+    nodeBackground().gate.onBusEvent(ev); // C17: a turn_start stops background work at once
     if (!ev.turn_id) return;
     const collector = this.#turnCollectors.get(ev.turn_id);
     if (!collector) return;
@@ -485,6 +510,8 @@ export class CronService {
       return this.#externalDispatch(job, run);
     }
     if (SYSTEM_JOB_IDS.has(job.job_id)) {
+      // C17: the daily background run does nothing itself; its cron_run record makes the jobs (memory projection.ts applyBg)
+      if (job.job_id === BACKGROUND_DAILY_JOB_ID) return { ok: true };
       if (this.#handoverDispatch) {
         return this.#handoverDispatch(job, run);
       }

@@ -2,8 +2,11 @@
 // Specification references:
 // - specs/003-m1-agent-thinks/plan.md ("How the pieces talk", "Agent bus (changed 2026-11-21)")
 // - schema/v1/aux-api.json (transport.agent_bus, agent.list, agent.start, agent.signal, bus.hello)
+// - docs/78-v110-design.md 6.2, 6.7 (C17): the background agent is launched with proc.launch caps {cpu_pct}, is in the
+//   agents list (last, labelled "Background work · <machine>", with its status line), and reaches bg.next / bg.done
 
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20,6 +23,8 @@ import {
 import { registerMemoryBusHandlers } from "./memory.ts";
 import type { MemoryService } from "./memory.ts";
 import { countSessionsByAgent } from "./sessions.ts";
+import { BACKGROUND_AGENT } from "./background_gate.ts";
+import { backgroundLabel, nodeBackground } from "./background.ts";
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_AGENT_ENTRYPOINT = path.resolve(
@@ -39,6 +44,16 @@ export interface AgentListItem {
   launch_id?: string;
   model: string;
   sessions: number;
+  /** C17: the row's name when it is not the agent id ("Background work · <machine>"). */
+  label?: string;
+  /** C17: the background agent's status line ("sleeping · 0 waiting", "curator has not run since ..."). */
+  status?: string;
+}
+
+/** C17: options of one launch (the background agent: CPU cap and its own runtime entrypoint). */
+export interface StartAgentOptions {
+  caps?: { cpu_pct?: number; mem_bytes?: number; procs?: number };
+  entrypoint?: string;
 }
 
 export interface BusEventPayload {
@@ -62,6 +77,8 @@ interface ProcRecord {
   kind: string;
   owner_agent?: string;
   state: string;
+  pid?: number;
+  caps?: { enforced?: boolean; note?: string; cpu_pct?: number };
 }
 
 interface ProcListResult {
@@ -86,6 +103,7 @@ interface ActiveAgentEntry {
   launchId: string;
   state: "running" | "paused";
   peer: JsonRpcPeer;
+  pid?: number;
 }
 
 export interface AgentManagerOptions {
@@ -115,6 +133,9 @@ export const BUS_EXTENSION_METHODS = [
   // R111: the agent tool `cleanup` (agent-runtime loop.ts busCall) reaches the node's clean-up through these two
   "cleanup.list",
   "cleanup.clean",
+  // C17: the background agent's job queue (background.ts; refused for any other agent)
+  "bg.next",
+  "bg.done",
 ] as const;
 
 function callCore<R>(
@@ -330,12 +351,24 @@ export class AgentManager {
     this.onAgentStopped = opts.onAgentStopped;
   }
 
-  getRunningEntry(agent: string): { launchId: string; state: "running" | "paused"; peer: JsonRpcPeer } | null {
+  getRunningEntry(agent: string): { launchId: string; state: "running" | "paused"; peer: JsonRpcPeer; pid?: number } | null {
     const entry = this.active.get(agent);
     if (!entry || entry.peer.isClosed) {
       return null;
     }
-    return { launchId: entry.launchId, state: entry.state, peer: entry.peer };
+    return { launchId: entry.launchId, state: entry.state, peer: entry.peer, ...(entry.pid ? { pid: entry.pid } : {}) };
+  }
+
+  /** C17: the caps core applied to the agent's running launch (proc.list caps: enforced, note), or null. */
+  async launchCaps(agent: string): Promise<{ enforced: boolean; note?: string; cpu_pct?: number } | null> {
+    const res = await callCore<ProcListResult>(this.core, "proc.list", { filter: { owner_agent: agent, kind: "agent", state: "running" } });
+    const rec = (res?.launches ?? []).find((l) => l.state === "running" && l.owner_agent === agent);
+    if (!rec?.caps) return null;
+    return {
+      enforced: rec.caps.enforced === true,
+      ...(typeof rec.caps.note === "string" && rec.caps.note ? { note: rec.caps.note } : {}),
+      ...(typeof rec.caps.cpu_pct === "number" ? { cpu_pct: rec.caps.cpu_pct } : {}),
+    };
   }
 
   hasRunningAgents(): boolean {
@@ -376,7 +409,7 @@ export class AgentManager {
     }
   }
 
-  async startAgent(agent: string): Promise<{ launch_id: string }> {
+  async startAgent(agent: string, opts: StartAgentOptions = {}): Promise<{ launch_id: string }> {
     validateAgentName(agent);
 
     const profile = loadAgentProfile(this.configDir, agent);
@@ -397,7 +430,7 @@ export class AgentManager {
       return inflight;
     }
 
-    const task = this.doStartAgent(agent).finally(() => {
+    const task = this.doStartAgent(agent, opts).finally(() => {
       if (this.starting.get(agent) === task) {
         this.starting.delete(agent);
       }
@@ -406,11 +439,12 @@ export class AgentManager {
     return task;
   }
 
-  private async doStartAgent(agent: string): Promise<{ launch_id: string }> {
+  private async doStartAgent(agent: string, opts: StartAgentOptions = {}): Promise<{ launch_id: string }> {
     const launchRes = await callCore<ProcLaunchResult>(this.core, "proc.launch", {
       kind: "agent",
       owner_agent: agent,
-      argv: [process.execPath, this.agentEntrypoint],
+      argv: [process.execPath, opts.entrypoint ?? this.agentEntrypoint],
+      ...(opts.caps ? { caps: opts.caps } : {}),
     });
     const launchId = launchRes.launch_id;
     if (!launchId) {
@@ -450,6 +484,7 @@ export class AgentManager {
       launchId,
       state: "running",
       peer,
+      ...(typeof launchRes.pid === "number" && launchRes.pid > 0 ? { pid: launchRes.pid } : {}),
     };
     this.active.set(agent, entry);
 
@@ -703,10 +738,22 @@ export class AgentManager {
       if (launchId) {
         item.launch_id = launchId;
       }
+      if (agent === BACKGROUND_AGENT) {
+        const bg = nodeBackground().service;
+        let st: ReturnType<NonNullable<typeof bg>["status"]> | undefined;
+        try {
+          st = bg?.status();
+        } catch {
+          st = undefined; // the row still shows, without its status line
+        }
+        item.label = st?.label ?? backgroundLabel(bg?.machine ?? os.hostname());
+        item.status = st?.line ?? "sleeping · 0 waiting";
+      }
       items.push(item);
     }
 
-    return items;
+    // C17: the background agent is listed last, so "the first agent" (a node's default agent) is never it
+    return [...items.filter((i) => i.agent !== BACKGROUND_AGENT), ...items.filter((i) => i.agent === BACKGROUND_AGENT)];
   }
 
   closeAll(): void {

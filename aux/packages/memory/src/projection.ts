@@ -6,6 +6,9 @@
 // - schema/v1/aux-api.json transport.aux_state (deleting node.db and restarting rebuilds the same content)
 // - docs/spec/01-prd.md E03-S03 (items carry scope, sensitivity, validity, source event ids)
 // - docs/78-v110-design.md section 1 M2 (C4): turn_outcome events -> the derived `outcomes` table (applyOutcome)
+// - docs/78-v110-design.md 6.2 (C17): the background job queue `bg_jobs` (applyBg): bg_job, turn_outcome with review,
+//   cron_run of the system handover / background jobs, bg_job_run (Hermes agent/review_idle_queue.py: one slot per
+//   session, newest wins, the original enqueue time kept)
 
 import type { LedgerEvent } from "@trellis/aux-sdk";
 import { DERIVED_SQL, DERIVED_TABLES, type NodeDb } from "./db.ts";
@@ -339,6 +342,226 @@ function applyOutcome(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   );
 }
 
+// --- C17 (v1.1.0, docs/78-v110-design.md 6.2): the background job queue ---
+
+/** The agent that runs background jobs; its own turns never make jobs. */
+export const BG_AGENT = "background";
+/** Scheduler system job whose runs make the daily curator, health_sweep and failure_notes jobs (aux-node handover.ts). */
+export const BG_DAILY_JOB_ID = "system:background:daily";
+const HANDOVER_JOBS: Record<string, { level: "day" | "week"; windowMs: number }> = {
+  "system:handover:day": { level: "day", windowMs: 24 * 3_600_000 },
+  "system:handover:week": { level: "week", windowMs: 7 * 24 * 3_600_000 },
+};
+const DAILY_KINDS = ["curator", "health_sweep", "failure_notes"] as const;
+const INSTALL_KINDS = ["migrate_profile", "migrate_skill_format"] as const;
+/** A failed job is tried again after these waits; the third failure is final (gave_up). */
+export const BG_RETRY_DELAYS_MS: readonly number[] = Object.freeze([3_600_000, 6 * 3_600_000]);
+export const BG_MAX_FAILURES = 3;
+/** Order of hand-out: owner requests first, then reviews, outcome signals, skill health, then the rest (oldest first inside a kind). */
+export const BG_KIND_ORDER: readonly string[] = Object.freeze(["owner_change", "review", "outcome_signal", "skill_health"]);
+
+export type BgJobState = "waiting" | "running" | "done" | "gave_up" | "skipped";
+
+export interface BgJobRow {
+  job_id: string;
+  kind: string;
+  for_agent: string | null;
+  ref: string;
+  dedupe_key: string;
+  state: BgJobState;
+  attempts: number;
+  next_try_at: string | null;
+  last_error: string | null;
+  last_status: string | null;
+  last_run_at: string | null;
+  created_at: string;
+  created_seq: number;
+  updated_at: string;
+}
+
+interface NewBgJob {
+  job_id: string;
+  kind: string;
+  for_agent: string | null;
+  ref: string;
+  dedupe_key: string;
+  not_before: string | null;
+}
+
+/** Adds a waiting job. A waiting job with the same dedupe_key is replaced by the newer one but keeps its place (created_seq). */
+function enqueueBg(db: NodeDb, ev: LedgerEvent, j: NewBgJob): void {
+  if (db.stmt("SELECT 1 AS x FROM bg_jobs WHERE job_id = ?").get(j.job_id) !== undefined) return;
+  const old = db.stmt("SELECT job_id, created_at, created_seq FROM bg_jobs WHERE dedupe_key = ? AND state = 'waiting'").get(j.dedupe_key) as
+    | { job_id: string; created_at: string; created_seq: number }
+    | undefined;
+  if (old !== undefined) db.stmt("DELETE FROM bg_jobs WHERE job_id = ?").run(old.job_id);
+  db.stmt(
+    "INSERT INTO bg_jobs(job_id, kind, for_agent, ref, dedupe_key, state, attempts, next_try_at, created_at, created_seq, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, 'waiting', 0, ?, ?, ?, ?)",
+  ).run(j.job_id, j.kind, j.for_agent, j.ref, j.dedupe_key, j.not_before, old?.created_at ?? ev.ts, old?.created_seq ?? ev.seq, ev.ts);
+}
+
+/** Agents (not background) with a message in (fromTs, toTs]: the ones a handover is for. */
+function activeAgents(db: NodeDb, fromTs: string, toTs: string): string[] {
+  const rows = db
+    .stmt(
+      "SELECT DISTINCT agent_id FROM ledger_events WHERE kind IN ('user_msg', 'assistant_msg') AND agent_id IS NOT NULL " +
+        "AND agent_id <> ? AND ts > ? AND ts <= ? ORDER BY agent_id",
+    )
+    .all(BG_AGENT, fromTs, toTs) as { agent_id: string }[];
+  return rows.map((r) => r.agent_id);
+}
+
+function addMs(iso: string, ms: number): string {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? new Date(t + ms).toISOString() : iso;
+}
+
+/** One bg_job_run record changes the state of its job (stopped is not a failure; a newer waiting job wins over a retry). */
+function applyBgRun(db: NodeDb, ev: LedgerEvent, p: Record<string, unknown>): void {
+  const jobId = str(p.job_id);
+  const status = str(p.status);
+  if (jobId === null || status === null) return;
+  const row = db.stmt("SELECT dedupe_key, attempts FROM bg_jobs WHERE job_id = ?").get(jobId) as
+    | { dedupe_key: string; attempts: number }
+    | undefined;
+  if (row === undefined) return;
+  const error = typeof p.error === "string" ? p.error.slice(0, 300) : null;
+  const newerWaiting = (): boolean =>
+    db.stmt("SELECT 1 AS x FROM bg_jobs WHERE dedupe_key = ? AND state = 'waiting' AND job_id <> ?").get(row.dedupe_key, jobId) !== undefined;
+  let state: BgJobState;
+  let attempts = row.attempts;
+  let nextTry: string | null = null;
+  switch (status) {
+    case "started":
+      state = "running";
+      break;
+    case "stopped":
+      state = newerWaiting() ? "skipped" : "waiting";
+      break;
+    case "done":
+      state = "done";
+      break;
+    case "failed":
+      attempts += 1;
+      if (attempts >= BG_MAX_FAILURES) state = "gave_up";
+      else {
+        state = newerWaiting() ? "skipped" : "waiting";
+        nextTry = addMs(ev.ts, BG_RETRY_DELAYS_MS[Math.min(attempts, BG_RETRY_DELAYS_MS.length) - 1]!);
+      }
+      break;
+    case "gave_up":
+      attempts += 1;
+      state = "gave_up";
+      break;
+    case "skipped":
+      state = "skipped";
+      break;
+    default:
+      return;
+  }
+  db.stmt(
+    "UPDATE bg_jobs SET state = ?, attempts = ?, next_try_at = ?, last_status = ?, last_error = COALESCE(?, last_error), " +
+      "last_run_at = CASE WHEN ? = 'started' THEN ? ELSE last_run_at END, updated_at = ? WHERE job_id = ?",
+  ).run(state, attempts, nextTry, status, error, status, ev.ts, ev.ts, jobId);
+}
+
+/**
+ * C17: the bg_jobs rows an event makes or changes. Jobs come from records written anyway: a turn_outcome with review set
+ * (one review job per session, the newest turn wins), a cron_run of the handover jobs (one handover job per agent that
+ * spoke in the period), a cron_run of system:background:daily (curator, health_sweep, failure_notes), the first cron_job
+ * of system:background:daily (the one-time install jobs). Only an owner_change asked for in chat writes a bg_job record.
+ */
+function applyBg(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
+  const p = payloadOf(ev);
+  if (ev.kind === "bg_job") {
+    const jobId = str(p.job_id);
+    const kind = str(p.kind);
+    if (jobId === null || kind === null) return;
+    enqueueBg(db, ev, {
+      job_id: jobId,
+      kind,
+      for_agent: normAgent(str(p.for_agent)),
+      ref: str(p.ref) ?? "",
+      dedupe_key: str(p.dedupe_key) ?? jobId,
+      not_before: str(p.not_before),
+    });
+  } else if (ev.kind === "bg_job_run") {
+    applyBgRun(db, ev, p);
+  } else if (ev.kind === "turn_outcome") {
+    const turnId = str(p.turn_id);
+    const review = str(p.review);
+    const who = normAgent(str(p.agent_id)) ?? agent;
+    const session = str(p.session_id) ?? str(ev.session_id);
+    if (p.update === true || turnId === null || review === null || who === BG_AGENT) return;
+    enqueueBg(db, ev, { job_id: `review:${turnId}`, kind: "review", for_agent: who, ref: turnId, dedupe_key: `review:${session ?? turnId}`, not_before: null });
+  } else if (ev.kind === "cron_run") {
+    const job = str(p.job_id);
+    const runId = str(p.run_id) ?? ev.event_id;
+    if (job === null || p.outcome === "skipped") return;
+    const handover = HANDOVER_JOBS[job];
+    if (handover) {
+      for (const who of activeAgents(db, addMs(ev.ts, -handover.windowMs), ev.ts)) {
+        enqueueBg(db, ev, {
+          job_id: `handover:${handover.level}:${runId}:${who}`,
+          kind: "handover",
+          for_agent: who,
+          ref: handover.level,
+          dedupe_key: `handover:${handover.level}:${who}`,
+          not_before: null,
+        });
+      }
+    } else if (job === BG_DAILY_JOB_ID) {
+      for (const kind of DAILY_KINDS) {
+        enqueueBg(db, ev, { job_id: `${kind}:${runId}`, kind, for_agent: null, ref: runId, dedupe_key: kind, not_before: null });
+      }
+    }
+  } else if (ev.kind === "cron_job" && str(p.job_id) === BG_DAILY_JOB_ID) {
+    // install: the first time this version registers its daily job, the one-time migrations are queued (job_id = kind: once ever)
+    for (const kind of INSTALL_KINDS) {
+      enqueueBg(db, ev, { job_id: kind, kind, for_agent: null, ref: "install", dedupe_key: kind, not_before: null });
+    }
+  }
+}
+
+const BG_ORDER_SQL =
+  "CASE kind " + BG_KIND_ORDER.map((k, i) => `WHEN '${k}' THEN ${i}`).join(" ") + ` ELSE ${BG_KIND_ORDER.length} END`;
+
+/** Waiting jobs that may be handed out at `nowIso`, in hand-out order. */
+export function bgReadyJobs(db: NodeDb, nowIso: string, limit = 20): BgJobRow[] {
+  return db
+    .stmt(
+      `SELECT * FROM bg_jobs WHERE state = 'waiting' AND (next_try_at IS NULL OR next_try_at <= ?) ORDER BY ${BG_ORDER_SQL}, created_seq, job_id LIMIT ?`,
+    )
+    .all(nowIso, limit) as unknown as BgJobRow[];
+}
+
+/** One job by id. */
+export function bgJob(db: NodeDb, jobId: string): BgJobRow | undefined {
+  return db.stmt("SELECT * FROM bg_jobs WHERE job_id = ?").get(jobId) as unknown as BgJobRow | undefined;
+}
+
+/** How many jobs wait (ready now or later) and how many run. */
+export function bgCounts(db: NodeDb): { waiting: number; running: number } {
+  const rows = db.stmt("SELECT state, COUNT(*) AS n FROM bg_jobs WHERE state IN ('waiting', 'running') GROUP BY state").all() as {
+    state: string;
+    n: number;
+  }[];
+  return {
+    waiting: rows.find((r) => r.state === "waiting")?.n ?? 0,
+    running: rows.find((r) => r.state === "running")?.n ?? 0,
+  };
+}
+
+/** Last finished run (done) per job kind: the heartbeat of the scheduled kinds. */
+export function bgLastDone(db: NodeDb): Map<string, string> {
+  const rows = db.stmt("SELECT kind, MAX(updated_at) AS at FROM bg_jobs WHERE state = 'done' GROUP BY kind").all() as {
+    kind: string;
+    at: string;
+  }[];
+  return new Map(rows.map((r) => [r.kind, r.at]));
+}
+
 /** Apply one event; false if this event id was already projected (idempotent). Call inside a transaction. */
 export function applyEvent(db: NodeDb, ev: LedgerEvent, originOf: OriginFn = defaultOriginOf): boolean {
   if (typeof ev.event_id !== "string" || ev.event_id === "" || !Number.isSafeInteger(ev.seq)) return false;
@@ -372,6 +595,9 @@ export function applyEvent(db: NodeDb, ev: LedgerEvent, originOf: OriginFn = def
     applyMemoryWrite(db, ev, agent);
   } else if (ev.kind === "turn_outcome") {
     applyOutcome(db, ev, agent);
+  }
+  if (ev.kind === "bg_job" || ev.kind === "bg_job_run" || ev.kind === "turn_outcome" || ev.kind === "cron_run" || ev.kind === "cron_job") {
+    applyBg(db, ev, agent);
   }
   return true;
 }

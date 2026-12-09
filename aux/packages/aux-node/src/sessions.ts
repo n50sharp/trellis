@@ -2,6 +2,9 @@
 // Specification references:
 // - schema/v1/aux-api.json (session.list, session.history, agent.list sessions count)
 // - docs/spec/05-design.md section 2.2 (ledger.read)
+// - docs/78-v110-design.md 6.7 (C17, no hidden session): the background agent has one session per day ("bg-<date>"),
+//   built from its bg_job_run records, one line per job try; no user_msg is ever made for it, so recall and the
+//   owner_signal never see background text.
 
 import type { CoreClient, LedgerEvent, LedgerReadFilter } from "@trellis/aux-sdk";
 import { CoreError } from "@trellis/aux-sdk";
@@ -10,6 +13,50 @@ import { validateAgentName } from "./config.ts";
 
 const LEDGER_PAGE_LIMIT = 500;
 const SESSION_KINDS = ["user_msg", "assistant_msg"] as const;
+/** C17: the background agent (background_gate.ts BACKGROUND_AGENT); its sessions come from bg_job_run. */
+const BG_AGENT = "background";
+const BG_KINDS = ["bg_job_run"] as const;
+
+const BG_WHAT: Record<string, string> = {
+  review: "Reviewed",
+  outcome_signal: "Read the owner's answer to",
+  curator: "Looked after the skills",
+  handover: "Wrote the handover of",
+  skill_health: "Checked skill health",
+  health_rollback: "Tried a skill rollback",
+  health_sweep: "Checked skill health",
+  failure_notes: "Cleaned up failure notes",
+  usage_fold: "Counted skill use",
+  migrate_profile: "Merged the owner profile",
+  migrate_skill_format: "Moved skills to the new format",
+  owner_change: "Did what the owner asked",
+};
+
+function bgDay(ev: LedgerEvent): string {
+  return `bg-${(typeof ev.ts === "string" ? ev.ts : "").slice(0, 10)}`;
+}
+
+/** One plain line per job try: what, for which agent, result, time, cost. */
+export function bgRunLine(payload: Record<string, unknown>, ts: string): string {
+  const kind = typeof payload.kind === "string" ? payload.kind : "job";
+  const who = typeof payload.for_agent === "string" && payload.for_agent ? payload.for_agent : "";
+  const target = !who ? "" : kind === "review" ? ` ${who}'s turn` : kind === "handover" || kind === "outcome_signal" ? ` ${who}` : ` for ${who}`;
+  const what = `${BG_WHAT[kind] ?? kind}${target}`;
+  const status = typeof payload.status === "string" ? payload.status : "";
+  const attempt = typeof payload.attempt === "number" ? payload.attempt : 1;
+  const changes = Array.isArray(payload.changes) ? payload.changes.filter((c) => typeof c === "string") : [];
+  const err = typeof payload.error === "string" && payload.error ? payload.error : "";
+  let result = "started";
+  if (status === "done") result = changes.length > 0 ? `done: ${changes.join(", ")}` : "done, nothing to change";
+  else if (status === "failed") result = `failed (try ${attempt}, tried again later)${err ? `: ${err}` : ""}`;
+  else if (status === "gave_up") result = `gave up after ${attempt} tries${err ? `: ${err}` : ""}`;
+  else if (status === "stopped") result = "stopped: the machine got busy (goes on later)";
+  else if (status === "skipped") result = `skipped${err ? `: ${err}` : ""}`;
+  const parts = [`${ts.slice(11, 16)} ${what}: ${result}`];
+  if (typeof payload.ms === "number") parts.push(`${Math.max(0, Math.round(payload.ms / 1000))} s`);
+  if (typeof payload.cost_usd === "number" && payload.cost_usd > 0) parts.push(`$${payload.cost_usd.toFixed(3)}`);
+  return parts.join(" · ");
+}
 
 export interface SessionSummary {
   session_id: string;
@@ -103,6 +150,7 @@ async function readAllFilteredEvents(
 
 export async function listSessions(core: CoreClient, agent: string): Promise<SessionSummary[]> {
   validateAgentName(agent);
+  if (agent === BG_AGENT) return listBackgroundSessions(core);
 
   const events = await readAllFilteredEvents(core, {
     kinds: [...SESSION_KINDS],
@@ -174,6 +222,11 @@ export async function getSessionHistory(
     });
   }
 
+  if (agent === BG_AGENT) {
+    const lines = await backgroundSessionLines(core, sessionId);
+    return limit !== undefined && lines.length > limit ? lines.slice(-limit) : lines;
+  }
+
   const events = await readAllFilteredEvents(core, {
     kinds: [...SESSION_KINDS],
     agent_id: agent,
@@ -205,6 +258,39 @@ export async function getSessionHistory(
   return messages;
 }
 
+/** C17: one session per day for the background agent, from its bg_job_run records (the started records make no line). */
+async function listBackgroundSessions(core: CoreClient): Promise<SessionSummary[]> {
+  const events = await readAllFilteredEvents(core, { kinds: [...BG_KINDS], agent_id: BG_AGENT });
+  const byDay = new Map<string, SessionSummary & { jobs: number }>();
+  for (const ev of events) {
+    if (ev.kind !== "bg_job_run" || normalizeAgentId(ev.agent_id) !== BG_AGENT) continue;
+    const day = bgDay(ev);
+    let e = byDay.get(day);
+    if (!e) {
+      e = { session_id: day, title: "", started_at: ev.ts, last_event_seq: ev.seq, jobs: 0 };
+      byDay.set(day, e);
+    }
+    e.last_event_seq = Math.max(e.last_event_seq, ev.seq);
+    if (parsePayload(ev.payload).status !== "started") e.jobs++;
+  }
+  return Array.from(byDay.values())
+    .map(({ jobs, ...rest }) => ({ ...rest, title: `Background work ${rest.session_id.slice(3)}: ${jobs} job${jobs === 1 ? "" : "s"}` }))
+    .sort((a, b) => b.last_event_seq - a.last_event_seq);
+}
+
+async function backgroundSessionLines(core: CoreClient, sessionId: string): Promise<SessionMessage[]> {
+  const events = await readAllFilteredEvents(core, { kinds: [...BG_KINDS], agent_id: BG_AGENT });
+  const out: SessionMessage[] = [];
+  for (const ev of events) {
+    if (ev.kind !== "bg_job_run" || normalizeAgentId(ev.agent_id) !== BG_AGENT || bgDay(ev) !== sessionId) continue;
+    const payload = parsePayload(ev.payload);
+    if (payload.status === "started") continue;
+    // shown as the agent's line; it is not a ledger assistant_msg and never enters recall
+    out.push({ event_id: ev.event_id, kind: "assistant_msg", ts: ev.ts, content: [{ type: "text", text: bgRunLine(payload, ev.ts) }] });
+  }
+  return out;
+}
+
 export async function countSessionsByAgent(core: CoreClient): Promise<Map<string, number>> {
   const events = await readAllFilteredEvents(core, {
     kinds: [...SESSION_KINDS],
@@ -226,5 +312,9 @@ export async function countSessionsByAgent(core: CoreClient): Promise<Map<string
   for (const [agent, s] of sets) {
     counts.set(agent, s.size);
   }
+  // C17: the background agent's sessions are its days with job records
+  const bg = await readAllFilteredEvents(core, { kinds: [...BG_KINDS], agent_id: BG_AGENT }).catch(() => [] as LedgerEvent[]);
+  const days = new Set(bg.filter((ev) => normalizeAgentId(ev.agent_id) === BG_AGENT).map(bgDay));
+  if (days.size > 0) counts.set(BG_AGENT, days.size);
   return counts;
 }

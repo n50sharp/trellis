@@ -116,6 +116,11 @@ const (
 
 	// C4 (v1.1.0 M2, docs/78-v110-design.md section 1 M2): one outcome record per agent turn, appended after turn_end.
 	KindTurnOutcome = "turn_outcome"
+
+	// C17 (v1.1.0, docs/78-v110-design.md 6.2): the background job queue. bg_job is written only for jobs no
+	// other record implies (owner_change); bg_job_run is one record per try of a job (error masked, 300 chars).
+	KindBgJob    = "bg_job"
+	KindBgJobRun = "bg_job_run"
 )
 
 // Unprefixed aliases for convenience.
@@ -199,6 +204,8 @@ const (
 	MissionUnarchived  = KindMissionUnarchived
 	MissionUpdated     = KindMissionUpdated
 	TurnOutcome        = KindTurnOutcome
+	BgJob              = KindBgJob
+	BgJobRun           = KindBgJobRun
 )
 
 var orderedKinds = []string{
@@ -304,6 +311,8 @@ var orderedKinds = []string{
 	KindOpSaved,
 	KindFastDecision,
 	KindTurnOutcome,
+	KindBgJob,
+	KindBgJobRun,
 }
 
 var payloadFieldsByKind = map[string][]string{
@@ -409,6 +418,8 @@ var payloadFieldsByKind = map[string][]string{
 	KindOpSaved:                   {"session_id", "review_id", "op", "skill", "version", "via", "proposal_id"},
 	KindFastDecision:              {"use", "decided", "confidence", "margin", "floor", "jev_model", "latency_ms", "input_tokens", "cost_usd", "outcome", "fallback_reason", "state_sha256", "mission_id", "task_id", "job_id", "agree"},
 	KindTurnOutcome:               {"turn_id", "session_id", "agent_id", "mission_id", "task_id", "goal", "result", "steps", "tools_failed", "tokens_in", "tokens_out", "cache_read", "cache_write", "cost_usd", "cache_hit", "recall_ids", "skills_used", "owner_signal", "review", "ms", "update"},
+	KindBgJob:                     {"job_id", "kind", "for_agent", "ref", "not_before", "dedupe_key"},
+	KindBgJobRun:                  {"job_id", "kind", "for_agent", "status", "attempt", "ms", "model_calls", "cost_usd", "changes", "error"},
 }
 
 // AllKinds returns all v1 event kinds in specification order.

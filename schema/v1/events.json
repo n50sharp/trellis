@@ -210,7 +210,9 @@
         "op_verified",
         "op_saved",
         "fast_decision",
-        "turn_outcome"
+        "turn_outcome",
+        "bg_job",
+        "bg_job_run"
       ]
     },
     "Point": {
@@ -356,7 +358,9 @@
     "op_verified",
     "op_saved",
     "fast_decision",
-    "turn_outcome"
+    "turn_outcome",
+    "bg_job",
+    "bg_job_run"
   ],
   "kinds": {
     "user_msg": {
@@ -4431,6 +4435,46 @@
         "review": {"type": "string"},
         "ms": {"type": "integer", "minimum": 0},
         "update": {"type": "boolean"}
+      }
+    },
+    "bg_job": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "C17",
+      "stories": [
+        "v1.1.0 R187"
+      ],
+      "description": "A job for the background agent (docs/78-v110-design.md 6.2). Written only for a job no other record implies (an owner_change asked for in chat); review, handover, curator and the other kinds are derived by the node.db bg_jobs projection from records written anyway (turn_outcome, cron_run). dedupe_key: a newer job with the same key replaces a waiting one.",
+      "required": ["job_id", "kind", "ref", "dedupe_key"],
+      "properties": {
+        "job_id": {"type": "string"},
+        "kind": {"type": "string"},
+        "for_agent": {"type": "string"},
+        "ref": {"type": "string"},
+        "not_before": {"type": "string"},
+        "dedupe_key": {"type": "string"}
+      }
+    },
+    "bg_job_run": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "C17",
+      "stories": [
+        "v1.1.0 R187"
+      ],
+      "description": "One try of a background job (docs/78-v110-design.md 6.2, 6.7). stopped = the machine got busy (not a failure, attempt unchanged); failed = tried again after 1 h, then 6 h; gave_up after the third failure; skipped = no longer needed. error is masked and at most 300 characters. The background session of the day is built from these records (no user_msg).",
+      "required": ["job_id", "status", "attempt"],
+      "properties": {
+        "job_id": {"type": "string"},
+        "kind": {"type": "string"},
+        "for_agent": {"type": "string"},
+        "status": {"type": "string", "enum": ["started", "stopped", "done", "failed", "gave_up", "skipped"]},
+        "attempt": {"type": "integer", "minimum": 0},
+        "ms": {"type": "integer", "minimum": 0},
+        "model_calls": {"type": "integer", "minimum": 0},
+        "cost_usd": {"type": "number", "minimum": 0},
+        "changes": {"type": "array", "items": {"type": "string"}},
+        "error": {"type": "string", "maxLength": 300}
       }
     }
   }

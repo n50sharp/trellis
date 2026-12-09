@@ -106,6 +106,35 @@ CREATE INDEX IF NOT EXISTS outcomes_agent_seq ON outcomes(agent_id, seq);
 CREATE INDEX IF NOT EXISTS outcomes_session ON outcomes(session_id, seq);
 `;
 
+/**
+ * C17 (v1.1.0, docs/78-v110-design.md 6.2): the background job queue, derived from the ledger (projection.ts applyBg):
+ * bg_job records, turn_outcome with review set, cron_run of the system handover / background jobs, and bg_job_run for
+ * the state of each try. Rebuilt from the ledger like every derived table; the cursor is the ledger seq. Created with
+ * IF NOT EXISTS on every open like OUTCOMES_SQL (no schema_version bump: an older build must still open this node.db).
+ * state: waiting | running | done | gave_up | skipped. attempts = failed tries (a stopped try does not count).
+ * One waiting job per dedupe_key (partial unique index): a newer job with the same key replaces the waiting one.
+ */
+export const BG_JOBS_SQL = `
+CREATE TABLE IF NOT EXISTS bg_jobs (
+  job_id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  for_agent TEXT,
+  ref TEXT NOT NULL DEFAULT '',
+  dedupe_key TEXT NOT NULL,
+  state TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_try_at TEXT,
+  last_error TEXT,
+  last_status TEXT,
+  last_run_at TEXT,
+  created_at TEXT NOT NULL,
+  created_seq INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bg_jobs_state ON bg_jobs(state, created_seq);
+CREATE UNIQUE INDEX IF NOT EXISTS bg_jobs_waiting_key ON bg_jobs(dedupe_key) WHERE state = 'waiting';
+`;
+
 /** Derived tables: dropped and replayed by Projector.rebuild(). */
 export const DERIVED_SQL = `
 CREATE TABLE IF NOT EXISTS ledger_events (
@@ -196,7 +225,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   started_at TEXT NOT NULL,
   last_event_seq INTEGER NOT NULL
 );
-${OUTCOMES_SQL}`;
+${OUTCOMES_SQL}
+${BG_JOBS_SQL}`;
 
 export const DERIVED_TABLES = [
   "ledger_events",
@@ -207,6 +237,7 @@ export const DERIVED_TABLES = [
   "capsules",
   "sessions",
   "outcomes",
+  "bg_jobs",
 ];
 
 const MIGRATIONS: { version: number; name: string; up: (db: DatabaseSync) => void }[] = [
@@ -391,6 +422,7 @@ export function openNodeDb(path: string, opts: OpenOptions): NodeDb {
       }
     }
     db.exec(OUTCOMES_SQL); // C4: additive derived table, present on a node.db made before it (see OUTCOMES_SQL)
+    db.exec(BG_JOBS_SQL); // C17: the same for the background job queue
   } catch (err) {
     db.close();
     throw err;
