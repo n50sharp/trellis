@@ -435,9 +435,13 @@ CARDS = [
   owns=[f"{P}/agent-runtime/src/background/**", f"{P}/agent-runtime/src/sub_agent.ts", f"{P}/agent-runtime/src/sub_agent.test.ts",
         f"{P}/agent-runtime/src/delegate.ts", f"{P}/agent-runtime/src/delegate_h1.test.ts", f"{P}/agent-runtime/src/loop.ts",
         f"{P}/agent-runtime/src/main.ts", f"{P}/agent-runtime/src/profile.ts", f"{P}/aux-node/src/memory.ts",
-        f"{P}/aux-node/src/memory*.test.ts", LEARN],
-  accept=ACC("agent-runtime", "aux-node", "context", "skills", "memory"),
-  steps=["Why: R187 and design 6.0-6.2, 6.4, 6.9 'C18'. Second of the loop.ts series; it mostly REMOVES code from loop.ts "
+        f"{P}/aux-node/src/memory*.test.ts", f"{P}/aux-node/src/handover.ts", f"{P}/aux-node/src/handover.test.ts",
+        "core/cmd/trellisd/assist_account.go", "core/cmd/trellisd/assist_account_test.go", LEARN],
+  accept=ACC("agent-runtime", "aux-node", "context", "skills", "memory", go=True),
+  steps=["Gaps C17 (t_6ad76374) left for this card, from its notes: (1) core must create the OS account 'background' on every node "
+         "like overlord-assist/plan (core/cmd/trellisd/assist_account.go), else proc.launch says the agent does not exist; add it with a test. "
+         "(2) aux-node/src/handover.ts still calls context.handover in the main process: route it to the background agent as a job kind.",
+         "Why: R187 and design 6.0-6.2, 6.4, 6.9 'C18'. Second of the loop.ts series; it mostly REMOVES code from loop.ts "
          "(startReview, startCurator, the handleHandover body). " + TR("trail callers startReview", "trail callers startCurator",
          "trail callers handleHandover", "trail skeleton aux/packages/agent-runtime/src/delegate.ts"),
          "agent-runtime/src/background/main.ts: background mode of the same binary (no chat input, no recall injection, no persona, "
