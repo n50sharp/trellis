@@ -3,6 +3,9 @@
 // run_skill), so the node's pane controller does the work: each step finds its target again by role and name in a fresh
 // look at the page, and every step passes the same trust mode, approvals, domain checks and ledger as a pane_act step.
 // Offered only while this agent can see at least one learned skill (frontmatter `learned: true` in the shared skills folder).
+// v1.1.0 C3b: `learned` is read in both front-matter forms (top level, or under `metadata` in the Agent Skills form, metadata
+// wins) through the C3 reader skills/src/spec.ts liftMetadata. Imported by path, the way mission/src/learn/skillfile.ts does:
+// @trellis/skills depends on this package, so tools cannot depend on it (spec.ts and yaml.ts import nothing from tools).
 
 import fs from "node:fs";
 import os from "node:os";
@@ -10,10 +13,18 @@ import path from "node:path";
 import { obj, str, opt } from "@earendil-works/pi-schema";
 import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
 import type { PaneActView, PaneStepView, PaneToolHost } from "./pane.ts";
+import { liftMetadata } from "../../skills/src/spec.ts";
+import { parseYaml, splitFrontmatter } from "../../skills/src/yaml.ts";
 
 /** Same names as @trellis/skills SHARED_SKILLS_ENV / SHARED_MIRROR_DIR (tools does not depend on the skills package). */
 const SHARED_SKILLS_ENV = "TRELLIS_SHARED_SKILLS_DIR";
 const SHARED_MIRROR_DIR = "shared-skills";
+
+/** `learned: true` in a SKILL.md, at the top or under metadata (metadata wins), read the way the skills loader reads it. */
+function isLearnedText(text: string): boolean {
+  const split = splitFrontmatter(text);
+  return !!split && liftMetadata(parseYaml(split.yaml))["learned"] === true;
+}
 
 /** True when a skills folder this agent reads holds at least one skill the owner taught by watching. */
 export function hasLearnedSkills(ctx: Pick<ToolContext, "env" | "home">): boolean {
@@ -29,10 +40,9 @@ export function hasLearnedSkills(ctx: Pick<ToolContext, "env" | "home">): boolea
     }
     for (const n of names) {
       try {
-        const head = fs.readFileSync(path.join(root, n, "SKILL.md"), "utf8").slice(0, 2000);
-        if (/^learned:\s*true\s*$/m.test(head)) return true;
+        if (isLearnedText(fs.readFileSync(path.join(root, n, "SKILL.md"), "utf8"))) return true;
       } catch {
-        // not a skill folder
+        // not a skill folder, or front matter that is not readable YAML (the skills loader skips it too)
       }
     }
   }

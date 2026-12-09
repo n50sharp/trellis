@@ -126,7 +126,8 @@ test("repacking on the target keeps uid, content_sha and made_on, also after a t
 
   let text = md(out.files);
   for (const p of testPatches(data(out.files), { status: "working", at: "2026-12-06T01:00:00Z" })) text = text.replace(p.from, () => p.to);
-  text = text.replace(/^version: .*$/m, "version: 0.1.1");
+  text = text.replace(/^( *)version: .*$/m, "$1version: 0.1.1");
+  assert.match(text, /^ +version: 0\.1\.1$/m, "the version under metadata (Agent Skills form, the default since C3b) changed");
   const tested = await repack([{ path: "SKILL.md", content: text }]);
   assert.deepEqual([tested.uid, tested.content_sha, tested.made_on], [pkg.uid, pkg.content_sha, "ryzen"]);
 

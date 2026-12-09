@@ -347,7 +347,7 @@ test("D110a: a second explore session of the same app starts from the first one'
     assert.equal(c1!.firstTime, true);
     const skillDir = path.join(path.join(t.stateDir, "skills"), "explore-fake-map");
     const text = fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8");
-    assert.match(text, /^explore_method: true$/m);
+    assert.match(text, /^ *explore_method: true$/m); // C3b: under metadata in the Agent Skills form (the default)
     assert.match(text, /## Ways to reach a feature, in this order/);
     const journal = JSON.parse(fs.readFileSync(path.join(skillDir, "references", "journal.json"), "utf8")) as { runs: number; items: Record<string, { last: string }> };
     assert.equal(journal.runs, 1);
@@ -367,7 +367,7 @@ test("D110a: a second explore session of the same app starts from the first one'
     const c2 = await t.port.review!(st2.session_id, tests2);
     assert.equal(c2!.firstTime, false);
     assert.ok(c2!.alreadyKnown >= 1);
-    assert.match(fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8"), /^version: 1\.0\.[1-9]/m, "the skill's version went up");
+    assert.match(fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8"), /^ *version: 1\.0\.[1-9]/m, "the skill's version went up"); // C3b: metadata.version in the default form
     const usage = JSON.parse(fs.readFileSync(path.join(t.stateDir, "skills.usage.json"), "utf8")) as Record<string, { patches?: number; agent_created?: boolean }>;
     assert.ok((usage["explore-fake-map"] as { count?: number } | undefined)?.count, "reading the skill before exploring is counted as a use in the usage sidecar");
   } finally {

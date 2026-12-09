@@ -286,7 +286,20 @@ function madeFields(stored: SkillShareFields, contentNow: string, input: PackInp
   return { ...(on ? { made_on: on } : {}), ...(by ? { made_by: by } : {}) };
 }
 
-const versionOf = (md: string): string => /^version:[ \t]*["']?([0-9A-Za-z.-]{1,32})/m.exec(md)?.[1] ?? "0.1.0";
+/**
+ * The skill's version: top level (old form) or under `metadata` (Agent Skills form, metadata wins), read by the skills loader
+ * (v1.1.0 C3b, skills/src/spec.ts liftMetadata); "0.1.0" when there is none or it is not a usable version.
+ */
+function versionOf(md: string): string {
+  let v: unknown;
+  try {
+    v = parseFrontmatter(md).frontmatter["version"];
+  } catch {
+    return "0.1.0";
+  }
+  const s = typeof v === "number" ? String(v) : typeof v === "string" ? v.trim() : "";
+  return /^[0-9A-Za-z.-]{1,32}$/.test(s) ? s : "0.1.0";
+}
 
 function packLearned(input: PackInput, md: string, files: ShareFile[]): SharePackage {
   const parsed = parseSkillText({ id: input.skill, text: md });
@@ -365,7 +378,11 @@ function asPath(raw: unknown, origin: string): unknown {
 
 const driverName = async (origin: string): Promise<string> => (await proposeDriverChange({ app_origin: origin, steps: ["x"] })).name;
 
-/** A driver SKILL.md with the version and, after the version, extra frontmatter lines. */
+/**
+ * A driver SKILL.md with the version and, after the version, extra frontmatter lines. The lines replaced here are those of
+ * proposeDriverChange's own text (always the old top-level form); what an installed driver holds is read through readDriverMd
+ * and versionOf, which take both forms (v1.1.0 C3b).
+ */
 async function driverText(o: { origin: string; name: string; description: string; steps: string; appKind: unknown; version: string; opNames: string[]; extra?: Obj }): Promise<string> {
   const cand = await proposeDriverChange({ app_origin: o.origin, name: o.name, description: o.description, steps: o.steps, app_kind: o.appKind === "desktop" ? "desktop" : "web" });
   const lines = [`version: ${o.version}`, ...Object.entries(o.extra ?? {}).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${JSON.stringify(v)}`)];

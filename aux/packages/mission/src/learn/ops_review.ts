@@ -11,6 +11,7 @@
 
 import { createHash } from "node:crypto";
 import { proposeDriverChange, validateAppOp, ownOriginCheck, parseAppOpFile, serializeAppOp, type AppOp } from "../../../skills/src/driver.ts";
+import { parseSkillText } from "../../../skills/src/loader.ts";
 import { LearnError, type LearnedApp } from "./types.ts";
 import { synthesizeOps, renameCandidate, type OpCandidate, type RefusedCandidate, type SeenWrite, type SynthCall, type SynthStep } from "./ops_synth.ts";
 import { verifyAll, type PageSession, type VerifyOutcome } from "./ops_verify.ts";
@@ -283,16 +284,19 @@ export class LearnOpsService {
     if (existing) {
       for (const f of existing.files) {
         if (f.path === "SKILL.md") {
-          oldVersion = f.content.match(/^version:\s*(\S+)/m)?.[1] ?? null;
-          const rawDesc = f.content.match(/^description:\s*(.+)$/m)?.[1]?.trim();
-          if (rawDesc) oldDescription = rawDesc.replace(/^["']|["']$/g, "");
-          const originBlock = f.content.match(/^app_origins:\s*\n((?:\s+-\s+.+\n?)*)/m);
-          if (originBlock?.[1]) {
-            for (const line of originBlock[1].split("\n")) {
-              const m = /^\s+-\s+(.+)$/.exec(line);
-              if (m?.[1]) allOrigins.add(m[1].trim().replace(/^["']|["']$/g, ""));
-            }
+          // v1.1.0 C3b: version and app_origins at the top (old form) or under metadata (Agent Skills form, metadata wins),
+          // read by the skills loader (skills/src/spec.ts liftMetadata); a file it cannot read keeps no version (0.1.0 next)
+          let fm: Record<string, unknown> = {};
+          try {
+            fm = parseSkillText(f.content).frontmatter;
+          } catch {
+            // not readable front matter: nothing carried over but the steps below
           }
+          const v = fm["version"];
+          oldVersion = typeof v === "string" ? v.trim() || null : typeof v === "number" ? String(v) : null;
+          if (typeof fm["description"] === "string" && fm["description"].trim()) oldDescription = fm["description"].trim();
+          const origins = fm["app_origins"];
+          for (const o of Array.isArray(origins) ? origins : [origins]) if (typeof o === "string" && o.trim()) allOrigins.add(o.trim());
           const body = f.content.split(/^## Steps\s*$/m)[1];
           if (body) oldSteps = body.split("\n").filter((l) => /^\d+\.\s/.test(l)).map((l) => l.replace(/^\d+\.\s+/, ""));
         }

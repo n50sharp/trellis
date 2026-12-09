@@ -4,7 +4,7 @@
 // Matches the driver skill shape in @trellis/skills driver.ts (E16-S07, E16-S20).
 // v1.1.0 C3 (docs/78-v110-design.md 1 M5 "Format"): the readers here take both the old top-level keys and the Agent Skills
 // form (learned, read_ops, ... under `metadata`; metadata wins, skills/src/spec.ts liftMetadata); buildSkillText writes the
-// new form with `form: "spec"`.
+// new form by default since v1.1.0 C3b (`form: "legacy"` writes the old top-level lines).
 
 import { directWords } from "./direct.ts";
 import { checkWords } from "./objective.ts";
@@ -81,12 +81,13 @@ const descPrefix = (data: Pick<LearnedSkillData, "made_by">): string =>
   data.made_by === "source" ? "Read from the app's code" : "Learned by watching the owner";
 
 /**
- * `id` keeps the folder name a skill already has (a renamed or shared skill is not named after its spoken name). `form: "spec"`
- * (v1.1.0 C3) writes the Agent Skills form: the same text with the Kheira keys under `metadata`, the body byte-identical.
+ * `id` keeps the folder name a skill already has (a renamed or shared skill is not named after its spoken name). The Agent
+ * Skills form (v1.1.0 C3; the default since C3b): the same text with the Kheira keys under `metadata`, the body byte-identical.
+ * `form: "legacy"` writes the old top-level lines.
  */
 export function buildSkillText(data: LearnedSkillData, opts: { version?: string; id?: string; form?: "legacy" | "spec" } = {}): string {
   const text = legacyText(data, opts);
-  return opts.form === "spec" ? toSpecForm(text).text : text;
+  return opts.form === "legacy" ? text : toSpecForm(text).text;
 }
 
 function legacyText(data: LearnedSkillData, opts: { version?: string; id?: string }): string {

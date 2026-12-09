@@ -20,7 +20,9 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type http from "node:http";
-import { SkillStore, SKILL_FILE, SHARED_SKILLS_ENV, type AppOp } from "@trellis/skills";
+import { parseSkillText, SkillStore, SKILL_FILE, SHARED_SKILLS_ENV, type AppOp } from "@trellis/skills";
+// same module as @trellis/skills uses (one write-origin store); not re-exported by its index (agent-runtime review.ts imports it the same way)
+import { withWriteOrigin } from "../../skills/src/provenance.ts";
 import {
   ApiLearnService,
   API_CAPTURE_KEEP_MS,
@@ -340,7 +342,10 @@ export function learnStorePort(o: LearnStoreOptions): LearnStorePort {
   const store = new SkillStore({ home: o.stateDir, append: async (e) => void (await o.append(e as never)) });
   return {
     async create(id, text) {
-      await store.manage({ action: "create", name: id, content: text });
+      // v1.1.0 C3b: everything created here is a learned or an exploring skill (Watch/Learn, explore, source). Said here, not
+      // left to provenance.ts createOrigin, which reads learned / explore_method at the top of the text only; in the Agent
+      // Skills form (the default since C3b) they sit under metadata.
+      await withWriteOrigin("learn", () => store.manage({ action: "create", name: id, content: text }));
     },
     async list(): Promise<StoredSkill[]> {
       const out: StoredSkill[] = [];
@@ -2427,8 +2432,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       try {
         const text = (await exploreFiles.read(id)) ?? "";
         const origin = [...origins].find((x) => text.includes(JSON.stringify(x)));
-        const name = /^app_name:\s*(".*")\s*$/m.exec(text)?.[1];
-        if (origin && name) await forgetCovered(exploreFiles, { name: JSON.parse(name) as string, origin }, nowIso);
+        // v1.1.0 C3b: app_name at the top (old form) or under metadata (Agent Skills form), read by the skills loader
+        const name = origin ? parseSkillText(text).frontmatter["app_name"] : undefined;
+        if (origin && typeof name === "string" && name !== "") await forgetCovered(exploreFiles, { name, origin }, nowIso);
       } catch {
         // one app's journal that cannot be read or written does not stop the others
       }

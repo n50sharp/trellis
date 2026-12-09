@@ -75,8 +75,8 @@ export interface SkillsOptions {
   now?(): Date;
   scan?(text: string): ScanResult;
   /**
-   * v1.1.0 C3: `create` writes the Agent Skills form (Kheira keys under `metadata`, spec.ts toSpecForm). Off by default
-   * until every reader of the old top-level lines reads both forms (see the C3 Trail learning).
+   * v1.1.0 C3: `create` writes the Agent Skills form (Kheira keys under `metadata`, spec.ts toSpecForm). On by default since
+   * v1.1.0 C3b (every reader of the old top-level lines reads both forms now); `false` keeps the text as given.
    */
   specForm?: boolean;
 }
@@ -396,9 +396,9 @@ export class SkillStore {
     } catch (err) {
       if (err instanceof ToolError) throw err;
     }
-    // v1.1.0 C3: the Agent Skills form when switched on (an inline `metadata: {...}` is written as given)
+    // v1.1.0 C3/C3b: the Agent Skills form unless switched off (an inline `metadata: {...}` is written as given)
     let content = a.content;
-    if (this.opts.specForm) {
+    if (this.opts.specForm !== false) {
       try {
         content = toSpecForm(a.content).text;
       } catch (err) {

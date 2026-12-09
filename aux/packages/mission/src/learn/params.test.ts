@@ -138,7 +138,7 @@ test("R112b: legacy skill loaded via LearnService persists blanks once, and rena
   const loaded = await svc.get(id);
   assert.equal(loaded.info.name, "Go to [place]");
   const storedAfterLoad = store.files.get(id)!;
-  assert.match(storedAfterLoad, /^spoken_name: "Go to \[place\]"$/m);
+  assert.match(storedAfterLoad, /^ *spoken_name: "Go to \[place\]"$/m); // C3b: under metadata in the default form
   assert.match(storedAfterLoad, /^# World map: Go to \[place\]$/m);
   assert.match(storedAfterLoad, /^Inputs: place \(example: "Changi"\)$/m);
   const reparsed = parseSkillText({ id, text: storedAfterLoad })!;
@@ -151,7 +151,7 @@ test("R112b: legacy skill loaded via LearnService persists blanks once, and rena
   // b) rename succeeds without throwing "old text found 0 times"
   const renamed = await svc.rename(id, "Tokyo run");
   assert.equal(renamed.name, "Tokyo run");
-  assert.match(store.files.get(id)!, /^spoken_name: "Tokyo run"$/m);
+  assert.match(store.files.get(id)!, /^ *spoken_name: "Tokyo run"$/m); // C3b: under metadata in the default form
 
   // c) verify updates Test run: line and JSON test without failing testPatches
   const storeVerify = new MemStore();
