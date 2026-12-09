@@ -3,10 +3,13 @@
 package events
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"trellis.dev/core/internal/ledger"
 )
 
 type schemaEventsFile struct {
@@ -198,6 +201,9 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindTurnOutcome,
 		KindBgJob,
 		KindBgJobRun,
+		KindSkillRun,
+		KindSkillHealthReview,
+		KindSkillHoldLifted,
 	}
 
 	goKinds := AllKinds()
@@ -398,6 +404,77 @@ func TestBgJobKinds(t *testing.T) {
 			case "content", "text", "prompt", "message", "reply":
 				t.Fatalf("%s must hold no free text, found %q", kind, f)
 			}
+		}
+	}
+}
+
+// C12 (v1.1.0 M13, docs/78-v110-design.md 5.1-5.4): skill_run, skill_health_review and skill_hold_lifted are valid kinds
+// with the design's payload fields, and they land in a real ledger. The old learn_replayed (never registered) is appended
+// beside them: the ledger takes any non-empty kind, so the unregistered kinds aux wrote before C12 did reach it.
+func TestSkillHealthKinds(t *testing.T) {
+	if SkillRun != KindSkillRun || SkillHealthReview != KindSkillHealthReview || SkillHoldLifted != KindSkillHoldLifted {
+		t.Fatal("skill health aliases")
+	}
+	if KindSkillRun != "skill_run" || KindSkillHealthReview != "skill_health_review" || KindSkillHoldLifted != "skill_hold_lifted" {
+		t.Fatalf("skill health kinds: %q %q %q", KindSkillRun, KindSkillHealthReview, KindSkillHoldLifted)
+	}
+	cases := map[string][]string{
+		KindSkillRun: {"run_id", "at", "skill", "skill_kind", "steps_version", "skill_hash", "via", "result", "failed_step", "error_code",
+			"error_text", "page_sig", "missing_target", "app", "app_version", "kheira_version", "machine", "agent_id", "turn_id", "model",
+			"mission_id", "task_id", "inputs_hash", "ms", "fp"},
+		KindSkillHealthReview: {"skill", "first_bad_run", "cause", "action", "why", "by"},
+		KindSkillHoldLifted:   {"skill", "fp", "reason", "by"},
+	}
+	for kind, want := range cases {
+		if !IsValidKind(kind) {
+			t.Fatalf("%s is not a valid kind", kind)
+		}
+		found := false
+		for _, a := range AllKinds() {
+			found = found || a == kind
+		}
+		if !found {
+			t.Fatalf("%s missing from AllKinds()", kind)
+		}
+		got := PayloadFields(kind)
+		if m, e := diffKindSets(got, want); len(m) > 0 || len(e) > 0 {
+			t.Fatalf("%s fields: missing=%v extra=%v", kind, m, e)
+		}
+		for _, f := range got {
+			switch f {
+			case "content", "prompt", "message", "reply", "inputs":
+				t.Fatalf("%s must hold no free text or input values, found %q", kind, f)
+			}
+		}
+	}
+	if IsValidKind("learn_replayed") {
+		t.Fatal("learn_replayed was never registered; C12 replaces it with skill_run")
+	}
+
+	w, err := ledger.Open(filepath.Join(t.TempDir(), "ledger.db"), "n-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	in := []ledger.Event{
+		{Kind: KindSkillRun, Principal: "aux", Sensitivity: "internal", Payload: []byte(`{"run_id":"r1","skill":"s1","skill_kind":"learned","via":"test","result":"failed","fp":"0123456789ab"}`)},
+		{Kind: KindSkillHealthReview, Principal: "aux", Sensitivity: "internal", Payload: []byte(`{"skill":"s1","first_bad_run":"r1","cause":"c","action":"repair","why":"w","by":"rules"}`)},
+		{Kind: KindSkillHoldLifted, Principal: "aux", Sensitivity: "internal", Payload: []byte(`{"skill":"s1","fp":"0123456789ab","reason":"owner_try_again","by":"owner"}`)},
+		{Kind: "learn_replayed", Principal: "aux", Sensitivity: "internal", Payload: []byte(`{"skill":"s1","as":"owner","status":"done"}`)},
+	}
+	if _, err := w.Append(context.Background(), in); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	got, err := w.Read(1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(in) {
+		t.Fatalf("read %d events, want %d", len(got), len(in))
+	}
+	for i := range in {
+		if got[i].Kind != in[i].Kind {
+			t.Fatalf("event %d kind %q, want %q", i, got[i].Kind, in[i].Kind)
 		}
 	}
 }

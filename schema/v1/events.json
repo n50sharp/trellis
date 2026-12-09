@@ -212,7 +212,10 @@
         "fast_decision",
         "turn_outcome",
         "bg_job",
-        "bg_job_run"
+        "bg_job_run",
+        "skill_run",
+        "skill_health_review",
+        "skill_hold_lifted"
       ]
     },
     "Point": {
@@ -360,7 +363,10 @@
     "fast_decision",
     "turn_outcome",
     "bg_job",
-    "bg_job_run"
+    "bg_job_run",
+    "skill_run",
+    "skill_health_review",
+    "skill_hold_lifted"
   ],
   "kinds": {
     "user_msg": {
@@ -4475,6 +4481,77 @@
         "cost_usd": {"type": "number", "minimum": 0},
         "changes": {"type": "array", "items": {"type": "string"}},
         "error": {"type": "string", "maxLength": 300}
+      }
+    },
+    "skill_run": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "C12",
+      "stories": [
+        "v1.1.0 R186"
+      ],
+      "description": "One run of a skill (docs/78-v110-design.md 5.1). Replaces learn_replayed / learn_tested (still written for one release). skill_hash = 12 hex of sha256 over the skill text with the status lines (Test run, Steps version, Tool way, Direct way) and the JSON test field taken out, so a new test result does not change it. needs_agent counts as failed; needs_input, untested and already_past count as neither. error_text is masked (aux-sdk redact) and at most 300 characters; input values are never stored (inputs_hash only). fp = the failure fingerprint (aux-sdk fingerprint.ts), empty for a good run. The node.db projection groups failures by fp (skill_failures) and derives skill_health.",
+      "required": ["run_id", "skill", "result"],
+      "properties": {
+        "run_id": {"type": "string"},
+        "at": {"type": "string"},
+        "skill": {"type": "string"},
+        "skill_kind": {"type": "string", "enum": ["learned", "text"]},
+        "steps_version": {"type": "integer", "minimum": 0},
+        "skill_hash": {"type": "string"},
+        "via": {"type": "string", "enum": ["agent", "owner", "test", "checkup", "mission", "fast_route", "share_test", "turn"]},
+        "result": {"type": "string", "enum": ["worked", "failed", "needs_input", "needs_agent", "untested", "already_past", "held"]},
+        "failed_step": {"type": "object", "properties": {"index": {"type": "integer", "minimum": 0}, "text": {"type": "string"}}},
+        "error_code": {"type": "string"},
+        "error_text": {"type": "string", "maxLength": 300},
+        "page_sig": {"type": "string"},
+        "missing_target": {"type": "boolean"},
+        "app": {"type": "object", "properties": {"name": {"type": "string"}, "origin": {"type": "string"}, "mcp_server": {"type": "string"}}},
+        "app_version": {"type": "string"},
+        "kheira_version": {"type": "string"},
+        "machine": {"type": "string"},
+        "agent_id": {"type": "string"},
+        "turn_id": {"type": "string"},
+        "model": {"type": "string"},
+        "mission_id": {"type": "string"},
+        "task_id": {"type": "string"},
+        "inputs_hash": {"type": "string"},
+        "ms": {"type": "integer", "minimum": 0},
+        "fp": {"type": "string"}
+      }
+    },
+    "skill_health_review": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "C15",
+      "stories": [
+        "v1.1.0 R186"
+      ],
+      "description": "The background review of a skill that worked and then failed, or never worked (docs/78-v110-design.md 5.3). One per first_bad_run. by = rules when a rule decided, model when the curation lane did. The node.db projection copies cause and action into skill_health. The review never changes a skill itself.",
+      "required": ["skill", "first_bad_run", "cause", "action", "by"],
+      "properties": {
+        "skill": {"type": "string"},
+        "first_bad_run": {"type": "string"},
+        "cause": {"type": "string", "maxLength": 200},
+        "action": {"type": "string", "enum": ["repair", "rollback", "relearn", "retire", "wait", "needs_attention"]},
+        "why": {"type": "string"},
+        "by": {"type": "string", "enum": ["rules", "model"]}
+      }
+    },
+    "skill_hold_lifted": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "C14",
+      "stories": [
+        "v1.1.0 R186"
+      ],
+      "description": "A same-failure hold on a skill is lifted (docs/78-v110-design.md 5.4 point 2) for a reason the runs do not show by themselves: the owner said try again, or 7 days passed. A changed skill_hash, a working test run or a new app_version lift it without this record.",
+      "required": ["skill", "reason"],
+      "properties": {
+        "skill": {"type": "string"},
+        "fp": {"type": "string"},
+        "reason": {"type": "string", "enum": ["owner_try_again", "expired", "skill_changed", "test_worked", "app_changed"]},
+        "by": {"type": "string"}
       }
     }
   }

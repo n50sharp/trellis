@@ -9,10 +9,13 @@
 // - docs/78-v110-design.md 6.2 (C17): the background job queue `bg_jobs` (applyBg): bg_job, turn_outcome with review,
 //   cron_run of the system handover / background jobs, bg_job_run (Hermes agent/review_idle_queue.py: one slot per
 //   session, newest wins, the original enqueue time kept)
+// - docs/78-v110-design.md 5.1-5.4 (C12, M13): skill_run / skill_health_review / skill_hold_lifted / skill_write ->
+//   skill_runs, skill_failures, skill_health (skill_runs.ts applySkillEvent)
 
 import type { LedgerEvent } from "@trellis/aux-sdk";
 import { DERIVED_SQL, DERIVED_TABLES, type NodeDb } from "./db.ts";
 import { contentText, estimateTokens, flattenFields, normAgent, splitChunks } from "./text.ts";
+import { applySkillEvent, SKILL_HEALTH_KINDS } from "./skill_runs.ts";
 
 export type ChunkSource = "event" | "capsule" | "item" | "skill";
 export type Origin = "human" | "automation";
@@ -599,6 +602,7 @@ export function applyEvent(db: NodeDb, ev: LedgerEvent, originOf: OriginFn = def
   if (ev.kind === "bg_job" || ev.kind === "bg_job_run" || ev.kind === "turn_outcome" || ev.kind === "cron_run" || ev.kind === "cron_job") {
     applyBg(db, ev, agent);
   }
+  if (SKILL_HEALTH_KINDS.has(ev.kind)) applySkillEvent(db, ev);
   return true;
 }
 

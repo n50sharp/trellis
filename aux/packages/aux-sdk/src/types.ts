@@ -78,6 +78,9 @@ export type EventKind =
   | "turn_outcome"
   | "bg_job"
   | "bg_job_run"
+  | "skill_run"
+  | "skill_health_review"
+  | "skill_hold_lifted"
   | (string & {});
 
 // --- C4 (v1.1.0 M2, docs/78-v110-design.md section 1 M2): the outcome record of one agent turn ---
@@ -167,6 +170,72 @@ export interface BgJobRunPayload {
   changes?: string[];
   /** Masked (aux-sdk redact), at most 300 characters. */
   error?: string;
+}
+
+// --- C12 (v1.1.0 M13, docs/78-v110-design.md 5.1-5.4): skill run record and skill health ---
+
+export type SkillRunVia = "agent" | "owner" | "test" | "checkup" | "mission" | "fast_route" | "share_test" | "turn";
+/** needs_agent counts as failed; needs_input, untested and already_past count as neither good nor bad; held = refused (C14). */
+export type SkillRunResult = "worked" | "failed" | "needs_input" | "needs_agent" | "untested" | "already_past" | "held";
+
+/** Payload of ledger kind `skill_run`: one run of a skill. Written after the run, never awaited by its result (C13). */
+export interface SkillRunPayload {
+  run_id: string;
+  /** ISO time of the run; the event ts when absent. */
+  at?: string;
+  skill: string;
+  skill_kind?: "learned" | "text";
+  steps_version?: number;
+  /** aux-sdk fingerprint.ts skillHash: 12 hex, status lines and the JSON test field left out. */
+  skill_hash?: string;
+  via?: SkillRunVia;
+  result: SkillRunResult;
+  failed_step?: { index: number; text?: string };
+  error_code?: string;
+  /** Masked (aux-sdk redact), at most 300 characters. */
+  error_text?: string;
+  /** 12 hex over the sorted role+name list of the page (a good run: its end page). */
+  page_sig?: string;
+  /** The failed step's target is not on the page. */
+  missing_target?: boolean;
+  app?: { name?: string; origin?: string; mcp_server?: string };
+  /** Only when known, never guessed. */
+  app_version?: string;
+  kheira_version?: string;
+  machine?: string;
+  agent_id?: string;
+  turn_id?: string;
+  model?: string;
+  mission_id?: string;
+  task_id?: string;
+  /** 12 hex over sorted input names and values; the values are never stored. */
+  inputs_hash?: string;
+  ms?: number;
+  /** aux-sdk fingerprint.ts failureFingerprint; empty for a good run. */
+  fp?: string;
+}
+
+export type SkillHealthAction = "repair" | "rollback" | "relearn" | "retire" | "wait" | "needs_attention";
+
+/** Payload of ledger kind `skill_health_review` (C15): the background review of one first bad run. */
+export interface SkillHealthReviewPayload {
+  skill: string;
+  first_bad_run: string;
+  /** Plain words, at most 200 characters. */
+  cause: string;
+  action: SkillHealthAction;
+  why?: string;
+  by: "rules" | "model";
+}
+
+export type SkillHoldLiftReason = "owner_try_again" | "expired" | "skill_changed" | "test_worked" | "app_changed";
+
+/** Payload of ledger kind `skill_hold_lifted` (C14): a same-failure hold lifted for a reason the runs do not show. */
+export interface SkillHoldLiftedPayload {
+  skill: string;
+  fp?: string;
+  reason: SkillHoldLiftReason;
+  by?: string;
 }
 
 // --- Section 2.2: core.hello ---

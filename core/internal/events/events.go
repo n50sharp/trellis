@@ -121,6 +121,13 @@ const (
 	// other record implies (owner_change); bg_job_run is one record per try of a job (error masked, 300 chars).
 	KindBgJob    = "bg_job"
 	KindBgJobRun = "bg_job_run"
+
+	// C12 (v1.1.0 M13, docs/78-v110-design.md 5.1-5.4): one skill_run per run of a skill (error text masked, 300
+	// chars, input values never stored: inputs_hash only); skill_health_review is the background review's verdict
+	// (C15); skill_hold_lifted lifts a same-failure hold (C14: owner "Try again" or the 7-day reopen).
+	KindSkillRun          = "skill_run"
+	KindSkillHealthReview = "skill_health_review"
+	KindSkillHoldLifted   = "skill_hold_lifted"
 )
 
 // Unprefixed aliases for convenience.
@@ -206,6 +213,9 @@ const (
 	TurnOutcome        = KindTurnOutcome
 	BgJob              = KindBgJob
 	BgJobRun           = KindBgJobRun
+	SkillRun           = KindSkillRun
+	SkillHealthReview  = KindSkillHealthReview
+	SkillHoldLifted    = KindSkillHoldLifted
 )
 
 var orderedKinds = []string{
@@ -313,6 +323,9 @@ var orderedKinds = []string{
 	KindTurnOutcome,
 	KindBgJob,
 	KindBgJobRun,
+	KindSkillRun,
+	KindSkillHealthReview,
+	KindSkillHoldLifted,
 }
 
 var payloadFieldsByKind = map[string][]string{
@@ -420,6 +433,9 @@ var payloadFieldsByKind = map[string][]string{
 	KindTurnOutcome:               {"turn_id", "session_id", "agent_id", "mission_id", "task_id", "goal", "result", "steps", "tools_failed", "tokens_in", "tokens_out", "cache_read", "cache_write", "cost_usd", "cache_hit", "recall_ids", "skills_used", "owner_signal", "review", "ms", "update"},
 	KindBgJob:                     {"job_id", "kind", "for_agent", "ref", "not_before", "dedupe_key"},
 	KindBgJobRun:                  {"job_id", "kind", "for_agent", "status", "attempt", "ms", "model_calls", "cost_usd", "changes", "error"},
+	KindSkillRun:                  {"run_id", "at", "skill", "skill_kind", "steps_version", "skill_hash", "via", "result", "failed_step", "error_code", "error_text", "page_sig", "missing_target", "app", "app_version", "kheira_version", "machine", "agent_id", "turn_id", "model", "mission_id", "task_id", "inputs_hash", "ms", "fp"},
+	KindSkillHealthReview:         {"skill", "first_bad_run", "cause", "action", "why", "by"},
+	KindSkillHoldLifted:           {"skill", "fp", "reason", "by"},
 }
 
 // AllKinds returns all v1 event kinds in specification order.

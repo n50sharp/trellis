@@ -135,6 +135,91 @@ CREATE INDEX IF NOT EXISTS bg_jobs_state ON bg_jobs(state, created_seq);
 CREATE UNIQUE INDEX IF NOT EXISTS bg_jobs_waiting_key ON bg_jobs(dedupe_key) WHERE state = 'waiting';
 `;
 
+/**
+ * C12 (v1.1.0 M13, docs/78-v110-design.md 5.1, "node.db migration v4"): skill run history, failure groups and skill health,
+ * derived from the skill_run / skill_health_review / skill_hold_lifted / skill_write ledger events (skill_runs.ts). Like
+ * OUTCOMES_SQL and BG_JOBS_SQL it is additive and created with IF NOT EXISTS on every open, with no schema_version bump (C4
+ * and C17 took the "v2" and "v3" slots the same way): a bump would make an older build refuse this node.db after a rollback.
+ * skill_runs keeps per skill the newest 50 rows plus the last good run, the first bad run and the first run of every fp;
+ * older rows only raise their group count in skill_failures (one row per skill and fp). skill_health: one row per skill.
+ */
+export const SKILL_RUNS_SQL = `
+CREATE TABLE IF NOT EXISTS skill_runs (
+  run_id TEXT PRIMARY KEY,
+  skill TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  skill_kind TEXT NOT NULL DEFAULT 'learned',
+  steps_version INTEGER,
+  skill_hash TEXT,
+  via TEXT,
+  result TEXT NOT NULL,
+  judged TEXT NOT NULL DEFAULT '',
+  fp TEXT NOT NULL DEFAULT '',
+  failed_step INTEGER,
+  failed_step_text TEXT,
+  error_code TEXT,
+  error_text TEXT,
+  page_sig TEXT,
+  missing_target INTEGER NOT NULL DEFAULT 0,
+  app_name TEXT,
+  app_origin TEXT,
+  app_version TEXT,
+  kheira_version TEXT,
+  machine TEXT,
+  agent_id TEXT,
+  turn_id TEXT,
+  model TEXT,
+  mission_id TEXT,
+  task_id TEXT,
+  inputs_hash TEXT,
+  ms INTEGER,
+  event_id TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS skill_runs_skill_seq ON skill_runs(skill, seq);
+CREATE TABLE IF NOT EXISTS skill_failures (
+  skill TEXT NOT NULL,
+  fp TEXT NOT NULL,
+  first_at TEXT NOT NULL,
+  last_at TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  last_run_id TEXT NOT NULL,
+  error_code TEXT,
+  error_text TEXT,
+  failed_step INTEGER,
+  failed_step_text TEXT,
+  skill_hash TEXT,
+  PRIMARY KEY (skill, fp)
+);
+CREATE TABLE IF NOT EXISTS skill_health (
+  skill TEXT PRIMARY KEY,
+  state TEXT NOT NULL DEFAULT 'untested',
+  wobbly INTEGER NOT NULL DEFAULT 0,
+  runs INTEGER NOT NULL DEFAULT 0,
+  good_runs INTEGER NOT NULL DEFAULT 0,
+  good_test_runs INTEGER NOT NULL DEFAULT 0,
+  bad_runs INTEGER NOT NULL DEFAULT 0,
+  last_run_at TEXT,
+  last_good_run TEXT,
+  first_bad_run TEXT,
+  fails_in_row INTEGER NOT NULL DEFAULT 0,
+  same_fail_in_row INTEGER NOT NULL DEFAULT 0,
+  held_since TEXT,
+  hold_fp TEXT,
+  hold_lifted_at TEXT,
+  last_working_hash TEXT,
+  retired INTEGER NOT NULL DEFAULT 0,
+  cause TEXT,
+  action TEXT,
+  why TEXT,
+  review_by TEXT,
+  review_for TEXT,
+  reviewed_at TEXT,
+  needs_attention INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+`;
+
 /** Derived tables: dropped and replayed by Projector.rebuild(). */
 export const DERIVED_SQL = `
 CREATE TABLE IF NOT EXISTS ledger_events (
@@ -226,7 +311,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   last_event_seq INTEGER NOT NULL
 );
 ${OUTCOMES_SQL}
-${BG_JOBS_SQL}`;
+${BG_JOBS_SQL}
+${SKILL_RUNS_SQL}`;
 
 export const DERIVED_TABLES = [
   "ledger_events",
@@ -238,6 +324,9 @@ export const DERIVED_TABLES = [
   "sessions",
   "outcomes",
   "bg_jobs",
+  "skill_runs",
+  "skill_failures",
+  "skill_health",
 ];
 
 const MIGRATIONS: { version: number; name: string; up: (db: DatabaseSync) => void }[] = [
@@ -423,6 +512,7 @@ export function openNodeDb(path: string, opts: OpenOptions): NodeDb {
     }
     db.exec(OUTCOMES_SQL); // C4: additive derived table, present on a node.db made before it (see OUTCOMES_SQL)
     db.exec(BG_JOBS_SQL); // C17: the same for the background job queue
+    db.exec(SKILL_RUNS_SQL); // C12: the same for skill run history, failure groups and skill health
   } catch (err) {
     db.close();
     throw err;
