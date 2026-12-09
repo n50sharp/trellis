@@ -3,6 +3,7 @@ package fleetd
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"time"
 
 	"trellis.dev/core/internal/audit"
@@ -11,9 +12,11 @@ import (
 	"trellis.dev/core/internal/fleet"
 	"trellis.dev/core/internal/heartbeat"
 	"trellis.dev/core/internal/netpolicy"
+	"trellis.dev/core/internal/nousauth"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
 	"trellis.dev/core/internal/tailnet"
+	"trellis.dev/core/internal/vault"
 )
 
 // Status is fleet.status.
@@ -44,6 +47,7 @@ func (r *Runtime) Status(ctx context.Context) (Status, error) {
 	rs := r.RealmStatus()
 	st := Status{Role: rs.Role, RealmID: rs.RealmID, Epoch: rs.Epoch, State: rs.State, NodeKey: rs.NodeKey, Link: "down"}
 	r.fillStatus(&st) // sprint-7 fields (hooks.go); sets only lease_expires, orphan, degraded
+	r.fillNous(&st)   // N1f: Nous lines into degraded[]; memory only, the background watch fills it
 	if r.Link() != nil {
 		st.Rejected = r.Link().Checker().Counters()
 	}
@@ -302,4 +306,141 @@ func (r *Runtime) Doctor(ctx context.Context) ([]netpolicy.Finding, error) {
 		return nil, err
 	}
 	return append(found, probed...), nil
+}
+
+// Nous lines of fleet.status (v1.1.0 card N1f, R190; design docs/78-v110-design.md section 6: nothing slows a
+// reply). fillNous reads only the cache; the watch, started once per runtime on the first fleet.status read and
+// ended at Close, runs every nousStatusEvery and at each Nous token change:
+//   - overlord: nousauth.Fallback.Check (dead sign-in or the owner's core.toml [nous] auth = "api_key" -> the owner's
+//     key into the egress secret and the N1e push, or agents stopped without one), then nousauth.OverlordReport;
+//   - minion: nousauth.MinionReport (the pushed key, signed in, or "waiting for the overlord", N1e review);
+//   - both: K3's Nous plan window from this node's ledger (nousauth.PlanWatch).
+// The plain lines go to degraded[] (what "nous" / "nous_plan"), which the Machines page, trellisd status and the
+// Welcome page show. fleet.status keeps its shape: a typed nous field would change schema/v1/core-api.json.
+
+// nousStatusEvery is how often the watch passes without a token change (tests shorten it).
+var nousStatusEvery = 30 * time.Second
+
+var nousStatusWatches sync.Map // *Runtime -> *nousStatusWatch
+
+type nousStatusWatch struct {
+	every time.Duration
+	plan  nousauth.PlanWatch
+
+	mu    sync.Mutex
+	rep   *nousauth.Report
+	since map[string]time.Time // degraded line -> first seen
+}
+
+// nousWatch returns this runtime's watch, starting it on first use.
+func (r *Runtime) nousWatch() *nousStatusWatch {
+	if w, ok := nousStatusWatches.Load(r); ok {
+		return w.(*nousStatusWatch)
+	}
+	w := &nousStatusWatch{every: nousStatusEvery, since: map[string]time.Time{}}
+	if q, ok := r.cfg.Ledger.(nousauth.LedgerQuery); ok {
+		w.plan.Ledger = q
+	}
+	if got, loaded := nousStatusWatches.LoadOrStore(r, w); loaded {
+		return got.(*nousStatusWatch)
+	}
+	ctx := r.nousCtx()
+	r.onClose(func() { nousStatusWatches.Delete(r) })
+	go r.nousStatusLoop(ctx, w)
+	return w
+}
+
+func (r *Runtime) nousStatusLoop(ctx context.Context, w *nousStatusWatch) {
+	for ctx.Err() == nil {
+		v := r.nousVault()
+		var changed <-chan struct{}
+		if v != nil {
+			changed = nousauth.Changed(v) // before the pass, so no change is missed
+		}
+		r.nousStatusPass(ctx, w, v)
+		t := time.NewTimer(w.every)
+		select {
+		case <-ctx.Done():
+		case <-changed:
+		case <-t.C:
+		}
+		t.Stop()
+	}
+}
+
+func (r *Runtime) logf(format string, args ...any) {
+	if r.cfg.Logf != nil {
+		r.cfg.Logf(format, args...)
+	}
+}
+
+func (r *Runtime) nousStatusPass(ctx context.Context, w *nousStatusWatch, v *vault.Vault) {
+	now := time.Now()
+	if err := w.plan.Scan(ctx, now); err != nil && ctx.Err() == nil {
+		r.logf("fleetd: Nous plan limit: %v", err)
+	}
+	var rep *nousauth.Report
+	if r.cfg.Role == realm.RoleMinion {
+		rep = nousauth.MinionReport(v, now)
+	} else if v != nil {
+		mode := nousauth.ModeFromConfig(r.canvas().ConfigPath)
+		m := r.nousManager()
+		fb := nousauth.Fallback{Vault: v, Refresher: m.Refresher, Mode: func() string { return mode }}
+		switch st, err := fb.Check(); {
+		case err != nil:
+			r.logf("fleetd: Nous API key fallback: %v", err)
+		case st == nousauth.StateFallback:
+			r.logf("fleetd: %s", nousauth.FallbackMessage)
+		case st == nousauth.StateStopped:
+			r.logf("fleetd: %s", nousauth.NoKeyMessage)
+		}
+		rfState := ""
+		if rf := m.Refresher(); rf != nil {
+			rfState, _ = rf.State()
+		}
+		rep = nousauth.OverlordReport(v, mode, rfState)
+	}
+	if until, ok := w.plan.Active(now); ok {
+		rep = rep.WithPlan(until)
+	}
+	w.mu.Lock()
+	w.rep = rep
+	w.mu.Unlock()
+}
+
+// report is a copy of the cached Nous report (nil when nothing about Nous is recorded).
+func (w *nousStatusWatch) report() *nousauth.Report {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.rep == nil {
+		return nil
+	}
+	rep := *w.rep
+	return &rep
+}
+
+// fillNous puts the cached Nous lines into st.Degraded (no vault, file or ledger read here).
+func (r *Runtime) fillNous(st *Status) {
+	w := r.nousWatch()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	next := map[string]time.Time{} // a line keeps its first-seen time while it stays the same
+	defer func() { w.since = next }()
+	if w.rep == nil {
+		return
+	}
+	rep := *w.rep
+	now := time.Now()
+	for _, l := range [][2]string{{"nous", rep.Message}, {"nous_plan", rep.PlanLimit}} {
+		if l[1] == "" || (l[0] == "nous" && rep.State == nousauth.StateSignedIn) {
+			continue
+		}
+		key := l[0] + "|" + l[1]
+		since, ok := w.since[key]
+		if !ok {
+			since = now
+		}
+		next[key] = since
+		st.Degraded = append(st.Degraded, audit.Health{What: l[0], Since: stamp(since), Detail: l[1]})
+	}
 }

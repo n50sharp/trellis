@@ -285,3 +285,122 @@ test("sign out posts JSON {} and returns to signed_out; non-nous provider hides 
   assert.equal(doc.getElementById("nous-auth-section").hidden, true);
   assert.equal(doc.getElementById("key-field").hidden, false);
 });
+
+// v1.1.0 N1f: plan-limit, "sign in again" and API key fallback lines. They come from the overlord's fleet.status
+// (degraded "nous" / "nous_plan", served by GET /mission/api/machines on the overlord row) and never carry a token.
+
+const PLAN_LINE = "Nous plan limit reached; resets at 2026-12-09 15:00 UTC";
+const FALLBACK_LINE = "Using your Nous API key (fallback)";
+const EXPIRED_LINE = "Nous sign-in expired: sign in again";
+
+function machinesRoute(overlordDegraded, minionDegraded = []) {
+  return {
+    "GET /mission/api/machines": () => ({
+      status: 200,
+      body: {
+        machines: [
+          { node_id: "n-local", role: "overlord", state: "active", online: true, degraded: overlordDegraded },
+          { node_id: "n-m1", role: "minion", state: "active", online: true, degraded: minionDegraded },
+        ],
+      },
+    }),
+  };
+}
+
+function noticeText(doc) {
+  const el = doc.getElementById("nous-notice");
+  assert.ok(el, "the Nous notice element must exist");
+  return el.hidden ? "" : el.textContent;
+}
+
+test("nousNoticeLines reads only the overlord's Nous lines", async () => {
+  const { nousNoticeLines } = await import("./welcome.mjs");
+  const body = machinesRoute(
+    [{ what: "heartbeat", detail: "late" }, { what: "nous_plan", detail: PLAN_LINE }, { what: "nous", detail: FALLBACK_LINE }],
+    [{ what: "nous", detail: "waiting for the overlord" }],
+  )["GET /mission/api/machines"]().body;
+  assert.deepEqual(nousNoticeLines(body), [FALLBACK_LINE, PLAN_LINE]);
+  assert.deepEqual(nousNoticeLines(null), []);
+  assert.deepEqual(nousNoticeLines({ machines: "x" }), []);
+});
+
+test("the plan-limit line shows the reset time while signed in", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const { fetch } = makeFakeFetch(baseRoutes({
+    "GET /ops/setup/nous/status": () => ({ status: 200, body: { state: "signed_in" } }),
+    ...machinesRoute([{ what: "nous_plan", detail: PLAN_LINE }]),
+  }));
+  const ctrl = mountWelcome(root, { doc, fetch, nousPollMs: 0 });
+  await ctrl.ready;
+  await ctrl.nousReady();
+
+  assert.match(noticeText(doc), /Nous plan limit reached; resets at 2026-12-09 15:00 UTC/);
+  assert.equal(doc.getElementById("nous-signout-btn").hidden, false);
+  assert.match(doc.getElementById("nous-status").textContent, /signed in/i);
+});
+
+test("an expired sign-in says 'Nous sign-in expired: sign in again' with the Sign in button", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const { fetch } = makeFakeFetch(baseRoutes({
+    "GET /ops/setup/nous/status": () => ({ status: 200, body: { state: "expired" } }),
+  }));
+  const ctrl = mountWelcome(root, { doc, fetch, nousPollMs: 0 });
+  await ctrl.ready;
+  await ctrl.nousReady();
+
+  assert.equal(doc.getElementById("nous-status").textContent, EXPIRED_LINE);
+  const btn = doc.getElementById("nous-signin-btn");
+  assert.equal(btn.hidden, false);
+  assert.equal(btn.disabled, false);
+  assert.equal(noticeText(doc), "");
+});
+
+test("on the API key fallback the page says so, also in API key mode, and offers Sign in", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const { fetch } = makeFakeFetch(baseRoutes({
+    "GET /ops/setup/nous/status": () => ({
+      status: 200,
+      body: { state: "expired", message: "The Nous sign-in ended: the Nous portal refused the saved sign-in (invalid_grant); sign in again on the overlord" },
+    }),
+    ...machinesRoute([{ what: "nous", detail: `${EXPIRED_LINE}. ${FALLBACK_LINE}` }]),
+  }));
+  const ctrl = mountWelcome(root, { doc, fetch, nousPollMs: 0 });
+  await ctrl.ready;
+  await ctrl.nousReady();
+
+  assert.match(noticeText(doc), /Nous sign-in expired: sign in again/);
+  assert.match(noticeText(doc), /Using your Nous API key \(fallback\)/);
+  assert.equal(doc.getElementById("nous-signin-btn").hidden, false);
+
+  doc.getElementById("nous-mode-key").click();
+  assert.match(noticeText(doc), /Using your Nous API key \(fallback\)/);
+});
+
+test("no key stored: the plain 'agents are stopped' line; nothing from a minion row or another check", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const stopped = `${EXPIRED_LINE}. No Nous API key is stored, so agents are stopped`;
+  const { fetch } = makeFakeFetch(baseRoutes({
+    "GET /ops/setup/nous/status": () => ({ status: 200, body: { state: "expired" } }),
+    ...machinesRoute([{ what: "policy", detail: "no policy bundle" }, { what: "nous", detail: stopped }],
+      [{ what: "nous", detail: "waiting for the overlord" }]),
+  }));
+  const ctrl = mountWelcome(root, { doc, fetch, nousPollMs: 0 });
+  await ctrl.ready;
+  await ctrl.nousReady();
+
+  assert.equal(noticeText(doc), stopped);
+});
+
+test("a minion never asks for the overlord's Nous lines", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const { fetch, calls } = makeFakeFetch(baseRoutes({
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome", role: "minion" } }),
+    ...machinesRoute([{ what: "nous", detail: FALLBACK_LINE }]),
+  }));
+  const ctrl = mountWelcome(root, { doc, fetch, nousPollMs: 0 });
+  await ctrl.ready;
+  await ctrl.nousReady();
+
+  assert.equal(calls.some((c) => c.url === "/mission/api/machines"), false);
+  assert.equal(noticeText(doc), "");
+});

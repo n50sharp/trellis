@@ -13,9 +13,29 @@ export const NOUS_STATUS_COPY = {
   signed_out: "Not signed in",
   pending: "Waiting for sign-in approval…",
   signed_in: "Signed in with Nous",
-  expired: "Sign-in expired. Try again.",
+  expired: "Nous sign-in expired: sign in again",
   minion: "Sign in on the overlord",
 };
+
+/** v1.1.0 N1f: the overlord's Nous lines in fleet.status degraded[] (core fleetd ops.go fillNous). */
+export const NOUS_NOTICE_KINDS = ["nous", "nous_plan"];
+
+/**
+ * The overlord's Nous lines (API key fallback, "sign in again", agents stopped, plan limit) from a
+ * GET /mission/api/machines body: the overlord row's degraded entries, sign-in line first. Plain text only.
+ */
+export function nousNoticeLines(body) {
+  const rows = Array.isArray(body?.machines) ? body.machines : [];
+  const overlord = rows.find((r) => r && typeof r === "object" && r.role === "overlord");
+  const degraded = Array.isArray(overlord?.degraded) ? overlord.degraded : [];
+  const lines = [];
+  for (const what of NOUS_NOTICE_KINDS) {
+    for (const d of degraded) {
+      if (d && d.what === what && typeof d.detail === "string" && d.detail.trim()) lines.push(d.detail.trim());
+    }
+  }
+  return lines;
+}
 
 function safeHttpUrl(raw) {
   if (typeof raw !== "string" || !raw.trim()) return "";
@@ -263,6 +283,7 @@ export function mountWelcome(root, opts = {}) {
     keyHint: byId("key-hint"),
     keyField: null,
     nousSection: null,
+    nousNotice: null,
     nousModeSubBtn: null,
     nousModeKeyBtn: null,
     nousSubPanel: null,
@@ -308,6 +329,7 @@ export function mountWelcome(root, opts = {}) {
       verificationUrl: "",
       expiresAtMs: null,
     },
+    nousNotices: [],
   };
   let modelsPending = Promise.resolve();
   let nousPending = Promise.resolve();
@@ -459,6 +481,13 @@ export function mountWelcome(root, opts = {}) {
 
     modeSwitch.append(subBtn, keyBtn);
 
+    // N1f: plan limit, "sign in again", API key fallback; shown in both modes.
+    const notice = doc.createElement("div");
+    notice.id = "nous-notice";
+    notice.className = "field-hint";
+    notice.setAttribute("aria-live", "polite");
+    notice.hidden = true;
+
     const subPanel = doc.createElement("div");
     subPanel.id = "nous-sub-panel";
     subPanel.className = "isolation-confirm";
@@ -511,7 +540,7 @@ export function mountWelcome(root, opts = {}) {
     signOutBtn.textContent = "Sign out";
 
     subPanel.append(statusLine, pendingBox, signInBtn, signOutBtn);
-    section.append(label, modeSwitch, subPanel);
+    section.append(label, modeSwitch, notice, subPanel);
 
     const anchor = dom.keyField || dom.keyInput || dom.continueBtn || dom.errorLine;
     if (typeof dom.form.insertBefore === "function" && anchor && anchor.parentNode === dom.form) {
@@ -521,6 +550,7 @@ export function mountWelcome(root, opts = {}) {
     }
 
     dom.nousSection = section;
+    dom.nousNotice = notice;
     dom.nousModeSubBtn = subBtn;
     dom.nousModeKeyBtn = keyBtn;
     dom.nousSubPanel = subPanel;
@@ -542,10 +572,22 @@ export function mountWelcome(root, opts = {}) {
     renderNousAuth();
   }
 
+  function renderNousNotices(show) {
+    if (!dom.nousNotice || !doc) return;
+    const lines = show ? state.nousNotices : [];
+    dom.nousNotice.replaceChildren(...lines.map((line) => {
+      const p = doc.createElement("p");
+      p.textContent = line;
+      return p;
+    }));
+    dom.nousNotice.hidden = lines.length === 0;
+  }
+
   function renderNousAuth() {
     ensureNousUi();
     if (!dom.nousSection) return;
     const isNous = currentProvider()?.id === "nous";
+    renderNousNotices(isNous && state.role !== "minion");
     if (!isNous) {
       dom.nousSection.hidden = true;
       if (dom.keyField) dom.keyField.hidden = false;
@@ -633,18 +675,37 @@ export function mountWelcome(root, opts = {}) {
     }
   }
 
+  async function fetchNousNotices() {
+    try {
+      const res = await doFetch("/mission/api/machines", { headers: { Accept: "application/json" } });
+      state.nousNotices = res?.ok ? nousNoticeLines(await readJsonSafe(res)) : [];
+    } catch {
+      state.nousNotices = [];
+    }
+  }
+
   function fetchNousStatus() {
     const run = (async () => {
       if (!doFetch || state.role === "minion") return null;
+      const notices = fetchNousNotices();
+      const showNotices = async () => {
+        await notices;
+        renderNousNotices(currentProvider()?.id === "nous" && state.role !== "minion");
+      };
       try {
         const res = await doFetch("/ops/setup/nous/status", { headers: { Accept: "application/json" } });
-        if (!res?.ok) return null;
+        await notices;
+        if (!res?.ok) {
+          await showNotices();
+          return null;
+        }
         const data = await readJsonSafe(res);
         if (data && typeof data.state === "string") {
           applyNousStatus(data);
         }
         return data;
       } catch {
+        await showNotices();
         return null;
       }
     })();
