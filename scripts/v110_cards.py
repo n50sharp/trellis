@@ -611,7 +611,23 @@ CARDS = [
        "right via and result; a needs_agent run carries failed_step, missing_target and page_sig; an agent run carries turn_id and model; "
        "input values never appear; a text skill of a failed turn writes skill_kind text; app_version from an MCP server, absent otherwise",
   out="holds and rollback (C14)."),
- dict(key="c8", who="t3-claude", pts=5, wave=4, after=["c6", "c5", "c17", "c7"],
+ dict(key="c13b", who="t3-claude", pts=2, wave=4, after=["c13", "c6", "k1b"],
+  title="v1.1.0 C13b wire text-skill runs and the turn's model into live turns (loop.ts recordOutcome, ToolContext.model)",
+  owns=[f"{P}/agent-runtime/src/loop.ts", f"{P}/agent-runtime/src/loop_skill_runs.test.ts", f"{P}/tools/src/registry.ts",
+        f"{P}/tools/src/run_skill_model.test.ts", LEARN],
+  accept=ACC("agent-runtime", "tools"),
+  steps=["Why: C13 (merged) built textSkillRuns and runMetaOf, but its review (cycle 2/2) found two live-path gaps in files C13 did "
+         "not own. Read C13's Trail learnings first: trail ask 'skill_run text skill turn model'.",
+         "(1) agent-runtime/src/loop.ts recordOutcome: append ...textSkillRuns(payload, {model}) as kind skill_run in the same "
+         "never-awaited ledger append that writes turn_outcome, so a real turn writes one skill_run {skill_kind: text, via: turn} per "
+         "skill in skills_used. Test in loop_skill_runs.test.ts drives a real turn that views a text skill.",
+         "(2) tools/src/registry.ts ToolContext gets an optional model field; loop.ts toolCtx sets model: active.effectiveModel.id, "
+         "so run_skill's runMetaOf records the model for agent runs. Test in run_skill_model.test.ts through the registry, not "
+         "service.replay. Nothing may await these appends in the turn.",
+         "Tests first. Run the unit tests in a subagent as your brief says."],
+  test="a real agent turn that views a text skill writes one skill_run with via turn and the model; an agent run_skill carries the model",
+  out="recall (C6), owner profile (C8), memory tools (C9)."),
+ dict(key="c8", who="t3-claude", pts=5, wave=4, after=["c6", "c5", "c17", "c7", "c13b"],
   title="v1.1.0 C8 one owner profile per machine (USER.md), merged once by a background job, mirrored to every agent",
   owns=[f"{P}/aux-node/src/owner_profile.ts", f"{P}/aux-node/src/owner_profile.test.ts", f"{P}/agent-runtime/src/prefix_stable.test.ts",
         f"{P}/aux-node/src/wire_services.ts", f"{P}/aux-node/src/skills_home.ts", f"{P}/skills/src/notes.ts", f"{P}/skills/src/notes.test.ts",
@@ -682,7 +698,7 @@ CARDS = [
        "the current token; an expired minion stops with 'waiting for the overlord'; a minion never contacts the portal",
   out="messages and fallback (N1f); the 24 h live soak (orchestrator step)."),
  # ------------------------------------------------------------------ wave 5
- dict(key="c9", who="t3-claude", pts=5, wave=5, after=["c5", "c8", "c17", "c14", "k2", "k1b"],
+ dict(key="c9", who="t3-claude", pts=5, wave=5, after=["c5", "c8", "c17", "c14", "k2", "k1b", "c13b"],
   title="v1.1.0 C9 memory read API + chat tools memory_manage and skill_health (risky changes queued as background jobs)",
   owns=[f"{P}/mission/src/memory/**", f"{P}/aux-node/src/memory.ts", f"{P}/aux-node/src/memory*.test.ts", f"{P}/aux-node/src/missions.ts",
         f"{P}/aux-node/src/minion_pages.ts", f"{P}/aux-node/src/api.ts", f"{P}/memory/src/recall.ts", f"{P}/tools/src/memory_manage.ts",
