@@ -1,0 +1,16 @@
+---
+title: C11 v1.1.0 after eval report and raised floors
+author: Heng
+date: 2026-12-09
+branch: sf/trellis-harness/t_78b02a16
+id: l-d0550c47
+scope: repo
+status: active
+replaces: l-55ad7fd0
+src: agent
+touches:
+  - aux/packages/memory/src/evalset/floors.json
+  - docs/research/2026-12-v1.1.0-memory-eval.md
+---
+
+decided: Ran ryzen-test.sh at C2 baseline 7200268e3c (log /tmp/ryzen-test-7200268e3c-689752.log) and v1.1.0 head 68ac03b739 (log /tmp/ryzen-test-68ac03b739-689135.log). Raised eval floors in aux/packages/memory/src/evalset/floors.json (eval.recall_at5=0.7619, eval.mrr=0.703, eval.stale_first_max=0.00, eval.injected_tokens_max=75) and added m3, background, and m13 sections. Lowered reply_bench ceilings by observed improvement while keeping +20ms noise margin (reply_pre_p95_ms_max 31.0->27.0, reply_total_p95_ms_max 51.0->49.0, turn_cpu_ms_max 42.52->40.52). Recorded missed keyword-mode p95_ms target (8.71ms vs 5.64ms +20%) without raising ceiling (kept 25.64ms). Reuse: none (report over C2 runner). ruled out: Setting eval.recall_at5=0.762 (rounded 3-decimal MEMEVAL display) because exact value is 32/42 = 0.7619047619047619; setting reply_bench ceilings without +20ms noise margin because Ryzen scheduler stalls hit 46ms on 30-turn p95. watch out: Vendored MiniLM model is not present in Ryzen CI archive so minilm test skips; C2 base commit 6c939030 predates eval.test.ts so baseline runs on 7200268e.

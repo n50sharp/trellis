@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { CoreClient } from "@trellis/aux-sdk";
+import { createAgentFiles } from "@trellis/skills";
 import {
   BuiltinProvider,
   ProviderRegistry,
@@ -19,8 +20,11 @@ import {
   loadFloors,
   projectFixture,
 } from "../../memory/src/eval.ts";
+import type { BgJob, JobEnv } from "./background/jobs.ts";
+import { BackgroundRuntime, type BgPeer } from "./background/runtime.ts";
 import { connectBus } from "./bus.ts";
 import { AgentRuntime } from "./loop.ts";
+import { resolveBackgroundProfile } from "./profile.ts";
 import { RPC_UNHANDLED, startFakeCoreAndUpstream } from "./test-harness.ts";
 import type { AgentProfile, CatalogModel } from "./types.ts";
 
@@ -136,7 +140,7 @@ test("reply_bench: 30 scripted turns print MEMEVAL reply_pre/total/cpu and stay 
   });
 
   // One measured round of 30 turns. The round tag keeps session and turn ids unique across rounds.
-  async function measure(round: number): Promise<Metrics> {
+  async function measure(round: number, onTurn?: { before: () => void; after: () => void }): Promise<Metrics> {
     const preMs: number[] = [];
     const totalMs: number[] = [];
     const origError = console.error;
@@ -165,11 +169,16 @@ test("reply_bench: 30 scripted turns print MEMEVAL reply_pre/total/cpu and stay 
           usage: { input_tokens: 100, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
           delayMs: 0,
         });
-        await auxBus.call("turn.run", {
-          session_id: `bench-r${round}-s-${Math.floor(i / 5)}`,
-          turn_id: `bench-r${round}-t-${i + 1}`,
-          text: c.ask,
-        });
+        onTurn?.before();
+        try {
+          await auxBus.call("turn.run", {
+            session_id: `bench-r${round}-s-${Math.floor(i / 5)}`,
+            turn_id: `bench-r${round}-t-${i + 1}`,
+            text: c.ask,
+          });
+        } finally {
+          onTurn?.after();
+        }
       }
     } finally {
       console.error = origError;
@@ -229,4 +238,109 @@ test("reply_bench: 30 scripted turns print MEMEVAL reply_pre/total/cpu and stay 
   for (const [k, lim] of limits) {
     assert.ok(best[k] <= lim, `${k} ${best[k]} > unit ceiling ${lim} (${UNIT_SLACK}x floors.json) in two rounds: a clear regression`);
   }
+
+  // Busy run (design 6.6): same 30 turns with 10 background jobs waiting and BackgroundRuntime running.
+  // bg.stop fires at each turn_start and jobs drain to done once the turns finish.
+  async function measureBusy(round: number): Promise<{ total_p95: number; doneCount: number }> {
+    const bgHome = join(dir, `bg-home-${round}`);
+    const bgProfile = resolveBackgroundProfile({ persona: "", role: "background", model: "claude-bench" } as AgentProfile);
+    const bgFiles = createAgentFiles({ home: bgHome, append: async () => undefined, enabled: bgProfile.skills });
+    const waiting: BgJob[] = Array.from({ length: 10 }, (_, i) => ({
+      job_id: `busy-${round}:${i + 1}`,
+      kind: "slow_curation",
+      ref: `t-${i + 1}`,
+      attempt: 1,
+    }));
+    const doneIds = new Set<string>();
+    let turnActive = false;
+    let notifyBg: ((method: string, params: unknown) => void) | null = null;
+    let firstJobStarted!: () => void;
+    const firstJobStartedP = new Promise<void>((r) => (firstJobStarted = r));
+    let signaledFirst = false;
+
+    const bgPeer: BgPeer = {
+      async request<R>(method: string, params: unknown): Promise<R> {
+        if (method === "bg.next") {
+          if (turnActive || waiting.length === 0) {
+            await new Promise((r) => setTimeout(r, 5));
+            return { job: null } as R;
+          }
+          return { job: waiting.shift() ?? null } as R;
+        }
+        if (method === "bg.done") {
+          const p = (params ?? {}) as { job_id?: string; status?: string };
+          if (p.status === "done" && p.job_id) doneIds.add(p.job_id);
+          else if (p.status === "stopped" && p.job_id) {
+            // Requeue stopped job so all 10 finish after turns end.
+            waiting.unshift({ job_id: p.job_id, kind: "slow_curation", ref: p.job_id, attempt: 1 });
+          }
+          return { ok: true } as R;
+        }
+        throw Object.assign(new Error(`unknown ${method}`), { code: "E_NOT_FOUND" });
+      },
+      onNotification(h) {
+        notifyBg = h;
+      },
+    };
+
+    const env: JobEnv = { bus: bgPeer, coreEndpoint: fake.coreEndpoint, catalog: CATALOG, profile: bgProfile, skills: bgFiles.skills, home: bgHome, workspace: bgHome };
+    const bgRt = new BackgroundRuntime({
+      bus: bgPeer,
+      env,
+      appendUsage: async () => undefined,
+      waitMs: 5,
+      runners: {
+        slow_curation: async (_env, ctx) => {
+          if (!signaledFirst) {
+            signaledFirst = true;
+            firstJobStarted();
+          }
+          await new Promise<void>((res) => {
+            if (ctx.signal.aborted) return res();
+            const timer = setTimeout(res, 5);
+            ctx.signal.addEventListener("abort", () => {
+              clearTimeout(timer);
+              res();
+            }, { once: true });
+          });
+          return { status: "done", changes: [] };
+        },
+      },
+    });
+    const loopP = bgRt.start();
+    try {
+      await firstJobStartedP;
+      const busyMetrics = await measure(round, {
+        before: () => {
+          turnActive = true;
+          notifyBg?.("bg.stop", { reason: "turn_start" });
+        },
+        after: () => {
+          turnActive = false;
+        },
+      });
+      const deadline = Date.now() + 3000;
+      while (doneIds.size < 10 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      return { total_p95: busyMetrics.reply_total_p95, doneCount: doneIds.size };
+    } finally {
+      await bgRt.close();
+      await loopP;
+    }
+  }
+
+  const busy1 = await measureBusy(3);
+  console.log(`MEMEVAL reply_busy_total_p95=${busy1.total_p95.toFixed(1)} busy_jobs_done=${busy1.doneCount}`);
+  assert.equal(busy1.doneCount, 10, "all 10 waiting background jobs must finish after turns end");
+  const busyLimit = Math.max(first.reply_total_p95 * 1.05, first.reply_total_p95 + 20);
+  let bestBusy = busy1.total_p95;
+  if (bestBusy > busyLimit) {
+    const busy2 = await measureBusy(4);
+    bestBusy = Math.min(busy1.total_p95, busy2.total_p95);
+  }
+  assert.ok(
+    bestBusy <= busyLimit,
+    `reply_busy_total_p95 ${bestBusy.toFixed(1)} > limit ${busyLimit.toFixed(1)} (within 5% or +20 ms of quiet ${first.reply_total_p95.toFixed(1)})`,
+  );
 });

@@ -1,5 +1,6 @@
 {
   "baseline_commit": "6c939030",
+  "v1_1_0_commit": "68ac03b7",
   "baseline": {
     "recall_at5": 0.762,
     "mrr": 0.704,
@@ -12,18 +13,66 @@
     "reply_total_p95": 31.0,
     "turn_cpu_ms": 22.52
   },
+  "v1_1_0": {
+    "recall_at5": 0.762,
+    "mrr": 0.704,
+    "stale_first": 0.000,
+    "abstain": 0.500,
+    "injected_tokens": 75,
+    "p95_ms": 8.71,
+    "m3_recall_at5": 0.978,
+    "m3_mrr": 0.915,
+    "m3_follow_up": 1.000,
+    "m3_temporal": 1.000,
+    "m3_abstain": 0.500,
+    "m3_injected_tokens": 81,
+    "m3_injected_tokens_p95": 136,
+    "m3_recall_model_calls": 0,
+    "reply_pre_p50": 2.0,
+    "reply_pre_p95": 7.0,
+    "reply_total_p95": 29.0,
+    "turn_cpu_ms": 20.52,
+    "bg_stop_ms_p95": 0.1,
+    "bg_cpu_during_turns_ms": 5.37,
+    "bg_rss_mb": 135
+  },
   "eval": {
-    "recall_at5": 0.76,
-    "mrr": 0.70,
-    "stale_first_max": 0.05,
+    "recall_at5": 0.7619,
+    "mrr": 0.703,
+    "stale_first_max": 0.00,
     "abstain": 0.50,
-    "injected_tokens_max": 95,
+    "injected_tokens_max": 75,
     "p95_ms_max": 25.64
+  },
+  "m3": {
+    "recall_at5": 0.978,
+    "mrr": 0.915,
+    "follow_up": 1.000,
+    "temporal": 1.000,
+    "abstain": 0.500,
+    "injected_tokens_p95_max": 136,
+    "recall_model_calls_max": 0
   },
   "reply_bench": {
     "reply_pre_p50_ms_max": 22.0,
-    "reply_pre_p95_ms_max": 31.0,
-    "reply_total_p95_ms_max": 51.0,
-    "turn_cpu_ms_max": 42.52
+    "reply_pre_p95_ms_max": 27.0,
+    "reply_total_p95_ms_max": 49.0,
+    "turn_cpu_ms_max": 40.52
+  },
+  "background": {
+    "bg_stop_ms_p95_max": 100.0,
+    "bg_one_at_a_time": 1
+  },
+  "m13": {
+    "run_coverage": 6,
+    "groups_for_30_failures": 1,
+    "flag_tp": 3,
+    "flag_fp_max": 0,
+    "changed_ok": 3,
+    "retries_after_hold_max": 0,
+    "rollback_ok": 2,
+    "deleted_max": 0,
+    "dup_notes_after_max": 2,
+    "review_model_calls_rule_max": 0
   }
 }
