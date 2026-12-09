@@ -20,6 +20,7 @@ import type { LearnedSkillInfo } from "./types.ts";
 import { nodeSkillShare, nodeSkillSync } from "../plan/skills_sync.ts";
 import { DELETE_ALL_CONFIRM, deleteAllLearned } from "./delete_all.ts";
 import type { ShareEntry } from "../plan/skills_remote.ts";
+import { handleSkillHealthHttp, nodeSkillHealthView, type SkillHealthReadView } from "./health_http.ts";
 
 /** D96: the most a saved skill's test run may take before the owner's Stop answers (ms). */
 const TEST_LIMIT_MS = 30_000;
@@ -111,7 +112,14 @@ async function removeSkill(svc: LearnService, id: string, raw: string | null): P
 }
 
 /** Handles the learn routes; false when the request is not one of them. */
-export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessage, res: http.ServerResponse, api?: ApiLearnService): Promise<boolean> {
+export async function handleLearnHttp(
+  svc: LearnService,
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  api?: ApiLearnService,
+  health?: SkillHealthReadView | null,
+): Promise<boolean> {
+  if (await handleSkillHealthHttp(health ?? nodeSkillHealthView(), req, res)) return true;
   const url = new URL(req.url || "/", "http://mission.local");
   const prefix = "/mission/api/learn";
   if (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`)) return false;

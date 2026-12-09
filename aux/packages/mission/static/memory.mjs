@@ -63,6 +63,42 @@ function hintFor(row) {
   return ref ? `To change it, tell Kheira: change or forget ${ref}` : "To change it, tell Kheira in chat.";
 }
 
+const HEALTH_STATE_LABELS = {
+  working: "working",
+  broken_after_working: "broken after working",
+  never_worked: "never worked",
+  retired: "retired",
+  untested: "untested",
+};
+
+function skillHealthBadges(row, healthBySkill) {
+  const ref = typeof row?.ref === "string" ? row.ref.trim() : "";
+  const skillName = ref.startsWith("skill:") ? ref.slice(6) : String(row?.skill || row?.name || "");
+  const h = row?.health && typeof row.health === "object" ? row.health : healthBySkill?.get(skillName);
+  const state = row?.health_state ?? h?.state;
+  const held = row?.held === true || h?.held === true || (typeof h?.held_since === "string" && h.held_since !== "");
+  const needs = row?.needs_attention === true || row?.needs_attention === 1 || h?.needs_attention === true || h?.needs_attention === 1;
+  if (!state && !held && !needs) return [];
+  const out = [];
+  if (state) {
+    const s = String(state);
+    const cls =
+      s === "working"
+        ? "is-working"
+        : s === "broken_after_working"
+          ? "is-broken"
+          : s === "never_worked"
+            ? "is-never"
+            : s === "retired"
+              ? "is-retired"
+              : "is-untested";
+    out.push({ label: HEALTH_STATE_LABELS[s] ?? s.replace(/_/g, " "), cls });
+  }
+  if (held) out.push({ label: "on hold", cls: "is-hold" });
+  if (needs) out.push({ label: "needs you", cls: "is-needs-you" });
+  return out;
+}
+
 function skillBadgeText(row) {
   let stateText = "in use";
   if (row?.state === "archived") stateText = "put away";
@@ -111,6 +147,7 @@ export function mountMemory(doc, slot, ctx = {}) {
     notes: [],
     skills: [],
     changes: [],
+    healthBySkill: new Map(),
     msg: "",
   };
   let destroyed = false;
@@ -181,6 +218,9 @@ export function mountMemory(doc, slot, ctx = {}) {
       top.append(el(doc, "span", "memory-row-text", String(row?.text ?? row?.name ?? row?.ref ?? "")));
       if (kind === "skills") {
         top.append(el(doc, "span", "memory-row-badge", skillBadgeText(row)));
+        for (const b of skillHealthBadges(row, st.healthBySkill)) {
+          top.append(el(doc, "span", `memory-row-badge learn-health-badge ${b.cls}`, b.label));
+        }
       } else if (kind === "items" && row?.state === "closed") {
         top.append(el(doc, "span", "memory-row-badge memory-row-closed", "stopped"));
       } else if (kind === "changes" && row?.state) {
@@ -221,12 +261,13 @@ export function mountMemory(doc, slot, ctx = {}) {
     const seq = ++reqSeq;
     const qs = st.query ? `?query=${encodeURIComponent(st.query)}` : "";
     const itemQs = st.query ? `?query=${encodeURIComponent(st.query)}&include_closed=1` : "?include_closed=1";
-    const [metaRes, itemsRes, notesRes, skillsRes, changesRes] = await Promise.allSettled([
+    const [metaRes, itemsRes, notesRes, skillsRes, changesRes, healthRes] = await Promise.allSettled([
       api(doFetch, `${apiBase}/memory`),
       api(doFetch, `${apiBase}/memory/items${itemQs}`),
       api(doFetch, `${apiBase}/memory/notes${qs}`),
       api(doFetch, `${apiBase}/memory/skills${qs}`),
       api(doFetch, `${apiBase}/memory/changes${qs}`),
+      api(doFetch, `${apiBase}/skills/health`),
     ]);
     if (destroyed || seq !== reqSeq) return;
 
@@ -235,6 +276,7 @@ export function mountMemory(doc, slot, ctx = {}) {
     const notesData = notesRes.status === "fulfilled" ? notesRes.value : null;
     const skillsData = skillsRes.status === "fulfilled" ? skillsRes.value : null;
     const changesData = changesRes.status === "fulfilled" ? changesRes.value : null;
+    const healthData = healthRes.status === "fulfilled" ? healthRes.value : null;
 
     if (meta?.line || itemsData?.line) st.line = meta?.line || itemsData?.line;
     st.stats = meta?.stats ?? itemsData?.stats ?? meta?.outcomes ?? itemsData?.outcomes ?? null;
@@ -242,6 +284,7 @@ export function mountMemory(doc, slot, ctx = {}) {
     if (notesData?.notes) st.notes = notesData.notes;
     if (skillsData?.skills) st.skills = skillsData.skills;
     if (changesData?.changes) st.changes = changesData.changes;
+    if (Array.isArray(healthData?.skills)) st.healthBySkill = new Map(healthData.skills.map((h) => [h.skill, h]));
 
     const firstErr = [itemsRes, notesRes, skillsRes, changesRes].find((r) => r.status === "rejected");
     st.msg = firstErr ? firstErr.reason?.message || "Could not load memory." : "";

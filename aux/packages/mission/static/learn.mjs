@@ -45,6 +45,58 @@ export function learnVisible(mode) {
   return mode === "advisor";
 }
 
+const HEALTH_STATE_LABELS = {
+  working: "working",
+  broken_after_working: "broken after working",
+  never_worked: "never worked",
+  retired: "retired",
+  untested: "untested",
+};
+
+function healthStateLabel(state) {
+  const s = String(state || "untested");
+  return HEALTH_STATE_LABELS[s] ?? s.replace(/_/g, " ");
+}
+
+function healthBadges(h) {
+  const state = String(h?.state || "untested");
+  const tone =
+    state === "working"
+      ? "is-working"
+      : state === "broken_after_working"
+        ? "is-broken"
+        : state === "never_worked"
+          ? "is-never"
+          : state === "retired"
+            ? "is-retired"
+            : "is-untested";
+  const out = [{ label: healthStateLabel(state), cls: tone }];
+  if (h?.held === true || (typeof h?.held_since === "string" && h.held_since !== "")) {
+    out.push({ label: "on hold", cls: "is-hold" });
+  }
+  if (h?.needs_attention === true || h?.needs_attention === 1) {
+    out.push({ label: "needs you", cls: "is-needs-you" });
+  }
+  return out;
+}
+
+function healthChatWords(h) {
+  if (typeof h?.chat_words === "string" && h.chat_words.trim()) return h.chat_words.trim();
+  const skill = String(h?.skill || "");
+  if (h?.action === "rollback") return `tell Kheira: roll back ${skill}`;
+  if (h?.action === "repair") return `tell Kheira: repair ${skill}`;
+  if (h?.action === "relearn") return `tell Kheira: relearn ${skill}`;
+  if (h?.action === "retire") return `tell Kheira: retire ${skill}`;
+  if (h?.action === "try_again" || h?.held) return `tell Kheira: try ${skill} again`;
+  if (h?.state === "retired") return `tell Kheira: restore skill ${skill}`;
+  return `tell Kheira: check ${skill} health`;
+}
+
+function formatRunLine(prefix, runId, at, by, machine) {
+  const extra = [at, by, machine].filter((v) => typeof v === "string" && v.trim() !== "");
+  return extra.length > 0 ? `${prefix}: ${runId} (${extra.join(", ")})` : `${prefix}: ${runId}`;
+}
+
 export function stepsText(n) {
   return `${n} step${n === 1 ? "" : "s"}`;
 }
@@ -89,6 +141,11 @@ export function mountLearn(doc, slot, ctx = {}) {
     // R158: the planner's lessons per app (null: this machine does not plan, the section stays hidden)
     planner: null,
     confirmLesson: "",
+    // v1.1.0 C16: read-only skill health summaries and cached per-skill details
+    health: [],
+    healthBySkill: new Map(),
+    healthDetails: new Map(),
+    healthHint: "",
     msg: "",
     msgTone: "",
   };
@@ -146,6 +203,14 @@ export function mountLearn(doc, slot, ctx = {}) {
 
   const listHead = el(doc, "h3", "learn-list-head", "Learned skills");
   const list = el(doc, "ul", "learn-list");
+  const healthPanel = el(doc, "section", "learn-health-panel");
+  healthPanel.setAttribute("aria-label", "Skill health");
+  healthPanel.hidden = true;
+  const healthHead = el(doc, "h3", "learn-health-head", "Skill health");
+  const healthHintEl = el(doc, "p", "learn-health-hint");
+  healthHintEl.hidden = true;
+  const healthList = el(doc, "ul", "learn-health-list");
+  healthPanel.append(healthHead, healthHintEl, healthList);
   const opsHead = el(doc, "h3", "learn-ops-head", "Learned ops");
   const opsList = el(doc, "ul", "learn-ops-list");
   // R158: what the mission planner learned from earlier missions, per app, each lesson with Delete
@@ -153,7 +218,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   const planNote = el(doc, "p", "learn-plan-note", "What the mission planner learned from earlier missions in each app. It uses these when it plans; delete one to stop that.");
   const planList = el(doc, "ul", "learn-plan-list");
   planHead.hidden = planNote.hidden = planList.hidden = true;
-  panel.append(reviewCard, msg, intro, startBox, recBox, listHead, list, opsHead, opsList, planHead, planNote, planList);
+  panel.append(reviewCard, msg, intro, startBox, recBox, listHead, list, healthPanel, opsHead, opsList, planHead, planNote, planList);
   root.append(toggle, panel);
   slot.replaceChildren(root);
   slot.dataset.learnMounted = "1";
@@ -265,7 +330,16 @@ export function mountLearn(doc, slot, ctx = {}) {
       if (st.confirmDelete === s.id) del.classList.add("btn-danger");
       del.addEventListener("click", () => void remove(s));
       acts.append(replay, ren, del);
-      li.append(title, meta, test, ...origin(s), acts);
+      const h = st.healthBySkill.get(s.id);
+      if (h) {
+        const badges = el(doc, "span", "learn-health-badges");
+        for (const b of healthBadges(h)) {
+          badges.append(el(doc, "span", `learn-health-badge ${b.cls}`, b.label));
+        }
+        li.append(title, meta, test, badges, ...origin(s), acts);
+      } else {
+        li.append(title, meta, test, ...origin(s), acts);
+      }
       if (s.share_note) li.append(el(doc, "span", "learn-share-note", s.share_note));
       return li;
     });
@@ -279,6 +353,93 @@ export function mountLearn(doc, slot, ctx = {}) {
       const empty = el(doc, "li", "learn-empty", "Nothing learned yet.");
       list.replaceChildren(empty);
     } else list.replaceChildren(...rows);
+  }
+
+  function renderChangedList(changedList, lines) {
+    if (!Array.isArray(lines) || lines.length === 0) {
+      changedList.replaceChildren(el(doc, "li", "learn-health-changed-empty", "No recorded changes."));
+      return;
+    }
+    const items = lines.map((line) => {
+      const text = typeof line === "string" ? line : String(line?.text ?? "");
+      return el(doc, "li", "learn-health-changed-item", text);
+    });
+    changedList.replaceChildren(...items);
+  }
+
+  async function loadHealthDetail(skill, changedList) {
+    if (!doFetch || destroyed) return;
+    if (st.healthDetails.has(skill)) {
+      renderChangedList(changedList, st.healthDetails.get(skill)?.what_changed);
+      return;
+    }
+    changedList.replaceChildren(el(doc, "li", "learn-health-changed-loading", "Loading changes..."));
+    try {
+      const detail = await api(doFetch, `${apiBase}/skills/health/${encodeURIComponent(skill)}`);
+      if (destroyed) return;
+      st.healthDetails.set(skill, detail);
+      renderChangedList(changedList, detail?.what_changed);
+    } catch {
+      if (!destroyed) changedList.replaceChildren(el(doc, "li", "learn-health-changed-empty", "Could not load changes."));
+    }
+  }
+
+  /** v1.1.0 C16: read-only Skill health panel (badges, runs, failure groups, cause, chat words, lazy what-changed). */
+  function renderHealth() {
+    const shown = Array.isArray(st.health) && st.health.length > 0;
+    healthPanel.hidden = !shown;
+    if (!shown) {
+      healthList.replaceChildren();
+      return;
+    }
+    healthHintEl.textContent = st.healthHint;
+    healthHintEl.hidden = !st.healthHint;
+    const rows = st.health.map((h) => {
+      const li = el(doc, "li", "learn-health-row");
+      li.dataset.skill = h.skill;
+      const top = el(doc, "div", "learn-health-top");
+      top.append(el(doc, "span", "learn-health-title", h.title || h.skill));
+      const badges = el(doc, "span", "learn-health-badges");
+      for (const b of healthBadges(h)) {
+        badges.append(el(doc, "span", `learn-health-badge ${b.cls}`, b.label));
+      }
+      top.append(badges);
+      li.append(top);
+
+      if (h.last_good_run) {
+        li.append(el(doc, "p", "learn-health-line learn-health-good", formatRunLine("Last good run", h.last_good_run, h.last_good_at, h.last_good_by, h.last_good_machine)));
+      }
+      if (h.first_bad_run) {
+        li.append(el(doc, "p", "learn-health-line learn-health-bad", formatRunLine("First bad run", h.first_bad_run, h.first_bad_at, h.first_bad_by, h.first_bad_machine)));
+      }
+      if (h.groups_summary) {
+        li.append(el(doc, "p", "learn-health-line learn-health-groups", h.groups_summary));
+      }
+      if (h.cause) {
+        li.append(el(doc, "p", "learn-health-line learn-health-cause", `Cause: ${h.cause}`));
+      }
+      const chatLine = el(doc, "p", "learn-health-line learn-health-chat");
+      chatLine.append(el(doc, "span", "learn-health-chat-label", "Say in chat: "));
+      chatLine.append(el(doc, "code", "learn-health-chat-words", healthChatWords(h)));
+      li.append(chatLine);
+
+      const hasChanged = Boolean(h.first_bad_run || h.state === "broken_after_working" || h.state === "never_worked" || (Array.isArray(h.what_changed) && h.what_changed.length > 0));
+      if (hasChanged) {
+        const details = el(doc, "details", "learn-health-changed");
+        const summary = el(doc, "summary", "learn-health-changed-toggle", "What changed");
+        const changedList = el(doc, "ul", "learn-health-changed-list");
+        const cached = st.healthDetails.get(h.skill);
+        if (cached?.what_changed) renderChangedList(changedList, cached.what_changed);
+        else if (Array.isArray(h.what_changed)) renderChangedList(changedList, h.what_changed);
+        details.append(summary, changedList);
+        details.addEventListener("toggle", () => {
+          if (details.open) void loadHealthDetail(h.skill, changedList);
+        });
+        li.append(details);
+      }
+      return li;
+    });
+    healthList.replaceChildren(...rows);
   }
 
   /** R158: the planner's lessons, per app: the lesson in plain words, Delete (asks once more), and "This was done" for a refused page. */
@@ -708,13 +869,23 @@ export function mountLearn(doc, slot, ctx = {}) {
   async function refreshSkills() {
     if (!doFetch || destroyed) return;
     try {
-      const [data, reviewMessages] = await Promise.all([api(doFetch, `${apiBase}/learn/skills`), fetchReviews()]);
+      const [data, reviewMessages, healthData] = await Promise.all([
+        api(doFetch, `${apiBase}/learn/skills`),
+        fetchReviews(),
+        api(doFetch, `${apiBase}/skills/health`).catch(() => null),
+      ]);
       st.skills = Array.isArray(data?.skills) ? data.skills : [];
       st.sharing = data?.sharing === true;
       st.waiting = Array.isArray(data?.waiting) ? data.waiting : [];
       st.ops = collectOps(st.skills, data?.ops, reviewMessages);
+      if (Array.isArray(healthData?.skills)) {
+        st.health = healthData.skills;
+        st.healthBySkill = new Map(healthData.skills.map((h) => [h.skill, h]));
+        st.healthHint = typeof healthData.chat_hint === "string" ? healthData.chat_hint : "";
+      }
       if (st.editing && !st.skills.some((s) => s.id === st.editing)) st.editing = "";
       renderList();
+      renderHealth();
       renderOps();
     } catch {
       // the list stays as it was

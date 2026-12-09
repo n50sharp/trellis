@@ -432,3 +432,135 @@
   flex-basis: 100%;
   color: var(--text);
 }
+
+/* v1.1.0 C16: read-only Skill health panel and badges */
+.learn-health-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.learn-health-head {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2, #f6e4cf);
+}
+
+.learn-health-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2, #f6e4cf);
+}
+
+.learn-health-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.learn-health-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card-2, var(--inset, var(--card)));
+}
+
+.learn-health-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.learn-health-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.learn-health-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.learn-health-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.learn-health-badge.is-working {
+  border-color: var(--ok, var(--border));
+  color: var(--ok-text, var(--text));
+}
+
+.learn-health-badge.is-broken,
+.learn-health-badge.is-never {
+  border-color: var(--attn, var(--border));
+  color: var(--block-text, var(--text));
+}
+
+.learn-health-badge.is-hold,
+.learn-health-badge.is-needs-you {
+  border-color: var(--warn, var(--attn, var(--border)));
+  color: var(--warn-text, var(--block-text, var(--text)));
+}
+
+.learn-health-badge.is-retired,
+.learn-health-badge.is-untested {
+  color: var(--text-2, #f6e4cf);
+}
+
+.learn-health-line {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2, #f6e4cf);
+  overflow-wrap: anywhere;
+}
+
+.learn-health-chat-words {
+  font-size: 11px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+}
+
+.learn-health-changed {
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+.learn-health-changed-toggle {
+  cursor: pointer;
+  color: var(--accent, var(--text));
+  font-weight: 600;
+}
+
+.learn-health-changed-list {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text-2, #f6e4cf);
+}
