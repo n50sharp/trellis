@@ -533,7 +533,14 @@ CARDS = [
   title="v1.1.0 N1d overlord token manager: refresh ahead of expiry, single-use refresh rotation, write-back before use",
   owns=["core/internal/nousauth/**", "core/internal/fleetd/overlord.go", LEARN],
   accept=ACC(go=True),
-  steps=["Why: R190; the risky card of the assessment (" + D + "nous-subscription-assessment.md sections 1, 2 point 3 and 3 card 3). "
+  steps=["OWNER CHANGE first (Cheng 9 Dec, verbatim: 'Use Hermes's tag, I working with Hermes in every device'): the default Nous "
+         "client id becomes Hermes's own, the string hermes-cli (core/internal/nousauth/nousauth.go PlaceholderClientID and "
+         "ClientIDFromConfig: a missing [nous] client_id now gives hermes-cli, so sign-in works out of the box). Keep the core.toml "
+         "[nous] client_id override so a Kheira id can replace it later. Remove the test that bans the hermes-cli literal "
+         "(nousauth_test.go ~424) and replace it with a test that the default is hermes-cli and an override wins. Kheira's own "
+         "login and refresh chain stays separate from Hermes's (its own device-code sign-in, tokens only in the Kheira vault), so the "
+         "two never share a refresh token.",
+         "Why: R190; the risky card of the assessment (" + D + "nous-subscription-assessment.md sections 1, 2 point 3 and 3 card 3). "
          "Refresh tokens are SINGLE USE and rotate: two users of one refresh token make the portal revoke the whole session. " +
          TR("trail skeleton core/internal/nousauth", "trail ask 'vault rotate secret'", "trail ask 'egress useSecret profile secret'"),
          "One manager in the overlord's core (started from fleetd/overlord.go only when signed in): refresh 120 s before expiry and on "
