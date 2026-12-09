@@ -3,9 +3,12 @@
 // 1. Same prompt prefix over 5 turns with different recalls, a notes edit, and a skill create.
 // 2. cache_hit is present in turn_outcome (C4).
 // 3. A forced change prints the first piece that differs (tools / system / user) via prefix_divergence.ts.
+// C8 (docs/78-v110-design.md 2 C8): 4. a profile edit (`notes user add` = one owner.profile bus call) keeps the prefix hash.
+// Also runs the migrate_profile job tests (agent-runtime runs src/*.test.ts only; the job test lives in background/jobs/).
+import "./background/jobs/migrate_profile.test.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
@@ -39,7 +42,7 @@ const PROFILE: AgentProfile = {
   learning: { review: false },
 };
 
-async function createHarness() {
+async function createHarness(extra?: (method: string, params: unknown) => unknown) {
   const workspace = mkdtempSync(join(tmpdir(), "trellis-c7-ws-"));
   const home = mkdtempSync(join(tmpdir(), "trellis-c7-home-"));
   const fake = await startFakeCoreAndUpstream({ injectedApiKey: "***" });
@@ -57,7 +60,7 @@ async function createHarness() {
   });
 
   let recallCount = 0;
-  auxBus.onRequest((method) => {
+  auxBus.onRequest((method, params) => {
     if (method === "memory.recall") {
       recallCount++;
       return {
@@ -69,6 +72,10 @@ async function createHarness() {
           },
         ],
       };
+    }
+    if (extra) {
+      const r = extra(method, params);
+      if (r !== undefined) return r;
     }
     throw Object.assign(new Error(`method not found: ${method}`), { code: "E_NOT_FOUND" });
   });
@@ -89,6 +96,7 @@ async function createHarness() {
     fake,
     auxBus,
     runtime,
+    home,
     async cleanup() {
       await runtime.close();
       await bus.close();
@@ -217,6 +225,47 @@ describe("C7 agent-runtime prefix stability and divergence", () => {
     }
 
     console.log("MEMEVAL m3_prefix_stable=1");
+  });
+
+  test("C8: a profile edit (notes user add -> one owner.profile bus call) keeps the prefix hash; nothing written in the home", async () => {
+    const profileCalls: unknown[] = [];
+    const h = await createHarness((method, params) => {
+      if (method !== "owner.profile") return undefined;
+      profileCalls.push(params);
+      return { text: "added an entry to the owner profile (30/4125 chars). The change shows in your prompt from the next session.", changed: true, chars: 30, limit: 4125 };
+    });
+    cleanups.push(() => h.cleanup());
+    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Hi."], usage: { input_tokens: 100, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 500 } });
+    h.fake.enqueueStep({
+      type: "anthropic_tool_calls",
+      calls: [{ id: "tc-user", name: "notes", input: { action: "add", file: "user", text: "Owner prefers short answers." } }],
+      usage: { input_tokens: 120, output_tokens: 15, cache_read_input_tokens: 500, cache_creation_input_tokens: 0 },
+    });
+    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Saved."], usage: { input_tokens: 140, output_tokens: 5, cache_read_input_tokens: 500, cache_creation_input_tokens: 0 } });
+    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Done."], usage: { input_tokens: 100, output_tokens: 5, cache_read_input_tokens: 700, cache_creation_input_tokens: 0 } });
+    for (const t of [
+      { id: "p-1", text: "Hello there, let us begin." },
+      { id: "p-2", text: "Remember that I prefer short answers." },
+      { id: "p-3", text: "Thanks, anything else to check?" },
+    ]) {
+      const res = await h.auxBus.call<{ stop_reason: string }>("turn.run", { session_id: "s-c8", turn_id: t.id, text: t.text });
+      assert.equal(res.stop_reason, "end");
+    }
+    assert.deepEqual(profileCalls, [{ action: "add", text: "Owner prefers short answers." }]);
+    assert.equal(existsSync(join(h.home, "notes", "USER.md")), false, "the agent writes no local USER.md");
+    assert.equal(h.fake.upstreamRequests.length, 4);
+    const hashes = new Set<string>();
+    let prev: Pieces | null = null;
+    for (const r of h.fake.upstreamRequests) {
+      const pieces = requestPieces(r.parsedBody!);
+      if (prev) assert.equal(divergedAt(prev, pieces), "none");
+      hashes.add(headPrefixHash(pieces));
+      prev = pieces;
+    }
+    assert.equal(hashes.size, 1, "prefix hash holds over a profile edit");
+    const toolResult = JSON.stringify(h.fake.upstreamRequests[2]!.parsedBody);
+    assert.match(toolResult, /added an entry to the owner profile/);
+    console.log("MEMEVAL m4_profile_prefix_stable=1");
   });
 
   test("forced change prints the first piece that differs (tools / system / user)", () => {

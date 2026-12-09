@@ -36,6 +36,7 @@ import type { AppHost } from "../../mission/src/runner/index.ts";
 import type { SessionRef, TabHolds } from "../../mission/src/browserext/holds.ts";
 import { NOT_WINDOWS_MESSAGE, DESKTOP_PANE_PREFIX, startDesktopApp, type OpenAppDesktop } from "../../mission/src/openapp/minion.ts";
 import { prepareRulesHome } from "./rules_home.ts";
+import { OwnerProfile } from "./owner_profile.ts";
 import { execApprovalBusHandlers } from "./agent_control.ts";
 import { prepareMcpHome } from "./mcp_home.ts";
 import { createLearnWiring, type LearnPaneController } from "./wire_learn.ts";
@@ -419,7 +420,7 @@ export function bindBrowserTabMission(
  * (SHARED_SKILLS_ENV, read by the skills store) and filled with the starter skills once; (2) agent profiles that
  * still have the old toolsets are upgraded, audited in the ledger. Never throws: a failure goes to onError.
  */
-export async function prepareSkillsHome(opts: Pick<ServicesOptions, "core" | "configDir" | "stateDir" | "onError"> & { agentHomesDir?: string }): Promise<void> {
+export async function prepareSkillsHome(opts: Pick<ServicesOptions, "core" | "configDir" | "stateDir" | "onError"> & { agentHomesDir?: string; ownerProfile?: OwnerProfile | null }): Promise<void> {
   const onError = opts.onError ?? (() => {});
   if (opts.stateDir) {
     try {
@@ -428,7 +429,11 @@ export async function prepareSkillsHome(opts: Pick<ServicesOptions, "core" | "co
       installStarterSkills(dir);
       const homes = opts.agentHomesDir ?? (process.env.TRELLIS_AGENT_HOMES?.trim() || "/var/lib/trellis/agents");
       syncSharedSkills(dir, homes);
-      startSkillsSync(dir, homes, onError); // D9: agent-saved skills spread within ~30 s
+      // D9: agent-saved skills spread within ~30 s; C8: the owner profile mirror rides the same timer (and runs once on start)
+      const profile = opts.ownerProfile;
+      const mirror = profile ? () => void profile.mirror().catch(onError) : undefined;
+      mirror?.();
+      startSkillsSync(dir, homes, onError, undefined, mirror);
     } catch (err) {
       onError(err);
     }
@@ -452,6 +457,34 @@ export async function prepareSkillsHome(opts: Pick<ServicesOptions, "core" | "co
   }
 }
 
+/** Where the agent homes are (TRELLIS_AGENT_HOMES, else the Linux default; memory.ts defaultAgentHome uses the same). */
+function agentHomesDir(): string {
+  const env = process.env.TRELLIS_AGENT_HOMES?.trim();
+  if (env) return env;
+  if (process.platform === "win32") return path.join(process.env.ProgramData?.trim() || "C:\\ProgramData", "Trellis", "agents");
+  return "/var/lib/trellis/agents";
+}
+
+/**
+ * v1.1.0 C8 (docs/78-v110-design.md 1 M4, 6.9 'C8'): the machine's one owner profile (<state>/owner/USER.md) behind bus
+ * owner.profile (an agent's `notes user` op) and owner.migrate (the migrate_profile background job). Writes are ledgered as
+ * memory_write through the core; the merge waits while any agent has a turn running (the machine gate's inUse).
+ */
+export function ownerProfileFor(opts: Pick<ServicesOptions, "core" | "stateDir" | "onError"> & { agentHomesDir?: string }): OwnerProfile | null {
+  if (!opts.stateDir) return null;
+  const core = opts.core;
+  return new OwnerProfile({
+    stateDir: opts.stateDir,
+    homesDir: opts.agentHomesDir ?? agentHomesDir(),
+    append: async (events) => {
+      if (!core) throw new CoreError({ code: "E_UNAVAILABLE", message: "owner profile: no core to record the change", retryable: true });
+      await core.ledgerAppend(events as never);
+    },
+    inUse: (agent) => nodeBackground().gate.inUse(`agent:${agent}`),
+    ...(opts.onError ? { onError: opts.onError } : {}),
+  });
+}
+
 /**
  * C17 (docs/78-v110-design.md 6.3): what the R141 skill trials and the R142 arrival test wait for: a mission step on this
  * node, or the machine gate (any agent's turn, the 60 s after work, machine load, or a background job holding the slot).
@@ -471,7 +504,8 @@ export function backgroundBusHandlers(): Record<string, (agent: string, params: 
 }
 
 export async function startServices(opts: ServicesOptions): Promise<ServicesHandle> {
-  await prepareSkillsHome(opts);
+  const ownerProfile = ownerProfileFor(opts); // C8
+  await prepareSkillsHome({ ...opts, ownerProfile });
   try {
     prepareMcpHome(opts.configDir, opts.onError ?? (() => {})); // R24 C1: one message per skipped MCP server, never a secret
   } catch (err) {
@@ -643,7 +677,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     missions,
     learnOps,
     handlers: { ...(fleet ? fleet.handlers : {}), ...(missions ? missions.handlers : {}) },
-    busHandlers: { ...backgroundBusHandlers(), ...(opts.chatApprovals ? execApprovalBusHandlers(opts.chatApprovals) : {}), ...(fleet && fleet.busHandlers ? fleet.busHandlers : {}), ...(missions?.busHandlers ?? {}) },
+    busHandlers: { ...backgroundBusHandlers(), ...(ownerProfile ? ownerProfile.busHandlers() : {}), ...(opts.chatApprovals ? execApprovalBusHandlers(opts.chatApprovals) : {}), ...(fleet && fleet.busHandlers ? fleet.busHandlers : {}), ...(missions?.busHandlers ?? {}) },
     async close() {
       unbusyMission();
       unbusyLearn();

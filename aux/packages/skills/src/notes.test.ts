@@ -162,3 +162,72 @@ test("writes are scanned: injection refused with E_POLICY_FORBID and the reason;
     rmrf(t.home);
   }
 });
+
+// v1.1.0 C8 (docs/78-v110-design.md 1 M4 "Profile hooks"): one owner profile per machine. userWrite sends `file: "user"` ops to
+// aux-node (bus owner.profile) and nothing is written locally; null from userWrite = the machine profile is not merged yet, so the
+// agent keeps its own copy. `dir` points Notes at a folder that is not <home>/notes (aux-node's <state>/owner).
+test("C8: userWrite takes file user ops; nothing written locally; memory ops stay local", async () => {
+  const home = tempHome("trellis-notes-c8-");
+  const ledger = fakeLedger();
+  const sent: unknown[] = [];
+  const notes = new Notes({
+    home,
+    append: ledger.append,
+    now: fixedNow,
+    userWrite: async (a) => {
+      sent.push(a);
+      return { text: "added an entry to the owner profile", changed: true, chars: 10, limit: 4125 };
+    },
+  });
+  try {
+    const r = await notes.apply({ action: "add", file: "user", text: "Owner likes short answers." });
+    assert.equal(r.text, "added an entry to the owner profile");
+    assert.equal(r.changed, true);
+    assert.deepEqual(sent, [{ action: "add", text: "Owner likes short answers." }]);
+    assert.equal(fs.existsSync(path.join(home, "notes", "USER.md")), false, "no local USER.md write");
+    assert.equal(ledger.events.length, 0, "the node side ledgers the write, not the agent");
+    await notes.apply({ action: "add", file: "memory", text: "Local fact." });
+    assert.equal(fs.readFileSync(path.join(home, "notes", "MEMORY.md"), "utf8"), "Local fact.\n");
+    assert.equal(sent.length, 1);
+  } finally {
+    rmrf(home);
+  }
+});
+
+test("C8: userWrite answering null (profile not merged yet) writes the agent's own copy as before", async () => {
+  const home = tempHome("trellis-notes-c8-");
+  const ledger = fakeLedger();
+  const notes = new Notes({ home, append: ledger.append, now: fixedNow, userWrite: async () => null });
+  try {
+    await notes.apply({ action: "add", file: "user", text: "Owner is in Paris." });
+    assert.equal(fs.readFileSync(path.join(home, "notes", "USER.md"), "utf8"), "Owner is in Paris.\n");
+    assert.equal(ledger.events.length, 1);
+  } finally {
+    rmrf(home);
+  }
+});
+
+test("C8: dir option puts the files in that folder; the snapshot stays frozen per session", async () => {
+  const root = tempHome("trellis-notes-c8-");
+  const dir = path.join(root, "owner");
+  const notes = new Notes({ dir, append: fakeLedger().append, now: fixedNow });
+  try {
+    assert.equal(notes.dir, dir);
+    await notes.apply({ action: "add", file: "user", text: "First." });
+    assert.equal(fs.readFileSync(path.join(dir, "USER.md"), "utf8"), "First.\n");
+    const s1 = await notes.snapshot("s1");
+    await notes.apply({ action: "add", file: "user", text: "Second." });
+    assert.equal((await notes.snapshot("s1")).user, s1.user);
+    assert.equal((await notes.snapshot("s2")).user, "First.\n§\nSecond.");
+  } finally {
+    rmrf(root);
+  }
+});
+
+test("C8: entryKey normalises BOM, line ends and outer blanks (Hermes memory_fingerprint shape)", async () => {
+  const { entryKey } = await import("./notes.ts");
+  assert.equal(entryKey("﻿Owner likes tea.  "), entryKey("Owner likes tea."));
+  assert.equal(entryKey("a\r\nb"), entryKey("a\nb"));
+  assert.notEqual(entryKey("Owner likes tea."), entryKey("Owner likes coffee."));
+  assert.match(entryKey("x"), /^[0-9a-f]{12}$/);
+});

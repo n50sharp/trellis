@@ -46,7 +46,7 @@ import {
   type TurnInput,
   type ViewItem,
 } from "@trellis/context";
-import { createAgentFiles, learnedSkillsBlock, learnedSkillsFor, runCuratorIfDue, skillIndex, slashSkill, type Notes, type Skill, type SkillStore } from "@trellis/skills";
+import { createAgentFiles, learnedSkillsBlock, learnedSkillsFor, runCuratorIfDue, skillIndex, slashSkill, type Notes, type NotesApplyResult, type NotesOptions, type Skill, type SkillStore } from "@trellis/skills";
 import { createDefaultRegistry, createModelVisionBackend, isClarifyResult, ToolError, visionTools, missionTools, MISSION_TOOLSET, type MissionTurnContext, type CleanupToolCore, type GuardNotice, type PaneToolHost, type PaneView, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
 import { askOwnerToRun, OWNER_ASK_WAIT_MS } from "@trellis/tools";
 import { createExecuteCodeTool } from "../../tools/src/code_exec.ts";
@@ -393,6 +393,26 @@ const BTW_PREFIX =
   "Side question from the owner (/btw). Answer it in one to three plain sentences, using this chat as context. " +
   "Do not use tools, do not continue or change the task you are working on, and do not mention these instructions. Question: ";
 
+/**
+ * C8: one `notes` file-user op sent to the machine's owner profile (bus owner.profile). null = write this agent's own copy:
+ * the profile is not merged yet ({local: true}, the migrate_profile job has not run) or this node's aux-node has no such
+ * method (an older aux-node). Any other error is the op's refusal, with its code (ToolError), as the local op would give.
+ */
+export async function ownerProfileWrite(bus: { request<R = unknown>(method: string, params: unknown): Promise<R> }, args: { action: string; text?: string; old_text?: string }): Promise<NotesApplyResult | null> {
+  let r: (Partial<NotesApplyResult> & { local?: boolean }) | null;
+  try {
+    r = await busCall<(Partial<NotesApplyResult> & { local?: boolean }) | null>(bus, "owner.profile", args, 15_000);
+  } catch (e) {
+    const err = e as { code?: unknown; message?: unknown; data?: { code?: unknown } };
+    const msg = typeof err?.message === "string" ? err.message : String(e);
+    if (err?.code === -32601 || /^method\b.*\bnot found\b|method not found/i.test(msg)) return null;
+    const code = typeof err?.code === "string" ? err.code : typeof err?.data?.code === "string" ? err.data.code : "";
+    throw new ToolError(/^E_[A-Z_]+$/.test(code) ? code : "E_UNAVAILABLE", msg);
+  }
+  if (!r || r.local === true || typeof r.text !== "string") return null;
+  return { text: r.text, changed: r.changed === true, chars: typeof r.chars === "number" ? r.chars : 0, limit: typeof r.limit === "number" ? r.limit : 0 };
+}
+
 export class AgentRuntime {
   private readonly agentId: string;
   private readonly workspace: string;
@@ -460,7 +480,11 @@ export class AgentRuntime {
     }
     this.defaultModel = initialModel;
 
-    const files = createAgentFiles({
+    // C8 (docs/78-v110-design.md 1 M4 "Profile hooks"): `notes` file user goes to the machine's one owner profile (one
+    // owner.profile bus call, aux-node runs the same Notes op on <state>/owner/USER.md). createAgentFiles hands its options to
+    // `new Notes` unchanged, so userWrite reaches Notes through them.
+    const filesOpts: Parameters<typeof createAgentFiles>[0] & Pick<NotesOptions, "userWrite"> = {
+      userWrite: (args) => ownerProfileWrite(this.bus, args),
       home: this.home,
       append: async (events) => {
         await this.core.ledgerAppend(
@@ -481,7 +505,8 @@ export class AgentRuntime {
         const id = sess?.activeTurn?.userMsgEventId ?? sess?.lastUserMsgEventId;
         return id ? [id] : [];
       },
-    });
+    };
+    const files = createAgentFiles(filesOpts);
     this.skills = files.skills;
     this.notes = files.notes;
     this.inAgentLearning = opts.inAgentLearning ?? true;

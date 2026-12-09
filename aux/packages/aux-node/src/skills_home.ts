@@ -375,13 +375,22 @@ export function syncSharedSkills(sharedDir: string, agentHomesDir: string): stri
 /**
  * D9: runs syncSharedSkills every `everyMs` (default 30 s) so a skill one agent saves reaches the shared folder and
  * every other agent's mirror promptly. The timer is unref'd. Returns a stop function. Errors go to `onError`.
+ * v1.1.0 C8: `extra` runs on the same tick after the skills pass (owner_profile.ts mirror of <state>/owner/USER.md into
+ * every home, design 1 M4: "reuses the startSkillsSync timer and home listing"); its errors go to `onError` too.
  */
-export function startSkillsSync(sharedDir: string, agentHomesDir: string, onError: (e: unknown) => void = () => {}, everyMs = 30_000): () => void {
+export function startSkillsSync(sharedDir: string, agentHomesDir: string, onError: (e: unknown) => void = () => {}, everyMs = 30_000, extra?: () => void): () => void {
   const t = setInterval(() => {
     try {
       syncSharedSkills(sharedDir, agentHomesDir);
     } catch (err) {
       onError(err);
+    }
+    if (extra) {
+      try {
+        extra();
+      } catch (err) {
+        onError(err);
+      }
     }
   }, everyMs);
   t.unref();

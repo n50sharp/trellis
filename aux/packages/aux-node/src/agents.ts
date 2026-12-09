@@ -136,6 +136,10 @@ export const BUS_EXTENSION_METHODS = [
   // C17: the background agent's job queue (background.ts; refused for any other agent)
   "bg.next",
   "bg.done",
+  // v1.1.0 C8: the one owner profile per machine (aux-node owner_profile.ts). owner.profile = an agent's `notes` user write
+  // (loop.ts ownerProfileWrite); owner.migrate = the background agent's migrate_profile job (refused for any other agent)
+  "owner.profile",
+  "owner.migrate",
 ] as const;
 
 function callCore<R>(

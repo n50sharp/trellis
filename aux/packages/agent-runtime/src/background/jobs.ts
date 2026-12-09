@@ -25,6 +25,7 @@ import type { TurnOutcomePayload } from "../../../aux-sdk/src/types.ts";
 import type { CatalogModel } from "../types.ts";
 import type { UsageEventPayload } from "../usage.ts";
 import { capsulesOf, runHandoverJob } from "./handover_job.ts";
+import { MIGRATE_PROFILE_RUNNERS } from "./jobs/migrate_profile.ts";
 
 /** A job as bg.next hands it out (aux-node background.ts BgHandedJob). */
 export interface BgJob {
@@ -309,4 +310,6 @@ export const JOB_RUNNERS: Readonly<Record<string, JobRunner>> = Object.freeze({
   handover: runHandoverJobKind,
   usage_fold: runUsageFoldJob,
   migrate_skill_format: runMigrateSkillFormatJob,
+  // v1.1.0 C8: the one-time merge of the agents' USER.md copies (aux-node queues it at install)
+  ...MIGRATE_PROFILE_RUNNERS,
 });
