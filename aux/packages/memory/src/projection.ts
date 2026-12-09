@@ -11,6 +11,9 @@
 //   session, newest wins, the original enqueue time kept)
 // - docs/78-v110-design.md 5.1-5.4 (C12, M13): skill_run / skill_health_review / skill_hold_lifted / skill_write ->
 //   skill_runs, skill_failures, skill_health (skill_runs.ts applySkillEvent)
+// - docs/78-v110-design.md 5.3, 6.2 and 6.9 'C15' (v1.1.0 C15b): a skill_run that leaves a skill worked-then-failed
+//   (skill_health state broken_after_working) queues one `skill_health` job for that skill (queueSkillHealth; dedupe_key
+//   per skill, Hermes review_idle_queue.py "one slot per key, newest wins"); the background agent reviews it (CHANGELOG R186).
 
 import type { LedgerEvent } from "@trellis/aux-sdk";
 import { DERIVED_SQL, DERIVED_TABLES, type NodeDb } from "./db.ts";
@@ -527,6 +530,33 @@ function applyBg(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   }
 }
 
+/** The background review of one skill (agent-runtime background/jobs/skill_health.ts reads ref `skill:<name>`). */
+export const SKILL_HEALTH_JOB = "skill_health";
+
+/**
+ * C15b: after a skill_run, a skill that worked and now fails (C12 state broken_after_working) and whose first bad run has no
+ * review yet gets one waiting `skill_health` job. job_id names the first bad run, so later failures of the same streak add
+ * nothing (enqueueBg keeps the first, whatever its state); dedupe_key is per skill, so a new streak replaces a waiting job of
+ * an older one. never_worked skills are left to the daily health_sweep (nothing worked, nothing broke).
+ */
+function queueSkillHealth(db: NodeDb, ev: LedgerEvent): void {
+  const skill = str(payloadOf(ev).skill);
+  if (skill === null) return;
+  const h = db.stmt("SELECT state, first_bad_run, review_for, retired FROM skill_health WHERE skill = ?").get(skill) as
+    | { state: string; first_bad_run: string | null; review_for: string | null; retired: number }
+    | undefined;
+  if (h === undefined || h.state !== "broken_after_working" || h.retired === 1 || h.first_bad_run === null) return;
+  if (h.review_for === h.first_bad_run) return;
+  enqueueBg(db, ev, {
+    job_id: `${SKILL_HEALTH_JOB}:${skill}:${h.first_bad_run}`,
+    kind: SKILL_HEALTH_JOB,
+    for_agent: null,
+    ref: `skill:${skill}`,
+    dedupe_key: `${SKILL_HEALTH_JOB}:${skill}`,
+    not_before: null,
+  });
+}
+
 const BG_ORDER_SQL =
   "CASE kind " + BG_KIND_ORDER.map((k, i) => `WHEN '${k}' THEN ${i}`).join(" ") + ` ELSE ${BG_KIND_ORDER.length} END`;
 
@@ -603,6 +633,7 @@ export function applyEvent(db: NodeDb, ev: LedgerEvent, originOf: OriginFn = def
     applyBg(db, ev, agent);
   }
   if (SKILL_HEALTH_KINDS.has(ev.kind)) applySkillEvent(db, ev);
+  if (ev.kind === "skill_run") queueSkillHealth(db, ev);
   return true;
 }
 

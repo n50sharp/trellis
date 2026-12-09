@@ -40,6 +40,11 @@ import { changeRef, itemRef, locateNote, noteRef, notesEntries, parseRef, skillR
 import { nodeMemoryView, setNodeMemoryView, type MemoryListQuery, type MemoryReadView, type MemoryRow } from "../../mission/src/memory/memory_http.ts";
 import { registerProjection, type SchedulerProjection, type SyncResult as SchedulerSyncResult } from "../../scheduler/src/index.ts";
 
+import { redactSensitiveText } from "../../aux-sdk/src/redact.ts";
+import type { SkillHealthReviewPayload } from "../../aux-sdk/src/types.ts";
+import { skillFailures, skillRun, skillRuns, whatChanged, type SkillHealthRow, type SkillRunRow, type SkillWrite } from "../../memory/src/skill_runs.ts";
+import { MAX_REVIEWS_PER_PASS, type SkillReviewFacts } from "../../skills/src/health_review.ts";
+
 import { nodeBackground } from "./background.ts";
 import { validateAgentName, type EmbedderMode } from "./config.ts";
 
@@ -154,6 +159,8 @@ function stampBy(append: AppendFn, by: string | undefined): AppendFn {
 
 const SCOPES = new Set(["node", "project", "fleet"]);
 const SENS = new Set(["public", "internal", "secret"]);
+/** skill_health_review actions (aux-sdk types.ts SkillHealthAction). */
+const HEALTH_ACTIONS: ReadonlySet<string> = new Set(["repair", "rollback", "relearn", "retire", "wait", "needs_attention"]);
 
 function bad(message: string): CoreError {
   return new CoreError({ code: "E_BAD_REQUEST", message });
@@ -998,6 +1005,159 @@ export class MemoryService {
     return { status: "applied", line: `restored skill ${name} from the archive` };
   }
 
+  // ---- v1.1.0 C15b: the background skill-health review (design 5.3, 6.2, 6.9 'C15'; CHANGELOG R186) ----
+
+  /** skill_write events of one skill with seq > fromSeq (one filtered core read; none when node.db saw no skill_write since). */
+  async #skillWrites(skill: string, fromSeq: number): Promise<Array<SkillWrite & { seq: number }>> {
+    const any = this.db.stmt("SELECT seq FROM ledger_events WHERE kind = 'skill_write' AND seq > ? ORDER BY seq LIMIT 1").get(fromSeq) as { seq: number | bigint } | undefined;
+    if (any === undefined) return [];
+    const from = Number(any.seq);
+    const filtered = (this.#opts.read as ReadFn & { filtered?: FilteredRead }).filtered;
+    const res = filtered ? await filtered(from, 500, { kinds: ["skill_write"] }) : await this.#opts.read(from, 1000);
+    const events = Array.isArray(res) ? res : ((res as { events?: LedgerEvent[] })?.events ?? []);
+    const out: Array<SkillWrite & { seq: number }> = [];
+    for (const ev of events) {
+      const pl = (ev.payload ?? {}) as Record<string, unknown>;
+      if (ev.kind !== "skill_write" || pl.skill !== skill || typeof pl.op !== "string") continue;
+      const by = typeof pl.by === "string" && pl.by !== "" ? pl.by : ev.agent_id ?? undefined;
+      out.push({ seq: ev.seq, op: pl.op, at: ev.ts, ...(by ? { by } : {}), ...(typeof pl.version === "number" ? { version: pl.version } : {}) });
+    }
+    return out;
+  }
+
+  /** The head of the skill's SKILL.md in the home of the agent that ran it, and its learned step count; nothing when not found. */
+  async #skillText(agent: string | null, skill: string): Promise<{ head?: string; steps?: number }> {
+    if (!agent || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(skill)) return {};
+    try {
+      const text = await fs.promises.readFile(path.join(await this.#home(agent), "skills", skill, "SKILL.md"), "utf8");
+      const out: { head?: string; steps?: number } = { head: redactSensitiveText(text.slice(0, 400)) };
+      const block = /```json trellis-learned\s*\n([\s\S]*?)```/.exec(text)?.[1];
+      if (block) {
+        const steps = (JSON.parse(block) as { steps?: unknown }).steps;
+        if (Array.isArray(steps)) out.steps = steps.length;
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  /** One skill's review facts from the C12 projection (skill_runs.ts skillHealth / whatChanged / skillFailures). */
+  async #reviewFacts(h: SkillHealthRow): Promise<SkillReviewFacts> {
+    const skill = h.skill;
+    const B = skillRun(this.db, h.first_bad_run!) as (SkillRunRow & { agent_id?: string | null }) | undefined;
+    const G = h.last_good_run ? skillRun(this.db, h.last_good_run) : undefined;
+    const runs = skillRuns(this.db, skill);
+    const since = B ? runs.filter((r) => Number(r.seq) >= Number(B.seq)) : [];
+    const uniq = (xs: Array<string | null | undefined>): string[] => [...new Set(xs.filter((x): x is string => typeof x === "string" && x !== ""))];
+    const writes = await this.#skillWrites(skill, Number(G?.seq ?? B?.seq ?? 0));
+    const between = G && B ? writes.filter((w) => w.seq > Number(G.seq) && w.seq <= Number(B.seq)) : [];
+    const after = B ? writes.filter((w) => w.seq > Number(B.seq)) : [];
+    const edits = between.filter((w) => w.op !== "archive" && w.op !== "create");
+    const edit = edits[edits.length - 1];
+    const firstJudged = runs.find((r) => r.judged !== "");
+    const text = await this.#skillText(B?.agent_id ?? null, skill);
+    const missing = new Set(since.filter((r) => r.judged === "bad" && Number(r.missing_target) === 1 && r.failed_step !== null && r.failed_step !== undefined).map((r) => r.failed_step));
+    return {
+      skill,
+      state: h.state,
+      first_bad_run: h.first_bad_run!,
+      first_bad_at: B?.at ?? null,
+      last_good_at: G?.at ?? null,
+      first_run_at: firstJudged?.at ?? null,
+      changes: G && B ? whatChanged(G, B, between) : [],
+      edit: edit ? { at: edit.at, by: edit.by ?? null } : null,
+      // every skill write keeps the replaced version first (skills versions.ts keepBefore, repair.ts keptStepsPath)
+      older_version: !!G && !!B && (edits.length > 0 || (G.steps_version != null && B.steps_version != null && G.steps_version !== B.steps_version)),
+      steps_total: text.steps ?? null,
+      steps_missing: missing.size,
+      machines_failing: uniq(since.filter((r) => r.judged === "bad").map((r) => r.machine)),
+      machines_working: uniq(since.filter((r) => r.judged === "good").map((r) => r.machine)),
+      repaired: after.some((w) => w.op !== "archive" && w.op !== "create" && w.op !== "rollback"),
+      failures: skillFailures(this.db, skill).map((f) => ({ count: f.count, error_text: f.error_text, failed_step: f.failed_step, failed_step_text: f.failed_step_text, first_at: f.first_at, last_at: f.last_at })),
+      good_error: null,
+      bad_error: B?.error_text ?? null,
+      skill_head: text.head ?? null,
+    };
+  }
+
+  /**
+   * bus skill.health_facts {skill?, limit?} (background only): the review facts of the skills whose first bad run has no review
+   * yet (broken_after_working, then never_worked; retired skills never), at most `limit` (default MAX_REVIEWS_PER_PASS).
+   */
+  async healthFacts(caller: string, params: unknown): Promise<{ facts: SkillReviewFacts[] }> {
+    const m = "skill.health_facts";
+    backgroundOnly(caller, m);
+    const p = obj(params, m);
+    const raw = optStr(p, "skill", m);
+    const one = raw?.startsWith("skill:") ? raw.slice(6) : raw;
+    const limit = optInt(p, "limit", m, 50) ?? MAX_REVIEWS_PER_PASS;
+    const rows = this.db
+      .stmt(
+        "SELECT * FROM skill_health WHERE state IN ('broken_after_working', 'never_worked') AND retired = 0 AND first_bad_run IS NOT NULL " +
+          "AND (review_for IS NULL OR review_for <> first_bad_run)" +
+          (one !== undefined ? " AND skill = ?" : "") +
+          " ORDER BY CASE state WHEN 'broken_after_working' THEN 0 ELSE 1 END, updated_at, skill LIMIT ?",
+      )
+      .all(...(one !== undefined ? [one] : []), BigInt(limit)) as unknown as SkillHealthRow[];
+    const facts: SkillReviewFacts[] = [];
+    for (const h of rows) facts.push(await this.#reviewFacts(h));
+    return { facts };
+  }
+
+  /**
+   * bus skill.health_review {skill, first_bad_run, cause, action, why?, by} (background only): one skill_health_review event (the
+   * projection copies it into skill_health.cause / action). A review of a streak that is over is not written ({stale: true}).
+   */
+  async healthReview(caller: string, params: unknown): Promise<{ event_id?: string; stale?: true }> {
+    const m = "skill.health_review";
+    backgroundOnly(caller, m);
+    const p = obj(params, m);
+    const skill = reqStr(p, "skill", m);
+    const firstBad = reqStr(p, "first_bad_run", m);
+    const action = reqStr(p, "action", m);
+    if (!HEALTH_ACTIONS.has(action)) throw bad(`${m}: action must be one of ${[...HEALTH_ACTIONS].join(", ")}`);
+    const by = reqStr(p, "by", m);
+    if (by !== "rules" && by !== "model") throw bad(`${m}: by must be rules or model`);
+    const h = this.#health(skill);
+    if (!h || h.first_bad_run !== firstBad) return { stale: true };
+    const why = optStr(p, "why", m);
+    // K2: the cause and why may quote error text or a model answer; they show on the owner's pages
+    const payload: SkillHealthReviewPayload = {
+      skill,
+      first_bad_run: firstBad,
+      cause: redactSensitiveText(reqStr(p, "cause", m)).slice(0, 200),
+      action: action as SkillHealthReviewPayload["action"],
+      ...(why ? { why: redactSensitiveText(why).slice(0, 300) } : {}),
+      by,
+    };
+    const [rec] = await this.#opts.append([{ kind: "skill_health_review", agent_id: BACKGROUND_WRITER, session_id: null, sensitivity: "internal", payload } as never]);
+    this.kick();
+    return { event_id: (rec as { event_id?: string } | undefined)?.event_id };
+  }
+
+  /** bus memory.agents {} (background only): every agent with memory, notes or runs on this machine (never background). */
+  async agents(caller: string, _params?: unknown): Promise<{ agents: string[] }> {
+    backgroundOnly(caller, "memory.agents");
+    const rows = this.db
+      .stmt(
+        "SELECT agent_id FROM memory_items WHERE agent_id IS NOT NULL UNION SELECT agent_id FROM ledger_events WHERE agent_id IS NOT NULL " +
+          "AND kind IN ('user_msg', 'assistant_msg', 'memory_write', 'skill_run', 'skill_write') ORDER BY agent_id",
+      )
+      .all() as Array<{ agent_id: string }>;
+    const agents: string[] = [];
+    for (const { agent_id } of rows) {
+      if (agent_id === BACKGROUND_WRITER) continue;
+      try {
+        validateAgentName(agent_id);
+        agents.push(agent_id);
+      } catch {
+        /* not an agent name (a system writer): no memory to clean */
+      }
+    }
+    return { agents };
+  }
+
   // ---- C9: the Memory page's rows (read-only; text is masked by memory_http.ts) ----
 
   #agentsOf(q: MemoryListQuery): string[] {
@@ -1167,6 +1327,28 @@ export const MEMORY_BUS_METHODS = [
   "skill.health",
   "memory.owner_change",
 ] as const;
+
+/**
+ * v1.1.0 C15b: the background agent's skill-health and clean-up reads and writes. They are listed in agents.ts
+ * BUS_EXTENSION_METHODS (background-only extensions), served there from the memory service when no node service
+ * offers them (memoryExtensionHandler); every one refuses any caller but the background agent (backgroundOnly).
+ */
+export const MEMORY_BACKGROUND_METHODS = ["skill.health_facts", "skill.health_review", "memory.agents"] as const;
+
+/** The memory service's handler of one background extension method, or undefined (not one of them, or no memory service). */
+export function memoryExtensionHandler(svc: MemoryService | null, method: string): ((agent: string, params: unknown) => Promise<unknown>) | undefined {
+  if (svc === null) return undefined;
+  switch (method) {
+    case "skill.health_facts":
+      return (agent, params) => svc.healthFacts(agent, params);
+    case "skill.health_review":
+      return (agent, params) => svc.healthReview(agent, params);
+    case "memory.agents":
+      return (agent, params) => svc.agents(agent, params);
+    default:
+      return undefined;
+  }
+}
 
 /**
  * Register the memory and history bus handlers on one agent's peer. agent_id is the connected agent; only the

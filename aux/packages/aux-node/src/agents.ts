@@ -20,7 +20,7 @@ import {
   loadModelsCatalog,
   validateAgentName,
 } from "./config.ts";
-import { registerMemoryBusHandlers } from "./memory.ts";
+import { memoryExtensionHandler, registerMemoryBusHandlers } from "./memory.ts";
 import type { MemoryService } from "./memory.ts";
 import { countSessionsByAgent } from "./sessions.ts";
 import { BACKGROUND_AGENT } from "./background_gate.ts";
@@ -146,6 +146,11 @@ export const BUS_EXTENSION_METHODS = [
   // (loop.ts ownerProfileWrite); owner.migrate = the background agent's migrate_profile job (refused for any other agent)
   "owner.profile",
   "owner.migrate",
+  // v1.1.0 C15b: the background agent's skill-health review and failure-note clean-up (memory.ts MEMORY_BACKGROUND_METHODS;
+  // served by the memory service through memoryExtensionHandler unless a node service offers them; refused for any other agent)
+  "skill.health_facts",
+  "skill.health_review",
+  "memory.agents",
 ] as const;
 
 function callCore<R>(
@@ -629,7 +634,7 @@ export class AgentManager {
         registerMemoryBusHandlers(peer, agent, this.memory);
         for (const method of BUS_EXTENSION_METHODS) {
           peer.handle(method, (params) => {
-            const h = this.busExtensions?.handlers[method];
+            const h = this.busExtensions?.handlers[method] ?? memoryExtensionHandler(this.memory, method);
             if (!h) throw new CoreError({ code: "E_UNAVAILABLE", message: `${method}: not offered on this node`, retryable: false });
             return h(agent, params);
           });
