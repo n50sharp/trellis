@@ -105,6 +105,57 @@ func TestProviderHostsPermitted(t *testing.T) {
 	}
 }
 
+// v1.1.0 N1a (R190, docs/nous-subscription-assessment.md 2.1): the Nous Portal (device-code sign-in, token
+// refresh) is only for core's own token manager on the overlord. Agents and plugins never reach it (not through
+// core, not through a pane, no secret.use), a minion node gets no permit, plain http is refused for everyone,
+// and the inference host rules stay as they were.
+func TestNousPortalOnlyForCore(t *testing.T) {
+	t.Parallel()
+	eng, _ := loadDefaultEngine(t)
+	const portal = "portal.nousresearch.com"
+	req := func(principal, action, host, scheme string) policy.Request {
+		r := policy.Request{Principal: principal, Action: action, Resource: policy.Resource{Host: host},
+			Context: policy.Context{Risk: 2, WorkspaceRoot: "/srv/trellis/ws/coder"}}
+		if scheme != "" {
+			r.Resource.Attrs = map[string]string{"scheme": scheme}
+		}
+		return r
+	}
+	cases := []struct {
+		name string
+		req  policy.Request
+		want policy.Effect
+	}{
+		{"agent https", req("agent:coder", "net.request", portal, "https"), policy.Forbid},
+		{"agent no scheme", req("agent:coder", "net.request", portal, ""), policy.Forbid},
+		{"agent pane tunnel", req("agent:coder", "net.request", portal, "tunnel"), policy.Forbid},
+		{"agent secret.use", req("agent:coder", "secret.use", portal, "https"), policy.Forbid},
+		{"plugin https", req("plugin:notes", "net.request", portal, "https"), policy.Forbid},
+		{"core http", req("core:nous-token", "net.request", portal, "http"), policy.Forbid},
+		{"owner http", req("human:owner", "net.request", portal, "http"), policy.Forbid},
+		{"agent inference https", req("agent:coder", "net.request", "inference-api.nousresearch.com", "https"), policy.Permit},
+		{"agent inference no scheme", req("agent:coder", "net.request", "inference-api.nousresearch.com", ""), policy.Permit},
+		{"agent inference secret.use", req("agent:coder", "secret.use", "inference-api.nousresearch.com", "https"), policy.Permit},
+	}
+	for _, c := range cases {
+		if got := eng.Decide(c.req); got.Effect != c.want {
+			t.Errorf("%s: got %s %v, want %s", c.name, got.Effect, got.Reasons, c.want)
+		}
+	}
+	// A minion's node principal is never permitted to reach the portal (single-use refresh tokens: only the
+	// overlord refreshes).
+	if got := eng.Decide(req("node:n-local", "net.request", portal, "https")); got.Effect == policy.Permit {
+		t.Errorf("minion node https: got permit, want not permit")
+	}
+	// Cedar net.request is only asked by the egress proxy (core/internal/egress egress.go, tunnel.go; core/internal/api api.go) for
+	// agent, plugin and aux requests. Core's own token manager calls the portal directly with its own http.Client
+	// (core/internal/fleetd overlord.go, join_client.go) and never asks Cedar, so there is no core permit: a
+	// non-agent principal sent through the proxy over https gets exactly ask (golden 75).
+	if got := eng.Decide(req("core:nous-token", "net.request", portal, "https")); got.Effect != policy.Ask {
+		t.Errorf("non-agent through the proxy https: got %s %v, want %s", got.Effect, got.Reasons, policy.Ask)
+	}
+}
+
 func TestSwapAtomicAndBrokenBundle(t *testing.T) {
 	t.Parallel()
 	eng, defaultBundle := loadDefaultEngine(t)

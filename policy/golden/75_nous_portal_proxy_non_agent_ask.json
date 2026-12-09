@@ -1,0 +1,22 @@
+{
+  "name": "nous_portal_proxy_non_agent_ask",
+  "description": "Nous sign-in (N1a): Cedar net.request is only asked by the egress proxy (agent, plugin and aux requests). A non-agent principal sent through the proxy to portal.nousresearch.com over https gets no permit, so it asks. Core's own token manager reaches the portal directly with its own http.Client (core/internal/fleetd), without the proxy and without Cedar, so no core permit rule exists or is needed",
+  "request": {
+    "principal": "core:nous-token",
+    "action": "net.request",
+    "resource": {
+      "host": "portal.nousresearch.com",
+      "attrs": {
+        "scheme": "https"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

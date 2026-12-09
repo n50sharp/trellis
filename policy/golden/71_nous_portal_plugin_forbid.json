@@ -1,0 +1,24 @@
+{
+  "name": "nous_portal_plugin_forbid",
+  "description": "Nous sign-in (N1a): a plugin may never reach the Nous Portal",
+  "request": {
+    "principal": "plugin:notes",
+    "action": "net.request",
+    "resource": {
+      "host": "portal.nousresearch.com",
+      "attrs": {
+        "scheme": "https"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-nous-portal-agents"
+    ]
+  }
+}

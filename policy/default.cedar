@@ -177,6 +177,33 @@ when {
 	resource.host_class == "link_local"
 };
 
+// Nous sign-in (v1.1.0 N1a, R190; docs/nous-subscription-assessment.md 2.1): the Nous Portal serves the
+// device-code sign-in and the token refresh. Only core's own token manager on the overlord may call it: refresh
+// tokens are single use and a reuse revokes the whole login. Agents and plugins never reach it, not through core,
+// not through a pane tunnel and not with an injected secret. A minion's node principal has no permit either.
+@id("forbid-nous-portal-agents")
+forbid (
+	principal,
+	action in [Action::"net.request", Action::"secret.use"],
+	resource is Resource
+)
+when {
+	resource.host == "portal.nousresearch.com" &&
+	(principal is Agent || principal is Plugin)
+};
+
+// The Nous Portal is reached over https only, for every principal (core included); no scheme is refused too.
+@id("forbid-nous-portal-not-https")
+forbid (
+	principal,
+	action == Action::"net.request",
+	resource is Resource
+)
+when {
+	resource.host == "portal.nousresearch.com" &&
+	!(resource has scheme && resource.scheme == "https")
+};
+
 // Raw secret value reads are forbidden; secrets are injected by reference in the core only.
 @id("forbid-raw-secret-read")
 forbid (

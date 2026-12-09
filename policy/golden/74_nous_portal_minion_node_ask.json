@@ -1,0 +1,22 @@
+{
+  "name": "nous_portal_minion_node_ask",
+  "description": "Nous sign-in (N1a): a minion never refreshes (single-use refresh tokens), so its node principal gets no permit for the Nous Portal",
+  "request": {
+    "principal": "node:n-local",
+    "action": "net.request",
+    "resource": {
+      "host": "portal.nousresearch.com",
+      "attrs": {
+        "scheme": "https"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

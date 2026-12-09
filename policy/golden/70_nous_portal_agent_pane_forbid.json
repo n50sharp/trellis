@@ -1,0 +1,25 @@
+{
+  "name": "nous_portal_agent_pane_forbid",
+  "description": "Nous sign-in (N1a): an agent's pane tunnel may not open the Nous Portal either (pane browsing allows any other site)",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "portal.nousresearch.com",
+      "attrs": {
+        "scheme": "tunnel"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-nous-portal-agents",
+      "forbid-nous-portal-not-https"
+    ]
+  }
+}

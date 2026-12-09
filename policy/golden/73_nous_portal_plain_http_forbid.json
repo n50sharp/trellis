@@ -1,0 +1,24 @@
+{
+  "name": "nous_portal_plain_http_forbid",
+  "description": "Nous sign-in (N1a): the Nous Portal is reached over https only; plain http is refused for every principal, core included",
+  "request": {
+    "principal": "core:nous-token",
+    "action": "net.request",
+    "resource": {
+      "host": "portal.nousresearch.com",
+      "attrs": {
+        "scheme": "http"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-nous-portal-not-https"
+    ]
+  }
+}

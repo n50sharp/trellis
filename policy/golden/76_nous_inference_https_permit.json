@@ -1,0 +1,24 @@
+{
+  "name": "nous_inference_https_permit",
+  "description": "Nous sign-in (N1a): the inference host rules are unchanged; an agent still reaches inference-api.nousresearch.com over https",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "inference-api.nousresearch.com",
+      "attrs": {
+        "scheme": "https"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "permit-agent-core-net"
+    ]
+  }
+}

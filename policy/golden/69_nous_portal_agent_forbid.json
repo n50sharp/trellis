@@ -1,0 +1,24 @@
+{
+  "name": "nous_portal_agent_forbid",
+  "description": "Nous sign-in (v1.1.0 N1a, R190): an agent may never reach the Nous Portal through core; only core's token manager on the overlord signs in and refreshes",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "portal.nousresearch.com",
+      "attrs": {
+        "scheme": "https"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-nous-portal-agents"
+    ]
+  }
+}
