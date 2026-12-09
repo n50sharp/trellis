@@ -39,6 +39,7 @@ import { SpecFormError, toSpecForm } from "./spec.ts";
 import { scanText, type ScanResult } from "./scan.ts";
 import { readUsage, recordUse, usageFile, type UsageMap } from "./usage.ts";
 import { atomicWrite, countOccurrences, freshPath, isInside, realpathLoose, stamp, type AppendFn } from "./common.ts";
+import { keepBefore, type VersionKeep } from "./versions.ts";
 
 export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -79,6 +80,11 @@ export interface SkillsOptions {
    * v1.1.0 C3b (every reader of the old top-level lines reads both forms now); `false` keeps the text as given.
    */
   specForm?: boolean;
+  /**
+   * v1.1.0 C14 (docs/78-v110-design.md 5.4 point 3): keep each skill's before-bytes on every write (versions.ts, under
+   * <state>/skill-versions, outside the skills folder). Absent = no version keep.
+   */
+  versions?: VersionKeep;
 }
 
 export interface ManageArgs {
@@ -357,8 +363,8 @@ export class SkillStore {
 
   /** Ledger first, then backup (when asked), then the files. */
   async commit(
-    s: { name: string },
-    op: SkillOp,
+    s: { name: string; path?: string },
+    op: SkillOp | "rollback",
     diff: string,
     version: string,
     changes: FileChange[],
@@ -366,6 +372,12 @@ export class SkillStore {
   ): Promise<{ diff_ref: string; backup?: string }> {
     const diff_ref = await this.ref(diff);
     await this.opts.append([{ kind: "skill_write", payload: { skill: s.name, op, diff_ref, version }, sensitivity: "internal" }]);
+    // C14: the bytes the skill had before this write are kept (best effort: a failed keep never blocks the owner's write)
+    if (this.opts.versions && op !== "create" && s.path) {
+      const dir = s.path;
+      const rels = changes.map((c) => path.relative(dir, c.abs)).filter((r) => r && !r.startsWith(".."));
+      await keepBefore(this.opts.versions, s.name, dir, rels, { op, version }).catch(() => undefined);
+    }
     let backup: string | undefined;
     if (opts.backupOf) backup = await this.backup(opts.backupOf, stamp(this.now()));
     for (const c of changes) await atomicWrite(c.abs, c.data);
@@ -514,6 +526,49 @@ export class SkillStore {
       backupOf: changes.length > 1 ? s : undefined,
     });
     return { text: `wrote ${a.name}/${rel} (${Buffer.byteLength(a.content, "utf8")} bytes, version ${v.version})${r.backup ? `; backup at ${r.backup}` : ""}`, skill: s.name, op: "write_file", version: v.version, path: s.path, ...r };
+  }
+
+  /** C14 (versions.ts RestoreStore): the folder of an active skill, or undefined. */
+  async folderOf(name: string): Promise<string | undefined> {
+    try {
+      return (await this.find(name, true)).path;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * C14: the owner's rollback of a text skill (versions.ts restoreTextVersion, which keeps the current state first): writes
+   * these files back as one `skill_write {op: "rollback"}` (ledger first), each atomically. Scanned like any write; the name in
+   * SKILL.md must stay; a pinned skill stays pinned. Never deletes a file or a folder.
+   */
+  async restoreFiles(name: string, files: ReadonlyArray<{ rel: string; data: string | Buffer }>, why: string): Promise<{ version: string }> {
+    const s = await this.find(name, true);
+    const changes: FileChange[] = [];
+    let skillText: string | undefined;
+    for (const f of files) {
+      const text = typeof f.data === "string" ? f.data : f.data.toString("utf8");
+      if (f.rel === SKILL_FILE) {
+        let p;
+        try {
+          p = parseSkillText(text);
+        } catch (err) {
+          throw new ToolError("E_BAD_REQUEST", `the kept SKILL.md is not valid: ${(err as Error).message}`);
+        }
+        if (p.name !== s.name) throw new ToolError("E_BAD_REQUEST", `the kept SKILL.md names ${JSON.stringify(p.name)}, not ${s.name}`);
+        if (s.frontmatter["pinned"] === true && p.frontmatter["pinned"] !== true) throw new ToolError("E_FORBIDDEN", `skill ${s.name} is pinned; the kept version would unpin it`);
+        skillText = text;
+        changes.push({ abs: path.join(s.path, SKILL_FILE), data: text });
+      } else {
+        changes.push({ abs: await containedPath(s.path, safeSegments(f.rel).join("/")), data: text });
+      }
+      this.scan(text);
+    }
+    if (changes.length === 0) throw new ToolError("E_BAD_REQUEST", "nothing to restore");
+    const fmv = skillText !== undefined ? parseSkillText(skillText).frontmatter["version"] : undefined;
+    const version = fmv !== undefined && fmv !== null ? String(fmv).trim() : (s.version ?? "0");
+    await this.commit(s, "rollback", `${why}\nfiles: ${files.map((f) => f.rel).join(", ")}`, version, changes, { backupOf: s });
+    return { version };
   }
 
   private async archive(a: ManageArgs): Promise<ManageResult> {

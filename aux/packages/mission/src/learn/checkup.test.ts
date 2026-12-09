@@ -168,3 +168,29 @@ test("the test pass stops when its time is up and says which skills were not rea
   assert.ok(r.timeUp.length > 0, "something was left for the next time");
   assert.match(r.summary, /ran out of time/i);
 });
+
+// C14 (docs/78-v110-design.md 5.4 point 2): a held skill (it failed the same way twice) is still test-run by the check-up, because
+// that is how a hold clears, but at most once a day with the same skill text.
+test("C14: the check-up test-runs a held skill at most once a day with the same hash", async () => {
+  const store = new MemStore();
+  const pane = new FixturePane(LAYOUT_A, "World map");
+  let clock = Date.parse("2026-12-09T08:00:00Z");
+  const brokenId = skillId(APP, "show gone thing");
+  const heldSince = new Date(clock - 3_600_000).toISOString();
+  const svc = new LearnService({ panes: pane, store, ...settle, now: () => new Date(clock), health: (id) => (id === brokenId ? { held_since: heldSince, hold_fp: "abcabcabcabc", error_text: "Gone button not found" } : undefined) });
+  await put(store, APP, "show gone thing", [click1("Layers"), click1("Gone button", "option")]);
+  const runs = (): number => pane.actions.length;
+  const first = await checkupSkills(svc, { panes: open, merge: false, now: () => clock });
+  assert.ok(runs() > 0, "the first check-up of the day test-runs it (that is how a hold clears)");
+  assert.equal(first.onHold, undefined);
+  const after1 = runs();
+  clock += 3_600_000;
+  const second = await checkupSkills(svc, { panes: open, merge: false, now: () => clock });
+  assert.equal(runs(), after1, "not again the same day");
+  assert.deepEqual(second.onHold, ["World map: show gone thing"]);
+  assert.match(second.summary, /Held, already tested today \(1; each failed the same way twice\): "World map: show gone thing"\. I test them again tomorrow, or as soon as they change\./);
+  clock += 24 * 3_600_000;
+  await checkupSkills(svc, { panes: open, merge: false, now: () => clock });
+  assert.ok(runs() > after1, "the next day it is tested again");
+  assert.equal(store.archived.size, 0, "nothing is deleted");
+});

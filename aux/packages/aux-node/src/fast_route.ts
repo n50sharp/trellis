@@ -26,6 +26,8 @@ import { classifyAction } from "../../pane/src/driver/safety.ts";
 import { driversForApp } from "../../skills/src/driver.ts";
 import { loadSkills } from "../../skills/src/loader.ts";
 import { parseSkillText } from "../../mission/src/learn/skillfile.ts";
+import { isHeld, type HoldRead } from "../../mission/src/learn/health_guard.ts";
+import { skillHash } from "../../aux-sdk/src/fingerprint.ts";
 import { agreementGate } from "../../mission/src/fast/api.ts";
 import { createRouter, type RouteCandidate, type RoutePick, type RouteResult, type RouterDeps } from "../../mission/src/fast/router.ts";
 import { runSkillTool } from "../../tools/src/run_skill.ts";
@@ -57,6 +59,11 @@ export interface CandidateSourceOptions {
   /** Read again at most this often (ms). Default 3000, like the op lists. */
   ttlMs?: number;
   now?: () => number;
+  /**
+   * C14 (docs/78-v110-design.md 5.4 point 2): the hold read of skill_health (health_guard.ts holdReader). A learned skill that
+   * failed the same way twice with nothing changed is not a candidate, so the fast path never picks it. Absent = none held.
+   */
+  hold?: HoldRead;
 }
 
 /** The learned skills and the R75 read ops of the open apps, as the router's candidates. Never throws: a bad folder is an empty list. */
@@ -84,6 +91,8 @@ export function createCandidateSource(o: CandidateSourceOptions): () => Promise<
       }
       const parsed = parseSkillText({ id: dir, text });
       if (!parsed) continue;
+      // C14: never offer a held skill (the same rule as an agent's run; a changed skill text lifts the hold)
+      if (o.hold && isHeld(o.hold, dir, now(), { skill_hash: skillHash(text, "learned") })) continue;
       const labels: string[] = [];
       for (const s of parsed.data.steps) if ((s.kind === "click" || s.kind === "select") && s.target?.name) labels.push(s.target.name);
       const fm = /^description:\s*(.+)$/m.exec(/^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "");

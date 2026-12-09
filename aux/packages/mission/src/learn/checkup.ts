@@ -9,6 +9,8 @@
 //   3. merge: duplicates (same app, the same objective in other words, or near-same steps: near_copy.ts nearCopy) become one: the
 //      working one stays and the other's name is kept as an alias; the copy moves to the archive (nothing is deleted).
 // Then ONE plain summary. Nothing here names an app; the pane and the store come through the LearnService.
+// C14 (docs/78-v110-design.md 5.4 point 2): a held skill (it failed the same way twice, health_guard.ts) is still test-run,
+// because that is how a hold clears, but at most once a day with the same skill text (a changed skill is no longer held).
 
 import { looksLikeAddress } from "./app_name.ts";
 import { originOf, type LearnService } from "./service.ts";
@@ -62,6 +64,8 @@ export interface CheckupResult {
   timeUp: string[];
   /** D97: "not working yet" skills whose goal the agent can finish by hand now on that pane: the steps are updated when it does */
   handOver: Array<{ title: string; pane_id: string; app: string }>;
+  /** C14: held skills that were already test-run today (not run again until tomorrow or until they change) */
+  onHold?: string[];
   summary: string;
 }
 
@@ -126,6 +130,7 @@ export async function checkupSkills(svc: LearnService, o: CheckupOptions): Promi
   const started = now();
   const deadline = started + (o.totalMs ?? 10 * 60_000);
   const recent = o.recentMs ?? DAY_MS;
+  const onHold: string[] = [];
   for (const s of inScope) {
     if (o.signal?.aborted) break;
     const why = unsafeReason(s.data);
@@ -135,6 +140,11 @@ export async function checkupSkills(svc: LearnService, o: CheckupOptions): Promi
     }
     const at = s.data.test?.at ? Date.parse(s.data.test.at) : NaN;
     if (s.data.test?.status === "working" && Number.isFinite(at) && started - at < recent && started - at >= 0) continue;
+    // C14: a held skill gets one test run a day (its last test is on the file; the same text, or it would not be held)
+    if (svc.heldFor(s.info.id) && Number.isFinite(at) && started - at < DAY_MS && started - at >= 0) {
+      onHold.push(s.info.title);
+      continue;
+    }
     const pane = o.panes.find((p) => originOf(p.origin) === originOf(s.data.app.origin));
     if (!pane) {
       needOpen.add(s.data.app.name);
@@ -191,6 +201,7 @@ export async function checkupSkills(svc: LearnService, o: CheckupOptions): Promi
     needOpen: [...needOpen].sort(),
     timeUp: timeUp.filter((t) => left.has(t)),
     handOver,
+    ...(onHold.length ? { onHold: onHold.filter((t) => left.has(t)) } : {}),
     summary: "",
   };
   result.summary = checkupSummary(result, o.merge !== false);
@@ -211,6 +222,7 @@ export function checkupSummary(r: CheckupResult, mergeOn = true): string {
   for (const h of r.handOver) out.push(`I can mend ${quote(h.title)} now: do what it is meant to do yourself in ${h.app} (pane ${h.pane_id}) with pane_act. When the page shows the end state, I update its steps and mark it working. Nothing that saves, sends or deletes is ever learned this way.`);
   if (r.unsafe.length) out.push(`Not tested because it could change something (${r.unsafe.length}): ${r.unsafe.map((x) => `${quote(x.title)} (${x.reason.replace(/^may change data \((.*)\)$/, "$1")})`).join("; ")}.`);
   for (const app of r.needOpen) out.push(`Not tested, the app is not open: Open ${app} and ask me again.`);
+  if (r.onHold?.length) out.push(`Held, already tested today (${r.onHold.length}; each failed the same way twice): ${list(r.onHold)}. I test them again tomorrow, or as soon as they change.`);
   if (r.timeUp.length) out.push(`Not tested, I ran out of time (${r.timeUp.length}): ${list(r.timeUp)}. Ask me again to carry on.`);
   out.push("Nothing was deleted. I never delete a skill without your yes: tell me which one.");
   return out.join("\n");

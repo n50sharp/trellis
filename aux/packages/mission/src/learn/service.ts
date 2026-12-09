@@ -2,6 +2,10 @@
 // Skills live in the existing skills store (LearnStorePort), tied to the app's origin like any app driver skill.
 // C13 (docs/78-v110-design.md 5.1 'Hooks'): replay, verify and the R122 mission proof (markTest with a run) each write one
 // `skill_run` through skill_run.ts recordRun, after the run and never awaited by its result.
+// C14 (docs/78-v110-design.md 5.4 points 2-3, 6.1, 6.4, 6.9 'C14'): before an agent / mission / fast_route run, the guard
+// health_guard.ts mayRun (one indexed read of skill_health) holds a skill that failed the same way twice with nothing changed;
+// verify(id, pane, {data}) test-runs other steps without writing anything (the rollback check), and rollbackTo writes the old
+// steps as version n+1 in saveRepair's order (the current steps kept first).
 
 import { looksLikeAddress } from "./app_name.ts";
 import { panelLines, readoutLines } from "../runner/positions.ts";
@@ -20,8 +24,10 @@ import { outcomeOfReplay, testWords, unsafeReason } from "./skilltest.ts";
 import { dropIdleOpeners } from "./idle_opener.ts";
 import { inPaneTurn, withinBound } from "./pane_turn.ts";
 import { nearCopy, nearCopyGroups } from "./near_copy.ts";
-import { appOf, recordRun, type RunCtx, type RunRes } from "./skill_run.ts";
-import type { SkillRunPayload, SkillRunVia } from "../../../aux-sdk/src/types.ts";
+import { appOf, recordRun, skillRunOf, type RunCtx, type RunRes } from "./skill_run.ts";
+import { mayRun, type GuardVerdict, type HeldInfo, type HoldRead } from "./health_guard.ts";
+import { skillHash } from "../../../aux-sdk/src/fingerprint.ts";
+import type { SkillHoldLiftedPayload, SkillRunPayload, SkillRunVia } from "../../../aux-sdk/src/types.ts";
 import type { VocabStore } from "./vocab.ts";
 import {
   LearnError,
@@ -112,6 +118,11 @@ export interface LearnServiceDeps {
   /** C13: this machine's name and Kheira's version for the run record (only when known). */
   machine?: () => string | undefined;
   kheiraVersion?: string;
+  /**
+   * C14: the one indexed read of a skill's hold (health_guard.ts holdReader over node.db skill_health). Absent = nothing is
+   * ever held. A lifted hold (7 days, skill or app changed) is written as one `skill_hold_lifted` through `audit`.
+   */
+  health?: HoldRead;
 }
 
 /** R140: what the learn service needs of skill sharing when it merges a copy away. */
@@ -186,7 +197,9 @@ export class LearnService {
   /** C13: the SKILL.md text of each skill as last read (skill_hash of its run record). */
   private readonly texts = new Map<string, string>();
   /** C13: a mission replay whose record waits for the step's proof, per pane (the next replay on the pane replaces it). */
-  private readonly deferred = new Map<string, { skill: string; res: RunRes; ctx: RunCtx }>();
+  private readonly deferred = new Map<string, { skill: string; res: RunRes; ctx: RunCtx; held?: true }>();
+  /** C14: holds already written as lifted (skill + held_since), so a lift is written once, not on every run. */
+  private readonly lifted = new Set<string>();
 
   constructor(deps: LearnServiceDeps) {
     this.deps = deps;
@@ -732,7 +745,11 @@ export class LearnService {
       throw new LearnError("E_BAD_REQUEST", `"${s.info.title}" belongs to ${s.info.app.origin}; this pane shows ${originOf(app.origin)}`);
     }
     const via: SkillRunVia = opts.run?.via ?? (as === "owner" ? "owner" : "agent");
+    // C14: a skill that failed the same way twice with nothing changed is not run again by an agent, a mission or the fast path.
+    // The guard comes before the run's start time, so a lift it writes is older than the run it lets through.
+    const verdict = this.guard(s, via, opts.run, inputs);
     const t0 = this.now().getTime();
+    if (!verdict.run) return this.heldRun(s, paneId, as, via, opts.run, t0, inputs, verdict);
     // C13: one record per run, written after it and never awaited; a mission run's record waits for the step's proof
     const noteRun = (r: RunRes): void => {
       if (!this.deps.run) return;
@@ -762,7 +779,88 @@ export class LearnService {
       const note = t.status === "not_working" ? `Note: this skill's test run did not work yet (${t.reason ?? "no reason kept"}): tell the owner you used a skill that is not working yet, and check the result yourself.` : `Note: this skill was never test-run${t.reason ? ` (${t.reason})` : ""}: tell the owner, and check the result yourself.`;
       return { ...res, message: `${res.message} ${note}` };
     }
+    // C14: an owner run of a held skill runs, and says so
+    if (verdict.note) return { ...res, message: `${verdict.note} ${res.message}` };
     return res;
+  }
+
+  /** C14: the hold check of one run (health_guard.ts mayRun on the one indexed read); a lifted hold is written once. */
+  private guard(s: { info: LearnedSkillInfo; data: LearnedSkillData }, via: SkillRunVia, meta: RunMeta | undefined, inputs?: Record<string, string>): GuardVerdict {
+    if (!this.deps.health) return { run: true };
+    let v: GuardVerdict;
+    const t0 = this.now().getTime();
+    try {
+      const ctx = this.runCtx(s, via, meta, t0, inputs);
+      v = mayRun(this.deps.health, {
+        skill: s.info.id,
+        via,
+        kind: "learned",
+        ...(ctx.text !== undefined ? { skill_hash: skillHash(ctx.text, "learned") } : {}),
+        ...(ctx.app_version ? { app_version: ctx.app_version } : {}),
+        now: t0,
+      });
+    } catch {
+      return { run: true }; // the guard never stops a run by failing
+    }
+    if (v.run && v.lifted) {
+      const key = `${s.info.id}|${v.fp ?? ""}|${v.since ?? ""}`;
+      if (!this.lifted.has(key)) {
+        this.lifted.add(key);
+        const p: SkillHoldLiftedPayload = { skill: s.info.id, ...(v.fp ? { fp: v.fp } : {}), reason: v.lifted, by: via };
+        try {
+          this.deps.audit?.("skill_hold_lifted", p as unknown as Record<string, unknown>);
+        } catch {
+          // best effort, like every record
+        }
+      }
+    }
+    return v;
+  }
+
+  /** C14: a held run: nothing runs; one `skill_run {result: held}` grouped with the failure it repeats, and the plain line. */
+  private async heldRun(s: { info: LearnedSkillInfo; data: LearnedSkillData }, paneId: string, as: ReplayAs, via: SkillRunVia, meta: RunMeta | undefined, t0: number, inputs: Record<string, string> | undefined, v: Extract<GuardVerdict, { run: false }>): Promise<ReplayResult> {
+    const res: ReplayResult & { held: true } = { skill: s.info.id, title: s.info.title, status: "failed", steps: [], message: v.message, held: true };
+    if (this.deps.run) {
+      try {
+        const ctx = this.runCtx(s, via, meta, t0, inputs);
+        const p = skillRunOf({ error: v.held.error_text ?? "held" }, ctx);
+        const held: SkillRunPayload = { ...p, result: "held", error_code: "held", fp: v.held.fp };
+        delete held.failed_step;
+        if (v.held.failed_step) held.failed_step = v.held.failed_step;
+        if (v.held.error_text) held.error_text = v.held.error_text.slice(0, 300);
+        const out = this.deps.run(held);
+        if (out && typeof (out as Promise<unknown>).then === "function") (out as Promise<unknown>).then(undefined, () => undefined);
+        // a held mission run's proof (markTest) writes no second record
+        if (meta?.defer) this.deferred.set(paneId, { skill: s.info.id, res: { error: v.message }, ctx, held: true });
+      } catch {
+        // a run record never breaks a run
+      }
+    }
+    // D97: "your finish repairs the skill": what the agent now does on this pane becomes the new steps when the end state shows
+    // (nothing of the skill ran, so the agent's actions are the whole new way; only for a skill with an end state to confirm)
+    if (as === "agent" && goalStepIndex(s.data.steps) >= 0) await this.armRepair(paneId, s.info, 0);
+    return res;
+  }
+
+  /** C14: skill_hash of the skill text as last read (get / list fill it), or undefined. */
+  textHash(id: string): string | undefined {
+    const t = this.texts.get(id);
+    return t === undefined ? undefined : skillHash(t, "learned");
+  }
+
+  /**
+   * C14: the hold that stands for an agent run of this skill now (the check-up's once-a-day rule), or undefined. Uses the skill
+   * text as last read (listWithData / get fill it). Never throws.
+   */
+  heldFor(id: string): HeldInfo | undefined {
+    if (!this.deps.health) return undefined;
+    try {
+      const text = this.texts.get(id);
+      const v = mayRun(this.deps.health, { skill: id, via: "agent", kind: "learned", ...(text !== undefined ? { skill_hash: skillHash(text, "learned") } : {}), now: this.now().getTime() });
+      return v.run ? undefined : v.held;
+    } catch {
+      return undefined;
+    }
   }
 
   /** The replay of one found skill on its pane (replay's body). */
@@ -866,6 +964,45 @@ export class LearnService {
   }
 
   /**
+   * C14 (design 5.4 point 3): writes an older version's steps as version n+1, in saveRepair's order: the current steps are kept
+   * first as references/steps-v<n>.json, then SKILL.md is patched. `expectHash` (the skill_hash the caller tested against):
+   * when the skill changed in between, nothing is written (design 6.4, no lost update). Returns the before/after hashes and the
+   * new version, or undefined when nothing was written (no way to keep the old steps, the skill changed or is gone).
+   */
+  async rollbackTo(id: string, cand: LearnedSkillData, o: { fromVersion: number; expectHash?: string }): Promise<{ version: number; before_hash: string; after_hash: string } | undefined> {
+    const write = this.deps.store.writeFile;
+    if (!write) return undefined;
+    const cur = await this.get(id);
+    const beforeText = this.texts.get(id);
+    if (beforeText === undefined) return undefined;
+    const before_hash = skillHash(beforeText, "learned");
+    if (o.expectHash && o.expectHash !== before_hash) return undefined;
+    const was = cur.data;
+    const version = was.steps_version ?? 1;
+    const at = this.now().toISOString();
+    const { direct: _d, ...rest } = was;
+    const next: LearnedSkillData = {
+      ...rest,
+      steps: cand.steps,
+      goal: cand.goal ?? was.goal,
+      start_url: cand.start_url ?? was.start_url,
+      ...(cand.direct ? { direct: cand.direct } : {}),
+      steps_version: version + 1,
+      repaired: { at, why: `rolled back to version ${o.fromVersion}, the last one that worked` },
+      test: { status: "working", reason: `version ${o.fromVersion} passed a test run, so I rolled back to it`, at },
+    };
+    await write.call(this.deps.store, id, keptStepsPath(version), keptStepsText(was));
+    const stored = (await this.deps.store.list()).find((x) => x.id === id);
+    if (!stored) return undefined;
+    // the store may bump the front-matter version when it writes the kept file (see saveRepair), so the text is read again;
+    // repairedText throws when the steps themselves changed in between (no lost update)
+    const text = repairedText(stored.text, was, next);
+    await this.deps.store.patch(id, stored.text, text);
+    this.texts.set(id, text);
+    return { version: version + 1, before_hash, after_hash: skillHash(text, "learned") };
+  }
+
+  /**
    * D96: the one test run of a saved skill, in the same pane, from the skill's start address (a fresh start, not wherever the pane is).
    * A skill that could change data (its words or what its steps touch) or types into a password field is never run: "untested: may
    * change data". Otherwise the skill is replayed once and marked "working" only when its goal was met (its end state was seen on the
@@ -877,12 +1014,16 @@ export class LearnService {
    * C13: a test that really ran writes one `skill_run` (via `o.via`, else check-up for a hand-over run, else test); one that ran
    * nothing (may change data, app not open, pane busy or not answering) writes none.
    */
-  async verify(id: string, paneId: string, o: { port?: LearnPanePort; limitMs?: number; signal?: AbortSignal; handOver?: boolean; stay?: boolean; via?: "test" | "checkup" | "share_test" } = {}): Promise<SkillTest> {
-    const s = await this.get(id);
+  async verify(id: string, paneId: string, o: { port?: LearnPanePort; limitMs?: number; signal?: AbortSignal; handOver?: boolean; stay?: boolean; via?: "test" | "checkup" | "share_test"; data?: LearnedSkillData } = {}): Promise<SkillTest> {
+    const cur = await this.get(id);
+    // C14: `data` = run these steps instead of the file's (the rollback check): nothing is written, no record, no hand-over
+    const dry = o.data !== undefined;
+    const s = dry ? { info: cur.info, data: o.data! } : cur;
+    if (dry) o = { ...o, handOver: false };
     const at = this.now().toISOString();
     const t0 = this.now().getTime();
     const ran: { res?: ReplayResult; threw?: string } = {};
-    const unsafe = unsafeReason(s.data);
+    const unsafe = unsafeReason(s.data) ?? (dry ? unsafeReason(cur.data) : undefined);
     let result: SkillTest;
     if (unsafe) {
       result = { status: "untested", reason: `may change data (${unsafe})`, at };
@@ -901,6 +1042,7 @@ export class LearnService {
         result = await inPaneTurn(paneId, () => withinBound(bound, (gone) => this.testTurn(s, paneId, port, nap, o, at, gone, ran), () => ({ status: "untested", reason: PANE_NO_ANSWER, at })));
       }
     }
+    if (dry) return result;
     if (this.deps.run && (ran.res || ran.threw !== undefined) && !NOT_RUN.has(result.reason ?? "")) {
       try {
         recordRun({ test: result, ...(ran.res ? { replay: ran.res } : {}), ...(ran.threw !== undefined ? { error: ran.threw } : {}) }, this.runCtx(s, o.via ?? (o.handOver ? "checkup" : "test"), undefined, t0));
@@ -988,7 +1130,8 @@ export class LearnService {
         const waiting = run.pane_id !== undefined ? this.deferred.get(run.pane_id) : undefined;
         if (waiting && waiting.skill === id) {
           this.deferred.delete(run.pane_id!);
-          recordRun({ ...waiting.res, test: result }, waiting.ctx);
+          // C14: a held run already wrote its one record
+          if (!waiting.held) recordRun({ ...waiting.res, test: result }, waiting.ctx);
         } else {
           recordRun({ test: result }, this.runCtx(s, run.via ?? "mission", run, this.now().getTime()));
         }
