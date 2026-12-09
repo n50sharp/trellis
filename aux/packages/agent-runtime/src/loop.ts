@@ -100,7 +100,7 @@ import {
 } from "./types.ts";
 import { loadRules, withBuiltInRules } from "./default_rules.ts";
 import { addTurnUsage, computeCallUsage, emptyTurnUsage, estimateMessagesChars, type UsageEventPayload } from "./usage.ts";
-import { buildTurnOutcome } from "./outcome.ts";
+import { buildTurnOutcome, textSkillRuns } from "./outcome.ts";
 import { capsuleFromEvent, runHandoverJob } from "./background/handover_job.ts";
 
 export interface AgentRuntimeOptions {
@@ -955,11 +955,18 @@ export class AgentRuntime {
     // answers E_UNAVAILABLE on a node that does not serve it.
     if (!toolsets.includes(CHANGES_TOOLSET)) toolsets = [...toolsets, CHANGES_TOOLSET];
     const hasToolFetch = toolsets.includes("web") || toolsets.includes("vision");
+    // declared before toolCtx so its `model` getter can read it (undefined until the entry is assigned below)
+    let entry!: SessionEntry;
     const toolCtx: ToolContext = {
       agentId: this.agentId,
       sessionId,
       get turnId() {
         return toolCtxState.turnId;
+      },
+      // C13b: the running turn's model, read at each tool call (tools get `{ ...ctx }`), so a fallback mid-turn is seen;
+      // run_skill's run meta (tools/src/run_skill.ts runMetaOf) records it. Absent outside a turn.
+      get model() {
+        return (entry as SessionEntry | undefined)?.activeTurn?.effectiveModel.id;
       },
       get mission() {
         return toolCtxState.mission;
@@ -1002,7 +1009,6 @@ export class AgentRuntime {
     }));
     const toolDeclarations = tools.map(toToolDeclaration);
 
-    let entry!: SessionEntry;
     const agent = new Agent({
       initialState: {
         systemPrompt: systemText(prefixParts),
@@ -2038,6 +2044,7 @@ export class AgentRuntime {
    * C4 (docs/78-v110-design.md 1 M2, 6.1): one `turn_outcome` per turn, built from what the turn already holds (outcome.ts,
    * pure) and appended on a later tick, after turn_end was sent. The reply never waits for it; a failed append is only logged.
    * The late owner_signal is not done here: it is a background job (card C18) using outcome.ts ownerSignalUpdate.
+   * C13b: the turn's text skill runs (design 5.1 'Hooks') ride the same append, with the model the turn ended on.
    */
   private recordOutcome(turn: ActiveTurnState, stopReason: TurnStopReason): void {
     const usage = this.turnUsageCalls.get(turn.turnId) ?? [];
@@ -2063,8 +2070,11 @@ export class AgentRuntime {
           reviewEnabled: this.resolved.learning.review,
           minToolCalls: this.resolved.learning.min_tool_calls,
         });
+        // C13b: one skill_run {skill_kind: text, via: turn} per text skill the turn used, in the same append (outcome.ts textSkillRuns)
+        const runs = textSkillRuns(payload, { model: turn.effectiveModel.id });
         return this.core.ledgerAppend([
           { kind: "turn_outcome", agent_id: this.agentId, session_id: turn.sessionId, turn_id: turn.turnId, sensitivity: "internal", payload },
+          ...runs.map((p) => ({ kind: "skill_run" as const, agent_id: this.agentId, session_id: turn.sessionId, turn_id: turn.turnId, sensitivity: "internal" as const, payload: p })),
         ]);
       })
       .then(

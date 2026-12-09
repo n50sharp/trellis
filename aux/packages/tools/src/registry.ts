@@ -53,6 +53,11 @@ export interface ToolContext {
   agentId: string;
   sessionId: string;
   turnId?: string;
+  /**
+   * C13b: the catalog id of the model running the current turn (after a fallback, the new one). Set by the agent runtime
+   * (agent-runtime/src/loop.ts, a getter read at each call); absent outside a turn. run_skill's run meta records it.
+   */
+  model?: string;
   /** Absolute path of the agent workspace; file tools never leave it. */
   workspace: string;
   /** Home used to expand `~` (defaults to os.homedir()). */
