@@ -369,9 +369,14 @@ func looksLikeJWT(s string) bool { return strings.HasPrefix(s, "eyJ") && strings
 // publish keeps the owner's API key (copied once to nous_api_key, never overwritten) and rotates the egress secret
 // to access. Called only after the vault holds the new tokens.
 func (r *Refresher) publish(access string) error {
-	v, name := r.Vault, egressName(r.Vault)
+	return publishEgress(r.Vault, egressName(r.Vault), access, refreshBy)
+}
+
+// publishEgress rotates egress secret name to access, keeping the owner's API key (copied once to nous_api_key, never
+// overwritten). Shared by the overlord's refresher and a minion adopting a pushed token (N1e).
+func publishEgress(v *vault.Vault, name, access, by string) error {
 	if !live(v, name) {
-		return v.Put(vault.ScopeNode, name, []byte(access), refreshBy)
+		return v.Put(vault.ScopeNode, name, []byte(access), by)
 	}
 	cur, err := v.Use(vault.ScopeNode, name, "core", "nous.refresh", "")
 	if err != nil {
@@ -382,11 +387,11 @@ func (r *Refresher) publish(access string) error {
 		return nil
 	}
 	if !live(v, SecretAPIKey) && !looksLikeJWT(string(cur)) {
-		if err := v.Put(vault.ScopeNode, SecretAPIKey, cur, refreshBy); err != nil {
+		if err := v.Put(vault.ScopeNode, SecretAPIKey, cur, by); err != nil {
 			return err
 		}
 	}
-	return v.Rotate(vault.ScopeNode, name, []byte(access), refreshBy)
+	return v.Rotate(vault.ScopeNode, name, []byte(access), by)
 }
 
 // syncEgress hands the current access token on when the loop starts (first sign-in, or a core restart).

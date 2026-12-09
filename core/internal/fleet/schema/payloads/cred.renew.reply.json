@@ -76,6 +76,24 @@
         }
       }
     },
+    "nous": {
+      "title": "nous",
+      "description": "Answer to a Nous wait (v1.1.0 N1e): the overlord's current Nous access token and its expiry. Sent only in this request reply, never fanned out; there is no refresh token field.",
+      "type": "object",
+      "required": [
+        "access_token"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "access_token": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "string",
+          "description": "RFC 3339 UTC; absent when the token has no known expiry."
+        }
+      }
+    },
     "ts": {
       "type": "string"
     }

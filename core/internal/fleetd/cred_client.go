@@ -13,12 +13,15 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"trellis.dev/core/internal/cred"
+	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleet"
 	"trellis.dev/core/internal/heartbeat"
+	"trellis.dev/core/internal/nousauth"
 )
 
 func (r *Runtime) storeCred(c cred.Credential) {
@@ -64,6 +67,8 @@ func (r *Runtime) keepFresh(ctx context.Context, id string, prevLease *heartbeat
 			}
 		})
 	}
+	r.goRun(ctx, func(ctx context.Context) { r.nousLoop(ctx, id) })
+	r.startNousExpiryWatch()
 	if !r.cfg.RequireCred {
 		return nil
 	}
@@ -106,6 +111,122 @@ func (r *Runtime) renewLoop(ctx context.Context, id string) {
 		}
 	}
 }
+
+// nousLoop is the minion side of the Nous push (v1.1.0 card N1e, R190): one Nous wait open per session. The first
+// asks with nous_have "" (joining or back: the current token at once); later ones send the expiry last received, so
+// the overlord answers on its next refresh. An adopted token goes to this minion's own vault and egress secret
+// (nousauth.SaveFromOverlord, newer only). The minion never refreshes and never calls the portal.
+func (r *Runtime) nousLoop(ctx context.Context, id string) {
+	have := ""
+	for wait := time.Duration(0); ; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = r.cfg.RetryEvery // after a failure; a good answer asks again at once
+		v, l := r.nousVault(), r.Link()
+		if v == nil || l == nil {
+			continue // the vault comes up with trellisd serve
+		}
+		rep, err := nousRequest(ctx, l, id, have)
+		if ctx.Err() != nil {
+			return
+		}
+		var p struct {
+			OK     bool   `json:"ok"`
+			Reason string `json:"reason"`
+			Nous   *struct {
+				AccessToken string `json:"access_token"`
+				ExpiresAt   string `json:"expires_at"`
+			} `json:"nous"`
+		}
+		if err == nil {
+			err = json.Unmarshal(rep.Payload, &p)
+		}
+		switch {
+		case err != nil:
+			r.cfg.Logf("fleetd: nous wait: %v", err)
+			continue
+		case !p.OK:
+			r.cfg.Logf("fleetd: nous wait refused: %s", p.Reason)
+			continue
+		case p.Nous == nil:
+			if have == "" {
+				have = time.Time{}.Format(time.RFC3339) // the overlord holds no token yet: wait for its sign-in
+			}
+		default:
+			exp, _ := time.Parse(time.RFC3339, p.Nous.ExpiresAt)
+			have = exp.UTC().Format(time.RFC3339) // also for a token not adopted, so the next ask waits
+			if _, err := nousauth.SaveFromOverlord(v, "fleet:overlord", nousauth.Pushed{AccessToken: p.Nous.AccessToken,
+				ExpiresAt: exp}, time.Now()); err != nil {
+				r.cfg.Logf("fleetd: save the overlord's Nous token: %v", err)
+				continue
+			}
+		}
+		wait = 0
+	}
+}
+
+// nousRequest sends one Nous wait. The request runs in its own goroutine so a session or runtime that ends does not
+// sit out the overlord's hold (it ends by itself at the timeout or when the connection closes).
+func nousRequest(ctx context.Context, l *fleet.Link, id, have string) (envelope.Envelope, error) {
+	type res struct {
+		rep envelope.Envelope
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		rep, err := l.Request("cred.renew", id, map[string]string{"nonce": nonce(),
+			"ts": time.Now().UTC().Format(time.RFC3339), "nous_have": have}, NousHold+30*time.Second)
+		ch <- res{rep, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return envelope.Envelope{}, ctx.Err()
+	case x := <-ch:
+		return x.rep, x.err
+	}
+}
+
+// startNousExpiryWatch runs once per runtime (also while the link is down): when the minion's Nous token passes its
+// expiry with no newer one from the overlord, nousauth.StopIfExpired revokes it so model calls stop with
+// "waiting for the overlord" instead of looping on 401s. The next push brings the minion back.
+func (r *Runtime) startNousExpiryWatch() {
+	if _, started := nousWatching.LoadOrStore(r, true); started {
+		return
+	}
+	ctx := r.nousCtx()
+	r.onClose(func() { nousWatching.Delete(r) })
+	go func() {
+		for {
+			wait := r.cfg.RetryEvery // no vault yet: it comes up with trellisd serve
+			var changed <-chan struct{}
+			if v := r.nousVault(); v != nil {
+				wait = time.Minute // a push wakes it (changed); the expiry shortens it
+				changed = nousauth.Changed(v)
+				if stopped, err := nousauth.StopIfExpired(v, "fleet:overlord", time.Now()); err != nil {
+					r.cfg.Logf("fleetd: stop the expired Nous token: %v", err)
+				} else if stopped {
+					r.cfg.Logf("fleetd: Nous token expired: %s", nousauth.WaitingMessage)
+				}
+				if exp, ok := nousauth.Expiry(v); ok {
+					if d := time.Until(exp); d > 0 && d < wait {
+						wait = d
+					}
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-changed:
+			case <-time.After(wait):
+			}
+		}
+	}()
+}
+
+var nousWatching sync.Map // *Runtime -> true while its expiry watch runs
 
 func (r *Runtime) sendRotate(l *fleet.Link, id string, rr cred.RotationRequest, timeout time.Duration) error {
 	rep, err := l.Request("key.rotate", id, rr, timeout)

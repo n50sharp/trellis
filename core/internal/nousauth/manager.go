@@ -53,6 +53,9 @@ func SaveTokens(v *vault.Vault, by string, t Token) error {
 	if v == nil || t.AccessToken == "" {
 		return errs.New(errs.EBadRequest, "nous: vault and access token are required")
 	}
+	tokMu.Lock()
+	defer tokMu.Unlock()
+	defer notify(v) // minions waiting in WaitNewer get the new token (N1e)
 	// The refresh token first (single use: once redeemed, the new one is the only way back), then the expiry, then
 	// the access token; nothing uses the access token before all three are stored (N1d).
 	for _, kv := range [][2]string{{SecretRefresh, t.RefreshToken}, {SecretExpiresAt, expiry(t)}} {
@@ -85,6 +88,9 @@ func ClearTokens(v *vault.Vault, by string) error {
 	if v == nil {
 		return errs.New(errs.EUnavailable, "nous: the vault is not running")
 	}
+	tokMu.Lock()
+	defer tokMu.Unlock()
+	defer notify(v)
 	for _, name := range []string{SecretAccess, SecretRefresh, SecretExpiresAt} {
 		if live(v, name) {
 			if err := v.Revoke(vault.ScopeNode, name, by); err != nil {

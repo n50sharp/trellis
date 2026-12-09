@@ -17,6 +17,10 @@
     "expires": {
       "type": "string",
       "description": "Expiry of the credential being renewed."
+    },
+    "nous_have": {
+      "type": "string",
+      "description": "Nous wait (v1.1.0 N1e): RFC 3339 expiry of the Nous access token the minion last got from the overlord, empty when joining or back. The overlord answers at once when its token differs, else holds the reply until the next refresh. Never a token."
     }
   }
 }
