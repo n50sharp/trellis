@@ -8,6 +8,31 @@ import { waitForReconnect } from "./restart.mjs";
 export const OTHER_MODEL_VALUE = "__other__";
 export const STORED_KEY_HINT = "A key is stored. Leave empty to keep it.";
 
+export const NOUS_STATUS_COPY = {
+  not_configured: "Nous sign-in is not set up yet; use an API key",
+  signed_out: "Not signed in",
+  pending: "Waiting for sign-in approval…",
+  signed_in: "Signed in with Nous",
+  expired: "Sign-in expired. Try again.",
+  minion: "Sign in on the overlord",
+};
+
+function safeHttpUrl(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : "";
+  } catch {
+    return "";
+  }
+}
+
+function parseExpiryMs(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 export const ISOLATION_COPY = {
   on: "Isolation: on - each agent runs in its own locked account",
   off: "Isolation: off - agents run as you",
@@ -220,6 +245,7 @@ export function mountWelcome(root, opts = {}) {
   const doc = opts.doc ?? root?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const navigate = opts.navigate ?? defaultNavigate;
+  const nousPollMs = typeof opts.nousPollMs === "number" ? opts.nousPollMs : 2000;
   const pageLoader = createPageLoader(doc);
 
   const byId = (id) => root.querySelector(`#${id}`) ?? doc?.getElementById?.(id) ?? null;
@@ -235,6 +261,17 @@ export function mountWelcome(root, opts = {}) {
     modelNote: byId("model-note"),
     keyInput: byId("ai-key"),
     keyHint: byId("key-hint"),
+    keyField: null,
+    nousSection: null,
+    nousModeSubBtn: null,
+    nousModeKeyBtn: null,
+    nousSubPanel: null,
+    nousStatus: null,
+    nousPendingBox: null,
+    nousUserCode: null,
+    nousVerifyLink: null,
+    nousSignInBtn: null,
+    nousSignOutBtn: null,
     isolationStatus: byId("isolation-status"),
     isolationOnBtn: byId("isolation-on"),
     isolationOffBtn: byId("isolation-off"),
@@ -262,8 +299,19 @@ export function mountWelcome(root, opts = {}) {
     modelsLoading: false,
     isolation: { state: "unavailable", configured: "auto" },
     isolationRestartNeeded: false,
+    role: "overlord",
+    nousMode: "subscription",
+    nous: {
+      state: "signed_out",
+      message: "",
+      userCode: "",
+      verificationUrl: "",
+      expiresAtMs: null,
+    },
   };
   let modelsPending = Promise.resolve();
+  let nousPending = Promise.resolve();
+  let nousPollTimer = null;
 
   function ensureBackToOperateButton() {
     if (!doc || !dom.form) return null;
@@ -356,6 +404,317 @@ export function mountWelcome(root, opts = {}) {
     if (!dom.keyHint) return;
     dom.keyHint.hidden = !state.keySet;
     dom.keyHint.textContent = state.keySet ? STORED_KEY_HINT : "";
+  }
+
+  function stopNousPoll() {
+    if (nousPollTimer !== null) {
+      clearTimeout(nousPollTimer);
+      nousPollTimer = null;
+    }
+  }
+
+  function scheduleNousPoll() {
+    stopNousPoll();
+    if (nousPollMs <= 0 || !doFetch) return;
+    nousPollTimer = setTimeout(() => {
+      nousPollTimer = null;
+      void fetchNousStatus();
+    }, nousPollMs);
+  }
+
+  function ensureNousUi() {
+    if (!doc || !dom.form) return;
+    if (dom.nousSection) return;
+    if (dom.keyInput?.parentNode && dom.keyInput.parentNode !== dom.form) {
+      dom.keyField = dom.keyInput.parentNode;
+    }
+
+    const section = doc.createElement("div");
+    section.id = "nous-auth-section";
+    section.className = "field";
+    section.hidden = true;
+
+    const label = doc.createElement("label");
+    label.textContent = "Nous sign-in";
+
+    const modeSwitch = doc.createElement("div");
+    modeSwitch.id = "nous-mode-switch";
+    modeSwitch.className = "isolation-switch";
+    modeSwitch.setAttribute("role", "group");
+    modeSwitch.setAttribute("aria-label", "Nous sign-in method");
+
+    const subBtn = doc.createElement("button");
+    subBtn.type = "button";
+    subBtn.id = "nous-mode-sub";
+    subBtn.className = "btn";
+    subBtn.setAttribute("aria-pressed", "true");
+    subBtn.textContent = "Nous subscription (sign in)";
+
+    const keyBtn = doc.createElement("button");
+    keyBtn.type = "button";
+    keyBtn.id = "nous-mode-key";
+    keyBtn.className = "btn";
+    keyBtn.setAttribute("aria-pressed", "false");
+    keyBtn.textContent = "Nous API key";
+
+    modeSwitch.append(subBtn, keyBtn);
+
+    const subPanel = doc.createElement("div");
+    subPanel.id = "nous-sub-panel";
+    subPanel.className = "isolation-confirm";
+
+    const statusLine = doc.createElement("p");
+    statusLine.id = "nous-status";
+    statusLine.className = "field-hint";
+    statusLine.setAttribute("aria-live", "polite");
+
+    const pendingBox = doc.createElement("div");
+    pendingBox.id = "nous-pending-box";
+    pendingBox.hidden = true;
+
+    const codeLine = doc.createElement("p");
+    codeLine.className = "field-hint";
+    const codePrefix = doc.createElement("span");
+    codePrefix.textContent = "Code: ";
+    const userCodeEl = doc.createElement("span");
+    userCodeEl.id = "nous-user-code";
+    userCodeEl.className = "mono-text";
+    codeLine.append(codePrefix, userCodeEl);
+
+    const linkLine = doc.createElement("p");
+    linkLine.className = "field-hint";
+    const verifyLink = doc.createElement("a");
+    verifyLink.id = "nous-verify-link";
+    verifyLink.href = "#";
+    verifyLink.target = "_blank";
+    verifyLink.rel = "noopener noreferrer";
+    verifyLink.textContent = "Open Nous sign-in page";
+    if (verifyLink.style) {
+      verifyLink.style.color = "var(--accent)";
+      verifyLink.style.fontWeight = "600";
+    }
+    linkLine.append(verifyLink);
+
+    pendingBox.append(codeLine, linkLine);
+
+    const signInBtn = doc.createElement("button");
+    signInBtn.type = "button";
+    signInBtn.id = "nous-signin-btn";
+    signInBtn.className = "btn";
+    signInBtn.textContent = "Sign in with Nous";
+
+    const signOutBtn = doc.createElement("button");
+    signOutBtn.type = "button";
+    signOutBtn.id = "nous-signout-btn";
+    signOutBtn.className = "btn";
+    signOutBtn.hidden = true;
+    signOutBtn.textContent = "Sign out";
+
+    subPanel.append(statusLine, pendingBox, signInBtn, signOutBtn);
+    section.append(label, modeSwitch, subPanel);
+
+    const anchor = dom.keyField || dom.keyInput || dom.continueBtn || dom.errorLine;
+    if (typeof dom.form.insertBefore === "function" && anchor && anchor.parentNode === dom.form) {
+      dom.form.insertBefore(section, anchor);
+    } else {
+      dom.form.appendChild(section);
+    }
+
+    dom.nousSection = section;
+    dom.nousModeSubBtn = subBtn;
+    dom.nousModeKeyBtn = keyBtn;
+    dom.nousSubPanel = subPanel;
+    dom.nousStatus = statusLine;
+    dom.nousPendingBox = pendingBox;
+    dom.nousUserCode = userCodeEl;
+    dom.nousVerifyLink = verifyLink;
+    dom.nousSignInBtn = signInBtn;
+    dom.nousSignOutBtn = signOutBtn;
+
+    subBtn.addEventListener("click", () => setNousMode("subscription"));
+    keyBtn.addEventListener("click", () => setNousMode("api_key"));
+    signInBtn.addEventListener("click", () => { void startNousSignIn(); });
+    signOutBtn.addEventListener("click", () => { void signOutNous(); });
+  }
+
+  function setNousMode(mode) {
+    state.nousMode = mode === "api_key" ? "api_key" : "subscription";
+    renderNousAuth();
+  }
+
+  function renderNousAuth() {
+    ensureNousUi();
+    if (!dom.nousSection) return;
+    const isNous = currentProvider()?.id === "nous";
+    if (!isNous) {
+      dom.nousSection.hidden = true;
+      if (dom.keyField) dom.keyField.hidden = false;
+      if (dom.keyInput) dom.keyInput.hidden = false;
+      renderKeyHint();
+      stopNousPoll();
+      return;
+    }
+
+    dom.nousSection.hidden = false;
+    const isSub = state.nousMode === "subscription";
+    if (dom.nousModeSubBtn) dom.nousModeSubBtn.setAttribute("aria-pressed", isSub ? "true" : "false");
+    if (dom.nousModeKeyBtn) dom.nousModeKeyBtn.setAttribute("aria-pressed", isSub ? "false" : "true");
+    if (dom.nousSubPanel) dom.nousSubPanel.hidden = !isSub;
+
+    if (dom.keyField) dom.keyField.hidden = isSub;
+    if (dom.keyInput) dom.keyInput.hidden = isSub;
+    if (isSub && dom.keyHint) dom.keyHint.hidden = true;
+    else if (!isSub) renderKeyHint();
+
+    if (!isSub) {
+      stopNousPoll();
+      return;
+    }
+
+    if (state.role === "minion") {
+      if (dom.nousStatus) dom.nousStatus.textContent = NOUS_STATUS_COPY.minion;
+      if (dom.nousPendingBox) dom.nousPendingBox.hidden = true;
+      if (dom.nousSignInBtn) {
+        dom.nousSignInBtn.hidden = false;
+        dom.nousSignInBtn.disabled = true;
+      }
+      if (dom.nousSignOutBtn) dom.nousSignOutBtn.hidden = true;
+      stopNousPoll();
+      return;
+    }
+
+    const st = state.nous.state;
+    if (dom.nousStatus) {
+      if (st === "not_configured") dom.nousStatus.textContent = NOUS_STATUS_COPY.not_configured;
+      else if (st === "pending") dom.nousStatus.textContent = NOUS_STATUS_COPY.pending;
+      else if (st === "signed_in") dom.nousStatus.textContent = NOUS_STATUS_COPY.signed_in;
+      else if (st === "expired") dom.nousStatus.textContent = state.nous.message || NOUS_STATUS_COPY.expired;
+      else dom.nousStatus.textContent = NOUS_STATUS_COPY.signed_out;
+    }
+
+    const safeUrl = safeHttpUrl(state.nous.verificationUrl);
+    const showPending = st === "pending" && (Boolean(state.nous.userCode) || Boolean(safeUrl));
+    if (dom.nousPendingBox) dom.nousPendingBox.hidden = !showPending;
+    if (dom.nousUserCode) dom.nousUserCode.textContent = showPending ? state.nous.userCode : "";
+    if (dom.nousVerifyLink) {
+      dom.nousVerifyLink.href = safeUrl || "#";
+      dom.nousVerifyLink.hidden = !safeUrl;
+    }
+
+    if (st === "signed_in") {
+      if (dom.nousSignInBtn) dom.nousSignInBtn.hidden = true;
+      if (dom.nousSignOutBtn) {
+        dom.nousSignOutBtn.hidden = false;
+        dom.nousSignOutBtn.disabled = state.submitting;
+      }
+    } else {
+      if (dom.nousSignInBtn) {
+        dom.nousSignInBtn.hidden = false;
+        dom.nousSignInBtn.disabled = st === "not_configured" || state.submitting;
+      }
+      if (dom.nousSignOutBtn) dom.nousSignOutBtn.hidden = true;
+    }
+  }
+
+  function applyNousStatus(data) {
+    const st = typeof data?.state === "string" ? data.state : "signed_out";
+    state.nous = {
+      state: st,
+      message: typeof data?.message === "string" ? data.message : "",
+      userCode: typeof data?.user_code === "string" ? data.user_code : "",
+      verificationUrl: typeof data?.verification_url === "string" ? data.verification_url : "",
+      expiresAtMs: parseExpiryMs(data?.expires_at),
+    };
+    renderNousAuth();
+    if (st === "pending" && state.role !== "minion" && currentProvider()?.id === "nous" && state.nousMode === "subscription") {
+      scheduleNousPoll();
+    } else {
+      stopNousPoll();
+    }
+  }
+
+  function fetchNousStatus() {
+    const run = (async () => {
+      if (!doFetch || state.role === "minion") return null;
+      try {
+        const res = await doFetch("/ops/setup/nous/status", { headers: { Accept: "application/json" } });
+        if (!res?.ok) return null;
+        const data = await readJsonSafe(res);
+        if (data && typeof data.state === "string") {
+          applyNousStatus(data);
+        }
+        return data;
+      } catch {
+        return null;
+      }
+    })();
+    nousPending = run;
+    return run;
+  }
+
+  function startNousSignIn() {
+    const run = (async () => {
+      if (!doFetch || state.submitting || state.role === "minion") return false;
+      setButtonLoading(dom.nousSignInBtn, true);
+      setFeedback(dom.errorLine, "");
+      try {
+        const res = await doFetch("/ops/setup/nous/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: "{}",
+        });
+        const data = await readJsonSafe(res);
+        if (!res.ok) {
+          setFeedback(dom.errorLine, errorMessage(data, `Nous sign-in failed (${res.status})`), "err");
+          return false;
+        }
+        applyNousStatus({
+          state: "pending",
+          user_code: data?.user_code || "",
+          verification_url: data?.verification_url || "",
+          expires_at: data?.expires_at || "",
+        });
+        return true;
+      } catch (err) {
+        setFeedback(dom.errorLine, `Nous sign-in failed: ${err?.message ?? err}`, "err");
+        return false;
+      } finally {
+        setButtonLoading(dom.nousSignInBtn, false);
+        renderNousAuth();
+      }
+    })();
+    nousPending = run;
+    return run;
+  }
+
+  function signOutNous() {
+    const run = (async () => {
+      if (!doFetch || state.submitting || state.role === "minion") return false;
+      setButtonLoading(dom.nousSignOutBtn, true);
+      setFeedback(dom.errorLine, "");
+      try {
+        const res = await doFetch("/ops/setup/nous/signout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: "{}",
+        });
+        const data = await readJsonSafe(res);
+        if (!res.ok) {
+          setFeedback(dom.errorLine, errorMessage(data, `Nous sign-out failed (${res.status})`), "err");
+          return false;
+        }
+        applyNousStatus({ state: data?.state || "signed_out" });
+        return true;
+      } catch (err) {
+        setFeedback(dom.errorLine, `Nous sign-out failed: ${err?.message ?? err}`, "err");
+        return false;
+      } finally {
+        setButtonLoading(dom.nousSignOutBtn, false);
+        renderNousAuth();
+      }
+    })();
+    nousPending = run;
+    return run;
   }
 
   function renderIsolation() {
@@ -474,8 +833,12 @@ export function mountWelcome(root, opts = {}) {
     const active = currentProvider();
     if (dom.baseUrlLine) dom.baseUrlLine.textContent = active?.base_url || "";
     renderModels("");
+    renderNousAuth();
     setFeedback(dom.errorLine, "");
     loadModels(false);
+    if (nextId === "nous" && state.role !== "minion") {
+      void fetchNousStatus();
+    }
   }
 
   function onModelChange(nextVal) {
@@ -577,6 +940,7 @@ export function mountWelcome(root, opts = {}) {
     renderModels(welcomeData?.model || "");
     renderKeyHint();
     renderIsolation();
+    renderNousAuth();
   }
 
   async function load() {
@@ -611,9 +975,21 @@ export function mountWelcome(root, opts = {}) {
         state.flow = await readJsonSafe(flowRes);
         state.setupComplete = Boolean(state.flow?.setup_complete);
       }
+      state.role = state.flow?.role || welcomeData?.role || "overlord";
 
       applyWelcomeData(welcomeData, false);
       syncSettingsMode();
+      if (state.role !== "minion" && currentProvider()?.id === "nous") {
+        const nousData = await fetchNousStatus();
+        if (nousData?.state === "signed_in" || nousData?.state === "pending") {
+          state.nousMode = "subscription";
+        } else if (state.keySet) {
+          state.nousMode = "api_key";
+        } else {
+          state.nousMode = "subscription";
+        }
+        renderNousAuth();
+      }
       loadModels(false);
     } catch {
       applyWelcomeData(SAMPLE_WELCOME, true);
@@ -788,7 +1164,9 @@ export function mountWelcome(root, opts = {}) {
     restartTrellis,
     onProviderChange,
     onModelChange,
+    setNousMode,
     modelsReady: () => modelsPending,
+    nousReady: () => nousPending,
     state: () => ({ ...state }),
   };
 }
