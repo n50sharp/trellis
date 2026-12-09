@@ -2,12 +2,17 @@
 // version, app_origins, app_kind), plus `learned: true`, the app name and the spoken name, and a body with the steps in
 // words (for an agent that reads the skill) and as JSON (for a replay). Typed secrets are never in the file.
 // Matches the driver skill shape in @trellis/skills driver.ts (E16-S07, E16-S20).
+// v1.1.0 C3 (docs/78-v110-design.md 1 M5 "Format"): the readers here take both the old top-level keys and the Agent Skills
+// form (learned, read_ops, ... under `metadata`; metadata wins, skills/src/spec.ts liftMetadata); buildSkillText writes the
+// new form with `form: "spec"`.
 
 import { directWords } from "./direct.ts";
 import { checkWords } from "./objective.ts";
 import { applySkillBlanks } from "./params.ts";
 import { testAdvice, testWords } from "./skilltest.ts";
 import { toolStepWords, toolWords } from "./tool_way.ts";
+import { liftMetadata, toSpecForm } from "../../../skills/src/spec.ts";
+import { parseYaml } from "../../../skills/src/yaml.ts";
 import { LearnError, type LearnedApp, type LearnedSkillData, type LearnedSkillInfo, type LearnStep, type MadeBy, type SkillShareFields, type SkillTest, type StoredSkill } from "./types.ts";
 
 export const LEARNED_PREFIX = "learned-";
@@ -75,8 +80,16 @@ export function stepWords(s: LearnStep): string {
 const descPrefix = (data: Pick<LearnedSkillData, "made_by">): string =>
   data.made_by === "source" ? "Read from the app's code" : "Learned by watching the owner";
 
-/** `id` keeps the folder name a skill already has (a renamed or shared skill is not named after its spoken name). */
-export function buildSkillText(data: LearnedSkillData, opts: { version?: string; id?: string } = {}): string {
+/**
+ * `id` keeps the folder name a skill already has (a renamed or shared skill is not named after its spoken name). `form: "spec"`
+ * (v1.1.0 C3) writes the Agent Skills form: the same text with the Kheira keys under `metadata`, the body byte-identical.
+ */
+export function buildSkillText(data: LearnedSkillData, opts: { version?: string; id?: string; form?: "legacy" | "spec" } = {}): string {
+  const text = legacyText(data, opts);
+  return opts.form === "spec" ? toSpecForm(text).text : text;
+}
+
+function legacyText(data: LearnedSkillData, opts: { version?: string; id?: string }): string {
   const title = titleOf(data.app, data.name);
   const description = data.made_by === "source"
     ? `${descPrefix(data)}: ${title}. Runs on ${data.app.origin}.`
@@ -214,6 +227,28 @@ function skillIdOf(d: LearnedSkillData): string {
   return skillId(d.app, d.name);
 }
 
+/** v1.1.0 C3: the front matter read the way the skills loader reads it (metadata wins); null when it is not readable YAML. */
+function frontOf(fm: string): { [k: string]: unknown } | null {
+  try {
+    return liftMetadata(parseYaml(fm));
+  } catch {
+    return null;
+  }
+}
+
+/** `learned: true` at the top (old form) or under metadata (Agent Skills form). */
+function isLearned(fm: string): boolean {
+  const front = frontOf(fm);
+  return front ? front["learned"] === true : /^learned:\s*true\s*$/m.test(fm);
+}
+
+/** read_ops under metadata (Agent Skills form), else the top-level line (old form, read as before). */
+function readOpsOf(fm: string): unknown[] {
+  const meta = frontOf(fm)?.["metadata"];
+  const ops = meta && typeof meta === "object" && !Array.isArray(meta) ? (meta as Record<string, unknown>)["read_ops"] : undefined;
+  return Array.isArray(ops) ? ops : extractReadOps(fm);
+}
+
 function extractReadOps(fm: string): unknown[] {
   const lines = fm.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
@@ -278,7 +313,7 @@ export function sharePatches(data: LearnedSkillData, fields: SkillShareFields): 
 /** Reads a learned skill file; null when the text is not one (no `learned: true` or no JSON block). */
 export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: LearnedSkillData } | null {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(s.text);
-  if (!m || !/^learned:\s*true\s*$/m.test(m[1]!)) return null;
+  if (!m || !isLearned(m[1]!)) return null;
   const json = skillJson(s.text);
   if (json === null) return null;
   let data: LearnedSkillData;
@@ -296,7 +331,7 @@ export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: 
     name: data.name,
     app: data.app,
     steps: data.steps.length,
-    read_ops: extractReadOps(m[1]!),
+    read_ops: readOpsOf(m[1]!),
     ...(data.inputs?.length ? { inputs: data.inputs } : {}),
     ...(data.test ? { test: data.test } : {}),
     ...(data.aliases?.length ? { aliases: data.aliases } : {}),
@@ -311,7 +346,7 @@ export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: 
 /** R112b: patches to persist derived blanks onto a pre-R112b skill's SKILL.md on first load, so disk matches loaded data. */
 export function legacyBlankPatches(s: StoredSkill): Array<{ from: string; to: string }> {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(s.text);
-  if (!m || !/^learned:\s*true\s*$/m.test(m[1]!)) return [];
+  if (!m || !isLearned(m[1]!)) return [];
   const f = s.text.indexOf(JSON_FENCE);
   if (f < 0) return [];
   const start = s.text.indexOf("\n", f) + 1;

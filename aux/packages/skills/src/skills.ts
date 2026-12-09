@@ -8,6 +8,9 @@
 // Order of every write: validate, scan, compute the new bytes in memory, append `skill_write` (a failed append
 // throws before any file changes), back up when more than one file in the skill changes, then write each file
 // atomically (temp + rename).
+//
+// v1.1.0 C3 (docs/78-v110-design.md 1 M5 "Format"): the version bump also finds metadata.version, `migrateFormat` moves a
+// skill's front matter into the Agent Skills form, and `specForm` makes `create` write that form.
 
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -32,6 +35,7 @@ import {
   type SkillListRow,
 } from "./loader.ts";
 import { splitFrontmatter } from "./yaml.ts";
+import { SpecFormError, toSpecForm } from "./spec.ts";
 import { scanText, type ScanResult } from "./scan.ts";
 import { readUsage, recordUse, usageFile, type UsageMap } from "./usage.ts";
 import { atomicWrite, countOccurrences, freshPath, isInside, realpathLoose, stamp, type AppendFn } from "./common.ts";
@@ -70,6 +74,11 @@ export interface SkillsOptions {
   diffRef?(diff: string): Promise<string>;
   now?(): Date;
   scan?(text: string): ScanResult;
+  /**
+   * v1.1.0 C3: `create` writes the Agent Skills form (Kheira keys under `metadata`, spec.ts toSpecForm). Off by default
+   * until every reader of the old top-level lines reads both forms (see the C3 Trail learning).
+   */
+  specForm?: boolean;
 }
 
 export interface ManageArgs {
@@ -91,14 +100,38 @@ export interface ManageResult {
   backup?: string;
 }
 
-/** Bumps the frontmatter `version` in SKILL.md text: semver patch, else the last number. Null when absent. */
+const VERSION_VALUE = `version:([ \\t]*)(["']?)([^\\r\\n"'#]*?)\\2([ \\t]*(?:#[^\\r\\n]*)?)$`;
+
+/**
+ * The `version:` line of front-matter YAML (v1.1.0 C3): the one directly under a block `metadata:` (Agent Skills form; a
+ * deeper one, such as metadata.hermes.version, is not it), else the top-level one (old form). Metadata wins, as in the reader.
+ * `index` is its offset in `yaml`.
+ */
+function versionLine(yaml: string): { m: RegExpExecArray; index: number; indent: string } | null {
+  const top = (): { m: RegExpExecArray; index: number; indent: string } | null => {
+    const m = new RegExp(`^${VERSION_VALUE}`, "m").exec(yaml);
+    return m ? { m, index: m.index, indent: "" } : null;
+  };
+  const meta = /^metadata:[ \t]*(?:#[^\r\n]*)?\r?\n/m.exec(yaml);
+  if (!meta) return top();
+  const from = meta.index + meta[0].length;
+  const rest = yaml.slice(from);
+  const stop = /^(?=[^ \t\r\n])/m.exec(rest); // the next top-level line ends the block
+  const block = stop ? rest.slice(0, stop.index) : rest;
+  const kid = /^( +)[^ \r\n#]/m.exec(block);
+  const m = kid ? new RegExp(`^ {${kid[1]!.length}}${VERSION_VALUE}`, "m").exec(block) : null;
+  return m ? { m, index: from + m.index, indent: kid![1]! } : top();
+}
+
+/** Bumps the frontmatter `version` (top-level, else metadata.version) in SKILL.md text: semver patch, else the last number. Null when absent. */
 export function bumpVersionText(text: string): { text: string; version: string } | null {
   const split = splitFrontmatter(text);
   if (!split) return null;
   const yamlStart = text.indexOf("\n") + 1;
   const yaml = split.yaml;
-  const m = /^version:([ \t]*)(["']?)([^\r\n"'#]*?)\2([ \t]*(?:#[^\r\n]*)?)$/m.exec(yaml);
-  if (!m) return null;
+  const at = versionLine(yaml);
+  if (!at) return null;
+  const m = at.m;
   const old = m[3]!.trim();
   let next: string;
   const sem = /^(\d+)\.(\d+)\.(\d+)/.exec(old);
@@ -108,8 +141,8 @@ export function bumpVersionText(text: string): { text: string; version: string }
     if (!last) return null;
     next = old.slice(0, last.index) + String(Number(last[1]) + 1) + old.slice(last.index + last[1]!.length);
   }
-  const line = `version:${m[1]}${m[2]}${next}${m[2]}${m[4]}`;
-  const newYaml = yaml.slice(0, m.index) + line + yaml.slice(m.index + m[0].length);
+  const line = `${at.indent}version:${m[1]}${m[2]}${next}${m[2]}${m[4]}`;
+  const newYaml = yaml.slice(0, at.index) + line + yaml.slice(at.index + m[0].length);
   return { text: text.slice(0, yamlStart) + newYaml + text.slice(yamlStart + yaml.length), version: next };
 }
 
@@ -363,8 +396,17 @@ export class SkillStore {
     } catch (err) {
       if (err instanceof ToolError) throw err;
     }
-    this.scan(a.content);
-    const fmVersion = bumpVersionText(a.content) ? parsed.frontmatter["version"] : undefined;
+    // v1.1.0 C3: the Agent Skills form when switched on (an inline `metadata: {...}` is written as given)
+    let content = a.content;
+    if (this.opts.specForm) {
+      try {
+        content = toSpecForm(a.content).text;
+      } catch (err) {
+        if (!(err instanceof SpecFormError)) throw err;
+      }
+    }
+    this.scan(content);
+    const fmVersion = bumpVersionText(content) ? parsed.frontmatter["version"] : undefined;
     let version: string;
     let counter: Record<string, number> | undefined;
     if (fmVersion !== undefined && fmVersion !== null) version = String(fmVersion).trim();
@@ -373,7 +415,7 @@ export class SkillStore {
       counter[a.name] = (counter[a.name] ?? 0) + 1;
       version = String(counter[a.name]);
     }
-    const r = await this.commit({ name: a.name }, "create", smallDiff("", a.content), version, [{ abs: path.join(dir, SKILL_FILE), data: a.content }], { counter, counterDir: target });
+    const r = await this.commit({ name: a.name }, "create", smallDiff("", content), version, [{ abs: path.join(dir, SKILL_FILE), data: content }], { counter, counterDir: target });
     return { text: `created skill ${a.name} (version ${version})`, skill: a.name, op: "create", version, path: dir, ...r };
   }
 
@@ -418,6 +460,30 @@ export class SkillStore {
     }
     const r = await this.commit(s, "patch", smallDiff(before, after), v.version, changes, { counter: v.counter, counterDir: this.rootOf(s), backupOf: changes.length > 1 ? s : undefined });
     return { text: `patched ${a.name}/${rel} (version ${v.version})${r.backup ? `; backup at ${r.backup}` : ""}\n${smallDiff(before, after)}`, skill: s.name, op: "patch", version: v.version, path: s.path, ...r };
+  }
+
+  /**
+   * v1.1.0 C3 front-matter migration of one skill (docs/78-v110-design.md 1 M5 "Migration"): the Kheira keys at the top of
+   * SKILL.md move under `metadata` (spec.ts toSpecForm). One `skill_write` event (op patch, the version unchanged), then a
+   * backup of the skill folder, then the atomic write. The body, so the R141 "Test run:" status and the learned skill's
+   * content_sha, stays byte-identical. Null (no event, no write) when the skill is already in the new form. Run only by the
+   * background job when the skill is not in use (card C18), never inside a turn. Throws E_BAD_REQUEST when the front matter
+   * cannot be moved safely (the file is left as it is).
+   */
+  async migrateFormat(name: string): Promise<(ManageResult & { moved: string[] }) | null> {
+    const s = await this.find(name, true);
+    const skillPath = path.join(s.path, SKILL_FILE);
+    const before = await fsp.readFile(skillPath, "utf8");
+    let out: { text: string; moved: string[] };
+    try {
+      out = toSpecForm(before);
+    } catch (err) {
+      throw new ToolError("E_BAD_REQUEST", `skill ${name}: ${(err as Error).message}`);
+    }
+    if (out.text === before) return null;
+    const version = s.version ?? "0";
+    const r = await this.commit(s, "patch", smallDiff(before, out.text), version, [{ abs: skillPath, data: out.text }], { backupOf: s });
+    return { text: `moved ${out.moved.join(", ")} under metadata in ${name}/SKILL.md (version ${version})${r.backup ? `; backup at ${r.backup}` : ""}`, skill: s.name, op: "patch", version, path: s.path, moved: out.moved, ...r };
   }
 
   private async writeFile(a: ManageArgs): Promise<ManageResult> {

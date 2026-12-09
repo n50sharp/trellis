@@ -5,10 +5,18 @@
 //
 // Loading never writes: the user's files stay byte-identical. A skill without a frontmatter `version` gets its
 // version from the counter file `<skills dir>/.versions.json`, which only the skill tools write.
+//
+// v1.1.0 C3 (docs/78-v110-design.md 1 M5 "Format"): Kheira's own keys (learned, pinned, version, ...) may sit at the top
+// (old form) or under `metadata` (Agent Skills form). parseSkillText reads both through spec.ts liftMetadata, metadata
+// winning, so `frontmatter["learned"]` etc. mean the same for every caller and every Hermes skill loads unchanged.
 
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { parseYaml, splitFrontmatter, type YamlValue } from "./yaml.ts";
+import { liftMetadata } from "./spec.ts";
+
+// The Agent Skills format API (v1.1.0 C3), exported from here because index.ts re-exports this file.
+export { DESCRIPTION_MAX, KHEIRA_KEYS, NAME_MAX, SPEC_KEYS, SpecFormError, liftMetadata, specOk, toSpecForm, validateSkill, type SkillProblem } from "./spec.ts";
 
 export interface Skill {
   name: string;
@@ -21,7 +29,7 @@ export interface Skill {
   path: string;
   /** Files under the skill directory, relative, `/`-separated, sorted (SKILL.md included). */
   files: string[];
-  /** The whole frontmatter, unknown keys kept. */
+  /** The whole frontmatter, unknown keys kept; Kheira keys under `metadata` also set at the top (metadata wins; spec.ts liftMetadata). */
   frontmatter: { [k: string]: YamlValue };
   /** True when the skill comes from the node's shared skills folder (set by SkillStore; listed first in the index). */
   shared?: boolean;
@@ -72,13 +80,13 @@ export const SKILL_SUBDIRS = ["scripts", "references", "templates", "assets", "o
 /** Category directories (Hermes `skills/<category>/<name>/`) are followed this many levels deep. */
 const MAX_DEPTH = 2;
 
-/** The parsed SKILL.md: frontmatter object and body. Throws with a reason when invalid. */
+/** The parsed SKILL.md: frontmatter object (old and metadata form read alike, liftMetadata) and body. Throws with a reason when invalid. */
 export function parseSkillText(text: string): { frontmatter: { [k: string]: YamlValue }; head: string; body: string; name: string; description: string } {
   const split = splitFrontmatter(text);
   if (!split) throw new Error("SKILL.md has no YAML frontmatter (--- ... ---)");
   let fm: { [k: string]: YamlValue };
   try {
-    fm = parseYaml(split.yaml);
+    fm = liftMetadata(parseYaml(split.yaml));
   } catch (err) {
     throw new Error(`frontmatter: ${(err as Error).message}`);
   }

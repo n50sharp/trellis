@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { SKILLS_GUIDANCE, loadSkills, parseSkillText, skillIndex, skillsListRows } from "./loader.ts";
+import { SKILLS_GUIDANCE, loadSkills, offeredToAgents, parseSkillText, skillIndex, skillsListRows } from "./loader.ts";
 import { splitFrontmatter } from "./yaml.ts";
-import { FIXTURES, homeWithFixtures, rmrf, snapshotTree, tempHome } from "./testutil.ts";
+import { FIXTURES, TESTDATA, homeWithFixtures, rmrf, snapshotTree, tempHome } from "./testutil.ts";
 
 test("the two Hermes fixtures load unchanged, with their metadata", async () => {
   const home = homeWithFixtures();
@@ -157,6 +157,58 @@ test("R75-3: write_file may write ops/ (a learned op lands in the app-driver ski
     assert.deepEqual(loadAppOps(dir, own).ops.map((o) => o.name), ["search-items"]);
     // a folder that is not on the list is still refused
     assert.equal((await call({ action: "write_file", name: "app-driver-shop-example-test", file_path: "other/x.json", content: "{}" })).isError, true);
+  } finally {
+    rmrf(home);
+  }
+});
+
+// v1.1.0 C3 (docs/78-v110-design.md 1 M5 "Format"): the reader takes both the old top-level Kheira keys and metadata.* (metadata wins).
+test("an old top-level learned: true skill and a new metadata.learned skill both count as learned", async () => {
+  const home = tempHome();
+  try {
+    const dir = path.join(home, "skills");
+    fs.cpSync(path.join(TESTDATA, "format"), dir, { recursive: true });
+    const before = snapshotTree(dir);
+    const { skills, invalid } = await loadSkills(dir);
+    assert.deepEqual(invalid, []);
+    assert.deepEqual(snapshotTree(dir), before, "loading wrote nothing");
+    const old = skills.find((s) => s.name === "old-learned")!;
+    const neu = skills.find((s) => s.name === "new-learned")!;
+    for (const s of [old, neu]) {
+      assert.equal(s.frontmatter["learned"], true, `${s.name} is learned`);
+      assert.equal(s.learnedStatus, "working", `${s.name} test status read`);
+      assert.equal(offeredToAgents(s), true);
+      assert.equal(s.frontmatter["app_kind"], "web");
+      assert.deepEqual(s.frontmatter["app_origins"], ["http://maps.test:8080"]);
+    }
+    assert.equal(old.version, "0.1.3");
+    assert.equal(neu.version, "0.1.0", "metadata.version is the skill version");
+    assert.deepEqual(neu.frontmatter["read_ops"], ["list_layers", "zoom"]);
+    assert.equal(neu.frontmatter["spoken_name"], "show rain");
+    assert.deepEqual((neu.frontmatter["metadata"] as any).read_ops, ["list_layers", "zoom"], "metadata itself is kept as written");
+
+    // an untested new-form learned skill is not offered (R141), exactly like the old form
+    const untested = parseSkillText("---\nname: n\ndescription: d\nmetadata:\n  learned: true\n---\n\nbody\n");
+    assert.equal(untested.frontmatter["learned"], true);
+    assert.equal(offeredToAgents({ frontmatter: untested.frontmatter, learnedStatus: "untested" }), false);
+    assert.equal(skillIndex([{ name: "n", description: "d", frontmatter: untested.frontmatter, learnedStatus: "untested" }]), "");
+  } finally {
+    rmrf(home);
+  }
+});
+
+test("metadata wins over the same top-level key; pinned and version read from metadata", async () => {
+  const p = parseSkillText("---\nname: w\ndescription: d\nversion: 1.0.0\npinned: false\nmetadata:\n  version: 2.0.0\n  pinned: true\n  hermes:\n    version: 9.9.9\n---\nb\n");
+  assert.equal(p.frontmatter["version"], "2.0.0");
+  assert.equal(p.frontmatter["pinned"], true);
+  const home = tempHome();
+  try {
+    const sk = path.join(home, "skills", "w");
+    fs.mkdirSync(sk, { recursive: true });
+    fs.writeFileSync(path.join(sk, "SKILL.md"), "---\nname: w\ndescription: d\nversion: 1.0.0\nmetadata:\n  version: 2.0.0\n  pinned: true\n---\nb\n");
+    const [s] = (await loadSkills(path.join(home, "skills"))).skills;
+    assert.equal(s!.version, "2.0.0");
+    assert.equal(s!.pinned, true);
   } finally {
     rmrf(home);
   }
