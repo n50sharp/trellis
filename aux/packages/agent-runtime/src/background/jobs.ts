@@ -22,13 +22,15 @@ import { busTools, type BusCaller } from "../bus-tools.ts";
 import { makeLaneChat, makeLaneSummarize, type LaneChatFn } from "../lane.ts";
 import { ownerSignalUpdate } from "../outcome.ts";
 import type { ResolvedProfile } from "../profile.ts";
-import { REVIEW_TOOL_NAMES, reviewReason, runReview, type ReviewTool, type TurnDigest } from "../review.ts";
+import { DO_NOT_CAPTURE, REVIEW_TOOL_NAMES, reviewReason, runReview, type ReviewTool, type TurnDigest } from "../review.ts";
 import type { TurnOutcomePayload } from "../../../aux-sdk/src/types.ts";
 import type { CatalogModel } from "../types.ts";
 import type { UsageEventPayload } from "../usage.ts";
 import { capsulesOf, runHandoverJob } from "./handover_job.ts";
 import { MIGRATE_PROFILE_RUNNERS } from "./jobs/migrate_profile.ts";
 import { HEALTH_ROLLBACK_RUNNERS, runHealthRollbackJob } from "./jobs/health_rollback.ts";
+import { SKILL_HEALTH_RUNNERS } from "./jobs/skill_health.ts";
+import { FAILURE_NOTES_RUNNERS, FAILURE_NOTES_UNDO_RE, undoFailureNotes } from "./jobs/failure_notes.ts";
 
 /** A job as bg.next hands it out (aux-node background.ts BgHandedJob). */
 export interface BgJob {
@@ -130,10 +132,8 @@ async function readTurn(env: JobEnv, ctx: JobCtx, agent: string, turnId: string)
 
 // --- review ---
 
-/** Hermes background_review.py _DO_NOT_CAPTURE_BLOCK, in plain words. */
-export const DO_NOT_SAVE =
-  "Do not save: failures that come from the machine's setup (a missing program, a missing key, a path that moved: the owner can fix those), " +
-  "claims that a tool does not work, errors that went away within the turn, one-off tasks, or steps that never worked.";
+/** Hermes background_review.py _DO_NOT_CAPTURE_BLOCK, in plain words (one copy, in review.ts; C15 added the skill-failure line). */
+export const DO_NOT_SAVE = DO_NOT_CAPTURE;
 
 /** The line a repeated review gets: what its earlier tries already saved (design 6.3 "Resume later"). */
 export function alreadySavedLine(earlier: readonly string[]): string {
@@ -332,6 +332,9 @@ export const runOwnerChangeJob: JobRunner = async (env, ctx) => {
   if (!agent || !ref) return { status: "skipped", changes: [], error: "no agent or nothing asked" };
   const rb = /^skill:(\S+) rollback$/.exec(ref);
   if (rb) return runHealthRollbackJob(env, { ...ctx, job: { ...ctx.job, ref: rb[1]! } });
+  // v1.1.0 C15: "undo background change failure_notes:<run>" puts the closed failure notes back (failure_notes.ts)
+  const un = FAILURE_NOTES_UNDO_RE.exec(ref);
+  if (un) return undoFailureNotes(env, ctx, un[1]!);
   const until = Date.now() + OWNER_CHANGE_WAIT_MS;
   for (;;) {
     if (ctx.signal.aborted) return { status: "failed", changes: [], error: "stopped" };
@@ -362,4 +365,7 @@ export const JOB_RUNNERS: Readonly<Record<string, JobRunner>> = Object.freeze({
   ...HEALTH_ROLLBACK_RUNNERS,
   // v1.1.0 C9: a risky change the owner asked for in chat (memory_manage / skill_health queue it)
   owner_change: runOwnerChangeJob,
+  // v1.1.0 C15: the skill health review (one skill, or the daily health_sweep pass) and the duplicate failure-note clean-up
+  ...SKILL_HEALTH_RUNNERS,
+  ...FAILURE_NOTES_RUNNERS,
 });

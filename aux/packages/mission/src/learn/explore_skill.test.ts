@@ -19,6 +19,8 @@ import {
   continuedLine,
   defaultMethod,
   exploreSkillId,
+  failedTimes,
+  foldAttempt,
   itemKey,
   journalKey,
   learnTimeout,
@@ -30,6 +32,7 @@ import {
   rollbackExplore,
   saveRun,
   startFresh,
+  type Attempt,
   type ExploreSkillPort,
   type ItemTrail,
   type LoadedExplore,
@@ -359,3 +362,51 @@ void fs;
 void os;
 void path;
 void reviewMethod;
+
+// ---- v1.1.0 C15 (docs/78-v110-design.md 5.4 point 5): identical failed attempts fold into one with a count ----
+
+test("C15: three identical explore failures (why differs only by a number) fold into one attempt with n = 3 and the item is given up", () => {
+  let j = { v: 1 as const, app: "x", runs: 0, updated_at: "", items: {} } as Parameters<typeof recordRun>[0];
+  const whys = ["no reaction after 3 presses", "no reaction after 5 presses", "no reaction after 7 presses"];
+  whys.forEach((why, i) => {
+    j = recordRun(j, [{ name: "Zoom", kind: "feature", way: "click", outcome: "failed", why, presses: 3, available: ["click"] }], { nowIso: `2026-12-0${i + 1}T10:00:00Z` });
+  });
+  const it = j.items[journalKey("feature", "Zoom")]!;
+  assert.equal(it.ways.length, 1, "one attempt, not three");
+  assert.equal(it.ways[0]!.n, 3);
+  assert.equal(it.ways[0]!.at, "2026-12-03T10:00:00Z", "the newest time");
+  assert.equal(it.ways[0]!.run, 3, "the newest run");
+  assert.equal(it.ways[0]!.why, "no reaction after 7 presses");
+  assert.equal(failedTimes(it.ways, "click"), 3);
+  assert.equal(it.gave_up, true, "GAVE_UP_AFTER counts n");
+});
+
+test("C15: two failures with different whys stay two attempts", () => {
+  let j = { v: 1 as const, app: "x", runs: 0, updated_at: "", items: {} } as Parameters<typeof recordRun>[0];
+  for (const why of ["no reaction after 3 presses", "the page showed an error dialog"]) {
+    j = recordRun(j, [{ name: "Zoom", kind: "feature", way: "click", outcome: "failed", why, presses: 3, available: ["click"] }], { nowIso: "2026-12-06T10:00:00Z" });
+  }
+  const it = j.items[journalKey("feature", "Zoom")]!;
+  assert.equal(it.ways.length, 2);
+  assert.deepEqual(it.ways.map((a) => a.n), [undefined, undefined]);
+});
+
+test("C15: foldAttempt folds only identical failed attempts of the same way; covered and test_failed ones are added", () => {
+  const base = { at: "t1", run: 1 } as const;
+  const ways: Attempt[] = [];
+  foldAttempt(ways, { way: "click", outcome: "failed", why: "gone after 3 tries", ...base });
+  foldAttempt(ways, { way: "click", outcome: "failed", why: "gone after 9 tries", at: "t2", run: 2 });
+  assert.equal(ways.length, 1);
+  assert.deepEqual([ways[0]!.n, ways[0]!.at, ways[0]!.run], [2, "t2", 2]);
+  foldAttempt(ways, { way: "read", outcome: "failed", why: "gone after 9 tries", at: "t3", run: 3 });
+  assert.equal(ways.length, 2, "another way is another attempt");
+  foldAttempt(ways, { way: "click", outcome: "failed", why: "gone after 1 tries", at: "t4", run: 4, test_failed: true });
+  assert.equal(ways.length, 3, "a test_failed attempt is never folded");
+  foldAttempt(ways, { way: "click", outcome: "covered", at: "t5", run: 5 });
+  assert.equal(ways.length, 4);
+  // the folded one moves to the end and carries the sum of counts
+  foldAttempt(ways, { way: "read", outcome: "failed", why: "gone after 2 tries", at: "t6", run: 6, n: 2 });
+  assert.equal(ways.length, 4);
+  assert.deepEqual([ways[3]!.way, ways[3]!.n], ["read", 3]);
+  assert.equal(failedTimes(ways, "click"), 3, "n=2 plus the test_failed one");
+});

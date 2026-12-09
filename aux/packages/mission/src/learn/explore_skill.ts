@@ -23,6 +23,7 @@
 // frontmatter only), so a copy on another machine reads the same.
 
 import { createHash } from "node:crypto";
+import { normaliseErrorText } from "../../../aux-sdk/src/fingerprint.ts";
 import { exploreReviewReason } from "../../../agent-runtime/src/review.ts";
 import { slug } from "./skillfile.ts";
 import type { SeedList } from "./seed.ts";
@@ -70,7 +71,32 @@ export interface Attempt {
   presses?: number;
   /** It was saved as a skill but the skill's own test run failed: this attempt does not stop the same way being tried again. */
   test_failed?: boolean;
+  /** v1.1.0 C15: how many identical failed attempts (same way, same why after normalising) this one stands for (absent = 1). */
+  n?: number;
 }
+
+/** The why of a failed attempt as foldAttempt compares it (aux-sdk normaliseErrorText: numbers, ids, quoted values -> #). */
+export const sameWhy = (why: string | undefined): string => normaliseErrorText(why ?? "");
+
+/**
+ * v1.1.0 C15 (docs/78-v110-design.md 5.4 point 5): adds an attempt; an identical failed attempt already kept (same way, same
+ * why after normalising) is folded into it: its count n goes up and it takes the newest time, run, build and text (so the
+ * "app changed" and "7 days" checks read the newest try) and moves to the end. ATTEMPTS_KEPT then holds 10 different failures.
+ */
+export function foldAttempt(ways: Attempt[], a: Attempt): void {
+  if (a.outcome === "failed" && !a.test_failed) {
+    const i = ways.findIndex((x) => x.outcome === "failed" && !x.test_failed && x.way === a.way && sameWhy(x.why) === sameWhy(a.why));
+    if (i >= 0) {
+      const [old] = ways.splice(i, 1);
+      ways.push({ ...a, n: (old!.n ?? 1) + (a.n ?? 1) });
+      return;
+    }
+  }
+  ways.push(a);
+}
+
+/** Failed attempts of a way, counting folded ones (n). */
+export const failedTimes = (ways: readonly Attempt[], w: Way): number => ways.filter((a) => a.way === w && a.outcome === "failed").reduce((k, a) => k + (a.n ?? 1), 0);
 
 export interface JournalItem {
   name: string;
@@ -351,9 +377,9 @@ export function recordRun(j: Journal, trail: readonly ItemTrail[], ctx: { nowIso
     else if (t.outcome !== "covered") delete cur.skill;
     if (t.why) cur.why = t.why;
     else delete cur.why;
-    for (const e of t.earlier ?? []) cur.ways.push({ way: e.way, outcome: "failed", why: e.why, at: ctx.nowIso, run, ...(ctx.build ? { build: ctx.build } : {}), ...(t.text !== undefined ? { text: t.text } : {}), presses: 0 });
+    for (const e of t.earlier ?? []) foldAttempt(cur.ways, { way: e.way, outcome: "failed", why: e.why, at: ctx.nowIso, run, ...(ctx.build ? { build: ctx.build } : {}), ...(t.text !== undefined ? { text: t.text } : {}), presses: 0 });
     if (t.way) {
-      cur.ways.push({ way: t.way, outcome: t.outcome, ...(t.why ? { why: t.why } : {}), at: ctx.nowIso, run, ...(ctx.build ? { build: ctx.build } : {}), ...(t.text !== undefined ? { text: t.text } : {}), presses: t.presses });
+      foldAttempt(cur.ways, { way: t.way, outcome: t.outcome, ...(t.why ? { why: t.why } : {}), at: ctx.nowIso, run, ...(ctx.build ? { build: ctx.build } : {}), ...(t.text !== undefined ? { text: t.text } : {}), presses: t.presses });
       if (cur.ways.length > ATTEMPTS_KEPT) cur.ways.splice(0, cur.ways.length - ATTEMPTS_KEPT);
     }
     if (t.outcome === "covered") {
@@ -376,7 +402,7 @@ export function recordRun(j: Journal, trail: readonly ItemTrail[], ctx: { nowIso
 function giveUp(i: JournalItem): boolean {
   const avail = i.avail ?? [];
   if (avail.length === 0) return false;
-  return avail.every((w) => i.ways.filter((a) => a.way === w && a.outcome === "failed").length >= GAVE_UP_AFTER);
+  return avail.every((w) => failedTimes(i.ways, w) >= GAVE_UP_AFTER);
 }
 
 export interface TestRunLike {

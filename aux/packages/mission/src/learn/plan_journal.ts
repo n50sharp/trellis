@@ -126,7 +126,12 @@ export function parsePlanJournal(text: string | undefined, app: string, nowIso: 
   if (!text) return emptyPlanJournal(app, nowIso);
   try {
     const v = JSON.parse(text) as Partial<PlanJournal>;
-    if (v && v.v === 1 && Array.isArray(v.lessons)) return { ...emptyPlanJournal(app, nowIso), ...v, app: typeof v.app === "string" && v.app ? v.app : app } as PlanJournal;
+    if (v && v.v === 1 && Array.isArray(v.lessons)) {
+      const j = { ...emptyPlanJournal(app, nowIso), ...v, app: typeof v.app === "string" && v.app ? v.app : app } as PlanJournal;
+      // C15: a journal written before keeps its copies until it is read again
+      if (Array.isArray(j.dropped)) j.dropped = keepOnePerLesson(j.dropped);
+      return j;
+    }
   } catch {
     // a journal that cannot be read starts again
   }
@@ -169,7 +174,16 @@ function wordsLesson(j: PlanJournal, t: StepTry, missing: string[], shown: strin
 
 function drop(j: PlanJournal, l: PlanLesson, at: string, why: string): void {
   j.lessons = j.lessons.filter((x) => x !== l);
-  j.dropped = [{ id: l.id, text: `${lessonText(l)} (dropped: ${why})`, at }, ...j.dropped].slice(0, DROPPED_KEPT);
+  j.dropped = keepOnePerLesson([{ id: l.id, text: `${lessonText(l)} (dropped: ${why})`, at }, ...j.dropped]).slice(0, DROPPED_KEPT);
+}
+
+/**
+ * v1.1.0 C15 (docs/78-v110-design.md 5.4 point 5): the dropped list keeps one entry per lesson id, the newest (the list is
+ * newest first), so a way that is learned and dropped again does not fill the list with copies.
+ */
+export function keepOnePerLesson<T extends { id: string }>(dropped: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return dropped.filter((d) => (seen.has(d.id) ? false : (seen.add(d.id), true)));
 }
 
 function wayFailed(j: PlanJournal, goal: string, way: PlanWay, why: string, at: string): string[] {

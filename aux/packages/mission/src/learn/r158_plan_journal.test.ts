@@ -13,6 +13,8 @@ import { test, type TestContext } from "node:test";
 import {
   CLEAR_PLANNER_CONFIRM,
   emptyPlanJournal,
+  keepOnePerLesson,
+  parsePlanJournal,
   PlanJournalStore,
   recordTry,
   stepTriesFromResults,
@@ -420,4 +422,52 @@ test("R158: GET / delete / accept / clear the planner's lessons over HTTP (real 
   const gone = await none("GET", LESSONS);
   assert.equal(gone.status, 404);
   assert.equal(gone.body.error.code, "E_NOT_FOUND");
+});
+
+// ---- v1.1.0 C15 (docs/78-v110-design.md 5.4 point 5): the dropped list holds one entry per lesson ----
+
+test("C15: a way learned, dropped, learned and dropped again leaves one dropped entry for that lesson (the newest)", () => {
+  const refused = (mission_id: string) =>
+    stepTry({ mission_id, step: 1, outcome: "refused", ...RUN1_STEP1, way: { ...SHOW_CMD, inputs: { ...SHOW_CMD.inputs } }, used: "agent", tried: ["direct", "agent"], evidence: "the map stayed on the world view" });
+  const j = emptyPlanJournal(APP, NOW);
+  recordTry(j, run1Step1("m-1"));
+  const id = waysOf(j).find((l) => l.way.kind === "command")!.id;
+  recordTry(j, refused("m-2"));
+  recordTry(j, refused("m-3"));
+  assert.equal(j.dropped.length, 1, "dropped once");
+  assert.equal(j.dropped[0]!.id, id);
+  // learned again (same goal, same way: the same lesson id), then dropped again
+  recordTry(j, run1Step1("m-4"));
+  assert.equal(waysOf(j).find((l) => l.way.kind === "command")?.id, id, "the same lesson id comes back");
+  recordTry(j, refused("m-5"));
+  recordTry(j, refused("m-6"));
+  assert.equal(waysOf(j).find((l) => l.way.kind === "command"), undefined, "dropped again");
+  assert.equal(j.dropped.filter((d) => d.id === id).length, 1, "one dropped entry per lesson id");
+  assert.equal(j.dropped.length, 1);
+  assert.match(j.dropped[0]!.text, /\(dropped: it failed 2 times in a row after it was learned\)$/);
+});
+
+test("C15: keepOnePerLesson keeps the first (newest) entry of each id", () => {
+  const out = keepOnePerLesson([{ id: "a", at: "2" }, { id: "a", at: "1" }, { id: "b" }] as Array<{ id: string; at?: string }>);
+  assert.deepEqual(out, [{ id: "a", at: "2" }, { id: "b" }]);
+  assert.deepEqual(keepOnePerLesson([]), []);
+});
+
+test("C15: parsePlanJournal returns one dropped entry per lesson id from a journal written with copies", () => {
+  const raw = JSON.stringify({
+    v: 1,
+    app: APP,
+    updated_at: NOW,
+    entries: [],
+    lessons: [],
+    seen: [],
+    dropped: [
+      { id: "a", text: "newest copy", at: "3" },
+      { id: "b", text: "other", at: "2" },
+      { id: "a", text: "older copy", at: "1" },
+    ],
+  });
+  const j = parsePlanJournal(raw, APP, NOW);
+  assert.deepEqual(j.dropped.map((d) => d.id), ["a", "b"]);
+  assert.equal(j.dropped[0]!.text, "newest copy");
 });

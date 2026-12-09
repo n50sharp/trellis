@@ -71,6 +71,18 @@ export function exploreReviewReason(d: ExploreRunDigest): string | null {
   return `${d.tried} item${d.tried === 1 ? "" : "s"} tried`;
 }
 
+/** v1.1.0 C15 (design 5.4 point 5, at the source): skill failures belong to the skill health watch, not to memory. */
+export const SKILL_FAILURES_LINE = "Skill failures are recorded by the skill health watch; do not save them as memories.";
+
+/**
+ * Hermes agent/background_review.py _DO_NOT_CAPTURE_BLOCK (MIT), in plain words: what a review never saves. The background
+ * review job (background/jobs.ts runReviewJob) adds it after the review prompt.
+ */
+export const DO_NOT_CAPTURE =
+  "Do not save: failures that come from the machine's setup (a missing program, a missing key, a path that moved: the owner can fix those), " +
+  "claims that a tool does not work, errors that went away within the turn, one-off tasks, or steps that never worked. " +
+  SKILL_FAILURES_LINE;
+
 const SYSTEM = [
   "You review one finished turn of an assistant so it gets better over time. You are not talking to the owner.",
   "Use the tools to save only what is durable and useful later; do nothing when nothing qualifies (just reply 'nothing to save').",
