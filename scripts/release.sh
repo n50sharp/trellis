@@ -294,6 +294,11 @@ if [[ "${NO_DEB}" == "0" ]]; then
   done
 fi
 
+# V1: scan staged release tree (including aux-*.tar) for owner paths, tailnet hosts, chat ids, keys before SHA256SUMS;
+# --allow-dirty does not skip this gate.
+command -v python3 >/dev/null || die "python3 is required for the release leak scan"
+python3 -I "${ROOT}/scripts/scan_release.py" "${OUT}" || die "release leak scan failed"
+
 (
   cd "${OUT}"
   find . -type f ! -name SHA256SUMS ! -name SHA256SUMS.sig.json -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS

@@ -1,0 +1,3 @@
+# Allowlist for scripts/scan_release.py
+# Format: <path-glob> <pattern-id> # <reason>
+# Every non-comment line MUST include a reason after '#'. Blanket skips (* or all) are rejected.
