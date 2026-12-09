@@ -5,7 +5,11 @@
 // never blocks the turn result, and a profile `[learning] review = false` turns it off. Writes go through the same
 // tools as a normal turn, so each one is ledgered first (memory_write, skill_write, notes); the model calls are
 // `usage` events with lane "curation". No allow-list and no approval gate: everything is recorded, nothing asked.
+// v1.1.0 C5 (docs/78-v110-design.md 1 M5 "Life cycle hooks"): every tool call of the review runs with the write origin
+// `review` (skills/src/provenance.ts, Hermes tools/skill_provenance.py BACKGROUND_REVIEW), so a skill it creates is
+// recorded `created_by: review`, one of the two kinds the curator may put away when unused.
 import type { AssistantMessage, Message, Tool, ToolCall } from "@earendil-works/pi-ai";
+import { withWriteOrigin } from "../../skills/src/provenance.ts";
 import type { LaneChatFn } from "./lane.ts";
 
 /** Default: this many tool calls make a turn worth a review. */
@@ -148,7 +152,7 @@ export async function runReview(o: {
           isError = true;
         } else {
           try {
-            ({ text, isError } = await tool.run(args, o.signal));
+            ({ text, isError } = await withWriteOrigin("review", () => tool.run(args, o.signal)));
           } catch (e) {
             text = e instanceof Error ? e.message : String(e);
             isError = true;

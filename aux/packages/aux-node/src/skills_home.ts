@@ -6,12 +6,15 @@
 //  - sharedSkillsDir / installStarterSkills: one skills folder per node (<state>/skills), starter skills copied
 //    into it once; D77: a shipped text that changed replaces the machine's copy unless the owner edited that copy.
 // Prototype rule (Cheng): no new allow-lists or approval gates; terminal still asks per command as before.
+// v1.1.0 C5 (docs/78-v110-design.md 1 M5 "Life cycle hooks"): installStarterSkills records `created_by: starter` in the
+// shared folder's usage sidecar (skills/src/usage.ts), so the curator never puts a starter skill away.
 
 import { atomicWriteFileSync } from "@trellis/aux-sdk";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { emptyRecord, updateUsageSync, usageFile } from "../../skills/src/usage.ts";
 
 /**
  * Default toolsets. Names are the registry toolset names: "planning" is the todo tool, "interaction" is clarify,
@@ -189,6 +192,7 @@ export function installStarterSkills(sharedDir: string, source: string | null = 
   const done = readMarker(markerFile);
   const before = JSON.stringify([...done.entries()].sort());
   const written: string[] = [];
+  const firstCopy = new Set<string>();
   for (const name of entries) {
     const shippedText = readSkillText(path.join(source, name, "SKILL.md"));
     if (shippedText === undefined) continue;
@@ -208,6 +212,7 @@ export function installStarterSkills(sharedDir: string, source: string | null = 
       fs.cpSync(path.join(source, name), dest, { recursive: true, errorOnExist: true, force: false });
       done.set(name, shipped);
       written.push(name);
+      firstCopy.add(name);
       continue;
     }
     if (have === undefined) continue; // the owner deleted it: it stays gone
@@ -228,7 +233,26 @@ export function installStarterSkills(sharedDir: string, source: string | null = 
   if (written.length || !fs.existsSync(markerFile) || JSON.stringify([...done.entries()].sort()) !== before) {
     const skills: Record<string, string> = {};
     for (const k of [...done.keys()].sort()) skills[k] = done.get(k) ?? "";
-    fs.writeFileSync(markerFile, JSON.stringify({ version: 2, skills }, null, 2) + "\n");
+    atomicWriteFileSync(markerFile, JSON.stringify({ version: 2, skills }, null, 2) + "\n"); // R162
+  }
+  // C5: a first copy is a new starter skill; a starter copy already here without a creation record gets one (best effort)
+  const starter = [...done.keys()].filter((n) => done.get(n) !== "" && fs.existsSync(path.join(sharedDir, n, "SKILL.md")));
+  if (starter.length) {
+    try {
+      const now = new Date();
+      updateUsageSync(usageFile(sharedDir), (u) => {
+        let dirty = false;
+        for (const n of starter) {
+          if (firstCopy.has(n)) u[n] = { ...emptyRecord(now), created_by: "starter", state_at: now.toISOString() };
+          else if (!u[n]?.created_by) u[n] = { ...(u[n] ?? emptyRecord(now)), created_by: "starter" };
+          else continue;
+          dirty = true;
+        }
+        return dirty;
+      });
+    } catch {
+      // the usage record is best effort: the curator's migration also finds starter skills by the marker
+    }
   }
   return written;
 }

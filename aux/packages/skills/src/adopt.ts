@@ -6,6 +6,7 @@
 //   tools/skills_hub_install.py hub_install_lock: one install at a time per skills folder.
 //   tools/skills_sync.py _replace_skill_dir / _recover_orphan_backup: keep a backup of the folder being replaced, put
 //     it back when a write fails, and restore one a crash left behind before looking at what is installed.
+// v1.1.0 C5: a create records `created_by: fleet` in the usage sidecar (Hermes tools/skill_usage.py record_installed).
 
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -21,6 +22,7 @@ import {
   type Skill,
 } from "./loader.ts";
 import { atomicWrite, type AppendFn } from "./common.ts";
+import { recordCreated, usageFile } from "./usage.ts";
 import { candidateHash, type CoreGatePort, type GateCandidate, type GateResult, runT1Gate } from "./gate.ts";
 
 export interface FleetSkillFile {
@@ -459,6 +461,9 @@ export function createSkillAdopter(deps: SkillAdopterDeps): SkillAdopterHandler 
           JSON.stringify(versions, Object.keys(versions).sort(cmp), 2) + "\n"
         );
       }
+
+      // v1.1.0 C5: a skill new to this folder is recorded as made by the fleet (never archived by the curator)
+      if (op === "create") await recordCreated(usageFile(skillsDir), name, "fleet", deps.now?.() ?? new Date()).catch(() => {});
 
       adopted.push(name);
     }

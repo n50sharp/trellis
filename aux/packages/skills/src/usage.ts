@@ -1,16 +1,44 @@
 // B2 (card t_e2ac88e6) item 2: skill usage tracking. A small json beside each skills folder
-// (`<skills dir>.usage.json`, so `<state>/skills.usage.json` for the shared folder): per skill the number of
-// skill_view / `/skill-name` uses and the last-used time. Best effort: a failed write never breaks a turn.
+// (`<skills dir>.usage.json`, so `<state>/skills.usage.json` for the shared folder). Best effort: a failed write never breaks a turn.
+// v1.1.0 C5 (docs/78-v110-design.md 1 M5 "Life cycle data", 2 C5): each record grows to the Hermes record shape, ported from
+// Hermes Agent (MIT) tools/skill_usage.py `_empty_record` / `bump_use` / `bump_patch` / `record_created` / `set_state`:
+// use_count, view_count, patch_count, last_used_at, created_at, created_by, state (active|stale|archived), state_at, pinned,
+// plus first_seen_at (Hermes: when the curator first anchored the skill's clock). The B2 names (count, last_used, patches,
+// last_patched, agent_created) are still written next to them, so skills.ts skills_list, aux-node wire_learn and an older
+// node that reads this file keep working.
+import fs from "node:fs";
 import fsp from "node:fs/promises";
+import { atomicWriteFileSync } from "@trellis/tools";
 import { atomicWrite } from "./common.ts";
 
+/** Who made a skill (design 1 M5). Only `agent` and `review` are ever archived by the curator. */
+export type CreatedBy = "owner" | "agent" | "review" | "learn" | "fleet" | "starter" | "unknown";
+export const CREATED_BY: readonly CreatedBy[] = ["owner", "agent", "review", "learn", "fleet", "starter", "unknown"];
+export type SkillState = "active" | "stale" | "archived";
+export const SKILL_STATES: readonly SkillState[] = ["active", "stale", "archived"];
+
 export interface SkillUse {
+  /** Hermes use_count: skill_view of SKILL.md or a `/skill-name` message. */
+  use_count: number;
+  view_count: number;
+  patch_count: number;
+  /** Null: never used. */
+  last_used_at: string | null;
+  last_patched_at?: string;
+  created_at?: string;
+  /** Absent on a record written before C5, until the curator's migration fills it. */
+  created_by?: CreatedBy;
+  state: SkillState;
+  state_at?: string;
+  pinned: boolean;
+  /** When the curator first saw the skill without a creation record: the archive clock starts here, never earlier. */
+  first_seen_at?: string;
+  /** B2 names, same values as use_count / last_used_at (absent while never used) / patch_count / last_patched_at. */
   count: number;
-  last_used: string;
-  /** D110a (Hermes tools/skill_usage.py patch_count / last_patched_at): how often the agent patched it, and when last. */
+  last_used?: string;
   patches?: number;
   last_patched?: string;
-  /** D110a (Hermes is_agent_created): the agent wrote it (an exploring method), not the owner. */
+  /** D110a (Hermes is_agent_created): the agent keeps it itself (an exploring method). */
   agent_created?: boolean;
 }
 export type UsageMap = Record<string, SkillUse>;
@@ -20,58 +48,164 @@ export function usageFile(root: string): string {
   return `${root.replace(/[\\/]+$/, "")}.usage.json`;
 }
 
+const nonNeg = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+
+/** Hermes `_empty_record`. */
+export function emptyRecord(now: Date): SkillUse {
+  return { ...untracked(), created_at: now.toISOString() };
+}
+
+/** A record for a skill first seen through a use or a patch: no created_at (a use is not a creation; the migration fills it). */
+function untracked(): SkillUse {
+  return { use_count: 0, view_count: 0, patch_count: 0, last_used_at: null, state: "active", pinned: false, count: 0 };
+}
+
+/** One record of the file, old (B2) or new shape, as a full SkillUse; null when it is not a record. */
+export function normalizeRecord(e: unknown): SkillUse | null {
+  if (!e || typeof e !== "object" || Array.isArray(e)) return null;
+  const o = e as Record<string, unknown>;
+  const hasNew = typeof o.use_count === "number" || typeof o.created_by === "string" || typeof o.state === "string";
+  const hasOld = typeof o.count === "number" && Number.isFinite(o.count) && typeof o.last_used === "string";
+  if (!hasNew && !hasOld) return null;
+  const use = typeof o.use_count === "number" ? nonNeg(o.use_count) : nonNeg(o.count);
+  const lastUsed = str(o.last_used_at) ?? str(o.last_used) ?? null;
+  const patches = typeof o.patch_count === "number" ? nonNeg(o.patch_count) : nonNeg(o.patches);
+  const lastPatched = str(o.last_patched_at) ?? str(o.last_patched);
+  const state = SKILL_STATES.includes(o.state as SkillState) ? (o.state as SkillState) : "active";
+  const createdBy = CREATED_BY.includes(o.created_by as CreatedBy) ? (o.created_by as CreatedBy) : undefined;
+  const r: SkillUse = {
+    use_count: use,
+    view_count: nonNeg(o.view_count),
+    patch_count: patches,
+    last_used_at: lastUsed,
+    state,
+    pinned: o.pinned === true,
+    count: use,
+  };
+  if (lastPatched) r.last_patched_at = lastPatched;
+  if (str(o.created_at)) r.created_at = o.created_at as string;
+  if (createdBy) r.created_by = createdBy;
+  if (str(o.state_at)) r.state_at = o.state_at as string;
+  if (str(o.first_seen_at)) r.first_seen_at = o.first_seen_at as string;
+  if (lastUsed) r.last_used = lastUsed;
+  if (patches > 0 || typeof o.patches === "number") r.patches = patches;
+  if (lastPatched) r.last_patched = lastPatched;
+  if (o.agent_created === true) r.agent_created = true;
+  return r;
+}
+
+/** Keeps the B2 names equal to the Hermes ones before a write. */
+function syncOldNames(r: SkillUse): SkillUse {
+  r.count = r.use_count;
+  if (r.last_used_at) r.last_used = r.last_used_at;
+  else delete r.last_used;
+  if (r.patch_count > 0) r.patches = r.patch_count;
+  if (r.last_patched_at) r.last_patched = r.last_patched_at;
+  return r;
+}
+
+function parseMap(text: string): UsageMap {
+  const out: UsageMap = {};
+  const v = JSON.parse(text) as unknown;
+  if (v && typeof v === "object" && !Array.isArray(v)) {
+    for (const [k, e] of Object.entries(v as Record<string, unknown>)) {
+      const r = normalizeRecord(e);
+      if (r) out[k] = r;
+    }
+  }
+  return out;
+}
+
 export async function readUsage(file: string): Promise<UsageMap> {
   try {
-    const v = JSON.parse(await fsp.readFile(file, "utf8")) as unknown;
-    const out: UsageMap = {};
-    if (v && typeof v === "object" && !Array.isArray(v)) {
-      for (const [k, e] of Object.entries(v as Record<string, unknown>)) {
-        const o = e as { count?: unknown; last_used?: unknown; patches?: unknown; last_patched?: unknown; agent_created?: unknown } | null;
-        if (o && typeof o.count === "number" && Number.isFinite(o.count) && typeof o.last_used === "string") {
-          out[k] = {
-            count: o.count,
-            last_used: o.last_used,
-            ...(typeof o.patches === "number" && Number.isFinite(o.patches) ? { patches: o.patches } : {}),
-            ...(typeof o.last_patched === "string" ? { last_patched: o.last_patched } : {}),
-            ...(o.agent_created === true ? { agent_created: true } : {}),
-          };
-        }
-      }
-    }
-    return out;
+    return parseMap(await fsp.readFile(file, "utf8"));
   } catch {
     return {};
   }
 }
 
+function serialize(u: UsageMap): string {
+  for (const r of Object.values(u)) syncOldNames(r);
+  return JSON.stringify(u, null, 2) + "\n";
+}
+
 // One writer at a time per file inside this process (concurrent views must not lose counts).
 const chains = new Map<string, Promise<unknown>>();
 
-export function recordUse(file: string, name: string, now: Date, by = 1): Promise<void> {
+/** Read, change, write the whole file, one writer at a time per file. `fn` returns false to skip the write. */
+export function updateUsage(file: string, fn: (u: UsageMap) => boolean | void): Promise<void> {
   const prev = chains.get(file) ?? Promise.resolve();
   const next = prev
     .catch(() => {})
     .then(async () => {
       const u = await readUsage(file);
-      const cur = u[name];
-      u[name] = { ...cur, count: (cur?.count ?? 0) + by, last_used: now.toISOString() };
-      await atomicWrite(file, JSON.stringify(u, null, 2) + "\n");
+      if (fn(u) === false) return;
+      await atomicWrite(file, serialize(u));
     });
   chains.set(file, next);
   return next;
 }
 
-/** D110a: counts one patch of a skill the agent keeps itself (an exploring method) and marks it agent-created. The use count and time are untouched. */
+/** The same for a synchronous caller (aux-node installStarterSkills). R162: aux-sdk atomic write with its retry. */
+export function updateUsageSync(file: string, fn: (u: UsageMap) => boolean | void): void {
+  let u: UsageMap = {};
+  try {
+    u = parseMap(fs.readFileSync(file, "utf8"));
+  } catch {
+    // no file yet
+  }
+  if (fn(u) === false) return;
+  atomicWriteFileSync(file, serialize(u));
+}
+
+/** Resolves when every write queued in this process so far has landed (tests, shutdown). */
+export async function usageSettled(): Promise<void> {
+  await Promise.all([...chains.values()].map((p) => p.catch(() => {})));
+}
+
+/** Hermes bump_use: `by` uses at `now` (by 0 only touches the time). A use brings a stale skill back to active at once. */
+export function recordUse(file: string, name: string, now: Date, by = 1): Promise<void> {
+  return updateUsage(file, (u) => {
+    const r = u[name] ?? untracked();
+    r.use_count += by;
+    r.last_used_at = now.toISOString();
+    if (r.state === "stale" && by > 0) {
+      r.state = "active";
+      r.state_at = now.toISOString();
+    }
+    u[name] = r;
+  });
+}
+
+/** Hermes bump_patch; D110a: also marks it agent-kept (an exploring method). The use count and time are untouched. */
 export function recordPatch(file: string, name: string, now: Date): Promise<void> {
-  const prev = chains.get(file) ?? Promise.resolve();
-  const next = prev
-    .catch(() => {})
-    .then(async () => {
-      const u = await readUsage(file);
-      const cur = u[name];
-      u[name] = { count: cur?.count ?? 0, last_used: cur?.last_used ?? now.toISOString(), ...cur, patches: (cur?.patches ?? 0) + 1, last_patched: now.toISOString(), agent_created: true };
-      await atomicWrite(file, JSON.stringify(u, null, 2) + "\n");
-    });
-  chains.set(file, next);
-  return next;
+  return updateUsage(file, (u) => {
+    const r = u[name] ?? untracked();
+    r.patch_count += 1;
+    r.last_patched_at = now.toISOString();
+    r.agent_created = true;
+    u[name] = r;
+  });
+}
+
+/** Hermes record_created: a create is a new skill, so the record starts over with who made it. */
+export function recordCreated(file: string, name: string, by: CreatedBy, now: Date): Promise<void> {
+  return updateUsage(file, (u) => {
+    u[name] = { ...emptyRecord(now), created_by: by, state_at: now.toISOString() };
+  });
+}
+
+/** Hermes set_state; `state_at` is when it changed. No write when the state is already that. */
+export function setState(file: string, name: string, state: SkillState, now: Date, extra: Partial<SkillUse> = {}): Promise<void> {
+  return updateUsage(file, (u) => {
+    const r = u[name] ?? emptyRecord(now);
+    if (r.state === state && Object.keys(extra).length === 0) return false;
+    if (r.state !== state) {
+      r.state = state;
+      r.state_at = now.toISOString();
+    }
+    Object.assign(r, extra);
+    u[name] = r;
+  });
 }
