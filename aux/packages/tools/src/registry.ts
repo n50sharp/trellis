@@ -39,6 +39,11 @@ export interface ToolCore {
   approveExec?(req: { command: string; workspace: string; tool: string; signal?: AbortSignal }): Promise<{ approved: boolean; message?: string }>;
   /** Appends ledger events as this agent (core `ledger.append`); mission_finding uses it. */
   ledgerAppend?(events: Array<{ kind: string; payload: unknown; session_id?: string; turn_id?: string }>): Promise<Array<{ event_id?: string }>>;
+  /**
+   * v1.1.0 C9: one request to this node's aux-node over the agent bus (the agent runtime's bus peer). memory_manage
+   * (memory.manage) and skill_health (skill.health) use it; without it they answer E_UNAVAILABLE. Set by agent-runtime loop.ts toolCtx.core (only memory.manage and skill.health pass, TOOL_BUS_METHODS).
+   */
+  busRequest?(method: string, params: Record<string, unknown>): Promise<unknown>;
 }
 
 /** The mission task a turn works on, set by the node for a mission task turn (never by the model). */

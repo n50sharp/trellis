@@ -22,6 +22,7 @@ import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } 
 import { sendStaticFile } from "../../mission/src/web/static_send.ts";
 import { parseTomlSubset } from "./config.ts";
 import { nodeLearnHttp } from "./wire_learn.ts";
+import { nodeMemoryHttp } from "../../mission/src/memory/memory_http.ts";
 import { createTailnetIdentity } from "./tailnet.ts";
 import { createVoiceServer } from "../../mission/src/voice/server.ts";
 
@@ -152,6 +153,8 @@ export interface MinionPagesOptions extends MinionUiDeps {
   stopAll?: () => number;
   /** D41: the learn-by-watching routes (/mission/api/learn/*) of this node; default: the node's own (wire_learn.ts nodeLearnHttp). */
   learn?: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> } | null;
+  /** v1.1.0 C9: the Memory routes (/mission/api/memory/*) of this node; default: the node's own (memory_http.ts nodeMemoryHttp). */
+  memory?: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> } | null;
   /** Browser extension routes (/mission/api/browser/*) and its WebSocket session (card t_67ea0d28). */
   browserExt?: import("../../mission/src/browserext/index.ts").BrowserExtHttp;
   /** R99b / R101b: open a web address in this machine's real browser via BrowserExtService.openTab (defaults to nodeBrowserExt()?.openTab). */
@@ -487,6 +490,12 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     if (pathname === "/mission/api/learn" || pathname.startsWith("/mission/api/learn/")) {
       const learn = opts.learn === undefined ? nodeLearnHttp() : opts.learn;
       if (learn && (await learn.handle(req, res))) return;
+    }
+    // v1.1.0 C9: the Memory page's GET rows of THIS machine (the same routes as the overlord's; no POST route exists: owner edits
+    // go through the agent in chat). Host and Origin were checked above, like for every route here.
+    if (pathname === "/mission/api/memory" || pathname.startsWith("/mission/api/memory/")) {
+      const memory = opts.memory === undefined ? nodeMemoryHttp() : opts.memory;
+      if (memory && (await memory.handle(req, res))) return;
     }
     // D41/D42: the owner's Stop on this machine closes every approval request still open in the chat and ends every action that waits
     // on one (AgentControl.stopAll: a pane action ends with approval_stopped, a terminal OK watcher hears a Deny). `stopAll` is

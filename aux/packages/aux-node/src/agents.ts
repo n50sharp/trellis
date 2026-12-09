@@ -124,7 +124,13 @@ export interface AgentManagerOptions {
   busExtensions?: { handlers: Record<string, (agent: string, params: unknown) => Promise<unknown>> };
 }
 
-/** Agent bus methods served by node services through AgentManagerOptions.busExtensions. */
+/**
+ * Agent bus methods served by node services through AgentManagerOptions.busExtensions.
+ * v1.1.0 C9: memory.forget, memory.edit, memory.manage (chat tool memory_manage), skill.health (chat tool skill_health) and
+ * memory.owner_change (the background agent's owner_change job) are memory-service methods: they are served on every agent's
+ * peer by registerMemoryBusHandlers (memory.ts MEMORY_BUS_METHODS), next to memory.recall / memory.remember, and must NOT be
+ * listed here too (this list is registered after them, so a second entry would answer E_UNAVAILABLE instead).
+ */
 export const BUS_EXTENSION_METHODS = [
   "change.propose",
   "exec_approval.notice",

@@ -515,7 +515,19 @@ export interface ListQuery {
   include_closed?: boolean;
   limit?: number;
   now?: number;
+  /** C9 (design 1 M1 "Where it comes from"): add each item's agent, close reason and the head of its first source event. */
+  include_source?: boolean;
 }
+
+/** C9: the head of an item's first source event (the owner's message or a tool result), from node.db's indexed events. */
+export interface ItemSource {
+  event_id: string;
+  kind?: string;
+  ts?: string;
+  head: string;
+}
+
+export const SOURCE_HEAD_CHARS = 160;
 
 export interface ListedItem {
   item_id: string;
@@ -529,6 +541,35 @@ export interface ListedItem {
   supersedes?: string;
   source_event_ids: string[];
   provider: string;
+  /** include_source only: */
+  agent_id?: string;
+  close_reason?: string;
+  source?: ItemSource;
+}
+
+/** C9: the head of the first source event that node.db still indexes (chunks of source 'event'; ledger_events for kind/ts). */
+export function sourceHeadOf(db: NodeDb, eventIds: readonly string[]): ItemSource | undefined {
+  const chunk = db.stmt("SELECT text, kind, ts FROM chunks WHERE source = 'event' AND source_id = ? ORDER BY part ASC LIMIT 1");
+  const ev = db.stmt("SELECT kind, ts FROM ledger_events WHERE event_id = ?");
+  for (const id of eventIds) {
+    const c = chunk.get(id) as { text: string; kind: string | null; ts: string | null } | undefined;
+    const e = ev.get(id) as { kind: string; ts: string } | undefined;
+    if (!c && !e) continue;
+    const text = (c?.text ?? "").replace(/\s+/g, " ").trim();
+    const head = text.length > SOURCE_HEAD_CHARS ? `${text.slice(0, SOURCE_HEAD_CHARS - 1)}…` : text;
+    const kind = e?.kind ?? c?.kind ?? undefined;
+    const ts = e?.ts ?? c?.ts ?? undefined;
+    return { event_id: id, head, ...(kind ? { kind } : {}), ...(ts ? { ts } : {}) };
+  }
+  return undefined;
+}
+
+function withSource(db: NodeDb, m: ItemMeta & { close_reason?: string | null }, out: ListedItem): ListedItem {
+  if (m.agent_id !== null) out.agent_id = m.agent_id;
+  if (typeof m.close_reason === "string" && m.close_reason) out.close_reason = m.close_reason;
+  const src = sourceHeadOf(db, out.source_event_ids);
+  if (src) out.source = src;
+  return out;
 }
 
 function toListed(m: ItemMeta): ListedItem {
@@ -560,7 +601,10 @@ export async function listItems(db: NodeDb, q: ListQuery): Promise<ListedItem[]>
     if (q.scope !== undefined) rq.scopes = [q.scope];
     if (q.include_closed !== undefined) rq.include_closed = q.include_closed;
     const hits = await recall(db, rq);
-    return hits.map((h) => toListed(itemStmt.get(h.ref) as unknown as ItemMeta));
+    return hits.map((h) => {
+      const m = itemStmt.get(h.ref) as unknown as ItemMeta;
+      return q.include_source === true ? withSource(db, m, toListed(m)) : toListed(m);
+    });
   }
   const parts = ["(agent_id = ? OR sensitivity <> 'secret')"];
   const params: (string | bigint)[] = [agent];
@@ -575,7 +619,7 @@ export async function listItems(db: NodeDb, q: ListQuery): Promise<ListedItem[]>
   const rows = db
     .stmt(`SELECT * FROM memory_items WHERE ${parts.join(" AND ")} ORDER BY valid_from DESC, item_id ASC LIMIT ?`)
     .all(...params, BigInt(limit)) as unknown as ItemMeta[];
-  return rows.map(toListed);
+  return q.include_source === true ? rows.map((m) => withSource(db, m, toListed(m))) : rows.map(toListed);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

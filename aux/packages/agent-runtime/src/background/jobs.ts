@@ -10,6 +10,8 @@
 // - background/handover_job.ts runHandoverJob (the body of loop.ts handleHandover) for handover.
 // - Hermes agent/background_review.py _DO_NOT_CAPTURE_BLOCK (MIT): what not to save, shortened to plain words.
 // - Hermes agent/curator.py is_paused (a pause switch: here the file `.curator-paused` in the skills folder).
+// - v1.1.0 C9 owner_change: the C14 runHealthRollbackJob shape (in-use answer from aux-node, a soft fail to retry later);
+//   aux-node memory.ts ownerChange does the in-use re-check and the write (design 6.4).
 import fs from "node:fs";
 import path from "node:path";
 import type { LedgerEvent } from "@trellis/aux-sdk";
@@ -26,6 +28,7 @@ import type { CatalogModel } from "../types.ts";
 import type { UsageEventPayload } from "../usage.ts";
 import { capsulesOf, runHandoverJob } from "./handover_job.ts";
 import { MIGRATE_PROFILE_RUNNERS } from "./jobs/migrate_profile.ts";
+import { HEALTH_ROLLBACK_RUNNERS, runHealthRollbackJob } from "./jobs/health_rollback.ts";
 
 /** A job as bg.next hands it out (aux-node background.ts BgHandedJob). */
 export interface BgJob {
@@ -303,6 +306,49 @@ export const runMigrateSkillFormatJob: JobRunner = async (env, ctx) => {
   return { status: "done", changes };
 };
 
+// --- owner_change (v1.1.0 C9, design 6.4 / 6.5: a risky change the owner asked for in chat) ---
+
+/** What aux-node answers for memory.owner_change (aux-node memory.ts MemoryService.ownerChange). */
+export interface OwnerChangeAnswer {
+  status: "applied" | "waiting" | "needs_attention" | "skipped";
+  line?: string;
+}
+
+export const OWNER_CHANGE_METHOD = "memory.owner_change";
+/** How long one try waits for the skill to be free before it gives the slot back (asked again every OWNER_CHANGE_POLL_MS). */
+export const OWNER_CHANGE_WAIT_MS = 30_000;
+export const OWNER_CHANGE_POLL_MS = 1_000;
+
+/**
+ * Runs a queued owner change (bg_job {kind: owner_change, for_agent, ref}). ref: "skill:<name> restore|retire|repair|relearn|
+ * rollback" or "undo <job_id>". aux-node checks "in use" right before it writes (design 6.4); a skill in use is asked again
+ * every second for up to 30 s, then the job fails softly and the queue tries it at the next idle time (C14's pattern).
+ * A rollback is the C14 health_rollback job (learn.health_rollback). Nothing here reaches the chat: the change is listed under
+ * "Changes made in the background".
+ */
+export const runOwnerChangeJob: JobRunner = async (env, ctx) => {
+  const agent = ctx.job.for_agent;
+  const ref = ctx.job.ref.trim();
+  if (!agent || !ref) return { status: "skipped", changes: [], error: "no agent or nothing asked" };
+  const rb = /^skill:(\S+) rollback$/.exec(ref);
+  if (rb) return runHealthRollbackJob(env, { ...ctx, job: { ...ctx.job, ref: rb[1]! } });
+  const until = Date.now() + OWNER_CHANGE_WAIT_MS;
+  for (;;) {
+    if (ctx.signal.aborted) return { status: "failed", changes: [], error: "stopped" };
+    const r = await env.bus.request<OwnerChangeAnswer>(OWNER_CHANGE_METHOD, { agent, ref, job_id: ctx.job.job_id });
+    ctx.touch();
+    const line = (r?.line ?? ref).slice(0, 200);
+    if (r?.status === "applied" || r?.status === "needs_attention") return { status: "done", changes: [line] };
+    if (r?.status === "skipped") return { status: "skipped", changes: [], error: line };
+    if (r?.status !== "waiting") return { status: "failed", changes: [], error: "aux-node gave no answer for the owner change" };
+    if (Date.now() + OWNER_CHANGE_POLL_MS > until) return { status: "failed", changes: [], error: `${line}: tried again later` };
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, OWNER_CHANGE_POLL_MS);
+      ctx.signal.addEventListener("abort", () => (clearTimeout(t), resolve()), { once: true });
+    });
+  }
+};
+
 export const JOB_RUNNERS: Readonly<Record<string, JobRunner>> = Object.freeze({
   review: runReviewJob,
   outcome_signal: runOutcomeSignalJob,
@@ -312,4 +358,8 @@ export const JOB_RUNNERS: Readonly<Record<string, JobRunner>> = Object.freeze({
   migrate_skill_format: runMigrateSkillFormatJob,
   // v1.1.0 C8: the one-time merge of the agents' USER.md copies (aux-node queues it at install)
   ...MIGRATE_PROFILE_RUNNERS,
+  // v1.1.0 C14: the rollback of a skill that worked and then failed (inert until listed here)
+  ...HEALTH_ROLLBACK_RUNNERS,
+  // v1.1.0 C9: a risky change the owner asked for in chat (memory_manage / skill_health queue it)
+  owner_change: runOwnerChangeJob,
 });

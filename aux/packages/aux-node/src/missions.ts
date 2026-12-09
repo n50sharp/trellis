@@ -68,6 +68,7 @@ import { createRollout } from "../../mission/src/changes/rollout.ts";
 import { ledgerFirstSender, socketFleetCore, type FleetCorePort } from "./fleet.ts";
 import { PlanJournalStore, stepTriesFromResults, stepTryFrom } from "../../mission/src/learn/plan_journal.ts";
 import { handlePlannerHttp } from "../../mission/src/learn/plan_journal_http.ts";
+import { nodeMemoryHttp } from "../../mission/src/memory/memory_http.ts";
 import { isCleanupStep } from "../../mission/src/plan/cleanup.ts";
 
 /** One ledger event as ledger.read returns it (the fields the projections read). */
@@ -1891,6 +1892,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     cleanup,
     async http(req, res) {
       if (await handlePlannerHttp(plannerJournal, req, res)) return true; // R158: the planner's lessons, seen and edited by the owner
+      if (await nodeMemoryHttp().handle(req, res)) return true; // v1.1.0 C9: the Memory page's GET rows (read-only; owner edits go through chat)
       if (await ops.http(req, res)) return true;
       if (await unwireTail.http(req, res)) return true;
       if (await unwireVoice.http(req, res)) return true;

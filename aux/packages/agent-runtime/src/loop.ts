@@ -295,6 +295,13 @@ interface SessionEntry {
 /** R181: how long a turn may take to wind down after its wall time cap before it is ended anyway (default of wallGraceMs). */
 export const WALL_GRACE_MS = 30_000;
 
+/**
+ * v1.1.0 C9: the node bus methods a tool may call through ToolCore.busRequest (memory_manage -> memory.manage,
+ * skill_health -> skill.health; aux-node agents.ts MEMORY_BUS_METHODS answers them). Any other method is refused here,
+ * so a tool cannot reach the rest of the bus (turn.*, exec_approval.*, owner.profile) by this door.
+ */
+export const TOOL_BUS_METHODS: ReadonlySet<string> = new Set(["memory.manage", "skill.health"]);
+
 /** Arguments as one string with sorted keys, so {a,b} and {b,a} compare equal. */
 function stableArgs(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stableArgs).join(",")}]`;
@@ -1008,6 +1015,14 @@ export class AgentRuntime {
         // R111: the `cleanup` tool lists and clears leftovers through the node's bus handlers (cleanup.list / cleanup.clean); a node without them answers E_UNAVAILABLE.
         cleanupList: () => busCall(this.bus, "cleanup.list", {}, 30_000),
         cleanupClean: (r) => busCall(this.bus, "cleanup.clean", { ids: r.ids, ...(r.approved ? { approved: true } : {}), ...(r.named ? { named: r.named } : {}) }, 120_000),
+        // v1.1.0 C9: memory_manage / skill_health reach this node's aux-node memory service over the same bus peer
+        // (memory.manage / skill.health); only TOOL_BUS_METHODS pass. A node without them answers E_NOT_FOUND, the tool says so.
+        busRequest: (method, params) => {
+          if (!TOOL_BUS_METHODS.has(method)) {
+            return Promise.reject(Object.assign(new Error(`a tool may not call bus method ${method}`), { code: "E_FORBIDDEN" }));
+          }
+          return busCall(this.bus, method, params, 20_000);
+        },
         // core blob.put (agent permission G): finding evidence and cut tool results.
         blobPut: (data, o) =>
           paneCoreFrom(this.core).call("blob.put", {

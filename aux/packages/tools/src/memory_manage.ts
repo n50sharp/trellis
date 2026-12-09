@@ -1,0 +1,81 @@
+// v1.1.0 C9 (docs/78-v110-design.md 6.5 "Agent tools", 6.1 M1 row): memory_manage, the chat agent's way to change what it
+// remembers when the owner asks ("forget item 3f2a", "change item 3f2a to ...", "restore skill x", "undo background change 7").
+// Toolset `memory`. One bus request (memory.manage) to this node's aux-node memory service (aux-node/src/memory.ts manage):
+//   list            the refs and texts (items, notes, skills)
+//   forget / edit   an item: one supersede write in the turn; a note entry: one notes op, found by its fingerprint
+//   restore / undo  an item comes back as a new item; a skill restore or retire, and the undo of a background change, are
+//                   queued for the background agent and done when the skill is not in use (the answer says so)
+// Refs only from `list` or the Memory page: no free-text match, so a guess cannot change the wrong thing.
+// Source: the Hermes Agent v1.0 (MIT) agent/learning_mutations.py edit_node / delete_node node-id dispatch, as a tool.
+
+import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
+
+export const MEMORY_MANAGE_ACTIONS = ["list", "forget", "edit", "restore", "undo"] as const;
+export type MemoryManageAction = (typeof MEMORY_MANAGE_ACTIONS)[number];
+
+export interface MemoryManageArgs {
+  action: MemoryManageAction;
+  ref?: string;
+  text?: string;
+  query?: string;
+}
+
+const REF_RE = /^(item|note|skill|change):\S+$/;
+
+/** The bus caller of a tool context (ToolCore.busRequest), or a ToolError the model can act on. */
+export function busOf(ctx: ToolContext, tool: string): (method: string, params: Record<string, unknown>) => Promise<unknown> {
+  const req = ctx.core?.busRequest;
+  if (!req) throw new ToolError("E_UNAVAILABLE", `${tool} needs this machine's memory service, which this agent cannot reach`);
+  return (method, params) => req.call(ctx.core, method, params);
+}
+
+/** A bus error as a short ToolError (code kept, message as aux-node wrote it). */
+export function busError(e: unknown, method: string): ToolError {
+  const any = e as { code?: unknown; data?: { code?: unknown }; message?: unknown } | undefined;
+  const code = typeof any?.code === "string" ? any.code : typeof any?.data?.code === "string" ? any.data.code : "";
+  const msg = typeof any?.message === "string" ? any.message : String(e);
+  return new ToolError(/^E_[A-Z_]+$/.test(code) ? code : "E_UNAVAILABLE", msg || `${method} failed`);
+}
+
+export const memoryManage: ToolSpec<MemoryManageArgs> = {
+  name: "memory_manage",
+  description:
+    "Change what you remember when the owner asks. action list shows every memory item, note and skill with its ref (item:..., note:..., skill:...). " +
+    "forget or edit (with text) takes a ref from list or from the Memory page the owner reads; restore brings a forgotten item or an archived skill back; " +
+    "undo takes a change:... ref from the page's Changes made in the background. Never guess a ref: list first. " +
+    "A skill restore or retire waits until the skill is not in use; tell the owner what the answer says.",
+  schema: obj({
+    action: oneOf(MEMORY_MANAGE_ACTIONS, { description: "list, forget, edit, restore or undo" }),
+    ref: opt(str({ description: "item:<id>, note:<agent>:<file>:<index>:<fp>, skill:<name> or change:<id>, exactly as listed" })),
+    text: opt(str({ description: "edit only: the new text, self-contained" })),
+    query: opt(str({ description: "list only: words to look for" })),
+  }),
+  toolset: "memory",
+  // offered like `cleanup` (R111): without the node's bus (ToolCore.busRequest) a call answers E_UNAVAILABLE in plain words
+  available: () => true,
+  timeoutMs: 20_000,
+  maxResultBytes: 24_000,
+  parallelSafe: false,
+  replay: "unsafe",
+  async run(a, ctx) {
+    if (a.action !== "list") {
+      if (!a.ref || !REF_RE.test(a.ref.trim())) throw new ToolError("E_BAD_REQUEST", `${a.action} needs a ref from the list (item:..., note:..., skill:..., change:...); run action list first`);
+      if (a.action === "edit" && !a.text?.trim()) throw new ToolError("E_BAD_REQUEST", "edit needs text: the new wording");
+    }
+    const bus = busOf(ctx, "memory_manage");
+    const params: Record<string, unknown> = { action: a.action, session_id: ctx.sessionId };
+    if (a.ref !== undefined) params.ref = a.ref.trim();
+    if (a.text !== undefined) params.text = a.text;
+    if (a.query !== undefined) params.query = a.query;
+    let r: { text?: string } & Record<string, unknown>;
+    try {
+      r = ((await bus("memory.manage", params)) ?? {}) as typeof r;
+    } catch (e) {
+      throw busError(e, "memory.manage");
+    }
+    return { text: typeof r.text === "string" && r.text ? r.text : "done", details: r };
+  },
+};
+
+export const memoryManageTools: ToolSpec[] = [memoryManage];

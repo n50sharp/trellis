@@ -11,6 +11,10 @@
 //   bus methods (core lets an agent read only its own events; the background agent never opens another agent's home).
 //   Each takes `agent`; only the background agent may name another agent; every record is appended with agent_id = that
 //   agent and payload.by = "background".
+// - docs/78-v110-design.md 1 M1 and 6.5 (v1.1.0 C9): memory.forget / memory.edit (one supersede event, reusing
+//   memory/src/remember.ts closeItem / remember), memory.manage (the chat tool memory_manage: refs from the list or the page
+//   only), skill.health (the chat tool skill_health), memory.owner_change (the background agent applies a queued owner change
+//   when the skill is not in use, design 6.4) and readView (the Memory page's GET rows, mission/src/memory/memory_http.ts).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +23,7 @@ import { CoreError } from "@trellis/aux-sdk";
 import type { CoreClient, JsonRpcPeer, LedgerEvent } from "@trellis/aux-sdk";
 import {
   BuiltinProvider,
+  closeItem,
   selectEmbedder,
   historyExpand,
   historyGrep,
@@ -30,7 +35,9 @@ import {
   remember,
 } from "@trellis/memory";
 import type { AppendFn, NodeDb, ReadFn, Scope, ScanFn, Sensitivity, SyncResult } from "@trellis/memory";
-import { Notes, scanText, type NotesArgs } from "@trellis/skills";
+import { Notes, scanText, SkillStore, type NotesArgs } from "@trellis/skills";
+import { changeRef, itemRef, locateNote, noteRef, notesEntries, parseRef, skillRef, type MemoryRef, type NotesFileName } from "../../mission/src/memory/refs.ts";
+import { nodeMemoryView, setNodeMemoryView, type MemoryListQuery, type MemoryReadView, type MemoryRow } from "../../mission/src/memory/memory_http.ts";
 import { registerProjection, type SchedulerProjection, type SyncResult as SchedulerSyncResult } from "../../scheduler/src/index.ts";
 
 import { nodeBackground } from "./background.ts";
@@ -273,6 +280,7 @@ export class MemoryService {
   #kickPending = false;
   #kickAgain = false;
   #inFlight: Promise<unknown> = Promise.resolve();
+  #view: MemoryReadView | null = null;
 
   private constructor(db: NodeDb, opts: MemoryServiceOptions) {
     this.db = db;
@@ -351,6 +359,8 @@ export class MemoryService {
       await db.close().catch(() => {});
       throw err;
     }
+    // C9: this node's Memory page reads through this service (mission/src/memory/memory_http.ts nodeMemoryHttp)
+    setNodeMemoryView(svc.readView());
     return svc;
   }
 
@@ -741,6 +751,357 @@ export class MemoryService {
     return { in_use: nodeBackground().gate.inUse(`skill:${skill}`) };
   }
 
+  // ---- v1.1.0 C9: owner edits through the agent in chat (design 1 M1 Hooks, 6.5) ----
+
+  #home(agent: string): Promise<string> {
+    return Promise.resolve((this.#opts.agentHome ?? defaultAgentHome)(agent));
+  }
+
+  #item(itemId: string): { item_id: string; agent_id: string | null; text: string; valid_to: string | null; source_event_ids: string; sensitivity: string; scope: string } | undefined {
+    return this.db.stmt("SELECT item_id, agent_id, text, valid_to, source_event_ids, sensitivity, scope FROM memory_items WHERE item_id = ?").get(itemId) as never;
+  }
+
+  /** bus memory.forget {agent?, item_id, reason?, session_id?}: closes the item (one memory_write close event; the ledger keeps its source). */
+  async forget(caller: string, params: unknown): Promise<{ item_id: string; event_id: string }> {
+    const m = "memory.forget";
+    const p = obj(params, m);
+    const { agent, by } = actingFor(caller, p, m);
+    const itemId = reqStr(p, "item_id", m);
+    const reason = optStr(p, "reason", m) ?? "forgotten by the owner";
+    const sessionId = optStr(p, "session_id", m);
+    try {
+      const r = await closeItem(this.db, itemId, reason.slice(0, 300), sessionId !== undefined ? { agent_id: agent, session_id: sessionId } : { agent_id: agent }, {
+        append: stampBy(this.#opts.append, by),
+        ...(this.#opts.now !== undefined ? { now: this.#opts.now } : {}),
+      });
+      this.kick();
+      return { item_id: itemId, event_id: r.event_id };
+    } catch (err) {
+      throw wireError(err);
+    }
+  }
+
+  /**
+   * bus memory.edit {agent?, item_id, text, session_id?, source_event_ids?}: `remember` the new text with supersedes = the old
+   * item, which closes it (one supersede write). The new item keeps the old item's sources (and any new ones given).
+   */
+  async edit(caller: string, params: unknown): Promise<{ item_id: string; event_id: string; closed?: string }> {
+    const m = "memory.edit";
+    const p = obj(params, m);
+    const { agent } = actingFor(caller, p, m);
+    const itemId = reqStr(p, "item_id", m);
+    const text = reqStr(p, "text", m);
+    const old = this.#item(itemId);
+    if (!old || (old.agent_id !== null && old.agent_id !== agent && old.sensitivity === "secret")) throw new CoreError({ code: "E_NOT_FOUND", message: `${m}: item ${itemId} not found` });
+    if (old.valid_to !== null && old.valid_to <= new Date(this.#now()).toISOString()) throw new CoreError({ code: "E_CONFLICT", message: `${m}: item ${itemId} is already closed; restore it first or remember the new text` });
+    const sources = [...new Set([...(JSON.parse(old.source_event_ids) as string[]), ...(optStrArray(p, "source_event_ids", m) ?? [])])];
+    return this.remember(caller, {
+      ...(p.agent !== undefined ? { agent: p.agent } : {}),
+      text,
+      session_id: optStr(p, "session_id", m) ?? "owner-edit",
+      source_event_ids: sources,
+      supersedes: itemId,
+      scope: old.scope,
+      sensitivity: old.sensitivity,
+    });
+  }
+
+  /** A queued owner change (design 6.5: risky ones wait until the thing is not in use). */
+  async #queue(agent: string, ref: string, what: string): Promise<{ text: string; job_id: string; queued: true }> {
+    const svc = nodeBackground().service;
+    if (!svc) throw new CoreError({ code: "E_UNAVAILABLE", message: "Background work is not running on this machine, so nothing was changed. Try again later.", retryable: true });
+    const jobId = await svc.enqueueOwnerChange({ for_agent: agent, ref });
+    this.kick();
+    return { text: `I will do it as soon as ${what} is not in use; you will see it under Changes made in the background (${changeRef(jobId)}).`, job_id: jobId, queued: true };
+  }
+
+  async #notes(agent: string, by?: string): Promise<Notes> {
+    const home = await this.#home(agent);
+    const append = stampBy(this.#opts.append, by);
+    return new Notes({
+      home,
+      append: async (events) => {
+        await append(events.map((e) => ({ kind: e.kind, agent_id: agent, session_id: null, turn_id: null, sensitivity: e.sensitivity, payload: e.payload })) as never);
+      },
+      ...(this.#opts.now !== undefined ? { now: () => new Date(this.#opts.now!()) } : {}),
+    });
+  }
+
+  async #skills(agent: string, by?: string): Promise<SkillStore> {
+    const home = await this.#home(agent);
+    const append = stampBy(this.#opts.append, by);
+    return new SkillStore({
+      home,
+      append: async (events) => {
+        await append(events.map((e) => ({ kind: e.kind, agent_id: agent, session_id: null, turn_id: null, sensitivity: e.sensitivity ?? "internal", payload: e.payload })) as never);
+      },
+    });
+  }
+
+  /** One notes op on the entry a note ref names (Hermes learning_mutations _mutate_memory: resolved again at write time). */
+  async #noteOp(agent: string, ref: Extract<MemoryRef, { kind: "note" }>, text: string | undefined): Promise<{ text: string }> {
+    if (ref.agent !== agent) throw new CoreError({ code: "E_FORBIDDEN", message: `That note belongs to ${ref.agent}; only ${ref.agent} can change it.` });
+    if (ref.file === "user") throw new CoreError({ code: "E_BAD_REQUEST", message: "Your profile (file user) is shared by every agent on this machine: change it with the notes tool, file user." });
+    const notes = await this.#notes(agent);
+    const entries = notesEntries(await notes.read(ref.file));
+    const at = locateNote(entries, ref);
+    if (at < 0) throw new CoreError({ code: "E_NOT_FOUND", message: "That note is not there any more (it was changed or removed). List the notes again for the current refs." });
+    const r = await notes.apply(text === undefined ? { action: "remove", file: ref.file, old_text: entries[at]! } : { action: "replace", file: ref.file, old_text: entries[at]!, text });
+    return { text: text === undefined ? `Removed the note: ${r.text}` : `Changed the note: ${r.text}` };
+  }
+
+  /** bus memory.manage {action: list|forget|edit|restore|undo, ref?, text?, query?, session_id?}: the chat tool memory_manage. */
+  async manage(caller: string, params: unknown): Promise<{ text: string; rows?: MemoryRow[]; [k: string]: unknown }> {
+    const m = "memory.manage";
+    const p = obj(params, m);
+    const { agent } = actingFor(caller, p, m);
+    const action = p.action;
+    if (action === "list") {
+      const q: MemoryListQuery = { agent };
+      const query = optStr(p, "query", m);
+      if (query !== undefined) q.query = query;
+      const rows = [...(await this.#itemRows(q)), ...(await this.#noteRows(q)), ...(await this.#skillRows(q))];
+      const text = rows.length ? rows.map((r) => `${r.ref}${r.state && r.state !== "open" && r.state !== "active" ? ` (${r.state})` : ""}: ${r.text.replace(/\s+/g, " ").slice(0, 160)}`).join("\n") : "(nothing remembered yet)";
+      return { text, rows };
+    }
+    if (action !== "forget" && action !== "edit" && action !== "restore" && action !== "undo") throw bad(`${m}: action must be list, forget, edit, restore or undo`);
+    const ref = parseRef(p.ref);
+    if (!ref) throw bad(`${m}: ref must be one from the list or the Memory page (item:..., note:..., skill:..., change:...)`);
+    const text = optStr(p, "text", m);
+    const sessionId = optStr(p, "session_id", m);
+    if (action === "edit" && (text === undefined || text.trim() === "")) throw bad(`${m}: edit needs the new text`);
+    switch (ref.kind) {
+      case "item": {
+        if (action === "forget") {
+          const r = await this.forget(caller, { item_id: ref.item_id, reason: optStr(p, "reason", m) ?? "forgotten by the owner", ...(sessionId ? { session_id: sessionId } : {}) });
+          return { text: `Forgotten: ${itemRef(ref.item_id)} is no longer used. The record of the chat it came from is kept.`, ...r };
+        }
+        if (action === "edit") {
+          const r = await this.edit(caller, { item_id: ref.item_id, text, ...(sessionId ? { session_id: sessionId } : {}) });
+          return { text: `Changed: ${itemRef(ref.item_id)} is now ${itemRef(r.item_id)}.`, ...r };
+        }
+        if (action === "restore" || action === "undo") {
+          const old = this.#item(ref.item_id);
+          if (!old || (old.agent_id !== null && old.agent_id !== agent)) throw new CoreError({ code: "E_NOT_FOUND", message: `${m}: item ${ref.item_id} not found` });
+          if (old.valid_to === null || old.valid_to > new Date(this.#now()).toISOString()) return { text: `${itemRef(ref.item_id)} is in use already; nothing to restore.` };
+          const r = await this.remember(caller, { text: old.text, session_id: sessionId ?? "owner-restore", source_event_ids: JSON.parse(old.source_event_ids) as string[], scope: old.scope, sensitivity: old.sensitivity });
+          return { text: `Restored as ${itemRef(r.item_id)}.`, ...r };
+        }
+        break;
+      }
+      case "note": {
+        if (action === "forget") return this.#noteOp(agent, ref, undefined);
+        if (action === "edit") return this.#noteOp(agent, ref, text);
+        throw bad(`${m}: a removed note cannot be restored from here; say the text and it is added again`);
+      }
+      case "skill": {
+        if (action === "forget") return this.#queue(agent, `${skillRef(ref.name)} retire`, ref.name);
+        if (action === "restore" || action === "undo") return this.#queue(agent, `${skillRef(ref.name)} restore`, ref.name);
+        throw bad(`${m}: a skill's text is changed with the skills tool, not here`);
+      }
+      case "change": {
+        if (action !== "undo") throw bad(`${m}: a change made in the background can only be undone`);
+        const row = this.db.stmt("SELECT job_id, ref FROM bg_jobs WHERE job_id = ?").get(ref.job_id) as { job_id: string; ref: string } | undefined;
+        if (!row) throw new CoreError({ code: "E_NOT_FOUND", message: `${m}: no background change ${ref.job_id}` });
+        return this.#queue(agent, `undo ${ref.job_id}`, row.ref.split(" ")[0]?.replace(/^skill:/, "") || "it");
+      }
+    }
+    throw bad(`${m}: ${String(action)} does not apply to that ref`);
+  }
+
+  /** The skill_health row of a skill (C12 projection), or undefined. */
+  #health(skill: string): Record<string, unknown> | undefined {
+    try {
+      return this.db.stmt("SELECT * FROM skill_health WHERE skill = ?").get(skill) as Record<string, unknown> | undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** bus skill.health {action: status|try_again|rollback|repair|relearn|retire, skill}: the chat tool skill_health. */
+  async skillHealth(caller: string, params: unknown): Promise<{ text: string; [k: string]: unknown }> {
+    const m = "skill.health";
+    const p = obj(params, m);
+    const { agent, by } = actingFor(caller, p, m);
+    const raw = reqStr(p, "skill", m);
+    const skill = raw.startsWith("skill:") ? raw.slice(6) : raw;
+    const ref = parseRef(skillRef(skill));
+    if (!ref || ref.kind !== "skill") throw bad(`${m}: skill must be a skill name from the list or the Memory page`);
+    const action = p.action;
+    const h = this.#health(skill);
+    if (action === "status") {
+      if (!h) return { text: `${skill}: no runs recorded yet.`, skill };
+      const held = typeof h.held_since === "string" && h.held_since !== "";
+      const parts = [`${skill}: ${String(h.state)}`, `${Number(h.good_runs ?? 0)} of ${Number(h.runs ?? 0)} runs worked`];
+      if (h.last_run_at) parts.push(`last run ${String(h.last_run_at)}`);
+      if (held) parts.push(`on hold since ${String(h.held_since)} (it failed the same way twice); say "try again" to lift the hold`);
+      if (Number(h.retired ?? 0) === 1) parts.push("retired");
+      if (h.cause) parts.push(`cause: ${String(h.cause)}`);
+      return { text: parts.join(", "), skill, health: h };
+    }
+    if (action === "try_again") {
+      if (!h || !(typeof h.held_since === "string" && h.held_since !== "")) return { text: `${skill} is not on hold; it runs as usual.`, skill };
+      const payload: Record<string, unknown> = { skill, reason: "owner_try_again", ...(typeof h.hold_fp === "string" ? { fp: h.hold_fp } : {}), by: by ?? "owner" };
+      const [rec] = await this.#opts.append([{ kind: "skill_hold_lifted", agent_id: agent, session_id: optStr(p, "session_id", m) ?? null, sensitivity: "internal", payload } as never]);
+      this.kick();
+      return { text: `The hold on ${skill} is lifted: it will be tried once more.`, skill, event_id: (rec as { event_id?: string } | undefined)?.event_id };
+    }
+    if (action === "rollback" || action === "repair" || action === "relearn" || action === "retire") return this.#queue(agent, `${skillRef(skill)} ${action}`, skill);
+    throw bad(`${m}: action must be status, try_again, rollback, repair, relearn or retire`);
+  }
+
+  /**
+   * bus memory.owner_change {agent, ref, job_id} (background only): applies one queued owner change when the skill is not in
+   * use (design 6.4: re-check in use right before the write; a skill in use answers `waiting` and nothing is written).
+   * restore = back from `.archive` (one skill_write create), retire = SkillStore archive (one skill_write archive),
+   * undo <job> = the opposite of an earlier restore / retire. Rollback runs in the background agent through learn.health_rollback
+   * (C14); repair and re-learn need the owner (they are listed, never guessed).
+   */
+  async ownerChange(caller: string, params: unknown): Promise<{ status: "applied" | "waiting" | "needs_attention" | "skipped"; line: string }> {
+    const m = "memory.owner_change";
+    backgroundOnly(caller, m);
+    const p = obj(params, m);
+    const { agent, by } = actingFor(caller, p, m);
+    let ref = reqStr(p, "ref", m).trim();
+    const undo = /^undo (\S+)$/.exec(ref);
+    if (undo) {
+      const row = this.db.stmt("SELECT ref FROM bg_jobs WHERE job_id = ?").get(undo[1]!) as { ref: string } | undefined;
+      const was = row ? /^skill:(\S+) (restore|retire)$/.exec(row.ref) : null;
+      if (!was) return { status: "needs_attention", line: `cannot undo ${undo[1]} by itself (${row?.ref ?? "unknown change"}): tell me what to put back` };
+      ref = `skill:${was[1]} ${was[2] === "restore" ? "retire" : "restore"}`;
+    }
+    const sm = /^skill:(\S+) (restore|retire|repair|relearn|rollback)$/.exec(ref);
+    if (!sm) return { status: "skipped", line: `unknown owner change: ${ref}` };
+    const name = sm[1]!;
+    const act = sm[2]!;
+    if (nodeBackground().gate.inUse(`skill:${name}`)) return { status: "waiting", line: `${name} is in use` };
+    if (act === "repair" || act === "relearn") return { status: "needs_attention", line: `${name}: to ${act === "repair" ? "repair" : "re-learn"} it, show it again on the Learned skills page (Watch me)` };
+    if (act === "rollback") return { status: "skipped", line: `${name}: rollback runs as health_rollback` };
+    const store = await this.#skills(agent, by);
+    if (act === "retire") {
+      const rows = await store.rows();
+      if (!rows.some((r) => r.name === name && r.state === "active")) return { status: "skipped", line: `${name} is not active; nothing to retire` };
+      await store.manage({ action: "archive", name } as never);
+      this.kick();
+      return { status: "applied", line: `retired skill ${name} (moved to the archive; files kept)` };
+    }
+    const archived = (await store.rows()).filter((r) => r.name === name && r.state === "archived").sort((a, b) => a.path.localeCompare(b.path));
+    const last = archived[archived.length - 1];
+    if (!last) return { status: "skipped", line: `${name} is not in the archive` };
+    const root = path.dirname(path.dirname(last.path));
+    const dest = path.join(root, name);
+    if (fs.existsSync(dest)) return { status: "needs_attention", line: `${name}: a skill with that name is already there; nothing was moved` };
+    // one ledgered write before the files change (SkillStore's rule), then one atomic rename back out of .archive
+    await stampBy(this.#opts.append, by)([{ kind: "skill_write", agent_id: agent, session_id: null, sensitivity: "internal", payload: { skill: name, op: "create", why: "restored from the archive by the owner", from: path.relative(root, last.path).split(path.sep).join("/") } } as never]);
+    fs.renameSync(last.path, dest);
+    this.kick();
+    return { status: "applied", line: `restored skill ${name} from the archive` };
+  }
+
+  // ---- C9: the Memory page's rows (read-only; text is masked by memory_http.ts) ----
+
+  #agentsOf(q: MemoryListQuery): string[] {
+    if (q.agent) {
+      validateAgentName(q.agent);
+      return [q.agent];
+    }
+    return (this.db.stmt("SELECT DISTINCT agent_id FROM memory_items WHERE agent_id IS NOT NULL ORDER BY agent_id").all() as Array<{ agent_id: string }>).map((r) => r.agent_id);
+  }
+
+  async #itemRows(q: MemoryListQuery): Promise<MemoryRow[]> {
+    const seen = new Set<string>();
+    const out: MemoryRow[] = [];
+    const nowIso = new Date(this.#now()).toISOString();
+    for (const agent of this.#agentsOf(q)) {
+      const lq: Parameters<typeof listItems>[1] = { agent_id: agent, now: this.#now(), include_source: true, limit: q.limit ?? 200 };
+      if (q.query) lq.query = q.query;
+      if (q.include_closed) lq.include_closed = true;
+      for (const it of await listItems(this.db, lq)) {
+        if (seen.has(it.item_id)) continue;
+        seen.add(it.item_id);
+        const closed = it.valid_to !== undefined && it.valid_to <= nowIso;
+        const src = it.source;
+        const who = src?.kind === "user_msg" ? "you said" : src?.kind ? `from ${src.kind.replace(/_/g, " ")}` : "source";
+        const source = src ? `${it.agent_id ?? agent} · ${who}${src.ts ? ` on ${src.ts.slice(0, 10)}` : ""}: "${src.head}"` : `${it.agent_id ?? agent} · source event ${it.source_event_ids[0] ?? "unknown"} (not on this machine)`;
+        out.push({ ref: itemRef(it.item_id), text: it.text, source, agent: it.agent_id ?? agent, state: closed ? "closed" : "open", since: it.valid_from, scope: it.scope, ...(it.close_reason ? { close_reason: it.close_reason } : {}), ...(it.supersedes ? { supersedes: itemRef(it.supersedes) } : {}) });
+      }
+    }
+    return out;
+  }
+
+  async #noteRows(q: MemoryListQuery): Promise<MemoryRow[]> {
+    const out: MemoryRow[] = [];
+    for (const agent of this.#agentsOf(q)) {
+      const notes = await this.#notes(agent);
+      for (const file of ["memory", "user"] as NotesFileName[]) {
+        const entries = notesEntries(await notes.read(file).catch(() => ""));
+        entries.forEach((e, i) => {
+          if (q.query && !e.toLowerCase().includes(q.query.toLowerCase())) return;
+          out.push({ ref: noteRef(agent, file, i, e), text: e, source: `${agent} · ${file === "user" ? "your profile" : "notes"}, entry ${i + 1}`, agent, file, state: "open" });
+        });
+      }
+    }
+    return out;
+  }
+
+  async #skillRows(q: MemoryListQuery): Promise<MemoryRow[]> {
+    const out: MemoryRow[] = [];
+    for (const agent of this.#agentsOf(q)) {
+      const store = await this.#skills(agent);
+      for (const r of await store.rows().catch(() => [])) {
+        if (q.query && !`${r.name} ${r.description}`.toLowerCase().includes(q.query.toLowerCase())) continue;
+        const h = this.#health(r.name);
+        const health = h ? `${String(h.state)}${h.held_since ? ", on hold" : ""}` : undefined;
+        out.push({
+          ref: skillRef(r.name),
+          text: r.description || r.name,
+          source: `${agent} · ${r.state === "archived" ? "archived skill" : "skill"}${r.version ? ` version ${r.version}` : ""}${h?.last_run_at ? `, last run ${String(h.last_run_at).slice(0, 10)}` : ""}`,
+          agent,
+          state: r.state,
+          name: r.name,
+          ...(health ? { health } : {}),
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Changes made in the background (bg_job_run with changes) and owner changes still waiting. */
+  async #changeRows(q: MemoryListQuery): Promise<MemoryRow[]> {
+    const limit = q.limit ?? 50;
+    const out: MemoryRow[] = [];
+    const waiting = this.db.stmt("SELECT job_id, kind, for_agent, ref, state, created_at FROM bg_jobs WHERE kind = 'owner_change' AND state = 'waiting' ORDER BY created_seq DESC LIMIT ?").all(BigInt(limit)) as Array<{ job_id: string; kind: string; for_agent: string | null; ref: string; state: string; created_at: string }>;
+    for (const w of waiting) out.push({ ref: changeRef(w.job_id), text: `waiting: ${w.ref}`, source: `asked in chat${w.for_agent ? ` by ${w.for_agent}` : ""} on ${w.created_at.slice(0, 10)}`, state: "waiting", since: w.created_at, ...(w.for_agent ? { agent: w.for_agent } : {}) });
+    const seqs = this.db.stmt("SELECT seq FROM ledger_events WHERE kind = 'bg_job_run' ORDER BY seq DESC LIMIT ?").all(BigInt(limit * 3)) as Array<{ seq: number | bigint }>;
+    if (seqs.length === 0) return out;
+    const from = Number(seqs[seqs.length - 1]!.seq);
+    const filtered = (this.#opts.read as ReadFn & { filtered?: FilteredRead }).filtered;
+    const res = filtered ? await filtered(from, limit * 3, { kinds: ["bg_job_run"] }) : await this.#opts.read(from, 1000);
+    const events = (Array.isArray(res) ? res : ((res as { events?: LedgerEvent[] })?.events ?? [])).filter((e) => e.kind === "bg_job_run");
+    for (const ev of events.reverse()) {
+      const pl = (ev.payload ?? {}) as { job_id?: string; status?: string; changes?: unknown; error?: string };
+      const changes = Array.isArray(pl.changes) ? pl.changes.filter((c): c is string => typeof c === "string") : [];
+      if (changes.length === 0 || typeof pl.job_id !== "string") continue;
+      const job = this.db.stmt("SELECT kind, for_agent FROM bg_jobs WHERE job_id = ?").get(pl.job_id) as { kind: string; for_agent: string | null } | undefined;
+      out.push({ ref: changeRef(pl.job_id), text: changes.join("; "), source: `background work · ${job?.kind ?? "job"} · ${pl.status ?? "done"} on ${ev.ts.slice(0, 10)}`, state: pl.status ?? "done", since: ev.ts, ...(job?.for_agent ? { agent: job.for_agent } : {}) });
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  /** The Memory page's rows (mission/src/memory/memory_http.ts MemoryReadView); refs from mission/src/memory/refs.ts. */
+  readView(): MemoryReadView {
+    if (!this.#view) {
+      this.#view = {
+        items: (q) => this.#itemRows(q),
+        notes: (q) => this.#noteRows(q),
+        skills: (q) => this.#skillRows(q),
+        changes: (q) => this.#changeRows(q),
+      };
+    }
+    return this.#view;
+  }
+
   // ---- aux.v1: memory.list (admin view) ----
   async list(params: unknown): Promise<{ items: unknown[] }> {
     const m = "memory.list";
@@ -754,6 +1115,9 @@ export class MemoryService {
     if (scope !== undefined) q.scope = scope;
     const ic = optBool(p, "include_closed", m);
     if (ic !== undefined) q.include_closed = ic;
+    // C9: the head of each item's first source event, its agent and close reason
+    const is = optBool(p, "include_source", m);
+    if (is !== undefined) q.include_source = is;
     const limit = optInt(p, "limit", m, 1000);
     if (limit !== undefined) q.limit = limit;
     try {
@@ -766,6 +1130,7 @@ export class MemoryService {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    if (nodeMemoryView() === this.#view) setNodeMemoryView(null);
     this.#kickAgain = false;
     if (this.#timer !== null) clearInterval(this.#timer);
     this.#timer = null;
@@ -781,7 +1146,8 @@ function userTextOf(ev: LedgerEvent): string {
   return typeof p.text === "string" ? p.text : "";
 }
 
-const BUS_METHODS = [
+/** Agent bus methods served by the memory service (agents.ts registers them through registerMemoryBusHandlers). */
+export const MEMORY_BUS_METHODS = [
   "memory.recall",
   "memory.remember",
   "history.search",
@@ -794,6 +1160,12 @@ const BUS_METHODS = [
   "outcome.update",
   "notes.write",
   "skill.in_use",
+  // v1.1.0 C9: the chat tools memory_manage / skill_health and the background agent's owner_change job
+  "memory.forget",
+  "memory.edit",
+  "memory.manage",
+  "skill.health",
+  "memory.owner_change",
 ] as const;
 
 /**
@@ -802,7 +1174,7 @@ const BUS_METHODS = [
  */
 export function registerMemoryBusHandlers(peer: JsonRpcPeer, agent: string, svc: MemoryService | null): void {
   if (svc === null) {
-    for (const method of BUS_METHODS) {
+    for (const method of MEMORY_BUS_METHODS) {
       peer.handle(method, () => {
         throw new CoreError({ code: "E_UNAVAILABLE", message: `${method}: the memory service is not running`, retryable: true });
       });
@@ -820,4 +1192,9 @@ export function registerMemoryBusHandlers(peer: JsonRpcPeer, agent: string, svc:
   peer.handle("outcome.update", (params) => svc.outcomeUpdate(agent, params));
   peer.handle("notes.write", (params) => svc.notesWrite(agent, params));
   peer.handle("skill.in_use", async (params) => svc.skillInUse(agent, params));
+  peer.handle("memory.forget", (params) => svc.forget(agent, params));
+  peer.handle("memory.edit", (params) => svc.edit(agent, params));
+  peer.handle("memory.manage", (params) => svc.manage(agent, params));
+  peer.handle("skill.health", (params) => svc.skillHealth(agent, params));
+  peer.handle("memory.owner_change", (params) => svc.ownerChange(agent, params));
 }
