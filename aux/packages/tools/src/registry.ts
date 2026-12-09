@@ -4,9 +4,9 @@
 // E04-S02 (result over the cap stored as a blob, model sees head + tail + handle) and E04-S03
 // (per-tool execution mode). Section 5.2 rule 4: errors to the model are short and carry one next step.
 //
-// Every run goes through `runTool`: arguments are validated, the loop guard is consulted, a timeout aborts the
-// tool's signal, exceptions become error results, and oversized text is cut. Nothing is ever thrown into the
-// agent loop.
+// Every run goes through `runTool`: the loop guard is consulted (before and after the run, guard.ts), arguments
+// are validated, a timeout aborts the tool's signal, exceptions become error results, and oversized text is cut.
+// Nothing is ever thrown into the agent loop.
 
 import { createHash } from "node:crypto";
 import { compile, type Validator } from "@earendil-works/pi-schema";
@@ -66,7 +66,7 @@ export interface ToolContext {
   pageViews?: PageViews;
   /** Present only while a mission task turn runs; mission_finding is offered only then. */
   mission?: MissionTurnContext;
-  /** Called with a `guard_notice` payload (schema/v1/events.json) when the loop guard refuses a call. */
+  /** Called with a `guard_notice` payload (schema/v1/events.json) when the loop guard steers or refuses a call. */
   onGuardNotice?(n: GuardNotice): void;
   emit?(e: { type: string; [k: string]: unknown }): void;
 }
@@ -133,6 +133,8 @@ export interface ToolResultDetails {
   untrusted?: true;
   cut?: { totalBytes: number; cutBytes: number; blob?: string };
   data?: unknown;
+  /** K1b: the loop guard appended a steer note to this result (the same call or cycle repeated `count` times). */
+  steer?: { count: number };
 }
 
 export const DEFAULT_TIMEOUT_MS = 60_000;
@@ -231,16 +233,33 @@ export class Registry {
     if (!spec) return errorResult(name, `E_NOT_FOUND unknown tool ${name}`);
     const state = this.session(ctx.sessionId);
 
-    const verdict = state.guard.check(name, args);
-    if (verdict.refuse) {
-      try {
-        ctx.onGuardNotice?.(verdict.notice);
-      } catch {
-        // a broken observer must not break the loop
-      }
-      return errorResult(name, `E_CAP_REACHED ${verdict.notice.detail}. Change the arguments or try another approach.`);
+    // K1b loop guard (guard.ts): per turn and result-aware; it may answer without running (steer or duplicate refusal)
+    // or append a steer note to the result after the run.
+    state.guard.startTurn(ctx.turnId);
+    const gate = state.guard.before(name, args, spec.replay);
+    if (gate.action !== "allow") {
+      notifyGuard(ctx, gate.notice);
+      return errorResult(name, gate.text);
     }
+    const res = await this.runChecked(spec, name, args, ctx, state, signal);
+    const seen = state.guard.after(name, args, { text: resultText(res), isError: res.isError === true }, spec.replay);
+    if (seen.action === "steer") {
+      notifyGuard(ctx, seen.notice);
+      appendNote(res, seen.note);
+      res.details = { ...res.details, steer: { count: seen.count } };
+    }
+    return res;
+  }
 
+  /** Validation, policy, timeout and result cap for one call that the loop guard let through. Never throws. */
+  private async runChecked(
+    spec: ToolSpec,
+    name: string,
+    args: unknown,
+    ctx: ToolContext & { toolCallId: string },
+    state: SessionState,
+    signal?: AbortSignal,
+  ): Promise<AgentToolResult<ToolResultDetails>> {
     const validator = this.validators.get(name)!;
     if (!validator.check(args)) {
       const errs = validator.errors(args).slice(0, 5).map((e: any) => `${e.path || e.instancePath || "/"} ${e.message ?? ""}`.trim());
@@ -305,6 +324,30 @@ export function fmtSeconds(ms: number): string {
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function notifyGuard(ctx: ToolContext, notice: GuardNotice): void {
+  try {
+    ctx.onGuardNotice?.(notice);
+  } catch {
+    // a broken observer must not break the loop
+  }
+}
+
+function resultText(r: AgentToolResult<ToolResultDetails>): string {
+  return r.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+}
+
+/** Appends a loop guard steer to the result's last text block (a new block when there is none). */
+function appendNote(r: AgentToolResult<ToolResultDetails>, note: string): void {
+  for (let i = r.content.length - 1; i >= 0; i--) {
+    const c = r.content[i]!;
+    if (c.type === "text") {
+      r.content[i] = { ...c, text: c.text ? `${c.text}\n\n${note}` : note };
+      return;
+    }
+  }
+  r.content.push({ type: "text", text: note });
 }
 
 function errorResult(tool: string, text: string): AgentToolResult<ToolResultDetails> {
