@@ -33,23 +33,28 @@ func (f *fakeAcc) Create(_ context.Context, n string) (accounts.Agent, error) {
 func TestEnsureAssistAccount(t *testing.T) {
 	var buf bytes.Buffer
 	f := &fakeAcc{names: []string{"overlord"}}
-	if !ensureAssistAccount(context.Background(), f, &buf) || len(f.created) != 2 || f.created[0] != "overlord-assist" || f.created[1] != "overlord-plan" {
-		t.Fatalf("want overlord-assist and overlord-plan created, got %v", f.created)
+	if !ensureAssistAccount(context.Background(), f, &buf) || len(f.created) != 3 || f.created[0] != "overlord-assist" || f.created[1] != "overlord-plan" || f.created[2] != "background" {
+		t.Fatalf("want overlord-assist, overlord-plan and background created, got %v", f.created)
 	}
 	// partial: overlord-assist exists, overlord-plan missing
-	fPartial := &fakeAcc{names: []string{"overlord", "overlord-assist"}}
+	fPartial := &fakeAcc{names: []string{"overlord", "overlord-assist", "background"}}
 	if !ensureAssistAccount(context.Background(), fPartial, &buf) || len(fPartial.created) != 1 || fPartial.created[0] != "overlord-plan" {
 		t.Fatalf("want only overlord-plan created, got %v", fPartial.created)
 	}
 	// already there: nothing
-	f2 := &fakeAcc{names: []string{"overlord", "overlord-assist", "overlord-plan"}}
+	f2 := &fakeAcc{names: []string{"overlord", "overlord-assist", "overlord-plan", "background"}}
 	if ensureAssistAccount(context.Background(), f2, &buf) || len(f2.created) != 0 {
 		t.Fatal("must not create twice")
 	}
-	// a minion (no planner account): nothing
+	// a minion (no planner account): only the background account, no planner helpers
 	f3 := &fakeAcc{names: []string{"worker1"}}
-	if ensureAssistAccount(context.Background(), f3, &buf) || len(f3.created) != 0 {
-		t.Fatal("must not create on a node without the planner")
+	if !ensureAssistAccount(context.Background(), f3, &buf) || len(f3.created) != 1 || f3.created[0] != "background" {
+		t.Fatalf("a minion gets the background account only, got %v", f3.created)
+	}
+	// a node with no agent at all: nothing (no main agent to work for)
+	fEmpty := &fakeAcc{}
+	if ensureAssistAccount(context.Background(), fEmpty, &buf) || len(fEmpty.created) != 0 {
+		t.Fatalf("an empty node gets nothing, got %v", fEmpty.created)
 	}
 	// failure is logged, not fatal
 	f4 := &fakeAcc{names: []string{"overlord"}, failOn: true}

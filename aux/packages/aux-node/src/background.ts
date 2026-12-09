@@ -9,6 +9,12 @@
 // - Kheira AgentManager.startAgent + core proc.launch caps {cpu_pct} (supervisor launch_linux.go prepareCgroupCaps).
 // - VAOS wiki health rule (a job kind with no run for more than 26 h is an issue) -> staleKinds().
 // - Hermes agent/idle_schedule.py interval_due (first sight seeds the clock, so an install never reports at once).
+// C18 (C17 review findings): readyCount() applies the same 7-day review expiry as #pick(); a job left 'running' by an
+// aux-node that died is recovered at start (a failed try: back to waiting with attempt+1 after the retry wait, gave_up
+// after the third); [background] settle_s and cpu_pct come from aux.toml when set; agents/background.toml is written at
+// node start (the agents list shows the row before the first launch); a stopped or failed try's changes are handed to
+// the next try (earlier_changes: "already saved, do not repeat"); outcome_signal jobs are derived from turn_outcome rows
+// whose session has a later owner message (the late owner_signal, design 6.1).
 //
 // The jobs live in node.db `bg_jobs` (memory/src/projection.ts applyBg), derived from the ledger. This file hands out
 // one job at a time to the background agent over the bus (bg.next long-poll, only while the gate is open; bg.done),
@@ -25,6 +31,7 @@ import { CoreError, atomicWriteJsonSync, generateUuidV7 } from "@trellis/aux-sdk
 import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
 
 import { redactSensitiveText } from "../../aux-sdk/src/redact.ts";
+import { parseTomlSubset, resolveAuxConfigDir } from "./config.ts";
 import type { NodeDb } from "../../memory/src/db.ts";
 import { BG_MAX_FAILURES, bgCounts, bgJob, bgLastDone, bgReadyJobs, type BgJobRow } from "../../memory/src/projection.ts";
 import { ensureBackgroundProfile } from "./agent_profiles.ts";
@@ -43,6 +50,27 @@ export const REVIEW_MAX_AGE_MS = 7 * 24 * 3_600_000;
 export const STOP_CONFIRM_MS = 10_000;
 /** Kinds the scheduler starts; each must have run within STALE_MS (the heartbeat). */
 export const SCHEDULED_KINDS: readonly string[] = Object.freeze(["curator", "handover", "health_sweep", "failure_notes"]);
+
+/** aux.toml [background] settle_s and cpu_pct, when set (the constants stay the defaults). */
+export function loadBackgroundConfig(configDir: string | undefined): { settle_s?: number; cpu_pct?: number } {
+  if (!configDir) return {};
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = parseTomlSubset(fs.readFileSync(path.join(configDir, "aux.toml"), "utf8"));
+  } catch {
+    return {};
+  }
+  const b = parsed.background && typeof parsed.background === "object" && !Array.isArray(parsed.background) ? (parsed.background as Record<string, unknown>) : {};
+  const out: { settle_s?: number; cpu_pct?: number } = {};
+  if (typeof b.settle_s === "number" && Number.isFinite(b.settle_s) && b.settle_s >= 0) out.settle_s = b.settle_s;
+  if (typeof b.cpu_pct === "number" && Number.isFinite(b.cpu_pct) && b.cpu_pct > 0 && b.cpu_pct <= 100) out.cpu_pct = b.cpu_pct;
+  return out;
+}
+
+/** A review older than 7 days is never handed out (newer turns of the session cover it). */
+function expiredReview(job: Pick<BgJobRow, "kind" | "created_at">, now: number): boolean {
+  return job.kind === "review" && now - Date.parse(job.created_at) > REVIEW_MAX_AGE_MS;
+}
 
 export function backgroundLabel(machine: string): string {
   return `Background work · ${machine}`;
@@ -83,6 +111,8 @@ export interface BgHandedJob {
   for_agent?: string;
   ref: string;
   attempt: number;
+  /** C18: what earlier tries of this job already wrote ("already saved, do not repeat"). */
+  earlier_changes?: string[];
 }
 
 export interface BackgroundStatus {
@@ -142,6 +172,9 @@ export class BackgroundService {
   #caps: { enforced: boolean; note?: string } | null = null;
   #launchError: string | null = null;
   #closed = false;
+  #recovered = false;
+  /** C18: changes of the stopped / failed tries per job (handed to the next try; lost only when aux-node restarts). */
+  readonly #earlier = new Map<string, string[]>();
   readonly #unsubStop: () => void;
 
   constructor(opts: BackgroundServiceOptions) {
@@ -151,6 +184,14 @@ export class BackgroundService {
     this.#log = opts.log ?? (() => {});
     this.#lastWorkAt = this.#clock.now();
     this.#unsubStop = this.gate.onStop((reason, holder) => this.#onGateStop(reason, holder));
+    // C18: the row is listed before the first launch (agents/background.toml, overlord and minion alike)
+    if (opts.configDir) {
+      try {
+        ensureBackgroundProfile(opts.configDir, { machine: this.machine });
+      } catch (err) {
+        this.#log("warn", "background profile not written", { error: maskError(err) });
+      }
+    }
   }
 
   get machine(): string {
@@ -173,13 +214,67 @@ export class BackgroundService {
     return this.#o.db();
   }
 
+  /**
+   * C18: a job left 'running' by an aux-node that died is a failed try (attempt + 1: back to waiting after the retry
+   * wait, gave_up after the third). Once per process, before the first hand-out; never the job this process runs.
+   */
+  async recoverOrphans(): Promise<number> {
+    if (this.#recovered) return 0;
+    const db = await this.#synced();
+    if (!db) return 0;
+    this.#recovered = true;
+    const rows = db.stmt("SELECT * FROM bg_jobs WHERE state = 'running'").all() as unknown as BgJobRow[];
+    let n = 0;
+    for (const row of rows) {
+      if (this.#current?.job.job_id === row.job_id) continue;
+      const attempt = row.attempts + 1;
+      await this.#record(row, attempt >= BG_MAX_FAILURES ? "gave_up" : "failed", attempt, { error: "the process running it stopped before it finished" });
+      this.#log("warn", "background job", { job_id: row.job_id, kind: row.kind, attempt, status: "recovered" });
+      n++;
+    }
+    return n;
+  }
+
+  /**
+   * C18: one outcome_signal job per turn whose session has a later owner message (the late owner_signal, outcome.ts
+   * ownerSignalUpdate in the background agent). Only turns of the last 7 days, never the background agent's own.
+   */
+  async deriveOutcomeSignals(): Promise<number> {
+    const db = this.#o.db();
+    if (!db) return 0;
+    const since = new Date(this.#clock.now() - REVIEW_MAX_AGE_MS).toISOString();
+    const rows = db
+      .stmt(
+        "SELECT o.turn_id, o.agent_id FROM outcomes o WHERE o.owner_signal = 'none' AND o.ts > ? AND o.agent_id IS NOT NULL AND o.agent_id <> ? " +
+          "AND NOT EXISTS (SELECT 1 FROM bg_jobs j WHERE j.job_id = 'outcome_signal:' || o.turn_id) " +
+          "AND EXISTS (SELECT 1 FROM ledger_events e WHERE e.seq > o.seq AND e.kind = 'user_msg' AND e.session_id = o.session_id) " +
+          "ORDER BY o.seq LIMIT 50",
+      )
+      .all(since, BACKGROUND_AGENT) as Array<{ turn_id: string; agent_id: string }>;
+    if (rows.length === 0) return 0;
+    await this.#o.append(
+      rows.map(
+        (r) =>
+          ({
+            kind: "bg_job",
+            agent_id: BACKGROUND_AGENT,
+            sensitivity: "internal",
+            payload: { job_id: `outcome_signal:${r.turn_id}`, kind: "outcome_signal", for_agent: r.agent_id, ref: r.turn_id, dedupe_key: `outcome_signal:${r.turn_id}` },
+          }) as LedgerAppendEventInput,
+      ),
+    );
+    await this.#o.sync?.().catch(() => undefined);
+    return rows.length;
+  }
+
   /** The next job that may run now, after dropping reviews older than 7 days as skipped. */
   async #pick(): Promise<BgJobRow | null> {
+    await this.recoverOrphans();
     const db = await this.#synced();
     if (!db) return null;
     const now = this.#clock.now();
     for (const job of bgReadyJobs(db, new Date(now).toISOString(), 20)) {
-      if (job.kind === "review" && now - Date.parse(job.created_at) > REVIEW_MAX_AGE_MS) {
+      if (expiredReview(job, now)) {
         await this.#record(job, "skipped", job.attempts + 1, { error: "older than 7 days" });
         continue;
       }
@@ -188,10 +283,11 @@ export class BackgroundService {
     return null;
   }
 
-  /** Ready jobs now (for the launcher and the row). */
+  /** Ready jobs now (for the launcher and the row); an expired review does not count, so it never launches the agent. */
   readyCount(): number {
     const db = this.#o.db();
-    return db ? bgReadyJobs(db, new Date(this.#clock.now()).toISOString(), 100).length : 0;
+    const now = this.#clock.now();
+    return db ? bgReadyJobs(db, new Date(now).toISOString(), 100).filter((j) => !expiredReview(j, now)).length : 0;
   }
 
   async #record(job: Pick<BgJobRow, "job_id" | "kind" | "for_agent">, status: string, attempt: number, extra: Record<string, unknown> = {}): Promise<void> {
@@ -237,8 +333,16 @@ export class BackgroundService {
             await this.#finishStopped(lease.stoppedFor ?? "busy");
             return { job: null };
           }
+          const earlier = this.#earlier.get(fresh.job_id);
           return {
-            job: { job_id: fresh.job_id, kind: fresh.kind, ...(fresh.for_agent ? { for_agent: fresh.for_agent } : {}), ref: fresh.ref, attempt },
+            job: {
+              job_id: fresh.job_id,
+              kind: fresh.kind,
+              ...(fresh.for_agent ? { for_agent: fresh.for_agent } : {}),
+              ref: fresh.ref,
+              attempt,
+              ...(earlier?.length ? { earlier_changes: [...earlier] } : {}),
+            },
           };
         }
       }
@@ -257,8 +361,13 @@ export class BackgroundService {
     if (!cur || p.job_id !== cur.job.job_id) throw bad("bg.done: not the job that was handed out");
     const status = p.status;
     if (status !== "done" && status !== "failed" && status !== "stopped" && status !== "skipped") throw bad("bg.done: status must be done, failed, stopped or skipped");
+    const changes = Array.isArray(p.changes) ? p.changes.filter((c): c is string => typeof c === "string").map((c) => c.slice(0, 200)).slice(0, 50) : [];
+    if (status === "stopped" || status === "failed") {
+      // C18: what this try already wrote goes to the next try ("already saved, do not repeat")
+      if (changes.length) this.#earlier.set(cur.job.job_id, [...(this.#earlier.get(cur.job.job_id) ?? []), ...changes].slice(-50));
+    } else this.#earlier.delete(cur.job.job_id);
     if (status === "stopped") {
-      await this.#finishStopped(cur.lease.stoppedFor ?? "stopped by the background agent");
+      await this.#finishStopped(cur.lease.stoppedFor ?? (typeof p.error === "string" && p.error ? p.error : "stopped by the background agent"), changes);
       return { ok: true, status };
     }
     let final: string = status;
@@ -266,12 +375,15 @@ export class BackgroundService {
       ms: typeof p.ms === "number" && p.ms >= 0 ? Math.round(p.ms) : this.#clock.now() - cur.startedAt,
       ...(typeof p.model_calls === "number" && p.model_calls >= 0 ? { model_calls: Math.round(p.model_calls) } : {}),
       ...(typeof p.cost_usd === "number" && p.cost_usd >= 0 ? { cost_usd: p.cost_usd } : {}),
-      ...(Array.isArray(p.changes) ? { changes: p.changes.filter((c): c is string => typeof c === "string").map((c) => c.slice(0, 200)).slice(0, 50) } : {}),
+      ...(Array.isArray(p.changes) ? { changes } : {}),
     };
     if (status === "failed") {
       const error = maskError(p.error ?? "failed");
       extra.error = error;
-      if (cur.attempt >= BG_MAX_FAILURES) final = "gave_up";
+      if (cur.attempt >= BG_MAX_FAILURES) {
+        final = "gave_up";
+        this.#earlier.delete(cur.job.job_id);
+      }
       this.#log("warn", "background job", { job_id: cur.job.job_id, kind: cur.job.kind, attempt: cur.attempt, status: final, error });
     }
     this.#clear();
@@ -288,12 +400,12 @@ export class BackgroundService {
     cur.lease.release();
   }
 
-  async #finishStopped(reason: string): Promise<void> {
+  async #finishStopped(reason: string, changes: string[] = []): Promise<void> {
     const cur = this.#current;
     if (!cur) return;
     this.#clear();
     // stopped is not failed: the attempt number is unchanged and the job waits for the next idle window
-    await this.#record(cur.job, "stopped", cur.attempt, { ms: this.#clock.now() - cur.startedAt, error: reason.slice(0, 300) });
+    await this.#record(cur.job, "stopped", cur.attempt, { ms: this.#clock.now() - cur.startedAt, error: reason.slice(0, 300), ...(changes.length ? { changes } : {}) });
   }
 
   /** The gate closed while a job held the slot: bg.stop to the background agent at once; recorded here if it does not answer. */
@@ -323,7 +435,9 @@ export class BackgroundService {
       await this.#finishStopped("the background agent exited").catch(() => undefined);
     }
     if (!alive && !this.runtimeInstalled()) return; // no runtime (before C18): nothing to launch, no ledger reads
+    await this.recoverOrphans().catch(() => 0);
     await this.#o.sync?.().catch(() => undefined);
+    await this.deriveOutcomeSignals().catch(() => 0);
     const running = this.#o.agents.getRunningEntry(BACKGROUND_AGENT);
     const now = this.#clock.now();
     const ready = this.readyCount();
@@ -346,7 +460,8 @@ export class BackgroundService {
       const agents = this.#o.agents!;
       try {
         if (this.#o.configDir) ensureBackgroundProfile(this.#o.configDir, { machine: this.machine });
-        await agents.startAgent(BACKGROUND_AGENT, { caps: { cpu_pct: this.#o.cpuPct ?? DEFAULT_CPU_PCT }, entrypoint: this.entrypoint });
+        const cpuPct = this.#o.cpuPct ?? loadBackgroundConfig(this.#o.configDir).cpu_pct ?? DEFAULT_CPU_PCT;
+        await agents.startAgent(BACKGROUND_AGENT, { caps: { cpu_pct: cpuPct }, entrypoint: this.entrypoint });
         this.#launchError = null;
         this.#lastWorkAt = this.#clock.now();
         const caps = (await agents.launchCaps?.(BACKGROUND_AGENT).catch(() => null)) ?? null;
@@ -498,10 +613,18 @@ let hub: BackgroundHub | null = null;
 
 /** This aux-node process's gate (and queue, once attached). Made on first use; nothing runs until start(). */
 export function nodeBackground(): BackgroundHub {
-  hub ??= {
-    gate: new BackgroundGate({ claimFile: defaultClaimFile(), log: (level, msg, fields) => process.stderr.write(JSON.stringify({ level, msg, ...(fields ?? {}) }) + "\n") }),
-    service: null,
-  };
+  if (!hub) {
+    // C18: aux.toml [background] settle_s (default 60 s, DEFAULT_SETTLE_MS)
+    const settle = loadBackgroundConfig(resolveAuxConfigDir()).settle_s;
+    hub = {
+      gate: new BackgroundGate({
+        claimFile: defaultClaimFile(),
+        ...(settle !== undefined ? { settleMs: Math.round(settle * 1000) } : {}),
+        log: (level, msg, fields) => process.stderr.write(JSON.stringify({ level, msg, ...(fields ?? {}) }) + "\n"),
+      }),
+      service: null,
+    };
+  }
   return hub;
 }
 

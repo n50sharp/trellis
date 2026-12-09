@@ -642,7 +642,9 @@ test("aux.v1 full lifecycle: agent.start idempotency, chat.send streaming, event
       "agent.list",
       {},
     );
-    assert.deepEqual(list0.agents, [
+    // C18: the background agent's row (agents/background.toml, written at node start) is listed too
+    assert.ok(list0.agents.some((a) => a.agent === "background"), "the background agent is listed before its first launch");
+    assert.deepEqual(list0.agents.filter((a) => a.agent !== "background"), [
       { agent: "coder", state: "stopped", model: "claude-sonnet-4-6", sessions: 0 },
     ]);
 
@@ -745,15 +747,16 @@ test("aux.v1 full lifecycle: agent.start idempotency, chat.send streaming, event
 
     // 7. agent.signal pause/resume/stop
     assert.deepEqual(await cli.call("agent.signal", { agent: "coder", signal: "pause" }), { ok: true });
-    const listPaused = await cli.call<{ agents: Array<{ state: string }> }>("agent.list", {});
-    assert.equal(listPaused.agents[0].state, "paused");
+    const listPaused = await cli.call<{ agents: Array<{ agent: string; state: string }> }>("agent.list", {});
+    assert.equal(listPaused.agents.find((a) => a.agent === "coder")!.state, "paused");
 
     assert.deepEqual(await cli.call("agent.signal", { agent: "coder", signal: "resume" }), { ok: true });
     assert.deepEqual(await cli.call("agent.signal", { agent: "coder", signal: "stop" }), { ok: true });
     await new Promise((r) => setTimeout(r, 30));
-    const listStopped = await cli.call<{ agents: Array<{ state: string; sessions: number }> }>("agent.list", {});
-    assert.equal(listStopped.agents[0].state, "stopped");
-    assert.equal(listStopped.agents[0].sessions, 1);
+    const listStopped = await cli.call<{ agents: Array<{ agent: string; state: string; sessions: number }> }>("agent.list", {});
+    const coderStopped = listStopped.agents.find((a) => a.agent === "coder")!;
+    assert.equal(coderStopped.state, "stopped");
+    assert.equal(coderStopped.sessions, 1);
 
     // 8. chat.send restarts stopped agent automatically
     const chatRestart = await cli.call<{ session_id: string; turn_id: string }>("chat.send", {

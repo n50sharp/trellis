@@ -7,6 +7,9 @@
 //   calls context.handover in the agents; its cron_run record makes one handover job per agent that spoke in the period
 //   (memory projection.ts applyBg) and the background agent does them. Also registers system:background:daily (30 min
 //   later), whose cron_run makes the curator, health_sweep and failure_notes jobs.
+// - C18: the runtime is installed (agent-runtime/src/background/main.ts, jobs.ts runHandoverJobKind = the body of the
+//   agent's old handleHandover), so by default no agent is called here any more; the agent path below is only the
+//   fallback of an install without the runtime file.
 
 import {
   Scheduler,

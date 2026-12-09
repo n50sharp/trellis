@@ -5,6 +5,7 @@
 // - schema/v1/aux-api.json bus context.handover, transport.aux_state.test_hooks (TRELLIS_AUX_HANDOVER_EVERY_S)
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -12,6 +13,7 @@ import { CoreClient, CoreError } from "@trellis/aux-sdk";
 
 import { Scheduler, type CronJob, type DispatchResult } from "../../scheduler/src/index.ts";
 import { startAuxApiServer } from "./api.ts";
+import { BACKGROUND_ENTRYPOINT } from "./background.ts";
 import { registerHandoverJobs, type HandoverClock, type HandoverTarget } from "./handover.ts";
 import type { MemLog } from "./memory.ts";
 import { Projector } from "../../memory/src/projection.ts";
@@ -264,7 +266,10 @@ test("cron handover: errors from agents are logged, not fatal, and other agents 
   assert.ok(logs.some((l) => l.level === "info" && l.msg === "context.handover sent" && l.fields?.agent === "healthy"));
 });
 
-test("TRELLIS_AUX_HANDOVER_EVERY_S sends day then week every n seconds over the real bus", async (t) => {
+// C18: the background runtime (agent-runtime/src/background/main.ts) is installed, so the default path over the real bus
+// calls no agent: each run is a cron_run record, the hand-off to the background agent's `handover` jobs.
+test("TRELLIS_AUX_HANDOVER_EVERY_S runs day then week every n seconds over the real bus and calls no agent (C18)", async (t) => {
+  assert.ok(fs.existsSync(BACKGROUND_ENTRYPOINT), "the background runtime is installed with this version");
   const dir = tempDir(t);
   const configDir = writeConfig(dir, {
     "agents/coder.toml": `schema_version = 1\npersona = "Coder"\nrole = "coder"\nmodel = "claude-sonnet-4-6"\n`,
@@ -289,6 +294,8 @@ test("TRELLIS_AUX_HANDOVER_EVERY_S sends day then week every n seconds over the 
   process.env.TRELLIS_AUX_HANDOVER_EVERY_S = "0.05";
   let srv: Awaited<ReturnType<typeof startAuxApiServer>> | null = null;
   let cli: Awaited<ReturnType<typeof connect>> | null = null;
+  const runsOf = (job: string) =>
+    core.ledger.filter((e) => e.kind === "cron_run" && (e.payload as { job_id?: string }).job_id === job && (e.payload as { outcome?: string }).outcome !== "skipped");
 
   try {
     srv = await startAuxApiServer({
@@ -300,12 +307,8 @@ test("TRELLIS_AUX_HANDOVER_EVERY_S sends day then week every n seconds over the 
     cli = await connect(srv.socketPath);
     await cli.call("agent.start", { agent: "coder" });
 
-    await waitFor(() => received.length >= 4, 2000, "two day+week handover cycles");
-    assert.equal(received[0]!.level, "day");
-    assert.equal(received[1]!.level, "week");
-    assert.equal(received[2]!.level, "day");
-    assert.equal(received[3]!.level, "week");
-    assert.ok(!Number.isNaN(Date.parse(received[0]!.until)), "until must be RFC 3339");
+    await waitFor(() => runsOf("system:handover:day").length >= 2 && runsOf("system:handover:week").length >= 2, 3000, "two day+week handover runs");
+    assert.deepEqual(received, [], "no agent is called: the handover is the background agent's job");
   } finally {
     if (prevEnv === undefined) delete process.env.TRELLIS_AUX_HANDOVER_EVERY_S;
     else process.env.TRELLIS_AUX_HANDOVER_EVERY_S = prevEnv;

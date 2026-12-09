@@ -1,21 +1,22 @@
 // R24 batch C part 2: in-turn sub-agent runner for delegate_task (Hermes tools/delegate_tool.py pattern).
 // Runs up to 3 child Agents in parallel with fresh context, own model (same as parent turn), a subset of
-// the parent's tools (no nested delegation, no clarify/escalation), shared parent budget caps, and ledger
-// events recorded under the parent turn. Stop / abort cancels all running children.
+// the parent's tools (no nested delegation, no clarify/escalation), the parent's wall, turn and tool-call caps, and
+// ledger events recorded under the parent turn. Stop / abort cancels all running children.
+// v1.1.0 C18: the child Agent build lives in sub_agent.ts makeSubAgent (shared with the background agent).
+// H1 (R189, Cheng 9 Dec: "No need to set token limit for the helpers"): a child has NO token cap, and its tokens do not
+// count toward the parent turn's input cap (they are still `usage` events with lane "delegate" and part of the turn's
+// reported usage). The wall-time cap, the child turns cap, the tool-call cap and abort stay.
 
 import { randomUUID } from "node:crypto";
-import { Agent, type AgentEvent, type AgentTool } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, TextContent } from "@earendil-works/pi-ai";
-import { stream as anthropicStream } from "@earendil-works/pi-ai/api/anthropic-messages";
-import { stream as openaiStream } from "@earendil-works/pi-ai/api/openai-completions";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Registry, RunContext, ToolContext } from "@trellis/tools";
 import { PageViews } from "../../tools/src/page_view.ts";
 import { trimPageHistory } from "./page_history.ts";
 import type { DelegateChildResult, DelegateSubTask } from "../../tools/src/delegate.ts";
 import { isWaitCall } from "../../tools/src/pane.ts";
-import { makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
-import { resolveCatalogModel, toPiModel, type AgentCaps, type CatalogModel, type TurnUsageSummary } from "./types.ts";
-import { addTurnUsage, computeCallUsage, emptyTurnUsage, estimateMessagesChars } from "./usage.ts";
+import { assistantTextOf, makeSubAgent, type SubAgent } from "./sub_agent.ts";
+import type { AgentCaps, CatalogModel, TurnUsageSummary } from "./types.ts";
+import { addTurnUsage, emptyTurnUsage, type UsageEventPayload } from "./usage.ts";
 
 export const CHILD_MAX_TURNS = 25;
 export const CHILD_SUMMARY_MAX_CHARS = 2_000;
@@ -34,7 +35,13 @@ export interface ParentTurnHandle {
   /** R87: the parent turn's effective wall limit (turn.run wall_s, else the profile's caps.wall_s). */
   wallS?: number;
   abortController: AbortController;
+  /** The parent turn's reported usage: child calls are added here (cost), but see addChildUsage. */
   turnUsage: TurnUsageSummary;
+  /**
+   * H1: told about each child call too, so the parent can leave child tokens out of its own input cap. Optional for
+   * embedders that keep no cap.
+   */
+  addChildUsage?(u: UsageEventPayload): void;
   childAborts: Set<() => void>;
   /** R125: the parent turn's step limit (undefined = none), the steps started so far, and counting one more. */
   stepLimit(): number | undefined;
@@ -49,7 +56,6 @@ export interface DelegateRunnerDeps {
   parentToolsets: readonly string[];
   model: CatalogModel;
   caps?: AgentCaps;
-  inputCap: number;
   parentTurn: ParentTurnHandle;
   childSessions: Set<string>;
   appendLedger(kind: string, payload: unknown, sessionId: string, turnId: string): Promise<string>;
@@ -73,28 +79,6 @@ function clipSummary(s: string): string {
   const trimmed = s.trim();
   if (trimmed.length <= CHILD_SUMMARY_MAX_CHARS) return trimmed;
   return `${trimmed.slice(0, CHILD_SUMMARY_MAX_CHARS - 3)}...`;
-}
-
-function extractText(msg: AssistantMessage | undefined): string {
-  if (!msg) return "";
-  return msg.content
-    .filter((b): b is TextContent => b.type === "text")
-    .map((b) => b.text)
-    .join("");
-}
-
-function combineSignals(a: AbortSignal, b?: AbortSignal): AbortSignal {
-  if (!b) return a;
-  if (typeof AbortSignal.any === "function") return AbortSignal.any([a, b]);
-  const ac = new AbortController();
-  const onAbort = () => ac.abort();
-  if (a.aborted || b.aborted) {
-    ac.abort();
-    return ac.signal;
-  }
-  a.addEventListener("abort", onAbort, { once: true });
-  b.addEventListener("abort", onAbort, { once: true });
-  return ac.signal;
 }
 
 export async function runDelegatedChildren(
@@ -143,19 +127,15 @@ async function runOneChild(
     parentTurn.abortController.signal.addEventListener("abort", onOuterAbort, { once: true });
   }
 
-  let childAgent: Agent | undefined;
+  let child: SubAgent | undefined;
   const abortHandle = () => {
     childAc.abort();
-    childAgent?.abort();
+    child?.abort();
   };
   parentTurn.childAborts.add(abortHandle);
 
-  const childUsage = emptyTurnUsage();
-  let childTurnsUsed = 0;
   let childToolCalls = 0;
-  let lastAssistantMsg: AssistantMessage | undefined;
   let childError: string | undefined;
-  let lastEstimatedInputChars = 0;
   const childMaxTurns = caps?.turns !== undefined ? Math.min(caps.turns, CHILD_MAX_TURNS) : CHILD_MAX_TURNS;
 
   const startLedgerId = await deps.appendLedger(
@@ -182,39 +162,26 @@ async function runOneChild(
       return { index, goal: task.goal, status, summary };
     }
 
-    const rawTools = await deps.registry.toAgentTools(childToolCtx, childToolsets);
-    const tools: AgentTool[] = rawTools.map((t) => ({
-      ...t,
-      execute: (toolCallId, params, sig) => t.execute(toolCallId, params, combineSignals(childAc.signal, sig)),
-    }));
+    const tools: AgentTool[] = await deps.registry.toAgentTools(childToolCtx, childToolsets);
 
-    const pendingUsageWrites: Promise<void>[] = [];
-
-    childAgent = new Agent({
-      initialState: {
-        systemPrompt: buildChildSystemPrompt(),
-        model: toPiModel(deps.model),
-        tools,
-        messages: [],
+    child = makeSubAgent({
+      coreEndpoint: deps.coreEndpoint,
+      model: deps.model,
+      systemPrompt: buildChildSystemPrompt(),
+      tools,
+      signals: [childAc.signal],
+      lane: "delegate",
+      usageExtra: { child_id: childId },
+      onUsage: (u) => deps.appendLedger("usage", u, parentTurn.sessionId, parentTurn.turnId),
+      onCallUsage: (u) => {
+        // reported with the parent turn (cost); H1: never part of the parent's input cap
+        addTurnUsage(parentTurn.turnUsage, u);
+        parentTurn.addChildUsage?.(u);
       },
-      getApiKey: () => PLACEHOLDER_API_KEY,
-      toolExecution: "parallel",
       transformContext: async (messages) => {
         const { replaced, present } = trimPageHistory(messages);
         childToolCtx.pageViews!.keepOnly(present);
         return messages.map((m, i) => replaced.get(i) ?? m);
-      },
-      streamFn: (_model, context, options) => {
-        const model = resolveCatalogModel([deps.model], _model.id) ?? deps.model;
-        lastEstimatedInputChars = estimateMessagesChars(context.messages);
-        const call = model.api === "anthropic-messages" ? anthropicStream : openaiStream;
-        return call(toPiModel(model) as never, context, {
-          ...(options ?? {}),
-          signal: combineSignals(childAc.signal, options?.signal),
-          apiKey: PLACEHOLDER_API_KEY,
-          fetch: makeCoreFetch(deps.coreEndpoint, model.egress_profile, "model"),
-          maxRetries: 0,
-        });
       },
       beforeToolCall: async ({ toolCall, args }) => {
         if (childAc.signal.aborted) {
@@ -242,14 +209,8 @@ async function runOneChild(
           parentTurn.setCapHit({ reason: "wall_cap", detail: `wall time cap (${wallS}s) reached` });
           return { action: "end" };
         }
-        if (parentTurn.turnUsage.input >= deps.inputCap) {
-          parentTurn.setCapHit({
-            reason: "token_cap",
-            detail: `input_tokens cap (${deps.inputCap}) reached (used ${parentTurn.turnUsage.input})`,
-          });
-          return { action: "end" };
-        }
-        if (turnCtx.toolResults.length > 0 && childTurnsUsed >= childMaxTurns) {
+        // H1 (R189): no token cap for a task helper
+        if (turnCtx.toolResults.length > 0 && child!.turnsUsed() >= childMaxTurns) {
           childError = `E_CAP_REACHED child turns cap (${childMaxTurns}) reached`;
           return { action: "end" };
         }
@@ -257,43 +218,19 @@ async function runOneChild(
       },
     });
 
-    childAgent.subscribe((ev: AgentEvent) => {
-      if (ev.type === "message_end" && ev.message.role === "assistant") {
-        const msg = ev.message as AssistantMessage;
-        lastAssistantMsg = msg;
-        if (msg.stopReason === "error" || msg.stopReason === "aborted") {
-          if (msg.errorMessage) childError = msg.errorMessage;
-          return;
-        }
-        childTurnsUsed++;
-        const callUsage = computeCallUsage(msg, deps.model, lastEstimatedInputChars);
-        addTurnUsage(childUsage, callUsage);
-        addTurnUsage(parentTurn.turnUsage, callUsage);
-        pendingUsageWrites.push(
-          deps
-            .appendLedger(
-              "usage",
-              { ...callUsage, lane: "delegate", child_id: childId },
-              parentTurn.sessionId,
-              parentTurn.turnId,
-            )
-            .then(() => {}),
-        );
-      }
-    });
+    await child.run(buildChildUserMessage(task));
+    const last = child.lastAssistant();
+    childError ??= child.error();
 
-    await childAgent.prompt(buildChildUserMessage(task));
-    await Promise.allSettled(pendingUsageWrites);
-
-    if (childAc.signal.aborted || lastAssistantMsg?.stopReason === "aborted") {
+    if (childAc.signal.aborted || last?.stopReason === "aborted") {
       status = "cancelled";
-      summary = clipSummary(extractText(lastAssistantMsg) || "cancelled");
-    } else if (lastAssistantMsg?.stopReason === "error" || childError) {
+      summary = clipSummary(assistantTextOf(last) || "cancelled");
+    } else if (last?.stopReason === "error" || childError) {
       status = "error";
-      summary = clipSummary(childError || lastAssistantMsg?.errorMessage || "sub-agent failed");
+      summary = clipSummary(childError || last?.errorMessage || "sub-agent failed");
     } else {
       status = "ok";
-      summary = clipSummary(extractText(lastAssistantMsg) || "(no summary)");
+      summary = clipSummary(assistantTextOf(last) || "(no summary)");
     }
     return { index, goal: task.goal, status, summary };
   } catch (err) {
@@ -306,6 +243,7 @@ async function runOneChild(
     }
     return { index, goal: task.goal, status, summary };
   } finally {
+    child?.dispose();
     opts.signal.removeEventListener("abort", onOuterAbort);
     parentTurn.abortController.signal.removeEventListener("abort", onOuterAbort);
     parentTurn.childAborts.delete(abortHandle);
@@ -320,9 +258,9 @@ async function runOneChild(
         goal: task.goal,
         status,
         summary,
-        turns_used: childTurnsUsed,
+        turns_used: child?.turnsUsed() ?? 0,
         tool_calls: childToolCalls,
-        usage: childUsage,
+        usage: child?.usage ?? emptyTurnUsage(),
       },
       parentTurn.sessionId,
       parentTurn.turnId,

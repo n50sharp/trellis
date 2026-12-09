@@ -691,7 +691,9 @@ test("non-UTC time zone, per-job model produces model_change, and agent_not_runn
   }
 });
 
-test("handover capsules are produced through the shared scheduler in startAuxApiServer", async (t) => {
+// C18 (docs/78-v110-design.md 6.1, 6.2): with the background runtime installed, the scheduler's 03:00 run queues the
+// handover for the background agent (cron_run -> bg_jobs, memory projection.ts applyBg) and calls no agent.
+test("handover runs on the shared scheduler in startAuxApiServer and are queued for the background agent", async (t) => {
   const dir = tempDir(t);
   const configDir = writeConfig(dir, {
     "agents/coder.toml": CODER_TOML,
@@ -725,6 +727,8 @@ test("handover capsules are produced through the shared scheduler in startAuxApi
 
   try {
     await cli.call("agent.start", { agent: "coder" });
+    const agents = await cli.call<{ agents: Array<{ agent: string }> }>("agent.list", {});
+    assert.ok(agents.agents.some((a) => a.agent === "background"), "the background agent that runs the handover job is listed");
 
     const jobsRes = await cli.call<{ jobs: Array<{ job_id: string }> }>("cron.list", {});
     const ids = jobsRes.jobs.map((j) => j.job_id);
@@ -740,8 +744,7 @@ test("handover capsules are produced through the shared scheduler in startAuxApi
       return res.runs.length === 1 && res.runs[0]!.outcome === "ok";
     }, 2000, "Sunday day handover finished");
     await new Promise((r) => setTimeout(r, 20));
-    assert.equal(handovers.length, 1);
-    assert.equal(handovers[0]!.level, "day");
+    assert.equal(handovers.length, 0, "no agent is called for the handover; the background agent makes the capsule");
 
     // Monday 03:00 -> day then week
     await clock.advanceBy(24 * 60 * 60_000);
@@ -754,10 +757,7 @@ test("handover capsules are produced through the shared scheduler in startAuxApi
       });
       return d.runs.length === 2 && d.runs[0]!.outcome === "ok" && w.runs.length === 1 && w.runs[0]!.outcome === "ok";
     }, 2000, "Monday day + week handovers finished");
-    assert.deepEqual(
-      handovers.map((h) => h.level),
-      ["day", "day", "week"],
-    );
+    assert.deepEqual(handovers, [], "day and week handovers are queued, not sent to the agent");
 
     const dayRuns = await cli.call<{ runs: Array<{ outcome: string }> }>("cron.runs", {
       job_id: HANDOVER_DAY_JOB_ID,

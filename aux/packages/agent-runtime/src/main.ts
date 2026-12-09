@@ -1,4 +1,6 @@
 // Process entry point for trellis-agent (`node main.ts`).
+// v1.1.0 C18: every agent process runs without the in-agent review and curator (background/mode.ts); both are jobs of
+// the background agent (background/main.ts), so nothing of that work slows a reply.
 // Spec: schema/v1/aux-api.json transport.agent_bus & bus.hello, specs/003-m1-agent-thinks/plan.md.
 // Reads only TRELLIS_AGENT, TRELLIS_CORE_SOCKET, TRELLIS_WORKSPACE, and optional TRELLIS_LAUNCH_ID;
 // never reads aux config files (profile and catalog come exclusively from bus.hello).
@@ -6,6 +8,7 @@
 import { CoreClient, SDK_VERSION } from "@trellis/aux-sdk";
 import { connectBus } from "./bus.ts";
 import { AgentRuntime } from "./loop.ts";
+import { AGENT_PROCESS_OPTIONS } from "./background/mode.ts";
 import { paneCoreFrom, probePaneHost } from "./pane-host.ts";
 import type { BusHelloResult } from "./types.ts";
 
@@ -45,6 +48,7 @@ async function run(): Promise<void> {
     profile: hello.profile,
     catalog: hello.catalog,
     ...(paneHost ? { paneHost } : {}),
+    ...AGENT_PROCESS_OPTIONS,
   });
 
   const shutdown = async () => {

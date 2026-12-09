@@ -32,7 +32,6 @@ import {
   compact,
   compactionFrame,
   decide,
-  handover,
   SESSION_IDLE_MS,
   makePrefix,
   startView,
@@ -41,7 +40,6 @@ import {
   type CompactionResult,
   type ContextEvent,
   type ContextState,
-  type HandoverLevel,
   type PrefixParts,
   type RecallHit,
   type Trigger,
@@ -102,6 +100,7 @@ import {
 import { loadRules, withBuiltInRules } from "./default_rules.ts";
 import { addTurnUsage, computeCallUsage, emptyTurnUsage, estimateMessagesChars, type UsageEventPayload } from "./usage.ts";
 import { buildTurnOutcome } from "./outcome.ts";
+import { capsuleFromEvent, runHandoverJob } from "./background/handover_job.ts";
 
 export interface AgentRuntimeOptions {
   agentId: string;
@@ -128,6 +127,13 @@ export interface AgentRuntimeOptions {
   paneHost?: PaneToolHost;
   /** R31: aux state dir holding rules.md and welcome.json (default: TRELLIS_AUX_STATE, else the per-OS default). */
   stateDir?: string;
+  /**
+   * B2 (v0.10.2): the post-turn review and the daily skills curator inside this agent process. v1.1.0 C18 moved both
+   * to the background agent (background/main.ts): every real agent process sets false (main.ts AGENT_PROCESS_OPTIONS),
+   * so a turn makes 0 curation-lane calls and no curator timer runs. The default (on) is kept only for the old B2 tests
+   * (learning.test.ts); remove it with them.
+   */
+  inAgentLearning?: boolean;
 }
 
 /** Tool result the model gets for clarify in an unattended (cron) run. */
@@ -166,6 +172,8 @@ interface ActiveTurnState {
   turnsUsed: number;
   toolCallsStarted: number;
   turnUsage: TurnUsageSummary;
+  /** H1 (R189): input tokens of delegated children, part of turnUsage but never of the turn's input cap. */
+  childInput: number;
   sentAgentStart: boolean;
   cancelled: boolean;
   wallCapHit: boolean;
@@ -377,37 +385,6 @@ function extractBlobRef(result: unknown): string | undefined {
   return undefined;
 }
 
-function capsuleFromEvent(ev: LedgerEvent): Capsule | null {
-  if (ev.kind !== "capsule_created") return null;
-  const p = (ev.payload && typeof ev.payload === "object" ? ev.payload : {}) as Record<string, unknown>;
-  const fields = (p.fields && typeof p.fields === "object" ? p.fields : {}) as Record<string, unknown>;
-  const level = p.level;
-  if (level !== "segment" && level !== "session" && level !== "day" && level !== "week") return null;
-  const coversRaw = Array.isArray(p.covers) ? p.covers : [];
-  const covers: [string, string] = [String(coversRaw[0] ?? ""), String(coversRaw[1] ?? "")];
-  const model = typeof p.model === "string" ? p.model : "unknown";
-  return {
-    capsule_id: String(p.capsule_id ?? ""),
-    level,
-    covers,
-    children: Array.isArray(fields.children) ? fields.children.map(String) : [],
-    session_id: ev.session_id ?? null,
-    sections: {
-      goal: typeof fields.goal === "string" ? fields.goal : "",
-      constraints: Array.isArray(fields.constraints) ? fields.constraints.map(String) : [],
-      decisions: typeof fields.decisions === "string" ? fields.decisions : "",
-      identifiers: Array.isArray(fields.identifiers) ? fields.identifiers.map(String) : [],
-      open_items: typeof fields.open_items === "string" ? fields.open_items : "",
-      next_actions: typeof fields.next_actions === "string" ? fields.next_actions : "",
-      ...(typeof fields.last_user_message === "string" ? { last_user_message: fields.last_user_message } : {}),
-    },
-    text: typeof fields.text === "string" ? fields.text : "",
-    model,
-    prompt_version: typeof p.prompt_version === "string" ? p.prompt_version : "unknown",
-    fallback: model === "fallback",
-  };
-}
-
 /** R123: what the model is told in front of a /btw question (the running task is not part of the answer). */
 const BTW_PREFIX =
   "Side question from the owner (/btw). Answer it in one to three plain sentences, using this chat as context. " +
@@ -504,7 +481,8 @@ export class AgentRuntime {
     });
     this.skills = files.skills;
     this.notes = files.notes;
-    this.startCurator();
+    this.inAgentLearning = opts.inAgentLearning ?? true;
+    if (this.inAgentLearning) this.startCurator();
 
     for (const tool of [
       ...busTools({
@@ -546,7 +524,6 @@ export class AgentRuntime {
               parentToolsets: this.resolved.toolsets,
               model: active.effectiveModel,
               caps: this.profile.caps,
-              inputCap: this.limitsOf(active).input,
               parentTurn: {
                 turnId: active.turnId,
                 sessionId: active.sessionId,
@@ -554,6 +531,9 @@ export class AgentRuntime {
                 wallS: active.wallS,
                 abortController: active.abortController,
                 turnUsage: active.turnUsage,
+                addChildUsage: (u) => {
+                  active.childInput += u.input;
+                },
                 childAborts: active.childAborts,
                 // R125: a child's steps are the parent turn's steps, with the same limit, carry-on and free waits
                 stepLimit: () => this.limitsOf(active).steps,
@@ -1172,10 +1152,12 @@ export class AgentRuntime {
           return { action: "end" };
         }
         const { input: inputCap, turns: turnsCap } = this.limitsOf(turn);
-        if (turn.turnUsage.input >= inputCap) {
+        // H1 (R189): a task helper's tokens never count toward the parent turn's input cap
+        const ownInput = turn.turnUsage.input - turn.childInput;
+        if (ownInput >= inputCap) {
           turn.capHit = {
             reason: "token_cap",
-            detail: `input_tokens cap (${inputCap}) reached (used ${turn.turnUsage.input})`,
+            detail: `input_tokens cap (${inputCap}) reached (used ${ownInput})`,
           };
           return { action: "end" };
         }
@@ -1689,6 +1671,7 @@ export class AgentRuntime {
       ask: "",
       stillWorkingSaid: false,
       turnUsage: emptyTurnUsage(),
+      childInput: 0,
       sentAgentStart: false,
       cancelled: false,
       wallCapHit: false,
@@ -2021,6 +2004,8 @@ export class AgentRuntime {
 
   // --- B2 (v0.10.2): agents learn by themselves -------------------------------------------------------------
 
+  /** C18: false in every real agent process (main.ts); see AgentRuntimeOptions.inAgentLearning. */
+  private readonly inAgentLearning: boolean;
   private reviewSession: SessionEntry | undefined;
   private readonly reviewAbort = new AbortController();
   private curatorTimer: ReturnType<typeof setInterval> | undefined;
@@ -2632,7 +2617,8 @@ export class AgentRuntime {
     this.recordOutcome(turn, stopReason);
 
     // B2: the answer is out; the review (if the turn qualifies) starts on a later tick and never delays the result.
-    this.startReview(session, turn, stopReason);
+    // C18: in a real agent process the review is the background agent's `review` job (from this turn's turn_outcome).
+    if (this.inAgentLearning) this.startReview(session, turn, stopReason);
 
     return {
       stop_reason: stopReason,
@@ -2856,11 +2842,7 @@ export class AgentRuntime {
       untilMs = Date.parse(untilRaw);
     }
 
-    const all = await this.readAgentCapsules();
-    const capsules = all
-      .filter((x) => untilMs === undefined || x.tsMs === 0 || x.tsMs <= untilMs)
-      .map((x) => x.capsule);
-
+    // C18: the body lives in background/handover_job.ts, shared with the background agent's `handover` job
     const summarize = makeLaneSummarize({
       lane: "compaction",
       config: this.resolved.lanes.compaction,
@@ -2870,54 +2852,23 @@ export class AgentRuntime {
         await this.appendLedger("usage", u, null, null);
       },
     });
-    const append = async (
-      events: Array<{ kind: string; session_id?: string | null; payload: Record<string, unknown>; sensitivity: string }>,
-    ) => {
-      await this.core.ledgerAppend(
-        events.map((ev) => ({
-          kind: ev.kind,
-          agent_id: this.agentId,
-          session_id: ev.session_id ?? null,
-          turn_id: null,
-          sensitivity: (ev.sensitivity as "public" | "internal" | "secret") ?? "internal",
-          payload: ev.payload,
-        })),
-      );
-    };
-
-    if (level === "day") {
-      const coveredBySession = new Set(capsules.filter((c) => c.level === "session").flatMap((c) => c.children));
-      const sessionsWithNewSegments = new Set(
-        capsules
-          .filter((c) => c.level === "segment" && c.session_id && !coveredBySession.has(c.capsule_id))
-          .map((c) => c.session_id!),
-      );
-      for (const sid of sessionsWithNewSegments) {
-        const scoped = capsules.filter((c) => c.session_id === sid && (c.level === "segment" || c.level === "session"));
-        const sr = await handover("session", {
-          capsules: scoped,
-          summarize,
-          append,
-          redact: redactSecrets,
-          session_id: sid,
-          model: this.resolved.lanes.compaction.model,
-        });
-        if ("capsule" in sr) {
-          capsules.push(sr.capsule);
-        }
-      }
-    }
-
-    const res = await handover(level as HandoverLevel, {
-      capsules,
+    return runHandoverJob(level, {
+      capsules: await this.readAgentCapsules(),
+      ...(untilMs !== undefined ? { untilMs } : {}),
       summarize,
-      append,
-      redact: redactSecrets,
+      append: async (events) => {
+        await this.core.ledgerAppend(
+          events.map((ev) => ({
+            kind: ev.kind,
+            agent_id: this.agentId,
+            session_id: ev.session_id ?? null,
+            turn_id: null,
+            sensitivity: (ev.sensitivity as "public" | "internal" | "secret") ?? "internal",
+            payload: ev.payload,
+          })),
+        );
+      },
       model: this.resolved.lanes.compaction.model,
     });
-    if ("capsule_id" in res) {
-      return { capsule_id: res.capsule_id };
-    }
-    return { skipped: res.skipped };
   }
 }

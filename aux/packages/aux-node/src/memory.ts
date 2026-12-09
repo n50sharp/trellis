@@ -6,6 +6,11 @@
 //   history.search, history.grep, history.expand; methods memory.list
 // - docs/spec/01-prd.md E03-S01, E03-S03, E03-S04 (aux side), E08-S04, E10-S06 (scan on memory.remember)
 // - specs/004-m1-agent-remembers/plan.md "How the pieces talk" (ledger first, then index; projection by polling)
+// - docs/78-v110-design.md 6.2 "Writes for another agent" (C18): the background agent writes memory items, notes, capsules
+//   and the late owner_signal FOR the agent they belong to, and reads that agent's turn and capsules, only through these
+//   bus methods (core lets an agent read only its own events; the background agent never opens another agent's home).
+//   Each takes `agent`; only the background agent may name another agent; every record is appended with agent_id = that
+//   agent and payload.by = "background".
 
 import fs from "node:fs";
 import path from "node:path";
@@ -25,9 +30,10 @@ import {
   remember,
 } from "@trellis/memory";
 import type { AppendFn, NodeDb, ReadFn, Scope, ScanFn, Sensitivity, SyncResult } from "@trellis/memory";
-import { scanText } from "@trellis/skills";
+import { Notes, scanText, type NotesArgs } from "@trellis/skills";
 import { registerProjection, type SchedulerProjection, type SyncResult as SchedulerSyncResult } from "../../scheduler/src/index.ts";
 
+import { nodeBackground } from "./background.ts";
 import { validateAgentName, type EmbedderMode } from "./config.ts";
 
 export const DEFAULT_LINUX_AUX_STATE = "/var/lib/trellis/aux/state";
@@ -72,8 +78,14 @@ export function ensureStateDir(dir: string): void {
   }
 }
 
+/** A ledger read that can also filter (core ledger.read filter); coreReadFn's function carries one. */
+export type FilteredRead = (fromSeq: number, limit: number, filter: { agent_id?: string; session_id?: string; kinds?: string[] }) => Promise<LedgerEvent[]>;
+
 export function coreReadFn(core: CoreClient): ReadFn {
-  return async (fromSeq, limit) => (await core.ledgerRead({ from_seq: fromSeq, limit })).events;
+  const read = (async (fromSeq: number, limit: number) => (await core.ledgerRead({ from_seq: fromSeq, limit })).events) as ReadFn & { filtered?: FilteredRead };
+  // C18: aux reads other agents' events with a filter (the background agent's history.turn / capsule.list)
+  read.filtered = async (fromSeq, limit, filter) => (await core.ledgerRead({ from_seq: fromSeq, limit, filter })).events;
+  return read;
 }
 
 export function coreAppendFn(core: CoreClient): AppendFn {
@@ -93,6 +105,42 @@ export interface MemoryServiceOptions {
   isActive?: () => boolean;
   /** Clock for validity and recency (tests pin it). */
   now?: () => number;
+  /** C18: an agent's home (its notes live in <home>/notes); default TRELLIS_AGENT_HOMES or the per-OS agents dir. */
+  agentHome?: (agent: string) => string | Promise<string>;
+}
+
+/** The agent that runs background jobs and the only one that may act for another agent here. */
+export const BACKGROUND_WRITER = "background";
+
+/** passthrough.ts defaultAgentDirs layout (no core needed): env TRELLIS_AGENT_HOMES, else the per-OS agents dir. */
+export function defaultAgentHome(agent: string): string {
+  const env = process.env.TRELLIS_AGENT_HOMES?.trim();
+  if (env) return path.join(env, agent);
+  if (process.platform === "win32") return path.join(process.env.ProgramData?.trim() || "C:\\ProgramData", "Trellis", "agents", agent);
+  return path.join("/var/lib/trellis/agents", agent);
+}
+
+/**
+ * C18: the agent a call acts for. The connected agent by default; the background agent may name another one with
+ * `agent` (writes then carry payload.by = "background"); any other agent naming another one is refused.
+ */
+export function actingFor(caller: string, params: unknown, method: string): { agent: string; by?: "background" } {
+  const named = params && typeof params === "object" && !Array.isArray(params) ? (params as Record<string, unknown>).agent : undefined;
+  if (named === undefined || named === null || named === caller) return { agent: caller };
+  if (typeof named !== "string" || named.trim() === "") throw bad(`${method}: agent must be a non-empty string`);
+  if (caller !== BACKGROUND_WRITER) throw new CoreError({ code: "E_FORBIDDEN", message: `${method}: only the background agent may act for another agent` });
+  validateAgentName(named);
+  return { agent: named, by: "background" };
+}
+
+function backgroundOnly(caller: string, method: string): void {
+  if (caller !== BACKGROUND_WRITER) throw new CoreError({ code: "E_FORBIDDEN", message: `${method} is for the background agent only` });
+}
+
+/** Adds payload.by to every appended event (a write made by the background agent for another agent). */
+function stampBy(append: AppendFn, by: string | undefined): AppendFn {
+  if (by === undefined) return append;
+  return (events) => append(events.map((e) => ({ ...e, payload: { ...((e.payload ?? {}) as Record<string, unknown>), by } })));
 }
 
 // ---- param validation (E_BAD_REQUEST) ----
@@ -334,9 +382,10 @@ export class MemoryService {
   }
 
   // ---- bus: memory.recall ----
-  async recall(agent: string, params: unknown): Promise<{ hits: RecallWireHit[] }> {
+  async recall(caller: string, params: unknown): Promise<{ hits: RecallWireHit[] }> {
     const m = "memory.recall";
     const p = obj(params, m);
+    const { agent } = actingFor(caller, p, m);
     const query = reqStr(p, "query", m);
     const k = optInt(p, "k", m, 200);
     const maxTokens = optInt(p, "max_tokens", m, 1_000_000);
@@ -376,9 +425,10 @@ export class MemoryService {
   }
 
   // ---- bus: memory.remember (scan, ledger first, then index; the poll is kicked after the append) ----
-  async remember(agent: string, params: unknown): Promise<{ item_id: string; event_id: string; closed?: string }> {
+  async remember(caller: string, params: unknown): Promise<{ item_id: string; event_id: string; closed?: string }> {
     const m = "memory.remember";
     const p = obj(params, m);
+    const { agent, by } = actingFor(caller, p, m);
     if (typeof p.text !== "string") throw bad(`${m}: text must be a string`);
     const sessionId = reqStr(p, "session_id", m);
     const scope = optScope(p, "scope", m);
@@ -404,7 +454,7 @@ export class MemoryService {
     if (typeof imp === "number") input.importance = imp;
     if (supersedes !== undefined) input.supersedes = supersedes;
     try {
-      const deps: Parameters<typeof remember>[2] = { append: this.#opts.append, scan: this.#opts.scan ?? scanText };
+      const deps: Parameters<typeof remember>[2] = { append: stampBy(this.#opts.append, by), scan: this.#opts.scan ?? scanText };
       if (this.#opts.now !== undefined) deps.now = this.#opts.now;
       const r = await remember(this.db, input, deps);
       this.kick();
@@ -467,6 +517,183 @@ export class MemoryService {
     }
   }
 
+  // ---- C18: reads and writes of the background agent for another agent ----
+
+  /** Events of one session from fromSeq on (a filtered core read when there is one; else pages of the whole ledger). */
+  async #sessionEvents(agent: string, sessionId: string): Promise<LedgerEvent[]> {
+    const row = this.db.stmt("SELECT MIN(seq) AS s FROM ledger_events WHERE session_id = ?").get(sessionId) as { s: number | bigint | null } | undefined;
+    let from = row?.s !== null && row?.s !== undefined ? Number(row.s) : 1;
+    const filtered = (this.#opts.read as ReadFn & { filtered?: FilteredRead }).filtered;
+    const out: LedgerEvent[] = [];
+    for (let pages = 0; pages < 200; pages++) {
+      const res = filtered ? await filtered(from, 500, { agent_id: agent, session_id: sessionId }) : await this.#opts.read(from, 500);
+      const events = Array.isArray(res) ? res : ((res as { events?: LedgerEvent[] })?.events ?? []);
+      for (const ev of events) if (ev.session_id === sessionId && (ev.agent_id ?? agent) === agent) out.push(ev);
+      if (events.length < 500) break;
+      from = events[events.length - 1]!.seq + 1;
+    }
+    return out;
+  }
+
+  /**
+   * bus history.turn {agent, turn_id, session_id?} (background only): the events of one turn (to rebuild the review
+   * digest, design 6.1) and the text of the owner's next message in that session, if any (the late owner_signal). The
+   * session comes from the turn's outcome record when not given (a review job knows only the turn).
+   */
+  async historyTurn(caller: string, params: unknown): Promise<{ events: LedgerEvent[]; next_user_text?: string }> {
+    const m = "history.turn";
+    backgroundOnly(caller, m);
+    const p = obj(params, m);
+    const { agent } = actingFor(caller, p, m);
+    const turnId = reqStr(p, "turn_id", m);
+    try {
+      await this.sync().catch(() => undefined);
+      const row = this.db.stmt("SELECT session_id FROM outcomes WHERE turn_id = ?").get(turnId) as { session_id: string | null } | undefined;
+      const sessionId = optStr(p, "session_id", m) ?? row?.session_id ?? undefined;
+      if (sessionId === undefined) return { events: [] };
+      const all = await this.#sessionEvents(agent, sessionId);
+      const events = all.filter((e) => e.turn_id === turnId);
+      const lastSeq = events.length ? events[events.length - 1]!.seq : -1;
+      const next = lastSeq < 0 ? undefined : all.find((e) => e.seq > lastSeq && e.kind === "user_msg" && e.turn_id !== turnId);
+      const text = next ? userTextOf(next) : undefined;
+      return { events, ...(text !== undefined ? { next_user_text: text } : {}) };
+    } catch (err) {
+      throw wireError(err);
+    }
+  }
+
+  /** bus capsule.list {agent} (background only): that agent's capsule_created events, oldest first. */
+  async capsuleList(caller: string, params: unknown): Promise<{ events: LedgerEvent[] }> {
+    const m = "capsule.list";
+    backgroundOnly(caller, m);
+    const { agent } = actingFor(caller, obj(params, m), m);
+    const filtered = (this.#opts.read as ReadFn & { filtered?: FilteredRead }).filtered;
+    const out: LedgerEvent[] = [];
+    try {
+      let from = 1;
+      for (let pages = 0; pages < 10_000; pages++) {
+        const res = filtered ? await filtered(from, 500, { agent_id: agent, kinds: ["capsule_created"] }) : await this.#opts.read(from, 500);
+        const events = Array.isArray(res) ? res : ((res as { events?: LedgerEvent[] })?.events ?? []);
+        for (const ev of events) if (ev.kind === "capsule_created" && ev.agent_id === agent) out.push(ev);
+        if (events.length < 500) break;
+        from = events[events.length - 1]!.seq + 1;
+      }
+      return { events: out };
+    } catch (err) {
+      throw wireError(err);
+    }
+  }
+
+  /**
+   * bus capsule.append {agent, events: [{kind: "capsule_created", session_id?, payload, sensitivity?}]} (background only):
+   * a handover capsule made by the background agent, appended as that agent's (payload.by = "background").
+   */
+  async capsuleAppend(caller: string, params: unknown): Promise<{ event_ids: string[] }> {
+    const m = "capsule.append";
+    backgroundOnly(caller, m);
+    const p = obj(params, m);
+    const { agent, by } = actingFor(caller, p, m);
+    if (!Array.isArray(p.events) || p.events.length === 0 || p.events.length > 20) throw bad(`${m}: events must be 1..20 capsule_created events`);
+    const events = p.events.map((raw, i) => {
+      const e = obj(raw, `${m} events[${i}]`);
+      if (e.kind !== "capsule_created") throw bad(`${m}: only capsule_created events`);
+      const sens = optStr(e, "sensitivity", m) ?? "internal";
+      if (!SENS.has(sens)) throw bad(`${m}: sensitivity must be public, internal or secret`);
+      return {
+        kind: "capsule_created",
+        agent_id: agent,
+        session_id: optStr(e, "session_id", m) ?? null,
+        turn_id: null,
+        sensitivity: sens as Sensitivity,
+        payload: obj(e.payload, `${m} payload`),
+      };
+    });
+    try {
+      const receipts = (await stampBy(this.#opts.append, by ?? BACKGROUND_WRITER)(events as never)) as unknown as Array<{ event_id?: string }>;
+      this.kick();
+      return { event_ids: (Array.isArray(receipts) ? receipts : []).map((r) => r?.event_id ?? "").filter(Boolean) };
+    } catch (err) {
+      throw wireError(err);
+    }
+  }
+
+  /**
+   * bus outcome.update {agent, payload} (background only): the late owner_signal, the second turn_outcome of a turn with
+   * `update: true` (agent-runtime outcome.ts ownerSignalUpdate), appended as that agent's.
+   */
+  async outcomeUpdate(caller: string, params: unknown): Promise<{ event_id: string }> {
+    const m = "outcome.update";
+    backgroundOnly(caller, m);
+    const p = obj(params, m);
+    const { agent, by } = actingFor(caller, p, m);
+    const payload = obj(p.payload, `${m} payload`);
+    if (payload.update !== true || typeof payload.turn_id !== "string" || payload.review !== undefined) {
+      throw bad(`${m}: payload must be a turn_outcome update (update: true, turn_id, no review)`);
+    }
+    try {
+      const receipts = (await stampBy(this.#opts.append, by ?? BACKGROUND_WRITER)([
+        {
+          kind: "turn_outcome",
+          agent_id: agent,
+          session_id: typeof payload.session_id === "string" ? payload.session_id : null,
+          turn_id: payload.turn_id,
+          sensitivity: "internal",
+          payload,
+        },
+      ] as never)) as unknown as Array<{ event_id?: string }>;
+      this.kick();
+      return { event_id: (Array.isArray(receipts) ? receipts[0]?.event_id : undefined) ?? "" };
+    } catch (err) {
+      throw wireError(err);
+    }
+  }
+
+  /**
+   * bus notes.write {agent, action, file, text?, old_text?} (background only): one Notes op on that agent's notes file
+   * (atomic write, ledgered first as that agent's, payload.by = "background"). The same op as the agent's own notes tool.
+   */
+  async notesWrite(caller: string, params: unknown): Promise<{ text: string; changed: boolean }> {
+    const m = "notes.write";
+    backgroundOnly(caller, m);
+    const p = obj(params, m);
+    const { agent, by } = actingFor(caller, p, m);
+    if (by === undefined) throw bad(`${m}: agent must name the agent the notes belong to`);
+    // design 6.4: an agent's notes are in use while it has a turn running (the write waits for the next idle window)
+    if (nodeBackground().gate.inUse(`agent:${agent}`)) throw new CoreError({ code: "E_CONFLICT", message: `${m}: ${agent} is in a turn; try again later`, retryable: true });
+    const action = p.action;
+    const file = p.file;
+    if (action !== "add" && action !== "replace" && action !== "remove") throw bad(`${m}: action must be add, replace or remove`);
+    if (file !== "memory" && file !== "user") throw bad(`${m}: file must be memory or user`);
+    const args: NotesArgs = { action, file };
+    const text = optStr(p, "text", m);
+    const oldText = optStr(p, "old_text", m);
+    if (text !== undefined) args.text = text;
+    if (oldText !== undefined) args.old_text = oldText;
+    try {
+      const home = await (this.#opts.agentHome ?? defaultAgentHome)(agent);
+      const append = stampBy(this.#opts.append, by);
+      const notes = new Notes({
+        home,
+        append: async (events) => {
+          await append(events.map((e) => ({ kind: e.kind, agent_id: agent, session_id: null, turn_id: null, sensitivity: e.sensitivity, payload: e.payload })) as never);
+        },
+        ...(this.#opts.now !== undefined ? { now: () => new Date(this.#opts.now!()) } : {}),
+      });
+      const r = await notes.apply(args);
+      return { text: r.text, changed: r.changed };
+    } catch (err) {
+      throw wireError(err);
+    }
+  }
+
+  /** bus skill.in_use {skill} (background only): whether a risky change to that skill must wait (design 6.4). */
+  skillInUse(caller: string, params: unknown): { in_use: boolean } {
+    const m = "skill.in_use";
+    backgroundOnly(caller, m);
+    const skill = reqStr(obj(params, m), "skill", m);
+    return { in_use: nodeBackground().gate.inUse(`skill:${skill}`) };
+  }
+
   // ---- aux.v1: memory.list (admin view) ----
   async list(params: unknown): Promise<{ items: unknown[] }> {
     const m = "memory.list";
@@ -500,11 +727,31 @@ export class MemoryService {
   }
 }
 
-const BUS_METHODS = ["memory.recall", "memory.remember", "history.search", "history.grep", "history.expand"] as const;
+/** The owner's text of a user_msg event (content text blocks, else payload.text). */
+function userTextOf(ev: LedgerEvent): string {
+  const p = (ev.payload ?? {}) as { content?: Array<{ type?: string; text?: string }>; text?: string };
+  if (Array.isArray(p.content)) return p.content.filter((b) => b?.type === "text").map((b) => b.text ?? "").join("");
+  return typeof p.text === "string" ? p.text : "";
+}
+
+const BUS_METHODS = [
+  "memory.recall",
+  "memory.remember",
+  "history.search",
+  "history.grep",
+  "history.expand",
+  // C18: the background agent's reads and writes for another agent
+  "history.turn",
+  "capsule.list",
+  "capsule.append",
+  "outcome.update",
+  "notes.write",
+  "skill.in_use",
+] as const;
 
 /**
- * Register the memory and history bus handlers on one agent's peer. agent_id is always the connected agent (never
- * a param). Without a memory service every method answers E_UNAVAILABLE.
+ * Register the memory and history bus handlers on one agent's peer. agent_id is the connected agent; only the
+ * background agent may name another one (`agent`, C18). Without a memory service every method answers E_UNAVAILABLE.
  */
 export function registerMemoryBusHandlers(peer: JsonRpcPeer, agent: string, svc: MemoryService | null): void {
   if (svc === null) {
@@ -520,4 +767,10 @@ export function registerMemoryBusHandlers(peer: JsonRpcPeer, agent: string, svc:
   peer.handle("history.search", (params) => svc.historySearch(agent, params));
   peer.handle("history.grep", (params) => svc.historyGrep(agent, params));
   peer.handle("history.expand", (params) => svc.historyExpand(agent, params));
+  peer.handle("history.turn", (params) => svc.historyTurn(agent, params));
+  peer.handle("capsule.list", (params) => svc.capsuleList(agent, params));
+  peer.handle("capsule.append", (params) => svc.capsuleAppend(agent, params));
+  peer.handle("outcome.update", (params) => svc.outcomeUpdate(agent, params));
+  peer.handle("notes.write", (params) => svc.notesWrite(agent, params));
+  peer.handle("skill.in_use", async (params) => svc.skillInUse(agent, params));
 }

@@ -115,3 +115,17 @@ export function resolveProfile(p: AgentProfile): ResolvedProfile {
     },
   };
 }
+
+/** v1.1.0 C18 (docs/78-v110-design.md 6.2): the only toolsets of the background agent. */
+export const BACKGROUND_TOOLSETS = ["memory", "notes", "skills"] as const;
+
+/**
+ * v1.1.0 C18: the background agent's profile, whatever agents/background.toml says: no chat, no persona, its own
+ * `[learning] review = false, curator = false` (it never reviews its own work or runs the in-agent curator; it RUNS the
+ * curator as a job), toolsets memory, notes and skills only, the curation lane for its model jobs. No day budget and no
+ * token cap (R189).
+ */
+export function resolveBackgroundProfile(p: AgentProfile): ResolvedProfile {
+  const r = resolveProfile(p);
+  return { ...r, toolsets: [...BACKGROUND_TOOLSETS], learning: { ...r.learning, review: false, curator: false } };
+}

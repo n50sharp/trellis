@@ -2,6 +2,9 @@
 // When the planner account "overlord" exists on this node (it is the overlord) and "overlord-assist" does not,
 // core creates the second account at serve start, the way the first one was made (accounts.Manager.Create).
 // Best effort: a failure is logged and the aux side falls back to the planner as a last resort (D4).
+// v1.1.0 C18 (docs/78-v110-design.md 6.2; gap left by C17): every node that has an agent (overlord AND minion) also gets
+// the OS account "background", the background helper agent's own account; without it proc.launch answers "agent
+// background does not exist" and no background job ever runs.
 package main
 
 import (
@@ -16,6 +19,8 @@ const (
 	plannerAccount = "overlord"
 	assistAccount  = "overlord-assist"
 	planAccount    = "overlord-plan"
+	// backgroundAccount is the background helper agent (aux-node background_gate.ts BACKGROUND_AGENT).
+	backgroundAccount = "background"
 )
 
 type accountEnsurer interface {
@@ -24,7 +29,8 @@ type accountEnsurer interface {
 }
 
 // ensureAssistAccount ensures the overlord's helper accounts (overlord-assist and overlord-plan)
-// exist whenever the overlord account exists, returning whether any account was created.
+// exist whenever the overlord account exists, and the "background" account on every node that has
+// any other agent (overlord or minion), returning whether any account was created.
 func ensureAssistAccount(ctx context.Context, mgr accountEnsurer, stderr io.Writer) bool {
 	list, err := mgr.List(ctx)
 	if err != nil {
@@ -35,11 +41,15 @@ func ensureAssistAccount(ctx context.Context, mgr accountEnsurer, stderr io.Writ
 	for _, a := range list {
 		have[a.Name] = true
 	}
-	if !have[plannerAccount] {
-		return false
+	var want []string
+	if have[plannerAccount] {
+		want = append(want, assistAccount, planAccount)
+	}
+	if !have[backgroundAccount] && len(list) > 0 {
+		want = append(want, backgroundAccount)
 	}
 	createdAny := false
-	for _, name := range []string{assistAccount, planAccount} {
+	for _, name := range want {
 		if have[name] {
 			continue
 		}
