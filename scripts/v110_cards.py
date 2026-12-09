@@ -751,9 +751,11 @@ CARDS = [
         f"{P}/mission/src/learn/plan_journal.ts", f"{P}/mission/src/learn/r158_plan_journal.test.ts", f"{P}/mission/src/learn/explore_skill.ts",
         f"{P}/mission/src/learn/explore_skill.test.ts", f"{P}/agent-runtime/src/background/jobs/skill_health.ts",
         f"{P}/agent-runtime/src/background/jobs/skill_health.test.ts", f"{P}/agent-runtime/src/background/jobs/failure_notes.ts",
-        f"{P}/agent-runtime/src/background/jobs/failure_notes.test.ts", LEARN],
+        f"{P}/agent-runtime/src/background/jobs/failure_notes.test.ts",
+        f"{P}/agent-runtime/src/background/jobs.ts", LEARN],
   accept=ACC("skills", "mission", "agent-runtime", "aux-node"),
-  steps=["Why: design 5.3, 5.4 point 5, 5.7 C15 and 6.9 'C15' (job kinds skill_health and failure_notes of the background agent, not "
+  steps=["Registration (orchestrator lesson from C8/C9/C13): add both new job kinds to agent-runtime/src/background/jobs.ts JOB_RUNNERS and test that the runtime runs a queued job of each kind (not the runner called directly).",
+         "Why: design 5.3, 5.4 point 5, 5.7 C15 and 6.9 'C15' (job kinds skill_health and failure_notes of the background agent, not "
          "the curator hook). " + TR("trail skeleton aux/packages/agent-runtime/src/review.ts", "trail ask 'plan journal dropped lesson'",
          "trail ask 'explore attempts kept'"),
          "skill_health job: rules first (the table of 5.3: edited after the last good run -> rollback; page/app changed, half the steps or "
