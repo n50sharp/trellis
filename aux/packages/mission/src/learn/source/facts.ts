@@ -1,6 +1,6 @@
 // R134 SRC-1: Shared types and redaction helper for reading an app's code folder safely.
 // Design: docs/design/2026-12-06-r134-use-source-code.md (sections 3.1-3.3, card 5 of section 7).
-import { secretText } from "../redact.ts";
+import { secretText } from "../../../../aux-sdk/src/redact.ts";
 
 export type IntakeFileKind = "code" | "env_example" | "doc";
 export type IntakeCapReason = "max_files" | "max_bytes" | "max_time";
@@ -140,7 +140,7 @@ function secretToken(tok: string): boolean {
 }
 
 /**
- * Redacts secret-looking strings from repo text using learn/redact.ts and
+ * Redacts secret-looking strings from repo text using aux-sdk/src/redact.ts (secretText) and
  * Hermes skills_guard.py credential patterns before anything is stored or shown.
  * A tool, command or other identifier is never redacted (SRC-2: it would lose the command's name).
  */

@@ -33,6 +33,8 @@ import {
   UuidV7Generator,
 } from "./index.ts";
 import type { ErrorCode } from "./index.ts";
+// The one secret-masking module (card t_aa1a14ce): aux-sdk runs only this file, so its tests load from here.
+import "./redact.test.ts";
 
 const UUIDV7_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
