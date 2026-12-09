@@ -403,7 +403,10 @@ CARDS = [
   owns=["core/internal/nousauth/**", "core/internal/fleetd/frontdoor_nous.go", "core/internal/fleetd/frontdoor_nous_test.go",
         "core/internal/fleetd/frontdoor_setup.go", LEARN],
   accept=ACC(go=True),
-  steps=["Why: R190 (Cheng 9 Dec: 'Implement the Nous subscription instead of api'; picked 'Build it, keep the API key as a fallback'; "
+  steps=["Orchestrator note from N1a (t_5fc35564): Cedar net.request governs only agent/plugin/human requests; core's own outbound "
+         "calls (realm, fleet, heartbeat) never go through it. The sign-in and token code in core calls portal.nousresearch.com directly "
+         "with its own HTTP client; do not add a Core principal or schema change. N1a already forbids agents and plain http to the portal.",
+         "Why: R190 (Cheng 9 Dec: 'Implement the Nous subscription instead of api'; picked 'Build it, keep the API key as a fallback'; "
          "Nous terms not confirmed, owner accepts). Assessment " + D + "nous-subscription-assessment.md sections 1-3 (card 2). " +
          TR("trail skeleton core/internal/fleetd/frontdoor_provider.go", "trail ask 'ops setup provider vault key'",
             "grep -n HandleFunc core/internal/fleetd/frontdoor_setup.go"),
