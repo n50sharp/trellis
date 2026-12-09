@@ -611,6 +611,23 @@ CARDS = [
        "right via and result; a needs_agent run carries failed_step, missing_target and page_sig; an agent run carries turn_id and model; "
        "input values never appear; a text skill of a failed turn writes skill_kind text; app_version from an MCP server, absent otherwise",
   out="holds and rollback (C14)."),
+ dict(key="j1", who="t3-claude", pts=1, wave=4, after=[],
+  title="v1.1.0 J1 JEV fast path: match the served model version (jev-1.14.0) to its floor, so JEV answers stop falling back",
+  owns=[f"{P}/agent-runtime/src/fast.ts", f"{P}/agent-runtime/src/fast_version.test.ts", LEARN],
+  accept=ACC("agent-runtime"),
+  steps=["Why: on effibit01 (shadow mode since 3 Dec) every JEV call fell back (8 Dec: 37 calls, 37 fell back, 0 decisions; "
+         "shadow agreement 0 of 14). Cause: createFastDecider looks up FAST_FLOORS[raw.info.model] by exact string, but "
+         "api.typesafe.ai has reported the model as 'jev-1.14.0' since 22 Oct (Hermes ledger ~/.hermes/logs/jev-ledger.jsonl), "
+         "and FAST_FLOORS lists only 'jev-1.14' / 'typesafe/jev-1.14', so every answer ends as fallback 'unknown_model'.",
+         "REUSE: port Hermes's version compare (~/.hermes/plugins/hermes-jev/jevkit/policy.py, version_of() and drifted() near "
+         "line 540: compare on the parts both name, so jev-1.13-free matches jev-1.13.0). Add a floorFor(model) that strips "
+         "a provider prefix (typesafe/, ~typesafe/) and a trailing patch or -free part and looks up major.minor; a version "
+         "whose major.minor is not listed still falls back 'unknown_model' (keep that safety). Use it in choose and yesno.",
+         "Tests first in fast_version.test.ts: served 'jev-1.14.0', 'typesafe/jev-1.14.0', 'jev-1.13-free' get floor 0.85 and "
+         "a confident pick is returned; 'jev-2.0.0' still falls back unknown_model; the audit event keeps the exact served id.",
+         "Run the unit tests in a subagent as your brief says. Do not touch effibit01 or ryzen."],
+  test="a confident answer from served model jev-1.14.0 is a decision, not a fallback; an unlisted major.minor still falls back",
+  out="JEV shadow numbers on effibit01 after the v1.1.0 install."),
  dict(key="c13b", who="t3-claude", pts=2, wave=4, after=["c13", "c6", "k1b"],
   title="v1.1.0 C13b wire text-skill runs and the turn's model into live turns (loop.ts recordOutcome, ToolContext.model)",
   owns=[f"{P}/agent-runtime/src/loop.ts", f"{P}/agent-runtime/src/loop_skill_runs.test.ts", f"{P}/tools/src/registry.ts",
