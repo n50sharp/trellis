@@ -425,7 +425,7 @@ async function operatePage() {
 test("D41: every file the minion Operation page loads (html, scripts, styles, modules they import) is served by the minion page server", async () => {
   const { get } = await operatePage();
   const dir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../mission/static");
-  const wanted = new Set<string>(["learn.mjs", "learn.css"]);
+  const wanted = new Set<string>(["learn.mjs", "learn.css", "memory.mjs", "memory.css"]);
   const html = fs.readFileSync(path.join(dir, "minion-operate.html"), "utf8");
   for (const m of html.matchAll(/(?:src|href)="\.\/([^"#?]+)"/g)) wanted.add(m[1]!);
   const queue = [...wanted].filter((f) => f.endsWith(".mjs"));
@@ -447,7 +447,7 @@ test("D41: every file the minion Operation page loads (html, scripts, styles, mo
     // a module that loads its own stylesheet next to itself: new URL("./x.css", import.meta.url)
     for (const m of src.matchAll(/new URL\(\s*["']\.\/([^"']+\.css)["']\s*,\s*import\.meta\.url/g)) wanted.add(m[1]!);
   }
-  assert.ok(wanted.has("learn.mjs") && wanted.has("minion-operate.css"), [...wanted].join(","));
+  assert.ok(wanted.has("learn.mjs") && wanted.has("memory.mjs") && wanted.has("minion-operate.css"), [...wanted].join(","));
   const missing: string[] = [];
   for (const f of wanted) {
     if (f === "version-label.mjs" && !fs.existsSync(path.join(dir, f))) continue;
@@ -458,8 +458,15 @@ test("D41: every file the minion Operation page loads (html, scripts, styles, mo
   const js = await get("/mission/static/learn.mjs");
   assert.equal(js.headers.get("content-type"), "text/javascript; charset=utf-8");
   assert.equal((await get("/mission/static/learn.css")).headers.get("content-type"), "text/css; charset=utf-8");
+  const memJs = await get("/mission/static/memory.mjs");
+  assert.equal(memJs.status, 200);
+  assert.equal(memJs.headers.get("content-type"), "text/javascript; charset=utf-8");
+  const memCss = await get("/mission/static/memory.css");
+  assert.equal(memCss.status, 200);
+  assert.equal(memCss.headers.get("content-type"), "text/css; charset=utf-8");
   const op = await (await get("/mission/static/operate.html")).text();
   assert.match(op, /id="learn-slot-main"/, "the minion Operation page has the Watch me slot");
+  assert.match(op, /id="memory-slot-main"/, "the minion Operation page has the Memory slot");
 });
 
 test("D41: /mission/api/learn/* is the node's learn service on the minion page (Host and Origin checked like every route)", async () => {

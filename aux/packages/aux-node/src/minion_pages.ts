@@ -59,6 +59,8 @@ const PAGES: Record<string, string> = {
   "open-app.mjs": "open-app.mjs", // the Open app... widget of the overlord Operation page, on a local adapter
   "learn.mjs": "learn.mjs", // D41: "Watch me" (learn by watching) on the minion Operation page; minion-operate.mjs imports it
   "learn.css": "learn.css", // its styles (learn.mjs loads them next to itself; a file missing here is a 404 on the page, lesson v0.10.14)
+  "memory.mjs": "memory.mjs", // v1.1.0 C10: Memory tab on the minion Operation page; minion-operate.mjs imports it
+  "memory.css": "memory.css", // its styles (memory.mjs loads them next to itself; a missing entry here is a 404 on the page)
   "assist-panel.css": "assist-panel.css",
   "version-label.mjs": "version-label.mjs",
   "restart.mjs": "restart.mjs",

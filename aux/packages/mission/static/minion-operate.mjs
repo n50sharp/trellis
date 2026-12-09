@@ -229,7 +229,7 @@ export function mountAssistMaximize(doc, panel, shell) {
   };
 }
 
-/** opts = { doc, fetch, navigate, mountAssist, mountOpenApp, mountLearn, pollMs }. pollMs 0 turns the refresh timer off. */
+/** opts = { doc, fetch, navigate, mountAssist, mountOpenApp, mountLearn, mountMemory, pollMs }. pollMs 0 turns the refresh timer off. */
 export function mountMinionOperate(opts = {}) {
   const doc = opts.doc ?? (typeof document !== "undefined" ? document : null);
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
@@ -280,6 +280,7 @@ export function mountMinionOperate(opts = {}) {
     canvasEmpty: byId("canvas-empty"),
     openSlot: byId("open-app-slot"),
     learnSlot: byId("learn-slot-main"),
+    memorySlot: byId("memory-slot-main"),
     appName: byId("open-app-name"),
   };
   let panes = [];
@@ -598,7 +599,10 @@ export function mountMinionOperate(opts = {}) {
       getMissionId: () => "local",
       onOpened: (pane) => void onOpened(pane),
       onClose: () => void closeSelected(),
-      onOpen: () => learnHandle?.closePanel?.(),
+      onOpen: () => {
+        learnHandle?.closePanel?.();
+        memoryHandle?.closePanel?.();
+      },
     });
   }
 
@@ -611,11 +615,27 @@ export function mountMinionOperate(opts = {}) {
       fetch: doFetch,
       missionId: () => "minion",
       alwaysShow: true,
-      onOpen: () => openApp?.cancel?.(),
+      onOpen: () => {
+        openApp?.cancel?.();
+        memoryHandle?.closePanel?.();
+      },
       getPane: () => {
         const p = selected ? panes.find((x) => paneKey(x) === selected) : null;
         if (!p) return null;
         return { pane_id: p.pane_id, label: p.title || p.app || p.pane_id, ...(p.source ? { source: p.source } : {}), frame: dom.frame };
+      },
+    });
+  }
+
+  // v1.1.0 C10: Memory tab beside Learned skills (read-only; edits go through Kheira in chat).
+  let memoryHandle = null;
+  if (dom.memorySlot && opts.mountMemory && doFetch) {
+    memoryHandle = opts.mountMemory(doc, dom.memorySlot, {
+      apiBase: "/mission/api",
+      fetch: doFetch,
+      onOpen: () => {
+        openApp?.cancel?.();
+        learnHandle?.closePanel?.();
       },
     });
   }
@@ -904,7 +924,7 @@ export function mountMinionOperate(opts = {}) {
 
   return {
     ready,
-    refresh: () => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), learnHandle?.refresh?.()]).then(() => {}),
+    refresh: () => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), learnHandle?.refresh?.(), memoryHandle?.refresh?.()]).then(() => {}),
     reset,
     state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected }),
     close() {
@@ -915,6 +935,7 @@ export function mountMinionOperate(opts = {}) {
       if (browserUi.poll !== null) stopEvery?.(browserUi.poll);
       openApp?.close?.();
       learnHandle?.destroy?.();
+      memoryHandle?.destroy?.();
       assistHandle?.close?.();
       cardSizeHandle?.destroy?.();
       assistMaxHandle?.destroy?.();
@@ -934,7 +955,17 @@ if (typeof document !== "undefined" && document.getElementById("operate-root")) 
       });
     })
     .catch(() => {});
-  Promise.all([import("./assist-panel.mjs").catch(() => null), import("./open-app.mjs").catch(() => null), import("./learn.mjs").catch(() => null)]).then(([assist, app, learn]) =>
-    mountMinionOperate({ ...(assist ? { mountAssist: assist.mountAssist } : {}), ...(app ? { mountOpenApp: app.mountOpenApp } : {}), ...(learn ? { mountLearn: learn.mountLearn } : {}) }),
+  Promise.all([
+    import("./assist-panel.mjs").catch(() => null),
+    import("./open-app.mjs").catch(() => null),
+    import("./learn.mjs").catch(() => null),
+    import("./memory.mjs").catch(() => null),
+  ]).then(([assist, app, learn, memory]) =>
+    mountMinionOperate({
+      ...(assist ? { mountAssist: assist.mountAssist } : {}),
+      ...(app ? { mountOpenApp: app.mountOpenApp } : {}),
+      ...(learn ? { mountLearn: learn.mountLearn } : {}),
+      ...(memory ? { mountMemory: memory.mountMemory } : {}),
+    }),
   );
 }

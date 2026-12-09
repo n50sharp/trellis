@@ -15,6 +15,7 @@ import { mountKanban } from "./kanban.mjs";
 import { mountGoalCheck } from "./goal-check.mjs";
 import { mountOpenApp, postCloseApp } from "./open-app.mjs";
 import { mountLearn } from "./learn.mjs";
+import { mountMemory } from "./memory.mjs";
 import { createShotView } from "./canvas-view.mjs";
 import { renderModeControl } from "./mode.mjs";
 import "./ops.mjs";
@@ -525,6 +526,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     agentNoteMain: getById("canvas-agent-note-main"),
     openAppSlotMain: getById("open-app-slot-main"),
     learnSlotMain: getById("learn-slot-main"),
+    memorySlotMain: getById("memory-slot-main"),
     terminalSlot: getById("terminal-slot"),
     kanban: getById("kanban"),
     opsTabs: getById("ops-tabs"),
@@ -576,6 +578,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const probeSeq = { main: 0 };
   const openAppHandles = { main: null };
   const learnHandles = { main: null };
+  const memoryHandles = { main: null };
   const ownerPanesKey = (missionId) => `trellis.operate.openapps.${missionId || "none"}`;
   function loadOwnerPanes() {
     try {
@@ -2199,7 +2202,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
       onOpened: (pane) => void onAppOpened(pane),
       onFailed: (pane) => void onAppFailed(pane),
       onClose: () => void onAppClose(slot),
-      onOpen: () => { for (const h of Object.values(learnHandles)) h?.closePanel?.(); },
+      onOpen: () => {
+        for (const h of Object.values(learnHandles)) h?.closePanel?.();
+        for (const h of Object.values(memoryHandles)) h?.closePanel?.();
+      },
     });
   }
 
@@ -2215,13 +2221,29 @@ export function mountOperate(rootOrDoc, opts = {}) {
       ...(opts.feedSetInterval ? { setInterval: opts.feedSetInterval } : {}),
       ...(opts.feedClearInterval ? { clearInterval: opts.feedClearInterval } : {}),
       missionId: () => (state.sampleMode ? "" : state.selectedId),
-      onOpen: () => { for (const h of Object.values(openAppHandles)) h?.cancel?.(); },
+      onOpen: () => {
+        for (const h of Object.values(openAppHandles)) h?.cancel?.();
+        for (const h of Object.values(memoryHandles)) h?.closePanel?.();
+      },
       getPane: () => {
         const key = shownKey[slot];
         if (!key || isMinionOnly(key)) return null; // a pane on another machine is watched, not taken over here
         const pane = [...state.ownerPanes, ...state.agentPanes, ...state.panes].find((p) => paneOptionKey(p) === key);
         // v1.0.12: the pane's source goes with it (as minion-operate.mjs does), so an attached browser tab uses the add-on's Watch/Learn routes
         return { pane_id: key.split("\0")[1] || key, label: pane ? pane.title || pane.app || pane.pane_id : "", ...(pane?.source ? { source: pane.source } : {}), frame };
+      },
+    });
+  }
+
+  // v1.1.0 C10: Memory tab beside Learned skills (read-only; edits go through Kheira in chat).
+  for (const [slot, slotEl] of [["main", el.memorySlotMain]]) {
+    if (!slotEl || state.sampleMode) continue;
+    memoryHandles[slot] = mountMemory(doc, slotEl, {
+      apiBase,
+      fetch: doFetch,
+      onOpen: () => {
+        for (const h of Object.values(openAppHandles)) h?.cancel?.();
+        for (const h of Object.values(learnHandles)) h?.closePanel?.();
       },
     });
   }
@@ -2490,6 +2512,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       setBrowserDialogOpen(false);
       openAppHandles.main?.close();
       learnHandles.main?.destroy();
+      memoryHandles.main?.destroy();
       stopCanvasPoll();
       pageFeed.destroy();
       doc.removeEventListener?.("visibilitychange", onVisibility);
