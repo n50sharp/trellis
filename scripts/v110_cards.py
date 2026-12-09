@@ -886,7 +886,7 @@ CARDS = [
   out="the 24 h live soak with the real Nous account (orchestrator step)."),
  # ------------------------------------------------------------------ wave 6
  dict(key="c11", who="t3-agy", pts=2, wave=6,
-  after=["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c12", "c13", "c14", "c15", "c16", "c17", "c18"],
+  after=["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c12", "c13", "c14", "c15", "c16", "c17", "c18", "c13b", "c15b", "j1", "e1"],
   title="v1.1.0 C11 the 'after' report: memory, skill health, reply time and CPU, before vs after on Ryzen; floors raised",
   owns=["docs/research/2026-12-v1.1.0-memory-eval.md", f"{P}/memory/src/evalset/floors.json", LEARN],
   accept=ACC("memory", "skills", "agent-runtime", "context", "aux-node", "mission", "fleet"),
