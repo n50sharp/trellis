@@ -5,6 +5,7 @@
 //   memory_write), 3.4 (node.db tables, projection_cursor)
 // - schema/v1/aux-api.json transport.aux_state (deleting node.db and restarting rebuilds the same content)
 // - docs/spec/01-prd.md E03-S03 (items carry scope, sensitivity, validity, source event ids)
+// - docs/78-v110-design.md section 1 M2 (C4): turn_outcome events -> the derived `outcomes` table (applyOutcome)
 
 import type { LedgerEvent } from "@trellis/aux-sdk";
 import { DERIVED_SQL, DERIVED_TABLES, type NodeDb } from "./db.ts";
@@ -279,6 +280,65 @@ function applyMemoryWrite(db: NodeDb, ev: LedgerEvent, agent: string | null): vo
   }
 }
 
+const OWNER_SIGNALS = new Set(["none", "correction", "thanks"]);
+
+function count(v: unknown): number {
+  const n = num(v);
+  return n === null || n < 0 ? 0 : Math.round(n);
+}
+
+/**
+ * C4: one `outcomes` row per turn_id. The first record writes every field; an `update: true` record (the late
+ * owner_signal, card C18) changes owner_signal only, or makes the row from its own fields when no first record exists.
+ */
+function applyOutcome(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
+  const p = payloadOf(ev);
+  const turnId = str(p.turn_id);
+  if (turnId === null) return;
+  const signalIn = str(p.owner_signal);
+  const signal = signalIn !== null && OWNER_SIGNALS.has(signalIn) ? signalIn : "none";
+  if (p.update === true) {
+    const r = db.stmt("UPDATE outcomes SET owner_signal = ? WHERE turn_id = ?").run(signal, turnId);
+    if (Number(r.changes) > 0) return;
+  }
+  db.stmt(
+    "INSERT INTO outcomes(turn_id, session_id, agent_id, mission_id, task_id, goal, result, steps, tools_failed, tokens_in, " +
+      "tokens_out, cache_read, cache_write, cost_usd, cache_hit, recall_ids, skills_used, owner_signal, review, ms, event_id, seq, ts) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(turn_id) DO UPDATE SET session_id = excluded.session_id, agent_id = excluded.agent_id, " +
+      "mission_id = excluded.mission_id, task_id = excluded.task_id, goal = excluded.goal, result = excluded.result, " +
+      "steps = excluded.steps, tools_failed = excluded.tools_failed, tokens_in = excluded.tokens_in, " +
+      "tokens_out = excluded.tokens_out, cache_read = excluded.cache_read, cache_write = excluded.cache_write, " +
+      "cost_usd = excluded.cost_usd, cache_hit = excluded.cache_hit, recall_ids = excluded.recall_ids, " +
+      "skills_used = excluded.skills_used, review = excluded.review, ms = excluded.ms, " +
+      "owner_signal = CASE WHEN outcomes.owner_signal = 'none' THEN excluded.owner_signal ELSE outcomes.owner_signal END",
+  ).run(
+    turnId,
+    str(p.session_id) ?? str(ev.session_id),
+    normAgent(str(p.agent_id)) ?? agent,
+    str(p.mission_id),
+    str(p.task_id),
+    typeof p.goal === "string" ? p.goal : "",
+    str(p.result) ?? "unknown",
+    count(p.steps),
+    count(p.tools_failed),
+    count(p.tokens_in),
+    count(p.tokens_out),
+    count(p.cache_read),
+    count(p.cache_write),
+    num(p.cost_usd) ?? 0,
+    num(p.cache_hit) ?? 0,
+    JSON.stringify(strArray(p.recall_ids)),
+    JSON.stringify(strArray(p.skills_used)),
+    signal,
+    str(p.review),
+    count(p.ms),
+    ev.event_id,
+    ev.seq,
+    ev.ts,
+  );
+}
+
 /** Apply one event; false if this event id was already projected (idempotent). Call inside a transaction. */
 export function applyEvent(db: NodeDb, ev: LedgerEvent, originOf: OriginFn = defaultOriginOf): boolean {
   if (typeof ev.event_id !== "string" || ev.event_id === "" || !Number.isSafeInteger(ev.seq)) return false;
@@ -310,6 +370,8 @@ export function applyEvent(db: NodeDb, ev: LedgerEvent, originOf: OriginFn = def
     applyCapsule(db, ev, agent);
   } else if (ev.kind === "memory_write") {
     applyMemoryWrite(db, ev, agent);
+  } else if (ev.kind === "turn_outcome") {
+    applyOutcome(db, ev, agent);
   }
   return true;
 }

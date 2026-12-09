@@ -113,6 +113,9 @@ const (
 	KindOpSaved    = "op_saved"
 	// R76: one JEV fast-path decision (route, monitor or slot). Ids, numbers and hashes only: never the words sent to JEV.
 	KindFastDecision = "fast_decision"
+
+	// C4 (v1.1.0 M2, docs/78-v110-design.md section 1 M2): one outcome record per agent turn, appended after turn_end.
+	KindTurnOutcome = "turn_outcome"
 )
 
 // Unprefixed aliases for convenience.
@@ -195,6 +198,7 @@ const (
 	MissionArchived    = KindMissionArchived
 	MissionUnarchived  = KindMissionUnarchived
 	MissionUpdated     = KindMissionUpdated
+	TurnOutcome        = KindTurnOutcome
 )
 
 var orderedKinds = []string{
@@ -299,6 +303,7 @@ var orderedKinds = []string{
 	KindOpVerified,
 	KindOpSaved,
 	KindFastDecision,
+	KindTurnOutcome,
 }
 
 var payloadFieldsByKind = map[string][]string{
@@ -403,6 +408,7 @@ var payloadFieldsByKind = map[string][]string{
 	KindOpVerified:                {"session_id", "review_id", "op", "result", "status", "duration_ms"},
 	KindOpSaved:                   {"session_id", "review_id", "op", "skill", "version", "via", "proposal_id"},
 	KindFastDecision:              {"use", "decided", "confidence", "margin", "floor", "jev_model", "latency_ms", "input_tokens", "cost_usd", "outcome", "fallback_reason", "state_sha256", "mission_id", "task_id", "job_id", "agree"},
+	KindTurnOutcome:               {"turn_id", "session_id", "agent_id", "mission_id", "task_id", "goal", "result", "steps", "tools_failed", "tokens_in", "tokens_out", "cache_read", "cache_write", "cost_usd", "cache_hit", "recall_ids", "skills_used", "owner_signal", "review", "ms", "update"},
 }
 
 // AllKinds returns all v1 event kinds in specification order.

@@ -75,7 +75,49 @@ export type EventKind =
   | "guard_notice"
   | "tombstone"
   | "config_change"
+  | "turn_outcome"
   | (string & {});
+
+// --- C4 (v1.1.0 M2, docs/78-v110-design.md section 1 M2): the outcome record of one agent turn ---
+
+/** How a turn ended, from its TurnStopReason (agent-runtime/src/outcome.ts resultOf). */
+export type TurnOutcomeResult = "done" | "failed" | "stopped" | "capped" | "asked";
+
+/** What the owner's next message said about the turn (set late, by an `update: true` record). */
+export type OwnerSignal = "none" | "correction" | "thanks";
+
+/** Payload of ledger kind `turn_outcome` (schema/v1/events.json). Appended after turn_end, never awaited by the reply. */
+export interface TurnOutcomePayload {
+  turn_id: string;
+  session_id: string;
+  agent_id: string;
+  mission_id?: string;
+  task_id?: string;
+  /** The owner text head, masked (aux-sdk redact), at most 300 characters. */
+  goal: string;
+  result: TurnOutcomeResult;
+  /** Tool calls made in the turn. */
+  steps: number;
+  tools_failed: number;
+  /** Sums of the turn's `usage` events (every lane appended with this turn_id). */
+  tokens_in: number;
+  tokens_out: number;
+  cache_read: number;
+  cache_write: number;
+  cost_usd: number;
+  /** cache_read / (tokens_in + cache_read); 0 when the turn used no tokens. */
+  cache_hit: number;
+  /** What auto-recall injected into the turn. */
+  recall_ids: string[];
+  /** Skills really used: `/skill` and skill_view calls that worked; a skill only offered in the index is not counted. */
+  skills_used: string[];
+  owner_signal: OwnerSignal;
+  /** Why the post-turn review should run (review.ts reviewReason); unset for a trivial, background or silent scheduled turn. */
+  review?: string;
+  ms: number;
+  /** A later record for the same turn_id carrying the late owner_signal. */
+  update?: boolean;
+}
 
 // --- Section 2.2: core.hello ---
 

@@ -209,7 +209,8 @@
         "op_proposed",
         "op_verified",
         "op_saved",
-        "fast_decision"
+        "fast_decision",
+        "turn_outcome"
       ]
     },
     "Point": {
@@ -354,7 +355,8 @@
     "op_proposed",
     "op_verified",
     "op_saved",
-    "fast_decision"
+    "fast_decision",
+    "turn_outcome"
   ],
   "kinds": {
     "user_msg": {
@@ -4396,6 +4398,39 @@
         "task_id": {"type": "string"},
         "job_id": {"type": "string"},
         "agree": {"type": "boolean"}
+      }
+    },
+    "turn_outcome": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "C4",
+      "stories": [
+        "v1.1.0 M2"
+      ],
+      "description": "The outcome record of one agent turn, appended after turn_end and never awaited by the reply (docs/78-v110-design.md section 1 M2). goal is the owner text head, masked, at most 300 characters; result comes from the stop reason; tokens and cost_usd are the sum of the turn's usage events; review is the reason the post-turn review should run (unset for background and silent scheduled turns). A later record with update true for the same turn_id carries the late owner_signal.",
+      "required": ["turn_id", "session_id", "agent_id", "goal", "result", "steps", "tools_failed", "tokens_in", "tokens_out", "cache_read", "cache_write", "cost_usd", "cache_hit", "recall_ids", "skills_used", "owner_signal", "ms"],
+      "properties": {
+        "turn_id": {"type": "string"},
+        "session_id": {"type": "string"},
+        "agent_id": {"type": "string"},
+        "mission_id": {"type": "string"},
+        "task_id": {"type": "string"},
+        "goal": {"type": "string", "maxLength": 300},
+        "result": {"type": "string", "enum": ["done", "failed", "stopped", "capped", "asked"]},
+        "steps": {"type": "integer", "minimum": 0},
+        "tools_failed": {"type": "integer", "minimum": 0},
+        "tokens_in": {"type": "integer", "minimum": 0},
+        "tokens_out": {"type": "integer", "minimum": 0},
+        "cache_read": {"type": "integer", "minimum": 0},
+        "cache_write": {"type": "integer", "minimum": 0},
+        "cost_usd": {"type": "number", "minimum": 0},
+        "cache_hit": {"type": "number", "minimum": 0, "maximum": 1},
+        "recall_ids": {"type": "array", "items": {"type": "string"}},
+        "skills_used": {"type": "array", "items": {"type": "string"}},
+        "owner_signal": {"type": "string", "enum": ["none", "correction", "thanks"]},
+        "review": {"type": "string"},
+        "ms": {"type": "integer", "minimum": 0},
+        "update": {"type": "boolean"}
       }
     }
   }

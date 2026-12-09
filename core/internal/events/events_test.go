@@ -195,6 +195,7 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindOpVerified,
 		KindOpSaved,
 		KindFastDecision,
+		KindTurnOutcome,
 	}
 
 	goKinds := AllKinds()
@@ -321,6 +322,42 @@ func TestFastDecisionKind(t *testing.T) {
 		switch f {
 		case "content", "text", "prompt", "message", "reply", "state":
 			t.Fatalf("fast_decision must hold no free text, found %q", f)
+		}
+	}
+}
+
+// C4 (v1.1.0 M2, docs/78-v110-design.md section 1 M2): turn_outcome is one record per turn with a fixed field list;
+// goal is the only text and it is masked and cut to 300 chars by the writer (agent-runtime/src/outcome.ts).
+func TestTurnOutcomeKind(t *testing.T) {
+	if KindTurnOutcome != "turn_outcome" {
+		t.Fatalf("KindTurnOutcome = %q", KindTurnOutcome)
+	}
+	if TurnOutcome != KindTurnOutcome {
+		t.Fatalf("TurnOutcome alias = %q", TurnOutcome)
+	}
+	if !IsValidKind(KindTurnOutcome) {
+		t.Fatal("turn_outcome is not a valid kind")
+	}
+	found := false
+	for _, k := range AllKinds() {
+		if k == KindTurnOutcome {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("turn_outcome missing from AllKinds()")
+	}
+	want := []string{"turn_id", "session_id", "agent_id", "mission_id", "task_id", "goal", "result", "steps", "tools_failed",
+		"tokens_in", "tokens_out", "cache_read", "cache_write", "cost_usd", "cache_hit", "recall_ids", "skills_used",
+		"owner_signal", "review", "ms", "update"}
+	got := PayloadFields(KindTurnOutcome)
+	if m, e := diffKindSets(got, want); len(m) > 0 || len(e) > 0 {
+		t.Fatalf("turn_outcome fields: missing=%v extra=%v", m, e)
+	}
+	for _, f := range got {
+		switch f {
+		case "content", "text", "prompt", "message", "reply":
+			t.Fatalf("turn_outcome must hold no free text beyond goal, found %q", f)
 		}
 	}
 }

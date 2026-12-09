@@ -100,7 +100,8 @@ import {
   parseExploreMark,
 } from "./types.ts";
 import { loadRules, withBuiltInRules } from "./default_rules.ts";
-import { addTurnUsage, computeCallUsage, emptyTurnUsage, estimateMessagesChars } from "./usage.ts";
+import { addTurnUsage, computeCallUsage, emptyTurnUsage, estimateMessagesChars, type UsageEventPayload } from "./usage.ts";
+import { buildTurnOutcome } from "./outcome.ts";
 
 export interface AgentRuntimeOptions {
   agentId: string;
@@ -205,6 +206,13 @@ interface ActiveTurnState {
   digestTools: Array<{ name: string; ok: boolean; args: string }>;
   steers: string[];
   childAborts: Set<() => void>;
+  /** C4: what the turn_outcome record needs and the turn did not keep already. */
+  recallIds: string[];
+  slashSkill?: string;
+  mission?: { mission_id: string; task_id: string };
+  /** C4: skill_view arguments by tool call id (start), then each finished skill_view with its result (end). */
+  skillViewArgs: Map<string, unknown>;
+  skillViews: Array<{ tool: string; args: unknown; ok: boolean }>;
 }
 
 /** R87: after this many "no image model" answers in one turn, further vision_analyze calls are blocked at the gate. */
@@ -432,6 +440,10 @@ export class AgentRuntime {
   private readonly carriedFollowUps = new Map<string, Array<{ text: string; by: string }>>();
   /** R82-C1: timing of the running turns, by turn id. */
   private readonly turnTimings = new Map<string, TurnTiming>();
+  /** C4: the `usage` payloads appended with each running turn id (every lane), summed into its turn_outcome. */
+  private readonly turnUsageCalls = new Map<string, UsageEventPayload[]>();
+  /** C4: turn_outcome appends still in flight; close() lets them finish so a shutdown never drops one. */
+  private readonly pendingOutcomes = new Set<Promise<void>>();
   private defaultModel: CatalogModel;
   private readonly sessions = new Map<string, SessionEntry>();
   private readonly provenanceTables = new Map<string, ProvenanceTable>();
@@ -779,6 +791,18 @@ export class AgentRuntime {
   }
 
   async close(): Promise<void> {
+    if (this.pendingOutcomes.size > 0) {
+      // C4: let the outcome records in flight land, but never hold a shutdown for long on a stuck core
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        Promise.allSettled([...this.pendingOutcomes]),
+        new Promise<void>((r) => {
+          timer = setTimeout(r, 2_000);
+          timer.unref();
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+    }
     for (const session of this.sessions.values()) {
       if (session.idleTimer) clearTimeout(session.idleTimer);
       if (session.idleCapsule) session.idleCapsule.cancelled = true;
@@ -860,6 +884,7 @@ export class AgentRuntime {
     } finally {
       if (timing) timing.ledgerMs += performance.now() - t0;
     }
+    if (kind === "usage" && turnId) this.turnUsageCalls.get(turnId)?.push(payload as UsageEventPayload);
     return {
       event_id: receipts[0]?.event_id ?? "",
       seq: receipts[0]?.seq ?? 0,
@@ -1315,6 +1340,7 @@ export class AgentRuntime {
       }
       case "tool_execution_start": {
         const args = normalizeArgs(ev.args);
+        if (ev.toolName === "skill_view") turn.skillViewArgs.set(ev.toolCallId, args);
         const ledgerId = await this.appendLedger(
           "tool_call",
           { tool_call_id: ev.toolCallId, tool: ev.toolName, args },
@@ -1361,6 +1387,10 @@ export class AgentRuntime {
           turn.turnId,
         );
         turn.digestTools.push({ name: ev.toolName, ok: !ev.isError, args: "" });
+        if (turn.skillViewArgs.has(ev.toolCallId)) {
+          turn.skillViews.push({ tool: ev.toolName, args: turn.skillViewArgs.get(ev.toolCallId), ok: !ev.isError });
+          turn.skillViewArgs.delete(ev.toolCallId);
+        }
         turn.toolReceipts.set(ev.toolCallId, {
           event_id: toolReceipt.event_id,
           seq: toolReceipt.seq,
@@ -1668,6 +1698,10 @@ export class AgentRuntime {
       digestTools: [],
       steers: [],
       childAborts: new Set(),
+      recallIds: [],
+      ...(params.mission ? { mission: { mission_id: params.mission.mission_id, task_id: params.mission.task_id } } : {}),
+      skillViewArgs: new Map(),
+      skillViews: [],
       unattended,
       denials: new DenialBreaker(this.resolved.context.denial_breaker),
       noVisionAnswers: 0,
@@ -1683,6 +1717,7 @@ export class AgentRuntime {
     session.activeTurn = turn;
     const timing: TurnTiming = { startedAt: performance.now(), modelMs: [], toolsMs: 0, ledgerMs: 0 };
     this.turnTimings.set(turn.turnId, timing);
+    this.turnUsageCalls.set(turn.turnId, []);
     // R82-C1: the owner wrote, so the idle capsule is not wanted any more: no timer, and a summary still running is dropped.
     const idleRun = this.stopIdleCapsule(session);
     session.toolCtxState.turnId = params.turn_id;
@@ -1756,7 +1791,10 @@ export class AgentRuntime {
         // T078: text from another agent or node is data: fenced, never a slash command, never trusted provenance.
         const fromFleet = params.trigger === FLEET_TRIGGER;
         const slash = fromFleet ? undefined : await slashSkill(params.text, activeSkills);
-        if (slash) void this.skills.recordUse(slash.skill); // B2: usage count for the skill index
+        if (slash) {
+          void this.skills.recordUse(slash.skill); // B2: usage count for the skill index
+          turn.slashSkill = slash.skill;
+        }
         let promptText = fromFleet ? fenceFleetText(params.text) : slash ? slash.text : params.text;
         // Follow-ups the owner sent while no turn was running ride in front of this turn's prompt.
         if (session.followUps.length > 0) {
@@ -1816,6 +1854,7 @@ export class AgentRuntime {
             );
             const hits = r.hits ?? [];
             if (hits.length > 0) {
+              turn.recallIds = hits.map((h) => h.ref);
               retrieval = hits.map((h) => ({
                 id: h.ref,
                 text: h.text,
@@ -1878,6 +1917,7 @@ export class AgentRuntime {
         stop_reason: "error",
         usage: turn.turnUsage,
       });
+      this.recordOutcome(turn, "error"); // C4: a turn that threw has its outcome record too
       return { stop_reason: "error", usage: turn.turnUsage };
     } finally {
       if (wallTimer) clearTimeout(wallTimer);
@@ -1898,6 +1938,7 @@ export class AgentRuntime {
       }
       this.logTurnTiming(turn, timing);
       this.turnTimings.delete(turn.turnId);
+      this.turnUsageCalls.delete(turn.turnId);
       if (!unattended) this.armIdleCapsule(session);
       if (unattended) {
         // The per-job model (and any fallback made during the job) holds for this turn only.
@@ -1996,6 +2037,51 @@ export class AgentRuntime {
   /** Test hook: resolves when the running post-turn review (if any) is done. */
   async reviewIdle(): Promise<void> {
     await this.reviewer.idle();
+  }
+
+  /**
+   * C4 (docs/78-v110-design.md 1 M2, 6.1): one `turn_outcome` per turn, built from what the turn already holds (outcome.ts,
+   * pure) and appended on a later tick, after turn_end was sent. The reply never waits for it; a failed append is only logged.
+   * The late owner_signal is not done here: it is a background job (card C18) using outcome.ts ownerSignalUpdate.
+   */
+  private recordOutcome(turn: ActiveTurnState, stopReason: TurnStopReason): void {
+    const usage = this.turnUsageCalls.get(turn.turnId) ?? [];
+    const ms = Date.now() - turn.startedAt;
+    const p: Promise<void> = new Promise<void>((resolve) => setImmediate(resolve))
+      .then(() => {
+        const payload = buildTurnOutcome({
+          turnId: turn.turnId,
+          sessionId: turn.sessionId,
+          agentId: this.agentId,
+          ...(turn.mission ? { mission: turn.mission } : {}),
+          userText: turn.userText,
+          stopReason,
+          tools: turn.digestTools,
+          steers: turn.steers,
+          assistantText: turn.lastAssistantText ?? assistantText(turn.lastAssistantMsg),
+          usage,
+          recallIds: turn.recallIds,
+          toolCalls: turn.skillViews,
+          ...(turn.slashSkill ? { slashSkill: turn.slashSkill } : {}),
+          scheduled: turn.unattended,
+          ms,
+          reviewEnabled: this.resolved.learning.review,
+          minToolCalls: this.resolved.learning.min_tool_calls,
+        });
+        return this.core.ledgerAppend([
+          { kind: "turn_outcome", agent_id: this.agentId, session_id: turn.sessionId, turn_id: turn.turnId, sensitivity: "internal", payload },
+        ]);
+      })
+      .then(
+        () => undefined,
+        (err: unknown) => {
+          console.error(`[agent] ${this.agentId}: turn_outcome of turn ${turn.turnId} not recorded: ${err instanceof Error ? err.message : String(err)}`);
+        },
+      )
+      .finally(() => {
+        this.pendingOutcomes.delete(p);
+      });
+    this.pendingOutcomes.add(p);
   }
 
   private startReview(session: SessionEntry, turn: ActiveTurnState, stopReason: TurnStopReason): void {
@@ -2542,6 +2628,8 @@ export class AgentRuntime {
       stop_reason: stopReason,
       usage: turn.turnUsage,
     });
+    // C4: the outcome record, after turn_end and never awaited by the reply.
+    this.recordOutcome(turn, stopReason);
 
     // B2: the answer is out; the review (if the turn qualifies) starts on a later tick and never delays the result.
     this.startReview(session, turn, stopReason);

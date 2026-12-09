@@ -70,6 +70,42 @@ CREATE TABLE IF NOT EXISTS embedding_generations (
 );
 `;
 
+/**
+ * C4 (v1.1.0 M2, docs/78-v110-design.md section 1 M2): one row per agent turn from the `turn_outcome` ledger events
+ * (projection.ts applyOutcome); an `update: true` event changes owner_signal only. Derived: rebuilt from the ledger.
+ * Additive and created with IF NOT EXISTS on every open (openNodeDb), so a node.db made before C4 gets it without a
+ * schema_version bump: a bump would make an older build refuse this node.db after a release rollback.
+ */
+export const OUTCOMES_SQL = `
+CREATE TABLE IF NOT EXISTS outcomes (
+  turn_id TEXT PRIMARY KEY,
+  session_id TEXT,
+  agent_id TEXT,
+  mission_id TEXT,
+  task_id TEXT,
+  goal TEXT NOT NULL DEFAULT '',
+  result TEXT NOT NULL,
+  steps INTEGER NOT NULL DEFAULT 0,
+  tools_failed INTEGER NOT NULL DEFAULT 0,
+  tokens_in INTEGER NOT NULL DEFAULT 0,
+  tokens_out INTEGER NOT NULL DEFAULT 0,
+  cache_read INTEGER NOT NULL DEFAULT 0,
+  cache_write INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0,
+  cache_hit REAL NOT NULL DEFAULT 0,
+  recall_ids TEXT NOT NULL DEFAULT '[]',
+  skills_used TEXT NOT NULL DEFAULT '[]',
+  owner_signal TEXT NOT NULL DEFAULT 'none',
+  review TEXT,
+  ms INTEGER NOT NULL DEFAULT 0,
+  event_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  ts TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS outcomes_agent_seq ON outcomes(agent_id, seq);
+CREATE INDEX IF NOT EXISTS outcomes_session ON outcomes(session_id, seq);
+`;
+
 /** Derived tables: dropped and replayed by Projector.rebuild(). */
 export const DERIVED_SQL = `
 CREATE TABLE IF NOT EXISTS ledger_events (
@@ -160,7 +196,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   started_at TEXT NOT NULL,
   last_event_seq INTEGER NOT NULL
 );
-`;
+${OUTCOMES_SQL}`;
 
 export const DERIVED_TABLES = [
   "ledger_events",
@@ -170,6 +206,7 @@ export const DERIVED_TABLES = [
   "chunks",
   "capsules",
   "sessions",
+  "outcomes",
 ];
 
 const MIGRATIONS: { version: number; name: string; up: (db: DatabaseSync) => void }[] = [
@@ -353,6 +390,7 @@ export function openNodeDb(path: string, opts: OpenOptions): NodeDb {
         throw err;
       }
     }
+    db.exec(OUTCOMES_SQL); // C4: additive derived table, present on a node.db made before it (see OUTCOMES_SQL)
   } catch (err) {
     db.close();
     throw err;
