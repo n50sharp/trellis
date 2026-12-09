@@ -8,11 +8,13 @@
 //   - hermes_cli/auth_constants.py: the portal URL, the inference:invoke scope, the device-code grant type.
 //   - hermes_cli/auth_nous.py: the Vercel Security Checkpoint detection (403/429 + x-vercel-mitigated).
 //
-// Kheira differences: the client id is Kheira's own, read from core.toml [nous] client_id (never the id Hermes
-// ships); the poll waits the interval the portal returns and slow_down adds 5s (RFC 8628 3.5) instead of Hermes's
+// Kheira differences: the client id defaults to Hermes's own (hermes-cli; owner change, Cheng 9 Dec: "Use Hermes's
+// tag, I working with Hermes in every device") and core.toml [nous] client_id can override it with a Kheira id. Kheira
+// still runs its own device-code sign-in and keeps its own tokens in its vault, so Kheira and Hermes never share a
+// refresh token (refresh tokens are single use: two users of one would end the session). The poll waits the interval the portal returns and slow_down adds 5s (RFC 8628 3.5) instead of Hermes's
 // fixed 1s poll; tokens go only to the vault (node scope), never to a file in clear and never to an agent. Core
 // calls the portal with its own HTTP client, never through the egress proxy (N1a: Cedar net.request governs only
-// agent/plugin/human requests). Refresh and rotation are card N1d.
+// agent/plugin/human requests). Refresh and rotation (card N1d) are in refresh.go.
 package nousauth
 
 import (
@@ -41,7 +43,10 @@ const (
 	Scope = "inference:invoke"
 	// DeviceCodeGrantType is the RFC 8628 grant type of the token poll.
 	DeviceCodeGrantType = "urn:ietf:params:oauth:grant-type:device_code"
-	// PlaceholderClientID is the default [nous] client_id until Nous registers Kheira's own client.
+	// DefaultClientID is the client id used when core.toml has no [nous] client_id: Hermes's own (owner change,
+	// Cheng 9 Dec). A [nous] client_id in core.toml overrides it (a Kheira id later).
+	DefaultClientID = "hermes-cli"
+	// PlaceholderClientID is the old "not set up" value; written into core.toml by hand it still turns sign-in off.
 	PlaceholderClientID = "KHEIRA_NOUS_CLIENT_ID_PLACEHOLDER"
 	// NotConfiguredMessage is what the owner sees while the client id is the placeholder.
 	NotConfiguredMessage = "Nous sign-in is not set up yet (Kheira has no Nous client id); use an API key"
@@ -67,11 +72,11 @@ func Configured(id string) bool {
 }
 
 // ClientIDFromConfig reads [nous] client_id from the core config at path (TOML subset: a quoted string,
-// # comments). A missing file, section or key gives PlaceholderClientID.
+// # comments). A missing file, section, key or an empty value gives DefaultClientID (hermes-cli).
 func ClientIDFromConfig(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return PlaceholderClientID
+		return DefaultClientID
 	}
 	section := ""
 	sc := bufio.NewScanner(bytes.NewReader(data))
@@ -95,7 +100,7 @@ func ClientIDFromConfig(path string) string {
 			return val
 		}
 	}
-	return PlaceholderClientID
+	return DefaultClientID
 }
 
 // stripComment drops a # comment that is not inside a quoted string.
@@ -205,10 +210,15 @@ type reply struct {
 	isJSON bool
 }
 
-func (c *Client) post(ctx context.Context, path string, form url.Values) (*reply, error) {
+func (c *Client) post(ctx context.Context, path string, form url.Values, hdr http.Header) (*reply, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base()+path, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
+	}
+	for k, vs := range hdr {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
@@ -260,7 +270,7 @@ func (c *Client) RequestDeviceCode(ctx context.Context) (DeviceCode, error) {
 	form := url.Values{"client_id": {c.ClientID}, "scope": {Scope}}
 	backoff := time.Duration(0)
 	for attempt := 1; ; attempt++ {
-		r, err := c.post(ctx, "/api/oauth/device/code", form)
+		r, err := c.post(ctx, "/api/oauth/device/code", form, nil)
 		blocked := err == nil && r.edgeBlocked()
 		if err == nil && !blocked {
 			return parseDeviceCode(r)
@@ -330,7 +340,7 @@ func (c *Client) PollToken(ctx context.Context, dc DeviceCode) (Token, error) {
 		if err := ctx.Err(); err != nil {
 			return Token{}, err
 		}
-		r, err := c.post(ctx, "/api/oauth/token", form)
+		r, err := c.post(ctx, "/api/oauth/token", form, nil)
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return Token{}, ctx.Err()

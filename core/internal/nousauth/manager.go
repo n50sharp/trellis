@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"trellis.dev/core/internal/errs"
@@ -46,28 +47,27 @@ func store(v *vault.Vault, name string, value []byte, by string) error {
 	return v.Put(vault.ScopeNode, name, value, by)
 }
 
-// SaveTokens puts (or rotates) nous_access, nous_refresh and nous_expires_at in the vault. A missing refresh token
+// SaveTokens puts (or rotates) nous_refresh, nous_expires_at and nous_access in the vault, in that order. A missing refresh token
 // or expiry revokes the old one so the three never disagree.
 func SaveTokens(v *vault.Vault, by string, t Token) error {
 	if v == nil || t.AccessToken == "" {
 		return errs.New(errs.EBadRequest, "nous: vault and access token are required")
 	}
-	if err := store(v, SecretAccess, []byte(t.AccessToken), by); err != nil {
-		return err
-	}
-	for name, val := range map[string]string{SecretRefresh: t.RefreshToken, SecretExpiresAt: expiry(t)} {
+	// The refresh token first (single use: once redeemed, the new one is the only way back), then the expiry, then
+	// the access token; nothing uses the access token before all three are stored (N1d).
+	for _, kv := range [][2]string{{SecretRefresh, t.RefreshToken}, {SecretExpiresAt, expiry(t)}} {
 		var err error
 		switch {
-		case val != "":
-			err = store(v, name, []byte(val), by)
-		case live(v, name):
-			err = v.Revoke(vault.ScopeNode, name, by)
+		case kv[1] != "":
+			err = store(v, kv[0], []byte(kv[1]), by)
+		case live(v, kv[0]):
+			err = v.Revoke(vault.ScopeNode, kv[0], by)
 		}
 		if err != nil {
 			return err
 		}
 	}
-	return nil
+	return store(v, SecretAccess, []byte(t.AccessToken), by)
 }
 
 func expiry(t Token) string {
@@ -127,10 +127,19 @@ type Manager struct {
 	Now       func() time.Time
 	Sleep     func(ctx context.Context, d time.Duration) error
 
+	refresh atomic.Pointer[Refresher] // SetRefresher
+
 	startMu sync.Mutex // one device-code request at a time
 	mu      sync.Mutex
 	cur     *flow
 }
+
+// SetRefresher attaches the overlord's token refresher: a sign-in starts it, and a session it saw end shows as
+// expired on the owner page. Safe while requests are served.
+func (m *Manager) SetRefresher(r *Refresher) { m.refresh.Store(r) }
+
+// Refresher is the attached token refresher, or nil.
+func (m *Manager) Refresher() *Refresher { return m.refresh.Load() }
 
 func (m *Manager) client(id string) *Client {
 	return &Client{PortalURL: m.PortalURL, ClientID: id, HTTP: m.HTTP, Now: m.Now, Sleep: m.Sleep}
@@ -179,12 +188,15 @@ func (m *Manager) run(ctx context.Context, c *Client, f *flow, dc DeviceCode, v 
 	if err == nil {
 		// Never drop a token the owner just approved: retry the vault write with back-off.
 		for i := range 5 {
-			if err = SaveTokens(v, by, tok); err == nil || ctx.Err() != nil {
+			if err = m.save(v, by, tok); err == nil || ctx.Err() != nil {
 				break
 			}
 			_ = c.sleep(ctx, time.Duration(1<<i)*time.Second)
 		}
 		tok = Token{}
+		if rf := m.Refresher(); err == nil && rf != nil {
+			rf.SignedIn()
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -204,6 +216,16 @@ func (m *Manager) run(ctx context.Context, c *Client, f *flow, dc DeviceCode, v 
 	f.state, f.message = StateExpired, msg
 }
 
+// save writes a new sign-in's tokens while no refresh is in flight (a refresh with the old token must not
+// overwrite them).
+func (m *Manager) save(v *vault.Vault, by string, tok Token) error {
+	if rf := m.Refresher(); rf != nil {
+		rf.mu.Lock()
+		defer rf.mu.Unlock()
+	}
+	return SaveTokens(v, by, tok)
+}
+
 // Status reports the sign-in state for clientID and the vault, without any token value.
 func (m *Manager) Status(clientID string, v *vault.Vault) Status {
 	if !Configured(clientID) {
@@ -219,6 +241,11 @@ func (m *Manager) Status(clientID string, v *vault.Vault) Status {
 	if f != nil && cur.state == StatePending && cur.clientID == clientID {
 		return Status{State: StatePending, UserCode: cur.pending.UserCode, VerificationURL: cur.pending.VerificationURL,
 			ExpiresAt: cur.pending.ExpiresAt.Format(time.RFC3339)}
+	}
+	if rf := m.Refresher(); rf != nil {
+		if st, msg := rf.State(); st == StateExpired {
+			return Status{State: StateExpired, Message: msg}
+		}
 	}
 	if SignedIn(v) {
 		return Status{State: StateSignedIn}
@@ -237,5 +264,9 @@ func (m *Manager) SignOut(v *vault.Vault, by string) error {
 		m.cur = nil
 	}
 	m.mu.Unlock()
+	if rf := m.Refresher(); rf != nil { // never clear the tokens under a refresh in flight
+		rf.mu.Lock()
+		defer rf.mu.Unlock()
+	}
 	return ClearTokens(v, by)
 }

@@ -110,7 +110,11 @@ func TestFrontDoorNousSignIn(t *testing.T) {
 		}
 	}
 
-	// No [nous] client_id yet: the placeholder is refused with the plain line and no network call.
+	// The placeholder written in core.toml turns sign-in off: refused with the plain line and no network call.
+	// (With no [nous] client_id at all the default is Hermes's own id, owner change N1d, Cheng 9 Dec.)
+	if err := os.WriteFile(cfgPath, []byte("[nous]\nclient_id = \""+nousauth.PlaceholderClientID+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	resp, body := setupDo(t, ov, owner, "POST", "/ops/setup/nous/start", struct{}{})
 	if resp.StatusCode != http.StatusConflict || !strings.Contains(body, nousauth.NotConfiguredMessage) {
 		t.Fatalf("placeholder start = %d %s", resp.StatusCode, body)

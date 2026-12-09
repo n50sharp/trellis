@@ -234,9 +234,14 @@ func TestPollOtherOAuthErrorIsPlain(t *testing.T) {
 	}
 }
 
+// Owner change (Cheng 9 Dec: "Use Hermes's tag, I working with Hermes in every device"): with no [nous]
+// client_id the default is Hermes's own client id, so sign-in works out of the box; core.toml can still override it.
 func TestClientIDFromConfig(t *testing.T) {
+	if DefaultClientID != "hermes-cli" || !Configured(DefaultClientID) {
+		t.Fatalf("default client id = %q", DefaultClientID)
+	}
 	dir := t.TempDir()
-	if id := ClientIDFromConfig(filepath.Join(dir, "missing.toml")); id != PlaceholderClientID || Configured(id) {
+	if id := ClientIDFromConfig(filepath.Join(dir, "missing.toml")); id != "hermes-cli" || !Configured(id) {
 		t.Fatalf("missing file -> %q", id)
 	}
 	path := filepath.Join(dir, "core.toml")
@@ -246,13 +251,19 @@ func TestClientIDFromConfig(t *testing.T) {
 		}
 	}
 	write("[fleet]\nowner_login = \"a@b\"\nclient_id = \"wrong\"\n")
-	if id := ClientIDFromConfig(path); id != PlaceholderClientID {
+	if id := ClientIDFromConfig(path); id != "hermes-cli" {
 		t.Fatalf("other section -> %q", id)
 	}
+	write("[nous]\nclient_id = \"\"\n")
+	if id := ClientIDFromConfig(path); id != "hermes-cli" {
+		t.Fatalf("empty client_id -> %q", id)
+	}
+	// The override wins: a Kheira id can replace Hermes's later.
 	write("[fleet]\nowner_login = \"a@b\"\n\n[nous] # Nous sign-in\nclient_id = \"kheira-abc#1\" # ours\n[other]\nclient_id = \"x\"\n")
 	if id := ClientIDFromConfig(path); id != "kheira-abc#1" || !Configured(id) {
 		t.Fatalf("nous section -> %q", id)
 	}
+	// The old placeholder, written in by hand, still means "not set up" (no network call).
 	write("[nous]\nclient_id = '" + PlaceholderClientID + "'\n")
 	if id := ClientIDFromConfig(path); Configured(id) {
 		t.Fatalf("placeholder counts as configured: %q", id)
@@ -416,32 +427,5 @@ func TestManagerExpiredAndDenied(t *testing.T) {
 				t.Fatalf("state = %+v", st)
 			}
 		})
-	}
-}
-
-// The client id Hermes ships must never be used or shipped by Kheira: that would impersonate Hermes.
-func TestNoSourceHoldsHermesClientID(t *testing.T) {
-	banned := []byte("hermes" + "-cli")
-	root := filepath.Join("..", "..")
-	n := 0
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") {
-			return nil
-		}
-		n++
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if bytes.Contains(b, banned) {
-			t.Errorf("%s holds the Hermes client id", path)
-		}
-		return nil
-	})
-	if err != nil || n < 50 {
-		t.Fatalf("walked %d go files: %v", n, err)
 	}
 }

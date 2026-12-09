@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleet"
 	"trellis.dev/core/internal/natsx"
+	"trellis.dev/core/internal/nousauth"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
 	"trellis.dev/core/internal/tailnet"
@@ -145,6 +147,7 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 	}
 	r.syncNodes(ctx)
 	r.ovd.ready.Store(true)
+	nousOn := r.startNousRefresh(ctx)
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
@@ -158,12 +161,38 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 			case <-t.C:
 				r.probe(ctx)
 				r.syncNodes(ctx)
+				if !nousOn { // the vault may come up after the overlord (trellisd serve wires it)
+					nousOn = r.startNousRefresh(ctx)
+				}
 			case <-sw.C:
 				r.sweep(ctx)
 			}
 		}
 	}()
 	return nil
+}
+
+// startNousRefresh attaches the Nous token refresher (v1.1.0 card N1d, R190) to the overlord's sign-in manager
+// once the vault is up. It runs only on the overlord (minions get the current token from it, N1e) and only while
+// signed in: a later sign-in starts it. One refresher per core; the claim file in the state dir keeps a second core
+// on the same state dir from refreshing at the same time (refresh tokens are single use).
+func (r *Runtime) startNousRefresh(ctx context.Context) bool {
+	b := providerBackend.Load()
+	if b == nil || b.Vault == nil {
+		return false
+	}
+	m := r.nousManager()
+	if m.Refresher() != nil {
+		return true
+	}
+	rf := &nousauth.Refresher{
+		Vault: b.Vault, PortalURL: m.PortalURL, HTTP: m.HTTP, Logf: r.cfg.Logf,
+		ClientID:  func() string { return nousauth.ClientIDFromConfig(r.canvas().ConfigPath) },
+		ClaimPath: filepath.Join(r.cfg.StateDir, "nous-refresh.claim"),
+	}
+	m.SetRefresher(rf)
+	rf.Start(ctx)
+	return true
 }
 
 type sealFunc realm.SealFunc
