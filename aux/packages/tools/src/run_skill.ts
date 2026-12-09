@@ -6,6 +6,9 @@
 // v1.1.0 C3b: `learned` is read in both front-matter forms (top level, or under `metadata` in the Agent Skills form, metadata
 // wins) through the C3 reader skills/src/spec.ts liftMetadata. Imported by path, the way mission/src/learn/skillfile.ts does:
 // @trellis/skills depends on this package, so tools cannot depend on it (spec.ts and yaml.ts import nothing from tools).
+// v1.1.0 C13 (docs/78-v110-design.md 5.1 'Hooks'): the call passes the turn's id and model (and the mission task) from the ToolContext
+// with the pane act, so the node's `skill_run` record of the run says which turn and model ran it (aux-node wire_learn.ts
+// decodeSkillCall). They ride the act's name after RUN_META_SEP, the way R112b's inputs do (pane act.ts hands the runner only the name).
 
 import fs from "node:fs";
 import os from "node:os";
@@ -56,6 +59,35 @@ function stepLine(s: PaneStepView): string {
 
 /** R112b: delimiter used when forwarding inputs through pane.act's name field. */
 const SKILL_INPUTS_SEP = "\u001f";
+/** C13: delimiter of the run's meta (after the inputs). JSON.stringify escapes it, so it never appears inside the inputs part. */
+export const RUN_META_SEP = "\u001e";
+
+/** C13: who runs the skill, for its run record. Never an input value. */
+export interface RunMetaWire {
+  agent_id: string;
+  turn_id?: string;
+  model?: string;
+  mission_id?: string;
+  task_id?: string;
+}
+
+/**
+ * C13: the run's meta from the ToolContext: the turn, the turn's model (when the runtime gives it) and the mission task. Undefined
+ * without any of them (the fast path runs this tool outside a turn): the name then goes out exactly as before.
+ * FOLLOW-UP (C13 review, files this card does not own): ToolContext (registry.ts) has no `model` field and the toolCtx built in
+ * agent-runtime/src/loop.ts sets none, so in a live turn `model` is absent until both add it; this read picks it up unchanged then.
+ */
+export function runMetaOf(ctx: ToolContext): RunMetaWire | undefined {
+  const model = (ctx as { model?: unknown }).model;
+  const m: RunMetaWire = {
+    agent_id: ctx.agentId,
+    ...(ctx.turnId ? { turn_id: ctx.turnId } : {}),
+    ...(typeof model === "string" && model !== "" ? { model } : {}),
+    ...(ctx.mission?.mission_id ? { mission_id: ctx.mission.mission_id } : {}),
+    ...(ctx.mission?.task_id ? { task_id: ctx.mission.task_id } : {}),
+  };
+  return m.turn_id || m.model || m.mission_id ? m : undefined;
+}
 
 function cleanInputs(raw: unknown): Record<string, string> | undefined {
   if (raw === undefined || raw === null) return undefined;
@@ -88,9 +120,12 @@ export function runSkillTool(
       const name = a.name.replace(/\s+/g, " ").trim();
       if (name === "") throw new ToolError("E_BAD_REQUEST", "name the skill to run, for example: show cloud layer");
       const inputs = cleanInputs(a.inputs);
-      const wireName = inputs ? `${name}${SKILL_INPUTS_SEP}${JSON.stringify(inputs)}` : name;
+      const meta = runMetaOf(ctx);
+      const wireName = `${inputs ? `${name}${SKILL_INPUTS_SEP}${JSON.stringify(inputs)}` : name}${meta ? `${RUN_META_SEP}${JSON.stringify(meta)}` : ""}`;
+      // C13: with meta the pane's step line is told the skill in plain words (it would otherwise show the name as sent)
+      const intent = a.intent ?? (meta ? `skill: ${name}`.slice(0, 120) : undefined);
       const r: PaneActView = await need(ctx)
-        .act(a.pane_id, ctx.agentId, { kind: "run_skill", name: wireName, ...(inputs ? { inputs } : {}) }, { ...(a.intent ? { intent: a.intent } : {}), signal })
+        .act(a.pane_id, ctx.agentId, { kind: "run_skill", name: wireName, ...(inputs ? { inputs } : {}) }, { ...(intent ? { intent } : {}), signal })
         .catch(err);
       const lines = [r.summary, ...(r.steps ?? []).map(stepLine), ...(r.error && !(r.steps ?? []).some((s) => s.error?.code === r.error!.code) ? [`error ${r.error.code}: ${r.error.message}`] : [])];
       // D108i: the page after a skill run goes in as what changed since the agent's last read

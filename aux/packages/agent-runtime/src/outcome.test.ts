@@ -22,6 +22,7 @@ import {
   resultOf,
   skillsUsed,
   sumUsage,
+  textSkillRuns,
   type OutcomeInput,
 } from "./outcome.ts";
 import { startFakeCoreAndUpstream } from "./test-harness.ts";
@@ -315,5 +316,66 @@ describe("C4 turn_outcome in the real runtime", () => {
     assert.equal(two.tokens_in, 450);
     assert.equal(two.cache_read, 150);
     console.log(`MEMEVAL m2_outcome_coverage=${(covered / turns.length).toFixed(2)} m2_outcome_cost_exact=${(exact / turns.length).toFixed(2)} turns=${turns.length}`);
+  });
+});
+
+// C13 (docs/78-v110-design.md 5.1 'Hooks'): a text skill (SKILL.md read with skill_view or /skill) used in a turn leaves one
+// skill_run {skill_kind: text, via: turn} per skill. A weak signal: worked = done and no correction; failed = failed or a correction.
+describe("C13 text skill runs", () => {
+  const used = (stopReason: TurnStopReason) =>
+    buildTurnOutcome(
+      input({
+        stopReason,
+        slashSkill: "deploy-notes",
+        toolCalls: [
+          { tool: "skill_view", args: { name: "release-check" }, ok: true },
+          { tool: "skill_view", args: { name: "never-opened" }, ok: false },
+        ],
+      }),
+    );
+
+  test("a text skill of a failed turn writes skill_kind text, via turn, result failed: one per skill used", () => {
+    const runs = textSkillRuns(used("error"), { model: "glm-5", machine: "node-a", at: "2026-12-09T10:00:00.000Z" });
+    assert.deepEqual(
+      runs.map((r) => [r.skill, r.skill_kind, r.via, r.result]),
+      [
+        ["deploy-notes", "text", "turn", "failed"],
+        ["release-check", "text", "turn", "failed"],
+      ],
+    );
+    for (const r of runs) {
+      assert.equal(r.turn_id, "t-1");
+      assert.equal(r.model, "glm-5");
+      assert.equal(r.machine, "node-a");
+      assert.equal(r.agent_id, "overlord");
+      assert.equal(r.at, "2026-12-09T10:00:00.000Z");
+      assert.match(r.fp ?? "", /^[0-9a-f]{12}$/);
+    }
+    // one record per turn and skill: the same turn gives the same run ids (a ledger rebuild never doubles them)
+    assert.deepEqual(textSkillRuns(used("error")).map((r) => r.run_id), runs.map((r) => r.run_id));
+    assert.equal(new Set(runs.map((r) => r.run_id)).size, 2);
+  });
+
+  test("a done turn writes worked (no fp); a stopped or capped turn says nothing either way (untested); no skill, no record", () => {
+    assert.deepEqual(textSkillRuns(used("end")).map((r) => [r.result, r.fp]), [["worked", ""], ["worked", ""]]);
+    assert.deepEqual(textSkillRuns(used("cancelled")).map((r) => r.result), ["untested", "untested"]);
+    assert.deepEqual(textSkillRuns(used("tool_cap")).map((r) => r.result), ["untested", "untested"]);
+    assert.deepEqual(textSkillRuns(buildTurnOutcome(input())), []);
+  });
+
+  test("the owner's correction (the late update) turns a done turn's text skills into failed runs; thanks writes nothing new", () => {
+    const first = used("end");
+    const corrected = ownerSignalUpdate(first, "no, that is wrong, the release goes out on Friday")!;
+    const runs = textSkillRuns(corrected);
+    assert.deepEqual(runs.map((r) => [r.skill, r.result]), [["deploy-notes", "failed"], ["release-check", "failed"]]);
+    assert.notDeepEqual(runs.map((r) => r.run_id), textSkillRuns(first).map((r) => r.run_id));
+    assert.deepEqual(textSkillRuns(ownerSignalUpdate(first, "thanks!")!), []);
+  });
+
+  test("a text skill run stores no goal or reply text", () => {
+    const o = buildTurnOutcome(input({ stopReason: "error", userText: "deploy with key hunter2-secret-words", slashSkill: "deploy-notes" }));
+    const runs = textSkillRuns(o);
+    assert.equal(runs.length, 1);
+    assert.ok(!JSON.stringify(runs).includes("hunter2"));
   });
 });

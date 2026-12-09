@@ -12,8 +12,13 @@
 //   and gateway/response_filters.py is_autonomous_silence_response (loose rule): a scheduled run whose reply is empty, a
 //   placeholder or a [SILENT] marker delivered nothing, so it never feeds memory (review unset). Hermes agent/review_signals.py
 //   gave the counter naming (tool iterations, user turns); its nudge intervals do not apply (Kheira reviews per turn).
+//
+// C13 (docs/78-v110-design.md 5.1 'Hooks'): textSkillRuns turns the skills_used of a turn into one `skill_run {skill_kind: text,
+// via: turn}` per skill (Hermes tools/skill_usage.py bump_use: one record per use, best effort). The failure fingerprint is the
+// one of aux-sdk/src/fingerprint.ts (C12); never a second copy.
 import { redactSensitiveText } from "../../aux-sdk/src/redact.ts";
-import type { OwnerSignal, TurnOutcomePayload, TurnOutcomeResult } from "../../aux-sdk/src/types.ts";
+import { failureFingerprint } from "../../aux-sdk/src/fingerprint.ts";
+import type { OwnerSignal, SkillRunPayload, SkillRunResult, TurnOutcomePayload, TurnOutcomeResult } from "../../aux-sdk/src/types.ts";
 import { looksLikeCorrection, reviewReason, REVIEW_MIN_TOOL_CALLS, type TurnDigest } from "./review.ts";
 import type { TurnStopReason } from "./types.ts";
 import type { UsageEventPayload } from "./usage.ts";
@@ -197,4 +202,56 @@ export function buildTurnOutcome(i: OutcomeInput): TurnOutcomePayload {
     ...(review !== undefined ? { review } : {}),
     ms: Math.max(0, Math.round(i.ms)),
   };
+}
+
+/** What the turn's runtime knows beyond the outcome record, for the text skill runs (all optional; never guessed). */
+export interface TextRunContext {
+  model?: string;
+  machine?: string;
+  kheira_version?: string;
+  /** ISO time of the run; now when absent. */
+  at?: string;
+}
+
+/**
+ * C13: the text skill runs of a turn (SKILL.md read with skill_view or /skill): one `skill_run {skill_kind: text, via: turn}` per skill
+ * in skills_used. A weak signal (design 5.1, 5.4): worked = done and no owner correction; failed = failed, or the owner's correction
+ * (the late update); a stopped, asked or capped turn says nothing either way (untested). It never holds or rolls back a text skill by
+ * itself. Pure. The run ids come from the turn and the skill, so the same record twice (a ledger rebuild) is one run; the owner's
+ * correction is a run of its own ("<turn>:<skill>:correction"). The late update with no correction (thanks) writes nothing new.
+ * FOLLOW-UP (C13 review, a file this card does not own): nothing calls this on the live path yet. loop.ts recordOutcome must append
+ * `...textSkillRuns(payload, { model }).map((p) => ({ kind: "skill_run", ... payload: p }))` in the same ledgerAppend as turn_outcome.
+ */
+export function textSkillRuns(o: TurnOutcomePayload, ctx: TextRunContext = {}): SkillRunPayload[] {
+  const skills = o.skills_used ?? [];
+  if (skills.length === 0) return [];
+  let result: SkillRunResult;
+  let suffix = "";
+  if (o.update) {
+    if (o.owner_signal !== "correction") return [];
+    result = "failed";
+    suffix = ":correction";
+  } else if (o.owner_signal === "correction" || o.result === "failed") result = "failed";
+  else if (o.result === "done") result = "worked";
+  else result = "untested";
+  const at = ctx.at ?? new Date().toISOString();
+  const error_code = result === "failed" ? (suffix ? "owner_correction" : "turn_failed") : undefined;
+  return skills.map((skill) => ({
+    run_id: `${o.turn_id}:${skill}${suffix}`,
+    at,
+    skill,
+    skill_kind: "text",
+    via: "turn",
+    result,
+    ...(error_code ? { error_code } : {}),
+    ...(o.agent_id ? { agent_id: o.agent_id } : {}),
+    turn_id: o.turn_id,
+    ...(ctx.model ? { model: ctx.model } : {}),
+    ...(ctx.machine ? { machine: ctx.machine } : {}),
+    ...(ctx.kheira_version ? { kheira_version: ctx.kheira_version } : {}),
+    ...(o.mission_id ? { mission_id: o.mission_id } : {}),
+    ...(o.task_id ? { task_id: o.task_id } : {}),
+    ms: o.ms,
+    fp: result === "failed" ? failureFingerprint({ skill, error_code: error_code ?? null }) : "",
+  }));
 }

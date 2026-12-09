@@ -1,5 +1,7 @@
 // Learn service (R72): the "Watch me" sessions and the owner's learned skills (list, rename, delete, replay, run by name).
 // Skills live in the existing skills store (LearnStorePort), tied to the app's origin like any app driver skill.
+// C13 (docs/78-v110-design.md 5.1 'Hooks'): replay, verify and the R122 mission proof (markTest with a run) each write one
+// `skill_run` through skill_run.ts recordRun, after the run and never awaited by its result.
 
 import { looksLikeAddress } from "./app_name.ts";
 import { panelLines, readoutLines } from "../runner/positions.ts";
@@ -18,6 +20,8 @@ import { outcomeOfReplay, testWords, unsafeReason } from "./skilltest.ts";
 import { dropIdleOpeners } from "./idle_opener.ts";
 import { inPaneTurn, withinBound } from "./pane_turn.ts";
 import { nearCopy, nearCopyGroups } from "./near_copy.ts";
+import { appOf, recordRun, type RunCtx, type RunRes } from "./skill_run.ts";
+import type { SkillRunPayload, SkillRunVia } from "../../../aux-sdk/src/types.ts";
 import type { VocabStore } from "./vocab.ts";
 import {
   LearnError,
@@ -54,6 +58,22 @@ export interface LearnToolsPort {
   client(origin: string, paneId: string): ToolClient | undefined;
   /** Asks the owner before a change step (true = approved). Without it a change is never called. */
   approve?(ask: ToolApproval & { skill: string; title: string; app: string }): Promise<boolean>;
+  /** C13: the version the app's MCP server said of itself (serverInfo.version), when one answered here; never guessed. */
+  appVersion?(origin: string): string | undefined;
+}
+
+/**
+ * C13: who ran a skill, for its run record. `via` defaults to owner / agent from the replay's `as`. `defer` (the mission runner):
+ * the record waits for the step's proof (markTest with a run), so one mission run writes one record with the step's judgement.
+ */
+export interface RunMeta {
+  via?: SkillRunVia;
+  agent_id?: string;
+  turn_id?: string;
+  model?: string;
+  mission_id?: string;
+  task_id?: string;
+  defer?: boolean;
 }
 
 export interface LearnServiceDeps {
@@ -87,6 +107,11 @@ export interface LearnServiceDeps {
   afterDeleteAll?: (apps: LearnedApp[]) => Promise<void> | void;
   /** R141: a skill was saved or its steps replaced: the node test-runs it right away (mission/src/learn/trials.ts). */
   onSaved?: (id: string) => void;
+  /** C13: gets one `skill_run` record per run of a skill (best effort, never awaited; a throw is dropped). */
+  run?: (p: SkillRunPayload) => unknown;
+  /** C13: this machine's name and Kheira's version for the run record (only when known). */
+  machine?: () => string | undefined;
+  kheiraVersion?: string;
 }
 
 /** R140: what the learn service needs of skill sharing when it merges a copy away. */
@@ -138,6 +163,8 @@ export const PANE_NO_ANSWER = "the pane did not answer";
 /** F4 (review): a pane's turn ends this long after the run's time limit even when an act never answers (ms), and the cap of a run with no limit. */
 export const TURN_GRACE_MS = 20_000;
 const TURN_NO_LIMIT_MS = 60_000;
+/** C13: a test that ended with one of these reasons ran nothing of the skill: it writes no run record. */
+const NOT_RUN: ReadonlySet<string> = new Set([PANE_BUSY_REASON, PANE_NO_ANSWER, "the time was up before the test could start"]);
 
 /** D97: a skill run that handed over to the agent, on one pane: what the agent does next is recorded as the candidate new steps. */
 interface RepairTurn {
@@ -156,6 +183,10 @@ export class LearnService {
   private readonly deps: LearnServiceDeps;
   private seq = 0;
   private tools: LearnToolsPort | undefined;
+  /** C13: the SKILL.md text of each skill as last read (skill_hash of its run record). */
+  private readonly texts = new Map<string, string>();
+  /** C13: a mission replay whose record waits for the step's proof, per pane (the next replay on the pane replaces it). */
+  private readonly deferred = new Map<string, { skill: string; res: RunRes; ctx: RunCtx }>();
 
   constructor(deps: LearnServiceDeps) {
     this.deps = deps;
@@ -424,6 +455,7 @@ export class LearnService {
           // best-effort for read-only or mock stores
         }
       }
+      this.texts.set(p.info.id, s.text);
       out.push(p);
     }
     return out.sort((a, b) => a.info.title.localeCompare(b.info.title));
@@ -653,8 +685,43 @@ export class LearnService {
     throw new LearnError("E_NOT_FOUND", near.length > 1 ? `which one: ${near.map((n) => n.info.title).join("; ")}` : `no learned skill called "${query}"`);
   }
 
+  /** C13: the run record's context of one run of this skill (who, where, which version); recordRun builds the rest. */
+  private runCtx(s: { info: LearnedSkillInfo; data: LearnedSkillData }, via: SkillRunVia, meta: RunMeta | undefined, t0: number, inputs?: Record<string, string>): RunCtx {
+    let machine: string | undefined;
+    try {
+      machine = this.deps.machine?.();
+    } catch {
+      machine = undefined;
+    }
+    const app = appOf(s.info, s.data, (origin) => {
+      try {
+        return this.tools?.appVersion?.(origin);
+      } catch {
+        return undefined;
+      }
+    });
+    return {
+      via,
+      skill: s.info.id,
+      write: this.deps.run,
+      text: this.texts.get(s.info.id),
+      ...(s.data.steps_version !== undefined ? { steps_version: s.data.steps_version } : {}),
+      ...app,
+      machine,
+      kheira_version: this.deps.kheiraVersion,
+      agent_id: meta?.agent_id,
+      turn_id: meta?.turn_id,
+      model: meta?.model,
+      mission_id: meta?.mission_id,
+      task_id: meta?.task_id,
+      inputs,
+      ms: this.now().getTime() - t0,
+      at: new Date(t0).toISOString(),
+    };
+  }
+
   /** `port` runs the steps instead of the service's own pane port (an agent's run_skill goes through the pane actor that holds the lease). */
-  async replay(query: string, paneId: string, as: ReplayAs = "owner", signal?: AbortSignal, port?: LearnPanePort, inputs?: Record<string, string>, opts: { search?: boolean } = {}): Promise<ReplayResult> {
+  async replay(query: string, paneId: string, as: ReplayAs = "owner", signal?: AbortSignal, port?: LearnPanePort, inputs?: Record<string, string>, opts: { search?: boolean; run?: RunMeta } = {}): Promise<ReplayResult> {
     if (!paneId) throw new LearnError("E_BAD_REQUEST", "pane_id is required");
     // D97: a new run of the agent on this pane ends an earlier hand-over
     if (as === "agent") this.repairs.delete(paneId);
@@ -664,15 +731,28 @@ export class LearnService {
     if (s.info.app.origin !== originOf(app.origin)) {
       throw new LearnError("E_BAD_REQUEST", `"${s.info.title}" belongs to ${s.info.app.origin}; this pane shows ${originOf(app.origin)}`);
     }
-    const res = await replaySkill(port ?? this.deps.panes, paneId, { id: s.info.id, title: s.info.title, data: s.data }, {
-      as,
-      ...(this.deps.settleMs !== undefined ? { settleMs: this.deps.settleMs } : {}),
-      ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
-      ...(signal ? { signal } : {}),
-      ...(inputs ? { inputs } : {}),
-      ...(opts.search ? { search: true } : {}),
-      ...(s.data.tool ? (() => { const t = this.toolsFor(originOf(app.origin), paneId, { id: s.info.id, title: s.info.title, app: s.info.app.name }, true); return t ? { tools: t } : {}; })() : {}),
-    });
+    const via: SkillRunVia = opts.run?.via ?? (as === "owner" ? "owner" : "agent");
+    const t0 = this.now().getTime();
+    // C13: one record per run, written after it and never awaited; a mission run's record waits for the step's proof
+    const noteRun = (r: RunRes): void => {
+      if (!this.deps.run) return;
+      try {
+        const ctx = this.runCtx(s, via, opts.run, t0, inputs);
+        if (opts.run?.defer) this.deferred.set(paneId, { skill: s.info.id, res: r, ctx });
+        else recordRun(r, ctx);
+      } catch {
+        // a run record never breaks a run
+      }
+    };
+    if (opts.run?.defer) this.deferred.delete(paneId);
+    let res: ReplayResult;
+    try {
+      res = await this.replaySteps(s, paneId, as, signal, port, inputs, opts, app.origin);
+    } catch (e) {
+      noteRun({ error: String((e as Error)?.message ?? e) });
+      throw e;
+    }
+    noteRun({ replay: res });
     this.deps.audit?.("learn_replayed", { skill: s.info.id, as, status: res.status });
     // D97: the agent finishes what the run could not: its next pane actions are the candidate new steps (only for a skill with an end state to confirm)
     if (as === "agent" && res.status === "needs_agent" && res.failed_step && goalStepIndex(s.data.steps) >= 0) await this.armRepair(paneId, s.info, res.failed_step.index);
@@ -683,6 +763,19 @@ export class LearnService {
       return { ...res, message: `${res.message} ${note}` };
     }
     return res;
+  }
+
+  /** The replay of one found skill on its pane (replay's body). */
+  private replaySteps(s: { info: LearnedSkillInfo; data: LearnedSkillData }, paneId: string, as: ReplayAs, signal: AbortSignal | undefined, port: LearnPanePort | undefined, inputs: Record<string, string> | undefined, opts: { search?: boolean }, appOrigin: string): Promise<ReplayResult> {
+    return replaySkill(port ?? this.deps.panes, paneId, { id: s.info.id, title: s.info.title, data: s.data }, {
+      as,
+      ...(this.deps.settleMs !== undefined ? { settleMs: this.deps.settleMs } : {}),
+      ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+      ...(signal ? { signal } : {}),
+      ...(inputs ? { inputs } : {}),
+      ...(opts.search ? { search: true } : {}),
+      ...(s.data.tool ? (() => { const t = this.toolsFor(originOf(appOrigin), paneId, { id: s.info.id, title: s.info.title, app: s.info.app.name }, true); return t ? { tools: t } : {}; })() : {}),
+    });
   }
 
   private async armRepair(paneId: string, info: LearnedSkillInfo, failedAt: number): Promise<void> {
@@ -781,10 +874,14 @@ export class LearnService {
    * `handOver` (the check-up, D102): a run that stops on a step the page no longer has hands the goal to the agent like a skill run does,
    * so the agent's own finish of the goal on that pane repairs the skill through `repairAct` (D97). Only the last such run on a pane stays armed.
    * `stay` (R142): the start page is not loaded first: a command-only test run through the owner's attached tab leaves the page as it is.
+   * C13: a test that really ran writes one `skill_run` (via `o.via`, else check-up for a hand-over run, else test); one that ran
+   * nothing (may change data, app not open, pane busy or not answering) writes none.
    */
-  async verify(id: string, paneId: string, o: { port?: LearnPanePort; limitMs?: number; signal?: AbortSignal; handOver?: boolean; stay?: boolean } = {}): Promise<SkillTest> {
+  async verify(id: string, paneId: string, o: { port?: LearnPanePort; limitMs?: number; signal?: AbortSignal; handOver?: boolean; stay?: boolean; via?: "test" | "checkup" | "share_test" } = {}): Promise<SkillTest> {
     const s = await this.get(id);
     const at = this.now().toISOString();
+    const t0 = this.now().getTime();
+    const ran: { res?: ReplayResult; threw?: string } = {};
     const unsafe = unsafeReason(s.data);
     let result: SkillTest;
     if (unsafe) {
@@ -801,7 +898,14 @@ export class LearnService {
         // (and every later test run on it) for the life of the process: the turn ends at the limit + a grace, the run is told to stop (`gone`),
         // and whatever it answers later is dropped (it is not stored, it arms no repair).
         const bound = (o.limitMs ?? TURN_NO_LIMIT_MS) + (this.deps.turnGraceMs ?? TURN_GRACE_MS);
-        result = await inPaneTurn(paneId, () => withinBound(bound, (gone) => this.testTurn(s, paneId, port, nap, o, at, gone), () => ({ status: "untested", reason: PANE_NO_ANSWER, at })));
+        result = await inPaneTurn(paneId, () => withinBound(bound, (gone) => this.testTurn(s, paneId, port, nap, o, at, gone, ran), () => ({ status: "untested", reason: PANE_NO_ANSWER, at })));
+      }
+    }
+    if (this.deps.run && (ran.res || ran.threw !== undefined) && !NOT_RUN.has(result.reason ?? "")) {
+      try {
+        recordRun({ test: result, ...(ran.res ? { replay: ran.res } : {}), ...(ran.threw !== undefined ? { error: ran.threw } : {}) }, this.runCtx(s, o.via ?? (o.handOver ? "checkup" : "test"), undefined, t0));
+      } catch {
+        // a run record never breaks a test
       }
     }
 
@@ -815,7 +919,7 @@ export class LearnService {
   }
 
   /** The run of one test inside its turn on the pane (verify's body): retried while the pane is busy; stops when `gone` says the turn was given up. */
-  private async testTurn(s: { info: LearnedSkillInfo; data: LearnedSkillData }, paneId: string, port: LearnPanePort, nap: (ms: number) => Promise<void>, o: { limitMs?: number; signal?: AbortSignal; handOver?: boolean; stay?: boolean }, at: string, gone: AbortSignal): Promise<SkillTest> {
+  private async testTurn(s: { info: LearnedSkillInfo; data: LearnedSkillData }, paneId: string, port: LearnPanePort, nap: (ms: number) => Promise<void>, o: { limitMs?: number; signal?: AbortSignal; handOver?: boolean; stay?: boolean }, at: string, gone: AbortSignal, ran: { res?: ReplayResult; threw?: string } = {}): Promise<SkillTest> {
     const t0 = this.now().getTime();
     for (let n = 1; ; n++) {
       const left = o.limitMs === undefined ? undefined : o.limitMs - (this.now().getTime() - t0);
@@ -850,6 +954,7 @@ export class LearnService {
           ...(signal ? { signal } : {}),
           ...(s.data.tool ? (() => { const t = this.toolsFor(s.info.app.origin, paneId, { id: s.info.id, title: s.info.title, app: s.info.app.name }, false); return t ? { tools: t } : {}; })() : {}),
         });
+        if (!gone.aborted) ran.res = res;
         out = outcomeOfReplay(res, s.data, at);
         // R151: the time was used up before the first step could run: that says nothing about the skill (it is not "not working yet")
         if (res.status === "failed" && res.steps.length === 0 && timer?.aborted && !o.signal?.aborted && /^Stopped before step 1$/.test(res.message)) out = { status: "untested", reason: "the time was up before the test could start", at };
@@ -857,6 +962,7 @@ export class LearnService {
         if (!gone.aborted && o.handOver && res.status === "needs_agent" && res.failed_step && goalStepIndex(s.data.steps) >= 0) await this.armRepair(paneId, s.info, res.failed_step.index);
       } catch (e) {
         out = { status: "not_working", reason: `the test run stopped: ${(e as Error).message}`.slice(0, 300), at };
+        if (!gone.aborted) ran.threw = (e as Error).message;
       }
       // the pane was held by something else (a repair, an act of the owner's agent): not the skill's fault; wait and run it again
       if (out.status !== "not_working" || !PANE_BUSY.test(out.reason ?? "")) return out;
@@ -869,12 +975,24 @@ export class LearnService {
    * R122: keep a test result that a mission run proved: the skill ran in a mission step and the step's done-when was confirmed (working), or
    * it ran and did not get there (not working yet; the repair of D97 can turn it back to working). Written into the skill's file like
    * verify() does, without a test run of its own. Never throws; a skill that is gone changes nothing.
+   * C13: with `run` (the mission proof) it writes the one `skill_run` of that mission run: the replay on `run.pane_id` that waited for
+   * this proof (its failed step and page) with the step's judgement, or, for a skill just saved from a confirmed live step, a run of
+   * its own. Without `run` (a result kept for another reason) it writes none.
    */
-  async markTest(id: string, result: SkillTest): Promise<SkillTest> {
+  async markTest(id: string, result: SkillTest, run?: RunMeta & { pane_id?: string }): Promise<SkillTest> {
     try {
       const s = await this.get(id);
       for (const p of testPatches(s.data, result)) await this.deps.store.patch(id, p.from, p.to);
       this.deps.audit?.("learn_tested", { skill: id, status: result.status });
+      if (run && this.deps.run) {
+        const waiting = run.pane_id !== undefined ? this.deferred.get(run.pane_id) : undefined;
+        if (waiting && waiting.skill === id) {
+          this.deferred.delete(run.pane_id!);
+          recordRun({ ...waiting.res, test: result }, waiting.ctx);
+        } else {
+          recordRun({ test: result }, this.runCtx(s, run.via ?? "mission", run, this.now().getTime()));
+        }
+      }
     } catch {
       // the skill is gone or its file cannot be written: the run's result is not kept
     }

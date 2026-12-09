@@ -80,6 +80,9 @@ import { EXPLORE_DEFAULT_MS, FeatureList, noteAct, type SweepResult, type SweepS
 import { exploreObjectives, pageReady, SAVED_STATE_NOT_PUT_BACK, type KnownSkill, type ObjectiveSurface } from "../../mission/src/learn/objective.ts";
 import { siteStateKeeper, type SiteStateKeeper, type SiteStatePage } from "../../mission/src/learn/site_state.ts";
 import { aroundOnPane, inPaneTurn } from "../../mission/src/learn/pane_turn.ts";
+import { mcpServerVersion } from "../../mission/src/learn/skill_run.ts";
+import type { RunMeta } from "../../mission/src/learn/service.ts";
+import type { SkillRunPayload } from "../../aux-sdk/src/types.ts";
 import { stopExploring } from "../../mission/src/learn/explore_stop.ts";
 import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted, SkillTestRun } from "../../mission/src/assist/explore_chat.ts";
 import { NetCapture, type NetSession } from "../../pane/src/driver/netcapture.ts";
@@ -190,6 +193,66 @@ function toView(s: RawSnapshot): PaneView {
 }
 
 /** D94: the agent's run_skill knows done / failed / needs_input; a replay that needs the agent is a failed run whose message holds the hand-over (goal, failed step, what the page shows). */
+/** R112b: inputs ride the pane act's skill name after this separator (tools/src/run_skill.ts). */
+const SKILL_INPUTS_SEP = "\u001f";
+/** C13: the run's turn, model and mission ride after this one (tools/src/run_skill.ts RUN_META_SEP). JSON never holds it raw. */
+const RUN_META_SEP = "\u001e";
+const META_KEYS = ["agent_id", "turn_id", "model", "mission_id", "task_id"] as const;
+
+/**
+ * R112b / C13: the skill name, its inputs and who ran it, from a pane act's run_skill name. An agent's run_skill call always carries
+ * its turn (tools/src/run_skill.ts runMetaOf); the only call without one is the fast path (fast_route.ts runs the same tool with no
+ * turn), so no meta part means via fast_route. A meta part that is not readable JSON is dropped; it never breaks the call.
+ */
+export function decodeSkillCall(rawName: string, rawInputs?: unknown): { name: string; inputs?: Record<string, string>; run: RunMeta } {
+  let head = rawName;
+  let run: RunMeta = { via: "fast_route" };
+  const m = rawName.lastIndexOf(RUN_META_SEP);
+  if (m >= 0) {
+    head = rawName.slice(0, m);
+    run = { via: "agent" };
+    try {
+      const j = JSON.parse(rawName.slice(m + 1)) as Record<string, unknown>;
+      for (const k of META_KEYS) if (typeof j?.[k] === "string" && j[k] !== "") run[k] = (j[k] as string).slice(0, 200);
+    } catch {
+      // unreadable meta: the run is still an agent's
+    }
+  }
+  const idx = head.indexOf(SKILL_INPUTS_SEP);
+  const name = idx >= 0 ? head.slice(0, idx).trim() : head.trim();
+  let inputs: Record<string, string> | undefined;
+  const take = (obj: unknown): void => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
+    inputs = {};
+    for (const [k, v] of Object.entries(obj)) if (typeof v === "string") inputs[k] = v;
+  };
+  if (rawInputs !== undefined) take(rawInputs);
+  else if (idx >= 0) {
+    try {
+      take(JSON.parse(head.slice(idx + 1)));
+    } catch {
+      // ignore malformed suffix
+    }
+  }
+  return { name, ...(inputs && Object.keys(inputs).length > 0 ? { inputs } : {}), run };
+}
+
+/** C13: a tool fetch that keeps what an app's MCP server says its version is (serverInfo.version of the initialize answer). */
+export function versionSniffer(f: ToolFetch, keep: (version: string) => void): ToolFetch {
+  return async (url, init) => {
+    const r = await f(url, init);
+    try {
+      if (r && r.status >= 200 && r.status < 300 && typeof init?.body === "string" && init.body.includes('"initialize"')) {
+        const v = mcpServerVersion(r.text);
+        if (v) keep(v);
+      }
+    } catch {
+      // the version is only a note for the run record
+    }
+    return r;
+  };
+}
+
 export function toSkillRunResult(res: ReplayResult): SkillRunResult {
   return { status: res.status === "needs_agent" ? "failed" : res.status, title: res.title, message: res.message, steps: res.steps };
 }
@@ -1236,7 +1299,7 @@ export function createSkillArrival(d: SkillArrivalDeps): SkillArrival {
         continue;
       }
       const started = d.now?.() ?? Date.now();
-      const result = await runOn(pane, origin, (paneId, o) => d.stage(have.skill, text).verify(have.skill, paneId, { limitMs: d.limitMs ?? 30_000, ...o }));
+      const result = await runOn(pane, origin, (paneId, o) => d.stage(have.skill, text).verify(have.skill, paneId, { limitMs: d.limitMs ?? 30_000, via: "share_test", ...o }));
       if (notAnswering(result) || result.status === "untested") {
         await say(uid, `kept local version; the shared one is not tested here yet: ${notAnswering(result) ? "app not open" : result.reason}`);
         continue;
@@ -1280,7 +1343,7 @@ export function createSkillArrival(d: SkillArrivalDeps): SkillArrival {
           continue;
         }
         where = pane.where;
-        result = await runOn(pane, origin, (paneId, o) => d.service.verify(s.info.id, paneId, { limitMs: d.limitMs ?? 30_000, ...o }));
+        result = await runOn(pane, origin, (paneId, o) => d.service.verify(s.info.id, paneId, { limitMs: d.limitMs ?? 30_000, via: "share_test", ...o }));
         if (notAnswering(result)) {
           down.add(s.info.id);
           await d.service.markTest(s.info.id, closed);
@@ -1435,9 +1498,16 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     : basePanes;
   const vocabStore = vocabFileStore(path.join(stateDir, "learn-vocab"));
   const trialsRef: { saved?: () => void } = {};
+  // C13 (design 5.1 'Hooks', 6.9): one skill_run per run of a learned skill, appended after the run and never awaited by it
+  const appendRun = (p: SkillRunPayload): Promise<unknown> => o.append([{ kind: "skill_run", payload: p, sensitivity: "internal" } as never]);
+  const machineName = (): string => o.machine?.() ?? os.hostname();
+  // C13: what each app's MCP server said its version is (serverInfo.version), per origin: the run record's app_version
+  const mcpVersions = new Map<string, string>();
   const service = new LearnService({
     panes,
     store: learnStorePort({ stateDir, append: o.append }),
+    run: appendRun,
+    machine: machineName,
     vocab: vocabStore,
     // R140: a near-copy merged away is removed on every machine and never installed here again (skills_sync.ts merged)
     share: nodeSkillShare,
@@ -1461,10 +1531,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return { status: r.status, text, ...(sid ? { headers: { "mcp-session-id": sid } } : {}) };
   };
   const toolClientFor = (origin: string, paneId: string, opts?: ToolClientOptions): ToolClient | undefined => {
-    if (ext?.isExtId(paneId)) return toolClient(origin, nodeToolFetch(), opts);
+    const keep = (v: string): void => void mcpVersions.set(origin, v);
+    if (ext?.isExtId(paneId)) return toolClient(origin, versionSniffer(nodeToolFetch(), keep), opts);
     const pane = ctl.get(paneId);
     // D110a: the fetch itself may wait as long as the longest learned timeout; the client's own limit (6 s, or the command's learned one) decides
-    return pane ? toolClient(origin, cdpToolFetch(pane.page as SeedSession, origin, { timeoutMs: TIMEOUT_MAX_MS }), opts) : undefined;
+    return pane ? toolClient(origin, versionSniffer(cdpToolFetch(pane.page as SeedSession, origin, { timeoutMs: TIMEOUT_MAX_MS }), keep), opts) : undefined;
   };
   // D110a: how long each command may take (learned by the app's exploring skill: twice the time it took while exploring, 6..30 s), per app origin;
   // and the times seen while exploring now, which the run's review turns into the next ones
@@ -1486,6 +1557,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   let toolAsk = 0;
   const toolsPort = {
     client: (origin: string, paneId: string) => toolClientFor(origin, paneId, toolOpts(origin, false)),
+    appVersion: (origin: string): string | undefined => mcpVersions.get(origin),
     async approve(ask: ToolApproval & { skill: string; title: string; app: string }): Promise<boolean> {
       const task = `learn-tool:${ask.skill}:${++toolAsk}`;
       const what = `Run the skill "${ask.title}" in ${ask.app}: ${ask.words}. This changes something in the app, so it needs your approval every time.`;
@@ -3090,29 +3162,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     actor.act = wrapped;
     repairHooks.set(paneId, release);
   };
-  const SKILL_INPUTS_SEP = "\u001f";
-  const decodeSkillCall = (rawName: string, rawInputs?: unknown): { name: string; inputs?: Record<string, string> } => {
-    const idx = rawName.indexOf(SKILL_INPUTS_SEP);
-    const name = idx >= 0 ? rawName.slice(0, idx).trim() : rawName;
-    let inputs: Record<string, string> | undefined;
-    const take = (obj: unknown): void => {
-      if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
-      inputs = {};
-      for (const [k, v] of Object.entries(obj)) if (typeof v === "string") inputs[k] = v;
-    };
-    if (rawInputs !== undefined) take(rawInputs);
-    else if (idx >= 0) {
-      try {
-        take(JSON.parse(rawName.slice(idx + 1)));
-      } catch {
-        // ignore malformed suffix
-      }
-    }
-    return { name, ...(inputs && Object.keys(inputs).length > 0 ? { inputs } : {}) };
-  };
   const runSkill = async (io: SkillRunIO): Promise<SkillRunResult> => {
-    const { name, inputs } = decodeSkillCall(io.name, (io as { inputs?: unknown }).inputs);
-    const res = await service.replay(name, io.pane_id, "agent", io.signal, actorPanePort(panes, io), inputs);
+    // C13: the agent's turn and model (or the fast path) go into the run's record
+    const { name, inputs, run } = decodeSkillCall(io.name, (io as { inputs?: unknown }).inputs);
+    const res = await service.replay(name, io.pane_id, "agent", io.signal, actorPanePort(panes, io), inputs, { run });
     if (service.repairing(io.pane_id)) hookRepair(io.pane_id);
     return toSkillRunResult(res);
   };
@@ -3173,7 +3226,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       try {
         const res = await service.stop(rec.sessionId, true, rec.title);
         if (!res.skill) return undefined;
-        await service.markTest(res.skill.id, proven("it worked in a mission run and the step's done-when was confirmed", "working"));
+        await service.markTest(res.skill.id, proven("it worked in a mission run and the step's done-when was confirmed", "working"), { via: "mission" });
         return { skill: res.skill.name };
       } catch {
         await service.stop(rec.sessionId, false).catch(() => undefined);
@@ -3183,10 +3236,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     async used(paneId, name, confirmed, message) {
       try {
         const s = await service.find(name, paneId);
+        // C13: the proof writes the one run record of this mission run (with what the replay saw)
         if (confirmed) {
-          await service.markTest(s.info.id, proven("it worked in a mission run and the step's done-when was confirmed", "working"));
+          await service.markTest(s.info.id, proven("it worked in a mission run and the step's done-when was confirmed", "working"), { via: "mission", pane_id: paneId });
         } else {
-          await service.markTest(s.info.id, proven(`a mission run could not finish it: ${message}`, "not_working"));
+          await service.markTest(s.info.id, proven(`a mission run could not finish it: ${message}`, "not_working"), { via: "mission", pane_id: paneId });
           if (service.repairing(paneId)) hookRepair(paneId); // the agent's own finish of the step repairs it (D97)
         }
       } catch {
@@ -3249,7 +3303,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     share: nodeSkillShare,
     service,
     stage: (id, text) => {
-      const staged = new LearnService({ panes, store: stagedSkillStore(id, text), vocab: vocabStore, ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}) });
+      const staged = new LearnService({ panes, store: stagedSkillStore(id, text), vocab: vocabStore, run: appendRun, machine: machineName, ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}) });
       staged.setTools(toolsPort);
       return staged;
     },
@@ -3482,7 +3536,8 @@ export function nodeStepPort(ledger?: AdviceLedger): StepPort {
     async runSkill(p) {
       const w = nodeWiring;
       if (!w) throw new Error("this machine's learning service is not running");
-      const res = await w.service.replay(p.name, p.pane_id, "agent", p.signal, undefined, p.inputs, p.search ? { search: true } : {});
+      // C13: the mission run's record waits for the step's proof (stepLearn.used), so one mission run writes one record
+      const res = await w.service.replay(p.name, p.pane_id, "agent", p.signal, undefined, p.inputs, { ...(p.search ? { search: true } : {}), run: { via: "mission", defer: true } });
       return { status: res.status, message: res.message, ...(res.confirmed ? { confirmed: res.confirmed } : {}), ...(res.page ? { page: res.page } : {}) };
     },
     async look(paneId, keep) {
