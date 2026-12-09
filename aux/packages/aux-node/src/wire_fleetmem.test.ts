@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { wireFleetMemory, type FleetMemoryPort } from "./wire_fleetmem.ts";
 
@@ -56,4 +60,134 @@ test("minion propose -> overlord accept -> second minion pulls the item", async 
   assert.equal(seen.length, 1);
   await m2.dispose();
   await over.dispose();
+});
+
+// v1.1.0 C1 (design 78 section 1 M4 "Stall fix"): an item kind with no handler, or an item whose handler keeps
+// failing, must not stop the minion's pull loop.
+
+type Item = { kind: string; version: number; [k: string]: unknown };
+
+/** A scripted overlord: answers memory.pull with its items above since_version, `page` at a time. */
+function scriptedOverlord(f: ReturnType<typeof fakeFleet>, items: Item[], page = 200) {
+  const pulls: number[] = [];
+  const port = f.port("overlord", "overlord");
+  port.subscribe(["memory.pull"], (d) => {
+    const since = (d.envelope.payload as { since_version: number }).since_version;
+    pulls.push(since);
+    const above = items.filter((i) => i.version > since).sort((a, b) => a.version - b.version);
+    const payload: Record<string, unknown> = { version: items.length, items: above.slice(0, page) };
+    if (above.length > page) payload.more = true;
+    void port.call("fleet.send", { kind: "memory.items", to: d.from, payload });
+  });
+  return { pulls };
+}
+
+function readNodeDb(stateDir: string) {
+  const db = new DatabaseSync(path.join(stateDir, "node.db"));
+  try {
+    const since = (db.prepare("SELECT v FROM fleet_pull_state WHERE k = 'since_version'").get() as { v: number } | undefined)?.v;
+    const skipped = db.prepare("SELECT version, kind, reason, tries FROM fleet_pull_skipped ORDER BY version").all() as {
+      version: number;
+      kind: string;
+      reason: string;
+      tries: number;
+    }[];
+    return { since, skipped: skipped.map((r) => ({ ...r })) };
+  } finally {
+    db.close();
+  }
+}
+
+test("C1: a lesson with no handler is skipped, the skill after it applies, a later lesson handler replays it", async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleetmem-c1-"));
+  const f = fakeFleet();
+  const over = scriptedOverlord(f, [
+    { kind: "lesson", version: 1, text: "a shared lesson" },
+    { kind: "skill", version: 2, name: "triage" },
+  ]);
+  const skills: number[] = [];
+  const m = wireFleetMemory({ port: f.port("n-local", "minion"), stateDir });
+  m.registerHandler("skill", (i) => void skills.push((i as Item).version));
+  await tick();
+  assert.deepEqual(skills, [2], "the skill after the unhandled lesson is applied");
+  await m.pullNow();
+  await tick();
+  assert.equal(over.pulls.at(-1), 2, "the cursor passed both items");
+  assert.deepEqual(skills, [2], "nothing applied twice");
+  await m.dispose();
+  assert.deepEqual(readNodeDb(stateDir), { since: 2, skipped: [{ version: 1, kind: "lesson", reason: "no handler", tries: 0 }] });
+
+  // restart with both handlers: registering "lesson" replays the skipped lesson only
+  const f2 = fakeFleet();
+  const over2 = scriptedOverlord(f2, [
+    { kind: "lesson", version: 1, text: "a shared lesson" },
+    { kind: "skill", version: 2, name: "triage" },
+  ]);
+  const skills2: number[] = [];
+  const lessons: Item[] = [];
+  const m2 = wireFleetMemory({ port: f2.port("n-local", "minion"), stateDir });
+  m2.registerHandler("skill", (i) => void skills2.push((i as Item).version));
+  m2.registerHandler("lesson", (i) => void lessons.push(i as Item));
+  await tick();
+  assert.deepEqual(lessons.map((l) => l.version), [1], "the skipped lesson is replayed once");
+  assert.equal(lessons[0]?.text, "a shared lesson");
+  assert.deepEqual(skills2, [], "the skill is not applied again");
+  assert.ok(over2.pulls.includes(0), "the replay pulls from min(version) - 1");
+  await m2.dispose();
+  assert.deepEqual(readNodeDb(stateDir), { since: 2, skipped: [] });
+});
+
+test("C1: a lesson handler registered later on the same minion replays the skipped lesson", async () => {
+  const f = fakeFleet();
+  scriptedOverlord(f, [
+    { kind: "skill", version: 1, name: "a" },
+    { kind: "lesson", version: 2, text: "l2" },
+    { kind: "skill", version: 3, name: "b" },
+    { kind: "lesson", version: 4, text: "l4" },
+    { kind: "skill", version: 5, name: "c" },
+  ], 2);
+  const skills: number[] = [];
+  const lessons: number[] = [];
+  const m = wireFleetMemory({ port: f.port("n-local", "minion") });
+  m.registerHandler("skill", (i) => void skills.push((i as Item).version));
+  await tick();
+  assert.deepEqual(skills, [1, 3, 5], "every skill applies across pages");
+  m.registerHandler("lesson", (i) => void lessons.push((i as Item).version));
+  await tick();
+  assert.deepEqual(lessons, [2, 4], "both skipped lessons replay, across pages");
+  assert.deepEqual(skills, [1, 3, 5]);
+  await m.dispose();
+});
+
+test("C1: an item that throws 3 times moves to skipped and later items apply", async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleetmem-c1-"));
+  const f = fakeFleet();
+  scriptedOverlord(f, [
+    { kind: "skill", version: 1, name: "broken" },
+    { kind: "skill", version: 2, name: "good" },
+  ]);
+  const tries: number[] = [];
+  const applied: number[] = [];
+  const errors: unknown[] = [];
+  const m = wireFleetMemory({ port: f.port("n-local", "minion"), stateDir, onError: (e) => void errors.push(e) });
+  m.registerHandler("skill", (i) => {
+    const v = (i as Item).version;
+    tries.push(v);
+    if (v === 1) throw new Error("bad skill");
+    applied.push(v);
+  });
+  await tick();
+  assert.deepEqual(applied, [], "today's retry: the cursor stays below the failing item");
+  while (tries.filter((v) => v === 1).length < 3) {
+    await m.pullNow();
+    await tick();
+  }
+  assert.equal(tries.filter((v) => v === 1).length, 3, "tried exactly 3 times");
+  assert.deepEqual(applied, [2], "the item after the bad one applies");
+  assert.equal(errors.length, 3, "each failure is reported");
+  await m.pullNow();
+  await tick();
+  assert.equal(tries.filter((v) => v === 1).length, 3, "no fourth try while the cursor passes it");
+  await m.dispose();
+  assert.deepEqual(readNodeDb(stateDir), { since: 2, skipped: [{ version: 1, kind: "skill", reason: "failed", tries: 3 }] });
 });

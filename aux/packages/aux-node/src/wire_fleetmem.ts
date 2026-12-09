@@ -2,6 +2,9 @@
 // Overlord: intakes memory.propose (accept or reject with a reason) into the versioned fleet.db store and answers
 // memory.pull with memory.items. Minion: receives memory.items, applies each item to a registered handler by item
 // kind, keeps since_version in node.db, pulls once at start and on pullNow().
+// v1.1.0 C1 stall fix (docs/78-v110-design.md section 1 M4 "Stall fix", section 2 C1): an item whose kind has no
+// handler, or whose handler failed MAX_TRIES times, goes to node.db fleet_pull_skipped and the cursor moves on;
+// registerHandler(kind) replays that kind's skipped rows.
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -30,6 +33,9 @@ export interface FleetMemoryDeps {
   /** Overlord: the store (default: fleet.db under stateDir). */
   store?: FleetMemoryStore;
 }
+
+/** A handler that throws keeps the cursor below its item (retried on the next pull) this many times, then the item is skipped. */
+export const MAX_TRIES = 3;
 
 export type MemoryItemHandler = (item: unknown) => void | Promise<void>;
 
@@ -83,6 +89,8 @@ export function wireFleetMemory(deps: FleetMemoryDeps): FleetMemoryHandle {
   const loadSince = (): void => {
     nodeDb = new DatabaseSync(dbPath(deps.stateDir, "node.db"));
     nodeDb.exec("CREATE TABLE IF NOT EXISTS fleet_pull_state (k TEXT PRIMARY KEY, v INTEGER NOT NULL)");
+    // reason: "no handler" | "failed" (both replayed by registerHandler) | "retry" (above the cursor, counting tries)
+    nodeDb.exec("CREATE TABLE IF NOT EXISTS fleet_pull_skipped (version INTEGER PRIMARY KEY, kind TEXT, reason TEXT, tries INTEGER)");
     const r = nodeDb.prepare("SELECT v FROM fleet_pull_state WHERE k = 'since_version'").get() as { v: number } | undefined;
     sinceVersion = r?.v ?? 0;
   };
@@ -91,26 +99,79 @@ export function wireFleetMemory(deps: FleetMemoryDeps): FleetMemoryHandle {
     nodeDb?.prepare("INSERT INTO fleet_pull_state (k, v) VALUES ('since_version', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").run(v);
   };
 
-  const pull = async (): Promise<void> => {
-    await send({ kind: "memory.pull", payload: { since_version: sinceVersion } });
+  type SkippedRow = { version: number; kind: string; reason: string; tries: number };
+  const skippedRow = (v: number): SkippedRow | undefined =>
+    nodeDb?.prepare("SELECT version, kind, reason, tries FROM fleet_pull_skipped WHERE version = ?").get(v) as SkippedRow | undefined;
+  const putSkipped = (v: number, kind: string, reason: string, tries: number): void => {
+    nodeDb
+      ?.prepare(
+        "INSERT INTO fleet_pull_skipped (version, kind, reason, tries) VALUES (?, ?, ?, ?) " +
+          "ON CONFLICT(version) DO UPDATE SET kind = excluded.kind, reason = excluded.reason, tries = excluded.tries",
+      )
+      .run(v, kind, reason, tries);
+  };
+  const dropSkipped = (v: number): void => void nodeDb?.prepare("DELETE FROM fleet_pull_skipped WHERE version = ?").run(v);
+  /** Lowest skipped version at or below the cursor, above `after`, whose kind now has a handler. */
+  const nextReplay = (after: number, kinds: string[]): number | undefined => {
+    if (!nodeDb || kinds.length === 0) return undefined;
+    const r = nodeDb
+      .prepare(
+        `SELECT MIN(version) AS v FROM fleet_pull_skipped WHERE reason != 'retry' AND version > ? AND version <= ? ` +
+          `AND kind IN (${kinds.map(() => "?").join(", ")})`,
+      )
+      .get(after, sinceVersion, ...kinds) as { v: number | null } | undefined;
+    return r?.v ?? undefined;
+  };
+
+  const pull = async (since = sinceVersion): Promise<void> => {
+    await send({ kind: "memory.pull", payload: { since_version: since } });
   };
 
   let applying: Promise<void> = Promise.resolve();
   const apply = async (msg: ItemsMessage): Promise<void> => {
     const items = [...(msg.items ?? [])].sort((a, b) => a.version - b.version);
     for (const item of items) {
-      if (item.version <= sinceVersion) continue;
       const handler = handlers.get(item.kind);
-      if (!handler) return; // handler registers later (registerHandler pulls again); since_version stays below this item
+      if (item.version <= sinceVersion) {
+        // replay: only a skipped item whose kind has a handler now; a failure counts a try and never blocks
+        const row = handler ? skippedRow(item.version) : undefined;
+        if (!handler || !row || row.reason === "retry") continue;
+        try {
+          await handler(item);
+          dropSkipped(item.version);
+        } catch (err) {
+          onError(err);
+          putSkipped(item.version, item.kind, row.reason, row.tries + 1);
+        }
+        continue;
+      }
+      if (!handler) {
+        // the handler may register later (registerHandler replays it); the cursor moves on past this item
+        putSkipped(item.version, item.kind, "no handler", 0);
+        saveSince(item.version);
+        continue;
+      }
       try {
         await handler(item);
       } catch (err) {
         onError(err);
-        return; // keep since_version below this item so the next pull retries it
+        const tries = (skippedRow(item.version)?.tries ?? 0) + 1;
+        if (tries < MAX_TRIES) {
+          putSkipped(item.version, item.kind, "retry", tries);
+          return; // keep since_version below this item so the next pull retries it
+        }
+        putSkipped(item.version, item.kind, "failed", tries); // one bad item cannot block all later ones
+        saveSince(item.version);
+        continue;
       }
+      dropSkipped(item.version);
       saveSince(item.version);
     }
-    if (msg.more) await pull();
+    if (!msg.more) return;
+    // a replay page: carry on from its last item while skipped rows with a handler remain below the cursor
+    const last = items.at(-1)?.version ?? sinceVersion;
+    const replayLeft = last < sinceVersion && nextReplay(last, [...handlers.keys()]) !== undefined;
+    await pull(replayLeft ? last : sinceVersion);
   };
 
   const startMinion = (): void => {
@@ -152,7 +213,14 @@ export function wireFleetMemory(deps: FleetMemoryDeps): FleetMemoryHandle {
     },
     registerHandler(kind, fn) {
       handlers.set(kind, fn);
-      void ensureMinion().then(() => (nodeDb && !disposed ? pull() : undefined)).catch(onError);
+      // pull from min(skipped version of this kind) - 1 so its skipped items replay, else from the cursor
+      void ensureMinion()
+        .then(() => {
+          if (!nodeDb || disposed) return undefined;
+          const first = nextReplay(0, [kind]);
+          return pull(first !== undefined ? first - 1 : sinceVersion);
+        })
+        .catch(onError);
     },
     async pullNow() {
       await ensureMinion();
