@@ -238,23 +238,59 @@ test("API key path still works when 'Nous API key' is chosen", async () => {
   assert.equal(postCall.body.key, "sk-nous-api-key-123");
 });
 
-test("minion shows 'Sign in on the overlord' and disables sign-in (even when welcome returns role overlord)", async () => {
-  const { doc, root } = makeWelcomeDom();
-  const { fetch, calls } = makeFakeFetch(baseRoutes({
-    "GET /mission/api/welcome": () => ({
-      status: 200,
-      body: { name: "Minion", provider: "nous", model: "deepseek/deepseek-v4-flash-0731", done: false, role: "overlord", providers: SAMPLE_PROVIDERS },
-    }),
-    "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome", role: "minion" } }),
-  }));
+test("minion reads nous from GET /mission/api/welcome, hides sign-in button, and skips /ops/setup/nous/status", async () => {
+  const cases = [
+    {
+      state: "signed_in",
+      line: "Signed in through the overlord",
+      match: /Signed in through the overlord/,
+    },
+    {
+      state: "signed_out",
+      line: "Not signed in; sign in on the overlord",
+      match: /not signed in.*overlord/i,
+    },
+    {
+      state: "expired",
+      line: "Waiting for the overlord",
+      match: /Waiting for the overlord/i,
+    },
+    {
+      state: "waiting_for_overlord",
+      line: "Waiting for the overlord",
+      match: /Waiting for the overlord/i,
+    },
+  ];
 
-  const ctrl = mountWelcome(root, { doc, fetch, nousPollMs: 0 });
-  await ctrl.ready;
+  for (const c of cases) {
+    const { doc, root } = makeWelcomeDom();
+    const { fetch, calls } = makeFakeFetch(baseRoutes({
+      "GET /mission/api/welcome": () => ({
+        status: 200,
+        body: {
+          name: "Minion",
+          provider: "nous",
+          model: "deepseek/deepseek-v4-flash-0731",
+          done: false,
+          role: "minion",
+          nous: { state: c.state, line: c.line },
+          providers: SAMPLE_PROVIDERS,
+        },
+      }),
+      "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome", role: "minion" } }),
+    }));
 
-  assert.equal(doc.getElementById("nous-status").textContent, "Sign in on the overlord");
-  const btn = doc.getElementById("nous-signin-btn");
-  assert.equal(btn.disabled, true);
-  assert.equal(calls.some((c) => c.url.includes("/ops/setup/nous")), false);
+    const ctrl = mountWelcome(root, { doc, fetch, nousPollMs: 0 });
+    await ctrl.ready;
+    await ctrl.nousReady();
+
+    assert.equal(calls.some((call) => call.method === "GET" && call.url === "/ops/setup/nous/status"), false);
+    const statusText = doc.getElementById("nous-status").textContent;
+    assert.match(statusText, c.match, `state=${c.state} got ${statusText}`);
+    const btn = doc.getElementById("nous-signin-btn");
+    assert.equal(btn.hidden, true, `state=${c.state} should hide #nous-signin-btn`);
+    assert.equal(btn.disabled, true, `state=${c.state} should disable #nous-signin-btn`);
+  }
 });
 
 test("sign out posts JSON {} and returns to signed_out; non-nous provider hides Nous section", async () => {

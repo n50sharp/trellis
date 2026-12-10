@@ -383,6 +383,16 @@ export function joinFromFleetStatus(port: Pick<FleetCorePort, "call">): () => Pr
   };
 }
 
+/** R191: fleet.status of the minion core -> the plain Nous {state, line} of the Welcome page. */
+export function nousFromFleetStatus(port: Pick<FleetCorePort, "call">): () => Promise<{ state: string; line: string } | undefined> {
+  return async () => {
+    const st = await port.call<{ nous?: { state?: unknown; line?: unknown } }>("fleet.status", {});
+    const state = typeof st?.nous?.state === "string" ? st.nous.state : "";
+    const line = typeof st?.nous?.line === "string" ? st.nous.line : "";
+    return state ? { state, line } : undefined;
+  };
+}
+
 function taskTitle(body: unknown): string {
   let text = "";
   if (typeof body === "string") text = body;
@@ -1079,6 +1089,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       stateDir: w.stateDir,
       configDir: w.configDir,
       join: joinFromFleetStatus(w.port),
+      nous: nousFromFleetStatus(w.port),
       tasks: tracker.tasks,
       chat: createMinionChat({
         turns: w.turns,

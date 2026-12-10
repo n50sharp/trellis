@@ -27,6 +27,10 @@ export interface JoinInfo {
   state: JoinStateName;
   overlord?: string;
 }
+export interface MinionNousInfo {
+  state: string;
+  line: string;
+}
 export interface JoinView extends JoinInfo {
   /** The join line the owner pasted on this machine (never a secret store: the file is 0600 and loopback-only). */
   line?: string;
@@ -100,6 +104,8 @@ export interface MinionUiDeps {
   configDir?: string;
   /** Join state from the minion's fleet state (core fleet.status). */
   join: () => Promise<JoinInfo>;
+  /** R191: Nous state + owner-facing line from the minion's fleet.status. */
+  nous?: () => Promise<MinionNousInfo | null | undefined>;
   tasks?: () => Promise<MinionTask[]>;
   /** R83: one audit row (e.g. minion_tasks_cleared {count}). Default: a line in <stateDir>/minion-audit.jsonl (the core ledger's kind list is closed). */
   audit?: (kind: string, payload: Record<string, unknown>) => void | Promise<void>;
@@ -377,7 +383,8 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       if (p === "/mission/api/welcome" && m === "GET") {
         const w = await welcome.get();
         const isolation = deps.isolation ? await deps.isolation.get().catch(() => undefined) : undefined;
-        return json(res, 200, isolation ? { ...w, isolation } : w), true;
+        const nous = deps.nous ? await deps.nous().catch(() => undefined) : undefined;
+        return json(res, 200, { ...w, ...(isolation ? { isolation } : {}), ...(nous ? { nous } : {}) }), true;
       }
       if (p === "/mission/api/welcome" && m === "PUT") return json(res, 200, await saveWelcome(await readBody(req), by)), true;
       if (p === "/mission/api/welcome/isolation" && m === "PUT") {

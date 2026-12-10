@@ -14,7 +14,15 @@ export const NOUS_STATUS_COPY = {
   pending: "Waiting for sign-in approval…",
   signed_in: "Signed in with Nous",
   expired: "Nous sign-in expired: sign in again",
-  minion: "Sign in on the overlord",
+  minion: "Not signed in; sign in on the overlord",
+};
+
+export const MINION_NOUS_COPY = {
+  signed_in: "Signed in through the overlord",
+  waiting_for_overlord: "Waiting for the overlord",
+  expired: "Waiting for the overlord",
+  api_key_fallback: "Using the API key",
+  signed_out: "Not signed in; sign in on the overlord",
 };
 
 /** v1.1.0 N1f: the overlord's Nous lines in fleet.status degraded[] (core fleetd ops.go fillNous). */
@@ -614,10 +622,12 @@ export function mountWelcome(root, opts = {}) {
     }
 
     if (state.role === "minion") {
-      if (dom.nousStatus) dom.nousStatus.textContent = NOUS_STATUS_COPY.minion;
+      const st = state.nous.state;
+      const line = state.nous.line || MINION_NOUS_COPY[st] || MINION_NOUS_COPY.signed_out;
+      if (dom.nousStatus) dom.nousStatus.textContent = line;
       if (dom.nousPendingBox) dom.nousPendingBox.hidden = true;
       if (dom.nousSignInBtn) {
-        dom.nousSignInBtn.hidden = false;
+        dom.nousSignInBtn.hidden = true;
         dom.nousSignInBtn.disabled = true;
       }
       if (dom.nousSignOutBtn) dom.nousSignOutBtn.hidden = true;
@@ -662,6 +672,7 @@ export function mountWelcome(root, opts = {}) {
     const st = typeof data?.state === "string" ? data.state : "signed_out";
     state.nous = {
       state: st,
+      line: typeof data?.line === "string" ? data.line : "",
       message: typeof data?.message === "string" ? data.message : "",
       userCode: typeof data?.user_code === "string" ? data.user_code : "",
       verificationUrl: typeof data?.verification_url === "string" ? data.verification_url : "",
@@ -686,13 +697,25 @@ export function mountWelcome(root, opts = {}) {
 
   function fetchNousStatus() {
     const run = (async () => {
-      if (!doFetch || state.role === "minion") return null;
-      const notices = fetchNousNotices();
+      if (!doFetch) return null;
+      const isMinion = state.role === "minion";
+      const notices = isMinion ? Promise.resolve() : fetchNousNotices();
       const showNotices = async () => {
+        if (isMinion) return;
         await notices;
         renderNousNotices(currentProvider()?.id === "nous" && state.role !== "minion");
       };
       try {
+        if (isMinion) {
+          const res = await doFetch("/mission/api/welcome", { headers: { Accept: "application/json" } });
+          if (!res?.ok) return null;
+          const data = await readJsonSafe(res);
+          const nous = data?.nous && typeof data.nous.state === "string"
+            ? data.nous
+            : { state: "signed_out", line: MINION_NOUS_COPY.signed_out };
+          applyNousStatus(nous);
+          return nous;
+        }
         const res = await doFetch("/ops/setup/nous/status", { headers: { Accept: "application/json" } });
         await notices;
         if (!res?.ok) {
@@ -897,7 +920,7 @@ export function mountWelcome(root, opts = {}) {
     renderNousAuth();
     setFeedback(dom.errorLine, "");
     loadModels(false);
-    if (nextId === "nous" && state.role !== "minion") {
+    if (nextId === "nous") {
       void fetchNousStatus();
     }
   }
@@ -1040,14 +1063,33 @@ export function mountWelcome(root, opts = {}) {
 
       applyWelcomeData(welcomeData, false);
       syncSettingsMode();
-      if (state.role !== "minion" && currentProvider()?.id === "nous") {
-        const nousData = await fetchNousStatus();
-        if (nousData?.state === "signed_in" || nousData?.state === "pending") {
-          state.nousMode = "subscription";
-        } else if (state.keySet) {
-          state.nousMode = "api_key";
+      if (currentProvider()?.id === "nous") {
+        let nousData = null;
+        if (state.role === "minion") {
+          nousData = welcomeData?.nous && typeof welcomeData.nous.state === "string"
+            ? welcomeData.nous
+            : { state: "signed_out", line: MINION_NOUS_COPY.signed_out };
+          applyNousStatus(nousData);
         } else {
-          state.nousMode = "subscription";
+          nousData = await fetchNousStatus();
+        }
+        if (state.role === "minion") {
+          const st = nousData?.state;
+          if (st === "signed_in" || st === "waiting_for_overlord" || st === "expired" || st === "api_key_fallback") {
+            state.nousMode = "subscription";
+          } else if (state.keySet) {
+            state.nousMode = "api_key";
+          } else {
+            state.nousMode = "subscription";
+          }
+        } else {
+          if (nousData?.state === "signed_in" || nousData?.state === "pending") {
+            state.nousMode = "subscription";
+          } else if (state.keySet) {
+            state.nousMode = "api_key";
+          } else {
+            state.nousMode = "subscription";
+          }
         }
         renderNousAuth();
       }

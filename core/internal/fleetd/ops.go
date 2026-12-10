@@ -40,6 +40,13 @@ type Status struct {
 	Orphan       bool                  `json:"orphan,omitempty"`         // minion: no valid lease for 2 x lease_s
 	Degraded     []audit.Health        `json:"degraded,omitempty"`       // conditions in force {what, since, detail}: lease, policy
 	NotConnected string                `json:"not_connected,omitempty"`  // minion: plain-words reason it has not joined the tailnet (D87)
+	Nous         *NousStatus           `json:"nous,omitempty"`           // R191: cached Nous state + owner-facing line, never a token
+}
+
+// NousStatus is the plain Nous status on fleet.status (R191): state + owner-facing line, never a token.
+type NousStatus struct {
+	State string `json:"state"`
+	Line  string `json:"line"`
 }
 
 // Status returns fleet.status.
@@ -419,13 +426,14 @@ func (w *nousStatusWatch) report() *nousauth.Report {
 	return &rep
 }
 
-// fillNous puts the cached Nous lines into st.Degraded (no vault, file or ledger read here).
+// fillNous puts the cached Nous status (including signed_in) into st.Nous and degraded lines into st.Degraded (no vault, file or ledger read here).
 func (r *Runtime) fillNous(st *Status) {
 	w := r.nousWatch()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	next := map[string]time.Time{} // a line keeps its first-seen time while it stays the same
 	defer func() { w.since = next }()
+	st.Nous = nousStatusForRole(r.cfg.Role, w.rep)
 	if w.rep == nil {
 		return
 	}
@@ -443,4 +451,43 @@ func (r *Runtime) fillNous(st *Status) {
 		next[key] = since
 		st.Degraded = append(st.Degraded, audit.Health{What: l[0], Since: stamp(since), Detail: l[1]})
 	}
+}
+
+func nousStatusForRole(role realm.Role, rep *nousauth.Report) *NousStatus {
+	if role == realm.RoleMinion {
+		if rep == nil {
+			return &NousStatus{State: nousauth.StateSignedOut, Line: "Not signed in; sign in on the overlord"}
+		}
+		switch rep.State {
+		case nousauth.StateSignedIn:
+			return &NousStatus{State: nousauth.StateSignedIn, Line: "Signed in through the overlord"}
+		case nousauth.StateWaiting, nousauth.StateExpired:
+			return &NousStatus{State: nousauth.StateWaiting, Line: "Waiting for the overlord"}
+		case nousauth.StateFallback:
+			return &NousStatus{State: nousauth.StateFallback, Line: "Using the API key"}
+		case nousauth.StateSignedOut, "":
+			return &NousStatus{State: nousauth.StateSignedOut, Line: "Not signed in; sign in on the overlord"}
+		default:
+			line := rep.Message
+			if line == "" {
+				line = rep.PlanLimit
+			}
+			return &NousStatus{State: rep.State, Line: line}
+		}
+	}
+	if rep == nil {
+		return nil
+	}
+	line := rep.Message
+	if line == "" {
+		switch rep.State {
+		case nousauth.StateSignedIn:
+			line = "Signed in with Nous"
+		case nousauth.StateSignedOut:
+			line = "Not signed in"
+		default:
+			line = rep.PlanLimit
+		}
+	}
+	return &NousStatus{State: rep.State, Line: line}
 }
