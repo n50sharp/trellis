@@ -299,6 +299,10 @@ export function mountMinionOperate(opts = {}) {
   const seenAgentKeys = new Set();
   let openApp = null;
   let tasks = [];
+  // v1.1.1 D20 (R196): the open missions this machine got work for (GET /mission/api/minion/missions) and the one whose chat Agent Chat shows
+  let missions = [];
+  let chatMission = "";
+  let assistHandle = null;
   let showOlder = false; // R83: false = at most FINISHED_SHOWN finished tasks on screen
   let clearing = false;
   let resetting = false;
@@ -335,10 +339,27 @@ export function mountMinionOperate(opts = {}) {
       const pill = node(doc, "span", `status-pill state-${t.state}`, taskStateLabel(t.state));
       pill.dataset.state = t.state;
       li.append(pill);
-      const meta = [t.mission_id ? `mission ${t.mission_id}` : "", t.assigned_at ? `assigned ${t.assigned_at}` : "", t.task_id]
+      // R196: the mission by its plain name once this machine knows it (the id only on a node without the missions route)
+      const mission = t.mission_id ? missions.find((m) => m.mission_id === t.mission_id) : null;
+      const missionWords = mission ? `Mission: ${mission.name || "Unnamed mission"}` : t.mission_id ? `mission ${t.mission_id}` : "";
+      const meta = [missionWords, t.assigned_at ? `assigned ${t.assigned_at}` : "", t.task_id]
         .filter(Boolean)
         .join(" · ");
       li.append(node(doc, "p", "task-meta", meta));
+      if (mission) {
+        // R196: opens this mission's chat in Agent Chat: every order from the overlord, every step here, its approvals, and a box to steer it
+        const btn = node(doc, "button", "btn btn-small ghost task-mission-chat", "Mission chat");
+        btn.type = "button";
+        // its own row under the line above, as wide as its words (the card is a two-column grid; minion-operate.css is not this card's file)
+        if (btn.style) Object.assign(btn.style, { gridColumn: "1 / -1", justifySelf: "start" });
+        btn.setAttribute("aria-label", `Open the chat of ${mission.name || "this mission"}`);
+        if (chatMission === mission.mission_id) btn.setAttribute("aria-pressed", "true");
+        btn.addEventListener("click", (ev) => {
+          ev?.preventDefault?.();
+          openMissionChat(mission.mission_id);
+        });
+        li.append(btn);
+      }
       return li;
     });
     dom.list.replaceChildren(...items);
@@ -396,6 +417,26 @@ export function mountMinionOperate(opts = {}) {
 
   // R80 (v0.11.1): an Apprentice task that waits for the owner is an Agent Chat message with Approve / Deny inside
   // (assist-panel.mjs, history from GET /mission/api/assist). This page has no panel of its own for it any more.
+
+  /** R196: Agent Chat shows that mission's chat (the shared panel's setMission; "" is this machine's own chat). */
+  function openMissionChat(missionId) {
+    chatMission = missionId || "";
+    paintTasks();
+    void assistHandle?.setMission?.(chatMission);
+  }
+
+  async function loadMissions() {
+    if (!doFetch) return;
+    try {
+      const res = await doFetch("/mission/api/minion/missions", { headers: { Accept: "application/json" } });
+      if (!res?.ok) return;
+      const data = await res.json();
+      missions = (Array.isArray(data?.missions) ? data.missions : []).filter((m) => typeof m?.mission_id === "string" && m.mission_id);
+      paintTasks();
+    } catch {
+      /* keep what is shown */
+    }
+  }
 
   function applyTasksData(data) {
     tasks = Array.isArray(data?.tasks) ? data.tasks : [];
@@ -882,14 +923,14 @@ export function mountMinionOperate(opts = {}) {
   const assistMaxHandle = mountAssistMaximize(doc, byId("assist-panel"), doc.querySelector?.(".operate-shell") ?? byId("operate-root"));
 
   // Agent Chat: the shared panel, a fixed box with its input at the bottom.
-  let assistHandle = null;
+  // (declared before the first paint: a task's Mission chat button calls it)
   const mountAssistFn = opts.mountAssist;
   if (dom.assistSlot && mountAssistFn) {
     assistHandle = mountAssistFn(dom.assistSlot, { screen: "operate", apiBase: "/mission/api", fetch: doFetch ?? undefined, idlePollMs: opts.pollMs === 0 ? 0 : 8000 });
   }
 
   paintTasks();
-  const ready = pageLoader.track(() => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), pollBrowserStatus(true)])).then(() => {});
+  const ready = pageLoader.track(() => Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode(), pollBrowserStatus(true)])).then(() => {});
   const pollMs = opts.pollMs ?? 8000;
   let timer = null;
   let pollInFlight = false;
@@ -897,7 +938,7 @@ export function mountMinionOperate(opts = {}) {
     if (pollInFlight || doc?.visibilityState === "hidden") return;
     pollInFlight = true;
     try {
-      await Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), pollBrowserStatus(true)]);
+      await Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode(), pollBrowserStatus(true)]);
     } finally {
       pollInFlight = false;
     }
@@ -924,9 +965,10 @@ export function mountMinionOperate(opts = {}) {
 
   return {
     ready,
-    refresh: () => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), learnHandle?.refresh?.(), memoryHandle?.refresh?.()]).then(() => {}),
+    refresh: () => Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode(), learnHandle?.refresh?.(), memoryHandle?.refresh?.()]).then(() => {}),
     reset,
-    state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected }),
+    state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected, missions: missions.slice(), chatMission }),
+    openMissionChat,
     close() {
       win?.removeEventListener?.("message", onMessage);
       doc?.removeEventListener?.("visibilitychange", onVisibility);

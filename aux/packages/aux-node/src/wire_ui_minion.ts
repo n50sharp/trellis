@@ -1109,6 +1109,14 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       ...(w.control ? { approvals: w.control.approvals } : {}),
       toolFeed,
       workLines: () => ((w.work as Pick<WorkRecorder, "tasks" | "lines"> | undefined) ?? machineWork).lines?.() ?? [], // R165: what this machine's runner says about its task, in Agent Chat of this page and the side panel
+      // v1.1.1 D20 (R196): a chat per mission on this page: the missions come from this machine's tasks (the same merged list as the chat
+      // note), each chat lists the overlord's orders + the runner's lines + outcomes of its mission, and a reply there steers its running task
+      missionWork: () => minionWorkTasks(w.work ?? machineWork, tracker, w.runner),
+      missionFeed: () => {
+        const rec = (w.work as Pick<WorkRecorder, "tasks" | "lines" | "feed"> | undefined) ?? machineWork;
+        return rec.feed?.() ?? rec.lines?.() ?? [];
+      },
+      steer: steerLocal,
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),
       ...(paneHost && canvas ? { panesHost: paneHost, canvas, nodeId } : {}),
       restart: composeHttp(addonContext.handler, createMinionAgentsHttp({ tasks: tracker.tasks, steer: steerLocal, login: () => "owner" }), createRestartHttpHandler({ coreCall: (m, p) => w.port.call(m, p), role: "minion" })),

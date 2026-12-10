@@ -26,6 +26,8 @@ export interface WorkTask {
   title?: string;
   state: WorkState;
   mission_id?: string;
+  /** R196: the mission's plain name (task.assign body mission_name). */
+  mission_name?: string;
   /** The mission's objective in the owner's words. */
   objective?: string;
   /** The owner's steps for this machine (the clean-up step the machine does itself is not listed). */
@@ -196,6 +198,11 @@ export interface WorkRecorder {
   tasks(): WorkTask[];
   /** R165: every progress line the runner sent, oldest first, with its time (the minion page's Agent Chat lists them). */
   lines?(): WorkLine[];
+  /**
+   * R196: what a mission chat on the minion page lists, oldest first: the overlord's orders (each task it sent, with its steps), the
+   * runner's progress lines (the same rows as lines(), same ids) and what came of each task. lines() stays progress only.
+   */
+  feed?(): WorkLine[];
 }
 
 /** R165: one progress line of a task (a step start, an action and its outcome, a result). */
@@ -204,6 +211,59 @@ export interface WorkLine {
   task_id: string;
   at: string;
   text: string;
+  /** R196: the mission of the task (from its task.assign), so each mission chat lists only its own lines. */
+  mission_id?: string;
+  /** R196: the mission's plain name (task.assign body mission_name). */
+  mission_name?: string;
+  /** R196 (feed only): "overlord" for an order the overlord sent, "machine" for what this machine did. */
+  from?: "overlord" | "machine";
+}
+
+/** R196: one mission this machine got work for, from its tasks (missionsOf). */
+export interface WorkMission {
+  mission_id: string;
+  name?: string;
+  /** running > queued > blocked > done over its tasks here. */
+  state: WorkState;
+  tasks: number;
+  /** The newest time any of its tasks was assigned or ended. */
+  at: string;
+}
+
+const STATE_RANK: Record<WorkState, number> = { running: 3, queued: 2, blocked: 1, done: 0 };
+
+/** R196: the tasks grouped by mission (a task without a mission is left out), newest activity first. */
+export function missionsOf(tasks: readonly WorkTask[]): WorkMission[] {
+  const by = new Map<string, WorkMission & { last: number }>();
+  for (const t of selectAll(tasks)) {
+    if (!t.mission_id) continue;
+    const when = Math.max(ms(t.assigned_at), ms(t.ended_at));
+    const m = by.get(t.mission_id);
+    if (!m) {
+      by.set(t.mission_id, { mission_id: t.mission_id, ...(t.mission_name ? { name: t.mission_name } : {}), state: t.state, tasks: 1, at: "", last: when });
+      continue;
+    }
+    m.tasks += 1;
+    if (!m.name && t.mission_name) m.name = t.mission_name;
+    if (STATE_RANK[t.state] > STATE_RANK[m.state]) m.state = t.state;
+    m.last = Math.max(m.last, when);
+  }
+  return [...by.values()]
+    .sort((a, b) => b.last - a.last)
+    .map(({ last, ...m }) => ({ ...m, at: last ? new Date(last).toISOString() : "" }));
+}
+
+/** Every task, newest first (assigned or ended), the order missionsOf takes a mission's name from. */
+function selectAll(tasks: readonly WorkTask[]): WorkTask[] {
+  return [...tasks].sort((a, b) => Math.max(ms(b.assigned_at), ms(b.ended_at)) - Math.max(ms(a.assigned_at), ms(a.ended_at)));
+}
+
+/** R196: the overlord's order as one chat line: what it asked and the steps, in plain words. */
+function orderText(t: WorkTask): string {
+  const steps = t.steps ?? [];
+  const what = t.title || (steps.length ? "" : "a task");
+  const list = steps.length ? `${what ? " " : ""}(${steps.length} step${steps.length === 1 ? "" : "s"}: ${steps.map((x, i) => `${i + 1}. ${x}`).join("; ")})` : "";
+  return clip(`The overlord sent a task: ${what}${list}`, 600);
 }
 
 /**
@@ -215,7 +275,15 @@ export function createWorkRecorder(o: { now?: () => number; max?: number } = {})
   const max = o.max ?? 30;
   const byId = new Map<string, WorkTask>();
   const lines: WorkLine[] = [];
+  const feedRows: WorkLine[] = [];
+  const ordered = new Set<string>();
   let lineNo = 0;
+  const missionOf = (t: WorkTask): Pick<WorkLine, "mission_id" | "mission_name"> => ({ ...(t.mission_id ? { mission_id: t.mission_id } : {}), ...(t.mission_name ? { mission_name: t.mission_name } : {}) });
+  /** R196: one row of the feed (and of lines() for a progress line), capped like lines(). */
+  const addFeed = (row: WorkLine): void => {
+    feedRows.push(row);
+    if (feedRows.length > 400) feedRows.splice(0, feedRows.length - 400);
+  };
   const iso = (): string => new Date(now()).toISOString();
   const ensure = (id: string): WorkTask => {
     let t = byId.get(id);
@@ -231,6 +299,10 @@ export function createWorkRecorder(o: { now?: () => number; max?: number } = {})
       const p = obj(payload);
       const id = str(p?.task_id);
       if (!p || !id) return;
+      // R196: the same task sent again before it ended is not a second order (a re-send after it ended is)
+      const order = !ordered.has(id) || byId.get(id)?.ended_at !== undefined;
+      ordered.add(id);
+      if (ordered.size > 500) ordered.delete(ordered.values().next().value as string);
       const t = ensure(id);
       const body = parseBody(p.body);
       const pick = [body.title, body.instruction, body.goal, body.text, body.prompt].find((v) => typeof v === "string" && v.trim() !== "");
@@ -240,8 +312,11 @@ export function createWorkRecorder(o: { now?: () => number; max?: number } = {})
       const objective = str(body.objective) ?? str(p.objective);
       if (objective) t.objective = objective;
       if (steps.length) t.steps = steps;
-      const mission = str(p.mission_id);
+      const mission = str(p.mission_id) ?? str(body.mission_id);
       if (mission) t.mission_id = mission;
+      const missionName = str(body.mission_name) ?? str(p.mission_name);
+      if (missionName) t.mission_name = missionName.trim();
+      if (order) addFeed({ id: `wl-${++lineNo}`, task_id: id, at: iso(), text: orderText(t), ...missionOf(t), from: "overlord" });
     },
     event(kind, payload) {
       const p = obj(payload);
@@ -254,8 +329,10 @@ export function createWorkRecorder(o: { now?: () => number; max?: number } = {})
         const text = str(p.text);
         if (live(t)) t.state = "running";
         if (text) {
-          lines.push({ id: `wl-${++lineNo}`, task_id: id, at: iso(), text: text.trim().slice(0, 600) });
+          const row: WorkLine = { id: `wl-${++lineNo}`, task_id: id, at: iso(), text: text.trim().slice(0, 600), ...missionOf(t) };
+          lines.push(row);
           if (lines.length > 200) lines.splice(0, lines.length - 200);
+          addFeed({ ...row, from: "machine" });
           (t.notes ??= []).push(clip(text, 200));
           if (t.notes.length > 10) t.notes.splice(0, t.notes.length - 10);
           const n = stepFromSummary(text);
@@ -267,18 +344,25 @@ export function createWorkRecorder(o: { now?: () => number; max?: number } = {})
         if (t.state === "blocked") t.block_reason = outcome;
         const text = str(p.text);
         if (text) t.result = clip(text, 300);
-        t.ended_at = iso();
+        const end = (t.ended_at = iso());
+        // R196: what came of it, in the mission chat (lines() keeps progress only)
+        const said = t.state === "done" ? `Finished${text ? `: ${clip(text, 300)}` : "."}` : `Stopped${text ? `: ${clip(text, 300)}` : ` (${String(outcome).replace(/_/g, " ")}).`}`;
+        addFeed({ id: `wl-${++lineNo}`, task_id: id, at: end, text: said, ...missionOf(t), from: "machine" });
       } else if (kind === "task.blocked") {
+        const told = t.state === "blocked" && t.ended_at !== undefined; // task.result already said it stopped
         t.state = "blocked";
         const reason = str(p.block_reason);
         if (reason) t.block_reason = reason;
         const detail = str(p.detail);
         if (detail) t.block_detail = clip(detail, 300);
         if (typeof p.step === "number" && Number.isFinite(p.step)) t.step = p.step;
-        t.ended_at = iso();
+        const end = (t.ended_at = iso());
+        const why = blockLine(t, 300);
+        if (!told) addFeed({ id: `wl-${++lineNo}`, task_id: id, at: end, text: `Stopped${why ? `: ${why}` : "."}`, ...missionOf(t), from: "machine" });
       }
     },
     lines: () => lines.map((l) => ({ ...l })),
+    feed: () => feedRows.map((l) => ({ ...l })),
     tasks: () => [...byId.values()].reverse().map((t) => ({ ...t, ...(t.notes ? { notes: [...t.notes] } : {}), ...(t.steps ? { steps: [...t.steps] } : {}) })),
   };
 }

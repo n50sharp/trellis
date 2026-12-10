@@ -19,6 +19,8 @@ import { sendStaticFile, sendStaticText } from "../web/static_send.ts";
 import { MODE_RULES, type Mode } from "../trust/modes.ts";
 import { runApprovals as nodeRunApprovals, type RunApprovals } from "../trust/run_approvals.ts";
 import { runApprovalMessage } from "../assist/approvals.ts";
+import type { TalkEntry } from "../assist/assist.ts";
+import { missionsOf, type WorkLine, type WorkTask } from "../chat/task_context.ts";
 import type { ChatCommandResult } from "../assist/commands.ts";
 import { createVoiceServer, type VoiceServer } from "../voice/server.ts";
 
@@ -137,8 +139,22 @@ export interface MinionUiDeps {
   /** R77: this machine's voice route (status and browser files here; the socket upgrade is minion_pages.ts); default: a new one on the node's voice pack folder. */
   voice?: VoiceServer;
   /** R165: the lines this machine's runner sent for its tasks (chat/task_context.ts WorkRecorder.lines); Agent Chat of this page and the add-on's side panel list them. */
-  workLines?: () => ReadonlyArray<{ id: string; at: string; text: string }>;
+  workLines?: () => ReadonlyArray<{ id: string; at: string; text: string; mission_id?: string }>;
+  /**
+   * v1.1.1 D20 (R196): a chat per mission on this page. `missionWork` is this machine's tasks with their mission (chat/task_context.ts
+   * WorkTask; machineWork merged with the task list), `missionFeed` the overlord's orders + the runner's lines + outcomes, each with its
+   * mission (WorkRecorder.feed), `steer` this machine's runner steer (minion_agents.ts steerLocal). Without `missionWork` the page has no
+   * mission chats (one chat, as before).
+   */
+  missionWork?: () => readonly WorkTask[] | Promise<readonly WorkTask[]>;
+  missionFeed?: () => ReadonlyArray<WorkLine>;
+  steer?: (p: { task_id: string; text: string; by: string }) => Promise<unknown>;
 }
+
+/** R196: the Talk to entry of this machine's own chat on a minion page (kind "overlord" of D18's shape: the chat with no mission). */
+export const MACHINE_CHAT_NAME = "This machine";
+/** The same words as assist.ts UNNAMED_MISSION (not imported: assist.ts is the overlord's whole chat module). */
+const UNNAMED_MISSION = "Unnamed mission";
 
 export interface MinionUi {
   flow(): Promise<MinionFlow>;
@@ -215,6 +231,11 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
   // D101: New chat. Approvals asked before it are not part of the new chat: an answered one never comes back, one still waiting stays.
   let chatSince = "";
   let chatSession = "minion-page";
+  // R196: the owner's words in each mission chat and the reply to them (kept while this node runs, at most 200 per mission), and the
+  // time of each mission chat's own New chat (its older lines and answered approvals stay hidden after it)
+  const missionTalk = new Map<string, ChatMessage[]>();
+  const missionSince = new Map<string, { at: string; n: number }>();
+  let missionMsgNo = 0;
   const login = deps.login ?? (() => {
     try {
       return os.userInfo().username;
@@ -252,6 +273,67 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     const c = readCleared();
     return c.before === 0 ? all : all.filter((t) => !isHidden(t, c));
   };
+  // ---- R196: the missions this machine got work for, and each one's chat ----
+  const missionWork = async (): Promise<WorkTask[]> => {
+    if (!deps.missionWork) return [];
+    try {
+      return [...(await deps.missionWork())];
+    } catch {
+      return [];
+    }
+  };
+  /** The open missions (not done): each gets a chat; a finished one leaves the list and its lines go back to this machine's chat. */
+  const openMissions = async (): Promise<Array<{ mission_id: string; name: string; state: string; waiting: boolean }>> => {
+    const ra = deps.runApprovals ?? nodeRunApprovals;
+    return missionsOf(await missionWork())
+      .filter((m) => m.state !== "done")
+      .map((m) => ({ mission_id: m.mission_id, name: (m.name ?? "").trim() || UNNAMED_MISSION, state: m.state, waiting: ra.pending(m.mission_id).length > 0 }));
+  };
+  /** The mission of an approval message: its own field, else the run approval it shows. */
+  const approvalMission = (x: { approval?: object }): string | undefined => {
+    const a = x.approval as { mission_id?: unknown; request_id?: unknown } | undefined;
+    if (typeof a?.mission_id === "string" && a.mission_id) return a.mission_id;
+    return typeof a?.request_id === "string" ? (deps.runApprovals ?? nodeRunApprovals).get(a.request_id)?.mission_id : undefined;
+  };
+  const isLive = (at: string | undefined): boolean => {
+    const t = at ? Date.parse(at) : NaN;
+    return Number.isFinite(t) && now().getTime() - t < 150_000;
+  };
+  /** GET /mission/api/assist?mission_id=: the overlord's orders, this machine's lines and that mission's approvals, nothing else. */
+  const missionChat = (mission: string): Record<string, unknown> => {
+    const since = missionSince.get(mission);
+    const cut = since?.at ?? "";
+    const ra = deps.runApprovals ?? nodeRunApprovals;
+    const keep = (x: ChatMessage): boolean => !x.approval || (x.approval as { state?: string }).state === "pending" || x.at >= cut;
+    const hist = (deps.chat?.history() ?? []).filter((x) => x.approval && approvalMission(x) === mission && keep(x));
+    const seen = new Set(hist.map((x) => (x.approval as { request_id?: string }).request_id));
+    const runs = ra.list(mission).filter((r) => !seen.has(r.id)).map(runApprovalMessage).filter(keep);
+    const lines = (deps.missionFeed?.() ?? deps.workLines?.() ?? []).filter((l) => l.mission_id === mission && l.at > cut);
+    const lineMsgs = lines.map((l) => ({ msg_id: `agent:${l.id}`, role: "agent" as const, text: l.text, patch: null, at: l.at, mission_line: true }));
+    const talk = (missionTalk.get(mission) ?? []).filter((x) => x.at > cut);
+    const messages = [...hist, ...runs, ...talk, ...lineMsgs].sort((a, b) => a.at.localeCompare(b.at));
+    const live = isLive(lines.at(-1)?.at);
+    return { messages, session_id: `minion-mission-${mission}${since ? `-${since.n}` : ""}`, ...(live ? { live: true } : {}) };
+  };
+  /** POST /mission/api/assist with mission_id: the words go to that mission's running task here (this machine's runner steer). */
+  const steerMission = async (mission: string, text: string): Promise<{ msg_id: string; say: string; patch: null }> => {
+    const mine = (await missionWork()).filter((t) => t.mission_id === mission);
+    const name = mine.find((t) => t.mission_name)?.mission_name?.trim() || "This mission";
+    const run = mine.filter((t) => t.state === "running").sort((a, b) => String(b.assigned_at ?? "").localeCompare(String(a.assigned_at ?? "")))[0];
+    if (!run) throw err("E_CONFLICT", `${name} has no task running on this machine right now, so nothing was sent. Its next task from the overlord shows here.`);
+    if (!deps.steer) throw err("E_UNAVAILABLE", "This machine cannot pass words to a running task yet.");
+    await deps.steer({ task_id: run.task_id, text, by: `human:${deps.login?.() ?? "owner"}` });
+    const at = now().getTime();
+    const n = ++missionMsgNo;
+    const title = (run.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120) || "the running task";
+    const say = `Sent to "${title}" on this machine.`;
+    const rows = missionTalk.get(mission) ?? [];
+    rows.push({ msg_id: `mo-${n}`, role: "owner", text, at: new Date(at).toISOString() }, { msg_id: `ma-${n}`, role: "agent", text: say, at: new Date(at + 1).toISOString() });
+    if (rows.length > 200) rows.splice(0, rows.length - 200);
+    missionTalk.set(mission, rows);
+    return { msg_id: `ma-${n}`, say, patch: null };
+  };
+
   const audit = async (kind: string, payload: Record<string, unknown>): Promise<void> => {
     if (deps.audit) return void (await deps.audit(kind, payload));
     fs.mkdirSync(deps.stateDir, { recursive: true });
@@ -451,6 +533,18 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       if (p === "/mission/api/minion/tasks" && m === "GET") {
         return json(res, 200, { tasks: await visibleTasks() }), true;
       }
+      // R196: the open missions this machine got work for (each has its own chat on this page)
+      if (p === "/mission/api/minion/missions" && m === "GET") {
+        return json(res, 200, { missions: await openMissions() }), true;
+      }
+      // R196: Talk to in D18's shape: this machine's own chat (kind overlord: the chat with no mission), then one entry per open mission
+      if (p === "/mission/api/assist/talk" && m === "GET") {
+        const talk: TalkEntry[] = [
+          { kind: "overlord", name: MACHINE_CHAT_NAME },
+          ...(await openMissions()).map((x): TalkEntry => ({ kind: "mission", name: x.name, mission_id: x.mission_id, state: x.state, ...(x.waiting ? { waiting: true } : {}) })),
+        ];
+        return json(res, 200, { talk, targets: [], offline: [] }), true;
+      }
       if (p === "/mission/api/minion/tasks/clear") {
         if (m !== "POST") throw err("E_BAD_REQUEST", "method not allowed");
         return json(res, 200, await clearFinished()), true;
@@ -484,11 +578,16 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       // R80: the Apprentice run approvals and the Learn API approval are Agent Chat messages (Approve / Deny inside), not a panel.
       // Ones the chat history already lists (it merges the node's ChatApprovals) are not listed twice.
       if (p === "/mission/api/assist" && m === "GET") {
+        const asked = new URL(req.url ?? "/", "http://x").searchParams.get("mission_id")?.trim() ?? "";
+        if (asked) return json(res, 200, missionChat(asked)), true;
+        // R194 + R196: a mission that has its own chat here keeps its lines and approvals there, never in this machine's own chat
+        const own = deps.missionWork ? new Set((await openMissions()).map((x) => x.mission_id)) : new Set<string>();
+        const notMission = (x: ChatMessage): boolean => !x.approval || own.size === 0 || !own.has(approvalMission(x) ?? "");
         // D101: an approval from before New chat shows only while it still waits; the history and the run approvals alike
         const current = (x: ChatMessage): boolean => !x.approval || (x.approval as { state?: string }).state === "pending" || x.at >= chatSince;
-        const have = (deps.chat?.history() ?? []).filter(current);
+        const have = (deps.chat?.history() ?? []).filter((x) => current(x) && notMission(x));
         const seen = new Set(have.map((x) => x.msg_id));
-        const runs = (deps.runApprovals ?? nodeRunApprovals).list().map(runApprovalMessage).filter((x) => !seen.has(x.msg_id) && current(x));
+        const runs = (deps.runApprovals ?? nodeRunApprovals).list().filter((r) => !own.has(r.mission_id)).map(runApprovalMessage).filter((x) => !seen.has(x.msg_id) && current(x));
         // R109: `working` makes the shared Agent Chat panel draw its "Thinking…" line (a message of this page, or of another window, is being answered)
         const working = asking > 0 || deps.chat?.working?.() === true;
         const session_id = deps.chat?.session?.() ?? chatSession;
@@ -496,7 +595,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         const liveSteps = working ? deps.chat?.steps?.() ?? [] : [];
         // R165: what the runner says about this machine's tasks (a step starts, the skill or command it ran, what came of it), as chat lines;
         // after New chat only the lines from then on, and "live" while the newest is recent so the panel asks again soon
-        const taskLines = (deps.workLines?.() ?? []).filter((l) => l.at > chatSince && !seen.has(`agent:${l.id}`));
+        const taskLines = (deps.workLines?.() ?? []).filter((l) => l.at > chatSince && !seen.has(`agent:${l.id}`) && !(l.mission_id && own.has(l.mission_id)));
         const lineMsgs = taskLines.map((l) => ({ msg_id: `agent:${l.id}`, role: "agent" as const, text: l.text, patch: null, at: l.at, mission_line: true }));
         const newest = taskLines.length ? Date.parse(taskLines[taskLines.length - 1]!.at) : NaN;
         const live = Number.isFinite(newest) && now().getTime() - newest < 150_000;
@@ -516,6 +615,14 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         return json(res, 200, { request_id: id, state: done.state, ...(done.decided_by ? { decided_by: done.decided_by } : {}), ...(done.decided_at ? { decided_at: done.decided_at } : {}) }), true;
       }
       if (p === "/mission/api/assist/new" && m === "POST") {
+        // R196: New chat in a mission chat starts that chat empty; this machine's own chat and its agent session stay as they are
+        const nb = await readBody(req);
+        const nm = typeof nb.mission_id === "string" ? nb.mission_id.trim() : "";
+        if (nm) {
+          const n = (missionSince.get(nm)?.n ?? 0) + 1;
+          missionSince.set(nm, { at: now().toISOString(), n });
+          return json(res, 200, { session_id: `minion-mission-${nm}-${n}` }), true;
+        }
         if (!deps.chat?.reset) throw err("E_NOT_FOUND", "New chat is not supported on this page.");
         chatSession = deps.chat.reset();
         chatSince = now().toISOString();
@@ -536,8 +643,12 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         return json(res, 200, { ...out, msg_id: out.msg_id ?? `m-${Date.now()}` }), true;
       }
       if (p === "/mission/api/assist" && m === "POST") {
-        const text = String((await readBody(req)).text ?? "").trim();
+        const body = await readBody(req);
+        const text = String(body.text ?? "").trim();
         if (!text) throw err("E_BAD_REQUEST", "text is required");
+        // R196: words typed in a mission chat steer that mission's running task on this machine (never this machine's own agent chat)
+        const toMission = typeof body.mission_id === "string" ? body.mission_id.trim() : "";
+        if (toMission && deps.missionWork) return json(res, 200, await steerMission(toMission, text)), true;
         if (!deps.chat) throw err("E_UNAVAILABLE", "No agent is running on this machine yet.");
         asking++;
         let say: string;
