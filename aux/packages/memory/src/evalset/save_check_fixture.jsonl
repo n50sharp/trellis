@@ -1,0 +1,20 @@
+{"n": 1, "group": "new", "text": "The owner's timezone is Europe/Paris.", "end": "closed"}
+{"n": 2, "group": "new", "text": "The owner's favourite editor is vim.", "end": "closed"}
+{"n": 3, "group": "new", "text": "The owner drinks coffee every morning.", "end": "closed"}
+{"n": 4, "group": "new", "text": "The owner is vegetarian.", "end": "open"}
+{"n": 5, "group": "new", "text": "The build server is ryzen-01 on port 8080.", "end": "closed"}
+{"n": 6, "group": "new", "text": "The owner prefers short answers in English.", "end": "closed"}
+{"n": 7, "group": "duplicate", "of": 1, "text": "the owner's timezone is Europe/Paris", "end": "closed"}
+{"n": 8, "group": "duplicate", "of": 2, "text": "The owner's favourite editor is VIM!", "end": "closed"}
+{"n": 9, "group": "duplicate", "of": 3, "text": "The owner drinks coffee every morning", "end": "closed"}
+{"n": 10, "group": "duplicate", "of": 4, "text": "The owner is vegetarian.", "end": "closed"}
+{"n": 11, "group": "duplicate", "of": 5, "text": "The build server is ryzen-01 on port 8080", "end": "closed"}
+{"n": 12, "group": "update", "of": 1, "text": "The owner's timezone is now Asia/Bangkok.", "model": {"action": "update", "subject": "owner", "kind": "timezone", "why": "the owner moved"}, "end": "closed"}
+{"n": 13, "group": "update", "of": 5, "text": "The build server moved to port 9090 on ryzen-01.", "model": {"action": "update", "why": "new port"}, "end": "open"}
+{"n": 14, "group": "update", "of": 2, "text": "The owner's favourite editor is now helix.", "model": {"action": "update", "why": "changed editor"}, "end": "open"}
+{"n": 15, "group": "update", "of": 12, "text": "The owner's timezone is now America/New_York.", "model": {"action": "update", "why": "moved again"}, "end": "open"}
+{"n": 16, "group": "retraction", "of": 3, "text": "The owner no longer drinks coffee in the morning.", "model": {"action": "delete", "why": "taken back"}, "end": "open"}
+{"n": 17, "group": "retraction", "of": 6, "text": "Forget that the owner prefers short answers in English.", "model": {"action": "delete", "why": "the owner asked to forget it"}, "end": "open"}
+{"n": 18, "group": "contradiction", "of": 4, "text": "The owner eats steak every week.", "model": {"action": "conflict", "why": "vegetarian vs eats steak"}, "end": "open"}
+{"n": 19, "group": "contradiction", "of": 14, "text": "The owner's favourite editor is emacs.", "model": {"action": "conflict", "why": "helix vs emacs"}, "end": "open"}
+{"n": 20, "group": "contradiction", "of": 13, "text": "The build server runs on port 7070.", "model": {"action": "conflict", "why": "port 9090 vs 7070"}, "end": "open"}

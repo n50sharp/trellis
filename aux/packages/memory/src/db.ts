@@ -240,6 +240,27 @@ CREATE TABLE IF NOT EXISTS memory_facts (
 CREATE INDEX IF NOT EXISTS memory_facts_key ON memory_facts(agent_id, subject, kind, valid_from);
 `;
 
+/**
+ * D2 (v1.1.1 M7, research/v1.1-memory-skills/05-v1.1.1-design.md D2): conflicts the save check flagged. One row per pair of
+ * memory items (a < b, so a pair is flagged once), from the ledger event memory_conflict {a, b, why}. Both items stay open;
+ * the pair is "open" while both items are (the owner resolves it in chat with memory_manage keep, which closes the other
+ * side). Filled by projection.ts, so it is rebuilt from the ledger. Created with IF NOT EXISTS on every open like FACTS_SQL
+ * (no schema_version bump: an older build must still open this node.db after a rollback).
+ */
+export const CONFLICTS_SQL = `
+CREATE TABLE IF NOT EXISTS memory_conflicts (
+  conflict_id TEXT PRIMARY KEY,
+  agent_id TEXT,
+  a TEXT NOT NULL,
+  b TEXT NOT NULL,
+  why TEXT NOT NULL DEFAULT '',
+  flagged_at TEXT NOT NULL,
+  seq INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS memory_conflicts_pair ON memory_conflicts(a, b);
+CREATE INDEX IF NOT EXISTS memory_conflicts_b ON memory_conflicts(b);
+`;
+
 /** Derived tables: dropped and replayed by Projector.rebuild(). */
 export const DERIVED_SQL = `
 CREATE TABLE IF NOT EXISTS ledger_events (
@@ -333,7 +354,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 ${OUTCOMES_SQL}
 ${BG_JOBS_SQL}
 ${SKILL_RUNS_SQL}
-${FACTS_SQL}`;
+${FACTS_SQL}
+${CONFLICTS_SQL}`;
 
 export const DERIVED_TABLES = [
   "ledger_events",
@@ -349,6 +371,7 @@ export const DERIVED_TABLES = [
   "skill_failures",
   "skill_health",
   "memory_facts",
+  "memory_conflicts",
 ];
 
 const MIGRATIONS: { version: number; name: string; up: (db: DatabaseSync) => void }[] = [
@@ -536,6 +559,7 @@ export function openNodeDb(path: string, opts: OpenOptions): NodeDb {
     db.exec(BG_JOBS_SQL); // C17: the same for the background job queue
     db.exec(SKILL_RUNS_SQL); // C12: the same for skill run history, failure groups and skill health
     db.exec(FACTS_SQL); // D1: the same for facts with time (subject + kind)
+    db.exec(CONFLICTS_SQL); // D2: the same for the save check's flagged conflicts
   } catch (err) {
     db.close();
     throw err;

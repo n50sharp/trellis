@@ -30,6 +30,8 @@ const BG_WHAT: Record<string, string> = {
   migrate_profile: "Merged the owner profile",
   migrate_skill_format: "Moved skills to the new format",
   owner_change: "Did what the owner asked",
+  // v1.1.1 D2: the save check of a new memory (agent-runtime background/save_check.ts)
+  save_check: "Checked a new memory",
 };
 
 function bgDay(ev: LedgerEvent): string {

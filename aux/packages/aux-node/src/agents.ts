@@ -151,6 +151,10 @@ export const BUS_EXTENSION_METHODS = [
   "skill.health_facts",
   "skill.health_review",
   "memory.agents",
+  // v1.1.1 D2: the background agent's save check (memory.ts MEMORY_BACKGROUND_METHODS, served the same way; background only)
+  "memory.save_check_facts",
+  "memory.flag_conflict",
+  "memory.set_fact",
   // v1.1.1 D7 V7: spend report per day by agent, mission and lane (spend.ts)
   "spend.report",
 ] as const;

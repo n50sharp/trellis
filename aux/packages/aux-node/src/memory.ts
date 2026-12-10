@@ -17,6 +17,11 @@
 //   memory/src/remember.ts closeItem / remember), memory.manage (the chat tool memory_manage: refs from the list or the page
 //   only), skill.health (the chat tool skill_health), memory.owner_change (the background agent applies a queued owner change
 //   when the skill is not in use, design 6.4) and readView (the Memory page's GET rows, mission/src/memory/memory_http.ts).
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D2 (v1.1.1 M7 save check, decisions 1-2): background-only
+//   memory.save_check_facts (the new item, its exact older twin, the older open items recall finds), memory.flag_conflict
+//   (one memory_conflict event; both items stay open; VAOS librarian rule "flag both sides, never delete a side") and
+//   memory.set_fact (D1's subject + kind on an item, one memory_write op update); memory.manage conflicts / keep <ref> (the
+//   owner settles a pair in chat: the other side is closed, never deleted); item rows carry conflict_with.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -24,8 +29,10 @@ import path from "node:path";
 import { CoreError } from "@trellis/aux-sdk";
 import type { CoreClient, JsonRpcPeer, LedgerEvent } from "@trellis/aux-sdk";
 import {
+  appendAndIndex,
   BuiltinProvider,
   closeItem,
+  normaliseText,
   selectEmbedder,
   historyExpand,
   historyGrep,
@@ -44,6 +51,7 @@ import { registerProjection, type SchedulerProjection, type SyncResult as Schedu
 
 import { redactSensitiveText } from "../../aux-sdk/src/redact.ts";
 import type { SkillHealthReviewPayload } from "../../aux-sdk/src/types.ts";
+import { conflictWith, MEMORY_CONFLICT_KIND, memoryConflicts } from "../../memory/src/projection.ts";
 import { skillFailures, skillRun, skillRuns, whatChanged, type SkillHealthRow, type SkillRunRow, type SkillWrite } from "../../memory/src/skill_runs.ts";
 import { MAX_REVIEWS_PER_PASS, type SkillReviewFacts } from "../../skills/src/health_review.ts";
 
@@ -121,6 +129,16 @@ export interface MemoryServiceOptions {
   now?: () => number;
   /** C18: an agent's home (its notes live in <home>/notes); default TRELLIS_AGENT_HOMES or the per-OS agents dir. */
   agentHome?: (agent: string) => string | Promise<string>;
+}
+
+/** D2: one memory item as the save check sees it (memory.save_check_facts). */
+export interface SaveCheckItem {
+  item_id: string;
+  text: string;
+  open: boolean;
+  sensitivity: string;
+  subject?: string;
+  kind?: string;
 }
 
 /** The agent that runs background jobs and the only one that may act for another agent here. */
@@ -913,7 +931,10 @@ export class MemoryService {
     return { text: text === undefined ? `Removed the note: ${r.text}` : `Changed the note: ${r.text}` };
   }
 
-  /** bus memory.manage {action: list|history|forget|edit|restore|undo, ref?, text?, query?, subject?, kind?, session_id?}: the chat tool memory_manage. */
+  /**
+   * bus memory.manage {action: list|history|conflicts|keep|forget|edit|restore|undo, ref?, text?, query?, subject?, kind?,
+   * session_id?}: the chat tool memory_manage.
+   */
   async manage(caller: string, params: unknown): Promise<{ text: string; rows?: MemoryRow[]; [k: string]: unknown }> {
     const m = "memory.manage";
     const p = obj(params, m);
@@ -940,7 +961,9 @@ export class MemoryService {
         : `Nothing remembered about ${subject}${kind !== undefined ? ` ${kind}` : ""} over time.`;
       return { text, facts };
     }
-    if (action !== "forget" && action !== "edit" && action !== "restore" && action !== "undo") throw bad(`${m}: action must be list, history, forget, edit, restore or undo`);
+    if (action === "conflicts") return this.#conflictsText(agent);
+    if (action === "keep") return this.#keep(caller, agent, p);
+    if (action !== "forget" && action !== "edit" && action !== "restore" && action !== "undo") throw bad(`${m}: action must be list, history, conflicts, keep, forget, edit, restore or undo`);
     const ref = parseRef(p.ref);
     if (!ref) throw bad(`${m}: ref must be one from the list or the Memory page (item:..., note:..., skill:..., change:...)`);
     const text = optStr(p, "text", m);
@@ -1227,6 +1250,182 @@ export class MemoryService {
     return { agents };
   }
 
+  // ---- D2 (v1.1.1 M7): the save check's reads and writes, and the owner's answer to a conflict ----
+
+  #nowIso(): string {
+    return new Date(this.#now()).toISOString();
+  }
+
+  /** An item of `agent` as the save check sees it (null: none, or another agent's). */
+  #checkItem(itemId: string, agent: string, nowIso: string): (SaveCheckItem & { rid: number }) | null {
+    const r = this.db.stmt("SELECT rowid AS rid, item_id, agent_id, text, valid_to, sensitivity FROM memory_items WHERE item_id = ?").get(itemId) as
+      | { rid: number | bigint; item_id: string; agent_id: string | null; text: string; valid_to: string | null; sensitivity: string }
+      | undefined;
+    if (!r || r.agent_id !== agent) return null;
+    return { rid: Number(r.rid), item_id: r.item_id, text: r.text, open: r.valid_to === null || r.valid_to > nowIso, sensitivity: r.sensitivity, ...this.#factOf(r.item_id) };
+  }
+
+  /**
+   * bus memory.save_check_facts {agent, item_id} (background only, D2): what the save check of one new item needs. `item`: the
+   * item (absent when it is not this agent's); `duplicate_of`: an OLDER open item of the same agent with the same normalised
+   * text (memory/src/text.ts normaliseText; exact duplicate, no model needed); `similar`: up to 10 older open items that
+   * memory.recall finds for the item's text, best first, with recall's score. Only older items: a check judges the new item
+   * against what was known before it, so two checks of a pair never close both sides.
+   */
+  async saveCheckFacts(caller: string, params: unknown): Promise<{ item?: SaveCheckItem; duplicate_of?: SaveCheckItem; similar: Array<SaveCheckItem & { score: number }> }> {
+    const m = "memory.save_check_facts";
+    backgroundOnly(caller, m);
+    const p = obj(params, m);
+    const { agent } = actingFor(caller, p, m);
+    const nowIso = this.#nowIso();
+    const it = this.#checkItem(reqStr(p, "item_id", m), agent, nowIso);
+    if (!it) return { similar: [] };
+    const { rid, ...item } = it;
+    if (!item.open) return { item, similar: [] };
+    const norm = normaliseText(item.text);
+    const older = this.db
+      .stmt("SELECT item_id, text FROM memory_items WHERE agent_id = ? AND rowid < ? AND (valid_to IS NULL OR valid_to > ?) ORDER BY rowid")
+      .all(agent, rid, nowIso) as Array<{ item_id: string; text: string }>;
+    const twin = older.find((o) => normaliseText(o.text) === norm);
+    if (twin) {
+      const d = this.#checkItem(twin.item_id, agent, nowIso)!;
+      const { rid: _r, ...dup } = d;
+      return { item, duplicate_of: dup, similar: [] };
+    }
+    const similar: Array<SaveCheckItem & { score: number }> = [];
+    try {
+      // abstain:false: a candidate search, not an answer; D4's answer-time floor would hide the older value an update replaces
+      const hits = await this.registry.recall({ text: item.text, k: 30, now: this.#now(), abstain: false } as Parameters<ProviderRegistry["recall"]>[0], { agent_id: agent });
+      for (const h of hits) {
+        if (similar.length >= 10) break;
+        if (h.source !== "item" || h.ref === item.item_id || similar.some((s) => s.item_id === h.ref)) continue;
+        const c = this.#checkItem(h.ref, agent, nowIso);
+        if (!c || !c.open || c.rid >= rid) continue;
+        const { rid: _r, ...cand } = c;
+        similar.push({ ...cand, score: h.score });
+      }
+    } catch (err) {
+      throw wireError(err);
+    }
+    return { item, similar };
+  }
+
+  /** Both items of a pair, this agent's and open, or the error the save check gets. */
+  #openPair(m: string, agent: string, ids: readonly string[], nowIso: string): SaveCheckItem[] {
+    return ids.map((id) => {
+      const it = this.#checkItem(id, agent, nowIso);
+      if (!it) throw new CoreError({ code: "E_NOT_FOUND", message: `${m}: item ${id} not found` });
+      if (!it.open) throw new CoreError({ code: "E_CONFLICT", message: `${m}: item ${id} is not in use any more` });
+      const { rid: _r, ...item } = it;
+      return item;
+    });
+  }
+
+  /**
+   * bus memory.flag_conflict {agent, a, b, why} (background only, D2 decision 2): one ledger event memory_conflict {a, b, why,
+   * by: background} as that agent's; the projection adds one memory_conflicts row. Both items stay open (VAOS librarian
+   * rule: flag both sides, never delete a side); the owner settles it in chat (memory_manage keep). A pair already flagged
+   * is not written again ({flagged: false}).
+   */
+  async flagConflict(caller: string, params: unknown): Promise<{ flagged: boolean; event_id?: string }> {
+    const m = "memory.flag_conflict";
+    backgroundOnly(caller, m);
+    const p = obj(params, m);
+    const { agent } = actingFor(caller, p, m);
+    const a = reqStr(p, "a", m);
+    const b = reqStr(p, "b", m);
+    if (a === b) throw bad(`${m}: a and b must be two different items`);
+    const nowIso = this.#nowIso();
+    const pair = this.#openPair(m, agent, [a, b], nowIso);
+    if (memoryConflicts(this.db, { nowIso, open_only: false, item: a }).some((c) => c.a === b || c.b === b)) return { flagged: false };
+    // K2: why may quote the items or a model answer; it shows on the owner's pages
+    const why = redactSensitiveText(optStr(p, "why", m) ?? "").slice(0, 200);
+    const sensitivity: Sensitivity = pair.some((x) => x.sensitivity === "secret") ? "secret" : "internal";
+    try {
+      const [rec] = await appendAndIndex(
+        this.db,
+        [{ kind: MEMORY_CONFLICT_KIND, agent_id: agent, session_id: null, sensitivity, payload: { a, b, why, by: BACKGROUND_WRITER } } as never],
+        { append: this.#opts.append, ...(this.#opts.now !== undefined ? { now: this.#opts.now } : {}) },
+      );
+      this.kick();
+      return { flagged: true, event_id: rec!.event_id };
+    } catch (err) {
+      throw wireError(err);
+    }
+  }
+
+  /**
+   * bus memory.set_fact {agent, item_id, subject, kind} (background only, D2): puts D1's subject + kind on an open item (one
+   * memory_write op update; the projection fills memory_facts). Not written when the item already holds that fact, or when
+   * another open item of the agent holds it ({set: false}): D1 allows one open value per fact, and the save check settles
+   * the old value first (update closes it; a conflict keeps both, so neither gets the fact).
+   */
+  async setFact(caller: string, params: unknown): Promise<{ set: boolean; event_id?: string }> {
+    const m = "memory.set_fact";
+    backgroundOnly(caller, m);
+    const p = obj(params, m);
+    const { agent } = actingFor(caller, p, m);
+    const itemId = reqStr(p, "item_id", m);
+    const subject = factKeyOf(reqStr(p, "subject", m));
+    const kind = factKeyOf(reqStr(p, "kind", m));
+    if (subject === null || kind === null) throw bad(`${m}: subject and kind are a few lowercase words, for example owner and timezone`);
+    const nowIso = this.#nowIso();
+    const [item] = this.#openPair(m, agent, [itemId], nowIso);
+    if (item!.subject === subject && item!.kind === kind) return { set: false };
+    const other = this.db
+      .stmt("SELECT item_id FROM memory_facts WHERE agent_id = ? AND subject = ? AND kind = ? AND item_id <> ? AND (valid_to IS NULL OR valid_to > ?) LIMIT 1")
+      .get(agent, subject, kind, itemId, nowIso);
+    if (other !== undefined) return { set: false };
+    try {
+      const [rec] = await appendAndIndex(
+        this.db,
+        [{ kind: "memory_write", agent_id: agent, session_id: null, sensitivity: item!.sensitivity as Sensitivity, payload: { item_id: itemId, op: "update", subject, kind, by: BACKGROUND_WRITER } } as never],
+        { append: this.#opts.append, ...(this.#opts.now !== undefined ? { now: this.#opts.now } : {}) },
+      );
+      this.kick();
+      return { set: true, event_id: rec!.event_id };
+    } catch (err) {
+      throw wireError(err);
+    }
+  }
+
+  /** memory_manage conflicts: the open pairs of this agent, in plain words, with what to say to settle one. */
+  #conflictsText(agent: string): { text: string; conflicts: Array<{ a: string; b: string; why: string; flagged_at: string }> } {
+    const rows = memoryConflicts(this.db, { agent, nowIso: this.#nowIso() });
+    const one = (t: string) => t.replace(/\s+/g, " ").slice(0, 160);
+    const text = rows.length
+      ? rows.map((c) => `${itemRef(c.a)} and ${itemRef(c.b)} disagree${c.why ? ` (${c.why})` : ""}:\n  ${itemRef(c.a)}: ${one(c.a_text)}\n  ${itemRef(c.b)}: ${one(c.b_text)}`).join("\n") +
+        `\nBoth are still used. To settle one, say which to keep, for example: keep ${itemRef(rows[0]!.b)}.`
+      : "No conflicts: nothing remembered disagrees.";
+    return { text, conflicts: rows.map((c) => ({ a: itemRef(c.a), b: itemRef(c.b), why: c.why, flagged_at: c.flagged_at })) };
+  }
+
+  /** memory_manage keep <item ref>: the owner settles every open conflict of that item; the other side is closed (kept in the ledger). */
+  async #keep(caller: string, agent: string, p: Record<string, unknown>): Promise<{ text: string; kept?: string; closed?: string[] }> {
+    const m = "memory.manage";
+    const ref = parseRef(p.ref);
+    if (!ref || ref.kind !== "item") throw bad(`${m}: keep needs the item ref to keep, from the conflicts list (item:...)`);
+    const nowIso = this.#nowIso();
+    const kept = this.#checkItem(ref.item_id, agent, nowIso);
+    if (!kept) throw new CoreError({ code: "E_NOT_FOUND", message: `${m}: item ${ref.item_id} not found` });
+    if (!kept.open) throw new CoreError({ code: "E_CONFLICT", message: `${itemRef(ref.item_id)} is not in use any more; list the conflicts again.` });
+    const rows = memoryConflicts(this.db, { agent, nowIso, item: ref.item_id });
+    if (rows.length === 0) return { text: `${itemRef(ref.item_id)} has no open conflict; nothing changed.` };
+    const sessionId = optStr(p, "session_id", m);
+    const closed: string[] = [];
+    for (const c of rows) {
+      const other = c.a === ref.item_id ? c.b : c.a;
+      if (closed.includes(other)) continue;
+      await this.forget(caller, { ...(p.agent !== undefined ? { agent: p.agent } : {}), item_id: other, reason: `the owner kept ${itemRef(ref.item_id)} instead`, ...(sessionId ? { session_id: sessionId } : {}) });
+      closed.push(other);
+    }
+    return {
+      text: `Kept ${itemRef(ref.item_id)}. No longer used: ${closed.map(itemRef).join(", ")}. The record of the chat it came from is kept.`,
+      kept: itemRef(ref.item_id),
+      closed: closed.map(itemRef),
+    };
+  }
+
   // ---- C9: the Memory page's rows (read-only; text is masked by memory_http.ts) ----
 
   #agentsOf(q: MemoryListQuery): string[] {
@@ -1241,6 +1440,7 @@ export class MemoryService {
     const seen = new Set<string>();
     const out: MemoryRow[] = [];
     const nowIso = new Date(this.#now()).toISOString();
+    const conflicts = conflictWith(this.db, nowIso); // D2: open conflicts, shown per item (read-only)
     for (const agent of this.#agentsOf(q)) {
       const lq: Parameters<typeof listItems>[1] = { agent_id: agent, now: this.#now(), include_source: true, limit: q.limit ?? 200 };
       if (q.query) lq.query = q.query;
@@ -1252,7 +1452,7 @@ export class MemoryService {
         const src = it.source;
         const who = src?.kind === "user_msg" ? "you said" : src?.kind ? `from ${src.kind.replace(/_/g, " ")}` : "source";
         const source = src ? `${it.agent_id ?? agent} · ${who}${src.ts ? ` on ${src.ts.slice(0, 10)}` : ""}: "${src.head}"` : `${it.agent_id ?? agent} · source event ${it.source_event_ids[0] ?? "unknown"} (not on this machine)`;
-        out.push({ ref: itemRef(it.item_id), text: it.text, source, agent: it.agent_id ?? agent, state: closed ? "closed" : "open", since: it.valid_from, scope: it.scope, ...(it.close_reason ? { close_reason: it.close_reason } : {}), ...(it.supersedes ? { supersedes: itemRef(it.supersedes) } : {}) });
+        out.push({ ref: itemRef(it.item_id), text: it.text, source, agent: it.agent_id ?? agent, state: closed ? "closed" : "open", since: it.valid_from, scope: it.scope, ...(it.close_reason ? { close_reason: it.close_reason } : {}), ...(it.supersedes ? { supersedes: itemRef(it.supersedes) } : {}), ...(conflicts.has(it.item_id) ? { conflict_with: conflicts.get(it.item_id)!.map(itemRef) } : {}) });
       }
     }
     return out;
@@ -1402,7 +1602,15 @@ export const MEMORY_BUS_METHODS = [
  * BUS_EXTENSION_METHODS (background-only extensions), served there from the memory service when no node service
  * offers them (memoryExtensionHandler); every one refuses any caller but the background agent (backgroundOnly).
  */
-export const MEMORY_BACKGROUND_METHODS = ["skill.health_facts", "skill.health_review", "memory.agents"] as const;
+export const MEMORY_BACKGROUND_METHODS = [
+  "skill.health_facts",
+  "skill.health_review",
+  "memory.agents",
+  // v1.1.1 D2: the save check (agent-runtime background/save_check.ts)
+  "memory.save_check_facts",
+  "memory.flag_conflict",
+  "memory.set_fact",
+] as const;
 
 /** The memory service's handler of one background extension method, or undefined (not one of them, or no memory service). */
 export function memoryExtensionHandler(svc: MemoryService | null, method: string): ((agent: string, params: unknown) => Promise<unknown>) | undefined {
@@ -1414,6 +1622,12 @@ export function memoryExtensionHandler(svc: MemoryService | null, method: string
       return (agent, params) => svc.healthReview(agent, params);
     case "memory.agents":
       return (agent, params) => svc.agents(agent, params);
+    case "memory.save_check_facts":
+      return (agent, params) => svc.saveCheckFacts(agent, params);
+    case "memory.flag_conflict":
+      return (agent, params) => svc.flagConflict(agent, params);
+    case "memory.set_fact":
+      return (agent, params) => svc.setFact(agent, params);
     default:
       return undefined;
   }

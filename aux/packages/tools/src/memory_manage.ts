@@ -5,6 +5,9 @@
 //   history         D1 (v1.1.1 M8, research/v1.1-memory-skills/05-v1.1.1-design.md D1): the values of one fact over time,
 //                   {subject, kind?} such as owner timezone, each with the dates it was true
 //   forget / edit   an item: one supersede write in the turn; a note entry: one notes op, found by its fingerprint
+//   conflicts       D2 (v1.1.1 M7, research/v1.1-memory-skills/05-v1.1.1-design.md D2): the pairs the background save check
+//                   flagged as disagreeing (both still used), with what to say to settle one
+//   keep            D2: keep <item ref> settles its conflicts: the other side is closed (the ledger keeps it), never deleted
 //   restore / undo  an item comes back as a new item; a skill restore or retire, and the undo of a background change, are
 //                   queued for the background agent and done when the skill is not in use (the answer says so)
 // Refs only from `list` or the Memory page: no free-text match, so a guess cannot change the wrong thing.
@@ -13,7 +16,7 @@
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
 
-export const MEMORY_MANAGE_ACTIONS = ["list", "history", "forget", "edit", "restore", "undo"] as const;
+export const MEMORY_MANAGE_ACTIONS = ["list", "history", "conflicts", "keep", "forget", "edit", "restore", "undo"] as const;
 export type MemoryManageAction = (typeof MEMORY_MANAGE_ACTIONS)[number];
 
 export interface MemoryManageArgs {
@@ -47,12 +50,13 @@ export const memoryManage: ToolSpec<MemoryManageArgs> = {
   description:
     "Change what you remember when the owner asks. action list shows every memory item, note and skill with its ref (item:..., note:..., skill:...). " +
     "history (with subject, and kind if known, e.g. owner and timezone) shows how one fact changed over time, with the dates each value was true. " +
+    "conflicts lists memories that disagree (both are still used); when the owner says which one is right, keep with that item ref closes the other. " +
     "forget or edit (with text) takes a ref from list or from the Memory page the owner reads; restore brings a forgotten item or an archived skill back; " +
     "undo takes a change:... ref from the page's Changes made in the background. Never guess a ref: list first. " +
     "A skill restore or retire waits until the skill is not in use; tell the owner what the answer says.",
   schema: obj({
-    action: oneOf(MEMORY_MANAGE_ACTIONS, { description: "list, history, forget, edit, restore or undo" }),
-    ref: opt(str({ description: "item:<id>, note:<agent>:<file>:<index>:<fp>, skill:<name> or change:<id>, exactly as listed" })),
+    action: oneOf(MEMORY_MANAGE_ACTIONS, { description: "list, history, conflicts, keep, forget, edit, restore or undo" }),
+    ref: opt(str({ description: "item:<id>, note:<agent>:<file>:<index>:<fp>, skill:<name> or change:<id>, exactly as listed; keep: the item:<id> to keep" })),
     text: opt(str({ description: "edit only: the new text, self-contained" })),
     query: opt(str({ description: "list only: words to look for" })),
     subject: opt(str({ description: "history only: who or what the fact is about, e.g. owner" })),
@@ -68,7 +72,9 @@ export const memoryManage: ToolSpec<MemoryManageArgs> = {
   async run(a, ctx) {
     if (a.action === "history") {
       if (!a.subject?.trim()) throw new ToolError("E_BAD_REQUEST", "history needs a subject, for example owner (and a kind such as timezone)");
-    } else if (a.action !== "list") {
+    } else if (a.action === "keep") {
+      if (!a.ref || !/^item:\S+$/.test(a.ref.trim())) throw new ToolError("E_BAD_REQUEST", "keep needs the item ref to keep (item:...); run action conflicts first");
+    } else if (a.action !== "list" && a.action !== "conflicts") {
       if (!a.ref || !REF_RE.test(a.ref.trim())) throw new ToolError("E_BAD_REQUEST", `${a.action} needs a ref from the list (item:..., note:..., skill:..., change:...); run action list first`);
       if (a.action === "edit" && !a.text?.trim()) throw new ToolError("E_BAD_REQUEST", "edit needs text: the new wording");
     }

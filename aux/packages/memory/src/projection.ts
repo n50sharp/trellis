@@ -14,6 +14,9 @@
 // - docs/78-v110-design.md 5.3, 6.2 and 6.9 'C15' (v1.1.0 C15b): a skill_run that leaves a skill worked-then-failed
 //   (skill_health state broken_after_working) queues one `skill_health` job for that skill (queueSkillHealth; dedupe_key
 //   per skill, Hermes review_idle_queue.py "one slot per key, newest wins"); the background agent reviews it (CHANGELOG R186).
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D2 (v1.1.1 M7 save check, decisions 1-2): a memory_write op add not
+//   written by the background agent queues one `save_check` job for that item (queueSaveCheck, job_id per item: once ever);
+//   the ledger event memory_conflict {a, b, why} -> the derived table memory_conflicts (applyConflict); both items stay open.
 
 import type { LedgerEvent } from "@trellis/aux-sdk";
 import { DERIVED_SQL, DERIVED_TABLES, type NodeDb } from "./db.ts";
@@ -593,6 +596,98 @@ function queueSkillHealth(db: NodeDb, ev: LedgerEvent): void {
   });
 }
 
+// --- D2 (v1.1.1 M7): the save check of a new memory item, and the conflicts it flags ---
+
+/** The background check of one new memory item (agent-runtime background/save_check.ts reads ref = the item id). */
+export const SAVE_CHECK_JOB = "save_check";
+/** Ledger event of a flagged conflict between two open items of one agent: payload {a, b, why, by}. */
+export const MEMORY_CONFLICT_KIND = "memory_conflict";
+
+/**
+ * D2 decision 1: after a memory_write op add (a turn's `remember`, an owner edit or restore), one waiting `save_check` job
+ * decides add / update / delete / no change in the background, never in the turn. Writes of the background agent (agent
+ * background, or payload.by = background: the review job, which checks its own saves in place) make no job, so the check
+ * never feeds itself. job_id names the item, so one item is checked once (enqueueBg keeps the first, whatever its state).
+ */
+function queueSaveCheck(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
+  const p = payloadOf(ev);
+  const itemId = str(p.item_id);
+  if (str(p.op) !== "add" || itemId === null || agent === null || agent === BG_AGENT || str(p.by) === BG_AGENT) return;
+  enqueueBg(db, ev, {
+    job_id: `${SAVE_CHECK_JOB}:${itemId}`,
+    kind: SAVE_CHECK_JOB,
+    for_agent: agent,
+    ref: itemId,
+    dedupe_key: `${SAVE_CHECK_JOB}:${itemId}`,
+    not_before: null,
+  });
+}
+
+/** D2: one memory_conflicts row per pair (stored a < b, so the same pair flagged twice is one row). */
+function applyConflict(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
+  const p = payloadOf(ev);
+  const a = str(p.a);
+  const b = str(p.b);
+  if (a === null || b === null || a === b) return;
+  const [lo, hi] = a < b ? [a, b] : [b, a];
+  db.stmt(
+    "INSERT OR IGNORE INTO memory_conflicts(conflict_id, agent_id, a, b, why, flagged_at, seq) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  ).run(ev.event_id, agent, lo, hi, typeof p.why === "string" ? p.why.slice(0, 300) : "", ev.ts, ev.seq);
+}
+
+/** One flagged pair with both items' text and whether each is still in use at the time asked. */
+export interface ConflictRow {
+  conflict_id: string;
+  agent_id: string | null;
+  a: string;
+  b: string;
+  why: string;
+  flagged_at: string;
+  a_text: string;
+  b_text: string;
+  a_open: boolean;
+  b_open: boolean;
+}
+
+/**
+ * D2: the flagged pairs (of one agent, or all), newest first. open_only (default true) keeps the pairs whose two items are
+ * both still open at nowIso: closing either side (memory_manage keep, forget) resolves the pair without a second event.
+ */
+export function memoryConflicts(db: NodeDb, o: { agent?: string; nowIso: string; open_only?: boolean; item?: string; limit?: number }): ConflictRow[] {
+  const where: string[] = [];
+  const args: (string | number)[] = [o.nowIso, o.nowIso];
+  if (o.agent !== undefined) {
+    where.push("c.agent_id = ?");
+    args.push(o.agent);
+  }
+  if (o.item !== undefined) {
+    where.push("(c.a = ? OR c.b = ?)");
+    args.push(o.item, o.item);
+  }
+  args.push(o.limit ?? 200);
+  const rows = db
+    .stmt(
+      "SELECT c.conflict_id, c.agent_id, c.a, c.b, c.why, c.flagged_at, ia.text AS a_text, ib.text AS b_text, " +
+        "(ia.valid_to IS NULL OR ia.valid_to > ?) AS a_open, (ib.valid_to IS NULL OR ib.valid_to > ?) AS b_open " +
+        "FROM memory_conflicts c JOIN memory_items ia ON ia.item_id = c.a JOIN memory_items ib ON ib.item_id = c.b" +
+        (where.length ? ` WHERE ${where.join(" AND ")}` : "") +
+        " ORDER BY c.seq DESC LIMIT ?",
+    )
+    .all(...args) as Array<Omit<ConflictRow, "a_open" | "b_open"> & { a_open: number; b_open: number }>;
+  const out = rows.map((r) => ({ ...r, a_open: Number(r.a_open) === 1, b_open: Number(r.b_open) === 1 }));
+  return o.open_only === false ? out : out.filter((r) => r.a_open && r.b_open);
+}
+
+/** D2: for each item, the items it is in an open conflict with (the Memory page's conflict_with, read-only). */
+export function conflictWith(db: NodeDb, nowIso: string, agent?: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const c of memoryConflicts(db, { nowIso, ...(agent !== undefined ? { agent } : {}), limit: 1000 })) {
+    out.set(c.a, [...(out.get(c.a) ?? []), c.b]);
+    out.set(c.b, [...(out.get(c.b) ?? []), c.a]);
+  }
+  return out;
+}
+
 const BG_ORDER_SQL =
   "CASE kind " + BG_KIND_ORDER.map((k, i) => `WHEN '${k}' THEN ${i}`).join(" ") + ` ELSE ${BG_KIND_ORDER.length} END`;
 
@@ -662,6 +757,9 @@ export function applyEvent(db: NodeDb, ev: LedgerEvent, originOf: OriginFn = def
     applyCapsule(db, ev, agent);
   } else if (ev.kind === "memory_write") {
     applyMemoryWrite(db, ev, agent);
+    queueSaveCheck(db, ev, agent); // D2
+  } else if (ev.kind === MEMORY_CONFLICT_KIND) {
+    applyConflict(db, ev, agent); // D2
   } else if (ev.kind === "turn_outcome") {
     applyOutcome(db, ev, agent);
   }

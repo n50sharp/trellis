@@ -12,6 +12,9 @@
 // - Hermes agent/curator.py is_paused (a pause switch: here the file `.curator-paused` in the skills folder).
 // - v1.1.0 C9 owner_change: the C14 runHealthRollbackJob shape (in-use answer from aux-node, a soft fail to retry later);
 //   aux-node memory.ts ownerChange does the in-use re-check and the write (design 6.4).
+// - v1.1.1 D2 (research/v1.1-memory-skills/05-v1.1.1-design.md D2): the save_check job kind (save_check.ts); the review job's
+//   own remember tool runs the same saveCheck on the item it saved (its writes carry by = background, so the projection
+//   queues no save_check job for them).
 import fs from "node:fs";
 import path from "node:path";
 import type { LedgerEvent } from "@trellis/aux-sdk";
@@ -31,6 +34,7 @@ import { MIGRATE_PROFILE_RUNNERS } from "./jobs/migrate_profile.ts";
 import { HEALTH_ROLLBACK_RUNNERS, runHealthRollbackJob } from "./jobs/health_rollback.ts";
 import { SKILL_HEALTH_RUNNERS } from "./jobs/skill_health.ts";
 import { FAILURE_NOTES_RUNNERS, FAILURE_NOTES_UNDO_RE, undoFailureNotes } from "./jobs/failure_notes.ts";
+import { SAVE_CHECK_RUNNERS, saveCheck, saveCheckIO, type SaveCheckAsk } from "./save_check.ts";
 
 /** A job as bg.next hands it out (aux-node background.ts BgHandedJob). */
 export interface BgJob {
@@ -160,8 +164,22 @@ export function changeLine(tool: string, args: Record<string, unknown>): string 
   return null;
 }
 
-/** The memory / notes / skills tools of the review, acting for `agent` through aux-node; each saved write is added to `saved`. */
-async function reviewTools(env: JobEnv, ctx: JobCtx, agent: string, sessionId: string, turnId: string, userMsgId: string | undefined, saved: string[]): Promise<Map<string, ReviewTool>> {
+/**
+ * D2: the save check of an item the review just saved (the same saveCheck as the save_check job). Lines are added only when
+ * the check changed something (the "saved fact" line already says the item was added); a check that cannot run (an older
+ * aux-node, a failed write) leaves the save as it is: it never fails the review.
+ */
+export async function checkReviewSave(env: JobEnv, ctx: JobCtx, agent: string, itemId: string, saved: string[], ask?: (env: JobEnv, ctx: JobCtx) => SaveCheckAsk): Promise<void> {
+  try {
+    const r = await saveCheck(saveCheckIO(env, ctx, ask), agent, itemId);
+    if (r.action !== "add" && r.action !== "skipped") saved.push(...r.lines);
+  } catch {
+    /* the item stays saved as the review wrote it */
+  }
+}
+
+/** The memory / notes / skills tools of the review, acting for `agent` through aux-node; each saved write is added to `saved`. Exported for tests. */
+export async function reviewTools(env: JobEnv, ctx: JobCtx, agent: string, sessionId: string, turnId: string, userMsgId: string | undefined, saved: string[], ask?: (env: JobEnv, ctx: JobCtx) => SaveCheckAsk): Promise<Map<string, ReviewTool>> {
   const forAgent: BusCaller = {
     request: async (method, params) => {
       const p = params && typeof params === "object" ? { ...(params as Record<string, unknown>), agent } : { agent };
@@ -189,10 +207,14 @@ async function reviewTools(env: JobEnv, ctx: JobCtx, agent: string, sessionId: s
     tools.set(t.name, {
       declaration: toToolDeclaration(t) as never,
       run: async (args, signal) => {
-        const r = (await t.execute(`bg-review-${n++}`, args, signal)) as { content: Array<{ type: string; text?: string }>; isError?: boolean };
+        const r = (await t.execute(`bg-review-${n++}`, args, signal)) as { content: Array<{ type: string; text?: string }>; isError?: boolean; details?: unknown };
         ctx.touch();
         const line = r.isError === true ? null : changeLine(t.name, args);
         if (line) saved.push(line.slice(0, 200));
+        // D2: the review's own remember goes through the save check too. The registry (tools/src/registry.ts capResult)
+        // wraps a tool's own details as {tool, isError, data}: remember's {item_id} is under details.data.
+        const itemId = (r.details as { data?: { item_id?: unknown } } | undefined)?.data?.item_id;
+        if (t.name === "remember" && r.isError !== true && typeof itemId === "string" && itemId) await checkReviewSave(env, ctx, agent, itemId, saved, ask);
         return { text: r.content.filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n"), isError: r.isError === true };
       },
     });
@@ -200,7 +222,18 @@ async function reviewTools(env: JobEnv, ctx: JobCtx, agent: string, sessionId: s
   return tools;
 }
 
-export const runReviewJob: JobRunner = async (env, ctx) => {
+export interface ReviewJobOptions {
+  /** The review's chat (tests: a stub). Default: the curation lane (makeLaneChat). */
+  chat?: (env: JobEnv, ctx: JobCtx) => LaneChatFn;
+  /** The save check's model call (tests: a stub). Default: one curation-lane call. */
+  ask?: (env: JobEnv, ctx: JobCtx) => SaveCheckAsk;
+}
+
+export function makeReviewJob(o: ReviewJobOptions = {}): JobRunner {
+  return (env, ctx) => reviewJob(env, ctx, o);
+}
+
+const reviewJob = async (env: JobEnv, ctx: JobCtx, o: ReviewJobOptions): Promise<JobResult> => {
   const agent = ctx.job.for_agent;
   // K5: no review of the background agent's own work (reviewOf never sets review for it; a job for it is skipped)
   if (!agent || agent === "background") return { status: "skipped", changes: [], error: "no review for the background agent" };
@@ -211,16 +244,18 @@ export const runReviewJob: JobRunner = async (env, ctx) => {
   if (!outcome || !reason) return { status: "skipped", changes: [], error: "nothing in this turn asks for a review" };
   const userMsg = turn.events.find((e) => e.kind === "user_msg");
   const saved: string[] = [];
-  const tools = await reviewTools(env, ctx, agent, outcome.session_id, outcome.turn_id, userMsg?.event_id, saved);
+  const tools = await reviewTools(env, ctx, agent, outcome.session_id, outcome.turn_id, userMsg?.event_id, saved, o.ask);
   const earlier = ctx.job.earlier_changes ?? [];
   const chat = withPromptTail(
-    makeLaneChat({ lane: "curation", config: env.profile.lanes.curation, catalog: env.catalog, coreEndpoint: env.coreEndpoint, onUsage: (u) => ctx.usage(u) }),
+    o.chat ? o.chat(env, ctx) : makeLaneChat({ lane: "curation", config: env.profile.lanes.curation, catalog: env.catalog, coreEndpoint: env.coreEndpoint, onUsage: (u) => ctx.usage(u) }),
     [DO_NOT_SAVE, ...(earlier.length ? [alreadySavedLine(earlier)] : [])].join("\n"),
   );
   const r = await runReview({ chat, tools, digest, reason, signal: ctx.signal });
   if (r.error) return { status: "failed", changes: saved, error: r.error };
   return { status: "done", changes: saved };
 };
+
+export const runReviewJob: JobRunner = makeReviewJob();
 
 // --- outcome_signal ---
 
@@ -368,4 +403,6 @@ export const JOB_RUNNERS: Readonly<Record<string, JobRunner>> = Object.freeze({
   // v1.1.0 C15: the skill health review (one skill, or the daily health_sweep pass) and the duplicate failure-note clean-up
   ...SKILL_HEALTH_RUNNERS,
   ...FAILURE_NOTES_RUNNERS,
+  // v1.1.1 D2: the save check of a new memory item (add / update / delete / no change; conflicts flagged on both sides)
+  ...SAVE_CHECK_RUNNERS,
 });

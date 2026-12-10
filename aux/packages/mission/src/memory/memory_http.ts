@@ -1,6 +1,7 @@
 // v1.1.0 C9 (docs/78-v110-design.md 1 M1, 6.5, 6.9 'C9'): the Memory page's read API, on the overlord (aux-node missions.ts
 // http() chain, next to handlePlannerHttp) and on every minion (aux-node minion_pages.ts, next to nodeLearnHttp):
 //   GET /mission/api/memory/items?agent=&query=&include_closed=1&limit=   {items:   [{ref, text, source, ...}]}
+//     (v1.1.1 D2: an item in an open conflict also carries conflict_with: [item refs]; read-only, the owner settles it in chat)
 //   GET /mission/api/memory/notes?agent=                                  {notes:   [{ref, text, source, ...}]}
 //   GET /mission/api/memory/skills?agent=                                 {skills:  [{ref, text, source, ...}]}
 //   GET /mission/api/memory/changes?limit=                                {changes: [{ref, text, source, ...}]}
@@ -35,6 +36,8 @@ export interface MemoryRow {
   /** item: open | closed; skill: active | stale | archived; change: done | failed | waiting ... */
   state?: string;
   since?: string;
+  /** v1.1.1 D2: item only: the items it is in an open conflict with (refs). Settled in chat ("keep item:..."), never here. */
+  conflict_with?: string[];
   [k: string]: unknown;
 }
 

@@ -90,6 +90,11 @@ export interface RecallQuery {
   max_capsules?: number;
   /** C6: day window (YYYY-MM-DD, inclusive) the prompt points at: capsules of those days are found and boosted. */
   date_hint?: { from: string; to: string };
+  /**
+   * D4 abstain floor (min_rel / min_idf_cov), on by default. false keeps weak hits too: only for candidate searches that
+   * judge every hit themselves (D2 save check: memory.save_check_facts), never for an answer.
+   */
+  abstain?: boolean;
 }
 
 export interface RecallHit {
@@ -468,10 +473,12 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
     hit.importance = importance;
     hit.score =
       W.rel * (r / maxRrf) + W.rec * recency(hit.valid_from, recencyNow) + W.imp * importance + W.scope * scopeBoost + boost;
-    const rel = r / maxRrf;
-    if (rel < W.min_rel && lc < 2 && vs < W.min_vec_strong && !dateMatched) continue;
-    const cov = idfScorer(hit.text);
-    if (cov < W.min_idf_cov && vs < W.min_vec_strong && !dateMatched) continue;
+    if (q.abstain !== false) {
+      const rel = r / maxRrf;
+      if (rel < W.min_rel && lc < 2 && vs < W.min_vec_strong && !dateMatched) continue;
+      const cov = idfScorer(hit.text);
+      if (cov < W.min_idf_cov && vs < W.min_vec_strong && !dateMatched) continue;
+    }
     hits.push(hit);
   }
   hits.sort((a, b) => b.score - a.score || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
