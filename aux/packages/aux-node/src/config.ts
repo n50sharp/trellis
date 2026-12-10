@@ -17,10 +17,10 @@ export const DEFAULT_LINUX_AUX_CONFIG = "/etc/trellis/aux";
 export const AGENT_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 export interface ModelCost {
-  input: number;
-  output: number;
-  cache_read: number;
-  cache_write: number;
+  input?: number;
+  output?: number;
+  cache_read?: number;
+  cache_write?: number;
 }
 
 export interface ModelSpec {
@@ -511,6 +511,10 @@ function asNumber(v: unknown, fallback = 0): number {
   return typeof v === "number" && Number.isFinite(v) ? v : fallback;
 }
 
+function asOptionalNumber(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+}
+
 function asStringArray(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   return v.filter((item): item is string => typeof item === "string");
@@ -563,18 +567,22 @@ export function loadModelsCatalog(configDir: string): ModelSpec[] {
       obj.cost && typeof obj.cost === "object" && !Array.isArray(obj.cost)
         ? (obj.cost as Record<string, unknown>)
         : undefined;
+    const cost: ModelCost = {};
+    const costInput = asOptionalNumber(obj.cost_input ?? nestedCost?.input);
+    const costOutput = asOptionalNumber(obj.cost_output ?? nestedCost?.output);
+    const costCacheRead = asOptionalNumber(obj.cost_cache_read ?? nestedCost?.cache_read);
+    const costCacheWrite = asOptionalNumber(obj.cost_cache_write ?? nestedCost?.cache_write);
+    if (costInput !== undefined) cost.input = costInput;
+    if (costOutput !== undefined) cost.output = costOutput;
+    if (costCacheRead !== undefined) cost.cache_read = costCacheRead;
+    if (costCacheWrite !== undefined) cost.cache_write = costCacheWrite;
     const spec: ModelSpec = {
       id,
       provider: asString(obj.provider),
       api: asString(obj.api),
       egress_profile: asString(obj.egress_profile),
       ...modelLimits(id, asNumber(obj.context_window, 0), asNumber(obj.max_output, 0), { pinned: obj.pinned === true }),
-      cost: {
-        input: asNumber(obj.cost_input ?? nestedCost?.input, 0),
-        output: asNumber(obj.cost_output ?? nestedCost?.output, 0),
-        cache_read: asNumber(obj.cost_cache_read ?? nestedCost?.cache_read, 0),
-        cache_write: asNumber(obj.cost_cache_write ?? nestedCost?.cache_write, 0),
-      },
+      cost,
       capabilities: asStringArray(obj.capabilities),
     };
     if (typeof obj.base_url === "string" && obj.base_url.length > 0) {

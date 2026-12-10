@@ -54,6 +54,7 @@ import {
   type ParsedFlags,
 } from "./verbs.ts";
 import { planStatus } from "./status.ts";
+import { planSpend } from "./spend.ts";
 
 export { EXIT_USAGE };
 
@@ -94,6 +95,8 @@ export const USAGE = `usage: trellis <command> [options]
   budget status [--agent a]      daily agent and monthly node spend
   budget set --agent a|--node [--day usd] [--month usd]
                                  set daily or monthly budget limit
+  spend [--by agent|mission|lane] [--days N] [--csv]
+                                 spend report per day by agent, mission, or lane
   status                         node, lease, policy and stop state; DEGRADED lines first (core only, works with aux down)
 
   every command takes --json (raw result on stdout; for chat, one JSON event per line)
@@ -144,6 +147,9 @@ const OPTIONS = {
   node: { type: "boolean" },
   day: { type: "string" },
   month: { type: "string" },
+  by: { type: "string" },
+  days: { type: "string" },
+  csv: { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const;
 
@@ -295,6 +301,9 @@ function plan(
 
     case "budget":
       return { target: "admin", action: planBudget(positionals, values, io) };
+
+    case "spend":
+      return { target: "aux", action: planSpend(positionals, values, io) };
 
     case "status":
       return { target: "admin", action: planStatus(positionals, values, io) };

@@ -151,6 +151,8 @@ export const BUS_EXTENSION_METHODS = [
   "skill.health_facts",
   "skill.health_review",
   "memory.agents",
+  // v1.1.1 D7 V7: spend report per day by agent, mission and lane (spend.ts)
+  "spend.report",
 ] as const;
 
 function callCore<R>(

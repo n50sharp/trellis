@@ -12,7 +12,8 @@ export interface UsageEventPayload {
   output: number;
   cache_read: number;
   cache_write: number;
-  cost: number;
+  cost?: number;
+  unpriced?: boolean;
   billed: boolean;
 }
 
@@ -25,7 +26,7 @@ export function addTurnUsage(acc: TurnUsageSummary, call: UsageEventPayload): vo
   acc.output += call.output;
   acc.cache_read += call.cache_read;
   acc.cache_write += call.cache_write;
-  acc.cost += call.cost;
+  if (typeof call.cost === "number") acc.cost += call.cost;
 }
 
 /** Estimates character count of an LLM message transcript for chars/4 fallback estimation. */
@@ -82,15 +83,40 @@ export function computeCallUsage(
   const cache_read = hasProviderUsage ? Math.max(0, Math.trunc(u.cacheRead)) : 0;
   const cache_write = hasProviderUsage ? Math.max(0, Math.trunc(u.cacheWrite)) : 0;
 
-  const rates = catalogModel.cost;
+  const rates = catalogModel.cost as Partial<CatalogModel["cost"]> | undefined;
+  const hasRate =
+    rates !== undefined &&
+    ((typeof rates.input === "number" && Number.isFinite(rates.input)) ||
+      (typeof rates.output === "number" && Number.isFinite(rates.output)) ||
+      (typeof rates.cache_read === "number" && Number.isFinite(rates.cache_read)) ||
+      (typeof rates.cache_write === "number" && Number.isFinite(rates.cache_write)));
+
+  if (!hasRate) {
+    return {
+      provider: catalogModel.provider,
+      model: catalogModel.id,
+      lane: "main",
+      input,
+      output,
+      cache_read,
+      cache_write,
+      unpriced: true,
+      billed: hasProviderUsage,
+    };
+  }
+
   const longWrite = hasProviderUsage ? Math.max(0, Math.trunc(u.cacheWrite1h ?? 0)) : 0;
   const shortWrite = Math.max(0, cache_write - longWrite);
+  const inRate = typeof rates.input === "number" && Number.isFinite(rates.input) ? rates.input : 0;
+  const outRate = typeof rates.output === "number" && Number.isFinite(rates.output) ? rates.output : 0;
+  const crRate = typeof rates.cache_read === "number" && Number.isFinite(rates.cache_read) ? rates.cache_read : 0;
+  const cwRate = typeof rates.cache_write === "number" && Number.isFinite(rates.cache_write) ? rates.cache_write : 0;
   const cost =
-    (rates.input * input +
-      rates.output * output +
-      rates.cache_read * cache_read +
-      rates.cache_write * shortWrite +
-      rates.input * 2 * longWrite) /
+    (inRate * input +
+      outRate * output +
+      crRate * cache_read +
+      cwRate * shortWrite +
+      inRate * 2 * longWrite) /
     1_000_000;
 
   return {

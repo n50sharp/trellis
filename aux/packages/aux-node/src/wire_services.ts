@@ -43,6 +43,7 @@ import { createLearnWiring, type LearnPaneController } from "./wire_learn.ts";
 import { nodeDesktop } from "./panes.ts";
 import { bindLearnOps } from "../../mission/src/learn/ops_wire.ts";
 import type { LearnOpsPorts } from "../../mission/src/learn/ops_review.ts";
+import { spendReportHandler } from "./spend.ts";
 
 /** The slice of the A10 pane controller a mission task needs (panes.ts PaneController). */
 export interface PaneOpener {
@@ -672,12 +673,13 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     : null;
   mountMissionHttp(opts.canvas, missions, ext);
 
+  const spendReport = spendReportHandler({ core: opts.core, stateDir: opts.stateDir });
   return {
     fleet,
     missions,
     learnOps,
-    handlers: { ...(fleet ? fleet.handlers : {}), ...(missions ? missions.handlers : {}) },
-    busHandlers: { ...backgroundBusHandlers(), ...(ownerProfile ? ownerProfile.busHandlers() : {}), ...(opts.chatApprovals ? execApprovalBusHandlers(opts.chatApprovals) : {}), ...(fleet && fleet.busHandlers ? fleet.busHandlers : {}), ...(missions?.busHandlers ?? {}) },
+    handlers: { ...(fleet ? fleet.handlers : {}), ...(missions ? missions.handlers : {}), "spend.report": spendReport },
+    busHandlers: { ...backgroundBusHandlers(), ...(ownerProfile ? ownerProfile.busHandlers() : {}), ...(opts.chatApprovals ? execApprovalBusHandlers(opts.chatApprovals) : {}), ...(fleet && fleet.busHandlers ? fleet.busHandlers : {}), ...(missions?.busHandlers ?? {}), "spend.report": (_agent, params) => spendReport(params) },
     async close() {
       unbusyMission();
       unbusyLearn();
