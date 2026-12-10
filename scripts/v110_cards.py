@@ -915,7 +915,7 @@ CARDS = [
   title="v1.1.0 V1b release leak scan: remove the one real leak, stop shipping tests, allow-list known false hits",
   owns=["scripts/release.sh", "scripts/scan_release.py", "scripts/release-scan-allow.txt", "scripts/test_scan_release.py",
         f"{P}/mission/src/learn/app_name.ts", LEARN],
-  accept="python3 -I -m pytest -q scripts/test_scan_release.py && " + ACC("mission"),
+  accept="python3 -I scripts/test_scan_release.py && " + ACC("mission"),
   steps=["Why: the v1.1.0 build (10 Dec) was blocked by the new V1 leak scan (scripts/scan_release.py, run at the end of "
          "scripts/release.sh) with 561 hits per platform; the scan had never run on a real bundle. The full list is in "
          "~/trellis-demo/leak-scan-v1.1.0-hits.txt (read it first). Only ONE is a real leak: the owner's own tailnet host name "
