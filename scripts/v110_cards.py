@@ -885,6 +885,32 @@ CARDS = [
   test="the soak test passes: 500 refreshes with restarts, no refresh-token reuse, no revoked session, minions current, fallback on portal loss",
   out="the 24 h live soak with the real Nous account (orchestrator step)."),
  # ------------------------------------------------------------------ wave 6
+ dict(key="r1", who="t3-claude", pts=1, wave=7, after=[],
+  title="v1.1.0 R1 install blocker: five new relative imports across packages break the installed bundle",
+  owns=[f"{P}/aux-sdk/src/index.ts", f"{P}/aux-sdk/src/yaml.ts", f"{P}/aux-sdk/src/scan.ts", f"{P}/aux-sdk/src/skill_meta.ts",
+        f"{P}/aux-sdk/src/relocated_r1.test.ts",
+        f"{P}/skills/src/yaml.ts", f"{P}/skills/src/scan.ts", f"{P}/skills/src/spec.ts", f"{P}/skills/src/index.ts",
+        f"{P}/skills/src/versions.ts", f"{P}/memory/src/skill_runs.ts", f"{P}/tools/src/mcp.ts", f"{P}/tools/src/run_skill.ts",
+        LEARN],
+  accept=ACC("aux-sdk", "skills", "memory", "tools").replace(" && echo accept-ok", " && bash ~/trellis-demo/check-linked-imports.sh . && echo accept-ok"),
+  steps=["Why: the v1.1.0 release stopped at its install-safety check (~/trellis-demo/check-linked-imports.sh, added after the "
+         "v1.0.8 install failure on 6 Dec): the installed bundle copies each @trellis package into another package's "
+         "node_modules, so a relative import that leaves a package ('../../aux-sdk/src/...') works in the repo but breaks after "
+         "install. Five such imports came in with v1.1.0: memory/src/skill_runs.ts:20 failureFingerprint from "
+         "../../aux-sdk/src/fingerprint.ts; skills/src/versions.ts:19 skillHash from ../../aux-sdk/src/fingerprint.ts; "
+         "tools/src/mcp.ts:17 scanText from ../../skills/src/scan.ts; tools/src/run_skill.ts:19-20 liftMetadata from "
+         "../../skills/src/spec.ts and parseYaml/splitFrontmatter from ../../skills/src/yaml.ts.",
+         "Fix: (a) export the fingerprint helpers from @trellis/aux-sdk's index and import them by package name in memory and "
+         "skills. (b) tools cannot import @trellis/skills (skills already depends on tools: a cycle), so move the pure helpers "
+         "tools needs into aux-sdk (the yaml parser, the text scanner, and liftMetadata as aux-sdk/src/skill_meta.ts) and keep "
+         "skills/src/yaml.ts, scan.ts and spec.ts re-exporting them, so every existing importer of @trellis/skills is unchanged. "
+         "Move code, do not copy it (one source). No behaviour change.",
+         "Done when: bash ~/trellis-demo/check-linked-imports.sh <repo root> prints LINKED_IMPORTS_OK, and the aux-sdk, skills, "
+         "memory and tools tests pass. Add a small test (aux-sdk/src/relocated_r1.test.ts) that the skills re-exports are the "
+         "same functions as the aux-sdk ones.",
+         "Run the unit tests in a subagent as your brief says. Do not touch effibit01 or ryzen."],
+  test="check-linked-imports prints LINKED_IMPORTS_OK; skills re-exports are identical to the aux-sdk functions",
+  out="The v1.1.0 install continues (orchestrator restarts the release chain)."),
  dict(key="c11", who="t3-agy", pts=2, wave=6,
   after=["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c12", "c13", "c14", "c15", "c16", "c17", "c18", "c13b", "c15b", "j1", "e1"],
   title="v1.1.0 C11 the 'after' report: memory, skill health, reply time and CPU, before vs after on Ryzen; floors raised",
