@@ -270,6 +270,23 @@ CARDS = [
   test="200 warnings that differ only in numbers and ids give one group of count 200; the fp equals failureFingerprint for the same "
        "input; log.tail grouped returns it; trellis logs --grouped prints x200",
   out="showing groups in doctor (card D9)."),
+ dict(key="d14b", who="t3-claude", pts=3, wave=4, after=["d14", "d18"],
+  title="v1.1.1 D14b R194 leftovers: Overlord 'stop' spares mission approvals; helper approvals stay where asked",
+  owns=[f"{P}/mission/src/assist/api.ts", f"{P}/mission/src/assist/approvals_limit.test.ts", f"{P}/mission/src/assist/assist.ts",
+        f"{P}/mission/src/chat/api.ts", f"{P}/aux-node/src/wire_ui_overlord.ts", f"{P}/mission/src/assist/r194b_leftovers.test.ts", LEARN],
+  accept=ACC("mission", "aux-node"),
+  steps=["Why: R194 (Cheng 10 Dec: 'do not have cross talk. Approval will go to the mission chat only'). D14 merged with three "
+         "R194 leftovers its reviewer listed (review of t_f9c19609): (1) 'stop' typed in the Overlord chat still calls "
+         "approvals.cancelAll() (assist/api.ts, R113k pinned by approvals_limit.test.ts) and so denies a mission's pending approval: "
+         "scope it to approvals that belong to no mission, and change that test to the new rule; (2) wire_ui_overlord.ts "
+         "missionOfApproval maps EVERY approval with no mission to the live mission on that node, so the Overlord helper's own pane "
+         "approval shows only in the mission chat and the chat that asked shows nothing: an approval belongs to a mission only when "
+         "the mission's run made it; the helper's own stays in the chat that asked; (3) assist.ts codedAnswer ignores input.to: with "
+         "Talk to set to a machine's agent, 'try again' / 'skip' must reach that agent, not the mission's waiting step (match the "
+         "chat/api.ts post() rule). " + TR("trail callers cancelAll", "trail callers missionOfApproval", "trail callers codedAnswer"),
+         "Test r194b_leftovers.test.ts: one case per leftover, each failing on main first."],
+  test="Overlord-chat stop leaves a mission approval pending; helper approval shows in the chat that asked; Talk-to machine gets 'skip'",
+  out="No mission approval is touched or shown outside that mission's chat."),
  dict(key="d14", who="t3-claude", pts=8, wave=2, after=["d12"],
   title="v1.1.1 D14 R194 no cross talk; mission chat words answer the waiting step; the helper reads only the mission's tab",
   owns=[f"{P}/mission/src/assist/assist.ts", f"{P}/mission/src/assist/api.ts", f"{P}/mission/src/assist/context.ts",
