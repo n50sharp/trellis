@@ -121,6 +121,8 @@ Offered, not asked yet: Agent Chat remembering more than the last 6 messages; th
 planner's skills.
 
 ## Bugs found (not fixed yet; fixing waits for Cheng)
+
+- 10 Dec (v1.1.0, Mission Run 3 on effibit01): Cheng: "i now cannot see the steps overlord sending to effibit01, it only the approval for the mission and nothing else"; a minute later: "Now it appear. Initially was stuck without anything." The overlord already had the step lines (GET /mission/api/<id>/chat and the operate assist poll returned them; a fresh page showed them). Suspect the panel's slow idle refresh right after the plan approval, before the mission counts as live (assist-panel.mjs idlePollMs / livePollMs, R165). Not reproduced yet; check in the v1.1.1 batch that step lines appear within a few seconds of approval. effibit01's own page also showed no step lines (minion GET /mission/api/assist had only 2 messages): check whether R165 workLines reach the minion page.
 | # | Found | Bug | Status |
 |---|---|---|---|
 | B2 | 27 Nov | Browser extension: the agent could not click a menu in God's Eye View in an attached tab ("stale_ref ... Missing or invalid ref: e29"). Cause found: the extension names elements "@e29" but the agent sends "e29", and the extension rejects it instead of accepting both | released v0.10.0 (ryzen + Linux minion) |
