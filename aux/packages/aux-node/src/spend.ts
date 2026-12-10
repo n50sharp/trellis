@@ -1,5 +1,5 @@
 // v1.1.1 D7 V7 spend report per day by agent, mission and lane, plus CSV export.
-// Reuse: VAOS /home/ngom/mission-control/vaos_cost.py (row_cost, aggregate, export_csv) -> rowCost, aggregateSpend, exportSpendCsv.
+// Reuse: VAOS mission-control/vaos_cost.py (row_cost, aggregate, export_csv) -> rowCost, aggregateSpend, exportSpendCsv.
 
 import fs from "node:fs";
 import path from "node:path";

@@ -171,7 +171,7 @@ class ReleaseTests(unittest.TestCase):
         (cache / "node-linux-x64").write_bytes(b"#!/bin/sh\necho fake-node\n")
         out = self.tmp / "dist-aux"
         env = clean_env(TRELLIS_RELEASE_KEY_FILE=str(self.key), TRELLIS_RELEASE_KEY_ID=KEY_ID, TRELLIS_RELEASE_CACHE=str(cache))
-        run(["bash", RELEASE_SH, VERSION, "--out", out, "--targets", "linux/amd64", "--allow-dirty", "--no-deb"], env=env)
+        run(["bash", RELEASE_SH, VERSION, "--out", out, "--targets", "linux/amd64", "--allow-dirty", "--no-deb", "--no-live-check"], env=env)
         tarf, sig = out / "aux-linux-amd64.tar", out / "aux-linux-amd64.sig.json"
         self.assertTrue(tarf.is_file() and sig.is_file())
         sums = (out / "SHA256SUMS").read_text()

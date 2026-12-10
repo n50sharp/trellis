@@ -3,7 +3,7 @@
 # signature format docs/spec/05-design.md section 7.1.
 #
 #   scripts/release.sh <version> [--out dir] [--targets linux/amd64,linux/arm64,windows/amd64]
-#                      [--unsigned] [--allow-dirty] [--expires RFC3339] [--no-deb]
+#                      [--unsigned] [--allow-dirty] [--expires RFC3339] [--no-deb] [--no-aux] [--no-live-check]
 #
 # Builds trellisd and trellis-boot once per target with the shared go tags, CGO_ENABLED=0, -trimpath and the
 # version and commit baked in through -ldflags (as scripts/ci.sh does), so nothing calls git or the network at
@@ -27,7 +27,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SIGNER="${ROOT}/aux/scripts/sign-artifact.mts"
 
-usage() { echo "usage: scripts/release.sh <version> [--out dir] [--targets list] [--unsigned] [--allow-dirty] [--expires RFC3339] [--no-deb] [--no-aux]" >&2; exit 2; }
+usage() { echo "usage: scripts/release.sh <version> [--out dir] [--targets list] [--unsigned] [--allow-dirty] [--expires RFC3339] [--no-deb] [--no-aux] [--no-live-check]" >&2; exit 2; }
 die() { echo "release: $*" >&2; exit 1; }
 
 VERSION=""
@@ -38,6 +38,7 @@ ALLOW_DIRTY=0
 EXPIRES=""
 NO_DEB=0
 NO_AUX=0
+NO_LIVE_CHECK=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) [[ $# -ge 2 ]] || usage; OUT="$2"; shift 2 ;;
@@ -47,6 +48,7 @@ while [[ $# -gt 0 ]]; do
     --allow-dirty) ALLOW_DIRTY=1; shift ;;
     --no-deb) NO_DEB=1; shift ;;
     --no-aux) NO_AUX=1; shift ;;
+    --no-live-check) NO_LIVE_CHECK=1; shift ;;
     -h|--help) usage ;;
     -*) echo "release: unknown flag $1" >&2; usage ;;
     *) [[ -z "${VERSION}" ]] || usage; VERSION="$1"; shift ;;
@@ -303,6 +305,26 @@ fi
 # --allow-dirty does not skip this gate.
 command -v python3 >/dev/null || die "python3 is required for the release leak scan"
 python3 -I "${ROOT}/scripts/scan_release.py" "${OUT}" || die "release leak scan failed"
+
+# V2 (v1.1.1 D10): live-check the staged bundle on an empty machine with 0, 1 and 3 agent profiles before SHA256SUMS;
+# --allow-dirty does not skip this gate (only explicit --no-live-check or --no-aux / cross-only builds skip it).
+if [[ "${NO_LIVE_CHECK}" == "1" ]]; then
+  echo "release: live check skipped (--no-live-check)"
+elif [[ "${NO_AUX}" == "0" ]]; then
+  host_os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+  case "$(uname -m)" in
+    x86_64|amd64) host_arch=amd64 ;;
+    aarch64|arm64) host_arch=arm64 ;;
+    *) host_arch="$(uname -m)" ;;
+  esac
+  if [[ -f "${OUT}/${host_os}-${host_arch}/trellisd" && -f "${OUT}/aux-${host_os}-${host_arch}.tar" ]]; then
+    python3 -I "${ROOT}/scripts/live_check.py" "${OUT}" || die "release live check failed"
+  else
+    echo "release: live check skipped (no ${host_os}/${host_arch} bundle in ${OUT})"
+  fi
+else
+  echo "release: live check skipped (--no-aux)"
+fi
 
 (
   cd "${OUT}"
