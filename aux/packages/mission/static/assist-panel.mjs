@@ -201,7 +201,9 @@ export function mountAssist(el, opts = {}) {
   const idlePollMs = typeof opts.idlePollMs === "number" && opts.idlePollMs > 0 ? opts.idlePollMs : 0;
   // R165: while the mission's own lines keep arriving (the server says `live`) the panel asks every few seconds, not every idlePollMs
   const livePollMs = typeof opts.livePollMs === "number" && opts.livePollMs > 0 ? opts.livePollMs : 3000;
+  const LIVE_HOLD_MS = 150_000;
   let missionLive = false;
+  let liveUntil = 0;
   // R165: New chat hides the mission lines shown so far (when this window's own New chat id was never saved on the node, its history cannot say where the chat began)
   let missionLineCut = "";
   const missionLineHidden = (m) => m?.mission_line === true && missionLineCut !== "" && String(m.at ?? "") <= missionLineCut;
@@ -733,6 +735,7 @@ export function mountAssist(el, opts = {}) {
       if (canvas.ok) {
         msg.approval = { ...msg.approval, state, decided_at: new Date().toISOString() };
         msg.text = decidedText(msg, state);
+        if (decision === "approve") liveUntil = Math.max(liveUntil, nowMs() + LIVE_HOLD_MS);
       } else if (canvas.status !== 404 && canvas.status !== 405 && canvas.status !== 501) {
         const errBody = await canvas.json().catch(() => null);
         errorLine.textContent = errBody?.error?.message ?? errBody?.message ?? `HTTP ${canvas.status}`;
@@ -750,6 +753,7 @@ export function mountAssist(el, opts = {}) {
           const done = data?.state ?? state;
           msg.approval = { ...msg.approval, state: done, decided_at: data?.decided_at ?? new Date().toISOString(), ...(data?.decided_by ? { decided_by: data.decided_by } : {}) };
           msg.text = decidedText(msg, done);
+          if (done === "approved" || decision === "approve") liveUntil = Math.max(liveUntil, nowMs() + LIVE_HOLD_MS);
         }
       }
     } catch (err) {
@@ -1188,8 +1192,10 @@ export function mountAssist(el, opts = {}) {
     // R113k: an approval that ended (answered, ran out of time, stopped) keeps nothing polling fast
     const open = messages.filter((m) => approvalIsOpen(m?.approval, now));
     const pending = open.length > 0;
-    if (!waiting && !remoteWorking && !pending && !talkTo && !idlePollMs && !missionLive) return 0;
-    const ms = waiting || remoteWorking || pending || talkTo ? pollMs : missionLive ? Math.min(livePollMs, idlePollMs || livePollMs) : idlePollMs;
+    // D13: after a plan approval or Start succeeds, keep polling at livePollMs for 150 s even if server live is false
+    const live = missionLive || liveUntil > now;
+    if (!waiting && !remoteWorking && !pending && !talkTo && !idlePollMs && !live) return 0;
+    const ms = waiting || remoteWorking || pending || talkTo ? pollMs : live ? Math.min(livePollMs, idlePollMs || livePollMs) : idlePollMs;
     // R113k: with an approval open longer than 1 minute the panel asks at most every 5 s
     const longOpen = open.some((m) => now - Date.parse(m.at) > APPROVAL_SLOW_AFTER_MS);
     return longOpen ? Math.max(ms, APPROVAL_SLOW_POLL_MS) : ms;
@@ -1580,6 +1586,7 @@ export function mountAssist(el, opts = {}) {
           resizeInput();
         }
         setStatus("ok");
+        if (resume) liveUntil = Math.max(liveUntil, nowMs() + LIVE_HOLD_MS);
         messages.push({ msg_id: `sent-${Date.now()}`, role: "agent", agentName: agent.name, text: resume ? `started again and sent to ${agent.name}` : `sent to ${agent.name}`, at: new Date().toISOString() });
         void loadAgents(true);
         schedulePoll();
