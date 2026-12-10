@@ -32,6 +32,8 @@ import { buildMissionReport, type MissionReport } from "../../mission/src/kanban
 import { createKanbanHandler, type KanbanHandler } from "../../mission/src/kanban/api.ts";
 import { Alerts, memoryNotifications, type NotificationsPort } from "../../mission/src/chat/alerts.ts";
 import { MissionChat, handleChatHttp, type ChatTask } from "../../mission/src/chat/api.ts";
+import { missionWordOf, wordStep } from "../../mission/src/assist/mission_words.ts";
+import { workedNotWaitingLine } from "../../mission/src/runner/steps.ts";
 import { ownerChangesOf, ownerChatNotes } from "../../mission/src/plan/owner_change.ts";
 import { setLocalSteer } from "../../mission/src/chat/minion_agents.ts";
 import { GoalJudge, JUDGE_EVENT_KINDS, handleJudgeHttp, judgeMission } from "../../mission/src/judge/index.ts";
@@ -393,6 +395,8 @@ function localMissionRunner(
   stepTabs?: ReturnType<typeof createStepTabs>,
 ): { runner: MissionRunner; hook: TaskHook; handlers: Record<string, Handler>; cancelTask: (taskId: string) => Promise<void>; stop: () => void } {
   const runner = createMissionRunner({
+    // v1.1.1 D19 (R195): a step the check did not confirm keeps its recording until the owner answers ("step 4 worked" keeps it as a skill)
+    holdLearnForOwner: true,
     host: ctx.appHost ?? noHost,
     agent: ctx.missionAgent ?? noAgent,
     allowOrigin: (origin) => originAllowed(config.mission.apps, origin),
@@ -836,7 +840,32 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     fleet: fleetSend as never,
   });
 
-  const chat = new MissionChat({
+  /**
+   * v1.1.1 D19 (R195): the mission chat POST (no `to`) of the mission's done words ("the mission is done") ends the mission as the owner's
+   * confirm (ownerConfirm) before the owner's line is kept, so the step-answer path below finds nothing waiting; the plain line follows it.
+   */
+  class OwnerWordsChat extends MissionChat {
+    override async post(mission_id: string, body: { text: string; to?: string; resume?: boolean }, by: string) {
+      const text = typeof body?.text === "string" ? body.text.trim() : "";
+      if (body?.to || missionWordOf(text) !== "done") return super.post(mission_id, body, by);
+      let said: string | null;
+      try {
+        said = (await ownerConfirm(mission_id, by))?.said ?? null;
+      } catch (err) {
+        said = `I could not end the mission: ${err instanceof Error && err.message ? err.message : String(err)}`;
+      }
+      const msg = await super.post(mission_id, body, by);
+      if (said) await sayInChat(mission_id, said);
+      return msg;
+    }
+  }
+  /** R195: one plain line from the mission in its own chat (the ledger's mission_msg, applied to the chat at once). */
+  const sayInChat = async (mission_id: string, text: string): Promise<void> => {
+    const payload = { mission_id, msg_id: `owner-word:${randomUUID().slice(0, 12)}`, from: "mission", text, at: new Date().toISOString() };
+    const [r] = await append([{ kind: "mission_msg" as LedgerAppendEventInput["kind"], payload, sensitivity: "internal" }]);
+    await chat.apply({ seq: r?.seq ?? 0, event_id: r?.event_id ?? payload.msg_id, kind: "mission_msg", payload } as never);
+  };
+  const chat = new OwnerWordsChat({
     append,
     fleet: fleetSend as never,
     tasks: chatTasks as never,
@@ -1194,7 +1223,64 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
    */
   const missionAct = async (mission_id: string, words: string, by: string): Promise<string | null> => {
     const actor = by.startsWith("human:") ? by : `human:${by}`;
+    const word = missionWordOf(words);
+    // v1.1.1 D19 (R195): "the mission is done" / "mission successful" / "it worked" end the mission as confirmed by the owner
+    if (word === "done") return (await ownerConfirm(mission_id, actor))?.said ?? null;
+    const named = word ? wordStep(word) : undefined;
+    const w = word?.startsWith("worked:") ? waitingStep(mission_id) : undefined;
+    if (w?.step !== undefined && named !== undefined && named !== w.step) {
+      // R195: only the step that waits can be confirmed by the owner's word; one they skipped stays not done
+      return workedNotWaitingLine({ named, waiting: w.step, skipped: skippedInRun(mission_id, named) });
+    }
     return (await chat.answerWaiting(mission_id, words, actor))?.said ?? null;
+  };
+  /** R195: the owner skipped step n of the mission's current run (its results so far say so). */
+  const skippedInRun = (mission_id: string, n: number): boolean =>
+    [...(stepResultsByMission.get(`${mission_id}#${runNow(mission_id)}`)?.values() ?? [])].some((rs) => rs.some((r) => r.step === n && r.skipped));
+  /**
+   * v1.1.1 D19 (R195, Cheng 10 Dec: "I should be able to say the mission is successful thru the chat agent and not always saying cannot
+   * confirm mission objectives which will not learn"). The owner's word that the mission is done: a step that waits for the owner is answered
+   * "worked" first (the runner confirms it by the owner and keeps its recording as a working skill), every open task is cancelled on every
+   * machine (taskCanceller), the mission moves to judging and the owner's mission_goal_confirmed ends it done (judge/confirm.ts ownerConfirm);
+   * the end report says "Objective met (confirmed by the owner)." The planner journal hears the run's steps as confirmed tries (a step the
+   * owner skipped stays skipped). Null when the mission is not running, blocked or judging.
+   */
+  const ownerConfirm = async (mission_id: string, by: string): Promise<{ said: string } | null> => {
+    const actor = by.startsWith("human:") ? by : `human:${by}`;
+    const { mission } = missions.get({ mission_id });
+    if (mission.state !== "running" && mission.state !== "blocked" && mission.state !== "judging") return null;
+    const name = missionPlainName(mission as never) || "The mission";
+    const w = waitingStep(mission_id);
+    if (w) await chat.answerWaiting(mission_id, w.step !== undefined ? `step ${w.step} worked` : "it worked", actor).catch(onError);
+    if (mission.state !== "judging") {
+      const reason = "the owner said the mission is done";
+      await (await taskCanceller(reason)).cancelAll(mission_id);
+      if (mission.state === "blocked") await missions.transition({ mission_id, to: "running", reason, by: actor });
+      await missions.transition({ mission_id, to: "judging", reason, by: actor });
+    }
+    await judge.ownerConfirm(mission_id, {}, actor);
+    journalOwnerConfirmed(mission_id);
+    return { said: `${name} is done: confirmed by you. What this run did is kept as working steps for next time.` };
+  };
+  /** R195: the current run's steps the check did not fully confirm (not done, or done with doubt) go to the planner journal as confirmed by the owner. */
+  const journalOwnerConfirmed = (mission_id: string): void => {
+    if (!plannerJournal) return;
+    const byTask = stepResultsByMission.get(`${mission_id}#${runNow(mission_id)}`);
+    if (!byTask) return;
+    try {
+      const rows = missions.get({ mission_id }).tasks;
+      for (const [task_id, results] of byTask) {
+        const known = appOfTask(task_id);
+        if (!known.app) continue;
+        const owned = results
+          .filter((r) => !r.skipped && (!r.confirmed || r.doubt) && r.watch === undefined)
+          .map(({ doubt: _d, ...r }) => ({ ...r, confirmed: true, by_owner: true, evidence: `confirmed by the owner; ${r.evidence}`.slice(0, 200) }));
+        const p = { mission_id, task_id, app: known.app, ...(known.app_name ? { app_name: known.app_name } : {}), nowIso: new Date().toISOString(), heard: new Set<string>() };
+        for (const t of stepTriesFromResults(p, rows, owned, isCleanupStep)) plannerJournal.record(t);
+      }
+    } catch (err) {
+      onError(err);
+    }
   };
   const missionName = (mission_id: string): string | undefined => {
     try {
@@ -1410,6 +1496,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       }
     },
     stopIfOpen, // R155
+    ownerConfirm, // v1.1.1 D19 (R195)
     runBusy, // D12
     planRun, // D12
     missionAct, // D14
@@ -1770,7 +1857,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
     if (ev.kind === "mission_goal_confirmed" && typeof p.mission_id === "string") {
       const met = p.outcome === "done";
-      const verdict = met ? (p.by === "overlord" ? "Objective met." : "Objective met (confirmed by owner).") : "Objective not met.";
+      const verdict = met ? (p.by === "overlord" ? "Objective met." : "Objective met (confirmed by the owner).") : "Objective not met.";
       lastOutcomeByMission.set(p.mission_id, { met, verdict });
     }
     if (ev.imported !== 1) {

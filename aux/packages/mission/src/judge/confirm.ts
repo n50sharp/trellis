@@ -13,6 +13,9 @@
 // - override {criterion, verdict} flips one row (the mission stays judging until confirm);
 // - override {verdict} without a criterion sets every row and ends the mission like confirm.
 // - GET /mission/api/<id>/judgement shows the rows, the outcome and whether the owner has to act.
+// v1.1.1 D19 (R195, Cheng 10 Dec: "I should be able to say the mission is successful thru the chat agent"): ownerConfirm is the override
+// {verdict: met} the owner gives in the mission's chat ("the mission is done"): one mission_goal_confirmed {verdict: met, way: owner} sets
+// every row met and ends the mission done, also before the judge's turn has answered (the owner's own judgement is written first).
 
 import type http from "node:http";
 import { CoreError, type ErrorCode, type LedgerAppendEventInput } from "@trellis/aux-sdk";
@@ -58,7 +61,8 @@ export class JudgementBook {
     }
     const j = this.cur.get(mission_id);
     if (!j || p.judgement_id !== j.judgement_id) return false;
-    if (ev.kind === "mission_goal_overridden") {
+    // R195: the owner's word in the chat confirms with a verdict: it sets every row like an override without a criterion
+    if (ev.kind === "mission_goal_overridden" || (ev.kind === "mission_goal_confirmed" && VERDICTS.includes(p.verdict as Verdict))) {
       const verdict = p.verdict as Verdict;
       for (const r of j.rows) if (p.criterion === undefined || r.criterion === p.criterion) r.verdict = verdict;
     }
@@ -167,6 +171,38 @@ export class GoalJudge {
     return this.serial(async () => {
       const j = this.open(mission_id, by);
       return this.end(j, "mission_goal_confirmed", { ...(p.note ? { note: p.note } : {}) }, by);
+    });
+  }
+
+  /**
+   * v1.1.1 D19 (R195): the owner says the mission is done in its chat: every goal is met by the owner's word (actor human:<login>). A judging
+   * mission whose judge has not answered yet gets the owner's own judgement first (its goals, each met), so the end needs no model turn.
+   * Appends mission_goal_confirmed {verdict: met, way: owner, outcome: done} and moves judging -> done ("goal confirmed by the owner").
+   */
+  ownerConfirm(mission_id: string, p: { note?: string }, by: string): Promise<OwnerResult> {
+    return this.serial(async () => {
+      if (!/^human:.+/.test(by)) throw fail("E_UNAUTHENTICATED", "owner action needs actor human:<login>");
+      const { mission } = this.o.missions.get({ mission_id });
+      if (mission.state !== "judging") throw fail("E_CONFLICT", `mission ${mission_id} is ${mission.state}, not judging`);
+      let j = this.book.get(mission_id);
+      if (j?.outcome) throw fail("E_CONFLICT", `mission ${mission_id} already ended ${j.outcome}`);
+      if (!j) {
+        const rows: JudgementRow[] = (mission.success_criteria ?? []).map((text, n) => ({ criterion: n + 1, text, verdict: "met", evidence_refs: [], reason: "the owner said the mission is done" }));
+        const at = (this.o.now ?? (() => new Date()))();
+        await this.record("mission_goal_judgement", {
+          mission_id,
+          judgement_id: `j-owner-${at.getTime().toString(36)}`,
+          criteria: rows,
+          text: `goal judgement by the owner: the mission is done (${rows.length}/${rows.length} criteria met).`,
+          actions: [],
+          by,
+        });
+        j = this.book.get(mission_id)!;
+      }
+      const rows = j.rows.map((r) => ({ ...r, verdict: "met" as Verdict }));
+      await this.record("mission_goal_confirmed", { mission_id, judgement_id: j.judgement_id, verdict: "met", way: "owner", ...(p.note ? { note: p.note } : {}), outcome: "done", by });
+      await this.o.missions.transition({ mission_id, to: "done", reason: "goal confirmed by the owner", by });
+      return { mission_id, judgement_id: j.judgement_id, rows, state: "done" };
     });
   }
 

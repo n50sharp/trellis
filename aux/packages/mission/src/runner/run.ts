@@ -39,7 +39,7 @@ import { capText, stepFromSummary } from "./cap_text.ts";
 import { ACTION_MAX, actionLine, clip, inputsWords, plainText, progressLine, RESULT_MAX, resultJson } from "./progress.ts";
 import { CHECK_CAP_MS, FINDING_RULE, LATE, LAYER_ON_RULE, NO_RELOAD_RULE, NO_SETTLE_WAIT_RULE, SEARCH_BOX_RULE, evidencePage, isPlaceStep, lenientVerdict, notDoneWords, nothingChosen, pickWords, placeEvidence, placesOf, saidNotDone, withinCap, type PlaceAt } from "./step_check.ts";
 import { ageWords, DEFAULT_STALE_AFTER_S, FROZEN_AFTER_CHECKS, isOld, stampInText } from "./fresh.ts";
-import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, nothingChosenQuestion, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, notLiveLine, watchStaleQuestion, type NotLive, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan, skillPromptLines } from "./steps.ts";
+import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, nothingChosenQuestion, pausedQuestion, placeShown, OWNER_ANSWERS, readingOf, replyOf, saidDone, stepNamedIn, workedNotWaitingLine, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, notLiveLine, watchStaleQuestion, type NotLive, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan, skillPromptLines } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { MODE_RULES, type Mode } from "../trust/modes.ts";
 import { runApprovals, type RunDecision } from "../trust/run_approvals.ts";
@@ -102,6 +102,12 @@ export interface MissionRunnerOptions {
   steps?: StepPort;
   /** R112d: how long a paused step waits for the owner's answer (ms; default 30 minutes). */
   pauseWaitMs?: number;
+  /**
+   * v1.1.1 D19 (R195): a step the check did not confirm keeps its live recording (StepPort.learnBegin) until the owner answers the paused
+   * question: "step 4 worked" ends it confirmed (the skill is kept and marked working), any other answer ends it not confirmed. Absent:
+   * the recording ends not confirmed at once, before the question (as before; the node wiring, aux-node missions.ts, sets it).
+   */
+  holdLearnForOwner?: boolean;
   /** R112e: the clock a watch step runs by (tests move it by hand). Default: Date.now and a real timer. */
   watchClock?: { now(): number; sleep(ms: number): Promise<void> };
   /** R166: data a watch reads whose own time is older than this many seconds is not live (default 300 = 5 minutes). */
@@ -209,7 +215,9 @@ interface Run {
   agent?: string;
   session_id?: string;
   /** R112d: set while a step waits for the owner's Retry / Skip / Stop (the task is paused; nothing else runs). */
-  asking?: { step: number; answer(r: OwnerReply): void };
+  asking?: { step: number; answer(r: OwnerReply, named?: number): void };
+  /** R195: the step the owner's last answer named ("go to step 5"), read by #runSteps after the pause. */
+  named?: number;
   /** R112d: what each planned once step ended with (way used, confirmed or not, short page evidence), kept for the report. */
   stepResults?: StepResult[];
   /** D109b: what was steered to this task, and when: advice for a stuck step's next try. */
@@ -252,6 +260,8 @@ interface Tried {
   result: StepResult;
   said?: string;
   page: string[];
+  /** R195: the live recording of this try, held open for the owner's word (holdLearnForOwner); ended by #runSteps (#endHeld). */
+  held?: string;
 }
 
 /** R173: the command watch's reading says no earlier answer gave it the thing to follow (command_step.ts commandArgs). */
@@ -813,11 +823,22 @@ export class MissionRunner {
     if (run?.asking) {
       // R112d: the task is paused on an unconfirmed step: the owner's reply is the answer (Retry / Skip / Stop), not a note for an agent
       const reply = replyOf(payload.text);
-      if (reply) {
-        run.asking.answer(reply);
+      const named = stepNamedIn(payload.text);
+      if (reply === "worked" && named !== undefined && named !== run.asking.step) {
+        // R195: "step 3 worked" while step 4 waits: only the waiting step can be confirmed; one the owner skipped stays not done
+        const skipped = (run.stepResults ?? []).some((r) => r.step === named && r.skipped);
+        await this.#reporter(run)(workedNotWaitingLine({ named, waiting: run.asking.step, ...(run.stepTotal ? { steps: run.stepTotal } : {}), skipped }));
         return "steered";
       }
-      await this.#reporter(run)("I did not understand that. Reply Retry (try this step again), Skip (go on to the next step) or Stop (end the mission).");
+      if (reply === "goto" && (named === undefined || named < 1 || (run.stepTotal !== undefined && named > run.stepTotal))) {
+        await this.#reporter(run)(`There is no step ${named ?? ""} in this run${run.stepTotal ? ` (it has ${run.stepTotal} steps)` : ""}. ${OWNER_ANSWERS} To move, say "go to step <number>".`);
+        return "steered";
+      }
+      if (reply) {
+        run.asking.answer(reply, named);
+        return "steered";
+      }
+      await this.#reporter(run)(`I did not understand that. ${OWNER_ANSWERS} If the step worked, say "it worked"; to move, say "go to step <number>".`);
       return "steered";
     }
     if (run?.watching) {
@@ -1117,6 +1138,7 @@ export class MissionRunner {
     // R158b: a step the owner stops ends with a stopped try (neither worked nor failed: what the page showed, for the journal's entry); a step
     // that was not tried yet in this pass (the Stop came before it began) has nothing to tell. A try the Stop cut short has no page of its own.
     const stopped = async (spec: StepSpec, tried?: Tried | { out: MissionTurnOutcome }): Promise<MissionTurnOutcome> => {
+      await this.#endHeld(run, port, spec, tried, false);
       const t: Tried = tried && "result" in tried ? tried : { page: [], result: { step: spec.n, instruction: spec.instruction, ...editOf(spec), way: "none", tried: [], confirmed: false, evidence: "stopped by the owner" } };
       if (tried) await report(clip(`Step ${spec.n} of ${total} stopped by you.`), stepTry(spec, t, t.result, "stopped"));
       return stoppedAt(spec);
@@ -1125,6 +1147,29 @@ export class MissionRunner {
     let pauseNext = false;
     // R197: the steps the owner already answered in this run (a Retry of the same step, or a watch sent back to it, asks no second time)
     const answered = new Set<number>();
+    /**
+     * v1.1.1 D19 (R195): "go to step N" while a step waits. Forward: the waiting step (and any between) is left as skipped by the owner; back:
+     * the named step and those after it run again (their old results leave the list). False when the run has no such step.
+     */
+    const goTo = async (spec: StepSpec, n: number | undefined, tried?: Tried, r?: StepResult): Promise<boolean> => {
+      const k = n === undefined ? -1 : specs.findIndex((x) => x.n === n);
+      if (k < 0) return false;
+      if (k > i) {
+        for (let j = i; j < k; j++) {
+          const sp = specs[j]!;
+          if (results.some((x) => x.step === sp.n)) continue;
+          results.push(j === i && r ? { ...r, skipped: true } : { step: sp.n, instruction: sp.instruction, way: "none", tried: [], confirmed: false, skipped: true, evidence: `skipped by the owner: they went to step ${n}` });
+        }
+      } else {
+        const from = results.findIndex((x) => x.step >= specs[k]!.n);
+        if (from >= 0) results.splice(from);
+      }
+      await report(clip(`Going to step ${specs[k]!.n} of ${total} as you said.`), k > i && tried && r ? stepTry(spec, tried, r, "skipped") : undefined);
+      delete run.capStep;
+      i = k;
+      pauseNext = true;
+      return true;
+    };
     while (i < total) {
       let spec = specs[i]!;
       if (run.stopAsked) return stopped(spec);
@@ -1177,6 +1222,7 @@ export class MissionRunner {
           const question = nothingChosenQuestion({ step: spec.n, steps: total, instruction: spec.instruction, why: none.why, ...(back >= 0 ? { chooser: none.chooser } : {}) });
           run.capStep = { step: spec.n, steps: total };
           const answer = await this.#pause(run, spec.n, question);
+          if (answer === "goto" && (await goTo(spec, run.named))) continue;
           if (answer === "retry" && back >= 0) {
             // the earlier step is tried again from its start; its old result (and those after it) leave the list
             const from = results.findIndex((r) => r.step >= specs[back]!.n);
@@ -1185,7 +1231,8 @@ export class MissionRunner {
             i = back;
             continue;
           }
-          if (answer === "skip" || answer === "retry") {
+          // R195: "it worked" cannot confirm a watch that never started (nothing was chosen to follow): it goes on as a Skip
+          if (answer === "skip" || answer === "retry" || answer === "worked" || answer === "goto") {
             results.push({ step: spec.n, instruction: spec.instruction, way: "none", tried: [], confirmed: false, skipped: true, evidence: clip(`not started: ${none.why}`, 160) });
             await report(clip(`Skipping step ${spec.n} of ${total}: nothing was chosen to follow.`));
             delete run.capStep;
@@ -1222,20 +1269,30 @@ export class MissionRunner {
         stuck.extraUsed = true;
         stuck.last = lastTryOf(tried);
         await report(clip(`Step ${spec.n} of ${total} is not confirmed yet: trying a different way once.`));
+        // R195: the extra try records nothing of its own (agentOnly): the first try's held recording goes on through it and waits for the
+        // owner's word with the question (it then holds what both tries did on the page)
         const extra = await this.#tryStep(run, req, io, port, spec, wall_s, await again(stuck.last), true);
-        if (run.stopAsked) return stopped(spec, "result" in extra ? extra : tried);
+        if (run.stopAsked) {
+          await this.#endHeld(run, port, spec, tried, false);
+          return stopped(spec, "result" in extra ? extra : tried);
+        }
         if ("out" in extra) {
           // an extra try that ran out of time or broke must not make things worse: the owner is asked, as before
-          if (extra.out.capability_gap || extra.out.stop_reason === "cancelled") return extra.out;
+          if (extra.out.capability_gap || extra.out.stop_reason === "cancelled") {
+            await this.#endHeld(run, port, spec, tried, false);
+            return extra.out;
+          }
         } else {
           const first: StepResult = tried.result;
-          tried = { ...extra, result: { ...extra.result, tried: [...new Set([...first.tried, ...extra.result.tried])], secs: (first.secs ?? 0) + (extra.result.secs ?? 0) } };
+          const held = tried.held;
+          tried = { ...extra, result: { ...extra.result, tried: [...new Set([...first.tried, ...extra.result.tried])], secs: (first.secs ?? 0) + (extra.result.secs ?? 0) }, ...(held !== undefined ? { held } : {}) };
         }
       }
       let r = tried.result;
       // R175: never "with doubt" when the agent's own answer says it could not do it; unrelated buttons are no evidence for it either
       if (!r.confirmed && !careful && stuck.last && saidDone(tried.said) && !saidNotDone(tried.said) && placeShown(spec.done_when, evidencePage(spec.done_when, tried.page, run.typedNow ?? []))) {
         run.doubted = true;
+        await this.#endHeld(run, port, spec, tried, false);
         await report(clip(`Step ${spec.n} of ${total} confirmed with doubt: ${clip(r.evidence, 90)}. I am going on; say Stop to end the mission.`), stepTry(spec, tried, r, "doubt"));
         results.push({ ...r, confirmed: true, doubt: true, evidence: clip(`with doubt: ${r.evidence}`, 160) });
         delete run.capStep;
@@ -1244,6 +1301,8 @@ export class MissionRunner {
         continue;
       }
       if (r.confirmed) {
+        // R195: confirmed by the extra try: the first try's held recording is not kept (as before: only a try confirmed on its own is learned)
+        await this.#endHeld(run, port, spec, tried, false);
         results.push(r);
         // R159: accepted on the agent's word (the page did not show it failed): said so in the line, and a bare Stop then ends the task (as after a doubt)
         if (r.lenient) run.doubted = true;
@@ -1258,12 +1317,29 @@ export class MissionRunner {
         // R197 Supervisor: no waiting question on this machine: the step had its one extra try (a step that saves, sends, deletes, buys
         // or uploads gets none: it may already have happened), so the run stops here and says why in the mission's chat
         const line = clip(`Step ${spec.n} of ${total} could not be confirmed after ${careful ? "one try (it changes something, so it is never repeated)" : "one retry"}, so the run stops here (Supervisor mode: no question is asked). Tried: ${r.tried.join(", ") || "nothing"}. The page shows: ${r.evidence}`, 500);
+        await this.#endHeld(run, port, spec, tried, false);
         await report(line, stepTry(spec, tried, r, "blocked"));
         return { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: line };
       }
       const question = pausedQuestion({ step: spec.n, steps: total, instruction: spec.instruction, done_when: spec.done_when, tried: r.tried, evidence: r.evidence });
       const answer = await this.#pause(run, spec.n, question, stepTry(spec, tried, r, "refused"));
-      if (answer === "retry") continue;
+      if (answer === "worked") {
+        // v1.1.1 D19 (R195): the owner says the step worked: confirmed by the owner, learned from like a confirmed step (the held recording
+        // becomes a skill and is marked working; a saved skill that did the step is told it worked) and the journal hears a confirmed try
+        const learned = await this.#endHeld(run, port, spec, tried, true);
+        const skill = r.way === "skill" && spec.way_hint && typeof spec.way_hint === "object" ? spec.way_hint.skill : undefined;
+        if (skill && port.skillResult) await port.skillResult({ pane_id: run.pane_id, name: skill, confirmed: true, message: "the owner said it worked" }).catch((err) => this.#onError(err));
+        const ok: StepResult = { ...r, confirmed: true, by_owner: true, evidence: clip(`confirmed by the owner; the page showed: ${r.evidence}`, 160), ...(learned ? { learned } : {}), ...(skill ? { skill } : {}) };
+        results.push(ok);
+        await report(clip(`Step ${spec.n} of ${total} confirmed by you: you said it worked.`), stepTry(spec, tried, ok, "confirmed"));
+        delete run.capStep;
+        i++;
+        pauseNext = true;
+        continue;
+      }
+      await this.#endHeld(run, port, spec, tried, false);
+      if (answer === "goto" && (await goTo(spec, run.named, tried, r))) continue;
+      if (answer === "retry" || answer === "goto") continue;
       if (answer === "skip") {
         results.push({ ...r, skipped: true });
         await report(clip(`Skipping step ${spec.n} of ${total} as you said.`), stepTry(spec, tried, r, "skipped"));
@@ -1278,7 +1354,7 @@ export class MissionRunner {
       return { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) };
     }
     delete run.capStep;
-    const lines = results.map((r) => `Step ${r.step}: ${r.instruction}: ${r.skipped ? "skipped by the owner" : r.doubt ? `done with doubt (${r.way})` : r.confirmed ? `done (${r.way === "none" ? "already so" : r.way}${r.lenient ? ", lenient" : ""})` : "not confirmed"}. ${r.evidence}`);
+    const lines = results.map((r) => `Step ${r.step}: ${r.instruction}: ${r.skipped ? "skipped by the owner" : r.by_owner ? "done (confirmed by the owner)" : r.doubt ? `done with doubt (${r.way})` : r.confirmed ? `done (${r.way === "none" ? "already so" : r.way}${r.lenient ? ", lenient" : ""})` : "not confirmed"}. ${r.evidence}`);
     return { stop_reason: "end", text: lines.join("\n") };
   }
 
@@ -1866,8 +1942,14 @@ export class MissionRunner {
       return result("agent", true, "the agent posted it in the chat");
     }
     const c = await check(undefined, !lacking);
-    const learned = await endLearn(c.confirmed);
     const evidence = lacking && !c.confirmed ? `the agent's answer in the chat names no ${lacking}; ${c.evidence}` : c.evidence;
+    if (!c.confirmed && this.#o.holdLearnForOwner && token !== undefined && port.learnEnd) {
+      // R195: not confirmed by the check, but the owner may still say it worked: the recording stays open until their answer (#endHeld)
+      const held = token;
+      token = undefined;
+      return { ...result("agent", false, evidence), held };
+    }
+    const learned = await endLearn(c.confirmed);
     return result("agent", c.confirmed, evidence, { ...(learned ? { learned } : {}), ...(c.lenient ? { lenient: true } : {}) });
   }
 
@@ -1984,6 +2066,19 @@ export class MissionRunner {
     }
   }
 
+  /** v1.1.1 D19 (R195): ends a try's held live recording (holdLearnForOwner): confirmed keeps it as a skill. The saved skill's name, if any. */
+  async #endHeld(run: Run, port: StepPort, spec: StepSpec, t: Tried | { out: MissionTurnOutcome } | undefined, confirmed: boolean): Promise<string | undefined> {
+    if (!t || !("result" in t) || t.held === undefined || !port.learnEnd) return undefined;
+    const token = t.held;
+    delete t.held;
+    try {
+      return (await port.learnEnd({ pane_id: run.pane_id, token, step: spec, confirmed }))?.skill;
+    } catch (err) {
+      this.#onError(err);
+      return undefined;
+    }
+  }
+
   /** R112d: the task is paused: ONE chat message with the question, then it waits for the owner's Retry / Skip / Stop (steer), or the wait runs out. */
   async #pause(run: Run, step: number, question: string, extra?: Record<string, unknown>): Promise<OwnerReply | "timeout"> {
     if (this.#modeOf(run.mission_id, chatBodyOf(run.task)) === "supervisor") {
@@ -1996,12 +2091,14 @@ export class MissionRunner {
     return await new Promise<OwnerReply | "timeout">((resolve) => {
       const timer = setTimeout(() => done("timeout"), wait);
       timer.unref?.();
-      const done = (r: OwnerReply | "timeout"): void => {
+      const done = (r: OwnerReply | "timeout", named?: number): void => {
         clearTimeout(timer);
         if (run.asking?.step === step) run.asking = undefined;
+        if (named !== undefined) run.named = named;
+        else delete run.named;
         resolve(r);
       };
-      run.asking = { step, answer: (r) => done(r) };
+      run.asking = { step, answer: (r, named) => done(r, named) };
     });
   }
 

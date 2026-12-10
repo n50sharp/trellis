@@ -80,6 +80,8 @@ export interface StepResult {
   skill?: string;
   /** R122: the skill saved from this step the agent worked out live (way "agent", confirmed). */
   learned?: string;
+  /** v1.1.1 D19 (R195): the check never passed, but the owner said the step worked: confirmed by the owner (`way` keeps the last way tried). */
+  by_owner?: boolean;
 }
 
 /** R112e: what one check of a watch step read from the page. */
@@ -721,15 +723,51 @@ export function stuckLines(p: { tried: StepWay[]; evidence: string; said?: strin
   return out;
 }
 
-export type OwnerReply = "retry" | "skip" | "stop";
+/**
+ * The owner's answer to a waiting step. v1.1.1 D19 (R195) adds "worked" (the owner says the step, or the whole mission, is done: the step is
+ * confirmed by the owner) and "goto" ("go to step 5": the run moves to the step named, stepNamedIn).
+ */
+export type OwnerReply = "retry" | "skip" | "stop" | "worked" | "goto";
 
-/** The owner's word in a chat reply: Retry (try again), Skip (next step), Stop (end the mission); undefined when it says none. */
+/** R195: "go to step 5", "jump back to step 2". */
+const GO_TO_STEP_RE = /\b(?:go|jump|move|skip)\s+(?:back\s+|on\s+|ahead\s+)?to\s+step\s+(\d+)\b/i;
+/** R195: "step 4 worked", "step 4 is done", "step 4 works", "step 4 did work". */
+const STEP_WORKED_RE = /\bstep\s+(\d+)\s+(?:worked|works|did\s+work|is\s+done|is\s+ok(?:ay)?|was\s+done)\b/i;
+/** R195: the whole mission: "the mission is done", "mission successful", "it worked". */
+export const MISSION_DONE_RE = /\bmission\s+(?:is\s+|was\s+)?(?:done|successful|a\s+success|complete|completed|achieved|accomplished)\b|\bmission\s+success\b|^\W*it\s+(?:worked|works)\b/i;
+
+/** R195: the step number the owner's words name ("step 4 worked", "go to step 5"), or undefined. */
+export function stepNamedIn(text: string): number | undefined {
+  const m = GO_TO_STEP_RE.exec(text) ?? STEP_WORKED_RE.exec(text);
+  return m ? Number(m[1]) : undefined;
+}
+
+/**
+ * The owner's word in a chat reply: Retry (try again), Skip (next step), Stop (end the mission), and R195's "it worked" (worked: the step
+ * that waits is done; the mission's own done words count for that step too) and "go to step N" (goto); undefined when it says none.
+ * Words that deny ("did not work") are never a "worked".
+ */
 export function replyOf(text: string): OwnerReply | undefined {
   const t = text.toLowerCase();
   if (/\b(stop|cancel|abort|quit|end it|end the mission)\b/.test(t)) return "stop";
+  if (GO_TO_STEP_RE.test(t)) return "goto";
+  if (!/(?:\bnot\b|n't\b|\bnever\b|\bno\b)/.test(t) && (STEP_WORKED_RE.test(t) || MISSION_DONE_RE.test(t))) return "worked";
   if (/\b(skip|next step|move on|go on without)\b/.test(t)) return "skip";
   if (/\b(retry|try again|again|redo)\b/.test(t)) return "retry";
   return undefined;
+}
+
+/**
+ * The three answers of a paused step, word for word: findings/consume.ts isOwnerQuestion knows the step still waits from this sentence, so
+ * every line said while it waits (the question, a reprompt) keeps it.
+ */
+export const OWNER_ANSWERS = "Reply Retry (try this step again), Skip (go on to the next step) or Stop (end the mission).";
+
+/** R195: the line said when the owner says a step worked that is not the step that waits (one they skipped stays not done). */
+export function workedNotWaitingLine(p: { named: number; waiting: number; steps?: number; skipped: boolean }): string {
+  const waits = `step ${p.waiting}${p.steps ? ` of ${p.steps}` : ""}`;
+  const head = p.skipped ? `Step ${p.named} stays not done: you said Skip for it. Now ${waits} waits.` : `Only ${waits} waits now, not step ${p.named}.`;
+  return `${head} ${OWNER_ANSWERS} If step ${p.waiting} worked, say "step ${p.waiting} worked".`;
 }
 
 /** The ONE plain question a paused task asks the owner: which step, what was tried, what the page shows, the three answers. */
@@ -737,6 +775,7 @@ export function pausedQuestion(p: { step: number; steps: number; instruction: st
   const ways = waysText(p.tried);
   return (
     `I stopped at step ${p.step} of ${p.steps}: "${clip(p.instruction, 100)}". I tried ${ways || "the step"} but cannot confirm that ${clip(p.done_when, 100)}. ` +
-    `The page shows: ${p.evidence}. Nothing else is running. Reply Retry (try this step again), Skip (go on to the next step) or Stop (end the mission).`
+    // R195: the owner can also say the step did work (it is then confirmed by the owner and learned from)
+    `The page shows: ${p.evidence}. Nothing else is running. ${OWNER_ANSWERS} If it did work, say "step ${p.step} worked".`
   );
 }

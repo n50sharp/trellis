@@ -184,6 +184,13 @@ export interface MissionWebService {
    */
   stopIfOpen?(missionId: string, actor: string): Promise<{ said: string } | null>;
   /**
+   * v1.1.1 D19 (R195): the owner says the mission is done in its chat ("the mission is done", "mission successful", "it worked"): a step that
+   * waits for the owner is answered "worked" first (so it is learned from), the open tasks are cancelled on every machine, the owner's
+   * mission_goal_confirmed is recorded and the mission ends done (judge/confirm.ts ownerConfirm); the report says "confirmed by the owner".
+   * `said` is the plain line for the chat; null when the mission has already ended or never started (nothing to confirm).
+   */
+  ownerConfirm?(missionId: string, actor: string): Promise<{ said: string } | null>;
+  /**
    * R122: set an ended mission (done, or stopped) up again: the same mission goes back to draft and is planned again for a new run, with the
    * skills learned last time (owner login). Anything not ended answers E_CONFLICT.
    */

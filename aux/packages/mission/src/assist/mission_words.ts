@@ -2,12 +2,17 @@
 // mission not overlord"). Design 05-v1.1.1-design.md D14 and decision 8: in a mission's chat, the plain words that answer the step that
 // waits for the owner (Retry / Skip / Stop) are handled in code, never by a model, and go to that run's task the chat steer way
 // (chat/api.ts MissionChat.answerWaiting -> task.steer -> runner/run.ts steer -> run.asking.answer). The word list is the runner's own
-// (runner/steps.ts replyOf): shared, not copied, so the chat and the runner always agree on what "try again" means. Card D19 adds the
-// "done" words here later.
-import { replyOf, type OwnerReply } from "../runner/steps.ts";
+// (runner/steps.ts replyOf): shared, not copied, so the chat and the runner always agree on what "try again" means.
+// v1.1.1 D19 (R195, Cheng 10 Dec: "I should be able to say the mission is successful thru the chat agent"): the mission's done words
+// ("the mission is done", "mission successful", "it worked": "done", handled by missions.ts ownerConfirm), a step's ("step 4 worked",
+// "step 4 is done": "worked:4", the runner confirms that step by the owner) and "go to step 5" ("goto:5", the runner moves there).
+import { MISSION_DONE_RE, replyOf, stepNamedIn } from "../runner/steps.ts";
 
-/** A word that answers a waiting step: the runner's Retry / Skip / Stop (D19 adds "done"). */
-export type MissionWord = OwnerReply;
+/**
+ * A word in a mission's chat that is handled in code: the runner's Retry / Skip / Stop, R195's "done" (the whole mission), "worked" /
+ * "worked:<n>" (the waiting step, or step n, worked) and "goto:<n>" (go to step n).
+ */
+export type MissionWord = "retry" | "skip" | "stop" | "done" | "worked" | `worked:${number}` | `goto:${number}`;
 
 /** At most this many words: "try again", "please skip this step"; a longer sentence is a message, not an answer. */
 const MAX_WORDS = 4;
@@ -19,16 +24,36 @@ export function missionWordOf(text: unknown): MissionWord | undefined {
   if (typeof text !== "string") return undefined;
   const t = text.trim();
   if (!t || t.split(/\s+/).length > MAX_WORDS || NOT_AN_ANSWER.test(t)) return undefined;
-  return replyOf(t);
+  const r = replyOf(t);
+  if (r === "goto") {
+    const n = stepNamedIn(t);
+    return n === undefined ? undefined : `goto:${n}`;
+  }
+  if (r === "worked") {
+    const n = stepNamedIn(t);
+    if (n !== undefined) return `worked:${n}`;
+    return MISSION_DONE_RE.test(t) ? "done" : "worked";
+  }
+  return r;
 }
 
-/** The plain line said back when the words answered the waiting step ("Retrying step 4 on effibit01."). */
+/** R195: the step number a "worked:<n>" / "goto:<n>" word names, or undefined. */
+export function wordStep(word: MissionWord): number | undefined {
+  const m = /^(?:worked|goto):(\d+)$/.exec(word);
+  return m ? Number(m[1]) : undefined;
+}
+
+/** The plain line said back when the words answered the waiting step ("Retrying step 4 on effibit01.", "Going to step 5 on effibit01, as you said."). */
 export function missionWordReply(word: MissionWord, p: { step?: number; machine?: string }): string {
   const step = p.step !== undefined ? `step ${p.step}` : "the step";
   const on = p.machine ? ` on ${p.machine}` : "";
   if (word === "retry") return `Retrying ${step}${on}.`;
   if (word === "skip") return `Skipping ${step}${on}; going on to the next step.`;
-  return `Stopping the mission at ${step}${on}.`;
+  if (word === "stop") return `Stopping the mission at ${step}${on}.`;
+  const named = wordStep(word);
+  if (word.startsWith("goto:")) return `Going to step ${named}${on}, as you said.`;
+  if (word === "done") return `Marking ${step} as done${on}: you said the mission is done.`;
+  return `Marking ${named !== undefined ? `step ${named}` : step} as done${on}: you said it worked.`;
 }
 
 /** R194: the Overlord chat never answers or forwards for a mission; it points the owner at that mission's own chat. */
