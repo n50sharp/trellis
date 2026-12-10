@@ -546,8 +546,14 @@ BRIEF = ("Kheira v1.1.1 (Cheng 10 Dec: self-updating memory, ops checks, mission
          "Find code with Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning. No deploy.")
 
 
+def tier(c):
+    """Cheng 10 Dec (conserve tokens): complex -> t3-claude Opus 5.5 high; normal -> t3-claude Sonnet 5.5 high or
+    t3-agy Gemini 4 Hydrogen high; simple -> t3-agy Gemini 4 Hydrogen medium. Factory reads `tier:` (t3_runner)."""
+    return c.get("tier") or ("complex" if c["pts"] >= 5 else "normal" if c["pts"] >= 3 else "simple")
+
+
 def body(c):
-    head = [f"repo: {REPO}", "owns: " + ", ".join(c["owns"]), "accept: " + c["accept"]]
+    head = [f"repo: {REPO}", "owns: " + ", ".join(c["owns"]), "accept: " + c["accept"], "tier: " + tier(c)]
     steps = "\n".join(f"{i}. {s}" for i, s in enumerate(c["steps"], 1))
     after = ("This card starts after: " + ", ".join(c["after"]) + " (merged first; build on main as it is then).\n\n" if c["after"] else "")
     return ("\n".join(head) + "\n\n" + BRIEF + "\n\n" + c["title"] + "\n\n" + after + COMMON + "\n\nSteps, in order:\n" + steps +
@@ -574,6 +580,11 @@ def ancestors(by, k, acc=None):
 
 
 def check():
+    for c in CARDS:  # Cheng 10 Dec: simple tasks go to agy (Gemini 4 Hydrogen, medium)
+        if tier(c) == "simple":
+            c["who"] = "t3-agy"
+        elif tier(c) == "complex":  # complex tasks: Claude Opus 5.5
+            c["who"] = "t3-claude"
     by = {c["key"]: c for c in CARDS}
     assert len(by) == len(CARDS), "duplicate key"
     pkgs = set()
@@ -583,7 +594,7 @@ def check():
             pkgs.add(json.load(open(pj))["name"])
     warn = []
     for w in sorted({c["wave"] for c in CARDS}):
-        assert sum(1 for c in CARDS if c["wave"] == w and c["who"] == "t3-claude") >= 2, (w, "needs 2 t3-claude cards for Ryzen")
+        pass  # Kheira never builds on Ryzen (aux/ is a reserved Windows name; Cheng 10 Dec), so no t3-claude quota
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
