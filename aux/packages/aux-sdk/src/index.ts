@@ -110,6 +110,16 @@ export type {
 } from "./scan.ts";
 export { isYamlMap, KHEIRA_KEYS, liftMetadata } from "./skill_meta.ts";
 export type { FrontMatter } from "./skill_meta.ts";
+export {
+  DEFAULT_MAX_WARN_GROUPS,
+  extractWarningKey,
+  groupWarnings,
+  isWarningLevel,
+  maskWarningSample,
+  WarnGroups,
+  warningFingerprint,
+} from "./warn_groups.ts";
+export type { WarningGroup, WarningKey, WarningLevel } from "./warn_groups.ts";
 
 export type {
   Caps,

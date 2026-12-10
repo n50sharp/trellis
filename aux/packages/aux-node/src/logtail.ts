@@ -6,6 +6,7 @@
 
 import { LogRing, filterRecords, parseLevel, parseSince, readLogFile, redactRecord } from "../../aux-sdk/src/log.ts";
 import type { LogLevel, LogRecord, RecordFilter } from "../../aux-sdk/src/log.ts";
+import { groupWarnings, type WarningGroup } from "../../aux-sdk/src/warn_groups.ts";
 
 export const LOG_TAIL_KIND = "log.tail";
 /** Most lines one reply carries (the newest are kept). */
@@ -16,11 +17,13 @@ export interface LogTailRequest {
   since?: string;
   level?: string;
   limit?: number;
+  grouped?: boolean;
 }
 
 /** log.tail reply payload: JSON-encoded records, oldest first. */
 export interface LogTailReply {
   lines: string[];
+  groups?: WarningGroup[];
   truncated?: boolean;
   error?: { code: string; message: string };
 }
@@ -39,6 +42,11 @@ async function query(src: LogSource, f: RecordFilter): Promise<LogRecord[]> {
   return filterRecords(readLogFile(src.file), f);
 }
 
+async function queryGrouped(src: LogSource, f: RecordFilter): Promise<WarningGroup[]> {
+  if (src instanceof LogRing) return src.groups(f);
+  return groupWarnings(await query(src, f));
+}
+
 function decodePayload(p: unknown): unknown {
   if (typeof p === "string") {
     const t = p.trim();
@@ -55,6 +63,7 @@ export function createLogTailHandler(src: LogSource, opts: LogTailOptions = {}):
   return async (payload) => {
     let filter: RecordFilter;
     let limit = cap;
+    let grouped = false;
     try {
       const req = (decodePayload(payload) ?? {}) as LogTailRequest;
       if (typeof req !== "object" || Array.isArray(req)) throw new Error("log.tail payload must be an object");
@@ -65,10 +74,21 @@ export function createLogTailHandler(src: LogSource, opts: LogTailOptions = {}):
         if (!Number.isInteger(req.limit) || req.limit < 1) throw new Error("log.tail limit must be a positive integer");
         limit = Math.min(req.limit, cap);
       }
+      if (req.grouped !== undefined) {
+        if (typeof req.grouped !== "boolean") throw new Error("log.tail grouped must be a boolean");
+        grouped = req.grouped;
+      }
     } catch (err) {
       return { lines: [], error: { code: "E_BAD_REQUEST", message: err instanceof Error ? err.message : String(err) } };
     }
     try {
+      if (grouped) {
+        const groups = await queryGrouped(src, filter);
+        const kept = groups.length > limit ? groups.slice(0, limit) : groups;
+        const reply: LogTailReply = { lines: [], groups: kept };
+        if (kept.length < groups.length) reply.truncated = true;
+        return reply;
+      }
       const recs = await query(src, filter);
       const kept = recs.length > limit ? recs.slice(recs.length - limit) : recs;
       const reply: LogTailReply = { lines: kept.map((r) => JSON.stringify(redactRecord(r))) };

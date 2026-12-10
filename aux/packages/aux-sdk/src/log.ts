@@ -13,6 +13,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { DEFAULT_MAX_WARN_GROUPS, WarnGroups, type WarningGroup } from "./warn_groups.ts";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
@@ -219,20 +220,27 @@ export function readLogFile(file: string): LogRecord[] {
 export class LogRing {
   readonly capacity: number;
   #buf: LogRecord[] = [];
+  #groups: WarnGroups;
   readonly sink: LogSink;
 
-  constructor(capacity = 2000) {
+  constructor(capacity = 2000, maxWarnGroups = DEFAULT_MAX_WARN_GROUPS) {
     this.capacity = Math.max(1, capacity);
+    this.#groups = new WarnGroups(maxWarnGroups);
     this.sink = (rec) => this.push(rec);
   }
 
   push(rec: LogRecord): void {
     this.#buf.push(rec);
     if (this.#buf.length > this.capacity) this.#buf.splice(0, this.#buf.length - this.capacity);
+    this.#groups.push(rec);
   }
 
   records(f: RecordFilter = {}): LogRecord[] {
     return filterRecords(this.#buf, f);
+  }
+
+  groups(f: RecordFilter = {}): WarningGroup[] {
+    return this.#groups.list(f);
   }
 }
 

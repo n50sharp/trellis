@@ -22,6 +22,7 @@ import {
   type LogLevel,
   type LogRecord,
 } from "../../aux-sdk/src/log.ts";
+import { groupWarnings, type WarningGroup } from "../../aux-sdk/src/warn_groups.ts";
 
 import { EXIT_ERROR, EXIT_OK, type CliIO } from "./chat.ts";
 import { UsageError } from "./verbs.ts";
@@ -34,7 +35,7 @@ export const LOG_TAIL_TIMEOUT_MS = 10_000;
 export const DEFAULT_LINUX_LOG_FILE = "/var/log/trellis/aux.jsonl";
 export const DEFAULT_WINDOWS_LOG_FILE = "C:\\ProgramData\\Trellis\\logs\\aux.jsonl";
 
-export const LOGS_USAGE = "usage: trellis logs [--on <minion>] [--since 10m] [--level info] [--limit N] [--json]";
+export const LOGS_USAGE = "usage: trellis logs [--on <minion>] [--since 10m] [--level info] [--limit N] [--grouped] [--json]";
 
 export function resolveLogFile(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   const fromEnv = env.TRELLIS_LOG_FILE?.trim();
@@ -47,6 +48,7 @@ export interface LogsArgs {
   since?: string;
   level: LogLevel;
   limit?: number;
+  grouped?: boolean;
   json: boolean;
 }
 
@@ -63,6 +65,7 @@ export function parseLogsArgs(argv: string[]): LogsArgs {
         since: { type: "string" },
         level: { type: "string" },
         limit: { type: "string" },
+        grouped: { type: "boolean" },
         json: { type: "boolean" },
       },
     });
@@ -71,6 +74,7 @@ export function parseLogsArgs(argv: string[]): LogsArgs {
   }
   const v = parsed.values;
   const out: LogsArgs = { level: "info", json: v.json === true };
+  if (v.grouped) out.grouped = true;
   if (v.on !== undefined) {
     if (!v.on.trim()) throw new UsageError("logs: --on needs a minion id");
     out.on = v.on.trim();
@@ -111,6 +115,7 @@ export interface LogsDeps {
 
 interface TailReply {
   lines?: unknown;
+  groups?: unknown;
   truncated?: boolean;
   error?: { code?: string; message?: string };
 }
@@ -135,11 +140,30 @@ function print(io: CliIO, recs: LogRecord[], json: boolean): void {
   }
 }
 
+function formatGroupTime(ts: string): string {
+  const t = Date.parse(ts);
+  if (!Number.isFinite(t)) return ts;
+  return new Date(t).toISOString().slice(11, 16);
+}
+
+/** Formats one grouped warning as `x14 <first line>  (first 09:12, last 11:40)`. */
+export function formatWarningGroup(g: WarningGroup): string {
+  const firstLine = formatRecord(redactRecord(g.sample)).split(/\r?\n/, 1)[0];
+  return `x${g.count} ${firstLine}  (first ${formatGroupTime(g.first_at)}, last ${formatGroupTime(g.last_at)})`;
+}
+
+function printGroups(io: CliIO, groups: WarningGroup[], json: boolean): void {
+  for (const g of groups) {
+    io.stdout.write((json ? JSON.stringify(g) : formatWarningGroup(g)) + "\n");
+  }
+}
+
 /** Asks one minion for its log lines over log.tail. */
 export async function tailRemote(peer: FleetCaller, a: LogsArgs, io: CliIO): Promise<number> {
   const payload: Record<string, unknown> = { level: a.level };
   if (a.since !== undefined) payload.since = a.since;
   if (a.limit !== undefined) payload.limit = a.limit;
+  if (a.grouped) payload.grouped = true;
   let res: { reply?: { payload?: unknown } };
   try {
     res = await peer.call(LOG_TAIL_METHOD, { kind: LOG_TAIL_KIND, to: a.on, payload, timeout_ms: LOG_TAIL_TIMEOUT_MS });
@@ -158,12 +182,17 @@ export async function tailRemote(peer: FleetCaller, a: LogsArgs, io: CliIO): Pro
     io.stderr.write(`trellis logs: ${a.on}: ${body.error.code ?? "E_INTERNAL"}: ${body.error.message ?? ""}\n`);
     return EXIT_ERROR;
   }
-  const recs: LogRecord[] = [];
-  for (const l of Array.isArray(body.lines) ? body.lines : []) {
-    const r = typeof l === "string" ? parseLogLine(l) : parseLogLine(JSON.stringify(l));
-    if (r) recs.push(r);
+  if (a.grouped) {
+    const groups = Array.isArray(body.groups) ? (body.groups as WarningGroup[]) : [];
+    printGroups(io, groups, a.json);
+  } else {
+    const recs: LogRecord[] = [];
+    for (const l of Array.isArray(body.lines) ? body.lines : []) {
+      const r = typeof l === "string" ? parseLogLine(l) : parseLogLine(JSON.stringify(l));
+      if (r) recs.push(r);
+    }
+    print(io, recs, a.json);
   }
-  print(io, recs, a.json);
   if (body.truncated) io.stderr.write(`trellis logs: ${a.on}: older lines omitted (use --since or --limit)\n`);
   return EXIT_OK;
 }
@@ -180,6 +209,12 @@ export function tailLocal(a: LogsArgs, io: CliIO, deps: LogsDeps = {}): number {
     return EXIT_ERROR;
   }
   recs = filterRecords(recs, { level: a.level, sinceMs: a.since === undefined ? undefined : parseSince(a.since, now) });
+  if (a.grouped) {
+    let groups = groupWarnings(recs);
+    if (a.limit !== undefined && groups.length > a.limit) groups = groups.slice(0, a.limit);
+    printGroups(io, groups, a.json);
+    return EXIT_OK;
+  }
   if (a.limit !== undefined && recs.length > a.limit) recs = recs.slice(recs.length - a.limit);
   print(io, recs, a.json);
   return EXIT_OK;
