@@ -1,0 +1,85 @@
+10:45:56 == e2e-effibit01 Part A start 2026-12-10
+10:46:00 [A1] FAIL Health: expected version, add-on tab attached :: version 1.1.0, God's Eye View tab attached: False
+10:46:16 [A5] FAIL Overlord sees effibit01's attached tab live :: overlord lists no effibit01 add-on tab (HTTP 200)
+10:48:18 [A3] FAIL Canvas keeps one size with both pages open (2 min) :: 0 reads, sizes seen [], frames 0->0, overlord pictures asked {'ok': 0, 'err': 0}
+10:51:23 [A2] PASS Pages stay put, no reload, light polling (3 min) :: reloads {'m': 0, 'o': 0}, requests/s {'m': 1.6, 'o': 1.58}, 'slow' notes 0
+10:52:14 [A4] FAIL effibit01 canvas comes back after being hidden :: picture back after 15.7 s (live=False)
+10:52:34 [A6] PASS One question, one answer (page + history) :: answer on screen 1x, 'pong' in history once: True
+10:52:34 [A7] PASS Thinking shows while the agent answers :: 'Thinking' seen while waiting: True
+10:52:49 [A6b] PASS 4 more questions, each answered once (API) :: 4 more questions over the page API: all single answers
+10:52:57 [A8] FAIL Agent knows the attached tab is open :: HTTP 200 answer (6 s): Minion1: No browser panes are open on this machine right now (pane_list returned "no open panes"). I can't see desktop apps from here — shell/process inspection is blocked on this node, so I can't ver
+10:53:11 [A12] PASS Agent opens example.com (one pane, no loop error) :: new panes [('Example Domain', 'browser_ext')]; answer: Minion1: Opened https://example.com in a new pane (x-128652283-b85548) — page loaded, title "Example Domain". Nothing needed from you.
+
+Note: no actio
+10:53:19 [A13] PASS Owner Open app (example.com) :: open-app HTTP 200 {"pane_id": "p-01M9EXX19060PNRHWWR2J7W1X2", "url": "https://example.com/", "title": "example.com", "node_id": "n_zdccf6cctgfax3lto5fz4dih5q", "source"; new panes 1
+10:53:31 [A10] FAIL Run learned skill 'Turn on live flight' :: HTTP 200 after 10 s: Minion1: Couldn't run the skill — the God's Eye View app at 127.0.0.1:42003 refused to connect (ERR_CONNECTION_REFUSED), so the server isn't running and there's no GEV tab to toggle. I opened a pane t
+10:53:33 [A11] FAIL Skill whose button is gone ends with a plain error :: God's Eye View tab not attached
+10:53:47 [A9] PASS 'stop' ends a long turn :: long turn ended 4 s after 'stop': True, page working=None
+10:55:18 [A15] FAIL Exploring asks once :: 0 approval(s): []
+10:55:22 [A19] PASS Exploring stays read-only :: refusals/downloads in log: none
+10:55:30 [A20] FAIL Approval time-out is shown :: explore approval waits for the owner by design (R80): elete. Password fields are never recorded or typed. Stop any time. I will wait 15 minutes.
+10:55:34 [A21] PASS JEV records watched turns :: fast.json {"mode":"shadow","readings":"off","provider":"typesafe","daily_cap_usd":0.5} fast-shadow.json {"version":"jev-latest","since":"2026-12-04T10:36:07.100Z","cases":2,"agrees":2,"skills":{"Turn on live flight":{"cases":8,"agrees":0},"Look around":{"cases":4,"agrees":0},"Find military installat
+10:59:40 [A22] FAIL Restart recovery :: restart HTTP 200; not back with the tab attached after 244 s
+10:59:41 [A23] PASS Aux log clean for the whole run :: 0 error lines, 0 'read EPIPE' lines
+10:59:41 E2E_EFF_END PASS 10 FAIL 10 SKIP 0  report /home/ngom/fleet-workspaces/trellis-harness/trellis/docs/e2e-effibit01/2026-12-10/report.md
+11:05:41 == e2e-effibit01 Part A start 2026-12-10
+11:05:45 [A1] PASS Health: expected version, add-on tab attached :: version 1.1.0, God's Eye View tab attached: True
+11:06:10 [A5] PASS Overlord sees effibit01's attached tab live :: overlord lists the tab; picture updated 2026-12-10T03:06:00.701Z -> 2026-12-10T03:06:08.727Z
+11:08:14 [A3] PASS Canvas keeps one size with both pages open (2 min) :: 190 reads, sizes seen [(1005.1428833007812, 809)], frames 189->418, overlord pictures asked {'ok': 51, 'err': 0}
+11:11:19 [A2] FAIL Pages stay put, no reload, light polling (3 min) :: reloads {'m': 0, 'o': 0}, requests/s {'m': 1.61, 'o': 1.59}, 'slow' notes 1
+11:11:57 [A4] PASS effibit01 canvas comes back after being hidden :: picture back after 1.4 s (live=True)
+11:12:16 [A6] PASS One question, one answer (page + history) :: answer on screen 1x, 'Minion1: pong' in history once: True
+11:12:16 [A7] PASS Thinking shows while the agent answers :: 'Thinking' seen while waiting: True
+11:12:28 [A6b] PASS 4 more questions, each answered once (API) :: 4 more questions over the page API: all single answers
+11:12:36 [A8] PASS Agent knows the attached tab is open :: HTTP 200 answer (5 s): Effibit01JV: Minion1: Right now one browser pane is open: the God's Eye View app (127.0.0.1:42003), which you opened. I can't see desktop apps from this node — shell/process inspection is blocked, so 
+11:12:49 [A12] PASS Agent opens example.com (one pane, no loop error) :: new panes [('Example Domain', 'browser_ext')]; answer: Effibit01JV: Minion1: Opened https://example.com in a new pane (x-128652307-b85548) — loaded, title "Example Domain". Nothing needed from you.
+
+Note: 
+11:12:58 [A13] PASS Owner Open app (example.com) :: open-app HTTP 200 {"pane_id": "p-01M9EZ10JP6693710JFYAF57S5", "url": "https://example.com/", "title": "example.com", "node_id": "n_zdccf6cctgfax3lto5fz4dih5q", "source"; new panes 1
+11:13:43 [A10] PASS Run learned skill 'Turn on live flight' :: HTTP 200 after 42 s: Effibit01JV: Minion1: Live Flights is now ON on the God's Eye View tab — verified by the URL flights flag `l=f` and the "Turn off Live Flights" control. Note: the toggle reads "Live Flights: UNAVAILAB
+11:13:48 [A11] PASS Skill whose button is gone ends with a plain error :: run again with Live Flights already ON: HTTP 200 in 2 s: {"skill": "learned-god-s-eye-view-turn-on-live-flights", "title": "God's Eye View: Turn on Live Flights", "status": "needs_agent", "steps": [{"index": 0, "kind": "click", "ok": true, "via": "role+name"}, {"index": 1, "kind": "click", "ok": false, "vi
+11:14:02 [A9] PASS 'stop' ends a long turn :: long turn ended 3 s after 'stop': True, page working=None
+11:14:11 [A15] PASS Exploring asks once :: 1 approval(s): ["I need your approval to do this: Explore God's Eye View on EffiBit01 by itself for up to 8 minutes. It only looks around"]
+11:15:01 [A14] PASS Owner's Open app works while exploring :: open-app HTTP 200 {"pane_id": "p-01M9EZ4Q6K4W5GF4D4JAEZM2EA", "url": "https://example.com/", "title": "example.com", "node_id": "n_zdccf6cctgfax3lto5fz4dih5q", "source"; new panes 1
+11:15:11 [A16] FAIL Exploring covers the features (10+ skills) :: 0 new skills: []
+11:15:11 [A18] SKIP Skills filed under the app's name :: titles: []
+11:15:11 [A17] PASS Exploring end shows without reload :: turn ended: True; learn status: {"learning": false, "sessions": []}
+11:15:15 [A19] PASS Exploring stays read-only :: refusals/downloads in log: none
+11:15:24 [A20] FAIL Approval time-out is shown :: explore approval waits for the owner by design (R80): elete. Password fields are never recorded or typed. Stop any time. I will wait 15 minutes.
+11:15:27 [A21] PASS JEV records watched turns :: fast.json {"mode":"shadow","readings":"off","provider":"typesafe","daily_cap_usd":0.5} fast-shadow.json {"version":"jev-1.14.0","since":"2026-12-10T03:13:41.969Z","cases":2,"agrees":2,"skills":{"Find military installations":{"cases":1,"agrees":0}},"exact":{"cases":15,"agrees":0}} fast_today.json {"d
+11:19:35 [A22] FAIL Restart recovery :: restart HTTP 200; not back with the tab attached after 245 s
+11:19:36 [A23] PASS Aux log clean for the whole run :: 0 error lines, 0 'read EPIPE' lines
+11:19:36 E2E_EFF_END PASS 19 FAIL 4 SKIP 1  report /home/ngom/fleet-workspaces/trellis-harness/trellis/docs/e2e-effibit01/2026-12-10/report.md
+11:25:05 == e2e-effibit01 Part A start 2026-12-10
+11:25:11 [A1] FAIL Health: expected version, add-on tab attached :: version 1.1.0, God's Eye View tab attached: False
+11:25:27 [A5] FAIL Overlord sees effibit01's attached tab live :: overlord lists no effibit01 add-on tab (HTTP 200)
+11:29:39 == e2e-effibit01 Part A start 2026-12-10
+11:29:46 [A1] PASS Health: expected version, add-on tab attached :: version 1.1.0, God's Eye View tab attached: True
+11:30:11 [A5] PASS Overlord sees effibit01's attached tab live :: overlord lists the tab; picture updated 2026-12-10T03:30:00.182Z -> 2026-12-10T03:30:09.298Z
+11:32:16 [A3] PASS Canvas keeps one size with both pages open (2 min) :: 170 reads, sizes seen [(1252, 850)], frames 70->291, overlord pictures asked {'ok': 54, 'err': 0}
+11:35:24 [A2] PASS Pages stay put, no reload, light polling (3 min) :: reloads {'m': 0, 'o': 0}, requests/s {'m': 1.61, 'o': 1.62}, 'slow' notes 0
+11:36:02 [A4] PASS effibit01 canvas comes back after being hidden :: picture back after 0.9 s (live=True)
+11:36:26 [A6] PASS One question, one answer (page + history) :: answer on screen 1x, 'Minion1: pong' in history once: True
+11:36:26 [A7] PASS Thinking shows while the agent answers :: 'Thinking' seen while waiting: True
+11:36:46 [A6b] PASS 4 more questions, each answered once (API) :: 4 more questions over the page API: all single answers
+11:36:56 [A8] PASS Agent knows the attached tab is open :: HTTP 200 answer (7 s): Effibit01JV: Minion1: One browser pane is open: the God's Eye View app (127.0.0.1:42003), which you opened. I can't see desktop apps from this node — shell/process inspection is blocked, so I can't ve
+11:37:09 [A12] PASS Agent opens example.com (one pane, no loop error) :: new panes [('Example Domain', 'browser_ext')]; answer: Effibit01JV: Minion1: Opened https://example.com in a new pane (x-128652321-b85548) — loaded, title "Example Domain". Nothing needed from you.
+
+Note: 
+11:37:20 [A13] PASS Owner Open app (example.com) :: open-app HTTP 200 {"pane_id": "p-01M9F0DK22BZJ4878Z069AGK27", "url": "https://example.com/", "title": "example.com", "node_id": "n_zdccf6cctgfax3lto5fz4dih5q", "source"; new panes 1
+11:37:52 [A10] PASS Run learned skill 'Turn on live flight' :: HTTP 200 after 29 s: Effibit01JV: Minion1: Live Flights is now ON on the God's Eye View tab — verified by the URL flights flag `l=f`, the "Turn off Live Flights" control, and the live count showing 6,790 flights. OpenSky 
+11:37:58 [A11] PASS Skill whose button is gone ends with a plain error :: run again with Live Flights already ON: HTTP 200 in 3 s: {"skill": "learned-god-s-eye-view-turn-on-live-flights", "title": "God's Eye View: Turn on Live Flights", "status": "done", "steps": [{"index": 0, "kind": "click", "ok": true, "via": "role+name"}, {"index": 1, "kind": "click", "ok": true, "via": "", 
+11:38:12 [A9] PASS 'stop' ends a long turn :: long turn ended 2 s after 'stop': True, page working=None
+11:38:20 [A15] PASS Exploring asks once :: 1 approval(s): ["I need your approval to do this: Explore God's Eye View on EffiBit01 by itself for up to 8 minutes. It only looks around"]
+11:39:12 [A14] PASS Owner's Open app works while exploring :: open-app HTTP 200 {"pane_id": "p-01M9F0GZKXECZNT5X5F52522KA", "url": "https://example.com/", "title": "example.com", "node_id": "n_zdccf6cctgfax3lto5fz4dih5q", "source"; new panes 1
+11:46:22 [A16] PASS Exploring covers the features (10+ skills) :: 11 new skills: ["God's Eye View: Aircraft in area", "God's Eye View: Enter the COCKPIT first-person view of a tracked contact", "God's Eye View: Find aircraft", "God's Eye View: Get bhote koshi flood", "God's Eye View: Get cyclones", "God's Eye View: Get earthquakes", "God's Eye View: Get recent launches", "God's Eye View: Inspect a tracked contact in the INSPECTOR tab", "God's Eye View: Next satellite pass", "God's Eye View: Open the CONTACTS panel for nearby aircraft", "God's Eye View: Satellites overhead"]
+11:46:22 [A18] PASS Skills filed under the app's name :: titles: ["God's Eye View: Aircraft in area", "God's Eye View: Enter the COCKPIT first-person view of a tracked contact", "God's Eye View: Find aircraft", "God's Eye View: Get bhote koshi flood", "God's Eye View: Get cyclones"]
+11:46:22 [A17] PASS Exploring end shows without reload :: turn ended: True; learn status: {"learning": false, "sessions": []}
+11:46:29 [A19] PASS Exploring stays read-only :: refusals/downloads in log: none
+11:46:40 [A20] FAIL Approval time-out is shown :: explore approval waits for the owner by design (R80): elete. Password fields are never recorded or typed. Stop any time. I will wait 15 minutes.
+11:46:46 [A21] PASS JEV records watched turns :: fast.json {"mode":"shadow","readings":"off","provider":"typesafe","daily_cap_usd":0.5} fast-shadow.json {"version":"jev-1.14.0","since":"2026-12-10T03:37:51.231Z","cases":1,"agrees":1,"skills":{"Find military installations":{"cases":1,"agrees":0}},"exact":{"cases":16,"agrees":0}} fast_today.json {"d
+11:46:47 clean-up (before the restart check): 4 test pane(s), closed 4, still open 0
+11:47:26 [A22] PASS Restart recovery :: back with tab after 36 s; answer: Effibit01JV: Minion1: ready
+11:47:28 [A23] PASS Aux log clean for the whole run :: 0 error lines, 0 'read EPIPE' lines
+11:47:28 E2E_EFF_END PASS 23 FAIL 1 SKIP 0  report /home/ngom/fleet-workspaces/trellis-harness/trellis/docs/e2e-effibit01/2026-12-10/report.md
+11:47:28 clean-up (end of run): 0 test pane(s), closed 0, still open 0
