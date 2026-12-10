@@ -10,6 +10,7 @@ import platform
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -50,6 +51,8 @@ def build_stub_release(
     leak_line: str | None = None,
     home_tracker: Path | None = None,
     omit_aux_agent: str | None = None,
+    aux_log_line: str | None = None,
+    log_base_path: bool = False,
 ):
     os_name, arch = host_os_arch()
     exe_suffix = ".exe" if os_name == "windows" else ""
@@ -73,6 +76,7 @@ FAIL_ON_COUNT = {fail_on_count!r}
 LEAK_LINE = {leak_line!r}
 HOME_TRACKER = {str(home_tracker) if home_tracker else None!r}
 OMIT_AUX_AGENT = {omit_aux_agent!r}
+REQUIRE_AUX_LOG = {bool(aux_log_line or log_base_path)!r}
 
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
 
@@ -102,6 +106,9 @@ if cmd == "doctor":
     if FAIL_ON_COUNT is not None and count == FAIL_ON_COUNT:
         print(json.dumps({{"ok": False, "checks": [{{"name": "stub", "ok": False, "detail": "forced failure"}}]}}), flush=True)
         sys.exit(1)
+    if REQUIRE_AUX_LOG and not (Path(os.environ.get("TRELLIS_AUX_STATE", "")) / "aux_logged").exists():
+        print(json.dumps({{"ok": False, "checks": [{{"name": "aux-log", "ok": False, "detail": "waiting for aux log"}}]}}), flush=True)
+        sys.exit(1)
     report = {{"ok": True, "checks": []}}
     if OMIT_AUX_AGENT is not None:
         report["aux"] = {{
@@ -116,10 +123,23 @@ sys.exit(0)
     trellisd_path.write_bytes(make_py_stub(trellisd_body))
     trellisd_path.chmod(0o755)
 
-    node_body = """
+    node_body = f"""
+import os
 import signal
 import sys
 import threading
+from pathlib import Path
+
+LOG_BASE_PATH = {log_base_path!r}
+AUX_LOG_LINE = {aux_log_line!r}
+
+if LOG_BASE_PATH:
+    base_dir = Path(os.environ["HOME"]).parent
+    print(f"aux_base={{base_dir}}/runtime/logs/aux.log", flush=True)
+if AUX_LOG_LINE:
+    print(AUX_LOG_LINE, flush=True)
+if LOG_BASE_PATH or AUX_LOG_LINE:
+    Path(os.environ["TRELLIS_AUX_STATE"], "aux_logged").write_text("1", encoding="utf-8")
 
 stop_ev = threading.Event()
 signal.signal(signal.SIGTERM, lambda *_: stop_ev.set())
@@ -143,13 +163,21 @@ sys.exit(0)
         tf.addfile(main_info, io.BytesIO(main_ts_bytes))
 
 
-def run_live_check(release_dir: Path, tmpdir: Path, *extra_args, home_override: Path | None = None):
+def run_live_check(
+    release_dir: Path,
+    tmpdir: Path,
+    *extra_args,
+    home_override: Path | None = None,
+    path_prefix: Path | None = None,
+):
     env = os.environ.copy()
     env["TMPDIR"] = str(tmpdir)
     env["TEMP"] = str(tmpdir)
     env["TMP"] = str(tmpdir)
     if home_override is not None:
         env["HOME"] = str(home_override)
+    if path_prefix is not None:
+        env["PATH"] = str(path_prefix) + os.pathsep + env.get("PATH", "")
     cmd = [
         sys.executable,
         "-I",
@@ -283,6 +311,200 @@ class LiveCheckTests(unittest.TestCase):
 
         for m in re.finditer(r"if\b[^\n]*ALLOW_DIRTY[^\n]*\n(.*?)\bfi\b", text, re.DOTALL):
             self.assertNotIn("live_check.py", m.group(1), "live_check.py must not be gated on ALLOW_DIRTY")
+
+    def _make_tailscale_stub_bin(self, *, status_payload: dict | None = None, exit_code: int = 0) -> Path:
+        stub_bin = self.tmp / "stub_bin"
+        stub_bin.mkdir(parents=True, exist_ok=True)
+        if status_payload is not None:
+            body = (
+                "import json, sys\n"
+                f"PAYLOAD = {status_payload!r}\n"
+                "if sys.argv[1:3] == ['status', '--json']:\n"
+                "    print(json.dumps(PAYLOAD), flush=True)\n"
+                "    sys.exit(0)\n"
+                "sys.exit(1)\n"
+            )
+        else:
+            body = f"import sys\nsys.exit({exit_code})\n"
+        ts_path = stub_bin / "tailscale"
+        ts_path.write_bytes(make_py_stub(body))
+        ts_path.chmod(0o755)
+        return stub_bin
+
+    def test_temp_base_outside_home_when_tmpdir_under_home_and_base_path_in_log_passes(self):
+        fake_home = self.tmp / "FakeOwnerHomeXYZ"
+        tmpdir_under_home = fake_home / "tmp"
+        tmpdir_under_home.mkdir(parents=True)
+        denylist = self.tmp / "denylist_a1.txt"
+        denylist.write_text("FakeOwnerHomeXYZ\n", encoding="utf-8")
+
+        build_stub_release(
+            self.release_dir,
+            self.tracker,
+            home_tracker=self.home_tracker,
+            log_base_path=True,
+        )
+        res = run_live_check(
+            self.release_dir,
+            tmpdir_under_home,
+            "--denylist",
+            denylist,
+            "--timeout",
+            "10",
+            "--poll-interval",
+            "0.05",
+            home_override=fake_home,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        home_records = [
+            json.loads(line)
+            for line in self.home_tracker.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertEqual(len(home_records), 3, f"expected 3 serve HOME records, got {home_records}")
+        for rec in home_records:
+            seen_home = Path(rec["home"])
+            self.assertFalse(
+                seen_home.is_relative_to(fake_home),
+                f"expected temp HOME outside $HOME ({fake_home}), got {seen_home}",
+            )
+            self.assertFalse(
+                seen_home.parent.exists(),
+                f"expected temp base to be cleaned up, still exists: {seen_home.parent}",
+            )
+
+    def test_temp_base_path_masked_in_log_when_tmpdir_outside_home_passes(self):
+        custom_tmpdir = self.tmp / "CustomTempBaseXYZ"
+        custom_tmpdir.mkdir()
+        denylist = self.tmp / "denylist_a2.txt"
+        denylist.write_text("CustomTempBaseXYZ\n", encoding="utf-8")
+
+        build_stub_release(self.release_dir, self.tracker, log_base_path=True)
+        res = run_live_check(
+            self.release_dir,
+            custom_tmpdir,
+            "--denylist",
+            denylist,
+            "--timeout",
+            "10",
+            "--poll-interval",
+            "0.05",
+            home_override=self.host_home,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(
+            list(custom_tmpdir.glob("trellis-live-*")),
+            [],
+            f"leftover trellis-live-* temp dirs in {custom_tmpdir}",
+        )
+
+    def test_host_tailnet_and_hostname_in_temp_log_passes(self):
+        stub_bin = self._make_tailscale_stub_bin(
+            status_payload={"Self": {"DNSName": "stub-box.tail99887.ts.net.", "HostName": "StubBoxAlias"}}
+        )
+        hostname = socket.gethostname()
+        denylist = self.tmp / "denylist_b1.txt"
+        denylist.write_text(f"{hostname}\nStubBoxAlias\n", encoding="utf-8")
+
+        build_stub_release(
+            self.release_dir,
+            self.tracker,
+            aux_log_line=f"host={hostname} tailnet=stub-box.tail99887.ts.net alias=stubboxalias",
+        )
+        res = run_live_check(
+            self.release_dir,
+            self.isolated_tmpdir,
+            "--denylist",
+            denylist,
+            "--timeout",
+            "10",
+            "--poll-interval",
+            "0.05",
+            home_override=self.host_home,
+            path_prefix=stub_bin,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assert_no_live_tempdirs()
+
+    def test_absent_or_failing_tailscale_does_not_break_hostname_masking(self):
+        stub_bin = self._make_tailscale_stub_bin(exit_code=1)
+        hostname = socket.gethostname()
+        denylist = self.tmp / "denylist_b2.txt"
+        denylist.write_text(f"{hostname}\n", encoding="utf-8")
+
+        build_stub_release(
+            self.release_dir,
+            self.tracker,
+            aux_log_line=f"host={hostname}",
+        )
+        res = run_live_check(
+            self.release_dir,
+            self.isolated_tmpdir,
+            "--denylist",
+            denylist,
+            "--timeout",
+            "10",
+            "--poll-interval",
+            "0.05",
+            home_override=self.host_home,
+            path_prefix=stub_bin,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assert_no_live_tempdirs()
+
+    def test_non_temp_home_path_and_denylist_still_fail_with_host_masking(self):
+        stub_bin = self._make_tailscale_stub_bin(
+            status_payload={"Self": {"DNSName": "stub-box.tail99887.ts.net.", "HostName": "StubBoxAlias"}}
+        )
+        fake_home = self.tmp / "FakeMaskTestHome"
+        tmpdir_under_home = fake_home / "tmp"
+        tmpdir_under_home.mkdir(parents=True)
+
+        release_home_leak = self.tmp / "release_home_leak"
+        build_stub_release(
+            release_home_leak,
+            self.tmp / "tracker_home_leak.txt",
+            aux_log_line="leaked path /home/someoneelse/secrets.txt",
+        )
+        res_home = run_live_check(
+            release_home_leak,
+            tmpdir_under_home,
+            "--denylist",
+            self.clean_denylist,
+            "--timeout",
+            "10",
+            "--poll-interval",
+            "0.05",
+            home_override=fake_home,
+            path_prefix=stub_bin,
+        )
+        self.assertEqual(res_home.returncode, 1, res_home.stdout + res_home.stderr)
+        self.assertIn("home_path", res_home.stdout + res_home.stderr)
+
+        owner_term = "OtherOwnerSecretXYZ"
+        denylist = self.tmp / "denylist_c.txt"
+        denylist.write_text(f"{owner_term}\n", encoding="utf-8")
+        release_owner_leak = self.tmp / "release_owner_leak"
+        build_stub_release(
+            release_owner_leak,
+            self.tmp / "tracker_owner_leak.txt",
+            aux_log_line=f"leaked owner {owner_term}",
+        )
+        res_owner = run_live_check(
+            release_owner_leak,
+            tmpdir_under_home,
+            "--denylist",
+            denylist,
+            "--timeout",
+            "10",
+            "--poll-interval",
+            "0.05",
+            home_override=fake_home,
+            path_prefix=stub_bin,
+        )
+        self.assertEqual(res_owner.returncode, 1, res_owner.stdout + res_owner.stderr)
+        self.assertIn("owner_denylist", res_owner.stdout + res_owner.stderr)
+        self.assertNotIn(owner_term, res_owner.stdout + res_owner.stderr)
 
 
 class ReleaseShLiveCheckGateTests(unittest.TestCase):

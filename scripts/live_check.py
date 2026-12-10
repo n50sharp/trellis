@@ -5,10 +5,11 @@ live_check.py -- V2 release live check on an empty machine (research/v1.1-memory
 Reuses the live_check, free_port, minimal-env, and 0/1/3 profile matrix pattern from VAOS:
   - /home/ngom/mission-control/scripts/export_release.py (live_check, free_port)
 
-Unpacks a staged dist/<version> bundle (core binary, policy, aux-<os>-<arch>.tar) into an isolated temp root with an
-empty HOME and state directory, boots trellisd serve and aux-node on free ports/sockets with 0, 1, and 3 agent
-profiles, waits up to 60 s for `trellisd doctor --json` to report ok, stops both processes, scans the temp state and
-logs with scripts/scan_release.py (failing on any generic leak or owner denylist hit), and always removes the temp dir.
+Unpacks a staged dist/<version> bundle (core binary, policy, aux-<os>-<arch>.tar) into an isolated temp root outside
+$HOME with an empty HOME and state directory, boots trellisd serve and aux-node on free ports/sockets with 0, 1, and 3
+agent profiles, waits up to 60 s for `trellisd doctor --json` to report ok, stops both processes, masks host/temp-base
+values in a scratch copy of the temp state and logs, scans that scratch copy with scripts/scan_release.py (failing on
+any generic leak or owner denylist hit), and always removes the temp dirs.
 
 Usage:
     python3 -I scripts/live_check.py <release_dir> [--denylist FILE] [--timeout SECONDS] [--poll-interval SECONDS]
@@ -23,6 +24,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
@@ -34,6 +36,7 @@ from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 SCAN_RELEASE = SCRIPTS_DIR / "scan_release.py"
+MASK_TOKEN = "<LIVE_CHECK_HOST>"
 
 PROFILE_CASES = [
     ("0 profiles", []),
@@ -188,17 +191,140 @@ def check_doctor_once(doctor_cmd, env, profiles):
     return True, "ok"
 
 
-def scan_temp_runtime(runtime_dir, denylist_path, label):
+def _is_under_dir(candidate, parent_dir):
+    """Return True when candidate equals or sits inside parent_dir."""
+    for norm in (os.path.abspath, os.path.realpath):
+        try:
+            if Path(norm(candidate)).is_relative_to(Path(norm(parent_dir))):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def temp_root_outside_home():
+    """Return a temp root outside $HOME; fall back to /tmp when TMPDIR is under $HOME."""
+    candidate = tempfile.gettempdir()
+    home_dir = os.environ.get("HOME", "").strip()
+    if home_dir and _is_under_dir(candidate, home_dir):
+        if os.path.isdir("/tmp") and not _is_under_dir("/tmp", home_dir):
+            return "/tmp"
+    return candidate
+
+
+def tailscale_host_values():
+    """Return Self.DNSName and Self.HostName from `tailscale status --json`, ignoring errors if absent."""
+    try:
+        res = subprocess.run(
+            ["tailscale", "status", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if res.returncode != 0 or not res.stdout:
+        return []
+    try:
+        data = json.loads(res.stdout)
+    except (ValueError, TypeError):
+        return []
+    self_info = data.get("Self") if isinstance(data, dict) else None
+    if not isinstance(self_info, dict):
+        return []
+    values = []
+    for key in ("DNSName", "HostName"):
+        raw = self_info.get(key)
+        if isinstance(raw, str):
+            val = raw.strip()
+            if val:
+                values.append(val)
+            stripped = val.rstrip(".")
+            if stripped and stripped != val:
+                values.append(stripped)
+    return values
+
+
+def collect_host_mask_values(temp_base=None):
+    """Collect (path_values, host_values) belonging to the check itself and the running host."""
+    path_values = []
+    if temp_base:
+        for val in (str(temp_base), os.path.abspath(temp_base), os.path.realpath(temp_base)):
+            cleaned = val.rstrip(os.sep) if len(val) > 1 else val
+            for item in (val, cleaned):
+                if item and item not in path_values:
+                    path_values.append(item)
+
+    host_values = []
+    candidates = []
+    try:
+        candidates.append(socket.gethostname())
+    except OSError:
+        pass
+    candidates.extend(tailscale_host_values())
+    for raw in candidates:
+        if isinstance(raw, str):
+            val = raw.strip()
+            if val and val not in host_values:
+                host_values.append(val)
+
+    path_values.sort(key=len, reverse=True)
+    host_values.sort(key=len, reverse=True)
+    return path_values, host_values
+
+
+def mask_tree(root_dir, path_values, host_values):
+    """Replace host and temp-base values with MASK_TOKEN in UTF-8 text files under root_dir."""
+    path_flags = re.IGNORECASE if os.name == "nt" else 0
+    path_rx = re.compile("|".join(re.escape(v) for v in path_values), path_flags) if path_values else None
+    host_rx = re.compile("|".join(re.escape(v) for v in host_values), re.IGNORECASE) if host_values else None
+    if path_rx is None and host_rx is None:
+        return
+
+    for dirpath, _dirnames, filenames in os.walk(root_dir):
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            try:
+                with open(full, "r", encoding="utf-8", errors="strict") as f:
+                    text = f.read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            masked = text
+            if path_rx is not None:
+                masked = path_rx.sub(lambda _: MASK_TOKEN, masked)
+            if host_rx is not None:
+                masked = host_rx.sub(lambda _: MASK_TOKEN, masked)
+            if masked != text:
+                try:
+                    with open(full, "w", encoding="utf-8") as f:
+                        f.write(masked)
+                except PermissionError:
+                    os.chmod(full, os.stat(full).st_mode | 0o200)
+                    with open(full, "w", encoding="utf-8") as f:
+                        f.write(masked)
+
+
+def scan_temp_runtime(runtime_dir, denylist_path, label, temp_base=None):
     if not SCAN_RELEASE.is_file():
         return f"{label}: missing leak scanner at {SCAN_RELEASE}"
-    cmd = [sys.executable, "-I", str(SCAN_RELEASE), runtime_dir]
-    if denylist_path is not None:
-        cmd.extend(["--denylist", denylist_path])
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode != 0:
-        out = (res.stdout or res.stderr or "").strip()
-        return f"{label}: temp state/logs failed leak scan:\n{out}"
-    return None
+    path_values, host_values = collect_host_mask_values(temp_base)
+    scratch_root = tempfile.mkdtemp(prefix="trellis-scan-", dir=temp_root_outside_home())
+    try:
+        scratch_runtime = os.path.join(scratch_root, "runtime")
+        shutil.copytree(runtime_dir, scratch_runtime, symlinks=True)
+        mask_tree(scratch_runtime, path_values, host_values)
+        cmd = [sys.executable, "-I", str(SCAN_RELEASE), scratch_runtime]
+        if denylist_path is not None:
+            cmd.extend(["--denylist", denylist_path])
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            out = (res.stdout or res.stderr or "").strip()
+            return f"{label}: temp state/logs failed leak scan:\n{out}"
+        return None
+    finally:
+        shutil.rmtree(scratch_root, ignore_errors=True)
 
 
 def run_case(release_dir, os_name, arch_name, label, profiles, denylist_path, timeout_s, poll_interval_s):
@@ -213,7 +339,7 @@ def run_case(release_dir, os_name, arch_name, label, profiles, denylist_path, ti
     if not os.path.isfile(src_aux_tar):
         return f"{label}: missing aux bundle {src_aux_tar}"
 
-    base = tempfile.mkdtemp(prefix="trellis-live-", dir=tempfile.gettempdir())
+    base = tempfile.mkdtemp(prefix="trellis-live-", dir=temp_root_outside_home())
     serve_proc = None
     aux_proc = None
     serve_log_f = None
@@ -389,7 +515,7 @@ def run_case(release_dir, os_name, arch_name, label, profiles, denylist_path, ti
         aux_log_f = None
         serve_log_f = None
 
-        scan_err = scan_temp_runtime(runtime_dir, denylist_path, label)
+        scan_err = scan_temp_runtime(runtime_dir, denylist_path, label, temp_base=base)
         if scan_err:
             return scan_err
 
