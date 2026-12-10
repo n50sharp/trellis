@@ -255,23 +255,24 @@ body {
   color: var(--danger-text);
 }
 
-/* R66: two grid areas only. LEFT span 8 (.operate-left, a nested grid: Main Canvas on top; Terminal + Assigned tasks
-   below) and RIGHT span 4 = #assist-panel, rows 1 / -1, full height down to the 24px page padding. Nothing else ever
-   enters the right column. minmax(0, 1fr) rows keep a tall bottom panel from opening a third row under the rail. */
+/* R66 + D21/R192: two grid areas only. LEFT column 1 (.operate-left, a nested grid: Main Canvas on top; Terminal +
+   Assigned tasks below) takes minmax(0, 1fr) so extra window width goes to the canvas; RIGHT column 2 = #assist-panel,
+   rows 1 / -1, fixed at var(--chat-w, 420px) down to the 24px page padding. Nothing else ever enters the right column.
+   minmax(0, 1fr) rows keep a tall bottom panel from opening a third row under the rail. */
 .operate-shell {
   position: relative;
   z-index: 1;
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) var(--chat-w, 420px);
   grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 24px;
   padding: 24px;
 }
 
 .operate-left {
-  grid-column: 1 / 9;
+  grid-column: 1;
   grid-row: 1 / -1;
   --row-main: 1;
   --row-bottom: 2;
@@ -326,7 +327,7 @@ body {
 }
 
 #assist-panel {
-  grid-column: 9 / 13;
+  grid-column: 2;
   grid-row: 1 / -1;
 }
 

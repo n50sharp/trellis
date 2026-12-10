@@ -705,23 +705,23 @@ test("R46/R66: minion-operate.css keeps the 16:9 canvas-view scroll (R37) and th
   assert.match(css, /\.operate-left\s*>\s*#canvas-main\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s);
 });
 
-test("D22/R66: html/body/shell keep a definite height chain; the shell is the 12-column grid with 24px gap and padding", () => {
+test("D22/R66/R192: html/body/shell keep a definite height chain; the shell is the 2-column grid (1fr + fixed chat) with 24px gap and padding", () => {
   const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
   assert.match(css, /html,\s*body\s*\{[^}]*height:\s*100%/s);
   assert.match(css, /body\s*\{[^}]*height:\s*100vh[^}]*display:\s*flex[^}]*flex-direction:\s*column/s);
   assert.match(css, /\.operate-shell\s*\{[^}]*flex:\s*1[^}]*min-height:\s*0/s);
-  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*repeat\(12,\s*minmax\(0,\s*1fr\)\)/s);
+  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+var\(--chat-w,\s*420px\)/s);
   assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s);
   assert.match(css, /\.operate-shell\s*\{[^}]*gap:\s*24px[^}]*padding:\s*24px/s);
   assert.match(css, /\.terminal-slot\s*>\s*\.term-root\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/s);
 });
 
-/** the R66 grid contract, read from the page itself: two areas only, the right one is Agent Chat from row 1 to the last */
-test("R66: grid areas - LEFT span 8 holds the nested grid, RIGHT span 4 is #assist-panel alone, rows 1 / -1", () => {
+/** the R66/R192 grid contract, read from the page itself: two areas only, the right one is Agent Chat from row 1 to the last */
+test("R66/R192: grid areas - LEFT column 1 holds the nested grid (1fr), RIGHT column 2 is #assist-panel alone (var(--chat-w, 420px)), rows 1 / -1", () => {
   const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
   const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
-  assert.match(css, /#assist-panel\s*\{[^}]*grid-column:\s*9\s*\/\s*13[^}]*grid-row:\s*1\s*\/\s*-1/s);
-  assert.match(css, /\.operate-left\s*\{[^}]*grid-column:\s*1\s*\/\s*9[^}]*grid-row:\s*1\s*\/\s*-1/s);
+  assert.match(css, /#assist-panel\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1\s*\/\s*-1/s);
+  assert.match(css, /\.operate-left\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*1\s*\/\s*-1/s);
   assert.match(css, /\.operate-left\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)[^}]*gap:\s*24px/s);
   // the shell has exactly two direct children: .operate-left and #assist-panel
   const main = html.slice(html.indexOf('<main id="operate-root"'), html.indexOf("</main>"));

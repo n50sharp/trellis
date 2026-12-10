@@ -1197,10 +1197,10 @@ test("operate.html has the Connect my browser menu item, the install steps and t
   assert.match(html, /Load unpacked/);
 });
 
-test("operate.css sizes Agent Chat column responsively (clamp 320-440px, R40) and hugs .canvas-view iframe at 16:9 with own scroll bar (R37)", () => {
+test("operate.css sizes Agent Chat column at fixed var(--chat-w, 420px) (R192) and hugs .canvas-view iframe at 16:9 with own scroll bar (R37)", () => {
   const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
-  // R66 replaced the clamp() column with a 12-column grid: Agent Chat is span 4 (see the R66 tests below)
-  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*repeat\(12,\s*minmax\(0,\s*1fr\)\)/s);
+  // R192 replaced the R66 12-column grid with a fixed chat column var(--chat-w, 420px) and minmax(0, 1fr) canvas
+  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+var\(--chat-w,\s*420px\)/s);
   assert.match(css, /\.canvas-view\s*\{[^}]*overflow:\s*auto/s);
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*width:\s*100%/s);
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9/s);
@@ -1989,13 +1989,13 @@ test("D34: an attached tab with no picture yet says it is waiting, not that the 
 
 const readStatic = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
-test("R66: grid areas - LEFT span 8 is the nested grid, RIGHT span 4 is #assist-panel alone and spans every row", () => {
+test("R66/R192: grid areas - LEFT column 1 is the nested grid (1fr), RIGHT column 2 is #assist-panel alone (var(--chat-w, 420px)) and spans every row", () => {
   const css = readStatic("./operate.css");
   const html = readStatic("./operate.html");
-  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*repeat\(12,\s*minmax\(0,\s*1fr\)\)[^}]*grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)[^}]*gap:\s*24px[^}]*padding:\s*24px/s);
-  assert.match(css, /\.operate-left\s*\{[^}]*grid-column:\s*1\s*\/\s*9[^}]*grid-row:\s*1\s*\/\s*-1/s);
+  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+var\(--chat-w,\s*420px\)[^}]*grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)[^}]*gap:\s*24px[^}]*padding:\s*24px/s);
+  assert.match(css, /\.operate-left\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*1\s*\/\s*-1/s);
   assert.match(css, /\.operate-left\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)[^}]*grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)[^}]*gap:\s*24px/s);
-  assert.match(css, /#assist-panel\s*\{[^}]*grid-column:\s*9\s*\/\s*13[^}]*grid-row:\s*1\s*\/\s*-1/s);
+  assert.match(css, /#assist-panel\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1\s*\/\s*-1/s);
   assert.match(css, /\.operate-left\s*>\s*#canvas-main\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s);
   assert.match(css, /\.operate-bottom\s*>\s*#terminal-panel\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s);
   assert.doesNotMatch(css, /canvas-second/, "R180 item 6: no second canvas rules");
