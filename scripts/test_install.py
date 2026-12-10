@@ -62,6 +62,31 @@ def join_arg(**over):
     return "t7." + base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
+def build_deb(stage, dest, version):
+    """A .deb named trellis_<version>_<arch>.deb holding the stub trellisd / trellis-boot; returns its file name."""
+    for rel, body in (("opt/trellis/bin/trellisd", STUB_TRELLISD), ("opt/trellis/bin/trellis-boot", STUB_BOOT),
+                      ("lib/systemd/system/trellis-boot.service", "[Unit]\nDescription=stub\n")):
+        p = stage / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body)
+        p.chmod(0o755)
+    (stage / "DEBIAN").mkdir(exist_ok=True)
+    (stage / "DEBIAN" / "control").write_text(
+        f"Package: trellis\nVersion: {version}\nArchitecture: {ARCH}\nMaintainer: t <t@localhost>\nDescription: stub\n")
+    name = f"trellis_{version}_{ARCH}.deb"
+    subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(stage), str(dest / name)],
+                   check=True, capture_output=True)
+    return name
+
+
+# An installed trellisd that answers `trellisd version` the way the real one does (core/cmd/trellisd/main.go).
+STUB_INSTALLED = """#!/bin/sh
+if [ "$1" = version ]; then echo "trellisd $TRELLIS_STUB_INSTALLED (abc1234) linux/amd64"; exit 0; fi
+echo "old trellisd $*" >> "$TRELLIS_STUB_LOG"
+exit 0
+"""
+
+
 def files_under(root):
     return sorted(str(p.relative_to(root)) for p in Path(root).rglob("*") if p.is_file())
 
@@ -73,19 +98,7 @@ class InstallShTest(unittest.TestCase):
         cls.tmp = Path(tempfile.mkdtemp(prefix="t080-"))
         cls.get = cls.tmp / "get"
         cls.get.mkdir()
-        stage = cls.tmp / "stage"
-        for rel, body in (("opt/trellis/bin/trellisd", STUB_TRELLISD), ("opt/trellis/bin/trellis-boot", STUB_BOOT),
-                          ("lib/systemd/system/trellis-boot.service", "[Unit]\nDescription=stub\n")):
-            p = stage / rel
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(body)
-            p.chmod(0o755)
-        (stage / "DEBIAN").mkdir()
-        (stage / "DEBIAN" / "control").write_text(
-            f"Package: trellis\nVersion: 0.7.0\nArchitecture: {ARCH}\nMaintainer: t <t@localhost>\nDescription: stub\n")
-        cls.deb_name = f"trellis_0.7.0_{ARCH}.deb"
-        subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(stage), str(cls.get / cls.deb_name)],
-                       check=True, capture_output=True)
+        cls.deb_name = build_deb(cls.tmp / "stage", cls.get, "0.7.0")
         (cls.get / "SHA256SUMS").write_text(f"{sha256(cls.get / cls.deb_name)}  {cls.deb_name}\n")
         cls.sums_sha = sha256(cls.get / "SHA256SUMS")
         shutil.copy(INSTALL_SH, cls.get / "install.sh")
@@ -251,6 +264,52 @@ class InstallShTest(unittest.TestCase):
         r = run(sha256(INSTALL_SH))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("link up", r.stdout)
+
+    def versioned_get(self, version):
+        """A get dir whose SHA256SUMS lists trellis_<version>_<arch>.deb; returns (dir name, sums sha)."""
+        name = f"get-v{version}"
+        d = self.tmp / name
+        if not d.exists():
+            d.mkdir()
+            deb = build_deb(self.tmp / f"stage-v{version}", d, version)
+            (d / "SHA256SUMS").write_text(f"{sha256(d / deb)}  {deb}\n")
+        return name, sha256(d / "SHA256SUMS")
+
+    def install_over(self, installed, version, *extra):
+        name, sums = self.versioned_get(version)
+        old = self.root / "opt/trellis/bin/trellisd"
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_text(STUB_INSTALLED)
+        old.chmod(0o755)
+        os.environ["TRELLIS_STUB_INSTALLED"] = installed
+        try:
+            return self.run_sh(*extra, self.good_arg(get=name, sums_sha256=sums))
+        finally:
+            os.environ.pop("TRELLIS_STUB_INSTALLED", None)
+
+    def test_downgrade_refused_before_anything_changes(self):
+        """D11: 1.1.1 over an installed 1.1.2 stops with one plain line; nothing is installed or written."""
+        r = self.install_over("1.1.2", "1.1.1")
+        self.assertEqual(r.returncode, 9, r.stderr)
+        self.assertIn("Kheira 1.1.2 is installed; this is 1.1.1. Not installed (downgrade). "
+                      "Use --allow-downgrade to do it anyway.", r.stderr)
+        self.assertEqual(files_under(self.root), ["opt/trellis/bin/trellisd"])
+        self.assertEqual((self.root / "opt/trellis/bin/trellisd").read_text(), STUB_INSTALLED, "the installed binary is kept")
+        self.assertFalse(self.log.exists(), "no package command ran")
+
+    def test_allow_downgrade_installs_anyway(self):
+        r = self.install_over("1.1.2", "1.1.1", "--allow-downgrade")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("link up", r.stdout)
+        self.assertIn("downgrade", r.stdout)
+
+    def test_upgrade_and_same_version_install(self):
+        for installed, new in (("1.1.1", "1.1.2"), ("1.1.2", "1.1.2"), ("1.1.9", "1.1.10"), ("dev", "1.1.1")):
+            self.root = Path(tempfile.mkdtemp(prefix="root-", dir=self.tmp))
+            r = self.install_over(installed, new)
+            self.assertEqual(r.returncode, 0, (installed, new, r.stderr))
+        r = self.install_over("1.1.10", "1.1.9")
+        self.assertEqual(r.returncode, 9, "1.1.10 is newer than 1.1.9 (numbers, not text)")
 
     def test_deb_in_a_subdir_of_sums(self):
         d = self.tmp / "get-subdir"

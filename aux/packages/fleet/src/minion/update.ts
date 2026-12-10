@@ -1,5 +1,9 @@
 // Minion-side update: drain the intake, apply the signed targets via release.apply, report update_result
 // (spec 013 design decision 6; tasks.md Contracts update.offer, update_result, release.apply).
+// D11 (v1.1.1): the update also waits until the machine is idle (no chat turn, no mission step, no background job), at most
+// 30 minutes, then says plainly what still runs; an offer with now skips the wait. waitForIdle is shared with
+// aux-node/src/restart.ts. Design from Hermes hermes_cli/config_defaults.py restart_after_turn_timeout ("restart when idle":
+// live work is never cut on a timer), with a cap that gives up instead of forcing.
 import fs from "node:fs";
 import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
 
@@ -17,7 +21,43 @@ export interface Updater {
 }
 
 interface Target { name: string; kind: "core" | "aux"; ref: string; sig_ref: string; parts?: string[] }
-interface Offer { offer_id: string; version: string; targets: Target[]; drain_s?: number }
+interface Offer { offer_id: string; version: string; targets: Target[]; drain_s?: number; now?: boolean }
+
+/** D11: how long an update or a restart waits for the machine to go idle before it gives up and says why. */
+export const IDLE_CAP_MS = 30 * 60_000;
+
+/**
+ * Waits until busy() names nothing (returns []) or capMs passed (returns what still runs). A busy source that throws counts
+ * as busy: a restart must never cut work it could not see.
+ */
+export async function waitForIdle(
+  busy: () => string[],
+  o: { capMs?: number; pollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<string[]> {
+  const cap = o.capMs ?? IDLE_CAP_MS;
+  const pollMs = o.pollMs ?? 1000;
+  const now = o.now ?? Date.now;
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const t0 = now();
+  for (;;) {
+    let running: string[];
+    try {
+      running = busy();
+    } catch {
+      running = ["work this machine cannot name"];
+    }
+    if (running.length === 0) return [];
+    if (now() - t0 >= cap) return running;
+    await sleep(pollMs);
+  }
+}
+
+/** The plain line when the wait ran out: "not restarted: a chat turn is running; say restart now to do it anyway". */
+export function notIdleLine(what: "restarted" | "updated", running: string[]): string {
+  const list = running.length > 1 ? `${running.slice(0, -1).join(", ")} and ${running[running.length - 1]}` : (running[0] ?? "work");
+  const verb = what === "restarted" ? "restart" : "update";
+  return `not ${what}: ${list} ${running.length > 1 ? "are" : "is"} running; say ${verb} now to do it anyway`;
+}
 
 export function createUpdater(opts: {
   call: (method: string, params?: unknown) => Promise<unknown>;
@@ -29,6 +69,10 @@ export function createUpdater(opts: {
   /** poll step while draining (default 1000 ms) */
   pollMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** D11: what keeps this machine busy now (empty = idle); aux-node wire_tail_minion.ts passes the background gate's view. */
+  busy?: () => string[];
+  /** D11: the most an update waits for idle (default IDLE_CAP_MS, 30 min) */
+  idleCapMs?: number;
 }): Updater {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const pollMs = opts.pollMs ?? 1000;
@@ -41,6 +85,16 @@ export function createUpdater(opts: {
     try {
       await report(o, "draining");
       opts.intake.pause();
+      // D11: first wait until no chat turn, mission step or background job runs (never cut one); give up plainly at the cap,
+      // before any fleet task is cancelled. New fleet tasks stay paused meanwhile.
+      if (opts.busy && o.now !== true) {
+        const running = await waitForIdle(opts.busy, { capMs: opts.idleCapMs, pollMs, sleep, now: () => opts.now().getTime() });
+        if (running.length > 0) {
+          await report(o, "failed", { error: notIdleLine("updated", running), running });
+          opts.intake.resume();
+          return;
+        }
+      }
       const drainS = o.drain_s ?? opts.drainS;
       const t0 = opts.now().getTime();
       while (opts.intake.running() > 0 && opts.now().getTime() - t0 < drainS * 1000) await sleep(pollMs);

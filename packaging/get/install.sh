@@ -9,6 +9,7 @@
 #   sh install.sh --from <dir> <join-arg>    same, from an offline bundle dir (SHA256SUMS + .deb); same checks
 #   sh install.sh --uninstall [--purge]      remove the service, binaries, agent users/homes; --purge removes state
 #   sh install.sh --check                    exit 0 when no service, binary, user or state is left, else 1
+#   --allow-downgrade                        install even when the installed Kheira is newer (D11: refused by default)
 #   --isolation                              add the optional admin helper to a user install (one sudo step): agents get their own OS accounts
 #   --mode user|system                       user (default, R33): `systemd --user` unit, files under ~/.local/share/trellis and
 #                                            ~/.config/trellis, no root. system: the root install above. Not both at once: a user
@@ -31,6 +32,7 @@
 #   6  install failed (package, config, key files or `trellisd realm pin`)
 #   7  the core did not report the link up within 60 s
 #   8  quarantined: installed and running, waiting for `trellisd node approve <id>` on the overlord
+#   9  refused: the installed version is newer than this one (a downgrade); nothing changed
 #
 # Test-only hooks (never set them on a real install):
 #   TRELLIS_ROOT=<dir>     prefix for every installed path; also skips the root check
@@ -232,6 +234,36 @@ stage_aux() {
 	fi
 }
 
+# D11 (v1.1.1): never put an older Kheira over a newer one by accident (a re-run of an old install line).
+# Port of VAOS vaos_upgrade.py check_path / vkey: compare dot parts as numbers (1.1.10 > 1.1.9).
+# installed_version: what `trellisd version` prints ("trellisd 1.1.2 (commit) linux/amd64"); empty when none is installed.
+installed_version() {
+	[ -x "$BIN/trellisd" ] || return 0
+	"$BIN/trellisd" version 2>/dev/null | awk 'NR == 1 && $1 == "trellisd" { v = $2; sub(/^v/, "", v); print v }'
+}
+
+# ver_lt A B: true when A is older than B. A part counts by its leading digits, so 1.1.1~rc1 and 1.1.1-1 read as 1.1.1.
+ver_lt() {
+	awk -v a="$1" -v b="$2" 'function lead(s) { if (match(s, /^[0-9]+/)) return substr(s, 1, RLENGTH) + 0; return 0 }
+	BEGIN { na = split(a, x, "."); nb = split(b, y, "."); n = (na > nb) ? na : nb
+		for (i = 1; i <= n; i++) { p = lead(x[i]); q = lead(y[i]); if (p < q) exit 0; if (p > q) exit 1 }
+		exit 1 }'
+}
+
+# check_downgrade <new>: stop before anything is installed when the installed version is newer. A version that does not
+# start with a digit (a dev build, or none installed) is not compared.
+check_downgrade() {
+	old=$(installed_version) || old=
+	case "$old" in [0-9]*) ;; *) return 0 ;; esac
+	case "$1" in [0-9]*) ;; *) return 0 ;; esac
+	ver_lt "$1" "$old" || return 0
+	if [ "$ALLOW_DOWNGRADE" = 1 ]; then
+		say "installing $1 over $old (downgrade, --allow-downgrade)"
+		return 0
+	fi
+	die 9 "Kheira $old is installed; this is $1. Not installed (downgrade). Use --allow-downgrade to do it anyway."
+}
+
 install_main() {
 	[ -n "$JOIN_ARG" ] || die 2 "usage: sh install.sh [--from <dir>] <join-arg> | --uninstall [--purge]"
 	parse_join_arg "$JOIN_ARG"
@@ -256,6 +288,9 @@ install_main() {
 	got=$(sha256_of "$deb")
 	[ "$got" = "$want" ] || die 5 "$debs does not match SHA256SUMS (got $got); nothing installed"
 	say "checksums ok: SHA256SUMS and $debs"
+	new_ver=${debs##*/}
+	new_ver=${new_ver#trellis_}
+	check_downgrade "${new_ver%_"$ARCH".deb}"
 
 	# 3. Install the package (postinst enables the unit; it starts only once core.toml exists).
 	#    dpkg honours the caller's umask, and this script runs under 077 so secrets elsewhere stay private;
@@ -561,7 +596,7 @@ uninstall_main() {
 	return 0
 }
 
-MODE=install FROM= JOIN_ARG= PURGE=0 NO_SERVICE=0 IMODE=user IMODE_SET=0 ISOLATION=0
+MODE=install FROM= JOIN_ARG= PURGE=0 NO_SERVICE=0 IMODE=user IMODE_SET=0 ISOLATION=0 ALLOW_DOWNGRADE=0
 # The test-only TRELLIS_ROOT prefix predates user mode and means a rooted fake system tree: keep it on system mode unless --mode says otherwise.
 [ -z "$ROOT" ] || IMODE=system
 while [ $# -gt 0 ]; do
@@ -571,6 +606,7 @@ while [ $# -gt 0 ]; do
 	--purge) PURGE=1 ;;
 	--no-service) NO_SERVICE=1 ;;
 	--isolation) ISOLATION=1 ;;
+	--allow-downgrade) ALLOW_DOWNGRADE=1 ;;
 	--mode)
 		[ $# -ge 2 ] || die 2 "--mode needs user or system"
 		case "$2" in user | system) IMODE=$2 IMODE_SET=1 ;; *) die 2 "--mode must be user (default, no root) or system (isolation, needs root), not $2" ;; esac
@@ -583,7 +619,7 @@ while [ $# -gt 0 ]; do
 		[ -d "$FROM" ] || die 2 "--from $FROM is not a directory"
 		;;
 	-h | --help)
-		sed -n '2,45p' "$0"
+		sed -n '2,47p' "$0"
 		exit 0
 		;;
 	-*) die 2 "unknown option $1" ;;
