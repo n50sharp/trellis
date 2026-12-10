@@ -1,5 +1,7 @@
 // v1.1.0 C10 (docs/78-v110-design.md 1 M1, 6.5, 6.9 'C10'): Memory tab beside Learned skills on the Operation page
 // (overlord and minion). Strictly read-only: no action buttons; every row shows source, ref, and 'tell Kheira' hint.
+// v1.1.1 D5 (research/v1.1-memory-skills/05-v1.1.1-design.md D5, M7-M9): conflict pairs side-by-side (D2 conflict_with),
+// fact history 'since D Mon (before: ...)' (D1 supersedes), and sleep-pass change quotes + undo words (D3 from).
 // Reuse: hermes hermes_cli/journey.py _build_payload + agent/learning_graph_render.py (row fields: text, source, state);
 // Kheira learn.mjs (ensureCss, api, el, panel toggle, fitPanel, list pattern).
 
@@ -40,11 +42,18 @@ async function api(doFetch, url) {
   return data;
 }
 
+function stripItemPrefix(ref) {
+  return ref.startsWith("item:") ? ref.slice(5) : ref;
+}
+
 function hintFor(row) {
   if (typeof row?.hint === "string" && row.hint.trim()) return row.hint.trim();
   const ref = typeof row?.ref === "string" ? row.ref.trim() : "";
   if (ref.startsWith("item:")) {
     const id = ref.slice(5);
+    if (Array.isArray(row?.conflict_with) && row.conflict_with.length > 0) {
+      return `To change it, tell Kheira: keep ${id} / forget item ${id} / change item ${id} to ...`;
+    }
     return `To change it, tell Kheira: forget item ${id} / change item ${id} to ...`;
   }
   if (ref.startsWith("note:")) {
@@ -58,9 +67,134 @@ function hintFor(row) {
   }
   if (ref.startsWith("change:")) {
     const id = ref.slice(7);
+    if (typeof row?.undo === "string" && row.undo.trim()) {
+      return `To change it, tell Kheira: ${row.undo.trim()}`;
+    }
     return `To change it, tell Kheira: undo background change ${id}`;
   }
   return ref ? `To change it, tell Kheira: change or forget ${ref}` : "To change it, tell Kheira in chat.";
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatShortDate(raw) {
+  if (typeof raw !== "string") return "";
+  const s = raw.trim();
+  if (!s) return "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (m) {
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${day} ${MONTHS[month - 1]}`;
+    }
+  }
+  return s;
+}
+
+function truncateText(text, max = 140) {
+  const clean = String(text ?? "").replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}...` : clean;
+}
+
+/** D1: format 'since D Mon (before: ...)' from supersedes chain or explicit before/history fields. */
+function factHistoryText(row, itemByRef) {
+  const sinceStr = formatShortDate(row?.since);
+  const beforeParts = [];
+  if (typeof row?.before === "string" && row.before.trim()) {
+    beforeParts.push(row.before.trim());
+  } else if (Array.isArray(row?.history) && row.history.length > 0) {
+    for (const h of row.history) {
+      if (!h || typeof h !== "object" || h.ref === row.ref) continue;
+      const t = truncateText(h.text ?? h.ref ?? "");
+      if (!t) continue;
+      const d = formatShortDate(h.since ?? h.valid_from);
+      beforeParts.push(d ? `${t} (${d})` : t);
+    }
+  } else if (typeof row?.supersedes === "string" && row.supersedes.trim()) {
+    const visited = new Set([row.ref]);
+    let cur = row.supersedes.trim();
+    for (let hops = 0; hops < 12 && cur && !visited.has(cur); hops++) {
+      visited.add(cur);
+      const prev = itemByRef.get(cur);
+      if (!prev) {
+        beforeParts.push(cur);
+        break;
+      }
+      const prevText = truncateText(prev.text ?? prev.ref ?? cur);
+      const prevDate = formatShortDate(prev.since);
+      beforeParts.push(prevDate ? `${prevText} (${prevDate})` : prevText);
+      cur = typeof prev.supersedes === "string" ? prev.supersedes.trim() : "";
+    }
+  }
+  if (sinceStr && beforeParts.length > 0) {
+    return `since ${sinceStr} (before: ${beforeParts.join("; ")})`;
+  }
+  if (beforeParts.length > 0) {
+    return `before: ${beforeParts.join("; ")}`;
+  }
+  if (sinceStr) {
+    if (row?.state === "closed" && typeof row?.close_reason === "string" && row.close_reason.trim()) {
+      return `since ${sinceStr} · ${row.close_reason.trim()}`;
+    }
+    return `since ${sinceStr}`;
+  }
+  return "";
+}
+
+/** D2: deduplicate open conflict_with pairs into side-by-side pairs. */
+function buildConflictPairs(items) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const byRef = new Map();
+  for (const row of items) {
+    if (typeof row?.ref === "string" && row.ref.trim()) byRef.set(row.ref.trim(), row);
+  }
+  const seen = new Set();
+  const pairs = [];
+  for (const row of items) {
+    const refA = typeof row?.ref === "string" ? row.ref.trim() : "";
+    if (!refA || row?.state === "closed" || !Array.isArray(row?.conflict_with)) continue;
+    for (const rawB of row.conflict_with) {
+      const refB = typeof rawB === "string" ? rawB.trim() : "";
+      if (!refB || refB === refA) continue;
+      const other = byRef.get(refB);
+      if (other && other.state === "closed") continue;
+      const key = [refA, refB].sort().join("\0");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pairs.push({
+        a: row,
+        b: other ?? {
+          ref: refB,
+          text: "Other side is not in this view.",
+          source: "tell Kheira: conflicts to see both",
+          missing: true,
+        },
+        refA,
+        refB,
+      });
+    }
+  }
+  return pairs;
+}
+
+/** D3: extract quoted source words from change row `from` field. */
+function extractFromQuotes(row) {
+  const raw = row?.from;
+  if (!raw) return [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  const out = [];
+  for (const entry of list) {
+    if (typeof entry === "string" && entry.trim()) {
+      out.push({ event_id: "", words: entry.trim() });
+    } else if (entry && typeof entry === "object" && typeof entry.words === "string" && entry.words.trim()) {
+      out.push({
+        event_id: typeof entry.event_id === "string" ? entry.event_id.trim() : "",
+        words: entry.words.trim(),
+      });
+    }
+  }
+  return out;
 }
 
 const HEALTH_STATE_LABELS = {
@@ -186,12 +320,14 @@ export function mountMemory(doc, slot, ctx = {}) {
     return { sec, list };
   };
 
+  const conflictsSec = makeSection("Conflicts to settle", "memory-conflicts-list");
+  conflictsSec.sec.hidden = true;
   const itemsSec = makeSection("What I remember", "memory-items-list");
   const notesSec = makeSection("Notes and your profile", "memory-notes-list");
   const skillsSec = makeSection("Skills", "memory-skills-list");
   const changesSec = makeSection("Changes made in the background", "memory-changes-list");
 
-  panel.append(statsEl, noticeEl, searchInput, msgEl, itemsSec.sec, notesSec.sec, skillsSec.sec, changesSec.sec);
+  panel.append(statsEl, noticeEl, searchInput, msgEl, conflictsSec.sec, itemsSec.sec, notesSec.sec, skillsSec.sec, changesSec.sec);
   root.append(toggle, panel);
   slot.replaceChildren(root);
   slot.hidden = false;
@@ -207,7 +343,42 @@ export function mountMemory(doc, slot, ctx = {}) {
     if (avail > 0) panel.style.maxHeight = `${Math.min(640, Math.max(180, avail))}px`;
   }
 
-  function renderRows(listEl, rows, kind, emptyText) {
+  function renderConflictSide(side) {
+    const box = el(doc, "div", "memory-conflict-side");
+    const top = el(doc, "div", "memory-row-top");
+    top.append(el(doc, "span", "memory-row-text", String(side?.text ?? side?.ref ?? "")));
+    top.append(el(doc, "span", "memory-row-badge memory-row-conflict", "conflict"));
+    const source = el(doc, "p", "memory-row-source", String(side?.source ?? "source unknown"));
+    const meta = el(doc, "div", "memory-row-meta");
+    meta.append(el(doc, "code", "memory-row-ref", String(side?.ref ?? "")));
+    box.append(top, source, meta);
+    return box;
+  }
+
+  function renderConflicts(pairs) {
+    if (!Array.isArray(pairs) || pairs.length === 0) {
+      conflictsSec.sec.hidden = true;
+      conflictsSec.list.replaceChildren();
+      return;
+    }
+    conflictsSec.sec.hidden = false;
+    const nodes = pairs.map((pair) => {
+      const li = el(doc, "li", "memory-row memory-conflict-pair");
+      const sides = el(doc, "div", "memory-conflict-sides");
+      sides.append(renderConflictSide(pair.a), renderConflictSide(pair.b));
+      const hint = el(
+        doc,
+        "p",
+        "memory-row-hint",
+        `To settle it, tell Kheira: keep ${stripItemPrefix(pair.refA)} / keep ${stripItemPrefix(pair.refB)}`,
+      );
+      li.append(sides, hint);
+      return li;
+    });
+    conflictsSec.list.replaceChildren(...nodes);
+  }
+
+  function renderRows(listEl, rows, kind, emptyText, itemByRef = new Map()) {
     if (!Array.isArray(rows) || rows.length === 0) {
       listEl.replaceChildren(el(doc, "li", "memory-empty", emptyText));
       return;
@@ -221,16 +392,37 @@ export function mountMemory(doc, slot, ctx = {}) {
         for (const b of skillHealthBadges(row, st.healthBySkill)) {
           top.append(el(doc, "span", `memory-row-badge learn-health-badge ${b.cls}`, b.label));
         }
-      } else if (kind === "items" && row?.state === "closed") {
-        top.append(el(doc, "span", "memory-row-badge memory-row-closed", "stopped"));
+      } else if (kind === "items") {
+        if (row?.state === "closed") {
+          top.append(el(doc, "span", "memory-row-badge memory-row-closed", "stopped"));
+        }
+        if (Array.isArray(row?.conflict_with) && row.conflict_with.length > 0 && row?.state !== "closed") {
+          top.append(el(doc, "span", "memory-row-badge memory-row-conflict", "conflict"));
+        }
       } else if (kind === "changes" && row?.state) {
         top.append(el(doc, "span", "memory-row-badge", String(row.state)));
       }
+      li.append(top);
+
+      if (kind === "items") {
+        const factLine = factHistoryText(row, itemByRef);
+        if (factLine) li.append(el(doc, "p", "memory-row-fact", factLine));
+      } else if (kind === "changes") {
+        const quotes = extractFromQuotes(row);
+        if (quotes.length > 0) {
+          const quotesBox = el(doc, "div", "memory-change-quotes");
+          for (const q of quotes) {
+            quotesBox.append(el(doc, "p", "memory-change-quote", `From: "${q.words}"`));
+          }
+          li.append(quotesBox);
+        }
+      }
+
       const source = el(doc, "p", "memory-row-source", String(row?.source ?? "source unknown"));
       const meta = el(doc, "div", "memory-row-meta");
       meta.append(el(doc, "code", "memory-row-ref", String(row?.ref ?? "")));
       const hint = el(doc, "p", "memory-row-hint", hintFor(row));
-      li.append(top, source, meta, hint);
+      li.append(source, meta, hint);
       return li;
     });
     listEl.replaceChildren(...items);
@@ -250,7 +442,12 @@ export function mountMemory(doc, slot, ctx = {}) {
     msgEl.textContent = st.msg;
     msgEl.hidden = !st.msg;
 
-    renderRows(itemsSec.list, st.items, "items", "Nothing remembered yet.");
+    const itemByRef = new Map();
+    for (const row of st.items) {
+      if (typeof row?.ref === "string" && row.ref.trim()) itemByRef.set(row.ref.trim(), row);
+    }
+    renderConflicts(buildConflictPairs(st.items));
+    renderRows(itemsSec.list, st.items, "items", "Nothing remembered yet.", itemByRef);
     renderRows(notesSec.list, st.notes, "notes", "No notes or profile entries yet.");
     renderRows(skillsSec.list, st.skills, "skills", "No skills recorded yet.");
     renderRows(changesSec.list, st.changes, "changes", "No background changes yet.");
