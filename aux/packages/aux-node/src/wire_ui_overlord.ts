@@ -529,6 +529,12 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       /** v1.1.1 D12: one run per mission (missions.ts runBusy / planRun). */
       runBusy?: (mission_id: string) => string | null;
       planRun?: (mission_id: string, by?: string) => Promise<{ said: string }>;
+      /** v1.1.1 D14 (R194): mission chat words that answer the waiting step, the mission's name and machine, the live missions (missions.ts). */
+      missionAct?: (mission_id: string, words: string, by: string) => Promise<string | null>;
+      missionName?: (mission_id: string) => string | undefined;
+      missionMachine?: (mission_id: string) => Promise<{ node: string; name: string } | null>;
+      liveMissions?: () => Array<{ mission_id: string; name: string; waiting: boolean }>;
+      missionOnNode?: (node: string | undefined) => string | undefined;
     };
     let assistRef: { postAgent?: (sid: string, text: string) => Promise<void> } | null = null;
     let work: AssistWork | undefined;
@@ -718,6 +724,12 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       ...(work ? { work } : {}),
       // R155: a bare Stop typed in a mission's chat ends the mission (running or blocked) instead of going to the machine's model
       ...(svc.stopIfOpen ? { stopMission: async (mission_id: string, by: string) => (await svc.stopIfOpen!(mission_id, by))?.said ?? null } : {}),
+      // v1.1.1 D14 (R194): "retry" / "skip" in a mission's chat answer its waiting step (the chat steer path); the helper there is named by
+      // the mission and reads only the mission machine's tab; the Overlord chat never talks for a live mission
+      ...(svc.missionAct ? { missionAct: (mission_id: string, words: string, by: string) => svc.missionAct!(mission_id, words, by) } : {}),
+      ...(svc.missionName ? { missionName: (mission_id: string) => svc.missionName!(mission_id) } : {}),
+      ...(svc.missionMachine ? { missionMachine: (mission_id: string) => svc.missionMachine!(mission_id) } : {}),
+      ...(svc.liveMissions ? { liveMissions: () => svc.liveMissions!() } : {}),
       ...(stepControl ? { control: stepControl } : {}),
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       machines: talkMachines,
@@ -805,7 +817,9 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       clear: (chat_id) => { chatTurns.delete(chat_id); clearedChats.add(chat_id); },
     }));
     assistRef = assist;
-    return (req, res) => handleAssist({ assist, owner, ...(deps.approvals ? { approvals: deps.approvals } : {}), ...(deps.missionFeed ? { missionFeed: deps.missionFeed } : {}), selectedMission: () => (deps.router as { selection?: { get(): { id: string; name: string } | null } } | undefined)?.selection?.get() ?? null }, req, res);
+    // R194 (D14): a pane approval names no mission: it is the mission's whose current run works on that machine
+    const missionOfApproval = svc.missionOnNode ? (a: { node?: string }) => svc.missionOnNode!(a.node) : undefined;
+    return (req, res) => handleAssist({ assist, owner, ...(deps.approvals ? { approvals: deps.approvals } : {}), ...(missionOfApproval ? { missionOfApproval } : {}), ...(deps.missionFeed ? { missionFeed: deps.missionFeed } : {}), selectedMission: () => (deps.router as { selection?: { get(): { id: string; name: string } | null } } | undefined)?.selection?.get() ?? null }, req, res);
   });
 
   mount("team", () => {

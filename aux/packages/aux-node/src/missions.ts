@@ -861,6 +861,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     },
     // R155: a bare Stop in the mission chat ends the mission as well as telling the runner
     stopIfOpen: (mission_id, by) => stopIfOpen(mission_id, by),
+    // v1.1.1 D14: "retry" / "skip" answer the CURRENT run's step that waits for Retry / Skip / Stop (its block of kind question)
+    waitingTask: (mission_id) => waitingStep(mission_id),
+    // D14: the reply names the machine as the owner knows it ("Retrying step 2 on effibit01."), never its node id
+    machineName: (node) => planMachines()[node],
   });
   const judge = new GoalJudge({ missions: missions as never, append });
   // Operations pages (spec 010 T121): machines and approvals, routed before the mission handlers.
@@ -1168,6 +1172,60 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     const run = busyRun(mission_id);
     return run === undefined ? null : runStillRunningText(run, missionPlainName(missions.get({ mission_id }).mission as never));
   };
+  /** v1.1.1 D14: the current run's step that waits for the owner's Retry / Skip / Stop (the mission's block of kind question), else undefined. */
+  const waitingStep = (mission_id: string): { task_id: string; step?: number } | undefined => {
+    try {
+      const block = blockFor(missions.get({ mission_id }).mission as never);
+      return block?.kind === "question" && block.task_id ? { task_id: block.task_id, ...(block.step ? { step: block.step } : {}) } : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  /**
+   * v1.1.1 D14 (R194, design decision 8): the owner's words typed in the mission's own chat (Agent Chat with that mission) that answer the
+   * waiting step: sent the mission chat's steer way (MissionChat.answerWaiting -> task.steer -> the runner; the main machine's own runner for
+   * n-local), never to a model. The plain line to say back, or null when they are no answer or no step waits.
+   */
+  const missionAct = async (mission_id: string, words: string, by: string): Promise<string | null> => {
+    const actor = by.startsWith("human:") ? by : `human:${by}`;
+    return (await chat.answerWaiting(mission_id, words, actor))?.said ?? null;
+  };
+  const missionName = (mission_id: string): string | undefined => {
+    try {
+      return missionPlainName(missions.get({ mission_id }).mission as never) || undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  /** D14: the running or claimed task of the mission's current run (the newest), and the machine it works on (as nodeOfTask). */
+  const workingTask = (mission_id: string): { task_id: string; node: string } | undefined => {
+    const live = taskStore.list({ mission_id }).filter((t) => (t.state === "running" || t.state === "claimed") && ofCurrentRun(mission_id, t.task_id) && !isWatchTask(t.task_id));
+    const t = live.at(-1);
+    if (!t) return undefined;
+    const node = nodeOfTask(t.task_id);
+    return node ? { task_id: t.task_id, node } : undefined;
+  };
+  /** D14: the machine the mission's current run works on, by node id and plain name (the main machine by this computer's host name). */
+  const missionMachine = async (mission_id: string): Promise<{ node: string; name: string } | null> => {
+    const w = workingTask(mission_id);
+    if (!w) return null;
+    await getSelfId().catch(() => "");
+    const named = planMachines()[w.node];
+    return { node: w.node, name: named || (await machineName(w.node)) };
+  };
+  /** D14: the missions with a running or blocked run; waiting: a step of it waits for the owner's Retry / Skip / Stop. */
+  const liveMissions = (): Array<{ mission_id: string; name: string; waiting: boolean }> =>
+    missions
+      .list({})
+      .missions.filter((m) => m.state === "running" || m.state === "blocked")
+      .map((m) => ({ mission_id: m.mission_id, name: missionPlainName(m as never), waiting: blockFor(m as never)?.kind === "question" }));
+  /** D14: the live mission whose current run works on `node` ("overlord" or nothing: this machine), for an approval that names no mission. */
+  const missionOnNode = (node: string | undefined): string | undefined => {
+    const self = selfIdCache;
+    const want = !node || node === "overlord" ? self : node;
+    if (!want) return undefined;
+    return liveMissions().find((m) => workingTask(m.mission_id)?.node === want)?.mission_id;
+  };
   const planningRun = new Set<string>(); // missions whose new run is being planned now: one plan card, however often it is asked
   /**
    * D12: the owner asked in the mission's chat for a (new) run: never a direct assign. A run still running is refused in plain words;
@@ -1193,7 +1251,15 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     planAndPost(mission_id).catch(onError).finally(() => planningRun.delete(mission_id));
     return planning();
   };
-  const web: MissionWebService & { runBusy: typeof runBusy; planRun: typeof planRun } = {
+  const web: MissionWebService & {
+    runBusy: typeof runBusy;
+    planRun: typeof planRun;
+    missionAct: typeof missionAct;
+    missionName: typeof missionName;
+    missionMachine: typeof missionMachine;
+    liveMissions: typeof liveMissions;
+    missionOnNode: typeof missionOnNode;
+  } = {
     listMissions: (opts) => missions.list(opts?.includeArchived ? { includeArchived: true } : {}).missions.map((m) => withBlock(m as never)) as never,
     async createMission(input, actor) {
       try {
@@ -1307,6 +1373,11 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     stopIfOpen, // R155
     runBusy, // D12
     planRun, // D12
+    missionAct, // D14
+    missionName, // D14
+    missionMachine, // D14
+    liveMissions, // D14
+    missionOnNode, // D14
     /** R87: stop a blocked mission: it ends failed with the reason; the end push closes its panes (applyEvent sees the end state). */
     async stopMission(missionId, actor) {
       try {

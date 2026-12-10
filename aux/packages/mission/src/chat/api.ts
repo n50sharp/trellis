@@ -20,6 +20,8 @@ import { ulid } from "../store/api.ts";
 import type { Alerts } from "./alerts.ts";
 import { runApprovals, type RunApproval } from "../trust/run_approvals.ts";
 import { isChatKind, projectChat, taskPicture, type ChatActionName, type ChatContext, type ChatEvent, type ChatMessage, type ChatTaskInfo } from "./project.ts";
+import { isOwnerQuestion } from "../findings/consume.ts";
+import { missionWordOf, missionWordReply, type MissionWord } from "../assist/mission_words.ts";
 
 /** An E31 task as the chat needs it. */
 export interface ChatTask extends ChatTaskInfo {
@@ -84,6 +86,11 @@ export interface MissionChatOptions {
    * "stopped"). Resolves null when the mission is neither running nor blocked (nothing to end); throws a plain message when it cannot be stopped.
    */
   stopIfOpen?: (mission_id: string, by: string) => Promise<{ said: string } | null>;
+  /**
+   * v1.1.1 D14 (R194): the task of the mission's CURRENT run whose step waits for the owner's Retry / Skip / Stop (missions.ts: the mission's
+   * block of kind "question"), with the step it waits on. Missing: the newest running or claimed task whose last line is that question.
+   */
+  waitingTask?: (mission_id: string) => { task_id: string; step?: number } | undefined;
 }
 
 /** R113m: the owner asks to stop the whole mission ("stop mission", "please stop the mission now"). A bare "stop" is not it: it may mean one step. */
@@ -251,6 +258,47 @@ export class MissionChat {
     await this.o.fleet.send({ kind: "task.steer", to: node, payload });
   }
 
+  /** D14: the task of the mission whose step waits for the owner's Retry / Skip / Stop now, with that step; undefined when none waits. */
+  private waiting(mission_id: string): { task: ChatTask; step?: number } | undefined {
+    const live = (t: ChatTask | null | undefined): t is ChatTask => !!t && (t.state === "running" || t.state === "claimed");
+    if (this.o.waitingTask) {
+      const w = this.o.waitingTask(mission_id);
+      const task = w ? this.o.tasks.get(w.task_id) : null;
+      return live(task) && task.mission_id === mission_id ? { task, ...(w!.step !== undefined ? { step: w!.step } : {}) } : undefined;
+    }
+    const asking = this.o.tasks
+      .list(mission_id)
+      .filter(live)
+      .map((t) => ({ task: t, pic: taskPicture(t, this.events) }))
+      .filter((x) => isOwnerQuestion(x.pic.last_note))
+      .at(-1);
+    if (!asking) return undefined;
+    const at = /\bstep (\d+) of \d+/i.exec(asking.pic.last_note ?? "");
+    return { task: asking.task, ...(at ? { step: Number(at[1]) } : {}) };
+  }
+
+  /**
+   * v1.1.1 D14 (R194, design decision 8): the owner's words in this mission's chat that answer the step waiting for Retry / Skip / Stop
+   * (assist/mission_words.ts, the runner's own word list) go to that task the steer way (task.steer -> runner, or the main machine's own
+   * runner), never to a model. Answers the plain line to say back ("Retrying step 4 on effibit01."), or null: the words are no answer, or
+   * no step of this mission waits. `record` also writes that line into the mission's chat (the mission chat POST; Agent Chat keeps its own).
+   */
+  answerWaiting(mission_id: string, text: string, by: string, opts: { record?: boolean } = {}): Promise<{ said: string; word: MissionWord; task_id: string } | null> {
+    return this.serial(() => this.answerWaitingNow(mission_id, text, by, opts));
+  }
+
+  private async answerWaitingNow(mission_id: string, text: string, by: string, opts: { record?: boolean } = {}): Promise<{ said: string; word: MissionWord; task_id: string } | null> {
+    const word = missionWordOf(text);
+    if (!word) return null;
+    const w = this.waiting(mission_id);
+    if (!w) return null;
+    await this.steerTask(w.task, text.trim(), by);
+    const machine = this.agentOf(w.task).machine_name || this.agentOf(w.task).name;
+    const said = missionWordReply(word, { ...(w.step !== undefined ? { step: w.step } : {}), machine });
+    if (opts.record) await this.say(mission_id, "mission", said);
+    return { said, word, task_id: w.task.task_id };
+  }
+
   /**
    * POST /mission/api/<id>/chat {text, to?, resume?}: appends mission_msg; to a running task (task:<id>, minion:<id> or main)
    * also steers it. A task that is not running says so (E_CONFLICT); with resume the text starts it again as a new task.
@@ -289,6 +337,15 @@ export class MissionChat {
         return this.list(mission_id).find((m) => m.msg_id === msg_id)!;
       }
       if (steer) await this.steerTask(steer, text, by);
+      // v1.1.1 D14: "retry", "try again", "skip" with the Talk-to picker on its default answer the step that waits for them (the bare Stop
+      // words keep their own way below: every running step hears them and the mission ends)
+      if (!to && !BARE_STOP_RE.test(text) && !STOP_MISSION_RE.test(text) && missionWordOf(text)) {
+        try {
+          await this.answerWaitingNow(mission_id, text, by, { record: true });
+        } catch (err) {
+          await this.say(mission_id, "mission", `I could not pass that on: ${err instanceof Error && err.message ? err.message : String(err)}`);
+        }
+      }
       let reached = steer ? 1 : 0; // R155: how many running steps heard the Stop (each ends its own run, owner_stopped, and the mission follows)
       if (!to && BARE_STOP_RE.test(text)) {
         // v1.0.12 review: before, a bare Stop with no `to` was only a chat line: nothing was steered and the run went on

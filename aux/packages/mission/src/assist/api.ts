@@ -2,7 +2,8 @@
 // Accepts (req, res, deps) and the card's (deps, req, res) order.
 import type http from "node:http";
 import { AssistError, type Assist, type AssistScreen, type CanvasPane } from "./assist.ts";
-import { type ChatApprovals, handleChatApprovalHttp } from "./approvals.ts";
+import { type ChatApproval, type ChatApprovalMessage, type ChatApprovals, handleChatApprovalHttp } from "./approvals.ts";
+import { runApprovals } from "../trust/run_approvals.ts";
 import { missionLinesOf, type MissionFeedLine } from "./mission_lines.ts";
 
 export interface AssistApiDeps {
@@ -17,7 +18,56 @@ export interface AssistApiDeps {
    * side panel on the selected mission, list them with the history, so the owner sees each step, action and result there.
    */
   missionFeed?: (mission_id: string) => readonly MissionFeedLine[] | Promise<readonly MissionFeedLine[]>;
+  /**
+   * v1.1.1 D14 (R194): the mission an approval belongs to when the approval itself does not say (a pane approval on the machine a mission's
+   * current run works on: missions.ts missionOnNode). Plan approvals carry their mission; run approvals are looked up by their request.
+   */
+  missionOfApproval?: (a: ChatApproval) => string | undefined;
   now?: () => number;
+}
+
+/**
+ * v1.1.1 D14 (R194, Cheng 10 Dec: "Approval will go to the mission chat only and not appearing current overlord and mission chat"): the mission
+ * each approval message belongs to (undefined: no mission's, e.g. the helper's own pane action). Plan approvals say it; a run approval
+ * (Apprentice, Retry/Skip/Stop) is found by its request id; any other by missionOfApproval.
+ */
+function approvalMissions(deps: AssistApiDeps, list: readonly ChatApprovalMessage[]): Map<string, string | undefined> {
+  const open = new Map<string, string>();
+  for (const o of deps.approvals?.open?.() ?? []) if (o.mission_id) open.set(o.request_id, o.mission_id);
+  const out = new Map<string, string | undefined>();
+  for (const m of list) {
+    const a = m.approval;
+    out.set(a.request_id, a.mission_id ?? open.get(a.request_id) ?? runApprovals.get(a.request_id)?.mission_id ?? deps.missionOfApproval?.(a));
+  }
+  return out;
+}
+
+/** R194: the approvals one chat shows: a mission's chat only its own mission's, the Overlord chat none of any mission's. No-mission ones show everywhere, as before. */
+export function approvalsForChat(deps: AssistApiDeps, mission_id: string | undefined): ChatApprovalMessage[] {
+  if (!deps.approvals) return [];
+  const list = deps.approvals.messages();
+  const of = approvalMissions(deps, list);
+  return list.filter((m) => {
+    const owner = of.get(m.approval.request_id);
+    return owner === undefined || owner === mission_id;
+  });
+}
+
+/** R194: "stop" typed in a mission's chat closes that mission's open approvals (and no-mission ones), never another mission's. */
+function cancelForChat(deps: AssistApiDeps, mission_id: string | undefined): void {
+  if (!deps.approvals) return;
+  // the Overlord chat (no mission) keeps R113k's close-everything (approvals_limit.test.ts pins it)
+  if (!mission_id) {
+    deps.approvals.cancelAll();
+    return;
+  }
+  const list = deps.approvals.messages();
+  const of = approvalMissions(deps, list);
+  for (const m of list) {
+    if (m.approval.state !== "pending") continue;
+    const owner = of.get(m.approval.request_id);
+    if (owner === undefined || owner === mission_id) deps.approvals.cancel(m.approval.request_id);
+  }
 }
 
 /** The canvas panes the page says are open; only string fields, at most 20. */
@@ -105,7 +155,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const screen = b.screen as AssistScreen;
       const mission = (screen === "browser" || (typeof b.to === "string" && b.to)) && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       // /stop closes every open approval of this chat, run and Learn ones too (the same as saying "stop")
-      if (command === "stop") deps.approvals?.cancelAll();
+      if (command === "stop") cancelForChat(deps, typeof b.mission_id === "string" ? b.mission_id : mission?.id);
       const out = await deps.assist.command({
         screen,
         command,
@@ -149,7 +199,8 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const mission = screen === "browser" && !asked ? deps.selectedMission?.() ?? null : null;
       const messages = await deps.assist.history(screen, asked ?? mission?.id, sid);
       // Approvals the agent waits on are chat messages too (Approve / Deny); oldest first among the history.
-      const withApprovals0 = deps.approvals ? [...messages, ...deps.approvals.messages()].sort((x, y) => String(x.at).localeCompare(String(y.at))) : messages;
+      // R194 (v1.1.1 D14): a mission's approvals only in that mission's chat; the Overlord chat shows none of any mission's
+      const withApprovals0 = deps.approvals ? [...messages, ...approvalsForChat(deps, asked ?? mission?.id)].sort((x, y) => String(x.at).localeCompare(String(y.at))) : messages;
       // R165: the mission's step lines (what it clicked, typed, ran, and what came of it) are part of this chat while the mission is shown
       const shownMission = screen === "operate" || screen === "browser" ? asked ?? mission?.id : undefined;
       let live = false;
@@ -175,7 +226,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       // R50: a message to a machine's agent works in the selected mission too (a job given there is that mission's work)
       const mission = (b.screen === "browser" || (typeof b.to === "string" && b.to)) && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       // R113k: the owner says "stop" in the chat: every open approval of this chat closes as stopped, run and Learn ones too
-      if (deps.approvals && typeof b.text === "string" && STOP_WORD.test(b.text)) deps.approvals.cancelAll();
+      if (deps.approvals && typeof b.text === "string" && STOP_WORD.test(b.text)) cancelForChat(deps, typeof b.mission_id === "string" ? b.mission_id : mission?.id);
       const out = await deps.assist.ask({
         screen: b.screen as AssistScreen,
         text: b.text as string,
