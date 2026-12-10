@@ -974,7 +974,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 7), k
+        assert c["wave"] in range(1, 8), k
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] <= c["wave"] for a in c["after"]), (k, "dep in a later wave")
         assert len(c["title"]) <= 118, (k, len(c["title"]))
