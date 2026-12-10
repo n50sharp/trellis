@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,7 +33,8 @@ func serveSocket(t *testing.T, ownerUID int) (string, *bytes.Buffer, func()) {
 		done <- run(ctx, []string{"serve", "--owner-uid", itoa(ownerUID), "--root", root, "--homes-dir", filepath.Join(root, "agents"), "--aux-root", filepath.Join(root, "aux"), "--node", "/opt/trellis/bin/node", "--socket", sock}, &bytes.Buffer{}, &syncBuf{b: &errb})
 	}()
 	for i := 0; i < 200; i++ {
-		if _, err := os.Stat(sock); err == nil {
+		if conn, err := net.Dial("unix", sock); err == nil {
+			_ = conn.Close()
 			break
 		}
 		time.Sleep(10 * time.Millisecond)

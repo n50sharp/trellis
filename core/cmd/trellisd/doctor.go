@@ -10,6 +10,7 @@ import (
 	"io"
 	"runtime"
 	"sort"
+	"time"
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/budget"
@@ -19,10 +20,13 @@ import (
 
 // DoctorReport is the JSON output schema of `trellisd doctor`.
 type DoctorReport struct {
-	Sandbox doctorSandbox `json:"sandbox"`
-	Fence   fence.Status  `json:"fence"`
-	Fleet   *doctorFleet  `json:"fleet,omitempty"` // T067 scenario 11 (fleet.go)
-	Checks  []doctorCheck `json:"checks"`
+	OK      bool                `json:"ok"`
+	Sandbox doctorSandbox       `json:"sandbox"`
+	Fence   fence.Status        `json:"fence"`
+	Fleet   *doctorFleet        `json:"fleet,omitempty"`  // T067 scenario 11 (fleet.go)
+	Config  *doctorConfigReport `json:"config,omitempty"` // V5 (doctor_aux.go)
+	Aux     *doctorAuxReport    `json:"aux,omitempty"`    // V5 (doctor_aux.go)
+	Checks  []doctorCheck       `json:"checks"`
 }
 
 type doctorSandbox struct {
@@ -38,6 +42,7 @@ type doctorDeps struct {
 	lookupSID    func(string) (string, error)
 	checks       checkDeps
 	verifySig    verifySigFn
+	auxTimeout   time.Duration
 }
 
 func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -63,6 +68,9 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 	fs.StringVar(&archiveDir, "archive-dir", defAcc.ArchiveDir, "directory for archived agent homes")
 	coreConfig := fs.String("core-config", budget.DefaultConfigPath(), "core config file ([fleet] enabled runs the tailnet probe)")
 	policyFile := fs.String("tailnet-policy", "", "tailnet policy file (HuJSON) to check against the Trellis rules")
+	auxSocket := fs.String("aux-socket", "", "aux.v1 Unix domain socket or Windows named pipe path")
+	auxConfig := fs.String("aux-config", "", "aux config directory or aux.toml file")
+	jsonOut := fs.Bool("json", false, "include all checks in JSON output")
 	adminOpts := addAdminFlags(fs)
 
 	if err := fs.Parse(args); err != nil {
@@ -195,6 +203,38 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 	if cc, shown := checkCoexist(*coreConfig); shown {
 		rep.Checks = append(rep.Checks, cc) // spec 013 coexist.json neighbours
 	}
+	auxRes := runDoctorAux(ctx, doctorAuxInput{
+		goos:           deps.goos,
+		coreConfigPath: *coreConfig,
+		coreConfigSet:  flagVisited(fs, "core-config"),
+		auxConfigFlag:  *auxConfig,
+		auxConfigSet:   flagVisited(fs, "aux-config"),
+		auxSocketFlag:  *auxSocket,
+		auxSocketSet:   flagVisited(fs, "aux-socket"),
+		jsonMode:       *jsonOut,
+		timeout:        deps.auxTimeout,
+	})
+	if auxRes.showConfig {
+		rep.Config = auxRes.config
+	}
+	if auxRes.showAux {
+		rep.Aux = auxRes.aux
+	}
+	rep.Checks = append(rep.Checks, auxRes.checks...)
+
+	checksOK := true
+	for _, c := range rep.Checks {
+		if !c.OK {
+			checksOK = false
+		}
+	}
+	rep.OK = checksOK &&
+		agentsErr == nil &&
+		fleetErr == nil &&
+		(fleetRep == nil || len(fleetRep.Findings) == 0) &&
+		mech.Name != "" && mech.Name != sandbox.ModeNone &&
+		(len(agents) == 0 || (fenceErr == nil && fenceStatus.TablePresent && !fenceStatus.Drift))
+
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(rep); err != nil {
@@ -202,32 +242,19 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 		return 1
 	}
 
-	checksOK := true
 	for _, c := range rep.Checks {
 		if !c.OK {
-			checksOK = false
 			fmt.Fprintf(stderr, "trellisd doctor: %s: %s\n  fix: %s\n", c.Name, c.Detail, c.Fix)
 		}
 	}
 
 	if agentsErr != nil {
 		fmt.Fprintf(stderr, "trellisd doctor: list agents: %v\n", agentsErr)
-		return 1
 	}
 	if fleetErr != nil {
 		fmt.Fprintf(stderr, "trellisd doctor: fleet: %v\n", fleetErr)
-		return 1
 	}
-	if fleetRep != nil && len(fleetRep.Findings) > 0 {
-		return 1
-	}
-	if !checksOK {
-		return 1
-	}
-	if mech.Name == "" || mech.Name == sandbox.ModeNone {
-		return 1
-	}
-	if len(agents) > 0 && (fenceErr != nil || !fenceStatus.TablePresent || fenceStatus.Drift) {
+	if !rep.OK {
 		return 1
 	}
 	return 0
