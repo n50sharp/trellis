@@ -911,6 +911,32 @@ CARDS = [
          "Run the unit tests in a subagent as your brief says. Do not touch effibit01 or ryzen."],
   test="check-linked-imports prints LINKED_IMPORTS_OK; skills re-exports are identical to the aux-sdk functions",
   out="The v1.1.0 install continues (orchestrator restarts the release chain)."),
+ dict(key="v1b", who="t3-claude", pts=1, wave=7, after=["r1", "v1"],
+  title="v1.1.0 V1b release leak scan: remove the one real leak, stop shipping tests, allow-list known false hits",
+  owns=["scripts/release.sh", "scripts/scan_release.py", "scripts/release-scan-allow.txt", "scripts/test_scan_release.py",
+        f"{P}/mission/src/learn/app_name.ts", LEARN],
+  accept="python3 -I -m pytest -q scripts/test_scan_release.py && " + ACC("mission"),
+  steps=["Why: the v1.1.0 build (10 Dec) was blocked by the new V1 leak scan (scripts/scan_release.py, run at the end of "
+         "scripts/release.sh) with 561 hits per platform; the scan had never run on a real bundle. The full list is in "
+         "~/trellis-demo/leak-scan-v1.1.0-hits.txt (read it first). Only ONE is a real leak: the owner's own tailnet host name "
+         "'ngom-virtualbox.<tailnet>.ts.net' in comments/docs of aux/packages/mission/src/learn/app_name.ts (lines 2, 6, 34): "
+         "replace it with a neutral example ('my-box.example-tailnet.ts.net'). Keep the code behaviour.",
+         "Stop shipping test code: in release.sh's bundle copy (the loop near line 197 and the @trellis link-to-copy pass), "
+         "leave out *.test.ts / *.test.mjs / *.test.js, test-harness.ts, src/fixtures.ts and node_modules/.ignored. Check "
+         "first with grep that no non-test file imports test-harness.ts or fixtures.ts at runtime; if one does, keep that file "
+         "and allow-list it with a reason instead. ~442 of the hits are test files.",
+         "Known false hits: (a) manifest.json sha256 hex values match the BTC bech32 rule: skip 64-hex hash values in "
+         "scan_release.py (or only treat bc1 strings outside a 'sha256' field); (b) third-party docs/types under node_modules "
+         "(@types, @google, @aws-sdk, @earendil-works README/d.ts): allow-list by path glob with a reason; (c) documentation "
+         "examples in our code (10.0.0.100 / 100.100.100.200 metadata address, 192.168.1.10.nip.io, /home/me, "
+         "https://host.tailnet.ts.net, C:\\Users\\Administrator in policy/golden): allow-list each exact file + pattern with a "
+         "reason. Never a blanket skip. Add tests in test_scan_release.py for the hash skip and for a planted real "
+         "'*.taile6e66b.ts.net' host still being caught.",
+         "Done when: build the release dir on this box is NOT required; instead run scan_release.py over the old v1.0.20 "
+         "bundle extracted at ~/trellis-demo/bundle-check/new plus the test file list, and say in your notes how many hits "
+         "remain and why each is allowed. Do not touch effibit01 or ryzen."],
+  test="a planted owner tailnet host is still caught; manifest hashes are not; test files are not in the bundle",
+  out="The v1.1.0 build gets past its leak scan (orchestrator reruns the release chain)."),
  dict(key="c11", who="t3-agy", pts=2, wave=6,
   after=["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c12", "c13", "c14", "c15", "c16", "c17", "c18", "c13b", "c15b", "j1", "e1"],
   title="v1.1.0 C11 the 'after' report: memory, skill health, reply time and CPU, before vs after on Ryzen; floors raised",
