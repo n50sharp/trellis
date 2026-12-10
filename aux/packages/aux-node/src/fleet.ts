@@ -433,6 +433,15 @@ export function ledgerFirstSender(
   };
 }
 
+/**
+ * R86 / D12: a minion sender whose task.* lines (progress, result, block) are also kept in this machine's work recorder (machineWork) for
+ * the chat note and the minion page's step lines, then sent on. Both minion senders go through it: the TaskRunner's (startMinion below)
+ * and the mission runner's step lines (missions.ts startMinion). The main machine's self sender records them itself.
+ */
+export function workNoteSender<S extends { send(kind: string, payload: Record<string, unknown>): Promise<unknown> }>(inner: S): { send(kind: string, payload: Record<string, unknown>): Promise<unknown> } {
+  return { send: (kind, payload) => (machineWork.event(kind, payload), inner.send(kind, payload)) };
+}
+
 function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onError: (err: unknown) => void): FleetHandle {
   const config = loadFleetConfig(ctx.configDir, role);
   const mr = ctx.missionRunner;
@@ -441,7 +450,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
   const missionOf = new Map<string, string>();
   const ledgerBase = ledgerFirstSender(port, onError, missionOf);
   // R86: what the runner says about each task (progress, result, block with its plain reason) is also kept for the chat note.
-  const ledgerSender = { send: (kind: string, payload: Record<string, unknown>) => (machineWork.event(kind, payload), ledgerBase.send(kind, payload)) };
+  const ledgerSender = workNoteSender(ledgerBase);
   const sender = mr ? mr.sender(ledgerSender) : ledgerSender;
   const runner = new TaskRunner({ sender, agents, onError, ...(mr ? { storeResult: mr.storeResult() } : {}) });
   // A task.assign for a named minion carries no agent (send.ts resolveAssignee): it runs on the node's default

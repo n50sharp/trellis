@@ -52,20 +52,20 @@ import { wireUiOverlord } from "./wire_ui_overlord.ts";
 import { planningFleetStatus } from "./plan_self.ts";
 import { wireNotify } from "./wire_notify.ts";
 import { wireVoiceOverlord } from "./wire_voice.ts";
-import { collectAppAbilities, onlineMinions, type AppRecord, type MinionInfo, planEdit, missionStart, planMission, takeWork as takeWorkTask, type AskSkills } from "../../mission/src/plan/index.ts";
+import { collectAppAbilities, onlineMinions, type AppRecord, type MinionInfo, planEdit, missionStart, planMission, takeWork as takeWorkTask, runStillRunningText, missionPlainName, type AskSkills } from "../../mission/src/plan/index.ts";
 import { nodeLearnSkillCard, nodeStepPort } from "./wire_learn.ts";
 import type { StepPort } from "../../mission/src/runner/index.ts";
 import type { WorkRequest } from "../../mission/src/assist/index.ts";
 import { postMissionChatLine } from "../../mission/src/assist/index.ts";
 import { APPROVAL_REFUSAL, blockOf, continueBlocked, continueText, QUESTION_REFUSAL, stopReason, type BlockedTask, type MissionBlock } from "../../mission/src/plan/resume.ts";
-import { isOwnerQuestion } from "../../mission/src/findings/consume.ts";
+import { byTime, isOwnerQuestion } from "../../mission/src/findings/consume.ts";
 import { runApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { createMissionHandler } from "../../mission/src/web/routes.ts";
 import { MissionWebError, type MissionWebService } from "../../mission/src/web/types.ts";
 import type { MissionRequestHandler } from "../../canvas/src/server/index.ts";
 import { createGapHandler, type TaskBlockedGap } from "../../mission/src/gap/index.ts";
 import { createRollout } from "../../mission/src/changes/rollout.ts";
-import { ledgerFirstSender, socketFleetCore, type FleetCorePort } from "./fleet.ts";
+import { ledgerFirstSender, socketFleetCore, workNoteSender, type FleetCorePort } from "./fleet.ts";
 import { PlanJournalStore, stepTriesFromResults, stepTryFrom } from "../../mission/src/learn/plan_journal.ts";
 import { handlePlannerHttp } from "../../mission/src/learn/plan_journal_http.ts";
 import { nodeMemoryHttp } from "../../mission/src/memory/memory_http.ts";
@@ -629,7 +629,9 @@ function bindCleanup(
 }
 
 function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string, config: MissionsConfig, onError: (err: unknown) => void): MissionsHandle {
-  const local = localMissionRunner(ctx, port, config, onError, ledgerFirstSender(port, onError));
+  // D12 (10 Dec "effibit01's own page also showed no step lines"): the runner's step lines also go to this machine's work recorder,
+  // which the minion page's Agent Chat reads (GET /mission/api/assist workLines), as fleet.ts does for the TaskRunner's lines
+  const local = localMissionRunner(ctx, port, config, onError, workNoteSender(ledgerFirstSender(port, onError)));
   const { runner, hook, handlers } = local;
   const unsteer = port.subscribe(["task.steer"], (d) => {
     runner.steer(d.envelope.payload as never).catch(onError);
@@ -889,8 +891,29 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const runNow = (mission_id: string): number => runsOf.get(mission_id) ?? 1;
   const taskRun = new Map<string, number>();
   const preCounted = new Map<string, number>(); // reruns counted by startRerun whose ledger move the poll has not seen yet
+  /** D12: a task of the mission's current run (taskRun is filled from the ledger; a task not seen yet counts as the current run's). */
+  const ofCurrentRun = (mission_id: string, task_id: string): boolean => (taskRun.get(task_id) ?? runNow(mission_id)) === runNow(mission_id);
+  /** R50: a chat watch job (body.watch) runs until the owner stops it: a monitor beside the run, not a run of steps. */
+  const isWatchTask = (task_id: string): boolean => {
+    try {
+      return !!(JSON.parse(taskStore.get(task_id)?.body ?? "{}") as { watch?: unknown }).watch;
+    } catch {
+      return false;
+    }
+  };
+  /**
+   * D12: the run of the mission still running (a claimed, running or blocked task of its current run), else undefined. A watch job that
+   * is only watching does not count (the owner may still add work beside it, R50); one blocked on the owner does.
+   */
+  const busyRun = (mission_id: string): number | undefined =>
+    consumer
+      .taskStates(mission_id)
+      .some((r) => !r.final && (r.state === "blocked" || ((r.state === "claimed" || r.state === "running") && !isWatchTask(r.task_id))) && ofCurrentRun(mission_id, r.task_id))
+      ? runNow(mission_id)
+      : undefined;
   const planDeps = {
     runOf: runNow,
+    busyRun,
     missions: missions as never,
     get modes() {
       return trustModes;
@@ -957,9 +980,11 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   };
   /** R87: a task of the mission waits for an owner approval: an R73 run approval, or a machine's "Waiting for the owner's approval" progress line. */
   const approvalOf = (mission_id: string): { task_id: string; node: string } | undefined => {
-    const run = runApprovals.pending(mission_id)[0];
+    // D12: only the current run's approval; an older run's can never be the one the owner answers
+    const run = runApprovals.pending(mission_id).find((r) => ofCurrentRun(mission_id, r.task_id));
     if (run) return { task_id: run.task_id, node: run.minion };
     for (const t of taskStore.list({ mission_id })) {
+      if (!ofCurrentRun(mission_id, t.task_id)) continue;
       if ((t.state === "claimed" || t.state === "running") && /^Waiting for the owner's approval/.test(t.last_progress ?? "")) return { task_id: t.task_id, node: nodeOfTask(t.task_id) };
     }
     return undefined;
@@ -969,8 +994,9 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     if (mission.state !== "blocked") return undefined;
     const blocked: BlockedTask[] = consumer
       .taskStates(mission.mission_id)
-      .filter((r) => r.state === "blocked" && !r.final)
-      .sort((a, b) => a.updated_at.localeCompare(b.updated_at))
+      // D12: only the current run's question (a 9 Dec one never comes back); times compared as times, not text
+      .filter((r) => r.state === "blocked" && !r.final && ofCurrentRun(mission.mission_id, r.task_id))
+      .sort((a, b) => byTime(a.updated_at, b.updated_at))
       .map((r) => {
         const i = blockInfo.get(r.task_id);
         return { task_id: r.task_id, reason: r.block_reason ?? i?.reason ?? "blocked", ...(i?.detail ? { detail: i.detail } : {}), ...(i?.step !== undefined ? { step: i.step } : {}), ...(i?.steps !== undefined ? { steps: i.steps } : {}), node: nodeOfTask(r.task_id) };
@@ -1137,7 +1163,37 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     await web.stopMission!(missionId, actor);
     return { said: STOPPED_SAID };
   };
-  const web: MissionWebService = {
+  /** D12: the plain words while the mission's run is still running, else null (the chat helper hands nothing out then). */
+  const runBusy = (mission_id: string): string | null => {
+    const run = busyRun(mission_id);
+    return run === undefined ? null : runStillRunningText(run, missionPlainName(missions.get({ mission_id }).mission as never));
+  };
+  const planningRun = new Set<string>(); // missions whose new run is being planned now: one plan card, however often it is asked
+  /**
+   * D12: the owner asked in the mission's chat for a (new) run: never a direct assign. A run still running is refused in plain words;
+   * an ended mission is set up again and planned, a draft is planned, a planned one shows its plan card: the run starts when the owner
+   * approves that card in the mission's chat (setPlanHandler -> missionStart).
+   */
+  const planRun = async (mission_id: string, by?: string): Promise<{ said: string }> => {
+    const actor = by ? (by.startsWith("human:") ? by : `human:${by}`) : "owner";
+    const { mission } = missions.get({ mission_id });
+    const name = missionPlainName(mission as never);
+    const busy = runBusy(mission_id);
+    if (busy) return { said: busy };
+    if (mission.state === "running" || mission.state === "blocked") return { said: runStillRunningText(runNow(mission_id), name) };
+    if (mission.state === "judging") return { said: `Run ${runNow(mission_id)} of ${name} is being judged now; ask again when it has ended.` };
+    const planning = (): { said: string } => ({ said: `I am planning run ${runNow(mission_id)} of ${name}; its plan card will be in this chat. The run starts when you approve it.` });
+    if (planningRun.has(mission_id)) return planning();
+    if (mission.state === "planned") {
+      askPlanApproval(mission_id); // the plan card of this revision, posted once
+      return { said: `The plan of ${name} is in this chat. The run starts when you approve it.` };
+    }
+    if (mission.state === "done" || mission.state === "failed") await startRerun(mission_id, actor);
+    planningRun.add(mission_id);
+    planAndPost(mission_id).catch(onError).finally(() => planningRun.delete(mission_id));
+    return planning();
+  };
+  const web: MissionWebService & { runBusy: typeof runBusy; planRun: typeof planRun } = {
     listMissions: (opts) => missions.list(opts?.includeArchived ? { includeArchived: true } : {}).missions.map((m) => withBlock(m as never)) as never,
     async createMission(input, actor) {
       try {
@@ -1249,6 +1305,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       }
     },
     stopIfOpen, // R155
+    runBusy, // D12
+    planRun, // D12
     /** R87: stop a blocked mission: it ends failed with the reason; the end push closes its panes (applyEvent sees the end state). */
     async stopMission(missionId, actor) {
       try {

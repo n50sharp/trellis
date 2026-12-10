@@ -27,6 +27,23 @@ export interface TakeWorkParams {
   nonce?: string;
 }
 
+/**
+ * v1.1.1 D12 (Cheng 10 Dec "the mission auto restart again"): one run per mission. The run of the mission that is still running
+ * (a claimed, running or blocked task of its current run), or undefined. The overlord's mission service (aux-node missions.ts) fills it.
+ */
+export type BusyRun = (mission_id: string) => number | undefined;
+
+/** D12: the plain answer when a mission's run is still running. */
+export function runStillRunningText(run: number, mission: string): string {
+  return `Run ${run} of ${mission} is still running; stop it first or wait.`;
+}
+
+/** D12: the mission's plain name for the owner (its name, else its objective, else its text). */
+export function missionPlainName(m: { name?: string | null; objective?: string | null; text?: string | null; mission_id?: string }): string {
+  const n = [m.name, m.objective, m.text].find((v) => typeof v === "string" && v.trim() !== "");
+  return (n ?? m.mission_id ?? "the mission").trim().split("\n")[0]!.slice(0, 80);
+}
+
 export interface TakeWorkResult {
   task_id: string;
   created: boolean;
@@ -54,12 +71,15 @@ export function workTaskBody(p: TakeWorkParams, mission_id: string, trust: Recor
   });
 }
 
-export async function takeWork(deps: FanoutDeps, p: TakeWorkParams): Promise<TakeWorkResult> {
+export async function takeWork(deps: FanoutDeps & { busyRun?: BusyRun }, p: TakeWorkParams): Promise<TakeWorkResult> {
   const instruction = p.instruction.trim();
   if (!instruction) throw new Error("the instruction is empty");
   const { mission } = deps.missions.get({ mission_id: p.mission_id });
   const was = mission.state;
   if (was === "done" || was === "failed" || was === "judging") throw new Error(`mission ${p.mission_id} is ${was}; it takes no new work`);
+  // D12: never a second run beside the one still running (a new 8-step run went to effibit01 while run 15 ran)
+  const busy = deps.busyRun?.(p.mission_id);
+  if (busy !== undefined) throw new Error(runStillRunningText(busy, missionPlainName(mission as never)));
   const by = p.by ?? "owner";
   if (was === "draft") {
     // a plan of one step: the chat instruction itself (the plan form stays optional)

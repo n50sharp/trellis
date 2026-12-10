@@ -13,6 +13,8 @@
 //   a step waits for the owner's Retry/Skip/Stop -> blocked (R155: the task's progress line is the question; its next line takes it back)
 //   no task blocked and work under way   -> running   (from blocked, e.g. after a re-issue)
 //   every task done/accepted/blocked-final -> judging
+// v1.1.1 D12 (10 Dec): when a new run is set up (an ended mission goes back to draft) every open row of the older runs is closed
+// (final, block_reason superseded) so an old question can never become the current one, be answered or be stopped in its place.
 // The derived state is written straight to the projection (no extra ledger event), so a replay of the same events
 // rebuilds the same rows; events already seen are skipped, so applying twice changes nothing.
 
@@ -33,6 +35,17 @@ export const isOwnerQuestionReason = (r: string | null | undefined): boolean => 
 /** R155: the closing words of the runner's question to the owner (runner/steps.ts pausedQuestion, watchPausedQuestion, and its "I did not understand that" reprompt). */
 const OWNER_QUESTION_RE = /Reply Retry \([^)]*\), Skip \([^)]*\) or Stop \(end the mission\)\./;
 export const isOwnerQuestion = (text: unknown): boolean => typeof text === "string" && OWNER_QUESTION_RE.test(text);
+
+/** D12: block_reason of a task row closed because a newer run of its mission was set up. */
+export const SUPERSEDED = "superseded";
+
+/** D12: orders two times as times (a "+08:00" time and a "Z" time), not as text; a time that does not parse sorts as text, last. */
+export function byTime(a: string, b: string): number {
+  const x = Date.parse(a);
+  const y = Date.parse(b);
+  if (Number.isNaN(x) || Number.isNaN(y)) return Number.isNaN(x) === Number.isNaN(y) ? a.localeCompare(b) : Number.isNaN(x) ? 1 : -1;
+  return x - y || a.localeCompare(b);
+}
 
 const BLOB_REF_RE = /^sha256:[0-9a-f]{64}$/;
 
@@ -145,6 +158,7 @@ export class FindingsConsumer {
 
   /** Apply one replicated ledger event (any kind). Seen events and unrelated kinds change nothing. */
   apply(ev: MissionEvent): ConsumeResult {
+    if (ev.kind === "mission_state_change") this.supersede(ev);
     if (ev.kind.startsWith("mission_") && ev.kind !== "mission_finding") return this.projection.apply(ev);
     if (!(FINDINGS_EVENT_KINDS as readonly string[]).includes(ev.kind)) return { applied: false, reason: `not consumed: ${ev.kind}` };
     if (this.store.stmt("SELECT 1 FROM mission_findings_seen WHERE event_id = ?").get(ev.event_id) !== undefined) {
@@ -190,6 +204,21 @@ export class FindingsConsumer {
       out[t] = (this.store.db.prepare(`SELECT * FROM ${t} ORDER BY ${o}`).all() as Row[]).map((r) => ({ ...r }));
     }
     return out;
+  }
+
+  /**
+   * D12: an ended mission set up again (done|failed -> draft, Missions.rerun) starts a new run: every row of it that is not final yet
+   * belongs to an older run and is closed. Idempotent and replay-safe (rows that come later in the ledger are the new run's).
+   */
+  private supersede(ev: MissionEvent): void {
+    const p = (ev.payload ?? {}) as P;
+    if (typeof p.mission_id !== "string" || p.to !== "draft" || (p.from !== "done" && p.from !== "failed")) return;
+    // once per event: the same move seen again (a second poll) must not close the rows of the run that started after it
+    if (this.store.stmt("SELECT 1 FROM mission_findings_seen WHERE event_id = ?").get(ev.event_id) !== undefined) return;
+    this.store.tx(() => {
+      this.store.stmt("UPDATE mission_task_states SET final = 1, block_reason = ? WHERE mission_id = ? AND final = 0").run(SUPERSEDED, p.mission_id);
+      this.store.stmt("INSERT OR IGNORE INTO mission_findings_seen(event_id, seq) VALUES (?, ?)").run(ev.event_id, ev.seq);
+    });
   }
 
   private applyInner(ev: MissionEvent): ConsumeResult {
@@ -277,6 +306,9 @@ export class FindingsConsumer {
         final = this.isFinalBlock(p);
         break;
     }
+    // D12: a late line from a task of an older run never opens its closed row again
+    const closed = this.store.stmt("SELECT 1 FROM mission_task_states WHERE task_id = ? AND final = 1 AND block_reason = ?").get(taskId, SUPERSEDED) !== undefined;
+    if (closed) return { applied: true, mission_id, event_id: ev.event_id, changes: [] };
     if (state !== null) {
       this.store
         .stmt(
@@ -292,8 +324,10 @@ export class FindingsConsumer {
   /** Move the mission to the state its tasks imply, through `running` when no direct transition exists. */
   private drive(missionId: string, at: string): Array<{ from: MissionState; to: MissionState }> {
     const m = this.store.get(missionId)!;
-    const rows = this.taskStates(missionId);
-    const tracked = new Set(rows.map((r) => r.task_id));
+    const all = this.taskStates(missionId);
+    const tracked = new Set(all.map((r) => r.task_id));
+    // D12: an older run's closed rows do not move the current run
+    const rows = all.filter((r) => !(r.final && r.block_reason === SUPERSEDED));
     const planned = this.store.tasks(missionId).filter((t) => t.task_id !== null && !tracked.has(t.task_id)).length;
     const total = rows.length + planned;
     const terminal = (r: TaskStateRow) => TERMINAL.has(r.state) || (r.state === "blocked" && r.final);

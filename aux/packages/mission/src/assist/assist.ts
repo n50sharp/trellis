@@ -203,6 +203,16 @@ export interface AssistWork {
    * hand-off / take_work, so a plain owner request is never turned into a refused job. Missing: every mission counts as open.
    */
   open?(mission_id: string): Promise<boolean> | boolean;
+  /**
+   * v1.1.1 D12: the plain words while a run of the mission is still running ("Run 15 of <mission> is still running; stop it first or wait."),
+   * else null. The helper then hands nothing out. Missing: never busy.
+   */
+  busy?(mission_id: string): Promise<string | null> | string | null;
+  /**
+   * D12: a request for a (new) run of the mission: the run is planned and its plan card waits for the owner's approval in the mission's chat,
+   * never a direct assign. Returns what was done, in plain words. Missing: the helper hands the steps over as before (tests of D38/D48).
+   */
+  planRun?(mission_id: string, by?: string): Promise<string>;
 }
 
 const STOP_RE = /^\s*(please\s+)?(stop|cancel|end|quit)(\s+(the\s+)?(watch|watching|monitoring|checking|job|work|mission|it|this|everything|all))?[\s.!]*$/i;
@@ -877,6 +887,8 @@ export function createAssist(deps: AssistDeps): Assist {
     const workOpen = !!(deps.work && input.mission_id) && (await Promise.resolve(deps.work!.open ? deps.work!.open(input.mission_id!) : true).catch(() => true)) !== false;
     // D48: a machine gets ONE hand-off per request (all its steps in one task); only a clean-up step may follow it.
     const handedNodes = new Set<string>();
+    let planAsked: string | null = null; // D12: the plan card asked for in this turn (one, however many machines the helper names)
+    let busySaid = false; // D12: the "still running" line is posted once per turn
     // D24: the owner's line goes into the shared history when its turn starts (R181: at once when nothing else is being answered,
     // else after the answer before it), before the agent turn runs, so other screens' polls show it within seconds; `working` tells
     // them the agent is answering. The agent's reply is added when it lands.
@@ -1102,6 +1114,10 @@ export function createAssist(deps: AssistDeps): Assist {
     // R50: the agent took the instruction as mission work: a task on that machine under the selected mission (and a watch job).
     async function acceptWork(node: string, label: string, request: WorkRequest, agentSay: string): Promise<string> {
       try {
+        // v1.1.1 D12: as handOff: nothing while a run still runs (takeWork refuses it too), and a mission's steps become a plan card
+        const busy = await Promise.resolve(deps.work!.busy?.(input.mission_id!) ?? null).catch(() => null);
+        if (busy) return busy;
+        if (deps.work!.planRun && request.steps?.length) return (planAsked ??= await deps.work!.planRun(input.mission_id!, input.by));
         const r = await deps.work!.take({ mission_id: input.mission_id!, session_id: sid, node, machine_name: label, request, ...(input.by ? { by: input.by } : {}) });
         return [
           agentSay || "On it.",
@@ -1124,6 +1140,18 @@ export function createAssist(deps: AssistDeps): Assist {
         return { label, ok: false, result: `${label} already has ALL of its steps in one task; its answer is above. Do not hand it another step (only a clean-up step may still follow).` };
       }
       try {
+        // v1.1.1 D12 (10 Dec: a new 8-step run went to effibit01 while run 15 ran): one run per mission. While it runs nothing is handed out
+        // and the owner reads why in this chat; a mission's steps are never handed out: they become a plan card the owner approves.
+        const busy = await Promise.resolve(deps.work!.busy?.(input.mission_id!) ?? null).catch(() => null);
+        if (busy) {
+          if (!busySaid) await postAgent(sid, busy);
+          busySaid = true;
+          return { label, ok: false, result: busy };
+        }
+        if (deps.work!.planRun && w.request.steps?.length) {
+          planAsked ??= await deps.work!.planRun(input.mission_id!, input.by);
+          return { label, ok: true, result: `Not handed to ${label}: the mission's steps run only as a new run after the owner approves its plan card. ${planAsked}` };
+        }
         const wait = !w.request.watch;
         const r = await deps.work!.take({ mission_id: input.mission_id!, session_id: sid, node: m.node, machine_name: label, request: w.request, ...(input.by ? { by: input.by } : {}), wait });
         handedNodes.add(m.node);

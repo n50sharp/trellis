@@ -526,6 +526,9 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       cancelWorkTask?: (task_id: string, node: string) => Promise<unknown>;
       getPlan?: (id: string) => Promise<{ mission: Record<string, any> } | null> | { mission: Record<string, any> } | null;
       stopIfOpen?: (mission_id: string, actor: string) => Promise<{ said: string } | null>;
+      /** v1.1.1 D12: one run per mission (missions.ts runBusy / planRun). */
+      runBusy?: (mission_id: string) => string | null;
+      planRun?: (mission_id: string, by?: string) => Promise<{ said: string }>;
     };
     let assistRef: { postAgent?: (sid: string, text: string) => Promise<void> } | null = null;
     let work: AssistWork | undefined;
@@ -699,6 +702,10 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
           if (!got) return true;
           return !["done", "failed", "judging"].includes(String(got.mission.state)) && !got.mission.archived_at && !got.mission.archived;
         },
+        // v1.1.1 D12: while a run of the mission still runs the helper hands nothing out ("Run 15 of <mission> is still running; stop it
+        // first or wait"), and a request for a new run becomes the plan card in that mission's chat (owner approval), never a direct assign
+        ...(svc.runBusy ? { busy: (mission_id: string) => svc.runBusy!(mission_id) } : {}),
+        ...(svc.planRun ? { planRun: async (mission_id: string, by?: string) => (await svc.planRun!(mission_id, by)).said } : {}),
       };
     }
     // R124: the step lines of Agent Chat ("verbose"): the turn's tool events, approvals and steers, per chat.
