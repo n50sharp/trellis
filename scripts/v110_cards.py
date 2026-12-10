@@ -885,7 +885,7 @@ CARDS = [
   test="the soak test passes: 500 refreshes with restarts, no refresh-token reuse, no revoked session, minions current, fallback on portal loss",
   out="the 24 h live soak with the real Nous account (orchestrator step)."),
  # ------------------------------------------------------------------ wave 6
- dict(key="r1", who="t3-claude", pts=1, wave=7, after=[],
+ dict(key="r1", who="t3-claude", pts=1, wave=7, after=["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c12", "c13", "c14", "c15", "c16", "c17", "c18", "c13b", "c15b", "j1", "e1", "c11", "k4"],
   title="v1.1.0 R1 install blocker: five new relative imports across packages break the installed bundle",
   owns=[f"{P}/aux-sdk/src/index.ts", f"{P}/aux-sdk/src/yaml.ts", f"{P}/aux-sdk/src/scan.ts", f"{P}/aux-sdk/src/skill_meta.ts",
         f"{P}/aux-sdk/src/relocated_r1.test.ts",
