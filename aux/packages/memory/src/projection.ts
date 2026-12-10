@@ -17,6 +17,9 @@
 // - research/v1.1-memory-skills/05-v1.1.1-design.md D2 (v1.1.1 M7 save check, decisions 1-2): a memory_write op add not
 //   written by the background agent queues one `save_check` job for that item (queueSaveCheck, job_id per item: once ever);
 //   the ledger event memory_conflict {a, b, why} -> the derived table memory_conflicts (applyConflict); both items stay open.
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D3 (v1.1.1 M9 sleep pass, decision 4): the daily run queues one `sleep`
+//   job per agent that spoke in the 24 h before it (DAILY_KINDS / DAILY_AGENT_KINDS, the handover's activeAgents); sleep is
+//   handed out after every other kind (BG_KIND_LAST). No new table: bg_jobs only.
 
 import type { LedgerEvent } from "@trellis/aux-sdk";
 import { DERIVED_SQL, DERIVED_TABLES, type NodeDb } from "./db.ts";
@@ -391,19 +394,28 @@ function applyOutcome(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
 
 /** The agent that runs background jobs; its own turns never make jobs. */
 export const BG_AGENT = "background";
-/** Scheduler system job whose runs make the daily curator, health_sweep and failure_notes jobs (aux-node handover.ts). */
+/** Scheduler system job whose runs make the daily curator, health_sweep, failure_notes and sleep jobs (aux-node handover.ts). */
 export const BG_DAILY_JOB_ID = "system:background:daily";
 const HANDOVER_JOBS: Record<string, { level: "day" | "week"; windowMs: number }> = {
   "system:handover:day": { level: "day", windowMs: 24 * 3_600_000 },
   "system:handover:week": { level: "week", windowMs: 7 * 24 * 3_600_000 },
 };
-const DAILY_KINDS = ["curator", "health_sweep", "failure_notes"] as const;
+/** v1.1.1 D3: `sleep` (the nightly memory pass) is queued per agent that spoke in the 24 h before the run (DAILY_AGENT_KINDS). */
+export const DAILY_KINDS = ["curator", "health_sweep", "failure_notes", "sleep"] as const;
+/** Daily kinds made once per agent that spoke (the handover's activeAgents), not once per machine. */
+const DAILY_AGENT_KINDS: ReadonlySet<string> = new Set(["sleep"]);
+const DAY_MS = 24 * 3_600_000;
 const INSTALL_KINDS = ["migrate_profile", "migrate_skill_format"] as const;
 /** A failed job is tried again after these waits; the third failure is final (gave_up). */
 export const BG_RETRY_DELAYS_MS: readonly number[] = Object.freeze([3_600_000, 6 * 3_600_000]);
 export const BG_MAX_FAILURES = 3;
 /** Order of hand-out: owner requests first, then reviews, outcome signals, skill health, then the rest (oldest first inside a kind). */
 export const BG_KIND_ORDER: readonly string[] = Object.freeze(["owner_change", "review", "outcome_signal", "skill_health"]);
+/**
+ * v1.1.1 D3: kinds handed out after all the rest: the sleep pass reads the whole day, so it waits for the day's reviews, save
+ * checks, the 03:00 handover and the curator.
+ */
+export const BG_KIND_LAST: readonly string[] = Object.freeze(["sleep"]);
 
 export type BgJobState = "waiting" | "running" | "done" | "gave_up" | "skipped";
 
@@ -514,7 +526,8 @@ function applyBgRun(db: NodeDb, ev: LedgerEvent, p: Record<string, unknown>): vo
 /**
  * C17: the bg_jobs rows an event makes or changes. Jobs come from records written anyway: a turn_outcome with review set
  * (one review job per session, the newest turn wins), a cron_run of the handover jobs (one handover job per agent that
- * spoke in the period), a cron_run of system:background:daily (curator, health_sweep, failure_notes), the first cron_job
+ * spoke in the period), a cron_run of system:background:daily (curator, health_sweep, failure_notes; D3: one sleep job per
+ * agent that spoke in the 24 h before it), the first cron_job
  * of system:background:daily (the one-time install jobs). Only an owner_change asked for in chat writes a bg_job record.
  */
 function applyBg(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
@@ -558,6 +571,12 @@ function applyBg(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
       }
     } else if (job === BG_DAILY_JOB_ID) {
       for (const kind of DAILY_KINDS) {
+        if (DAILY_AGENT_KINDS.has(kind)) {
+          for (const who of activeAgents(db, addMs(ev.ts, -DAY_MS), ev.ts)) {
+            enqueueBg(db, ev, { job_id: `${kind}:${runId}:${who}`, kind, for_agent: who, ref: runId, dedupe_key: `${kind}:${who}`, not_before: null });
+          }
+          continue;
+        }
         enqueueBg(db, ev, { job_id: `${kind}:${runId}`, kind, for_agent: null, ref: runId, dedupe_key: kind, not_before: null });
       }
     }
@@ -689,7 +708,10 @@ export function conflictWith(db: NodeDb, nowIso: string, agent?: string): Map<st
 }
 
 const BG_ORDER_SQL =
-  "CASE kind " + BG_KIND_ORDER.map((k, i) => `WHEN '${k}' THEN ${i}`).join(" ") + ` ELSE ${BG_KIND_ORDER.length} END`;
+  "CASE kind " +
+  BG_KIND_ORDER.map((k, i) => `WHEN '${k}' THEN ${i}`).join(" ") +
+  BG_KIND_LAST.map((k, i) => ` WHEN '${k}' THEN ${BG_KIND_ORDER.length + 1 + i}`).join("") +
+  ` ELSE ${BG_KIND_ORDER.length} END`;
 
 /** Waiting jobs that may be handed out at `nowIso`, in hand-out order. */
 export function bgReadyJobs(db: NodeDb, nowIso: string, limit = 20): BgJobRow[] {
@@ -724,6 +746,18 @@ export function bgLastDone(db: NodeDb): Map<string, string> {
     at: string;
   }[];
   return new Map(rows.map((r) => [r.kind, r.at]));
+}
+
+/** v1.1.1 D3: when the first job of `kind` was queued (null: never). The heartbeat's seed for a kind made only on busy days. */
+export function bgFirstQueued(db: NodeDb, kind: string): string | null {
+  const r = db.stmt("SELECT MIN(created_at) AS at FROM bg_jobs WHERE kind = ?").get(kind) as { at: string | null } | undefined;
+  return r?.at ?? null;
+}
+
+/** v1.1.1 D3: the last done run of `kind` for one agent (the sleep pass reads the turns since then). */
+export function bgLastDoneFor(db: NodeDb, kind: string, agent: string): string | null {
+  const r = db.stmt("SELECT MAX(updated_at) AS at FROM bg_jobs WHERE kind = ? AND for_agent = ? AND state = 'done'").get(kind, agent) as { at: string | null } | undefined;
+  return r?.at ?? null;
 }
 
 /** Apply one event; false if this event id was already projected (idempotent). Call inside a transaction. */

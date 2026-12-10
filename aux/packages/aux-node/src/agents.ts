@@ -155,6 +155,9 @@ export const BUS_EXTENSION_METHODS = [
   "memory.save_check_facts",
   "memory.flag_conflict",
   "memory.set_fact",
+  // v1.1.1 D3: the background agent's nightly sleep pass (memory.ts MEMORY_BACKGROUND_METHODS, served the same way; background only)
+  "memory.sleep_input",
+  "memory.set_importance",
   // v1.1.1 D7 V7: spend report per day by agent, mission and lane (spend.ts)
   "spend.report",
 ] as const;

@@ -15,6 +15,8 @@
 // - v1.1.1 D2 (research/v1.1-memory-skills/05-v1.1.1-design.md D2): the save_check job kind (save_check.ts); the review job's
 //   own remember tool runs the same saveCheck on the item it saved (its writes carry by = background, so the projection
 //   queues no save_check job for them).
+// - v1.1.1 D3 (05-v1.1.1-design.md D3): the nightly `sleep` job kind (jobs/sleep.ts); "undo sleep:<run>:<agent>" reverses a
+//   whole pass (the failure_notes undo route).
 import fs from "node:fs";
 import path from "node:path";
 import type { LedgerEvent } from "@trellis/aux-sdk";
@@ -35,6 +37,7 @@ import { HEALTH_ROLLBACK_RUNNERS, runHealthRollbackJob } from "./jobs/health_rol
 import { SKILL_HEALTH_RUNNERS } from "./jobs/skill_health.ts";
 import { FAILURE_NOTES_RUNNERS, FAILURE_NOTES_UNDO_RE, undoFailureNotes } from "./jobs/failure_notes.ts";
 import { SAVE_CHECK_RUNNERS, saveCheck, saveCheckIO, type SaveCheckAsk } from "./save_check.ts";
+import { SLEEP_RUNNERS, SLEEP_UNDO_RE, undoSleep } from "./jobs/sleep.ts";
 
 /** A job as bg.next hands it out (aux-node background.ts BgHandedJob). */
 export interface BgJob {
@@ -370,6 +373,9 @@ export const runOwnerChangeJob: JobRunner = async (env, ctx) => {
   // v1.1.0 C15: "undo background change failure_notes:<run>" puts the closed failure notes back (failure_notes.ts)
   const un = FAILURE_NOTES_UNDO_RE.exec(ref);
   if (un) return undoFailureNotes(env, ctx, un[1]!);
+  // v1.1.1 D3: "undo background change sleep:<run>:<agent>" reverses the whole sleep pass (jobs/sleep.ts)
+  const us = SLEEP_UNDO_RE.exec(ref);
+  if (us) return undoSleep(env, ctx, us[1]!);
   const until = Date.now() + OWNER_CHANGE_WAIT_MS;
   for (;;) {
     if (ctx.signal.aborted) return { status: "failed", changes: [], error: "stopped" };
@@ -405,4 +411,6 @@ export const JOB_RUNNERS: Readonly<Record<string, JobRunner>> = Object.freeze({
   ...FAILURE_NOTES_RUNNERS,
   // v1.1.1 D2: the save check of a new memory item (add / update / delete / no change; conflicts flagged on both sides)
   ...SAVE_CHECK_RUNNERS,
+  // v1.1.1 D3: the nightly sleep pass (the day's owner turns -> facts and lessons through the save check; stale importance)
+  ...SLEEP_RUNNERS,
 });

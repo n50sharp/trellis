@@ -22,6 +22,11 @@
 //   (one memory_conflict event; both items stay open; VAOS librarian rule "flag both sides, never delete a side") and
 //   memory.set_fact (D1's subject + kind on an item, one memory_write op update); memory.manage conflicts / keep <ref> (the
 //   owner settles a pair in chat: the other side is closed, never deleted); item rows carry conflict_with.
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D3 (v1.1.1 M9 sleep pass, decision 4): background-only
+//   memory.sleep_input (one agent's owner turns since its last sleep pass, each with its reply, and the open items not
+//   recalled or written for 30 days) and memory.set_importance (one memory_write op update {importance}; never closes);
+//   change rows carry `from` (the source event id of each "from <event id>" in a change line and up to 200 characters of
+//   the owner's exact words, masked).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -51,7 +56,7 @@ import { registerProjection, type SchedulerProjection, type SyncResult as Schedu
 
 import { redactSensitiveText } from "../../aux-sdk/src/redact.ts";
 import type { SkillHealthReviewPayload } from "../../aux-sdk/src/types.ts";
-import { conflictWith, MEMORY_CONFLICT_KIND, memoryConflicts } from "../../memory/src/projection.ts";
+import { bgLastDoneFor, conflictWith, MEMORY_CONFLICT_KIND, memoryConflicts } from "../../memory/src/projection.ts";
 import { skillFailures, skillRun, skillRuns, whatChanged, type SkillHealthRow, type SkillRunRow, type SkillWrite } from "../../memory/src/skill_runs.ts";
 import { MAX_REVIEWS_PER_PASS, type SkillReviewFacts } from "../../skills/src/health_review.ts";
 
@@ -143,6 +148,39 @@ export interface SaveCheckItem {
 
 /** The agent that runs background jobs and the only one that may act for another agent here. */
 export const BACKGROUND_WRITER = "background";
+
+/** D3: one owner turn as the sleep pass reads it (the user_msg and the last reply after it in that session). */
+export interface SleepTurn {
+  event_id: string;
+  session_id: string | null;
+  ts: string;
+  text: string;
+  /** The turn's last reply that is not a progress line ("" when none): the job skips a silent scheduled run by it. */
+  reply: string;
+  sensitivity: string;
+  /** user_msg payload.trigger (fleet: another agent's delivery, not the owner). */
+  trigger?: string;
+}
+
+/** D3: an open item nobody recalled or wrote for SLEEP_STALE_DAYS. */
+export interface SleepStaleItem {
+  item_id: string;
+  text: string;
+  importance: number;
+  /** When it was last written or recalled (ISO). */
+  last_used: string;
+}
+
+/** D3: an item not recalled or written for this many days gets lower importance (never closed). */
+export const SLEEP_STALE_DAYS = 30;
+/** D3: the sleep pass reads at most this many days back (a machine that was off catches up this far). */
+export const SLEEP_MAX_DAYS = 7;
+/** D3: importance is never lowered below this (an item is never closed for being old). */
+export const SLEEP_IMPORTANCE_FLOOR = 0.1;
+const SLEEP_MAX_TURNS = 2000;
+const SLEEP_MAX_STALE = 200;
+const DAY = 24 * 3_600_000;
+const EVENT_ID_RE = /\bfrom ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/gi;
 
 /** passthrough.ts defaultAgentDirs layout (no core needed): env TRELLIS_AGENT_HOMES, else the per-OS agents dir. */
 export function defaultAgentHome(agent: string): string {
@@ -983,7 +1021,8 @@ export class MemoryService {
           const old = this.#item(ref.item_id);
           if (!old || (old.agent_id !== null && old.agent_id !== agent)) throw new CoreError({ code: "E_NOT_FOUND", message: `${m}: item ${ref.item_id} not found` });
           if (old.valid_to === null || old.valid_to > new Date(this.#now()).toISOString()) return { text: `${itemRef(ref.item_id)} is in use already; nothing to restore.` };
-          const r = await this.remember(caller, { text: old.text, session_id: sessionId ?? "owner-restore", source_event_ids: JSON.parse(old.source_event_ids) as string[], scope: old.scope, sensitivity: old.sensitivity, ...this.#factOf(ref.item_id) });
+          // D3: the background agent restores for the agent named (the sleep / failure-note undo), never as its own item
+          const r = await this.remember(caller, { ...(p.agent !== undefined ? { agent: p.agent } : {}), text: old.text, session_id: sessionId ?? "owner-restore", source_event_ids: JSON.parse(old.source_event_ids) as string[], scope: old.scope, sensitivity: old.sensitivity, ...this.#factOf(ref.item_id) });
           return { text: `Restored as ${itemRef(r.item_id)}.`, ...r };
         }
         break;
@@ -1389,6 +1428,163 @@ export class MemoryService {
     }
   }
 
+  // ---- D3 (v1.1.1 M9): the nightly sleep pass's reads and its one new write ----
+
+  /**
+   * bus memory.sleep_input {agent, since?, until?} (background only, D3): what one agent's sleep pass reads. `turns`: the
+   * owner turns in [since, until) (default: since this agent's last done sleep job, at most SLEEP_MAX_DAYS back, else the
+   * last 24 h; until now), each with its reply; never the background agent's. `stale`: open items with importance above the
+   * floor that no turn recalled (outcomes.recall_ids) and nothing wrote for SLEEP_STALE_DAYS.
+   */
+  async sleepInput(caller: string, params: unknown): Promise<{ since: string; until: string; turns: SleepTurn[]; stale: SleepStaleItem[] }> {
+    const m = "memory.sleep_input";
+    backgroundOnly(caller, m);
+    const p = obj(params, m);
+    const { agent } = actingFor(caller, p, m);
+    const now = this.#now();
+    const iso = (t: number) => new Date(t).toISOString();
+    const until = optStr(p, "until", m) ?? iso(now);
+    const since =
+      optStr(p, "since", m) ??
+      (() => {
+        const last = bgLastDoneFor(this.db, "sleep", agent);
+        const t = last !== null && Number.isFinite(Date.parse(last)) ? Math.max(Date.parse(last), now - SLEEP_MAX_DAYS * DAY) : now - DAY;
+        return iso(Math.min(t, now - 60_000));
+      })();
+    if (agent === BACKGROUND_WRITER) return { since, until, turns: [], stale: [] };
+    try {
+      await this.sync().catch(() => undefined);
+      return { since, until, turns: await this.#sleepTurns(agent, since, until), stale: this.#staleItems(agent, now) };
+    } catch (err) {
+      throw wireError(err);
+    }
+  }
+
+  async #sleepTurns(agent: string, since: string, until: string): Promise<SleepTurn[]> {
+    const first = this.db.stmt("SELECT MIN(seq) AS s FROM ledger_events WHERE agent_id = ? AND kind = 'user_msg' AND ts >= ? AND ts < ?").get(agent, since, until) as
+      | { s: number | bigint | null }
+      | undefined;
+    if (first?.s === null || first?.s === undefined) return [];
+    const filtered = (this.#opts.read as ReadFn & { filtered?: FilteredRead }).filtered;
+    const turns: SleepTurn[] = [];
+    const open = new Map<string, SleepTurn>();
+    let from = Number(first.s);
+    for (let pages = 0; pages < 200 && turns.length < SLEEP_MAX_TURNS; pages++) {
+      const res = filtered ? await filtered(from, 500, { agent_id: agent, kinds: ["user_msg", "assistant_msg"] }) : await this.#opts.read(from, 500);
+      const events = Array.isArray(res) ? res : ((res as { events?: LedgerEvent[] })?.events ?? []);
+      let past = false;
+      for (const ev of events) {
+        if (ev.agent_id !== agent || (ev.kind !== "user_msg" && ev.kind !== "assistant_msg")) continue;
+        const key = ev.session_id ?? "";
+        if (ev.kind === "user_msg") {
+          if (ev.ts >= until) {
+            past = true;
+            break;
+          }
+          if (ev.ts < since) {
+            open.delete(key);
+            continue;
+          }
+          const pl = (ev.payload ?? {}) as { trigger?: unknown };
+          const t: SleepTurn = { event_id: ev.event_id, session_id: ev.session_id ?? null, ts: ev.ts, text: userTextOf(ev), reply: "", sensitivity: ev.sensitivity ?? "internal", ...(typeof pl.trigger === "string" ? { trigger: pl.trigger } : {}) };
+          turns.push(t);
+          open.set(key, t);
+          if (turns.length >= SLEEP_MAX_TURNS) break;
+        } else {
+          if ((ev.payload as { progress?: unknown } | undefined)?.progress === true) continue;
+          const cur = open.get(key);
+          const text = userTextOf(ev);
+          if (cur && text) cur.reply = text;
+        }
+      }
+      if (past || events.length < 500) break;
+      from = events[events.length - 1]!.seq + 1;
+    }
+    return turns;
+  }
+
+  #staleItems(agent: string, now: number): SleepStaleItem[] {
+    const cutoff = new Date(now - SLEEP_STALE_DAYS * DAY).toISOString();
+    const nowIso = new Date(now).toISOString();
+    const recalled = new Set<string>();
+    for (const r of this.db.stmt("SELECT recall_ids FROM outcomes WHERE agent_id = ? AND ts >= ?").all(agent, cutoff) as Array<{ recall_ids: string }>) {
+      try {
+        for (const id of JSON.parse(r.recall_ids) as unknown[]) if (typeof id === "string") recalled.add(id.replace(/^item:/, ""));
+      } catch {
+        /* a bad row recalls nothing */
+      }
+    }
+    const rows = this.db
+      .stmt(
+        "SELECT i.item_id, i.text, i.importance, i.valid_from, " +
+          "(SELECT MAX(le.ts) FROM json_each(i.event_ids) j JOIN ledger_events le ON le.event_id = j.value) AS last_write " +
+          "FROM memory_items i WHERE i.agent_id = ? AND (i.valid_to IS NULL OR i.valid_to > ?) AND i.importance > ? ORDER BY i.rowid",
+      )
+      .all(agent, nowIso, SLEEP_IMPORTANCE_FLOOR) as Array<{ item_id: string; text: string; importance: number; valid_from: string; last_write: string | null }>;
+    const out: SleepStaleItem[] = [];
+    for (const r of rows) {
+      const used = r.last_write ?? r.valid_from;
+      if (recalled.has(r.item_id) || used >= cutoff) continue;
+      out.push({ item_id: r.item_id, text: redactSensitiveText(r.text).slice(0, 200), importance: Number(r.importance), last_used: used });
+      if (out.length >= SLEEP_MAX_STALE) break;
+    }
+    return out;
+  }
+
+  /**
+   * bus memory.set_importance {agent, item_id, importance} (background only, D3): one memory_write op update {importance}
+   * on an open item of the agent (the projection keeps everything else). Never closes an item. {set: false} when it already
+   * has that importance; `from` is the importance before (the sleep pass's undo puts it back).
+   */
+  async setImportance(caller: string, params: unknown): Promise<{ set: boolean; from: number; event_id?: string }> {
+    const m = "memory.set_importance";
+    backgroundOnly(caller, m);
+    const p = obj(params, m);
+    const { agent } = actingFor(caller, p, m);
+    const itemId = reqStr(p, "item_id", m);
+    const imp = p.importance;
+    if (typeof imp !== "number" || !(imp >= 0 && imp <= 1)) throw bad(`${m}: importance must be a number in 0..1`);
+    const [item] = this.#openPair(m, agent, [itemId], this.#nowIso());
+    const cur = Number((this.db.stmt("SELECT importance FROM memory_items WHERE item_id = ?").get(itemId) as { importance: number }).importance);
+    if (Math.abs(cur - imp) < 1e-9) return { set: false, from: cur };
+    try {
+      const [rec] = await appendAndIndex(
+        this.db,
+        [{ kind: "memory_write", agent_id: agent, session_id: null, sensitivity: item!.sensitivity as Sensitivity, payload: { item_id: itemId, op: "update", importance: imp, by: BACKGROUND_WRITER } } as never],
+        { append: this.#opts.append, ...(this.#opts.now !== undefined ? { now: this.#opts.now } : {}) },
+      );
+      this.kick();
+      return { set: true, from: cur, event_id: rec!.event_id };
+    } catch (err) {
+      throw wireError(err);
+    }
+  }
+
+  /** D3: the owner's words of each "from <event id>" in change lines (up to 200 characters, masked); unknown ids are left out. */
+  async #fromWords(lines: readonly string[], cache: Map<string, string | null>): Promise<Array<{ event_id: string; words: string }>> {
+    const out: Array<{ event_id: string; words: string }> = [];
+    for (const l of lines) {
+      for (const mt of l.matchAll(EVENT_ID_RE)) {
+        const id = mt[1]!.toLowerCase();
+        if (out.some((o) => o.event_id === id)) continue;
+        if (!cache.has(id)) {
+          if (cache.size >= 200) continue;
+          let words: string | null = null;
+          const row = this.db.stmt("SELECT seq FROM ledger_events WHERE event_id = ?").get(id) as { seq: number | bigint } | undefined;
+          if (row) {
+            const res = await this.#opts.read(Number(row.seq), 1).catch(() => null);
+            const ev = (Array.isArray(res) ? res : ((res as { events?: LedgerEvent[] } | null)?.events ?? [])).find((e) => e.event_id === id);
+            if (ev) words = redactSensitiveText(userTextOf(ev).replace(/\s+/g, " ").trim()).slice(0, 200);
+          }
+          cache.set(id, words);
+        }
+        const words = cache.get(id);
+        if (words) out.push({ event_id: id, words });
+      }
+    }
+    return out;
+  }
+
   /** memory_manage conflicts: the open pairs of this agent, in plain words, with what to say to settle one. */
   #conflictsText(agent: string): { text: string; conflicts: Array<{ a: string; b: string; why: string; flagged_at: string }> } {
     const rows = memoryConflicts(this.db, { agent, nowIso: this.#nowIso() });
@@ -1507,12 +1703,14 @@ export class MemoryService {
     const filtered = (this.#opts.read as ReadFn & { filtered?: FilteredRead }).filtered;
     const res = filtered ? await filtered(from, limit * 3, { kinds: ["bg_job_run"] }) : await this.#opts.read(from, 1000);
     const events = (Array.isArray(res) ? res : ((res as { events?: LedgerEvent[] })?.events ?? [])).filter((e) => e.kind === "bg_job_run");
+    const words = new Map<string, string | null>(); // D3: one ledger read per source event
     for (const ev of events.reverse()) {
       const pl = (ev.payload ?? {}) as { job_id?: string; status?: string; changes?: unknown; error?: string };
       const changes = Array.isArray(pl.changes) ? pl.changes.filter((c): c is string => typeof c === "string") : [];
       if (changes.length === 0 || typeof pl.job_id !== "string") continue;
       const job = this.db.stmt("SELECT kind, for_agent FROM bg_jobs WHERE job_id = ?").get(pl.job_id) as { kind: string; for_agent: string | null } | undefined;
-      out.push({ ref: changeRef(pl.job_id), text: changes.join("; "), source: `background work · ${job?.kind ?? "job"} · ${pl.status ?? "done"} on ${ev.ts.slice(0, 10)}`, state: pl.status ?? "done", since: ev.ts, ...(job?.for_agent ? { agent: job.for_agent } : {}) });
+      const from = await this.#fromWords(changes, words);
+      out.push({ ref: changeRef(pl.job_id), text: changes.join("; "), source: `background work · ${job?.kind ?? "job"} · ${pl.status ?? "done"} on ${ev.ts.slice(0, 10)}`, state: pl.status ?? "done", since: ev.ts, ...(job?.for_agent ? { agent: job.for_agent } : {}), ...(from.length ? { from } : {}) });
       if (out.length >= limit) break;
     }
     return out;
@@ -1610,6 +1808,9 @@ export const MEMORY_BACKGROUND_METHODS = [
   "memory.save_check_facts",
   "memory.flag_conflict",
   "memory.set_fact",
+  // v1.1.1 D3: the nightly sleep pass (agent-runtime background/jobs/sleep.ts)
+  "memory.sleep_input",
+  "memory.set_importance",
 ] as const;
 
 /** The memory service's handler of one background extension method, or undefined (not one of them, or no memory service). */
@@ -1628,6 +1829,10 @@ export function memoryExtensionHandler(svc: MemoryService | null, method: string
       return (agent, params) => svc.flagConflict(agent, params);
     case "memory.set_fact":
       return (agent, params) => svc.setFact(agent, params);
+    case "memory.sleep_input":
+      return (agent, params) => svc.sleepInput(agent, params);
+    case "memory.set_importance":
+      return (agent, params) => svc.setImportance(agent, params);
     default:
       return undefined;
   }

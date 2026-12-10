@@ -15,6 +15,9 @@
 // node start (the agents list shows the row before the first launch); a stopped or failed try's changes are handed to
 // the next try (earlier_changes: "already saved, do not repeat"); outcome_signal jobs are derived from turn_outcome rows
 // whose session has a later owner message (the late owner_signal, design 6.1).
+// v1.1.1 D3 (research/v1.1-memory-skills/05-v1.1.1-design.md D3): `sleep` is a scheduled kind too. It is queued only for
+// agents that spoke (projection.ts DAILY_AGENT_KINDS), so its heartbeat starts at the first sleep job ever queued
+// (bgFirstQueued), not at first sight: a machine nobody chats on has nothing to consolidate and is not reported.
 //
 // The jobs live in node.db `bg_jobs` (memory/src/projection.ts applyBg), derived from the ledger. This file hands out
 // one job at a time to the background agent over the bus (bg.next long-poll, only while the gate is open; bg.done),
@@ -33,7 +36,7 @@ import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
 import { redactSensitiveText } from "../../aux-sdk/src/redact.ts";
 import { parseTomlSubset, resolveAuxConfigDir } from "./config.ts";
 import type { NodeDb } from "../../memory/src/db.ts";
-import { BG_MAX_FAILURES, bgCounts, bgJob, bgLastDone, bgReadyJobs, type BgJobRow } from "../../memory/src/projection.ts";
+import { BG_MAX_FAILURES, bgCounts, bgFirstQueued, bgJob, bgLastDone, bgReadyJobs, type BgJobRow } from "../../memory/src/projection.ts";
 import { ensureBackgroundProfile } from "./agent_profiles.ts";
 import { BACKGROUND_AGENT, BackgroundGate, defaultClaimFile, osCpuSampler, type GateClock, type GateLog } from "./background_gate.ts";
 
@@ -49,7 +52,9 @@ export const REVIEW_MAX_AGE_MS = 7 * 24 * 3_600_000;
 /** A stop the background agent does not confirm within this time is recorded here, and the slot is freed. */
 export const STOP_CONFIRM_MS = 10_000;
 /** Kinds the scheduler starts; each must have run within STALE_MS (the heartbeat). */
-export const SCHEDULED_KINDS: readonly string[] = Object.freeze(["curator", "handover", "health_sweep", "failure_notes"]);
+export const SCHEDULED_KINDS: readonly string[] = Object.freeze(["curator", "handover", "health_sweep", "failure_notes", "sleep"]);
+/** v1.1.1 D3: scheduled kinds made only on a day someone spoke; their heartbeat starts at the first job ever queued. */
+export const BUSY_DAY_KINDS: ReadonlySet<string> = new Set(["sleep"]);
 
 /** aux.toml [background] settle_s and cpu_pct, when set (the constants stay the defaults). */
 export function loadBackgroundConfig(configDir: string | undefined): { settle_s?: number; cpu_pct?: number } {
@@ -539,6 +544,11 @@ export class BackgroundService {
     let seeded = false;
     const out: string[] = [];
     for (const kind of SCHEDULED_KINDS) {
+      if (BUSY_DAY_KINDS.has(kind)) {
+        const since = done.get(kind) ?? bgFirstQueued(db, kind);
+        if (since && now - Date.parse(since) > STALE_MS) out.push(`${kind} has not run since ${since.slice(0, 16).replace("T", " ")}`);
+        continue;
+      }
       const last = done.get(kind) ?? seeds[kind];
       if (!last) {
         seeds[kind] = new Date(now).toISOString();

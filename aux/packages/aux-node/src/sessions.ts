@@ -32,6 +32,8 @@ const BG_WHAT: Record<string, string> = {
   owner_change: "Did what the owner asked",
   // v1.1.1 D2: the save check of a new memory (agent-runtime background/save_check.ts)
   save_check: "Checked a new memory",
+  // v1.1.1 D3: the nightly sleep pass (agent-runtime background/jobs/sleep.ts)
+  sleep: "Went over the day's chats",
 };
 
 function bgDay(ev: LedgerEvent): string {
