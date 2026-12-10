@@ -108,7 +108,7 @@ test("R194: missionOfApproval maps a pane approval on n-eff to m-A: it then show
   assert.deepEqual(ids(approvalsForChat(deps, "m-B")), ["pane-free", "plan:m-B:r1", "run:2"].sort());
 });
 
-test("R194: 'stop' in m-A's chat closes m-A's (and no-mission) approvals only; 'stop' in the Overlord chat still closes every one", async () => {
+test("R194: 'stop' in m-A's chat closes m-A's (and no-mission) approvals only; 'stop' in the Overlord chat closes none of a mission's", async () => {
   const f = approvalsFixture();
   const asked: string[] = [];
   const assist = { history: async () => [], ask: async (i: { text: string }) => (asked.push(i.text), { msg_id: "x", say: "ok", patch: null }) } as never;
@@ -124,9 +124,12 @@ test("R194: 'stop' in m-A's chat closes m-A's (and no-mission) approvals only; '
       assert.equal(f.runs.get("run:2")!.state, "pending");
       assert.equal(await f.runA.decision, "deny", "m-A's waiting run heard no");
       await say({ screen: "operate", text: "stop" });
-      assert.deepEqual(f.chat.open?.(), [], "the Overlord chat's stop closes everything (R113k)");
+      assert.deepEqual((f.chat.open?.() ?? []).map((o) => o.request_id).sort(), ["plan:m-B:r1", "run:2"], "the Overlord chat's stop spares a mission's approvals (D14b)");
+      assert.equal(f.runs.get("run:2")!.state, "pending");
+      await say({ screen: "operate", mission_id: "m-B", text: "stop" });
+      assert.deepEqual(f.chat.open?.(), []);
       assert.equal(await f.runB.decision, "deny");
-      assert.deepEqual(asked, ["stop", "stop"]);
+      assert.deepEqual(asked, ["stop", "stop", "stop"]);
     },
   );
 });

@@ -8,6 +8,7 @@ import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, type ChatApprovals, type WorkDone } from "../../mission/src/assist/index.ts";
+import { createHelperAsks } from "../../mission/src/assist/api.ts";
 import { getRegisteredBrowserStatus, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
 import type { MissionFeedLine, MissionLineNames } from "../../mission/src/assist/mission_lines.ts";
@@ -723,6 +724,10 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     const stepControl = deps.control
       ? { ...deps.control, ...(deps.control.steer ? { steer: async (session_id: string, text: string, by: string) => { const r = await deps.control!.steer!(session_id, text, by); if (r === "steer") stepFeed.steer(chatKey(session_id), text); return r; } } : {}) }
       : undefined;
+    const paneRoute = createPaneRouter({ local: localPanes, isSelf, remote: remotePane });
+    // R194 (D14b): which chat asked the helper for each pane action that waits on an approval
+    const helperAsks = deps.approvals?.subscribe ? createHelperAsks(deps.approvals) : null;
+    if (helperAsks) disposers.push(helperAsks.stop);
     const baseAssist = createAssist({
       ...(work ? { work } : {}),
       // R155: a bare Stop typed in a mission's chat ends the mission (running or blocked) instead of going to the machine's model
@@ -764,7 +769,10 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         })({ text, session_id, ...(canvasPane ? { canvasPane } : {}) });
       },
       missionBrief,
-      paneAct: createPaneRouter({ local: localPanes, isSelf, remote: remotePane }),
+      paneAct: async (op, from) =>
+        helperAsks
+          ? helperAsks.during({ node: (await isSelf(op.node)) ? undefined : op.node, pane_id: op.pane_id }, from.mission_id, () => paneRoute(op))
+          : paneRoute(op),
       browserStatus: deps.browserStatus ?? getRegisteredBrowserStatus,
       ...(deps.browserTabs ? { browserTabs: async () => deps.browserTabs!().map((t) => ({ ...t, node: "overlord" })) } : {}),
       ...(runTurn ? { runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text } : {}),
@@ -824,11 +832,15 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       clear: (chat_id) => { chatTurns.delete(chat_id); clearedChats.add(chat_id); },
     }));
     assistRef = assist;
-    // R194 (D14): a pane approval names no mission: it is the mission's whose current run works on that machine
-    const missionOfApproval = svc.missionOnNode ? (a: { node?: string }) => svc.missionOnNode!(a.node) : undefined;
+    // R194 (D14, D14b): a pane approval names no mission: it is the mission's whose current run works on that machine, unless the chat
+    // helper asked for it: then it stays in the chat that asked
+    const missionOfApproval = (a: { request_id: string; node?: string }) => {
+      const run = svc.missionOnNode?.(a.node);
+      return run && (helperAsks?.chatOf(a.request_id) ?? run);
+    };
     // R193 (D18): a mission's lines in Agent Chat are named '<machine> · run <n>' (never "Chat agent")
     const missionLineNames = svc.missionLineNames ? (id: string) => svc.missionLineNames!(id) : undefined;
-    return (req, res) => handleAssist({ assist, owner, ...(deps.approvals ? { approvals: deps.approvals } : {}), ...(missionOfApproval ? { missionOfApproval } : {}), ...(missionLineNames ? { missionLineNames } : {}), ...(deps.missionFeed ? { missionFeed: deps.missionFeed } : {}), selectedMission: () => (deps.router as { selection?: { get(): { id: string; name: string } | null } } | undefined)?.selection?.get() ?? null }, req, res);
+    return (req, res) => handleAssist({ assist, owner, ...(deps.approvals ? { approvals: deps.approvals } : {}), missionOfApproval, ...(missionLineNames ? { missionLineNames } : {}), ...(deps.missionFeed ? { missionFeed: deps.missionFeed } : {}), selectedMission: () => (deps.router as { selection?: { get(): { id: string; name: string } | null } } | undefined)?.selection?.get() ?? null }, req, res);
   });
 
   mount("team", () => {

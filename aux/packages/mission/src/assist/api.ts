@@ -19,8 +19,9 @@ export interface AssistApiDeps {
    */
   missionFeed?: (mission_id: string) => readonly MissionFeedLine[] | Promise<readonly MissionFeedLine[]>;
   /**
-   * v1.1.1 D14 (R194): the mission an approval belongs to when the approval itself does not say (a pane approval on the machine a mission's
-   * current run works on: missions.ts missionOnNode). Plan approvals carry their mission; run approvals are looked up by their request.
+   * v1.1.1 D14 (R194): the chat an approval belongs to when the approval itself does not say: a pane approval on the machine a mission's
+   * current run works on (missions.ts missionOnNode) is that mission's, unless the helper asked for it: then the chat that asked
+   * (createHelperAsks; OVERLORD_CHAT for the Overlord chat). Plan approvals carry their mission; run approvals are looked up by their request.
    */
   missionOfApproval?: (a: ChatApproval) => string | undefined;
   /**
@@ -29,6 +30,42 @@ export interface AssistApiDeps {
    */
   missionLineNames?: (mission_id: string) => MissionLineNames | undefined;
   now?: () => number;
+}
+
+/** R194: the "chat" of an approval asked for in the Overlord chat, which has no mission id. */
+export const OVERLORD_CHAT = "";
+
+/**
+ * v1.1.1 D14b (R194): remembers which chat asked for each of the chat helper's own pane approvals. A pane notice names only its pane and
+ * machine, so an approval first announced while the helper's action runs on that pane is the helper's, not that of a mission whose run
+ * works on the same machine. No node and "overlord" both mean this machine.
+ */
+export function createHelperAsks(approvals: Pick<ChatApprovals, "subscribe">) {
+  const asked = new Map<string, string>();
+  const seen = new Set<string>(); // the first announcement decides: an approval that was already open is never claimed later
+  const acting = new Set<{ node: string; pane_id: string | undefined; chat: string }>();
+  const machine = (node: string | undefined): string => (!node || node === "overlord" ? "" : node);
+  const stop = approvals.subscribe((n) => {
+    if (seen.has(n.request_id)) return;
+    seen.add(n.request_id);
+    const by = [...acting].find((a) => a.pane_id === n.pane_id && a.node === machine(n.node));
+    if (by) asked.set(n.request_id, by.chat);
+  });
+  return {
+    /** The chat that asked (a mission's id, or OVERLORD_CHAT); undefined: not the helper's. */
+    chatOf: (request_id: string): string | undefined => asked.get(request_id),
+    /** Runs one pane action of the helper, asked for in `chat` (a mission's id; undefined: the Overlord chat). */
+    async during<T>(pane: { node?: string; pane_id?: string }, chat: string | undefined, act: () => Promise<T>): Promise<T> {
+      const a = { node: machine(pane.node), pane_id: pane.pane_id, chat: chat ?? OVERLORD_CHAT };
+      acting.add(a);
+      try {
+        return await act();
+      } finally {
+        acting.delete(a);
+      }
+    },
+    stop,
+  };
 }
 
 /**
@@ -47,32 +84,41 @@ function approvalMissions(deps: AssistApiDeps, list: readonly ChatApprovalMessag
   return out;
 }
 
-/** R194: the approvals one chat shows: a mission's chat only its own mission's, the Overlord chat none of any mission's. No-mission ones show everywhere, as before. */
+/**
+ * R194: the approvals one chat shows: a mission's chat only its own mission's, the Overlord chat none of any mission's. One of OVERLORD_CHAT
+ * shows only there. Ones nobody is known to own show everywhere, so none is ever hidden.
+ */
 export function approvalsForChat(deps: AssistApiDeps, mission_id: string | undefined): ChatApprovalMessage[] {
   if (!deps.approvals) return [];
   const list = deps.approvals.messages();
   const of = approvalMissions(deps, list);
   return list.filter((m) => {
     const owner = of.get(m.approval.request_id);
-    return owner === undefined || owner === mission_id;
+    return owner === undefined || owner === (mission_id ?? OVERLORD_CHAT);
   });
 }
 
-/** R194: "stop" typed in a mission's chat closes that mission's open approvals (and no-mission ones), never another mission's. */
+/**
+ * R194: "stop" typed in a chat closes the open approvals that chat shows (R113k): never another mission's, and from the Overlord chat none
+ * of any mission's. With no mission's approval waiting, the Overlord chat's stop closes everything (cancelAll also ends waits no chat lists).
+ */
 function cancelForChat(deps: AssistApiDeps, mission_id: string | undefined): void {
   if (!deps.approvals) return;
-  // the Overlord chat (no mission) keeps R113k's close-everything (approvals_limit.test.ts pins it)
-  if (!mission_id) {
+  const pending = (list: ChatApprovalMessage[]) => list.filter((m) => m.approval.state === "pending");
+  const mine = pending(approvalsForChat(deps, mission_id));
+  if (!mission_id && mine.length === pending(deps.approvals.messages()).length) {
     deps.approvals.cancelAll();
     return;
   }
-  const list = deps.approvals.messages();
-  const of = approvalMissions(deps, list);
-  for (const m of list) {
-    if (m.approval.state !== "pending") continue;
-    const owner = of.get(m.approval.request_id);
-    if (owner === undefined || owner === mission_id) deps.approvals.cancel(m.approval.request_id);
-  }
+  for (const m of mine) deps.approvals.cancel(m.approval.request_id);
+}
+
+/**
+ * The mission whose chat a message was typed in, as GET lists it: the one the page names, or the side panel's selected one. A machine
+ * picked in Talk to on another page is not the selected mission's chat.
+ */
+function typedIn(b: Record<string, unknown>, selected: { id: string } | null | undefined): string | undefined {
+  return typeof b.mission_id === "string" ? b.mission_id : b.screen === "browser" ? selected?.id : undefined;
 }
 
 /** The canvas panes the page says are open; only string fields, at most 20. */
@@ -160,7 +206,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const screen = b.screen as AssistScreen;
       const mission = (screen === "browser" || (typeof b.to === "string" && b.to)) && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       // /stop closes every open approval of this chat, run and Learn ones too (the same as saying "stop")
-      if (command === "stop") cancelForChat(deps, typeof b.mission_id === "string" ? b.mission_id : mission?.id);
+      if (command === "stop") cancelForChat(deps, typedIn(b, mission));
       const out = await deps.assist.command({
         screen,
         command,
@@ -236,7 +282,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       // R50: a message to a machine's agent works in the selected mission too (a job given there is that mission's work)
       const mission = (b.screen === "browser" || (typeof b.to === "string" && b.to)) && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       // R113k: the owner says "stop" in the chat: every open approval of this chat closes as stopped, run and Learn ones too
-      if (deps.approvals && typeof b.text === "string" && STOP_WORD.test(b.text)) cancelForChat(deps, typeof b.mission_id === "string" ? b.mission_id : mission?.id);
+      if (deps.approvals && typeof b.text === "string" && STOP_WORD.test(b.text)) cancelForChat(deps, typedIn(b, mission));
       const out = await deps.assist.ask({
         screen: b.screen as AssistScreen,
         text: b.text as string,

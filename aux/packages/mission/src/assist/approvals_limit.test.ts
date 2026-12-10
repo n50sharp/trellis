@@ -174,7 +174,7 @@ test("Stop closes every open approval of the chat: pane, plan, run and Learn; th
   assert.deepEqual([decided, planned], [[], []]);
 });
 
-test("'stop' typed in the chat closes every open approval; other words do not", async () => {
+test("'stop' in the Overlord chat closes the approvals of no mission, a mission's closes from its own chat; other words close nothing (R194)", async () => {
   const { clock, runs, chat } = setup();
   chat.notice(notice(clock));
   runs.request({ mission_id: "m1", task_id: "t1", minion: "m", what: "x" });
@@ -183,13 +183,17 @@ test("'stop' typed in the chat closes every open approval; other words do not", 
   const server = http.createServer((req, res) => void handleAssist(req, res, { assist, owner: () => "human:sam", approvals: chat }).then((ok) => ok || res.writeHead(404).end()));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as { port: number }).port;
-  const say = (text: string) => fetch(`http://127.0.0.1:${port}/mission/api/assist`, { method: "POST", body: JSON.stringify({ screen: "operate", text }) });
+  const say = (text: string, mission_id?: string) => fetch(`http://127.0.0.1:${port}/mission/api/assist`, { method: "POST", body: JSON.stringify({ screen: "operate", text, ...(mission_id ? { mission_id } : {}) }) });
   try {
     await say("what is the status of the mission");
     assert.equal(chat.open?.().length, 2, "ordinary words leave the approvals open");
     await say("Stop.");
-    assert.deepEqual(chat.open?.(), [], "stop closed both");
-    assert.deepEqual(asked, ["what is the status of the mission", "Stop."], "the chat still hears the word");
+    assert.deepEqual(chat.open?.().map((o) => o.request_id), ["run:1"], "the Overlord chat's stop closed the pane notice only");
+    assert.equal(only(chat, "pane-1").approval.stopped, true);
+    assert.equal(runs.get("run:1")!.state, "pending", "mission m1's approval still waits");
+    await say("Stop.", "m1");
+    assert.deepEqual(chat.open?.(), [], "stop in m1's chat closed it");
+    assert.deepEqual(asked, ["what is the status of the mission", "Stop.", "Stop."], "the chat still hears the word");
     assert.equal(only(chat, "run:1").approval.stopped, true);
   } finally {
     await new Promise<void>((r) => server.close(() => r()));

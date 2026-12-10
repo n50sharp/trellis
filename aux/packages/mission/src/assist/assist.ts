@@ -156,7 +156,7 @@ export interface AssistDeps {
    * `node` names (a minion shown in the canvas, or the main machine). The agent drives the main machine's own panes
    * with its pane tools directly; this is the route to a minion's pane. Returns the text the owner is told.
    */
-  paneAct?: (op: PaneOp) => Promise<string>;
+  paneAct?: (op: PaneOp, from: { mission_id?: string }) => Promise<string>;
   /**
    * Card t_67ea0d28: the tabs the owner attached from his own Chrome (browser extension), each a pane on a node.
    * The operate and browser screens list them, so "click X in my tab" acts on one through paneAct.
@@ -1008,6 +1008,10 @@ export function createAssist(deps: AssistDeps): Assist {
     function missionChat(): string | undefined {
       return input.mission_id && !input.mission_implicit ? input.mission_id : undefined;
     }
+    // D14b (R194): every pane action says which chat asked for it, so an approval it waits on shows in that chat
+    function paneAct(op: PaneOp): Promise<string> {
+      return deps.paneAct!(op, { mission_id: missionChat() });
+    }
     async function missionLabel(): Promise<string> {
       const id = missionChat();
       if (!id || !deps.missionName) return "";
@@ -1015,12 +1019,13 @@ export function createAssist(deps: AssistDeps): Assist {
     }
     // v1.1.1 D14: (1) in a mission's chat, "retry" / "try again" / "skip" while its run waits on Retry / Skip / Stop answer that question
     // through the mission chat's steer path; (2) in the Overlord chat, words about a live mission get "That belongs to <mission>'s chat"
-    // and are never forwarded. The Stop words keep their own way (R155: endMissionOnStop / stopWhileBusy).
+    // and are never forwarded. The Stop words keep their own way (R155: endMissionOnStop / stopWhileBusy). Words said to a machine's agent
+    // (Talk to) go to that agent, as in the mission chat's post().
     async function codedAnswer(): Promise<AssistAnswer | null> {
       if (STOP_RE.test(text) || ENDS_MISSION_RE.test(text)) return null;
       const mid = missionChat();
       let say: string | null = null;
-      if (mid && deps.missionAct && missionWordOf(text)) {
+      if (mid && !askedMachine && deps.missionAct && missionWordOf(text)) {
         try {
           say = await deps.missionAct(mid, text.trim(), input.by || "human:owner");
         } catch (err) {
@@ -1323,7 +1328,7 @@ export function createAssist(deps: AssistDeps): Assist {
     const readPane = async (node: string, pane_id: string): Promise<string | undefined> => {
       try {
         return await Promise.race([
-          deps.paneAct!({ node, pane_id, kind: "snapshot" }),
+          paneAct({ node, pane_id, kind: "snapshot" }),
           new Promise<string>((_, no) => setTimeout(() => no(new Error("pane read timed out")), PAGE_READ_MS).unref?.()),
         ]);
       } catch {
@@ -1435,7 +1440,7 @@ export function createAssist(deps: AssistDeps): Assist {
           step = { op, ok: false, result: cannotSee ? `refused: ${cannotSee}` : `refused: that pane is on ${op.node}, not on ${machine.name}, the machine of this mission.` };
         } else {
           try {
-            step = { op, ok: true, result: await deps.paneAct(op) };
+            step = { op, ok: true, result: await paneAct(op) };
           } catch (err) {
             step = { op, ok: false, result: (err as Error)?.message ?? String(err) };
           }
@@ -1460,7 +1465,7 @@ export function createAssist(deps: AssistDeps): Assist {
         if (!fresh) {
           const op: PaneOp = { node: last.op.node, pane_id: last.op.pane_id, kind: "snapshot" };
           try {
-            fresh = { op, ok: true, result: await deps.paneAct(op) };
+            fresh = { op, ok: true, result: await paneAct(op) };
           } catch (err) {
             fresh = { op, ok: false, result: (err as Error)?.message ?? String(err) };
           }
