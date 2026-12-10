@@ -17,7 +17,7 @@
 // - Hermes agent/background_review.py: no negative claim from one transient failure -> one failure is "wobbly", not flagged.
 
 import type { LedgerEvent } from "@trellis/aux-sdk";
-import { failureFingerprint } from "../../aux-sdk/src/fingerprint.ts";
+import { failureFingerprint } from "@trellis/aux-sdk";
 import type { NodeDb } from "./db.ts";
 
 /** Rows kept per skill besides the last good run, the first bad run and the first run of every fp. */

@@ -15,8 +15,7 @@
 
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { atomicWriteFile } from "@trellis/aux-sdk";
-import { skillHash } from "../../aux-sdk/src/fingerprint.ts";
+import { atomicWriteFile, skillHash } from "@trellis/aux-sdk";
 
 /** Kept per skill besides the last working version. */
 export const KEEP_NEWEST = 4;

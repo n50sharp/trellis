@@ -14,7 +14,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { obj, str, opt } from "@earendil-works/pi-schema";
-import { scanText } from "../../skills/src/scan.ts";
+import { scanText } from "@trellis/aux-sdk";
 import { RISK } from "./policy.ts";
 import { ToolError, type JsonSchema, type ToolSpec } from "./registry.ts";
 

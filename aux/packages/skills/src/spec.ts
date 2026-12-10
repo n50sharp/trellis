@@ -14,15 +14,12 @@
 // byte-identical (the R141 "Test run:" status and the learned skill's content_sha live in the body).
 
 import path from "node:path";
-import { parseYaml, splitFrontmatter, type YamlValue } from "./yaml.ts";
+// v1.1.0 R1: liftMetadata, KHEIRA_KEYS and the map check live in @trellis/aux-sdk (skill_meta.ts) so @trellis/tools can import
+// them by package name; re-exported here so every importer of this file and of @trellis/skills is unchanged.
+import { isYamlMap as isMap, KHEIRA_KEYS, liftMetadata, type FrontMatter } from "@trellis/aux-sdk";
+import { parseYaml, splitFrontmatter } from "./yaml.ts";
 
-type FrontMatter = { [k: string]: YamlValue };
-
-/**
- * Kheira's top-level keys that move under `metadata` (design M5 list, plus app_name and app_kind, which learned, explore and
- * app-driver skills also write at the top). `stale` is not here: it leaves the file for the state sidecar (card C5).
- */
-export const KHEIRA_KEYS: readonly string[] = ["learned", "pinned", "version", "explore_method", "spoken_name", "read_ops", "platforms", "app_origins", "app_name", "app_kind"];
+export { KHEIRA_KEYS, liftMetadata };
 
 /** The top-level fields of the Agent Skills format. */
 export const SPEC_KEYS: readonly string[] = ["name", "description", "license", "compatibility", "allowed-tools", "metadata"];
@@ -33,26 +30,6 @@ export const COMPATIBILITY_MAX = 500;
 export const SKILL_MD_MAX_LINES = 500;
 /** agentskills.io: lowercase letters, digits and single hyphens, not at the start or the end. */
 const SPEC_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
-function isMap(v: YamlValue | undefined): v is FrontMatter {
-  return !!v && typeof v === "object" && !Array.isArray(v);
-}
-
-/**
- * The front matter as Kheira reads it: each Kheira key found under `metadata` is also set at the top, over a top-level key of
- * the same name (metadata wins). `metadata` itself and every other key stay as written. Returns `fm` itself when nothing moves.
- */
-export function liftMetadata(fm: FrontMatter): FrontMatter {
-  const meta = fm["metadata"];
-  if (!isMap(meta)) return fm;
-  let out: FrontMatter | null = null;
-  for (const k of KHEIRA_KEYS) {
-    if (!Object.hasOwn(meta, k)) continue;
-    out ??= { ...fm };
-    out[k] = meta[k]!;
-  }
-  return out ?? fm;
-}
 
 export interface SkillProblem {
   /** error: the skill does not follow the format; warning: worth fixing, still fine. */

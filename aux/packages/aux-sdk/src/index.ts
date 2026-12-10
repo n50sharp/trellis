@@ -71,6 +71,46 @@ export type {
   JsonRpcRequestHandler,
 } from "./jsonrpc.ts";
 
+// v1.1.0 R1: exported so memory, skills and tools import them by package name. A relative import into another package
+// ("../../aux-sdk/src/...") works in the repo but breaks in the installed bundle (~/trellis-demo/check-linked-imports.sh).
+export {
+  failureFingerprint,
+  FP_TEXT_MAX,
+  hash12,
+  inputsHash,
+  normaliseErrorText,
+  pageSig,
+  skillHash,
+} from "./fingerprint.ts";
+export type { FailureKey } from "./fingerprint.ts";
+// v1.1.0 R1: the fleet redaction pass (one module, card t_aa1a14ce K2), re-exported by @trellis/memory by package name.
+export { REDACTED, redactForFleet } from "./redact.ts";
+export type { Redacted } from "./redact.ts";
+
+// v1.1.0 R1: moved here from @trellis/skills (skills re-exports them unchanged) so @trellis/tools can use them without a
+// tools -> skills -> tools cycle.
+export { parseYaml, splitFrontmatter, YamlError } from "./yaml.ts";
+export type { SplitFile, YamlValue } from "./yaml.ts";
+export {
+  formatScanReport,
+  INSTALL_POLICY,
+  SCAN_RULES,
+  scanPackage,
+  scanText,
+  shouldAllowInstall,
+} from "./scan.ts";
+export type {
+  Finding,
+  FindingCategory,
+  PackageScanResult,
+  ScanResult,
+  Severity,
+  TrustLevel,
+  Verdict,
+} from "./scan.ts";
+export { isYamlMap, KHEIRA_KEYS, liftMetadata } from "./skill_meta.ts";
+export type { FrontMatter } from "./skill_meta.ts";
+
 export type {
   Caps,
   CapsuleRef,

@@ -4,8 +4,9 @@
 // look at the page, and every step passes the same trust mode, approvals, domain checks and ledger as a pane_act step.
 // Offered only while this agent can see at least one learned skill (frontmatter `learned: true` in the shared skills folder).
 // v1.1.0 C3b: `learned` is read in both front-matter forms (top level, or under `metadata` in the Agent Skills form, metadata
-// wins) through the C3 reader skills/src/spec.ts liftMetadata. Imported by path, the way mission/src/learn/skillfile.ts does:
-// @trellis/skills depends on this package, so tools cannot depend on it (spec.ts and yaml.ts import nothing from tools).
+// wins) through the C3 reader liftMetadata. v1.1.0 R1: liftMetadata and the YAML parser live in @trellis/aux-sdk and are imported
+// by package name (@trellis/skills depends on this package, so tools cannot depend on it; a relative "../../skills/src/..."
+// import broke the installed bundle, where each package is copied into another's node_modules).
 // v1.1.0 C13 (docs/78-v110-design.md 5.1 'Hooks'): the call passes the turn's id and model (and the mission task) from the ToolContext
 // with the pane act, so the node's `skill_run` record of the run says which turn and model ran it (aux-node wire_learn.ts
 // decodeSkillCall). They ride the act's name after RUN_META_SEP, the way R112b's inputs do (pane act.ts hands the runner only the name).
@@ -16,8 +17,7 @@ import path from "node:path";
 import { obj, str, opt } from "@earendil-works/pi-schema";
 import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
 import type { PaneActView, PaneStepView, PaneToolHost } from "./pane.ts";
-import { liftMetadata } from "../../skills/src/spec.ts";
-import { parseYaml, splitFrontmatter } from "../../skills/src/yaml.ts";
+import { liftMetadata, parseYaml, splitFrontmatter } from "@trellis/aux-sdk";
 
 /** Same names as @trellis/skills SHARED_SKILLS_ENV / SHARED_MIRROR_DIR (tools does not depend on the skills package). */
 const SHARED_SKILLS_ENV = "TRELLIS_SHARED_SKILLS_DIR";
