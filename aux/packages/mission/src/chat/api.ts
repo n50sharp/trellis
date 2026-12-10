@@ -91,6 +91,11 @@ export interface MissionChatOptions {
    * block of kind "question"), with the step it waits on. Missing: the newest running or claimed task whose last line is that question.
    */
   waitingTask?: (mission_id: string) => { task_id: string; step?: number } | undefined;
+  /**
+   * v1.1.1 D18 (R193, 10 Dec bug "15 Talk-to entries per old run"): whether the task belongs to the mission's CURRENT run (missions.ts
+   * ofCurrentRun). GET chat/agents lists only those. Missing: every task of the mission counts.
+   */
+  currentRun?: (mission_id: string, task_id: string) => boolean;
 }
 
 /** R113m: the owner asks to stop the whole mission ("stop mission", "please stop the mission now"). A bare "stop" is not it: it may mean one step. */
@@ -214,9 +219,13 @@ export class MissionChat {
     };
   }
 
-  /** GET /mission/api/<id>/chat/agents: the task agents of the mission, running ones first (real tasks only). */
+  /** GET /mission/api/<id>/chat/agents: the task agents of the mission's current run (R193: never an old run's), running ones first. */
   agents(mission_id: string): ChatAgent[] {
-    const all = this.o.tasks.list(mission_id).map((t) => this.agentOf(t));
+    const now = this.o.currentRun;
+    const all = this.o.tasks
+      .list(mission_id)
+      .filter((t) => !now || now(mission_id, t.task_id))
+      .map((t) => this.agentOf(t));
     return [...all.filter((a) => a.running), ...all.filter((a) => !a.running)];
   }
 

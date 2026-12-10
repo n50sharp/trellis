@@ -57,6 +57,8 @@ import { nodeLearnSkillCard, nodeStepPort } from "./wire_learn.ts";
 import type { StepPort } from "../../mission/src/runner/index.ts";
 import type { WorkRequest } from "../../mission/src/assist/index.ts";
 import { postMissionChatLine } from "../../mission/src/assist/index.ts";
+import { isOpenMission } from "../../mission/src/assist/assist.ts";
+import type { MissionLineNames } from "../../mission/src/assist/mission_lines.ts";
 import { APPROVAL_REFUSAL, blockOf, continueBlocked, continueText, QUESTION_REFUSAL, stopReason, type BlockedTask, type MissionBlock } from "../../mission/src/plan/resume.ts";
 import { byTime, isOwnerQuestion } from "../../mission/src/findings/consume.ts";
 import { runApprovals } from "../../mission/src/trust/run_approvals.ts";
@@ -865,6 +867,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     waitingTask: (mission_id) => waitingStep(mission_id),
     // D14: the reply names the machine as the owner knows it ("Retrying step 2 on effibit01."), never its node id
     machineName: (node) => planMachines()[node],
+    // v1.1.1 D18 (R193): the main machine is named by this computer's name, never "main machine" or its node id
+    selfName: () => os.hostname() || undefined,
+    // R193: GET chat/agents lists the current run's tasks only (15 old runs were 15 Talk to entries)
+    currentRun: (mission_id, task_id) => ofCurrentRun(mission_id, task_id),
   });
   const judge = new GoalJudge({ missions: missions as never, append });
   // Operations pages (spec 010 T121): machines and approvals, routed before the mission handlers.
@@ -1226,6 +1232,37 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     if (!want) return undefined;
     return liveMissions().find((m) => workingTask(m.mission_id)?.node === want)?.mission_id;
   };
+  /**
+   * v1.1.1 D18 (R193): the missions that get a Talk to entry in Agent Chat: not achieved (done) and not archived or deleted (missions.list
+   * without archived ones; a deleted one is gone). One entry per mission however many runs it had.
+   */
+  const openMissions = (): Array<{ mission_id: string; name: string; state: string; waiting: boolean }> =>
+    missions
+      .list({})
+      .missions.filter((m) => isOpenMission(m as never))
+      .map((m) => ({ mission_id: m.mission_id, name: missionPlainName(m as never), state: m.state, waiting: blockFor(m as never)?.kind === "question" }));
+  /**
+   * R193: how Agent Chat names a mission's lines: '<machine> · run <n>'. The machine from the line's sender ("minion:<node>", "overlord": this
+   * computer, also for Ryzen's own minion n-local) by the names the fleet gave (planMachines); the run from the task (taskRun, filled from the
+   * ledger), a line about no task the mission's current run.
+   */
+  let namesAskedAt = 0;
+  const primeNames = (): void => {
+    if (Date.now() - namesAskedAt < 30_000) return;
+    namesAskedAt = Date.now();
+    void port.call("fleet.status", {}).then(rememberNames).catch(() => undefined);
+  };
+  const missionLineNames = (mission_id: string): MissionLineNames => ({
+    machine: (from: string) => {
+      const node = from.startsWith("minion:") ? from.slice("minion:".length) : from;
+      if (!node || node === "overlord" || node === "mission" || (selfIdCache && node === selfIdCache)) return os.hostname() || undefined;
+      const known = planMachines()[node];
+      // names come with fleet.status (rememberNames); after a restart none is known yet: ask once, the next poll of the chat has it
+      if (!known) primeNames();
+      return known || undefined;
+    },
+    run: (task_id) => (task_id ? (taskRun.get(task_id) ?? runNow(mission_id)) : runNow(mission_id)),
+  });
   const planningRun = new Set<string>(); // missions whose new run is being planned now: one plan card, however often it is asked
   /**
    * D12: the owner asked in the mission's chat for a (new) run: never a direct assign. A run still running is refused in plain words;
@@ -1259,6 +1296,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     missionMachine: typeof missionMachine;
     liveMissions: typeof liveMissions;
     missionOnNode: typeof missionOnNode;
+    openMissions: typeof openMissions;
+    missionLineNames: typeof missionLineNames;
   } = {
     listMissions: (opts) => missions.list(opts?.includeArchived ? { includeArchived: true } : {}).missions.map((m) => withBlock(m as never)) as never,
     async createMission(input, actor) {
@@ -1378,6 +1417,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     missionMachine, // D14
     liveMissions, // D14
     missionOnNode, // D14
+    openMissions, // D18
+    missionLineNames, // D18
     /** R87: stop a blocked mission: it ends failed with the reason; the end push closes its panes (applyEvent sees the end state). */
     async stopMission(missionId, actor) {
       try {

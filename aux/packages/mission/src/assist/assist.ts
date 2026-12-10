@@ -60,6 +60,35 @@ export interface TalkTarget {
   machine_name?: string;
 }
 
+/**
+ * v1.1.1 D18 (R193, Cheng 10 Dec: "the agent chat should have overlord, the mission chats (one for each mission that not yet achieve or
+ * deleted), the other machine agents chat."): one entry of Agent Chat's Talk to list (GET /mission/api/assist/talk `talk`). Exactly three
+ * kinds. `name` is what the owner reads and never holds an id; the routing fields are never shown. Card D20 answers the same shape on a minion.
+ */
+export interface TalkEntry {
+  kind: "overlord" | "mission" | "machine";
+  /** "Overlord", the mission's plain name, or the machine's name (e.g. "effibit01"). */
+  name: string;
+  /** mission: the mission whose chat this is (a message there goes to that mission, D14). */
+  mission_id?: string;
+  /** mission: its state now (running, blocked, failed, ...). */
+  state?: string;
+  /** mission: a step of its run waits for the owner's Retry / Skip / Stop. */
+  waiting?: boolean;
+  /** machine: what POST assist `to` carries ("machine:<node>"). */
+  to?: string;
+  /** machine: reachable now (an offline machine is listed, not selectable). */
+  online?: boolean;
+}
+
+export const OVERLORD_TALK_NAME = "Overlord";
+export const UNNAMED_MISSION = "Unnamed mission";
+
+/** R193: a mission that gets a chat entry: not achieved (done) and not archived or deleted (a deleted one is no longer listed at all). */
+export function isOpenMission(m: { state?: string; archived?: boolean | null }): boolean {
+  return m.state !== "done" && !m.archived;
+}
+
 /** R57: a node key such as n_zdccf6cctgfx3lto5fz4dih5q is never shown to the owner as a name. */
 export const RAW_NODE_ID = /^n_[a-z0-9]{8,}$/i;
 export const UNNAMED_MACHINE = "Machine (unnamed)";
@@ -191,6 +220,13 @@ export interface AssistDeps {
   missionMachine?: (mission_id: string) => Promise<{ node: string; name: string } | null | undefined> | { node: string; name: string } | null | undefined;
   /** D14: the missions with a running or blocked run (waiting: a step waits for Retry / Skip / Stop): the Overlord chat never talks for them. */
   liveMissions?: () => Promise<Array<{ mission_id: string; name: string; waiting?: boolean }>> | Array<{ mission_id: string; name: string; waiting?: boolean }>;
+  /**
+   * v1.1.1 D18 (R193): the missions that get a Talk to entry (isOpenMission: not achieved, not archived or deleted), each with its plain name.
+   * Only the overlord wires it; without it GET assist/talk carries no `talk` list (a minion's page keeps its own picker until card D20).
+   */
+  openMissions?: () => Promise<Array<{ mission_id: string; name: string; state?: string; waiting?: boolean }>> | Array<{ mission_id: string; name: string; state?: string; waiting?: boolean }>;
+  /** R193: whether `node` is this node's own machine (its agent is the Overlord entry, never an "other machine"). Default: mainNode. */
+  isOwnMachine?: (node: string) => Promise<boolean> | boolean;
 }
 
 /** R50: what an agent asks for with take_work (the mission_take_work tool). */
@@ -316,6 +352,8 @@ export interface Assist {
   talkTargets?(missionId?: string): Promise<TalkTarget[]>;
   /** R57: the machines that are down right now (shown dimmed in the picker, never selectable). */
   offlineTargets?(): Promise<TalkTarget[]>;
+  /** v1.1.1 D18 (R193): the Talk to list: Overlord, one entry per open mission, one per other machine (present when deps.openMissions is). */
+  talkList?(): Promise<TalkEntry[]>;
   /** R89: the overlord's own machine name and agent profile name, when known. */
   overlordInfo?(): { machine_name: string; agent_name?: string };
   /** R50: a line from an agent into the chat history of `session_id` (a watch alert). */
@@ -1510,6 +1548,27 @@ export function createAssist(deps: AssistDeps): Assist {
     return out;
   }
 
+  // v1.1.1 D18 (R193): Overlord; one entry per open mission (old runs are no entries: the mission is one chat); one per other machine,
+  // online or not. Names only (a mission with no plain name, a machine with only a node key, are named so in plain words).
+  async function talkList(): Promise<TalkEntry[]> {
+    const out: TalkEntry[] = [{ kind: "overlord", name: OVERLORD_TALK_NAME }];
+    const open = deps.openMissions ? await Promise.resolve(deps.openMissions()).catch(() => []) : [];
+    for (const m of open) {
+      if (!m?.mission_id) continue;
+      const plain = String(m.name ?? "").trim();
+      const name = plain && plain !== m.mission_id ? plain : UNNAMED_MISSION;
+      out.push({ kind: "mission", name, mission_id: m.mission_id, ...(m.state ? { state: m.state } : {}), ...(m.waiting ? { waiting: true } : {}) });
+    }
+    const machines = deps.machines ? await Promise.resolve(deps.machines()).catch(() => [] as TalkMachine[]) : [];
+    const main = deps.isOwnMachine ? "" : String((await Promise.resolve(deps.mainNode?.()).catch(() => undefined)) ?? "").trim();
+    for (const m of machines) {
+      const own = deps.isOwnMachine ? await Promise.resolve(deps.isOwnMachine(m.node)).catch(() => false) : !!main && m.node === main;
+      if (own) continue;
+      out.push({ kind: "machine", name: friendlyMachineName(m.name, m.node), to: `machine:${m.node}`, online: !!m.online });
+    }
+    return out;
+  }
+
   async function offlineTargets(): Promise<TalkTarget[]> {
     const machines = deps.machines ? await Promise.resolve(deps.machines()).catch(() => []) : [];
     return machines.filter((m) => !m.online).map((m) => {
@@ -1595,5 +1654,5 @@ export function createAssist(deps: AssistDeps): Assist {
     return { ...result, msg_id };
   }
 
-  return { ask, command, history, working, newChat, newChatInfo, currentSessionId, talkTargets, offlineTargets, overlordInfo, postAgent };
+  return { ask, command, history, working, newChat, newChatInfo, currentSessionId, talkTargets, offlineTargets, overlordInfo, postAgent, ...(deps.openMissions ? { talkList } : {}) };
 }

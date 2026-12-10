@@ -4,7 +4,7 @@ import type http from "node:http";
 import { AssistError, type Assist, type AssistScreen, type CanvasPane } from "./assist.ts";
 import { type ChatApproval, type ChatApprovalMessage, type ChatApprovals, handleChatApprovalHttp } from "./approvals.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
-import { missionLinesOf, type MissionFeedLine } from "./mission_lines.ts";
+import { missionLinesOf, type MissionFeedLine, type MissionLineNames } from "./mission_lines.ts";
 
 export interface AssistApiDeps {
   assist: Assist;
@@ -23,6 +23,11 @@ export interface AssistApiDeps {
    * current run works on: missions.ts missionOnNode). Plan approvals carry their mission; run approvals are looked up by their request.
    */
   missionOfApproval?: (a: ChatApproval) => string | undefined;
+  /**
+   * v1.1.1 D18 (R193): how the node names a mission's lines: '<machine> · run <n>' from the line's sender and its task's run
+   * (missions.ts missionLineNames). Missing: the lines carry no name (the panel then names them by the mission).
+   */
+  missionLineNames?: (mission_id: string) => MissionLineNames | undefined;
   now?: () => number;
 }
 
@@ -175,7 +180,11 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     try {
       if (!deps.owner(req)) throw new AssistError("E_UNAUTHENTICATED", "login required");
       const mission = url.searchParams.get("mission_id") || undefined;
+      // v1.1.1 D18 (R193): `talk` is the Talk to list (Overlord, open missions, other machines: TalkEntry, one shape for the overlord and,
+      // with D20, the minion page). targets / offline / overlord stay for a page that has not moved to `talk` yet.
+      const talk = deps.assist.talkList ? await deps.assist.talkList() : undefined;
       send(res, 200, {
+        ...(talk ? { talk } : {}),
         targets: deps.assist.talkTargets ? await deps.assist.talkTargets(mission) : [],
         offline: deps.assist.offlineTargets ? await deps.assist.offlineTargets() : [],
         ...(deps.assist.overlordInfo ? { overlord: deps.assist.overlordInfo() } : {}),
@@ -208,7 +217,8 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       if (shownMission && deps.missionFeed) {
         try {
           const feed = await deps.missionFeed(shownMission);
-          const m = missionLinesOf(feed, withApprovals0, (deps.now ?? Date.now)());
+          const names = deps.missionLineNames?.(shownMission);
+          const m = missionLinesOf(feed, withApprovals0, (deps.now ?? Date.now)(), names);
           const have = new Set(withApprovals0.map((x) => x.msg_id));
           const fresh = m.lines.filter((x) => !have.has(x.msg_id));
           if (fresh.length) withApprovals = [...withApprovals0, ...fresh].sort((x, y) => String(x.at).localeCompare(String(y.at)));

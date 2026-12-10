@@ -10,7 +10,7 @@ import path from "node:path";
 import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, type ChatApprovals, type WorkDone } from "../../mission/src/assist/index.ts";
 import { getRegisteredBrowserStatus, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
-import type { MissionFeedLine } from "../../mission/src/assist/mission_lines.ts";
+import type { MissionFeedLine, MissionLineNames } from "../../mission/src/assist/mission_lines.ts";
 import { createExploreChat } from "../../mission/src/assist/explore_chat.ts";
 import { createStepFeed, chatKey } from "../../mission/src/assist/steps.ts";
 import { exploreSkillText, nodeExploreSession, nodeSourceHost } from "./wire_learn.ts";
@@ -535,6 +535,9 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       missionMachine?: (mission_id: string) => Promise<{ node: string; name: string } | null>;
       liveMissions?: () => Array<{ mission_id: string; name: string; waiting: boolean }>;
       missionOnNode?: (node: string | undefined) => string | undefined;
+      /** v1.1.1 D18 (R193): the missions with a Talk to entry, and how a mission's lines are named (missions.ts). */
+      openMissions?: () => Array<{ mission_id: string; name: string; state?: string; waiting?: boolean }>;
+      missionLineNames?: (mission_id: string) => MissionLineNames;
     };
     let assistRef: { postAgent?: (sid: string, text: string) => Promise<void> } | null = null;
     let work: AssistWork | undefined;
@@ -730,6 +733,10 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       ...(svc.missionName ? { missionName: (mission_id: string) => svc.missionName!(mission_id) } : {}),
       ...(svc.missionMachine ? { missionMachine: (mission_id: string) => svc.missionMachine!(mission_id) } : {}),
       ...(svc.liveMissions ? { liveMissions: () => svc.liveMissions!() } : {}),
+      // v1.1.1 D18 (R193): Talk to = Overlord + one entry per open mission + one per OTHER machine (this node's own machine is the Overlord)
+      ...(svc.openMissions ? { openMissions: () => svc.openMissions!() } : {}),
+      // the own ids are learned once (isSelf asks fleet.status + core.hello); later polls answer from them
+      isOwnMachine: (node: string) => (selfIds.size > 1 ? selfIds.has(node) : isSelf(node)),
       ...(stepControl ? { control: stepControl } : {}),
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       machines: talkMachines,
@@ -819,7 +826,9 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     assistRef = assist;
     // R194 (D14): a pane approval names no mission: it is the mission's whose current run works on that machine
     const missionOfApproval = svc.missionOnNode ? (a: { node?: string }) => svc.missionOnNode!(a.node) : undefined;
-    return (req, res) => handleAssist({ assist, owner, ...(deps.approvals ? { approvals: deps.approvals } : {}), ...(missionOfApproval ? { missionOfApproval } : {}), ...(deps.missionFeed ? { missionFeed: deps.missionFeed } : {}), selectedMission: () => (deps.router as { selection?: { get(): { id: string; name: string } | null } } | undefined)?.selection?.get() ?? null }, req, res);
+    // R193 (D18): a mission's lines in Agent Chat are named '<machine> · run <n>' (never "Chat agent")
+    const missionLineNames = svc.missionLineNames ? (id: string) => svc.missionLineNames!(id) : undefined;
+    return (req, res) => handleAssist({ assist, owner, ...(deps.approvals ? { approvals: deps.approvals } : {}), ...(missionOfApproval ? { missionOfApproval } : {}), ...(missionLineNames ? { missionLineNames } : {}), ...(deps.missionFeed ? { missionFeed: deps.missionFeed } : {}), selectedMission: () => (deps.router as { selection?: { get(): { id: string; name: string } | null } } | undefined)?.selection?.get() ?? null }, req, res);
   });
 
   mount("team", () => {

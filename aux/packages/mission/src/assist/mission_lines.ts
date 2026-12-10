@@ -15,10 +15,31 @@ export interface MissionFeedLine {
   at?: string;
   actions?: unknown[];
   rows?: unknown[];
+  /** The task the line is about (chat/project.ts ChatRefs): its run names the line (v1.1.1 D18). */
+  refs?: { task_id?: string };
 }
 
-/** A mission line as Agent Chat holds it: an agent (or owner) line the panel draws as any other. */
-export type MissionLineMessage = AssistMessage & { mission_line: true };
+/**
+ * A mission line as Agent Chat holds it: an agent (or owner) line the panel draws as any other. v1.1.1 D18 (R193): an agent line carries
+ * `agentName` "<machine> · run <n>" (the panel's name above it), never the panel's "Chat agent".
+ */
+export type MissionLineMessage = AssistMessage & { mission_line: true; agentName?: string };
+
+/**
+ * v1.1.1 D18 (R193, 10 Dec bug "every step line labelled Chat agent"): how a node names a mission's line. `machine` takes the line's sender
+ * (chat/project.ts ChatMessage.from: "overlord" | "minion:<node>") and gives the machine's plain name (never a node id); `run` takes the
+ * line's task (undefined: a line about no task) and gives its run number (missions.ts runsOf / taskRun).
+ */
+export interface MissionLineNames {
+  machine(from: string): string | undefined;
+  run(task_id: string | undefined): number | undefined;
+}
+
+/** R193: the name of a mission's line: "effibit01 · run 15" (no run known: the machine alone). */
+export function missionLineLabel(machine: string, run: number | undefined): string {
+  return run && run > 0 ? `${machine} · run ${run}` : machine;
+}
+const UNNAMED_SENDER = "Machine (unnamed)";
 
 /** At most this many of the newest lines are merged into one answer. */
 export const MISSION_LINES_MAX = 300;
@@ -35,13 +56,14 @@ const NEW_CHAT = /^new chat started\b/i;
  * a New chat only lines from that moment show, and the plan line is dropped while an "Approved at hh:mm" card holds the plan.
  * `live`: the newest line is recent.
  */
-export function missionLinesOf(feed: readonly MissionFeedLine[], history: readonly AssistMessage[], nowMs: number): { lines: MissionLineMessage[]; live: boolean } {
+export function missionLinesOf(feed: readonly MissionFeedLine[], history: readonly AssistMessage[], nowMs: number, names?: MissionLineNames): { lines: MissionLineMessage[]; live: boolean } {
   let since = "";
   for (const m of history) if (NEW_CHAT.test(m.text) && m.at > since) since = m.at;
   const planShown = history.some((m) => CARD_APPROVED.test(m.text));
   const lines: MissionLineMessage[] = [];
+  const runOf = names ? linesRuns(feed, names) : [];
   let last = "";
-  for (const m of feed) {
+  for (const [i, m] of feed.entries()) {
     const text = String(m?.text ?? "").trim();
     if (!m?.msg_id || !text) continue;
     // approval cards (with their buttons) and the order card come through Agent Chat's own approvals, never as plain lines
@@ -51,9 +73,31 @@ export function missionLinesOf(feed: readonly MissionFeedLine[], history: readon
     last = at;
     if (since && at < since) continue;
     const owner = String(m.from ?? "").startsWith("human:");
-    lines.push({ msg_id: `agent:${m.msg_id}`, role: owner ? "owner" : "agent", text, patch: null, at, mission_line: true });
+    // R193: an agent line is named by its machine and run; a sender no name is known for is never shown by its node id
+    const label = names && !owner ? missionLineLabel(names.machine(String(m.from ?? "")) || UNNAMED_SENDER, runOf[i]) : "";
+    lines.push({ msg_id: `agent:${m.msg_id}`, role: owner ? "owner" : "agent", text, patch: null, at, mission_line: true, ...(label ? { agentName: label } : {}) });
   }
   const kept = lines.slice(-MISSION_LINES_MAX);
   const newest = kept.length ? Date.parse(kept[kept.length - 1]!.at) : NaN;
   return { lines: kept, live: Number.isFinite(newest) && nowMs - newest < MISSION_LIVE_MS };
+}
+
+/**
+ * R193: the run of each feed line: its task's run; a line about no task (a plan line, "Approved ... running now") takes the run of the
+ * nearest earlier line with a task, else the next one (a plan line comes before its run's steps), else the mission's current run.
+ */
+function linesRuns(feed: readonly MissionFeedLine[], names: MissionLineNames): Array<number | undefined> {
+  const own = feed.map((m) => (m?.refs?.task_id ? names.run(m.refs.task_id) : undefined));
+  const out: Array<number | undefined> = [];
+  let prev: number | undefined;
+  for (let i = 0; i < own.length; i++) {
+    if (own[i] !== undefined) prev = own[i];
+    out.push(prev);
+  }
+  let next: number | undefined;
+  for (let i = own.length - 1; i >= 0; i--) {
+    if (own[i] !== undefined) next = own[i];
+    if (out[i] === undefined) out[i] = next ?? names.run(undefined);
+  }
+  return out;
 }

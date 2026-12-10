@@ -80,6 +80,12 @@ function friendly(name) {
   if (!n || /^n_[a-z0-9]{8,}$/i.test(n)) return UNNAMED;
   return n.replace(RAW_ID_RE, UNNAMED);
 }
+// v1.1.1 D18 (R193): the Talk to entry of the chat with no mission
+const OVERLORD = "Overlord";
+/** R193: a name from the node, shown as is; a node key inside it is never shown. */
+function plainName(v, fallback) {
+  return String(v ?? "").trim().replace(RAW_ID_RE, UNNAMED) || fallback;
+}
 function handleOf(label) {
   return String(label).toLowerCase().replace(/\s+/g, "-");
 }
@@ -308,6 +314,11 @@ export function mountAssist(el, opts = {}) {
   let overlordInfo = null;
   let bannerShown = false;
   let offlineTargets = []; // R57: machines that are down: listed dimmed, never selectable
+  // v1.1.1 D18 (R193): GET assist/talk's `talk` list (Overlord, open missions, other machines), or null from a node that sends none (a minion
+  // until card D20): then the older picker (helper, Mission agent, machines, task agents) is drawn as before.
+  let talkList = null;
+  // R193: the plain name of the mission whose chat this is (the page's mission, or the one picked in Talk to); never its id
+  let missionLabel = String(opts.mission?.name ?? "").trim();
   let talkTo = null; // null = chat helper, else an agent of GET chat/agents (a real task of the mission)
   let offerResume = null; // { text, agent } after a not-running refusal
   const resumeRow = node(doc, "div", "assist-resume");
@@ -499,7 +510,8 @@ export function mountAssist(el, opts = {}) {
     let raw = "";
     if (!name) {
       const hit = targetForReply(msg);
-      name = hit ? targetLabel(hit) : "Chat agent";
+      // R193: a mission's line, or any reply once the node sends the Talk to list, is named by its chat (the mission, or the Overlord)
+      name = hit ? targetLabel(hit) : msg?.mission_line || talkList ? chatName() : "Chat agent";
       raw = hit?.node ?? "";
     } else {
       raw = [...assistTargets, ...offlineTargets].find((t) => targetLabel(t) === name)?.node ?? "";
@@ -1302,10 +1314,15 @@ export function mountAssist(el, opts = {}) {
   // The minion page mounts this panel with no mission: the agents are this machine's own tasks (GET minion/agents) and an
   // instruction goes to POST minion/steer. On the overlord a missing mission just hides the picker (that route answers 404).
   let minionAgents = false;
-  const talkReady = () => !!missionId || minionAgents || assistTargets.length > 0;
+  const talkReady = () => !!missionId || minionAgents || assistTargets.length > 0 || (talkList?.length ?? 0) > 0;
 
   const targetLabel = (t) => (t.kind === "mission" ? "Mission agent" : friendly(t.label ?? t.name));
-  const selectedOffline = () => !!talkTo?.assist && talkTo.kind === "machine" && !assistTargets.some((t) => t.to === talkTo.to);
+  const selectedOffline = () =>
+    !!talkTo?.assist && talkTo.kind === "machine" && (talkList ? !talkList.some((e) => e.kind === "machine" && e.to === talkTo.to && e.online) : !assistTargets.some((t) => t.to === talkTo.to));
+  /** R193: the name of the chat shown now: the mission's, else the Overlord's. */
+  function chatName() {
+    return missionId ? missionLabel || "Mission" : plainName(talkList?.find((e) => e.kind === "overlord")?.name, OVERLORD);
+  }
 
   function offlineBanner() {
     const b = node(doc, "div", "at-banner");
@@ -1322,6 +1339,64 @@ export function mountAssist(el, opts = {}) {
     return b;
   }
 
+  /**
+   * v1.1.1 D18 (R193, Cheng 10 Dec: "the agent chat should have overlord, the mission chats (one for each mission that not yet achieve or
+   * deleted), the other machine agents chat."): ONE pull-down 'Talk to' with exactly those entries, each by its plain name (no id in a label
+   * or a tooltip, no task entries: the Task agents group of old runs is gone). A mission entry opens that mission's chat (its history, its
+   * step lines; a message there goes to it); Overlord is the chat with no mission; a machine entry talks to that machine's own agent.
+   */
+  function drawTalkList() {
+    const missions = talkList.filter((e) => e.kind === "mission" && typeof e.mission_id === "string" && e.mission_id);
+    const machines = talkList.filter((e) => e.kind === "machine" && typeof e.to === "string" && e.to);
+    const opt = (value, text, disabled = false) => {
+      const o = node(doc, "option", "", text);
+      o.value = value;
+      if (disabled) o.disabled = true;
+      return o;
+    };
+    const opts = [opt("overlord", plainName(talkList.find((e) => e.kind === "overlord")?.name, OVERLORD))];
+    // the page's own mission stays shown by its name when the list has it not (achieved, or not loaded yet): the chat shown is that one
+    if (missionId && !missions.some((e) => e.mission_id === missionId)) opts.push(opt(`mission:${missionId}`, missionLabel || "This mission"));
+    for (const e of missions) opts.push(opt(`mission:${e.mission_id}`, plainName(e.name, "Unnamed mission")));
+    for (const e of machines) opts.push(opt(e.to, e.online ? plainName(e.name, UNNAMED) : `${plainName(e.name, UNNAMED)} - offline`, !e.online));
+    // R62: a picked machine that left the list stays shown (offline) with the banner
+    const keptMachine = talkTo?.assist && talkTo.kind === "machine" && !machines.some((e) => e.to === talkTo.to) ? talkTo : null;
+    if (keptMachine) opts.push(opt(keptMachine.to, `${plainName(keptMachine.label ?? keptMachine.name, UNNAMED)} - offline`, true));
+    const currentVal = talkTo?.assist && talkTo.kind === "machine" ? talkTo.to : missionId ? `mission:${missionId}` : "overlord";
+    const sel = node(doc, "select", "at-select");
+    sel.setAttribute("aria-label", "Talk to");
+    sel.append(...opts);
+    sel.value = currentVal;
+    sel.addEventListener("change", () => {
+      const v = String(sel.value);
+      if (v === "overlord") {
+        if (missionId) void openChat("", "");
+        else pickTalk(null);
+      } else if (v.startsWith("mission:")) {
+        const id = v.slice("mission:".length);
+        if (id === missionId) pickTalk(null);
+        else void openChat(id, missions.find((e) => e.mission_id === id)?.name ?? "");
+      } else {
+        const e = machines.find((x) => x.to === v);
+        if (!e || !e.online) return;
+        const name = plainName(e.name, UNNAMED);
+        pickTalk({ to: e.to, name, label: name, kind: "machine", assist: true, online: true });
+      }
+    });
+    const f = node(doc, "label", "at-field");
+    f.append(node(doc, "span", "at-field-label", "Talk to"), sel);
+    const sig = JSON.stringify(["r193", currentVal, opts.map((o) => [o.value, o.textContent, o.disabled])]);
+    // R59: a poll that changes nothing never rebuilds the pull-down (it snapped an open list shut)
+    if (talkRow.dataset?.sig !== sig || !talkRow.querySelector?.(".at-select")) {
+      talkRow.replaceChildren(f);
+      if (talkRow.dataset) talkRow.dataset.sig = sig;
+    }
+    talkRow.hidden = false;
+    talkHint.hidden = true;
+    talkHint.textContent = "";
+    drawMentionHint();
+  }
+
   function drawTalk() {
     if (!talkReady()) {
       talkRow.hidden = true;
@@ -1331,6 +1406,7 @@ export function mountAssist(el, opts = {}) {
       drawMentionHint();
       return;
     }
+    if (talkList) return drawTalkList();
     const mission = assistTargets.filter((t) => t.kind === "mission");
     const online = assistTargets.filter((t) => t.kind !== "mission");
     // R62: the owner's choice stays visible when a refresh returns a list without it (shown offline / kept as is)
@@ -1460,6 +1536,12 @@ export function mountAssist(el, opts = {}) {
       overlordInfo = data?.overlord && typeof data.overlord === "object" ? data.overlord : null;
       assistTargets = (Array.isArray(data?.targets) ? data.targets : []).filter((t) => typeof t?.to === "string" && t.to !== "" && typeof t?.name === "string");
       offlineTargets = (Array.isArray(data?.offline) ? data.offline : []).filter((t) => typeof t?.to === "string" && t.to !== "" && typeof t?.name === "string");
+      // R193: the Talk to list, when the node sends it (the overlord); kinds other than the three are never drawn
+      talkList = Array.isArray(data?.talk) ? data.talk.filter((e) => ["overlord", "mission", "machine"].includes(e?.kind) && typeof e?.name === "string") : null;
+      if (missionId && talkList) {
+        const shown = talkList.find((e) => e.kind === "mission" && e.mission_id === missionId);
+        if (shown?.name) missionLabel = String(shown.name).trim();
+      }
       // R62: the owner's choice is never dropped by a refresh; a machine missing from both lists shows the offline banner
       if (selectedOffline() !== bannerShown) draw();
     } catch {
@@ -2237,6 +2319,22 @@ export function mountAssist(el, opts = {}) {
     pinBox.replaceChildren(node(doc, "span", "assist-pin-text", "Waiting for you: check the goals and press Complete."), open);
   }
 
+  /**
+   * The chat of another mission (or, with "", the Overlord's: no mission): its history, step lines and approvals are read anew. The page calls
+   * it when its selection changes (setMission); R193's Talk to calls it when the owner picks a mission or Overlord.
+   */
+  function openChat(nextId, name) {
+    missionId = nextId || "";
+    missionLabel = missionId ? String(name || talkList?.find((e) => e.kind === "mission" && e.mission_id === missionId)?.name || "").trim() : "";
+    minionAgents = false;
+    agentList = [];
+    talkTo = null;
+    customSessionId = null;
+    hasLoadedOnce = false;
+    input.placeholder = "Ask how to fill this in…";
+    return Promise.all([refresh(), loadAgents(false)]).then(() => undefined);
+  }
+
   const ready = Promise.all([refresh(), loadAgents(false), loadVoiceStatus()]).then(() => undefined);
 
   return {
@@ -2247,13 +2345,7 @@ export function mountAssist(el, opts = {}) {
     getTalkTo: () => talkTo?.to ?? null,
     getSessionId: currentSessionId,
     setMission(nextId) {
-      missionId = nextId || "";
-      minionAgents = false;
-      agentList = [];
-      talkTo = null;
-      customSessionId = null;
-      hasLoadedOnce = false;
-      return Promise.all([refresh(), loadAgents(false)]).then(() => undefined);
+      return openChat(nextId, "");
     },
     setScreen(nextScreen) {
       screen = nextScreen || "mission";
