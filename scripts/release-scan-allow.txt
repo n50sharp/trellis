@@ -1,3 +1,25 @@
 # Allowlist for scripts/scan_release.py
-# Format: <path-glob> <pattern-id> # <reason>
+# Format: <path-glob> <pattern-id> [<exact-value>] # <reason>
 # Every non-comment line MUST include a reason after '#'. Blanket skips (* or all) are rejected.
+# V1b (v1.1.0): a rule on OUR code names the exact matched value, so a real leak in the same file is still caught.
+# Globs use fnmatch: '*' also crosses '/'. "aux-*.tar/*pane/..." covers packages/pane/... and node_modules/@trellis/pane/...
+
+# --- documentation examples in our own code (exact value only) ---
+aux-*.tar/*pane/src/driver/safety.[jt]s private_ip 100.100.100.200 # cloud metadata address the pane refuses to open (a block rule, not a host of ours)
+aux-*.tar/*browser-ext/src/protocol.[jt]s private_ip 100.100.100.200 # cloud metadata address named in the extension's blocked-address comment
+aux-*.tar/*aux-node/src/explore_hosts.[jt]s private_ip 192.168.1.10 # docs example host 192.168.1.10.nip.io in a comment
+aux-*.tar/*aux-node/src/tailnet.[jt]s tailnet_host host.tailnet.ts.net # docs example https://host.tailnet.ts.net in a comment
+aux-*.tar/*mission/src/assist/source_chat.[jt]s home_path /home/me # docs example path in a comment
+aux-*.tar/*mission/src/learn/app_name.[jt]s tailnet_host my-box.example-tailnet.ts.net # neutral docs example that replaced the owner's own host (V1b)
+policy/golden/09_agent_outside_ws_windows_ask.json windows_user_path C:\\Users\\Administrator # policy golden test case: an agent asking for a path outside its workspace on Windows
+
+# --- third-party docs and type files (no code of ours; path glob per package) ---
+aux-*.tar/node_modules/@types/node/*.d.ts private_ip # Node's own API docs examples (net, os, dgram)
+aux-*.tar/node_modules/@types/node/*.d.ts home_path # Node's own API docs example paths (util.d.ts)
+aux-*.tar/node_modules/@types/node/*.d.ts windows_user_path # Node's own API docs example paths (fs.d.ts)
+aux-*.tar/node_modules/@types/node/*.d.ts keyed_secret # Node's own crypto API docs examples (password = 'Password used to generate key')
+aux-*.tar/node_modules/@google/genai/* keyed_secret # Google GenAI SDK docs placeholder apiKey: 'GEMINI_API_KEY'
+aux-*.tar/node_modules/@aws-sdk/nested-clients/dist-types/* keyed_secret # AWS SDK type docs placeholder accessToken: "STRING_VALUE"
+aux-*.tar/node_modules/@earendil-works/pi-ai/README.md keyed_secret # pi-ai README placeholder apiKey: 'your-api-key'
+aux-*.tar/node_modules/openai/*vaults/credentials.* keyed_secret # OpenAI SDK docs placeholder access_token: 'access_token'
+aux-*.tar/node_modules/bignumber.js/* telegram_group_id # bignumber.js docs examples of big negative numbers (-1000000000), not chat ids

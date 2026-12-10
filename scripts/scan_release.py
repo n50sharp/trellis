@@ -17,8 +17,14 @@ as aux-<os>-<arch>.tar) and fails non-zero on any hit in:
   * API keys / bot tokens / keyed secrets (sk-..., bot tokens, key=value)
   * owner terms from external denylist (~/.config/kheira-release/denylist.txt)
 
+V1b (v1.1.0): hex hash digests (manifest sha256, git commit ids) are not BTC addresses (idea from Hermes
+agent/redact.py _HASH_ALGO_NAMES: an algorithm:digest label is never a credential); an allow rule may name the
+exact matched value so a docs example never opens a whole file; --prune-dev-files drops our test code, test
+fixtures, node_modules/.ignored and pnpm's state files (they hold the build box's home path) from the aux bundle.
+
 Usage:
     python3 -I scripts/scan_release.py [root] [--allow FILE] [--denylist FILE]
+    python3 -I scripts/scan_release.py --prune-dev-files BUNDLE_DIR
 
 Exit codes:
     0  no hits (clean)
@@ -30,6 +36,7 @@ import argparse
 import fnmatch
 import os
 import re
+import shutil
 import sys
 import tarfile
 from pathlib import Path
@@ -63,6 +70,15 @@ _REGEXES = [
         r"\b\s*[:=]\s*[\"'][^\"']{12,}[\"']"
     )),
 ]
+
+# V1b: a hex hash digest (md5/sha1/sha256 length) is not a wallet address. A real bech32 address cannot be all hex:
+# its witness version letter after "bc1" is q (v0) or p (v1), and the bech32 alphabet has no "b" or "1".
+_HEX_DIGEST_RE = re.compile(r"[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _is_hash_digest(category, text):
+    return category == "wallet_btc" and _HEX_DIGEST_RE.fullmatch(text) is not None
+
 
 _SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "venv"}
 _SKIP_SUFFIXES = (
@@ -109,12 +125,13 @@ def load_allowlist(path, required=False):
             if not sep or not reason.strip():
                 raise ValueError(f"{path}:{lineno}: allowlist line missing '# <reason>'")
             parts = rule_part.split()
-            if len(parts) != 2:
-                raise ValueError(f"{path}:{lineno}: expected '<path-glob> <pattern-id> # <reason>'")
-            path_glob, pattern_id = parts
+            if len(parts) not in (2, 3):
+                raise ValueError(f"{path}:{lineno}: expected '<path-glob> <pattern-id> [<exact-value>] # <reason>'")
+            path_glob, pattern_id = parts[0], parts[1]
+            value = parts[2] if len(parts) == 3 else None
             if path_glob in {"*", "**", "**/*"} or pattern_id in {"*", "all"}:
                 raise ValueError(f"{path}:{lineno}: blanket skip is not allowed")
-            rules.append((path_glob, pattern_id))
+            rules.append((path_glob, pattern_id, value))
     return rules
 
 
@@ -137,10 +154,11 @@ def load_denylist(path):
     return pats
 
 
-def _is_allowed(rel, category, allow_rules):
+def _is_allowed(rel, category, text, allow_rules):
+    """A rule allows a hit when its glob matches the path, its id the category and, if it names one, the exact value."""
     return any(
-        pattern_id == category and fnmatch.fnmatch(rel, path_glob)
-        for path_glob, pattern_id in allow_rules
+        pattern_id == category and fnmatch.fnmatch(rel, path_glob) and (value is None or value == text)
+        for path_glob, pattern_id, value in allow_rules
     )
 
 
@@ -149,11 +167,14 @@ def _scan_lines(rel, lines, denylist_pats, allow_rules):
     for lineno, line in enumerate(lines, 1):
         for category, rx in _REGEXES:
             for m in rx.finditer(line):
-                if not _is_allowed(rel, category, allow_rules):
-                    hits.append((rel, lineno, category, _redact(m.group(0))))
+                text = m.group(0)
+                if _is_hash_digest(category, text):
+                    continue
+                if not _is_allowed(rel, category, text, allow_rules):
+                    hits.append((rel, lineno, category, _redact(text)))
         for rx in denylist_pats:
             for m in rx.finditer(line):
-                if not _is_allowed(rel, "owner_denylist", allow_rules):
+                if not _is_allowed(rel, "owner_denylist", m.group(0), allow_rules):
                     hits.append((rel, lineno, "owner_denylist", _redact(m.group(0))))
     return hits
 
@@ -196,12 +217,67 @@ def scan(root, allow_rules=(), denylist_pats=()):
     return hits
 
 
+# V1b: what never ships in the aux bundle. Test files and fixtures only in OUR packages (packages/<name>/ and the
+# node_modules/@trellis/<name>/ copies); a third-party package's files are left alone. No runtime file imports
+# test-harness.ts or fixtures.ts (checked with grep on 10 Dec 2026), so they go too.
+_TEST_FILE_RE = re.compile(r"\.test\.(?:ts|mts|cts|js|mjs|cjs)$")
+_DEV_SRC_FILES = {"src/test-harness.ts", "src/test-harness.js", "src/fixtures.ts", "src/fixtures.js"}
+_PNPM_STATE_RE = re.compile(r"^(?:\.modules\.yaml|\.pnpm-workspace-state[^/]*\.json)$")
+
+
+def _our_package_path(parts):
+    """The path inside our own package (packages/<name>/... or node_modules/@trellis/<name>/...), else None."""
+    nm = max((i for i, p in enumerate(parts) if p == "node_modules"), default=-1)
+    if nm == -1:
+        return parts[2:] if len(parts) > 2 and parts[0] == "packages" else parts
+    if len(parts) > nm + 3 and parts[nm + 1] == "@trellis":
+        return parts[nm + 3:]
+    return None
+
+
+def prune_dev_files(root):
+    """Delete test code, fixtures, node_modules/.ignored and pnpm state files under root. Returns the paths removed."""
+    removed = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        if os.path.basename(dirpath) == "node_modules" and ".ignored" in dirnames:
+            ignored = os.path.join(dirpath, ".ignored")
+            removed.append(os.path.relpath(ignored, root).replace(os.sep, "/") + "/")
+            shutil.rmtree(ignored)
+            dirnames.remove(".ignored")
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            parts = rel.split("/")
+            drop = False
+            if len(parts) >= 2 and parts[-2] == "node_modules" and _PNPM_STATE_RE.match(name):
+                drop = True
+            else:
+                inner = _our_package_path(parts)
+                if inner is not None and (_TEST_FILE_RE.search(name) or "/".join(inner) in _DEV_SRC_FILES):
+                    drop = True
+            if drop:
+                os.remove(full)
+                removed.append(rel)
+    return removed
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description="Scan a staged release tree for PII/secret leaks.")
     parser.add_argument("root", nargs="?", default=".", help="Staged release directory to scan")
     parser.add_argument("--allow", default=None, help="Allowlist file (<path-glob> <pattern-id> # <reason>)")
     parser.add_argument("--denylist", default=DEFAULT_DENYLIST, help="External owner denylist file")
+    parser.add_argument("--prune-dev-files", action="store_true",
+                        help="Instead of scanning: delete test code and build state from the aux bundle dir <root>")
     args = parser.parse_args(argv[1:])
+
+    if args.prune_dev_files:
+        root = os.path.abspath(args.root)
+        if not os.path.isdir(root):
+            print(f"error: not a directory: {root}", file=sys.stderr)
+            return 2
+        removed = prune_dev_files(root)
+        print(f"scan_release: left {len(removed)} test/dev file(s) out of {root}")
+        return 0
 
     root = os.path.abspath(args.root)
     if not os.path.isdir(root):

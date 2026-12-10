@@ -147,5 +147,154 @@ class ScanReleaseTests(unittest.TestCase):
             self.assertNotIn("scan_release.py", m.group(1), "scan_release.py must not be gated on ALLOW_DIRTY")
 
 
+def make_tar(tar_path, members):
+    """members: {relative path: text}. Written like release.sh's aux-<os>-<arch>.tar."""
+    with tarfile.open(tar_path, "w") as tf:
+        for name, text in members.items():
+            payload = text.encode("utf-8")
+            info = tarfile.TarInfo("./" + name)
+            info.size = len(payload)
+            tf.addfile(info, io.BytesIO(payload))
+
+
+def hits_of(res):
+    return [line for line in res.stdout.splitlines() if re.search(r":\d+: \[", line)]
+
+
+REPO = SCRIPTS_DIR.parent
+REAL_ALLOW = SCRIPTS_DIR / "release-scan-allow.txt"
+
+
+class V1bReleaseScanTests(unittest.TestCase):
+    """V1b (v1.1.0): the one real leak is gone, test code is not shipped, known false hits are allowed exactly."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="test_scan_release_v1b_"))
+        self.tree = self.tmp / "dist"
+        self.tree.mkdir()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_planted_owner_tailnet_host_is_still_caught_next_to_an_allowed_docs_example(self):
+        make_tar(self.tree / "aux-linux-amd64.tar", {
+            # the allowed docs example (exact value) and a planted real tailnet host in the SAME file
+            "packages/aux-node/src/tailnet.ts": "// e.g. https://host.tailnet.ts.net\nconst h = 'build-box.taile6e66b.ts.net';\n",
+            "node_modules/@trellis/aux-node/src/tailnet.js": "// e.g. https://host.tailnet.ts.net\n",
+        })
+        res = run_scan(self.tree, "--denylist", "/nonexistent/denylist.txt")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        hits = hits_of(res)
+        self.assertEqual(len(hits), 1, res.stdout)
+        self.assertIn("packages/aux-node/src/tailnet.ts:2: [tailnet_host]", hits[0])
+        self.assertNotIn("taile6e66b", res.stdout + res.stderr)
+
+    def test_manifest_sha256_values_are_not_wallet_addresses(self):
+        digest = "bc1" + "0123456789abcdef" * 3 + "0123456789abc"  # 64 hex, starts like a bech32 address
+        self.assertEqual(len(digest), 64)
+        sha1 = "bc1e" + "0123456789abcdef" * 2 + "0123"  # a 40-hex git commit id in a third-party CHANGELOG
+        self.assertEqual(len(sha1), 40)
+        manifest = '{\n  "files": [\n    {"path": "a.js", "sha256": "sha256:%s", "size": 1}\n  ]\n}\n' % digest
+        make_tar(self.tree / "aux-linux-amd64.tar", {
+            "manifest.json": manifest,
+            "node_modules/somelib/CHANGELOG.md": f"* fix ({sha1})\n",
+            "node_modules/somelib/build/tsconfig.tsbuildinfo": '{"version":"%s"}\n' % digest,
+        })
+        res = run_scan(self.tree, "--denylist", "/nonexistent/denylist.txt")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_a_real_bech32_wallet_is_still_caught(self):
+        (self.tree / "notes.txt").write_text("pay to bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq\n", encoding="utf-8")
+        res = run_scan(self.tree, "--denylist", "/nonexistent/denylist.txt")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("[wallet_btc]", res.stdout)
+
+    def test_allow_rule_with_an_exact_value_allows_only_that_value(self):
+        (self.tree / "doc.txt").write_text("/home/me\n/home/alice\n", encoding="utf-8")
+        allow = self.tmp / "allow.txt"
+        allow.write_text("doc.txt home_path /home/me # docs example\n", encoding="utf-8")
+        res = run_scan(self.tree, "--allow", allow, "--denylist", "/nonexistent/denylist.txt")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        hits = hits_of(res)
+        self.assertEqual(len(hits), 1, res.stdout)
+        self.assertIn("doc.txt:2: [home_path]", hits[0])
+
+    def test_real_allowlist_parses_and_our_code_rules_name_an_exact_value(self):
+        sys.path.insert(0, str(SCRIPTS_DIR))
+        try:
+            import scan_release
+        finally:
+            sys.path.pop(0)
+        rules = scan_release.load_allowlist(str(REAL_ALLOW), required=True)
+        self.assertTrue(rules)
+        for glob, pattern_id, value in rules:
+            third_party = re.search(r"node_modules/(?!@trellis/)", glob) is not None
+            if not third_party:
+                self.assertIsNotNone(value, f"a rule on our own code must name the exact value: {glob} {pattern_id}")
+            if pattern_id == "tailnet_host":
+                self.assertIsNotNone(value, f"tailnet hosts are allowed only by exact value: {glob}")
+
+    def test_the_known_docs_examples_pass_with_the_real_allowlist(self):
+        make_tar(self.tree / "aux-linux-amd64.tar", {
+            "packages/pane/src/driver/safety.ts": "const META = '100.100.100.200';\n",
+            "node_modules/@trellis/pane/src/driver/safety.js": "const META = '100.100.100.200';\n",
+            "packages/browser-ext/src/protocol.ts": "// 100.100.100.200\n",
+            "packages/aux-node/src/explore_hosts.ts": "// 192.168.1.10.nip.io\n",
+            "packages/mission/src/assist/source_chat.ts": "// /home/me\n",
+            "packages/mission/src/learn/app_name.ts": "// my-box.example-tailnet.ts.net\n",
+            "node_modules/@types/node/net.d.ts": "// 192.168.1.1\n",
+        })
+        (self.tree / "policy" / "golden").mkdir(parents=True)
+        (self.tree / "policy" / "golden" / "09_agent_outside_ws_windows_ask.json").write_text(
+            '{"path": "C:\\\\Users\\\\Administrator\\\\x"}\n', encoding="utf-8")
+        res = run_scan(self.tree, "--denylist", "/nonexistent/denylist.txt")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_app_name_source_no_longer_names_the_owner_tailnet_host(self):
+        text = (REPO / "aux/packages/mission/src/learn/app_name.ts").read_text(encoding="utf-8")
+        self.assertNotIn("taile6e66b", text)
+        self.assertNotIn("ngom", text.lower())
+        self.assertIn("my-box.example-tailnet.ts.net", text)
+
+    def test_prune_dev_files_leaves_test_code_out_of_the_bundle(self):
+        b = self.tmp / "bundle"
+        files = {
+            "packages/mission/src/learn/app_name.ts": "keep",
+            "packages/mission/src/learn/app_name.test.ts": "drop",
+            "packages/mission/static/operate.test.mjs": "drop",
+            "packages/mission/static/operate.js": "keep",
+            "packages/agent-runtime/src/test-harness.ts": "drop",
+            "packages/context/src/fixtures.ts": "drop",
+            "packages/memory/node_modules/.ignored/@trellis/aux-sdk/src/redact.ts": "drop",
+            "packages/agent-runtime/node_modules/@trellis/context/src/fixtures.js": "drop",
+            "packages/agent-runtime/node_modules/@trellis/context/src/index.js": "keep",
+            "node_modules/@trellis/mission/src/learn/app_name.test.js": "drop",
+            "node_modules/@trellis/mission/src/learn/app_name.js": "keep",
+            "node_modules/.modules.yaml": "drop",
+            "node_modules/.pnpm-workspace-state-v1.json": "drop",
+            "node_modules/somelib/lib/thing.test.js": "keep",  # third-party files are not ours to prune
+            "node_modules/somelib/lib/fixtures.js": "keep",
+        }
+        for rel, what in files.items():
+            p = b / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(what, encoding="utf-8")
+        res = subprocess.run([sys.executable, "-I", str(SCAN_RELEASE), "--prune-dev-files", str(b)],
+                             capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        for rel, what in files.items():
+            self.assertEqual((b / rel).exists(), what == "keep", rel)
+        self.assertFalse((b / "packages/memory/node_modules/.ignored").exists())
+
+    def test_release_sh_prunes_dev_files_before_the_manifest_and_the_tar(self):
+        text = RELEASE_SH.read_text(encoding="utf-8")
+        prune = re.search(r"scan_release\.py\"? --prune-dev-files", text)
+        self.assertIsNotNone(prune, "release.sh must prune test code from the aux bundle")
+        manifest = text.index('"manifest.json"')
+        tar = text.index('-cf "${OUT}/aux-${os}-${arch}.tar"')
+        self.assertLess(prune.start(), manifest)
+        self.assertLess(prune.start(), tar)
+
+
 if __name__ == "__main__":
     unittest.main()

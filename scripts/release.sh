@@ -261,6 +261,11 @@ if [[ "${NO_AUX}" == "0" ]]; then
     fi
     cp "${CACHE_DIR}/${cache_file}" "${bdir}/${exe}"
     chmod 0755 "${bdir}/${exe}"
+    # V1b (v1.1.0): test code never ships. Leave out our *.test.ts/.mjs/.js, src/test-harness.ts and src/fixtures.ts
+    # (in packages/* and the node_modules/@trellis copies made above; no runtime file imports them),
+    # node_modules/.ignored (pnpm's dev-only copies) and pnpm's state files (they hold the build box's home path).
+    command -v python3 >/dev/null || die "python3 is required to prune test code from the aux bundle"
+    python3 -I "${ROOT}/scripts/scan_release.py" --prune-dev-files "${bdir}" || die "pruning test code from the aux bundle failed"
     # the stager refuses empty directories (verifyBundleTree): the manifest lists files only
     find "${bdir}" -mindepth 1 -type d -empty -delete
     node -e '
