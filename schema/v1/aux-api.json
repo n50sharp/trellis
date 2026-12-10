@@ -1168,12 +1168,13 @@
         "k": "int? (default 5)",
         "scopes": "[node|project|fleet]?",
         "max_tokens": "int?",
+        "as_of": "string? (v1.1.1 D1: YYYY-MM-DD = the end of that UTC day, or an ISO time)",
         "session_id": "string"
       },
       "result": {
         "hits": "[{ref, text, provider, score, scope, sensitivity, valid_from, valid_to?, source_event_ids[]}]"
       },
-      "notes": "merged over every active provider by reciprocal rank (E02-S09); closed items (valid_to set) are not returned; sensitivity secret is returned only to the agent that owns it on this node. The agent fences hits as untrusted context (E10-S06)."
+      "notes": "merged over every active provider by reciprocal rank (E02-S09); closed items (valid_to set) are not returned, except with as_of (v1.1.1 D1, 'what was true on <date>'): then exactly the items with valid_from <= as_of and (no valid_to or valid_to > as_of), closed ones included; sensitivity secret is returned only to the agent that owns it on this node. The agent fences hits as untrusted context (E10-S06)."
     },
     "memory.remember": {
       "from": "agent",
@@ -1184,6 +1185,8 @@
         "sensitivity": "public|internal|secret (default internal)",
         "importance": "number? 0..1",
         "supersedes": "item_id?",
+        "subject": "string? (v1.1.1 D1: what the fact is about, e.g. owner; with kind)",
+        "kind": "string? (v1.1.1 D1: which fact, e.g. timezone; with subject)",
         "source_event_ids": "[string] (at least one)",
         "session_id": "string"
       },
@@ -1192,7 +1195,7 @@
         "event_id": "string (the memory_write ledger event)",
         "closed": "item_id?"
       },
-      "notes": "aux scans the text (injection and exfiltration patterns, E10-S06) and refuses with E_POLICY_FORBID and a reason; otherwise appends memory_write op add (and op close for the superseded item, which sets valid_to) to the ledger first, then indexes. Recall sees the item as soon as the call returns."
+      "notes": "aux scans the text (injection and exfiltration patterns, E10-S06) and refuses with E_POLICY_FORBID and a reason; otherwise appends memory_write op add (and op close for the superseded item, which sets valid_to) to the ledger first, then indexes. Recall sees the item as soon as the call returns. v1.1.1 D1: subject and kind go together (lowercase words, at most 64 characters); the add payload carries them, and the open value of the same agent, subject and kind is closed in the same append (op close, valid_to = the new valid_from), so a fact has one open value and its history (node.db derived table memory_facts, rebuilt from the ledger)."
     },
     "history.search": {
       "from": "agent",

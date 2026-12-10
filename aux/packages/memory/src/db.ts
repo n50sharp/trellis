@@ -220,6 +220,26 @@ CREATE TABLE IF NOT EXISTS skill_health (
 );
 `;
 
+/**
+ * D1 (v1.1.1 M8, research/v1.1-memory-skills/05-v1.1.1-design.md D1): facts with time. One row per memory item that was
+ * remembered with a subject and kind (owner / timezone): the same (agent, subject, kind) has at most one open row, and a new
+ * value closes the old one (remember.ts). Shape of Mnemosyne core/triples.py TripleStore (subject, predicate, valid_from,
+ * valid_until), without a second store: the value is the memory item. Filled by projection.ts from the memory_write
+ * payload, so it is rebuilt from the ledger. Created with IF NOT EXISTS on every open like OUTCOMES_SQL (no schema_version
+ * bump: an older build must still open this node.db after a rollback).
+ */
+export const FACTS_SQL = `
+CREATE TABLE IF NOT EXISTS memory_facts (
+  item_id TEXT PRIMARY KEY,
+  agent_id TEXT,
+  subject TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  valid_from TEXT NOT NULL,
+  valid_to TEXT
+);
+CREATE INDEX IF NOT EXISTS memory_facts_key ON memory_facts(agent_id, subject, kind, valid_from);
+`;
+
 /** Derived tables: dropped and replayed by Projector.rebuild(). */
 export const DERIVED_SQL = `
 CREATE TABLE IF NOT EXISTS ledger_events (
@@ -312,7 +332,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 ${OUTCOMES_SQL}
 ${BG_JOBS_SQL}
-${SKILL_RUNS_SQL}`;
+${SKILL_RUNS_SQL}
+${FACTS_SQL}`;
 
 export const DERIVED_TABLES = [
   "ledger_events",
@@ -327,6 +348,7 @@ export const DERIVED_TABLES = [
   "skill_runs",
   "skill_failures",
   "skill_health",
+  "memory_facts",
 ];
 
 const MIGRATIONS: { version: number; name: string; up: (db: DatabaseSync) => void }[] = [
@@ -513,6 +535,7 @@ export function openNodeDb(path: string, opts: OpenOptions): NodeDb {
     db.exec(OUTCOMES_SQL); // C4: additive derived table, present on a node.db made before it (see OUTCOMES_SQL)
     db.exec(BG_JOBS_SQL); // C17: the same for the background job queue
     db.exec(SKILL_RUNS_SQL); // C12: the same for skill run history, failure groups and skill health
+    db.exec(FACTS_SQL); // D1: the same for facts with time (subject + kind)
   } catch (err) {
     db.close();
     throw err;

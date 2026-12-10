@@ -6,6 +6,8 @@
 //   history.search, history.grep, history.expand; methods memory.list
 // - docs/spec/01-prd.md E03-S01, E03-S03, E03-S04 (aux side), E08-S04, E10-S06 (scan on memory.remember)
 // - specs/004-m1-agent-remembers/plan.md "How the pieces talk" (ledger first, then index; projection by polling)
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D1 (M8 facts with time): memory.remember subject + kind (a new value
+//   closes the open one), memory.recall as_of ("what was true on <date>"), memory.manage history {subject, kind?}
 // - docs/78-v110-design.md 6.2 "Writes for another agent" (C18): the background agent writes memory items, notes, capsules
 //   and the late owner_signal FOR the agent they belong to, and reads that agent's turn and capsules, only through these
 //   bus methods (core lets an agent read only its own events; the background agent never opens another agent's home).
@@ -210,6 +212,25 @@ function optStrArray(p: Record<string, unknown>, key: string, method: string): s
 const RECALL_SOURCES = new Set(["item", "capsule", "event"]);
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+/** D1 fact key as memory/src/projection.ts factKey writes it (trimmed, lowercase, single spaces); null when not one. */
+function factKeyOf(v: string | undefined): string | null {
+  if (v === undefined) return null;
+  const k = v.trim().toLowerCase().replace(/\s+/g, " ");
+  return /^[a-z0-9][a-z0-9 _.:-]{0,63}$/.test(k) ? k : null;
+}
+
+/** D1: one value of a fact over time (memory.manage history). */
+export interface FactHistoryRow {
+  ref: string;
+  item_id: string;
+  subject: string;
+  kind: string;
+  valid_from: string;
+  valid_to: string | null;
+  text: string;
+  close_reason: string | null;
+}
+
 /** C6 recall plan params (rules made in agent-runtime recall_query.ts): queries, sources, max_capsules, date_hint. */
 function recallPlanParams(p: Record<string, unknown>, method: string): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -239,6 +260,14 @@ function recallPlanParams(p: Record<string, unknown>, method: string): Record<st
       throw bad(`${method}: date_hint must be {from, to} as YYYY-MM-DD with from <= to`);
     }
     out.date_hint = { from: h.from, to: h.to };
+  }
+  const asOf = p.as_of;
+  if (asOf !== undefined && asOf !== null) {
+    // D1: "what was true on <date>"; memory/src/recall.ts asOfInstant reads it (a day = the end of that UTC day)
+    if (typeof asOf !== "string" || !(ISO_DAY.test(asOf) || (/^\d{4}-\d{2}-\d{2}T/.test(asOf) && Number.isFinite(Date.parse(asOf))))) {
+      throw bad(`${method}: as_of must be a date (YYYY-MM-DD) or an ISO time`);
+    }
+    out.as_of = asOf;
   }
   return out;
 }
@@ -504,6 +533,9 @@ export class MemoryService {
       throw bad(`${m}: importance must be a number in 0..1`);
     }
     const supersedes = optStr(p, "supersedes", m);
+    const subject = optStr(p, "subject", m);
+    const kind = optStr(p, "kind", m);
+    if ((subject === undefined) !== (kind === undefined)) throw bad(`${m}: subject and kind go together (for example owner and timezone)`);
     const sources = optStrArray(p, "source_event_ids", m);
     if (sources === undefined || sources.length === 0) throw bad(`${m}: source_event_ids needs at least one event id`);
     const input: Parameters<typeof remember>[1] = {
@@ -517,6 +549,10 @@ export class MemoryService {
     if (sensitivity !== undefined) input.sensitivity = sensitivity as Sensitivity;
     if (typeof imp === "number") input.importance = imp;
     if (supersedes !== undefined) input.supersedes = supersedes;
+    if (subject !== undefined && kind !== undefined) {
+      input.subject = subject;
+      input.kind = kind;
+    }
     try {
       const deps: Parameters<typeof remember>[2] = { append: stampBy(this.#opts.append, by), scan: this.#opts.scan ?? scanText };
       if (this.#opts.now !== undefined) deps.now = this.#opts.now;
@@ -764,6 +800,25 @@ export class MemoryService {
     return Promise.resolve((this.#opts.agentHome ?? defaultAgentHome)(agent));
   }
 
+  /** D1: the fact (subject + kind) an item holds a value of, as {subject, kind} params for remember; {} when none. */
+  #factOf(itemId: string): { subject?: string; kind?: string } {
+    const f = this.db.stmt("SELECT subject, kind FROM memory_facts WHERE item_id = ?").get(itemId) as { subject: string; kind: string } | undefined;
+    return f === undefined ? {} : { subject: f.subject, kind: f.kind };
+  }
+
+  /**
+   * D1 history: the values of a fact over time, oldest first (Mnemosyne TripleStore.query without as_of, shape only). The
+   * agent's own facts; kind left out = every kind of the subject.
+   */
+  #factHistory(agent: string, subject: string, kind: string | undefined): FactHistoryRow[] {
+    const sql =
+      "SELECT f.item_id AS item_id, f.subject AS subject, f.kind AS kind, f.valid_from AS valid_from, f.valid_to AS valid_to, " +
+      "m.text AS text, m.close_reason AS close_reason FROM memory_facts f JOIN memory_items m ON m.item_id = f.item_id " +
+      `WHERE f.agent_id = ? AND f.subject = ?${kind !== undefined ? " AND f.kind = ?" : ""} ORDER BY f.kind ASC, f.valid_from ASC, f.item_id ASC LIMIT 200`;
+    const rows = this.db.stmt(sql).all(...(kind !== undefined ? [agent, subject, kind] : [agent, subject])) as unknown as FactHistoryRow[];
+    return rows.map((r) => ({ ...r, ref: itemRef(r.item_id) }));
+  }
+
   #item(itemId: string): { item_id: string; agent_id: string | null; text: string; valid_to: string | null; source_event_ids: string; sensitivity: string; scope: string } | undefined {
     return this.db.stmt("SELECT item_id, agent_id, text, valid_to, source_event_ids, sensitivity, scope FROM memory_items WHERE item_id = ?").get(itemId) as never;
   }
@@ -810,6 +865,7 @@ export class MemoryService {
       supersedes: itemId,
       scope: old.scope,
       sensitivity: old.sensitivity,
+      ...this.#factOf(itemId), // D1: the new wording stays a value of the same fact
     });
   }
 
@@ -857,7 +913,7 @@ export class MemoryService {
     return { text: text === undefined ? `Removed the note: ${r.text}` : `Changed the note: ${r.text}` };
   }
 
-  /** bus memory.manage {action: list|forget|edit|restore|undo, ref?, text?, query?, session_id?}: the chat tool memory_manage. */
+  /** bus memory.manage {action: list|history|forget|edit|restore|undo, ref?, text?, query?, subject?, kind?, session_id?}: the chat tool memory_manage. */
   async manage(caller: string, params: unknown): Promise<{ text: string; rows?: MemoryRow[]; [k: string]: unknown }> {
     const m = "memory.manage";
     const p = obj(params, m);
@@ -871,7 +927,20 @@ export class MemoryService {
       const text = rows.length ? rows.map((r) => `${r.ref}${r.state && r.state !== "open" && r.state !== "active" ? ` (${r.state})` : ""}: ${r.text.replace(/\s+/g, " ").slice(0, 160)}`).join("\n") : "(nothing remembered yet)";
       return { text, rows };
     }
-    if (action !== "forget" && action !== "edit" && action !== "restore" && action !== "undo") throw bad(`${m}: action must be list, forget, edit, restore or undo`);
+    if (action === "history") {
+      // D1: "what was the owner's timezone over time": every value of the fact, with when it was true
+      const subject = factKeyOf(optStr(p, "subject", m));
+      const kindRaw = optStr(p, "kind", m);
+      const kind = kindRaw === undefined || kindRaw.trim() === "" ? undefined : factKeyOf(kindRaw);
+      if (subject === null || kind === null) throw bad(`${m}: history needs a subject (and maybe a kind), a few lowercase words such as owner and timezone`);
+      const facts = this.#factHistory(agent, subject, kind);
+      const day = (t: string) => t.slice(0, 10);
+      const text = facts.length
+        ? facts.map((f) => `${f.ref} ${f.subject} ${f.kind}, ${day(f.valid_from)} to ${f.valid_to === null ? "now" : day(f.valid_to)}: ${f.text.replace(/\s+/g, " ").slice(0, 160)}`).join("\n")
+        : `Nothing remembered about ${subject}${kind !== undefined ? ` ${kind}` : ""} over time.`;
+      return { text, facts };
+    }
+    if (action !== "forget" && action !== "edit" && action !== "restore" && action !== "undo") throw bad(`${m}: action must be list, history, forget, edit, restore or undo`);
     const ref = parseRef(p.ref);
     if (!ref) throw bad(`${m}: ref must be one from the list or the Memory page (item:..., note:..., skill:..., change:...)`);
     const text = optStr(p, "text", m);
@@ -891,7 +960,7 @@ export class MemoryService {
           const old = this.#item(ref.item_id);
           if (!old || (old.agent_id !== null && old.agent_id !== agent)) throw new CoreError({ code: "E_NOT_FOUND", message: `${m}: item ${ref.item_id} not found` });
           if (old.valid_to === null || old.valid_to > new Date(this.#now()).toISOString()) return { text: `${itemRef(ref.item_id)} is in use already; nothing to restore.` };
-          const r = await this.remember(caller, { text: old.text, session_id: sessionId ?? "owner-restore", source_event_ids: JSON.parse(old.source_event_ids) as string[], scope: old.scope, sensitivity: old.sensitivity });
+          const r = await this.remember(caller, { text: old.text, session_id: sessionId ?? "owner-restore", source_event_ids: JSON.parse(old.source_event_ids) as string[], scope: old.scope, sensitivity: old.sensitivity, ...this.#factOf(ref.item_id) });
           return { text: `Restored as ${itemRef(r.item_id)}.`, ...r };
         }
         break;

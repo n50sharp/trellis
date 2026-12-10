@@ -8,6 +8,10 @@
 // - docs/spikes/X2-sqlite.md (bm25 is negative: ORDER BY ASC)
 // - docs/78-v110-design.md section 1 M3 points 1-3 (C6): several queries fused by RRF (the raw query is never lost),
 //   past episodes (capsules) capped in the top k and boosted by a date window, confidence and importance on hits.
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D1 (M8): as_of, "what was true on <date>": items with
+//   valid_from <= t AND (valid_to IS NULL OR valid_to > t), closed items included for that query.
+// Reuse: mnemosyne core/triples.py TripleStore.query(as_of) validity test (valid_from <= t, valid_until null or > t)
+//   -> recallFilter; shape only, over memory_items.
 
 import { CoreError, type LedgerEvent } from "@trellis/aux-sdk";
 import type { NodeDb } from "./db.ts";
@@ -57,6 +61,11 @@ export interface RecallQuery {
   since?: string;
   until?: string;
   include_closed?: boolean;
+  /**
+   * D1: what was true at this time (ISO date YYYY-MM-DD = the end of that UTC day, or a full ISO time). Items valid then,
+   * closed ones included; include_closed is ignored.
+   */
+  as_of?: string;
   max_tokens?: number;
   /** Project of the caller: project-scope items of another project are left out, the same project is boosted. */
   project?: string;
@@ -157,6 +166,18 @@ interface Filter {
   params: (string | number | null)[];
 }
 
+const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** D1: the instant an as_of value points at: a day means the end of that UTC day. E_BAD_REQUEST when it is no date. */
+export function asOfInstant(v: string): string {
+  const day = typeof v === "string" && ISO_DAY_RE.test(v);
+  const t = typeof v === "string" ? Date.parse(day ? `${v}T23:59:59.999Z` : v) : NaN;
+  if (!Number.isFinite(t) || (!day && !/^\d{4}-\d{2}-\d{2}T/.test(v))) {
+    throw badRequest("recall: as_of must be a date (YYYY-MM-DD) or an ISO time");
+  }
+  return new Date(t).toISOString();
+}
+
 /** WHERE fragment over `chunks c LEFT JOIN memory_items m` for recall visibility and the query's filters. */
 function recallFilter(q: RecallQuery, agent: string, nowIso: string): Filter {
   const sources = q.sources !== undefined && q.sources.length > 0 ? q.sources : (["item"] as ChunkSource[]);
@@ -175,7 +196,11 @@ function recallFilter(q: RecallQuery, agent: string, nowIso: string): Filter {
     parts.push("(c.source <> 'item' OR m.scope <> 'project' OR m.project = ?)");
     params.push(q.project);
   }
-  if (q.include_closed !== true) {
+  if (q.as_of !== undefined) {
+    const t = asOfInstant(q.as_of);
+    parts.push("(c.source <> 'item' OR (m.valid_from <= ? AND (m.valid_to IS NULL OR m.valid_to > ?)))");
+    params.push(t, t);
+  } else if (q.include_closed !== true) {
     parts.push("(c.source <> 'item' OR m.valid_to IS NULL OR m.valid_to > ?)");
     params.push(nowIso);
   }
@@ -279,6 +304,8 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
   const k = intIn(q.k, 5, 1, 200);
   const W = RECALL_WEIGHTS;
   const filter = recallFilter(q, agent, nowIso);
+  // D1: "what was true on <date>" ranks by age at that date, not today.
+  const recencyNow = q.as_of !== undefined ? Date.parse(asOfInstant(q.as_of)) : now;
   const texts = queryTexts(q);
   const dateWin = dateWindow(q.date_hint);
   const capped = q.max_capsules !== undefined;
@@ -404,7 +431,7 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
       hit.scope === "project" && q.project !== undefined ? 1 : (W.scope_boost[hit.scope] ?? 0);
     hit.importance = importance;
     hit.score =
-      W.rel * (r / maxRrf) + W.rec * recency(hit.valid_from, now) + W.imp * importance + W.scope * scopeBoost + boost;
+      W.rel * (r / maxRrf) + W.rec * recency(hit.valid_from, recencyNow) + W.imp * importance + W.scope * scopeBoost + boost;
     hits.push(hit);
   }
   hits.sort((a, b) => b.score - a.score || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));

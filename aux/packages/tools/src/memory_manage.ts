@@ -2,6 +2,8 @@
 // remembers when the owner asks ("forget item 3f2a", "change item 3f2a to ...", "restore skill x", "undo background change 7").
 // Toolset `memory`. One bus request (memory.manage) to this node's aux-node memory service (aux-node/src/memory.ts manage):
 //   list            the refs and texts (items, notes, skills)
+//   history         D1 (v1.1.1 M8, research/v1.1-memory-skills/05-v1.1.1-design.md D1): the values of one fact over time,
+//                   {subject, kind?} such as owner timezone, each with the dates it was true
 //   forget / edit   an item: one supersede write in the turn; a note entry: one notes op, found by its fingerprint
 //   restore / undo  an item comes back as a new item; a skill restore or retire, and the undo of a background change, are
 //                   queued for the background agent and done when the skill is not in use (the answer says so)
@@ -11,7 +13,7 @@
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
 
-export const MEMORY_MANAGE_ACTIONS = ["list", "forget", "edit", "restore", "undo"] as const;
+export const MEMORY_MANAGE_ACTIONS = ["list", "history", "forget", "edit", "restore", "undo"] as const;
 export type MemoryManageAction = (typeof MEMORY_MANAGE_ACTIONS)[number];
 
 export interface MemoryManageArgs {
@@ -19,6 +21,8 @@ export interface MemoryManageArgs {
   ref?: string;
   text?: string;
   query?: string;
+  subject?: string;
+  kind?: string;
 }
 
 const REF_RE = /^(item|note|skill|change):\S+$/;
@@ -42,14 +46,17 @@ export const memoryManage: ToolSpec<MemoryManageArgs> = {
   name: "memory_manage",
   description:
     "Change what you remember when the owner asks. action list shows every memory item, note and skill with its ref (item:..., note:..., skill:...). " +
+    "history (with subject, and kind if known, e.g. owner and timezone) shows how one fact changed over time, with the dates each value was true. " +
     "forget or edit (with text) takes a ref from list or from the Memory page the owner reads; restore brings a forgotten item or an archived skill back; " +
     "undo takes a change:... ref from the page's Changes made in the background. Never guess a ref: list first. " +
     "A skill restore or retire waits until the skill is not in use; tell the owner what the answer says.",
   schema: obj({
-    action: oneOf(MEMORY_MANAGE_ACTIONS, { description: "list, forget, edit, restore or undo" }),
+    action: oneOf(MEMORY_MANAGE_ACTIONS, { description: "list, history, forget, edit, restore or undo" }),
     ref: opt(str({ description: "item:<id>, note:<agent>:<file>:<index>:<fp>, skill:<name> or change:<id>, exactly as listed" })),
     text: opt(str({ description: "edit only: the new text, self-contained" })),
     query: opt(str({ description: "list only: words to look for" })),
+    subject: opt(str({ description: "history only: who or what the fact is about, e.g. owner" })),
+    kind: opt(str({ description: "history only: which fact about the subject, e.g. timezone; leave out for all of them" })),
   }),
   toolset: "memory",
   // offered like `cleanup` (R111): without the node's bus (ToolCore.busRequest) a call answers E_UNAVAILABLE in plain words
@@ -59,7 +66,9 @@ export const memoryManage: ToolSpec<MemoryManageArgs> = {
   parallelSafe: false,
   replay: "unsafe",
   async run(a, ctx) {
-    if (a.action !== "list") {
+    if (a.action === "history") {
+      if (!a.subject?.trim()) throw new ToolError("E_BAD_REQUEST", "history needs a subject, for example owner (and a kind such as timezone)");
+    } else if (a.action !== "list") {
       if (!a.ref || !REF_RE.test(a.ref.trim())) throw new ToolError("E_BAD_REQUEST", `${a.action} needs a ref from the list (item:..., note:..., skill:..., change:...); run action list first`);
       if (a.action === "edit" && !a.text?.trim()) throw new ToolError("E_BAD_REQUEST", "edit needs text: the new wording");
     }
@@ -68,6 +77,10 @@ export const memoryManage: ToolSpec<MemoryManageArgs> = {
     if (a.ref !== undefined) params.ref = a.ref.trim();
     if (a.text !== undefined) params.text = a.text;
     if (a.query !== undefined) params.query = a.query;
+    if (a.action === "history") {
+      params.subject = a.subject!.trim();
+      if (a.kind?.trim()) params.kind = a.kind.trim();
+    }
     let r: { text?: string } & Record<string, unknown>;
     try {
       r = ((await bus("memory.manage", params)) ?? {}) as typeof r;

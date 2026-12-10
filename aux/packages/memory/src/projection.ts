@@ -214,6 +214,39 @@ interface ItemRow {
 const SCOPES = new Set(["node", "project", "fleet"]);
 const SENS = new Set(["public", "internal", "secret"]);
 
+/** D1 subject / kind of a fact: short lowercase words (owner, timezone); anything else is not a fact key. */
+export const FACT_KEY_RE = /^[a-z0-9][a-z0-9 _.:-]{0,63}$/;
+
+/** The fact key of a value as remember writes it (trimmed, lowercase, single spaces); null when it is not a valid key. */
+export function factKey(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const k = v.trim().toLowerCase().replace(/\s+/g, " ");
+  return FACT_KEY_RE.test(k) ? k : null;
+}
+
+/**
+ * D1: memory_facts row of an item remembered with subject + kind (the memory_write payload carries both). An update
+ * without them keeps the item's fact and moves its validity with the item.
+ */
+function applyFact(
+  db: NodeDb,
+  p: Record<string, unknown>,
+  itemId: string,
+  row: { agent_id: string | null; valid_from: string; valid_to: string | null },
+): void {
+  const subject = factKey(p.subject);
+  const kind = factKey(p.kind);
+  if (subject !== null && kind !== null) {
+    db.stmt(
+      "INSERT INTO memory_facts(item_id, agent_id, subject, kind, valid_from, valid_to) VALUES (?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT(item_id) DO UPDATE SET agent_id = excluded.agent_id, subject = excluded.subject, kind = excluded.kind, " +
+        "valid_from = excluded.valid_from, valid_to = excluded.valid_to",
+    ).run(itemId, row.agent_id, subject, kind, row.valid_from, row.valid_to);
+    return;
+  }
+  db.stmt("UPDATE memory_facts SET valid_from = ?, valid_to = ? WHERE item_id = ?").run(row.valid_from, row.valid_to, itemId);
+}
+
 function applyMemoryWrite(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   const p = payloadOf(ev);
   const itemId = str(p.item_id);
@@ -225,12 +258,14 @@ function applyMemoryWrite(db: NodeDb, ev: LedgerEvent, agent: string | null): vo
 
   if (op === "close" || op === "forget") {
     if (old === undefined) return;
+    const closedAt = str(p.valid_to) ?? ev.ts;
     db.stmt("UPDATE memory_items SET valid_to = ?, close_reason = ?, event_ids = ? WHERE item_id = ?").run(
-      str(p.valid_to) ?? ev.ts,
+      closedAt,
       str(p.reason) ?? op,
       JSON.stringify(eventIds),
       itemId,
     );
+    db.stmt("UPDATE memory_facts SET valid_to = ? WHERE item_id = ?").run(closedAt, itemId); // D1
     return;
   }
   if (op !== "add" && op !== "update") return;
@@ -276,6 +311,7 @@ function applyMemoryWrite(db: NodeDb, ev: LedgerEvent, agent: string | null): vo
     row.source_event_ids,
     JSON.stringify(eventIds),
   );
+  applyFact(db, p, itemId, row);
   if (old === undefined || old.text !== row.text || old.sensitivity !== row.sensitivity) {
     replaceChunks(db, "item", itemId, row.text, {
       agent_id: row.agent_id,

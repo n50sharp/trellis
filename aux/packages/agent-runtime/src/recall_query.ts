@@ -8,6 +8,9 @@
 // - mnemosyne core/temporal_parser.py parse_nl_date / extract_temporal / _resolve_relative_day (ISO, US/EU and
 //   named-month dates, today/yesterday, this/last/next <weekday>, bare weekday, this/last/next week|month|year,
 //   "N units ago", recently) -> extractTemporal, which also turns the date into a [from, to] day window.
+// - D1 (v1.1.1 M8, research/v1.1-memory-skills/05-v1.1.1-design.md D1): "what was true on <date>" -> as_of on
+//   memory.recall (extractAsOf: "on <date>", "back on <date>", "as of <date>", "what was ... in <month>", "back in
+//   <month>"); the date forms are parseNlDate's plus "5 Dec". Rules only, no model.
 // - Hermes plugins/memory/query_rewrite.py is NOT used: it is a model call, and the turn makes none for recall.
 
 /** A prompt shorter than this is treated as a follow-up of the previous turn. */
@@ -281,6 +284,61 @@ export function extractTemporal(text: string, now: number = Date.now()): Tempora
   return out;
 }
 
+// ---- D1: "what was true on <date>" -> as_of ------------------------------------------------------------------------
+
+const MONTH_WORDS = "january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec";
+const WEEKDAY_WORDS = "monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun";
+const AS_OF_LEAD = /\b(?:back\s+on|on|as\s+of)\s+/g;
+const DAY_MONTH = new RegExp(`^(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH_WORDS})\\b\\.?(?:,?\\s+(\\d{4}))?`);
+const MONTH_DAY = new RegExp(`^(${MONTH_WORDS})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s+(\\d{4}))?`);
+const ANCHORED_OTHER = new RegExp(`^(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}/\\d{2,4}|(?:(?:last|this)\\s+)?(?:${WEEKDAY_WORDS}))\\b`);
+const IN_MONTH = new RegExp(`\\b(?:back\\s+in|what\\s+(?:was|were|did)\\b[^?.!]*?\\bin)\\s+(?:early\\s+|mid\\s+|late\\s+)?(${MONTH_WORDS})\\b(?:\\s+(\\d{4}))?`);
+
+/** A day without a year is the last one on or before today (a question about what was true looks back). */
+function pastDay(year: string | undefined, month: number, day: number, ref: number): number | null {
+  const y = year !== undefined ? Number(year) : new Date(ref).getUTCFullYear();
+  let d = validDate(y, month, day);
+  if (d !== null && year === undefined && d > ref) d = validDate(y - 1, month, day);
+  return d;
+}
+
+/**
+ * D1: the day a prompt asks "what was true on" (YYYY-MM-DD), or null. "on 5 Dec", "back on December 2nd", "as of
+ * 2026-12-05", "on Monday"; "what was my timezone in November" / "back in November" give the last day of that month.
+ * Never after today. Null for an episode question (what happened / what did we decide).
+ */
+export function extractAsOf(text: string, now: number = Date.now()): string | null {
+  const ref = utcDay(now);
+  const lower = text.toLowerCase();
+  // "what happened on Tuesday" / "what did we decide on 5 Dec" ask about an episode (capsules by date_hint), not about
+  // what was true then: notes saved later about that day must stay findable.
+  // "what was audited on 13 Nov" asks what happened too (a past participle after what was / were).
+  if (EPISODE_PATTERNS.some((p) => p.test(lower)) || /\bwhat\s+(?:was|were)\s+[a-z]+ed\b/.test(lower)) return null;
+  let d: number | null = null;
+  for (const lead of lower.matchAll(AS_OF_LEAD)) {
+    const rest = lower.slice((lead.index ?? 0) + lead[0].length);
+    let m = DAY_MONTH.exec(rest);
+    if (m) d = pastDay(m[3], MONTH_MAP[m[2]!.slice(0, 3)] ?? 0, Number(m[1]), ref);
+    else if ((m = MONTH_DAY.exec(rest))) d = pastDay(m[3], MONTH_MAP[m[1]!.slice(0, 3)] ?? 0, Number(m[2]), ref);
+    else if ((m = ANCHORED_OTHER.exec(rest))) {
+      const r = parseNlDate(m[0], now);
+      d = r !== null && r.precision === "day" ? r.d : null;
+    }
+    if (d !== null) break;
+  }
+  if (d === null) {
+    const m = IN_MONTH.exec(lower);
+    if (m) {
+      const month = MONTH_MAP[m[1]!.slice(0, 3)] ?? 0;
+      const cur = new Date(ref);
+      const y = m[2] !== undefined ? Number(m[2]) : month <= cur.getUTCMonth() + 1 ? cur.getUTCFullYear() : cur.getUTCFullYear() - 1;
+      if (month >= 1) d = Date.UTC(y, month, 0); // day 0 of the next month = the last day of this one
+    }
+  }
+  if (d === null) return null;
+  return iso(Math.min(d, ref));
+}
+
 // ---- the plan ----------------------------------------------------------------------------------------------------
 
 export interface RecallPlan {
@@ -292,6 +350,8 @@ export interface RecallPlan {
   max_capsules: number;
   /** Day window a temporal prompt points at; capsules from it are found and boosted. */
   date_hint?: { from: string; to: string };
+  /** D1: "what was true on <date>": recall the items valid then (closed ones included). */
+  as_of?: string;
 }
 
 /** The rule-based recall plan for one prompt. Pure and synchronous: no model, no I/O. */
@@ -311,6 +371,8 @@ export function planRecall(text: string, opts: { prevUserText?: string; now?: nu
     const t = extractTemporal(raw, now);
     if (t.from !== undefined && t.to !== undefined) plan.date_hint = { from: t.from, to: t.to };
   }
+  const asOf = extractAsOf(raw, now);
+  if (asOf !== null) plan.as_of = asOf;
   return plan;
 }
 
@@ -324,6 +386,7 @@ export function recallParams(
   p.sources = [...plan.sources];
   p.max_capsules = plan.max_capsules;
   if (plan.date_hint !== undefined) p.date_hint = { ...plan.date_hint };
+  if (plan.as_of !== undefined) p.as_of = plan.as_of;
   if (extra.k !== undefined) p.k = extra.k;
   if (extra.max_tokens !== undefined) p.max_tokens = extra.max_tokens;
   if (extra.session_id !== undefined) p.session_id = extra.session_id;
