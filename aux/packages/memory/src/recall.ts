@@ -10,6 +10,8 @@
 //   past episodes (capsules) capped in the top k and boosted by a date window, confidence and importance on hits.
 // - research/v1.1-memory-skills/05-v1.1.1-design.md D1 (M8): as_of, "what was true on <date>": items with
 //   valid_from <= t AND (valid_to IS NULL OR valid_to > t), closed items included for that query.
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D4: relevance floor min_rel on r / maxRrf and IDF-weighted
+//   matched-term coverage (min_idf_cov) unless vector score >= 0.35 or date window matched.
 // Reuse: mnemosyne core/triples.py TripleStore.query(as_of) validity test (valid_from <= t, valid_until null or > t)
 //   -> recallFilter; shape only, over memory_items.
 
@@ -51,6 +53,12 @@ export const RECALL_WEIGHTS = {
   capsule_min_terms: 2,
   /** C6: at most this many queries per recall (raw + expansions). */
   max_queries: 4,
+  /** D4: minimum normalised fused RRF score (r / maxRrf) for a single-list, weak-vector, non-date hit. */
+  min_rel: 0.30,
+  /** D4: minimum IDF-weighted share of query content terms matched by a hit (0..1); below this, abstain unless strong vector or date window. */
+  min_idf_cov: 0.30,
+  /** D4: a vector hit with cosine similarity at least this strong is kept even below min_rel / min_idf_cov. */
+  min_vec_strong: 0.35,
 } as const;
 
 export interface RecallQuery {
@@ -315,24 +323,35 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
   // normalised by the best one query can reach, so a hit found by both the raw and the expanded query ranks higher
   // and a single query scores exactly as before.
   const lists: { ids: string[]; weight: number }[] = [];
+  const listCount = new Map<string, number>();
+  const vecScore = new Map<string, number>();
   let maxPerQuery = 0;
   for (const text of texts) {
     let sum = 0;
     const pm = porterMatch(text);
     if (pm !== null) {
-      lists.push({ ids: ftsList(db, "fts_chunks", pm, filter, W.top_n), weight: W.list_weight.porter });
+      const ids = ftsList(db, "fts_chunks", pm, filter, W.top_n);
+      lists.push({ ids, weight: W.list_weight.porter });
+      for (const id of ids) listCount.set(id, (listCount.get(id) ?? 0) + 1);
       sum += W.list_weight.porter;
     }
     const tm = trigramMatch(text);
     if (tm !== null) {
-      lists.push({ ids: ftsList(db, "fts_chunks_tri", tm, filter, W.top_n), weight: W.list_weight.trigram });
+      const ids = ftsList(db, "fts_chunks_tri", tm, filter, W.top_n);
+      lists.push({ ids, weight: W.list_weight.trigram });
+      for (const id of ids) listCount.set(id, (listCount.get(id) ?? 0) + 1);
       sum += W.list_weight.trigram;
     }
     const vec = text.trim().length > 0 ? await db.embeddings.search(text, W.top_n * 4) : null;
     if (vec !== null) {
       const near = vec.hits.filter((h) => h.score >= W.min_vec_score);
       const ok = filterIds(db, near.map((h) => h.id), filter);
-      lists.push({ ids: near.filter((h) => ok.has(h.id)).slice(0, W.top_n).map((h) => h.id), weight: W.list_weight.vector });
+      const kept = near.filter((h) => ok.has(h.id)).slice(0, W.top_n);
+      lists.push({ ids: kept.map((h) => h.id), weight: W.list_weight.vector });
+      for (const h of kept) {
+        listCount.set(h.id, (listCount.get(h.id) ?? 0) + 1);
+        vecScore.set(h.id, Math.max(vecScore.get(h.id) ?? 0, h.score));
+      }
       sum += W.list_weight.vector;
     }
     maxPerQuery = Math.max(maxPerQuery, sum);
@@ -346,18 +365,31 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
   rrfAdd(rrf, dateIds, W.rrf_k, 1);
   const maxRrf = (maxPerQuery || 1) / (W.rrf_k + 1);
   const queryTerms = capped ? termSet(texts.join(" ")) : null;
+  const idfScorer = makeIdfCoverage(db, texts);
 
   // Collapse chunks to their source (an item, event or capsule), keeping the best chunk.
   const chunkStmt = db.stmt(
     "SELECT chunk_id, source, source_id, text, agent_id, session_id, seq, ts, kind, sensitivity, event_id FROM chunks WHERE chunk_id = ?",
   );
-  const best = new Map<string, { row: ChunkRow; rrf: number }>();
+  const best = new Map<string, { row: ChunkRow; rrf: number; listCount: number; vecScore: number }>();
   for (const [chunkId, r] of rrf) {
     const row = chunkStmt.get(chunkId) as ChunkRow | undefined;
     if (row === undefined) continue;
     const key = `${row.source}:${row.source_id}`;
+    const lc = listCount.get(chunkId) ?? 0;
+    const vs = vecScore.get(chunkId) ?? 0;
     const cur = best.get(key);
-    if (cur === undefined || r > cur.rrf || (r === cur.rrf && row.chunk_id < cur.row.chunk_id)) best.set(key, { row, rrf: r });
+    if (cur === undefined) {
+      best.set(key, { row, rrf: r, listCount: lc, vecScore: vs });
+    } else {
+      const better = r > cur.rrf || (r === cur.rrf && row.chunk_id < cur.row.chunk_id);
+      best.set(key, {
+        row: better ? row : cur.row,
+        rrf: better ? r : cur.rrf,
+        listCount: Math.max(cur.listCount, lc),
+        vecScore: Math.max(cur.vecScore, vs),
+      });
+    }
   }
 
   const itemStmt = db.stmt(
@@ -366,10 +398,11 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
   );
   const capStmt = db.stmt("SELECT capsule_id, text, event_id, ts, sensitivity FROM capsules WHERE capsule_id = ?");
   const hits: RecallHit[] = [];
-  for (const { row, rrf: r } of best.values()) {
+  for (const { row, rrf: r, listCount: lc, vecScore: vs } of best.values()) {
     let hit: RecallHit;
     let importance: number = W.default_importance;
     let boost = 0;
+    let dateMatched = false;
     if (row.source === "item") {
       const m = itemStmt.get(row.source_id) as ItemMeta | undefined;
       if (m === undefined) continue;
@@ -395,7 +428,10 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
       const inWindow = dateWin !== null && capsuleInWindow(c.text, c.ts, dateWin);
       // With a capsule cap (automatic recall), a past episode needs its day asked for or enough of the query's words.
       if (queryTerms !== null && !inWindow && sharedTerms(queryTerms, c.text) < W.capsule_min_terms) continue;
-      if (inWindow) boost = W.date_boost;
+      if (inWindow) {
+        boost = W.date_boost;
+        dateMatched = true;
+      }
       hit = {
         ref: c.capsule_id,
         text: c.text,
@@ -432,6 +468,10 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
     hit.importance = importance;
     hit.score =
       W.rel * (r / maxRrf) + W.rec * recency(hit.valid_from, recencyNow) + W.imp * importance + W.scope * scopeBoost + boost;
+    const rel = r / maxRrf;
+    if (rel < W.min_rel && lc < 2 && vs < W.min_vec_strong && !dateMatched) continue;
+    const cov = idfScorer(hit.text);
+    if (cov < W.min_idf_cov && vs < W.min_vec_strong && !dateMatched) continue;
     hits.push(hit);
   }
   hits.sort((a, b) => b.score - a.score || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
@@ -530,6 +570,51 @@ function sharedTerms(query: Set<string>, text: string): number {
   let n = 0;
   for (const t of query) if (have.has(t)) n += 1;
   return n;
+}
+
+/**
+ * D4: IDF-weighted share of query content terms (stopwords removed) present in a hit's text.
+ * Returns 1 when a query has no content terms; takes the max coverage across query expansions.
+ */
+function makeIdfCoverage(db: NodeDb, texts: readonly string[]): (hitText: string) => number {
+  const totalChunks = Math.max(1, (db.stmt("SELECT COUNT(*) AS n FROM chunks").get() as { n: number }).n);
+  const dfStmt = db.stmt("SELECT COUNT(*) AS n FROM fts_chunks WHERE fts_chunks MATCH ?");
+  const dfCache = new Map<string, number>();
+  const idfOf = (w: string): number => {
+    let df = dfCache.get(w);
+    if (df === undefined) {
+      df = (dfStmt.get(ftsQuote(w)) as { n: number }).n;
+      dfCache.set(w, df);
+    }
+    return Math.log((totalChunks + 1) / (df + 1)) + 1;
+  };
+  const perQuery = texts.map((text) => {
+    const words = [...new Set(wordTokens(text))].filter((w) => !STOPWORDS.has(w) && w.length > 1);
+    const terms = words.map((w) => ({
+      w,
+      s: stem(w),
+      hasLetter: /\p{L}/u.test(w),
+      idf: idfOf(w),
+    }));
+    const totalIdf = terms.reduce((acc, t) => acc + t.idf, 0);
+    return { terms, totalIdf };
+  });
+  return (hitText: string): number => {
+    const hitLower = hitText.toLowerCase();
+    const hitStems = new Set(wordTokens(hitText).map(stem));
+    let best = 0;
+    for (const q of perQuery) {
+      if (q.terms.length === 0 || q.totalIdf <= 0) return 1;
+      let matchedIdf = 0;
+      for (const t of q.terms) {
+        const hit = t.hasLetter ? hitStems.has(t.s) : hitLower.includes(t.w);
+        if (hit) matchedIdf += t.idf;
+      }
+      const cov = matchedIdf / q.totalIdf;
+      if (cov > best) best = cov;
+    }
+    return best;
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
