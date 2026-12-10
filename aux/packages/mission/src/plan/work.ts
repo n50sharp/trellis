@@ -94,11 +94,13 @@ export async function takeWork(deps: FanoutDeps & { busyRun?: BusyRun }, p: Take
   if (was === "draft" || was === "planned") await deps.missions.transition({ mission_id: p.mission_id, to: "running", reason: "started from Agent Chat", by });
   const title = `${p.machine_name ?? p.assignee}: ${instruction.slice(0, 80)}`;
   const key = `${p.mission_id}/chat/${p.nonce ?? Date.now().toString(36)}`;
+  // R73 / R197: the mission's mode rides on EVERY task (as fan-out does), so the machine's runner gates it (Apprentice per step, Operator
+  // once per run, Supervisor never) from its first task; chat work passes the same gate as a planned run
+  const modeOf = (assignee: string): Record<string, unknown> => (deps.modes ? { mode: deps.modes.effective(p.mission_id, assignee.startsWith("minion:") ? assignee.slice("minion:".length) : undefined) } : {});
   const res = await deps.tasks.create({
     idempotency_key: key,
     title,
-    // R73: the mission's mode rides on the task (as fan-out does), so the machine knows Apprentice from its first task
-    body: workTaskBody(p, p.mission_id, deps.modes ? { mode: deps.modes.effective(p.mission_id, p.assignee.startsWith("minion:") ? p.assignee.slice("minion:".length) : undefined) } : {}),
+    body: workTaskBody(p, p.mission_id, modeOf(p.assignee)),
     assignee: p.assignee,
     mission_id: p.mission_id,
   });
@@ -112,7 +114,7 @@ export async function takeWork(deps: FanoutDeps & { busyRun?: BusyRun }, p: Take
       /* the machine named still gets it */
     }
     for (const { assignee, name } of others) {
-      await deps.tasks.create({ idempotency_key: `${key}/${assignee}`, title: `${name}: ${cleanupText.slice(0, 80)}`, body: workTaskBody({ mission_id: p.mission_id, assignee, instruction: cleanupText }, p.mission_id), assignee, mission_id: p.mission_id });
+      await deps.tasks.create({ idempotency_key: `${key}/${assignee}`, title: `${name}: ${cleanupText.slice(0, 80)}`, body: workTaskBody({ mission_id: p.mission_id, assignee, instruction: cleanupText }, p.mission_id, modeOf(assignee)), assignee, mission_id: p.mission_id });
     }
   }
   return { task_id: res.task.task_id, created: res.created, was, state: "running" };

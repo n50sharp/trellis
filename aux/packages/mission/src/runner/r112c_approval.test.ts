@@ -1,4 +1,5 @@
-// R112c: Approve starts the mission; look-and-click steps run without asking; a saving/sending/deleting/buying/uploading step still asks.
+// R112c: Approve starts the mission; a saving/sending/deleting/buying/uploading step still asks.
+// R197 (Cheng 10 Dec): in Apprentice the plan card no longer skips the working machine's approval: look-and-click steps ask too.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMissionRunner } from "./run.ts";
@@ -28,10 +29,9 @@ function makeRig() {
   return { mr, sent };
 }
 
-test("R112c: plan_approved look-and-click steps in advisor mode run without asking", async () => {
-  const before = runApprovals.list().length;
+test("R197: plan_approved look-and-click steps in advisor (Apprentice) mode still ask on the working machine", async () => {
   const { mr, sent } = makeRig();
-  const out = await mr.hook(
+  const pending = mr.hook(
     {
       task_id: "t-look-1",
       run_id: "r-1",
@@ -52,9 +52,17 @@ test("R112c: plan_approved look-and-click steps in advisor mode run without aski
     } as never,
     { agent: "a1", session_id: "s1" } as never,
   );
-  assert.ok(out && "text" in out, "task proceeds to turn without blocking or waiting");
-  assert.equal(runApprovals.list().length, before, "no new runApproval requested");
-  assert.ok(!sent.some((s) => String(s.payload.text ?? "").includes("Waiting for the owner's approval")));
+  let ask: ReturnType<typeof runApprovals.pending>[number] | undefined;
+  for (let i = 0; i < 20 && !ask; i++) {
+    ask = runApprovals.pending().find((r) => r.task_id === "t-look-1");
+    if (!ask) await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.ok(ask, "the plan card does not skip the Apprentice approval on this machine");
+  assert.equal(ask!.minion, "ryzen");
+  assert.ok(sent.some((s) => String(s.payload.text ?? "").includes("Waiting for the owner's approval")));
+  runApprovals.decide(ask!.id, "approve", "cheng");
+  const out = await pending;
+  assert.ok(out && "text" in out, "proceeds once the owner approves");
 });
 
 test("R112c: plan_approved task with a saving, sending, deleting, buying or uploading step still asks", async () => {

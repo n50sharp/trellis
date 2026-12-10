@@ -5,6 +5,7 @@ import { minion } from "@trellis/fleet";
 import { createMissionRunner, missionResumeStep, missionStepCount, missionWallSeconds, turnTextFor } from "../runner/run.ts";
 import type { MissionAgentPort, MissionTurnRequest } from "../runner/types.ts";
 import type { TasksPort } from "./fanout.ts";
+import { runApprovals } from "../trust/run_approvals.ts";
 import { APPROVAL_REFUSAL, ResumeRefused, blockOf, continueBlocked, continueText, resumeBodyOf, stopReason, type MissionBlock } from "./resume.ts";
 
 const STEPS = ["Open the form", "Fill in the form", "Send it", "Check the receipt", "Write it down"];
@@ -118,6 +119,16 @@ test("the audit words", () => {
   assert.equal(stopReason("alice", WALL_LINE), `stopped by alice: ${WALL_LINE}`);
 });
 
+/** R197: the continued task is stamped Operator, which asks ONCE on the machine at the start of the run: the owner approves it here. */
+function approveStarts(): () => void {
+  const go = (): void => {
+    for (const r of runApprovals.pending()) if (r.kind === "start") runApprovals.decide(r.id, "approve", "cheng");
+  };
+  const off = runApprovals.onChange(go);
+  go();
+  return off;
+}
+
 // The runner, end to end on the real TaskRunner: the continued task's turn gets the 4-step wall and the resume line.
 test("the real runner gives the continued task a wall for the steps left", async () => {
   const turns: Array<MissionTurnRequest & { wall_s?: number }> = [];
@@ -137,8 +148,13 @@ test("the real runner gives the continued task a wall for the steps left", async
     scheduleEvery: () => () => undefined,
   });
   mr.install(runner);
-  await runner.assign({ task_id: "t-new-1", run_id: "run-1", mission_id: "mis-1", app_id: "a", app: { app_id: "a", source: "web", origin: "http://app.test:4173" }, body: JSON.stringify(resumeBodyOf(oldTask.body, 2)) } as never);
-  await runner.idle();
+  const off = approveStarts();
+  try {
+    await runner.assign({ task_id: "t-new-1", run_id: "run-1", mission_id: "mis-1", app_id: "a", app: { app_id: "a", source: "web", origin: "http://app.test:4173" }, body: JSON.stringify(resumeBodyOf(oldTask.body, 2)) } as never);
+    await runner.idle();
+  } finally {
+    off();
+  }
   assert.equal(turns.length, 1);
   assert.equal(turns[0]!.wall_s, 2400);
   assert.match(turns[0]!.text, /Steps 1\.\.1 are done; continue from step 2/);
@@ -157,8 +173,13 @@ test("a progress note without a step number on a continued task still names the 
     scheduleEvery: () => () => undefined,
   });
   mr.install(runner);
-  await runner.assign({ task_id: "t-new-2", run_id: "run-2", mission_id: "mis-1", app_id: "a", app: { app_id: "a", source: "web", origin: "http://app.test:4173" }, body: JSON.stringify(resumeBodyOf(oldTask.body, 3)) } as never);
-  await runner.idle();
+  const off = approveStarts();
+  try {
+    await runner.assign({ task_id: "t-new-2", run_id: "run-2", mission_id: "mis-1", app_id: "a", app: { app_id: "a", source: "web", origin: "http://app.test:4173" }, body: JSON.stringify(resumeBodyOf(oldTask.body, 3)) } as never);
+    await runner.idle();
+  } finally {
+    off();
+  }
   const blocked = sent.find((s) => s.kind === "task.blocked");
   assert.ok(blocked, "the task ended blocked");
   assert.equal(blocked!.payload["step"], 3);

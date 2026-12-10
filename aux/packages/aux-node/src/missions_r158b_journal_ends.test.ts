@@ -14,6 +14,19 @@ import type { WayLesson } from "../../mission/src/learn/plan_journal_words.ts";
 import { APP as REMOTE_APP, APP_NAME, LIVE, LIVE_PAGE_76 } from "../../mission/src/learn/r158_changi.test-util.ts";
 import { startFleet, type FleetDelivery, type FleetHandle } from "./fleet.ts";
 import { startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
+import { runApprovals } from "../../mission/src/trust/run_approvals.ts";
+
+// R197 (Cheng 10 Dec): Operator, the default mode, asks ONCE on the working machine (here the main machine's own minion) at the
+// start of each run. These tests are not about modes: the owner approves that start ask here (start asks only, never a step ask).
+const startAsks: Array<{ mission_id: string; task_id: string }> = [];
+const approveStarts = (): void => {
+  for (const r of runApprovals.pending()) {
+    if (r.kind !== "start") continue;
+    startAsks.push({ mission_id: r.mission_id, task_id: r.task_id });
+    runApprovals.decide(r.id, "approve", "cheng");
+  }
+};
+runApprovals.onChange(approveStarts);
 
 // R183: the runner's 3 s pause between plan steps would slow these runs
 process.env["KHEIRA_STEP_PAUSE_MS"] = "0";

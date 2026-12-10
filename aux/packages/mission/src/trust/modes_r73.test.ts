@@ -1,7 +1,8 @@
 // R73 (Cheng 30 Nov): the three modes as Cheng defined them, who must approve what on the overlord and on a minion.
 //  1. Apprentice: every run needs the owner's approval: overlord - Agent Chat / approval panel; minion - a task sent by
 //     the overlord waits for the owner's approval ON THAT MINION's page before it is carried out.
-//  2. Operator: overlord - the owner approves running the mission and oversees approval requests; minion - no approval.
+//  2. Operator: overlord - the owner approves running the mission and oversees approval requests; minion - R197 (10 Dec): ONE
+//     approval on the working machine at the start of each run, none per step.
 //  3. Supervisor: overlord and minions fully automatic, feedback only; exactly one approval, to start.
 // The mode is chosen on the overlord; the minion only shows it.
 import assert from "node:assert/strict";
@@ -135,12 +136,15 @@ test("Supervisor: a 3-step mission on 2 machines runs with exactly ONE approval 
   for (const m of r.machines.values()) assert.equal(m.sent.filter((s) => /waiting for the owner/i.test(String(s.payload.text ?? ""))).length, 0, `${m.node}: no 'waiting for approval' line`);
 });
 
-test("Operator: the owner approves running the mission once; minions need no approval, their agents just carry out the commands", async () => {
-  const before = runApprovals.list().length;
+test("Operator (R197): each working machine asks ONCE at the start of its run, then its agent carries out the commands", async () => {
+  const before = new Set(runApprovals.list().map((x) => x.id));
   const r = await run3("operator");
+  await tick();
+  const mine = runApprovals.pending("m-3").filter((x) => !before.has(x.id));
+  assert.deepEqual(mine.map((x) => [x.task_id, x.minion, x.kind]).sort(), [["t-1", "n1", "start"], ["t-2", "n2", "start"]], "one start ask per run, on the machine that carries it out");
+  for (const a of mine) runApprovals.decide(a.id, "approve", "owner");
   await Promise.all(r.waiting);
   assert.deepEqual(r.results.map((x) => x.started), [true, true]);
-  assert.equal(runApprovals.list().length - before, 0);
   assert.equal(r.startApprovals, 1);
 });
 

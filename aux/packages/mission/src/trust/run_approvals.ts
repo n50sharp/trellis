@@ -7,9 +7,17 @@
 // A request never times out (Cheng: never only a "Timed out" line): it ends when the owner decides or the task is
 // cancelled. The Operator and Supervisor modes never create one (see modeRules in modes.ts).
 // Prototype rule: open by default; this is the only approval step Apprentice adds, and it is the one Cheng asked for.
+// R197 (v1.1.1 D16, Cheng 10 Dec): two kinds of ask, both per RUN (never cached per mission; runner/run.ts asks them):
+//   - "start": Operator's one approval at the start of a run (and Apprentice's for a task with no planned steps): Approve / Deny.
+//   - "step":  Apprentice's ask before EVERY planned step: Approve / Change / Skip / Stop. Change ("edit") carries the owner's new step
+//              text (edited_text), which the runner runs instead and records as edited_by owner. Stop is "deny".
 
-export type RunDecision = "approve" | "deny";
-export type RunApprovalState = "pending" | "approved" | "denied" | "cancelled";
+export type RunDecision = "approve" | "deny" | "edit" | "skip";
+export type RunApprovalState = "pending" | "approved" | "denied" | "cancelled" | "changed" | "skipped";
+export type RunAskKind = "start" | "step";
+/** R197: the answers a step ask takes (Stop = deny); a start ask takes approve / deny only. */
+export const STEP_CHOICES: readonly RunDecision[] = ["approve", "edit", "skip", "deny"];
+export const START_CHOICES: readonly RunDecision[] = ["approve", "deny"];
 
 export interface RunApproval {
   /** `run:<n>`: the id the chat approval message and the minion page use. */
@@ -20,6 +28,18 @@ export interface RunApproval {
   minion: string;
   /** The step in plain words. */
   what: string;
+  /** R197: "step" (Apprentice, before one planned step) or "start" (once, before the run). Absent on rows of other askers (Learn API). */
+  kind?: RunAskKind;
+  /** R197: the answers this ask takes. */
+  choices: RunDecision[];
+  /** R197: the mode the ask was made under ("advisor" / "operator"). */
+  mode?: string;
+  /** R197 step ask: which step (1-based) of how many, and its text as planned. */
+  step?: number;
+  steps?: number;
+  step_text?: string;
+  /** R197: the owner's changed step text (state "changed"); the runner runs it and records it edited_by owner. */
+  edited_text?: string;
   state: RunApprovalState;
   requested_at: string;
   decided_at?: string;
@@ -31,13 +51,21 @@ export interface RunApprovalRequest {
   task_id: string;
   minion: string;
   what: string;
+  kind?: RunAskKind;
+  mode?: string;
+  step?: number;
+  steps?: number;
+  step_text?: string;
 }
 
 export interface RunApprovals {
   /** The task starts waiting; `decision` settles when the owner decides ("deny" also when the task is cancelled). */
   request(p: RunApprovalRequest): { approval: RunApproval; decision: Promise<RunDecision> };
-  /** The owner's decision; false when no pending request has that id. */
-  decide(id: string, decision: RunDecision, by?: string): boolean;
+  /**
+   * The owner's decision; false when no pending request has that id, the ask does not take that answer (Change / Skip only on a step
+   * ask), or a Change carries no text.
+   */
+  decide(id: string, decision: RunDecision, by?: string, text?: string): boolean;
   /** Ends the pending request of a task that is gone (cancelled, redirected). */
   cancelTask(task_id: string): void;
   pending(mission_id?: string): RunApproval[];
@@ -75,10 +103,15 @@ export function createRunApprovals(now: () => Date = () => new Date()): RunAppro
     const done = [...rows.values()].filter((r) => r.state !== "pending");
     for (const r of done.slice(0, Math.max(0, done.length - KEEP_DECIDED))) rows.delete(r.id);
   };
-  const finish = (id: string, state: RunApprovalState, decision: RunDecision, by?: string): boolean => {
+  const STATE: Record<RunDecision, RunApprovalState> = { approve: "approved", deny: "denied", edit: "changed", skip: "skipped" };
+  const finish = (id: string, state: RunApprovalState, decision: RunDecision, by?: string, text?: string): boolean => {
     const row = rows.get(id);
     const w = waiters.get(id);
     if (!row || row.state !== "pending" || !w) return false;
+    if (state !== "cancelled" && !row.choices.includes(decision)) return false;
+    const edited = decision === "edit" ? (text ?? "").trim() : "";
+    if (decision === "edit" && !edited) return false;
+    if (edited) row.edited_text = edited;
     row.state = state;
     row.decided_at = now().toISOString();
     if (by) row.decided_by = by;
@@ -93,13 +126,27 @@ export function createRunApprovals(now: () => Date = () => new Date()): RunAppro
     request(p) {
       n += 1;
       const id = `run:${n}`;
-      const approval: RunApproval = { id, mission_id: p.mission_id, task_id: p.task_id, minion: p.minion, what: p.what, state: "pending", requested_at: now().toISOString() };
+      const approval: RunApproval = {
+        id,
+        mission_id: p.mission_id,
+        task_id: p.task_id,
+        minion: p.minion,
+        what: p.what,
+        ...(p.kind ? { kind: p.kind } : {}),
+        choices: [...(p.kind === "step" ? STEP_CHOICES : START_CHOICES)],
+        ...(p.mode ? { mode: p.mode } : {}),
+        ...(p.step !== undefined ? { step: p.step } : {}),
+        ...(p.steps !== undefined ? { steps: p.steps } : {}),
+        ...(p.step_text !== undefined ? { step_text: p.step_text } : {}),
+        state: "pending",
+        requested_at: now().toISOString(),
+      };
       rows.set(id, approval);
       const decision = new Promise<RunDecision>((resolve) => waiters.set(id, resolve));
       changed();
       return { approval, decision };
     },
-    decide: (id, decision, by) => finish(id, decision === "approve" ? "approved" : "denied", decision, by),
+    decide: (id, decision, by, text) => (STATE[decision] ? finish(id, STATE[decision], decision, by, text) : false),
     cancelTask(task_id) {
       for (const r of [...rows.values()]) if (r.task_id === task_id && r.state === "pending") finish(r.id, "cancelled", "deny");
     },

@@ -12,6 +12,19 @@ import { test } from "node:test";
 import { TaskStore } from "../../fleet/src/queue/index.ts";
 import { startFleet, type FleetDelivery, type FleetHandle } from "./fleet.ts";
 import { startMissions, type MissionsHandle } from "./missions.ts";
+import { runApprovals } from "../../mission/src/trust/run_approvals.ts";
+
+// R197 (Cheng 10 Dec): Operator, the default mode, asks ONCE on the working machine (here the main machine's own minion) at the
+// start of each run. These tests are not about modes: the owner approves that start ask here (start asks only, never a step ask).
+const startAsks: Array<{ mission_id: string; task_id: string }> = [];
+const approveStarts = (): void => {
+  for (const r of runApprovals.pending()) {
+    if (r.kind !== "start") continue;
+    startAsks.push({ mission_id: r.mission_id, task_id: r.task_id });
+    runApprovals.decide(r.id, "approve", "cheng");
+  }
+};
+runApprovals.onChange(approveStarts);
 
 // R183: the runner's 3 s pause between plan steps would slow these runs
 process.env["KHEIRA_STEP_PAUSE_MS"] = "0";
@@ -144,6 +157,7 @@ test("R145: a mission step run on the main machine moves to running, posts 'Step
     })) as FleetHandle;
     await fleet.tick();
     await until(() => hung !== undefined, "step 3's turn runs");
+    assert.deepEqual(startAsks.filter((x) => x.mission_id === id).map((x) => x.task_id), [task], "R197 Operator: one start ask on the main machine for the run");
     await missions.poll();
 
     // (a) the step lines reach the queue and the chat, and the task is running (no longer claimed)

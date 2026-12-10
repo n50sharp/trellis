@@ -4,9 +4,12 @@
 // The gate reads ActInfo.mission_id; an act without one (an unstamped pane) gets no mode (today's behaviour).
 // D48 (v0.11.1): the same mission.mode push carries `ended: true` when the mission is done, failed or archived; the node then
 // closes the mission's panes (onMissionEnded -> MissionRunner.endMission -> AppHost.closeMission).
-// R73 (Cheng 30 Nov): approval is per RUN, not per act. Apprentice asks the owner before a task is carried out
-// (mission/src/runner/run.ts, run_approvals.ts); Operator and Supervisor never ask on a minion. So the gate allows every
-// act and only records the mode (and the SOP name of a hit) on the pane_action. The mode is shown, never chosen, here.
+// R73 (Cheng 30 Nov): approval is per RUN, not per act. So the pane gate allows every act and only records the mode (and the
+// SOP name of a hit) on the pane_action. The mode is shown, never chosen, here.
+// R197 (v1.1.1 D16, Cheng 10 Dec): the mode this wiring learns (runApprovals.setMissionMode, from a task body or the newest
+// mission.mode push; the main machine's own minion through feedLocalMode) is what the runner's ONE gate reads before every
+// step (mission/src/runner/run.ts #modeOf): Apprentice asks before every step, Operator once at the start of the run,
+// Supervisor never. A push mid-run applies from the next step.
 import type { ActInfo, ModeDecision, ModeGate } from "../../pane/src/index.ts";
 import type { Mode, SopEntry } from "../../pane/src/controller/trust.ts";
 import { runApprovals } from "../../mission/src/trust/run_approvals.ts";

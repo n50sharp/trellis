@@ -24,8 +24,9 @@ import { runApprovals as nodeRunApprovals, type RunApproval, type RunApprovals }
 /** R113k: how long ANY approval waits for the owner, in total. The pane controller (APPROVAL_HOLD_MS) and the run approvals use the same 15 minutes. */
 export const APPROVAL_LIMIT_MS = 15 * 60_000;
 
-export type ChatApprovalState = "pending" | "approved" | "denied" | "changed" | "expired" | "timeout" | "cancelled";
-export type ChatApprovalDecision = "approve" | "deny" | "change" | "cancel";
+export type ChatApprovalState = "pending" | "approved" | "denied" | "changed" | "skipped" | "expired" | "timeout" | "cancelled";
+/** R197: "change" (with the new text as the note) and "skip" also answer an Apprentice step ask (trust/run_approvals.ts kind "step"). */
+export type ChatApprovalDecision = "approve" | "deny" | "change" | "skip" | "cancel";
 
 export interface PlanApprovalStep {
   step_no: number;
@@ -101,6 +102,11 @@ export interface ChatApproval {
   /** R112c: mission and plan revision for a plan approval message. */
   mission_id?: string;
   revision?: number;
+  /** R197: the answers the card offers (absent: Approve / Deny). An Apprentice step ask: approve, change, skip, deny (= Stop). */
+  choices?: Array<"approve" | "change" | "skip" | "deny">;
+  /** R197: the step an Apprentice step ask is for, and the owner's changed text once answered with Change. */
+  step?: number;
+  edited_text?: string;
 }
 
 /** A chat message that carries an approval; the Agent Chat panel draws Approve / Deny on a pending one. */
@@ -208,16 +214,20 @@ export function approvalText(a: ChatApproval): string {
         return what;
     }
   }
+  const stepAsk = a.choices?.includes("change") === true;
   switch (a.state) {
     case "pending":
+      if (stepAsk) return `I need your approval before this step: ${what}. Approve, Change, Skip or Stop. You have 15 minutes to answer.`;
       if (a.late) return `I still need your approval to do this: ${what}. I stopped waiting, so nothing has run. This stays open until you answer or the run is stopped.`;
       return `I need your approval to do this: ${what}. ${a.wait_s > 0 ? `I will wait ${waitWords(a.wait_s)}` : "You have 15 minutes to answer"}.`;
     case "approved":
       return a.late ? `Approved: ${what}. I had stopped waiting, so it has not run yet. Ask me to try again.` : `Approved: ${what}.`;
     case "denied":
-      return `Denied: ${what}. I did not run it.`;
+      return stepAsk ? `Stopped before this step: ${what}. The run ends here.` : `Denied: ${what}. I did not run it.`;
     case "changed":
-      return `Change requested: ${what}.`;
+      return a.edited_text ? `Changed by you: ${a.edited_text}. Running it instead of: ${what}.` : `Change requested: ${what}.`;
+    case "skipped":
+      return `Skipped: ${what}. Going on to the next step.`;
     case "cancelled":
       // Stop (stopped: true) and an owner Cancel read the same; agent_control.test.ts pins "Cancelled". The panels' note line says "Stopped."
       return `Cancelled: the run was stopped, so I did not run: ${what}.`;
@@ -265,6 +275,9 @@ export function runApprovalMessage(r: RunApproval, limitMs: number = APPROVAL_LI
     ...(state === "cancelled" && stoppedRows.has(r) ? { stopped: true } : {}),
     ...(r.decided_by ? { decided_by: r.decided_by } : {}),
     ...(r.decided_at ? { decided_at: r.decided_at } : {}),
+    ...(r.kind === "step" ? { choices: r.choices.map((c) => (c === "edit" ? "change" : c)) } : {}),
+    ...(r.step !== undefined ? { step: r.step } : {}),
+    ...(r.edited_text ? { edited_text: r.edited_text } : {}),
   };
   return { msg_id: `ap-${r.id}`, role: "agent", text: approvalText(a), at: r.requested_at, approval: a };
 }
@@ -467,22 +480,29 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       return message(request_id, entry);
     },
     async decide(requestId, decision, by, note) {
-      if (decision !== "approve" && decision !== "deny" && decision !== "change" && decision !== "cancel") {
-        throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve, deny, change or cancel");
+      if (decision !== "approve" && decision !== "deny" && decision !== "change" && decision !== "skip" && decision !== "cancel") {
+        throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve, deny, change, skip or cancel");
       }
       sweep();
       const e = items.get(requestId);
       const run = !e && runs ? runs.get(requestId) : undefined;
       if (run && runs) {
-        if (decision !== "approve" && decision !== "deny") throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve or deny");
+        // R197: an Apprentice step ask also takes Change (the note is the new step text) and Skip; any other ask Approve / Deny
+        const stepAsk = run.kind === "step";
+        if (!stepAsk && decision !== "approve" && decision !== "deny") throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve or deny");
+        if (stepAsk && decision === "cancel") throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve, change, skip or deny");
+        const text = typeof note === "string" ? note.trim() : "";
+        if (decision === "change" && !text) throw new ChatApprovalError("E_BAD_REQUEST", "Please say what the step should be instead");
         // a run / Learn API approval of this node: deciding releases the task that waits on it
         if (run.state !== "pending") throw new ChatApprovalError("E_CONFLICT", closedWords(runApprovalMessage(run, limit).approval.state));
-        if (!runs.decide(requestId, decision, by)) throw new ChatApprovalError("E_CONFLICT", "this approval is not waiting any more");
+        const rd = decision === "change" ? "edit" : (decision as "approve" | "deny" | "skip");
+        if (!runs.decide(requestId, rd, by, text || undefined)) throw new ChatApprovalError("E_CONFLICT", "this approval is not waiting any more");
         return { request_id: requestId, state: runs.get(requestId)!.state };
       }
       if (!e) throw new ChatApprovalError("E_NOT_FOUND", "no such approval in this chat");
       if (e.a.state !== "pending") throw new ChatApprovalError("E_CONFLICT", closedWords(e.a.state));
       if (e.a.kind === "plan") {
+        if (decision === "skip") throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve, change or cancel");
         const planDecision = decision === "deny" ? "cancel" : decision;
         const trimmed = typeof note === "string" ? note.trim() : "";
         if (planDecision === "change" && !trimmed) {

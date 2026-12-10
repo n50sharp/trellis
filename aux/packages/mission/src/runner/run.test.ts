@@ -451,8 +451,8 @@ test("R69: a mission task's prompt carries the plain-reply rule and the result k
   assert.ok(h.sent.some((s) => s.kind === "task.result"));
 });
 
-// R73 (Cheng 30 Nov): Apprentice = every task waits for the owner's approval ON THIS machine before it is carried out;
-// Operator and Supervisor = no approval on a minion, the agent just carries out the overlord's commands.
+// R73 (Cheng 30 Nov): Apprentice = every task waits for the owner's approval ON THIS machine before it is carried out.
+// R197 (Cheng 10 Dec): Operator = ONE approval on this machine at the start of each run; Supervisor = no approval on a minion.
 function modeTask(id: string, mode: string) {
   const t = webTask(id);
   return { ...t, mission_id: `mis-${mode}`, body: JSON.stringify({ ...JSON.parse(t.body), mission_id: `mis-${mode}`, mode }) };
@@ -494,17 +494,31 @@ test("R73 apprentice minion: Deny ends the task as blocked, nothing runs", async
   assert.equal(blocked?.payload["block_reason"], BLOCK_OWNER_DENIED);
 });
 
-for (const mode of ["operator", "supervisor"]) {
-  test(`R73 ${mode} minion: no approval, the agent just carries out the command`, async () => {
-    const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "effibit01" });
-    await h.runner.assign(modeTask(`o-${mode}`, mode));
-    await h.runner.idle();
-    await tick();
-    assert.equal(runApprovals.list(`mis-${mode}`).length, 0, "no approval was requested");
-    assert.equal(h.turns.length, 1);
-    assert.ok(h.sent.some((s) => s.kind === "task.result"));
-  });
-}
+test("R73 supervisor minion: no approval, the agent just carries out the command", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "effibit01" });
+  await h.runner.assign(modeTask("o-supervisor", "supervisor"));
+  await h.runner.idle();
+  await tick();
+  assert.equal(runApprovals.list("mis-supervisor").length, 0, "no approval was requested");
+  assert.equal(h.turns.length, 1);
+  assert.ok(h.sent.some((s) => s.kind === "task.result"));
+});
+
+test("R197 operator minion: ONE approval on this machine at the start of the run, then the agent carries out the command", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "effibit01" });
+  await h.runner.assign(modeTask("o-operator", "operator"));
+  await tick();
+  await tick();
+  assert.equal(h.turns.length, 0, "nothing runs before the owner approves");
+  const waiting = runApprovals.pending("mis-operator");
+  assert.deepEqual(waiting.map((w) => [w.task_id, w.kind, w.minion]), [["o-operator", "start", "effibit01"]]);
+  runApprovals.decide(waiting[0]!.id, "approve", "owner");
+  await h.runner.idle();
+  await tick();
+  assert.equal(runApprovals.list("mis-operator").length, 1, "exactly one approval for the run");
+  assert.equal(h.turns.length, 1);
+  assert.ok(h.sent.some((s) => s.kind === "task.result"));
+});
 
 test("R73 a task without a mode of its own takes the mode this node learnt for the mission", async () => {
   runApprovals.setMissionMode("mis-learnt", "advisor");
@@ -617,7 +631,7 @@ function stepsTask(id: string, steps: string[], extra: Record<string, unknown> =
 }
 const promptOf = (h: Harness, i = 0) => String((h.turns[i] as { prompt?: string; text?: string }).prompt ?? (h.turns[i] as { text?: string }).text ?? JSON.stringify(h.turns[i]));
 
-test("D48: one approval per mission run on a machine: the second task of the mission starts without asking again", async () => {
+test("R197: approvals are per run (D48's per-mission cache is gone): the second task of the mission asks again", async () => {
   const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "effibit01" });
   await h.runner.assign(modeTask("ap1", "advisor"));
   await tick();
@@ -628,14 +642,18 @@ test("D48: one approval per mission run on a machine: the second task of the mis
   await h.runner.idle();
   await tick();
   await h.runner.assign(modeTask("ap2", "advisor"));
+  await tick();
+  await tick();
+  const [w2] = runApprovals.pending("mis-advisor");
+  assert.equal(w2?.task_id, "ap2", "the second run asks again");
+  runApprovals.decide(w2!.id, "approve");
   await h.runner.idle();
   await tick();
-  assert.equal(runApprovals.pending("mis-advisor").length, 0, "no second question");
   assert.equal(h.turns.length, 2, "both tasks ran");
-  assert.equal(h.sent.filter((s) => s.kind === "task.progress" && /Waiting for the owner's approval/.test(String(s.payload["text"]))).length, 1);
+  assert.equal(h.sent.filter((s) => s.kind === "task.progress" && /Waiting for the owner's approval/.test(String(s.payload["text"]))).length, 2);
 });
 
-test("D48: tasks that arrive together share ONE approval question", async () => {
+test("R197: tasks that arrive together each ask their own question (no shared per-mission approval)", async () => {
   const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "effibit01" });
   const m = "mis-advisor-2";
   runApprovals.setMissionMode(m, "advisor");
@@ -644,10 +662,18 @@ test("D48: tasks that arrive together share ONE approval question", async () => 
   await h.runner.assign(t("b2"));
   await tick();
   await tick();
-  assert.equal(runApprovals.pending(m).length, 1);
-  runApprovals.decide(runApprovals.pending(m)[0]!.id, "approve");
+  // the machine runs its tasks one after the other: b1 asks first; b2 asks its OWN question once b1 has run (none is shared)
+  const asked: string[] = [];
+  for (let i = 0; i < 200 && asked.length < 2; i++) {
+    for (const w of runApprovals.pending(m)) {
+      asked.push(w.task_id);
+      runApprovals.decide(w.id, "approve");
+    }
+    await tick();
+  }
   await h.runner.idle();
   await tick();
+  assert.deepEqual(asked, ["b1", "b2"]);
   assert.equal(h.turns.length, 2);
 });
 
@@ -682,7 +708,7 @@ test("D48: the approval ends when the mission's mode changes, and when the missi
   runApprovals.decide(runApprovals.pending(m)[0]!.id, "approve");
   await h.runner.idle();
   await tick();
-  // the owner switches to Operator and back to Apprentice: the earlier approval no longer counts
+  // the owner switches to Operator and back to Apprentice: the next run asks again (R197: every run asks anyway)
   runApprovals.setMissionMode(m, "operator");
   h.mr.modeChanged(m, "operator");
   runApprovals.setMissionMode(m, "advisor");

@@ -18,8 +18,14 @@
 //     the step, on a page showing its place, goes on "with doubt". Steps that save, send, delete, buy or upload get neither.
 //     (Wording and the hard cap after Hermes agent/tool_guardrails.py "choose a different approach", MIT, Nous Research.)
 //   - one task per machine (v0.11.1 D48): the owner's steps for this machine are ONE task (body.steps, in order; a clean-up step
-//                last = body.cleanup_last, run after the steps end). One Apprentice approval covers the mission's later tasks here
-//                (until it ends or its mode changes), and ONE pane per app serves every step (#panes); endMission() closes them.
+//                last = body.cleanup_last, run after the steps end). ONE pane per app serves every step (#panes); endMission() closes them.
+//   - modes      (R197, v1.1.1 D16): ONE gate from the mission's mode (the newest this node learnt, else the mode stamped on the task):
+//                Apprentice asks Approve / Change / Skip / Stop on this machine before EVERY planned step (#askStep; a task with no
+//                planned steps asks once at its start); Change runs the owner's text, recorded edited_by owner. Operator asks ONCE here
+//                at the start of the run; a failed step still asks Retry / Skip / Stop. Supervisor never asks here: a failed step gets
+//                its one extra try, then the run stops with a report line (no waiting question). Asks are per run, never cached per
+//                mission (D48's cache let run 15's successor run unasked); chat-work tasks pass the same gate; a mode change applies
+//                from the next step.
 //   - clean-up   (R68): a task whose body says cleanup (the owner wrote a clean-up step) opens no app and runs no agent turn:
 //                it closes every app this mission opened on this machine (AppHost.closeMission) and ends done. Nothing else
 //                closes a mission's apps (a task's end does not), so an owner-opened app or attached tab always stays.
@@ -35,8 +41,8 @@ import { CHECK_CAP_MS, FINDING_RULE, LATE, LAYER_ON_RULE, NO_RELOAD_RULE, NO_SET
 import { ageWords, DEFAULT_STALE_AFTER_S, FROZEN_AFTER_CHECKS, isOld, stampInText } from "./fresh.ts";
 import { appOpenStep, appShownOnPage, chatOnlyStep, checkLine, missingReportData, clockText, confirmDoneWhen, nothingChosenQuestion, pausedQuestion, placeShown, readingOf, replyOf, saidDone, specsOf, STEP_DONE_ASK, stuckLines, watchPausedQuestion, notLiveLine, watchStaleQuestion, type NotLive, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan, skillPromptLines } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
-import { needsRunApproval } from "../trust/modes.ts";
-import { runApprovals } from "../trust/run_approvals.ts";
+import { MODE_RULES, type Mode } from "../trust/modes.ts";
+import { runApprovals, type RunDecision } from "../trust/run_approvals.ts";
 import type { AgentStep, AppHost, MissionAgentPort, MissionTurnOutcome, RunnerApp, Steer, TaskAssign, TaskSteer, TurnIO } from "./types.ts";
 
 /** Tools a mission agent gets (registry names): the five pane tools plus mission_finding (T108). */
@@ -429,6 +435,15 @@ function stepTurnText(run: Run, body: Body, spec: StepSpec, again: string[] = []
   return lines.join("\n");
 }
 
+/** R197: a planned step the owner changed before it ran (Apprentice "Change"): its text as planned rides along. */
+type EditedSpec = StepSpec & { edited_from?: string };
+
+/** R197: what a step result and its journal entry record of the owner's change (nothing for an unchanged step). */
+function editOf(spec: StepSpec): { edited_by?: "owner"; edited_from?: string } {
+  const from = (spec as EditedSpec).edited_from;
+  return from !== undefined ? { edited_by: "owner", edited_from: from } : {};
+}
+
 function lastTryOf(t: Tried): LastTry {
   return { tried: t.result.tried, evidence: t.result.evidence, ...(t.said ? { said: t.said } : {}) };
 }
@@ -454,10 +469,6 @@ export class MissionRunner {
   readonly #answers = new Map<string, string>();
   /** R68: the agent turns (agent + session) each mission ran on this machine: the panes they opened are the mission's. */
   readonly #sessions = new Map<string, Map<string, { agent: string; session_id: string }>>();
-  /** D48: the mode the owner approved the mission's runs under on this machine (one approval covers the mission's later tasks until it ends or its mode changes). */
-  readonly #approved = new Map<string, string>();
-  /** D48: an approval being asked right now (a second task of the mission waits for the same answer). */
-  readonly #asking = new Map<string, Promise<"approve" | "deny">>();
   /** D48: the panes this runner opened per mission and app (web origin or desktop command): every step of the mission reuses them. */
   readonly #panes = new Map<string, Map<string, string>>();
   /** R113l: what the host said about a pane (a desktop window, an attached tab), kept so a later step that reuses the pane (D48) is told the same. */
@@ -510,23 +521,20 @@ export class MissionRunner {
     this.#ended.delete(mission_id); // R122: a rerun of an ended mission runs here again
     this.#stopped.delete(mission_id);
     const body = parseBody(task.body);
-    // R73 Apprentice: the owner approves on THIS machine before a run is carried out. D48: one approval per mission run on a machine:
-    // it covers the mission's later tasks here until the mission ends or its mode changes (a Deny still blocks).
-    // Operator and Supervisor never ask here (their tasks just run).
-    // The mode this node last LEARNT (a mission.mode push or an earlier task body) is the newest word; the task body's own
-    // `mode` (stamped at fan-out) is the fallback, so a queued task still follows an owner who switched to Apprentice meanwhile.
-    const mode = runApprovals.modeOf(mission_id) ?? str(body["mode"]);
-    if (needsRunApproval(mode)) {
-      const planApproved = body["plan_approved"] === true;
-      if (!planApproved || taskNeedsStepApproval(body)) {
-        const d = await this.#approval(task, mission_id, body, mode!);
-        if (opening.stop) return this.#stopBeforeRun(task);
-        if (d === "deny") return { block: BLOCK_OWNER_DENIED };
-      }
-    } else this.#approved.delete(mission_id);
     const chatWork = body["chat_work"] === true; // R50: work taken from Agent Chat has no planned app; the agent opens what it needs
     const cleanup = body["cleanup"] === true; // R68: a clean-up step opens no app
     const app = cleanup ? NO_APP : (appOf(task, body) ?? (chatWork ? NO_APP : undefined));
+    // R197: the start gate, per RUN (never cached per mission). Operator: ONE ask here before the run (not for an owner's clean-up
+    // task, which only closes what the mission opened). Apprentice: the planned steps each ask before they run (#runSteps); a task with
+    // no planned steps (one agent turn) asks once here. Supervisor: never. A plan approved on the overlord, or work taken from Agent
+    // Chat, does not skip it.
+    const mode = this.#modeOf(mission_id, body);
+    const stepped = !!this.#o.steps && !cleanup && app !== undefined && app !== NO_APP && !(chatWork && body["watch"]) && specsOf(body).length > 0;
+    if ((mode === "operator" && !cleanup) || (mode === "advisor" && !stepped)) {
+      const d = await this.#askOwner(task, mission_id, body, mode);
+      if (opening.stop) return this.#stopBeforeRun(task);
+      if (d !== "approve") return { block: BLOCK_OWNER_DENIED };
+    }
     if (!app) return { block: BLOCK_APP_UNAVAILABLE };
     let url: string | undefined;
     if (app === NO_APP) {
@@ -595,22 +603,21 @@ export class MissionRunner {
     return { text: turnTextFor(run, body, notes, openPanes) };
   }
 
-  /** D48: the owner's approval for this mission's runs on this machine: asked once, then remembered until the mission ends or its mode changes. */
-  async #approval(task: TaskAssign, mission_id: string, body: Body, mode: string): Promise<"approve" | "deny"> {
-    if (this.#approved.get(mission_id) === mode) return "approve";
-    const pending = this.#asking.get(mission_id);
-    if (pending) return pending;
-    const ask = this.#askOwner(task, mission_id, body).finally(() => this.#asking.delete(mission_id));
-    this.#asking.set(mission_id, ask);
-    const d = await ask;
-    if (d === "approve") this.#approved.set(mission_id, mode);
-    return d;
+  /**
+   * R197: the mission's mode on this machine NOW: the newest this node learnt (a mission.mode push via wire_trust_minion, or an earlier
+   * task body) wins; the mode stamped on the task at fan-out (plan/fanout.ts, plan/work.ts) is the fallback. Read again before every
+   * step, so a mode change applies from the next step.
+   */
+  #modeOf(mission_id: string, body: Body): Mode | undefined {
+    const m = runApprovals.modeOf(mission_id) ?? str(body["mode"]);
+    return m === "advisor" || m === "operator" || m === "supervisor" ? m : undefined;
   }
 
-  /** D48: this machine learnt the mission's mode changed: an approval given under another mode no longer counts. */
-  modeChanged(mission_id: string, mode: string): void {
-    if (this.#approved.has(mission_id) && this.#approved.get(mission_id) !== mode) this.#approved.delete(mission_id);
-  }
+  /**
+   * D48 kept for its callers (aux-node missions.ts onMissionMode): R197 caches no approval, and the runner reads the mode before every
+   * step (#modeOf), so a mode change needs nothing here.
+   */
+  modeChanged(_mission_id: string, _mode: string): void {}
 
   /**
    * D48: the mission ended (done, failed or archived): close the apps it opened on this machine (the panes its tasks opened and the
@@ -618,7 +625,6 @@ export class MissionRunner {
    * Returns the closed pane ids.
    */
   async endMission(mission_id: string): Promise<string[]> {
-    this.#approved.delete(mission_id);
     this.#ended.add(mission_id);
     for (const k of [...this.#uncovered]) if (k.startsWith(`${mission_id}:`)) this.#uncovered.delete(k);
     // R127: a step of the ended mission still running here stops (a turn that never came back held the machine's next tasks)
@@ -655,6 +661,7 @@ export class MissionRunner {
     if (run.stopAsked) return;
     run.stopAsked = true;
     this.#stopHolds(run.mission_id); // R180 review (3): the mission was stopped here: its tabs are free
+    runApprovals.cancelTask(run.task.task_id); // R197: a step waiting for its Apprentice approval ends now (its ask closes as cancelled)
     // a watch's own stop cancels its reading turn (no agent turn runs between its checks): cancelled once, not twice
     const watching = run.watching;
     try {
@@ -674,12 +681,15 @@ export class MissionRunner {
     if (!watching && !replaying && this.#cancelTurn && run.running && run.agent && run.session_id) this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
   }
 
-  /** R73: the task waits here for the owner; the overlord's Agent Chat is told (task.progress) and says where to approve. */
-  async #askOwner(task: TaskAssign, mission_id: string, body: Body): Promise<"approve" | "deny"> {
-    const node = this.#o.node ?? str(task["minion"]) ?? "this machine";
+  /**
+   * R73 / R197: the start ask. The task waits here for the owner; the mission's chat is told (task.progress, this mission only: R194)
+   * and says where to approve. Operator: once per run; Apprentice: a task with no planned steps.
+   */
+  async #askOwner(task: TaskAssign, mission_id: string, body: Body, mode: Mode): Promise<RunDecision> {
+    const node = this.#nodeName(task);
     const steps = strList(body["steps"]);
     const what = clip(steps.length > 1 ? `${steps.length} steps: ${steps.join("; ")}` : (str(body["instruction"]) ?? str(body["text"]) ?? str(task["title"]) ?? task.task_id), 160);
-    const { decision } = runApprovals.request({ mission_id, task_id: task.task_id, minion: node, what });
+    const { decision } = runApprovals.request({ mission_id, task_id: task.task_id, minion: node, what, kind: "start", mode });
     const say = async (text: string): Promise<void> => {
       try {
         await this.#o.sender.send("task.progress", { task_id: task.task_id, run_id: task.run_id, mission_id, text: clip(text) });
@@ -687,10 +697,28 @@ export class MissionRunner {
         this.#onError(err);
       }
     };
-    await say(`Waiting for the owner's approval on ${node} (Apprentice mode) before starting: ${what}`);
+    const label = MODE_RULES[mode].label;
+    await say(`Waiting for the owner's approval on ${node} (${label} mode${mode === "operator" ? ", once for this run" : ""}) before starting: ${what}`);
     const d = await decision;
     await say(d === "approve" ? `Owner approved on ${node}; starting.` : `Owner did not approve on ${node}; not started.`);
     return d;
+  }
+
+  #nodeName(task: TaskAssign): string {
+    return this.#o.node ?? str(task["minion"]) ?? "this machine";
+  }
+
+  /**
+   * R197 Apprentice: the ask before ONE planned step, on this machine: Approve / Change / Skip / Stop. The line in the mission's chat
+   * starts "Waiting for the owner's approval" (aux-node missions.ts approvalOf reads it). Answers the decision and, for Change, the text.
+   */
+  async #askStep(run: Run, spec: StepSpec, total: number): Promise<{ decision: RunDecision; text?: string }> {
+    const node = this.#nodeName(run.task);
+    const what = clip(`Step ${spec.n} of ${total}: ${spec.instruction}`, 200);
+    const { approval, decision } = runApprovals.request({ mission_id: run.mission_id, task_id: run.task.task_id, minion: node, what, kind: "step", mode: "advisor", step: spec.n, steps: total, step_text: spec.instruction });
+    await this.#reporter(run)(clip(`Waiting for the owner's approval on ${node} (Apprentice mode) before step ${spec.n} of ${total}: ${spec.instruction}. Approve, Change, Skip or Stop.`));
+    const d = await decision;
+    return d === "edit" && approval.edited_text ? { decision: d, text: approval.edited_text } : { decision: d === "edit" ? "approve" : d };
   }
 
   /** Wraps the agents port: mission turns go through the MissionAgentPort, others pass through. */
@@ -1073,6 +1101,7 @@ export class MissionRunner {
           app,
           ...(run.app.name ? { app_name: run.app.name } : {}),
           instruction: spec.instruction,
+          ...editOf(spec),
           goal: spec.goal,
           done_when: spec.done_when,
           way: wayOfStep(spec),
@@ -1088,18 +1117,53 @@ export class MissionRunner {
     // R158b: a step the owner stops ends with a stopped try (neither worked nor failed: what the page showed, for the journal's entry); a step
     // that was not tried yet in this pass (the Stop came before it began) has nothing to tell. A try the Stop cut short has no page of its own.
     const stopped = async (spec: StepSpec, tried?: Tried | { out: MissionTurnOutcome }): Promise<MissionTurnOutcome> => {
-      const t: Tried = tried && "result" in tried ? tried : { page: [], result: { step: spec.n, instruction: spec.instruction, way: "none", tried: [], confirmed: false, evidence: "stopped by the owner" } };
+      const t: Tried = tried && "result" in tried ? tried : { page: [], result: { step: spec.n, instruction: spec.instruction, ...editOf(spec), way: "none", tried: [], confirmed: false, evidence: "stopped by the owner" } };
       if (tried) await report(clip(`Step ${spec.n} of ${total} stopped by you.`), stepTry(spec, t, t.result, "stopped"));
       return stoppedAt(spec);
     };
     // R183: set where a step ends and the loop moves on to the next one: the next step starts after the pause
     let pauseNext = false;
+    // R197: the steps the owner already answered in this run (a Retry of the same step, or a watch sent back to it, asks no second time)
+    const answered = new Set<number>();
     while (i < total) {
-      const spec = specs[i]!;
+      let spec = specs[i]!;
       if (run.stopAsked) return stopped(spec);
       if (pauseNext) {
         pauseNext = false;
         if (!(await this.#pauseBetweenSteps(run))) return stopped(spec);
+      }
+      // R197 Apprentice: the owner approves EVERY step on this machine before it runs (the mode read now: a change applies from here)
+      if (!answered.has(spec.n) && this.#modeOf(run.mission_id, body) === "advisor") {
+        run.stepNow = spec.n;
+        const a = await this.#askStep(run, spec, total);
+        answered.add(spec.n);
+        if (run.stopAsked) return stopped(spec);
+        if (a.decision === "deny") {
+          await report(clip(`Stopped before step ${spec.n} of ${total} as you said.`));
+          return stoppedAt(spec);
+        }
+        if (a.decision === "skip") {
+          results.push({ step: spec.n, instruction: spec.instruction, way: "none", tried: [], confirmed: false, skipped: true, evidence: "skipped by the owner before it ran" });
+          await report(clip(`Skipping step ${spec.n} of ${total} as you said.`));
+          i++;
+          continue;
+        }
+        if (a.decision === "edit" && a.text) {
+          // the owner's text runs instead, by the agent (the old step's skill or command would do the old step); recorded edited_by owner
+          const edited: EditedSpec = {
+            n: spec.n,
+            instruction: a.text,
+            goal: spec.goal === spec.instruction ? a.text : spec.goal,
+            done_when: spec.done_when,
+            kind: spec.kind,
+            ...(spec.every_s !== undefined ? { every_s: spec.every_s } : {}),
+            ...(spec.for_min !== undefined ? { for_min: spec.for_min } : {}),
+            way_hint: "agent",
+            edited_from: spec.instruction,
+          };
+          specs[i] = spec = edited;
+          await report(clip(`Step ${spec.n} of ${total} changed by you: ${a.text}`));
+        }
       }
       run.stepNow = spec.n;
       run.stepSince = this.#now();
@@ -1130,7 +1194,7 @@ export class MissionRunner {
             continue;
           }
           if (answer === "stop") return stoppedAt(spec);
-          await report(clip(`Step ${spec.n} of ${total}: no answer, so this task ends here, blocked on this step.`));
+          if (this.#modeOf(run.mission_id, body) !== "supervisor") await report(clip(`Step ${spec.n} of ${total}: no answer, so this task ends here, blocked on this step.`));
           return { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) };
         }
         // R112e: a timed watch: the runner checks the page every every_s seconds for for_min minutes, one chat line per check
@@ -1190,6 +1254,13 @@ export class MissionRunner {
       }
       stuck.last = lastTryOf(tried);
       run.capStep = { step: spec.n, steps: total };
+      if (this.#modeOf(run.mission_id, body) === "supervisor") {
+        // R197 Supervisor: no waiting question on this machine: the step had its one extra try (a step that saves, sends, deletes, buys
+        // or uploads gets none: it may already have happened), so the run stops here and says why in the mission's chat
+        const line = clip(`Step ${spec.n} of ${total} could not be confirmed after ${careful ? "one try (it changes something, so it is never repeated)" : "one retry"}, so the run stops here (Supervisor mode: no question is asked). Tried: ${r.tried.join(", ") || "nothing"}. The page shows: ${r.evidence}`, 500);
+        await report(line, stepTry(spec, tried, r, "blocked"));
+        return { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: line };
+      }
       const question = pausedQuestion({ step: spec.n, steps: total, instruction: spec.instruction, done_when: spec.done_when, tried: r.tried, evidence: r.evidence });
       const answer = await this.#pause(run, spec.n, question, stepTry(spec, tried, r, "refused"));
       if (answer === "retry") continue;
@@ -1572,7 +1643,7 @@ export class MissionRunner {
     const result = (way: StepWay | "none", confirmed: boolean, evidence: string, extra: Partial<StepResult> = {}): Tried => ({
       page: seen,
       ...(said ? { said } : {}),
-      result: { step: spec.n, instruction: spec.instruction, way, tried: [...tried], confirmed, evidence: clip(evidence, 160), secs: Math.max(0, Math.round((clock() - t0) / 1000)), ...extra },
+      result: { step: spec.n, instruction: spec.instruction, ...editOf(spec), way, tried: [...tried], confirmed, evidence: clip(evidence, 160), secs: Math.max(0, Math.round((clock() - t0) / 1000)), ...extra },
     });
     // R159: ONE page read (look and the smarter check together) under a hard cap; a read that fails or runs out of time is "not read", never a refusal.
     // `lenient`: the agent's own "Step done: yes" counts when the page does not show the step failed (lenientVerdict).
@@ -1915,6 +1986,11 @@ export class MissionRunner {
 
   /** R112d: the task is paused: ONE chat message with the question, then it waits for the owner's Retry / Skip / Stop (steer), or the wait runs out. */
   async #pause(run: Run, step: number, question: string, extra?: Record<string, unknown>): Promise<OwnerReply | "timeout"> {
+    if (this.#modeOf(run.mission_id, chatBodyOf(run.task)) === "supervisor") {
+      // R197 Supervisor: no waiting question on this machine: the run stops on this step and says so (as if nobody answered)
+      await this.#reporter(run)(clip(`Step ${step}${run.stepTotal ? ` of ${run.stepTotal}` : ""} needs a decision, so the run stops here (Supervisor mode: no question is asked). ${question.split("\n")[0] ?? ""}`, 500), extra);
+      return "timeout";
+    }
     await this.#reporter(run)(question, extra);
     const wait = this.#o.pauseWaitMs ?? DEFAULT_PAUSE_WAIT_MS;
     return await new Promise<OwnerReply | "timeout">((resolve) => {
