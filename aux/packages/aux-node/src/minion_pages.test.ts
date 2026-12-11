@@ -10,6 +10,7 @@ import { after, test } from "node:test";
 import { DEFAULT_MINION_PAGES_PORT, loadMinionPagesConfig, startMinionPages, type MinionPagesHandle } from "./minion_pages.ts";
 import { BrowserExtService, createBrowserExtHttp } from "../../mission/src/browserext/index.ts";
 import { createChatApprovals } from "../../mission/src/assist/index.ts";
+import { MISSION_STATIC_DIR } from "../../mission/src/index.ts";
 
 const dirs: string[] = [];
 const open: MinionPagesHandle[] = [];
@@ -716,4 +717,52 @@ test("R107: --app-id line with a paired add-on that does not answer: opened, wit
   const res = await r.post({ desktop_app: EDGE_APP_LINE });
   assert.equal(res.status, 200);
   assert.match((await res.json()).note, /did not answer in time, so Kheira cannot reach it/);
+});
+
+test("R198-0: talk-to.mjs and chat-cards.mjs are served as JavaScript", async () => {
+  const { get } = await up();
+  for (const p of ["/mission/static/talk-to.mjs", "/mission/static/chat-cards.mjs"]) {
+    const r = await get(p);
+    assert.equal(r.status, 200, p);
+    assert.equal(r.headers.get("content-type"), "text/javascript; charset=utf-8", p);
+  }
+});
+
+test("R198-0: every module the minion pages import is served", async () => {
+  const { get } = await up();
+  // Two script tags of minion-operate.html are broken already and stay out of scope: minion-terminal.mjs (no such file)
+  // and context-meter.mjs (the file exists but is not in the whitelist; serving it would change what the page shows).
+  const knownBroken = new Set(["minion-terminal.mjs", "context-meter.mjs"]);
+  const base = "http://minion/mission/static/";
+  const queue: Array<{ path: string; from: string }> = [];
+  for (const page of ["minion-operate.html", "welcome.html", "join.html"]) {
+    const html = fs.readFileSync(path.join(MISSION_STATIC_DIR, page), "utf8");
+    const entries = [...html.matchAll(/<script type="module" src="([^"]+)"/g)].map((m) => m[1]!);
+    assert.ok(entries.length > 0, `${page} has module scripts`);
+    for (const src of entries) {
+      const url = new URL(src, base);
+      if (!knownBroken.has(path.posix.basename(url.pathname))) queue.push({ path: url.pathname, from: page });
+    }
+  }
+  const seen = new Set<string>();
+  const notServed: string[] = [];
+  while (queue.length > 0) {
+    const next = queue.shift()!;
+    if (seen.has(next.path)) continue;
+    seen.add(next.path);
+    const r = await get(next.path);
+    const body = await r.text();
+    if (r.status !== 200) {
+      notServed.push(`${next.path} (${r.status}, wanted by ${next.from})`);
+      continue;
+    }
+    const code = body.replace(/^\s*(\/\/|\/\*|\*).*$/gm, ""); // an import named in a comment is not an import
+    for (const m of code.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+\.mjs)["']/g)) {
+      queue.push({ path: new URL(m[1]!, new URL(next.path, base)).pathname, from: next.path });
+    }
+  }
+  assert.deepEqual(notServed, []);
+  for (const name of ["assist-panel.mjs", "talk-to.mjs", "chat-cards.mjs"]) {
+    assert.ok(seen.has(`/mission/static/${name}`), `the pages import ${name}`);
+  }
 });

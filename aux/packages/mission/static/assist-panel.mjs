@@ -6,6 +6,11 @@
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 
 import { createVoice, splitSentences } from "./voice.mjs";
+// R198 card 0: the cards of the chat log and the "Talk to" pull-down each live in their own module
+import { approvalIsOpen, approvalNote, createChatCards, node, orderRowMessages } from "./chat-cards.mjs";
+import { createTalkTo, friendly, handleOf, targetLabel } from "./talk-to.mjs";
+
+export { approvalIsOpen, approvalNote };
 
 const API_BASE = "/mission/api";
 
@@ -63,45 +68,8 @@ const SAMPLE_MESSAGES = {
   ],
 };
 
-function node(doc, tag, cls, text) {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined && text !== null && text !== "") e.textContent = String(text);
-  return e;
-}
-
 const MINION_TTL_MS = 10000;
 
-// R57: a node key (n_zdccf6cctgfx3lto5fz4dih5q) is never shown as a name; it only goes into title= tooltips.
-const RAW_ID_RE = /\bn_[a-z0-9]{8,}\b/gi;
-const UNNAMED = "Machine (unnamed)";
-function friendly(name) {
-  const n = String(name ?? "").replace(/ agent$/, "").trim();
-  if (!n || /^n_[a-z0-9]{8,}$/i.test(n)) return UNNAMED;
-  return n.replace(RAW_ID_RE, UNNAMED);
-}
-// v1.1.1 D18 (R193): the Talk to entry of the chat with no mission
-const OVERLORD = "Overlord";
-/** R193: a name from the node, shown as is; a node key inside it is never shown. */
-function plainName(v, fallback) {
-  return String(v ?? "").trim().replace(RAW_ID_RE, UNNAMED) || fallback;
-}
-function handleOf(label) {
-  return String(label).toLowerCase().replace(/\s+/g, "-");
-}
-function clock(at) {
-  const d = new Date(at);
-  if (!at || Number.isNaN(d.getTime())) return "";
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-/** R80: who answered, in plain words (the owner themselves, or the login the server recorded). */
-function whoWords(by) {
-  const v = String(by ?? "").trim();
-  return !v || v === "owner" || v === "me" ? "you" : v.replace(/^human:/, "");
-}
-
-/** R113k: an approval waits at most 15 minutes. Open = still waiting and its end time (expires_at) has not passed on this page's clock. */
 // R123 (Kheira v1.0.7): chat commands. Typed at the very start of a message; an unknown /word is sent as normal text.
 export const CHAT_COMMANDS = [
   { name: "new", usage: "/new", line: "Start a fresh chat (same as New chat)." },
@@ -121,41 +89,9 @@ export function parseChatCommand(text) {
   return { name, arg: (m[2] ?? "").trim() };
 }
 
-export function approvalIsOpen(a, nowMs) {
-  if (!a || a.state !== "pending") return false;
-  if (a.expires_at) {
-    const ms = Date.parse(a.expires_at);
-    if (Number.isFinite(ms) && nowMs >= ms) return false;
-  }
-  return true;
-}
-
-/** R113k: "14 minutes", "1 minute", "less than a minute": what is left, in plain words. */
-function leftWords(ms) {
-  if (ms < 60_000) return "less than a minute";
-  const min = Math.ceil(ms / 60_000);
-  return `${min} minute${min === 1 ? "" : "s"}`;
-}
-
 /** R113k: how long an approval may be open before the panel slows its poll (1 minute), and the slowest it then polls (every 5 s). */
 const APPROVAL_SLOW_AFTER_MS = 60_000;
 const APPROVAL_SLOW_POLL_MS = 5000;
-
-/** R80 / R113k: the line under an approval message: the choice with who and when, the countdown while it waits, or that it ran out of time or was stopped. */
-export function approvalNote(a, nowMs) {
-  if (a.state === "approved" || a.state === "denied" || a.state === "changed" || (a.state === "cancelled" && a.decided_at)) {
-    const t = clock(a.decided_at);
-    const verb = a.state === "approved" ? "Approved" : a.state === "changed" ? "Change requested" : a.state === "cancelled" ? "Cancelled" : "Denied";
-    return t ? `${verb} by ${whoWords(a.decided_by)} at ${t}` : "";
-  }
-  if (a.state === "expired" || a.state === "timeout") return "Ran out of time. Nothing was done.";
-  if (a.state === "cancelled" && a.stopped) return "Stopped. Nothing was done.";
-  if (a.state === "pending" && a.expires_at) {
-    const ms = Date.parse(a.expires_at);
-    if (Number.isFinite(ms)) return nowMs >= ms ? "This request ran out of time. Nothing was done." : `Runs out of time in ${leftWords(ms - nowMs)}.`;
-  }
-  return "";
-}
 
 function buildAssistUrl(base, screen, missionId, sessionId) {
   const qs = new URLSearchParams();
@@ -201,8 +137,6 @@ export function mountAssist(el, opts = {}) {
   let userScrolledUp = false;
   let lastMsgSignature = "";
   let messages = [];
-  const appliedIds = new Set();
-  const appliedMsgs = new WeakSet();
   const pollMs = typeof opts.pollMs === "number" ? opts.pollMs : 1500;
   const idlePollMs = typeof opts.idlePollMs === "number" && opts.idlePollMs > 0 ? opts.idlePollMs : 0;
   // R165: while the mission's own lines keep arriving (the server says `live`) the panel asks every few seconds, not every idlePollMs
@@ -215,7 +149,6 @@ export function mountAssist(el, opts = {}) {
   const missionLineHidden = (m) => m?.mission_line === true && missionLineCut !== "" && String(m.at ?? "") <= missionLineCut;
   const nowMs = opts.now ?? (() => Date.now());
   const agentsPollMs = typeof opts.agentsPollMs === "number" ? opts.agentsPollMs : (opts.feed ? 30_000 : 0);
-  let lastAgentsAt = -Infinity;
   let unsubPoll = null;
   let pollTimer = null;
   let pollInFlight = false;
@@ -226,11 +159,9 @@ export function mountAssist(el, opts = {}) {
   // D101: the node's chat session as the last poll or New chat told us. When it changes under us (New chat pressed in another
   // window or in the browser add-on) this window starts empty too; a node that names none (the overlord) never clears anything.
   let seenChatSession = null;
-  const deciding = new Set();
   // R124 (Kheira v1.0.7): verbose. One short line per step the agent takes, under "Thinking…", then folded into one "N steps" line.
   // On by default; the choice is remembered per chat (this screen and mission) in the browser.
   let liveSteps = [];
-  const openFolds = new Set();
   const memStore = new Map();
   function verboseKey() {
     return `trellis.assist.verbose:${screen || "mission"}:${missionId || ""}`;
@@ -256,15 +187,6 @@ export function mountAssist(el, opts = {}) {
     storeSet(verboseKey(), on ? "on" : "off");
     syncVerboseBtn();
     draw();
-  }
-
-  function isApplied(msg) {
-    return appliedMsgs.has(msg) || (Boolean(msg?.msg_id) && appliedIds.has(msg.msg_id));
-  }
-
-  function markApplied(msg) {
-    appliedMsgs.add(msg);
-    if (msg?.msg_id) appliedIds.add(msg.msg_id);
   }
 
   el.classList.add("assist-panel", "card");
@@ -303,23 +225,15 @@ export function mountAssist(el, opts = {}) {
   const talkRow = node(doc, "div", "assist-talk at-talk");
   talkRow.setAttribute("aria-label", "Talk to");
   talkRow.hidden = true;
-  // D21: one plain line under the picker while the mission has no task agents, so the helper being alone is explained
-  const TALK_EMPTY_HINT = "No task agents yet - they appear when the mission's tasks start";
   const talkHint = node(doc, "p", "assist-talk-hint");
   talkHint.hidden = true;
-  let agentList = [];
-  // R49 + R55: the Mission agent and every online machine's own agent (GET assist/talk). Picked, they answer through the
-  // assist POST with `to`, so their replies come back in the same shared history as the helper's.
-  let assistTargets = [];
-  let overlordInfo = null;
-  let bannerShown = false;
-  let offlineTargets = []; // R57: machines that are down: listed dimmed, never selectable
-  // v1.1.1 D18 (R193): GET assist/talk's `talk` list (Overlord, open missions, other machines), or null from a node that sends none (a minion
-  // until card D20): then the older picker (helper, Mission agent, machines, task agents) is drawn as before.
-  let talkList = null;
-  // R193: the plain name of the mission whose chat this is (the page's mission, or the one picked in Talk to); never its id
-  let missionLabel = String(opts.mission?.name ?? "").trim();
-  let talkTo = null; // null = chat helper, else an agent of GET chat/agents (a real task of the mission)
+  // talk-to.mjs builds the pull-down; the panel puts it in its row, under its label
+  const field = (label, control) => {
+    const f = node(doc, "label", "at-field");
+    f.append(node(doc, "span", "at-field-label", label), control);
+    return f;
+  };
+  const showSelect = (sel) => talkRow.replaceChildren(field("Talk to", sel));
   let offerResume = null; // { text, agent } after a not-running refusal
   const resumeRow = node(doc, "div", "assist-resume");
   resumeRow.hidden = true;
@@ -388,6 +302,44 @@ export function mountAssist(el, opts = {}) {
 
   el.replaceChildren(header, talkRow, talkHint, pinBox, log, newMsgChip, suggestionsRow, errorLine, resumeRow, voiceRow, form, mentionHint);
   el.dataset.assistMounted = "1";
+
+  const talk = createTalkTo({
+    doc,
+    doFetch,
+    base,
+    nowMs,
+    row: talkRow,
+    hint: talkHint,
+    showSelect,
+    screen: () => screen,
+    missionId: () => missionId,
+    missionName: opts.mission?.name,
+    openChat,
+    redraw: draw,
+    onPick(agent) {
+      offerResume = null;
+      resumeRow.hidden = true;
+      errorLine.textContent = "";
+      input.placeholder = agent?.assist ? `Message ${targetLabel(agent)}…` : agent ? `Tell ${friendly(agent.name)} what to do…` : "Ask how to fill this in…";
+    },
+    onDrawn: drawMentionHint,
+    onPicked: pollApprovals,
+  });
+  const cards = createChatCards({
+    doc,
+    talk,
+    doFetch,
+    base,
+    nowMs,
+    errorLine,
+    isVerbose,
+    isSending: () => sending,
+    redraw: draw,
+    redo: (to) => void submitPrompt("redo", { to }),
+    applyPatch: (patch) => opts.applyPatch?.(patch),
+    holdLive,
+    pollApprovals,
+  });
 
   // R58: Send is off while the input is empty or a send is in flight
   function updateSend() {
@@ -469,242 +421,15 @@ export function mountAssist(el, opts = {}) {
     dot.setAttribute("aria-label", status === "wait" ? "Thinking" : status === "error" ? "Error" : "Ready");
   }
 
-  // R57: the friendly name of a machine node, from the picker's lists
-  function labelOfNode(id) {
-    const t = [...assistTargets, ...offlineTargets].find((x) => x.node === id);
-    return t ? targetLabel(t) : UNNAMED;
-  }
-
-  function friendlyText(text) {
-    return String(text).replace(RAW_ID_RE, (id) => labelOfNode(id));
-  }
-
-  function isFastReply(msg) {
-    return msg?.role === "agent" && typeof msg.text === "string" && msg.text.includes("⚡ fast path");
-  }
-
-  function targetForReply(msg) {
-    const list = [...assistTargets, ...offlineTargets];
-    if (msg?.to) {
-      return list.find((t) => t.to === msg.to) ?? { to: msg.to, assist: true };
-    }
-    if (msg?.agentName) {
-      const want = friendly(msg.agentName);
-      const hit = list.find((t) => targetLabel(t) === want || t.name === msg.agentName || t.node === msg.agentName);
-      if (hit) return hit;
-    }
-    const text = String(msg?.text ?? "");
-    return (
-      list.find(
-        (t) =>
-          text.startsWith(`${targetLabel(t)}:`) ||
-          (t.name && text.startsWith(`${t.name}:`)) ||
-          (t.node && (text.startsWith(`${t.node}:`) || text.startsWith(`${t.node} agent:`))),
-      ) ?? null
-    );
-  }
-
-  /** Who answered: dot + friendly name (raw id only in the tooltip) + time. */
-  function fromLine(msg) {
-    let name = msg.agentName ? friendly(msg.agentName) : "";
-    let raw = "";
-    if (!name) {
-      const hit = targetForReply(msg);
-      // R193: a mission's line, or any reply once the node sends the Talk to list, is named by its chat (the mission, or the Overlord)
-      name = hit ? targetLabel(hit) : msg?.mission_line || talkList ? chatName() : "Chat agent";
-      raw = hit?.node ?? "";
-    } else {
-      raw = [...assistTargets, ...offlineTargets].find((t) => targetLabel(t) === name)?.node ?? "";
-    }
-    const row = node(doc, "div", "assist-msg-from at-row");
-    if (raw) row.setAttribute("title", raw);
-    row.append(node(doc, "span", "sd", "●"), node(doc, "span", "nm", name));
-    const time = clock(msg.at);
-    if (time) row.append(node(doc, "span", "t", time));
-    return row;
-  }
-
-  /** R124: the step lines as a list, one plain line each. Text only (textContent), never markup. */
-  function stepsList(steps, cls) {
-    const ul = node(doc, "ul", cls);
-    ul.setAttribute("aria-label", "What the agent is doing");
-    for (const st of steps) {
-      const li = node(doc, "li", `assist-step assist-step-${st?.kind ?? "action"}${st?.ok === false ? " assist-step-failed" : ""}`, String(st?.text ?? ""));
-      ul.append(li);
-    }
-    return ul;
-  }
-
-  /** R124: "N steps" button that opens the folded lines of a finished answer; stays open across redraws. */
-  function stepsFold(msg) {
-    const wrap = node(doc, "div", "assist-steps-fold");
-    const n = msg.steps.length;
-    const open = openFolds.has(msg.msg_id);
-    const btn = node(doc, "button", "assist-steps-toggle", `${open ? "▾" : "▸"} ${n} ${n === 1 ? "step" : "steps"}`);
-    btn.type = "button";
-    btn.setAttribute("aria-expanded", open ? "true" : "false");
-    btn.addEventListener("click", (ev) => {
-      ev.preventDefault?.();
-      if (openFolds.has(msg.msg_id)) openFolds.delete(msg.msg_id);
-      else openFolds.add(msg.msg_id);
-      draw();
-    });
-    wrap.append(btn);
-    if (open) wrap.append(stepsList(msg.steps, "assist-steps"));
-    return wrap;
-  }
-
-  function renderMessage(msg) {
-    const role = msg.role === "owner" ? "owner" : "agent";
-    const item = node(doc, "div", `assist-msg assist-msg-${role}`);
-    if (msg.unavailable) item.classList.add("assist-msg-unavailable");
-    if (msg.side) item.classList.add("assist-msg-side"); // R123: a /btw question or its answer
-
-    if (role === "agent" && !String(msg.msg_id ?? "").startsWith("sample-")) item.append(fromLine(msg));
-    if (msg.side) item.append(node(doc, "span", "assist-msg-side-tag", "side note"));
-    if (role === "owner" && msg.spoken) {
-      item.classList.add("assist-msg-spoken");
-      const mic = node(doc, "span", "assist-msg-mic", "🎙");
-      mic.setAttribute("title", "Spoken");
-      mic.setAttribute("aria-label", "Spoken");
-      item.append(mic);
-    }
-    const textEl = node(doc, "p", "assist-msg-text", role === "agent" ? friendlyText(msg.text ?? "") : (msg.text ?? ""));
-    if (msg.unavailable) {
-      textEl.append(" ");
-      const link = node(doc, "a", "assist-welcome-link", "Set up a model");
-      link.href = "welcome.html";
-      textEl.append(link);
-    }
-    // R124: what the agent did for this answer, folded into one "N steps" line the owner can open again
-    if (role === "agent" && !msg.approval && Array.isArray(msg.steps) && msg.steps.length > 0 && isVerbose()) item.append(stepsFold(msg));
-    item.append(textEl);
-    // R181: a question sent while the one before it is still answered waits its turn on the server; one that never got there says so
-    if (role === "owner" && (msg.queued || msg.notSent)) {
-      item.classList.add(msg.notSent ? "assist-msg-notsent" : "assist-msg-queued");
-      item.append(node(doc, "span", "assist-msg-queue-tag", msg.notSent ? `not sent: ${msg.notSent}` : "waiting"));
-    }
-
-    if (role === "agent" && msg.approval && typeof msg.approval === "object") {
-      item.classList.add("assist-msg-approval");
-      item.dataset.approval = String(msg.approval.state ?? "");
-      const note = approvalNote(msg.approval, nowMs());
-      if (note) item.append(node(doc, "p", "assist-approval-note", note));
-      if (approvalIsOpen(msg.approval, nowMs())) {
-        const row = node(doc, "div", "assist-approval-actions");
-        const busy = deciding.has(msg.approval.request_id);
-        if (msg.approval.kind === "plan") {
-          const approveBtn = node(doc, "button", "btn assist-approve", "Approve");
-          approveBtn.type = "button";
-          approveBtn.disabled = busy;
-          approveBtn.addEventListener("click", (ev) => {
-            ev.preventDefault?.();
-            void decideApproval(msg, "approve");
-          });
-          const changeBtn = node(doc, "button", "btn assist-change", "Change");
-          changeBtn.type = "button";
-          changeBtn.disabled = busy;
-          const cancelBtn = node(doc, "button", "btn assist-cancel", "Cancel");
-          cancelBtn.type = "button";
-          cancelBtn.disabled = busy;
-          cancelBtn.addEventListener("click", (ev) => {
-            ev.preventDefault?.();
-            void decideApproval(msg, "cancel");
-          });
-          row.append(approveBtn, changeBtn, cancelBtn);
-          item.append(row);
-
-          const changeForm = node(doc, "form", "assist-change-form");
-          changeForm.hidden = true;
-          const changeInput = doc.createElement("input");
-          changeInput.type = "text";
-          changeInput.className = "assist-change-input";
-          changeInput.placeholder = "What should change?";
-          const sendBtn = node(doc, "button", "btn assist-change-send", "Send");
-          sendBtn.type = "submit";
-          sendBtn.disabled = busy;
-          changeForm.append(changeInput, sendBtn);
-          changeBtn.addEventListener("click", (ev) => {
-            ev.preventDefault?.();
-            changeForm.hidden = !changeForm.hidden;
-            if (!changeForm.hidden) changeInput.focus?.();
-          });
-          changeForm.addEventListener("submit", (ev) => {
-            ev.preventDefault?.();
-            const note = String(changeInput.value || "").trim();
-            if (!note) {
-              errorLine.textContent = "Please say what should change.";
-              return;
-            }
-            void decideApproval(msg, "change", note);
-          });
-          item.append(changeForm);
-        } else {
-          for (const [decision, label, cls] of [["approve", "Approve", "assist-approve"], ["deny", "Deny", "assist-deny"]]) {
-            const b = node(doc, "button", `btn ${cls}`, label);
-            b.type = "button";
-            b.disabled = busy;
-            b.addEventListener("click", (ev) => {
-              ev.preventDefault?.();
-              void decideApproval(msg, decision);
-            });
-            row.append(b);
-          }
-          item.append(row);
-        }
-      }
-    }
-
-    if (role === "agent" && msg.patch && typeof msg.patch === "object" && Object.keys(msg.patch).length > 0) {
-      const alreadyApplied = isApplied(msg);
-      const btn = node(doc, "button", "btn assist-apply", alreadyApplied ? "Applied" : "Apply suggestion");
-      btn.type = "button";
-      if (alreadyApplied) {
-        btn.disabled = true;
-        btn.dataset.applied = "1";
-      }
-      btn.addEventListener("click", (ev) => {
-        ev.preventDefault?.();
-        if (isApplied(msg)) return;
-        markApplied(msg);
-        btn.textContent = "Applied";
-        btn.disabled = true;
-        btn.dataset.applied = "1";
-        opts.applyPatch?.(msg.patch);
-      });
-      item.append(btn);
-    }
-
-    if (isFastReply(msg)) {
-      const bar = node(doc, "div", "assist-fast-bar");
-      bar.append(node(doc, "span", "assist-fast-tag", "⚡ fast"));
-      const redoBtn = node(doc, "button", "btn assist-redo", "Redo");
-      redoBtn.type = "button";
-      redoBtn.disabled = sending;
-      redoBtn.addEventListener("click", (ev) => {
-        ev.preventDefault?.();
-        void submitPrompt("redo", { to: targetForReply(msg) });
-      });
-      bar.append(redoBtn);
-      item.append(bar);
-    }
-    return item;
-  }
-
   function draw(forceScroll = false) {
     const wasAtBottom = !userScrolledUp && isNearBottom();
     const sig = `${messages.length}:${messages[messages.length - 1]?.msg_id ?? ""}:${waiting ? 1 : 0}:${remoteWorking ? 1 : 0}:${liveSteps.length}`;
     const hasNew = sig !== lastMsgSignature;
     lastMsgSignature = sig;
 
-    const nodes = messages.map(renderMessage);
-    if (waiting || remoteWorking) {
-      nodes.push(node(doc, "div", "assist-thinking", "Thinking…"));
-      // R124: one short line per step under the Thinking line (hidden when the owner turned verbose off)
-      if (liveSteps.length > 0 && isVerbose()) nodes.push(stepsList(liveSteps, "assist-steps assist-steps-live"));
-    }
-    bannerShown = selectedOffline();
-    if (bannerShown) nodes.push(offlineBanner());
+    const nodes = cards.render(messages, { working: waiting || remoteWorking, liveSteps });
+    const banner = talk.banner();
+    if (banner) nodes.push(banner);
     log.replaceChildren(...nodes);
 
     if (!hasLoadedOnce || forceScroll) {
@@ -721,59 +446,6 @@ export function mountAssist(el, opts = {}) {
     }
 
     updateSend();
-  }
-
-  /** Approve / Deny / Change / Cancel of an approval message: the core canvas route first, the node-local /assist/approval as fallback. */
-  async function decideApproval(msg, decision, note) {
-    const id = msg.approval?.request_id;
-    if (!id || !doFetch || deciding.has(id)) return;
-    deciding.add(id);
-    errorLine.textContent = "";
-    draw();
-    try {
-      // The owner's decision goes first through the core canvas route (it decides as human:<login>, the only
-      // principal the core lets decide an approval; the node's own aux socket is refused). Where the page has no
-      // such route (a bare minion page: 404, or 405 for a POST to an unknown path) the node-local route is the fallback.
-      const state = decision === "approve" ? "approved" : decision === "change" ? "changed" : decision === "cancel" ? "cancelled" : "denied";
-      const body = { decision };
-      if (msg.approval.node) body.node = msg.approval.node;
-      // R80 / R112c: run:<n> and plan:<id> are this node's own approvals, not core ones: the node route decides them.
-      const nodeOwn = String(id).startsWith("run:") || String(id).startsWith("plan:");
-      const canvas = nodeOwn ? { ok: false, status: 404 } : await doFetch(`/canvas/approvals/${encodeURIComponent(id)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (canvas.ok) {
-        msg.approval = { ...msg.approval, state, decided_at: new Date().toISOString() };
-        msg.text = decidedText(msg, state);
-        if (decision === "approve") liveUntil = Math.max(liveUntil, nowMs() + LIVE_HOLD_MS);
-      } else if (canvas.status !== 404 && canvas.status !== 405 && canvas.status !== 501) {
-        const errBody = await canvas.json().catch(() => null);
-        errorLine.textContent = errBody?.error?.message ?? errBody?.message ?? `HTTP ${canvas.status}`;
-      } else {
-        const res = await doFetch(`${base}/assist/approval`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ request_id: id, decision, ...(note ? { note } : {}) }),
-        });
-        if (!res.ok) {
-          const errBody = await res.json().catch(() => null);
-          errorLine.textContent = errBody?.error?.message ?? `HTTP ${res.status}`;
-        } else {
-          const data = await res.json().catch(() => null);
-          const done = data?.state ?? state;
-          msg.approval = { ...msg.approval, state: done, decided_at: data?.decided_at ?? new Date().toISOString(), ...(data?.decided_by ? { decided_by: data.decided_by } : {}) };
-          msg.text = decidedText(msg, done);
-          if (done === "approved" || decision === "approve") liveUntil = Math.max(liveUntil, nowMs() + LIVE_HOLD_MS);
-        }
-      }
-    } catch (err) {
-      errorLine.textContent = err?.message ?? String(err);
-    }
-    deciding.delete(id);
-    draw();
-    await pollApprovals();
   }
 
   // ---- R77: Voice (browser Silero VAD + SenseVoice STT, browser speechSynthesis TTS) ----
@@ -1088,7 +760,7 @@ export function mountAssist(el, opts = {}) {
       missionLive = data?.live === true;
       const fresh = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.approval) : [];
       const chatData = screen === "operate" && missionId ? await fetchMissionChat() : undefined;
-      for (const m of orderRowMessagesFromData(chatData ?? null, fresh)) fresh.push(m);
+      for (const m of orderRowMessages(chatData ?? null, fresh, messages)) fresh.push(m);
       let changed = cleared;
       const rw = data?.working === true && !waiting;
       if (rw !== remoteWorking) {
@@ -1179,7 +851,7 @@ export function mountAssist(el, opts = {}) {
     } catch {
       // the next poll tries again
     }
-    if (nowMs() - lastAgentsAt >= agentsPollMs) void loadAgents(true);
+    if (nowMs() - talk.loadedAt >= agentsPollMs) void talk.load(true);
   }
 
   async function pollApprovals() {
@@ -1198,6 +870,11 @@ export function mountAssist(el, opts = {}) {
     schedulePoll();
   }
 
+  /** D13: something was just approved or started again: poll at the live pace for a while, even before the server says `live`. */
+  function holdLive() {
+    liveUntil = Math.max(liveUntil, nowMs() + LIVE_HOLD_MS);
+  }
+
   function currentPollIntervalMs() {
     if (closed || !pollMs || !doFetch) return 0;
     const now = nowMs();
@@ -1206,8 +883,8 @@ export function mountAssist(el, opts = {}) {
     const pending = open.length > 0;
     // D13: after a plan approval or Start succeeds, keep polling at livePollMs for 150 s even if server live is false
     const live = missionLive || liveUntil > now;
-    if (!waiting && !remoteWorking && !pending && !talkTo && !idlePollMs && !live) return 0;
-    const ms = waiting || remoteWorking || pending || talkTo ? pollMs : live ? Math.min(livePollMs, idlePollMs || livePollMs) : idlePollMs;
+    if (!waiting && !remoteWorking && !pending && !talk.current && !idlePollMs && !live) return 0;
+    const ms = waiting || remoteWorking || pending || talk.current ? pollMs : live ? Math.min(livePollMs, idlePollMs || livePollMs) : idlePollMs;
     // R113k: with an approval open longer than 1 minute the panel asks at most every 5 s
     const longOpen = open.some((m) => now - Date.parse(m.at) > APPROVAL_SLOW_AFTER_MS);
     return longOpen ? Math.max(ms, APPROVAL_SLOW_POLL_MS) : ms;
@@ -1248,27 +925,6 @@ export function mountAssist(el, opts = {}) {
     pollTimer?.unref?.();
   }
 
-  /** The message text right after the owner's click (the next poll brings the server's own wording). */
-  function decidedText(msg, state) {
-    if (msg.approval?.late) return msg.text;
-    // R148(b): an approved plan keeps every step in the chat, marked with the time it was approved (the server's text says the same)
-    if (msg.approval?.kind === "plan" && state === "approved" && msg.approval.summary) {
-      const t = clock(msg.approval.decided_at);
-      return `Approved${t ? ` at ${t}` : ""}. Running now.\n\n${String(msg.approval.summary).replace(/\s*\.+\s*$/, "")}`;
-    }
-    return orderText(state, msg.approval?.summary || msg.approval?.label || "this", msg.approval?.stopped === true);
-  }
-
-  function orderText(state, what, stopped = false) {
-    return state === "pending" ? `I need your approval to do this: ${what}.`
-      : state === "approved" ? `Approved: ${what}.`
-      : state === "denied" ? `Denied: ${what}. I did not run it.`
-      : state === "changed" ? `Changing the plan: ${what}.` // R112c review: a plan the owner asked to change
-      : state === "cancelled" ? (stopped ? `Stopped: ${what}. I did not run it.` : `Cancelled: ${what}. Nothing was run.`)
-      : state === "expired" || state === "timeout" ? `Ran out of time: ${what}. Nobody answered, so I did not do it.`
-      : `The approval expired before it was used, so I did not run: ${what}.`;
-  }
-
   async function fetchMissionChat() {
     if (!missionId || !doFetch) return null;
     try {
@@ -1280,244 +936,9 @@ export function mountAssist(el, opts = {}) {
     }
   }
 
-  /** The mission's order-card rows as chat approvals (the same request ids the Plan & approvals drawer decides). */
-  function orderRowMessagesFromData(data, known) {
-    if (!data) return [];
-    const list = Array.isArray(data) ? data : Array.isArray(data?.messages) ? data.messages : [];
-    const have = new Set([...known, ...messages.filter((m) => !String(m?.msg_id).startsWith("ord-"))].map((m) => m?.approval?.request_id).filter(Boolean));
-    const out = [];
-    for (const card of list) {
-      if (!String(card?.msg_id ?? "").startsWith("order:") || !Array.isArray(card.rows)) continue;
-      for (const r of card.rows) {
-        if (!r?.request_id || have.has(r.request_id)) continue;
-        const state = ["pending", "approved", "denied", "expired"].includes(r.state) ? r.state : "pending";
-        const deadline = Date.parse(r.expires_at ?? "") || 0;
-        const what = typeof r.what === "string" && r.what !== "" && !r.what.startsWith("sha256:") ? r.what : "a click or typing in the app on the minion";
-        const text = orderText(state, what);
-        out.push({
-          msg_id: `ord-${r.request_id}`,
-          role: "agent",
-          text,
-          at: card.at ?? new Date().toISOString(),
-          approval: { request_id: r.request_id, state, label: "", summary: what, kind: "", wait_s: 120, deadline, ...(r.node ? { node: r.node } : {}) },
-        });
-      }
-    }
-    return out;
-  }
-
-  // ---- R45: Talk to ----
-  function agentLabel(a) {
-    return `${a.name}: ${a.title} (${a.running ? "running" : a.state})`;
-  }
-
-  // The minion page mounts this panel with no mission: the agents are this machine's own tasks (GET minion/agents) and an
-  // instruction goes to POST minion/steer. On the overlord a missing mission just hides the picker (that route answers 404).
-  let minionAgents = false;
-  const talkReady = () => !!missionId || minionAgents || assistTargets.length > 0 || (talkList?.length ?? 0) > 0;
-
-  const targetLabel = (t) => (t.kind === "mission" ? "Mission agent" : friendly(t.label ?? t.name));
-  const selectedOffline = () =>
-    !!talkTo?.assist && talkTo.kind === "machine" && (talkList ? !talkList.some((e) => e.kind === "machine" && e.to === talkTo.to && e.online) : !assistTargets.some((t) => t.to === talkTo.to));
-  /** R193: the name of the chat shown now: the mission's, else the Overlord's. */
-  function chatName() {
-    return missionId ? missionLabel || "Mission" : plainName(talkList?.find((e) => e.kind === "overlord")?.name, OVERLORD);
-  }
-
-  function offlineBanner() {
-    const b = node(doc, "div", "at-banner");
-    b.setAttribute("role", "status");
-    b.append(node(doc, "span", "", `${targetLabel(talkTo)} went offline — messages can't reach it; its replies stop until it's back. `));
-    const link = node(doc, "button", "at-switch", "Switch to helper");
-    link.type = "button";
-    link.addEventListener("click", (ev) => {
-      ev.preventDefault?.();
-      pickTalk(null);
-      draw();
-    });
-    b.append(link);
-    return b;
-  }
-
-  /**
-   * v1.1.1 D18 (R193, Cheng 10 Dec: "the agent chat should have overlord, the mission chats (one for each mission that not yet achieve or
-   * deleted), the other machine agents chat."): ONE pull-down 'Talk to' with exactly those entries, each by its plain name (no id in a label
-   * or a tooltip, no task entries: the Task agents group of old runs is gone). A mission entry opens that mission's chat (its history, its
-   * step lines; a message there goes to it); Overlord is the chat with no mission; a machine entry talks to that machine's own agent.
-   */
-  function drawTalkList() {
-    const missions = talkList.filter((e) => e.kind === "mission" && typeof e.mission_id === "string" && e.mission_id);
-    const machines = talkList.filter((e) => e.kind === "machine" && typeof e.to === "string" && e.to);
-    const opt = (value, text, disabled = false) => {
-      const o = node(doc, "option", "", text);
-      o.value = value;
-      if (disabled) o.disabled = true;
-      return o;
-    };
-    const opts = [opt("overlord", plainName(talkList.find((e) => e.kind === "overlord")?.name, OVERLORD))];
-    // the page's own mission stays shown by its name when the list has it not (achieved, or not loaded yet): the chat shown is that one
-    if (missionId && !missions.some((e) => e.mission_id === missionId)) opts.push(opt(`mission:${missionId}`, missionLabel || "This mission"));
-    for (const e of missions) opts.push(opt(`mission:${e.mission_id}`, plainName(e.name, "Unnamed mission")));
-    for (const e of machines) opts.push(opt(e.to, e.online ? plainName(e.name, UNNAMED) : `${plainName(e.name, UNNAMED)} - offline`, !e.online));
-    // R62: a picked machine that left the list stays shown (offline) with the banner
-    const keptMachine = talkTo?.assist && talkTo.kind === "machine" && !machines.some((e) => e.to === talkTo.to) ? talkTo : null;
-    if (keptMachine) opts.push(opt(keptMachine.to, `${plainName(keptMachine.label ?? keptMachine.name, UNNAMED)} - offline`, true));
-    const currentVal = talkTo?.assist && talkTo.kind === "machine" ? talkTo.to : missionId ? `mission:${missionId}` : "overlord";
-    const sel = node(doc, "select", "at-select");
-    sel.setAttribute("aria-label", "Talk to");
-    sel.append(...opts);
-    sel.value = currentVal;
-    sel.addEventListener("change", () => {
-      const v = String(sel.value);
-      if (v === "overlord") {
-        if (missionId) void openChat("", "");
-        else pickTalk(null);
-      } else if (v.startsWith("mission:")) {
-        const id = v.slice("mission:".length);
-        if (id === missionId) pickTalk(null);
-        else void openChat(id, missions.find((e) => e.mission_id === id)?.name ?? "");
-      } else {
-        const e = machines.find((x) => x.to === v);
-        if (!e || !e.online) return;
-        const name = plainName(e.name, UNNAMED);
-        pickTalk({ to: e.to, name, label: name, kind: "machine", assist: true, online: true });
-      }
-    });
-    const f = node(doc, "label", "at-field");
-    f.append(node(doc, "span", "at-field-label", "Talk to"), sel);
-    const sig = JSON.stringify(["r193", currentVal, opts.map((o) => [o.value, o.textContent, o.disabled])]);
-    // R59: a poll that changes nothing never rebuilds the pull-down (it snapped an open list shut)
-    if (talkRow.dataset?.sig !== sig || !talkRow.querySelector?.(".at-select")) {
-      talkRow.replaceChildren(f);
-      if (talkRow.dataset) talkRow.dataset.sig = sig;
-    }
-    talkRow.hidden = false;
-    talkHint.hidden = true;
-    talkHint.textContent = "";
-    drawMentionHint();
-  }
-
-  function drawTalk() {
-    if (!talkReady()) {
-      talkRow.hidden = true;
-      talkRow.replaceChildren();
-      talkHint.hidden = true;
-      talkHint.textContent = "";
-      drawMentionHint();
-      return;
-    }
-    if (talkList) return drawTalkList();
-    const mission = assistTargets.filter((t) => t.kind === "mission");
-    const online = assistTargets.filter((t) => t.kind !== "mission");
-    // R62: the owner's choice stays visible when a refresh returns a list without it (shown offline / kept as is)
-    const keptMachine = talkTo?.assist && talkTo.kind === "machine" && ![...online, ...offlineTargets].some((t) => t.to === talkTo.to) ? talkTo : null;
-    const keptMission = talkTo?.assist && talkTo.kind === "mission" && !mission.some((t) => t.to === talkTo.to) ? talkTo : null;
-    if (keptMission) mission.push(keptMission);
-    const hasMachines = online.length + offlineTargets.length > 0 || !!keptMachine;
-    if (!missionId && !hasMachines && mission.length === 0) {
-      // the minion page: only this machine's helper, one selected pill
-      const pill = node(doc, "span", "btn assist-talk-chip at-opt sel assist-talk-on", "Chat agent ✓");
-      pill.setAttribute("aria-label", "Talking to Chat agent");
-      talkRow.replaceChildren(pill);
-      if (talkRow.dataset) talkRow.dataset.sig = "";
-    } else {
-      // R89: ONE native pull-down labelled 'Talk to', every entry '<agent name> (<machine name>)'
-      const opt = (value, text, tip, disabled = false) => {
-        const o = node(doc, "option", "", text);
-        o.value = value;
-        if (tip) o.setAttribute("title", tip);
-        if (disabled) o.disabled = true;
-        return o;
-      };
-      const formatEntry = (agent, machine) => {
-        const a = String(agent || "Chat agent").trim() || "Chat agent";
-        const m = String(machine || "").trim();
-        return m ? `${a} (${m})` : a;
-      };
-      const rawOverlordMachine = String(overlordInfo?.machine_name || mission.find((t) => t.machine_name)?.machine_name || "").trim();
-      const overlordMachine = rawOverlordMachine ? friendly(rawOverlordMachine) : "";
-      const currentVal = talkTo?.assist && talkTo.kind === "machine"
-        ? talkTo.to
-        : talkTo?.assist && talkTo.kind === "mission"
-          ? "mission"
-          : talkTo
-            ? `task:${talkTo.to}`
-            : "helper";
-      const sel = node(doc, "select", "at-select");
-      sel.setAttribute("aria-label", "Talk to");
-      const opts = [opt("helper", formatEntry(overlordInfo?.agent_name, overlordMachine))];
-      for (const t of mission) {
-        const m = String(t.machine_name || "").trim();
-        const label = formatEntry(t.agent_name || targetLabel(t), m ? friendly(m) : overlordMachine);
-        opts.push(opt("mission", t.recommended ? `${label} (recommended)` : label));
-      }
-      for (const t of online) {
-        opts.push(opt(t.to, formatEntry(t.agent_name, targetLabel(t)), t.node));
-      }
-      for (const t of offlineTargets) {
-        opts.push(opt(t.to, `${formatEntry(t.agent_name, targetLabel(t))} - offline`, t.node, true));
-      }
-      if (keptMachine) {
-        opts.push(opt(keptMachine.to, `${formatEntry(keptMachine.agent_name, targetLabel(keptMachine))} - offline`, keptMachine.node, true));
-      }
-      sel.append(...opts);
-      const taskOpts = [];
-      if (agentList.length) {
-        const g = node(doc, "optgroup", "at-optgroup");
-        g.setAttribute("label", "Task agents");
-        for (const a of agentList) {
-          const m = a.machine_name
-            ? friendly(a.machine_name)
-            : a.machine === "main"
-              ? (overlordMachine || "main machine")
-              : a.node
-                ? labelOfNode(a.node) !== UNNAMED ? labelOfNode(a.node) : friendly(a.node)
-                : friendly(a.name);
-          const ag = typeof a.agent_name === "string" && a.agent_name.trim()
-            ? friendly(a.agent_name.trim())
-            : typeof a.name === "string" && a.name.trim() && a.name !== a.node && a.name !== a.machine_name && a.name !== "main machine" && a.name !== "not started yet"
-              ? friendly(a.name.trim())
-              : "Chat agent";
-          const o = opt(`task:${a.to}`, `${formatEntry(ag, m)} - ${a.running ? "running" : a.state}`, a.title);
-          taskOpts.push(o);
-        }
-        g.append(...taskOpts);
-        sel.append(g);
-      }
-      sel.value = currentVal;
-      sel.addEventListener("change", () => {
-        const v = String(sel.value);
-        if (v === "helper") pickTalk(null);
-        else if (v === "mission") pickTalk({ ...mission[0], assist: true });
-        else if (v.startsWith("task:")) pickTalk(agentList.find((a) => `task:${a.to}` === v) ?? null);
-        else {
-          const t = [...online, ...offlineTargets].find((x) => x.to === v);
-          if (!t || offlineTargets.includes(t)) return;
-          pickTalk({ ...t, assist: true });
-        }
-      });
-      const field = (label, el) => {
-        const f = node(doc, "label", "at-field");
-        f.append(node(doc, "span", "at-field-label", label), el);
-        return f;
-      };
-      const allOpts = [...opts, ...taskOpts];
-      const sig = JSON.stringify([currentVal, allOpts.map((o) => [o.value, o.textContent, o.disabled, o.parentNode?.getAttribute?.("label") ?? ""])]);
-      // R59 fix: a poll that changes nothing must not rebuild the pull-down (it snapped an open list shut)
-      if (talkRow.dataset?.sig !== sig || !talkRow.querySelector?.(".at-select")) {
-        talkRow.replaceChildren(field("Talk to", sel));
-        if (talkRow.dataset) talkRow.dataset.sig = sig;
-      }
-    }
-    talkRow.hidden = false;
-    talkHint.textContent = agentList.length === 0 && missionId ? TALK_EMPTY_HINT : "";
-    talkHint.hidden = !(agentList.length === 0 && missionId);
-    drawMentionHint();
-  }
-
   function drawMentionHint() {
-    const handles = assistTargets.filter((t) => t.kind === "machine").slice(0, 2).map((t) => `@${handleOf(targetLabel(t))}`);
-    if (!doFetch || (!missionId && assistTargets.length === 0)) {
+    const handles = talk.targets.filter((t) => t.kind === "machine").slice(0, 2).map((t) => `@${handleOf(targetLabel(t))}`);
+    if (!doFetch || (!missionId && talk.targets.length === 0)) {
       mentionHint.hidden = true;
       return;
     }
@@ -1526,73 +947,12 @@ export function mountAssist(el, opts = {}) {
     mentionHint.hidden = false;
   }
 
-  async function loadTargets() {
-    if (!doFetch) return;
-    const forMission = missionId;
-    try {
-      const res = await doFetch(`${base}/assist/talk${missionId ? `?mission_id=${encodeURIComponent(missionId)}` : ""}`, { headers: { Accept: "application/json" } });
-      if (forMission !== missionId || !res.ok) return;
-      const data = await res.json();
-      overlordInfo = data?.overlord && typeof data.overlord === "object" ? data.overlord : null;
-      assistTargets = (Array.isArray(data?.targets) ? data.targets : []).filter((t) => typeof t?.to === "string" && t.to !== "" && typeof t?.name === "string");
-      offlineTargets = (Array.isArray(data?.offline) ? data.offline : []).filter((t) => typeof t?.to === "string" && t.to !== "" && typeof t?.name === "string");
-      // R193: the Talk to list, when the node sends it (the overlord); kinds other than the three are never drawn
-      talkList = Array.isArray(data?.talk) ? data.talk.filter((e) => ["overlord", "mission", "machine"].includes(e?.kind) && typeof e?.name === "string") : null;
-      if (missionId && talkList) {
-        const shown = talkList.find((e) => e.kind === "mission" && e.mission_id === missionId);
-        if (shown?.name) missionLabel = String(shown.name).trim();
-      }
-      // R62: the owner's choice is never dropped by a refresh; a machine missing from both lists shows the offline banner
-      if (selectedOffline() !== bannerShown) draw();
-    } catch {
-      // keep the list we have
-    }
-  }
-
-  function pickTalk(agent) {
-    talkTo = agent;
-    offerResume = null;
-    resumeRow.hidden = true;
-    errorLine.textContent = "";
-    input.placeholder = agent?.assist ? `Message ${targetLabel(agent)}…` : agent ? `Tell ${friendly(agent.name)} what to do…` : "Ask how to fill this in…";
-    drawTalk();
-    if (agent) {
-      lastAgentsAt = -Infinity;
-      void pollApprovals();
-    }
-  }
-
-  async function loadAgents(quiet) {
-    lastAgentsAt = nowMs();
-    await loadTargets();
-    if (!doFetch || (!missionId && screen !== "operate")) return drawTalk();
-    const forMission = missionId;
-    try {
-      const res = await doFetch(missionId ? `${base}/${encodeURIComponent(missionId)}/chat/agents` : `${base}/minion/agents`, { headers: { Accept: "application/json" } });
-      if (forMission !== missionId) return drawTalk();
-      if (!res.ok) {
-        if (!missionId) minionAgents = false;
-        return drawTalk();
-      }
-      if (!missionId) minionAgents = true;
-      const data = await res.json();
-      agentList = (Array.isArray(data?.agents) ? data.agents : []).filter((a) => typeof a?.to === "string" && a.to !== "");
-      if (talkTo) {
-        const fresh = agentList.find((a) => a.to === talkTo.to);
-        if (fresh) talkTo = fresh;
-      }
-    } catch {
-      // keep the list we have
-    }
-    drawTalk();
-  }
-
   /** The chosen agent's replies and progress lines from the mission chat, shown under its name. Returns whether any is new. */
   async function pollAgent(prefetchedChat = undefined) {
-    if (!talkTo || talkTo.assist || !doFetch) return false;
+    if (!talk.current || talk.current.assist || !doFetch) return false;
     if (!missionId) {
       // minion page: no thread of replies here, keep the agent's state fresh
-      if (nowMs() - lastAgentsAt >= agentsPollMs) await loadAgents(true);
+      if (nowMs() - talk.loadedAt >= agentsPollMs) await talk.load(true);
       return false;
     }
     try {
@@ -1600,10 +960,10 @@ export function mountAssist(el, opts = {}) {
       const list = Array.isArray(data) ? data : [];
       let changed = false;
       for (const m of list) {
-        if (!m?.msg_id || m.refs?.task_id !== talkTo.task_id || String(m.from ?? "").startsWith("human:") || !m.text) continue;
+        if (!m?.msg_id || m.refs?.task_id !== talk.current.task_id || String(m.from ?? "").startsWith("human:") || !m.text) continue;
         const id = `agent:${m.msg_id}`;
         if (messages.some((x) => x.msg_id === id)) continue;
-        messages.push({ msg_id: id, role: "agent", agentName: talkTo.name, text: m.text, at: m.at ?? "" });
+        messages.push({ msg_id: id, role: "agent", agentName: talk.current.name, text: m.text, at: m.at ?? "" });
         changed = true;
         emitReply(m.text);
         if (talking && pendingSpokenReply) {
@@ -1618,7 +978,7 @@ export function mountAssist(el, opts = {}) {
   }
 
   async function sendToTask(text, resume, spoken = false) {
-    const agent = talkTo;
+    const agent = talk.current;
     errorLine.textContent = "";
     resumeRow.hidden = true;
     offerResume = null;
@@ -1668,9 +1028,9 @@ export function mountAssist(el, opts = {}) {
           resizeInput();
         }
         setStatus("ok");
-        if (resume) liveUntil = Math.max(liveUntil, nowMs() + LIVE_HOLD_MS);
+        if (resume) holdLive();
         messages.push({ msg_id: `sent-${Date.now()}`, role: "agent", agentName: agent.name, text: resume ? `started again and sent to ${agent.name}` : `sent to ${agent.name}`, at: new Date().toISOString() });
-        void loadAgents(true);
+        void talk.load(true);
         schedulePoll();
       }
     } catch (err) {
@@ -1712,7 +1072,7 @@ export function mountAssist(el, opts = {}) {
       missionLive = data?.live === true;
       if (typeof data?.session_id === "string" && data.session_id) seenChatSession = data.session_id; // D101
       if (screen === "operate" && missionId) {
-        messages.push(...orderRowMessagesFromData(await fetchMissionChat(), messages));
+        messages.push(...orderRowMessages(await fetchMissionChat(), messages, messages));
       }
       schedulePoll();
       if (Array.isArray(data?.suggestions)) {
@@ -1735,7 +1095,6 @@ export function mountAssist(el, opts = {}) {
       draw();
     }
   }
-
 
   // "@" picks an agent (card t_1d2384f4): the board's minions, fetched once per open and cached for MINION_TTL_MS.
   let minionCache = { at: 0, mission: "", list: [] };
@@ -1798,12 +1157,12 @@ export function mountAssist(el, opts = {}) {
 
   async function updateMentions() {
     const q = mentionQuery();
-    if (!q || (!missionId && assistTargets.length === 0) || !doFetch) return closeMentions();
+    if (!q || (!missionId && talk.targets.length === 0) || !doFetch) return closeMentions();
     const list = await loadMinions();
     const now = mentionQuery();
     if (!now) return closeMentions();
     // R57: machines by their friendly name first; a board minion that is one of them is not listed twice
-    const machines = assistTargets.filter((t) => t.kind === "machine").map((t) => ({ minion: t.node, handle: handleOf(targetLabel(t)), label: targetLabel(t), raw: t.node, online: true, job: t.job || "idle" }));
+    const machines = talk.targets.filter((t) => t.kind === "machine").map((t) => ({ minion: t.node, handle: handleOf(targetLabel(t)), label: targetLabel(t), raw: t.node, online: true, job: t.job || "idle" }));
     const known = new Set(machines.map((m) => m.minion));
     const boards = list.filter((m) => !known.has(m.minion)).map((m) => ({ ...m, handle: m.minion, label: friendly(m.name ?? m.minion), raw: m.minion }));
     const pre = now.prefix.toLowerCase();
@@ -1997,13 +1356,13 @@ export function mountAssist(el, opts = {}) {
 
     pendingSpokenReply = Boolean(spoken);
     sending = true;
-    const machineByHandle = (h) => assistTargets.find((t) => t.kind === "machine" && (t.node === h || t.name === h || t.name === `${h} agent` || handleOf(targetLabel(t)) === h.toLowerCase()));
+    const machineByHandle = (h) => talk.targets.find((t) => t.kind === "machine" && (t.node === h || t.name === h || t.name === `${h} agent` || handleOf(targetLabel(t)) === h.toLowerCase()));
     if (text.startsWith("@") && missionId && !machineByHandle(/^@([^\s@]*)/.exec(text)?.[1] ?? "")) {
       const target = await agentTarget(text);
       if (target) return sendToAgent(text, target, spoken);
     }
     // "@effibit01 text" reaches that machine's own agent; the picker's choice does the same for every message
-    let toAssist = to?.to ? to : talkTo?.assist ? talkTo : null;
+    let toAssist = to?.to ? to : talk.current?.assist ? talk.current : null;
     let sendText = text;
     const at = /^@([^\s@]+)\s+([\s\S]+)$/.exec(text);
     if (at) {
@@ -2013,7 +1372,7 @@ export function mountAssist(el, opts = {}) {
         sendText = at[2].trim();
       }
     }
-    if (!toAssist && talkTo && !talkTo.assist && (missionId || minionAgents)) return sendToTask(text, false, spoken);
+    if (!toAssist && talk.current && !talk.current.assist && (missionId || talk.minionAgents)) return sendToTask(text, false, spoken);
 
     waiting = true;
     emitAgentBusy(true);
@@ -2284,7 +1643,7 @@ export function mountAssist(el, opts = {}) {
         startLocally();
       }
     }
-    pickTalk(null); // R62: New chat is a drop point for the chosen agent
+    talk.pick(null); // R62: New chat is a drop point for the chosen agent
     for (const m of messages) if (m?.mission_line === true && String(m.at ?? "") > missionLineCut) missionLineCut = String(m.at);
     messages = nextMessages;
     hasLoadedOnce = false;
@@ -2325,24 +1684,21 @@ export function mountAssist(el, opts = {}) {
    */
   function openChat(nextId, name) {
     missionId = nextId || "";
-    missionLabel = missionId ? String(name || talkList?.find((e) => e.kind === "mission" && e.mission_id === missionId)?.name || "").trim() : "";
-    minionAgents = false;
-    agentList = [];
-    talkTo = null;
+    talk.reset(name);
     customSessionId = null;
     hasLoadedOnce = false;
     input.placeholder = "Ask how to fill this in…";
-    return Promise.all([refresh(), loadAgents(false)]).then(() => undefined);
+    return Promise.all([refresh(), talk.load(false)]).then(() => undefined);
   }
 
-  const ready = Promise.all([refresh(), loadAgents(false), loadVoiceStatus()]).then(() => undefined);
+  const ready = Promise.all([refresh(), talk.load(false), loadVoiceStatus()]).then(() => undefined);
 
   return {
     ready,
     setJudgement,
     refresh,
     newChat,
-    getTalkTo: () => talkTo?.to ?? null,
+    getTalkTo: () => talk.current?.to ?? null,
     getSessionId: currentSessionId,
     setMission(nextId) {
       return openChat(nextId, "");
