@@ -824,9 +824,9 @@ test("New chat posts /assist/new, clears chat, and mission switch reloads the ne
   await panel.ready;
   assert.equal(host.querySelectorAll(".assist-msg").length, 1);
 
-  const newChatBtn = host.querySelector(".assist-new-chat");
-  assert.ok(newChatBtn, "New chat button rendered");
-  newChatBtn.dispatch("click");
+  assert.equal(host.querySelector(".assist-new-chat"), null, "New chat button removed");
+  host.querySelector(".assist-input").value = "/new";
+  host.querySelector(".assist-form").dispatch("submit");
   await tick();
   await tick();
   const newPost = calls.find((c) => c.url === "/mission/api/assist/new");
@@ -839,7 +839,7 @@ test("New chat posts /assist/new, clears chat, and mission switch reloads the ne
   assert.ok(calls.some((c) => c.url === "/mission/api/assist?screen=operate&mission_id=m-2"));
 });
 
-test("New chat hides and disables button when /assist/new returns 404 without clearing messages", async () => {
+test("New chat keeps messages and sets error when /assist/new returns 404", async () => {
   const fetch = async (url, init = {}) => {
     const method = init.method ?? "GET";
     if (url.endsWith("/assist/new")) {
@@ -853,13 +853,9 @@ test("New chat hides and disables button when /assist/new returns 404 without cl
   await panel.ready;
   assert.equal(host.querySelectorAll(".assist-msg").length, 1);
 
-  const newChatBtn = host.querySelector(".assist-new-chat");
-  assert.equal(newChatBtn.hidden, false);
-  assert.equal(newChatBtn.disabled, false);
+  assert.equal(host.querySelector(".assist-new-chat"), null);
 
   await panel.newChat();
-  assert.equal(newChatBtn.hidden, true, "New chat button hidden on 404");
-  assert.equal(newChatBtn.disabled, true, "New chat button disabled on 404");
   assert.equal(host.querySelectorAll(".assist-msg").length, 1, "existing messages are not cleared");
   assert.match(host.querySelector(".assist-error")?.textContent ?? "", /not supported/i);
 });
@@ -1143,7 +1139,8 @@ test("R54: New chat posts confirmation with real agent + model and a second pane
     const pa = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: realFetch, doc: a.doc, pollMs: 50, idlePollMs: 50 });
     const pb = mountAssist(b.host, { screen: "operate", missionId: "m-1", fetch: realFetch, doc: b.doc, pollMs: 50, idlePollMs: 50 });
     await Promise.all([pa.ready, pb.ready]);
-    a.host.querySelector(".assist-new-chat").dispatch("click");
+    a.host.querySelector(".assist-input").value = "/new";
+    a.host.querySelector(".assist-form").dispatch("submit");
     const t0 = Date.now();
     const want = /New chat started - earlier messages are forgotten\. Talking to Nova on ryzen-box, model anthropic\/claude-sonnet-4\./;
     while ((!want.test(a.host.textContent) || !want.test(b.host.textContent)) && Date.now() - t0 < 2000) await settle(50);
@@ -1299,7 +1296,7 @@ test("R57: a selected machine that drops offline shows the banner with a Switch 
   assert.equal(input.placeholder, "Message Ryzen desktop…");
   assert.equal(host.querySelector(".at-banner"), null);
   up = false;
-  host.querySelector(".assist-new-chat"); // keep the panel alive
+  host.querySelector(".assist-form"); // keep the panel alive
   chooseMachine(host, `machine:${RAW}`); // re-pick triggers a poll + reload
   await settle(80);
   const banner = host.querySelector(".at-banner");
@@ -1342,7 +1339,7 @@ test("R57: @ offers friendly machine names, inserts a name handle and sends to t
   const opts = host.querySelectorAll(".assist-mention-option").map((o) => o.textContent);
   assert.ok(opts.some((o) => /Ryzen desktop/.test(o)));
   assert.ok(!opts.some((o) => /n_[a-z0-9]{8,}/.test(o)));
-  assert.match(host.querySelector(".assist-mention-hint").textContent, /Type @ to mention a machine: @ryzen-desktop/);
+  assert.equal(host.querySelector(".assist-mention-hint").textContent, "Say: new mission · open notepad on effibit01 · show the plan · stop");
   input.value = "@ry";
   input.dispatch("input");
   await tick();
@@ -1472,11 +1469,11 @@ test("R62: the machine choice stays when the machine is missing from both lists,
 });
 
 // ---- R67b: Agent Chat look + leftovers ----
-test("R67b: the @ mention hint separates each machine name", async () => {
+test("R67b: the hint line separates each example phrase with ·", async () => {
   const { host } = await mountAt({ ...AGENTS, ...R57_TALK() });
   const hint = host.querySelector(".assist-mention-hint");
-  assert.equal(hint.querySelectorAll("code").length, 2);
-  assert.match(hint.textContent, /@\S+ · @\S+/);
+  assert.equal(hint.textContent, "Say: new mission · open notepad on effibit01 · show the plan · stop");
+  assert.ok(hint.textContent.includes(" · "));
 });
 
 test("R67b: new tokens with fallbacks, AA text colours, input well, talk row padding, tooltips", async () => {
@@ -1815,7 +1812,10 @@ test("R77 Talk button toggles state, Mute mic, and sends spoken transcript throu
   const muteBtn = host.querySelector(".assist-voice-mute");
   const statusEl = host.querySelector(".assist-voice-status");
   assert.equal(talkBtn.hidden, false);
-  assert.equal(talkBtn.textContent, "Talk");
+  assert.equal(talkBtn.textContent.trim(), "");
+  assert.ok(talkBtn.querySelector("svg"));
+  assert.equal(talkBtn.getAttribute("aria-label"), "Talk");
+  assert.equal(talkBtn.getAttribute("title"), "Talk");
   assert.equal(talkBtn.getAttribute("aria-pressed"), "false");
   assert.equal(muteBtn.hidden, true);
 
@@ -1827,7 +1827,10 @@ test("R77 Talk button toggles state, Mute mic, and sends spoken transcript throu
 
   talkBtn.click();
   await settle();
-  assert.equal(talkBtn.textContent, "Stop talking");
+  assert.equal(talkBtn.textContent.trim(), "");
+  assert.ok(talkBtn.querySelector("svg"));
+  assert.equal(talkBtn.getAttribute("aria-label"), "Stop talking");
+  assert.equal(talkBtn.getAttribute("title"), "Stop talking");
   assert.equal(talkBtn.getAttribute("aria-pressed"), "true");
   assert.equal(muteBtn.hidden, false);
   assert.equal(statusEl.hidden, false);
@@ -1873,7 +1876,10 @@ test("R77 Talk button toggles state, Mute mic, and sends spoken transcript throu
 
   // Stop talking cancels speechSynthesis and stops voice
   talkBtn.click();
-  assert.equal(talkBtn.textContent, "Talk");
+  assert.equal(talkBtn.textContent.trim(), "");
+  assert.ok(talkBtn.querySelector("svg"));
+  assert.equal(talkBtn.getAttribute("aria-label"), "Talk");
+  assert.equal(talkBtn.getAttribute("title"), "Talk");
   assert.equal(talkBtn.getAttribute("aria-pressed"), "false");
   assert.equal(muteBtn.hidden, true);
   assert.ok(harness.cancelled >= 1);
@@ -2142,4 +2148,109 @@ test("R77 a question spoken while the agent is busy is sent after the reply, and
   const i1 = log.findIndex((t) => t.includes("Answer to Q1"));
   const q2 = log.findIndex((t) => t.includes("Q2") && !t.includes("Answer"));
   assert.ok(i1 >= 0 && q2 > i1, `Q2 shows after the answer to Q1: ${JSON.stringify(log)}`);
+});
+
+test("R198-P: no Steps, New chat, or Maximize buttons; mic icon inside message box; hint line; /new and 'new chat' words start a fresh chat", async () => {
+  const doc = new FakeDocument();
+  const bus = new EventTarget();
+  doc.addEventListener = bus.addEventListener.bind(bus);
+  doc.removeEventListener = bus.removeEventListener.bind(bus);
+  doc.dispatchEvent = bus.dispatchEvent.bind(bus);
+  const host = doc.createElement("aside");
+  host.id = "assist-panel";
+  doc.body.append(host);
+
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, String(v)) };
+  let newCount = 0;
+  let postCount = 0;
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate&mission_id=m-1": () => ({
+      status: 200,
+      body: { messages: [{ msg_id: "old-1", role: "agent", text: "old message", at: "2026-12-01T10:00:00Z" }] },
+    }),
+    "GET /mission/api/voice/status": () => ({
+      status: 200,
+      body: { available: true, stt: true, tts: false, langs: ["en"] },
+    }),
+    "POST /mission/api/assist/new": () => {
+      newCount += 1;
+      return { status: 200, body: { session_id: `assist-operate-m-1-new${newCount}` } };
+    },
+    "POST /mission/api/assist": (body) => {
+      postCount += 1;
+      if (body.text === "new chat") {
+        return {
+          status: 200,
+          body: {
+            msg_id: "act-1~p~" + Buffer.from(JSON.stringify({ page_action: "new_chat", args: {} })).toString("base64url"),
+            say: "Starting a new chat.",
+          },
+        };
+      }
+      if (body.text === "hide the steps") {
+        return {
+          status: 200,
+          body: {
+            msg_id: "act-2~p~" + Buffer.from(JSON.stringify({ page_action: "steps", args: { on: false } })).toString("base64url"),
+            say: "Hiding the steps.",
+          },
+        };
+      }
+      return { status: 200, body: { msg_id: `r-${postCount}`, say: "ok" } };
+    },
+  });
+
+  const panel = mountAssist(host, { screen: "operate", missionId: "m-1", fetch, doc, pollMs: 0, storage });
+  try {
+    await panel.ready;
+
+    assert.equal(host.querySelector(".assist-verbose-toggle"), null);
+    assert.equal(host.querySelector(".assist-new-chat"), null);
+    assert.equal(host.querySelector(".assist-maximize-btn"), null);
+
+    const form = host.querySelector(".assist-form");
+    const inputBox = form?.querySelector(".assist-input-box");
+    const input = host.querySelector(".assist-input");
+    const talkBtn = host.querySelector(".assist-voice-talk");
+    assert.ok(inputBox, ".assist-input-box exists inside .assist-form");
+    assert.equal(input.parentNode, inputBox, ".assist-input is a direct child of .assist-input-box");
+    assert.equal(talkBtn.parentNode, inputBox, ".assist-voice-talk is a direct child of .assist-input-box");
+
+    assert.equal(talkBtn.hidden, false);
+    assert.equal(talkBtn.textContent.trim(), "");
+    assert.ok(talkBtn.querySelector("svg"), ".assist-voice-talk has an <svg> child");
+    assert.equal(talkBtn.getAttribute("aria-label"), "Talk");
+    assert.equal(talkBtn.getAttribute("title"), "Talk");
+    assert.equal(talkBtn.getAttribute("aria-pressed"), "false");
+
+    const hint = host.querySelector(".assist-mention-hint");
+    assert.equal(hint.hidden, false);
+    assert.equal(hint.textContent, "Say: new mission · open notepad on effibit01 · show the plan · stop");
+
+    assert.ok(host.querySelector(".assist-new-messages"), ".assist-new-messages button still exists");
+
+    // /new via .assist-input + .assist-form submit calls POST /mission/api/assist/new and clears old messages
+    assert.equal(host.querySelectorAll(".assist-msg").length, 1);
+    input.value = "/new";
+    form.dispatch("submit");
+    await settle();
+    assert.equal(calls.filter((c) => c.method === "POST" && c.url === "/mission/api/assist/new").length, 1);
+    assert.equal(host.querySelectorAll(".assist-msg").length, 0);
+
+    // 'new chat' words trigger POST /mission/api/assist/new and clear the chat
+    input.value = "new chat";
+    form.dispatch("submit");
+    await settle();
+    assert.equal(calls.filter((c) => c.method === "POST" && c.url === "/mission/api/assist/new").length, 2);
+    assert.equal(host.querySelectorAll(".assist-msg").length, 0);
+
+    // 'hide the steps' words update storage verbose setting to "off"
+    input.value = "hide the steps";
+    form.dispatch("submit");
+    await settle();
+    assert.equal(storage.getItem("trellis.assist.verbose:operate:m-1"), "off");
+  } finally {
+    panel.close();
+  }
 });

@@ -51,7 +51,9 @@ test("D101: the window that did not press New chat shows the new empty chat on i
   try {
     await Promise.all([pa.ready, pb.ready]);
     await waitFor(() => /old answer/.test(b.host.textContent) && n.state.gets >= 4);
-    a.host.querySelector(".assist-new-chat").dispatch("click");
+    assert.equal(a.host.querySelector(".assist-new-chat"), null);
+    a.host.querySelector(".assist-input").value = "/new";
+    a.host.querySelector(".assist-form").dispatch("submit");
     await waitFor(() => !/old (question|answer)/.test(b.host.textContent) && !/old (question|answer)/.test(a.host.textContent));
     const seen = n.state.gets;
     await waitFor(() => n.state.gets >= seen + 3);

@@ -120,15 +120,13 @@ test("R124: live lines show in order under Thinking while the turn runs, then fo
   }
 });
 
-test("R124: /verbose off and the header toggle hide every extra line, and the choice is remembered", async () => {
+test("R124: /verbose off hides every extra line, and the choice is remembered", async () => {
   const a = agent();
   const t = await mount(a);
   try {
-    const toggle = t.host.querySelector(".assist-verbose-toggle");
-    assert.ok(toggle, "a small toggle sits in the chat header");
-    assert.equal(toggle.getAttribute("aria-pressed"), "true", "on by default");
+    assert.equal(t.host.querySelector(".assist-verbose-toggle"), null, "Steps toggle button is removed");
     await t.submit("/verbose off");
-    assert.equal(toggle.getAttribute("aria-pressed"), "false");
+    assert.equal(t.storage.getItem("trellis.assist.verbose:operate:m1"), "off");
     assert.match(t.host.textContent, /Steps are off/);
     assert.equal(a.commands, 0, "a local setting: nothing is sent to the node");
     await t.submit("turn on live flights");
@@ -141,11 +139,12 @@ test("R124: /verbose off and the header toggle hide every extra line, and the ch
     a.finish();
     await waitFor(() => /All set\./.test(t.host.textContent));
     assert.equal(t.host.querySelector(".assist-steps-toggle"), null, "verbose off: no folded line either");
-    // remembered: a new mount with the same storage starts off; the toggle button turns it on again
+    // remembered: a new mount with the same storage starts off; /verbose on turns it on again
     const t2 = await mount(agent(), t.storage);
-    assert.equal(t2.host.querySelector(".assist-verbose-toggle").getAttribute("aria-pressed"), "false");
-    t2.host.querySelector(".assist-verbose-toggle").dispatch("click");
-    assert.equal(t2.host.querySelector(".assist-verbose-toggle").getAttribute("aria-pressed"), "true");
+    assert.equal(t2.host.querySelector(".assist-verbose-toggle"), null);
+    await t2.submit("/verbose");
+    assert.match(t2.host.textContent, /Steps are off\. Type \/verbose on or \/verbose off/);
+    await t2.submit("/verbose on");
     assert.equal(t.storage.getItem("trellis.assist.verbose:operate:m1"), "on");
     await t2.submit("/verbose");
     assert.match(t2.host.textContent, /Steps are on\. Type \/verbose on or \/verbose off/);

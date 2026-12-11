@@ -82,7 +82,9 @@ test("R165: New chat hides the mission lines shown so far, and only later lines 
   try {
     await p.ready;
     await waitFor(() => /Step 1 of 2: Open the app/.test(a.host.textContent));
-    a.host.querySelector(".assist-new-chat").dispatch("click");
+    assert.equal(a.host.querySelector(".assist-new-chat"), null);
+    a.host.querySelector(".assist-input").value = "/new";
+    a.host.querySelector(".assist-form").dispatch("submit");
     await waitFor(() => !/Step 1 of 2: Open the app/.test(a.host.textContent));
     await p.refresh();
     assert.doesNotMatch(a.host.textContent, /Step 1 of 2: Open the app/, "the node still sends the old line: it stays hidden");

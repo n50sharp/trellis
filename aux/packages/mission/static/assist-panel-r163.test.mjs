@@ -75,7 +75,9 @@ test("R163: New chat when the node cannot save it (EPERM, 500): window empties, 
   try {
     await p.ready;
     await waitFor(() => /old answer/.test(a.host.textContent) && n.state.gets.length >= 3);
-    a.host.querySelector(".assist-new-chat").dispatch("click");
+    assert.equal(a.host.querySelector(".assist-new-chat"), null);
+    a.host.querySelector(".assist-input").value = "/new";
+    a.host.querySelector(".assist-form").dispatch("submit");
     await waitFor(() => !/old (question|answer)/.test(a.host.textContent));
     assert.doesNotMatch(a.host.textContent, /EPERM|rename|ProgramData/, "the raw error is never shown");
     const sid = p.getSessionId();
@@ -105,7 +107,9 @@ test("R163: New chat that the node saved: the next history load uses the new ses
   try {
     await p.ready;
     await waitFor(() => /old answer/.test(a.host.textContent));
-    a.host.querySelector(".assist-new-chat").dispatch("click");
+    assert.equal(a.host.querySelector(".assist-new-chat"), null);
+    a.host.querySelector(".assist-input").value = "/new";
+    a.host.querySelector(".assist-form").dispatch("submit");
     await waitFor(() => !/old (question|answer)/.test(a.host.textContent));
     assert.equal(p.getSessionId(), "assist-operate-fresh1");
     await p.refresh();

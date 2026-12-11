@@ -14,16 +14,30 @@ export { approvalIsOpen, approvalNote };
 
 const API_BASE = "/mission/api";
 
-function ensureVoiceCss(doc) {
+function ensureCss(doc, file, attr) {
   if (!doc?.head || typeof doc.createElement !== "function") return;
-  if (doc.querySelector?.('link[data-trellis-voice-css="1"]')) return;
-  const href = import.meta?.url ? new URL("./voice.css", import.meta.url).href : "/mission/static/voice.css";
+  if (doc.querySelector?.(`link[${attr}="1"]`)) return;
+  const href = import.meta?.url ? new URL(`./${file}`, import.meta.url).href : `/mission/static/${file}`;
   if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/")) return;
   const link = doc.createElement("link");
   link.rel = "stylesheet";
   link.href = href;
-  link.setAttribute("data-trellis-voice-css", "1");
+  link.setAttribute(attr, "1");
   doc.head.append(link);
+}
+
+function micIcon(doc) {
+  const mk = (tag) => (typeof doc.createElementNS === "function" ? doc.createElementNS("http://www.w3.org/2000/svg", tag) : doc.createElement(tag));
+  const svg = mk("svg");
+  for (const [k, v] of [["width", "16"], ["height", "16"], ["viewBox", "0 0 24 24"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["aria-hidden", "true"]]) {
+    svg.setAttribute(k, v);
+  }
+  const rect = mk("rect");
+  for (const [k, v] of [["x", "9"], ["y", "3"], ["width", "6"], ["height", "12"], ["rx", "3"]]) rect.setAttribute(k, v);
+  const path = mk("path");
+  path.setAttribute("d", "M5 11a7 7 0 0 0 14 0M12 18v3");
+  svg.append(rect, path);
+  return svg;
 }
 
 function detectReplyLang(text) {
@@ -69,6 +83,7 @@ const SAMPLE_MESSAGES = {
 };
 
 const MINION_TTL_MS = 10000;
+const HINT_PHRASES = ["new mission", "open notepad on effibit01", "show the plan", "stop"];
 
 // R123 (Kheira v1.0.7): chat commands. Typed at the very start of a message; an unknown /word is sent as normal text.
 export const CHAT_COMMANDS = [
@@ -114,7 +129,8 @@ function buildAssistUrl(base, screen, missionId, sessionId) {
  */
 export function mountAssist(el, opts = {}) {
   const doc = opts.doc ?? el.ownerDocument;
-  ensureVoiceCss(doc);
+  ensureCss(doc, "voice.css", "data-trellis-voice-css");
+  ensureCss(doc, "chat.css", "data-trellis-chat-css");
   const win = opts.win ?? doc?.defaultView ?? globalThis.window ?? globalThis;
   const synth = opts.speechSynthesis ?? win?.speechSynthesis ?? null;
   const UtteranceCtor = opts.SpeechSynthesisUtterance ?? win?.SpeechSynthesisUtterance ?? globalThis.SpeechSynthesisUtterance ?? null;
@@ -185,7 +201,6 @@ export function mountAssist(el, opts = {}) {
   }
   function setVerbose(on) {
     storeSet(verboseKey(), on ? "on" : "off");
-    syncVerboseBtn();
     draw();
   }
 
@@ -201,25 +216,7 @@ export function mountAssist(el, opts = {}) {
 
   const sampleTag = node(doc, "span", "sample-tag", "Sample data");
   sampleTag.hidden = true;
-  const newChatBtn = node(doc, "button", "btn assist-new-chat", "New chat");
-  newChatBtn.setAttribute("title", "Start a new chat");
-  newChatBtn.type = "button";
-  newChatBtn.setAttribute("aria-label", "New chat");
-  const verboseBtn = node(doc, "button", "btn assist-verbose-toggle", "Steps");
-  verboseBtn.type = "button";
-  verboseBtn.setAttribute("title", "Show or hide what the agent is doing, step by step");
-  function syncVerboseBtn() {
-    const on = isVerbose();
-    verboseBtn.setAttribute("aria-pressed", on ? "true" : "false");
-    verboseBtn.setAttribute("aria-label", on ? "Steps are shown. Press to hide them" : "Steps are hidden. Press to show them");
-    verboseBtn.textContent = on ? "Steps: on" : "Steps: off";
-  }
-  verboseBtn.addEventListener("click", (ev) => {
-    ev.preventDefault?.();
-    setVerbose(!isVerbose());
-  });
-  header.append(titleWrap, sampleTag, verboseBtn, newChatBtn);
-  syncVerboseBtn();
+  header.append(titleWrap, sampleTag);
 
   // R45: "Talk to" picker: the chat helper (default) or a task agent of the selected mission.
   const talkRow = node(doc, "div", "assist-talk at-talk");
@@ -272,9 +269,12 @@ export function mountAssist(el, opts = {}) {
   sendBtn.setAttribute("title", "Send message (Enter)");
   sendBtn.type = "submit";
   sendBtn.disabled = true; // R58: nothing to send yet
-  const talkBtn = node(doc, "button", "btn voice-btn assist-voice-talk", "Talk");
+  const talkBtn = node(doc, "button", "btn voice-btn assist-voice-talk");
   talkBtn.type = "button";
+  talkBtn.append(micIcon(doc));
   talkBtn.setAttribute("aria-pressed", "false");
+  talkBtn.setAttribute("aria-label", "Talk");
+  talkBtn.setAttribute("title", "Talk");
   talkBtn.hidden = true;
   const muteBtn = node(doc, "button", "btn voice-btn assist-voice-mute", "Mute mic");
   muteBtn.type = "button";
@@ -298,10 +298,13 @@ export function mountAssist(el, opts = {}) {
   slashList.setAttribute("role", "listbox");
   slashList.setAttribute("aria-label", "Chat commands");
   slashList.hidden = true;
-  form.append(mentionList, slashList, input, sendBtn, talkBtn);
+  const inputBox = node(doc, "div", "assist-input-box");
+  inputBox.append(input, talkBtn);
+  form.append(mentionList, slashList, inputBox, sendBtn);
 
   el.replaceChildren(header, talkRow, talkHint, pinBox, log, newMsgChip, suggestionsRow, errorLine, resumeRow, voiceRow, form, mentionHint);
   el.dataset.assistMounted = "1";
+  drawMentionHint();
 
   const talk = createTalkTo({
     doc,
@@ -581,13 +584,19 @@ export function mountAssist(el, opts = {}) {
     }
   }
 
+  function syncTalkBtn(active) {
+    const label = active ? "Stop talking" : "Talk";
+    talkBtn.setAttribute("aria-pressed", active ? "true" : "false");
+    talkBtn.setAttribute("aria-label", label);
+    talkBtn.setAttribute("title", label);
+  }
+
   function stopTalking() {
     talking = false;
     voiceMuted = false;
     pendingSpokenReply = false;
     cancelSpeech();
-    talkBtn.textContent = "Talk";
-    talkBtn.setAttribute("aria-pressed", "false");
+    syncTalkBtn(false);
     muteBtn.textContent = "Mute mic";
     muteBtn.setAttribute("aria-pressed", "false");
     try { voiceCtrl?.stop?.(); } catch {}
@@ -598,8 +607,7 @@ export function mountAssist(el, opts = {}) {
     if (talking || closed) return;
     talking = true;
     voiceMuted = false;
-    talkBtn.textContent = "Stop talking";
-    talkBtn.setAttribute("aria-pressed", "true");
+    syncTalkBtn(true);
     muteBtn.textContent = "Mute mic";
     muteBtn.setAttribute("aria-pressed", "false");
     setVoiceUi("listening");
@@ -623,8 +631,7 @@ export function mountAssist(el, opts = {}) {
             voiceMuted = false;
             pendingSpokenReply = false;
             cancelSpeech();
-            talkBtn.textContent = "Talk";
-            talkBtn.setAttribute("aria-pressed", "false");
+            syncTalkBtn(false);
             setVoiceUi("error", reason);
             return;
           }
@@ -671,31 +678,27 @@ export function mountAssist(el, opts = {}) {
     voiceCtrl.mute(voiceMuted);
   });
 
+  function setTalkUnavailable(reason) {
+    const why = String(reason || "Voice is not available");
+    talkBtn.hidden = true;
+    talkBtn.setAttribute("aria-label", why);
+    talkBtn.setAttribute("title", why);
+  }
+
   async function loadVoiceStatus() {
-    if (!doFetch) {
-      talkBtn.hidden = true;
-      talkBtn.setAttribute("title", "Voice is not available");
-      return;
-    }
+    if (!doFetch) return setTalkUnavailable();
     try {
       const res = await doFetch(`${base}/voice/status`, { headers: { Accept: "application/json" } });
-      if (!res.ok) {
-        talkBtn.hidden = true;
-        talkBtn.setAttribute("title", "Voice is not available");
-        return;
-      }
+      if (!res.ok) return setTalkUnavailable();
       const data = await res.json().catch(() => null);
       if (data?.available) {
         talkBtn.hidden = false;
-        talkBtn.title = "";
-        talkBtn.removeAttribute?.("title");
+        syncTalkBtn(talking);
       } else {
-        talkBtn.hidden = true;
-        talkBtn.setAttribute("title", String(data?.reason || "Voice is not available"));
+        setTalkUnavailable(data?.reason);
       }
     } catch {
-      talkBtn.hidden = true;
-      talkBtn.setAttribute("title", "Voice is not available");
+      setTalkUnavailable();
     }
   }
 
@@ -937,13 +940,12 @@ export function mountAssist(el, opts = {}) {
   }
 
   function drawMentionHint() {
-    const handles = talk.targets.filter((t) => t.kind === "machine").slice(0, 2).map((t) => `@${handleOf(targetLabel(t))}`);
-    if (!doFetch || (!missionId && talk.targets.length === 0)) {
-      mentionHint.hidden = true;
-      return;
-    }
-    const codes = (handles.length ? handles : ["@name"]).flatMap((h, i) => (i ? [node(doc, "span", "at-sep", " · "), node(doc, "code", "", h)] : [node(doc, "code", "", h)]));
-    mentionHint.replaceChildren(node(doc, "span", "", "Type @ to mention a machine: "), ...codes, node(doc, "span", "", " …"));
+    const parts = HINT_PHRASES.flatMap((phrase, i) => (
+      i
+        ? [node(doc, "span", "at-sep", " · "), node(doc, "span", "assist-hint-phrase", phrase)]
+        : [node(doc, "span", "assist-hint-phrase", phrase)]
+    ));
+    mentionHint.replaceChildren(node(doc, "span", "", "Say: "), ...parts);
     mentionHint.hidden = false;
   }
 
@@ -1287,7 +1289,6 @@ export function mountAssist(el, opts = {}) {
       if (word === "on" || word === "off") {
         say = word === "on" ? "Steps are on. You will see what I am doing while I work." : "Steps are off. You will only see my answers.";
         storeSet(verboseKey(), word);
-        syncVerboseBtn();
       } else {
         say = `Steps are ${isVerbose() ? "on" : "off"}. Type /verbose on or /verbose off to change it.`;
       }
@@ -1604,8 +1605,6 @@ export function mountAssist(el, opts = {}) {
           body: JSON.stringify({ screen, ...(missionId ? { mission_id: missionId } : {}) }),
         });
         if (res.status === 404 || res.status === 405) {
-          newChatBtn.hidden = true;
-          newChatBtn.disabled = true;
           errorLine.textContent = "New chat is not supported on this page.";
           return currentSessionId();
         }
@@ -1657,10 +1656,21 @@ export function mountAssist(el, opts = {}) {
     return currentSessionId();
   }
 
-  newChatBtn.addEventListener("click", (ev) => {
-    ev.preventDefault?.();
-    void newChat();
-  });
+  const onPageAction = (ev) => {
+    const d = ev?.detail;
+    if (!d || typeof d.page_action !== "string") return;
+    if (d.page_action === "new_chat") {
+      ev.preventDefault?.();
+      d.said = "Started a new chat.";
+      Promise.resolve().then(() => newChat());
+    } else if (d.page_action === "steps") {
+      ev.preventDefault?.();
+      const on = d.args?.on === true;
+      setVerbose(on);
+      d.said = on ? "Steps are on. You see what the agent does while it works." : "Steps are off. You see only the answers.";
+    }
+  };
+  if (doc?.addEventListener) doc.addEventListener("kheira:page-action", onPageAction);
 
   function setJudgement(view) {
     const waiting = view?.waiting_for_owner === true;
@@ -1717,6 +1727,7 @@ export function mountAssist(el, opts = {}) {
         pollTimer = null;
       }
       if (!opts.feed) doc?.removeEventListener?.("visibilitychange", onVisibility);
+      doc?.removeEventListener?.("kheira:page-action", onPageAction);
       unsubPoll?.();
       unsubPoll = null;
     },
