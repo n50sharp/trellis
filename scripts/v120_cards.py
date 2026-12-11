@@ -1,0 +1,680 @@
+"""Kheira v1.2.0 factory cards: memory down (R206) and housekeeping (R207).
+Cheng 11 Dec (verbatim): R206 "Create a new V1.2.0 list first. 1) Remediate the Kheira codebase to reduce the overall memory
+requirement down. Currently it taking over 7Gbyte RAM." R207 "I think it important to house keep the codebase. Take the size of
+the codebase for every future version." / "Track the size".
+Measured (Ryzen, read-only, research/v1.2/02-memory.md): trellisd alone holds 7.5 GB private of 8.4 GB for all Kheira processes;
+aux-node 0.4-0.6 GB and ~1.5 CPU cores at idle; 3 idle agent-runtimes ~100 MB each. Plan and ranking: research/v1.2/00-plan.md;
+housekeeping lists: research/v1.2/01-housekeeping.md (harness).
+Written by ChiefEngineer (card t_d58ffa47), DRY RUN by default. Nothing here creates a card unless --create is given.
+Usage: python3 scripts/v120_cards.py [--wave=N] [--only=key,key] [--md]     dry run: parse check + table (--md: markdown)
+       python3 scripts/v120_cards.py --create --wave=N                       create ONE wave (orchestrator)
+Order: the two meters (m0a, m0b) are in wave 1 so every later card proves its saving with the same 'mem' log line.
+No two cards of one wave own the same file (asserted); cards that share a file are chained by `after` across waves.
+"""
+import fnmatch, importlib.util, json, os, re, subprocess, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.join(os.path.dirname(os.path.dirname(HERE)), "trellis")  # the trellis repo
+CREATE = "--create" in sys.argv
+sys_argv0 = list(sys.argv)
+spec = importlib.util.spec_from_file_location("v0111", os.path.join(REPO, "scripts/v0111_cards.py"))
+sys.argv = ["x"]; m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+sys.argv = sys_argv0
+P = "aux/packages"
+LEARN = ".trail/learnings/**"
+COMMON = m.COMMON.replace("docs/v0111-plan.md and ", "").replace("The evidence per item is in the owner's", "The owner's")
+REUSE = ("\n\nREUSE FIRST (owner rule from day one): before writing new code, look for the same thing in Hermes Agent "
+         "(/home/ngom/.hermes/hermes-agent), in pi (aux/node_modules/@earendil-works/) and in Kheira itself (trail ask: never add a "
+         "second copy). Every commit carries one trailer line per source, e.g. \\\"Reuse: aux-sdk atomic_file.ts -> <your file>\\\" or "
+         "\\\"Reuse: none - <searched> - <why it does not fit>\\\".")
+D = "/home/ngom/fleet-workspaces/trellis-harness/"
+PLAN = D + "research/v1.2/00-plan.md"
+MEM = D + "research/v1.2/02-memory.md"
+HK = D + "research/v1.2/01-housekeeping.md"
+A1, A2, A3 = (D + "research/v1.2/appendix/" + f for f in ("A1-ts-dead-code.md", "A2-go-dead-code.md", "A3-test-duplicates.md"))
+B1, B2 = D + "research/v1.2/appendix/B1-trellisd-memory-code.md", D + "research/v1.2/appendix/B2-aux-process-model.md"
+PROBE = "bash " + D + "research/v1.2/mem-probe.sh ryzen <label>"
+V120 = ("\n\nv1.2.0 RULES (every card): R206 memory down, R207 housekeeping. Your design file is named in the steps (if it is not "
+        "readable on your machine, the steps here are complete). No behaviour change the owner can see unless a step says so; "
+        "nothing slows a chat reply (R200). Every card PROVES its effect with a number: the unit test named below, and the "
+        "measurement line named in 'Measure' that the orchestrator reads after the v1.2.0 install with " + PROBE + " (read-only "
+        "probe) and the 'mem' log lines. HOUSEKEEPING: a new test case goes into the module's main test file; never add a new "
+        "<module>_<card>.test.ts unless this card names it in owns. Test globs: agent-runtime, aux-node, memory, tools, skills and "
+        "cli run only flat src/*.test.ts; mission runs src/**/*.test.ts (a static *.test.mjs needs a *.static.test.ts bridge under "
+        "mission/src). Anything you add (timer, log line, option) is wired in the live path in a file this card owns; if that needs a "
+        "file you do not own, stop and say so in the handoff.")
+COMMON = COMMON + REUSE + V120
+F = "/home/ngom/.local/bin/kheira-accept"  # Cheng 5 Dec: card checks run on Ryzen (WSL)
+GO = "bash /home/ngom/trellis-demo/ryzen-test.sh . go"  # core: gofmt, vet linux+windows, go test, on Ryzen
+MEMLINE = ("The 'mem' line (same shape in trellisd, aux-node and agent-runtime; one info line every 5 min and once at start, msg "
+           "'mem'): proc, rss_mb, heap_mb (Go HeapInuse / V8 heapUsed), sys_mb (Go Sys / V8 heapTotal+external), cpu_pct over the "
+           "window, plus the per-process fields named in the card. No owner text, no secret.")
+
+
+def ACC(*pkgs, go=False, py=None):
+    parts = ([GO] if go else []) + ([F + " " + " ".join(f"--filter @trellis/{p}" for p in pkgs) + " test"] if pkgs else [])
+    parts += [f"python3 -I {py}"] if py else []
+    return " && ".join(parts) + " && echo accept-ok"
+
+
+def TR(*qs):
+    return "Find the code with Trail (shell): " + "; ".join(qs) + "."
+
+
+TESTS1ST = "Tests first, each failing before the change. Run the unit tests the way your brief says (Ryzen only)."
+AN, AR, ME, MI = f"{P}/aux-node/src/", f"{P}/agent-runtime/src/", f"{P}/memory/src/", f"{P}/mission/src/"
+MS = f"{P}/mission/static/"
+C = "core/"
+CI = "core/internal/"
+CT = "core/cmd/trellisd/"
+MERGE = ("Merge, do not rewrite: move every test() into the keep file with its title VERBATIM (card ids in titles stay, CHANGELOG "
+         "greps them), share one copy of the rig/boot helper, delete the dropped files. Proof in the handoff: on Ryzen run the "
+         "package suite before and after with --test-reporter=spec; the sorted list of test titles is identical and the pass count "
+         "equal (paste both counts and the diff of the title lists, which must be empty); plus node --test "
+         "--experimental-test-coverage before/after: no product line loses coverage. Lines saved: quote `wc -l` before/after. ")
+
+CARDS = [
+ # ------------------------------------------------------------------ wave 1: meters + independent fixes
+ dict(key="m0a", who="t3-claude", pts=3, wave=1, after=[],
+  title="v1.2.0 M0a memory meter in trellisd: one 'mem' line every 5 min (Go heap, idempotency cache, subscribers)",
+  owns=[CT + "mem_meter.go", CT + "mem_meter_test.go", CT + "main.go", CI + "api/api.go", CI + "api/idem_stats_test.go",
+        CI + "live/service.go", CI + "fleetd/ops.go", LEARN],
+  accept=ACC(go=True),
+  steps=["Why: R206. trellisd holds 7.5 GB private on Ryzen (" + MEM + " section 1) and has no pprof, no MemStats, no limit, so "
+         "nothing proves which part holds it. This meter is the instrument every later card measures with. " +
+         TR("trail skeleton core/cmd/trellisd/main.go", "trail ask 'runServe serve loop start goroutine log'",
+            "trail ask 'idempotencyLRU put cache'", "trail ask 'live Subscribe subs fleetd Runtime Subscribe'"),
+         MEMLINE + " trellisd fields: heap_inuse_mb, heap_sys_mb, heap_released_mb, next_gc_mb, num_gc, goroutines, gomemlimit_mb "
+         "(debug.SetMemoryLimit(-1) read-back), idem_entries, idem_bytes (sum of cached result bytes), live_subs, fleet_subs.",
+         "api.go: add Server.CacheStats() (entries, bytes) under the existing lock. live/service.go and fleetd/ops.go: add "
+         "SubscriberCount(). runServe starts the meter goroutine on the same context (stops on shutdown).",
+         "No behaviour change. The line goes where trellisd's other info lines go (the log doctor reads). Measure: after install "
+         "the probe still shows trellisd's rss, and the 'mem' line gives heap_inuse_mb vs rss_mb: the baseline every later card "
+         "compares with.", TESTS1ST],
+  test="mem_meter_test.go: the meter writes one 'mem' line at start with every field named and numbers >= 0; idem_stats_test.go: "
+       "3 calls with request_id -> CacheStats entries 3 and bytes = sum of the result sizes",
+  out="any fix (cards m1-m4); aux side (m0b)."),
+ dict(key="m0b", who="t3-agy", pts=2, wave=1, after=[],
+  title="v1.2.0 M0b memory meter in aux-node: 'mem' line every 5 min (rss, heap, CPU, core RPCs per method)",
+  owns=[AN + "mem_meter.ts", AN + "mem_meter.test.ts", AN + "main.ts", f"{P}/aux-sdk/src/client.ts", LEARN],
+  accept=ACC("aux-node", "aux-sdk"),
+  steps=["Why: R206. aux-node is 0.4-0.6 GB and burns ~1.5 CPU cores at idle on Ryzen (main thread 60 %, 4 V8 worker threads "
+         "~25 % each = garbage collection; " + MEM + " section 2). " +
+         TR("trail skeleton aux/packages/aux-node/src/main.ts", "trail skeleton aux/packages/aux-sdk/src/client.ts",
+            "trail ask 'aux-node logger info line'"),
+         MEMLINE + " aux-node fields: rss_mb, heap_used_mb, heap_total_mb, external_mb, array_buffers_mb (process.memoryUsage), "
+         "cpu_pct (process.cpuUsage delta), elu (performance.eventLoopUtilization over the window), rpc_per_min (all core calls) "
+         "and rpc_top: the 5 methods with the most calls in the window, each 'method:calls:kB received'.",
+         "aux-sdk client.ts: count calls and received bytes per method (a Map of small counters, reset by the meter each window); "
+         "export a stats() reader. No other change. Measure: the 'mem' line at idle on Ryzen names the busiest core methods "
+         "(the baseline for m5a/m5b) and cpu_pct.", TESTS1ST],
+  test="mem_meter.test.ts: with a fake clock and a fake client, one 'mem' line at start and one after 5 min; rpc_top lists the "
+       "busiest method first with calls and kB; counters reset after each line",
+  out="agent-runtime's own line (card m7); any fix."),
+ dict(key="m4", who="t3-agy", pts=2, wave=1, after=[],
+  title="v1.2.0 M4 embedded NATS limits (pending 8 MiB, write deadline 2 s, JetStream memory 64 MiB) + front-door idle timeouts",
+  owns=[CI + "natsx/server.go", CI + "natsx/limits_test.go", CI + "fleetd/frontdoor_tls.go", CI + "fleetd/frontdoor_timeouts_test.go",
+        LEARN],
+  accept=ACC(go=True),
+  steps=["Why: R206, suspect 4 and 5 of " + B1 + ": natsx/server.go:103-118 sets no MaxPending (default 64 MiB per client), no "
+         "WriteDeadline, no JetStreamMaxMemory (default 75 % of RAM); the front-door servers set only ReadHeaderTimeout. " +
+         TR("trail skeleton core/internal/natsx/server.go", "trail skeleton core/internal/fleetd/frontdoor_tls.go"),
+         "natsx: MaxPending 8 MiB, WriteDeadline 2 s, JetStreamMaxMemory 64 MiB (all streams are FileStorage, so this only caps "
+         "memory storage). Keep MaxPayload as it is (live frames are up to 512 KiB).",
+         "frontdoor_tls.go: IdleTimeout 60 s and ReadTimeout 30 s on each server. NO WriteTimeout: the canvas reverse proxy streams "
+         "frames (FlushInterval -1) and a WriteTimeout would cut every God's Eye stream. Also delete the unused `once` field "
+         "(staticcheck U1000). Measure: trellisd heap_inuse_mb in the 'mem' line with God's Eye open on effibit01 for 1 h "
+         "(orchestrator), before/after.", TESTS1ST],
+  test="limits_test.go: natsx.Start options carry the three limits; a subscriber that sleeps while 300 KiB frames are published "
+       "for 5 s is cut as a slow consumer and server memory stays under 16 MiB for it; frontdoor_timeouts_test.go: an idle keep-alive "
+       "conn is closed after IdleTimeout (short value in test), a streaming response longer than ReadTimeout still completes",
+  out="frame sizes, JetStream stream config."),
+ dict(key="m7", who="t3-claude", pts=3, wave=1, after=[],
+  title="v1.2.0 M7 agent-runtime: keep at most 8 sessions in memory (LRU, saved first) + its own 'mem' line",
+  owns=[AR + "loop.ts", AR + "session_lru.test.ts", AR + "main.ts", LEARN],
+  accept=ACC("agent-runtime"),
+  steps=["Why: R206. Each agent-runtime keeps every session it ever touched (sessions, provenanceTables, checkpointers maps, "
+         "agent-runtime/src/loop.ts:465-470) with the whole transcript, until the process exits; peaks 192-583 MB on Ryzen "
+         "(" + B2 + " suspect 6). " + TR("trail skeleton aux/packages/agent-runtime/src/loop.ts",
+                                          "trail ask 'checkpointer save session transcript resume'", "trail ask 'sessions.set sessions.delete'"),
+         "First prove how a session comes back after a process restart (checkpointer / ledger). Then: an LRU of 8 sessions in "
+         "memory; evicting = the same path as a clean stop for that one session (saved first, then the three map entries go). The "
+         "next turn on an evicted session reloads it the same way a restart does. Never evict a session with a running turn.",
+         MEMLINE + " agent-runtime fields: agent, sessions_in_memory, evictions. Measure: probe peak_ws_mb and rss of each "
+         "agent-runtime after a day with missions, before/after.", TESTS1ST],
+  test="session_lru.test.ts: 10 sessions -> 8 in memory; a turn on evicted session 1 sees its earlier messages (same history as "
+       "before eviction); a session with a running turn is never evicted; the 'mem' line shows sessions_in_memory 8",
+  out="idle stop of the whole process (m6); compaction."),
+ dict(key="m9", who="t3-agy", pts=1, wave=1, after=[],
+  title="v1.2.0 M9 embedder: ONNX runtime with 1 thread and loaded on the first embed, not at aux start",
+  owns=[ME + "minilm.ts", ME + "minilm.test.ts", LEARN],
+  accept=ACC("memory"),
+  steps=["Why: R206. MiniLM (23 MB model) + onnxruntime load at aux-node start and the session uses intraOpNumThreads "
+         "min(4, cores) (memory/src/minilm.ts:132-137) for a 384-d model. " + TR("trail skeleton aux/packages/memory/src/minilm.ts"),
+         "intraOpNumThreads 1, interOpNumThreads 1; create the session on the first embed() call (one shared promise, so two "
+         "concurrent first calls load it once). Same vectors as before. Measure: aux-node rss in the probe right after an aux start "
+         "(before any recall) and threads count, before/after.", TESTS1ST],
+  test="minilm.test.ts: creating the embedder loads nothing; first embed loads once even with 2 concurrent calls; options carry "
+       "1 thread; a fixed sentence gives the same vector as before (cosine > 0.9999)",
+  out="the model choice; FTS/vector storage."),
+ dict(key="h1", who="t3-agy", pts=2, wave=1, after=[],
+  title="v1.2.0 H1 delete 5 dead TS files nothing imports (fast/report, fast/slots, cli logs, electron, prefix_divergence)",
+  owns=[MI + "fast/report.ts", MI + "fast/report.test.ts", MI + "fast/slots.ts", MI + "fast/slots.test.ts",
+        f"{P}/cli/src/logs.ts", f"{P}/cli/src/logs.test.ts", f"{P}/cli/src/logs_groups.test.ts",
+        f"{P}/pane/src/desktop/electron.ts", f"{P}/pane/src/desktop/electron.test.ts", AR + "prefix_divergence.ts",
+        AR + "prefix_stable.test.ts", LEARN],
+  accept=ACC("mission", "cli", "pane", "agent-runtime"),
+  steps=["Why: R207. " + HK + " section 1.1 rows 1-5 (proof per row in " + A1 + "): no product file imports these; only their own "
+         "tests do. 1,200 product lines + ~740 test lines.",
+         "Before deleting each file re-check: `git grep -n <basename>` over the whole repo (core/, scripts/, aux/) and `trail callers` "
+         "on its exports; if anything other than its own tests uses it, keep it and say so in the handoff.",
+         "prefix_stable.test.ts: delete only the divergedAt/requestPieces cases; keep the rest.", TESTS1ST],
+  test="the four package suites pass; `git grep -n -E 'fast/report|fast/slots|desktop/electron|prefix_divergence|cli/src/logs'` "
+       "finds no import",
+  out="memory/src/eval.ts and tools/src/skill_checkup.ts (kept on purpose); mission/src/learn/rollback.ts (owner decides)."),
+ dict(key="h3", who="t3-agy", pts=2, wave=1, after=[],
+  title="v1.2.0 H3 one copy of atomic write and UUIDv7: use aux-sdk's, delete the private copies",
+  owns=[MI + "welcome/welcome.ts", MI + "welcome/isolation.ts", AN + "agent_profiles.ts", f"{P}/scheduler/src/uuidv7.ts",
+        f"{P}/scheduler/src/scheduler.ts", LEARN],
+  accept=ACC("mission", "aux-node", "scheduler"),
+  steps=["Why: R207 duplicate helpers (" + HK + " section 1.1, " + A1 + " section 3). " +
+         TR("trail skeleton aux/packages/aux-sdk/src/atomic_file.ts", "trail skeleton aux/packages/aux-sdk/src/uuidv7.ts"),
+         "welcome.ts:79, isolation.ts:56, agent_profiles.ts:115: replace the private tmp+rename helper with aux-sdk atomicWriteFileSync "
+         "(import from @trellis/aux-sdk, never a relative path across packages). scheduler: delete src/uuidv7.ts, scheduler.ts imports "
+         "the aux-sdk one (same output format; prove it with a test that both give a 36-char v7 with the time prefix).",
+         "Leave checkpoints/src/store.ts (no aux-sdk dependency there; adding one is a package.json change) and browser-ext copies.",
+         TESTS1ST],
+  test="the three package suites pass; `git grep -n -E 'function (atomicWrite|writeAtomic)'` finds none in mission/aux-node",
+  out="sleep/delay helpers, sha256 wrappers (later)."),
+ dict(key="h4", who="t3-agy", pts=2, wave=1, after=[],
+  title="v1.2.0 H4 delete dead Go code found by staticcheck U1000 and deadcode (linux and windows)",
+  owns=[CI + "egress/budget.go", CI + "egress/tunnel.go", CI + "egress/tunnel_test.go", CI + "egress/open.go", CI + "deps/deps.go",
+        CT + "pane.go", CT + "pane_test.go", CI + "audit/audit.go", CI + "audit/audit_test.go", CI + "realm/pin.go",
+        CI + "realm/pin_test.go", CI + "errs/errs.go", CI + "errs/errs_test.go", CI + "events/events.go", CI + "events/events_test.go",
+        CI + "sandbox/sandbox.go", CI + "sandbox/sandbox_linux.go", CI + "sandbox/sandbox_other.go", CI + "sandbox/sandbox_test.go",
+        CI + "supervisor/handles.go", CI + "vault/vault.go", CI + "broker/helper.go", LEARN],
+  accept=ACC(go=True),
+  steps=["Why: R207. " + HK + " section 1.2 rows 1-9 (each row's command and result in " + A2 + "). Delete: "
+         "egress credentialRateLimited (replaced in 72ec897d), isRefusedIP, parseTarget, CheckTunnelURL (+ its test); package "
+         "internal/deps; trellisd runPaneCmd + its test (usage string too); audit DecideAndRecord, failClosed, Decode, kindsOf, "
+         "contains, WithPermitSampleN (+ their tests); realm ReasonFromOpenErr, PeerRejectedEvent; errs Meaning, IsValidCode, Specs, "
+         "AllCodes, AllSpecs; events AllKinds, IsValidKind, PayloadFields (tests that only check those catalogs go too); sandbox "
+         "Wrap, WrapCommand, wrapCommandOS (trellis-priv uses WrapExec); supervisor ResolveExtraHandleArgs, formatExtraHandles; "
+         "vault unprotectKey; broker helperRun.",
+         "Do NOT touch the fence apply path (owner decides) or the legacy readers (nousauth.LegacyEgressSecret, fleetd.legacyKeySet, "
+         "old vault key formats: live callers).",
+         "Proof: paste `staticcheck -checks U1000` and `deadcode ./cmd/... ./e2e/...` (linux and GOOS=windows) before/after for these "
+         "names, and `wc -l` of the owned files before/after.", TESTS1ST],
+  test="go vet linux+windows and all core tests pass on Ryzen; deadcode no longer lists the deleted names",
+  out="test doubles in product files (tailnet/fake.go, supervisor FakeClock, fleet/memtransport.go: v1.3), fence."),
+ dict(key="h5", who="t3-agy", pts=2, wave=1, after=[],
+  title="v1.2.0 H5 trellis-priv stops linking NATS/tailscale/sqlite (one import) + release builds with -s -w",
+  owns=["core/cmd/trellis-priv/main.go", "core/cmd/trellis-priv/deps_test.go", CI + "nodeexe/nodeexe_linux.go",
+        CI + "nodeexe/nodeexe_windows.go", CI + "proc/proc_linux.go", CI + "proc/proc_windows.go", "scripts/release.sh",
+        "scripts/test_release.py", LEARN],
+  accept=ACC(go=True, py="scripts/test_release.py"),
+  steps=["Why: R207 release size + smaller privileged binary. " + HK + " section 1.2 'trellis-priv': main.go:32 `const defaultNode = "
+         "proc.DefaultNodeExe` pulls internal/proc -> api -> fleetd -> natsx/tailnet into the SYSTEM/root helper (681 packages). "
+         "Measured by an overlay build: 185 packages, 25.7 -> 9.4 MB stripped.",
+         "New tiny package internal/nodeexe (no imports) holds the per-OS DefaultNodeExe; proc re-exports it (proc.DefaultNodeExe = "
+         "nodeexe.Path) so no other caller changes; trellis-priv imports nodeexe only.",
+         "deps_test.go: `go list -deps` of ./cmd/trellis-priv (with the go-tags) must contain none of nats-server, tailscale.com, "
+         "gvisor.dev, modernc.org/sqlite.",
+         "scripts/release.sh: add -s -w to LDFLAGS (keeps buildinfo and panic stacks). test_release.py pins it. Quote the "
+         "binary sizes before/after in the handoff (linux and windows).", TESTS1ST],
+  test="deps_test.go fails before (lists nats-server) and passes after; test_release.py checks '-s -w' is in the ldflags",
+  out="supervisor -> audit -> ledger -> sqlite chain in trellis-priv (second step, later)."),
+ dict(key="h7", who="t3-agy", pts=1, wave=1, after=[],
+  title="v1.2.0 H7 overlord get folder keeps only the current and previous .deb (Ryzen has 70 old ones, 2.8 GB)",
+  owns=["packaging/get/install.ps1", "packaging/get/install.sh", "packaging/get/test-install.ps1", LEARN],
+  accept=ACC(py="scripts/test_install_overlord.py"),
+  steps=["Why: R207 housekeeping on the installed machine: C:\\ProgramData\\Trellis\\get holds every trellis_<ver>_amd64.deb since "
+         "0.8.0 (70 files, 3.5 GB folder) because install.ps1:354 copies the release in and never removes old ones (" + HK +
+         " section 4). " + TR("trail ask 'GetDir copy release install line'"),
+         "After the copy: delete trellis_*_amd64.deb files whose version is neither the new one nor the one installed before it. "
+         "Nothing else in the folder is touched. Same in install.sh for a Linux overlord. One plain line in the install log: "
+         "'removed N old packages (X MB)'.", TESTS1ST],
+  test="test-install.ps1 and the python install test: a get folder with 5 old debs + current -> only current and previous remain; "
+       "install.ps1/install.sh in the folder untouched",
+  out="harness backups (orchestrator side), node.db size."),
+ dict(key="t1", who="t3-claude", pts=3, wave=1, after=[],
+  title="v1.2.0 T1 switch on 8 test files that never run (aux-sdk jsonrpc/log, 5 static pages, sign-artifact)",
+  owns=[f"{P}/aux-sdk/package.json", f"{P}/aux-sdk/src/index.test.ts", f"{P}/aux-sdk/src/jsonrpc.test.ts", f"{P}/aux-sdk/src/log.test.ts",
+        MI + "ui/static_unbridged.static.test.ts", MS + "assist-panel-r148b.test.mjs", MS + "context-meter.test.mjs",
+        MS + "sample-tag-css.test.mjs", MS + "terminal-restore.test.mjs", MS + "version-label.test.mjs",
+        "aux/scripts/sign-artifact.test.mts", "scripts/ci.sh", LEARN],
+  accept=ACC("aux-sdk", "mission"),
+  steps=["Why: R207. " + HK + " section 2 'Never run': aux-sdk's test script runs only src/index.test.ts, so jsonrpc.test.ts (302 "
+         "lines) and log.test.ts (213) never run; 5 mission static tests have no bridge; sign-artifact.test.mts is not in ci.sh.",
+         "This card MAY edit aux-sdk/package.json scripts.test only (glob src/*.test.ts); no dependency change. One new bridge "
+         "mission/src/ui/static_unbridged.static.test.ts imports the 5 static tests. ci.sh runs sign-artifact.test.mts.",
+         "They drifted while unrun: fix a failing TEST when the product is right; when the product is wrong, mark that case "
+         "{ todo: 'v1.2.0 found: <one line>' } and list it in the handoff (no product change in this card).", TESTS1ST],
+  test="aux-sdk and mission suites show the new test titles running (paste the counts before/after)",
+  out="merging duplicate tests (t2-t5)."),
+ # ------------------------------------------------------------------ wave 2: trellisd + aux fixes that need the meters
+ dict(key="m1", who="t3-claude", pts=3, wave=2, after=["m0a"],  # biggest expected saving: not the simple lane
+  title="v1.2.0 M1 idempotency cache: byte budget 32 MiB, never cache read-only methods, entries expire after 10 min",
+  owns=[CI + "api/api.go", CI + "api/idem_mem_test.go", LEARN],
+  accept=ACC(go=True),
+  steps=["Why: R206, suspect 1 of " + B1 + " (PROVEN by code): api.go:66 caps the request_id cache at 1024 ENTRIES, not bytes, and "
+         ":881 stores every successful result; aux-sdk client.ts:490 sends a fresh request_id on EVERY call, so nothing is ever "
+         "replayed and the cache only retains: ledger.read pages (up to 500 events), blob.get (up to ~11 MB base64), fleet.status. " +
+         TR("trail skeleton core/internal/api/api.go", "trail ask 'idempotencyLRU put evict'"),
+         "Keep the replay guarantee for mutating methods (same request_id + same fingerprint -> same result). Do not cache methods "
+         "that only read (ledger.read, blob.get, *.status, *.list, health.ping, audit export, fleet.status: one explicit allow-list "
+         "of cached methods is clearer than a deny-list). Cap total cached bytes at 32 MiB (evict oldest), entry TTL 10 min.",
+         "Measure: m0a's 'mem' line idem_bytes <= 32 MiB at all times; heap_inuse_mb of trellisd after 24 h on Ryzen (target in "
+         + PLAN + ").", TESTS1ST],
+  test="idem_mem_test.go: 1024 ledger.read calls with unique request_id and 1 MiB results -> runtime.GC(); HeapInuse grows < 48 MiB "
+       "(before: ~1 GiB); a mutating call replayed with the same request_id returns the cached result; an entry older than 10 min "
+       "is gone",
+  out="the aux side sending fewer request_ids (not needed after this)."),
+ dict(key="m2", who="t3-agy", pts=1, wave=2, after=["m0a"],
+  title="v1.2.0 M2 trellisd soft memory limit: 1 GiB by default (GOMEMLIMIT or [core] memory_limit_mb override)",
+  owns=[CT + "memlimit.go", CT + "memlimit_test.go", CT + "main.go", LEARN],
+  accept=ACC(go=True),
+  steps=["Why: R206. No GOMEMLIMIT anywhere: with GOGC=100 the Go runtime may hold up to 2x the live heap (" + B1 + " 'GC headroom'). "
+         + TR("trail ask 'runServe config core section'"),
+         "At serve start: if the GOMEMLIMIT env var is set, leave it; else debug.SetMemoryLimit(memory_limit_mb or 1024 MiB). GOGC "
+         "stays 100. A soft limit never kills: if the live heap is above it the runtime just collects more often, so this card "
+         "comes after the retention fixes in the plan order (m1, m3) and m0a's line shows gomemlimit_mb.",
+         "Measure: 'mem' line gomemlimit_mb 1024 and heap_sys_mb / rss_mb after 24 h.", TESTS1ST],
+  test="memlimit_test.go: no env -> limit 1 GiB; env set -> untouched; config 2048 -> 2 GiB; 0 or negative -> default",
+  out="GOGC tuning."),
+ dict(key="m3", who="t3-claude", pts=3, wave=2, after=["m0a"],
+  title="v1.2.0 M3 live and fleet subscribers: write deadline 5 s, at most 64 each, frame queue 8 deep",
+  owns=[CI + "live/service.go", CI + "live/service_mem_test.go", CI + "api/live.go", CI + "api/fleet.go", CI + "fleetd/ops.go",
+        CI + "fleetd/ops_mem_test.go", LEARN],
+  accept=ACC(go=True),
+  steps=["Why: R206, suspects 2 and 3 of " + B1 + ": live/service.go:467 gives each live.subscribe a 256-message channel of "
+         "frames (up to 512 KiB each) and api/live.go:59-75 blocks in enc.Encode with no write deadline, so a client that stops "
+         "reading pins up to 128 MiB until the pipe closes; the subscriber count has no cap. fleet.subscribe (fleetd/ops.go:230-231, "
+         "api/fleet.go:185-200) is the same with 256 envelopes. " +
+         TR("trail skeleton core/internal/live/service.go", "trail ask 'takeover Run enc.Encode live subscribe'"),
+         "Live: queue depth 8 for frame kinds (only the newest frame matters; drop oldest), 64 for others; a write that makes no "
+         "progress for 5 s ends the takeover and unsubscribes; at most 64 subscribers, the 65th gets E_UNAVAILABLE with a plain "
+         "message. Fleet: same deadline and cap, out channel 64.",
+         "Measure: 'mem' line live_subs and fleet_subs stay small after a day of God's Eye use on Ryzen; heap_inuse_mb.", TESTS1ST],
+  test="service_mem_test.go: 8 subscribers that never read + 300 frames of 300 KiB -> HeapInuse grows < 40 MiB and the stalled "
+       "takeovers end within 6 s; the 65th subscribe is refused; ops_mem_test.go: same for fleet.subscribe",
+  out="frame encoding, NATS (m4)."),
+ dict(key="m5a", who="t3-claude", pts=3, wave=2, after=["m0b"],
+  title="v1.2.0 M5a aux ledger polling: trust starts at the ledger head (no 500/s replay); missions polls 5 s when none runs",
+  owns=[AN + "wire_trust_overlord.ts", AN + "wire_trust_overlord.test.ts", AN + "missions.ts", AN + "missions.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: R206 CPU and memory churn (" + B2 + " suspects 2-4). wire_trust_overlord.ts:349 reads ledgerRead(1, 100000) to find "
+         "the head, but core caps a read at 500 (core/internal/api/api.go:54,1334), so after every aux start trust replays the whole "
+         "ledger 500 events per second through the correlator. missions.ts polls every 1 s (2 ledger reads) and degradedTick lists "
+         "ALL missions every second even when none runs. " +
+         TR("trail ask 'ledger head seq stat'", "trail skeleton aux/packages/aux-node/src/missions.ts"),
+         "Trust: find the head with one call (an existing head/stat method if trail finds one; else page forward with 500 until a "
+         "short page, ONCE, without feeding the correlator). Missions: 1 s while a mission runs or a rerun is asked, 5 s otherwise; "
+         "degradedTick only when a mission is running.",
+         "Measure: m0b's 'mem' line rpc_per_min and cpu_pct at idle on Ryzen before/after (target in " + PLAN + "); after an aux "
+         "restart no minutes-long CPU burst.", TESTS1ST],
+  test="wire_trust_overlord.test.ts: a 60,000-event fake ledger -> the correlator sees 0 old events and the first new one; "
+       "missions.test.ts: no running mission -> one poll per 5 s (fake clock) and no missions.list call; a started mission -> 1 s",
+  out="the memory projection poll (m5b)."),
+ dict(key="m5b", who="t3-agy", pts=2, wave=2, after=["m0b"],
+  title="v1.2.0 M5b memory projection polls 1 s only while a turn runs (15 s otherwise), not while any agent process exists",
+  owns=[AN + "api.ts", AN + "memory.ts", AN + "memory.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: R206. api.ts:195 passes isActive: agents.hasRunningAgents(), which is true whenever an agent-runtime PROCESS exists "
+         "(3 idle ones on Ryzen), so the memory projection reads the ledger every 1 s forever (memory.ts:475-492). " +
+         TR("trail ask 'isActive hasRunningAgents memory poll'", "trail ask 'activeTurns'"),
+         "isActive = a turn is running (api.ts already keeps activeTurns) or a background job runs; idle poll 15 s. A new owner "
+         "message still shows in recall: the turn start makes it active, and the projector syncs once at turn start.",
+         "Measure: 'mem' line rpc_per_min at idle drops by ~60/min.", TESTS1ST],
+  test="memory.test.ts: agents running but no turn -> projector.sync every 15 s (fake clock); a turn starts -> one sync at once "
+       "and every 1 s until it ends",
+  out="other pollers (m5a)."),
+ dict(key="m6", who="t3-claude", pts=3, wave=2, after=["m0b"],
+  title="v1.2.0 M6 idle agent processes stop after 30 min without a turn (overlord, assist, plan); warm again on demand",
+  owns=[AN + "agents.ts", AN + "agents.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: R206. Only the background agent stops when idle (background.ts:519-526); overlord, overlord-assist and overlord-plan "
+         "run until aux exits: ~320 MB on Ryzen doing nothing (" + B2 + " Q1). " +
+         TR("trail skeleton aux/packages/aux-node/src/agents.ts", "trail ask 'IDLE_EXIT_MS lastWorkAt background idle stop'",
+            "trail ask 'session.warm startAgent'"),
+         "Reuse the background pattern: per agent, last-turn time; 30 min without a turn and no running turn, no open approval, "
+         "no mission step -> a clean stop (the same path as agent.signal stop). The next chat.send / session.warm / cron job starts it "
+         "as today. R200 speed: the chat page's session.warm on open already starts it before the owner types; quote the F1 "
+         "'assist timing' first-word ms for a cold start in the handoff.",
+         "Measure: the probe on Ryzen after 35 min idle shows no agent-runtime process (~320 MB less).", TESTS1ST],
+  test="agents.test.ts: fake clock, 3 agents idle 31 min -> 3 stops; a running turn or open approval blocks the stop; chat.send "
+       "after a stop starts the agent and the turn completes",
+  out="merging agents into one process (later)."),
+ dict(key="h2", who="t3-agy", pts=2, wave=2, after=["m9"],
+  title="v1.2.0 H2 delete product code only tests use (UiaLearnService, SecretStreamScrubber, SilenceTimer, 4 more)",
+  owns=[MI + "learn/uia_learn.ts", MI + "learn/uia_learn.test.ts", MI + "learn/index.ts", f"{P}/aux-sdk/src/redact.ts",
+        f"{P}/aux-sdk/src/redact.test.ts", f"{P}/pane/src/live/input.ts", f"{P}/pane/src/live/input.test.ts", AN + "restart.ts",
+        AN + "restart.test.ts", AN + "restart_idle.test.ts", ME + "config.ts", ME + "config.test.ts", ME + "model-files.ts",
+        ME + "index.ts", ME + "minilm.test.ts", ME + "eval.test.ts", LEARN],
+  accept=ACC("mission", "aux-sdk", "pane", "aux-node", "memory"),
+  steps=["Why: R207. " + HK + " section 1.1 'test-only exports' (" + A1 + " section 2t): exported symbols that no product code "
+         "uses, only tests: UiaLearnService (107 lines), SecretStreamScrubber (61), SilenceTimer (33), createToolRestartBridge (30), "
+         "configureEmbedder (73), fetchModelFiles (54).",
+         "For each: `trail callers <name>` and `git grep -n -w <name>` over the repo; delete the symbol and the test cases that only "
+         "test it; keep it (and say so) if a product file uses it. Barrel re-exports (learn/index.ts, memory/src/index.ts) go too.",
+         TESTS1ST],
+  test="the five package suites pass; git grep -w finds none of the deleted names",
+  out="the other 63 test-only exports (v1.3); nodeDbFleetStore and mountMissionRoutes (used by many tests as rigs: keep)."),
+ dict(key="t4", who="t3-agy", pts=4, wave=2, after=["t1"],
+  title="v1.2.0 T4 merge mission static page tests per page (assist-panel 15 files, memory 3, operate 4, welcome, learn)",
+  owns=[MS + "assist-panel*.test.mjs", MS + "approvals-in-chat.test.mjs", MS + "assist_stream_r200.test.mjs", MS + "memory*.test.mjs",
+        MS + "operate*.test.mjs", MS + "r113c-rules-drawer.test.mjs", MS + "r180-one-canvas.test.mjs", MS + "welcome*.test.mjs",
+        MS + "learn*.test.mjs", MS + "minion-operate.test.mjs", MS + "minion_r196.test.mjs", MS + "audit-tab.test.mjs",
+        MI + "trust/audit_v0111.test.ts", MI + "ui/*.static.test.ts", f"{P}/mission/package.json", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: R207. " + HK + " section 2, groups 3, 5, 6, 10, 25, 30, 47, 22 of " + A3 + ": each card pinned the same page in a new "
+         "file with its own copy of the fakedom boot. ~2,600 lines saved. Keep files: assist-panel.test.mjs, memory.test.mjs, "
+         "operate.test.mjs, welcome.test.mjs, learn.test.mjs, minion-operate.test.mjs, audit-tab.test.mjs.",
+         MERGE + "This card MAY edit mission/package.json scripts.test only, so the mission suite runs static/*.test.mjs directly "
+         "(then delete the 51 one-line bridges in src/ui; keep d52/r83/r89 which hold real tests). Also fold the repeated "
+         "'this id/file must be gone' tombstone asserts into one tombstone test.", TESTS1ST],
+  test="mission suite: same sorted test-title list before/after (empty diff), same pass count; static tests still run",
+  out="mission src tests (t5a)."),
+ dict(key="t5a", who="t3-agy", pts=4, wave=2, after=[],
+  title="v1.2.0 T5a merge mission src tests split per card (assist_*_r200, objective_d108*, explore_chat_* 13 files, runner)",
+  owns=[MI + "assist/assist*.test.ts", MI + "learn/objective*.test.ts", MI + "assist/explore_chat*.test.ts", MI + "runner/r197_modes*.test.ts",
+        MI + "learn/r158_plan_journal.test.ts", MI + "runner/r158*.test.ts", MI + "runner/r175_r177_step_check.test.ts",
+        MI + "runner/review_t99bb8177_*.test.ts", MI + "runner/step_check_v1014.test.ts", MI + "learn/explore*.test.ts",
+        MI + "assist/mission_lines*.test.ts", MI + "web/ui_pages.test.ts", MI + "web/static-page.test.ts", MI + "trust/modes*.test.ts",
+        MI + "assist/approvals*.test.ts", MI + "runner/steps*.test.ts", MI + "assist/chat_actions*.test.ts",
+        MI + "assist/r155_stop_ends_mission.test.ts", MI + "chat/r155_stop_ends_mission.test.ts", MI + "learn/http_share.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: R207. " + HK + " section 2, groups 9, 11, 12, 19 (mission half), 20, 21, 29, 33, 38-40, 42, 43, 45, 46 of " + A3 +
+         " (keep file per group named there). ~1,340 lines saved.", MERGE, TESTS1ST],
+  test="mission suite: same sorted test-title list before/after (empty diff), same pass count",
+  out="static page tests (t4)."),
+ # ------------------------------------------------------------------ wave 3
+ dict(key="m10", who="t3-claude", pts=3, wave=3, after=["m5a"],
+  title="v1.2.0 M10 aux keeps only open missions in memory (chat events, reports, sets); ended ones read from disk",
+  owns=[MI + "chat/api.ts", MI + "chat/api.test.ts", AN + "missions.ts", AN + "missions.test.ts", MI + "kanban/project.ts",
+        MI + "kanban/project.test.ts", LEARN],
+  accept=ACC("mission", "aux-node"),
+  steps=["Why: R206 (" + B2 + " suspect 5): MissionChat.events/seen (mission/src/chat/api.ts:144-145,172-173), missions.ts sets/maps "
+         "(gapsRaised, reportedMissions, lastReports, rerunHandled: :837,1772-1799) and KanbanProjection tasks/reports/reportHistory "
+         "(kanban/project.ts:155-163) keep every mission since the ledger began, filled by the boot replay, never trimmed. " +
+         TR("trail skeleton aux/packages/mission/src/chat/api.ts", "trail ask 'reportHistory lastReports rerunHandled'"),
+         "Keep in memory: open missions + ended ones touched in the last 24 h, max 200 chat lines each; older ended missions are read "
+         "from the ledger/sqlite when a page asks (same output).",
+         "Measure: m0b 'mem' line heap_used_mb right after an aux restart and after 24 h, before/after.", TESTS1ST],
+  test="api.test.ts: 500 ended missions replayed -> memory holds only open + last-24h ones; opening an old mission's chat shows "
+       "the same lines as before; project.test.ts: report history of an ended mission still readable",
+  out="the ledger replay itself (m5a)."),
+ dict(key="r1", who="t3-agy", pts=2, wave=3, after=["h5"],
+  title="v1.2.0 R1 release bundle: onnxruntime only for its own OS, no .d.ts/.map/dependency TS sources (~200 MB less)",
+  owns=["scripts/release.sh", "scripts/test_release.py", LEARN],
+  accept=ACC(py="scripts/test_release.py"),
+  steps=["Why: R207 release size (" + HK + " section 3): each aux tar carries onnxruntime for the other OS too (linux tar: win32 "
+         "31 MB; windows tar: linux 46 MB) and ~67 MB of *.d.ts, *.d.mts, *.map, dependency src/ TypeScript and README files. " +
+         TR("trail ask 'aux bundle node_modules copy strip release'"),
+         "release.sh, per target: delete node_modules/onnxruntime-node/bin/napi-v6/<other os>; delete *.d.ts, *.d.mts, *.d.cts, "
+         "*.map, and node_modules/*/src or */*/src only for packages whose package.json main/exports point outside src (openai). Keep "
+         "LICENSE files (THIRD_PARTY_NOTICES). Never touch node_modules/@trellis.",
+         "Measure: the Release MB column of docs/codebase-size.md for 1.2.0 and the chain's BUNDLE_IMPORTS_OK check on the stripped "
+         "bundle; quote tar sizes before/after.", TESTS1ST],
+  test="test_release.py: a fake bundle with both onnx dirs, .d.ts, .map and openai/src -> only the target onnx dir, no .d.ts/.map, "
+       "openai/src gone, LICENSE kept, @trellis untouched",
+  out="dropping unused LLM SDKs (aws/google: needs a check of pi-ai lazy imports, v1.3); one module copy (m8)."),
+ dict(key="t3", who="t3-agy", pts=4, wave=3, after=["m5b", "h2"],
+  title="v1.2.0 T3 merge aux-node tests split per card (memory_*, browser_ext_*, wire_ui_minion_*, panes_*, wire_ui_overlord_*)",
+  owns=[AN + "memory*.test.ts", AN + "browser_ext*.test.ts", AN + "wire_ui_minion*.test.ts", AN + "panes*.test.ts", AN + "d49_panes.test.ts",
+        AN + "wire_ui_overlord*.test.ts", AN + "wire_turns_r148.test.ts", AN + "wire_ui_turns_r123.test.ts", AN + "mission_http.test.ts",
+        AN + "mission_ui_fields.test.ts", AN + "api.test.ts", AN + "api-s4.test.ts", AN + "r181_minion*.test.ts",
+        AN + "wire_ui_skills_share.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: R207. " + HK + " section 2, groups 7, 8, 15, 18, 19 (aux-node half), 23, 27, 32, 34 of " + A3 + " (keep file per "
+         "group named there). ~1,500 lines saved.", MERGE, TESTS1ST],
+  test="aux-node suite: same sorted test-title list before/after (empty diff), same pass count",
+  out="wire_learn/missions tests (t2)."),
+ dict(key="t5b", who="t3-agy", pts=3, wave=3, after=["h2"],
+  title="v1.2.0 T5b merge split tests in agent-runtime, tools, browser-ext, pane, memory, aux-sdk (13 groups)",
+  owns=[AR + "session_warm_r200.test.ts", AR + "reply_bench.test.ts", AR + "turn_timing_r200.test.ts", AR + "recall_*.test.ts",
+        AR + "vision_*.test.ts", AR + "pane-host.test.ts", AR + "pane_host_d42.test.ts", f"{P}/tools/src/memory_manage*.test.ts",
+        f"{P}/tools/src/app_learn*.test.ts", f"{P}/tools/src/pane.test.ts", f"{P}/tools/src/r178_pane_id.test.ts",
+        f"{P}/tools/src/r180b_pane_session.test.ts", f"{P}/browser-ext/src/sidepanel*.test.ts", f"{P}/browser-ext/test/sidepanel.test.ts",
+        f"{P}/pane/src/driver/click_reliability.test.ts", f"{P}/pane/src/driver/backend_node_r154.test.ts",
+        f"{P}/aux-sdk/src/redact.test.ts", ME + "redact.test.ts", ME + "recall*.test.ts", LEARN],
+  accept=ACC("agent-runtime", "tools", "browser-ext", "pane", "memory", "aux-sdk"),
+  steps=["Why: R207. " + HK + " section 2, groups 14, 16, 17, 24, 26, 28, 35, 36, 37, 41, 44, 48 of " + A3 + " (keep file per group "
+         "named there). ~900 lines saved.", MERGE, TESTS1ST],
+  test="each of the six suites: same sorted test-title list before/after (empty diff), same pass count",
+  out="mission and aux-node tests (t2-t5a)."),
+ dict(key="t6", who="t3-claude", pts=5, wave=3, after=[],
+  title="v1.2.0 T6 core e2e: one shared e2ekit package instead of 5 copied harnesses (e2e005-e2e009), ~5,000 lines",
+  owns=["core/e2e/**", CI + "fence/fence_privileged_windows_test.go", CI + "supervisor/launch_privileged_windows_test.go",
+        CI + "testutil/winpriv/**", LEARN],
+  accept=ACC(go=True),
+  steps=["Why: R207. " + HK + " section 2 group 1 and 13 (" + A3 + "): harness_test.go, helpers_linux/windows_test.go, upstream_test.go, "
+         "unit_test.go, coord_test.go, win_lane_test.go are re-copied per spec; 6,014 lines of older copies match the newest "
+         "verbatim. Windows privileged helpers are duplicated between fence and supervisor.",
+         "New package core/e2e/e2ekit (//go:build e2e) with the e2e009 versions; each spec keeps its scenario files and thin "
+         "wrappers where a signature differs. internal/testutil/winpriv (build tag privileged && windows) for the shared helpers.",
+         "Proof (these files only run in the e2e and privileged lanes): on Ryzen `go vet -tags e2e,privileged ./e2e/...` linux and "
+         "GOOS=windows, then each scripts/e2e00N.sh lane that ran green for v1.1.2 runs green again with the same PASS list; paste "
+         "both PASS lists. If a lane cannot run, stop and say which.", TESTS1ST],
+  test="go vet with e2e,privileged tags clean on linux and windows; the e2e lanes' PASS lists equal before/after",
+  out="e2e scenario content."),
+ # ------------------------------------------------------------------ wave 4
+ dict(key="t2", who="t3-agy", pts=4, wave=4, after=["m10"],
+  title="v1.2.0 T2 merge aux-node wire_learn_* (17 files) and missions_* (10 files) tests into their main test files",
+  owns=[AN + "wire_learn*.test.ts", AN + "missions*.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: R207. " + HK + " section 2, groups 2 and 4 of " + A3 + ": keep wire_learn.test.ts and missions.test.ts (r145 and v1012 "
+         "share the same rig verbatim). ~1,840 lines saved.", MERGE, TESTS1ST],
+  test="aux-node suite: same sorted test-title list before/after (empty diff), same pass count",
+  out="other aux-node groups (t3)."),
+ dict(key="m8", who="t3-claude", pts=5, wave=4, after=["m6", "r1"],
+  title="v1.2.0 M8 one copy of each package at run time: aux runs from the stripped @trellis JS, packages/ TS not shipped",
+  owns=["scripts/release.sh", "scripts/release-strip-workspace.cjs", AN + "agents.ts", AN + "agents.test.ts", "scripts/live_check.py",
+        "scripts/test_live_check.py", "scripts/test_release.py", LEARN],
+  accept=ACC("aux-node", py="scripts/test_release.py") .replace(" && echo accept-ok", " && python3 -I scripts/test_live_check.py && echo accept-ok"),
+  steps=["Why: R206 + R207 (" + B2 + " suspect 7, PROVEN by code): the bundle ships every package twice (packages/*/src TS for the "
+         "entry points, node_modules/@trellis/*/src stripped JS for name imports), and aux-node loads both: memory.ts:51-53 imports "
+         "@trellis/memory (JS) while memory.ts:58-63 imports ../../memory/src/*.ts (TS). Two copies of a module = double code and "
+         "split module state (e.g. minilm.ts cachedOrt). 17 MB per tar too. " +
+         TR("trail ask 'DEFAULT_AGENT_ENTRYPOINT agent-runtime main'", "trail skeleton scripts/release-strip-workspace.cjs"),
+         "Inside node_modules/@trellis/aux-node/src the stripped relative imports ../../memory/src/x.js resolve to the SAME files as "
+         "@trellis/memory, so running from there gives one copy without touching the 315 relative imports. Do: agents.ts resolves "
+         "the agent-runtime entry next to its own file (main.js when running as .js, main.ts in the repo); the bundle drops "
+         "packages/ and ships aux-node/agent-runtime entries under node_modules/@trellis; live_check.py looks for the new entry.",
+         "The Windows aux loop (aux-run.cmd) and the Linux unit start node with the entry path: those live in the harness/installer; "
+         "list in the handoff the exact new path so the orchestrator updates them in the same release. Measure: probe rss of aux-node "
+         "and each agent-runtime before/after; process.moduleLoadList (or a startup log of loaded @trellis URLs) shows each module "
+         "once.", TESTS1ST],
+  test="agents.test.ts: entry resolves to main.js when THIS_DIR holds .js and to main.ts in the repo; test_release.py: the bundle "
+       "has no packages/ dir and has node_modules/@trellis/aux-node/src/main.js; test_live_check.py: the live check accepts it",
+  out="converting the relative imports to package names (not needed for one copy)."),
+ dict(key="h8", who="t3-agy", pts=1, wave=4, after=[],
+  title="v1.2.0 H8 size ceilings: codebase_size.py fails the chain when a version grows past them without a reason",
+  owns=["scripts/codebase_size.py", "scripts/codebase_size_budget.json", "scripts/test_codebase_size.py", LEARN],
+  accept=ACC(py="scripts/test_codebase_size.py"),
+  steps=["Why: R207 'Track the size' (" + HK + " section 5). codebase_size.py already appends one row per version. Add "
+         "codebase_size_budget.json (ceilings: product_lines, test_lines, total_lines, release_mb; first values from the 1.2.0 row "
+         "+ 2 %) and a --check mode: exit 1 with a plain line naming the column when a new row is over its ceiling and CHANGELOG has "
+         "no '| size |' row for that version.",
+         "Count scripts/*_cards.py and scripts/*_card.py as 'plan' lines (a new column), not product code: they are factory "
+         "card scripts, not Kheira.", TESTS1ST],
+  test="test_codebase_size.py: a row over budget without a CHANGELOG reason -> exit 1 naming the column; with the reason -> 0; card "
+       "scripts counted as plan lines",
+  out="moving the card scripts to the harness repo (orchestrator step in 00-plan)."),
+]
+
+UI_KEYS = set()  # no card owns a mission/static page file (only their tests)
+
+TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
+         "Kheira's own install there (the orchestrator measures the install with the read-only probe after the release). MINION SIDE: "
+         "Ryzen runs the overlord AND its own local minion (node n-local, fleet.ts selfRunner); every fix must work on both paths. "
+         "TESTS ON RYZEN ONLY (owner rule): never run node --test / pnpm test / go test on this Linux box, not in a subagent either; "
+         "commit, then /home/ngom/trellis-demo/ryzen-test.sh <worktree> <packages> (\\\"go\\\" for core).\\n"
+         "Commit after each step.")
+BRIEF = ("Kheira v1.2.0 (Cheng 11 Dec R206 'reduce the overall memory requirement', R207 'house keep the codebase ... Track the "
+         "size'). Find code with Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning. "
+         "No deploy.")
+NEW = {"mem_meter.go", "mem_meter_test.go", "idem_stats_test.go", "mem_meter.ts", "mem_meter.test.ts", "limits_test.go",
+       "frontdoor_timeouts_test.go", "session_lru.test.ts", "nodeexe_linux.go", "nodeexe_windows.go", "deps_test.go",
+       "static_unbridged.static.test.ts", "idem_mem_test.go", "memlimit.go", "memlimit_test.go", "service_mem_test.go",
+       "ops_mem_test.go", "agents.test.ts", "codebase_size_budget.json", "test_codebase_size.py"}
+MAX_BODY = 6500
+
+
+def tier(c):
+    """Cheng 10 Dec (conserve tokens): complex -> t3-claude Opus 5.5 high; normal -> t3-claude Sonnet 5.5 high or
+    t3-agy Gemini 4 Hydrogen high; simple -> t3-agy Gemini 4 Hydrogen medium. Factory reads `tier:` (t3_runner)."""
+    return c.get("tier") or ("complex" if c["pts"] >= 5 else "normal" if c["pts"] >= 3 else "simple")
+
+
+def body(c):
+    head = [f"repo: {REPO}", "owns: " + ", ".join(c["owns"]), "accept: " + c["accept"], "tier: " + tier(c)]
+    steps = "\n".join(f"{i}. {s}" for i, s in enumerate(c["steps"], 1))
+    after = ("This card starts after: " + ", ".join(c["after"]) + " (merged first; build on main as it is then).\n\n" if c["after"] else "")
+    return ("\n".join(head) + "\n\n" + BRIEF + "\n\n" + c["title"] + "\n\n" + after + COMMON + "\n\nSteps, in order:\n" + steps +
+            "\n\nTest to write first: " + c["test"] + "\n\nOut of scope: " + c["out"] + "\n\n" + TAIL7 + "\n")
+
+
+def _overlap(a, b):
+    if a == b:
+        return True
+    for x, y in ((a, b), (b, a)):
+        if x.endswith("/**") and (y.startswith(x[:-2]) or y == x[:-3]):
+            return True
+        if fnmatch.fnmatch(y, x) and "*" in x:
+            return True
+    return False
+
+
+def ancestors(by, k, acc=None):
+    acc = set() if acc is None else acc
+    for a in by[k]["after"]:
+        if a not in acc:
+            acc.add(a); ancestors(by, a, acc)
+    return acc
+
+
+def check():
+    for c in CARDS:  # Cheng 10 Dec: simple tasks go to agy (Gemini 4 Hydrogen, medium); complex to Claude Opus 5.5
+        if tier(c) == "simple":
+            c["who"] = "t3-agy"
+        elif tier(c) == "complex":
+            c["who"] = "t3-claude"
+    by = {c["key"]: c for c in CARDS}
+    assert len(by) == len(CARDS), "duplicate key"
+    pkgs = set()
+    for d in os.listdir(os.path.join(REPO, P)):
+        pj = os.path.join(REPO, P, d, "package.json")
+        if os.path.exists(pj):
+            pkgs.add(json.load(open(pj))["name"])
+    warn = []
+    for c in CARDS:
+        k = c["key"]
+        assert c["who"] in ("t3-claude", "t3-agy"), k
+        assert c["wave"] in range(1, 14), k
+        assert c["pts"] <= 5, (k, "split anything over 5 pts")
+        assert all(a in by for a in c["after"]), k
+        assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
+        assert len(c["title"]) <= 118, (k, len(c["title"]))
+        assert c["accept"].endswith("&& echo accept-ok"), k
+        assert LEARN in c["owns"], k
+        assert "effibit" not in c["accept"], k
+        assert "Measure" in " ".join(c["steps"]) or c["key"].startswith(("h", "t")), (k, "memory card must name its measurement")
+        if len(body(c)) > MAX_BODY:
+            warn.append(f"TOO LONG {k}: {len(body(c))}")
+        filters = set(re.findall(r"--filter (\S+)", c["accept"]))
+        assert filters <= pkgs, (k, filters - pkgs)
+        prose = body(c).split("\n", 4)[4]
+        assert not m.FIELD_TOKENS.search(prose), (k, m.FIELD_TOKENS.search(prose).group(0))
+        ui = any(o.startswith(f"{P}/mission/static/") and not o.endswith(".test.mjs") for o in c["owns"])
+        assert ui == (k in UI_KEYS), (k, "UI card list")
+        # a static page test needs a bridge under mission/src (the mission test glob runs only src/**/*.test.ts)
+        if any(o.startswith(f"{P}/mission/static/") and o.endswith(".test.mjs") for o in c["owns"]):
+            assert any(o.startswith(f"{P}/mission/src/") and o.endswith("static.test.ts") for o in c["owns"]), (k, "bridge")
+        for o in c["owns"]:
+            for flat in ("agent-runtime", "aux-node", "memory", "tools", "skills", "cli"):
+                pre = f"{P}/{flat}/src/"
+                if o.startswith(pre) and o.endswith(".test.ts") and "/" in o[len(pre):]:
+                    raise AssertionError((k, "nested test never runs", o))
+            if "*" in o or o == LEARN:
+                if "*" in o and not o.endswith("/**"):
+                    hits = [f for f in subprocess.run(["git", "-C", REPO, "ls-files", o.split("*")[0] + "*"], capture_output=True,
+                                                      text=True).stdout.split() if fnmatch.fnmatch(f, o)]
+                    if not hits:
+                        warn.append(f"{k}: glob matches no tracked file: {o}")
+                continue
+            if not os.path.isdir(os.path.join(REPO, os.path.dirname(o))):
+                warn.append(f"{k}: new folder {os.path.dirname(o)}")
+            elif not os.path.exists(os.path.join(REPO, o)) and not (o.endswith(".test.ts") or o.endswith(".test.mjs")
+                                                                     or os.path.basename(o) in NEW or o.endswith(".json")):
+                warn.append(f"{k}: owned file does not exist yet (new?): {o}")
+    assert not [w for w in warn if w.startswith("TOO LONG")], [w for w in warn if w.startswith("TOO LONG")]
+    for i, a in enumerate(CARDS):
+        for b in CARDS[i + 1:]:
+            shared = [(x, y) for x in a["owns"] for y in b["owns"] if x != LEARN and y != LEARN and _overlap(x, y)]
+            if shared:
+                assert a["wave"] != b["wave"], (a["key"], b["key"], "same wave, same file", shared[:2])
+                assert a["key"] in ancestors(by, b["key"]) or b["key"] in ancestors(by, a["key"]), (a["key"], b["key"], shared[:2])
+    return sorted(set(warn))
+
+
+def main():
+    rc = m.run_card_mod()
+    warn = check()
+    waves = [int(a.split("=", 1)[1]) for a in sys_argv0 if a.startswith("--wave=")]
+    only = [k for a in sys_argv0 if a.startswith("--only=") for k in a.split("=", 1)[1].split(",")]
+    if CREATE and len(waves) != 1:
+        sys.exit("--create needs exactly one --wave=N (the orchestrator creates one wave at a time)")
+    rows = []
+    for c in CARDS:
+        if waves and c["wave"] not in waves: continue
+        if only and c["key"] not in only: continue
+        b = body(c); o, a = rc.parse_card_fields(b)
+        assert o == c["owns"] and a == c["accept"], (c["key"], o[:3], a[:60])
+        assert rc.resolve_repo(b, "/x") == REPO, c["key"]
+        c["_parsed"] = (len(o), len(b))
+        rows.append(c)
+        if not CREATE:
+            continue
+        cmd = ["hermes", "kanban", "--board", "trellis-harness", "create", c["title"][:118], "--assignee", c["who"],
+               "--workspace", "dir:" + REPO, "--body", b, "--json"]
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        if p.returncode != 0 or "{" not in p.stdout:
+            sys.exit(f"{c['key']}: create failed: {p.stderr or p.stdout}")
+        tid = json.loads(p.stdout[p.stdout.index("{"):])["id"]
+        s = subprocess.run(["hermes", "kanban", "--board", "trellis-harness", "notify-subscribe", "--platform", "telegram",
+                            "--chat-id=-1003940830491", "--thread-id", "27249", "--user-id", "510041509", "--chat-type", "group",
+                            "--delivery-mode", "notify+wake", tid], capture_output=True).returncode
+        print(c["key"], tid, c["who"], "ready", "sub", s)
+    if CREATE:
+        return
+    if "--md" in sys_argv0:
+        print("| Key | Title (plain words) | Pts | Tier / builder | After | Wave |\n|---|---|---|---|---|---|")
+        for c in rows:
+            t = c["title"].replace("v1.2.0 ", "").replace("|", "/")
+            print(f"| {c['key']} | {t} | {c['pts']} | {tier(c)} / {c['who']} | {', '.join(c['after']) or '-'} | {c['wave']} |")
+        return
+    print(f"{'wave':<4} {'key':<5} {'who':<9} {'pts':>3} {'owns':>4} {'body':>5} {'after':<14} title")
+    for c in rows:
+        print(f"{c['wave']:<4} {c['key']:<5} {c['who']:<9} {c['pts']:>3} {c['_parsed'][0]:>4} {c['_parsed'][1]:>5} "
+              f"{','.join(c['after']) or '-':<14} {c['title']}")
+    print()
+    for w in sorted({c['wave'] for c in rows}):
+        ws = [c for c in rows if c["wave"] == w]
+        lanes = {l: [c for c in ws if c["who"] == l] for l in ("t3-claude", "t3-agy")}
+        print(f"wave {w}: {len(ws)} cards, {sum(c['pts'] for c in ws)} pts | t3-claude {len(lanes['t3-claude'])} cards "
+              f"{sum(c['pts'] for c in lanes['t3-claude'])} pts | t3-agy {len(lanes['t3-agy'])} cards "
+              f"{sum(c['pts'] for c in lanes['t3-agy'])} pts")
+    for l in ("t3-claude", "t3-agy"):
+        ls = [c for c in rows if c["who"] == l]
+        print(f"lane {l}: {len(ls)} cards, {sum(c['pts'] for c in ls)} pts")
+    print(f"total: {len(rows)} cards, {sum(c['pts'] for c in rows)} pts, waves {len({c['wave'] for c in rows})}, "
+          f"longest body {max(c['_parsed'][1] for c in rows)} chars")
+    for w_ in warn:
+        print("note:", w_)
+    print(f"{len(rows)} cards; every body parsed by fctl run_card (owns, accept, repo); no file owned twice in one wave; shared "
+          "files chained by after - dry run only, nothing created")
+
+
+if __name__ == "__main__":
+    main()
