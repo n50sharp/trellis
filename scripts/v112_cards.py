@@ -230,8 +230,9 @@ CARDS = [
  dict(key="a2", who="t3-claude", pts=5, wave=3, after=["a1"],
   title="v1.1.2 R198-A2 chat words for everything else the buttons did (app, learn, memory, plan, terminal, full screen)",
   owns=[AS + "chat_actions.ts", AS + "chat_actions_a2.test.ts", MS + "chat-cards.mjs", MS + "chat_cards_r198.test.mjs",
-        UB + "chat_cards_r198.static.test.ts", "docs/design/2026-12-11-r198-chat-words.md", LEARN],
-  accept=ACC("mission"),
+        UB + "chat_cards_r198.static.test.ts", "docs/design/2026-12-11-r198-chat-words.md",
+        f"{P}/aux-node/src/wire_ui_overlord.ts", f"{P}/aux-node/src/wire_chat_actions.test.ts", LEARN],
+  accept=ACC("mission", "aux-node"),
   steps=[UI + "Why: R198 " + R198 + " section 3 card A (second half); the inventory a1 wrote lists what is missing. " +
          TR("trail ask 'chat_actions grammar confirm card'", "trail skeleton aux/packages/mission/static/chat-cards.mjs"),
          "Add to the fixed grammar (rules first, the model only for words no rule matches): open / close app; start / stop learn; "
@@ -239,6 +240,7 @@ CARDS = [
          "it returns the mode question as a card); terminal command / filter / machine; clear finished / show older tasks; full "
          "screen on / off and more / less see-through (R199). A page action is returned as {page_action, args} and run by one "
          "dispatcher in chat-cards.mjs.",
+         "FIRST, wire a1 into the live path (a1 handoff W1): call setChatActionHost(...) from aux-node/src/wire_ui_overlord.ts with the real mission list (run counts), archive/unarchive/delete/cleanup/deleteArchived from the mission service and restart via /ops/restart; until then a1's words only answer that the menu still does it. One test in wire_chat_actions.test.ts through the real wiring (a delete word -> confirm card -> /mission/api/assist/action deletes through the service).",
          "Update the inventory table: every row yes with its test. Restart agents stays in Settings too.", TESTS1ST],
   test="one case per sentence of the audit's MOVE INTO CHAT rows; each returns the right page_action or server action; an "
        "unknown sentence goes to the model as today",
