@@ -35,7 +35,7 @@
 //   fingerprint.ts hash12 / normaliseErrorText (masked, ids / numbers / quotes -> #) for the values and the fingerprint.
 
 import type { LedgerEvent } from "@trellis/aux-sdk";
-import { hash12, normaliseErrorText } from "../../aux-sdk/src/fingerprint.ts";
+import { hash12, normaliseErrorText } from "@trellis/aux-sdk";
 import { DERIVED_SQL, DERIVED_TABLES, type NodeDb } from "./db.ts";
 import { contentText, estimateTokens, flattenFields, normAgent, splitChunks } from "./text.ts";
 import { applySkillEvent, SKILL_HEALTH_KINDS } from "./skill_runs.ts";
