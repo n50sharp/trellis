@@ -17,9 +17,24 @@
       <div class="topbar-brand">
         <span class="brand-dot" aria-hidden="true"></span>
         <h1>Kheira minion beta<span>.</span></h1>
+        <!-- R205-F: one picker for This machine + each open mission on this machine; chat + canvas follow together -->
+        <div id="mission-select" class="mission-select">
+          <button id="mission-picker" type="button" class="mission-select-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="mission-list" title="Pick This machine or a mission: its chat and canvas open together.">
+            <span class="mission-select-label">Showing</span>
+            <span id="mission-select-name" class="mission-select-name">This machine</span>
+            <span class="mission-select-chevron" aria-hidden="true"></span>
+            <span id="mission-picker-dot" class="pdot" aria-hidden="true" hidden></span>
+          </button>
+          <div id="mission-list" class="mission-list card" role="listbox" aria-label="This machine and the missions running on it" tabindex="-1" hidden></div>
+        </div>
       </div>
 
       <div class="topbar-controls">
+        <!-- R205-F: waiting missions chip (1 waiting opens that mission's chat + canvas; 2+ opens a short list) -->
+        <div class="needs-you-wrap">
+          <button id="needs-you-chip" type="button" class="needs-you-chip" aria-expanded="false" title="Missions waiting for you" hidden></button>
+          <div id="needs-you-list" class="needs-you-list card" hidden></div>
+        </div>
         <!-- R198-E: Stop acts on this machine only (minion-operate.mjs draws the button; the overlord stops missions and the fleet) -->
         <span id="minion-stop-slot" class="minion-stop-slot"></span>
         <span id="owner-login" class="owner-badge" title="Signed in on this machine" hidden></span>
@@ -88,6 +103,7 @@
                 <option value="">No pane</option>
               </select>
             </div>
+            <span id="canvas-owner" class="canvas-owner">· This machine</span>
           </div>
           <!-- R180: said when the tab on screen comes through a browser add-on older than Kheira -->
           <p id="canvas-ext-note" class="canvas-ext-note" role="status" aria-live="polite" hidden></p>
@@ -112,6 +128,15 @@
       </div>
 
       <aside id="assist-panel" class="card panel assist-panel" aria-label="Agent Chat">
+        <div id="chat-to" class="chat-to">
+          <small class="chat-to-eyebrow">Talking to</small>
+          <div class="chat-to-name">
+            <span id="chat-to-dot" class="chat-to-dot" aria-hidden="true"></span>
+            <span id="chat-to-name">This machine</span>
+          </div>
+          <div id="chat-to-sub" class="chat-to-sub">Kheira on this machine · not a mission · never touches a mission's windows</div>
+        </div>
+        <p id="waiting-line" class="waiting-line" role="status" aria-live="polite" hidden></p>
         <div id="assist-slot" class="assist-slot"></div>
         <div id="context-meter" class="context-meter" style="font-size: 0.75rem; opacity: 0.75; padding: 0 0.5rem 0.25rem" aria-live="polite" hidden></div>
       </aside>

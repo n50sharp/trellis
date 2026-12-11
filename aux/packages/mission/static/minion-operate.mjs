@@ -9,6 +9,13 @@
 // Join are gone (the chat does them; a mission's chat is in Talk to). Added: Stop for THIS machine with the stopped banner (stop.mjs's
 // controller), and a read-only mode chip ("Mode · set on the overlord"). Task cards name the mission and machine, never ids.
 
+// R205-F (research/v1.1-memory-skills/07-r205-one-agent-per-minion.md section 4; docs/ux/v112/r205-ui-notes.md):
+// Header mission picker (#mission-picker / #mission-list): "This machine" first, then one entry per open mission (name, state,
+// needs-you mark, waiting-for-app). Picking switches Agent Chat (#chat-to + scoped /mission/api/assist) and Main Canvas (only that
+// entry's panes and tasks) together via c1's kheira:mission-selected event; drafts and canvas selections stay per entry.
+//
+// Reuse: c1 header mission picker, keyboard nav & kheira:mission-selected sync from operate.mjs + talk-to.mjs.
+
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { paneLabel } from "./pane-label.mjs";
 import {
@@ -25,9 +32,17 @@ import { renderExtOlderNotice } from "./ext-update.mjs";
 import { createRestartController } from "./restart.mjs";
 import { createStopController } from "./stop.mjs";
 import { MODE_LABELS } from "./mode.mjs";
+import { announceMission, MISSION_SELECTED, MISSIONS_WAITING, pageBus } from "./talk-to.mjs";
 
 /** R198-E (review fix 1.7): the mode chip's words; the mode is set on the overlord, this page only shows it. */
 export const MODE_CHIP_SCOPE = "Mode · set on the overlord";
+
+const PICKED_STORAGE_KEY = "kheira.minion.picked";
+const DRAFT_STORAGE_PREFIX = "kheira.minion.draft.";
+const MACHINE_TARGET_ID = "machine";
+const MACHINE_TARGET_NAME = "This machine";
+const MODE_DETAIL = { advisor: "Apprentice asks before each step", operator: "Operator", supervisor: "Supervisor" };
+const MISSION_STATE_WORDS = { queued: "waiting to start", running: "working", blocked: "paused", paused: "paused", done: "done", failed: "failed" };
 
 const STATE_LABEL = { queued: "Waiting", running: "Working", done: "Done", blocked: "Blocked" };
 const LINK_LABEL = { none: "Not joined", pending: "Waiting", joined: "Joined" };
@@ -36,6 +51,45 @@ const FINISHED_SHOWN = 20; // R83: finished tasks on screen at once
 
 // R180: the agent's pane and the same-app rule come from canvas-slots.mjs, shared with the Operation page
 const isFinished = (t) => t.state === "done" || t.state === "blocked";
+
+function paneMissionId(pane) {
+  if (typeof pane?.mission_id === "string" && pane.mission_id.trim()) return pane.mission_id.trim();
+  if (typeof pane?.session_id === "string" && pane.session_id.startsWith("mission:")) {
+    return pane.session_id.slice("mission:".length).split(":")[0].trim();
+  }
+  return "";
+}
+
+function parseWaitingAppLine(text) {
+  const s = String(text ?? "").trim();
+  if (!s) return null;
+  let m = /^Waiting(?:\s+for)?\s+([^:]+):\s*(.+?)\s+is using it\.?$/i.exec(s);
+  if (m) return { app: m[1].trim(), by: m[2].trim(), line: s };
+  m = /^Waiting:\s*([^\s]+)\s+is in use by\s+(?:mission\s+)?(.+?)\.?$/i.exec(s);
+  if (m) return { app: m[1].trim(), by: m[2].trim(), line: `Waiting for ${m[1].trim()}: ${m[2].trim()} is using it.` };
+  return null;
+}
+
+function waitingAppOf(mission, fallback = null) {
+  const raw = mission?.waiting_app ?? mission?.waiting_for_app;
+  if (typeof raw === "string" && raw.trim()) {
+    const app = raw.trim();
+    const by = String(mission?.waiting_app_by ?? mission?.waiting_by ?? fallback?.by ?? "").trim();
+    const line = String(mission?.waiting_app_line ?? fallback?.line ?? "").trim()
+      || (by ? `Waiting for ${app}: ${by} is using it.` : `Waiting for ${app}: another mission is using it.`);
+    return { app, by, line };
+  }
+  if (raw && typeof raw === "object") {
+    const app = String(raw.app ?? "").trim();
+    if (app) {
+      const by = String(raw.by ?? raw.holder ?? fallback?.by ?? "").trim();
+      const line = String(raw.line ?? raw.text ?? fallback?.line ?? "").trim()
+        || (by ? `Waiting for ${app}: ${by} is using it.` : `Waiting for ${app}: another mission is using it.`);
+      return { app, by, line };
+    }
+  }
+  return fallback;
+}
 
 export function taskStateLabel(state) {
   return STATE_LABEL[state] ?? "Waiting";
@@ -256,8 +310,10 @@ export function minionFloatingDeps(doc, { fetch } = {}) {
       const i = key.indexOf("\0");
       return i > 0 && i < key.length - 1 ? { node: key.slice(0, i), pane: key.slice(i + 1) } : null;
     },
-    // the chat Talk to shows here (this machine's, or a mission chat on it)
+    // the chat or header picker target shown here (this machine's, or a mission on it)
     missionName: () => {
+      const picked = text(byId("mission-select-name"));
+      if (picked) return picked;
       const sel = byId("assist-panel")?.querySelector?.(".at-select");
       const opt = sel ? [...(sel.options ?? sel.children ?? [])].find((o) => o.value === sel.value) : null;
       return text(opt);
@@ -287,6 +343,13 @@ export function mountMinionOperate(opts = {}) {
     login: byId("owner-login"),
     feedback: byId("operate-feedback"),
     modeChip: byId("mode-chip"),
+    missionSelect: byId("mission-select"),
+    missionPicker: byId("mission-picker"),
+    missionSelectName: byId("mission-select-name"),
+    missionPickerDot: byId("mission-picker-dot"),
+    missionList: byId("mission-list"),
+    needsChip: byId("needs-you-chip"),
+    needsList: byId("needs-you-list"),
     stopSlot: byId("minion-stop-slot"),
     stopBanner: byId("stop-banner"),
     stopOverlay: byId("stop-confirm-overlay"),
@@ -307,6 +370,10 @@ export function mountMinionOperate(opts = {}) {
     count: byId("tasks-count"),
     olderNote: byId("tasks-older-note"),
     assistSlot: byId("assist-slot"),
+    chatTo: byId("chat-to"),
+    waitingLine: byId("waiting-line"),
+    canvasMain: byId("canvas-main"),
+    canvasOwner: byId("canvas-owner"),
     extUpdateBanner: byId("ext-update-banner"),
     browserBackdrop: byId("browser-dialog-backdrop"),
     browserAddress: byId("browser-address"),
@@ -350,8 +417,7 @@ export function mountMinionOperate(opts = {}) {
   let seededAgentPanes = false;
   const seenAgentKeys = new Set();
   let tasks = [];
-  // v1.1.1 D20 (R196): the open missions this machine got work for (GET /mission/api/minion/missions): task cards name them.
-  // R198-E: a mission's chat is picked in Agent Chat's Talk to (assist-panel.mjs), no longer from a button on the task.
+  // v1.1.1 D20 (R196) + v1.1.2 R205-F: open missions on this machine and the currently picked target ("machine" or mission_id).
   let missions = [];
   let assistHandle = null;
   let termHandle = null;
@@ -360,6 +426,82 @@ export function mountMinionOperate(opts = {}) {
   const sourceItemByKey = new Map();
   let resetting = false;
   const pageLoader = createPageLoader(doc);
+
+  const win = opts.window ?? (typeof window !== "undefined" ? window : null);
+  const bus = pageBus(doc) ?? (win && typeof win.addEventListener === "function" && typeof win.dispatchEvent === "function" ? win : null);
+  const memStore = new Map();
+  const storage = opts.sessionStorage ?? (() => {
+    try {
+      return win?.sessionStorage ?? null;
+    } catch {
+      return null;
+    }
+  })();
+  const storeGet = (k) => {
+    try {
+      if (storage && typeof storage.getItem === "function") return storage.getItem(k);
+    } catch {}
+    return memStore.has(k) ? memStore.get(k) : null;
+  };
+  const storeSet = (k, v) => {
+    memStore.set(k, String(v));
+    try {
+      if (storage && typeof storage.setItem === "function") storage.setItem(k, String(v));
+    } catch {}
+  };
+
+  const hasMissionPicker = Boolean(dom.missionPicker && dom.missionList);
+  let pickedId = MACHINE_TARGET_ID;
+  let initializedPick = false;
+  let missionListOpen = false;
+  let missionListActive = 0;
+  let missionListRows = [];
+  let needsListOpen = false;
+  let lastModeData = null;
+  let waitingFromChat = [];
+  const waitingAppByMission = new Map();
+  const selectedByTarget = new Map();
+  const scrollByTarget = new Map();
+  let inputObserver = null;
+  let inputObserverTarget = null;
+
+  const isMissionPicked = () => hasMissionPicker && pickedId !== MACHINE_TARGET_ID;
+  const currentMission = () => (isMissionPicked() ? missions.find((m) => m.mission_id === pickedId) ?? null : null);
+  const targetName = (id = pickedId) => {
+    if (!id || id === MACHINE_TARGET_ID) return MACHINE_TARGET_NAME;
+    return missions.find((m) => m.mission_id === id)?.name || "Unnamed mission";
+  };
+  const isWaitingMission = (m) => {
+    if (m?.waiting === true || m?.needs_you === true) return true;
+    if (m?.waiting === false || m?.needs_you === false) return false;
+    return waitingFromChat.some((w) => w.missionId === m?.mission_id);
+  };
+  const waitingMissionsList = () => {
+    const out = [];
+    const seen = new Set();
+    for (const m of missions) {
+      seen.add(m.mission_id);
+      if (isWaitingMission(m)) {
+        out.push({ missionId: m.mission_id, name: m.name || "Unnamed mission" });
+      }
+    }
+    for (const w of waitingFromChat) {
+      if (w?.missionId && !seen.has(w.missionId)) {
+        seen.add(w.missionId);
+        out.push({ missionId: w.missionId, name: w.name || "Unnamed mission" });
+      }
+    }
+    return out;
+  };
+  const visiblePanes = () => {
+    if (!hasMissionPicker) return panes;
+    if (pickedId === MACHINE_TARGET_ID) return panes.filter((p) => !paneMissionId(p));
+    return panes.filter((p) => paneMissionId(p) === pickedId);
+  };
+  const visibleTasks = () => {
+    if (!hasMissionPicker || pickedId === MACHINE_TARGET_ID) return tasks;
+    return tasks.filter((t) => t.mission_id === pickedId);
+  };
 
   const feedback = (el, msg, kind = "") => {
     if (!el) return;
@@ -370,16 +512,17 @@ export function mountMinionOperate(opts = {}) {
   function paintTasks() {
     // R83: running and waiting tasks always show; of the finished ones (done, blocked) the newest FINISHED_SHOWN, then a plain
     // line says how many older ones are not shown (R198-E: no Clear finished / Show older buttons; the chat does that).
-    const finished = tasks.filter(isFinished).length;
+    const vt = visibleTasks();
+    const finished = vt.filter(isFinished).length;
     const hiddenOlder = Math.max(0, finished - FINISHED_SHOWN);
     let seen = 0;
-    const shown = tasks.filter((t) => {
+    const shown = vt.filter((t) => {
       if (!isFinished(t)) return true;
       seen += 1;
       return seen <= FINISHED_SHOWN;
     });
-    if (dom.count) dom.count.textContent = String(tasks.length);
-    if (dom.empty) dom.empty.hidden = tasks.length > 0;
+    if (dom.count) dom.count.textContent = String(vt.length);
+    if (dom.empty) dom.empty.hidden = vt.length > 0;
     if (dom.olderNote) {
       dom.olderNote.hidden = hiddenOlder === 0;
       dom.olderNote.textContent = hiddenOlder === 0 ? "" : `${hiddenOlder} older finished ${hiddenOlder === 1 ? "task is" : "tasks are"} not shown.`;
@@ -404,6 +547,32 @@ export function mountMinionOperate(opts = {}) {
 
   function paintNow() {
     if (!dom.canvasNow) return;
+    if (isMissionPicked()) {
+      const stopped = Boolean(stopState.stopped) || Boolean(doc?.body?.classList?.contains?.("fleet-stopped"));
+      if (stopped) {
+        dom.canvasNow.textContent = formatCanvasNowLine({ stopped: true });
+        return;
+      }
+      const m = currentMission();
+      const wApp = waitingAppOf(m, waitingAppByMission.get(pickedId) ?? null);
+      if (wApp) {
+        const stepPart = typeof m?.step === "number" && typeof m?.steps === "number"
+          ? ` (step ${m.step} of ${m.steps})`
+          : typeof m?.step === "string" && m.step
+            ? ` (${m.step})`
+            : "";
+        dom.canvasNow.textContent = `waiting for ${wApp.app}${stepPart}${wApp.by ? ` · ${wApp.by} is using it` : ""}`;
+        return;
+      }
+      const vt = visibleTasks();
+      if (vt.length > 0) {
+        dom.canvasNow.textContent = formatCanvasNowLine({ stopped: false, tasks: vt, machineName: machineName || "" });
+        return;
+      }
+      const stWords = MISSION_STATE_WORDS[m?.state] || m?.state || "ready";
+      dom.canvasNow.textContent = `${targetName(pickedId)} · ${stWords}`;
+      return;
+    }
     dom.canvasNow.textContent = formatCanvasNowLine({
       stopped: Boolean(stopState.stopped) || Boolean(doc?.body?.classList?.contains?.("fleet-stopped")),
       tasks,
@@ -441,19 +610,38 @@ export function mountMinionOperate(opts = {}) {
     return termHandle;
   }
 
-  // R73 + R198-E (review fix 1.7): the mode of the mission running here, read-only: a dashed chip (minion-operate.css), aria-readonly,
-  // never a button; the owner changes the mode on the overlord.
-  function applyModeData(data) {
+  // R73 + R198-E (review fix 1.7) + R205-F: the mode of the picked mission, read-only dashed chip; hidden on "This machine".
+  function applyModeChip(mode, rule = "") {
     const chip = dom.modeChip;
     if (!chip) return;
-    const mode = typeof data?.mode === "string" && Object.prototype.hasOwnProperty.call(MODE_LABELS, data.mode) ? data.mode : "";
-    chip.hidden = !mode;
-    if (!mode) return;
-    chip.className = `mode-chip minion-mode-chip mode-chip-${mode}`;
-    chip.dataset.mode = mode;
+    const valid = typeof mode === "string" && Object.prototype.hasOwnProperty.call(MODE_LABELS, mode) ? mode : "";
+    chip.hidden = !valid;
+    if (!valid) return;
+    chip.className = `mode-chip minion-mode-chip mode-chip-${valid}`;
+    chip.dataset.mode = valid;
     chip.setAttribute("aria-readonly", "true");
-    chip.setAttribute("title", `${data.rule ?? ""} The mode is set on the overlord.`.trim());
-    chip.replaceChildren(node(doc, "span", "mode-chip-scope", MODE_CHIP_SCOPE), node(doc, "span", "mode-chip-value", MODE_LABELS[mode]));
+    chip.setAttribute("title", `${rule} The mode is set on the overlord.`.trim());
+    chip.replaceChildren(node(doc, "span", "mode-chip-scope", MODE_CHIP_SCOPE), node(doc, "span", "mode-chip-value", MODE_LABELS[valid]));
+  }
+
+  function paintModeChip() {
+    if (!dom.modeChip) return;
+    if (!hasMissionPicker) {
+      applyModeChip(lastModeData?.mode, lastModeData?.rule ?? "");
+      return;
+    }
+    if (pickedId === MACHINE_TARGET_ID) {
+      dom.modeChip.hidden = true;
+      return;
+    }
+    const m = currentMission();
+    const mMode = typeof m?.mode === "string" && Object.prototype.hasOwnProperty.call(MODE_LABELS, m.mode) ? m.mode : "";
+    if (mMode) {
+      applyModeChip(mMode, MODE_DETAIL[mMode] ? `${MODE_DETAIL[mMode]}.` : "");
+      return;
+    }
+    const serverFits = lastModeData && (!lastModeData.mission_id || lastModeData.mission_id === pickedId);
+    applyModeChip(serverFits ? lastModeData.mode : "", serverFits ? (lastModeData.rule ?? "") : "");
   }
 
   async function loadMode() {
@@ -461,7 +649,8 @@ export function mountMinionOperate(opts = {}) {
     try {
       const res = await doFetch("/mission/api/minion/mode", { headers: { Accept: "application/json" } });
       if (!res?.ok) return;
-      applyModeData(await res.json());
+      lastModeData = await res.json();
+      paintModeChip();
     } catch {
       /* keep what is shown */
     }
@@ -470,6 +659,433 @@ export function mountMinionOperate(opts = {}) {
   // R80 (v0.11.1): an Apprentice task that waits for the owner is an Agent Chat message with Approve / Deny inside
   // (assist-panel.mjs, history from GET /mission/api/assist). This page has no panel of its own for it any more.
 
+  function missionDetailText(m, wApp) {
+    if (wApp) return wApp.by ? `${wApp.app} is used by ${wApp.by}` : `${wApp.app} is in use`;
+    const parts = [];
+    if (typeof m?.step === "number" && typeof m?.steps === "number") parts.push(`step ${m.step} of ${m.steps}`);
+    else if (typeof m?.step === "string" && m.step.trim()) parts.push(m.step.trim());
+    else if (m?.state) parts.push(MISSION_STATE_WORDS[m.state] || m.state);
+    const modeWords = typeof m?.mode === "string" ? (MODE_DETAIL[m.mode] || MODE_LABELS[m.mode] || "") : "";
+    if (modeWords) parts.push(modeWords);
+    return parts.join(" · ");
+  }
+
+  function missionPillInfo(m, wApp, isWaiting) {
+    if (isWaiting) return { text: "needs you", cls: "pill-needs-you", dot: true };
+    if (wApp) return { text: `waiting for ${wApp.app}`, cls: "pill-waiting-app", dot: false };
+    if (m?.state === "running") return { text: "running", cls: "pill-running", dot: false };
+    if (m?.state === "queued") return { text: "waiting", cls: "pill-queued", dot: false };
+    if (m?.state === "blocked" || m?.state === "paused") return { text: "paused", cls: "pill-paused", dot: false };
+    if (m?.state === "failed") return { text: "failed", cls: "pill-failed", dot: false };
+    if (m?.state === "done") return { text: "done", cls: "pill-done", dot: false };
+    return { text: String(m?.state || "running"), cls: "", dot: false };
+  }
+
+  function sortedMissions() {
+    return missions
+      .map((m, idx) => ({ m, idx, wait: isWaitingMission(m) ? 0 : 1 }))
+      .sort((a, b) => a.wait - b.wait || a.idx - b.idx)
+      .map((x) => x.m);
+  }
+
+  function renderNeedsChip() {
+    const list = waitingMissionsList();
+    if (dom.missionPickerDot) {
+      dom.missionPickerDot.hidden = !list.some((w) => w.missionId !== pickedId);
+    }
+    if (!dom.needsChip) return;
+    const n = list.length;
+    dom.needsChip.hidden = n === 0;
+    dom.needsChip.textContent = n === 0 ? "" : `${n} ${n === 1 ? "needs" : "need"} you`;
+    dom.needsChip.setAttribute("title", n === 1 ? `Open the chat of ${list[0].name}: it waits for you` : "Missions waiting for you");
+    dom.needsChip.setAttribute("aria-haspopup", n > 1 ? "true" : "false");
+    if (n < 2) setNeedsListOpen(false);
+    else if (needsListOpen) renderNeedsList(list);
+  }
+
+  function renderNeedsList(list = waitingMissionsList()) {
+    if (!dom.needsList) return;
+    dom.needsList.replaceChildren(
+      ...list.map((w) => {
+        const b = node(doc, "button", "needs-you-row", `${w.name} · waiting for you`);
+        b.type = "button";
+        b.addEventListener("click", (ev) => {
+          ev?.stopPropagation?.();
+          setNeedsListOpen(false);
+          chooseTarget(w.missionId, "chip");
+        });
+        return b;
+      }),
+    );
+  }
+
+  function setNeedsListOpen(open) {
+    needsListOpen = Boolean(open);
+    if (dom.needsList) dom.needsList.hidden = !needsListOpen;
+    dom.needsChip?.setAttribute("aria-expanded", needsListOpen ? "true" : "false");
+    if (needsListOpen) renderNeedsList();
+  }
+
+  function renderPicker() {
+    if (!hasMissionPicker) return;
+    const shownName = targetName(pickedId);
+    if (dom.missionSelectName) dom.missionSelectName.textContent = shownName;
+    if (dom.missionPicker) {
+      dom.missionPicker.value = pickedId === MACHINE_TARGET_ID ? "" : pickedId;
+      if (dom.missionPicker.dataset) dom.missionPicker.dataset.missionName = shownName;
+      dom.missionPicker.setAttribute("title", `Showing: ${shownName}. Pick This machine or a mission: its chat and canvas open together.`);
+    }
+    const ordered = sortedMissions();
+    missionListRows = [{ kind: "machine", id: MACHINE_TARGET_ID, name: MACHINE_TARGET_NAME }];
+    for (const m of ordered) missionListRows.push({ kind: "mission", id: m.mission_id, name: m.name || "Unnamed mission", mission: m });
+
+    const children = [];
+    children.push(node(doc, "div", "mission-list-head", "Pick one: its chat and its canvas open together."));
+
+    const makeRow = (entry, idx) => {
+      const row = node(doc, "div", entry.kind === "machine" ? "mission-row mission-row-mach" : "mission-row");
+      row.id = `minion-opt-${idx}`;
+      row.setAttribute("role", "option");
+      row.setAttribute("data-id", entry.id);
+      if (row.dataset) row.dataset.id = entry.id;
+      const selectedRow = entry.id === pickedId;
+      row.setAttribute("aria-selected", selectedRow ? "true" : "false");
+      if (selectedRow) row.classList.add("is-current");
+
+      const textWrap = node(doc, "span", "mission-row-text");
+      const nameEl = node(doc, "span", "mission-row-name", entry.name);
+      textWrap.append(nameEl);
+
+      if (entry.kind === "machine") {
+        textWrap.append(node(doc, "span", "mission-row-detail", "Your chat with Kheira here · not a mission"));
+        row.append(textWrap);
+      } else {
+        const m = entry.mission;
+        const wApp = waitingAppOf(m, waitingAppByMission.get(m.mission_id) ?? null);
+        const isWait = isWaitingMission(m);
+        const detailEl = node(doc, "span", wApp ? "mission-row-detail mission-row-detail-warn" : "mission-row-detail", missionDetailText(m, wApp));
+        textWrap.append(detailEl);
+        const pillInfo = missionPillInfo(m, wApp, isWait);
+        const pill = node(doc, "span", `mission-row-pill ${pillInfo.cls}`.trim());
+        if (pillInfo.dot) pill.append(node(doc, "span", "mission-row-dot"));
+        pill.append(pillInfo.text);
+        row.append(textWrap, pill);
+      }
+
+      row.addEventListener("click", (ev) => {
+        ev?.preventDefault?.();
+        ev?.stopPropagation?.();
+        pickMissionRow(idx);
+      });
+      return row;
+    };
+
+    children.push(makeRow(missionListRows[0], 0));
+    if (ordered.length > 0) {
+      children.push(node(doc, "div", "mission-list-cap", `Missions on this machine · ${ordered.length}`));
+      for (let i = 1; i < missionListRows.length; i++) children.push(makeRow(missionListRows[i], i));
+    }
+    dom.missionList.replaceChildren(...children);
+    if (missionListOpen) setMissionListActive(Math.min(Math.max(missionListActive, 0), missionListRows.length - 1));
+    renderNeedsChip();
+  }
+
+  function missionOptionNodes() {
+    return [...(dom.missionList?.querySelectorAll?.('[role="option"]') ?? [])];
+  }
+
+  function setMissionListActive(i) {
+    missionListActive = i;
+    const optsNow = missionOptionNodes();
+    for (let k = 0; k < optsNow.length; k++) optsNow[k].classList?.toggle?.("is-active", k === i);
+    const row = optsNow[i];
+    dom.missionList?.setAttribute("aria-activedescendant", row ? row.id : "");
+    row?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  function setMissionListOpen(open, { focus = true } = {}) {
+    if (!hasMissionPicker) return;
+    missionListOpen = Boolean(open);
+    dom.missionList.hidden = !missionListOpen;
+    dom.missionPicker.setAttribute("aria-expanded", missionListOpen ? "true" : "false");
+    dom.missionPicker.classList?.toggle?.("is-open", missionListOpen);
+    if (missionListOpen) {
+      renderPicker();
+      const curIdx = missionListRows.findIndex((r) => r.id === pickedId);
+      setMissionListActive(curIdx >= 0 ? curIdx : 0);
+      if (focus) dom.missionList.focus?.();
+    } else {
+      dom.missionList.setAttribute("aria-activedescendant", "");
+      if (focus) dom.missionPicker.focus?.();
+    }
+  }
+
+  function pickMissionRow(i) {
+    const r = missionListRows[i];
+    if (!r) return;
+    setMissionListOpen(false);
+    chooseTarget(r.id, "picker");
+  }
+
+  function renderChatHeader() {
+    const name = targetName(pickedId);
+    const m = currentMission();
+    const wApp = m ? waitingAppOf(m, waitingAppByMission.get(m.mission_id) ?? null) : null;
+    if (dom.chatTo) {
+      const subText = pickedId === MACHINE_TARGET_ID
+        ? `Kheira on ${machineName || "this machine"} · not a mission · never touches a mission's windows`
+        : [
+            `Its own agent on ${machineName || "this machine"}`,
+            typeof m?.mode === "string" && MODE_LABELS[m.mode] ? MODE_LABELS[m.mode] : "",
+            "only this mission hears you here",
+          ].filter(Boolean).join(" · ");
+      const dotCls = m && isWaitingMission(m) ? "chat-to-dot is-attn" : "chat-to-dot";
+      const dotEl = node(doc, "span", dotCls);
+      dotEl.id = "chat-to-dot";
+      dotEl.setAttribute("aria-hidden", "true");
+      const nmEl = node(doc, "span", "", name);
+      nmEl.id = "chat-to-name";
+      const nameRow = node(doc, "div", "chat-to-name");
+      nameRow.append(dotEl, nmEl);
+      const subEl = node(doc, "div", "chat-to-sub", subText);
+      subEl.id = "chat-to-sub";
+      dom.chatTo.replaceChildren(node(doc, "small", "chat-to-eyebrow", "Talking to"), nameRow, subEl);
+    }
+    if (dom.waitingLine) {
+      dom.waitingLine.textContent = wApp ? wApp.line : "";
+      dom.waitingLine.hidden = !wApp;
+    }
+    syncChatInputTarget();
+  }
+
+  function syncChatInputTarget() {
+    const input = dom.assistSlot?.querySelector?.(".assist-input");
+    if (!input) return;
+    const label = `Message to ${targetName(pickedId)}…`;
+    if (input.placeholder !== label) input.placeholder = label;
+    if (input.getAttribute?.("aria-label") !== `Message to ${targetName(pickedId)}`) {
+      input.setAttribute?.("aria-label", `Message to ${targetName(pickedId)}`);
+    }
+  }
+
+  function saveCurrentDraft(id = pickedId) {
+    const input = dom.assistSlot?.querySelector?.(".assist-input");
+    if (!input) return;
+    storeSet(DRAFT_STORAGE_PREFIX + id, input.value ?? "");
+  }
+
+  function detectWaitingFromMessages(missionId, messages) {
+    if (!missionId || !Array.isArray(messages)) return;
+    let found = null;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (!msg || msg.role === "owner") continue;
+      const parsed = parseWaitingAppLine(msg.text);
+      if (parsed) {
+        found = parsed;
+        break;
+      }
+    }
+    const prev = waitingAppByMission.get(missionId) ?? null;
+    if (found?.line !== prev?.line) {
+      if (found) waitingAppByMission.set(missionId, found);
+      else waitingAppByMission.delete(missionId);
+      if (hasMissionPicker) {
+        renderPicker();
+        if (pickedId === missionId) {
+          renderChatHeader();
+          paintCanvas();
+          paintNow();
+        }
+      }
+    }
+  }
+
+  function mountAssistForTarget(targetId) {
+    const mountAssistFn = opts.mountAssist;
+    if (!dom.assistSlot || !mountAssistFn) return;
+    const missionId = targetId === MACHINE_TARGET_ID ? "" : targetId;
+    const mission = missionId ? missions.find((m) => m.mission_id === missionId) ?? null : null;
+
+    if (assistHandle && typeof assistHandle.setMission === "function") {
+      const res = assistHandle.setMission(missionId);
+      syncChatInputTarget();
+      void Promise.resolve(res).then(() => {
+        syncChatInputTarget();
+        const logEl = dom.assistSlot?.querySelector?.(".assist-log");
+        const restored = scrollByTarget.get(targetId);
+        if (logEl && typeof restored === "number") logEl.scrollTop = restored;
+      }).catch(() => {});
+      return;
+    }
+
+    const prevLog = dom.assistSlot.querySelector?.(".assist-log");
+    if (prevLog && typeof prevLog.scrollTop === "number") scrollByTarget.set(pickedId, prevLog.scrollTop);
+    inputObserver?.disconnect?.();
+    inputObserver = null;
+    inputObserverTarget = null;
+    assistHandle?.close?.();
+
+    const assistFetch = doFetch
+      ? async (url, init) => {
+          const reqTarget = pickedId;
+          const method = String(init?.method || "GET").toUpperCase();
+          const u = String(url ?? "");
+          const res = await doFetch(url, init);
+          if (reqTarget !== pickedId && (u.includes("/mission/api/assist") || u.includes("/assist"))) {
+            if (method === "POST" && !u.includes("/approval") && !u.includes("/new") && !u.includes("/command")) {
+              queueMicrotask(() => {
+                if (pickedId !== reqTarget && typeof assistHandle?.setMission === "function") {
+                  void assistHandle.setMission(pickedId === MACHINE_TARGET_ID ? "" : pickedId).then(() => syncChatInputTarget()).catch(() => {});
+                }
+              });
+              return { ok: true, status: 200, json: async () => ({ msg_id: "", say: "", patch: null }) };
+            }
+            return { ok: false, status: 499, json: async () => ({}) };
+          }
+          if (res && typeof res.json === "function" && method === "GET" && u.includes("/mission/api/assist?")) {
+            const reqMid = pickedId === MACHINE_TARGET_ID ? "" : pickedId;
+            const origJson = res.json.bind(res);
+            let cached;
+            let loaded = false;
+            res.json = async () => {
+              if (!loaded) {
+                loaded = true;
+                cached = await origJson();
+                if (reqMid && Array.isArray(cached?.messages)) detectWaitingFromMessages(reqMid, cached.messages);
+              }
+              return cached;
+            };
+          }
+          return res;
+        }
+      : undefined;
+
+    assistHandle = mountAssistFn(dom.assistSlot, {
+      screen: "operate",
+      ...(missionId ? { missionId, mission } : {}),
+      apiBase: "/mission/api",
+      fetch: assistFetch,
+      idlePollMs: opts.pollMs === 0 ? 0 : 8000,
+    });
+
+    const inputEl = dom.assistSlot.querySelector?.(".assist-input");
+    const formEl = dom.assistSlot.querySelector?.(".assist-form");
+    const logEl = dom.assistSlot.querySelector?.(".assist-log");
+    if (inputEl) {
+      const savedDraft = storeGet(DRAFT_STORAGE_PREFIX + targetId) ?? "";
+      if (savedDraft) {
+        inputEl.value = savedDraft;
+        if (typeof inputEl.dispatch === "function") inputEl.dispatch("input");
+        else if (typeof inputEl.dispatchEvent === "function" && typeof Event === "function") inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      inputEl.addEventListener?.("input", () => {
+        storeSet(DRAFT_STORAGE_PREFIX + pickedId, inputEl.value ?? "");
+      });
+      if (typeof MutationObserver === "function") {
+        inputObserverTarget = inputEl;
+        inputObserver = new MutationObserver(() => {
+          if (inputObserverTarget === inputEl) syncChatInputTarget();
+        });
+        inputObserver.observe(inputEl, { attributes: true, attributeFilter: ["placeholder"] });
+      }
+    }
+    if (formEl) {
+      formEl.addEventListener?.("submit", () => {
+        storeSet(DRAFT_STORAGE_PREFIX + pickedId, "");
+      });
+    }
+    if (logEl) {
+      logEl.addEventListener?.("scroll", () => {
+        if (typeof logEl.scrollTop === "number") scrollByTarget.set(pickedId, logEl.scrollTop);
+      });
+    }
+    syncChatInputTarget();
+    void Promise.resolve(assistHandle?.ready).then(() => {
+      syncChatInputTarget();
+      const restored = scrollByTarget.get(targetId);
+      if (logEl && typeof restored === "number") logEl.scrollTop = restored;
+    }).catch(() => {});
+  }
+
+  function restoreDraftForTarget(targetId) {
+    const inputEl = dom.assistSlot?.querySelector?.(".assist-input");
+    if (!inputEl) return;
+    const saved = storeGet(DRAFT_STORAGE_PREFIX + targetId) ?? "";
+    if ((inputEl.value ?? "") !== saved) {
+      inputEl.value = saved;
+      if (typeof inputEl.dispatch === "function") inputEl.dispatch("input");
+      else if (typeof inputEl.dispatchEvent === "function" && typeof Event === "function") inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
+
+  function chooseTarget(rawId, source = "picker") {
+    if (!hasMissionPicker) return;
+    const nextId = rawId && rawId !== MACHINE_TARGET_ID ? String(rawId) : MACHINE_TARGET_ID;
+    const changed = nextId !== pickedId;
+    if (changed) {
+      const prevLog = dom.assistSlot?.querySelector?.(".assist-log");
+      if (prevLog && typeof prevLog.scrollTop === "number") scrollByTarget.set(pickedId, prevLog.scrollTop);
+      selectedByTarget.set(pickedId, selected);
+      saveCurrentDraft(pickedId);
+      pickedId = nextId;
+      selected = selectedByTarget.get(pickedId) ?? "";
+      chosenNone = false;
+      paintedSig = "";
+    }
+    if (source !== "init" || !storeGet(PICKED_STORAGE_KEY)) {
+      storeSet(PICKED_STORAGE_KEY, pickedId);
+    }
+    renderPicker();
+    renderChatHeader();
+    paintModeChip();
+    paintTasks();
+    paintCanvas();
+    if (changed || !assistHandle) {
+      mountAssistForTarget(pickedId);
+      restoreDraftForTarget(pickedId);
+    }
+    if (source === "picker" || source === "chip") {
+      announceMission(bus, pickedId === MACHINE_TARGET_ID ? "" : pickedId, source);
+    }
+    if (source === "chip") {
+      void Promise.resolve(assistHandle?.ready).then(() => {
+        const cards = dom.assistSlot?.querySelectorAll?.(".assist-msg-approval") ?? [];
+        cards[cards.length - 1]?.scrollIntoView?.({ block: "center" });
+      });
+    }
+  }
+
+  function resolveInitialPick() {
+    if (!hasMissionPicker || initializedPick) return;
+    initializedPick = true;
+    const stored = storeGet(PICKED_STORAGE_KEY);
+    let initial = MACHINE_TARGET_ID;
+    if (stored === MACHINE_TARGET_ID) {
+      initial = MACHINE_TARGET_ID;
+    } else if (stored && missions.some((m) => m.mission_id === stored)) {
+      initial = stored;
+    } else {
+      const waiting = waitingMissionsList();
+      if (waiting.length === 1) {
+        initial = waiting[0].missionId;
+        storeSet(PICKED_STORAGE_KEY, initial);
+      }
+    }
+    if (initial !== pickedId) {
+      pickedId = initial;
+      selected = selectedByTarget.get(pickedId) ?? "";
+      chosenNone = false;
+      paintedSig = "";
+    }
+    renderPicker();
+    renderChatHeader();
+    paintModeChip();
+    paintTasks();
+    paintCanvas();
+    if (!assistHandle) mountAssistForTarget(pickedId);
+  }
+
   async function loadMissions() {
     if (!doFetch) return;
     try {
@@ -477,7 +1093,30 @@ export function mountMinionOperate(opts = {}) {
       if (!res?.ok) return;
       const data = await res.json();
       missions = (Array.isArray(data?.missions) ? data.missions : []).filter((m) => typeof m?.mission_id === "string" && m.mission_id);
+      const byId = new Map(missions.map((m) => [m.mission_id, m]));
+      waitingFromChat = waitingFromChat.filter((w) => {
+        const m = byId.get(w.missionId);
+        return !m || (m.waiting !== false && m.needs_you !== false);
+      });
+      if (!hasMissionPicker) {
+        paintTasks();
+        return;
+      }
+      if (!initializedPick) {
+        resolveInitialPick();
+        return;
+      }
+      if (pickedId !== MACHINE_TARGET_ID && !missions.some((m) => m.mission_id === pickedId)) {
+        const goneName = targetName(pickedId);
+        chooseTarget(MACHINE_TARGET_ID, "picker");
+        feedback(dom.feedback, `${goneName} is no longer active here; showing ${MACHINE_TARGET_NAME}.`);
+        return;
+      }
+      renderPicker();
+      renderChatHeader();
+      paintModeChip();
       paintTasks();
+      paintCanvas();
     } catch {
       /* keep what is shown */
     }
@@ -500,8 +1139,13 @@ export function mountMinionOperate(opts = {}) {
   }
 
   function paintCanvas() {
+    const ownerName = targetName(pickedId);
+    if (dom.canvasOwner) dom.canvasOwner.textContent = `· ${ownerName}`;
+    if (dom.canvasMain) dom.canvasMain.setAttribute("aria-label", hasMissionPicker ? `Main Canvas · ${ownerName}` : "Main Canvas");
     if (!dom.picker) return;
-    const keys = panes.map(paneKey);
+    const vp = visiblePanes();
+    const vt = visibleTasks();
+    const keys = vp.map(paneKey);
     const parsedSel = parseCanvasSourceKey(selected);
     if (parsedSel.kind === "pane" && selected && !keys.includes(selected)) selected = "";
     if (!dom.sourceList && (parsedSel.kind === "tasks" || parsedSel.kind === "terminal")) selected = "";
@@ -513,12 +1157,12 @@ export function mountMinionOperate(opts = {}) {
     if (dom.sourceList) {
       const groups = buildCanvasSourceGroups({
         machines: [{ node_id: nodeId, name: machineName || nodeId, role: "minion", online: true }],
-        panes,
+        panes: vp,
         labelForPane: (p) => paneLabel(p, labelOpts),
-        taskCount: tasks.length,
+        taskCount: vt.length,
         includePlan: false,
       });
-      const sig = JSON.stringify([groups.map((g) => [g.label, g.items.map((it) => [it.key, it.label, it.badge])]), selected]);
+      const sig = JSON.stringify([pickedId, groups.map((g) => [g.label, g.items.map((it) => [it.key, it.label, it.badge])]), selected]);
       if (sig !== paintedSig) {
         paintedSig = sig;
         sourceItemByKey.clear();
@@ -570,12 +1214,12 @@ export function mountMinionOperate(opts = {}) {
         if (dom.sourceBtn) dom.sourceBtn.title = info?.displayLabel || "No pane";
       }
     } else {
-      const sig = JSON.stringify([panes.map((p) => [paneKey(p), paneLabel(p, labelOpts)]), selected]);
+      const sig = JSON.stringify([pickedId, vp.map((p) => [paneKey(p), paneLabel(p, labelOpts)]), selected]);
       if (sig !== paintedSig) {
         paintedSig = sig;
         const none = node(doc, "option", "", "No pane");
         none.value = "";
-        dom.picker.replaceChildren(none, ...panes.map((p) => {
+        dom.picker.replaceChildren(none, ...vp.map((p) => {
           const o = node(doc, "option", "", paneLabel(p, labelOpts));
           o.value = paneKey(p);
           return o;
@@ -609,9 +1253,9 @@ export function mountMinionOperate(opts = {}) {
     if (dom.canvasTerminal) dom.canvasTerminal.hidden = true;
 
     // R180: a tab whose add-on is older than Kheira says so inside the canvas
-    renderExtOlderNotice(dom.extNote, selected ? panes.find((p) => paneKey(p) === selected) ?? null : null, extCurrent);
+    renderExtOlderNotice(dom.extNote, selected ? vp.find((p) => paneKey(p) === selected) ?? null : null, extCurrent);
     // R180 part A: the canvas shows another pane than the one the agent works in: a small plain line says where the agent is
-    const agentAt = agentPane ? panes.find((p) => isAgentHere(p, agentPane)) ?? null : null;
+    const agentAt = agentPane ? vp.find((p) => isAgentHere(p, agentPane)) ?? null : null;
     if (dom.agentNote) {
       const away = Boolean(agentAt) && paneIdOf(selected) !== agentAt.pane_id;
       dom.agentNote.textContent = away ? `The agent is working in ${paneLabel(agentAt, labelOpts)}` : "";
@@ -626,7 +1270,19 @@ export function mountMinionOperate(opts = {}) {
       }
       dom.frame.hidden = !href;
     }
-    if (dom.canvasEmpty) dom.canvasEmpty.hidden = Boolean(href);
+    if (dom.canvasEmpty) {
+      dom.canvasEmpty.hidden = Boolean(href);
+      if (!href) {
+        if (!isMissionPicked()) {
+          dom.canvasEmpty.textContent = "No app is open on this machine yet. Ask in the chat to open one.";
+        } else {
+          const wApp = waitingAppOf(currentMission(), waitingAppByMission.get(pickedId) ?? null);
+          dom.canvasEmpty.textContent = wApp
+            ? `No window yet. ${wApp.app} opens here as soon as this mission gets it.`
+            : `No window yet for ${ownerName}. Panes this mission opens will show here.`;
+        }
+      }
+    }
   }
 
   // R44: which pane the canvas shows is kept on this machine, so every screen on this page shows the same one.
@@ -652,12 +1308,12 @@ export function mountMinionOperate(opts = {}) {
       }
       // the machine may name the pane without its node id: the pane id is what identifies it here
       const id = data.main.split("\0")[1] ?? data.main;
-      const hit = panes.find((p) => p.pane_id === id);
+      const hit = visiblePanes().find((p) => p.pane_id === id);
       if (hit) {
         selected = paneKey(hit);
         chosenNone = false;
       } else {
-        lastSharedMain = undefined; // not in the list yet: look again on the next poll
+        lastSharedMain = undefined; // not in the list yet (or belongs to another mission)
       }
     } catch {
       /* keep what is shown; the next poll tries again */
@@ -682,18 +1338,20 @@ export function mountMinionOperate(opts = {}) {
     machineName = typeof data?.node_name === "string" ? data.node_name : machineName;
     if (machineName !== nameBefore) {
       paintTasks(); // R198-E: task cards say which machine by name
+      if (hasMissionPicker) renderChatHeader();
     }
     paintNow();
     agentPane = typeof data?.agent_pane === "string" ? data.agent_pane : "";
     if (typeof data?.ext_current === "string") extCurrent = data.ext_current;
     for (const p of panes) if (!p.node_id) p.node_id = nodeId;
     await loadSharedCanvas();
+    const vp = visiblePanes();
     const newAgentPanes = [];
     if (!seededAgentPanes) {
       seededAgentPanes = true;
       for (const p of panes) if (isAgentOpenedPane(p, agentPane)) seenAgentKeys.add(paneKey(p));
     } else {
-      for (const p of panes) {
+      for (const p of vp) {
         const k = paneKey(p);
         if (isAgentOpenedPane(p, agentPane) && k && !seenAgentKeys.has(k)) {
           seenAgentKeys.add(k);
@@ -702,7 +1360,7 @@ export function mountMinionOperate(opts = {}) {
       }
     }
     for (const p of newAgentPanes) {
-      const current = selected ? panes.find((x) => paneKey(x) === selected) ?? null : null;
+      const current = selected ? vp.find((x) => paneKey(x) === selected) ?? null : null;
       if (!ownerPick && (!selected || sameAppPane(current, p))) {
         selected = paneKey(p);
         chosenNone = false;
@@ -748,15 +1406,93 @@ export function mountMinionOperate(opts = {}) {
   const sourceKeyTarget = typeof doc?.addEventListener === "function" ? doc : doc?.body;
   const onSourceKeyDown = (ev) => {
     if (ev?.key === "Escape" && sourceListOpen) setSourceListOpen(false, { focus: true });
+    if (ev?.key === "Escape" && missionListOpen) setMissionListOpen(false, { focus: true });
+    if (ev?.key === "Escape" && needsListOpen) setNeedsListOpen(false);
   };
   const onSourceDocClick = (ev) => {
-    if (!sourceListOpen) return;
     const t = ev?.target;
-    if (dom.sourceSelect?.contains?.(t) || dom.sourceBtn?.contains?.(t) || dom.sourceList?.contains?.(t)) return;
-    setSourceListOpen(false);
+    if (sourceListOpen && !(dom.sourceSelect?.contains?.(t) || dom.sourceBtn?.contains?.(t) || dom.sourceList?.contains?.(t))) {
+      setSourceListOpen(false);
+    }
+    if (missionListOpen && !(dom.missionSelect?.contains?.(t) || dom.missionPicker?.contains?.(t) || dom.missionList?.contains?.(t))) {
+      setMissionListOpen(false, { focus: false });
+    }
+    if (needsListOpen && !(dom.needsChip?.contains?.(t) || dom.needsList?.contains?.(t))) {
+      setNeedsListOpen(false);
+    }
   };
   sourceKeyTarget?.addEventListener?.("keydown", onSourceKeyDown);
   sourceKeyTarget?.addEventListener?.("click", onSourceDocClick);
+
+  dom.missionPicker?.addEventListener("click", (ev) => {
+    ev?.stopPropagation?.();
+    if (ev?.detail === 0 && missionListOpen) return;
+    setMissionListOpen(!missionListOpen);
+  });
+  dom.missionPicker?.addEventListener("keydown", (ev) => {
+    if (!["Enter", " ", "Spacebar", "ArrowDown", "ArrowUp"].includes(ev?.key)) return;
+    ev?.preventDefault?.();
+    setMissionListOpen(true);
+  });
+  dom.missionList?.addEventListener("keydown", (ev) => {
+    const key = ev?.key ?? "";
+    const n = missionListRows.length;
+    if (!n) return;
+    const move = (to) => {
+      ev?.preventDefault?.();
+      setMissionListActive(((to % n) + n) % n);
+    };
+    if (key === "ArrowDown") return move(missionListActive + 1);
+    if (key === "ArrowUp") return move(missionListActive - 1);
+    if (key === "Home") return move(0);
+    if (key === "End") return move(n - 1);
+    if (key === "Enter" || key === " " || key === "Spacebar") {
+      ev?.preventDefault?.();
+      pickMissionRow(missionListActive);
+      return;
+    }
+    if (key === "Escape") {
+      ev?.preventDefault?.();
+      ev?.stopPropagation?.();
+      setMissionListOpen(false, { focus: true });
+      return;
+    }
+    if (key === "Tab") {
+      setMissionListOpen(false, { focus: false });
+      return;
+    }
+    if (key.length === 1 && /\S/.test(key)) {
+      const want = key.toLowerCase();
+      for (let k = 1; k <= n; k++) {
+        const idx = (missionListActive + k) % n;
+        if (missionListRows[idx].name.toLowerCase().startsWith(want)) return move(idx);
+      }
+    }
+  });
+  dom.needsChip?.addEventListener("click", (ev) => {
+    ev?.stopPropagation?.();
+    const list = waitingMissionsList();
+    if (list.length === 1) {
+      setNeedsListOpen(false);
+      chooseTarget(list[0].missionId, "chip");
+    } else if (list.length > 1) {
+      setNeedsListOpen(!needsListOpen);
+    }
+  });
+
+  const onMissionSelected = (ev) => {
+    const source = ev?.detail?.source;
+    if (source === "picker" || source === "chip") return;
+    const id = ev?.detail?.missionId ? String(ev.detail.missionId) : MACHINE_TARGET_ID;
+    chooseTarget(id, source || "external");
+  };
+  const onMissionsWaiting = (ev) => {
+    const list = Array.isArray(ev?.detail?.missions) ? ev.detail.missions : [];
+    waitingFromChat = list.filter((w) => w && typeof w.missionId === "string" && w.missionId);
+    if (hasMissionPicker) renderPicker();
+  };
+  bus?.addEventListener?.(MISSION_SELECTED, onMissionSelected);
+  bus?.addEventListener?.(MISSIONS_WAITING, onMissionsWaiting);
 
   function applyFlowData(flow) {
     const state = flow?.join?.state in LINK_LABEL ? flow.join.state : "none";
@@ -991,10 +1727,12 @@ export function mountMinionOperate(opts = {}) {
     }
   });
 
-  // Agent Chat: the shared panel, a fixed box with its input at the bottom (its Talk to lists this machine's missions, R196).
-  const mountAssistFn = opts.mountAssist;
-  if (dom.assistSlot && mountAssistFn) {
-    assistHandle = mountAssistFn(dom.assistSlot, { screen: "operate", apiBase: "/mission/api", fetch: doFetch ?? undefined, idlePollMs: opts.pollMs === 0 ? 0 : 8000 });
+  // Agent Chat: the shared panel, a fixed box with its input at the bottom (on R205-F pages #mission-picker drives the target).
+  if (!hasMissionPicker) {
+    mountAssistForTarget(MACHINE_TARGET_ID);
+  } else {
+    renderPicker();
+    renderChatHeader();
   }
 
   // R198-E: Stop for this machine (stop.mjs's controller on this page's own /ops/stop); with pollMs 0 no poll timer runs.
@@ -1012,7 +1750,10 @@ export function mountMinionOperate(opts = {}) {
   });
 
   paintTasks();
-  const ready = pageLoader.track(() => Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode(), pollBrowserStatus(true)])).then(() => {});
+  const ready = pageLoader.track(async () => {
+    await Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode(), pollBrowserStatus(true)]);
+    if (hasMissionPicker && !initializedPick) resolveInitialPick();
+  });
   const pollMs = opts.pollMs ?? 8000;
   let timer = null;
   let pollInFlight = false;
@@ -1034,7 +1775,6 @@ export function mountMinionOperate(opts = {}) {
     timer?.unref?.();
   }
 
-  const win = opts.window ?? (typeof window !== "undefined" ? window : null);
   const onMessage = (ev) => {
     if (ev?.origin && win?.location?.origin && ev.origin !== win.location.origin) return;
     if (ev?.data?.type !== "trellis-canvas-height") return;
@@ -1053,10 +1793,13 @@ export function mountMinionOperate(opts = {}) {
     floating: () => floatHandle,
     refresh: () => Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode()]).then(() => {}),
     reset,
-    state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected, missions: missions.slice() }),
+    state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected, missions: missions.slice(), pickedId }),
     stop: stopHandle,
     close() {
       floatHandle?.destroy?.();
+      inputObserver?.disconnect?.();
+      bus?.removeEventListener?.(MISSION_SELECTED, onMissionSelected);
+      bus?.removeEventListener?.(MISSIONS_WAITING, onMissionsWaiting);
       sourceKeyTarget?.removeEventListener?.("keydown", onSourceKeyDown);
       sourceKeyTarget?.removeEventListener?.("click", onSourceDocClick);
       win?.removeEventListener?.("message", onMessage);
