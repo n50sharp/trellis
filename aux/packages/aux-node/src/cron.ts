@@ -369,6 +369,7 @@ export class CronService {
           });
         });
       this.#tickInFlight = this.#tickInFlight.then(() => p, () => p);
+      return p;
     }, delayMs);
   }
 

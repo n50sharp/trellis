@@ -23,7 +23,7 @@ import type { SchedulerClock } from "../../scheduler/src/index.ts";
 class FakeClock implements SchedulerClock {
   #now: number;
   #nextId = 1;
-  #timers = new Map<number, { at: number; fn: () => void }>();
+  #timers = new Map<number, { at: number; fn: () => unknown }>();
 
   constructor(iso: string) {
     const ms = Date.parse(iso);
@@ -35,7 +35,7 @@ class FakeClock implements SchedulerClock {
     return this.#now;
   }
 
-  setTimeout(fn: () => void, ms: number): number {
+  setTimeout(fn: () => unknown, ms: number): number {
     const id = this.#nextId++;
     this.#timers.set(id, { at: this.#now + Math.max(0, ms), fn });
     return id;
@@ -48,7 +48,7 @@ class FakeClock implements SchedulerClock {
   async advanceBy(ms: number): Promise<void> {
     const target = this.#now + ms;
     for (;;) {
-      let soonest: { id: number; at: number; fn: () => void } | null = null;
+      let soonest: { id: number; at: number; fn: () => unknown } | null = null;
       for (const [id, t] of this.#timers) {
         if (t.at <= target && (!soonest || t.at < soonest.at)) {
           soonest = { id, ...t };
@@ -57,8 +57,8 @@ class FakeClock implements SchedulerClock {
       if (!soonest) break;
       this.#timers.delete(soonest.id);
       this.#now = soonest.at;
-      soonest.fn();
-      await new Promise((r) => setTimeout(r, 15));
+      await soonest.fn();
+      await new Promise((r) => setTimeout(r, 0));
     }
     this.#now = target;
   }
@@ -766,6 +766,47 @@ test("handover runs on the shared scheduler in startAuxApiServer and are queued 
       job_id: HANDOVER_WEEK_JOB_ID,
     });
     assert.equal(dayRuns.runs.length, 2);
+    assert.equal(dayRuns.runs[0]!.outcome, "ok");
+    assert.equal(weekRuns.runs.length, 1);
+    assert.equal(weekRuns.runs[0]!.outcome, "ok");
+  } finally {
+    cli.close();
+    await srv.close();
+    await client.close();
+    await core.close();
+  }
+});
+
+test("two jobs due at one tick both have runs before advanceBy resolves", async (t) => {
+  const dir = tempDir(t);
+  const configDir = writeConfig(dir, {
+    "agents/coder.toml": CODER_TOML,
+    "context.toml": `[handover]\ndaily = "03:00"\n`,
+  });
+  // Monday 2026-11-16T02:59:00 local time -> both day and week handovers are due at 03:00.
+  const clock = new FakeClock(new Date("2026-11-16T02:59:00").toISOString());
+  const core = await startFakeCore(dir, {
+    onAgent: helloAgent(() => {}),
+  });
+  const client = new CoreClient({ endpoint: core.endpoint });
+  const srv = await startAuxApiServer({
+    core: client,
+    socketPath: tempEndpoint(dir, "aux"),
+    configDir,
+    stateDir: path.join(dir, "state"),
+    schedulerClock: clock,
+  });
+  const cli = await connect(srv.socketPath);
+
+  try {
+    await clock.advanceBy(60_000);
+    const dayRuns = await cli.call<{ runs: Array<{ outcome: string }> }>("cron.runs", {
+      job_id: HANDOVER_DAY_JOB_ID,
+    });
+    const weekRuns = await cli.call<{ runs: Array<{ outcome: string }> }>("cron.runs", {
+      job_id: HANDOVER_WEEK_JOB_ID,
+    });
+    assert.equal(dayRuns.runs.length, 1);
     assert.equal(dayRuns.runs[0]!.outcome, "ok");
     assert.equal(weekRuns.runs.length, 1);
     assert.equal(weekRuns.runs[0]!.outcome, "ok");
