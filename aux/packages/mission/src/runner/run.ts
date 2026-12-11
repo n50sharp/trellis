@@ -39,6 +39,10 @@
 //   - clean-up   (R68): a task whose body says cleanup (the owner wrote a clean-up step) opens no app and runs no agent turn:
 //                it closes every app this mission opened on this machine (AppHost.closeMission) and ends done. Nothing else
 //                closes a mission's apps (a task's end does not), so an owner-opened app or attached tab always stays.
+//   - R205-D     (design 2.3, pane_claims.ts): the mission claims every pane it opens, and its desktop app, which cannot be split.
+//                Another mission needing that app waits: one chat line, a look every 10 s, after 2 min the owner is asked (Apprentice,
+//                Operator) or the task stops with a report line (Supervisor). A web app never waits: its second mission opens its own tab
+//                (R180). Claims end with the mission, a stop here or its clean-up step.
 // Failures (agent crash, app crash, an expired approval, a capability gap) end in task.blocked (the canvas stays open,
 // R68); nothing is retried here (the T101 breaker decides).
 
@@ -59,6 +63,7 @@ import { approvalWordOf, missionWordOf } from "../assist/mission_words.ts";
 import { answerByWords } from "../assist/api.ts";
 import { runApprovalMessage } from "../assist/approvals.ts";
 import { ChatDropped } from "../assist/turn_queue.ts";
+import { APP_ASK_AFTER_MS, APP_RECHECK_MS, appWaitLine, claimKeyOf, PaneClaims, type ClaimOwner } from "./pane_claims.ts";
 
 /** Tools a mission agent gets (registry names): the five pane tools plus mission_finding (T108). */
 export const MISSION_TOOLS = ["pane_open", "pane_snapshot", "pane_act", "pane_lease", "pane_list", "mission_finding"] as const;
@@ -152,6 +157,10 @@ export interface MissionRunnerOptions {
   stepHeartbeatMs?: number;
   /** R183: the pause after each plan step before the next one starts (ms; default 3000; 0 = none). Not after the last step; the owner's Stop ends it at once. */
   stepPauseMs?: number;
+  /** R205-D: how often a mission waiting for another mission's app looks again (ms; default 10 s). */
+  appRecheckMs?: number;
+  /** R205-D: how long it waits before the owner is asked, or in Supervisor the task stops (ms; default 2 minutes). */
+  appAskAfterMs?: number;
 }
 
 /** v1.0.11 Changi: the stop reason of a step's agent turn the runner cut off for doing nothing (never sent: the step goes on unconfirmed). */
@@ -600,6 +609,8 @@ export class MissionRunner {
   readonly #sessions = new Map<string, Map<string, { agent: string; session_id: string }>>();
   /** D48: the panes this runner opened per mission and app (web origin or desktop command): every step of the mission reuses them. */
   readonly #panes = new Map<string, Map<string, string>>();
+  /** R205-D: which mission each pane belongs to, and which holds each app that cannot be split. */
+  readonly claims = new PaneClaims();
   /** R113l: what the host said about a pane (a desktop window, an attached tab), kept so a later step that reuses the pane (D48) is told the same. */
   readonly #hints = new Map<string, { window_query?: { name: string; process?: string }; attached?: boolean }>();
   /** R127: missions this machine was told ended (endMission): a run of theirs left behind (a turn that never came back) no longer scopes tabs. */
@@ -690,6 +701,12 @@ export class MissionRunner {
       url = webOrigin(app.origin);
       if (!url || !this.#o.allowOrigin(url)) return { block: BLOCK_ORIGIN_NOT_ALLOWED };
     }
+    // R205-D: a desktop app another mission uses: wait for it (a web app never waits: the host gives this mission its own tab, R180)
+    const owner: ClaimOwner = { mission_id, name: str(body["mission_name"]) ?? mission_id };
+    if (app.source === "desktop") {
+      const ended = await this.#waitForApp(task, body, owner, app, opening, ctx.signal);
+      if (ended) return ended;
+    }
     let pane_id = "";
     try {
       if (app !== NO_APP) {
@@ -699,7 +716,7 @@ export class MissionRunner {
         // only when it closed or another live session holds it now (host.hold false: its hold went stale and another session took it).
         const key = appKeyOf(app);
         const known = this.#panes.get(mission_id)?.get(key);
-        if (known && (!this.#o.host.isOpen || this.#o.host.isOpen(known)) && (!this.#o.host.hold || this.#o.host.hold({ pane_id: known, mission_id }))) {
+        if (known && !this.#othersPane(known, mission_id) && (!this.#o.host.isOpen || this.#o.host.isOpen(known)) && (!this.#o.host.hold || this.#o.host.hold({ pane_id: known, mission_id }))) {
           pane_id = known;
         } else {
           const opened = await this.#o.host.open({
@@ -717,8 +734,11 @@ export class MissionRunner {
           mine.set(key, pane_id);
           this.#panes.set(mission_id, mine);
         }
+        this.claims.claimPane(pane_id, owner);
+        if (app.source === "desktop") this.claims.claimApp(claimKeyOf(app), owner, pane_id);
       }
     } catch (err) {
+      if (app.source === "desktop") this.claims.releaseApp(claimKeyOf(app), mission_id);
       this.#onError(err);
       return { block: BLOCK_APP_CRASH };
     }
@@ -753,6 +773,85 @@ export class MissionRunner {
       this.#onError(err);
     }
     return { text: turnTextFor(run, body, notes, openPanes) };
+  }
+
+  #othersPane(pane_id: string, mission_id: string): boolean {
+    const o = this.claims.paneOwner(pane_id);
+    return o !== undefined && o.mission_id !== mission_id;
+  }
+
+  /** R205-D: the other mission using this app now; a claim whose pane has closed is dropped. */
+  #appHolder(key: string, mission_id: string): ClaimOwner | undefined {
+    const o = this.claims.appOwner(key);
+    if (!o || o.mission_id === mission_id) return undefined;
+    if (o.pane_id && this.#o.host.isOpen && !this.#o.host.isOpen(o.pane_id)) {
+      this.claims.releaseApp(key, o.mission_id);
+      return undefined;
+    }
+    return o;
+  }
+
+  /**
+   * R205-D (design 2.3): waits until no other mission uses the app, then claims it in the same tick, so two waiting missions never both
+   * get it. One chat line, a look every appRecheckMs; after appAskAfterMs Supervisor stops with a report line, otherwise the owner is
+   * asked (Approve = wait as long again, Deny = stop) while the looking goes on. Returns the block when the task ends here.
+   */
+  async #waitForApp(task: TaskAssign, body: Body, owner: ClaimOwner, app: Extract<RunnerApp, { source: "desktop" }>, opening: { stop: boolean }, signal?: AbortSignal): Promise<minion.TaskHookResult | undefined> {
+    const key = claimKeyOf(app);
+    const label = app.name ?? (app.app_id || app.command);
+    const { mission_id } = owner;
+    const say = async (text: string): Promise<void> => {
+      try {
+        await this.#o.sender.send("task.progress", { task_id: task.task_id, run_id: task.run_id, mission_id, text: clip(text) });
+      } catch (err) {
+        this.#onError(err);
+      }
+    };
+    const stopped = (): boolean => opening.stop || signal?.aborted === true || this.#ended.has(mission_id);
+    const askAfter = this.#o.appAskAfterMs ?? APP_ASK_AFTER_MS;
+    let since = Date.now();
+    let said = false;
+    let asked: { answer?: RunDecision } | undefined;
+    for (;;) {
+      if (stopped()) {
+        if (asked) runApprovals.cancelTask(task.task_id, "stopped by owner");
+        return this.#stopBeforeRun(task);
+      }
+      const holder = this.#appHolder(key, mission_id);
+      if (!holder) {
+        if (asked && !asked.answer) runApprovals.cancelTask(task.task_id, `${label} is free now`);
+        this.claims.claimApp(key, owner);
+        return undefined;
+      }
+      if (!said) {
+        said = true;
+        await say(appWaitLine(label, holder.name));
+        continue;
+      }
+      if (asked?.answer) {
+        if (asked.answer !== "approve") return { block: BLOCK_OWNER_DENIED };
+        asked = undefined;
+        since = Date.now();
+      } else if (!asked && Date.now() - since >= askAfter) {
+        const still = `${label} is still in use by mission ${holder.name}`;
+        const mode = this.#modeOf(mission_id, body);
+        if (mode === "supervisor") {
+          const line = `Stopped: ${still}. Run this mission again when that one has ended.`;
+          await say(line);
+          this.#stoppedEarly.set(task.task_id, line);
+          return { block: BLOCK_APP_UNAVAILABLE };
+        }
+        const ask: { answer?: RunDecision } = {};
+        asked = ask;
+        const node = this.#nodeName(task);
+        void runApprovals.request({ mission_id, task_id: task.task_id, minion: node, what: clip(`${still}. Approve to keep waiting, or Deny to stop this task.`, 160), kind: "start", ...(mode ? { mode } : {}) }).decision.then((d) => (ask.answer = d));
+        await say(`${still}. Approve on ${node} to keep waiting, or Deny to stop.`);
+        continue;
+      }
+      // short naps up to the next look, so a Stop or the owner's answer is taken at once
+      const next = Date.now() + (this.#o.appRecheckMs ?? APP_RECHECK_MS);
+      while (Date.now() < next && !stopped() && !asked?.answer) await new Promise((r) => setTimeout(r, Math.min(200, next - Date.now())));
+    }
   }
 
   /**
@@ -913,7 +1012,7 @@ export class MissionRunner {
         if (typeof task_id === "string" && (kind === "task.result" || kind === "task.blocked")) this.#answers.delete(task_id);
         const early = typeof task_id === "string" && kind === "task.blocked" ? this.#stoppedEarly.get(task_id) : undefined;
         if (early && typeof task_id === "string") this.#stoppedEarly.delete(task_id);
-        if (!run && early && payload["block_reason"] === BLOCK_OWNER_STOPPED && payload["detail"] === undefined) return inner.send(kind, { ...payload, detail: early });
+        if (!run && early && (payload["block_reason"] === BLOCK_OWNER_STOPPED || payload["block_reason"] === BLOCK_APP_UNAVAILABLE) && payload["detail"] === undefined) return inner.send(kind, { ...payload, detail: early });
         if (!run) return inner.send(kind, kind === "task.result" && answer && payload["text"] === undefined ? { ...payload, text: answer } : payload);
         const p: Record<string, unknown> = { ...payload, mission_id: run.mission_id };
         // A mission task's result is judged with the mission (goal judgement + owner confirm, scenario 7), not
@@ -1285,6 +1384,7 @@ export class MissionRunner {
 
   /** R180: frees the panes the mission held on this machine (host.release); never throws. */
   #release(mission_id: string): void {
+    this.claims.releaseMission(mission_id); // R205-D: a mission waiting for one of its apps can have it
     try {
       this.#o.host.release?.({ mission_id });
     } catch (err) {
@@ -2525,6 +2625,7 @@ export class MissionRunner {
     const closed = (await this.#o.host.closeMission?.({ mission_id: run.mission_id, sessions })) ?? [];
     this.#sessions.delete(run.mission_id);
     this.#panes.delete(run.mission_id);
+    this.claims.releaseMission(run.mission_id); // R205-D: its apps are closed
     return closed;
   }
 

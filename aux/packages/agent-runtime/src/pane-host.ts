@@ -3,11 +3,15 @@
 // PaneToolHost against the core client: pane.open, pane.snapshot, pane.act, pane.lease, pane.list. The core stamps
 // agent_id from this process's principal and proxies to the node-local aux pane socket; the controller enforces
 // per-agent pane ownership. The agent never holds CDP.
+// R205-D (design research/v1.1-memory-skills/07-r205-one-agent-per-minion.md section 2.3): a tab a mission holds is used only by that
+// mission's session. The node tells one agent's sessions apart only here, where each call carries its session id.
 
 import { appLearnTools, paneTools, type DesktopActVerbArg, type DesktopLocatorArg, type DesktopToolHost, type DesktopWindowArg, type AppLearnHost, type AppLearnSessionView, type AppLearnStopView, type PaneActView, type PaneLeaseView, type PaneToolHost, type PaneView, type ToolSpec } from "@trellis/tools";
 
 // The one approval-wait constant lives with the pane controller that holds the action (D42).
 import { APPROVAL_HOLD_MS } from "../../pane/src/controller/act.ts";
+// The one refusal line for another mission's tab lives with the runner's claim table.
+import { tabRefusal } from "../../mission/src/runner/pane_claims.ts";
 
 // The app_op types are not in the @trellis/tools index (R75-4 left it alone); pane.ts re-exports them.
 import type { AppOpCallView, AppOpHost, AppOpInfoView } from "../../tools/src/pane.ts";
@@ -36,6 +40,28 @@ export function paneCoreFrom(client: unknown): PaneCore {
 const ACT_MARGIN_MS = 30_000;
 const TIMEOUT_MS = { open: 65_000, snapshot: 35_000, act: APPROVAL_HOLD_MS + ACT_MARGIN_MS, lease: 15_000, list: 8_000, canvas: 15_000 } as const;
 
+/** R205-D: throws when the session may not use the pane. */
+type TabGuard = (agentId: string, paneId: string | undefined, sessionId: string | undefined) => Promise<void>;
+
+/**
+ * R205-D: asks the node's pane list who holds the tab. A list that cannot be read stops nothing here: the node's own holds still
+ * apply to the call.
+ */
+function tabGuard(core: PaneCore): TabGuard {
+  return async (agentId, paneId, sessionId) => {
+    if (!sessionId || !paneId || paneId === "*") return;
+    let holder: unknown;
+    try {
+      const r = await core.call<{ panes?: Array<{ pane_id: string; session?: unknown }> }>("pane.list", { agent_id: agentId }, { timeoutMs: TIMEOUT_MS.list });
+      holder = r?.panes?.find((p) => p.pane_id === paneId)?.session;
+    } catch {
+      return;
+    }
+    const line = tabRefusal(holder, sessionId);
+    if (line) throw Object.assign(new Error(line), { code: "E_FORBIDDEN" });
+  };
+}
+
 /** PaneToolHost that reaches the A10 controller on this node through the core. */
 export class CorePaneHost implements PaneToolHost {
   private readonly core: PaneCore;
@@ -49,10 +75,14 @@ export class CorePaneHost implements PaneToolHost {
    */
   desktop?: DesktopToolHost;
 
-  constructor(core: PaneCore) {
+  private readonly guard: TabGuard | undefined;
+
+  /** claims: R205-D, refuse another mission's tab (one more pane.list per call that names a session); probePaneHost turns it on. */
+  constructor(core: PaneCore, opts: { claims?: boolean } = {}) {
     this.core = core;
+    this.guard = opts.claims ? tabGuard(core) : undefined;
     this.appLearn = new CoreAppLearnHost(core);
-    this.appOps = new CoreAppOpHost(core);
+    this.appOps = new CoreAppOpHost(core, this.guard);
   }
 
   open(p: { agentId: string; sessionId?: string; url: string; viewport?: { w: number; h: number }; canvas?: AgentCanvas }): Promise<{ pane: PaneView; snapshot?: string }> {
@@ -60,11 +90,14 @@ export class CorePaneHost implements PaneToolHost {
   }
 
   // R180 review (4): pane.snapshot carries no chat session id (the core's fixed pane.snapshot params); a read claims no tab anyway
-  snapshot(paneId: string, agentId: string, opts: { full?: boolean; sessionId?: string } = {}): Promise<{ text: string; url: string; note?: string }> {
+  async snapshot(paneId: string, agentId: string, opts: { full?: boolean; sessionId?: string } = {}): Promise<{ text: string; url: string; note?: string }> {
+    if (this.guard) await this.guard(agentId, paneId, opts.sessionId);
     return this.core.call("pane.snapshot", { agent_id: agentId, pane_id: paneId, ...(opts.full ? { full: true } : {}) }, { timeoutMs: TIMEOUT_MS.snapshot });
   }
 
-  act(paneId: string, agentId: string, request: Record<string, unknown>, opts: { intent?: string; signal?: AbortSignal; sessionId?: string } = {}): Promise<PaneActView> {
+  async act(paneId: string, agentId: string, request: Record<string, unknown>, opts: { intent?: string; signal?: AbortSignal; sessionId?: string } = {}): Promise<PaneActView> {
+    // a picture only (the vision tool, a finding's frame) changes nothing in the tab, as on the node (R180)
+    if (this.guard && request["kind"] !== "screenshot") await this.guard(agentId, paneId, opts.sessionId);
     // R180 review (4): the chat session id rides inside the request (the core forwards it as it is; its pane.act params are fixed), so
     // the node holds a tab for this chat session, not for every chat of the agent. aux-node panes.ts takes it out before the act.
     const req = opts.sessionId && request["session_id"] === undefined ? { ...request, session_id: opts.sessionId } : request;
@@ -148,9 +181,11 @@ export class CoreAppLearnHost implements AppLearnHost {
  */
 export class CoreAppOpHost implements AppOpHost {
   private readonly core: PaneCore;
+  private readonly guard: TabGuard | undefined;
 
-  constructor(core: PaneCore) {
+  constructor(core: PaneCore, guard?: TabGuard) {
     this.core = core;
+    this.guard = guard;
   }
 
   private ask<R>(agentId: string, paneId: string | undefined, request: Record<string, unknown>, signal?: AbortSignal, timeoutMs: number = TIMEOUT_MS.act): Promise<R> {
@@ -168,7 +203,8 @@ export class CoreAppOpHost implements AppOpHost {
     return r && typeof r.name === "string" ? { name: r.name } : undefined;
   }
 
-  call(req: Parameters<AppOpHost["call"]>[0]): Promise<AppOpCallView> {
+  async call(req: Parameters<AppOpHost["call"]>[0]): Promise<AppOpCallView> {
+    if (this.guard) await this.guard(req.agentId, req.paneId, req.sessionId);
     return this.ask<AppOpCallView>(req.agentId, req.paneId, { action: "call", app: req.app, op: req.op, args: req.args, ...(req.sessionId ? { session_id: req.sessionId } : {}) }, req.signal);
   }
 }
@@ -224,7 +260,7 @@ export async function probePaneHost(core: PaneCore, agentId: string, opts: { att
   for (let i = 0; i < attempts; i++) {
     try {
       await core.call("pane.list", { agent_id: agentId }, { timeoutMs: TIMEOUT_MS.list });
-      const host = new CorePaneHost(core);
+      const host = new CorePaneHost(core, { claims: true });
       // R75-8b: one more question, once: has this node a Windows desktop? Any failure (an older node, a Linux node) means no.
       const desk = new CoreDesktopHost(core);
       if (await desk.available(agentId).catch(() => false)) host.desktop = desk;

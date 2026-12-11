@@ -11,7 +11,7 @@ import { CoreClient } from "@trellis/aux-sdk";
 import { Registry, paneTools, type ToolContext } from "@trellis/tools";
 // R75-8b: the desktop tools are offered only when the node says it has a Windows desktop.
 
-import { agentAppLearnTools, agentPaneTools, paneCoreFrom, probePaneHost } from "./pane-host.ts";
+import { agentAppLearnTools, agentPaneTools, CorePaneHost, paneCoreFrom, probePaneHost } from "./pane-host.ts";
 
 type Answer = { result: unknown } | { error: { code: string; message: string; retryable?: boolean } };
 
@@ -385,5 +385,156 @@ test("a node without a Windows desktop (Linux, or an older node): the desktop to
     } finally {
       await core.close();
     }
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------- R205-D one session per tab
+
+const REFUSAL = "That tab belongs to mission Arrivals count. Say it in that mission's chat.";
+const MISSION_TAB = { ...PANE, session: { kind: "mission", id: "m1", label: "Arrivals count" } };
+
+/** A node whose pane p1 has the row `row`; every pane call but the list succeeds. */
+function claimCore(row: Record<string, unknown> = MISSION_TAB) {
+  return fakeCore((method, params) => {
+    if (method === "pane.list") return { result: { panes: [row] } };
+    if (method === "pane.snapshot") return { result: { text: "[e1] button Go", url: "https://app.test/" } };
+    if (method === "pane.act") {
+      if ((params.request as { kind?: string }).kind === "desktop") return { result: { available: false } };
+      return { result: { ok: true, step: 1, kind: "click", summary: "clicked e1" } };
+    }
+    return { error: { code: "E_NOT_FOUND", message: "Method not found", retryable: false } };
+  });
+}
+
+const forbidden = (e: unknown): boolean => {
+  assert.equal((e as { code?: unknown }).code, "E_FORBIDDEN");
+  assert.equal((e as Error).message, REFUSAL);
+  return true;
+};
+const sentOf = (core: { calls: Array<{ method: string }> }, method: string) => core.calls.filter((x) => x.method === method);
+const opCall = (sessionId?: string) => ({ agentId: "coder", paneId: "p1", app: "https://app.test", op: "list_orders", args: {}, ...(sessionId ? { sessionId } : {}) });
+
+test("R205-D: another session's pane_act on a mission's tab is refused with E_FORBIDDEN and no pane.act is sent", async () => {
+  const core = await claimCore();
+  try {
+    const host = new CorePaneHost(paneCoreFrom(core.client), { claims: true });
+    for (const sessionId of ["agent-chat-1", "mission:m2", "mission:m10"]) {
+      await assert.rejects(async () => host.act("p1", "coder", { kind: "click", ref: "e1" }, { sessionId }), forbidden, sessionId);
+    }
+    assert.equal(sentOf(core, "pane.act").length, 0);
+    assert.ok(sentOf(core, "pane.list").length >= 1);
+  } finally {
+    await core.close();
+  }
+});
+
+test("R205-D: another session's pane_snapshot of a mission's tab is refused and no pane.snapshot is sent", async () => {
+  const core = await claimCore();
+  try {
+    const host = new CorePaneHost(paneCoreFrom(core.client), { claims: true });
+    await assert.rejects(async () => host.snapshot("p1", "coder", { sessionId: "agent-chat-1" }), forbidden);
+    assert.equal(sentOf(core, "pane.snapshot").length, 0);
+  } finally {
+    await core.close();
+  }
+});
+
+test("R205-D: another session's app_op in a mission's tab is refused and no pane.act is sent", async () => {
+  const core = await claimCore();
+  try {
+    const host = new CorePaneHost(paneCoreFrom(core.client), { claims: true });
+    await assert.rejects(async () => host.appOps.call(opCall("agent-chat-1")), forbidden);
+    assert.equal(sentOf(core, "pane.act").length, 0);
+  } finally {
+    await core.close();
+  }
+});
+
+test("R205-D: probePaneHost turns the ownership check on: the pane_act tool of a chat session gets the refusal line", async () => {
+  const core = await claimCore();
+  try {
+    const host = await probePaneHost(paneCoreFrom(core.client), "coder", { delayMs: 1 });
+    assert.ok(host);
+    const reg = new Registry();
+    for (const t of agentPaneTools(host)) reg.register(t);
+    const r = await reg.runTool("pane_act", { pane_id: "p1", kind: "click", ref: "e1" }, ctx());
+    assert.equal(r.details.isError, true, text(r));
+    assert.ok(text(r).includes(REFUSAL), text(r));
+    assert.equal(actCalls(core).length, 0);
+  } finally {
+    await core.close();
+  }
+});
+
+test("R205-D: the mission's own session (and its segments) acts, reads and runs ops in its tab", async () => {
+  const core = await claimCore();
+  try {
+    const host = new CorePaneHost(paneCoreFrom(core.client), { claims: true });
+    for (const sessionId of ["mission:m1", "mission:m1:2"]) {
+      await host.act("p1", "coder", { kind: "click", ref: "e1" }, { sessionId });
+      await host.snapshot("p1", "coder", { sessionId });
+      await host.appOps.call(opCall(sessionId));
+    }
+    assert.equal(sentOf(core, "pane.act").length, 4);
+    assert.equal(sentOf(core, "pane.snapshot").length, 2);
+  } finally {
+    await core.close();
+  }
+});
+
+test("R205-D: a free tab, a chat session's tab, a screenshot and a call without a session id are not refused", async () => {
+  for (const row of [PANE, { ...PANE, session: { kind: "chat", id: "coder#s-9", label: "chat with coder" } }]) {
+    const core = await claimCore(row);
+    try {
+      const host = new CorePaneHost(paneCoreFrom(core.client), { claims: true });
+      await host.act("p1", "coder", { kind: "click", ref: "e1" }, { sessionId: "agent-chat-1" });
+      await host.snapshot("p1", "coder", { sessionId: "agent-chat-1" });
+      assert.equal(sentOf(core, "pane.act").length, 1);
+      assert.equal(sentOf(core, "pane.snapshot").length, 1);
+    } finally {
+      await core.close();
+    }
+  }
+  const core = await claimCore();
+  try {
+    const host = new CorePaneHost(paneCoreFrom(core.client), { claims: true });
+    await host.act("p1", "coder", { kind: "screenshot" }, { sessionId: "agent-chat-1" });
+    await host.act("p1", "coder", { kind: "click", ref: "e1" });
+    await host.snapshot("p1", "coder");
+    await host.appOps.call(opCall());
+    assert.equal(sentOf(core, "pane.act").length, 3);
+    assert.equal(sentOf(core, "pane.snapshot").length, 1);
+  } finally {
+    await core.close();
+  }
+});
+
+test("R205-D: a failing pane.list passes the call through", async () => {
+  const core = await fakeCore((method) => {
+    if (method === "pane.list") return { error: { code: "E_INTERNAL", message: "list broke", retryable: false } };
+    if (method === "pane.snapshot") return { result: { text: "[e1] button Go", url: "https://app.test/" } };
+    return { result: { ok: true, step: 1, kind: "click", summary: "clicked e1" } };
+  });
+  try {
+    const host = new CorePaneHost(paneCoreFrom(core.client), { claims: true });
+    await host.act("p1", "coder", { kind: "click", ref: "e1" }, { sessionId: "agent-chat-1" });
+    await host.snapshot("p1", "coder", { sessionId: "agent-chat-1" });
+    assert.equal(sentOf(core, "pane.act").length, 1);
+    assert.equal(sentOf(core, "pane.snapshot").length, 1);
+  } finally {
+    await core.close();
+  }
+});
+
+test("R205-D: without the claims option the host makes no extra core call", async () => {
+  const core = await claimCore();
+  try {
+    const host = new CorePaneHost(paneCoreFrom(core.client));
+    await host.act("p1", "coder", { kind: "click", ref: "e1" }, { sessionId: "agent-chat-1" });
+    await host.snapshot("p1", "coder", { sessionId: "agent-chat-1" });
+    await host.appOps.call(opCall("agent-chat-1"));
+    assert.deepEqual(core.calls.map((x) => x.method), ["pane.act", "pane.snapshot", "pane.act"]);
+  } finally {
+    await core.close();
   }
 });
