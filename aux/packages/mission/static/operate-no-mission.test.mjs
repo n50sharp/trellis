@@ -282,7 +282,7 @@ test("R138: the picker offers 'No mission'; picking it keeps the canvas listing 
   const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: storage, location: { search: "", hash: "" }, statePollMs: 0 });
   await op.ready;
   const picker = doc.getElementById("mission-picker");
-  assert.deepEqual(picker.children.map((o) => [o.value, o.textContent]), [["", "No mission"], ["m-1", picker.children[1].textContent]]);
+  assert.deepEqual(picker.children.map((o) => [o.value, o.textContent]), [["", "No mission"], ["m-1", picker.children[1].textContent], ["__archived__", "Show done and archived missions"], ["__new__", "+ New mission"]]);
 
   picker.value = "";
   picker.dispatch("change");

@@ -657,16 +657,7 @@ select:focus-visible {
 
 /* header: the 64px row never wraps, so the secondary controls give way first */
 @media (max-width: 1100px) {
-  .topbar .picker-label,
-  .topbar .show-archived-toggle,
-  #refresh-missions-btn {
-    display: none;
-  }
-}
-
-@media (max-width: 1000px) {
-  .topbar .owner-badge,
-  #new-mission-btn {
+  .topbar .picker-label {
     display: none;
   }
 }
@@ -843,6 +834,7 @@ select:focus-visible {
   font: inherit;
   font-size: 13px;
   cursor: pointer;
+  gap: 8px;
 }
 
 .menu-item:hover {
@@ -855,18 +847,9 @@ select:focus-visible {
   cursor: not-allowed;
 }
 
+/* R198-B1: Plan & alerts is a Settings row at every width (the header button is gone) */
 .menu-drawer-item {
-  display: none;
-}
-
-.show-archived-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--muted);
-  cursor: pointer;
-  white-space: nowrap;
+  display: flex;
 }
 
 .menu-item-danger {
@@ -1303,4 +1286,180 @@ select:focus-visible {
 
 .canvas-agent-note[hidden] {
   display: none;
+}
+
+/* ---- R198-B1 (v1.1.2, docs/ux/v112/r198-spec.md sections 1-3 card B, 6): the minimal Operation page ----
+   The left column holds one card, the canvas; the terminal sits at its foot until card D makes it a canvas source. */
+.operate-left {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.operate-left > #canvas-main {
+  grid-row: 1 / -1;
+}
+
+/* the chat's own hands, never shown: "show the plan" presses #drawer-toggle-btn (Plan & alerts is a Settings row) */
+#drawer-toggle-btn,
+.mode-slot[hidden] {
+  display: none !important;
+}
+
+/* long mission names are cut at ~280 px; the whole name is the tooltip (operate.mjs sets title) */
+.topbar #mission-picker {
+  flex: 0 1 280px;
+  min-width: 120px;
+  max-width: 280px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Settings: one icon button (aria-label + title in the HTML) */
+.topbar .icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.operate-menu .menu-owner {
+  display: block;
+  max-width: 260px;
+  padding: 8px 12px 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  border: 0;
+  background: none;
+}
+
+/* the canvas header: what to show (left), the contextual Start / Continue / New mission (right) */
+.canvas-bar {
+  justify-content: space-between;
+}
+
+.canvas-bar > .canvas-controls {
+  justify-content: flex-start;
+}
+
+.canvas-bar > .start-bar.canvas-start {
+  flex: 0 1 auto;
+  height: auto;
+  min-width: 0;
+  max-width: 60%;
+  padding: 0;
+  gap: 10px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  z-index: auto;
+}
+
+.canvas-bar > .start-bar.canvas-start .start-reason {
+  font-size: 12.5px;
+}
+
+.start-bar .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Open app, Watch/Learn and Memory are said in the chat; their buttons are hidden, their panels still drop from the
+   canvas header when the chat opens them (chat-cards.mjs createPageActions presses the hidden buttons) */
+.chat-tools {
+  display: contents;
+}
+
+.chat-tools .open-app-btn,
+.chat-tools .open-app-close,
+.chat-tools .learn-toggle,
+.chat-tools .memory-toggle {
+  display: none !important;
+}
+
+/* the no-mission state (r198-no-mission.png): mark, title, one line, one New mission */
+.canvas-no-mission {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  text-align: center;
+  color: var(--text-dim);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.canvas-no-mission[hidden] {
+  display: none;
+}
+
+.canvas-view:has(> .canvas-no-mission:not([hidden])) > .canvas-empty {
+  display: none;
+}
+
+.canvas-no-mission h2 {
+  margin: 0;
+  font-family: var(--font-serif, inherit);
+  font-size: 20px;
+  color: var(--text-hi);
+}
+
+.canvas-no-mission p {
+  margin: 0;
+  max-width: 380px;
+}
+
+.canvas-no-mission-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  background:
+    radial-gradient(circle, var(--accent) 0 4px, transparent 5px),
+    radial-gradient(circle, transparent 0 11px, var(--accent-soft) 12px),
+    var(--accent-soft);
+}
+
+/* the terminal at the canvas foot: a short strip, its own list scrolls */
+#canvas-main > .terminal-slot.canvas-foot {
+  flex: 0 0 auto;
+  max-height: 168px;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--line-divider);
+}
+
+@media (max-width: 600px) {
+  .topbar #mission-picker {
+    flex: 1 1 auto;
+    min-width: 72px;
+    max-width: 150px;
+  }
+  .canvas-bar > .start-bar.canvas-start {
+    max-width: 100%;
+  }
+}
+
+/* one focus ring for every control on the page: 2 px amber */
+.topbar :is(button, a, select):focus-visible,
+.canvas-bar :is(button, a, select):focus-visible,
+.operate-menu .menu-item:focus-visible,
+.canvas-no-mission .btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

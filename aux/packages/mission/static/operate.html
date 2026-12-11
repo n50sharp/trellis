@@ -21,6 +21,12 @@
   <body>
     <div id="flow-slot"></div>
 
+    <!-- R198-B1 (docs/ux/v112/r198-spec.md sections 1-3 card B, 6): the page keeps only what the chat cannot do for the owner.
+         Gone (said in the chat instead, docs/design/2026-12-11-r198-chat-words.md): the archived checkbox, the reload button, Restore, the
+         archive / clean up / delete / new mission menu items and their dialogs, the Missions link, the Stop mission strip,
+         card sizes, the Terminal card, the chat's Maximize. Kept for the chat's own hands (chat-cards.mjs createPageActions
+         presses them): #drawer-toggle-btn and #mode-slot (both never shown), and the Open app / Watch / Memory panels, whose
+         buttons are hidden (.chat-tools). -->
     <header class="topbar card">
       <div class="topbar-brand">
         <span class="brand-dot" aria-hidden="true"></span>
@@ -31,79 +37,61 @@
 
       <div class="topbar-right">
         <div class="topbar-controls">
-          <div id="mode-slot" class="mode-slot" hidden></div>
+          <!-- R198-B1: never shown (the stage bar carries the mode); mode.mjs mounts here so the chat can set a machine's own mode (O25) -->
+          <div id="mode-slot" class="mode-slot" hidden aria-hidden="true"></div>
           <label class="picker-label" for="mission-picker">Mission</label>
-          <select id="mission-picker" aria-label="Select mission">
+          <!-- R198-B1: open missions, then "Show done and archived missions" and "+ New mission" as list rows; long names are cut, the full name is the tooltip -->
+          <select id="mission-picker" aria-label="Select mission" title="Select mission">
             <option value="">No missions yet</option>
           </select>
           <!-- R78: the goal check (success goals, Complete, Override with a note); goal-check.mjs fills it, only while a judgement exists -->
           <div id="goal-check-slot" class="goal-check" hidden></div>
-          <label class="show-archived-toggle" for="show-archived-toggle">
-            <input id="show-archived-toggle" type="checkbox" />
-            <span>Show archived</span>
-          </label>
-          <button id="restore-mission-btn" type="button" class="btn btn-small" hidden>Restore</button>
-          <button id="refresh-missions-btn" type="button" class="btn btn-small ghost" title="Refresh missions">Refresh</button>
-          <a id="new-mission-btn" href="./mission-setup.html?new=1" class="btn btn-small btn-primary">New mission</a>
-          <button
-            id="drawer-toggle-btn"
-            type="button"
-            class="btn btn-small"
-            aria-expanded="false"
-            aria-controls="ops-drawer"
-          >
+          <!-- never shown: Plan & alerts is a Settings row; the chat's "show the plan" presses this one -->
+          <button id="drawer-toggle-btn" type="button" class="btn btn-small" aria-expanded="false" aria-controls="ops-drawer" tabindex="-1">
             Plan &amp; alerts
           </button>
-          <span id="owner-login" class="owner-badge" title="Tailnet owner">—</span>
         </div>
         <div id="menu-wrap" class="menu-wrap">
           <button
             id="menu-toggle-btn"
             type="button"
-            class="btn btn-small ghost"
+            class="btn btn-small ghost icon-btn"
+            aria-label="Settings"
+            title="Settings"
             aria-expanded="false"
             aria-haspopup="menu"
             aria-controls="operate-menu"
           >
-            ☰ Menu
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+            </svg>
           </button>
-          <div id="operate-menu" class="operate-menu card" role="menu" hidden>
+          <!-- R198-B1 Settings order: e-mail, Owner and AI, Plan & alerts, Team, Connect my browser, Restart agents, Restart Kheira, Start setup again -->
+          <div id="operate-menu" class="operate-menu card" role="menu" aria-label="Settings" hidden>
+            <span id="owner-login" class="owner-badge menu-owner" title="Signed in as">—</span>
+            <div class="menu-divider" role="separator"></div>
+            <a id="menu-settings-owner" class="menu-item" role="menuitem" href="./welcome.html">Owner and AI</a>
             <button id="menu-drawer-btn" type="button" class="menu-item menu-drawer-item" role="menuitem">
               <span>Plan &amp; alerts</span>
             </button>
-            <a id="menu-new-mission" class="menu-item" role="menuitem" href="./mission-setup.html?new=1">New mission</a>
-            <button id="menu-archive-mission-btn" type="button" class="menu-item" role="menuitem">Archive this mission</button>
-            <button id="menu-cleanup-missions-btn" type="button" class="menu-item" role="menuitem">Clean up old missions...</button>
-            <button id="menu-delete-mission-btn" type="button" class="menu-item menu-item-danger" role="menuitem">Delete this mission...</button>
-            <button id="menu-delete-archived-btn" type="button" class="menu-item menu-item-danger" role="menuitem">Delete all archived...</button>
-            <div class="menu-divider" role="separator"></div>
-            <div class="menu-group" role="group" aria-label="Settings">
-              <div class="menu-group-label">Settings</div>
-              <a id="menu-settings-owner" class="menu-item" role="menuitem" href="./welcome.html">Owner and AI</a>
-              <a id="menu-settings-missions" class="menu-item" role="menuitem" href="./mission-setup.html">Missions</a>
-              <a id="menu-settings-team" class="menu-item" role="menuitem" href="./team.html">Team</a>
-            </div>
-            <div class="menu-divider" role="separator"></div>
+            <a id="menu-settings-team" class="menu-item" role="menuitem" href="./team.html">Team</a>
             <button id="menu-connect-browser-btn" type="button" class="menu-item" role="menuitem">Connect my browser...</button>
             <div class="menu-divider" role="separator"></div>
-            <div class="menu-group" role="group" aria-label="Restart">
-              <div class="menu-group-label">Restart</div>
-              <button id="menu-restart-aux-btn" type="button" class="menu-item" role="menuitem">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                  <polyline points="21 3 21 9 15 9" />
-                </svg>
-                <span>Restart agents</span>
-              </button>
-              <button id="menu-restart-all-btn" type="button" class="menu-item menu-item-danger" role="menuitem">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                  <polyline points="21 3 21 9 15 9" />
-                </svg>
-                <span>Restart Kheira</span>
-              </button>
-            </div>
-            <div class="menu-divider" role="separator"></div>
+            <button id="menu-restart-aux-btn" type="button" class="menu-item" role="menuitem">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <polyline points="21 3 21 9 15 9" />
+              </svg>
+              <span>Restart agents</span>
+            </button>
+            <button id="menu-restart-all-btn" type="button" class="menu-item menu-item-danger" role="menuitem">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <polyline points="21 3 21 9 15 9" />
+              </svg>
+              <span>Restart Kheira</span>
+            </button>
             <button id="menu-reset-btn" type="button" class="menu-item menu-item-danger" role="menuitem">
               Start setup again (reset)...
             </button>
@@ -119,32 +107,32 @@
       </div>
     </div>
 
-    <!-- R70: the Start button for the selected mission, with its state in plain words next to it -->
-    <div id="start-bar" class="start-bar card" role="group" aria-label="Start the selected mission">
-      <button id="start-mission-btn" type="button" class="btn btn-primary" disabled>Start mission</button>
-      <span id="start-state" class="start-state state-draft" role="status" aria-live="polite">No mission</span>
-      <span id="start-reason" class="start-reason" aria-live="polite"></span>
-      <button id="continue-mission-btn" type="button" class="btn btn-primary" hidden>Continue</button>
-      <button id="stop-mission-btn" type="button" class="btn" hidden>Stop mission</button>
-    </div>
-
     <p id="operate-feedback" class="feedback-line" aria-live="polite" hidden></p>
     <p id="ext-update-banner" class="ext-update-banner" role="status" aria-live="polite" hidden></p>
 
     <main id="operate-root" class="operate-shell">
       <div class="operate-left">
-        <div id="operate-minimized-strip" class="minimized-strip" role="toolbar" aria-label="Minimized panels" hidden></div>
-        <section id="canvas-main" class="card panel canvas-panel" aria-label="Main Canvas">
+        <section id="canvas-main" class="card panel canvas-panel" aria-label="Canvas">
           <div class="panel-header canvas-bar">
-            <h2>Main Canvas</h2>
             <div class="canvas-controls">
-              <select id="pane-picker-main" aria-label="Main Canvas pane">
+              <select id="pane-picker-main" aria-label="Canvas: what to show" title="Canvas: what to show">
                 <option value="">No pane</option>
               </select>
-              <span id="learn-slot-main" class="learn-slot" hidden></span>
-              <span id="memory-slot-main" class="memory-slot" hidden></span>
-              <span id="open-app-slot-main" class="open-app-slot"></span>
-              <span id="card-size-slot-main" class="card-size-actions"></span>
+              <!-- R198-B1: Open app, Watch/Learn and Memory are said in the chat ("open notepad on effibit01", "start learning",
+                   "search memory for X"); their buttons are hidden, their panels open here when the chat asks (chat-cards.mjs) -->
+              <span id="chat-tools-main" class="chat-tools">
+                <span id="learn-slot-main" class="learn-slot" hidden></span>
+                <span id="memory-slot-main" class="memory-slot" hidden></span>
+                <span id="open-app-slot-main" class="open-app-slot"></span>
+              </span>
+            </div>
+            <!-- R70 / R198-B1: Start or Continue only when the mission can; a failed or finished mission offers a plain New mission -->
+            <div id="start-bar" class="start-bar canvas-start" role="group" aria-label="Start the selected mission">
+              <span id="start-state" class="start-state state-draft sr-only" role="status" aria-live="polite">No mission</span>
+              <span id="start-reason" class="start-reason" aria-live="polite"></span>
+              <button id="start-mission-btn" type="button" class="btn btn-small btn-primary" disabled hidden>Start mission</button>
+              <button id="continue-mission-btn" type="button" class="btn btn-small btn-primary" hidden>Continue</button>
+              <a id="canvas-new-mission-btn" class="btn btn-small" href="./mission-setup.html?new=1" hidden>New mission</a>
             </div>
           </div>
           <div id="stale-panes-main" class="stale-panes" hidden></div>
@@ -153,18 +141,21 @@
           <!-- R180 part A: said when the canvas shows the owner's pick, not the pane the agent works in -->
           <p id="canvas-agent-note-main" class="canvas-agent-note" role="status" aria-live="polite" hidden></p>
           <div id="canvas-view-main" class="canvas-view">
-            <iframe id="canvas-frame-main" title="Main Canvas" hidden></iframe>
+            <iframe id="canvas-frame-main" title="Canvas" hidden></iframe>
             <img id="canvas-shot-main" class="canvas-shot" alt="What the machine's agent sees (live, view only)" hidden>
             <div id="canvas-shot-note-main" class="canvas-shot-note" role="status" hidden></div>
             <div id="canvas-empty-main" class="canvas-empty">No pane is open for this mission yet</div>
+            <!-- R198-B1 no-mission state (docs/ux/v112/r198-no-mission.png) -->
+            <div id="canvas-no-mission-main" class="canvas-no-mission" hidden>
+              <span class="canvas-no-mission-mark" aria-hidden="true"></span>
+              <h2>No mission yet</h2>
+              <p>Tell the chat what you want done, for example <em>&ldquo;new mission: watch the nightly backup&rdquo;</em>, or press the button.</p>
+              <a id="canvas-no-mission-new" class="btn btn-primary" href="./mission-setup.html?new=1">New mission</a>
+            </div>
           </div>
+          <!-- R198-B1: the terminal sits at the canvas foot (no card of its own) until card D makes it a canvas source -->
+          <div id="terminal-slot" class="terminal-slot canvas-foot"></div>
         </section>
-
-        <div class="operate-bottom">
-          <section id="terminal-panel" class="card panel terminal-panel" aria-label="Terminal">
-            <div id="terminal-slot" class="terminal-slot"></div>
-          </section>
-        </div>
       </div>
 
       <aside id="assist-panel" class="card panel assist-panel" aria-label="Agent Chat">
@@ -188,60 +179,12 @@
       <div id="ops-tabs" class="ops-tabs"></div>
     </aside>
 
-    <div id="archive-dialog-backdrop" class="dialog-backdrop" hidden>
-      <section
-        id="archive-dialog"
-        class="card confirm-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="archive-dialog-title"
-        aria-describedby="archive-dialog-message"
-      >
-        <h2 id="archive-dialog-title">Archive mission</h2>
-        <p id="archive-dialog-message">Archive this mission?</p>
-        <p id="archive-dialog-error" class="feedback-line" aria-live="polite" hidden></p>
-        <div class="dialog-actions">
-          <button id="archive-cancel-btn" type="button" class="btn btn-small">Cancel</button>
-          <button id="archive-confirm-btn" type="button" class="btn btn-small btn-danger">Archive</button>
-        </div>
       </section>
     </div>
 
-    <div id="cleanup-dialog-backdrop" class="dialog-backdrop" hidden>
-      <section
-        id="cleanup-dialog"
-        class="card confirm-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="cleanup-dialog-title"
-        aria-describedby="cleanup-dialog-message"
-      >
-        <h2 id="cleanup-dialog-title">Clean up old missions</h2>
-        <p id="cleanup-dialog-message">Archive old missions?</p>
-        <p id="cleanup-dialog-error" class="feedback-line" aria-live="polite" hidden></p>
-        <div class="dialog-actions">
-          <button id="cleanup-cancel-btn" type="button" class="btn btn-small">Cancel</button>
-          <button id="cleanup-confirm-btn" type="button" class="btn btn-small btn-danger">Archive</button>
-        </div>
       </section>
     </div>
 
-    <div id="delete-dialog-backdrop" class="dialog-backdrop" hidden>
-      <section
-        id="delete-dialog"
-        class="card confirm-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="delete-dialog-title"
-        aria-describedby="delete-dialog-message"
-      >
-        <h2 id="delete-dialog-title">Delete mission</h2>
-        <p id="delete-dialog-message">Delete this mission for good?</p>
-        <p id="delete-dialog-error" class="feedback-line" aria-live="polite" hidden></p>
-        <div class="dialog-actions">
-          <button id="delete-cancel-btn" type="button" class="btn btn-small">Cancel</button>
-          <button id="delete-confirm-btn" type="button" class="btn btn-small btn-danger">Delete</button>
-        </div>
       </section>
     </div>
 
@@ -330,21 +273,6 @@
       </section>
     </div>
 
-    <div id="stop-mission-dialog-backdrop" class="dialog-backdrop" hidden>
-      <section
-        id="stop-mission-dialog"
-        class="card confirm-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="stop-mission-dialog-title"
-        aria-describedby="stop-mission-dialog-message"
-      >
-        <h2 id="stop-mission-dialog-title">Stop mission</h2>
-        <p id="stop-mission-dialog-message">Stop this mission? Its steps end and you get its report. Your own tabs and apps stay open.</p>
-        <div class="dialog-actions">
-          <button id="stop-mission-cancel-btn" type="button" class="btn btn-small">Cancel</button>
-          <button id="stop-mission-confirm-btn" type="button" class="btn btn-small btn-danger">Stop mission</button>
-        </div>
       </section>
     </div>
 

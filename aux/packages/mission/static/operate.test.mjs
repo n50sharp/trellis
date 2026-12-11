@@ -10,7 +10,6 @@ import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { EMPTY_PANE_TEXT, embedCanvasHref, isStaleMissionPane, missionStateWord, mountOperate, startAvailability } from "./operate.mjs";
 import { shotProblem } from "./canvas-view.mjs";
 import "./loading.test.mjs";
-import "./card-size.test.mjs";
 
 function makeMemoryStorage() {
   const map = new Map();
@@ -267,8 +266,6 @@ test("operate.html and operate.mjs follow ember.css, textContent-only, mockup gr
   for (const id of [
     "#flow-slot",
     "#mission-picker",
-    "#refresh-missions-btn",
-    "#new-mission-btn",
     "#mission-state",
     "#stage-bar",
     "#mode-slot",
@@ -285,13 +282,15 @@ test("operate.html and operate.mjs follow ember.css, textContent-only, mockup gr
   ]) {
     assert.ok(html.includes(`id="${id.slice(1)}"`), `missing ${id}`);
   }
-  assert.ok(html.includes('href="./mission-setup.html"'), "New mission must link to mission-setup.html");
+  assert.ok(html.includes('href="./mission-setup.html?new=1"'), "New mission (canvas button) must link to mission-setup.html?new=1");
+  for (const gone of ["refresh-missions-btn", "new-mission-btn"]) assert.ok(!html.includes(`id="${gone}"`), `R198: #${gone} is said in the chat now`);
   assert.ok(html.includes("Plan &amp; alerts"), "drawer button label");
   assert.ok(!/approvals/i.test(html), "R113b: the Operation page html has no approvals tab, badge or label (approvals are in Agent Chat)");
 
   // Grid order: Main Canvas, Terminal, Canvas 2 in left column; Agent Chat right; Plan & tabs in drawer
   const mainIdx = html.indexOf('id="canvas-main"');
-  const termIdx = html.indexOf('id="terminal-panel"');
+  const termIdx = html.indexOf('id="terminal-slot"');
+  assert.ok(!html.includes('id="terminal-panel"'), "R198-B1: the terminal is no card of its own, it sits at the foot of the canvas");
   assert.ok(!html.includes('id="canvas-second"'), "R180 item 6: one canvas only");
   const chatIdx = html.indexOf('id="assist-panel"');
   const drawerIdx = html.indexOf('id="ops-drawer"');
@@ -299,13 +298,13 @@ test("operate.html and operate.mjs follow ember.css, textContent-only, mockup gr
   const tabsIdx = html.indexOf('id="ops-tabs"');
   assert.ok(
     mainIdx >= 0 && termIdx > mainIdx && chatIdx > termIdx,
-    "grid must place the one Canvas top-left, Terminal below, Agent Chat right",
+    "grid must place the one Canvas top-left (the terminal slot at its foot), Agent Chat right",
   );
   assert.ok(
     drawerIdx > chatIdx && kanbanIdx > drawerIdx && tabsIdx > kanbanIdx,
     "Mission Plan and ops tabs must live inside the side drawer outside the main grid",
   );
-  assert.match(css, /grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /\.operate-left\s*\{\s*grid-template-rows:\s*minmax\(0,\s*1fr\);?\s*\}/, "R198-B1: one row in the left column");
   assert.match(css, /overflow-wrap:\s*anywhere/);
 });
 
@@ -716,11 +715,12 @@ test("alerts drawer tab reads bare array from /chat and terminal slot remounts o
 test("operate.html header menu entries, targets, and reset dialog copy match contract", () => {
   const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
   const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
-  assert.match(html, /id="new-mission-btn"[^>]*href="\.\/mission-setup\.html\?new=1"/);
-  assert.match(html, /id="menu-toggle-btn"[^>]*class="btn btn-small ghost"[^>]*>[\s\S]*☰ Menu[\s\S]*<\/button>/);
-  assert.match(html, /id="menu-new-mission"[^>]*href="\.\/mission-setup\.html\?new=1"[^>]*>New mission<\/a>/);
+  // R198-B1: New mission, Missions, Archive, Clean up and Delete are said in the chat; the list's "+ New mission" row and the canvas button open the setup page
+  assert.match(html, /id="canvas-new-mission-btn"[^>]*href="\.\/mission-setup\.html\?new=1"/);
+  for (const gone of ["new-mission-btn", "menu-new-mission", "menu-settings-missions"]) assert.ok(!html.includes(`id="${gone}"`), `#${gone} is gone (R198)`);
+  assert.match(html, /id="menu-toggle-btn"[^>]*class="btn btn-small ghost icon-btn"[^>]*aria-label="Settings"/);
+  assert.ok(!html.includes("☰ Menu"), "the Menu is a Settings icon now");
   assert.match(html, /id="menu-settings-owner"[^>]*href="\.\/welcome\.html"[^>]*>Owner and AI<\/a>/);
-  assert.match(html, /id="menu-settings-missions"[^>]*href="\.\/mission-setup\.html"[^>]*>Missions<\/a>/);
   assert.match(html, /id="menu-settings-team"[^>]*href="\.\/team\.html"[^>]*>Team<\/a>/);
   assert.match(html, /id="menu-reset-btn"[^>]*>[\s\S]*Start setup again \(reset\)\.\.\.[\s\S]*<\/button>/);
   assert.match(
@@ -1213,13 +1213,21 @@ test("operate.css sizes Agent Chat column at fixed var(--chat-w, 420px) (R192) a
   assert.match(canvasCss, /body\.embed\s+\.canvas-stage\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9/s);
 });
 
-test("Archive this mission, Show archived + Restore, and Clean up old missions... work through Menu and picker", async () => {
+// R198-B1: the dialog handles the page used to return; archive / restore / clean up / delete are said in the chat now
+const R198_DIALOG_HANDLES = ["setArchiveDialogOpen", "submitArchive", "setCleanupDialogOpen", "submitCleanup", "restoreSelectedMission", "setDeleteDialogOpen", "submitDelete"];
+
+test("Archive, Show archived, Restore and Clean up are said in the chat (R198); the picker keeps the open missions and one list row reads the archived ones", async () => {
   const doc = makeOperateDom();
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  for (const id of ["menu-archive-mission-btn", "menu-cleanup-missions-btn", "show-archived-toggle", "restore-mission-btn", "archive-dialog-backdrop", "cleanup-dialog-backdrop"]) {
+    assert.doesNotMatch(html, new RegExp(`id="${id}"`), `#${id} is gone`);
+  }
   const store = [
     { mission_id: "m-1", objective: "First draft", state: "draft", created_at: "2026-11-25T10:00:00Z" },
     { mission_id: "m-2", objective: "Older done", state: "done", created_at: "2026-11-26T10:00:00Z" },
     { mission_id: "m-3", objective: "Newest blocked", state: "blocked", created_at: "2026-11-27T10:00:00Z" },
     { mission_id: "m-4", objective: "Active run", state: "running", created_at: "2026-11-27T09:00:00Z" },
+    { mission_id: "m-5", objective: "Put away", state: "draft", archived: true, created_at: "2026-11-20T09:00:00Z" },
   ];
   const { fetch, calls } = makeFakeFetch({
     "GET /mission/api/missions": () => ({
@@ -1230,25 +1238,6 @@ test("Archive this mission, Show archived + Restore, and Clean up old missions..
       status: 200,
       body: { login: "cheng", missions: store },
     }),
-    "POST /mission/api/missions/m-1/archive": () => {
-      store[0].archived = true;
-      return { status: 200, body: { mission: store[0] } };
-    },
-    "POST /mission/api/missions/m-1/unarchive": () => {
-      delete store[0].archived;
-      return { status: 200, body: { mission: store[0] } };
-    },
-    "POST /mission/api/missions/cleanup": (body) => {
-      const keep = new Set(body?.keep ?? []);
-      let count = 0;
-      for (const m of store) {
-        if (!m.archived && m.state !== "running" && !keep.has(m.mission_id)) {
-          m.archived = true;
-          count++;
-        }
-      }
-      return { status: 200, body: { archived: count, count, mission_ids: [] } };
-    },
     "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
     "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
   });
@@ -1261,50 +1250,23 @@ test("Archive this mission, Show archived + Restore, and Clean up old missions..
   });
   await op.ready;
   assert.equal(op.state().selectedId, "m-1");
+  for (const fn of R198_DIALOG_HANDLES) assert.equal(op[fn], undefined, `${fn} is gone from the page`);
 
-  // Menu -> Archive this mission -> confirm -> selects newest remaining mission (m-3) and hides m-1 from picker
-  doc.getElementById("menu-toggle-btn").click();
-  doc.getElementById("menu-archive-mission-btn").click();
-  assert.equal(doc.getElementById("archive-dialog-backdrop").hidden, false);
-  assert.match(doc.getElementById("archive-dialog-message").textContent, /First draft/);
-  doc.getElementById("archive-confirm-btn").click();
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(doc.getElementById("archive-dialog-backdrop").hidden, true);
-  assert.equal(op.state().selectedId, "m-3", "selects newest remaining mission after archiving selected");
-  assert.equal(
-    doc.getElementById("mission-picker").children.some((o) => o.value === "m-1"),
-    false,
-    "archived mission hidden from picker",
-  );
+  // open missions only (not done, not archived), then the two list rows
+  const picker = doc.getElementById("mission-picker");
+  assert.deepEqual(picker.children.map((o) => o.value), ["", "m-1", "m-3", "m-4", "__archived__", "__new__"]);
+  assert.equal(picker.children[1].textContent, "First draft · Draft");
 
-  // Menu -> Clean up old missions... -> shows count (1: m-2; m-3 is selected and m-4 is running) -> confirm
-  doc.getElementById("menu-toggle-btn").click();
-  doc.getElementById("menu-cleanup-missions-btn").click();
-  assert.equal(doc.getElementById("cleanup-dialog-backdrop").hidden, false);
-  assert.match(doc.getElementById("cleanup-dialog-message").textContent, /Archive 1 old mission/);
-  doc.getElementById("cleanup-confirm-btn").click();
+  // "Show done and archived missions" reads the archived ones again; the shown mission stays
+  picker.value = "__archived__";
+  picker.dispatch("change");
   await new Promise((r) => setTimeout(r, 20));
-  assert.ok(
-    calls.some((c) => c.method === "POST" && c.url === "/mission/api/missions/cleanup" && c.body?.keep?.includes("m-3")),
-  );
-  assert.deepEqual(
-    doc.getElementById("mission-picker").children.map((o) => o.value),
-    ["", "m-3", "m-4"], // R138: "No mission" first
-  );
-
-  // Show archived toggle -> lists archived missions; selecting m-1 shows Restore button -> Restore unarchives it
-  const toggle = doc.getElementById("show-archived-toggle");
-  toggle.checked = true;
-  toggle.dispatch("change");
-  await new Promise((r) => setTimeout(r, 20));
-  assert.ok(doc.getElementById("mission-picker").children.some((o) => o.value === "m-1" && o.textContent.includes("(archived)")));
-
-  await op.selectMission("m-1");
-  assert.equal(doc.getElementById("restore-mission-btn").hidden, false);
-  doc.getElementById("restore-mission-btn").click();
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(doc.getElementById("restore-mission-btn").hidden, true);
-  assert.equal(store[0].archived, undefined);
+  assert.ok(calls.some((c) => c.url === "/mission/api/missions?include_archived=1"));
+  const values = picker.children.map((o) => o.value);
+  assert.deepEqual([...values].sort(), ["", "__archived__", "__new__", "m-1", "m-2", "m-3", "m-4", "m-5"]);
+  assert.ok(picker.children.some((o) => o.value === "m-5" && o.textContent.endsWith(" · archived")));
+  assert.equal(op.state().selectedId, "m-1");
+  assert.equal(calls.some((c) => c.method === "POST" && /archive|cleanup/.test(c.url)), false, "the page never archives, restores or cleans up");
   op.close();
 });
 
@@ -1329,7 +1291,7 @@ test("R39: all Trellis, minion, canvas, and extension buttons share one rounded-
   assert.doesNotMatch(stageCss, /\.stage-bar-btn\s*\{[^}]*border-radius:\s*99px/s);
 });
 
-test("R41: operate shows loading indicator on refresh button and page progress bar during slow refresh", async () => {
+test("R41: operate shows the page progress bar during a slow refresh (no refresh button any more, R198)", async () => {
   const doc = makeOperateDom();
   let releaseFetch = null;
   let heldMissions = false;
@@ -1358,16 +1320,12 @@ test("R41: operate shows loading indicator on refresh button and page progress b
     location: { search: "", hash: "" },
   });
 
-  const refreshBtn = doc.getElementById("refresh-missions-btn");
   const progressBar = doc.body.querySelector(".trellis-progress-bar");
-  assert.equal(refreshBtn.disabled, true);
-  assert.equal(refreshBtn.classList.contains("is-loading"), true);
+  assert.doesNotMatch(readFileSync(new URL("./operate.html", import.meta.url), "utf8"), /id="refresh-missions-btn"/, "R198: Refresh is said in the chat, the button is gone");
   assert.equal(progressBar.hidden, false);
 
   releaseFetch?.();
   await op.ready;
-  assert.equal(refreshBtn.disabled, false);
-  assert.equal(refreshBtn.classList.contains("is-loading"), false);
   assert.equal(progressBar.hidden, true);
   op.close();
 });
@@ -1420,15 +1378,12 @@ test("R41: operate progress bar keeps working after mountDynamicSlots destroys a
 
   // Trigger a second refresh: stage-bar was destroyed & remounted during the first load,
   // and is destroyed & remounted again on this refresh; the shared progress bar must stay mounted and active.
-  const refreshBtn = doc.getElementById("refresh-missions-btn");
   const refreshPromise = op.refresh();
-  assert.equal(refreshBtn.disabled, true);
   assert.equal(doc.body.querySelector(".trellis-progress-bar"), firstBar);
   assert.equal(firstBar.hidden, false);
 
   releaseSecond?.();
   await refreshPromise;
-  assert.equal(refreshBtn.disabled, false);
   assert.equal(firstBar.hidden, true);
   op.close();
 });
@@ -1698,7 +1653,7 @@ test("R44: two screens follow one shared canvas state: slots, owner apps and app
   b.op.close();
 });
 
-test("R43: mountOperate wires maximize/minimize per screen without touching canvas-state or Agent Chat", async () => {
+test("R43/R198: mountOperate has no card-size maximize/minimize any more and never touches canvas-state or Agent Chat", async () => {
   const doc = makeOperateDom();
   const canvasStatePosts = [];
   const fetch = async (url, init = {}) => {
@@ -1716,38 +1671,35 @@ test("R43: mountOperate wires maximize/minimize per screen without touching canv
     return { ok: true, status: 200, json: async () => ({}) };
   };
 
-  let receivedHeaderActions = null;
+  let receivedSlot = null;
   const op = mountOperate(doc, {
     fetch,
     EventSource: null,
     sessionStorage: makeMemoryStorage(),
-    mountTerminal: (_slot, ctx) => {
-      receivedHeaderActions = ctx.headerActions;
+    mountTerminal: (slot) => {
+      receivedSlot = slot;
       return { close() {} };
     },
     mountAssist: () => ({ close() {} }),
   });
 
+  await op.ready;
   await new Promise((r) => setTimeout(r, 20));
 
-  assert.ok(receivedHeaderActions, "mountTerminal receives headerActions");
-  // D35: Agent Chat has a maximize button and no minimize
-  assert.equal(doc.getElementById("assist-panel").querySelectorAll(".card-size-maximize").length, 1);
-  assert.equal(doc.getElementById("assist-panel").querySelectorAll(".card-size-minimize").length, 0);
+  // R198-B1: the terminal is no card of its own, its slot sits at the foot of the canvas card
+  // (identity check with assert.ok: a strictEqual diff of two fake DOM nodes takes minutes to print)
+  assert.ok(receivedSlot !== null && receivedSlot === doc.getElementById("terminal-slot"), "mountTerminal gets #terminal-slot");
+  const pageHtml = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  assert.doesNotMatch(pageHtml, /id="terminal-panel"|id="operate-minimized-strip"/);
+  // R198: no card sizes anywhere (D35's Agent Chat Maximize is gone from the overlord page too)
+  assert.equal(doc.body.querySelectorAll(".card-size-maximize").length, 0);
+  assert.equal(doc.body.querySelectorAll(".card-size-minimize").length, 0);
+  assert.equal(op.cardSize(), null, "no card-size state");
+  assert.equal(op.assistMaximize, null, "the chat's Maximize is not mounted");
 
   const frameBefore = doc.getElementById("canvas-frame-main");
-  const maxMain = doc.getElementById("canvas-main").querySelector(".card-size-maximize");
-  maxMain.click();
-
-  assert.equal(op.cardSize().maximized, "main");
-  assert.equal(doc.getElementById("canvas-frame-main"), frameBefore);
-  assert.equal(doc.getElementById("terminal-panel").hidden, true);
+  assert.ok(frameBefore);
   assert.equal(canvasStatePosts.length, 0, "layout choice is per screen, not posted to canvas-state");
-
-  // Restore via strip chip
-  doc.getElementById("operate-minimized-strip").querySelector(".card-size-chip").click();
-  assert.equal(op.cardSize().maximized, null);
-  assert.equal(doc.getElementById("terminal-panel").hidden, false);
 
   op.close();
 });
@@ -1997,7 +1949,7 @@ test("R66/R192: grid areas - LEFT column 1 is the nested grid (1fr), RIGHT colum
   assert.match(css, /\.operate-left\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)[^}]*grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)[^}]*gap:\s*24px/s);
   assert.match(css, /#assist-panel\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1\s*\/\s*-1/s);
   assert.match(css, /\.operate-left\s*>\s*#canvas-main\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s);
-  assert.match(css, /\.operate-bottom\s*>\s*#terminal-panel\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s);
+  assert.match(css, /\.operate-left\s*\{\s*grid-template-rows:\s*minmax\(0,\s*1fr\);?\s*\}/, "R198-B1: the left column has one row");
   assert.doesNotMatch(css, /canvas-second/, "R180 item 6: no second canvas rules");
   // the shell's direct children are .operate-left and #assist-panel, nothing else can enter the right column
   const main = html.slice(html.indexOf('<main id="operate-root"'), html.indexOf("</main>"));
@@ -2006,7 +1958,10 @@ test("R66/R192: grid areas - LEFT column 1 is the nested grid (1fr), RIGHT colum
   assert.match(topLevel[0], /class="operate-left"/);
   assert.match(topLevel[1], /id="assist-panel"/);
   const left = main.slice(0, main.indexOf('<aside id="assist-panel"'));
-  for (const id of ["canvas-main", "terminal-panel", "operate-minimized-strip"]) assert.ok(left.includes(`id="${id}"`), `${id} sits inside the left area`);
+  assert.ok(left.includes('id="canvas-main"'), "canvas-main sits inside the left area");
+  for (const id of ["terminal-panel", "operate-minimized-strip"]) assert.ok(!left.includes(`id="${id}"`), `R198-B1: #${id} is gone`);
+  const canvasCard = left.slice(left.indexOf('id="canvas-main"'));
+  assert.ok(canvasCard.includes('id="terminal-slot"'), "R198-B1: the terminal slot is inside the canvas card, at its foot");
   // chat input stays at the rail's bottom: the slot grows, the context meter comes after it
   assert.ok(main.indexOf('id="assist-slot"') < main.indexOf('id="context-meter"'));
   // mobile: one column below ~900px, the chat becomes a normal panel
@@ -2036,7 +1991,8 @@ test("R67: no page-local .btn rules or glass - the shared ember classes carry bu
   assert.doesNotMatch(css, /(^|\n)\.btn(-primary|-small)?\s*\{/);
   assert.doesNotMatch(css, /backdrop-filter/);
   const html = readStatic("./operate.html");
-  assert.match(html, /id="new-mission-btn"[^>]*class="btn btn-small btn-primary"/);
+  assert.match(html, /id="start-mission-btn"[^>]*class="btn btn-small btn-primary"/);
+  assert.match(html, /id="canvas-new-mission-btn"[^>]*class="btn btn-small"/, "R198-B1: New mission is a plain button, never primary");
 });
 
 test("R67c: icon-only and ambiguous controls have a tooltip (title / aria-label)", () => {
@@ -2047,7 +2003,8 @@ test("R67c: icon-only and ambiguous controls have a tooltip (title / aria-label)
     const rest = html.slice(m.index + open.length, html.indexOf("</button>", m.index));
     if (rest.replace(/<svg[\s\S]*?<\/svg>/g, "").trim() === "") assert.match(open, /aria-label=|title=/, `icon-only button: ${open}`);
   }
-  assert.match(html, /id="refresh-missions-btn"[^>]*title="Refresh missions"/);
+  assert.doesNotMatch(html, /id="refresh-missions-btn"/, "R198: Refresh missions is said in the chat");
+  assert.match(html, /id="menu-toggle-btn"[^>]*aria-label="Settings"/, "the Settings icon is named");
   const sizeMod = readStatic("./card-size.mjs");
   assert.match(sizeMod, /setAttribute\("title", label\)/);
 });
@@ -2079,7 +2036,7 @@ test("R67c: faint small text reaches WCAG AA (>= 4.5:1) on the glass", () => {
     const css = readStatic(rel);
     assert.doesNotMatch(css, /color:\s*var\(--(faint|text-faint)\)/, `${rel} caption colour`);
   }
-  for (const sel of [".picker-label", ".canvas-empty", ".slot-placeholder", ".show-archived-toggle"]) {
+  for (const sel of [".picker-label", ".canvas-empty", ".slot-placeholder"]) {
     const css = readStatic("./operate.css");
     const m = css.match(new RegExp(`${sel.replace(".", "\\.")}[^{]*\\{[^}]*color:\\s*var\\(--([\\w-]+)\\)`));
     assert.ok(m && ["text", "text-dim", "muted"].includes(m[1]), `${sel} uses an AA colour (${m?.[1]})`);
@@ -2114,7 +2071,8 @@ test("R70: operate.html has the Start bar (button, state, reason) and links star
   assert.match(html, /<link rel="stylesheet" href="\.\/start-bar\.css" \/>/);
   assert.match(html, /id="start-mission-btn"[^>]*>\s*Start mission\s*</);
   // the ids other scripts use stay
-  for (const id of ["mission-state", "stop-slot", "stage-bar", "mission-picker", "assist-panel", "menu-archive-mission-btn"]) assert.match(html, new RegExp(`id="${id}"`), id);
+  for (const id of ["mission-state", "stop-slot", "stage-bar", "mission-picker", "assist-panel", "canvas-new-mission-btn", "continue-mission-btn"]) assert.match(html, new RegExp(`id="${id}"`), id);
+  assert.doesNotMatch(html, /id="menu-archive-mission-btn"/, "R198: Archive is said in the chat");
 });
 
 test("R70: the state words are plain and Start says why it is disabled", () => {
@@ -2244,128 +2202,56 @@ test("R70: Start is disabled with a reason for sample data and for an archived m
   op.close();
 });
 
-// ---- R71 (v0.10.15): a real Delete ----
-test("R71: Menu -> Delete this mission... confirms, sends DELETE, and the mission leaves the picker for good", async () => {
+// ---- R71 (v0.10.15): a real Delete; R198-B1: now said in the chat ("delete <name>", "delete all archived", chat_actions tests) ----
+
+test("R71 is said in the chat (R198): no Delete this mission / Delete all archived menu items, no delete dialog, no handle to open one", async () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  for (const id of ["menu-delete-mission-btn", "menu-delete-archived-btn", "delete-dialog-backdrop", "delete-dialog-message", "delete-dialog-error", "delete-cancel-btn", "delete-confirm-btn"]) {
+    assert.doesNotMatch(html, new RegExp(`id="${id}"`), id);
+  }
+  assert.doesNotMatch(html, /Delete this mission|Delete all archived/);
   const doc = makeOperateDom();
   const store = [
     { mission_id: "m-1", text: "old", state: "draft", created_at: "2026-11-25T10:00:00Z" },
     { mission_id: "m-2", text: "newer", state: "done", created_at: "2026-11-26T10:00:00Z" },
     { mission_id: "m-3", text: "busy", state: "running", created_at: "2026-11-27T10:00:00Z" },
   ];
-  const { op, calls } = mountWith(doc, {
-    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: store } }),
-    "DELETE /mission/api/missions/m-1": () => {
-      store.splice(0, 1);
-      return { status: 200, body: { mission_id: "m-1" } };
-    },
-  });
+  const { op, calls } = mountWith(doc, { "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: store } }) });
   await op.ready;
-  assert.equal(op.state().selectedId, "m-1");
-  doc.getElementById("menu-toggle-btn").click();
-  assert.equal(doc.getElementById("menu-delete-mission-btn").disabled, false);
-  doc.getElementById("menu-delete-mission-btn").click();
-  assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, false);
-  assert.match(doc.getElementById("delete-dialog-message").textContent, /Delete "old" for good/);
-  assert.equal(calls.some((c) => c.method === "DELETE"), false, "nothing is deleted before the confirm");
-  doc.getElementById("delete-cancel-btn").click();
-  assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, true);
-  assert.equal(calls.some((c) => c.method === "DELETE"), false, "Cancel deletes nothing");
-  doc.getElementById("menu-toggle-btn").click();
-  doc.getElementById("menu-delete-mission-btn").click();
-  doc.getElementById("delete-confirm-btn").click();
-  await settle();
-  assert.ok(calls.some((c) => c.method === "DELETE" && c.url === "/mission/api/missions/m-1"));
-  assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, true);
-  assert.deepEqual(doc.getElementById("mission-picker").children.map((o) => o.value), ["", "m-2", "m-3"]); // R138: "No mission" first
-  assert.equal(op.state().selectedId, "m-3", "selects the newest remaining mission");
-  // a running mission cannot be deleted from the menu
-  assert.equal(doc.getElementById("menu-delete-mission-btn").disabled, true);
+  for (const fn of R198_DIALOG_HANDLES) assert.equal(op[fn], undefined, `${fn} is gone from the page`);
+  // the list still shows the open missions (done ones are behind "Show done and archived missions")
+  assert.deepEqual(doc.getElementById("mission-picker").children.map((o) => o.value), ["", "m-1", "m-3", "__archived__", "__new__"]);
+  assert.equal(calls.some((c) => c.method === "DELETE"), false, "the page never deletes anything");
   op.close();
 });
 
-test("R71: Menu -> Delete all archived... counts them, confirms, and posts delete-archived", async () => {
+test("R71 is said in the chat (R198): a mission leaves the picker when the server drops it (the chat's delete), no dialog needed", async () => {
   const doc = makeOperateDom();
   const store = [
-    { mission_id: "m-1", text: "live", state: "draft", created_at: "2026-11-25T10:00:00Z" },
-    { mission_id: "m-2", text: "a", state: "done", archived: true, created_at: "2026-11-26T10:00:00Z" },
-    { mission_id: "m-3", text: "b", state: "failed", archived: true, created_at: "2026-11-27T10:00:00Z" },
+    { mission_id: "m-1", text: "old", state: "draft", created_at: "2026-11-25T10:00:00Z" },
+    { mission_id: "m-3", text: "busy", state: "running", created_at: "2026-11-27T10:00:00Z" },
   ];
-  const { op, calls } = mountWith(doc, {
-    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: store.filter((m) => !m.archived) } }),
-    "GET /mission/api/missions?include_archived=1": () => ({ status: 200, body: { login: "cheng", missions: store } }),
-    "POST /mission/api/missions/delete-archived": () => {
-      const ids = store.filter((m) => m.archived).map((m) => m.mission_id);
-      for (const id of ids) store.splice(store.findIndex((m) => m.mission_id === id), 1);
-      return { status: 200, body: { deleted: ids.length, mission_ids: ids } };
-    },
-  });
+  const { op } = mountWith(doc, { "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: store } }) });
   await op.ready;
-  doc.getElementById("menu-toggle-btn").click();
-  doc.getElementById("menu-delete-archived-btn").click();
-  await settle();
-  assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, false);
-  assert.match(doc.getElementById("delete-dialog-message").textContent, /Delete 2 archived missions for good/);
-  assert.match(doc.getElementById("delete-confirm-btn").textContent, /Delete 2 missions/);
-  doc.getElementById("delete-confirm-btn").click();
-  await settle();
-  assert.ok(calls.some((c) => c.method === "POST" && c.url === "/mission/api/missions/delete-archived"));
-  assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, true);
-  assert.deepEqual(store.map((m) => m.mission_id), ["m-1"]);
-  // nothing archived left: the dialog says so and the confirm is off
-  doc.getElementById("menu-toggle-btn").click();
-  doc.getElementById("menu-delete-archived-btn").click();
-  await settle();
-  assert.match(doc.getElementById("delete-dialog-message").textContent, /no archived missions/);
-  assert.equal(doc.getElementById("delete-confirm-btn").disabled, true);
+  assert.equal(op.state().selectedId, "m-1");
+  store.splice(0, 1);
+  await op.refresh();
+  assert.deepEqual(doc.getElementById("mission-picker").children.map((o) => o.value), ["", "m-3", "__archived__", "__new__"]);
+  assert.equal(op.state().selectedId, "m-3", "falls to the newest remaining mission");
   op.close();
 });
 
-test("R71: a delete the server refuses shows the reason in the dialog and keeps the mission", async () => {
-  const doc = makeOperateDom();
-  const store = [{ mission_id: "m-1", text: "x", state: "draft", created_at: "2026-11-25T10:00:00Z" }];
-  const { op } = mountWith(doc, {
-    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: store } }),
-    "DELETE /mission/api/missions/m-1": () => ({ status: 409, body: { error: { code: "E_CONFLICT", message: "cannot delete a running mission: archive it first, which stops it" } } }),
-  });
-  await op.ready;
-  doc.getElementById("menu-delete-mission-btn").click();
-  doc.getElementById("delete-confirm-btn").click();
-  await settle();
-  assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, false);
-  assert.match(doc.getElementById("delete-dialog-error").textContent, /cannot delete a running mission/);
-  assert.deepEqual(doc.getElementById("mission-picker").children.map((o) => o.value), ["", "m-1"]); // R138: "No mission" first
-  op.close();
-});
-
-test("R71/R70: operate.html has the Delete menu items and confirm dialog", () => {
-  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
-  for (const id of ["menu-delete-mission-btn", "menu-delete-archived-btn", "delete-dialog-backdrop", "delete-dialog-message", "delete-dialog-error", "delete-cancel-btn", "delete-confirm-btn"]) {
-    assert.match(html, new RegExp(`id="${id}"`), id);
-  }
-  assert.match(html, /Delete this mission\.\.\./);
-  assert.match(html, /Delete all archived\.\.\./);
-});
-
-// ---- D35 (v0.10.15): Agent Chat maximize ----
-test("D35: the Agent Chat panel has one maximize button (no minimize) that toggles is-maximized on the panel and the shell", async () => {
+// ---- D35 (v0.10.15): Agent Chat maximize; R198-B1: the overlord page no longer mounts it ----
+test("D35 is gone (R198): the Agent Chat panel has no maximize button on the overlord page; the module still exports mountAssistMaximize", async () => {
   const doc = makeOperateDom();
   const { op } = mountWith(doc, { "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: [] } }) }, { mountAssist: () => ({ close() {} }) });
   await op.ready;
   const panel = doc.getElementById("assist-panel");
-  assert.equal(panel.querySelectorAll(".card-size-maximize").length, 1);
+  assert.equal(panel.querySelectorAll(".card-size-maximize").length, 0);
+  assert.equal(panel.querySelectorAll(".assist-maximize-btn").length, 0);
   assert.equal(panel.querySelectorAll(".card-size-minimize").length, 0);
-  const btn = panel.querySelector(".card-size-maximize");
-  assert.equal(btn.getAttribute("aria-label"), "Maximize Agent Chat");
-  assert.equal(btn.getAttribute("aria-pressed"), "false");
-  const shell = doc.getElementById("operate-root");
-  btn.click();
-  assert.equal(panel.classList.contains("is-maximized"), true);
-  assert.equal(shell.classList.contains("assist-maximized"), true);
-  assert.equal(btn.getAttribute("aria-label"), "Restore Agent Chat");
-  assert.equal(btn.getAttribute("aria-pressed"), "true");
-  btn.click();
-  assert.equal(panel.classList.contains("is-maximized"), false);
-  assert.equal(shell.classList.contains("assist-maximized"), false);
+  assert.equal(op.assistMaximize, null);
+  assert.equal(typeof (await import("./operate.mjs")).mountAssistMaximize, "function");
   op.close();
 });
 
@@ -2676,7 +2562,7 @@ test("R155: a step that waits for the owner's Retry / Skip / Stop shows its plai
   assert.equal(q.canStop, true);
 });
 
-test("R87: approval block hides Continue/Stop; cap block shows plain line, Continue posts /continue, Stop asks then posts /stop, buttons hide while posting", async () => {
+test("R87/R198: approval block hides Continue; cap block shows plain line, Continue posts /continue and hides while posting; Stop mission is gone (the header Stop or the chat's \"stop\")", async () => {
   const doc = makeOperateDom();
   const capLine = "Ran out of time on step 2 of 5 (Verify checkout) after 10 minutes";
   const missions = [
@@ -2684,7 +2570,6 @@ test("R87: approval block hides Continue/Stop; cap block shows plain line, Conti
     { mission_id: "m-cap", objective: "Cap mission", state: "blocked", block: { kind: "cap", text: capLine, task_id: "t1", node: "effibit01", step: 2, steps: 5 } },
   ];
   let resolveContinue;
-  let resolveStop;
   const calls = [];
   const { op } = mountWith(doc, {
     "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions, selected_id: "m-app" } }),
@@ -2693,20 +2578,16 @@ test("R87: approval block hides Continue/Stop; cap block shows plain line, Conti
       missions[1] = { ...missions[1], state: "running", block: undefined };
       return new Promise((r) => { resolveContinue = () => r({ status: 200, body: { task_id: "t2" } }); });
     },
-    "POST /mission/api/m-cap/stop": () => {
-      calls.push("stop");
-      missions[1] = { ...missions[1], state: "failed", block: undefined };
-      return new Promise((r) => { resolveStop = () => r({ status: 200, body: { state: "failed" } }); });
-    },
   });
   await op.ready;
 
   const continueBtn = doc.getElementById("continue-mission-btn");
-  const stopBtn = doc.getElementById("stop-mission-btn");
   const reasonEl = doc.getElementById("start-reason");
   assert.equal(reasonEl.textContent, "It is blocked and waiting for you. Approve or deny it in Agent Chat.");
   assert.equal(continueBtn.hidden, true);
-  assert.equal(stopBtn.hidden, true);
+  const pageHtml = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  assert.doesNotMatch(pageHtml, /id="stop-mission-btn"/, "R198: no Stop mission button");
+  assert.doesNotMatch(pageHtml, /id="stop-mission-dialog-backdrop"/, "R198: no Stop mission dialog");
 
   // Switch to cap-blocked mission
   const picker = doc.getElementById("mission-picker");
@@ -2716,44 +2597,20 @@ test("R87: approval block hides Continue/Stop; cap block shows plain line, Conti
 
   assert.equal(reasonEl.textContent, capLine);
   assert.equal(continueBtn.hidden, false);
-  assert.equal(stopBtn.hidden, false);
   assert.equal(continueBtn.getAttribute("title"), "Runs again on effibit01 from step 2 with a fresh time limit");
 
   // Click Continue -> buttons hide while post runs, then refresh updates state to Running
   continueBtn.click();
   assert.equal(continueBtn.hidden, true, "Continue hides while posting");
-  assert.equal(stopBtn.hidden, true, "Stop hides while posting");
   assert.equal(calls.includes("continue"), true);
   resolveContinue();
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(doc.getElementById("start-state").textContent, "Running");
 
-  // Reset m-cap to blocked and test Stop mission (asks once, Cancel does not post, Confirm hides buttons and posts /stop)
-  missions[1] = { mission_id: "m-cap", objective: "Cap mission", state: "blocked", block: { kind: "cap", text: capLine, task_id: "t1", node: "effibit01", step: 2, steps: 5 } };
-  await op.refresh("m-cap");
-  assert.equal(stopBtn.hidden, false);
-
-  stopBtn.click();
-  const backdrop = doc.getElementById("stop-mission-dialog-backdrop");
-  assert.equal(backdrop.hidden, false, "Stop asks once in dialog");
-  assert.match(doc.getElementById("stop-mission-dialog-message").textContent, /Stop this mission\? Its steps end and you get its report\. Your own tabs and apps stay open\./);
-  doc.getElementById("stop-mission-cancel-btn").click();
-  assert.equal(backdrop.hidden, true);
-  assert.equal(calls.includes("stop"), false, "Cancel does not post /stop");
-
-  stopBtn.click();
-  doc.getElementById("stop-mission-confirm-btn").click();
-  assert.equal(backdrop.hidden, true);
-  assert.equal(continueBtn.hidden, true, "Continue hides while /stop runs");
-  assert.equal(stopBtn.hidden, true, "Stop hides while /stop runs");
-  assert.equal(calls.includes("stop"), true);
-  resolveStop();
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(doc.getElementById("start-state").textContent, "Failed");
   op.close();
 });
 
-test("R87: failed /continue or /stop shows server's plain error message and restores buttons", async () => {
+test("R87: a failed /continue shows the server's plain error message and restores Continue", async () => {
   const doc = makeOperateDom();
   const capLine = "Ran out of time on step 2 of 5 (Verify checkout) after 10 minutes";
   const missions = [
@@ -2766,19 +2623,17 @@ test("R87: failed /continue or /stop shows server's plain error message and rest
   await op.ready;
 
   const continueBtn = doc.getElementById("continue-mission-btn");
-  const stopBtn = doc.getElementById("stop-mission-btn");
   continueBtn.click();
   await new Promise((r) => setTimeout(r, 20));
 
   assert.equal(continueBtn.hidden, false);
-  assert.equal(stopBtn.hidden, false);
   assert.equal(doc.getElementById("start-reason").textContent, "The machine effibit01 is offline right now.");
   assert.equal(doc.getElementById("start-reason").className.includes("is-error"), true);
   op.close();
 });
 
 const CHROME_PATH = "/opt/trellis/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell";
-test("R87 headless: start bar shows cap line and Continue/Stop with no overlap at 1440x900 and 390x844", { skip: !fs.existsSync(CHROME_PATH) }, async () => {
+test("R87 headless: start bar shows cap line and Continue (R198: no Stop mission) with no overlap at 1440x900 and 390x844", { skip: !fs.existsSync(CHROME_PATH) }, async () => {
   const staticDir = import.meta.dirname;
   const repoRoot = path.resolve(staticDir, "../../../..");
   const MIME = {
@@ -2925,10 +2780,8 @@ test("R87 headless: start bar shows cap line and Continue/Stop with no overlap a
               return { x: r.left, y: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
             };
             const items = [
-              ["start-state", document.getElementById("start-state")],
               ["start-reason", document.getElementById("start-reason")],
               ["continue-mission-btn", document.getElementById("continue-mission-btn")],
-              ["stop-mission-btn", document.getElementById("stop-mission-btn")],
             ].map(([name, el]) => ({ name, rect: rect(el) }));
             const visible = items.filter((i) => i.rect !== null);
             const overlaps = [];
@@ -2955,7 +2808,7 @@ test("R87 headless: start bar shows cap line and Continue/Stop with no overlap a
       assert.ok(layout, `page rendered at ${w}x${h}`);
       assert.equal(layout.reason, mission.block.text, `reason at ${w}x${h}`);
       assert.equal(layout.startBtnHidden, true, `start-mission-btn hidden at ${w}x${h}`);
-      assert.equal(layout.visibleCount, 4, `all 4 start-bar items visible at ${w}x${h}`);
+      assert.equal(layout.visibleCount, 2, `the cap line and Continue are visible at ${w}x${h} (R198: no Stop mission, the state word is screen-reader only)`);
       assert.deepEqual(layout.overlaps, [], `no overlaps at ${w}x${h}`);
       assert.deepEqual(layout.overflows, [], `no viewport overflow at ${w}x${h}`);
 
@@ -3124,4 +2977,360 @@ test("R113h: Start on a planned mission says the plan waits for the one OK in Ag
   assert.equal(calls.filter((c) => c.method === "POST" && c.url === "/mission/api/m-1/start").length, 1);
   assert.match(doc.getElementById("start-reason").textContent, /waiting for your OK in Agent Chat/);
   op.close();
+});
+
+// ---- R198-B1 (v1.1.2, docs/ux/v112/r198-spec.md sections 1-3 card B, 6): the Operation page stripped to minimal ----
+// The chat says what the removed buttons did (docs/design/2026-12-11-r198-chat-words.md); the mission list logic stays.
+const R198_GONE = [
+  "show-archived-toggle",
+  "refresh-missions-btn",
+  "restore-mission-btn",
+  "new-mission-btn",
+  "menu-new-mission",
+  "menu-archive-mission-btn",
+  "menu-cleanup-missions-btn",
+  "menu-delete-mission-btn",
+  "menu-delete-archived-btn",
+  "menu-settings-missions",
+  "stop-mission-btn",
+  "stop-mission-dialog-backdrop",
+  "archive-dialog-backdrop",
+  "cleanup-dialog-backdrop",
+  "delete-dialog-backdrop",
+  "card-size-slot-main",
+  "operate-minimized-strip",
+  "terminal-panel",
+];
+
+test("R198-B1: every removed control is gone from operate.html and operate.mjs; the chat's own hands stay, never shown", () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  const js = readFileSync(new URL("./operate.mjs", import.meta.url), "utf8");
+  const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
+  for (const id of R198_GONE) {
+    assert.doesNotMatch(html, new RegExp(`id="${id}"`), `operate.html still has #${id}`);
+    assert.ok(!js.includes(`"${id}"`), `operate.mjs still names #${id}`);
+  }
+  assert.doesNotMatch(js, /card-size\.mjs|mountCardSize/, "card-size slots and their import are gone");
+  assert.doesNotMatch(js, /renderModeControl/, "no second mode segment");
+  assert.doesNotMatch(js, /modeSlot\.hidden = false/, "the duplicate mode segment is never shown again");
+  assert.doesNotMatch(js, /(?<!function )mountAssistMaximize\(doc/, "the chat's Maximize button is not mounted on the overlord page (the export stays for the minion page's twin)");
+  assert.doesNotMatch(html, /☰ Menu|Show archived|>\s*Refresh\s*</);
+  // kept for chat-cards.mjs createPageActions (the chat presses them), never on screen
+  assert.match(html, /<div id="mode-slot"[^>]*\shidden[\s>]/, "#mode-slot stays hidden (O25 per-machine mode by chat words)");
+  assert.match(css, /#drawer-toggle-btn,[^{]*\{[^}]*display:\s*none !important/, "#drawer-toggle-btn is never shown");
+  // Open app, Watch/Learn and Memory: their slots sit in .chat-tools, whose buttons are hidden
+  const tools = html.slice(html.indexOf('id="chat-tools-main"'), html.indexOf('id="start-bar"'));
+  for (const id of ["learn-slot-main", "memory-slot-main", "open-app-slot-main"]) assert.ok(tools.includes(`id="${id}"`), `${id} inside .chat-tools`);
+  for (const cls of ["open-app-btn", "open-app-close", "learn-toggle", "memory-toggle"]) {
+    assert.match(css, new RegExp(`\\.chat-tools \\.${cls}`), `.chat-tools hides .${cls}`);
+  }
+  // the terminal is no card of its own: it sits at the canvas foot
+  const canvas = html.slice(html.indexOf('id="canvas-main"'), html.indexOf('id="assist-panel"'));
+  assert.ok(canvas.includes('id="terminal-slot"'), "terminal-slot inside the canvas card");
+  assert.doesNotMatch(canvas, /<h2>Main Canvas<\/h2>/);
+});
+
+test("R198-B1: the Settings menu holds the rest, in the owner's order, behind one icon button", () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  const menu = html.slice(html.indexOf('id="operate-menu"'), html.indexOf("</header>"));
+  const order = [
+    "owner-login",
+    "menu-settings-owner",
+    "menu-drawer-btn",
+    "menu-settings-team",
+    "menu-connect-browser-btn",
+    "menu-restart-aux-btn",
+    "menu-restart-all-btn",
+    "menu-reset-btn",
+  ];
+  const at = order.map((id) => menu.indexOf(`id="${id}"`));
+  order.forEach((id, i) => assert.ok(at[i] >= 0, `${id} is in Settings`));
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "Settings order: e-mail, Owner and AI, Plan & alerts, Team, Connect my browser, Restart agents, Restart Kheira, Start setup again");
+  const words = ["Owner and AI", "Plan &amp; alerts", "Team", "Connect my browser", "Restart agents", "Restart Kheira", "Start setup again"];
+  const wat = words.map((w) => menu.indexOf(w));
+  words.forEach((w, i) => assert.ok(wat[i] >= 0, `${w} in Settings`));
+  assert.deepEqual([...wat].sort((a, b) => a - b), wat);
+  assert.equal((menu.match(/class="menu-item[^"]*"/g) ?? []).length, 7, "seven rows under the e-mail, nothing else");
+  // the browser check found the Plan & alerts row hidden at desktop width (it was a phone-only row before)
+  const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css.replace(/@media[^{]*\{[\s\S]*?\n\}/g, ""), /\.menu-drawer-item\s*\{\s*display:\s*none/, "Plan & alerts row shown at every width");
+  assert.match(html, /id="menu-toggle-btn"[^>]*aria-label="Settings"[^>]*title="Settings"/s, "icon button has aria-label and title");
+  // the e-mail is no longer in the header row
+  const controls = html.slice(html.indexOf('class="topbar-controls"'), html.indexOf('id="menu-wrap"'));
+  assert.ok(!controls.includes('id="owner-login"'));
+});
+
+/** The page's elements the R198-B1 tests use on top of makeOperateDom (the new canvas header and no-mission state). */
+function makeB1Dom() {
+  const doc = makeOperateDom();
+  const newBtn = doc.createElement("a");
+  newBtn.id = "canvas-new-mission-btn";
+  newBtn.className = "btn btn-small";
+  newBtn.hidden = true;
+  doc.getElementById("start-bar").append(newBtn);
+  const noMission = doc.createElement("div");
+  noMission.id = "canvas-no-mission-main";
+  noMission.className = "canvas-no-mission";
+  noMission.hidden = true;
+  doc.getElementById("canvas-main").append(noMission);
+  return doc;
+}
+
+const B1_MISSIONS = [
+  { mission_id: "m-a", objective: "Watch the nightly backup on effibit01", state: "running", created_at: "2026-12-10T10:00:00Z" },
+  { mission_id: "m-b", objective: "Check the Changi dashboard", state: "planned", created_at: "2026-12-10T11:00:00Z" },
+  { mission_id: "m-c", objective: "Old finished mission", state: "done", created_at: "2026-12-09T11:00:00Z" },
+  { mission_id: "m-d", objective: "TEST Mission A", state: "failed", created_at: "2026-12-10T12:00:00Z" },
+];
+const B1_ARCHIVED = { mission_id: "m-e", objective: "Archived one", state: "done", archived: true, created_at: "2026-12-01T11:00:00Z" };
+
+test("R198-B1: the mission picker lists the open missions, then Show done and archived and + New mission as list rows", async () => {
+  const doc = makeB1Dom();
+  const navs = [];
+  const { op, calls } = mountWith(
+    doc,
+    {
+      "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: B1_MISSIONS } }),
+      "GET /mission/api/missions?include_archived=1": () => ({ status: 200, body: { login: "cheng", missions: [...B1_MISSIONS, B1_ARCHIVED] } }),
+    },
+    { navigate: (u) => navs.push(u) },
+  );
+  await op.ready;
+  const picker = doc.getElementById("mission-picker");
+  const rows = () => picker.children.map((o) => ({ value: o.value, text: o.textContent, title: o.getAttribute("title") ?? "" }));
+  assert.equal(op.state().selectedId, "m-a", "the first open mission is shown");
+  assert.deepEqual(rows().map((r) => r.value), ["", "m-a", "m-b", "m-d", "__archived__", "__new__"], "open = not done and not archived (the R193 set)");
+  assert.equal(rows()[0].text, "No mission");
+  assert.equal(rows()[1].text, "Watch the nightly backup on effibit01 · Running");
+  assert.equal(rows()[3].text, "TEST Mission A · Failed");
+  assert.equal(rows()[4].text, "Show done and archived missions");
+  assert.equal(rows()[5].text, "+ New mission");
+  for (const r of rows()) {
+    assert.doesNotMatch(r.text, /\[|m-[a-e]\b/, `no raw state brackets or ids: ${r.text}`);
+    assert.doesNotMatch(r.title, /m-[a-e]\b/, `the tooltip is the name, never the id: ${r.title}`);
+  }
+  assert.equal(rows()[1].title, "Watch the nightly backup on effibit01");
+  assert.match(picker.getAttribute("title"), /Watch the nightly backup on effibit01/, "the closed list's tooltip carries the whole name");
+
+  // "Show done and archived missions": read again with the archived ones, the shown mission stays
+  picker.value = "__archived__";
+  picker.dispatch("change");
+  await settle(40);
+  assert.ok(calls.some((c) => c.url === "/mission/api/missions?include_archived=1"), "archived missions are read");
+  assert.deepEqual(rows().map((r) => r.value), ["", "m-a", "m-b", "m-c", "m-d", "m-e", "__archived__", "__new__"]);
+  assert.equal(rows().find((r) => r.value === "m-e").text, "Archived one · Done · archived");
+  assert.equal(rows().find((r) => r.value === "__archived__").text, "Hide done and archived missions");
+  assert.equal(op.state().selectedId, "m-a");
+  assert.equal(picker.value, "m-a");
+
+  // "+ New mission" opens the setup page and leaves the shown mission alone
+  picker.value = "__new__";
+  picker.dispatch("change");
+  await settle();
+  assert.deepEqual(navs, ["./mission-setup.html?new=1"]);
+  assert.equal(op.state().selectedId, "m-a");
+  assert.equal(picker.value, "m-a");
+  op.close();
+});
+
+test("R198-B1: a failed mission shows a plain New mission, no primary Start, no retry and no raw id", async () => {
+  const doc = makeB1Dom();
+  const { op } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: [B1_MISSIONS[3]] } }),
+  });
+  await op.ready;
+  assert.equal(op.state().selectedId, "m-d");
+  const start = doc.getElementById("start-mission-btn");
+  const fresh = doc.getElementById("canvas-new-mission-btn");
+  assert.equal(start.hidden, true, "no Start on a failed mission");
+  assert.equal(doc.getElementById("continue-mission-btn").hidden, true, "no Continue (no retry)");
+  assert.equal(fresh.hidden, false, "a plain New mission instead");
+  assert.doesNotMatch(fresh.className, /btn-primary/);
+  const visiblePrimary = doc.getElementById("start-bar").children.filter((c) => !c.hidden && /btn-primary/.test(c.className ?? ""));
+  assert.deepEqual(visiblePrimary.map((c) => c.id), [], "no .btn-primary in the bar for a failed mission");
+  const reason = doc.getElementById("start-reason").textContent;
+  assert.match(reason, /new mission/i);
+  assert.doesNotMatch(reason, /retry|m-d/i);
+  op.close();
+});
+
+test("R198-B1: Start and Continue only when the mission can; nothing to press while it runs", async () => {
+  const doc = makeB1Dom();
+  const { op } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: B1_MISSIONS } }),
+  });
+  await op.ready;
+  const start = doc.getElementById("start-mission-btn");
+  const fresh = doc.getElementById("canvas-new-mission-btn");
+  assert.equal(op.state().selectedId, "m-a");
+  assert.equal(start.hidden, true, "running: no Start (Stop is the header's or the chat's)");
+  assert.equal(fresh.hidden, true);
+  await op.selectMission("m-b");
+  assert.equal(start.hidden, false, "planned: Start");
+  assert.equal(start.disabled, false);
+  assert.equal(fresh.hidden, true);
+  await op.selectMission("m-c");
+  assert.equal(start.hidden, true, "done: no Start");
+  assert.equal(fresh.hidden, false, "done: a plain New mission");
+  op.close();
+});
+
+test("R198-B1: with no mission the canvas shows the no-mission state and the list offers only + New mission", async () => {
+  const doc = makeB1Dom();
+  const { op } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: [] } }),
+  });
+  await op.ready;
+  assert.equal(op.state().selectedId, "");
+  assert.equal(doc.getElementById("canvas-no-mission-main").hidden, false, "No mission yet + New mission in the canvas");
+  assert.equal(doc.getElementById("start-mission-btn").hidden, true);
+  assert.equal(doc.getElementById("canvas-new-mission-btn").hidden, true, "one New mission only: the canvas's");
+  assert.equal(doc.getElementById("start-reason").textContent, "");
+  const picker = doc.getElementById("mission-picker");
+  assert.deepEqual(picker.children.map((o) => o.value), ["", "__archived__", "__new__"]);
+  op.close();
+
+  // a mission shown: the no-mission state goes
+  const doc2 = makeB1Dom();
+  const { op: op2 } = mountWith(doc2, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: [B1_MISSIONS[1]] } }),
+  });
+  await op2.ready;
+  assert.equal(doc2.getElementById("canvas-no-mission-main").hidden, true);
+  op2.close();
+});
+
+test("R198-B1: operate.html draws the no-mission state, the contextual canvas header and cuts long mission names at 280 px", () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
+  const none = html.slice(html.indexOf('id="canvas-no-mission-main"'), html.indexOf("</div>", html.indexOf('id="canvas-no-mission-new"')));
+  assert.match(none, /No mission yet/);
+  assert.match(none, /id="canvas-no-mission-new" class="btn btn-primary" href="\.\/mission-setup\.html\?new=1"/);
+  assert.match(html, /id="canvas-new-mission-btn" class="btn btn-small" href="\.\/mission-setup\.html\?new=1" hidden/, "a failed mission's New mission is plain");
+  assert.match(html, /id="start-mission-btn"[^>]*\shidden/, "Start shows only when the mission can start");
+  assert.match(css, /\.topbar #mission-picker\s*\{[^}]*max-width:\s*280px[^}]*text-overflow:\s*ellipsis/s);
+  assert.match(css, /outline:\s*2px solid var\(--accent\)/, "one 2 px amber focus ring");
+});
+
+test("R198-B1 headless 1440x900: the minimal page shows none of the removed controls and the header never wraps", { skip: !fs.existsSync("/opt/trellis/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell") }, async () => {
+  const CHROME = "/opt/trellis/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell";
+  const staticDir = import.meta.dirname;
+  const canvasStaticDir = path.resolve(staticDir, "../../canvas/static");
+  const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".mjs": "application/javascript; charset=utf-8", ".js": "application/javascript; charset=utf-8" };
+  const long = { mission_id: "m-long", objective: "TEST Mission A with a very long name that would push the header onto a second line at 1440", state: "failed", created_at: "2026-12-10T12:00:00Z" };
+  const server = http.createServer((req, res) => {
+    const urlPath = (req.url || "/").split("?")[0];
+    if (urlPath.startsWith("/mission/api/") || urlPath.startsWith("/api/") || urlPath.startsWith("/ops/")) {
+      res.setHeader("Content-Type", "application/json");
+      if (urlPath === "/mission/api/missions") return res.end(JSON.stringify({ login: "cheng@tailnet", missions: [long, B1_MISSIONS[0]] }));
+      if (urlPath === "/mission/api/missions/m-long") return res.end(JSON.stringify({ mission: long }));
+      if (urlPath.includes("/canvas-state")) return res.end(JSON.stringify({ rev: "r-1", slots: {}, owner_panes: [], agent_panes: [] }));
+      if (urlPath.includes("/flow")) return res.end(JSON.stringify({ role: "overlord", setup_complete: true, step: "operate", owner_login: "cheng@tailnet" }));
+      if (urlPath.includes("/events") || urlPath.includes("/stream")) {
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+        return res.write(": ok\n\n");
+      }
+      return res.end(JSON.stringify({}));
+    }
+    const rel = urlPath.replace(/^\/mission\//, "").replace(/^\/+/, "") || "operate.html";
+    const root = rel.startsWith("theme/") ? canvasStaticDir : staticDir;
+    const file = path.resolve(root, rel);
+    if (!file.startsWith(root) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+      res.writeHead(404);
+      return res.end("Not found");
+    }
+    res.setHeader("Content-Type", MIME[path.extname(file)] || "application/octet-stream");
+    res.end(fs.readFileSync(file));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const userDataDir = fs.mkdtempSync("/tmp/r198b1-chrome-");
+  const proc = spawn(CHROME, ["--headless", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${userDataDir}`, "about:blank"], { stdio: ["ignore", "pipe", "pipe"] });
+  try {
+    const wsUrl = await new Promise((resolve, reject) => {
+      let buf = "";
+      const onData = (chunk) => {
+        buf += chunk.toString();
+        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) resolve(m[1]);
+      };
+      proc.stderr.on("data", onData);
+      proc.stdout.on("data", onData);
+      proc.on("exit", (code) => reject(new Error(`chrome exited ${code}: ${buf}`)));
+    });
+    const targets = await (await fetch(wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*$/, "/json/list"))).json();
+    const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
+    let nextId = 0;
+    const pending = new Map();
+    await new Promise((resolve, reject) => {
+      ws.addEventListener("open", () => resolve());
+      ws.addEventListener("error", () => reject(new Error("ws error")));
+      ws.addEventListener("message", (ev) => {
+        const msg = JSON.parse(String(ev.data));
+        if (msg.id && pending.has(msg.id)) {
+          const p = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.error) p.reject(new Error(JSON.stringify(msg.error)));
+          else p.resolve(msg.result);
+        }
+      });
+    });
+    const send = (method, params = {}) => new Promise((resolve, reject) => {
+      const id = ++nextId;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+    await send("Page.enable");
+    await send("Runtime.enable");
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await send("Page.navigate", { url: `http://127.0.0.1:${port}/mission/operate.html?mission=m-long` });
+    const probe = () => send("Runtime.evaluate", {
+      returnByValue: true,
+      expression: `(() => {
+        const shown = (el) => { if (!el) return false; const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); return cs.display !== "none" && cs.visibility !== "hidden" && r.width > 0 && r.height > 0; };
+        const picker = document.getElementById("mission-picker");
+        const bar = document.querySelector(".topbar");
+        const fresh = document.getElementById("canvas-new-mission-btn");
+        return {
+          ready: picker.options.length > 1,
+          gone: ${JSON.stringify(R198_GONE)}.filter((id) => document.getElementById(id)),
+          hiddenHands: ["drawer-toggle-btn", "mode-slot"].filter((id) => shown(document.getElementById(id))),
+          toolButtons: [...document.querySelectorAll(".chat-tools .open-app-btn, .chat-tools .learn-toggle, .chat-tools .memory-toggle, .chat-tools .open-app-close")].filter(shown).length,
+          maximize: document.querySelectorAll(".assist-maximize-btn").length,
+          cardSizeButtons: document.querySelectorAll("#canvas-main .card-size-btn").length,
+          headerHeight: Math.round(bar.getBoundingClientRect().height),
+          pickerWidth: Math.round(picker.getBoundingClientRect().width),
+          pickerTitle: picker.title,
+          freshShown: shown(fresh),
+          primaryInBar: [...document.querySelectorAll("#start-bar .btn-primary")].filter(shown).length,
+        };
+      })()`,
+    });
+    let v = null;
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      v = (await probe()).result.value;
+      if (v?.ready && v.freshShown) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.deepEqual(v.gone, [], "no removed control on the page");
+    assert.deepEqual(v.hiddenHands, [], "the chat's hands are never on screen");
+    assert.equal(v.toolButtons, 0, "no Open app / Watch / Memory / Close app buttons");
+    assert.equal(v.maximize, 0, "no chat Maximize button");
+    assert.equal(v.cardSizeButtons, 0, "no card-size buttons");
+    assert.equal(v.headerHeight, 64, "the header stays one 64px row with a long mission name");
+    assert.ok(v.pickerWidth <= 281, `the mission name is cut at ~280 px (${v.pickerWidth})`);
+    assert.match(v.pickerTitle, /very long name that would push/, "the whole name is the tooltip");
+    assert.equal(v.freshShown, true, "failed mission: New mission in the canvas header");
+    assert.equal(v.primaryInBar, 0, "failed mission: no primary button in the canvas header");
+    ws.close();
+  } finally {
+    proc.kill();
+    server.close();
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch {
+      /* a leftover temp profile is harmless */
+    }
+  }
 });

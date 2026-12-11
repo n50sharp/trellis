@@ -1,11 +1,12 @@
 // Trellis Operation page (spec 015 scenario 4, design decisions 8 & 9; tasks.md T206 / T206b).
 // Layout matches docs/ui-mockups-2026-11-25/4-operation.html; Mission Plan & tabs live in #ops-drawer.
 // Plain ES module, no build step. All DOM text uses textContent and sessionStorage only.
+// R198-B1 (Kheira v1.1.2, docs/ux/v112/r198-spec.md sections 1-3 card B, 6): the page is stripped to what the chat cannot do;
+// the mission list logic stays (open missions, then "Show done and archived missions" and "+ New mission" as list rows).
 
 import { pageEventSource } from "./shared-es.mjs";
 import { connectionBudget } from "./connection-budget.mjs";
 import { getPageFeed } from "./live-feed.mjs";
-import { mountCardSize } from "./card-size.mjs";
 import { renderExtOlderNotice, renderExtUpdateBanner } from "./ext-update.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { missionLabel } from "./mission-label.mjs";
@@ -17,7 +18,8 @@ import { mountOpenApp, postCloseApp } from "./open-app.mjs";
 import { mountLearn } from "./learn.mjs";
 import { mountMemory } from "./memory.mjs";
 import { createShotView } from "./canvas-view.mjs";
-import { renderModeControl } from "./mode.mjs";
+// R198-B1: loaded for its own mount on the never-shown #mode-slot: the chat sets a machine's own mode through it (O25)
+import "./mode.mjs";
 import "./ops.mjs";
 import { mountStop } from "./stop.mjs";
 import { createRestartController } from "./restart.mjs";
@@ -35,6 +37,34 @@ export const NO_MISSION_PICK = "__none__";
 export const NO_MISSION_APP_ID = "_none";
 
 export const EMPTY_PANE_TEXT = "No pane is open for this mission yet";
+
+/** R198-B1: the mission list's own rows (values no mission id can take). */
+export const PICKER_ARCHIVED_ROW = "__archived__";
+export const PICKER_NEW_ROW = "__new__";
+export const NEW_MISSION_HREF = "./mission-setup.html?new=1";
+
+/**
+ * R193 / R198-B1: a mission the list offers: not achieved (done) and not archived (a deleted one is not sent at all).
+ * Reuse: ported from mission/src/assist/assist.ts isOpenMission (the Talk to list), so the page and Talk to list the same missions.
+ */
+export function isOpenMission(m) {
+  return Boolean(m) && m.state !== "done" && !m.archived;
+}
+
+/**
+ * R198-B1: the missions the picker lists, in their order: the open ones, the shown one even when it is closed (so the list can show
+ * it), and with "Show done and archived missions" on every one the page has.
+ */
+export function pickerMissions(missions, { selectedId = "", showClosed = false } = {}) {
+  const list = Array.isArray(missions) ? missions : [];
+  return showClosed ? list.slice() : list.filter((m) => isOpenMission(m) || (selectedId && m.mission_id === selectedId));
+}
+
+/** R198-B1: the mission's whole name for the tooltip (the list cuts long names); never its id. */
+export function missionFullName(m) {
+  const name = String(m?.name || m?.objective || m?.text || "").trim();
+  return name || missionLabel(m);
+}
 
 /** Ensure HTMLCollection supports .some() for modules that call children.some(). */
 function ensureHtmlCollectionSome() {
@@ -236,7 +266,7 @@ export function startAvailability(mission, { sampleMode = false, judgement = nul
   if (!mission) return { word: "No mission", canStart: false, reason: "Pick or create a mission first.", hint: "" };
   const word = missionStateWord(mission.state);
   if (sampleMode) return { word, canStart: false, reason: "This is sample data. Connect to the node to start a real mission.", hint: "" };
-  if (mission.archived) return { word, canStart: false, reason: "This mission is archived. Restore it to start it.", hint: "" };
+  if (mission.archived) return { word, canStart: false, reason: `This mission is archived. Say "restore ${missionLabel(mission)}" in the chat to start it again.`, hint: "" };
   switch (mission.state) {
     case "draft":
       return { word, canStart: true, reason: "", hint: mission.plan_error ? "Planning failed last time; Start tries again." : "It is planned first, then started." };
@@ -272,7 +302,8 @@ export function startAvailability(mission, { sampleMode = false, judgement = nul
     case "done":
       return { word, canStart: false, reason: "It is finished. Create a new mission to run it again.", hint: "" };
     case "failed":
-      return { word, canStart: false, reason: "It failed and cannot be restarted. Create a new mission to try again.", hint: "" };
+      // R198-B1: no retry offer; the owner starts a new mission (the canvas header shows a plain New mission)
+      return { word, canStart: false, reason: 'Failed · it cannot be restarted. Say "new mission" to try again.', hint: "" };
     default:
       return { word, canStart: false, reason: "This mission cannot start from its current state.", hint: "" };
   }
@@ -344,9 +375,10 @@ async function loadOptionalModule(specifier, exportName) {
 
 /**
  * D35: Agent Chat gets a maximize button and no minimize (the layout never shrinks the rail). Same button classes and the
- * same is-maximized panel class as card-size.mjs; that module only knows the three canvas/terminal cards by id, so the
+ * same is-maximized panel class as the canvas size buttons (minion page); that module only knows the three canvas/terminal cards by id, so the
  * Agent Chat's own two-state toggle lives here. The panel then spans the whole shell and the left column is hidden by
  * CSS (display only, its iframes are never removed). The same helper is in minion-operate.mjs for the minion page.
+ * R198-B1: the overlord's Operation page no longer mounts it (the chat says "full screen"); kept exported, its CSS stays (R192).
  */
 function assistIcon(doc, restore) {
   const mk = (tag) => (typeof doc.createElementNS === "function" ? doc.createElementNS("http://www.w3.org/2000/svg", tag) : doc.createElement(tag));
@@ -444,9 +476,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
     missionState: getById("mission-state"),
     sampleTag: getById("sample-tag"),
     missionPicker: getById("mission-picker"),
-    showArchivedToggle: getById("show-archived-toggle"),
-    restoreMissionBtn: getById("restore-mission-btn"),
-    refreshBtn: getById("refresh-missions-btn"),
     stageSlot: getById("stage-bar") ?? getById("stage-slot"),
     modeSlot: getById("mode-slot"),
     drawerToggleBtn: getById("drawer-toggle-btn"),
@@ -457,37 +486,15 @@ export function mountOperate(rootOrDoc, opts = {}) {
     menuToggleBtn: getById("menu-toggle-btn"),
     operateMenu: getById("operate-menu"),
     menuDrawerBtn: getById("menu-drawer-btn"),
-    menuArchiveBtn: getById("menu-archive-mission-btn"),
-    menuCleanupBtn: getById("menu-cleanup-missions-btn"),
-    menuDeleteBtn: getById("menu-delete-mission-btn"),
-    menuDeleteArchivedBtn: getById("menu-delete-archived-btn"),
     startBtn: getById("start-mission-btn"),
     startState: getById("start-state"),
     startReason: getById("start-reason"),
     continueBtn: getById("continue-mission-btn"),
-    stopMissionBtn: getById("stop-mission-btn"),
-    stopMissionDialogBackdrop: getById("stop-mission-dialog-backdrop"),
-    stopMissionCancelBtn: getById("stop-mission-cancel-btn"),
-    stopMissionConfirmBtn: getById("stop-mission-confirm-btn"),
+    // R198-B1: a failed or finished mission offers a plain New mission in the canvas header (never a primary Start)
+    newMissionBtn: getById("canvas-new-mission-btn"),
     goalSlot: getById("goal-check-slot"),
-    deleteDialogBackdrop: getById("delete-dialog-backdrop"),
-    deleteDialogTitle: getById("delete-dialog-title"),
-    deleteDialogMessage: getById("delete-dialog-message"),
-    deleteDialogError: getById("delete-dialog-error"),
-    deleteCancelBtn: getById("delete-cancel-btn"),
-    deleteConfirmBtn: getById("delete-confirm-btn"),
     menuResetBtn: getById("menu-reset-btn"),
     menuConnectBrowserBtn: getById("menu-connect-browser-btn"),
-    archiveDialogBackdrop: getById("archive-dialog-backdrop"),
-    archiveDialogMessage: getById("archive-dialog-message"),
-    archiveDialogError: getById("archive-dialog-error"),
-    archiveCancelBtn: getById("archive-cancel-btn"),
-    archiveConfirmBtn: getById("archive-confirm-btn"),
-    cleanupDialogBackdrop: getById("cleanup-dialog-backdrop"),
-    cleanupDialogMessage: getById("cleanup-dialog-message"),
-    cleanupDialogError: getById("cleanup-dialog-error"),
-    cleanupCancelBtn: getById("cleanup-cancel-btn"),
-    cleanupConfirmBtn: getById("cleanup-confirm-btn"),
     browserBackdrop: getById("browser-dialog-backdrop"),
     extUpdateBanner: getById("ext-update-banner"),
     browserAddress: getById("browser-address"),
@@ -519,6 +526,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     panePickerMain: getById("pane-picker-main"),
     frameMain: getById("canvas-frame-main"),
     emptyMain: getById("canvas-empty-main"),
+    // R198-B1: the no-mission state in the canvas (r198-no-mission.png)
+    noMissionMain: getById("canvas-no-mission-main"),
     shotMain: getById("canvas-shot-main"),
     shotNoteMain: getById("canvas-shot-note-main"),
     // R180: the notice inside each canvas when the tab on screen comes through an add-on older than Kheira
@@ -559,17 +568,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
     lastError: "",
     drawerOpen: false,
     menuOpen: false,
+    /** R198-B1: the list's "Show done and archived missions" row is on (archived ones are then read too) */
     showArchived: false,
-    archiveOpen: false,
-    archiving: false,
-    cleanupOpen: false,
-    cleaning: false,
     starting: false,
-    /** R71: "one" (the selected mission) or "archived" (every archived mission) while the Delete dialog is open */
-    deleteMode: "",
-    deleteArchivedCount: 0,
-    deleting: false,
-    restoring: false,
     resetOpen: false,
     resetting: false,
   };
@@ -646,7 +647,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
   // every screen on this mission follows the shared canvas state: a short poll (R44)
   // ---- R51: watch what a minion's agents see (read-only picture of a pane, about every 1.5 s while on screen) ----
-  const slotVisible = (slot) => doc.visibilityState !== "hidden" && !(cardSizeHandle?.getState?.().minimized ?? []).includes(slot);
+  // R198-B1: no card sizes any more, so the one canvas is on screen whenever the page is
+  const slotVisible = () => doc.visibilityState !== "hidden";
   const shotEvery = opts.shotSetInterval ?? (typeof setInterval === "function" ? setInterval : null);
   const shotStop = opts.shotClearInterval ?? (typeof clearInterval === "function" ? clearInterval : null);
   const fetchShot = async (node, pane) => {
@@ -786,20 +788,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
     testCanvasTimer = null;
   }
   let kanbanHandle = null;
-  let modeHandle = null;
   let stopHandle = null;
   let stageHandle = null;
   let assistHandle = null;
   let terminalHandle = null;
-  const cardSizeHandle = mountCardSize(doc, {
-    leftEl: doc.querySelector?.(".operate-left") ?? null,
-    bottomEl: doc.querySelector?.(".operate-bottom") ?? null,
-    stripEl: getById("operate-minimized-strip"),
-    cards: {
-      main: { panel: getById("canvas-main"), slot: getById("card-size-slot-main") },
-      terminal: { panel: getById("terminal-panel") },
-    },
-  });
   let drawerTabs = null;
   const pageLoader = createPageLoader(doc);
 
@@ -932,151 +924,22 @@ export function mountOperate(rootOrDoc, opts = {}) {
     return best.mission_id || "";
   }
 
-  function cleanupCandidates() {
-    return state.missions.filter((m) => !m.archived && m.state !== "running" && m.mission_id !== state.selectedId);
-  }
-
-  function setArchiveDialogError(text) {
-    if (!el.archiveDialogError) return;
-    el.archiveDialogError.textContent = text || "";
-    el.archiveDialogError.hidden = !text;
-  }
-
-  function setArchiveDialogOpen(open) {
-    state.archiveOpen = Boolean(open) && Boolean(state.selectedId);
-    if (el.archiveDialogBackdrop) {
-      el.archiveDialogBackdrop.hidden = !state.archiveOpen;
-    }
-    if (state.archiveOpen && el.archiveDialogMessage) {
-      const label = missionLabel(state.selectedMission);
-      el.archiveDialogMessage.textContent = state.selectedMission?.state === "running"
-        ? `Stop and archive "${label}"? Its running tasks will be cancelled and open panes closed. History and findings are kept.`
-        : `Archive "${label}"? History and findings are kept, and you can restore it later.`;
-    }
-    if (!state.archiveOpen) {
-      setArchiveDialogError("");
-    }
-  }
-
-  function setCleanupDialogError(text) {
-    if (!el.cleanupDialogError) return;
-    el.cleanupDialogError.textContent = text || "";
-    el.cleanupDialogError.hidden = !text;
-  }
-
-  function setCleanupDialogOpen(open) {
-    state.cleanupOpen = Boolean(open);
-    if (el.cleanupDialogBackdrop) {
-      el.cleanupDialogBackdrop.hidden = !state.cleanupOpen;
-    }
-    if (state.cleanupOpen && el.cleanupDialogMessage) {
-      const count = cleanupCandidates().length;
-      if (count === 0) {
-        el.cleanupDialogMessage.textContent = "No old missions to archive. Running missions and the currently selected mission are kept.";
-      } else {
-        el.cleanupDialogMessage.textContent = `Archive ${count} old ${count === 1 ? "mission" : "missions"}? Running missions and the currently selected mission are kept. You can restore archived missions later.`;
-      }
-      if (el.cleanupConfirmBtn) el.cleanupConfirmBtn.disabled = count === 0;
-    }
-    if (!state.cleanupOpen) {
-      setCleanupDialogError("");
-    }
-  }
-
-  async function submitArchive() {
-    if (!doFetch || !state.selectedId || state.archiving || state.sampleMode) return false;
-    state.archiving = true;
-    setButtonLoading(el.archiveConfirmBtn, true);
-    if (el.archiveCancelBtn) el.archiveCancelBtn.disabled = true;
-    pageLoader.start();
-    setArchiveDialogError("");
-    try {
-      await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(state.selectedId)}/archive`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: "{}",
-      });
-      setArchiveDialogOpen(false);
-      await refresh(state.showArchived ? state.selectedId : "__newest__");
-      return true;
-    } catch (err) {
-      const msg = err?.rawMessage || (err instanceof Error ? err.message : String(err));
-      setArchiveDialogError(msg);
-      return false;
-    } finally {
-      state.archiving = false;
-      pageLoader.stop();
-      setButtonLoading(el.archiveConfirmBtn, false);
-      if (el.archiveCancelBtn) el.archiveCancelBtn.disabled = false;
-    }
-  }
-
-  async function submitCleanup() {
-    if (!doFetch || state.cleaning || state.sampleMode) return false;
-    state.cleaning = true;
-    setButtonLoading(el.cleanupConfirmBtn, true);
-    if (el.cleanupCancelBtn) el.cleanupCancelBtn.disabled = true;
-    pageLoader.start();
-    setCleanupDialogError("");
-    try {
-      const keep = state.selectedId ? [state.selectedId] : [];
-      await apiJson(doFetch, `${apiBase}/missions/cleanup`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ keep }),
-      });
-      setCleanupDialogOpen(false);
-      await refresh(state.selectedId);
-      return true;
-    } catch (err) {
-      const msg = err?.rawMessage || (err instanceof Error ? err.message : String(err));
-      setCleanupDialogError(msg);
-      return false;
-    } finally {
-      state.cleaning = false;
-      pageLoader.stop();
-      setButtonLoading(el.cleanupConfirmBtn, false);
-      if (el.cleanupCancelBtn) el.cleanupCancelBtn.disabled = false;
-    }
-  }
-
-  async function restoreSelectedMission() {
-    if (!doFetch || !state.selectedId || !state.selectedMission?.archived || state.restoring || state.sampleMode) return false;
-    state.restoring = true;
-    setButtonLoading(el.restoreMissionBtn, true);
-    pageLoader.start();
-    try {
-      await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(state.selectedId)}/unarchive`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: "{}",
-      });
-      await refresh(state.selectedId);
-      return true;
-    } catch (err) {
-      setFeedback(err?.rawMessage || (err instanceof Error ? err.message : String(err)));
-      return false;
-    } finally {
-      state.restoring = false;
-      pageLoader.stop();
-      setButtonLoading(el.restoreMissionBtn, false);
-    }
-  }
-
   // ---- R70: Start bar ----
   function renderStartBar() {
     const a = startAvailability(state.selectedMission, { sampleMode: state.sampleMode, judgement: state.judgement });
     const stateNow = state.selectedMission?.state || "";
-    const showBlockActions = Boolean(a.canContinue || a.canStop);
+    // R198-B1: the bar is contextual: Start only while the mission can start, Continue only when it can continue; a failed or
+    // finished mission shows a plain New mission (never a primary Start, never a retry); Stop is the header's (stop.mjs) or the chat's.
+    const closed = Boolean(state.selectedMission) && !state.sampleMode && (stateNow === "failed" || stateNow === "done");
     if (el.startState) {
       el.startState.textContent = a.word;
-      // R78: the "Checking result" pill opens the goal check beside the mission picker
+      // R78: the "Checking result" state opens the goal check beside the mission picker
       const opens = stateNow === "judging" && Boolean(state.judgement);
-      el.startState.className = `start-state state-${stateNow || "draft"}${opens ? " is-clickable" : ""}`;
+      el.startState.className = `start-state state-${stateNow || "draft"} sr-only${opens ? " is-clickable" : ""}`;
       el.startState.setAttribute?.("title", opens ? "Open the goal check" : "");
     }
     if (el.startBtn) {
-      el.startBtn.hidden = showBlockActions;
+      el.startBtn.hidden = !a.canStart || Boolean(a.canContinue);
       el.startBtn.disabled = !a.canStart || state.starting;
       if (state.starting) el.startBtn.textContent = state.startingWord || "Starting...";
       else el.startBtn.textContent = "Start mission";
@@ -1086,18 +949,16 @@ export function mountOperate(rootOrDoc, opts = {}) {
       el.continueBtn.hidden = !a.canContinue || Boolean(state.blockPosting);
       el.continueBtn.setAttribute?.("title", a.continueHint || "");
     }
-    if (el.stopMissionBtn) {
-      el.stopMissionBtn.hidden = !a.canStop || Boolean(state.blockPosting);
-      el.stopMissionBtn.setAttribute?.("title", "Stop this mission");
+    if (el.newMissionBtn) {
+      el.newMissionBtn.hidden = !closed;
+      el.newMissionBtn.setAttribute?.("title", "Set up a new mission");
     }
     if (el.startReason && !state.starting && !state.blockPosting) {
-      el.startReason.textContent = a.canStart ? a.hint : a.reason;
+      // no mission: the canvas says it (the no-mission state), the bar stays quiet
+      el.startReason.textContent = !state.selectedMission ? "" : a.canStart ? a.hint : a.reason;
       el.startReason.className = "start-reason";
+      el.startReason.setAttribute?.("title", el.startReason.textContent);
     }
-  }
-
-  function setStopMissionDialogOpen(open) {
-    if (el.stopMissionDialogBackdrop) el.stopMissionDialogBackdrop.hidden = !open;
   }
 
   async function postBlockAction(action) {
@@ -1277,107 +1138,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
       })
     : null;
 
-  // ---- R71: a real Delete (one mission, or every archived one), always behind a confirm dialog ----
-  function setDeleteDialogError(text) {
-    if (!el.deleteDialogError) return;
-    el.deleteDialogError.textContent = text || "";
-    el.deleteDialogError.hidden = !text;
-  }
-
-  function canDeleteSelected() {
-    return Boolean(state.selectedId) && !state.sampleMode && state.selectedMission?.state !== "running";
-  }
-
-  function setDeleteDialogOpen(open, mode = "one") {
-    const wantOpen = Boolean(open);
-    state.deleteMode = wantOpen ? mode : "";
-    if (el.deleteDialogBackdrop) el.deleteDialogBackdrop.hidden = !wantOpen;
-    if (!wantOpen) {
-      setDeleteDialogError("");
-      return;
-    }
-    if (mode === "one") {
-      if (el.deleteDialogTitle) el.deleteDialogTitle.textContent = "Delete mission";
-      if (el.deleteDialogMessage) {
-        el.deleteDialogMessage.textContent = `Delete "${missionLabel(state.selectedMission)}" for good? It disappears from every list and cannot be restored. The audit record keeps a note that it was deleted.`;
-      }
-      if (el.deleteConfirmBtn) {
-        el.deleteConfirmBtn.disabled = false;
-        el.deleteConfirmBtn.textContent = "Delete";
-      }
-    } else {
-      if (el.deleteDialogTitle) el.deleteDialogTitle.textContent = "Delete all archived";
-      const n = state.deleteArchivedCount;
-      if (el.deleteDialogMessage) {
-        el.deleteDialogMessage.textContent =
-          n === 0
-            ? "There are no archived missions to delete."
-            : `Delete ${n} archived ${n === 1 ? "mission" : "missions"} for good? They disappear from every list and cannot be restored. The audit record keeps a note for each.`;
-      }
-      if (el.deleteConfirmBtn) {
-        el.deleteConfirmBtn.disabled = n === 0;
-        el.deleteConfirmBtn.textContent = n === 0 ? "Delete" : n === 1 ? "Delete 1 mission" : `Delete ${n} missions`;
-      }
-    }
-  }
-
-  /** How many archived missions "Delete all archived" will remove (the list API with include_archived=1; running ones stay). */
-  async function countArchived() {
-    if (!doFetch) return 0;
-    try {
-      const data = await apiJson(doFetch, `${apiBase}/missions?include_archived=1`, { headers: { Accept: "application/json" } });
-      return (Array.isArray(data?.missions) ? data.missions : []).filter((m) => m.archived && m.state !== "running").length;
-    } catch {
-      return 0;
-    }
-  }
-
-  async function openDeleteArchivedDialog() {
-    if (state.sampleMode) return;
-    state.deleteArchivedCount = await countArchived();
-    setDeleteDialogOpen(true, "archived");
-  }
-
-  async function submitDelete() {
-    if (!doFetch || state.deleting || state.sampleMode || !state.deleteMode) return false;
-    const mode = state.deleteMode;
-    if (mode === "one" && !state.selectedId) return false;
-    state.deleting = true;
-    setButtonLoading(el.deleteConfirmBtn, true);
-    if (el.deleteCancelBtn) el.deleteCancelBtn.disabled = true;
-    pageLoader.start();
-    setDeleteDialogError("");
-    try {
-      if (mode === "one") {
-        await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(state.selectedId)}`, {
-          method: "DELETE",
-          headers: { Accept: "application/json" },
-        });
-      } else {
-        await apiJson(doFetch, `${apiBase}/missions/delete-archived`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: "{}",
-        });
-      }
-      setDeleteDialogOpen(false);
-      await refresh(mode === "one" ? "__newest__" : state.selectedId);
-      return true;
-    } catch (err) {
-      setDeleteDialogError(err?.rawMessage || (err instanceof Error ? err.message : String(err)));
-      return false;
-    } finally {
-      state.deleting = false;
-      pageLoader.stop();
-      setButtonLoading(el.deleteConfirmBtn, false);
-      if (el.deleteCancelBtn) el.deleteCancelBtn.disabled = false;
-    }
-  }
-
-  // ---- D35: Agent Chat maximize (no minimize), the same button look and is-maximized class as the other cards ----
-  const assistMaxHandle = mountAssistMaximize(doc, getById("assist-panel"), doc.querySelector?.(".operate-shell") ?? getById("operate-root"));
-
-
   async function submitReset() {
     if (!doFetch || state.resetting) return false;
     state.resetting = true;
@@ -1530,6 +1290,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   async function applyCanvasChoice(slot, picker, frame, emptyEl, key, keep = false) {
     if (picker) picker.value = key;
+    syncNoMission(key);
     // R180: a tab whose add-on is older than Kheira says so inside the canvas (its picture may stop moving)
     renderExtOlderNotice(el.extNoteMain, key ? findPaneByKey(key) : null, state.extCurrent);
     openAppHandles[slot]?.setClosable(Boolean(key));
@@ -1820,32 +1581,49 @@ export function mountOperate(rootOrDoc, opts = {}) {
     noteEl.hidden = !label;
   }
 
+  /** R198-B1: one option of the mission list. */
+  function pickerOption(value, text, title = "") {
+    const opt = doc.createElement("option");
+    opt.value = value;
+    opt.textContent = text;
+    if (title) opt.title = title;
+    return opt;
+  }
+
+  /**
+   * R198-B1: the mission list. "No mission" (R138), the open missions (and the shown one), each as "<name> · <state>" with the whole
+   * name as its tooltip (never the id); then "Show done and archived missions" and "+ New mission" as the list's last rows
+   * (Refresh and the page-level archived checkbox are gone: the list reads the missions again when that row is picked).
+   */
   function renderMissionPicker() {
     if (!el.missionPicker) return;
     el.missionPicker.textContent = "";
-    const list = visibleMissions();
-    if (list.length === 0) {
-      const opt = doc.createElement("option");
-      opt.value = "";
-      opt.textContent = "No missions yet";
-      el.missionPicker.appendChild(opt);
-      return;
-    }
-    // R138: "No mission": Agent Chat and the canvas work outside any mission (a closed mission blocks work)
-    const none = doc.createElement("option");
-    none.value = "";
-    none.textContent = "No mission";
+    const list = pickerMissions(visibleMissions(), { selectedId: state.selectedId, showClosed: state.showArchived });
+    const none = pickerOption("", "No mission");
     if (!state.selectedId) none.selected = true;
     el.missionPicker.appendChild(none);
     for (const m of list) {
-      const opt = doc.createElement("option");
-      opt.value = m.mission_id;
-      opt.title = m.mission_id;
-      opt.textContent = `${missionLabel(m)} [${m.state}]${m.archived ? " (archived)" : ""}`;
+      const closedWord = m.archived ? " · archived" : "";
+      const opt = pickerOption(m.mission_id, `${missionLabel(m)} · ${missionStateWord(m.state)}${closedWord}`, missionFullName(m));
       if (m.mission_id === state.selectedId) opt.selected = true;
       el.missionPicker.appendChild(opt);
     }
+    if (!state.sampleMode) {
+      el.missionPicker.appendChild(
+        pickerOption(PICKER_ARCHIVED_ROW, state.showArchived ? "Hide done and archived missions" : "Show done and archived missions"),
+      );
+      el.missionPicker.appendChild(pickerOption(PICKER_NEW_ROW, "+ New mission", "Set up a new mission"));
+    }
     el.missionPicker.value = state.selectedId;
+    // long names are cut in the closed list (max ~280 px, operate.css); the whole name is the tooltip
+    const shown = state.selectedMission ? missionFullName(state.selectedMission) : "No mission";
+    el.missionPicker.setAttribute?.("title", `Mission: ${shown}`);
+  }
+
+  /** R198-B1: the canvas shows the no-mission state while no mission is picked and no pane is on screen (r198-no-mission.png). */
+  function syncNoMission(key = el.panePickerMain?.value || "") {
+    if (!el.noMissionMain) return;
+    el.noMissionMain.hidden = Boolean(state.selectedId) || Boolean(key) || state.sampleMode;
   }
 
   function mountDrawerTabs() {
@@ -1889,12 +1667,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
           fetch: slotFetch,
           EventSource: slotES,
         });
-        // One mode control only (owner): the stage bar replaces the old mode chip.
-        if (el.modeSlot) el.modeSlot.hidden = true;
-      } else {
-        // No stage bar module: fall back to the old mode chip so the owner can still switch modes.
-        if (el.modeSlot) el.modeSlot.hidden = false;
       }
+      // R198-B1: one mode control only, the stage bar's; #mode-slot is never shown (mode.mjs mounts there for the chat's O25 words)
+      if (el.modeSlot) el.modeSlot.hidden = true;
     }
 
     const mountTerm = opts.mountTerminal ?? (await loadOptionalModule("./terminal.mjs", "mountTerminal"));
@@ -1906,7 +1681,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
           apiBase,
           fetch: slotFetch,
           EventSource: slotES,
-          headerActions: cardSizeHandle?.terminalActions,
         });
       } else {
         renderPlaceholder(doc, el.terminalSlot, "Terminal ready in T209");
@@ -1954,34 +1728,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
       const stopFn = opts.mountStop ?? mountStop;
       stopHandle = stopFn(el.stopSlot, { doc, fetch: ctrlFetch, EventSource: ctrlES });
     }
-    if (el.modeSlot && !el.modeSlot.hidden) {
-      if (!el.modeSlot.dataset?.modeMounted) {
-        modeHandle = renderModeControl(el.modeSlot, {
-          missionId: state.selectedId,
-          apiBase,
-          fetch: ctrlFetch,
-          EventSource: ctrlES,
-          autoRefresh: !state.sampleMode && Boolean(state.selectedId),
-        });
-      } else if (modeHandle?.setMission && state.selectedId) {
-        modeHandle.setMission(state.selectedId);
-      }
-    }
   }
 
   async function selectMission(missionId) {
     state.selectedId = missionId || "";
     writeStorage(storage, MISSION_STORAGE_KEY, state.selectedId || null);
     state.selectedMission = state.missions.find((m) => m.mission_id === state.selectedId) ?? null;
-    if (el.restoreMissionBtn) {
-      el.restoreMissionBtn.hidden = !(state.showArchived && Boolean(state.selectedMission?.archived));
-    }
-    if (el.menuArchiveBtn) {
-      el.menuArchiveBtn.disabled = !state.selectedId || Boolean(state.selectedMission?.archived) || state.sampleMode;
-    }
-    if (el.menuCleanupBtn) {
-      el.menuCleanupBtn.disabled = state.sampleMode;
-    }
     stopCanvasPoll();
     state.canvasServer = false;
     state.canvasRev = "";
@@ -1989,6 +1741,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     state.ownerPick = false;
     state.agentPanes = [];
     shownKey.main = "";
+    syncNoMission("");
     loadOwnerPanes();
     // The owner's choice reaches the node (attached browser tabs join it); also posted for the restored selection on first load.
     if (!state.sampleMode && doFetch) {
@@ -2000,8 +1753,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
     setStatePill(el.missionState, state.selectedMission?.state || "");
     state.judgement = null;
-    if (el.menuDeleteBtn) el.menuDeleteBtn.disabled = !canDeleteSelected();
-    if (el.menuDeleteArchivedBtn) el.menuDeleteArchivedBtn.disabled = state.sampleMode;
     renderStartBar();
     renderMissionPicker();
     // R78: the goal check follows the selected mission (hidden when it has no judgement)
@@ -2051,13 +1802,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
 
   async function refresh(preferId = "") {
-    setButtonLoading(el.refreshBtn, true);
     pageLoader.start();
     try {
       const queryId = new URLSearchParams(loc?.search || "").get("mission") || "";
       const rememberedId = readStorage(storage, MISSION_STORAGE_KEY) || "";
       const desiredId = preferId || queryId || rememberedId;
-      const pickedNone = !preferId && !queryId && rememberedId === NO_MISSION_PICK; // R138
+      // R138; R198-B1: the list's "Show done and archived" row keeps "No mission" when that is what is shown
+      const pickedNone = preferId === NO_MISSION_PICK || (!preferId && !queryId && rememberedId === NO_MISSION_PICK);
 
       if (!doFetch) {
         state.sampleMode = true;
@@ -2084,11 +1835,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
         if (el.ownerLogin) el.ownerLogin.textContent = data.login || "—";
         state.missions = Array.isArray(data.missions) ? data.missions : [];
         const visible = visibleMissions();
+        // R198-B1: with nothing remembered the page opens the first open mission the list offers (a done one only when none is open)
         const targetId = pickedNone
           ? ""
           : preferId === "__newest__"
             ? newestMissionId(visible)
             : (desiredId && visible.some((m) => m.mission_id === desiredId) ? desiredId : "") ||
+              visible.find(isOpenMission)?.mission_id ||
               visible[0]?.mission_id ||
               "";
         await selectMission(targetId);
@@ -2107,7 +1860,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
       }
     } finally {
       pageLoader.stop();
-      setButtonLoading(el.refreshBtn, false);
     }
   }
 
@@ -2279,75 +2031,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
     ev?.stopPropagation?.();
     setMenuOpen(!state.menuOpen);
   });
-  el.menuArchiveBtn?.addEventListener("click", () => {
-    if (!state.selectedId || state.selectedMission?.archived || state.sampleMode) return;
-    setMenuOpen(false);
-    setArchiveDialogOpen(true);
-  });
-  el.archiveCancelBtn?.addEventListener("click", () => {
-    if (!state.archiving) setArchiveDialogOpen(false);
-  });
-  el.archiveConfirmBtn?.addEventListener("click", () => {
-    void submitArchive();
-  });
-  el.archiveDialogBackdrop?.addEventListener("click", (ev) => {
-    if (ev?.target === el.archiveDialogBackdrop && !state.archiving) {
-      setArchiveDialogOpen(false);
-    }
-  });
-  el.menuCleanupBtn?.addEventListener("click", () => {
-    if (state.sampleMode) return;
-    setMenuOpen(false);
-    setCleanupDialogOpen(true);
-  });
-  el.cleanupCancelBtn?.addEventListener("click", () => {
-    if (!state.cleaning) setCleanupDialogOpen(false);
-  });
-  el.cleanupConfirmBtn?.addEventListener("click", () => {
-    void submitCleanup();
-  });
-  el.cleanupDialogBackdrop?.addEventListener("click", (ev) => {
-    if (ev?.target === el.cleanupDialogBackdrop && !state.cleaning) {
-      setCleanupDialogOpen(false);
-    }
-  });
   el.startBtn?.addEventListener("click", () => {
     void startSelectedMission();
   });
   el.continueBtn?.addEventListener("click", () => {
     void postBlockAction("continue");
-  });
-  el.stopMissionBtn?.addEventListener("click", () => {
-    if (el.stopMissionDialogBackdrop) setStopMissionDialogOpen(true);
-    else void postBlockAction("stop");
-  });
-  el.stopMissionCancelBtn?.addEventListener("click", () => {
-    setStopMissionDialogOpen(false);
-  });
-  el.stopMissionConfirmBtn?.addEventListener("click", () => {
-    setStopMissionDialogOpen(false);
-    void postBlockAction("stop");
-  });
-  el.stopMissionDialogBackdrop?.addEventListener("click", (ev) => {
-    if (ev?.target === el.stopMissionDialogBackdrop) setStopMissionDialogOpen(false);
-  });
-  el.menuDeleteBtn?.addEventListener("click", () => {
-    if (!canDeleteSelected()) return;
-    setMenuOpen(false);
-    setDeleteDialogOpen(true, "one");
-  });
-  el.menuDeleteArchivedBtn?.addEventListener("click", () => {
-    setMenuOpen(false);
-    void openDeleteArchivedDialog();
-  });
-  el.deleteCancelBtn?.addEventListener("click", () => {
-    if (!state.deleting) setDeleteDialogOpen(false);
-  });
-  el.deleteConfirmBtn?.addEventListener("click", () => {
-    void submitDelete();
-  });
-  el.deleteDialogBackdrop?.addEventListener("click", (ev) => {
-    if (ev?.target === el.deleteDialogBackdrop && !state.deleting) setDeleteDialogOpen(false);
   });
   el.menuResetBtn?.addEventListener("click", () => {
     setMenuOpen(false);
@@ -2407,9 +2095,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const onKeyDown = (ev) => {
     if (ev?.key !== "Escape") return;
     if (browserUi.open) setBrowserDialogOpen(false);
-    else if (state.archiveOpen && !state.archiving) setArchiveDialogOpen(false);
-    else if (state.cleanupOpen && !state.cleaning) setCleanupDialogOpen(false);
-    else if (state.deleteMode && !state.deleting) setDeleteDialogOpen(false);
     else if (state.resetOpen && !state.resetting) setResetDialogOpen(false);
     else if (state.menuOpen) setMenuOpen(false);
     else if (state.drawerOpen) setDrawerOpen(false);
@@ -2424,19 +2109,21 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   el.missionPicker?.addEventListener("change", () => {
     const picked = el.missionPicker.value;
+    // R198-B1: the list's own rows act and leave the shown mission as it is
+    if (picked === PICKER_NEW_ROW) {
+      el.missionPicker.value = state.selectedId;
+      navigate(NEW_MISSION_HREF);
+      return;
+    }
+    if (picked === PICKER_ARCHIVED_ROW) {
+      state.showArchived = !state.showArchived;
+      el.missionPicker.value = state.selectedId;
+      void refresh(state.selectedId || NO_MISSION_PICK);
+      return;
+    }
     void selectMission(picked).then(() => {
       if (!picked) writeStorage(storage, MISSION_STORAGE_KEY, NO_MISSION_PICK); // R138: the owner chose "No mission"
     });
-  });
-  el.showArchivedToggle?.addEventListener("change", () => {
-    state.showArchived = Boolean(el.showArchivedToggle.checked);
-    void refresh(state.selectedId);
-  });
-  el.restoreMissionBtn?.addEventListener("click", () => {
-    void restoreSelectedMission();
-  });
-  el.refreshBtn?.addEventListener("click", () => {
-    void refresh(state.selectedId);
   });
 
   // The embedded canvas asks for "Try again" with a postMessage (it cannot reach this page's state); the sender's frame picks the slot.
@@ -2472,24 +2159,18 @@ export function mountOperate(rootOrDoc, opts = {}) {
     selectMission,
     setDrawerOpen,
     setMenuOpen,
-    setArchiveDialogOpen,
-    submitArchive,
-    setCleanupDialogOpen,
-    submitCleanup,
-    restoreSelectedMission,
     startSelectedMission,
-    setDeleteDialogOpen,
-    submitDelete,
-    assistMaximize: assistMaxHandle,
+    // R198-B1: the chat's Maximize button is gone from the overlord page (its CSS stays for R192)
+    assistMaximize: null,
     setResetDialogOpen,
     submitReset,
     state: () => ({ ...state }),
-    cardSize: () => cardSizeHandle?.getState?.() ?? null,
+    // R198-B1: no card sizes on the overlord page any more
+    cardSize: () => null,
     // D66: how many never-ending requests this page holds (page stream + one per canvas on screen)
     connectionBudget() {
-      const minimized = cardSizeHandle?.getState?.().minimized ?? [];
-      const canvases = [["main", el.frameMain]].map(([slot, frame]) => ({
-        visible: !minimized.includes(slot),
+      const canvases = [["main", el.frameMain]].map(([, frame]) => ({
+        visible: true,
         held: Boolean(frame) && !frame.hidden && Boolean(frame.getAttribute?.("src") || frame.src),
       }));
       return connectionBudget({ pageStream: !state.sampleMode && Boolean(ES), canvases });
@@ -2500,14 +2181,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
       keyTarget?.removeEventListener?.("click", onDocClick);
       win?.removeEventListener?.("message", onMessage);
       unsubMission?.();
-      assistMaxHandle?.destroy?.();
       kanbanHandle?.close?.();
-      modeHandle?.destroy?.();
       stopHandle?.close?.();
       stageHandle?.close?.();
       assistHandle?.close?.();
       terminalHandle?.close?.();
-      cardSizeHandle?.destroy?.();
       pageLoader.destroy();
       setBrowserDialogOpen(false);
       openAppHandles.main?.close();

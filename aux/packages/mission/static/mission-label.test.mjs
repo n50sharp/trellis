@@ -52,7 +52,7 @@ test("missionLabel falls back to 'Mission ' + last 6 chars of mission_id and nev
   assert.notEqual(label, fullId);
 });
 
-test("operate mission picker shows mission name + [state] while keeping value and title as mission_id", async () => {
+test("operate mission picker shows '<name> · <State>', keeps the mission_id as the value and the whole name (never the id) as the title (R198)", async () => {
   const doc = new FakeDocument();
   const picker = doc.createElement("select");
   picker.id = "mission-picker";
@@ -78,13 +78,18 @@ test("operate mission picker shows mission name + [state] while keeping value an
   const op = mountOperate(doc, { fetch, EventSource: null, location: { search: "", hash: "" } });
   await op.ready;
 
-  assert.equal(picker.children.length, 2);
-  assert.equal(picker.children[0].textContent, "Weekly price check [running]");
-  assert.equal(picker.children[0].value, "mis_0123456789abcdef");
-  assert.equal(picker.children[0].getAttribute("title"), "mis_0123456789abcdef");
+  // R198-B1: "No mission", the open missions, then the two list rows
+  assert.equal(picker.children.length, 5);
+  assert.equal(picker.children[0].value, "");
+  assert.equal(picker.children[1].textContent, "Weekly price check · Running");
+  assert.equal(picker.children[1].value, "mis_0123456789abcdef");
+  assert.equal(picker.children[1].getAttribute("title"), "Weekly price check");
 
-  assert.equal(picker.children[1].textContent, "Mission 543210 [draft]");
-  assert.equal(picker.children[1].value, "mis_fedcba9876543210");
-  assert.equal(picker.children[1].getAttribute("title"), "mis_fedcba9876543210");
+  assert.equal(picker.children[2].textContent, "Mission 543210 · Draft");
+  assert.equal(picker.children[2].value, "mis_fedcba9876543210");
+  assert.equal(picker.children[2].getAttribute("title"), "Mission 543210");
+  for (const o of picker.children) assert.ok(!String(o.getAttribute("title") ?? "").includes("mis_"), "the tooltip is never the mission id");
+  assert.equal(picker.children[3].value, "__archived__");
+  assert.equal(picker.children[4].value, "__new__");
   op.close();
 });
