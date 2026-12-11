@@ -700,6 +700,37 @@ dict(key="x6", who="t3-agy", pts=2, wave=4, after=["x4", "l1"],
       "'browser add-on connected' and one 'browser add-on disconnected' info line; never-paired keeps 'not set up'",
  out="starting Edge from Kheira; the 'link to Kheira' wording of the core-publish warning; the capture (x2); exploring's choices."),
 
+ # ---- R202 (Cheng 11 Dec): saying/typing approve answers the waiting approval (cause proven, harness 22ebd12)
+dict(key="r202", who="t3-claude", pts=3, wave=6, after=["c1", "s5"],
+ title="v1.1.2 R202 approve by words: 'approve' or 'yes', typed or said, answers the waiting card; no new agent turn",
+ owns=[AS + "api.ts", AS + "mission_words.ts", AS + "approve_by_words_r202.test.ts", AS + "api.test.ts",
+       AS + "r194_no_cross_talk.test.ts", AN + "wire_ui_minion.ts", AN + "wire_approve_words_r202.test.ts",
+       AN + "agent_chat_approvals.test.ts", AN + "r80_chat_approvals.test.ts", LEARN],
+ accept=ACC("aux-node", "mission"),
+ steps=["Why: R202 (Cheng 11 Dec: 'Using voice or typing approved instead of clicking on the approval button seem to create a new "
+        "session while the approval still wait for the button click'). Cause proven in " + D + "docs/e2e-effibit01/2026-12-11/"
+        "r202-approve-by-words.md: POST /mission/api/assist never checks the chat's pending approvals, so the words become a new "
+        "agent turn and the card stays pending. Voice uses the same POST (no panel change). " +
+        TR("trail ask 'STOP_WORD cancelForChat approvalsForChat'", "trail skeleton aux/packages/mission/src/assist/mission_words.ts"),
+        "mission_words.ts: export approvalWordOf(text): 'approve' | 'deny' | undefined, a FIXED grammar (no model): approve, approved, "
+        "yes, yes approve, ok go, go ahead, I approve, approve it/the mission/the plan/step N; deny, denied, reject. Not a bare 'no'; "
+        "never with a negation or question (reuse NOT_AN_ANSWER); polite head/tail and end punctuation allowed; at most 5 words.",
+        "api.ts POST: right after the STOP_WORD line and BEFORE actionsOf(...).handle: when approvalWordOf(b.text) and deps.approvals, "
+        "take the pending ones of approvalsForChat(deps, typedIn(b, mission)) (R194: this chat's only). Exactly one: "
+        "approvals.decide(id, word, by) and answer {msg_id, say: 'Approved: <first summary line>.' / 'Denied: ...', patch: null}, "
+        "the owner line and the answer saved in the chat (same as a coded answer); assist.ask is NOT called. Two or more: one line "
+        "naming them, 'click the one you mean', nothing decided. None: go on as today.",
+        "wire_ui_minion.ts: the minion page's own POST /mission/api/assist does the same check first (its approvals dep adds "
+        "decide). a1's destructive confirm cards stay click-only (a1 rule); D17 'Change' and plan 'Change' stay buttons.",
+        "Re-pin owned tests on the old 'yes goes to the agent' behaviour; remove no other assertion. Ship the failing test of the "
+        "investigation doc unchanged (approve_by_words_r202.test.ts) plus deny, two-pending, none-pending, other-mission (R194: "
+        "a card of mission B is never decided from mission A's chat or the Overlord chat) and 'don't approve' cases.", TESTS1ST],
+ test="approve_by_words_r202.test.ts (the doc's 4 cases go green) + deny / two pending / none / other mission / negation; "
+      "wire_approve_words_r202.test.ts through the real overlord wiring (wire_ui_overlord handleAssist deps incl. missionOfApproval): "
+      "a plan card of mission m1 waits, POST 'approved' in m1's chat -> card approved, plan handler ran once, no agent turn; "
+      "one minion-page case through wire_ui_minion",
+ out="a1's destructive confirm cards (click-only), D17 edit-box Change, any panel change (voice already uses the same POST)."),
+
 ]
 
 UI_KEYS = {"r0", "a1", "a2", "b1", "b2", "c1", "c2", "d", "d17", "e", "f", "g", "p1", "s5b", "mui"}
