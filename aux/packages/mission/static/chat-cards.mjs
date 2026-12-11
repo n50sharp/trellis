@@ -5,6 +5,13 @@
 // R198-A1 (card t_0111f6f1, r198-spec.md section 3 card A): the confirm card of destructive chat words (msg.confirm, from the server's
 // assist/chat_actions.ts). It names the target and its run count; only its red button acts (POST <base>/assist/action). It never
 // needs the chat model, like Approve / Deny.
+// R198-A2 (card t_07b9f6d7, same section, second half): the ONE dispatcher of page actions (runPageAction). Chat words the server's
+// fixed grammar read (chat_actions.ts pageActionOf) come back as {page_action, args}; the page runs them through its own control (the
+// Open app form, Watch/Learn, Memory, the terminal, Plan & alerts, the Steps and New chat buttons, a machine's task list), so every check
+// and approval of the button still applies. A page part may take an action first: it listens to "kheira:page-action" and calls
+// preventDefault (card G's floating shell takes full screen and see-through that way). Mode toward fewer checks asks first, in the chat.
+// Each action runs once, only while its line is fresh (a reload never runs it again). The POST answer reaches this file only as msg_id
+// and say, so the action (and a1's confirm card) is read from the msg_id too (replyPayload; chat_actions.ts replyId writes it).
 //
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 
@@ -77,6 +84,299 @@ export function confirmTargetLine(c) {
   return `${name} · ${runs === 1 ? "1 run" : `${runs} runs`}`;
 }
 
+/** R198-A2: base64url of UTF-8 JSON (chat_actions.ts replyId) back to the object; null when it is not one. */
+function fromB64url(s) {
+  try {
+    const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * R198-A2: the page action or confirm card of a chat line: its own fields (the poll's copy), else what its msg_id carries
+ * ("act-<id>~p~<b64>" / "act-<id>~c~<b64>", the POST answer's copy). null: neither.
+ */
+export function replyPayload(msg) {
+  if (msg?.confirm && typeof msg.confirm === "object") return { confirm: msg.confirm };
+  if (typeof msg?.page_action === "string") return { page_action: msg.page_action, args: msg.args ?? {} };
+  const m = /^act-[^~]*~([pc])~([A-Za-z0-9_-]+)$/.exec(String(msg?.msg_id ?? ""));
+  if (!m) return null;
+  const body = fromB64url(m[2]);
+  if (m[1] === "c") return body && typeof body.action_id === "string" ? { confirm: body } : null;
+  return body && typeof body.page_action === "string" ? { page_action: body.page_action, args: body.args ?? {} } : null;
+}
+
+/** R198-A2: a page action runs only while its line is this fresh (a reload or an old chat never runs it again). */
+export const PAGE_ACTION_FRESH_MS = 2 * 60_000;
+const MODE_RANK = { advisor: 0, operator: 1, supervisor: 2 };
+const MODE_NAME = { advisor: "Apprentice", operator: "Operator", supervisor: "Supervisor" };
+const DRAWER_NAME = { plan: "plan", audit: "audit", findings: "findings", rules: "rules" };
+
+/**
+ * R198-A2: the one dispatcher. Runs `page_action` with `args` on this page and answers what came of it:
+ * {state: "done" | "failed" | "waiting", said} or {state: "ask", said, go, run} (a question the owner answers with a click: `run`).
+ * deps = { doc, find?, findAll?, isVerbose?, sleep?, waitMs? }. find / findAll default to doc.querySelector / querySelectorAll.
+ */
+export function createPageActions(deps) {
+  const { doc } = deps;
+  const find = deps.find ?? ((sel) => doc?.querySelector?.(sel) ?? null);
+  const findAll = deps.findAll ?? ((sel) => [...(doc?.querySelectorAll?.(sel) ?? [])]);
+  const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const waitMs = deps.waitMs ?? 3000;
+  const done = (said) => ({ state: "done", said });
+  const failed = (said) => ({ state: "failed", said });
+
+  function fire(el, type) {
+    if (!el) return;
+    if (typeof el.dispatchEvent === "function") {
+      const Ev = typeof Event === "function" ? Event : null;
+      el.dispatchEvent(Ev ? new Ev(type, { bubbles: true }) : { type });
+    }
+  }
+  function setValue(el, value, type) {
+    el.value = value;
+    fire(el, type);
+  }
+  /** Waits (a few seconds at most) until `ok()` holds: a form fills in after its own fetch. */
+  async function until(ok) {
+    for (let t = 0; t <= waitMs; t += 50) {
+      if (ok()) return true;
+      await sleep(50);
+    }
+    return ok();
+  }
+  const low = (v) => String(v ?? "").trim().toLowerCase();
+  /** The option of a machine select for a typed name: its id, or its shown name ("This main machine (<host>)", "<host> (offline)"). */
+  function optionFor(sel, name) {
+    const want = low(name);
+    const opts = [...(sel?.options ?? sel?.children ?? [])].filter((o) => o.value);
+    return opts.find((o) => low(o.value) === want)
+      ?? opts.find((o) => { const t = low(o.textContent).replace(/\s*\(offline\)$/, ""); return t === want || t === `this main machine (${want})`; })
+      ?? null;
+  }
+  const shownName = (o) => String(o?.textContent ?? "").replace(/\s*\(offline\)$/, "").replace(/^This main machine \((.*)\)$/, "$1") || o?.value;
+  /** A page part (card G's floating shell, a later card) may take the action: it calls preventDefault and may set detail.said. */
+  function offered(page_action, args) {
+    if (typeof doc?.dispatchEvent !== "function" || typeof CustomEvent !== "function") return null;
+    const ev = new CustomEvent("kheira:page-action", { cancelable: true, detail: { page_action, args, said: "" } });
+    doc.dispatchEvent(ev);
+    return ev.defaultPrevented ? done(ev.detail.said || "Done.") : null;
+  }
+
+  const run = {
+    async new_chat() {
+      const b = find(".assist-new-chat");
+      if (!b) return failed("New chat is not on this page.");
+      b.click();
+      return done("Started a new chat.");
+    },
+    async steps({ on }) {
+      const b = find(".assist-verbose-toggle");
+      if (!b) return failed("Steps are not shown on this page.");
+      const now = deps.isVerbose ? deps.isVerbose() : b.getAttribute?.("aria-pressed") === "true";
+      if (now !== (on === true)) b.click();
+      return done(on ? "Steps are on. You see what the agent does while it works." : "Steps are off. You see only the answers.");
+    },
+    async show({ what }) {
+      const drawer = find("#ops-drawer");
+      const toggle = find("#drawer-toggle-btn");
+      if (!drawer || !toggle) return failed(`The ${DRAWER_NAME[what] ?? "plan"} is on the overlord's Operation page.`);
+      if (drawer.hidden) toggle.click();
+      if (what !== "plan") {
+        const tab = find(`.tabs-btn[data-tab="${what}"]`);
+        if (!tab) return failed(`There is no ${DRAWER_NAME[what] ?? what} tab here.`);
+        tab.click();
+      }
+      return done(`Plan & alerts is open on the ${DRAWER_NAME[what] ?? "plan"}.`);
+    },
+    async hide_drawer() {
+      const drawer = find("#ops-drawer");
+      const close = find("#drawer-close-btn");
+      if (!drawer || !close || drawer.hidden) return done("Plan & alerts is closed.");
+      close.click();
+      return done("Plan & alerts is closed.");
+    },
+    async open_app({ app, machine }) {
+      const toggle = find(".open-app-btn");
+      if (!toggle) return failed("Open app is not on this page.");
+      const sel = find(".open-app-machine");
+      const url = find(".open-app-url");
+      const go = find(".open-app-open");
+      if (!sel || !url || !go) return failed("Open app is not on this page.");
+      if (toggle.getAttribute?.("aria-expanded") !== "true") toggle.click();
+      // the form lists the machines after its own fetch
+      await until(() => [...(sel.options ?? sel.children ?? [])].some((o) => o.value));
+      let opt = null;
+      if (machine) {
+        opt = optionFor(sel, machine);
+        if (!opt) return failed(`I know no machine called "${machine}" here. Nothing was opened.`);
+        if (opt.disabled) return failed(`${shownName(opt)} is offline. Nothing was opened.`);
+        if (sel.value !== opt.value) setValue(sel, opt.value, "change");
+      } else if (!sel.value) {
+        return failed(`Which machine should open ${app}? Say it again with the machine's name after "on". The Open app form is open.`);
+      }
+      setValue(url, app, "input");
+      const name = opt ? shownName(opt) : shownName([...(sel.options ?? sel.children ?? [])].find((o) => o.value === sel.value));
+      // the allow box (a host not yet allowed in this mission) is the owner's own tick: never ticked for them
+      await until(() => !go.disabled);
+      if (go.disabled) {
+        const allow = find(".open-app-allow-text");
+        return { state: "waiting", said: allow?.textContent ? `${allow.textContent} Tick the box in the Open app form, then press Open.` : "The Open app form needs one more thing from you; it is open." };
+      }
+      go.click();
+      return done(`Asked ${name} to open it. The canvas shows it when it is up; the Open app form says if it cannot.`);
+    },
+    async close_app() {
+      const b = find(".open-app-close");
+      if (!b || b.hidden) return failed("No app is open in the canvas.");
+      b.click();
+      return done("Closed the app in the canvas.");
+    },
+    async learn_start({ name }) {
+      const toggle = find(".learn-toggle");
+      const panel = find(".learn-panel");
+      if (!toggle || !panel) return failed("Watch/Learn is not on this page.");
+      if (panel.hidden) toggle.click();
+      const input = find(".learn-name");
+      if (input && name) setValue(input, name, "input");
+      const start = find(".learn-start-btn");
+      const box = find(".learn-start");
+      if (!start || start.disabled || box?.hidden) {
+        const why = String(find(".learn-msg")?.textContent ?? "").trim();
+        return failed(why ? `I could not start watching: ${why}` : "I could not start watching now. Open the app in the canvas first.");
+      }
+      start.click();
+      return done(`Watching${name ? ` "${name}"` : ""}. Press Take over in the app and do the task, then say "stop learning".`);
+    },
+    async learn_stop() {
+      const stop = find(".learn-stop");
+      const rec = find(".learn-rec");
+      if (!stop || !rec || rec.hidden) return failed("Nothing is being watched now.");
+      stop.click();
+      return done("Stopped watching. The review card shows what I saw; press Save there to keep it.");
+    },
+    async memory_search({ query }) {
+      const toggle = find(".memory-toggle");
+      if (!toggle) return failed("Memory is not on this page.");
+      if (!String(toggle.className ?? "").split(" ").includes("btn-primary")) toggle.click();
+      const input = find(".memory-search");
+      if (input) setValue(input, query ?? "", "input");
+      return done(query ? `Memory is open, searched for "${query}".` : "Memory is open.");
+    },
+    async minion_mode({ machine, mode }) {
+      const rows = findAll(".mode-minion-row");
+      if (!find(".mode-per-minion")) return failed("A machine's mode is set on the overlord's Operation page.");
+      const row = rows.find((r) => low(r.querySelector?.(".mode-minion-name")?.textContent) === low(machine));
+      const sel = row?.querySelector?.(".mode-minion-select");
+      if (!row || !sel) return failed(`${machine} has no task in this mission, so it has no mode of its own here.`);
+      const eff = String(row.querySelector?.(".mode-minion-eff")?.textContent ?? "");
+      const nowMode = Object.keys(MODE_NAME).find((k) => eff.startsWith(MODE_NAME[k])) ?? "operator";
+      const set = () => {
+        setValue(sel, mode ?? "", "change");
+        return done(mode ? `${machine} now runs as ${MODE_NAME[mode]} in this mission.` : `${machine} uses the mission's mode again.`);
+      };
+      // fewer checks (or back to a mission mode this page cannot rank) asks first; more checks acts at once
+      const fewer = mode ? MODE_RANK[mode] > MODE_RANK[nowMode] : true;
+      if (mode === nowMode && sel.value === mode) return done(`${machine} already runs as ${MODE_NAME[mode]}.`);
+      if (!fewer) return set();
+      return {
+        state: "ask",
+        said: mode ? `Let ${machine} run with fewer checks as ${MODE_NAME[mode]}? It asks you less often.` : `Let ${machine} use the mission's mode again? It may ask you less often.`,
+        go: mode ? `Use ${MODE_NAME[mode]}` : "Use mission mode",
+        run: async () => set(),
+      };
+    },
+    async terminal_filter({ filter }) {
+      const sel = find("#term-filter");
+      if (!sel) return failed("The terminal is not on this page.");
+      setValue(sel, filter === "commands" ? "commands" : "all", "change");
+      return done(filter === "commands" ? "The terminal shows commands only." : "The terminal shows every tool call.");
+    },
+    async terminal_machine({ machine }) {
+      const sel = find("#term-machine");
+      if (!sel) return failed("The terminal is not on this page.");
+      await until(() => [...(sel.options ?? sel.children ?? [])].some((o) => o.value));
+      const opt = optionFor(sel, machine);
+      if (!opt) return failed(`The terminal knows no machine called "${machine}".`);
+      setValue(sel, opt.value, "change");
+      return done(`The terminal shows ${shownName(opt)}.`);
+    },
+    async terminal_run({ command, machine }) {
+      const input = find(".term-input");
+      const form = find(".term-form");
+      if (!input || !form) return failed("The terminal is not on this page.");
+      if (machine) {
+        const r = await run.terminal_machine({ machine });
+        if (r.state !== "done") return r;
+      }
+      setValue(input, command, "input");
+      if (typeof form.requestSubmit === "function") form.requestSubmit();
+      else fire(form, "submit");
+      return done(`\`${command}\` waits in the terminal. It runs only when you press Run there.`);
+    },
+    async terminal_clear() {
+      const b = find(".term-clear");
+      if (!b) return failed("The terminal is not on this page.");
+      b.click();
+      return done("The terminal list is clear. The calls stay in the history.");
+    },
+    async tasks_clear() {
+      const b = find("#tasks-clear");
+      if (!b) return failed("Clear finished is on a machine's own page.");
+      if (b.disabled) return failed("There are no finished tasks to hide.");
+      b.click();
+      return done("The finished tasks are hidden. The history is kept.");
+    },
+    async tasks_older() {
+      const b = find("#tasks-older");
+      if (!b || b.hidden) return failed("There are no older tasks.");
+      b.click();
+      return done("The older tasks are shown.");
+    },
+    async full_screen({ on }) {
+      const root = doc?.documentElement;
+      if (on) {
+        if (doc?.fullscreenElement) return done("Full screen is already on.");
+        if (!root?.requestFullscreen) return failed("This browser cannot go full screen from the chat. Press F11.");
+        try {
+          await root.requestFullscreen();
+          return done('Full screen is on. Say "full screen off" or press Esc to leave.');
+        } catch {
+          return failed("The browser did not allow full screen from the chat. Press F11.");
+        }
+      }
+      if (!doc?.fullscreenElement || !doc.exitFullscreen) return done("Full screen is off.");
+      try {
+        await doc.exitFullscreen();
+      } catch {
+        return failed("The browser did not leave full screen. Press Esc.");
+      }
+      return done("Full screen is off.");
+    },
+    async see_through() {
+      return failed("See-through works when Kheira floats over a full-screen app. That is not on this page yet.");
+    },
+  };
+
+  return {
+    /** Runs one page action; never throws. */
+    async run(page_action, args = {}) {
+      try {
+        const took = offered(page_action, args);
+        if (took) return took;
+        const f = run[page_action];
+        if (!f) return failed("This page cannot do that yet. Nothing was changed.");
+        return await f(args ?? {});
+      } catch (err) {
+        return failed(`That did not work: ${err?.message ?? err}. Nothing was changed.`);
+      }
+    },
+  };
+}
+
 /** The message text right after the owner's click (the next poll brings the server's own wording). */
 function decidedText(msg, state) {
   if (msg.approval?.late) return msg.text;
@@ -136,6 +436,33 @@ export function createChatCards(deps) {
   const appliedMsgs = new WeakSet();
   const deciding = new Set();
   const openFolds = new Set();
+  // R198-A2: the one dispatcher of page actions, and what each line's action came to (by msg_id)
+  const pageActions = createPageActions({
+    doc,
+    isVerbose,
+    ...(deps.find ? { find: deps.find } : {}),
+    ...(deps.findAll ? { findAll: deps.findAll } : {}),
+    ...(deps.sleep ? { sleep: deps.sleep } : {}),
+    ...(deps.waitMs !== undefined ? { waitMs: deps.waitMs } : {}),
+  });
+  const pageRuns = new Map();
+  const ranStore = deps.storage !== undefined ? deps.storage : (() => { try { return globalThis.sessionStorage ?? null; } catch { return null; } })();
+  const RAN_KEY = "kheira.chat.pageActionsRan";
+  function ranBefore(key) {
+    try {
+      return JSON.parse(ranStore?.getItem(RAN_KEY) ?? "[]").includes(key);
+    } catch {
+      return false;
+    }
+  }
+  function markRan(key) {
+    try {
+      const list = JSON.parse(ranStore?.getItem(RAN_KEY) ?? "[]");
+      ranStore?.setItem(RAN_KEY, JSON.stringify([...list, key].slice(-50)));
+    } catch {
+      /* the in-page map still runs it once */
+    }
+  }
 
   function isApplied(msg) {
     return appliedMsgs.has(msg) || (Boolean(msg?.msg_id) && appliedIds.has(msg.msg_id));
@@ -291,7 +618,11 @@ export function createChatCards(deps) {
       }
     }
 
+    // R198-A2: the POST answer's copy of a line carries its card or page action only in its msg_id
+    const payload = role === "agent" && !msg.approval ? replyPayload(msg) : null;
+    if (payload?.confirm && !msg.confirm) msg.confirm = payload.confirm;
     if (role === "agent" && msg.confirm && typeof msg.confirm === "object" && !msg.approval) confirmCard(msg, item);
+    if (payload?.page_action) pageActionLine(msg, item, payload);
 
     if (role === "agent" && msg.patch && typeof msg.patch === "object" && Object.keys(msg.patch).length > 0) {
       const alreadyApplied = isApplied(msg);
@@ -368,6 +699,59 @@ export function createChatCards(deps) {
     keep.addEventListener("click", (ev) => {
       ev.preventDefault?.();
       void decideAction(msg, "keep");
+    });
+    row.append(go, keep);
+    item.append(row);
+  }
+
+  /**
+   * R198-A2: a line with a page action runs it once (while the line is fresh and this tab never ran it), then shows what came of
+   * it under the words, or the question it asks (mode toward fewer checks) with its button and Keep.
+   */
+  function pageActionLine(msg, item, p) {
+    const key = String(msg.msg_id ?? "").split("~")[0];
+    item.classList.add("assist-msg-page-action");
+    item.dataset.pageAction = p.page_action;
+    let st = pageRuns.get(key);
+    if (!st) {
+      const at = Date.parse(msg.at ?? "");
+      const fresh = Number.isFinite(at) && Math.abs(nowMs() - at) <= PAGE_ACTION_FRESH_MS;
+      if (!fresh || !key || ranBefore(key)) return; // an old line: its words only
+      st = { state: "running", said: "" };
+      pageRuns.set(key, st);
+      markRan(key);
+      void pageActions.run(p.page_action, p.args).then((r) => {
+        pageRuns.set(key, r);
+        redraw();
+      });
+    }
+    item.dataset.pageState = st.state;
+    if (st.state === "running") return;
+    if (st.state !== "ask") {
+      if (st.said) item.append(node(doc, "p", `assist-approval-note assist-page-note${st.state === "failed" ? " assist-page-failed" : ""}`, st.said));
+      return;
+    }
+    item.append(node(doc, "p", "assist-approval-note assist-page-ask", st.said));
+    const row = node(doc, "div", "assist-approval-actions assist-page-actions");
+    const go = node(doc, "button", "btn btn-primary assist-page-go", st.go || "Yes");
+    go.type = "button";
+    go.addEventListener("click", (ev) => {
+      ev.preventDefault?.();
+      const ask = pageRuns.get(key);
+      if (ask?.state !== "ask") return;
+      pageRuns.set(key, { state: "running", said: "" });
+      redraw();
+      void Promise.resolve(ask.run()).catch((err) => ({ state: "failed", said: `That did not work: ${err?.message ?? err}. Nothing was changed.` })).then((r) => {
+        pageRuns.set(key, r);
+        redraw();
+      });
+    });
+    const keep = node(doc, "button", "btn ghost assist-page-keep", "Keep");
+    keep.type = "button";
+    keep.addEventListener("click", (ev) => {
+      ev.preventDefault?.();
+      pageRuns.set(key, { state: "kept", said: "Kept. Nothing was changed." });
+      redraw();
     });
     row.append(go, keep);
     item.append(row);

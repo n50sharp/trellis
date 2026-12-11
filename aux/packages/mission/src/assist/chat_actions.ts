@@ -12,6 +12,15 @@
 // the action is fixed by the card (not a handler closure), and the limit is the chat approvals' own (APPROVAL_LIMIT_MS, 15 minutes).
 // The mission lookup (exact name or id, never a "contains" guess for a destructive act) follows aux-node/src/missions.ts
 // handleRerunRequests.
+//
+// R198-A2 (card t_07b9f6d7, same spec section, second half): the words for everything else the buttons did (open / close app, start /
+// stop learn, memory search, new chat, steps on / off, show plan / audit / findings / rules, per-minion mode, terminal filter / machine /
+// command, clear finished / show older tasks, full screen and see-through, R199). pageActionOf reads them with the same kind of fixed
+// rules (no model; the model only gets words no rule reads). None of them removes anything, so none needs a confirm card here: the reply
+// carries {page_action, args} and the one dispatcher in static/chat-cards.mjs runs it through the page's own control (the same checks and
+// approvals as the button; mode toward fewer checks asks first there). The panel keeps only msg_id and say of the POST answer
+// (assist-panel.mjs insertAnswer) and never updates a known line on a poll, so the action, and a1's confirm card, also ride in the
+// reply's msg_id (replyId / replyIdPayload). Grammar shape reused from this file's chatActionOf (polite head/tail, word cap, negation guard).
 import { APPROVAL_LIMIT_MS } from "./approvals.ts";
 
 export type ChatActionVerb = "archive" | "cleanup" | "delete" | "delete_archived" | "restore" | "restart_agents" | "remove_machine";
@@ -72,6 +81,163 @@ export function chatActionOf(text: unknown): ChatActionWords | undefined {
 function norm(v: string): string {
   return v.toLowerCase().replace(/\s+/g, " ");
 }
+
+/** R198-A2: what a page does for chat words (static/chat-cards.mjs runPageAction runs each one). */
+export type PageAction =
+  | "open_app" | "close_app" | "learn_start" | "learn_stop" | "memory_search" | "new_chat" | "steps" | "show" | "hide_drawer"
+  | "minion_mode" | "terminal_filter" | "terminal_machine" | "terminal_run" | "terminal_clear" | "tasks_clear" | "tasks_older"
+  | "full_screen" | "see_through";
+
+export type PageActionArgs = Record<string, string | boolean | null>;
+
+export interface PageActionWords {
+  page_action: PageAction;
+  args: PageActionArgs;
+  /** The plain line the chat answers at once; the page adds what came of it under it. */
+  say: string;
+}
+
+/** A negation is never a command ("don't show the plan"). Questions are allowed here: "what do you remember about Changi?" */
+const PAGE_NEVER = /\b(?:don'?t|do\s+not|never|not)\b/i;
+const PAGE_MAX_WORDS = 12;
+/** One-word desktop programs "open <word>" may start without naming a machine; any other bare word goes to the model (a mission? an app?). */
+const KNOWN_PROGRAMS = new Set(["notepad", "calc", "calculator", "mspaint", "paint", "wordpad", "explorer", "cmd", "powershell", "excel", "winword", "word", "outlook", "chrome", "msedge", "edge", "firefox", "code", "notepad++"]);
+/** Words that name a part of Kheira, never an app: "open the plan" is the drawer, "open memory" the memory. */
+const NOT_AN_APP = new Set(["the", "a", "an", "my", "it", "this", "that", "app", "plan", "audit", "findings", "rules", "memory", "terminal", "chat", "mission", "settings", "menu", "drawer", "steps"]);
+const MODE_OF: Record<string, string> = { apprentice: "advisor", advisor: "advisor", operator: "operator", supervisor: "supervisor" };
+const MODE_WORD: Record<string, string> = { advisor: "Apprentice", operator: "Operator", supervisor: "Supervisor" };
+const DRAWER_WORD: Record<string, string> = { plan: "plan", "mission plan": "plan", audit: "audit", "audit log": "audit", findings: "findings", rules: "rules" };
+const MACHINE = "([A-Za-z0-9][\\w.-]*)";
+
+function appOf(raw: string): string | undefined {
+  const v = raw.trim();
+  if (/^https?:\/\/\S+$/i.test(v)) return v;
+  if (/^["'“‘].+["'”’]$/.test(v)) return unquote(v);
+  if (/^[\w.+-]+$/.test(v) && !NOT_AN_APP.has(v.toLowerCase())) return v;
+  return undefined;
+}
+
+/** R198-A2: the page words in a chat message, or undefined when it is anything else (the model answers it as before). */
+export function pageActionOf(text: unknown): PageActionWords | undefined {
+  if (typeof text !== "string") return undefined;
+  let t = text.trim().replace(/\s+/g, " ");
+  if (!t || t.length > 200 || PAGE_NEVER.test(t)) return undefined;
+  t = t.replace(/[.!?]+$/, "").trim().replace(POLITE_HEAD, "").replace(POLITE_TAIL, "").trim();
+  if (!t || t.split(" ").length > PAGE_MAX_WORDS) return undefined;
+  const r = (page_action: PageAction, args: PageActionArgs, say: string): PageActionWords => ({ page_action, args, say });
+  let m: RegExpExecArray | null;
+
+  // New chat (O45)
+  if (/^(?:start\s+)?(?:a\s+)?(?:new|fresh)\s+chat$|^start\s+(?:over|again)$|^clear\s+(?:the\s+)?chat$/i.test(t)) return r("new_chat", {}, "Starting a new chat.");
+  // Steps on / off (O44)
+  if ((m = /^(hide|show)\s+(?:the\s+|all\s+)?steps$/i.exec(t))) return r("steps", { on: m[1]!.toLowerCase() === "show" }, m[1]!.toLowerCase() === "show" ? "Showing the steps." : "Hiding the steps.");
+  if ((m = /^(?:turn\s+)?(?:the\s+)?steps\s+(on|off)$/i.exec(t)) || (m = /^turn\s+(on|off)\s+(?:the\s+)?steps$/i.exec(t))) {
+    const on = m[1]!.toLowerCase() === "on";
+    return r("steps", { on }, on ? "Showing the steps." : "Hiding the steps.");
+  }
+  // Plan & alerts drawer: plan, audit, findings, rules
+  if ((m = /^(?:show|open|see)\s+(?:me\s+)?(?:the\s+)?(plan|mission\s+plan|audit(?:\s+log)?|findings|rules)(?:\s+(?:tab|list))?$/i.exec(t))) {
+    const what = DRAWER_WORD[norm(m[1]!)]!;
+    return r("show", { what }, `Showing the ${what}.`);
+  }
+  if (/^(?:hide|close)\s+(?:the\s+)?(?:plan|mission\s+plan|audit|findings|rules|drawer|plan\s*(?:&|and)\s*alerts)$/i.test(t)) return r("hide_drawer", {}, "Closing Plan & alerts.");
+  // Memory (O34 / N14): the answer is the Memory list, opened on the search
+  if ((m = /^(?:what\s+)?(?:do\s+)?you\s+remember(?:\s+(?:anything\s+)?about\s+(.+))?$/i.exec(t)) || (m = /^what\s+do\s+you\s+remember(?:\s+(?:anything\s+)?about\s+(.+))?$/i.exec(t))) {
+    const query = unquote(m[1] ?? "");
+    return r("memory_search", { query }, query ? `Looking in my memory for "${query}".` : "Opening my memory.");
+  }
+  if ((m = /^(?:search|look\s+in)\s+(?:the\s+|your\s+|my\s+)?memory\s+for\s+(.+)$/i.exec(t)) || (m = /^memory\s+search\s+(.+)$/i.exec(t))) {
+    const query = unquote(m[1]!);
+    return r("memory_search", { query }, `Looking in my memory for "${query}".`);
+  }
+  if (/^(?:show|open)\s+(?:the\s+|your\s+|my\s+)?memory$/i.test(t)) return r("memory_search", { query: "" }, "Opening my memory.");
+  // Watch/Learn (O36 / N13). Bare "stop watching" stays a chat watch job's stop word (api.ts STOP_WORD, R50).
+  if ((m = /^watch\s+me(?:\s+do)?(?:\s+(.+))?$/i.exec(t))) {
+    const name = m[1] ? unquote(m[1]) : "";
+    return r("learn_start", name ? { name } : {}, name ? `Watching you do "${name}".` : "Watching you now.");
+  }
+  if (/^(?:start\s+)?(?:watching|learning|recording)(?:\s+me)?$|^start\s+(?:watch\s*\/\s*learn|watch|learn)$/i.test(t)) return r("learn_start", {}, "Watching you now.");
+  if (/^(?:stop|end|finish)\s+(?:learning|recording|watching\s+me|watch\s*\/\s*learn)$/i.test(t)) return r("learn_stop", {}, "Stopping the watch.");
+  // Terminal (O39 / O43): a command only between backticks, so where it ends is never a guess; it still waits for Run
+  if ((m = new RegExp(`^run\\s+(?:the\\s+command\\s+)?\`([^\`]+)\`(?:\\s+on\\s+(?:the\\s+)?${MACHINE})?$`, "i").exec(t))) {
+    const command = m[1]!.trim();
+    if (!command) return undefined;
+    return r("terminal_run", { command, ...(m[2] ? { machine: m[2] } : {}) }, `Putting \`${command}\` in the terminal${m[2] ? ` for ${m[2]}` : ""}. It runs only after you press Run.`);
+  }
+  if (/^show\s+(?:only\s+)?(?:the\s+)?commands(?:\s+only)?$/i.test(t)) return r("terminal_filter", { filter: "commands" }, "Showing commands only in the terminal.");
+  if (/^show\s+(?:all|every)\s+(?:the\s+)?(?:tool\s+)?calls?$/i.test(t)) return r("terminal_filter", { filter: "all" }, "Showing every tool call in the terminal.");
+  if ((m = new RegExp(`^(?:show\\s+)?(?:me\\s+)?(?:the\\s+)?terminal\\s+(?:of|on|for)\\s+(?:the\\s+)?${MACHINE}$`, "i").exec(t))) return r("terminal_machine", { machine: m[1]! }, `Showing the terminal of ${m[1]}.`);
+  if (/^clear\s+(?:the\s+)?terminal$/i.test(t)) return r("terminal_clear", {}, "Clearing the terminal list. The calls stay in the history.");
+  // A machine's Assigned tasks (minion page)
+  if (/^(?:clear|hide)\s+(?:the\s+|all\s+)?(?:finished|done|ended)(?:\s+tasks)?$/i.test(t)) return r("tasks_clear", {}, "Hiding the finished tasks.");
+  if (/^show\s+(?:the\s+)?older(?:\s+tasks)?$/i.test(t)) return r("tasks_older", {}, "Showing the older tasks.");
+  // Full screen and see-through (R199)
+  if (/^(?:exit|leave|close|quit|turn\s+off)\s+(?:the\s+)?full\s*-?\s*screen(?:\s+mode)?$/i.test(t)) return r("full_screen", { on: false }, "Full screen off.");
+  if ((m = /^(?:go\s+|turn\s+on\s+|switch\s+to\s+)?full\s*-?\s*screen(?:\s+mode)?(?:\s+(on|off))?$/i.exec(t))) {
+    const on = (m[1] ?? "on").toLowerCase() === "on";
+    return r("full_screen", { on }, on ? "Full screen on." : "Full screen off.");
+  }
+  if ((m = /^(?:make\s+(?:it|kheira|the\s+chat)\s+)?(more|less)\s+(see[\s-]?through|transparent|solid|opaque)$/i.exec(t))) {
+    const clear = /see|transparent/i.test(m[2]!);
+    const more = m[1]!.toLowerCase() === "more" ? clear : !clear;
+    return r("see_through", { more }, more ? "More see-through." : "Less see-through.");
+  }
+  // Per-minion mode (O25): toward fewer checks the page asks first
+  if ((m = new RegExp(`^${MACHINE}\\s+only\\s*[:,-]?\\s*(apprentice|advisor|operator|supervisor)(?:\\s+mode)?$`, "i").exec(t))
+    || (m = new RegExp(`^(?:set|put|switch|make)\\s+${MACHINE}\\s+(?:to|in|into|as)\\s+(?:an?\\s+)?(apprentice|advisor|operator|supervisor)(?:\\s+mode)?$`, "i").exec(t))) {
+    if (NOT_AN_APP.has(m[1]!.toLowerCase())) return undefined;
+    const mode = MODE_OF[m[2]!.toLowerCase()]!;
+    return r("minion_mode", { machine: m[1]!, mode }, `${m[1]} only: ${MODE_WORD[mode]}.`);
+  }
+  if ((m = new RegExp(`^(?:set\\s+|put\\s+)?${MACHINE}\\s+back\\s+(?:to|on)\\s+(?:the\\s+)?mission(?:'s)?\\s+mode$`, "i").exec(t))) {
+    if (NOT_AN_APP.has(m[1]!.toLowerCase())) return undefined;
+    return r("minion_mode", { machine: m[1]!, mode: null }, `${m[1]} back to the mission's mode.`);
+  }
+  // Open / close app (O37 / N15)
+  if (/^close\s+(?:the\s+)?app$/i.test(t)) return r("close_app", {}, "Closing the app in the canvas.");
+  if ((m = new RegExp(`^open\\s+(.+?)\\s+on\\s+(?:the\\s+)?(?:machine\\s+)?${MACHINE}$`, "i").exec(t))) {
+    const app = appOf(m[1]!);
+    if (app) return r("open_app", { app, machine: m[2]! }, `Opening ${app} on ${m[2]}.`);
+  }
+  if ((m = /^open\s+(.+)$/i.exec(t))) {
+    const raw = m[1]!.trim();
+    const app = appOf(raw);
+    // a bare word is ours only when it is a known program: "open Changi" may mean a mission
+    if (app && (/^https?:\/\//i.test(app) || /^["'“‘]/.test(raw) || /\.exe$/i.test(app) || KNOWN_PROGRAMS.has(app.toLowerCase()))) return r("open_app", { app }, `Opening ${app}.`);
+  }
+  return undefined;
+}
+
+/** R198-A2: what a reply's msg_id carries: "act-<id>~p~<base64url {page_action,args}>" or "act-<id>~c~<base64url card>". */
+export function replyId(id: string, payload?: { page_action: PageAction; args: PageActionArgs } | { confirm: ChatActionCard }): string {
+  if (!payload) return `act-${id}`;
+  const kind = "confirm" in payload ? "c" : "p";
+  const body = "confirm" in payload ? payload.confirm : { page_action: payload.page_action, args: payload.args };
+  return `act-${id}~${kind}~${Buffer.from(JSON.stringify(body), "utf8").toString("base64url")}`;
+}
+
+/** The page action or confirm card a reply id carries (chat-cards.mjs reads the same format); undefined: none, or a broken id. */
+export function replyIdPayload(msgId: string): { page_action: PageAction; args: PageActionArgs } | { confirm: ChatActionCard } | undefined {
+  const m = /^act-[^~]*~([pc])~([A-Za-z0-9_-]+)$/.exec(msgId);
+  if (!m) return undefined;
+  try {
+    const body = JSON.parse(Buffer.from(m[2]!, "base64url").toString("utf8")) as Record<string, unknown>;
+    if (m[1] === "c") return body && typeof body.action_id === "string" ? { confirm: body as unknown as ChatActionCard } : undefined;
+    return typeof body?.page_action === "string" ? { page_action: body.page_action as PageAction, args: (body.args ?? {}) as PageActionArgs } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * R198-A2: the answer to page words with no store behind it, for a chat route that is not api.ts (the minion page's own POST
+ * /mission/api/assist in aux-node wire_ui_minion.ts): {msg_id, say, page_action, args}, or undefined for any other words.
+ */
+export function pageActionReply(text: unknown, newId: () => string = () => `pa_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`): { msg_id: string; say: string; page_action: PageAction; args: PageActionArgs } | undefined {
+  const w = pageActionOf(text);
+  if (!w) return undefined;
+  return { msg_id: replyId(newId(), { page_action: w.page_action, args: w.args }), say: w.say, page_action: w.page_action, args: w.args };
+}
 function unquote(v: string): string {
   return v.trim().replace(/^["'“‘](.*)["'”’]$/, "$1").trim();
 }
@@ -108,6 +274,10 @@ let registered: ChatActionHost | null = null;
 export function setChatActionHost(h: ChatActionHost | null): void {
   registered = h;
 }
+/** R198-A2: drops `h` only while it is still the one set (a later node's host stays). */
+export function clearChatActionHost(h: ChatActionHost): void {
+  if (registered === h) registered = null;
+}
 
 export type ChatActionState = "pending" | "running" | "done" | "kept" | "failed" | "expired" | "replaced";
 
@@ -134,6 +304,9 @@ export interface ChatActionMessage {
   text: string;
   at: string;
   confirm?: ChatActionCard;
+  /** R198-A2: what the page does for these words (static/chat-cards.mjs runPageAction). */
+  page_action?: PageAction;
+  args?: PageActionArgs;
 }
 
 export interface ChatActionDecision {
@@ -145,7 +318,7 @@ export interface ChatActionDecision {
 }
 
 export interface ChatActions {
-  /** The owner's words in `chat` (chatKey). Undefined: not destructive words (the chat goes on as before, to the model). */
+  /** The owner's words in `chat` (chatKey). Undefined: neither destructive nor page words (the chat goes on as before, to the model). */
   handle(input: { text: string; chat: string; by: string }): Promise<{ owner: ChatActionMessage; reply: ChatActionMessage } | undefined>;
   /** The lines of one chat, oldest first (R194: never another chat's). */
   messages(chat: string): ChatActionMessage[];
@@ -316,13 +489,22 @@ export function createChatActions(o: { host?: () => ChatActionHost | null; now?:
   return {
     async handle({ text, chat }) {
       const words = chatActionOf(text);
-      if (!words) return undefined;
-      const r = await reply(words, chat);
-      if (!r) return undefined;
+      const r = words ? await reply(words, chat) : undefined;
       const t = now();
+      if (!r) {
+        // R198-A2: page words (no store entry: the page runs them, the line only records what was said)
+        const p = pageActionOf(text);
+        if (!p) return undefined;
+        const id = newId();
+        const owner: ChatActionMessage = { msg_id: `actq-${id}`, role: "owner", text: text.trim(), at: iso(t) };
+        const msg: ChatActionMessage = { msg_id: replyId(id, p), role: "agent", text: p.say, at: iso(t + 1), page_action: p.page_action, args: p.args };
+        push(chat, owner, msg);
+        return { owner, reply: msg };
+      }
       const id = r.entry?.card.action_id ?? newId();
       const owner: ChatActionMessage = { msg_id: `actq-${id}`, role: "owner", text: text.trim(), at: iso(t) };
-      const msg: ChatActionMessage = { msg_id: `act-${id}`, role: "agent", text: r.text, at: iso(t + 1), ...(r.entry ? { confirm: r.entry.card } : {}) };
+      // R198-A2: the card rides in the id too (the panel keeps only msg_id and say of the POST answer)
+      const msg: ChatActionMessage = { msg_id: replyId(id, r.entry ? { confirm: { ...r.entry.card } } : undefined), role: "agent", text: r.text, at: iso(t + 1), ...(r.entry ? { confirm: r.entry.card } : {}) };
       if (r.entry) {
         // Hermes slash_confirm: a newer confirm in the same chat supersedes the older one
         for (const e of cards.values()) if (e.chat === chat && e.card.state === "pending") close(e, "replaced", "A newer question replaced this one. Nothing was done.");

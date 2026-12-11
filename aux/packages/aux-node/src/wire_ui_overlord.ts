@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, type ChatApprovals, type WorkDone } from "../../mission/src/assist/index.ts";
 import { createHelperAsks } from "../../mission/src/assist/api.ts";
+import { clearChatActionHost, setChatActionHost, type ChatActionHost, type ChatActionMission } from "../../mission/src/assist/chat_actions.ts";
 import { getRegisteredBrowserStatus, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
 import type { MissionFeedLine, MissionLineNames } from "../../mission/src/assist/mission_lines.ts";
@@ -72,6 +73,67 @@ export function createChatAgentTurns(d: { sendRun: (node: string, payload: Recor
       explore.dispose();
     },
   };
+}
+
+type ChatMissionService = {
+  listMissions?: (o?: { includeArchived?: boolean }) => Promise<Array<Record<string, any>>> | Array<Record<string, any>>;
+  archiveMission?: (id: string, actor?: string) => unknown;
+  unarchiveMission?: (id: string, actor?: string) => unknown;
+  deleteMission?: (id: string, actor?: string) => unknown;
+  cleanupMissions?: (input: { keep?: string[] }, actor?: string) => unknown;
+  deleteArchivedMissions?: (actor?: string) => unknown;
+  missionLineNames?: (id: string) => { run(task_id: string | undefined): number | undefined } | undefined;
+  missionMachine?: (id: string) => Promise<{ node: string; name: string } | null>;
+};
+
+/**
+ * R198-A2 (W1): the host of the chat's destructive words. Missions with their run counts (missions.ts missionLineNames: the run a
+ * mission is on; a mission that never started has none), the machines fleet.status lists (this machine by its host name), and the
+ * actions themselves. The actor is "human:<login>", as routes.ts records a button's click.
+ */
+export function chatActionHostOf(d: { router: unknown; fleetStatus: () => Promise<unknown>; coreCall: (method: string, params: Record<string, unknown>) => Promise<unknown> }): ChatActionHost {
+  const svc = (d.router && typeof d.router === "object" ? d.router : {}) as ChatMissionService;
+  const actor = (by: string): string => (by.startsWith("human:") ? by : `human:${by}`);
+  const status = async () => ((await d.fleetStatus().catch(() => null)) ?? {}) as { node_id?: string; host?: string; nodes?: Array<{ node_id?: string; host?: string; name?: string; state?: string }> };
+  const host: ChatActionHost = {
+    async missions(): Promise<ChatActionMission[]> {
+      if (!svc.listMissions) return [];
+      const list = await svc.listMissions({ includeArchived: true });
+      return Promise.all(list.map(async (m): Promise<ChatActionMission> => {
+        const id = String(m.mission_id);
+        const run = Number(svc.missionLineNames?.(id)?.run(undefined) ?? 1) || 1;
+        const started = !(m.state === "draft" || m.state === "planned");
+        const node = m.state === "running" && svc.missionMachine ? (await svc.missionMachine(id).catch(() => null))?.node : undefined;
+        return {
+          id,
+          name: String(m.name || m.objective || m.text || id).trim(),
+          archived: m.archived === true,
+          ...(typeof m.state === "string" ? { state: m.state } : {}),
+          runs: Math.max(0, started ? run : run - 1),
+          ...(m.created_at !== undefined ? { created_at: m.created_at } : {}),
+          ...(node ? { nodes: [node] } : {}),
+        };
+      }));
+    },
+    async machines() {
+      const st = await status();
+      const out: Array<{ node: string; name: string }> = [];
+      if (st.node_id) out.push({ node: st.node_id, name: st.host || os.hostname() || st.node_id });
+      for (const n of st.nodes ?? []) if (n.node_id && n.state !== "revoked" && n.node_id !== st.node_id) out.push({ node: n.node_id, name: n.host || n.name || n.node_id });
+      return out;
+    },
+    restartAgents: async (node, by) => {
+      // this machine's own id restarts this machine (no node), as POST /ops/restart without one
+      const self = (await status()).node_id;
+      return d.coreCall("node.restart", { target: "aux", ...(node && node !== self ? { node } : {}), reason: `owner asked in the chat (by ${by.replace(/^human:/, "")})` });
+    },
+  };
+  if (svc.archiveMission) host.archive = (id, by) => svc.archiveMission!(id, actor(by));
+  if (svc.unarchiveMission) host.restore = (id, by) => svc.unarchiveMission!(id, actor(by));
+  if (svc.deleteMission) host.delete = (id, by) => svc.deleteMission!(id, actor(by));
+  if (svc.cleanupMissions) host.cleanup = (keep, by) => svc.cleanupMissions!({ keep }, actor(by));
+  if (svc.deleteArchivedMissions) host.deleteArchived = (by) => svc.deleteArchivedMissions!(actor(by));
+  return host;
 }
 
 /** The agent (profile) that runs the main machine's exploring turns: its pane acts reach the pane controller as this agent id. */
@@ -1100,6 +1162,13 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   });
 
   mount("restart", () => createRestartHttpHandler({ coreCall: (m, params) => port.call(m, params), role: "overlord" }));
+
+  // R198-A2 (card t_07b9f6d7, a1 handoff W1): the chat's destructive words (mission/src/assist/chat_actions.ts) act through the same
+  // mission service the menu's buttons call (routes.ts archive / unarchive / delete / cleanup / delete-archived) and the same core call
+  // POST /ops/restart makes (node.restart {target: "aux", node}). Only the confirm card's red button reaches these.
+  const chatHost = chatActionHostOf({ router: deps.router, fleetStatus: deps.fleetStatus, coreCall: (m, params) => port.call(m, params) });
+  setChatActionHost(chatHost);
+  disposers.push(() => clearChatActionHost(chatHost));
 
   const dispose: Disposer = async () => { for (const d of disposers.splice(0)) d(); };
   return Object.assign(dispose, {
