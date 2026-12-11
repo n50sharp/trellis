@@ -1,4 +1,4 @@
-// R115 (Kheira v1.0.6) objective-first exploring (docs 67-68, items 2 and 7). Exploring used to save "open panel X" skills and call a skill
+// R115 (Kheira v1.0.6) objective-first exploring (docs 67-68, items 2 and 7) & v1.1.2 X3 (docs/e2e-effibit01/2026-12-11/explore-causes.md section 2, fix 2). Exploring used to save "open panel X" skills and call a skill
 // working when the panel opened. Now it works down the feature seed list (R114, seed.ts) and then the visible features, and for each one:
 //   1. writes the objective in plain words (refusing vague names such as "Look around" and bare panel names),
 //   2. tries to reach it, best way first: a read-only tool (when the session has one) > the address > clicks,
@@ -843,7 +843,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
       if (dp.skip === "covered") {
         alreadyCovered.push({ name: item.name, skill: was?.skill ?? "an earlier run" });
         pushCov({ ...base, ...(was?.skill ? { skillName: was.skill } : {}), status: "covered", via: "screen" });
-      } else if (dp.skip === "left_alone") pushCov({ ...base, status: "not_reached", notReached: "refused by the guard" });
+      } else if (dp.skip === "left_alone") pushCov({ ...base, status: "not_reached", notReached: dp.skipWhy === "not a control: a page address setting" ? dp.skipWhy : "refused by the guard" });
       else pushCov({ ...base, status: "failed" });
       continue;
     }
@@ -956,6 +956,9 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
           const why = "it would change something, so it needs your approval, and I found no safe control on the screen for it";
           skipped.push({ name, why });
           pushCov({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: "refused by the guard", why });
+        } else if (addressKeyOf(item) !== undefined && item.evidence[0]?.source === "address") {
+          const why = "not a control: a page address setting";
+          pushCov({ name: item.name, skillName: name, kind: item.kind, status: "not_reached", notReached: why, why });
         } else if (looksSelectionDependent(item)) {
           const why = "needs a selection: no control on the main screen, it may appear after selecting an item";
           skipped.push({ name, why });
@@ -1143,7 +1146,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     name: c.name,
     kind: "ability",
     ...(c.way ? { way: c.way } : {}),
-    outcome: c.status === "covered" ? "covered" : c.status === "failed" ? "failed" : c.notReached === "refused by the guard" ? "left_alone" : "not_reached",
+    outcome: c.status === "covered" ? "covered" : c.status === "failed" ? "failed" : c.skipped === "left_alone" || c.notReached === "refused by the guard" || c.why === "not a control: a page address setting" ? "left_alone" : "not_reached",
     ...(c.skipped ? { skipped: c.skipped } : {}),
     ...(c.skillName && c.status === "covered" ? { skill: c.skillName } : {}),
     ...(c.why ? { why: c.why } : {}),

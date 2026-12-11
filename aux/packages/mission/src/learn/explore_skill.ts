@@ -1,4 +1,4 @@
-// D110a (Kheira v1.0.8, docs: CHANGELOG D110a): exploring is a skill that improves itself after every run and continues where it stopped.
+// D110a (Kheira v1.0.8, docs: CHANGELOG D110a) & v1.1.2 X3 (docs/e2e-effibit01/2026-12-11/explore-causes.md section 2, fix 2): exploring is a skill that improves itself after every run and continues where it stopped.
 // One `explore-<app>` skill per app, in the same skills folder and the same SKILL.md format as every other skill:
 //   SKILL.md               the app's exploring METHOD in plain steps (which ways to reach a feature and in what order, what to skip, how long a
 //                          command may take), plus the same method as JSON (the fence below) so the next run reads it back exactly;
@@ -238,6 +238,29 @@ function stale(a: Attempt, ctx: PlanCtx, text: string | undefined): boolean {
   return Number.isFinite(at) && ctx.now - at >= REOPEN_AFTER_MS;
 }
 
+/** Latest recorded attempt per way (e.ways is oldest -> newest). */
+function latestByWay(ways: readonly Attempt[]): Map<Way, Attempt> {
+  const out = new Map<Way, Attempt>();
+  for (const a of ways) out.set(a.way, a);
+  return out;
+}
+
+/** Per-way reopen state: a way is blocked only while its own latest attempt is not test_failed and not stale. */
+function planWays(e: JournalItem, usable: readonly Way[], ctx: PlanCtx, text: string | undefined) {
+  const latest = latestByWay(e.ways);
+  const blocked = new Set<Way>();
+  for (const [w, a] of latest) {
+    if (!a.test_failed && !stale(a, ctx, text)) blocked.add(w);
+  }
+  const remaining = usable.filter((w) => !blocked.has(w));
+  const reopenedWay = remaining.some((w) => {
+    const a = latest.get(w);
+    return a !== undefined && !a.test_failed && stale(a, ctx, text);
+  });
+  const anyLatestStale = [...latest.values()].some((a) => stale(a, ctx, text));
+  return { latest, remaining, reopenedWay, anyLatestStale };
+}
+
 export class ExplorePlan {
   readonly journal: Journal;
   readonly method: Method;
@@ -287,9 +310,6 @@ export class ExplorePlan {
     if (rule && !(e && e.last === "covered")) return { ...base, action: "skip", priority: 2, skip: "left_alone", skipWhy: rule.why };
     if (!e) return { ...base, action: "try", priority: 2 };
     const again = e.ways.length > 0 || e.last !== "covered";
-    const anyStale = e.ways.some((a) => stale(a, this.ctx, ask.text));
-    // given up / left alone holds until the LAST attempt is stale (the app changed since, or 7 days passed since it)
-    const lastStale = e.ways.length > 0 && stale(e.ways[e.ways.length - 1]!, this.ctx, ask.text);
     switch (e.last) {
       case "covered": {
         const known = this.ctx.known;
@@ -303,17 +323,22 @@ export class ExplorePlan {
         if (status === "not_working") return { ...base, action: "try", priority: 1, again: true, newWay: false, reopened: "its skill's test run failed" };
         return { ...base, action: "skip", priority: 2, skip: "covered", skipWhy: e.skill ? `already covered by ${e.skill}` : "already covered", again: true };
       }
-      case "left_alone":
-        if (lastStale) return { ...base, action: "try", priority: 1, again: true, reopened: "the app changed" };
+      case "left_alone": {
+        // v1.1.2 X3: left_alone holds until the latest left_alone attempt is stale, and re-opens only ways whose own latest attempt is stale
+        const { latest, remaining } = planWays(e, usable, this.ctx, ask.text);
+        const leftAttempt = [...e.ways].reverse().find((a) => a.outcome === "left_alone") ?? e.ways[e.ways.length - 1];
+        const leftStale = leftAttempt !== undefined && stale(leftAttempt, this.ctx, ask.text);
+        if (leftStale && remaining.length > 0) return { ...base, action: "try", priority: 1, ways: remaining, again: true, newWay: remaining.some((w) => !latest.has(w)), reopened: "the app changed" };
         return { ...base, action: "skip", priority: 2, skip: "left_alone", skipWhy: e.why ?? "left alone", again: true };
+      }
       case "not_reached":
         return { ...base, action: "try", priority: 0, again };
       case "failed": {
-        if (e.gave_up && !lastStale) return { ...base, action: "skip", priority: 1, skip: "gave_up", skipWhy: `failed every way twice (${e.why ?? "no reason kept"})`, again: true };
-        const blocked = new Set(e.ways.filter((a) => !a.test_failed && !stale(a, this.ctx, ask.text)).map((a) => a.way));
-        const remaining = usable.filter((w) => !blocked.has(w));
-        if (remaining.length > 0) return { ...base, action: "try", priority: 1, ways: remaining, again: true, newWay: remaining.some((w) => !e.ways.some((a) => a.way === w)), ...(anyStale ? { reopened: "the app changed or it was long ago" } : {}) };
-        if (anyStale) return { ...base, action: "try", priority: 1, again: true, reopened: "the app changed or it was long ago" };
+        // v1.1.2 X3: a way is re-opened only when ITS LATEST attempt is stale (older app build or 7 days), not when any attempt ever was
+        const { latest, remaining, reopenedWay, anyLatestStale } = planWays(e, usable, this.ctx, ask.text);
+        if (e.gave_up && !anyLatestStale) return { ...base, action: "skip", priority: 1, skip: "gave_up", skipWhy: `failed every way twice (${e.why ?? "no reason kept"})`, again: true };
+        if (remaining.length > 0) return { ...base, action: "try", priority: 1, ways: remaining, again: true, newWay: remaining.some((w) => !latest.has(w)), ...(reopenedWay ? { reopened: "the app changed or it was long ago" } : {}) };
+        if (e.gave_up) return { ...base, action: "skip", priority: 1, skip: "gave_up", skipWhy: `failed every way twice (${e.why ?? "no reason kept"})`, again: true };
         return { ...base, action: "skip", priority: 1, skip: "same_way", skipWhy: "every way I have was already tried", again: true };
       }
     }
@@ -392,6 +417,8 @@ export function recordRun(j: Journal, trail: readonly ItemTrail[], ctx: { nowIso
       }
     } else if (t.outcome === "failed") {
       cur.gave_up = giveUp(cur);
+    } else if (t.outcome === "left_alone") {
+      cur.gave_up = false;
     }
     items[key] = cur;
   }
