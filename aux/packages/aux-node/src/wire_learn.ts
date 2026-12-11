@@ -1619,17 +1619,24 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         const startedAt = now();
         let seen = 0;
         const calls: ApiCall[] = [];
-        await ext.startNetCapture(
-          p.pane_id,
-          p.origin,
-          (c) => {
-            seen++;
-            const call = c as unknown as ApiCall;
-            calls.push(call);
-            p.onCall(call);
-          },
-          p.onClosed,
-        );
+        try {
+          await ext.startNetCapture(
+            p.pane_id,
+            p.origin,
+            (c) => {
+              seen++;
+              const call = c as unknown as ApiCall;
+              calls.push(call);
+              p.onCall(call);
+            },
+            p.onClosed,
+          );
+        } catch (e) {
+          // v1.1.2 X2: a start that timed out can still finish in the add-on, and with no handle nothing else stops it, so an old
+          // add-on refused every later run on that tab until a reload. Send the stop now, not awaited: the reply is not held up.
+          void ext.stopNetCapture(p.pane_id).catch(() => {});
+          throw e;
+        }
         return {
           async stop() {
             const res = await ext.stopNetCapture(p.pane_id);

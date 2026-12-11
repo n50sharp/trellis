@@ -301,6 +301,7 @@ export class DebuggerTabDriver {
   private lastSeenAt = new Map<number, number>();
   private revivedAt = new Map<number, number>();
   private netCaptures = new Map<number, ExtNetCapture>();
+  private replacedCaptures = new WeakSet<ExtNetCapture>();
   private watchMeTabs = new Map<number, { scriptId?: string }>();
   private refStore = new RefStore();
   /** v1.0.15: tabs kept painting for the agent, with the timer that lets each go. */
@@ -484,8 +485,13 @@ export class DebuggerTabDriver {
 
   async startNetCapture(tabId: number, origin: string): Promise<void> {
     const info = this.assertAttached(tabId);
-    if (this.netCaptures.has(tabId)) {
-      throw new ExtError("E_BAD_REQUEST", `Network capture is already running on tab ${tabId}`);
+    // v1.1.2 X2: Kheira itself refuses a second learn on one pane (apilearn.ts E_CONFLICT), so a capture still here is an orphan
+    // from a start Kheira gave up on. Drop it, send none of its calls, start fresh. Network stays on for the new one.
+    const orphan = this.netCaptures.get(tabId);
+    if (orphan) {
+      this.netCaptures.delete(tabId);
+      this.replacedCaptures.add(orphan);
+      void orphan.stop(false).catch(() => {});
     }
     const resolvedOrigin = origin || (() => {
       try {
@@ -494,19 +500,22 @@ export class DebuggerTabDriver {
         return info.url;
       }
     })();
-    const cap = new ExtNetCapture(
+    const cap: ExtNetCapture = new ExtNetCapture(
       { send: (method, params) => this.send(tabId, method, params) },
       {
         origin: resolvedOrigin,
         now: this.now,
-        onCall: (call) => this.onLearnApiCall?.(tabId, call),
+        onCall: (call) => {
+          if (!this.replacedCaptures.has(cap)) this.onLearnApiCall?.(tabId, call);
+        },
       },
     );
     this.netCaptures.set(tabId, cap);
     try {
       await cap.start();
     } catch (err) {
-      this.netCaptures.delete(tabId);
+      // an old start that fails late must not remove the capture that replaced it
+      if (this.netCaptures.get(tabId) === cap) this.netCaptures.delete(tabId);
       throw err;
     }
   }
