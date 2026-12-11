@@ -31,6 +31,14 @@
       <div class="topbar-brand">
         <span class="brand-dot" aria-hidden="true"></span>
         <h1>Kheira beta<span>.</span></h1>
+        <!-- R198-C1 (docs/ux/v112/r198-spec.md 3b): the mission title is the selector. Its list: open missions with a status pill, then
+             "Show done and archived missions" and "+ New mission"; picking one sets the page AND Talk to (kheira:mission-selected).
+             R78: the goal check (success goals, Complete, Override with a note) sits right after it; goal-check.mjs fills it. -->
+        <div id="mission-select" class="mission-select">
+          <button id="mission-picker" type="button" class="mission-select-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="mission-list" title="Pick a mission: it shows on this page and its chat opens in Talk to."><span class="mission-select-label">Mission</span><span id="mission-select-name" class="mission-select-name">No mission</span><span class="mission-select-chevron" aria-hidden="true"></span></button>
+          <div id="mission-list" class="mission-list card" role="listbox" aria-label="Missions" tabindex="-1" hidden></div>
+          <div id="goal-check-slot" class="goal-check" hidden></div>
+        </div>
         <span id="mission-state" class="status-pill state-draft">No mission</span>
         <span id="sample-tag" class="sample-tag" hidden>Sample data</span>
       </div>
@@ -39,13 +47,11 @@
         <div class="topbar-controls">
           <!-- R198-B1: never shown (the stage bar carries the mode); mode.mjs mounts here so the chat can set a machine's own mode (O25) -->
           <div id="mode-slot" class="mode-slot" hidden aria-hidden="true"></div>
-          <label class="picker-label" for="mission-picker">Mission</label>
-          <!-- R198-B1: open missions, then "Show done and archived missions" and "+ New mission" as list rows; long names are cut, the full name is the tooltip -->
-          <select id="mission-picker" aria-label="Select mission" title="Select mission">
-            <option value="">No missions yet</option>
-          </select>
-          <!-- R78: the goal check (success goals, Complete, Override with a note); goal-check.mjs fills it, only while a judgement exists -->
-          <div id="goal-check-slot" class="goal-check" hidden></div>
+          <!-- R198-C1: waiting missions (from Talk to); one tap opens the waiting mission's chat, several: a short list -->
+          <div class="needs-you-wrap">
+            <button id="needs-you-chip" type="button" class="needs-you-chip" aria-expanded="false" title="Missions waiting for you" hidden></button>
+            <div id="needs-you-list" class="needs-you-list card" hidden></div>
+          </div>
           <!-- never shown: Plan & alerts is a Settings row; the chat's "show the plan" presses this one -->
           <button id="drawer-toggle-btn" type="button" class="btn btn-small" aria-expanded="false" aria-controls="ops-drawer" tabindex="-1">
             Plan &amp; alerts

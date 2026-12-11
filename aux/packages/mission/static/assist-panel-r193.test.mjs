@@ -178,3 +178,112 @@ test("R193: a Talk to list without the page's mission (achieved) keeps that chat
     p.close();
   }
 });
+
+// ---- v1.1.2 R198-C1 (docs/ux/v112/r198-spec.md 3b): Talk to and the page's mission, joined by kheira:mission-selected ----
+
+/** The page around the chat: a window (EventTarget) and the header selector, whose value is the mission the page shows. */
+function withPage(a, missionId = "m-1", name = "Changi departures") {
+  const bus = new EventTarget();
+  a.doc.defaultView = bus;
+  const picker = a.doc.createElement("button");
+  picker.id = "mission-picker";
+  picker.value = missionId;
+  picker.dataset.missionName = name;
+  a.doc.body.append(picker);
+  const events = [];
+  bus.addEventListener("kheira:mission-selected", (ev) => events.push({ ...ev.detail }));
+  const waiting = [];
+  bus.addEventListener("kheira:missions-waiting", (ev) => waiting.push(ev.detail.missions));
+  return { bus, picker, events, waiting };
+}
+
+test("R198-C1: a mission chat picked in Talk to selects that mission on the page (one event, source talk-to); Overlord and a machine do not", { timeout: 15_000 }, async () => {
+  const n = node();
+  const a = makeHost();
+  const page = withPage(a);
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000 });
+  try {
+    await p.ready;
+    await waitFor(() => !!talkSel(a.host));
+    pick(a.host, "mission:m-2");
+    await waitFor(() => talkSel(a.host)?.value === "mission:m-2");
+    assert.deepEqual(page.events, [{ missionId: "m-2", source: "talk-to" }]);
+    page.picker.value = "m-2"; // the page followed
+
+    pick(a.host, "overlord");
+    await waitFor(() => talkSel(a.host)?.value === "overlord");
+    pick(a.host, "machine:n_zdccf6cctgfx3lto5fz4dih5q");
+    assert.equal(p.getTalkTo(), "machine:n_zdccf6cctgfx3lto5fz4dih5q");
+    assert.equal(page.events.length, 1, "Overlord and machines never move the page");
+  } finally {
+    p.close();
+  }
+});
+
+test("R198-C1: Talk to ignores its own event and redraws its note on the page's (picker, chip, chat-words): no loop", { timeout: 15_000 }, async () => {
+  const n = node();
+  const a = makeHost();
+  const page = withPage(a);
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000 });
+  try {
+    await p.ready;
+    await waitFor(() => a.host.querySelector(".at-sync")?.dataset.sync === "same");
+    assert.match(a.host.querySelector(".at-sync").textContent, /Chat and page are on the same mission: Changi departures/);
+    page.bus.dispatchEvent(new CustomEvent("kheira:mission-selected", { detail: { missionId: "m-3", source: "talk-to" } }));
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(talkSel(a.host).value, "mission:m-1", "its own event opens nothing");
+    assert.equal(page.events.length, 1, "and sends nothing back (the one event is the one sent here)");
+
+    // the page moved by itself (the header list): the chat is not this page's mission any more, the note turns amber
+    page.picker.value = "m-2";
+    page.picker.dataset.missionName = "Bravo orders";
+    page.bus.dispatchEvent(new CustomEvent("kheira:mission-selected", { detail: { missionId: "m-2", source: "picker" } }));
+    const note = a.host.querySelector(".at-sync");
+    assert.equal(note.dataset.sync, "diverged");
+    assert.match(note.textContent, /Talking to Changi departures · mission page: Bravo orders/);
+    assert.equal(note.querySelector(".at-sync-back").textContent, "Back to Bravo orders's chat");
+    assert.equal(page.events.length, 2, "the page's event is not answered (the two are the ones sent here)");
+    note.querySelector(".at-sync-back").click();
+    await waitFor(() => talkSel(a.host)?.value === "mission:m-2");
+    await waitFor(() => a.host.querySelector(".at-sync")?.dataset.sync === "same");
+    assert.equal(page.events.length, 2, "the way back changes the chat only");
+  } finally {
+    p.close();
+  }
+});
+
+test("R198-C1: a waiting mission is marked in Talk to, the closed pull-down shows 'N waiting', and the page hears which missions wait", { timeout: 15_000 }, async () => {
+  const n = node();
+  TALK[2].waiting = true;
+  const a = makeHost();
+  const page = withPage(a);
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000 });
+  try {
+    await p.ready;
+    await waitFor(() => !!talkSel(a.host));
+    const texts = optionsOf(a.host).map((o) => o.textContent);
+    assert.ok(texts.includes("Bravo orders · waiting for you"), JSON.stringify(texts));
+    for (const t of texts) assert.doesNotMatch(t, ID_RE);
+    assert.equal(a.host.querySelector(".at-waiting").textContent, "1 waiting");
+    assert.deepEqual(page.waiting.at(-1), [{ missionId: "m-2", name: "Bravo orders" }]);
+    pick(a.host, "mission:m-2");
+    await waitFor(() => talkSel(a.host)?.value === "mission:m-2");
+    await waitFor(() => a.host.querySelector(".at-waiting")?.hidden !== false, "no badge while on the waiting mission's chat");
+  } finally {
+    delete TALK[2].waiting;
+    p.close();
+  }
+});
+
+test("R198-C1: a page without the header selector (the minion) draws no sync note", { timeout: 15_000 }, async () => {
+  const n = node();
+  const a = makeHost();
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000 });
+  try {
+    await p.ready;
+    await waitFor(() => !!talkSel(a.host));
+    assert.equal(a.host.querySelector(".at-sync"), null);
+  } finally {
+    p.close();
+  }
+});

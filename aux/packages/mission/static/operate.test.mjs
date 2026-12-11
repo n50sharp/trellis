@@ -3292,7 +3292,8 @@ test("R198-B1 headless 1440x900: the minimal page shows none of the removed cont
         const bar = document.querySelector(".topbar");
         const fresh = document.getElementById("canvas-new-mission-btn");
         return {
-          ready: picker.options.length > 1,
+          // R198-C1: the picker is the header button; it is ready once it names the shown mission
+          ready: picker.tagName === "BUTTON" && picker.dataset.missionName !== undefined && picker.dataset.missionName !== "",
           gone: ${JSON.stringify(R198_GONE)}.filter((id) => document.getElementById(id)),
           hiddenHands: ["drawer-toggle-btn", "mode-slot"].filter((id) => shown(document.getElementById(id))),
           toolButtons: [...document.querySelectorAll(".chat-tools .open-app-btn, .chat-tools .learn-toggle, .chat-tools .memory-toggle, .chat-tools .open-app-close")].filter(shown).length,
@@ -3333,4 +3334,32 @@ test("R198-B1 headless 1440x900: the minimal page shows none of the removed cont
       /* a leftover temp profile is harmless */
     }
   }
+});
+
+// R198-C1 (docs/ux/v112/r198-spec.md 3b): the mission-picker pin stays and is rewritten: it is the header title button with a visible label and
+// a chevron, beside the logo; "Show done and archived missions" and "+ New mission" are rows of its list (operate.mjs), not page controls.
+test("R198-C1: operate.html: #mission-picker is a button (aria-haspopup listbox) with the label Mission, the name and a chevron, its listbox and the needs-you chip", () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  const btn = html.slice(html.indexOf('<button id="mission-picker"'), html.indexOf("</button>", html.indexOf('<button id="mission-picker"')));
+  assert.ok(btn.length > 0, "the picker is a button");
+  assert.doesNotMatch(html, /<select[^>]*id="mission-picker"/, "no select any more");
+  assert.match(btn, /type="button"/);
+  assert.match(btn, /aria-haspopup="listbox"/);
+  assert.match(btn, /aria-expanded="false"/);
+  assert.match(btn, /aria-controls="mission-list"/);
+  assert.match(btn, /class="mission-select-label">Mission</);
+  assert.match(btn, /id="mission-select-name"/);
+  assert.match(btn, /class="mission-select-chevron" aria-hidden="true"/);
+  assert.match(html, /id="mission-list" class="mission-list card" role="listbox" aria-label="Missions" tabindex="-1" hidden/);
+  // beside the logo: inside the brand block, before the state pill
+  const brand = html.slice(html.indexOf('class="topbar-brand"'), html.indexOf('class="topbar-right"'));
+  assert.ok(brand.indexOf('id="mission-picker"') > brand.indexOf("<h1>") && brand.indexOf('id="mission-picker"') < brand.indexOf('id="mission-state"'));
+  assert.match(html, /id="needs-you-chip" type="button" class="needs-you-chip" aria-expanded="false" title="Missions waiting for you" hidden/);
+  assert.match(html, /id="needs-you-list" class="needs-you-list card" hidden/);
+  for (const gone of ["show-archived-toggle", "refresh-missions-btn"]) assert.ok(!html.includes(`id="${gone}"`), `${gone} is a list row now`);
+  const css = readFileSync(new URL("./assist-panel.css", import.meta.url), "utf8");
+  assert.match(css, /button#mission-picker\.mission-select-btn:hover\s*\{/, "hover state");
+  assert.match(css, /button#mission-picker\.mission-select-btn:focus-visible,\s*\.topbar \.mission-select button#mission-picker\.mission-select-btn\.is-open\s*\{\s*outline:\s*2px solid var\(--accent\)/, "2 px amber ring on focus and while open");
+  assert.match(css, /\.mission-list\s*\{[^}]*max-height:\s*60vh[^}]*overflow-y:\s*auto/s, "more than 8 rows scroll");
+  assert.match(css, /\.at-sync\s*\{[^}]*color:\s*var\(--text-dim\)[^}]*font-size:\s*12px/s, "the sync note: --dim at 12px");
 });

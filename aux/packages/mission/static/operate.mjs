@@ -10,6 +10,8 @@ import { getPageFeed } from "./live-feed.mjs";
 import { renderExtOlderNotice, renderExtUpdateBanner } from "./ext-update.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { missionLabel } from "./mission-label.mjs";
+import { announceMission, MISSION_SELECTED, MISSIONS_WAITING } from "./talk-to.mjs";
+import { MODE_LABELS } from "./mode.mjs";
 import { renderAudit } from "./audit-tab.mjs";
 import { renderRules } from "./rules-tab.mjs";
 import { mountKanban } from "./kanban.mjs";
@@ -58,6 +60,19 @@ export function isOpenMission(m) {
 export function pickerMissions(missions, { selectedId = "", showClosed = false } = {}) {
   const list = Array.isArray(missions) ? missions : [];
   return showClosed ? list.slice() : list.filter((m) => isOpenMission(m) || (selectedId && m.mission_id === selectedId));
+}
+
+/** R198-C1: the status pill of a row in the header list, in the words of r198-mission-select-open.png. */
+const ROW_PILL_WORDS = { draft: "draft", planned: "ready", running: "running", blocked: "paused", judging: "checking", done: "done", failed: "failed" };
+export function missionRowPill(m) {
+  if (m?.archived) return "archived";
+  return ROW_PILL_WORDS[m?.state] ?? (m?.state ? String(m.state) : "draft");
+}
+/** R198-C1: the one line of detail under a row's name: its mode, what it is doing, where it runs (only what the list knows). */
+const ROW_DETAIL_WORDS = { draft: "not planned yet", planned: "not started", running: "running now", blocked: "waiting", judging: "checking the result", done: "achieved", failed: "ended with a problem" };
+export function missionRowDetail(m) {
+  const where = String(m?.machine_name || "").trim();
+  return [MODE_LABELS[m?.mode] ?? "", m?.archived ? "archived, read only" : ROW_DETAIL_WORDS[m?.state] ?? "", where ? `on ${where}` : ""].filter(Boolean).join(" · ");
 }
 
 /** R198-B1: the mission's whole name for the tooltip (the list cuts long names); never its id. */
@@ -446,6 +461,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const nowMs = opts.now ?? (() => Date.now());
+  // R198-C1: the window the header selector, Talk to and the needs-you chip talk on (kheira:mission-selected)
+  const busWin = opts.window ?? (typeof window !== "undefined" ? window : null);
+  const bus = busWin && typeof busWin.addEventListener === "function" && typeof busWin.dispatchEvent === "function" ? busWin : null;
   const pageFeed = getPageFeed(doc, {
     fetch: doFetch,
     now: nowMs,
@@ -476,6 +494,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
     missionState: getById("mission-state"),
     sampleTag: getById("sample-tag"),
     missionPicker: getById("mission-picker"),
+    // R198-C1: the header selector's list, its name line, the needs-you chip and its short list
+    missionSelect: getById("mission-select"),
+    missionList: getById("mission-list"),
+    missionSelectName: getById("mission-select-name"),
+    needsChip: getById("needs-you-chip"),
+    needsList: getById("needs-you-list"),
     stageSlot: getById("stage-bar") ?? getById("stage-slot"),
     modeSlot: getById("mode-slot"),
     drawerToggleBtn: getById("drawer-toggle-btn"),
@@ -570,6 +594,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
     menuOpen: false,
     /** R198-B1: the list's "Show done and archived missions" row is on (archived ones are then read too) */
     showArchived: false,
+    /** R198-C1: the header list is open; the row the keyboard is on; the missions waiting for the owner (from Talk to) */
+    listOpen: false,
+    listActive: -1,
+    waiting: [],
+    leaving: false,
     starting: false,
     resetOpen: false,
     resetting: false,
@@ -1129,11 +1158,18 @@ export function mountOperate(rootOrDoc, opts = {}) {
         onData: async (got) => {
           const id = state.selectedId;
           if (!id || state.sampleMode || state.starting) return;
+          const wasOpen = isOpenMission(state.selectedMission);
           const changed = applySelectedMissionData(got);
           if (state.selectedId !== id) return;
+          // R198-C1 (3b row 7): achieved or archived while shown: the page moves on (the owner's own Complete stays, it was read at once)
+          if (changed && wasOpen && !isOpenMission(state.selectedMission)) return leaveShownMission(id);
           if (goalHandle && (changed || state.selectedMission?.state === "judging")) {
             await goalHandle.setMission(id, state.selectedMission?.state || "");
           }
+        },
+        // R198-C1 (3b row 7): the shown mission was deleted
+        onError: (err) => {
+          if (err?.status === 404 && state.selectedId && !state.sampleMode && !state.starting) void leaveShownMission(state.selectedId, { gone: true });
         },
       })
     : null;
@@ -1597,6 +1633,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
    */
   function renderMissionPicker() {
     if (!el.missionPicker) return;
+    if (pickerIsButton()) return renderMissionButton();
     el.missionPicker.textContent = "";
     const list = pickerMissions(visibleMissions(), { selectedId: state.selectedId, showClosed: state.showArchived });
     const none = pickerOption("", "No mission");
@@ -1618,6 +1655,266 @@ export function mountOperate(rootOrDoc, opts = {}) {
     // long names are cut in the closed list (max ~280 px, operate.css); the whole name is the tooltip
     const shown = state.selectedMission ? missionFullName(state.selectedMission) : "No mission";
     el.missionPicker.setAttribute?.("title", `Mission: ${shown}`);
+  }
+
+  // ---- R198-C1 (r198-spec.md 3b "Selector"): the mission title is a button; its list is a listbox ----
+  // A page built before R198-C1 (a <select id="mission-picker">) keeps the option list above.
+  function pickerIsButton() {
+    return el.missionPicker?.tagName === "BUTTON";
+  }
+
+  /** The list's rows: open missions (and the shown one), "Show done and archived missions" with the closed ones under it, "+ New mission". */
+  function missionListRows() {
+    const all = visibleMissions();
+    const open = all.filter((m) => isOpenMission(m) || (m.mission_id === state.selectedId && !state.showArchived));
+    const out = open.map((m) => ({ kind: "mission", mission: m }));
+    if (state.sampleMode) return out;
+    if (state.missions.length > 0 || state.showArchived) {
+      out.push({ kind: "archived" });
+      if (state.showArchived) for (const m of all.filter((x) => !isOpenMission(x))) out.push({ kind: "mission", mission: m, closed: true });
+    }
+    out.push({ kind: "new" });
+    return out;
+  }
+
+  let listRows = [];
+  function renderMissionButton() {
+    const shown = state.selectedMission;
+    const name = shown ? missionLabel(shown) : "No mission";
+    if (el.missionSelectName) el.missionSelectName.textContent = name;
+    el.missionPicker.value = state.selectedId;
+    if (el.missionPicker.dataset) el.missionPicker.dataset.missionName = shown ? name : "";
+    el.missionPicker.setAttribute("title", `Mission: ${shown ? missionFullName(shown) : "No mission"}. Pick a mission: it shows on this page and its chat opens in Talk to.`);
+    if (!el.missionList) return;
+    listRows = missionListRows();
+    const nodes = listRows.map((r, i) => {
+      const row = doc.createElement("div");
+      row.id = `mission-opt-${i}`;
+      row.setAttribute("role", "option");
+      if (r.kind === "mission") {
+        const m = r.mission;
+        const current = m.mission_id === state.selectedId;
+        row.className = `mission-row${r.closed ? " mission-row-closed" : ""}${current ? " is-current" : ""}`;
+        row.setAttribute("aria-selected", current ? "true" : "false");
+        row.setAttribute("title", missionFullName(m));
+        const text = doc.createElement("span");
+        text.className = "mission-row-text";
+        const nm = doc.createElement("span");
+        nm.className = "mission-row-name";
+        nm.textContent = missionLabel(m);
+        const detail = doc.createElement("span");
+        detail.className = "mission-row-detail";
+        detail.textContent = missionRowDetail(m) || missionStateWord(m.state);
+        text.append(nm, detail);
+        const pill = doc.createElement("span");
+        pill.className = `mission-row-pill pill-${missionRowPill(m)}`;
+        pill.textContent = missionRowPill(m);
+        row.append(text, pill);
+      } else {
+        row.className = r.kind === "archived" ? `mission-row-action mission-row-archived${state.showArchived ? " is-on" : ""}` : "mission-row-action mission-row-new";
+        row.setAttribute("aria-selected", "false");
+        if (r.kind === "archived") row.setAttribute("aria-expanded", state.showArchived ? "true" : "false");
+        row.textContent = r.kind === "archived" ? (state.showArchived ? "Hide done and archived missions" : "Show done and archived missions") : "+ New mission";
+      }
+      row.addEventListener("click", (ev) => {
+        ev?.preventDefault?.();
+        // the list may be drawn again under the pointer (Show / Hide archived): this click is never an outside click
+        ev?.stopPropagation?.();
+        void pickListRow(i);
+      });
+      return row;
+    });
+    el.missionList.replaceChildren(...nodes);
+    if (state.listOpen) setListActive(Math.min(Math.max(state.listActive, 0), listRows.length - 1));
+  }
+
+  function setListActive(i) {
+    state.listActive = i;
+    const rowsNow = el.missionList?.children ?? [];
+    for (let k = 0; k < rowsNow.length; k++) rowsNow[k].classList?.toggle?.("is-active", k === i);
+    const row = rowsNow[i];
+    el.missionList?.setAttribute("aria-activedescendant", row ? row.id : "");
+    row?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  function setListOpen(open, { focus = true } = {}) {
+    if (!el.missionList || !pickerIsButton()) return;
+    state.listOpen = open;
+    el.missionList.hidden = !open;
+    el.missionPicker.setAttribute("aria-expanded", open ? "true" : "false");
+    el.missionPicker.classList?.toggle?.("is-open", open);
+    if (open) {
+      renderMissionButton();
+      const current = listRows.findIndex((r) => r.kind === "mission" && r.mission.mission_id === state.selectedId);
+      setListActive(current >= 0 ? current : 0);
+      if (focus) el.missionList.focus?.();
+    } else {
+      el.missionList.setAttribute("aria-activedescendant", "");
+      if (focus) el.missionPicker.focus?.();
+    }
+  }
+
+  /** A row of the list was picked (click, Enter or Space). */
+  async function pickListRow(i) {
+    const r = listRows[i];
+    if (!r) return;
+    if (r.kind === "new") {
+      // 3b row 5: the setup page; its chat has no mission (the Overlord's)
+      setListOpen(false);
+      navigate(NEW_MISSION_HREF);
+      return;
+    }
+    if (r.kind === "archived") {
+      await toggleArchived(i);
+      return;
+    }
+    setListOpen(false);
+    // done and archived missions open the page read-only and never move Talk to (they have no chat there)
+    await chooseMission(r.mission.mission_id, "picker", { readOnly: !isOpenMission(r.mission) });
+  }
+
+  /** "Show done and archived missions": the closed ones expand in place (read once with include_archived); the list stays open. */
+  async function toggleArchived(i) {
+    state.showArchived = !state.showArchived;
+    if (state.showArchived && doFetch && !state.sampleMode) {
+      try {
+        const data = await apiJson(doFetch, `${apiBase}/missions?include_archived=1`, { headers: { Accept: "application/json" } });
+        if (Array.isArray(data?.missions)) state.missions = data.missions;
+      } catch {
+        /* the open ones stay listed */
+      }
+    }
+    state.listActive = i;
+    renderMissionButton();
+  }
+
+  function onPickerKeyDown(ev) {
+    if (!["Enter", " ", "Spacebar", "ArrowDown", "ArrowUp"].includes(ev?.key)) return;
+    ev.preventDefault?.();
+    setListOpen(true);
+  }
+
+  function onListKeyDown(ev) {
+    const key = ev?.key ?? "";
+    const n = listRows.length;
+    if (!n) return;
+    const move = (to) => {
+      ev.preventDefault?.();
+      setListActive(((to % n) + n) % n);
+    };
+    if (key === "ArrowDown") return move(state.listActive + 1);
+    if (key === "ArrowUp") return move(state.listActive - 1);
+    if (key === "Home") return move(0);
+    if (key === "End") return move(n - 1);
+    if (key === "Enter" || key === " " || key === "Spacebar") {
+      ev.preventDefault?.();
+      void pickListRow(state.listActive);
+      return;
+    }
+    if (key === "Escape") {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      setListOpen(false);
+      return;
+    }
+    if (key === "Tab") {
+      setListOpen(false, { focus: false });
+      return;
+    }
+    // type-ahead: the next mission whose name starts with that letter
+    if (key.length === 1 && /\S/.test(key)) {
+      const want = key.toLowerCase();
+      for (let k = 1; k <= n; k++) {
+        const idx = (state.listActive + k) % n;
+        const r = listRows[idx];
+        if (r.kind === "mission" && missionLabel(r.mission).toLowerCase().startsWith(want)) return move(idx);
+      }
+    }
+  }
+
+  /**
+   * R198-C1 (r198-spec.md 3b table): THE handler that sets the page and Talk to. picker / chip / chat-words: the page switches and the chat
+   * opens on that mission (a new chat panel; the mission already shown only brings its chat back). talk-to: Talk to already shows that
+   * chat, so only the page follows (the chat is kept). Read-only rows (done, archived) move the page only. 'picker' and 'chip' are then
+   * announced (kheira:mission-selected); the events of others are never sent again (no loop).
+   */
+  async function chooseMission(missionId, source, { readOnly = false } = {}) {
+    const id = String(missionId || "");
+    if (source === "talk-to" || readOnly) {
+      if (id !== state.selectedId) await selectMission(id, { keepChat: true });
+    } else if (id === state.selectedId) {
+      await assistHandle?.setMission?.(id);
+    } else {
+      await selectMission(id);
+    }
+    if (source === "picker" || source === "chip") announceMission(bus, id, source);
+    if (source === "chip") {
+      await Promise.resolve(assistHandle?.ready).catch(() => undefined);
+      scrollToApproval();
+    }
+  }
+
+  /** The chip opened a waiting mission's chat: its Approve / Deny card comes into view. */
+  function scrollToApproval() {
+    const cards = el.assistSlot?.querySelectorAll?.(".assist-msg-approval") ?? [];
+    const card = cards[cards.length - 1];
+    card?.scrollIntoView?.({ block: "center" });
+  }
+
+  /** Which chat Talk to shows: "mission:<id>", "overlord" or a machine (read off its pull-down). */
+  function chatShown() {
+    return String(el.assistSlot?.querySelector?.(".at-select")?.value ?? "");
+  }
+
+  /**
+   * 3b row 7: the shown mission was achieved (on its own) or deleted: the page moves to the next open mission (else the empty state).
+   * Talk to follows only when it was on that mission's chat.
+   */
+  async function leaveShownMission(goneId, { gone = false } = {}) {
+    if (state.selectedId !== goneId || state.leaving) return;
+    state.leaving = true;
+    try {
+      if (gone) state.missions = state.missions.filter((m) => m.mission_id !== goneId);
+      const next = state.missions.find((m) => m.mission_id !== goneId && isOpenMission(m))?.mission_id || "";
+      const shownChat = chatShown();
+      const chatFollows = !shownChat || shownChat === `mission:${goneId}`;
+      await selectMission(next, { keepChat: !chatFollows });
+      // the page's own selection changed: the chat side draws its note again (sent as the page's selector)
+      announceMission(bus, next, "picker");
+    } finally {
+      state.leaving = false;
+    }
+  }
+
+  /** R198-C1 (r198-needs-you.png): "N needs you" while missions wait for the owner; one: its chat opens; several: a short list. */
+  function renderNeedsChip() {
+    if (!el.needsChip) return;
+    const n = state.waiting.length;
+    el.needsChip.hidden = n === 0;
+    el.needsChip.textContent = n === 0 ? "" : `${n} ${n === 1 ? "needs" : "need"} you`;
+    el.needsChip.setAttribute("title", n === 1 ? `Open the chat of ${state.waiting[0].name}: it waits for you` : "Missions waiting for you");
+    el.needsChip.setAttribute("aria-haspopup", n > 1 ? "true" : "false");
+    if (n < 2) setNeedsListOpen(false);
+  }
+
+  function setNeedsListOpen(open) {
+    if (!el.needsList) return;
+    el.needsList.hidden = !open;
+    el.needsChip?.setAttribute("aria-expanded", open ? "true" : "false");
+    if (!open) return;
+    el.needsList.replaceChildren(
+      ...state.waiting.map((w) => {
+        const b = doc.createElement("button");
+        b.type = "button";
+        b.className = "needs-you-row";
+        b.textContent = `${w.name} · waiting for you`;
+        b.addEventListener("click", () => {
+          setNeedsListOpen(false);
+          void chooseMission(w.missionId, "chip");
+        });
+        return b;
+      }),
+    );
   }
 
   /** R198-B1: the canvas shows the no-mission state while no mission is picked and no pane is on screen (r198-no-mission.png). */
@@ -1652,7 +1949,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     );
   }
 
-  async function mountDynamicSlots() {
+  async function mountDynamicSlots({ keepChat = false } = {}) {
     const slotFetch = activeFetch();
     const slotES = activeES();
 
@@ -1689,7 +1986,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
     const mountAssistFn = opts.mountAssist ?? (await loadOptionalModule("./assist-panel.mjs", "mountAssist"));
     if (el.assistSlot) {
-      if (mountAssistFn) {
+      if (mountAssistFn && keepChat && assistHandle) {
+        // R198-C1 (3b row 3): Talk to already shows the chat the owner picked; the page followed it, the chat stays
+        assistHandle.setJudgement?.(state.judgement);
+      } else if (mountAssistFn) {
         assistHandle?.close?.();
         assistHandle = mountAssistFn(el.assistSlot, {
           screen: "operate",
@@ -1730,7 +2030,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
   }
 
-  async function selectMission(missionId) {
+  async function selectMission(missionId, { keepChat = false } = {}) {
     state.selectedId = missionId || "";
     writeStorage(storage, MISSION_STORAGE_KEY, state.selectedId || null);
     state.selectedMission = state.missions.find((m) => m.mission_id === state.selectedId) ?? null;
@@ -1755,6 +2055,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     state.judgement = null;
     renderStartBar();
     renderMissionPicker();
+    // R198-C1: mode.mjs follows the page's mission through the picker's change event (the button never fires one itself)
+    if (pickerIsButton() && typeof el.missionPicker.dispatchEvent === "function" && typeof Event === "function") el.missionPicker.dispatchEvent(new Event("change"));
     // R78: the goal check follows the selected mission (hidden when it has no judgement)
     if (goalHandle) await goalHandle.setMission(state.sampleMode ? "" : state.selectedId, state.selectedMission?.state || "");
     // R72: Watch me follows the selected mission's mode
@@ -1796,7 +2098,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       });
     }
 
-    await mountDynamicSlots();
+    await mountDynamicSlots({ keepChat });
     mountStaticControls();
     mountDrawerTabs();
   }
@@ -2094,6 +2396,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const keyTarget = typeof doc.addEventListener === "function" ? doc : doc.body;
   const onKeyDown = (ev) => {
     if (ev?.key !== "Escape") return;
+    if (state.listOpen) return setListOpen(false);
+    if (el.needsList && !el.needsList.hidden) return setNeedsListOpen(false);
     if (browserUi.open) setBrowserDialogOpen(false);
     else if (state.resetOpen && !state.resetting) setResetDialogOpen(false);
     else if (state.menuOpen) setMenuOpen(false);
@@ -2103,11 +2407,45 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (state.menuOpen && el.menuWrap && !isInside(ev?.target, el.menuWrap)) {
       setMenuOpen(false);
     }
+    // R198-C1: a click outside the mission list or the needs-you list closes it
+    if (state.listOpen && !isInside(ev?.target, el.missionSelect ?? el.missionPicker) && !isInside(ev?.target, el.missionList)) setListOpen(false, { focus: false });
+    if (el.needsList && !el.needsList.hidden && !isInside(ev?.target, el.needsList) && !isInside(ev?.target, el.needsChip)) setNeedsListOpen(false);
   };
   keyTarget?.addEventListener?.("keydown", onKeyDown);
   keyTarget?.addEventListener?.("click", onDocClick);
 
+  // R198-C1: the header button opens its list; a row picks (pickListRow); the keyboard as in 3b
+  if (pickerIsButton()) {
+    el.missionPicker.addEventListener("click", (ev) => {
+      // a click the keyboard made (detail 0) right after Enter / Space opened the list must not close it again
+      if (ev?.detail === 0 && state.listOpen) return;
+      setListOpen(!state.listOpen);
+    });
+    el.missionPicker.addEventListener("keydown", onPickerKeyDown);
+    el.missionList?.addEventListener("keydown", onListKeyDown);
+  }
+  el.needsChip?.addEventListener("click", () => {
+    if (state.waiting.length === 1) return void chooseMission(state.waiting[0].missionId, "chip");
+    if (state.waiting.length > 1) setNeedsListOpen(Boolean(el.needsList?.hidden));
+  });
+  // R198-C1: Talk to's picks and the chat's words move the page (the page's own 'picker' / 'chip' events are ignored: no loop);
+  // Talk to says which missions wait for the owner (the chip)
+  const onMissionSelected = (ev) => {
+    const d = ev?.detail ?? {};
+    if (d.source !== "talk-to" && d.source !== "chat-words") return;
+    void chooseMission(d.missionId, d.source);
+  };
+  const onMissionsWaiting = (ev) => {
+    const list = Array.isArray(ev?.detail?.missions) ? ev.detail.missions : [];
+    state.waiting = list.filter((w) => typeof w?.missionId === "string" && w.missionId).map((w) => ({ missionId: w.missionId, name: String(w.name || "Unnamed mission") }));
+    renderNeedsChip();
+  };
+  bus?.addEventListener?.(MISSION_SELECTED, onMissionSelected);
+  bus?.addEventListener?.(MISSIONS_WAITING, onMissionsWaiting);
+
   el.missionPicker?.addEventListener("change", () => {
+    // R198-C1: the button's change event is the page telling mode.mjs, never an owner's pick
+    if (pickerIsButton()) return;
     const picked = el.missionPicker.value;
     // R198-B1: the list's own rows act and leave the shown mission as it is
     if (picked === PICKER_NEW_ROW) {
@@ -2180,6 +2518,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
       keyTarget?.removeEventListener?.("keydown", onKeyDown);
       keyTarget?.removeEventListener?.("click", onDocClick);
       win?.removeEventListener?.("message", onMessage);
+      bus?.removeEventListener?.(MISSION_SELECTED, onMissionSelected);
+      bus?.removeEventListener?.(MISSIONS_WAITING, onMissionsWaiting);
       unsubMission?.();
       kanbanHandle?.close?.();
       stopHandle?.close?.();
