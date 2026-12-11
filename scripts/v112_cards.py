@@ -672,6 +672,33 @@ CARDS = [
   test="a journal with 5 covered items and working skills gives 5 re-check tries (4 pass, 1 fail -> not working); the closing "
        "message names the tries count; a change-data skill is not re-run; the time limit still stops the run",
   out="the e2e A16 rule (harness e2e-effibit01.py, separate); the capture (x2)."),
+# ---- 11 Dec set 2 (EXC section 3, harness 277483c): Edge crashed, Kheira said E_UNAVAILABLE and logged nothing.
+# x6 shares service.ts with l1 and wire_learn.ts with x2/x5/x4: chained after x4 (-> x5 -> x2, x3) and l1.
+dict(key="x6", who="t3-agy", pts=2, wave=4, after=["x4", "l1"],
+ title="v1.1.2 X6 Edge gone: say plainly 'Edge is not running' and log one line per add-on connect / disconnect",
+ owns=[AN + "browser_ext.ts", f"{P}/mission/src/browserext/service.ts", AN + "wire_learn.ts",
+       AN + "browser_ext_edgegone_x6.test.ts", f"{P}/mission/src/browserext/addonlog_x6.test.ts",
+       AN + "browser_ext.test.ts", AN + "browser_ext_d104.test.ts", AN + "pane_route.test.ts",
+       AN + "wire_ui_minion.test.ts", f"{P}/mission/src/browserext/browserext.test.ts", f"{P}/mission/src/browserext/open_tab.test.ts",
+       f"{P}/mission/src/openapp/auto.test.ts", f"{P}/mission/src/openapp/kheira_names.test.ts",
+       f"{P}/mission/src/openapp/minion.test.ts", f"{P}/mission/src/openapp/service.test.ts", LEARN],
+ accept=ACC("aux-node", "mission"),
+ steps=["Why: " + EXC + " section 3 and x6. Edge crashed on effibit01: opening the app said E_UNAVAILABLE 'no browser pane "
+        "controller on this node' and trellis-aux.log had no line, so the owner had to guess Edge was gone. " +
+        TR("trail skeleton aux/packages/aux-node/src/browser_ext.ts", "trail ask 'endSession disconnected hello session'",
+           "trail ask 'notOpenedText unavailable no browser pane controller'"),
+        "service.ts: one info line msg 'browser add-on connected' at hello and 'browser add-on disconnected' when a session "
+        "ends (reason, browser, ext_version, tabs), through l1's 'pane opened' logger (createLogger, not stderr); no URL or page text.",
+        "browser_ext.ts: one exported helper edgeNotRunningText(machine) = \"Edge is not running on <machine>: open Edge and "
+        "the God's Eye View tab, then ask again\" (app name when known, else 'the app'). "
+        "With no add-on connected, pane open, attach and the E_UNAVAILABLE path use it instead of 'no browser pane controller' "
+        "/ 'the browser is not connected'; code stays E_UNAVAILABLE. Never-paired keeps 'not set up'.",
+        "wire_learn.ts: exploring (and Learn) that cannot reach the tab because no add-on is connected answers with that same "
+        "sentence. Re-pin every owned test on the old text; remove no other assertion. No change to waits, the add-on or the budget.", TESTS1ST],
+ test="with no add-on connected, opening an app and starting exploring both answer 'Edge is not running on <machine>: open "
+      "Edge and the ... tab, then ask again' with code E_UNAVAILABLE; a session hello then close writes exactly one "
+      "'browser add-on connected' and one 'browser add-on disconnected' info line; never-paired keeps 'not set up'",
+ out="starting Edge from Kheira; the 'link to Kheira' wording of the core-publish warning; the capture (x2); exploring's choices."),
 
 ]
 
