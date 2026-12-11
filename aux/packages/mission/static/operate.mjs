@@ -453,6 +453,38 @@ export function mountAssistMaximize(doc, panel, shell) {
   };
 }
 
+/**
+ * R199-G (r198-spec.md 3 card G): what floating mode needs from the overlord's Operation page. The app is the canvas card, the chat
+ * aside floats; Stop goes through stop.mjs's own #estop / banner (floating.mjs domStop), Take over through the pane lease of the
+ * canvas picker's pane. floating.mjs is loaded only when the page boots in a browser (mountOperate opts.floating / mountFloating).
+ */
+export function operateFloatingDeps(doc, { fetch } = {}) {
+  const byId = (id) => doc?.getElementById?.(id) ?? null;
+  const canvas = byId("canvas-main");
+  const text = (e) => String(e?.textContent ?? "").trim();
+  return {
+    machine: "overlord",
+    caption: "Mission",
+    panel: byId("assist-panel"),
+    app: canvas,
+    iconHost: canvas?.querySelector?.(".canvas-bar") ?? canvas,
+    fetch,
+    hasApp: () => Boolean(byId("pane-picker-main")?.value),
+    pane: () => {
+      const key = String(byId("pane-picker-main")?.value ?? "");
+      const i = key.indexOf("\0");
+      return i > 0 && i < key.length - 1 ? { node: key.slice(0, i), pane: key.slice(i + 1) } : null;
+    },
+    missionName: () => {
+      const t = text(byId("mission-select-name"));
+      return t === "No mission" ? "" : t;
+    },
+    modeName: () => text(byId("stage-bar")?.querySelector?.(".is-active")),
+    modeTitle: 'The mode of this mission. Say "make it Operator" (or Apprentice, Supervisor) to change it.',
+    status: () => text(byId("mission-state")),
+  };
+}
+
 export function mountOperate(rootOrDoc, opts = {}) {
   ensureHtmlCollectionSome();
   const doc = rootOrDoc?.ownerDocument ?? rootOrDoc ?? (typeof document !== "undefined" ? document : null);
@@ -2490,6 +2522,18 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   const ready = refresh();
 
+  // R199-G: floating mode (full screen app, the chat floats on top); the browser boot asks for it, tests pass mountFloating
+  let floatHandle = null;
+  let floatClosed = false;
+  if (typeof opts.mountFloating === "function" || opts.floating === true) {
+    void (async () => {
+      const mountFloatingFn = typeof opts.mountFloating === "function" ? opts.mountFloating : await loadOptionalModule("./floating.mjs", "mountFloating");
+      if (mountFloatingFn && !floatClosed) {
+        floatHandle = mountFloatingFn(doc, { ...operateFloatingDeps(doc, { fetch: activeFetch() }), storage, window: win ?? undefined });
+      }
+    })();
+  }
+
   return {
     ready,
     retryFailedApp,
@@ -2514,7 +2558,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
       return connectionBudget({ pageStream: !state.sampleMode && Boolean(ES), canvases });
     },
     drawerTabs: () => drawerTabs,
+    floating: () => floatHandle,
     close() {
+      floatClosed = true;
+      floatHandle?.destroy?.();
       keyTarget?.removeEventListener?.("keydown", onKeyDown);
       keyTarget?.removeEventListener?.("click", onDocClick);
       win?.removeEventListener?.("message", onMessage);
@@ -2540,5 +2587,5 @@ export function mountOperate(rootOrDoc, opts = {}) {
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {
-  mountOperate(document);
+  mountOperate(document, { floating: true });
 }

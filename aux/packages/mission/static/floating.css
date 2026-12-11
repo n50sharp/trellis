@@ -1,0 +1,270 @@
+/* R199-G floating mode (browser Fullscreen API): docs/ux/v112/r198-spec.md 3 card G; r199-floating.html 1-5.
+   floating.mjs loads this file next to itself. Everything keys on body.kh-floating: the app on the canvas takes the whole
+   screen, the chat aside (#assist-panel) floats in a corner, 360 x 520, 20 px from the edges. Nothing is moved in the DOM.
+   Tokens (ember.css, card b2) with the spec's values as fallbacks: --float-w, --float-h, --float-edge, --float-bg-idle, --float-bg-active. */
+
+/* ---- the full-screen icon at the right end of the canvas header ---- */
+.float-enter-btn {
+  margin-left: auto;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--rad-sm, 9px);
+  border: 1px solid var(--line-2, rgba(255, 226, 196, 0.24));
+  background: transparent;
+  color: var(--text, #f6e4cf);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.float-enter-btn:hover { background: var(--accent-soft, rgba(246, 188, 98, 0.14)); }
+.float-enter-btn:focus-visible,
+.float-panel button:focus-visible,
+.float-pill button:focus-visible { outline: 2px solid var(--accent, #f6bc62); outline-offset: 2px; }
+.float-enter-btn[hidden],
+.float-only[hidden],
+.float-pill[hidden] { display: none !important; }
+
+/* ---- the page behind: only the app stays ---- */
+body.kh-floating { overflow: hidden; }
+body.kh-floating .topbar,
+body.kh-floating .stagebar,
+body.kh-floating .stepsbar,
+body.kh-floating #flow-slot,
+body.kh-floating #operate-feedback,
+body.kh-floating #ext-update-banner,
+body.kh-floating #ops-drawer,
+body.kh-floating #stop-banner,
+body.kh-floating #terminal-panel,
+body.kh-floating #tasks-panel,
+body.kh-floating #operate-minimized-strip,
+body.kh-floating #context-meter,
+body.kh-floating #canvas-main > .panel-header,
+body.kh-floating #canvas-main > .canvas-foot,
+body.kh-floating #canvas-main > .stale-panes,
+body.kh-floating #canvas-main > .canvas-agent-note,
+body.kh-floating #canvas-main > .canvas-ext-note { display: none !important; }
+
+body.kh-floating #canvas-main {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482000;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  max-width: none;
+  background: #000;
+}
+body.kh-floating #canvas-main .canvas-view { position: absolute; inset: 0; height: auto; min-height: 0; }
+body.kh-floating #canvas-main iframe,
+body.kh-floating #canvas-main .canvas-shot {
+  width: 100%;
+  height: 100% !important;
+  max-height: none;
+  border: 0;
+  object-fit: contain;
+}
+
+/* ---- the floating panel ---- */
+body.kh-floating .float-panel {
+  --kh-float-alpha: var(--kh-float-idle, var(--float-bg-idle, 0.78));
+  /* secondary text at the measured colour (r198-spec 3b): 4.5:1 at 78% over white, #808080 and a busy photo */
+  --text-dim: #e6cfb3;
+  --muted: #e6cfb3;
+  --dim: #e6cfb3;
+  --text-faint: #e6cfb3;
+  --faint: #e6cfb3;
+  /* the pages place #assist-panel with an id rule (position: relative): floating mode must win over it */
+  position: fixed !important;
+  z-index: 2147483000;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  width: var(--float-w, 360px);
+  height: var(--float-h, 520px);
+  max-width: calc(100vw - 2 * var(--float-edge, 20px));
+  max-height: calc(100vh - 2 * var(--float-edge, 20px));
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 226, 196, 0.22);
+  background: rgba(43, 27, 18, var(--kh-float-alpha));
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 18px 44px -16px rgba(0, 0, 0, 0.6);
+  color: var(--text, #f6e4cf);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
+  transition: background-color 160ms linear, opacity 400ms cubic-bezier(0.22, 1, 0.36, 1), transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+body.kh-floating .float-panel.is-active,
+body.kh-floating .float-panel:hover,
+body.kh-floating .float-panel:focus-within { --kh-float-alpha: var(--float-bg-active, 0.94); }
+body.kh-floating .float-panel[data-level="clear"]:not(.needs-you) { --kh-float-alpha: var(--kh-float-idle, var(--float-bg-idle, 0.78)); }
+body.kh-floating .float-panel[data-level="solid"] { --kh-float-alpha: 1; }
+
+body.kh-floating .float-panel[data-corner="tl"] { top: var(--float-edge, 20px); left: var(--float-edge, 20px); transform-origin: top left; }
+body.kh-floating .float-panel[data-corner="tr"] { top: var(--float-edge, 20px); right: var(--float-edge, 20px); transform-origin: top right; }
+body.kh-floating .float-panel[data-corner="bl"] { bottom: var(--float-edge, 20px); left: var(--float-edge, 20px); transform-origin: bottom left; }
+body.kh-floating .float-panel[data-corner="br"] { bottom: var(--float-edge, 20px); right: var(--float-edge, 20px); transform-origin: bottom right; }
+body.kh-floating .float-panel.is-dragging { transition: none; cursor: grabbing; }
+
+/* collapse: the panel shrinks into its own corner, the pill takes its place */
+body.kh-floating .float-panel.is-collapsed { opacity: 0; transform: scale(0.12); pointer-events: none; visibility: hidden; transition: opacity 400ms cubic-bezier(0.22, 1, 0.36, 1), transform 400ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 400ms; }
+
+/* header drawn first, essentials next, the chat fills the rest (DOM order keeps focus: Stop, Take over, chat input, header) */
+body.kh-floating .float-head { order: -3; }
+body.kh-floating .float-bar { order: -2; }
+body.kh-floating .float-stopped,
+body.kh-floating .float-note { order: -1; }
+body.kh-floating .float-panel > .assist-slot { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+.float-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 10px 14px;
+  border-bottom: 1px solid rgba(255, 226, 196, 0.12);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  position: relative;
+}
+.float-title { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+.float-caption { font: 700 11px/1.2 var(--font-ui, Arial, sans-serif); letter-spacing: 0.08em; text-transform: uppercase; color: #e6cfb3; }
+.float-name { font: 600 16px/1.3 var(--font-serif, Georgia, serif); color: var(--text-hi, #fff3e6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.float-head-btns { display: flex; gap: 6px; align-items: center; }
+.float-head-btns button,
+.float-pill-leave {
+  min-width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 226, 196, 0.18);
+  background: rgba(255, 226, 196, 0.06);
+  color: var(--text, #f6e4cf);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+.float-head-btns .float-talk-btn { padding: 0 8px; font-size: 12px; color: #e6cfb3; }
+.float-corner-menu {
+  position: absolute;
+  top: 46px;
+  right: 10px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 150px;
+  padding: 6px;
+  border-radius: 10px;
+  background: #2b1b12;
+  border: 1px solid rgba(255, 226, 196, 0.24);
+  box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.6);
+}
+.float-corner-menu[hidden] { display: none; }
+.float-corner-item { text-align: left; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text, #f6e4cf); cursor: pointer; font: 14px/1.2 var(--font-ui, Arial, sans-serif); }
+.float-corner-item:hover { background: rgba(246, 188, 98, 0.14); }
+
+.float-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid rgba(255, 226, 196, 0.12); }
+.float-bar button { height: 30px; padding: 0 12px; border-radius: 8px; font: 700 13px/1 var(--font-ui, Arial, sans-serif); cursor: pointer; }
+.float-stop-btn { background: #c8362b; color: #fff; border: 1px solid #e0574b; }
+.float-stop-btn:disabled { background: rgba(200, 54, 43, 0.4); cursor: default; }
+.float-take-btn { background: rgba(255, 226, 196, 0.06); color: var(--text-hi, #fff3e6); border: 1px solid rgba(255, 226, 196, 0.28); }
+.float-take-btn[aria-pressed="true"] { background: var(--accent, #f6bc62); color: var(--accent-ink, #261208); border-color: var(--accent, #f6bc62); }
+.float-take-btn:disabled { opacity: 0.55; cursor: default; }
+.float-rec-btn { background: rgba(248, 113, 113, 0.16); color: #fecaca; border: 1px solid rgba(248, 113, 113, 0.6); }
+.float-rec-btn::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #f87171; vertical-align: 1px; }
+.float-rec-btn[hidden] { display: none; }
+.float-mode-chip {
+  margin-left: auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px dashed rgba(251, 191, 36, 0.75);
+  color: #fde68a;
+  font: 600 12px/1.2 var(--font-ui, Arial, sans-serif);
+  cursor: default;
+}
+.float-mode-chip[hidden] { display: none; }
+
+.float-stopped { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; background: rgba(200, 54, 43, 0.22); border-bottom: 1px solid rgba(248, 113, 113, 0.45); color: #fecaca; font: 600 13px/1.3 var(--font-ui, Arial, sans-serif); }
+.float-stopped-text { flex: 1 1 100%; }
+.float-stopped button { height: 28px; padding: 0 12px; border-radius: 8px; cursor: pointer; font: 700 12px/1 var(--font-ui, Arial, sans-serif); }
+.float-resume-btn { background: var(--accent, #f6bc62); color: var(--accent-ink, #261208); border: 0; }
+.float-stop-all-btn { background: transparent; color: #fecaca; border: 1px solid rgba(248, 113, 113, 0.6); }
+.float-stop-all-btn[hidden] { display: none; }
+
+.float-note { margin: 0; padding: 8px 12px; font: 13px/1.4 var(--font-ui, Arial, sans-serif); color: #e6cfb3; border-bottom: 1px solid rgba(255, 226, 196, 0.12); }
+
+/* Talk to stays one tap away (▾ Talk to in the header) */
+body.kh-floating .float-panel:not(.show-talk) .at-field,
+body.kh-floating .float-panel:not(.show-talk) .at-sync,
+body.kh-floating .float-panel:not(.show-talk) .assist-talk-hint { display: none !important; }
+
+/* an approval: solid, amber ring, one border pulse (no loop) */
+body.kh-floating .float-panel.needs-you { border-color: rgba(251, 191, 36, 0.8); }
+body.kh-floating .float-panel.needs-you .assist-msg-approval { outline: 2px solid rgba(251, 191, 36, 0.85); outline-offset: 2px; }
+body.kh-floating .float-panel.pulse-once .assist-msg-approval { animation: kh-float-pulse 1.2s ease-out 1; }
+@keyframes kh-float-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.85); }
+  100% { box-shadow: 0 0 0 14px rgba(251, 191, 36, 0); }
+}
+
+/* ---- the collapsed pill ---- */
+.float-pill {
+  position: fixed;
+  z-index: 2147483001;
+  height: 44px;
+  max-width: calc(100vw - 2 * var(--float-edge, 20px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 6px 0 14px;
+  border-radius: 999px;
+  background: rgba(43, 27, 18, var(--float-bg-active, 0.94));
+  border: 1px solid rgba(255, 226, 196, 0.22);
+  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.6);
+  color: var(--text, #f6e4cf);
+  font: 13px/1 var(--font-ui, Arial, sans-serif);
+  transition: opacity 400ms cubic-bezier(0.22, 1, 0.36, 1), transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.float-pill[data-corner="tl"] { top: var(--float-edge, 20px); left: var(--float-edge, 20px); }
+.float-pill[data-corner="tr"] { top: var(--float-edge, 20px); right: var(--float-edge, 20px); }
+.float-pill[data-corner="bl"] { bottom: var(--float-edge, 20px); left: var(--float-edge, 20px); }
+.float-pill[data-corner="br"] { bottom: var(--float-edge, 20px); right: var(--float-edge, 20px); }
+.float-pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok, #4ade80); flex: none; }
+.float-pill-brand { font: 700 14px/1 var(--font-serif, Georgia, serif); color: var(--text-hi, #fff3e6); }
+.float-pill-text { border: 0; background: transparent; color: #e6cfb3; font: 13px/1.2 var(--font-ui, Arial, sans-serif); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 380px; padding: 6px 2px; }
+.float-pill-act { height: 32px; padding: 0 14px; border-radius: 999px; border: 0; background: #c8362b; color: #fff; font: 700 13px/1 var(--font-ui, Arial, sans-serif); cursor: pointer; }
+.float-pill-act.is-resume { background: linear-gradient(180deg, #f6bc62, #e07a4f); color: var(--accent-ink, #261208); }
+.float-pill.needs-you { box-shadow: 0 0 0 2px #fbbf24, 0 12px 30px -12px rgba(0, 0, 0, 0.6); }
+.float-pill.needs-you .float-pill-dot { background: #fbbf24; }
+.float-pill.needs-you .float-pill-text { color: #fde68a; }
+.float-pill.is-stopped { box-shadow: 0 0 0 2px #f87171, 0 12px 30px -12px rgba(0, 0, 0, 0.6); }
+.float-pill.is-stopped .float-pill-dot { background: #f87171; }
+
+/* ---- the stop confirm sheet (stop.mjs) stays above the app ---- */
+body.kh-floating #stop-confirm-overlay { position: fixed; z-index: 2147483002; }
+
+/* ---- a phone-sized window: a bottom sheet, full width, half the height ---- */
+@media (max-width: 600px) {
+  body.kh-floating .float-panel[data-corner] { top: auto; right: 0; bottom: 0; left: 0; width: 100%; max-width: none; height: 50vh; border-radius: 16px 16px 0 0; }
+}
+
+/* ---- reduced motion: cross-fade instead of the spring, no pulse ---- */
+@media (prefers-reduced-motion: reduce) {
+  body.kh-floating .float-panel,
+  body.kh-floating .float-panel.is-collapsed,
+  .float-pill { transition: opacity 200ms linear !important; transform: none !important; }
+  body.kh-floating .float-panel.pulse-once .assist-msg-approval { animation: none; }
+}
+body.kh-floating .float-panel.reduce-motion,
+body.kh-floating .float-panel.reduce-motion.is-collapsed { transition: opacity 200ms linear; transform: none; }
+
+/* ---- reduced transparency: always solid ---- */
+@media (prefers-reduced-transparency: reduce) {
+  body.kh-floating .float-panel { --kh-float-alpha: 1 !important; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

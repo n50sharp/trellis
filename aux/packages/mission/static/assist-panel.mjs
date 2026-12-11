@@ -463,6 +463,20 @@ export function mountAssist(el, opts = {}) {
     return !closed && partialPollMs > 0 && !partialUnsupported && Boolean(doFetch) && !partialStopped && (waiting || remoteWorking) && (!talk.current || Boolean(talk.current.assist));
   }
 
+  /**
+   * R199-G: tells the page (floating.mjs) how many approvals in this chat wait for the owner, once per change, so the floating
+   * panel turns solid. Only an event: nothing here ever moves the keyboard focus (the owner may be typing in the app).
+   */
+  let lastNeedsYou = 0;
+  function announceNeedsYou() {
+    const open = messages.filter((m) => m?.role === "agent" && m.approval && typeof m.approval === "object" && approvalIsOpen(m.approval, nowMs()));
+    if (open.length === lastNeedsYou) return;
+    lastNeedsYou = open.length;
+    if (typeof doc?.dispatchEvent !== "function" || typeof CustomEvent !== "function") return;
+    const first = String(open[0]?.text ?? "").split("\n")[0].trim().slice(0, 60);
+    doc.dispatchEvent(new CustomEvent("kheira:chat-needs-you", { detail: { count: open.length, text: first } }));
+  }
+
   function draw(forceScroll = false) {
     const wasAtBottom = !userScrolledUp && isNearBottom();
     const shownPartial = (waiting || remoteWorking) && !partialStopped && partialText ? talk.friendlyText(partialText) : "";
@@ -481,6 +495,7 @@ export function mountAssist(el, opts = {}) {
     const banner = talk.banner();
     if (banner) nodes.push(banner);
     log.replaceChildren(...nodes);
+    announceNeedsYou();
 
     if (!hasLoadedOnce || forceScroll) {
       hasLoadedOnce = true;

@@ -192,6 +192,80 @@ export function mountMinionStop(doc, opts = {}) {
   };
 }
 
+/**
+ * R199-G (r198-spec.md 3 card G; Cheng 11 Dec: "don't forget the full app page and floating chat for minion also"): the minion page gets
+ * the same full-screen app with the floating chat as the overlord. The chat is this machine's (Talk to picks a mission chat here);
+ * Stop is this machine only: the page's own #estop and stopped banner (mountMinionStop, R198-E), or this machine's POST /ops/stop
+ * when a page has no #estop; Resume is the banner's Resume (DELETE /ops/stop after its question). The mode chip is read-only.
+ */
+export function minionFloatingDeps(doc, { fetch } = {}) {
+  const byId = (id) => doc?.getElementById?.(id) ?? null;
+  const text = (e) => String(e?.textContent ?? "").trim();
+  const canvas = byId("canvas-main");
+  const picker = () => byId("pane-picker");
+  const doFetch = fetch ?? (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
+  let stopped = false;
+  const pageStop = () => byId("estop");
+  const banner = () => byId("stop-banner");
+  const stop = {
+    async stop() {
+      const b = pageStop();
+      if (b) {
+        if (!b.disabled) b.click();
+        return true;
+      }
+      if (!doFetch) return false;
+      const res = await doFetch("/ops/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kill_inflight: true }) });
+      if (res?.ok) stopped = true;
+      return Boolean(res?.ok);
+    },
+    async resume() {
+      const b = banner()?.querySelector?.(".stop-resume-btn");
+      if (pageStop() && b) {
+        b.click();
+        return true;
+      }
+      if (!doFetch) return false;
+      const res = await doFetch("/ops/stop", { method: "DELETE" });
+      if (res?.ok) stopped = false;
+      return Boolean(res?.ok);
+    },
+    state: () => (pageStop() ? { stopped: Boolean(banner()?.classList?.contains?.("is-stopped")) || text(pageStop()) === "Stopped" } : { stopped }),
+  };
+  return {
+    machine: "minion",
+    caption: "This machine",
+    panel: byId("assist-panel"),
+    app: canvas,
+    iconHost: picker()?.parentNode ?? canvas,
+    fetch: doFetch,
+    stop,
+    hasApp: () => Boolean(picker()?.value),
+    pane: () => {
+      const key = String(picker()?.value ?? "");
+      const i = key.indexOf("\0");
+      return i > 0 && i < key.length - 1 ? { node: key.slice(0, i), pane: key.slice(i + 1) } : null;
+    },
+    // the chat Talk to shows here (this machine's, or a mission chat on it)
+    missionName: () => {
+      const sel = byId("assist-panel")?.querySelector?.(".at-select");
+      const opt = sel ? [...(sel.options ?? sel.children ?? [])].find((o) => o.value === sel.value) : null;
+      return text(opt);
+    },
+    // R198-E's read-only chip (#mode-chip .mode-chip-value); an older page has #mode-pill "Mode: X"
+    modeName: () => {
+      const chip = byId("mode-chip");
+      if (chip && !chip.hidden) return text(chip.querySelector?.(".mode-chip-value"));
+      return text(byId("mode-pill")).replace(/^Mode:\s*/, "");
+    },
+    modeTitle: "Mode · set on the overlord",
+    status: () => {
+      const n = Number(text(byId("tasks-count"))) || 0;
+      return n ? `${n} task${n === 1 ? "" : "s"} here` : "";
+    },
+  };
+}
+
 /** opts = { doc, fetch, navigate, mountAssist, pollMs, window, stopSetTimer }. pollMs 0 turns the refresh timers off (the Stop poll too). */
 export function mountMinionOperate(opts = {}) {
   const doc = opts.doc ?? (typeof document !== "undefined" ? document : null);
@@ -777,13 +851,18 @@ export function mountMinionOperate(opts = {}) {
   };
   win?.addEventListener?.("message", onMessage);
 
+  // R199-G: floating mode on the minion too (the boot loads floating.mjs; a test passes mountFloating)
+  const floatHandle = typeof opts.mountFloating === "function" ? opts.mountFloating(doc, { ...minionFloatingDeps(doc, { fetch: doFetch ?? undefined }), ...(win ? { window: win } : {}) }) : null;
+
   return {
     ready,
+    floating: () => floatHandle,
     refresh: () => Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode()]).then(() => {}),
     reset,
     state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected, missions: missions.slice() }),
     stop: stopHandle,
     close() {
+      floatHandle?.destroy?.();
       win?.removeEventListener?.("message", onMessage);
       doc?.removeEventListener?.("visibilitychange", onVisibility);
       if (timer !== null) stopEvery?.(timer);
@@ -805,7 +884,14 @@ if (typeof document !== "undefined" && document.getElementById("operate-root")) 
       });
     })
     .catch(() => {});
-  import("./assist-panel.mjs")
-    .catch(() => null)
-    .then((assist) => mountMinionOperate(assist ? { mountAssist: assist.mountAssist } : {}));
+  Promise.all([
+    import("./assist-panel.mjs").catch(() => null),
+    // R199-G: floating mode (minion_pages.ts serves it since R198-E); without it the page works as before
+    import("./floating.mjs").catch(() => null),
+  ]).then(([assist, floating]) =>
+    mountMinionOperate({
+      ...(assist ? { mountAssist: assist.mountAssist } : {}),
+      ...(floating ? { mountFloating: floating.mountFloating } : {}),
+    }),
+  );
 }
