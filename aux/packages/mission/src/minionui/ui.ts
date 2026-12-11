@@ -3,16 +3,20 @@
 // atomic tmp+rename), answers GET /mission/api/flow and POST /mission/api/flow/{finish,reset} in the contract's shape
 // with role "minion", and serves the join page, the assigned-task list and the Agent Chat of the minion page.
 // Steps on a minion: welcome -> join -> operate. Secrets never go in the record (the AI key stays in the vault).
+// R205-C (research/v1.1-memory-skills/07-r205-one-agent-per-minion.md sections 2.4 and 3): a mission's chat on this page is a view of
+// that mission's agent session in the ledger (missionSessionReader and missionLines below), so it is kept across restarts.
 import type { ChatStep } from "../assist/steps.ts";
 import { minionCanvas } from "../canvasstate/minion.ts";
 import type { ToolFeed } from "../terminal/toolfeed.ts";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
-import { CoreError } from "@trellis/aux-sdk";
+import { CoreError, missionSessionId } from "@trellis/aux-sdk";
+import { cleanReply } from "../../../agent-runtime/src/reply_clean.ts";
 import { createWelcome, type IsolationController, type Welcome } from "../welcome/index.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../web/context_meter.ts";
 import { sendStaticFile, sendStaticText } from "../web/static_send.ts";
@@ -149,6 +153,207 @@ export interface MinionUiDeps {
   missionWork?: () => readonly WorkTask[] | Promise<readonly WorkTask[]>;
   missionFeed?: () => ReadonlyArray<WorkLine>;
   steer?: (p: { task_id: string; text: string; by: string }) => Promise<unknown>;
+  /** R205-C: this node's ledger. A mission chat is read from it, and the words typed on this page are kept in it. */
+  missionLedger?: MissionLedger;
+}
+
+// ---- R205-C: what a mission chat is made of ----
+
+export interface LedgerRow {
+  seq?: number;
+  kind: string;
+  ts?: string;
+  session_id?: string | null;
+  turn_id?: string | null;
+  payload?: Record<string, unknown> | null;
+}
+
+/** The node's ledger as the mission chat uses it: ledger.read, and ledger.append for the lines this page keeps itself. */
+export interface MissionLedger {
+  read(p: { from_seq: number; limit: number; filter: { kinds: string[]; session_id?: string } }): Promise<{ events?: LedgerRow[] } | LedgerRow[] | undefined>;
+  append(events: Array<ReturnType<typeof missionChatRecord>>): Promise<unknown>;
+}
+
+/**
+ * A line this page keeps itself, in the mission's session: the owner's words and the page's answer to them (words the runner answers
+ * in code never reach the session), or one line already worded (`line`). Kind follow_up: no agent's history is rebuilt from it, so
+ * the agent is not told the words a second time.
+ */
+export function missionChatRecord(mission_id: string, rec: { id: string; at: string; text?: string; say?: string; by?: string; line?: string }) {
+  return { kind: "follow_up", session_id: missionSessionId(mission_id), sensitivity: "internal" as const, payload: { ...rec, mission_chat: true } };
+}
+
+const SESSION_KINDS = ["user_msg", "assistant_msg", "steer", "follow_up"];
+/** The first words of a talk turn's prompt (runner/run.ts #talkText). */
+const TALK_MARK = "The owner is talking to you in this mission's chat";
+/** How a talk turn's prompt ends: runner/mission_session.ts ownerWords. */
+const OWNER_SAID = /^The owner(?: \([^)\n]*\))? said: /gm;
+/** trust/recommend.ts: news for the agent about what was done on the page, not words of the owner. */
+const OWNER_DID = "The owner did: ";
+const READ_PAGE = 500; // the most ledger.read gives at once
+const SHOWN_LINES = 400;
+/** One step line as the ledger and the work recorder both have it (written moments apart). */
+const SAME_STEP_MS = 15_000;
+/** A talk answer and the step line the runner says it as. */
+const ECHO_MS = 60_000;
+/** Words typed here reach the session later at most this much (behind a long turn). */
+const SAME_WORDS_MS = 3_600_000;
+
+type SessionRow = { seq: number; at: string; turn: string } & (
+  | { is: "record"; id: string; text: string; say: string; line: string }
+  /** The owner spoke in this turn; `text` is "" when there is no line of its own to show. */
+  | { is: "said"; text: string }
+  | { is: "reply"; text: string }
+);
+interface StepRow {
+  seq: number;
+  at: string;
+  mission_id: string;
+  text: string;
+  /** The id this line was first shown under (the live line's), kept so it does not come twice when the live one is dropped. */
+  shown?: string;
+}
+type ChatLine = ChatMessage & { mission_line?: true; patch?: null };
+
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+const isoOf = (v: unknown): string => {
+  const t = Date.parse(str(v));
+  return Number.isFinite(t) ? new Date(t).toISOString() : "";
+};
+const near = (a: string, b: string, ms: number): boolean => Math.abs(Date.parse(a) - Date.parse(b)) <= ms;
+const byTime = (a: { at: string }, b: { at: string }): number => a.at.localeCompare(b.at);
+
+function sessionRow(e: LedgerRow): SessionRow | null {
+  const p = e.payload ?? {};
+  const base = { seq: e.seq ?? 0, at: isoOf(p.at) || isoOf(e.ts), turn: str(e.turn_id) };
+  if (e.kind === "follow_up" && p.mission_chat === true) return { ...base, is: "record", id: str(p.id), text: str(p.text), say: str(p.say), line: str(p.line) };
+  if (e.kind === "steer" || e.kind === "follow_up") {
+    const text = str(p.text).trim();
+    return text && !text.startsWith(OWNER_DID) ? { ...base, is: "said", text } : null;
+  }
+  const blocks = (Array.isArray(p.content) ? p.content : [{ type: "text", text: p.content }]) as Array<{ type?: string; text?: unknown }>;
+  const text = blocks.filter((b) => b?.type === "text").map((b) => str(b.text)).join("\n");
+  if (e.kind === "user_msg") {
+    // words steered while no turn ran ride in front of the next turn's prompt (agent-runtime loop.ts)
+    if (text.startsWith("Follow-up from ")) return { ...base, is: "said", text: "" };
+    if (!text.includes(TALK_MARK)) return null; // a step's prompt: the step lines show that
+    const said = [...text.matchAll(OWNER_SAID)].at(-1);
+    return { ...base, is: "said", text: said ? text.slice(said.index + said[0].length).trim() : "" };
+  }
+  // a message that calls a tool is the agent mid-work, a "progress" one is the runtime's "still working" line
+  if (e.kind !== "assistant_msg" || p.progress === true || blocks.some((b) => b?.type === "toolCall")) return null;
+  const reply = cleanReply(text).replace(/\s*\bStep done:\s*(?:yes|no)\b\.?/gi, "").replace(/^\s*CAPABILITY_GAP:\s*/, "I cannot do that here: ").trim();
+  return reply ? { ...base, is: "reply", text: reply.slice(0, 2000) } : null;
+}
+
+/** Reads the ledger once and then only what is new (as chat/task_context.ts createFindingsFeed does), one read at a time. */
+function ledgerTail<T>(ledger: MissionLedger, filter: { kinds: string[]; session_id?: string }, parse: (e: LedgerRow) => T | null, keep: number) {
+  let next = 0;
+  let busy: Promise<void> | null = null;
+  const rows: T[] = [];
+  const pull = async (): Promise<void> => {
+    for (let page = 0; page < 40; page++) {
+      const res = await ledger.read({ from_seq: next, limit: READ_PAGE, filter });
+      const got = Array.isArray(res) ? res : (res?.events ?? []);
+      for (const e of got) {
+        next = Math.max(next, (e.seq ?? 0) + 1);
+        const row = parse(e);
+        if (row) rows.push(row);
+      }
+      if (rows.length > keep) rows.splice(0, rows.length - keep);
+      if (got.length < READ_PAGE) return;
+    }
+  };
+  /** `any`: the ledger has had an event of this filter. A read that fails leaves what is already here. */
+  return async (): Promise<{ rows: T[]; any: boolean }> => {
+    busy ??= pull().catch(() => {}).finally(() => {
+      busy = null;
+    });
+    await busy;
+    return { rows, any: next > 0 };
+  };
+}
+
+/** One mission's session rows (all its segments: mission:<id>, mission:<id>:2, ...) and its task.progress lines, from the ledger. */
+function missionSessionReader(ledger: MissionLedger) {
+  const tails = new Map<string, () => Promise<{ rows: SessionRow[]; any: boolean }>>();
+  const session = (id: string) => {
+    let tail = tails.get(id);
+    if (!tail) tails.set(id, (tail = ledgerTail(ledger, { kinds: SESSION_KINDS, session_id: id }, sessionRow, 600)));
+    return tail();
+  };
+  const steps = ledgerTail<StepRow>(
+    ledger,
+    { kinds: ["task_progress"] },
+    (e) => {
+      const p = e.payload ?? {};
+      const text = str(p.text).trim().slice(0, 600);
+      return text && str(p.mission_id) ? { seq: e.seq ?? 0, at: isoOf(p.at) || isoOf(e.ts), mission_id: str(p.mission_id), text } : null;
+    },
+    2000,
+  );
+  return async (mission: string): Promise<{ rows: SessionRow[]; steps: StepRow[] }> => {
+    const base = missionSessionId(mission);
+    const rows: SessionRow[] = [];
+    for (let seg = 1; seg < 100; seg++) {
+      const got = await session(seg === 1 ? base : `${base}:${seg}`);
+      rows.push(...got.rows);
+      if (seg > 1 && !got.any) break;
+    }
+    return { rows, steps: (await steps()).rows.filter((s) => s.mission_id === mission) };
+  };
+}
+
+/** The words of a line, without what differs between an answer and the step line it is said as. */
+const plainWords = (s: string): string => s.replace(/```[a-z]*\n?/gi, "").replace(/\s+/g, " ").trim().replace(/^Answer: /, "");
+
+/**
+ * The lines of one mission's chat: the owner's words, the agent's replies to them, and the step lines (the ledger's, and the ones
+ * still in memory, which also hold the overlord's orders and the outcomes). Each thing shows once. Not sorted.
+ */
+function missionLines(rows: readonly SessionRow[], steps: readonly StepRow[], feed: ReadonlyArray<{ id: string; at: string; text: string }>): ChatLine[] {
+  const agentLine = (msg_id: string, text: string, at: string): ChatLine => ({ msg_id, role: "agent", text, patch: null, at, mission_line: true });
+  const out: ChatLine[] = [];
+  const said = rows.filter((r) => r.is === "said").sort(byTime);
+  const inRecord = new Set<SessionRow>();
+  for (const r of rows.filter((x) => x.is === "record").sort(byTime)) {
+    if (r.line) out.push(agentLine(`agent:${r.id}`, r.line, r.at));
+    if (!r.text) continue;
+    out.push({ msg_id: `mo-${r.id}`, role: "owner", text: r.text, at: r.at });
+    if (r.say) out.push({ msg_id: `ma-${r.id}`, role: "agent", text: r.say, at: new Date(Date.parse(r.at) + 1).toISOString() });
+    // the same words also reached the session (steered, or in a talk turn's prompt): this page's own record is the one shown
+    const t = Date.parse(r.at);
+    const twin = said.find((s) => !inRecord.has(s) && s.text === r.text.trim() && Date.parse(s.at) >= t - 5000 && Date.parse(s.at) <= t + SAME_WORDS_MS);
+    if (twin) inRecord.add(twin);
+  }
+  // words that did not come through this page (the overlord's mission chat)
+  for (const s of said) if (s.text && !inRecord.has(s)) out.push({ msg_id: `mo-ledger-${s.seq}`, role: "owner", text: s.text, at: s.at });
+
+  const live = feed.map((l) => agentLine(`agent:${l.id}`, l.text, l.at));
+  const unmatched = new Set(live);
+  const stepLines = [...live];
+  for (const s of steps) {
+    const twin = [...unmatched].find((l) => l.text === s.text && near(l.at, s.at, SAME_STEP_MS));
+    if (twin) {
+      unmatched.delete(twin);
+      s.shown = twin.msg_id;
+    } else stepLines.push(agentLine(s.shown ?? `agent:ledger-${s.seq}`, s.text, s.at));
+  }
+
+  // replies only of turns the owner spoke in: what a step's own turn answers is what its step lines say
+  const ownerTurns = new Set(said.map((s) => s.turn).filter(Boolean));
+  const echoes = new Set<ChatLine>();
+  for (const r of rows) {
+    if (r.is !== "reply" || !ownerTurns.has(r.turn)) continue;
+    // a talk turn's answer is also said as a step line, with what still waits under it (runner/run.ts #talkReply): that one is shown
+    const head = plainWords(r.text).slice(0, 150);
+    const echo = stepLines.find((l) => !echoes.has(l) && near(l.at, r.at, ECHO_MS) && plainWords(l.text).startsWith(head));
+    if (echo) echoes.add(echo);
+    else out.push(agentLine(`agent:reply-${r.seq}`, r.text, r.at));
+  }
+  // a line this page keeps (the approve / deny words) can still be in memory too, under the same id
+  const kept = new Set(out.map((l) => l.msg_id));
+  return [...out, ...stepLines.filter((l) => !kept.has(l.msg_id))];
 }
 
 /** R196: the Talk to entry of this machine's own chat on a minion page (kind "overlord" of D18's shape: the chat with no mission). */
@@ -231,11 +436,6 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
   // D101: New chat. Approvals asked before it are not part of the new chat: an answered one never comes back, one still waiting stays.
   let chatSince = "";
   let chatSession = "minion-page";
-  // R196: the owner's words in each mission chat and the reply to them (kept while this node runs, at most 200 per mission), and the
-  // time of each mission chat's own New chat (its older lines and answered approvals stay hidden after it)
-  const missionTalk = new Map<string, ChatMessage[]>();
-  const missionSince = new Map<string, { at: string; n: number }>();
-  let missionMsgNo = 0;
   const login = deps.login ?? (() => {
     try {
       return os.userInfo().username;
@@ -274,6 +474,11 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     return c.before === 0 ? all : all.filter((t) => !isHidden(t, c));
   };
   // ---- R196: the missions this machine got work for, and each one's chat ----
+  const readMission = deps.missionLedger ? missionSessionReader(deps.missionLedger) : undefined;
+  // New chat in a mission chat only hides what is there: the time per mission, kept in this node's state. The session goes on.
+  const hiddenFile = path.join(deps.stateDir, "minion-mission-chats.json");
+  const hiddenBefore = (mission: string): string => str(readJsonFile(hiddenFile)?.[mission]);
+  const missionChatId = (mission: string, hidden: string): string => `minion-mission-${mission}${hidden ? `-${Date.parse(hidden)}` : ""}`;
   const missionWork = async (): Promise<WorkTask[]> => {
     if (!deps.missionWork) return [];
     try {
@@ -299,21 +504,20 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     const t = at ? Date.parse(at) : NaN;
     return Number.isFinite(t) && now().getTime() - t < 150_000;
   };
-  /** GET /mission/api/assist?mission_id=: the overlord's orders, this machine's lines and that mission's approvals, nothing else. */
-  const missionChat = (mission: string): Record<string, unknown> => {
-    const since = missionSince.get(mission);
-    const cut = since?.at ?? "";
+  /** GET /mission/api/assist?mission_id=: that mission's session (R205-C), its step lines and its approvals, nothing else. */
+  const missionChat = async (mission: string): Promise<Record<string, unknown>> => {
+    const cut = hiddenBefore(mission);
+    const kept = readMission ? await readMission(mission) : { rows: [], steps: [] };
     const ra = deps.runApprovals ?? nodeRunApprovals;
     const keep = (x: ChatMessage): boolean => !x.approval || (x.approval as { state?: string }).state === "pending" || x.at >= cut;
     const hist = (deps.chat?.history() ?? []).filter((x) => x.approval && approvalMission(x) === mission && keep(x));
     const seen = new Set(hist.map((x) => (x.approval as { request_id?: string }).request_id));
     const runs = ra.list(mission).filter((r) => !seen.has(r.id)).map(runApprovalMessage).filter(keep);
-    const lines = (deps.missionFeed?.() ?? deps.workLines?.() ?? []).filter((l) => l.mission_id === mission && l.at > cut);
-    const lineMsgs = lines.map((l) => ({ msg_id: `agent:${l.id}`, role: "agent" as const, text: l.text, patch: null, at: l.at, mission_line: true }));
-    const talk = (missionTalk.get(mission) ?? []).filter((x) => x.at > cut);
-    const messages = [...hist, ...runs, ...talk, ...lineMsgs].sort((a, b) => a.at.localeCompare(b.at));
-    const live = isLive(lines.at(-1)?.at);
-    return { messages, session_id: `minion-mission-${mission}${since ? `-${since.n}` : ""}`, ...(live ? { live: true } : {}) };
+    const feed = (deps.missionFeed?.() ?? deps.workLines?.() ?? []).filter((l) => l.mission_id === mission);
+    const lines = missionLines(kept.rows, kept.steps, feed).filter((l) => l.at > cut).sort(byTime).slice(-SHOWN_LINES);
+    const messages = [...hist, ...runs, ...lines].sort(byTime);
+    const live = isLive(lines.filter((l) => l.mission_line).at(-1)?.at);
+    return { messages, session_id: missionChatId(mission, cut), ...(live ? { live: true } : {}) };
   };
   /**
    * POST /mission/api/assist with mission_id: the words go to that mission's agent here (this machine's runner steer): through its
@@ -327,18 +531,21 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     // none running: the latest task that started here; one still queued only when there is no other (the runner keeps the words for it)
     const run = running ?? newest.find((t) => t.state !== "queued") ?? newest[0]!;
     if (!deps.steer) throw err("E_UNAVAILABLE", "This machine cannot pass words to a mission's agent yet.");
-    const at = now().getTime(); // the owner's line comes before what the runner says back
-    const got = await deps.steer({ task_id: run.task_id, text, by: `human:${deps.login?.() ?? "owner"}` });
+    const at = now().toISOString(); // the owner's line comes before what the runner says back
+    const by = `human:${deps.login?.() ?? "owner"}`;
+    const got = await deps.steer({ task_id: run.task_id, text, by });
     // "kept": the runner has not received that task. A queued one takes the words when it starts; any other never will.
     if (got === "kept" && !running && run.state !== "queued") throw err("E_UNAVAILABLE", "That mission's task never started on this machine, so there is no agent to answer.");
-    const n = ++missionMsgNo;
     const title = (run.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120) || "the task";
     const say = running ? `Sent to "${title}" on this machine.` : got === "kept" ? `Kept for "${title}": its agent gets your words when it starts.` : "Sent to this mission's agent on this machine. Its answer shows here.";
-    const rows = missionTalk.get(mission) ?? [];
-    rows.push({ msg_id: `mo-${n}`, role: "owner", text, at: new Date(at).toISOString() }, { msg_id: `ma-${n}`, role: "agent", text: say, at: new Date(at + 1).toISOString() });
-    if (rows.length > 200) rows.splice(0, rows.length - 200);
-    missionTalk.set(mission, rows);
-    return { msg_id: `ma-${n}`, say, patch: null };
+    const id = randomUUID();
+    try {
+      await deps.missionLedger?.append([missionChatRecord(mission, { id, at, text, say, by })]);
+    } catch (e) {
+      // the words have reached the agent; only this page's copy of them is lost
+      console.warn(`minion page: the words in mission ${mission}'s chat were not saved: ${(e as Error).message}`);
+    }
+    return { msg_id: `ma-${id}`, say, patch: null };
   };
 
   const audit = async (kind: string, payload: Record<string, unknown>): Promise<void> => {
@@ -586,7 +793,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       // Ones the chat history already lists (it merges the node's ChatApprovals) are not listed twice.
       if (p === "/mission/api/assist" && m === "GET") {
         const asked = new URL(req.url ?? "/", "http://x").searchParams.get("mission_id")?.trim() ?? "";
-        if (asked) return json(res, 200, missionChat(asked)), true;
+        if (asked) return json(res, 200, await missionChat(asked)), true;
         // R194 + R196: a mission that has its own chat here keeps its lines and approvals there, never in this machine's own chat
         const own = deps.missionWork ? new Set((await openMissions()).map((x) => x.mission_id)) : new Set<string>();
         const notMission = (x: ChatMessage): boolean => !x.approval || own.size === 0 || !own.has(approvalMission(x) ?? "");
@@ -622,13 +829,13 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         return json(res, 200, { request_id: id, state: done.state, ...(done.decided_by ? { decided_by: done.decided_by } : {}), ...(done.decided_at ? { decided_at: done.decided_at } : {}) }), true;
       }
       if (p === "/mission/api/assist/new" && m === "POST") {
-        // R196: New chat in a mission chat starts that chat empty; this machine's own chat and its agent session stay as they are
+        // R196: New chat in a mission chat starts that chat empty; R205-C: it only hides the older lines, the mission's session goes on
         const nb = await readBody(req);
         const nm = typeof nb.mission_id === "string" ? nb.mission_id.trim() : "";
         if (nm) {
-          const n = (missionSince.get(nm)?.n ?? 0) + 1;
-          missionSince.set(nm, { at: now().toISOString(), n });
-          return json(res, 200, { session_id: `minion-mission-${nm}-${n}` }), true;
+          const at = now().toISOString();
+          atomicWriteJsonSync(hiddenFile, { ...readJsonFile(hiddenFile), [nm]: at }, { newline: true });
+          return json(res, 200, { session_id: missionChatId(nm, at) }), true;
         }
         if (!deps.chat?.reset) throw err("E_NOT_FOUND", "New chat is not supported on this page.");
         chatSession = deps.chat.reset();

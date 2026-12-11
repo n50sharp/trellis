@@ -24,6 +24,7 @@ import { evidenceNote, type ChatApprovals } from "../../mission/src/assist/index
 import { answerByWords, approvalsForChat, approvalsOfMission } from "../../mission/src/assist/api.ts";
 import { approvalWordOf } from "../../mission/src/assist/mission_words.ts";
 import { createMinionChatCommand } from "../../mission/src/minionui/command.ts";
+import { missionChatRecord, type MissionLedger } from "../../mission/src/minionui/ui.ts";
 import { extUpdateMessage, getRegisteredBrowserStatus, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
 import type { OwnerTurns } from "../../pane/src/index.ts";
 import { reportLines } from "./agent_control.ts";
@@ -483,7 +484,13 @@ async function peekBody(req: import("node:http").IncomingMessage): Promise<Buffe
  * page answers the one approval of that mission that waits here, instead of going to its running task as guidance. Put in front of the
  * page route (which only steers); anything else passes through untouched. `lines()` are what was said, for the mission's chat history.
  */
-export function createMinionMissionWords(o: { approvals: Pick<ChatApprovals, "messages" | "decide"> & Partial<Pick<ChatApprovals, "open">>; now?: () => Date }): {
+export function createMinionMissionWords(o: {
+  approvals: Pick<ChatApprovals, "messages" | "decide"> & Partial<Pick<ChatApprovals, "open">>;
+  now?: () => Date;
+  /** R205-C: keeps what was said in the mission's session, so its chat still shows it after a restart. */
+  ledger?: MissionLedger;
+  onError?: (err: unknown) => void;
+}): {
   handler: (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => Promise<boolean>;
   lines(): WorkLine[];
 } {
@@ -503,9 +510,12 @@ export function createMinionMissionWords(o: { approvals: Pick<ChatApprovals, "me
       if (!mission || !approvalWordOf(text)) return false;
       const say = await answerByWords(o.approvals, approvalsOfMission({ approvals: o.approvals }, mission), text, "owner");
       if (!say) return false;
-      const id = `approve-words-${++n}`;
-      said.push({ id, task_id: "", mission_id: mission, at: (o.now?.() ?? new Date()).toISOString(), text: `You said "${text}". ${say}` });
+      const at = (o.now?.() ?? new Date()).toISOString();
+      const id = `approve-words-${Date.parse(at)}-${++n}`; // never an id from before a restart
+      const line = `You said "${text}". ${say}`;
+      said.push({ id, task_id: "", mission_id: mission, at, text: line });
       if (said.length > 100) said.splice(0, said.length - 100);
+      await o.ledger?.append([missionChatRecord(mission, { id, at, line })]).catch((err) => o.onError?.(err)); // the approval is answered either way
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
       res.end(JSON.stringify({ msg_id: `agent:${id}`, say, patch: null }));
       return true;
@@ -1138,8 +1148,13 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
     fast: w.fast,
     onError: w.onError,
   });
+  // R205-C: a mission's chat on this page is a view of its session in this machine's ledger
+  const missionLedger: MissionLedger = {
+    read: (p) => Promise.resolve(w.port.call("ledger.read", p)) as never,
+    append: (events) => Promise.resolve(w.port.call("ledger.append", { events })),
+  };
   // R202: approve / deny words in a mission's chat of this page
-  const missionWords = w.control ? createMinionMissionWords({ approvals: w.control.approvals }) : undefined;
+  const missionWords = w.control ? createMinionMissionWords({ approvals: w.control.approvals, ledger: missionLedger, onError: w.onError }) : undefined;
   try {
     const handle = await startMinionPages({
       port: cfg.port,
@@ -1176,6 +1191,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
         return said.length ? [...lines, ...said].sort((a, b) => a.at.localeCompare(b.at)) : lines;
       },
       steer: steerLocal,
+      missionLedger,
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),
       ...(paneHost && canvas ? { panesHost: paneHost, canvas, nodeId } : {}),
       restart: composeHttp(addonContext.handler, ...(missionWords ? [missionWords.handler] : []), createMinionAgentsHttp({ tasks: tracker.tasks, steer: steerLocal, login: () => "owner" }), createRestartHttpHandler({ coreCall: (m, p) => w.port.call(m, p), role: "minion" })),

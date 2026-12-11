@@ -22,6 +22,19 @@ const assign = (task_id: string, mission_id: string, mission_name: string, title
   body: JSON.stringify({ mission_id, mission_name, instruction: title, steps }),
 });
 
+/** R205-C: the mission chat is read from the ledger: here an array. */
+function fakeLedger() {
+  const rows: Array<{ seq: number; kind: string; ts: string; session_id?: string; payload: Record<string, unknown> }> = [];
+  return {
+    read: async (p: { from_seq: number; limit: number; filter: { kinds: string[]; session_id?: string } }) => ({
+      events: rows.filter((r) => r.seq >= p.from_seq && p.filter.kinds.includes(r.kind) && (p.filter.session_id === undefined || r.session_id === p.filter.session_id)).slice(0, p.limit),
+    }),
+    append: async (events: Array<{ kind: string; session_id?: string; payload: Record<string, unknown> }>) => {
+      for (const e of events) rows.push({ ...e, seq: rows.length + 1, ts: new Date().toISOString() });
+    },
+  };
+}
+
 async function start(stubSteer?: (p: { task_id: string; text: string; by: string }) => Promise<unknown>) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "minionui-r196-"));
   dirs.push(stateDir);
@@ -29,6 +42,7 @@ async function start(stubSteer?: (p: { task_id: string; text: string; by: string
   const ra = createRunApprovals();
   const steered: Array<{ task_id: string; text: string; by: string }> = [];
   const ui = createMinionUi({
+    missionLedger: fakeLedger(),
     stateDir,
     join: async () => ({ state: "joined", overlord: "o1" }),
     login: () => "sam",
