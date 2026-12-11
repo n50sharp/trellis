@@ -10,6 +10,7 @@
 import { capText, CAP_REASONS } from "../runner/cap_text.ts";
 import { missionWallSeconds } from "../runner/run.ts";
 import type { TasksPort } from "./fanout.ts";
+import { missionNameField } from "./work.ts";
 
 // R155: "question" = a step waits for the owner's Retry / Skip / Stop in the chat (the task is still running on its machine)
 export type BlockKind = "approval" | "cap" | "error" | "question";
@@ -116,6 +117,7 @@ export interface ContinueDeps {
 
 export interface ContinueParams {
   mission_id: string;
+  mission_name?: string;
   block: MissionBlock;
   task: ResumeTask;
   /** Makes the key of the new task unique per Continue. */
@@ -151,13 +153,14 @@ export async function continueBlocked(deps: ContinueDeps, p: ContinueParams): Pr
   const node = nodeOf(p.block, p.task);
   if (!node) throw new ResumeRefused("Cannot continue: this task has no machine to go back to.");
   const body = resumeBodyOf(p.task.body, p.block.step);
+  const mn = p.mission_name ? missionNameField({ name: p.mission_name, mission_id: p.mission_id }, p.mission_id) : {};
   const steps = Math.max(1, p.block.steps);
   const left = Math.max(1, steps - (p.block.step - 1));
   const res = await deps.tasks.create({
     idempotency_key: `${p.mission_id}/resume/${p.task.task_id}/${p.block.step}/${p.nonce}`,
     title: p.task.title,
     // resume_of lets the overlord tell that the old task is taken over (it no longer holds the mission blocked)
-    body: JSON.stringify({ ...body, resume_of: p.task.task_id }),
+    body: JSON.stringify({ ...mn, ...body, resume_of: p.task.task_id }),
     assignee: `minion:${node}`,
     mission_id: p.mission_id,
     ...(p.task.app ? { app: p.task.app } : {}),

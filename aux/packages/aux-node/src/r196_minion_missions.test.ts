@@ -105,3 +105,63 @@ test("R196: two missions on one minion -> two mission chats on its page, each wi
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("R203-B: a task built through real fanout (missionStart) without hand-written mission_name lists 'Mission Run 3' on minion Talk to", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r203b-wmp-"));
+  const { wireMinionPages } = await import("./wire_ui_minion.ts");
+  const { machineWork } = await import("../../mission/src/chat/task_context.ts");
+  const { missionStart } = await import("../../mission/src/plan/fanout.ts");
+  const configDir = path.join(dir, "config");
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+  const w = await wireMinionPages({
+    port: new FakeCore(),
+    runner: null,
+    turns: async () => ({ turn: async () => ({ stop_reason: "end", text: "ok" }), listAgents: async () => ["worker"] }),
+    stateDir: path.join(dir, "state"),
+    configDir,
+    onError: (e: unknown) => {
+      throw e;
+    },
+  } as never);
+  assert.ok(w);
+  const base = `http://127.0.0.1:${w.handle.port}/mission/api`;
+  const get = async (p: string) => {
+    const res = await fetch(`${base}${p}`);
+    assert.equal(res.status, 200, await res.clone().text());
+    return (await res.json()) as any;
+  };
+  try {
+    const dispatched: Array<{ body?: string; mission_id?: string }> = [];
+    await missionStart(
+      {
+        missions: {
+          get: () => ({
+            mission: { mission_id: "m-run3", state: "planned", name: "Mission Run 3", objective: null, plan_revision: 1, apps: [] },
+            tasks: [{ step_no: 1, instruction: "Check the status", assignee: "minion:n1", criterion_refs: [] }],
+          }),
+          record: async () => {},
+          transition: async () => {},
+        },
+        tasks: {
+          create: async (t: { body?: string; mission_id?: string }) => {
+            dispatched.push(t);
+            return { task: { task_id: "t-r203b" }, created: true };
+          },
+        },
+        fleetStatus: async () => ({ nodes: [] }),
+      } as never,
+      { mission_id: "m-run3" },
+    );
+    assert.equal(dispatched.length, 1);
+    machineWork.assign({ task_id: "t-r203b", mission_id: "m-run3", body: dispatched[0]!.body! });
+
+    const missions = (await get("/minion/missions")).missions as any[];
+    assert.ok(missions.some((m) => m.mission_id === "m-run3" && m.name === "Mission Run 3"), `expected Mission Run 3 in ${JSON.stringify(missions)}`);
+    const talk = (await get("/assist/talk")).talk as any[];
+    assert.ok(talk.some((e) => e.mission_id === "m-run3" && e.name === "Mission Run 3"), `expected Mission Run 3 in ${JSON.stringify(talk)}`);
+  } finally {
+    await w.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

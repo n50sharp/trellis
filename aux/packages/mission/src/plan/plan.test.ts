@@ -187,7 +187,7 @@ test("edit then start creates the tasks once; start twice returns the same ids",
   assert.equal(t1.idempotency_key, "m-1/1");
   assert.equal(t1.mission_id, "m-1");
   assert.equal(t1.assignee, "minion:n1");
-  assert.deepEqual(JSON.parse(t1.body as string), { mission_id: "m-1", app_origin: APP, instruction: "List ships" });
+  assert.deepEqual(JSON.parse(t1.body as string), { mission_id: "m-1", mission_name: "Watch the harbour for new ships", app_origin: APP, instruction: "List ships" });
   assert.deepEqual(missions.rows.map((r) => r.task_id), ["t-1", "t-2", "t-3"]);
 
   const second = await missionStart(deps, { mission_id: "m-1" });
@@ -328,7 +328,7 @@ test("takeWork: a draft mission gets a one-step plan and moves to running; the t
   assert.equal(t.assignee, "minion:n1");
   assert.equal(t.mission_id, "m-1");
   assert.match(t.title, /^effibit01: Monitor the load/);
-  assert.deepEqual(JSON.parse(t.body), { mission_id: "m-1", chat_work: true, instruction: "Monitor the load", steps: ["Open VAOS"], watch: { every_minutes: 5 }, report_when: "load above 8" });
+  assert.deepEqual(JSON.parse(t.body), { mission_id: "m-1", mission_name: "Watch the harbour for new ships", chat_work: true, instruction: "Monitor the load", steps: ["Open VAOS"], watch: { every_minutes: 5 }, report_when: "load above 8" });
   // a second job on the running mission adds a task and changes no state
   const r2 = await takeWork({ missions, tasks, fleetStatus: status } as never, { mission_id: "m-1", assignee: "minion:n1", instruction: "Also check the disk", nonce: "b" });
   assert.equal(r2.was, "running");

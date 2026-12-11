@@ -18,6 +18,8 @@ export interface TakeWorkParams {
   assignee: string;
   /** Plain name of the machine, for the card title and the task body. */
   machine_name?: string;
+  /** Plain name of the mission, for the minion's Talk to list (R203-B). */
+  mission_name?: string;
   instruction: string;
   steps?: string[];
   watch?: WatchSpec;
@@ -44,6 +46,12 @@ export function missionPlainName(m: { name?: string | null; objective?: string |
   return (n ?? m.mission_id ?? "the mission").trim().split("\n")[0]!.slice(0, 80);
 }
 
+/** R203-B: mission_name for a task body, omitted when the plain name is only the mission id (or empty). */
+export function missionNameField(m: Parameters<typeof missionPlainName>[0], mission_id: string): { mission_name?: string } {
+  const name = missionPlainName({ ...m, mission_id: m.mission_id ?? mission_id });
+  return name && name !== mission_id && (mission_id !== "" || name !== "the mission") ? { mission_name: name } : {};
+}
+
 export interface TakeWorkResult {
   task_id: string;
   created: boolean;
@@ -59,8 +67,11 @@ export function endsWithCleanup(p: Pick<TakeWorkParams, "steps" | "instruction">
 
 /** The task body the minion's runner reads (runner/run.ts turnTextFor): steps, watch and report_when ride along. */
 export function workTaskBody(p: TakeWorkParams, mission_id: string, trust: Record<string, unknown> = {}): string {
+  const name = p.mission_name?.trim();
+  const missionName = name && name !== mission_id ? { mission_name: name } : {};
   return JSON.stringify({
     mission_id,
+    ...missionName,
     ...trust,
     chat_work: true,
     ...(isCleanupStep(p.instruction) ? { cleanup: true } : endsWithCleanup(p) ? { cleanup_last: true } : {}),
@@ -97,10 +108,11 @@ export async function takeWork(deps: FanoutDeps & { busyRun?: BusyRun }, p: Take
   // R73 / R197: the mission's mode rides on EVERY task (as fan-out does), so the machine's runner gates it (Apprentice per step, Operator
   // once per run, Supervisor never) from its first task; chat work passes the same gate as a planned run
   const modeOf = (assignee: string): Record<string, unknown> => (deps.modes ? { mode: deps.modes.effective(p.mission_id, assignee.startsWith("minion:") ? assignee.slice("minion:".length) : undefined) } : {});
+  const mn = missionNameField(mission as never, p.mission_id);
   const res = await deps.tasks.create({
     idempotency_key: key,
     title,
-    body: workTaskBody(p, p.mission_id, modeOf(p.assignee)),
+    body: workTaskBody({ ...p, ...mn }, p.mission_id, modeOf(p.assignee)),
     assignee: p.assignee,
     mission_id: p.mission_id,
   });
@@ -114,7 +126,7 @@ export async function takeWork(deps: FanoutDeps & { busyRun?: BusyRun }, p: Take
       /* the machine named still gets it */
     }
     for (const { assignee, name } of others) {
-      await deps.tasks.create({ idempotency_key: `${key}/${assignee}`, title: `${name}: ${cleanupText.slice(0, 80)}`, body: workTaskBody({ mission_id: p.mission_id, assignee, instruction: cleanupText }, p.mission_id, modeOf(assignee)), assignee, mission_id: p.mission_id });
+      await deps.tasks.create({ idempotency_key: `${key}/${assignee}`, title: `${name}: ${cleanupText.slice(0, 80)}`, body: workTaskBody({ mission_id: p.mission_id, ...mn, assignee, instruction: cleanupText }, p.mission_id, modeOf(assignee)), assignee, mission_id: p.mission_id });
     }
   }
   return { task_id: res.task.task_id, created: res.created, was, state: "running" };

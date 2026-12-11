@@ -10,6 +10,7 @@ import { isCleanupStep } from "./cleanup.ts";
 import { appFor, missionPlan, onlineMinions, type AppRecord, type MissionStepRow, type PlanToolDeps } from "./parse.ts";
 import { clockWords, formatPlanDetail } from "./plan_words.ts";
 import { parsePlanReply, type PlanStep } from "./turn.ts";
+import { missionNameField } from "./work.ts";
 import type { LearnedShows } from "../runner/steps.ts";
 
 /** The E31 queue create call (`FleetTasks.create` from @trellis/fleet/queue fits). */
@@ -171,8 +172,9 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
       return {};
     }
   };
+  const missionName = missionNameField(mission as never, mission_id);
   const create = async (title: string, body: Record<string, unknown>, assignee: string, key: string, app_origin: string) =>
-    deps.tasks.create({ idempotency_key: key, title, body: JSON.stringify(body), assignee, mission_id, app: appRecord(appFor(mission.apps, app_origin), app_origin) });
+    deps.tasks.create({ idempotency_key: key, title, body: JSON.stringify({ ...missionName, ...body }), assignee, mission_id, app: appRecord(appFor(mission.apps, app_origin), app_origin) });
 
   const taskOf = new Map<number, { task_id: string; created: boolean }>();
   const cleaned = new Set<string>();
