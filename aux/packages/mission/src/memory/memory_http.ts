@@ -5,6 +5,8 @@
 //   GET /mission/api/memory/notes?agent=                                  {notes:   [{ref, text, source, ...}]}
 //   GET /mission/api/memory/skills?agent=                                 {skills:  [{ref, text, source, ...}]}
 //   GET /mission/api/memory/changes?limit=                                {changes: [{ref, text, source, ...}]}
+//   GET /mission/api/memory/lessons?agent=&query=&limit=                  {lessons: [{ref, text, source, ...}]}
+//   GET /mission/api/memory/workflows?agent=&query=&limit=                {workflows: [{ref, text, source, ...}]}
 // The page is read-only (6.5): there is no POST route. Every other method on these paths answers 405 with the words to say in
 // chat instead. Every row carries its stable ref (refs.ts) and a source line; text and source are masked with the K2 module
 // (aux-sdk/src/redact.ts redactSensitiveText) here, in one place, before anything leaves the machine.
@@ -18,7 +20,7 @@ import { redactSensitiveText } from "../../../aux-sdk/src/redact.ts";
 
 export const MEMORY_API = "/mission/api/memory";
 const ROUTE = /^\/mission\/api\/memory(?:\/([a-z]+))?\/?$/;
-export const MEMORY_LISTS = ["items", "notes", "skills", "changes"] as const;
+export const MEMORY_LISTS = ["items", "notes", "skills", "changes", "lessons", "workflows"] as const;
 export type MemoryList = (typeof MEMORY_LISTS)[number];
 
 /** The words on the page above the lists (design 1 M1 "What the owner sees", 6.5). */
@@ -54,6 +56,8 @@ export interface MemoryReadView {
   notes(q: MemoryListQuery): Promise<MemoryRow[]>;
   skills(q: MemoryListQuery): Promise<MemoryRow[]>;
   changes(q: MemoryListQuery): Promise<MemoryRow[]>;
+  lessons(q: MemoryListQuery): Promise<MemoryRow[]>;
+  workflows(q: MemoryListQuery): Promise<MemoryRow[]>;
 }
 
 /** K2: masks text and source of one row (and every other string field). */

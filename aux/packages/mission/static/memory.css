@@ -1,5 +1,6 @@
 /* v1.1.0 C10 Memory tab beside Learned skills on Operation (overlord and minion).
    v1.1.1 D5: side-by-side conflict pairs, fact history lines, sleep-pass source quotes.
+   v1.1.2 M10-M12: Lessons and Workflow skills read-only list badges and descriptions.
    Read-only panel; uses ember.css tokens only. */
 .canvas-panel:has(.memory-panel:not([hidden])) {
   z-index: 25;
@@ -133,6 +134,52 @@
   padding: 1px 6px;
   border-radius: 999px;
   border: 1px solid var(--border);
+  color: var(--text-dim, #c9b8a3);
+}
+
+.memory-row-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: flex-end;
+  align-items: center;
+  flex: none;
+  max-width: 60%;
+}
+
+.memory-row-sep {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.memory-row-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.memory-row-from-node {
+  border-color: var(--accent, var(--border));
+  color: var(--accent, #f6bc62);
+}
+
+.memory-row-badge.is-candidate {
+  border-color: var(--accent, var(--border));
+  color: var(--accent, #f6bc62);
+}
+
+.memory-row-badge.is-working {
+  border-color: var(--ok, var(--border));
+  color: var(--ok-text, var(--text));
+}
+
+.memory-row-badge.is-retired {
   color: var(--text-dim, #c9b8a3);
 }
 

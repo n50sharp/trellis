@@ -29,6 +29,7 @@
 //   the owner's exact words, masked).
 
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 
 import { CoreError } from "@trellis/aux-sdk";
@@ -49,19 +50,21 @@ import {
   remember,
 } from "@trellis/memory";
 import type { AppendFn, NodeDb, ReadFn, Scope, ScanFn, Sensitivity, SyncResult } from "@trellis/memory";
-import { Notes, scanText, SkillStore, type NotesArgs } from "@trellis/skills";
+import { ARCHIVE_DIR, isCandidateSkill, loadSkillDir, loadSkills, Notes, readUsage, scanText, SkillStore, usageFile, type NotesArgs, type Skill } from "@trellis/skills";
 import { changeRef, itemRef, locateNote, noteRef, notesEntries, parseRef, skillRef, type MemoryRef, type NotesFileName } from "../../mission/src/memory/refs.ts";
 import { nodeMemoryView, setNodeMemoryView, type MemoryListQuery, type MemoryReadView, type MemoryRow } from "../../mission/src/memory/memory_http.ts";
 import { registerProjection, type SchedulerProjection, type SyncResult as SchedulerSyncResult } from "../../scheduler/src/index.ts";
 
 import { redactSensitiveText } from "../../aux-sdk/src/redact.ts";
 import type { SkillHealthReviewPayload } from "../../aux-sdk/src/types.ts";
-import { bgLastDoneFor, conflictWith, listLessons, MEMORY_CONFLICT_KIND, memoryConflicts } from "../../memory/src/projection.ts";
+import { bgLastDoneFor, conflictWith, fleetShareOf, listLessons, MEMORY_CONFLICT_KIND, memoryConflicts } from "../../memory/src/projection.ts";
+import { sourceHeadOf } from "../../memory/src/recall.ts";
 import { skillFailures, skillRun, skillRuns, whatChanged, type SkillHealthRow, type SkillRunRow, type SkillWrite } from "../../memory/src/skill_runs.ts";
-import { MAX_REVIEWS_PER_PASS, type SkillReviewFacts } from "../../skills/src/health_review.ts";
+import { MAX_REVIEWS_PER_PASS, WORKFLOW_KEEP_RUNS, WORKFLOW_RETIRE_FAILS, type SkillReviewFacts } from "../../skills/src/health_review.ts";
 
 import { nodeBackground } from "./background.ts";
 import { validateAgentName, type EmbedderMode } from "./config.ts";
+import { sharedSkillsDir } from "./skills_home.ts";
 
 export const DEFAULT_LINUX_AUX_STATE = "/var/lib/trellis/aux/state";
 export const DEFAULT_POLL_MS = 1000;
@@ -1577,6 +1580,14 @@ export class MemoryService {
     }
   }
 
+  async #readLedgerEvent(eventId: string): Promise<LedgerEvent | undefined> {
+    const row = this.db.stmt("SELECT seq FROM ledger_events WHERE event_id = ?").get(eventId) as { seq: number | bigint } | undefined;
+    if (!row) return undefined;
+    const res = await this.#opts.read(Number(row.seq), 1).catch(() => null);
+    const events = Array.isArray(res) ? res : ((res as { events?: LedgerEvent[] } | null)?.events ?? []);
+    return events.find((e) => e.event_id === eventId);
+  }
+
   /** D3: the owner's words of each "from <event id>" in change lines (up to 200 characters, masked); unknown ids are left out. */
   async #fromWords(lines: readonly string[], cache: Map<string, string | null>): Promise<Array<{ event_id: string; words: string }>> {
     const out: Array<{ event_id: string; words: string }> = [];
@@ -1586,13 +1597,8 @@ export class MemoryService {
         if (out.some((o) => o.event_id === id)) continue;
         if (!cache.has(id)) {
           if (cache.size >= 200) continue;
-          let words: string | null = null;
-          const row = this.db.stmt("SELECT seq FROM ledger_events WHERE event_id = ?").get(id) as { seq: number | bigint } | undefined;
-          if (row) {
-            const res = await this.#opts.read(Number(row.seq), 1).catch(() => null);
-            const ev = (Array.isArray(res) ? res : ((res as { events?: LedgerEvent[] } | null)?.events ?? [])).find((e) => e.event_id === id);
-            if (ev) words = redactSensitiveText(userTextOf(ev).replace(/\s+/g, " ").trim()).slice(0, 200);
-          }
+          const ev = await this.#readLedgerEvent(id);
+          const words = ev ? redactSensitiveText(userTextOf(ev).replace(/\s+/g, " ").trim()).slice(0, 200) : null;
           cache.set(id, words);
         }
         const words = cache.get(id);
@@ -1733,6 +1739,238 @@ export class MemoryService {
     return out;
   }
 
+  async #lessonFromNode(itemId: string): Promise<string | undefined> {
+    const item = this.db.stmt("SELECT fleet_version, event_ids FROM memory_items WHERE item_id = ?").get(itemId) as
+      | { fleet_version: number | null; event_ids: string }
+      | undefined;
+    if (!item || item.fleet_version === null || item.fleet_version === undefined) return undefined;
+    const share = fleetShareOf(this.db, itemId);
+    if (typeof share?.from_node === "string" && share.from_node.trim()) return share.from_node.trim();
+    let evIds: string[] = [];
+    try {
+      const parsed = JSON.parse(item.event_ids) as unknown;
+      if (Array.isArray(parsed)) evIds = parsed.filter((x): x is string => typeof x === "string");
+    } catch {
+      evIds = [];
+    }
+    for (const id of [...evIds].reverse()) {
+      const ev = await this.#readLedgerEvent(id);
+      const p = (ev?.payload ?? {}) as { from_node?: unknown; source_node?: unknown };
+      const node = typeof p.from_node === "string" ? p.from_node.trim() : typeof p.source_node === "string" ? p.source_node.trim() : "";
+      if (node) return node;
+    }
+    return undefined;
+  }
+
+  #lessonTaskOutcome(sourceEventIds: readonly string[]): { task: string; result: "ok" | "failed" } | undefined {
+    for (const id of sourceEventIds) {
+      const direct = this.db.stmt("SELECT goal, result FROM outcomes WHERE event_id = ? LIMIT 1").get(id) as
+        | { goal: string; result: string }
+        | undefined;
+      if (direct) {
+        return { task: direct.goal.replace(/\s+/g, " ").trim(), result: direct.result === "done" ? "ok" : "failed" };
+      }
+      const ev = this.db.stmt("SELECT seq, session_id FROM ledger_events WHERE event_id = ?").get(id) as
+        | { seq: number | bigint; session_id: string | null }
+        | undefined;
+      if (ev?.session_id) {
+        const row =
+          (this.db
+            .stmt("SELECT goal, result FROM outcomes WHERE session_id = ? AND seq >= ? ORDER BY seq ASC LIMIT 1")
+            .get(ev.session_id, ev.seq) as { goal: string; result: string } | undefined) ??
+          (this.db
+            .stmt("SELECT goal, result FROM outcomes WHERE session_id = ? ORDER BY seq DESC LIMIT 1")
+            .get(ev.session_id) as { goal: string; result: string } | undefined);
+        if (row) {
+          return { task: row.goal.replace(/\s+/g, " ").trim(), result: row.result === "done" ? "ok" : "failed" };
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /** M10/M12: open lessons ranked by helped - hurt, with source task + result, counts, and shared source machine. */
+  async #lessonRows(q: MemoryListQuery): Promise<MemoryRow[]> {
+    if (q.agent) validateAgentName(q.agent);
+    const limit = q.limit ?? 200;
+    const lessons = listLessons(this.db, {
+      ...(q.agent ? { agent_id: q.agent } : {}),
+      days: 3650,
+      now: this.#now(),
+      limit: q.query ? 1000 : limit,
+    });
+    const out: MemoryRow[] = [];
+    const needle = q.query?.toLowerCase() ?? "";
+    for (const l of lessons) {
+      const fromNode = await this.#lessonFromNode(l.item_id);
+      const outcome = this.#lessonTaskOutcome(l.source_event_ids);
+      const src = outcome ? undefined : sourceHeadOf(this.db, l.source_event_ids);
+      const who = l.agent_id ?? "overlord";
+      let source: string;
+      if (outcome?.task) {
+        source = `${who} · task "${outcome.task}" (${outcome.result})${fromNode ? ` · from ${fromNode}` : ""}`;
+      } else if (src) {
+        const label = src.kind === "user_msg" ? "you said" : src.kind ? `from ${src.kind.replace(/_/g, " ")}` : "source";
+        source = `${who} · ${label}${src.ts ? ` on ${src.ts.slice(0, 10)}` : ""}: "${src.head}"${fromNode ? ` · from ${fromNode}` : ""}`;
+      } else if (fromNode) {
+        source = `from ${fromNode}`;
+      } else {
+        source = `${who} · lesson`;
+      }
+      if (needle) {
+        const hay = `${l.text} ${source} ${outcome?.task ?? ""} ${fromNode ?? ""} ${itemRef(l.item_id)}`.toLowerCase();
+        if (!hay.includes(needle)) continue;
+      }
+      out.push({
+        ref: itemRef(l.item_id),
+        text: l.text,
+        source,
+        ...(l.agent_id ? { agent: l.agent_id } : {}),
+        state: "open",
+        since: l.valid_from,
+        scope: l.scope,
+        used: l.used,
+        helped: l.helped,
+        hurt: l.hurt,
+        ...(outcome?.task ? { task: outcome.task, result: outcome.result } : {}),
+        ...(fromNode ? { from_node: fromNode } : {}),
+      });
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  /** M11: workflow skills (candidate / kept / retired), with matching-runs provenance and run counts. */
+  async #workflowRows(q: MemoryListQuery): Promise<MemoryRow[]> {
+    const limit = q.limit ?? 200;
+    const needle = q.query?.toLowerCase() ?? "";
+    let agents: string[];
+    if (q.agent) {
+      validateAgentName(q.agent);
+      agents = [q.agent];
+    } else {
+      const set = new Set<string>(this.#agentsOf(q));
+      set.add(BACKGROUND_WRITER);
+      const evAgents = this.db
+        .stmt("SELECT DISTINCT agent_id FROM ledger_events WHERE agent_id IS NOT NULL AND kind IN ('skill_write', 'skill_run') ORDER BY agent_id")
+        .all() as Array<{ agent_id: string }>;
+      for (const r of evAgents) {
+        try {
+          validateAgentName(r.agent_id);
+          set.add(r.agent_id);
+        } catch {
+          // ignore non-agent ids
+        }
+      }
+      agents = [...set];
+    }
+
+    const roots: Array<{ dir: string; agent: string }> = [];
+    const seenDirs = new Set<string>();
+    const pushRoot = (dir: string, agent: string) => {
+      const abs = path.resolve(dir);
+      if (seenDirs.has(abs)) return;
+      seenDirs.add(abs);
+      roots.push({ dir, agent });
+    };
+    for (const agent of agents) {
+      const store = await this.#skills(agent);
+      for (const r of store.roots()) pushRoot(r, agent);
+    }
+    if (!q.agent) pushRoot(sharedSkillsDir(this.#opts.stateDir), BACKGROUND_WRITER);
+
+    const out: MemoryRow[] = [];
+    const seenSkills = new Set<string>();
+    for (const { dir, agent } of roots) {
+      const usage = await readUsage(usageFile(dir)).catch(() => ({}));
+      const active = (await loadSkills(dir).catch(() => ({ skills: [] as Skill[] }))).skills.map((s) => ({ skill: s, archived: false }));
+      const archiveRoot = path.join(dir, ARCHIVE_DIR);
+      const archived: Array<{ skill: Skill; archived: boolean }> = [];
+      let entries: string[] = [];
+      try {
+        entries = (await fsp.readdir(archiveRoot, { withFileTypes: true }))
+          .filter((e) => e.isDirectory())
+          .map((e) => e.name)
+          .sort();
+      } catch {
+        entries = [];
+      }
+      for (const e of entries) {
+        try {
+          const s = await loadSkillDir(path.join(archiveRoot, e));
+          archived.push({ skill: s, archived: true });
+        } catch {
+          // ignore broken archived skill
+        }
+      }
+
+      for (const { skill: s, archived: isArchived } of [...active, ...archived]) {
+        const key = `${isArchived ? "archived" : "active"}:${s.name}`;
+        if (seenSkills.has(key)) continue;
+        const u = usage[s.name];
+        const fm = (s.frontmatter ?? {}) as Record<string, unknown>;
+        const meta = fm.metadata && typeof fm.metadata === "object" && !Array.isArray(fm.metadata) ? (fm.metadata as Record<string, unknown>) : {};
+        const createdBy = u?.created_by ?? (typeof meta.created_by === "string" ? meta.created_by : typeof fm.created_by === "string" ? fm.created_by : undefined);
+        const rawFp = meta.workflow_fingerprint ?? fm.workflow_fingerprint;
+        const fp = typeof rawFp === "string" ? rawFp : typeof rawFp === "number" ? String(rawFp) : undefined;
+        const isCand = u !== undefined ? u.state === "candidate" : isCandidateSkill(s);
+        if (createdBy !== "workflow" && !fp && !isCand) continue;
+        seenSkills.add(key);
+
+        const h = this.#health(s.name);
+        const goodRuns = Number(h?.good_runs ?? 0);
+        const badRuns = Number(h?.bad_runs ?? 0);
+        const isRetired = isArchived || u?.state === "archived" || Number(h?.retired ?? 0) === 1 || h?.state === "retired";
+        const workflowStatus = isRetired ? "retired" : isCand ? "candidate" : "kept";
+        const retiredReason = isRetired && badRuns >= WORKFLOW_RETIRE_FAILS ? "failed twice" : undefined;
+
+        let source = `${agent} · ${isRetired ? "retired workflow skill" : "workflow skill"}`;
+        if (fp) {
+          const seenRow = this.db
+            .stmt("SELECT first_turn, second_turn, first_agent FROM workflow_seen WHERE fingerprint = ?")
+            .get(fp) as { first_turn: string; second_turn: string | null; first_agent: string | null } | undefined;
+          if (seenRow) {
+            const turns = [seenRow.first_turn, seenRow.second_turn].filter((t): t is string => typeof t === "string" && t.length > 0);
+            const goals: string[] = [];
+            for (const tId of turns) {
+              const o = this.db.stmt("SELECT goal FROM outcomes WHERE turn_id = ? LIMIT 1").get(tId) as { goal: string } | undefined;
+              if (o?.goal?.trim()) goals.push(o.goal.replace(/\s+/g, " ").trim().slice(0, 100));
+            }
+            source = goals.length
+              ? `${seenRow.first_agent ?? agent} · 2 matching runs ("${goals[0]}")`
+              : `${seenRow.first_agent ?? agent} · 2 matching runs`;
+          } else {
+            source = `${agent} · 2 matching runs`;
+          }
+        }
+        if (s.version) source += ` · version ${s.version}`;
+        if (h?.last_run_at) source += `, last run ${String(h.last_run_at).slice(0, 10)}`;
+
+        if (needle) {
+          const hay = `${s.name} ${s.description} ${source} ${workflowStatus} ${retiredReason ?? ""}`.toLowerCase();
+          if (!hay.includes(needle)) continue;
+        }
+        out.push({
+          ref: skillRef(s.name),
+          name: s.name,
+          text: s.description || s.name,
+          source,
+          agent,
+          state: isRetired ? "archived" : isCand ? "candidate" : (u?.state ?? "active"),
+          workflow_status: workflowStatus,
+          used_ok: goodRuns,
+          keep_target: WORKFLOW_KEEP_RUNS,
+          failed_runs: badRuns,
+          ...(retiredReason ? { retired_reason: retiredReason } : {}),
+          ...(h?.last_run_at ? { last_run_at: String(h.last_run_at) } : {}),
+        });
+        if (out.length >= limit) break;
+      }
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
   /** The Memory page's rows (mission/src/memory/memory_http.ts MemoryReadView); refs from mission/src/memory/refs.ts. */
   readView(): MemoryReadView {
     if (!this.#view) {
@@ -1741,6 +1979,8 @@ export class MemoryService {
         notes: (q) => this.#noteRows(q),
         skills: (q) => this.#skillRows(q),
         changes: (q) => this.#changeRows(q),
+        lessons: (q) => this.#lessonRows(q),
+        workflows: (q) => this.#workflowRows(q),
       };
     }
     return this.#view;

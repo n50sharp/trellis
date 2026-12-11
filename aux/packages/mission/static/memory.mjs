@@ -2,8 +2,10 @@
 // (overlord and minion). Strictly read-only: no action buttons; every row shows source, ref, and 'tell Kheira' hint.
 // v1.1.1 D5 (research/v1.1-memory-skills/05-v1.1.1-design.md D5, M7-M9): conflict pairs side-by-side (D2 conflict_with),
 // fact history 'since D Mon (before: ...)' (D1 supersedes), and sleep-pass change quotes + undo words (D3 from).
+// v1.1.2 M10-M12 (research/v1.1-memory-skills/06-v1.1.2-design.md section 0): read-only Lessons (sentence, task + result,
+// helped/hurt counts, 'from <machine>' when shared) and Workflow skills (name, 'used n of 2 to keep' / kept / retired).
 // Reuse: hermes hermes_cli/journey.py _build_payload + agent/learning_graph_render.py (row fields: text, source, state);
-// Kheira learn.mjs (ensureCss, api, el, panel toggle, fitPanel, list pattern).
+// Kheira learn.mjs (ensureCss, api, el, panel toggle, fitPanel, list pattern, learn-health-badges).
 
 export const MEMORY_PAGE_LINE = "Deleted memories stop being used. The record of the chat they came from is kept.";
 
@@ -46,11 +48,29 @@ function stripItemPrefix(ref) {
   return ref.startsWith("item:") ? ref.slice(5) : ref;
 }
 
-function hintFor(row) {
+function lessonFromNode(row) {
+  const raw =
+    typeof row?.from_node === "string"
+      ? row.from_node
+      : typeof row?.fromNode === "string"
+        ? row.fromNode
+        : typeof row?.source_node === "string"
+          ? row.source_node
+          : "";
+  return raw.trim().replace(/^from\s+/i, "");
+}
+
+function hintFor(row, kind = "") {
   if (typeof row?.hint === "string" && row.hint.trim()) return row.hint.trim();
   const ref = typeof row?.ref === "string" ? row.ref.trim() : "";
   if (ref.startsWith("item:")) {
     const id = ref.slice(5);
+    if (kind === "lessons") {
+      if (lessonFromNode(row) || row?.scope === "fleet") {
+        return `To change it, tell Kheira: forget item ${id} / keep this lesson on this machine`;
+      }
+      return `To change it, tell Kheira: forget item ${id} / change item ${id} to ...`;
+    }
     if (Array.isArray(row?.conflict_with) && row.conflict_with.length > 0) {
       return `To change it, tell Kheira: keep ${id} / forget item ${id} / change item ${id} to ...`;
     }
@@ -61,7 +81,8 @@ function hintFor(row) {
   }
   if (ref.startsWith("skill:")) {
     const name = ref.slice(6);
-    return row?.state === "archived"
+    const retired = row?.state === "archived" || row?.workflow_status === "retired";
+    return retired
       ? `To change it, tell Kheira: restore skill ${name}`
       : `To change it, tell Kheira: retire skill ${name} / restore skill ${name}`;
   }
@@ -244,6 +265,43 @@ function skillBadgeText(row) {
   return maker ? `${stateText} · made by ${maker}` : stateText;
 }
 
+function lessonCountsText(row) {
+  const h = Math.max(0, Math.floor(Number(row?.helped ?? 0) || 0));
+  const r = Math.max(0, Math.floor(Number(row?.hurt ?? 0) || 0));
+  return `helped ${h} ${h === 1 ? "time" : "times"}, hurt ${r}`;
+}
+
+function lessonSourceText(row) {
+  const task = typeof row?.task === "string" ? row.task.trim() : "";
+  const result = typeof row?.result === "string" ? row.result.trim() : "";
+  if (task) {
+    const resLabel = result ? ` (${result === "done" ? "ok" : result})` : "";
+    return `from task: "${truncateText(task, 120)}"${resLabel}`;
+  }
+  const src = typeof row?.source === "string" ? row.source.trim() : "";
+  return src || "source unknown";
+}
+
+function workflowStatusBadge(row) {
+  const raw = String(row?.workflow_status ?? row?.status ?? row?.state ?? "").toLowerCase();
+  const target = Number.isFinite(Number(row?.keep_target)) && Number(row.keep_target) > 0 ? Math.floor(Number(row.keep_target)) : 2;
+  const usedOk = Math.max(0, Math.floor(Number(row?.used_ok ?? row?.good_runs ?? row?.ok_runs ?? row?.used ?? 0) || 0));
+  const badRuns = Math.max(0, Math.floor(Number(row?.failed_runs ?? row?.bad_runs ?? 0) || 0));
+  if (raw === "retired" || raw === "archived") {
+    const reason =
+      typeof row?.retired_reason === "string" && row.retired_reason.trim()
+        ? row.retired_reason.trim()
+        : badRuns >= 2
+          ? "failed twice"
+          : "";
+    return { label: reason ? `retired: ${reason}` : "retired", cls: "is-retired" };
+  }
+  if (raw === "candidate") {
+    return { label: `used ${usedOk} of ${target} to keep`, cls: "is-candidate" };
+  }
+  return { label: "kept", cls: "is-working" };
+}
+
 function statsText(stats) {
   if (!stats || typeof stats !== "object") return "";
   if (typeof stats.header === "string" && stats.header.trim()) return stats.header.trim();
@@ -277,6 +335,8 @@ export function mountMemory(doc, slot, ctx = {}) {
     query: "",
     line: MEMORY_PAGE_LINE,
     stats: null,
+    lessons: [],
+    workflows: [],
     items: [],
     notes: [],
     skills: [],
@@ -291,7 +351,7 @@ export function mountMemory(doc, slot, ctx = {}) {
   const toggle = el(doc, "button", "btn btn-small memory-toggle", "Memory");
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", "false");
-  toggle.title = "What Kheira remembers, your profile, skills and background changes";
+  toggle.title = "What Kheira remembers, lessons, workflow skills, your profile, skills and background changes";
 
   const panel = el(doc, "div", "memory-panel");
   panel.hidden = true;
@@ -322,12 +382,14 @@ export function mountMemory(doc, slot, ctx = {}) {
 
   const conflictsSec = makeSection("Conflicts to settle", "memory-conflicts-list");
   conflictsSec.sec.hidden = true;
+  const lessonsSec = makeSection("Lessons", "memory-lessons-list");
+  const workflowsSec = makeSection("Workflow skills", "memory-workflows-list");
   const itemsSec = makeSection("What I remember", "memory-items-list");
   const notesSec = makeSection("Notes and your profile", "memory-notes-list");
   const skillsSec = makeSection("Skills", "memory-skills-list");
   const changesSec = makeSection("Changes made in the background", "memory-changes-list");
 
-  panel.append(statsEl, noticeEl, searchInput, msgEl, conflictsSec.sec, itemsSec.sec, notesSec.sec, skillsSec.sec, changesSec.sec);
+  panel.append(statsEl, noticeEl, searchInput, msgEl, conflictsSec.sec, lessonsSec.sec, workflowsSec.sec, itemsSec.sec, notesSec.sec, skillsSec.sec, changesSec.sec);
   root.append(toggle, panel);
   slot.replaceChildren(root);
   slot.hidden = false;
@@ -386,25 +448,41 @@ export function mountMemory(doc, slot, ctx = {}) {
     const items = rows.map((row) => {
       const li = el(doc, "li", "memory-row");
       const top = el(doc, "div", "memory-row-top");
-      top.append(el(doc, "span", "memory-row-text", String(row?.text ?? row?.name ?? row?.ref ?? "")));
-      if (kind === "skills") {
-        top.append(el(doc, "span", "memory-row-badge", skillBadgeText(row)));
+      const title = kind === "workflows" ? String(row?.name ?? row?.text ?? row?.ref ?? "") : String(row?.text ?? row?.name ?? row?.ref ?? "");
+      top.append(el(doc, "span", "memory-row-text", title));
+      const badges = el(doc, "span", "memory-row-badges");
+      if (kind === "lessons") {
+        badges.append(el(doc, "span", "memory-row-badge memory-row-lesson-counts", lessonCountsText(row)));
+        const fromNode = lessonFromNode(row);
+        if (fromNode) badges.append(el(doc, "span", "memory-row-badge memory-row-from-node", `from ${fromNode}`));
+      } else if (kind === "workflows") {
+        const wf = workflowStatusBadge(row);
+        badges.append(el(doc, "span", `memory-row-badge learn-health-badge ${wf.cls}`, wf.label));
+        const fromNode = lessonFromNode(row);
+        if (fromNode) badges.append(el(doc, "span", "memory-row-badge memory-row-from-node", `from ${fromNode}`));
+      } else if (kind === "skills") {
+        badges.append(el(doc, "span", "memory-row-badge", skillBadgeText(row)));
         for (const b of skillHealthBadges(row, st.healthBySkill)) {
-          top.append(el(doc, "span", `memory-row-badge learn-health-badge ${b.cls}`, b.label));
+          badges.append(el(doc, "span", `memory-row-badge learn-health-badge ${b.cls}`, b.label));
         }
       } else if (kind === "items") {
         if (row?.state === "closed") {
-          top.append(el(doc, "span", "memory-row-badge memory-row-closed", "stopped"));
+          badges.append(el(doc, "span", "memory-row-badge memory-row-closed", "stopped"));
         }
         if (Array.isArray(row?.conflict_with) && row.conflict_with.length > 0 && row?.state !== "closed") {
-          top.append(el(doc, "span", "memory-row-badge memory-row-conflict", "conflict"));
+          badges.append(el(doc, "span", "memory-row-badge memory-row-conflict", "conflict"));
         }
       } else if (kind === "changes" && row?.state) {
-        top.append(el(doc, "span", "memory-row-badge", String(row.state)));
+        badges.append(el(doc, "span", "memory-row-badge", String(row.state)));
+      }
+      if (badges.children.length > 0) {
+        top.append(el(doc, "span", "memory-row-sep", " "), badges, el(doc, "span", "memory-row-sep", " "));
       }
       li.append(top);
 
-      if (kind === "items") {
+      if (kind === "workflows" && typeof row?.text === "string" && row.text.trim() && row.text.trim() !== title.trim()) {
+        li.append(el(doc, "p", "memory-row-desc", row.text.trim()));
+      } else if (kind === "items") {
         const factLine = factHistoryText(row, itemByRef);
         if (factLine) li.append(el(doc, "p", "memory-row-fact", factLine));
       } else if (kind === "changes") {
@@ -418,10 +496,10 @@ export function mountMemory(doc, slot, ctx = {}) {
         }
       }
 
-      const source = el(doc, "p", "memory-row-source", String(row?.source ?? "source unknown"));
+      const source = el(doc, "p", "memory-row-source", kind === "lessons" ? lessonSourceText(row) : String(row?.source ?? "source unknown"));
       const meta = el(doc, "div", "memory-row-meta");
       meta.append(el(doc, "code", "memory-row-ref", String(row?.ref ?? "")));
-      const hint = el(doc, "p", "memory-row-hint", hintFor(row));
+      const hint = el(doc, "p", "memory-row-hint", hintFor(row, kind));
       li.append(source, meta, hint);
       return li;
     });
@@ -447,6 +525,8 @@ export function mountMemory(doc, slot, ctx = {}) {
       if (typeof row?.ref === "string" && row.ref.trim()) itemByRef.set(row.ref.trim(), row);
     }
     renderConflicts(buildConflictPairs(st.items));
+    renderRows(lessonsSec.list, st.lessons, "lessons", "No lessons learned yet.");
+    renderRows(workflowsSec.list, st.workflows, "workflows", "No workflow skills yet.");
     renderRows(itemsSec.list, st.items, "items", "Nothing remembered yet.", itemByRef);
     renderRows(notesSec.list, st.notes, "notes", "No notes or profile entries yet.");
     renderRows(skillsSec.list, st.skills, "skills", "No skills recorded yet.");
@@ -458,12 +538,14 @@ export function mountMemory(doc, slot, ctx = {}) {
     const seq = ++reqSeq;
     const qs = st.query ? `?query=${encodeURIComponent(st.query)}` : "";
     const itemQs = st.query ? `?query=${encodeURIComponent(st.query)}&include_closed=1` : "?include_closed=1";
-    const [metaRes, itemsRes, notesRes, skillsRes, changesRes, healthRes] = await Promise.allSettled([
+    const [metaRes, itemsRes, notesRes, skillsRes, changesRes, lessonsRes, workflowsRes, healthRes] = await Promise.allSettled([
       api(doFetch, `${apiBase}/memory`),
       api(doFetch, `${apiBase}/memory/items${itemQs}`),
       api(doFetch, `${apiBase}/memory/notes${qs}`),
       api(doFetch, `${apiBase}/memory/skills${qs}`),
       api(doFetch, `${apiBase}/memory/changes${qs}`),
+      api(doFetch, `${apiBase}/memory/lessons${qs}`),
+      api(doFetch, `${apiBase}/memory/workflows${qs}`),
       api(doFetch, `${apiBase}/skills/health`),
     ]);
     if (destroyed || seq !== reqSeq) return;
@@ -473,6 +555,8 @@ export function mountMemory(doc, slot, ctx = {}) {
     const notesData = notesRes.status === "fulfilled" ? notesRes.value : null;
     const skillsData = skillsRes.status === "fulfilled" ? skillsRes.value : null;
     const changesData = changesRes.status === "fulfilled" ? changesRes.value : null;
+    const lessonsData = lessonsRes.status === "fulfilled" ? lessonsRes.value : null;
+    const workflowsData = workflowsRes.status === "fulfilled" ? workflowsRes.value : null;
     const healthData = healthRes.status === "fulfilled" ? healthRes.value : null;
 
     if (meta?.line || itemsData?.line) st.line = meta?.line || itemsData?.line;
@@ -481,9 +565,19 @@ export function mountMemory(doc, slot, ctx = {}) {
     if (notesData?.notes) st.notes = notesData.notes;
     if (skillsData?.skills) st.skills = skillsData.skills;
     if (changesData?.changes) st.changes = changesData.changes;
+    if (lessonsData?.lessons) st.lessons = lessonsData.lessons;
+    if (workflowsData?.workflows) st.workflows = workflowsData.workflows;
     if (Array.isArray(healthData?.skills)) st.healthBySkill = new Map(healthData.skills.map((h) => [h.skill, h]));
 
-    const firstErr = [itemsRes, notesRes, skillsRes, changesRes].find((r) => r.status === "rejected");
+    const isNotFound = (r) => r.status === "rejected" && (r.reason?.code === "HTTP_404" || r.reason?.code === "E_NOT_FOUND");
+    const firstErr = [
+      itemsRes,
+      notesRes,
+      skillsRes,
+      changesRes,
+      ...(isNotFound(lessonsRes) ? [] : [lessonsRes]),
+      ...(isNotFound(workflowsRes) ? [] : [workflowsRes]),
+    ].find((r) => r.status === "rejected");
     st.msg = firstErr ? firstErr.reason?.message || "Could not load memory." : "";
     render();
   }

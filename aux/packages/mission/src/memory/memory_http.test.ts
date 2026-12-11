@@ -39,13 +39,37 @@ const SECRET = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
 
 function fakeView(): MemoryReadView & { calls: string[] } {
   const calls: string[] = [];
-  const row = (ref: string, text: string, source: string): MemoryRow => ({ ref, text, source, agent: "overlord", state: "open" });
+  const row = (ref: string, text: string, source: string, extra: Record<string, unknown> = {}): MemoryRow => ({
+    ref,
+    text,
+    source,
+    agent: "overlord",
+    state: "open",
+    ...extra,
+  });
   return {
     calls,
     items: async (q) => (calls.push(`items:${q.agent ?? ""}:${q.query ?? ""}:${q.include_closed ? 1 : 0}`), [row("item:i1", `my token is ${SECRET}`, `overlord · you said on 2026-12-09: "use ${SECRET} for git"`)]),
     notes: async () => (calls.push("notes"), [row(noteRef("overlord", "memory", 0, "Owner likes short answers."), "Owner likes short answers.", "overlord · notes, entry 1")]),
     skills: async () => (calls.push("skills"), [row("skill:deploy", "Deploy the site", "overlord · skill")]),
     changes: async () => (calls.push("changes"), [row("change:owner:1", "restored skill deploy", "background work · owner_change · done")]),
+    lessons: async (q) => (
+      calls.push(`lessons:${q.agent ?? ""}:${q.query ?? ""}`),
+      [row("item:l1", `Lesson: avoid leaking ${SECRET}`, `overlord · task "Deploy ${SECRET}" (failed)`, { task: `Deploy ${SECRET}`, result: "failed", used: 3, helped: 2, hurt: 1 })]
+    ),
+    workflows: async (q) => (
+      calls.push(`workflows:${q.agent ?? ""}:${q.query ?? ""}`),
+      [
+        row("skill:wf-deploy", `Deploy with ${SECRET}`, `2 matching runs (Deploy ${SECRET})`, {
+          agent: "background",
+          state: "active",
+          name: "wf-deploy",
+          workflow_status: "candidate",
+          used_ok: 1,
+          keep_target: 2,
+        }),
+      ]
+    ),
   };
 }
 
@@ -63,7 +87,8 @@ async function serve(t: { after(fn: () => unknown): void }, view: MemoryReadView
   return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
 }
 
-test("GET /mission/api/memory/{items,notes,skills,changes}: a ref and a source line per row; text and source are masked (K2)", async (t) => {
+test("GET /mission/api/memory/{items,notes,skills,changes,lessons,workflows}: a ref and a source line per row; text and source are masked (K2)", async (t) => {
+  assert.deepEqual([...MEMORY_LISTS], ["items", "notes", "skills", "changes", "lessons", "workflows"]);
   const view = fakeView();
   const base = await serve(t, view);
   for (const list of MEMORY_LISTS) {
@@ -82,6 +107,28 @@ test("GET /mission/api/memory/{items,notes,skills,changes}: a ref and a source l
   assert.match(items.items[0]!.text, /\[REDACTED\]/);
   assert.match(items.items[0]!.source, /\[REDACTED\]/);
   assert.ok(view.calls.includes("items:overlord:token:1"), view.calls.join());
+
+  const lessonsRes = await fetch(`${base}/mission/api/memory/lessons?query=avoid`);
+  assert.equal(lessonsRes.status, 200);
+  const lessonsBody = (await lessonsRes.json()) as { lessons: MemoryRow[]; line: string; hint: string };
+  assert.ok(!JSON.stringify(lessonsBody).includes(SECRET), "lessons secret never leaves the machine");
+  assert.match(lessonsBody.lessons[0]!.text, /\[REDACTED\]/);
+  assert.match(lessonsBody.lessons[0]!.source, /\[REDACTED\]/);
+  assert.match(String(lessonsBody.lessons[0]!.task), /\[REDACTED\]/);
+  assert.match(lessonsBody.line, /record of the chat they came from is kept/);
+  assert.match(lessonsBody.hint, /tell Kheira/);
+  assert.ok(view.calls.includes("lessons::avoid"), view.calls.join());
+
+  const workflowsRes = await fetch(`${base}/mission/api/memory/workflows?query=deploy`);
+  assert.equal(workflowsRes.status, 200);
+  const workflowsBody = (await workflowsRes.json()) as { workflows: MemoryRow[]; line: string; hint: string };
+  assert.ok(!JSON.stringify(workflowsBody).includes(SECRET), "workflows secret never leaves the machine");
+  assert.match(workflowsBody.workflows[0]!.text, /\[REDACTED\]/);
+  assert.match(workflowsBody.workflows[0]!.source, /\[REDACTED\]/);
+  assert.match(workflowsBody.line, /record of the chat they came from is kept/);
+  assert.match(workflowsBody.hint, /tell Kheira/);
+  assert.ok(view.calls.includes("workflows::deploy"), view.calls.join());
+
   // an unknown list is 404; another path is not ours
   assert.equal((await fetch(`${base}/mission/api/memory/secrets`)).status, 404);
   assert.equal((await fetch(`${base}/mission/api/planner/lessons`)).status, 418);
@@ -90,7 +137,7 @@ test("GET /mission/api/memory/{items,notes,skills,changes}: a ref and a source l
 test("no POST route exists: every write method on every memory path answers 405 with the words to say in chat", async (t) => {
   const view = fakeView();
   const base = await serve(t, view);
-  for (const p of ["", "/items", "/notes", "/skills", "/changes", "/delete", "/edit", "/restore", "/items/delete"]) {
+  for (const p of ["", "/items", "/notes", "/skills", "/changes", "/lessons", "/workflows", "/delete", "/edit", "/restore", "/items/delete"]) {
     for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
       const r = await fetch(`${base}/mission/api/memory${p}`, { method, body: method === "DELETE" ? undefined : JSON.stringify({ ref: "item:i1" }), headers: { "Content-Type": "application/json" } });
       if (p === "/items/delete") {
@@ -124,5 +171,5 @@ test("nodeMemoryHttp serves the view the memory service registered; without one 
   setNodeMemoryView(fakeView());
   assert.equal((await fetch(`${base}/items`)).status, 200);
   const top = (await (await fetch(base)).json()) as { lists: string[] };
-  assert.deepEqual(top.lists, ["items", "notes", "skills", "changes"]);
+  assert.deepEqual(top.lists, ["items", "notes", "skills", "changes", "lessons", "workflows"]);
 });

@@ -28,7 +28,7 @@ test("D2 GET /mission/api/memory/items: an item in an open conflict carries conf
     { ref: "item:b", text: "The owner eats steak every week.", source: "overlord · you said", state: "open", conflict_with: ["item:a"] },
     { ref: "item:c", text: "The build server runs on port 9090.", source: "overlord · you said", state: "open" },
   ];
-  const view: MemoryReadView = { items: async () => rows, notes: async () => [], skills: async () => [], changes: async () => [] };
+  const view: MemoryReadView = { items: async () => rows, notes: async () => [], skills: async () => [], changes: async () => [], lessons: async () => [], workflows: async () => [] };
   const base = await serve(t, view);
   const r = await fetch(`${base}/mission/api/memory/items?agent=overlord`);
   assert.equal(r.status, 200);
