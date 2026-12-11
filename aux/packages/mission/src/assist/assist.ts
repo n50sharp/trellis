@@ -3,6 +3,7 @@
 // The service never writes a mission, a team or a setting: it validates the patch and returns it.
 // R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, card F2): answer() runs its lookups side by side, each within LOOKUP_MS.
 // R200 F4 (docs/ux/v112/r200-chat-speed.md section 3, card F4): history() and newChatInfo() warm the agent session in the background at most once per session.
+// R200 F6 (docs/ux/v112/r200-chat-speed.md section 3, card F6): when the overlord-assist profile holds the fixed rules in its system prompt, a turn sends only what changed.
 import { DEFAULT_AGENT_NAME, applyNamePrefix, readAgentName } from "../../../agent-runtime/src/default_rules.ts";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
@@ -16,7 +17,7 @@ import { extUpdateMessage, getRegisteredBrowserStatus, type ExtStatusSummary } f
 import type { ChatTaskInfo } from "../chat/project.ts";
 import { formatCanvasContext, formatMachinesBlock, normalizeCanvasContext, type OperateCanvasContext } from "./context.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
-import { CANVAS_APP_RULE } from "../runner/canvas_rule.ts";
+import { assistRulesConfigDir, assistRulesInProfile, HANDOFF_HELP, PANE_HELP } from "../../../aux-node/src/agent_profiles.ts";
 import { canvasHint, matchExplore } from "./explore_chat.ts";
 import { createChatExploreStops, isExploreStop, STOPPED_EXPLORING } from "./explore_chat_stop.ts";
 import { matchSource } from "./source_chat.ts";
@@ -461,32 +462,8 @@ const SHAPE: Record<AssistScreen, string> = {
   browser: "null",
 };
 
-const PANE_HELP =
-  "You can read and drive the apps open on screen on any machine. Do it with the pane_act field of your JSON answer (it is part of the answer, not a tool call: never call a tool for it). " +
-  "For the pane named in the app on screen or listed under Canvas panes, put in your JSON answer " +
-  '"pane_act": {"node": "<node>", "pane_id": "<pane>", "kind": "snapshot|screenshot|click|type|key|scroll|navigate", "ref"?: "e12", "text"?: "...", "submit"?: true (presses Enter after typing), "key"?: "...", "direction"?: "down", "url"?: "...", "intent"?: "why"} ' +
-  "(one action per answer; the result of each comes back to you and you answer again, up to 6 times for one request). You can do this; never say you cannot. Rules: " +
-  "(1) To tell the owner what is on screen, first answer with kind snapshot, then name the app and quote the visible text from what came back. " +
-  "(2) A click or typing needs a ref from a snapshot: snapshot first, then act with that ref. " +
-  "(3) After you click or type, read the page again if the result does not show it, and tell the owner what the page now shows (for a search: the title of the first result). " +
-  "(4) Never answer with only a promise such as I will search: put the pane_act in that same answer. " +
-  "(5) When the request is done, answer with no pane_act and say in plain words what you did and saw. Never type passwords. " +
-  "(6) Never say an action is done unless a step in this turn ran and the fresh screen shows the result. If a step failed or none ran, say so plainly. " +
-  "(7) Answer with ONE JSON object and stop right after its closing brace: never repeat these instructions or add text after it. " +
-  "(8) To put an app on the owner's screen, say the real path: the Open app button in the header of Main canvas or of Canvas 2 (it is not in the Menu), type the address and press Open; " +
-  "the app then shows in that canvas and in both app pickers. Never invent other menu items or buttons. If you have the pane_open tool, pane_open takes canvas main (Main canvas) or canvas2 (Canvas 2) and opens the app straight there, and canvas_show shows an already open pane in a canvas; both are recorded in the ledger. " +
-  "Without those tools, give the owner those Open app steps instead of saying you cannot. " +
-  `(9) ${CANVAS_APP_RULE}`;
-
-/** D38: a step or the objective that names a machine's agent is handed to that agent; the helper waits for its answer. */
-export const HANDOFF_HELP =
-  "A step or objective that names a machine's agent (\"ask effibit01 agent to ...\", \"@effibit01 ...\") belongs to THAT machine's agent. Hand it over: reply with ONLY " +
-  '{"say": "<one short plain line>", "take_work": {"machine": "<machine name>", "instruction": "<one plain line: what the steps are for>", "steps": ["<step 1>", "<step 2>", "..."]}} ' +
-  "(one hand-off per answer). Make ONE take_work per machine (D48): put every step of that machine in \"steps\", in the owner's order, with a clean-up step last. " +
-  "Never hand one step at a time and never hand the same machine a second job: it runs its steps as one ordered task. " +
-  "Never do such a step yourself: no pane_open and no pane_act on this machine for it. " +
-  "After a hand-off you WAIT: the machine agent's full answer comes back to you here and the owner sees it in the chat; then go on with the steps of the next machine, or tell the owner what happened. " +
-  "Steps that name no machine you do yourself.";
+// R200 F6: PANE_HELP and HANDOFF_HELP moved to aux-node/src/agent_profiles.ts (one copy: the profile's system prompt and this message).
+export { HANDOFF_HELP };
 
 /** The machines whose agent the text names: "@name", "ask <name> agent", "<name> agent" (D32 names: node, member name, host name). */
 export function namedMachines<T extends TalkMachine>(text: string, machines: readonly T[]): T[] {
@@ -512,20 +489,21 @@ export interface PromptExtras {
   machinesBlock?: string;
   /** D100: plain one-line notice when the connected browser add-on's version differs from Kheira's. */
   extUpdateNotice?: string;
+  /** R200 F6: the overlord-assist system prompt holds PLAIN_REPLY, PANE_HELP and HANDOFF_HELP: the message leaves them out. */
+  rulesInSystem?: boolean;
 }
 
 export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[], context?: unknown, history?: AssistMessage[], pageText?: string, tabs?: BrowserTab[], extras?: PromptExtras): string {
   const lines = [
     ...(extras?.machinesBlock ? [extras.machinesBlock, ""] : []),
     "You are the overlord assistant.",
-    PLAIN_REPLY,
-    PANE_HELP,
+    ...(extras?.rulesInSystem ? [] : [PLAIN_REPLY, PANE_HELP]),
     SYSTEM[screen],
     "",
     `Current form values: ${JSON.stringify(form ?? {})}`,
   ];
   if (extras?.machines?.length) {
-    lines.push("", HANDOFF_HELP, `Machines of this fleet: ${extras.machines.join(", ")}.`);
+    lines.push("", ...(extras.rulesInSystem ? [] : [HANDOFF_HELP]), `Machines of this fleet: ${extras.machines.join(", ")}.`);
     if (extras.named?.length) lines.push(`The mission or the owner names the agent of: ${extras.named.join(", ")}. Hand those steps to that agent with take_work.`);
   }
   if (extras?.brief) lines.push("", "The selected mission (from the Operation page):", extras.brief.slice(0, 12000), "");
@@ -1075,6 +1053,9 @@ export function createAssist(deps: AssistDeps): Assist {
       // R200 F2: wall time of the side-by-side lookups, and from the request to the first model call
       lookups_ms: 0,
       pre_model_ms: 0,
+      // R200 F6: the size of the turn's message and whether the rules rode in the system prompt (1) or in the message (0)
+      prompt_chars: 0,
+      rules_in_system: 0,
     };
     type TimingKey = keyof typeof timing;
     const timed = async <T,>(key: TimingKey, fn: () => Promise<T> | T): Promise<T> => {
@@ -1607,12 +1588,16 @@ export function createAssist(deps: AssistDeps): Assist {
     const carried = rolled || u.run > 0 ? ((history ?? (await timed("load_save_ms", () => load())))[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
     const memory = deps.sessionFallback ? earlier : rolled ? carried : undefined;
     const extUpdateNotice = extUpdateMessage(bStatus, true) ?? "";
+    // R200 F6: the rules ride in the system prompt only when the profile the turn runs on holds them (else the message keeps them)
+    const rulesDir = deps.configDir?.trim() || assistRulesConfigDir();
+    const rulesInSystem = !!rulesDir && assistRulesInProfile(rulesDir);
     const extras: PromptExtras = {
       ...(machinesBlock ? { machinesBlock } : {}),
       ...(brief ? { brief } : {}),
       ...(fleet.length ? { machines: fleet.map((m) => `${friendlyMachineName(m.name, m.node)} (${m.online ? "online" : "offline"})`), named: namedMachines(`${brief}\n${text}`, fleet).map((m) => friendlyMachineName(m.name, m.node)) } : {}),
       ...(extUpdateNotice ? { extUpdateNotice } : {}),
       ...(tabRule ? { tabRule } : {}),
+      ...(rulesInSystem ? { rulesInSystem } : {}),
     };
     // R123: guidance given with /steer while nothing could carry it to the agent goes in front of this turn's prompt
     const kept = pendingSteers.get(sid)?.take() ?? "";
@@ -1620,6 +1605,8 @@ export function createAssist(deps: AssistDeps): Assist {
     const shownContext = machine && main && !onMachine(main.node_id) ? { ...(input.context as Record<string, unknown>), main_canvas: null } : input.context;
     const plainPrompt = kept + assistPrompt(screen, text, input.form, snapshot, canvasShown, shownContext, memory, undefined, tabs, extras);
     const prompt = pageText ? kept + assistPrompt(screen, text, input.form, snapshot, canvasShown, shownContext, memory, pageText, tabs, extras) : plainPrompt;
+    timing.prompt_chars = prompt.length;
+    timing.rules_in_system = rulesInSystem ? 1 : 0;
     const opts = { session_id: u.run > 0 ? `${sid}~r${u.run}` : sid, profile: "overlord-assist" };
     const run = async (p: string): Promise<string> => {
       if (stopped()) throw new AssistError("E_CANCELLED", "stopped");

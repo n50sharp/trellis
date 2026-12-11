@@ -252,3 +252,58 @@ test("D70: pane is stripped from an existing overlord-plan.toml", () => {
     fs.rmSync(cfg, { recursive: true, force: true });
   }
 });
+
+// R200 F6 (docs/ux/v112/r200-chat-speed.md section 3, card F6): the chat rules go once into the assist system prompt.
+test("R200 F6: a new assist profile holds PLAIN_REPLY, PANE_HELP and HANDOFF_HELP once in its persona", async () => {
+  const { PLAIN_REPLY } = await import("../../mission/src/chat/plain_reply.ts");
+  const { PANE_HELP, HANDOFF_HELP, assistRulesInProfile } = await import("./agent_profiles.ts");
+  const cfg = dirWith({ overlord: 'persona = "p"\nrole = "overlord"\nmodel = "m1"\ntoolsets = ["memory"]\n' });
+  try {
+    ensureOverlordAgentProfiles(cfg);
+    const persona = loadAgentProfile(cfg, "overlord-assist")!.persona!;
+    for (const r of [PLAIN_REPLY, PANE_HELP, HANDOFF_HELP]) assert.equal(persona.split(r).length - 1, 1, r.slice(0, 40));
+    assert.ok(persona.startsWith("You are the Kheira assistant"), "the persona line comes first");
+    assert.equal(assistRulesInProfile(cfg), true);
+    assert.deepEqual(ensureOverlordAgentProfiles(cfg).changed, [], "second start changes nothing");
+  } finally {
+    fs.rmSync(cfg, { recursive: true, force: true });
+  }
+});
+
+test("R200 F6: an installed assist profile is upgraded: rules added once, owner's model line kept, planning/web/interaction/cleanup dropped", async () => {
+  const { ASSIST_PERSONA, assistRulesInProfile } = await import("./agent_profiles.ts");
+  const installed =
+    `persona = ${JSON.stringify(ASSIST_PERSONA)}\nrole = "assistant"\nmodel = "owner/picked-model"   # the owner's choice\n` +
+    `toolsets = ["memory", "history", "pane", "skills", "notes", "planning", "interaction", "web", "vision", "mcp", "cleanup"]\ntoolsets_locked = true\n[caps]\nturns = 7\n`;
+  const cfg = dirWith({ overlord: 'persona = "p"\nmodel = "m1"\n', "overlord-assist": installed });
+  try {
+    assert.equal(assistRulesInProfile(cfg), false, "the old file has no rules yet");
+    const r = ensureOverlordAgentProfiles(cfg);
+    assert.ok(r.changed.includes("overlord-assist"));
+    const text = read(cfg, "overlord-assist");
+    assert.match(text, /^model = "owner\/picked-model"   # the owner's choice$/m, "model line kept as the owner wrote it");
+    assert.match(text, /\[caps\][\s\S]*turns = 7/);
+    const p = loadAgentProfile(cfg, "overlord-assist")!;
+    assert.deepEqual(p.toolsets, ["memory", "history", "pane", "skills", "notes", "vision", "mcp"]);
+    assert.equal(assistRulesInProfile(cfg), true);
+    assert.deepEqual(ensureOverlordAgentProfiles(cfg).changed, [], "second start changes nothing");
+  } finally {
+    fs.rmSync(cfg, { recursive: true, force: true });
+  }
+});
+
+test("R200 F6: the owner's own persona is kept with the rules after it; an older rules block is replaced, never doubled", async () => {
+  const { upgradeAssistPersona, ASSIST_RULES_BLOCK } = await import("./agent_profiles.ts");
+  const own = `persona = "I am Ngom's helper."\nrole = "assistant"\n`;
+  const once = upgradeAssistPersona(own);
+  const persona = (t: string) => JSON.parse(/^persona = (".*")$/m.exec(t)![1]!) as string;
+  assert.equal(persona(once), `I am Ngom's helper.\n\n${ASSIST_RULES_BLOCK}`);
+  assert.equal(upgradeAssistPersona(once), once, "idempotent");
+  const stale = `persona = ${JSON.stringify("I am Ngom's helper.\n\nKheira chat rules (r200-00000000): old words")}\n`;
+  assert.equal(persona(upgradeAssistPersona(stale)), `I am Ngom's helper.\n\n${ASSIST_RULES_BLOCK}`);
+  // a multi-line persona is the owner's own TOML: left as it is (the chat then keeps the rules in each message)
+  const multi = `persona = """\nmine\n"""\nrole = "assistant"\n`;
+  assert.equal(upgradeAssistPersona(multi), multi);
+  // no persona line: the Kheira persona with the rules is added before any table
+  assert.match(upgradeAssistPersona(`role = "assistant"\n[caps]\nturns = 3\n`), /^persona = "You are the Kheira assistant[^\n]*\nrole = "assistant"\n\[caps\]/);
+});

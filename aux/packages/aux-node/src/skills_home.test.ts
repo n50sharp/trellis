@@ -217,6 +217,8 @@ test("D8: the minion missioner and the ryzen overlord-assist profiles get every 
     for (const t of DEFAULT_AGENT_TOOLSETS) for (const n of ["missioner", "worker"]) assert.ok(list(n).includes(t), `${n} has ${t}`);
     for (const t of ["memory", "history", "pane", "skills", "notes", "vision"]) assert.ok(list("overlord-assist").includes(t), `overlord-assist has ${t}`);
     for (const t of ["files", "terminal", "code_exec", "delegate", "restart"]) assert.ok(!list("overlord-assist").includes(t), `overlord-assist must not get ${t}`);
+    // R200 F6: plain chat never gets planning, web, interaction or cleanup: the exact list
+    assert.deepEqual(list("overlord-assist"), ["pane", "memory", "history", "skills", "notes", "vision"]);
     assert.deepEqual(list("missioner").slice(0, 7), ["memory", "history", "pane", "skills", "files", "web", "mission"], "existing order kept");
     assert.ok(list("missioner").includes("terminal"));
     assert.ok(list("worker").includes("custom-x"), "extra entries kept");

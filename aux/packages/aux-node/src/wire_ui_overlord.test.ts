@@ -48,7 +48,9 @@ test("ui routes answer through startMissions (overlord)", async () => {
   try {
     // the assistant profile exists, with the planner's model
     const prof = fs.readFileSync(path.join(cfg, "agents", "overlord-assist.toml"), "utf8");
-    assert.ok(/model = "m-old"/.test(prof) && /toolsets = \["memory", "history", "pane", "skills"/.test(prof), prof);
+    // R200 F6: the chat's toolsets, exactly (no planning, web, interaction or cleanup), and the chat rules once in its persona
+    assert.ok(/model = "m-old"/.test(prof) && /^toolsets = \["memory", "history", "pane", "skills", "notes", "vision"\]$/m.test(prof), prof);
+    assert.match(prof, /^persona = "You are the Kheira assistant.*Kheira chat rules \(r200-[0-9a-f]{8}\)/m);
 
     const flow = (await (await fetch(`${base}/flow`, { headers: H })).json()) as any;
     assert.equal(flow.step, "welcome", JSON.stringify(flow));

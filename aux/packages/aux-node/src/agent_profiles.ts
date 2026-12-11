@@ -2,7 +2,11 @@
 // pane_list) so the main machine's agent can read and drive apps, like a minion's agent already can.
 // The agents/*.toml files are owner config, so this only ever ADDS what is missing: an existing file keeps every
 // other setting and gets "pane" appended to its toolsets; a missing assist or worker profile is written once.
+// R200 F6 (docs/ux/v112/r200-chat-speed.md section 3, card F6): the chat helper's fixed rules (PLAIN_REPLY, PANE_HELP,
+// HANDOFF_HELP) live here and go ONCE into the overlord-assist system prompt (persona), a stable prefix the provider can
+// cache; assist.ts then sends only what changed each turn. An installed profile is upgraded in place (model line kept).
 import { atomicWriteFileSync } from "@trellis/aux-sdk";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -16,6 +20,8 @@ import {
 } from "../../agent-runtime/src/model_table.ts";
 import type { CatalogModel } from "./models_catalog.ts";
 import { defaultToolsetsLine } from "./skills_home.ts";
+import { PLAIN_REPLY } from "../../mission/src/chat/plain_reply.ts";
+import { CANVAS_APP_RULE } from "../../mission/src/runner/canvas_rule.ts";
 
 export const PANE_TOOLSET = "pane";
 export const ASSIST_PROFILE = "overlord-assist";
@@ -26,12 +32,53 @@ export const PLANNER_TOOLSETS: readonly string[] = Object.freeze(["memory", "his
 /** D12/D16: Agent Chat's own tools. It never gets files, terminal or web: the chat must not write files on its own. */
 export const ASSIST_TOOLSETS: readonly string[] = Object.freeze(["memory", "history", "pane", "skills", "notes", "vision"]);
 const ASSIST_FORBIDDEN = ["files", "terminal", "code_exec", "delegate", "restart"];
+/** R200 F6: toolsets an older start gave the assist profile that plain chat never uses (todo list, web fetch, clarify, disk
+ * clean-up): each tool schema rides in every request, so they are dropped from an installed file too. */
+const ASSIST_PLAIN_CHAT_DROP = ["planning", "web", "interaction", "cleanup"];
 const PLANNER_FORBIDDEN = [...ASSIST_FORBIDDEN, PANE_TOOLSET];
 
 export const ASSIST_PERSONA =
   "You are the Kheira assistant on the main machine. Answer briefly and in plain words about the screen the owner is on: " +
   "what to fill in, what a button does, what to do next. You read and drive the apps open on this machine with the pane_act field " +
   "of the JSON answer the prompt asks for. You have no file or terminal tools: never write files. Say what you did, and only what a step really did.";
+
+/** The pane rules of the chat helper (moved from mission/src/assist/assist.ts, R200 F6: one copy, used by both). */
+export const PANE_HELP =
+  "You can read and drive the apps open on screen on any machine. Do it with the pane_act field of your JSON answer (it is part of the answer, not a tool call: never call a tool for it). " +
+  "For the pane named in the app on screen or listed under Canvas panes, put in your JSON answer " +
+  '"pane_act": {"node": "<node>", "pane_id": "<pane>", "kind": "snapshot|screenshot|click|type|key|scroll|navigate", "ref"?: "e12", "text"?: "...", "submit"?: true (presses Enter after typing), "key"?: "...", "direction"?: "down", "url"?: "...", "intent"?: "why"} ' +
+  "(one action per answer; the result of each comes back to you and you answer again, up to 6 times for one request). You can do this; never say you cannot. Rules: " +
+  "(1) To tell the owner what is on screen, first answer with kind snapshot, then name the app and quote the visible text from what came back. " +
+  "(2) A click or typing needs a ref from a snapshot: snapshot first, then act with that ref. " +
+  "(3) After you click or type, read the page again if the result does not show it, and tell the owner what the page now shows (for a search: the title of the first result). " +
+  "(4) Never answer with only a promise such as I will search: put the pane_act in that same answer. " +
+  "(5) When the request is done, answer with no pane_act and say in plain words what you did and saw. Never type passwords. " +
+  "(6) Never say an action is done unless a step in this turn ran and the fresh screen shows the result. If a step failed or none ran, say so plainly. " +
+  "(7) Answer with ONE JSON object and stop right after its closing brace: never repeat these instructions or add text after it. " +
+  "(8) To put an app on the owner's screen, say the real path: the Open app button in the header of Main canvas or of Canvas 2 (it is not in the Menu), type the address and press Open; " +
+  "the app then shows in that canvas and in both app pickers. Never invent other menu items or buttons. If you have the pane_open tool, pane_open takes canvas main (Main canvas) or canvas2 (Canvas 2) and opens the app straight there, and canvas_show shows an already open pane in a canvas; both are recorded in the ledger. " +
+  "Without those tools, give the owner those Open app steps instead of saying you cannot. " +
+  `(9) ${CANVAS_APP_RULE}`;
+
+/** D38: a step or the objective that names a machine's agent is handed to that agent; the helper waits for its answer. */
+export const HANDOFF_HELP =
+  "A step or objective that names a machine's agent (\"ask effibit01 agent to ...\", \"@effibit01 ...\") belongs to THAT machine's agent. Hand it over: reply with ONLY " +
+  '{"say": "<one short plain line>", "take_work": {"machine": "<machine name>", "instruction": "<one plain line: what the steps are for>", "steps": ["<step 1>", "<step 2>", "..."]}} ' +
+  "(one hand-off per answer). Make ONE take_work per machine (D48): put every step of that machine in \"steps\", in the owner's order, with a clean-up step last. " +
+  "Never hand one step at a time and never hand the same machine a second job: it runs its steps as one ordered task. " +
+  "Never do such a step yourself: no pane_open and no pane_act on this machine for it. " +
+  "After a hand-off you WAIT: the machine agent's full answer comes back to you here and the owner sees it in the chat; then go on with the steps of the next machine, or tell the owner what happened. " +
+  "Steps that name no machine you do yourself.";
+
+const ASSIST_RULES_TEXT = [PLAIN_REPLY, PANE_HELP, HANDOFF_HELP].join("\n\n");
+const ASSIST_RULES_HEAD = "Kheira chat rules (r200-";
+/** R200 F6: the rules block of the assist system prompt. Its id changes with the words, so an older block is found and replaced. */
+export const ASSIST_RULES_BLOCK =
+  `${ASSIST_RULES_HEAD}${createHash("sha256").update(ASSIST_RULES_TEXT).digest("hex").slice(0, 8)}): they hold for every chat turn whose message says you are the overlord assistant. ` +
+  "Hand a step over with take_work only when the message lists the machines of this fleet.\n\n" +
+  ASSIST_RULES_TEXT;
+/** The overlord-assist persona as written to a new profile: the short persona, then the rules block. */
+export const ASSIST_SYSTEM_PERSONA = `${ASSIST_PERSONA}\n\n${ASSIST_RULES_BLOCK}`;
 
 export const PLANNER_PERSONA =
   "You are the Kheira mission planner. You are given a mission and the online machines in the message. Answer with ONE JSON plan object only, " +
@@ -94,6 +141,55 @@ export function restrictAssistToolsets(text: string, safe: readonly string[] = A
     next = header ? `${next.slice(0, header.index)}${line}${next.slice(header.index)}` : `${next}${next === "" || next.endsWith("\n") ? "" : "\n"}${line}`;
   }
   return next;
+}
+
+/** The top-level persona string of a profile text; value null when it is not a one-line TOML string we can read. */
+function personaOf(text: string): { at: number; len: number; prefix: string; value: string | null } | null {
+  const top = text.slice(0, /^\[/m.exec(text)?.index ?? text.length); // a key after a [table] header is that table's
+  const m = /^([ \t]*persona[ \t]*=[ \t]*)(.*)$/m.exec(top);
+  if (!m) return null;
+  const raw = m[2]!.trim();
+  let value: string | null = null;
+  if (raw.startsWith('"""') || raw.startsWith("'''")) value = null; // multi-line: the owner's own TOML, never rewritten
+  else if (raw.startsWith('"')) {
+    const q = /^"((?:[^"\\]|\\.)*)"/.exec(raw);
+    try {
+      value = q ? (JSON.parse(`"${q[1]}"`) as string) : null;
+    } catch {
+      value = null; // a TOML-only escape (\U...): leave it alone
+    }
+  } else if (raw.startsWith("'")) {
+    const end = raw.indexOf("'", 1);
+    value = end > 0 ? raw.slice(1, end) : null;
+  }
+  return { at: m.index, len: m[0].length, prefix: m[1]!, value };
+}
+
+/**
+ * R200 F6: the assist profile's persona carries the current rules block once. The owner's own persona words are kept in
+ * front of it; an older rules block is replaced. A persona we cannot read (multi-line TOML) is left as it is: the chat
+ * then keeps sending the rules in each message (assistRulesInProfile is false). Other lines (model, caps) never change.
+ */
+export function upgradeAssistPersona(text: string): string {
+  const p = personaOf(text);
+  if (!p) return `persona = ${JSON.stringify(ASSIST_SYSTEM_PERSONA)}\n${text}`; // first line: a top-level key, before any [table]
+  if (p.value === null || p.value.includes(ASSIST_RULES_BLOCK)) return text;
+  const cut = p.value.startsWith(ASSIST_RULES_HEAD) ? 0 : p.value.indexOf(`\n\n${ASSIST_RULES_HEAD}`);
+  const base = (cut >= 0 ? p.value.slice(0, cut) : p.value).trimEnd() || ASSIST_PERSONA;
+  return `${text.slice(0, p.at)}${p.prefix}${JSON.stringify(`${base}\n\n${ASSIST_RULES_BLOCK}`)}${text.slice(p.at + p.len)}`;
+}
+
+/** R200 F6: true when `<configDir>/agents/overlord-assist.toml` holds the current rules block in its persona (system prompt). */
+export function assistRulesInProfile(configDir: string): boolean {
+  const text = readText(path.join(configDir, "agents", `${ASSIST_PROFILE}.toml`));
+  const value = text === null ? null : (personaOf(text)?.value ?? null);
+  return value !== null && value.includes(ASSIST_RULES_BLOCK);
+}
+
+let ensuredConfigDir: string | undefined;
+/** R200 F6: the config dir ensureOverlordAgentProfiles last brought up to date in this process (the overlord's agents read it). */
+export function assistRulesConfigDir(): string | undefined {
+  return ensuredConfigDir;
 }
 
 export interface EnsureOptions {
@@ -350,7 +446,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
   const migrate = (name: string, text: string | null): void => {
     if (text === null) return;
     let next = name === PLANNER_PROFILE ? text : withToolset(text, PANE_TOOLSET); // the planner has no pane tools
-    if (name === ASSIST_PROFILE) next = restrictAssistToolsets(withToolset(next, "vision"));
+    if (name === ASSIST_PROFILE) next = upgradeAssistPersona(restrictAssistToolsets(withToolset(next, "vision"), ASSIST_TOOLSETS, [...ASSIST_FORBIDDEN, ...ASSIST_PLAIN_CHAT_DROP]));
     if (name === PLANNER_PROFILE) next = restrictAssistToolsets(next, PLANNER_TOOLSETS, PLANNER_FORBIDDEN);
     const noLegacy = dropLegacyContextPreset(next);
     if (noLegacy !== next) {
@@ -375,7 +471,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
       if (!changed.includes(name)) changed.push(name);
     } else migrate(name, text);
   };
-  create(ASSIST_PROFILE, [`persona = ${JSON.stringify(ASSIST_PERSONA)}`, `role = "assistant"`, ...modelLine, `toolsets = [${ASSIST_TOOLSETS.map((t) => JSON.stringify(t)).join(", ")}]`, "toolsets_locked = true"]);
+  create(ASSIST_PROFILE, [`persona = ${JSON.stringify(ASSIST_SYSTEM_PERSONA)}`, `role = "assistant"`, ...modelLine, `toolsets = [${ASSIST_TOOLSETS.map((t) => JSON.stringify(t)).join(", ")}]`, "toolsets_locked = true"]);
   create(PLANNER_PROFILE, [`persona = ${JSON.stringify(PLANNER_PERSONA)}`, `role = "planner"`, ...modelLine, `toolsets = [${PLANNER_TOOLSETS.map((t) => JSON.stringify(t)).join(", ")}]`, "toolsets_locked = true"]);
   // the welcome page only rewrites the model of overlord/overlord-assist/worker: keep the planner on the overlord's model on every start
   const planFile = path.join(dir, `${PLANNER_PROFILE}.toml`);
@@ -426,6 +522,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
   }
 
   try { appendAudit(configDir, auditEntries); } catch { /* the audit note is best effort; the upgrade itself is done */ }
+  ensuredConfigDir = configDir;
   return { changed, notes: auditEntries.map((e) => e.note) };
 }
 
