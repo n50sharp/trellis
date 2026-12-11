@@ -90,6 +90,51 @@ export function missionFullName(m) {
   return name || missionLabel(m);
 }
 
+/**
+ * R205-G: open missions running on or assigned to `nodeId` (matched by node_id, name/host, machine.current, minionPanes, or board).
+ */
+export function missionsForMachine(nodeId, { machines = [], missions = [], minionPanes = [], board = null } = {}) {
+  const nid = String(nodeId || "").trim();
+  if (!nid) return [];
+  const mach = (Array.isArray(machines) ? machines : []).find((m) => m?.node_id === nid) ?? null;
+  const ids = new Set(
+    [nid, mach?.name, mach?.host]
+      .filter((x) => typeof x === "string" && x.trim() !== "")
+      .map((x) => x.trim().toLowerCase()),
+  );
+  const paneMissionIds = new Set();
+  for (const p of Array.isArray(minionPanes) ? minionPanes : []) {
+    if ((p?.node_id || p?.minion || "") !== nid) continue;
+    if (typeof p.mission_id === "string" && p.mission_id.trim()) paneMissionIds.add(p.mission_id.trim());
+    else if (typeof p.session_id === "string" && p.session_id.startsWith("mission:")) {
+      const mid = p.session_id.slice("mission:".length).split(":")[0].trim();
+      if (mid) paneMissionIds.add(mid);
+    }
+  }
+  const boardHasNode = (missionId) => {
+    if (!board || board.mission_id !== missionId || !board.columns || typeof board.columns !== "object") return false;
+    for (const col of ["todo", "assigned", "in_progress", "needs_you"]) {
+      const items = Array.isArray(board.columns[col]) ? board.columns[col] : [];
+      if (items.some((t) => ids.has(String(t?.minion || "").trim().toLowerCase()))) return true;
+    }
+    return false;
+  };
+  const seen = new Set();
+  const out = [];
+  for (const m of Array.isArray(missions) ? missions : []) {
+    if (!isOpenMission(m) || !m.mission_id || seen.has(m.mission_id)) continue;
+    const byMachines = Array.isArray(m.machines) && m.machines.some((x) => ids.has(String(x || "").trim().toLowerCase()));
+    const byCurrent = mach?.current?.mission_id === m.mission_id;
+    const byPane = paneMissionIds.has(m.mission_id);
+    const byBoard = boardHasNode(m.mission_id);
+    if (byMachines || byCurrent || byPane || byBoard) {
+      seen.add(m.mission_id);
+      out.push(m);
+    }
+  }
+  return out;
+}
+
 /** Ensure HTMLCollection supports .some() for modules that call children.some(). */
 function ensureHtmlCollectionSome() {
   if (typeof HTMLCollection !== "undefined" && typeof HTMLCollection.prototype?.some !== "function") {
@@ -1840,6 +1885,43 @@ export function mountOperate(rootOrDoc, opts = {}) {
           btn.addEventListener("click", () => {
             setSourceListOpen(false);
             commitSourceChoice("main", item.key, el.panePickerMain, el.frameMain, el.emptyMain);
+          });
+          groupEl.append(btn);
+        }
+        // R205-G: list the open missions running on this machine; clicking one opens its mission chat.
+        const nodeMissions = group.nodeId
+          ? missionsForMachine(group.nodeId, {
+              machines: state.machines,
+              missions: state.missions,
+              minionPanes: state.minionPanes,
+              board: state.board,
+            })
+          : [];
+        for (const m of nodeMissions) {
+          const btn = doc.createElement("button");
+          btn.type = "button";
+          btn.className = "canvas-source-item canvas-source-mission";
+          btn.setAttribute("data-mission-id", m.mission_id);
+          btn.setAttribute("data-node-id", group.nodeId);
+          if (btn.dataset) {
+            btn.dataset.missionId = m.mission_id;
+            btn.dataset.nodeId = group.nodeId;
+          }
+          btn.title = `Open mission chat: ${missionFullName(m)}`;
+
+          const lbl = doc.createElement("span");
+          lbl.className = "canvas-source-item-label";
+          lbl.textContent = `Mission: ${missionLabel(m)}`;
+          btn.append(lbl);
+
+          const badgeEl = doc.createElement("span");
+          badgeEl.className = "canvas-source-badge";
+          badgeEl.textContent = missionRowPill(m);
+          btn.append(badgeEl);
+
+          btn.addEventListener("click", () => {
+            setSourceListOpen(false);
+            void chooseMission(m.mission_id, "picker", { readOnly: !isOpenMission(m) });
           });
           groupEl.append(btn);
         }
