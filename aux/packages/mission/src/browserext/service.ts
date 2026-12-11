@@ -8,6 +8,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { hashToken, type PairingRecord, type PairingStore } from "./pairing_store.ts";
 import type { WsConn } from "./ws.ts";
 import { TabHolds, type PaneSession } from "./holds.ts";
+import { createLogger, type Logger } from "../../../aux-sdk/src/log.ts";
 
 export const TICKET_TTL_MS = 30_000;
 /** D64: a pairing ends only when the owner unpairs or after this long with no connection (it was 12 hours and lived in memory only). */
@@ -190,6 +191,7 @@ export interface BrowserExtOptions {
   onPane?: (ev: ExtPaneEvent) => void;
   onAction?: (paneId: string, item: ExtActionItem) => void;
   onError?: (err: unknown) => void;
+  log?: Pick<Logger, "info">;
 }
 
 interface Pending {
@@ -227,6 +229,7 @@ interface Session {
   pending: Map<string, Pending>;
   netCaptures: Map<string, NetCaptureObserver>;
   watchMe: Map<string, WatchMeObserver>;
+  openByQueue?: Array<{ by: "owner" | "agent" | "mission"; used: boolean }>;
 }
 
 const norm = (t: string): string => t.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -247,6 +250,19 @@ function originOf(url: string): string {
   } catch {
     return url;
   }
+}
+function safeOrigin(url: string): string {
+  try {
+    const o = new URL(url).origin;
+    return o === "null" ? "" : o;
+  } catch {
+    return "";
+  }
+}
+function closedByFor(reason: string): "owner tab close" | "agent" | "api" | "restart" {
+  if (reason === "detached" || reason === "disconnected") return "owner tab close";
+  if (reason === "node stopping") return "restart";
+  return "api";
 }
 
 const SENSITIVE = /pass(word|wd|code)|\bpin\b|card[ -]?(number|no)|credit card|cc-(number|csc|exp)|cvv|cvc|security code|one[- ]time|\botp\b|2fa|verification code|autocomplete=["']?(cc-|one-time)/i;
@@ -288,10 +304,12 @@ export class BrowserExtService {
   private readonly statusSupplier = (): ExtStatusSummary => this.status();
   /** R180: which session holds each pane of this node (the attached tabs and Kheira's own panes): one session per tab. */
   readonly holds: TabHolds;
+  private readonly log: Pick<Logger, "info">;
 
   constructor(opts: BrowserExtOptions) {
     this.o = opts;
     this.now = opts.now ?? Date.now;
+    this.log = opts.log ?? createLogger();
     this.holds = new TabHolds({ now: () => this.now() });
     registerBrowserStatusSupplier(this.statusSupplier);
     if (opts.store) {
@@ -483,6 +501,14 @@ export class BrowserExtService {
         }
         const mission = this.o.mission?.() ?? null;
         s.tabs.set(id, { tab_id: id, title, url, openedAt: new Date(this.now()).toISOString(), step: 1, sensitive: new Set(), lastFrame: 0, ...(mission ? { mission } : {}) });
+        const pendingOpen = s.openByQueue?.shift();
+        if (pendingOpen) pendingOpen.used = true;
+        this.log.info("pane opened", {
+          pane_id: this.paneId(s, id),
+          source: "browser_ext",
+          opened_by: pendingOpen?.by ?? "attached",
+          origin: safeOrigin(url),
+        });
         this.o.onPane?.({ type: "attached", pane: this.view(s, id) });
         this.wakeWaiters();
         return;
@@ -556,7 +582,16 @@ export class BrowserExtService {
 
   private dropTab(s: Session, tabId: string, reason: string): void {
     const pid = this.paneId(s, tabId);
+    const tab = s.tabs.get(tabId);
     s.tabs.delete(tabId);
+    if (tab) {
+      this.log.info("pane closed", {
+        pane_id: pid,
+        source: "browser_ext",
+        closed_by: closedByFor(reason),
+        origin: safeOrigin(tab.url),
+      });
+    }
     const netObs = s.netCaptures.get(tabId);
     if (netObs) {
       s.netCaptures.delete(tabId);
@@ -902,7 +937,7 @@ export class BrowserExtService {
    */
   async openTab(
     rawUrl: string,
-    opts: { launchBrowser?: (url: string) => Promise<void | { started_on_address?: boolean }>; waitMs?: number } = {},
+    opts: { launchBrowser?: (url: string) => Promise<void | { started_on_address?: boolean }>; waitMs?: number; openedBy?: "owner" | "agent" | "mission" } = {},
   ): Promise<ExtPaneView> {
     let url: string;
     try {
@@ -929,24 +964,33 @@ export class BrowserExtService {
       s = await this.waitForOpenSession(opts.waitMs ?? OPEN_TAB_WAIT_MS);
       if (!s) throw new BrowserExtError("E_UNAVAILABLE", this.hasOldExtension() ? OPEN_TAB_TOO_OLD : onAddress ? OPEN_TAB_ADDRESS_NOT_CONNECTED : OPEN_TAB_NOT_CONNECTED);
     }
-    let m: Record<string, unknown> | undefined;
-    if (onAddress && s.caps?.has("attach_tab")) {
-      try {
-        m = await this.request(s, "", { type: "attach_tab", url });
-      } catch (e) {
-        // the tab is not there (the owner closed it, the page went elsewhere): open it the old way; any other failure is the answer
-        const code = e instanceof BrowserExtError ? e.code : "";
-        if (code !== "E_NOT_FOUND" && code !== "E_BAD_REQUEST") throw e;
+    const openToken = { by: opts.openedBy ?? ("owner" as const), used: false };
+    (s.openByQueue ??= []).push(openToken);
+    try {
+      let m: Record<string, unknown> | undefined;
+      if (onAddress && s.caps?.has("attach_tab")) {
+        try {
+          m = await this.request(s, "", { type: "attach_tab", url });
+        } catch (e) {
+          // the tab is not there (the owner closed it, the page went elsewhere): open it the old way; any other failure is the answer
+          const code = e instanceof BrowserExtError ? e.code : "";
+          if (code !== "E_NOT_FOUND" && code !== "E_BAD_REQUEST") throw e;
+        }
+      }
+      m ??= await this.request(s, "", { type: "open_tab", url });
+      const tab = (m.tab ?? {}) as Record<string, unknown>;
+      const id = tab.tab_id === undefined || tab.tab_id === null ? "" : String(tab.tab_id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32);
+      if (!id) throw new BrowserExtError("E_INTERNAL", "the browser opened the tab but did not say which one");
+      // the extension reports tab_attached before the result; a missing one is filled from the result itself
+      if (!s.tabs.has(id)) this.onMessage(s, JSON.stringify({ type: "tab_attached", tab }));
+      if (!s.tabs.has(id)) throw new BrowserExtError("detached", "the browser closed the tab before it could be used");
+      return this.view(s, id);
+    } finally {
+      if (!openToken.used && s.openByQueue) {
+        const idx = s.openByQueue.indexOf(openToken);
+        if (idx >= 0) s.openByQueue.splice(idx, 1);
       }
     }
-    m ??= await this.request(s, "", { type: "open_tab", url });
-    const tab = (m.tab ?? {}) as Record<string, unknown>;
-    const id = tab.tab_id === undefined || tab.tab_id === null ? "" : String(tab.tab_id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32);
-    if (!id) throw new BrowserExtError("E_INTERNAL", "the browser opened the tab but did not say which one");
-    // the extension reports tab_attached before the result; a missing one is filled from the result itself
-    if (!s.tabs.has(id)) this.onMessage(s, JSON.stringify({ type: "tab_attached", tab }));
-    if (!s.tabs.has(id)) throw new BrowserExtError("detached", "the browser closed the tab before it could be used");
-    return this.view(s, id);
   }
 
   /** R79: starts CDP Network capture on an attached tab for Learn API. */

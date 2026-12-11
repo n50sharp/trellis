@@ -25,6 +25,7 @@ import { nodeLearnHttp } from "./wire_learn.ts";
 import { nodeMemoryHttp } from "../../mission/src/memory/memory_http.ts";
 import { createTailnetIdentity } from "./tailnet.ts";
 import { createVoiceServer } from "../../mission/src/voice/server.ts";
+import { createLogger, type Logger } from "../../aux-sdk/src/log.ts";
 
 export const MINION_PAGES_HOST = "127.0.0.1";
 export const DEFAULT_MINION_PAGES_PORT = 4480;
@@ -184,6 +185,7 @@ export interface MinionPagesOptions extends MinionUiDeps {
   /** Override `tailscale status --json` reader for Host validation (tests). */
   tailnetStatus?: () => Promise<string | null>;
   onError?: (err: unknown) => void;
+  log?: Pick<Logger, "info">;
 }
 
 export interface MinionPagesHandle {
@@ -261,7 +263,18 @@ function isChromeExtensionOrigin(origin: string | undefined): boolean {
   }
 }
 
+function safeOrigin(url: unknown): string {
+  if (typeof url !== "string" || !url) return "";
+  try {
+    const o = new URL(url).origin;
+    return o === "null" ? "" : o;
+  } catch {
+    return "";
+  }
+}
+
 export async function startMinionPages(opts: MinionPagesOptions): Promise<MinionPagesHandle> {
+  const log = opts.log ?? createLogger();
   const voice = opts.voice ?? createVoiceServer({ ...(opts.onError ? { onError: opts.onError } : {}) });
   const ui = createMinionUi({ ...opts, voice });
   const staticDir = opts.staticDir ?? MISSION_STATIC_DIR;
@@ -344,10 +357,14 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
           machine: (opts.machineName ?? os.hostname)(),
           by: "owner",
         });
+        if (out.opened_in !== "real_browser" && typeof out.pane_id === "string" && out.pane_id) {
+          log.info("pane opened", { pane_id: out.pane_id, source: "kheira", opened_by: "owner", origin: safeOrigin(typeof body.url === "string" ? body.url : out.url) });
+        }
         sendJson(res, 200, { ...out, node_id: nodeId, source: out.opened_in === "real_browser" ? "browser_ext" : "owner_open_app", opened_by: "owner" });
         return true;
       }
       const out = await host.open({ desktop_app: body.desktop_app, by: opts.login?.() || "owner" });
+      log.info("pane opened", { pane_id: out.pane_id, source: "kheira", opened_by: "owner", origin: safeOrigin(out.url) });
       sendJson(res, 200, { ...out, node_id: nodeId, source: "owner_open_app", opened_by: "owner" });
       return true;
     }
@@ -366,6 +383,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     }
     if (!host) return false;
     const out = await host.open({ url: targetUrl, ...(typeof body.title === "string" ? { title: body.title } : {}) });
+    log.info("pane opened", { pane_id: out.pane_id, source: "kheira", opened_by: "owner", origin: safeOrigin(out.url ?? targetUrl) });
     sendJson(res, 200, {
       ...out,
       node_id: nodeId,
@@ -405,7 +423,9 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       const body = await readJson(req);
       if (!body || typeof body.pane_id !== "string") return plain(res, 400, "E_BAD_REQUEST", "pane_id is required"), true;
       try {
+        const existing = host.list().find((p) => p.pane_id === body.pane_id);
         await host.close(body.pane_id);
+        log.info("pane closed", { pane_id: body.pane_id, source: "kheira", closed_by: "api", origin: safeOrigin(existing?.url) });
         sendJson(res, 200, { pane_id: body.pane_id });
       } catch (err) {
         fail(err);
