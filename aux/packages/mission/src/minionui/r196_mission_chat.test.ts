@@ -22,7 +22,7 @@ const assign = (task_id: string, mission_id: string, mission_name: string, title
   body: JSON.stringify({ mission_id, mission_name, instruction: title, steps }),
 });
 
-async function start() {
+async function start(stubSteer?: (p: { task_id: string; text: string; by: string }) => Promise<unknown>) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "minionui-r196-"));
   dirs.push(stateDir);
   const w = createWorkRecorder(); // real time: a fresh line makes the chat "live"
@@ -37,7 +37,7 @@ async function start() {
     workLines: () => w.lines!(),
     missionFeed: () => w.feed!(),
     missionWork: () => w.tasks(),
-    steer: async (p) => void steered.push(p),
+    steer: stubSteer ?? (async (p) => void steered.push(p)),
   });
   const server = http.createServer((req, res) => void ui.handle(req, res).then((ok) => ok || res.writeHead(404).end()));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -137,12 +137,35 @@ test("two missions on one minion: two mission chats, each with only its own line
     assert.ok(b2.some((m: any) => m.msg_id === sent.body.msg_id), "the poll matches the reply by its id");
     assert.ok(!(await s.chat("m-a")).messages.some((m: any) => m.text === "use 20 sheets"));
 
-    // a mission with no running task here: nothing is sent, a plain reason comes back
+    // R205-B: a mission with no running task here: the words still go to that mission's agent (its newest task), and show in its chat
     s.w.event("task.result", { task_id: "ta", outcome: "done", text: "done" });
-    const refused = await s.call("POST", "/mission/api/assist", { mission_id: "m-a", text: "go on" });
-    assert.equal(refused.status, 409);
-    assert.match(refused.body.error.message, /Find flights/);
-    assert.equal(s.steered.length, 1);
+    const after = await s.call("POST", "/mission/api/assist", { mission_id: "m-a", text: "go on" });
+    assert.equal(after.status, 200, JSON.stringify(after.body));
+    assert.match(after.body.say, /this mission's agent/);
+    assert.equal(s.steered.length, 2);
+    assert.deepEqual(s.steered[1], { task_id: "ta", text: "go on", by: "human:sam" });
+    assert.ok((await s.chat("m-a")).messages.some((m: any) => m.role === "owner" && m.text === "go on"));
+    assert.ok(!(await s.chat("m-b")).messages.some((m: any) => m.text === "go on"));
+
+    // a mission this machine never had work for: nothing is sent
+    const unknown = await s.call("POST", "/mission/api/assist", { mission_id: "m-nope", text: "go on" });
+    assert.equal(unknown.status, 404, JSON.stringify(unknown.body));
+    assert.equal(unknown.body.error.code, "E_NOT_FOUND");
+    assert.equal(s.steered.length, 2);
+  } finally {
+    await s.close();
+  }
+});
+
+test("R205-B: words for a mission whose only task is still queued: the page says they are kept", async () => {
+  const got: string[] = [];
+  const s = await start(async (p) => (got.push(p.task_id), "kept"));
+  try {
+    s.w.assign(assign("tq", "m-q", "Find flights", "Open the map", ["Open the map"])); // assigned, never claimed
+    const sent = await s.call("POST", "/mission/api/assist", { mission_id: "m-q", text: "use the top menu" });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    assert.match(sent.body.say, /kept/i);
+    assert.deepEqual(got, ["tq"]);
   } finally {
     await s.close();
   }

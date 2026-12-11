@@ -315,18 +315,25 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     const live = isLive(lines.at(-1)?.at);
     return { messages, session_id: `minion-mission-${mission}${since ? `-${since.n}` : ""}`, ...(live ? { live: true } : {}) };
   };
-  /** POST /mission/api/assist with mission_id: the words go to that mission's running task here (this machine's runner steer). */
+  /**
+   * POST /mission/api/assist with mission_id: the words go to that mission's agent here (this machine's runner steer): through its
+   * running task, else (R205-B) its latest one, and the agent answers in the mission's chat. A mission this machine never had: 404.
+   */
   const steerMission = async (mission: string, text: string): Promise<{ msg_id: string; say: string; patch: null }> => {
     const mine = (await missionWork()).filter((t) => t.mission_id === mission);
-    const name = mine.find((t) => t.mission_name)?.mission_name?.trim() || "This mission";
-    const run = mine.filter((t) => t.state === "running").sort((a, b) => String(b.assigned_at ?? "").localeCompare(String(a.assigned_at ?? "")))[0];
-    if (!run) throw err("E_CONFLICT", `${name} has no task running on this machine right now, so nothing was sent. Its next task from the overlord shows here.`);
-    if (!deps.steer) throw err("E_UNAVAILABLE", "This machine cannot pass words to a running task yet.");
-    await deps.steer({ task_id: run.task_id, text, by: `human:${deps.login?.() ?? "owner"}` });
-    const at = now().getTime();
+    if (mine.length === 0) throw err("E_NOT_FOUND", "This machine has had no work for that mission, so nothing was sent.");
+    const newest = [...mine].sort((a, b) => String(b.assigned_at ?? "").localeCompare(String(a.assigned_at ?? "")));
+    const running = newest.find((t) => t.state === "running");
+    // none running: the latest task that started here; one still queued only when there is no other (the runner keeps the words for it)
+    const run = running ?? newest.find((t) => t.state !== "queued") ?? newest[0]!;
+    if (!deps.steer) throw err("E_UNAVAILABLE", "This machine cannot pass words to a mission's agent yet.");
+    const at = now().getTime(); // the owner's line comes before what the runner says back
+    const got = await deps.steer({ task_id: run.task_id, text, by: `human:${deps.login?.() ?? "owner"}` });
+    // "kept": the runner has not received that task. A queued one takes the words when it starts; any other never will.
+    if (got === "kept" && !running && run.state !== "queued") throw err("E_UNAVAILABLE", "That mission's task never started on this machine, so there is no agent to answer.");
     const n = ++missionMsgNo;
-    const title = (run.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120) || "the running task";
-    const say = `Sent to "${title}" on this machine.`;
+    const title = (run.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120) || "the task";
+    const say = running ? `Sent to "${title}" on this machine.` : got === "kept" ? `Kept for "${title}": its agent gets your words when it starts.` : "Sent to this mission's agent on this machine. Its answer shows here.";
     const rows = missionTalk.get(mission) ?? [];
     rows.push({ msg_id: `mo-${n}`, role: "owner", text, at: new Date(at).toISOString() }, { msg_id: `ma-${n}`, role: "agent", text: say, at: new Date(at + 1).toISOString() });
     if (rows.length > 200) rows.splice(0, rows.length - 200);

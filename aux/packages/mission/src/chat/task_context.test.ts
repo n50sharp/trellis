@@ -116,3 +116,28 @@ test("findings feed reads mission_finding events from a cursor, fresh each time"
   const broken = createFindingsFeed(async () => { throw new Error("no ledger"); });
   assert.deepEqual(await broken("t1"), [], "a ledger that cannot be read gives no findings, never an error");
 });
+
+// R204 repro, shipped unchanged from docs/e2e-effibit01/2026-12-11/r204-step-help.md ("Repro: failing unit test").
+const steps = [
+  "Open God's Eye View on Effibit01 and wait for the globe",
+  "Go to Singapore and switch the live flights layer on",
+  "Use context to select the flight that is leaving Singapore",
+  "Track the selected flight for 2 minutes, reading its position every 30 seconds",
+  "Turn off the live flights layer",
+  "Zoom out until the whole of South East Asia is in view",
+  "Turn the satellite picture layer on and say what it shows",
+  "Turn the satellite picture layer off again",
+  "Use context to select the nearest satellite and read its card",
+  "Close God's Eye View",
+];
+const body = "Do these steps in this order, one after the other, in the same app pane.";
+const now = Date.parse("2026-12-11T06:17:48Z");
+const tasks: WorkTask[] = [
+  { task_id: "t1", title: body, state: "running", mission_id: "m3", objective: "Watch flights and satellites over Singapore", steps, step: 1, notes: ["Waiting for the owner's approval on this machine (Apprentice mode) before step 1 of 10: Open God's Eye View... Approve, Change, Skip or Stop."], assigned_at: "2026-12-11T06:01:40Z" },
+  { task_id: "t2", title: body, state: "blocked", block_reason: "cancelled", mission_id: "m3", steps, notes: ["Waiting for the owner's approval on this machine (Apprentice mode) before step 1 of 10"], assigned_at: "2026-12-11T05:42:00Z", ended_at: "2026-12-11T05:58:51Z" },
+  { task_id: "t3", title: body, state: "blocked", block_reason: "cancelled", mission_id: "m3", steps, notes: ["Waiting for the owner's approval on this machine (Apprentice mode) before step 1 of 10"], assigned_at: "2026-12-11T05:30:00Z", ended_at: "2026-12-11T05:40:56Z" },
+];
+test("R204: the minion chat turn's note carries every step of the running task in full", () => {
+  const note = buildTaskContext(tasks, now);
+  for (const [i, s] of steps.entries()) assert.ok(note.includes(`${i + 1}. ${s}`), `step ${i + 1} missing or cut: ${JSON.stringify(note)}`);
+});

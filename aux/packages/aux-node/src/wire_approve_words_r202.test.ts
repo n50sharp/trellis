@@ -142,9 +142,9 @@ test("R202 minion page, mission chat: 'approve' presses that mission's run appro
     machineWork.event("task.claim", { task_id: "t1" });
     const { approval } = runApprovals.request({ mission_id: "m1", task_id: "t1", minion: "here", what: "click Search" });
 
-    // R194: mission m2's chat never answers m1's ask (the ordinary steer way: m2 has no task here, so a 409 is fine)
+    // R194: mission m2's chat never answers m1's ask; m2 is a mission this machine never had, so 404 (R205-B)
     const other = await post("m2", "approve");
-    assert.ok(other.status === 200 || other.status === 409, JSON.stringify(other.body));
+    assert.equal(other.status, 404, JSON.stringify(other.body));
     assert.equal(runApprovals.get(approval.id)?.state, "pending");
 
     const mine = await post("m1", "approve");

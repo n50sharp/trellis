@@ -11,6 +11,8 @@
 //   the owner's decision) ride the next turn the same way. Nothing here calls the model by itself.
 // - steer(): a turn runs -> into it (the agents port's turn.steer); none runs -> kept for the next turn. cancel(): drops what waits and
 //   cancels the running turn.
+// - R205-B (design section 2.2): talk() is the owner's own turn when no turn runs. talks() lets the runner wait for it before its next
+//   step; dropTalks() (the owner's Stop) leaves the talks still waiting unrun.
 
 import { missionSessionId } from "@trellis/aux-sdk";
 import { createChatQueue, type ChatQueue } from "../assist/turn_queue.ts";
@@ -25,7 +27,7 @@ export interface MissionSessionDeps {
   steerTurn?: (agent: string, session_id: string, text: string, by: string) => Promise<void>;
   /** The agents port's turn cancel. */
   cancelTurn?: (agent: string, session_id: string) => Promise<void>;
-  /** r205b: runs an owner talk turn in the session (the runner gives it the mission's pane and tools). */
+  /** R205-B: runs an owner talk turn in the session (the runner gives it the mission's pane and tools, and says the answer in its chat). */
   talkTurn?: (session: MissionSession, text: string) => Promise<{ stop_reason: string; text?: string; detail?: string }>;
   onError?: (err: unknown) => void;
 }
@@ -47,8 +49,12 @@ export interface MissionSession {
   preface(): string[];
   /** Runs one turn of this session: never two at once (a second waits for the first). */
   step<T>(fn: () => Promise<T>): Promise<T>;
-  /** r205b: an owner turn when no turn runs; answers the agent's reply. */
+  /** R205-B: the owner's turn (after the turn that runs now, if any); answers the agent's reply ("" for a talk a Stop dropped). */
   talk(text: string, by: string): Promise<string>;
+  /** R205-B: settles when every talk turn asked so far has ended; undefined when none runs or waits. */
+  talks(): Promise<void> | undefined;
+  /** R205-B: the talk turns still waiting are not run (the owner's Stop). */
+  dropTalks(): void;
   /** Owner words: into the running turn ("steered"), else kept for the next turn ("queued"). */
   steer(text: string, by: string): Promise<"steered" | "queued">;
   /** Drops what waits and cancels the running turn. */
@@ -77,6 +83,8 @@ export function missionSessions(deps: MissionSessionDeps = {}): MissionSessions 
     let brief: string | (() => string) | undefined;
     let notes: string[] = [];
     let running = false;
+    const open = new Set<Promise<void>>(); // R205-B: the talk turns that run or wait
+    let drops = 0;
     const s: MissionSession = {
       id,
       mission_id,
@@ -112,10 +120,23 @@ export function missionSessions(deps: MissionSessionDeps = {}): MissionSessions 
           }
         });
       },
-      async talk(text, by) {
-        if (!deps.talkTurn) throw new Error("this machine cannot run an owner turn in a mission session yet");
-        const out = await s.step(() => deps.talkTurn!(s, [...s.preface(), ownerWords(text, by)].join("\n")));
-        return out.text ?? out.detail ?? "";
+      talk(text, by) {
+        const turn = deps.talkTurn;
+        if (!turn) return Promise.reject(new Error("this machine cannot run an owner turn in a mission session yet"));
+        const asked = drops;
+        const reply = s
+          .step(async () => (asked === drops ? turn(s, [...s.preface(), ownerWords(text, by)].join("\n")) : { stop_reason: "cancelled", text: "" }))
+          .then((out) => out.text ?? out.detail ?? "");
+        const ended: Promise<void> = reply.then(
+          () => void open.delete(ended),
+          () => void open.delete(ended),
+        );
+        open.add(ended);
+        return reply;
+      },
+      talks: () => (open.size > 0 ? Promise.all([...open]).then(() => undefined) : undefined),
+      dropTalks() {
+        drops++;
       },
       async steer(text, by) {
         if (running && s.agent && deps.steerTurn) {

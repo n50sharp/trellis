@@ -16,6 +16,8 @@ export const TASK_CONTEXT_HEAD =
 export const TASK_CONTEXT_MAX = 1500;
 /** The current task plus the last 3. */
 const MAX_TASKS = 4;
+/** R204: the longest step of a running task's list, which is otherwise never cut. */
+const WHOLE_STEP = 400;
 const FENCE_SOURCE = "mission-task-records";
 
 export type WorkState = "queued" | "running" | "done" | "blocked";
@@ -114,15 +116,17 @@ function renderTask(t: WorkTask, n: number, now: number, c: Caps): string {
   if (steps.length > 0) {
     const stopped = t.state === "blocked" && CAP_REASONS.includes(t.block_reason ?? ""); // a cap line without a step names step 1
     const cur = t.step !== undefined ? Math.min(steps.length, Math.max(1, t.step)) : t.state === "running" || stopped ? 1 : 0;
+    // R204: a running task lists every step in full (the owner asks about a later one; a cut list made the agent ask them for it)
+    const whole = t.state === "running";
     let from = 0;
     let to = steps.length;
-    if (steps.length > c.steps) {
+    if (!whole && steps.length > c.steps) {
       from = Math.max(0, Math.min(steps.length - c.steps, (cur || 1) - 1 - Math.floor(c.steps / 2)));
       to = from + c.steps;
     }
     out.push("  Steps:");
     if (from > 0) out.push("    …");
-    for (let i = from; i < to; i++) out.push(`    ${i + 1}. ${clip(steps[i]!, c.step)}${i + 1 === cur ? "  <- on this step" : ""}`);
+    for (let i = from; i < to; i++) out.push(`    ${i + 1}. ${clip(steps[i]!, whole ? WHOLE_STEP : c.step)}${i + 1 === cur ? "  <- on this step" : ""}`);
     if (to < steps.length) out.push("    …");
   }
   if (t.state === "blocked") {
@@ -143,22 +147,27 @@ function renderTask(t: WorkTask, n: number, now: number, c: Caps): string {
 
 const wrap = (body: string): string => `${TASK_CONTEXT_HEAD}\n${fenceUntrusted(FENCE_SOURCE, body)}`;
 
-/** The note, or "" when there is no task. At most `maxChars` (default 1500) with the fence closed; oldest parts are cut first. */
+/**
+ * The note, or "" when there is no task. At most `maxChars` (default 1500) with the fence closed; oldest parts are cut first. A running
+ * task's step list comes on top of that limit (R204).
+ */
 export function buildTaskContext(tasks: readonly WorkTask[], now: Date | number, opts: { maxChars?: number } = {}): string {
   const max = Math.max(TASK_CONTEXT_HEAD.length + 200, opts.maxChars ?? TASK_CONTEXT_MAX);
   const at = typeof now === "number" ? now : now.getTime();
   const list = selectTasks(tasks);
   if (list.length === 0) return "";
+  const plans = list.filter((t) => t.state === "running").flatMap((t) => t.steps ?? []);
+  const limit = plans.reduce((n, s) => n + clip(s, WHOLE_STEP).length + 30, max); // 30: the number, the indent, "<- on this step"
   for (let k = list.length; k >= 1; k--) {
     for (let lvl = 0; lvl < LEVELS.length; lvl++) {
       const body = list.slice(0, k).map((t, i) => renderTask(t, i + 1, at, LEVELS[i === 0 ? lvl : Math.min(lvl + 1, LEVELS.length - 1)]!)).join("\n");
       const text = wrap(body);
-      if (text.length <= max) return text;
+      if (text.length <= limit) return text;
     }
   }
   // one task still too long at the tightest level: cut its text, keep the fence closed
   const tight = renderTask(list[0]!, 1, at, LEVELS[LEVELS.length - 1]!);
-  const room = max - wrap("").length - 1;
+  const room = limit - wrap("").length - 1;
   return wrap(tight.length > room ? tight.slice(0, Math.max(0, room - 1)) + "…" : tight);
 }
 

@@ -481,7 +481,7 @@ test("after a doubt pass, a longer message that only mentions stop does not end 
   await ended(r);
   assert.ok(said, "the step passed on the agent's word");
   assert.ok(r.sent.some((s) => s.kind === "task.result"));
-  assert.equal(r.turns.length, 2);
+  assert.equal(r.turns.filter((t) => t.trigger !== "owner").length, 2);
 });
 
 // Steps that change or spend something: one agent turn, then the question. The word sits in the instruction or in the goal.

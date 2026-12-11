@@ -209,7 +209,7 @@ test("an unclear reply keeps waiting; a pause nobody answers ends blocked so Con
   await r.runner.idle();
   const blocked = r.sent.find((s) => s.kind === "task.blocked");
   assert.ok(blocked, "after the wait the task ends blocked");
-  assert.equal(r.turns.length, 2, "the first try and the one extra try");
+  assert.equal(r.turns.filter((t) => t.trigger !== "owner").length, 2, "the first try and the one extra try");
   assert.equal(blocked!.payload["step"], 1);
   assert.equal(blocked!.payload["steps"], 1);
 });

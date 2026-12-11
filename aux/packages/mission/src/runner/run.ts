@@ -11,7 +11,11 @@
 //   - storeResult(): the end of a mission turn stores a summary JSON blob as result_ref.
 //   - sender()   wraps the FleetSender: task.* events of mission tasks carry mission_id; task.blocked carries the
 //                detail (capability_gap need in plain words).
-//   - steer()    applies an O2M `task.steer` {task_id, text, by}.
+//   - steer()    the owner's words for a task (O2M `task.steer` {task_id, text, by}, or this machine's page). R205-B (design
+//                research/v1.1-memory-skills/07-r205-one-agent-per-minion.md section 2.2), in order: (1) coded answers, no agent (Stop,
+//                the words for this task's waiting approval card, Retry / Skip / "step N worked" / "go to step N"); (2) a turn of the
+//                mission's session runs: the words go into it; (3) otherwise a talk turn in the mission's session, answered in the
+//                mission's chat. A step that waits for the owner stays waiting. The next step does not start while a talk turn runs.
 //   - stampPaneAction(): pane_action payloads appended for a mission canvas carry mission_id and task_id.
 //   - stuck step (D109b): a once step not confirmed gets ONE more agent turn, told what was tried, what the page showed and the
 //     advice posted since the step began, to do it a different way; only then the owner is asked. A later try that says it did
@@ -50,7 +54,11 @@ import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { MODE_RULES, type Mode } from "../trust/modes.ts";
 import { runApprovals, type RunDecision } from "../trust/run_approvals.ts";
 import type { AgentStep, AppHost, MissionAgentPort, MissionTurnOutcome, RunnerApp, Steer, TaskAssign, TaskSteer, TurnIO } from "./types.ts";
-import { missionSessions, type MissionSession, type MissionSessions } from "./mission_session.ts";
+import { missionSessions, ownerWords, type MissionSession, type MissionSessions } from "./mission_session.ts";
+import { approvalWordOf, missionWordOf } from "../assist/mission_words.ts";
+import { answerByWords } from "../assist/api.ts";
+import { runApprovalMessage } from "../assist/approvals.ts";
+import { ChatDropped } from "../assist/turn_queue.ts";
 
 /** Tools a mission agent gets (registry names): the five pane tools plus mission_finding (T108). */
 export const MISSION_TOOLS = ["pane_open", "pane_snapshot", "pane_act", "pane_lease", "pane_list", "mission_finding"] as const;
@@ -254,6 +262,8 @@ interface Run {
   /** R205-A: the run's planned steps (an owner's Change replaces one in place) and the step it started from, for the plan status block. */
   specs?: StepSpec[];
   resumeFrom?: number;
+  /** R205-B: the model the task's turns run on: the owner's talk turn uses the same one. */
+  model?: string;
 }
 
 type Body = Record<string, unknown>;
@@ -291,6 +301,13 @@ const BARE_STOP_RE = /^\s*(stop|stop the mission|stop it|end the mission)\s*[.!]
 /** D109b: the newest advice lines given to a try, and the longest one of them. */
 const ADVICE_MAX = 6;
 const ADVICE_CHARS = 600;
+/** R205-B: the words that skip or change the step an Apprentice ask waits on (approve / deny words are R202's approvalWordOf). */
+const SKIP_ASK_RE = /^\s*(?:please\s+)?skip(?:\s+(?:it|this step|this|the step|step\s+(\d+)))?(?:\s+please)?\s*[.!]*\s*$/i;
+const CHANGE_ASK_RE = /^\s*(?:please\s+)?change(?:\s+(?:it|this step|this|the step|step\s+(\d+)))?(?:\s+to\b|\s*:)\s*(\S[\s\S]*)$/i;
+/** R205-B: the longest answer line (the minion page's work recorder keeps 600 characters of a line). */
+const TALK_LINE_MAX = 600;
+/** R205-B: how many ended tasks the owner can still talk to on this machine. */
+const PAST_KEPT = 50;
 
 function chatBodyOf(task: TaskAssign): Body {
   return parseBody(task.body);
@@ -561,14 +578,20 @@ export class MissionRunner {
   readonly #byPane = new Map<string, Run>();
   /** R154: the mission+pane pairs whose page was already looked at for a dialog (once: a dialog a later step's or task's own work opens is never closed). */
   readonly #uncovered = new Set<string>();
-  /** Steer text kept for a task that was not running; given to its next turn. */
+  /** Words for a task this machine has not received yet; given to its first turn. */
   readonly #notes = new Map<string, string[]>();
+  /** R205-B: the tasks that ended here (newest last): the owner can still talk to their mission's agent. */
+  readonly #past = new Map<string, Run>();
+  /** R205-B: per mission, the task the owner last spoke to, and the one whose talk turn runs now. */
+  readonly #spokenTo = new Map<string, Run>();
+  readonly #inTalk = new Map<string, Run>();
+  #talks = 0;
   /**
    * v1.0.12 review (R145/R146a): a task in the hook whose run is not registered yet (waiting for the run approval, opening its app).
    * The owner's bare Stop then marks it, and the hook blocks it owner_stopped instead of running every step (before, the Stop was kept
    * as a note and ignored).
    */
-  readonly #opening = new Map<string, { stop: boolean }>();
+  readonly #opening = new Map<string, { stop: boolean; run: Run }>();
   /** v1.0.12 review: the plain detail for a task stopped before its run began (no run holds it any more when task.blocked goes out). */
   readonly #stoppedEarly = new Map<string, string>();
   /** D39: the final answer text per task, kept from storeResult until task.result goes out (the blob stays on this machine). */
@@ -597,6 +620,7 @@ export class MissionRunner {
     this.#missions = missionSessions({
       steerTurn: (agent, session_id, text, by) => (this.#steerTurn ? this.#steerTurn(agent, session_id, text, by) : Promise.reject(new Error("no turn.steer on this machine"))),
       cancelTurn: (agent, session_id) => (this.#cancelTurn ? this.#cancelTurn(agent, session_id) : Promise.resolve()),
+      talkTurn: (session, text) => this.#talkTurn(session, text),
       onError: (err) => this.#onError(err),
     });
   }
@@ -615,17 +639,22 @@ export class MissionRunner {
   readonly hook: minion.TaskHook = async (task, ctx) => {
     const mission_id = str(task.mission_id);
     if (!mission_id) return undefined;
+    // R205-B: what the owner's words reach while the task still waits for its run approval or opens its app, and after, if it gets no run
+    const waiting: Run = { task, mission_id, app: NO_APP, pane_id: "", running: false, steps: 0, steers: [], agent: ctx.agent, session_id: ctx.session_id };
     // v1.0.12 review: a bare Stop the owner sent before this task reached the machine (kept as a note) stops it here
     if ((this.#notes.get(task.task_id) ?? []).some((n) => BARE_STOP_RE.test(n))) {
       this.#notes.delete(task.task_id);
+      this.#remember(waiting);
       return this.#stopBeforeRun(task);
     }
-    const opening = { stop: false };
+    const opening = { stop: false, run: waiting };
     this.#opening.set(task.task_id, opening);
     try {
       return await this.#openRun(task, ctx, mission_id, opening);
     } finally {
       if (this.#opening.get(task.task_id) === opening) this.#opening.delete(task.task_id);
+      // a task that never got a run (denied, its app did not open, stopped early) is still the mission's: the owner can ask its agent
+      if (!this.#byTask.has(task.task_id)) this.#remember(waiting);
     }
   };
 
@@ -715,6 +744,8 @@ export class MissionRunner {
     if (pane_id) this.#byPane.set(pane_id, run);
     const notes = this.#notes.get(task.task_id) ?? [];
     this.#notes.delete(task.task_id);
+    // R205-B (R204): planned steps do not use turnTextFor's text, so words that came before the task ride the first step turn
+    if (stepped) for (const n of notes) this.#missions.of(mission_id).note(ownerWords(n, "owner"));
     let openPanes: Array<{ pane_id: string; app: string }> = [];
     try {
       openPanes = cleanup ? [] : (this.#o.host.openPanes?.({ mission_id, sessions: [...mine.values()] }) ?? []);
@@ -750,6 +781,8 @@ export class MissionRunner {
     for (const k of [...this.#uncovered]) if (k.startsWith(`${mission_id}:`)) this.#uncovered.delete(k);
     // R127: a step of the ended mission still running here stops (a turn that never came back held the machine's next tasks)
     for (const run of this.#byTask.values()) if (run.mission_id === mission_id) this.#halt(run);
+    this.#cutTalk(mission_id); // R205-B: also a talk turn about a task that had already ended
+    this.#spokenTo.delete(mission_id);
     const sessions = [...(this.#sessions.get(mission_id)?.values() ?? [])];
     this.#panes.delete(mission_id);
     this.#sessions.delete(mission_id);
@@ -784,6 +817,7 @@ export class MissionRunner {
     run.stopAsked = true;
     this.#stopHolds(run.mission_id); // R180 review (3): the mission was stopped here: its tabs are free
     runApprovals.cancelTask(run.task.task_id, reason); // R197: a step waiting for its Apprentice approval ends now (its ask closes as cancelled)
+    const talking = this.#cutTalk(run.mission_id); // R205-B: the owner's talk turn ends too, and those still waiting are dropped
     // a watch's own stop cancels its reading turn (no agent turn runs between its checks): cancelled once, not twice
     const watching = run.watching;
     try {
@@ -800,7 +834,7 @@ export class MissionRunner {
     } catch (err) {
       this.#onError(err);
     }
-    if (!watching && !replaying && this.#cancelTurn && run.running && run.agent && run.session_id) this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
+    if (!talking && !watching && !replaying && this.#cancelTurn && run.running && run.agent && run.session_id) this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
   }
 
   /**
@@ -913,27 +947,40 @@ export class MissionRunner {
     };
   }
 
-  /** O2M task.steer: a running mission task gets it after the current tool batch; otherwise the note is kept. */
+  /**
+   * R205-B: the owner's words for a task. Coded answers first (no agent); else into the mission session's running turn; else a talk turn
+   * of the mission's session, answered in the mission's chat. "kept": this machine has not received that task yet.
+   */
   async steer(payload: TaskSteer): Promise<"steered" | "kept"> {
     const run = this.#byTask.get(payload.task_id);
     // D109b: words posted to the task are advice for a stuck step's next try (a bare Retry / Skip / Stop says nothing)
     if (run && (!replyOf(payload.text) || payload.text.trim().split(/\s+/).length > 3)) (run.heard ??= []).push({ at: Date.now(), text: payload.text });
     const opening = run ? undefined : this.#opening.get(payload.task_id);
-    if (opening && BARE_STOP_RE.test(payload.text)) {
+    const bareStop = BARE_STOP_RE.test(payload.text);
+    if (opening && bareStop) {
       // v1.0.12 review: the task is still waiting for its run approval or opening its app: it stops there, no step runs
       opening.stop = true;
       runApprovals.cancelTask(payload.task_id, "stopped by owner");
       return "steered";
     }
-    if (run && BARE_STOP_RE.test(payload.text)) {
+    if (run && bareStop) {
       // R146: the owner's bare Stop ends the run at ANY step, as archive does (stopTask): the question it waits on, its watch or the
       // agent's turn ends and no later step runs. Before, only a doubted step, a watch or a paused question heard it; mid-step it went
       // to the agent as a note (effibit01 Changi run: Stop during step 3's extra try, then steps 4, 5 and 6 still ran).
       this.#halt(run, "stopped by owner");
       return "steered";
     }
+    const target = run ?? opening?.run ?? this.#past.get(payload.task_id);
+    if (!target) return this.#keepNote(payload);
+    if (bareStop) {
+      // the task had ended: Stop ends a talk turn about it
+      if (!this.#cutTalk(target.mission_id)) await this.#reporter(target)("Nothing is running for this mission here, so there is nothing to stop.");
+      return "steered";
+    }
+    const by = payload.by || "owner";
+    if (await this.#answerCard(target, payload.text, by)) return "steered";
     if (run?.asking) {
-      // R112d: the task is paused on an unconfirmed step: the owner's reply is the answer (Retry / Skip / Stop), not a note for an agent
+      // R112d: the task is paused on an unconfirmed step: the owner's reply is the answer (Retry / Skip / Stop), not words for an agent
       const reply = replyOf(payload.text);
       const named = stepNamedIn(payload.text);
       if (reply === "worked" && named !== undefined && named !== run.asking.step) {
@@ -950,46 +997,230 @@ export class MissionRunner {
         run.asking.answer(reply, named);
         return "steered";
       }
-      await this.#reporter(run)(`I did not understand that. ${OWNER_ANSWERS} If the step worked, say "it worked"; to move, say "go to step <number>".`);
+      // any other words go to the agent below; the step stays paused
+    }
+    if (run?.watching && replyOf(payload.text) === "stop") {
+      // R112e: the owner's Stop ends the watch; other words go to the agent below and the watch goes on
+      run.watching.stop();
       return "steered";
     }
-    if (run?.watching) {
-      // R112e: a timed watch runs no agent turn between checks: the owner's Stop ends it; any other words get one plain answer
-      if (replyOf(payload.text) === "stop") {
-        run.watching.stop();
-        return "steered";
-      }
-      await this.#reporter(run)("I am watching. Say Stop to end the watch; I post a line at every check.");
+    if (this.#ended.has(target.mission_id)) {
+      await this.#reporter(target)("This mission has ended on this machine, so there is no agent to answer.");
       return "steered";
     }
-    if (run?.running) {
+    const session = this.#missions.of(target.mission_id);
+    // between a watch's checks its agent reads the page quietly: the owner's words get a turn of their own after that reading
+    if (session.busy() && (!run?.watching || this.#inTalk.has(target.mission_id))) {
       // Straight to the running turn: the agent ledgers kind steer on receipt and adds it before its next model call
       // (a turn waiting on a long model call would otherwise not see it until the next tool batch).
-      if (this.#steerTurn && run.agent && run.session_id) {
+      const agent = run?.agent ?? session.agent;
+      if (this.#steerTurn && agent) {
         try {
-          await this.#steerTurn(run.agent, run.session_id, payload.text, payload.by || "owner");
+          await this.#steerTurn(agent, run?.session_id ?? session.id, payload.text, by);
           return "steered";
         } catch (err) {
           this.#onError(err);
         }
       }
-      run.steers.push({ text: payload.text, by: payload.by });
-      return "steered";
+      if (run) {
+        run.steers.push({ text: payload.text, by: payload.by });
+        return "steered";
+      }
     }
+    // trust/recommend.ts tells the task what the owner did on the page: news for the next turn, not a message to answer
+    if (payload.text.startsWith("The owner did: ")) session.note(payload.text);
+    else this.#talk(target, payload.text, by);
+    return "steered";
+  }
+
+  /** Words for a task this machine has not received yet: kept for its first turn, and said so. */
+  async #keepNote(payload: TaskSteer): Promise<"kept"> {
     const kept = this.#notes.get(payload.task_id) ?? [];
     kept.push(payload.text);
     this.#notes.set(payload.task_id, kept);
-    const p: Record<string, unknown> = { task_id: payload.task_id, text: NOT_RUNNING_NOTE };
-    if (run) {
-      p["run_id"] = run.task.run_id;
-      p["mission_id"] = run.mission_id;
-    }
     try {
-      await this.#o.sender.send("task.progress", p);
+      await this.#o.sender.send("task.progress", { task_id: payload.task_id, text: NOT_RUNNING_NOTE });
     } catch (err) {
       this.#onError(err);
     }
     return "kept";
+  }
+
+  /**
+   * R205-B: words that answer the approval card this task waits on (only its own: R194), in code. Approve / deny words are R202's, as
+   * on the buttons; a step ask also takes Skip, "change to <new step>" and Stop (R197). False: the words are no answer to a card.
+   */
+  async #answerCard(run: Run, text: string, by: string): Promise<boolean> {
+    const waiting = runApprovals.pending(run.mission_id).filter((a) => a.task_id === run.task.task_id);
+    if (waiting.length === 0) return false;
+    const report = this.#reporter(run);
+    if (approvalWordOf(text)) {
+      const cards = {
+        decide: async (id: string, d: RunDecision) => {
+          if (!runApprovals.decide(id, d, by)) throw new Error("it does not wait any more");
+        },
+      } as unknown as Parameters<typeof answerByWords>[0];
+      const say = await answerByWords(cards, waiting.map((a) => runApprovalMessage(a)), text, by);
+      if (say) await report(clip(say));
+      return say !== undefined;
+    }
+    const ask = waiting.find((a) => a.kind === "step");
+    if (!ask) return false;
+    if (missionWordOf(text) === "stop") {
+      const live = this.#byTask.get(run.task.task_id);
+      if (!live) return false;
+      this.#halt(live, "stopped by owner");
+      return true;
+    }
+    const skip = SKIP_ASK_RE.exec(text);
+    const change = skip ? null : CHANGE_ASK_RE.exec(text);
+    if (!skip && !change) return false;
+    const named = (skip ?? change)![1];
+    if (named && ask.step !== undefined && Number(named) !== ask.step) {
+      await report(`The approval that waits here is for step ${ask.step}, not step ${Number(named)}. Nothing was done.`);
+      return true;
+    }
+    // the runner says what it does next ("Skipping step 3 of 4 as you said.", "Step 3 of 4 changed by you: ...")
+    return skip ? runApprovals.decide(ask.id, "skip", by) : runApprovals.decide(ask.id, "edit", by, change![2]);
+  }
+
+  /** R205-B: a talk turn in the mission's session, after the turn that runs now. Not awaited: the answer comes as a line in the mission's chat. */
+  #talk(run: Run, text: string, by: string): void {
+    const session = this.#missions.of(run.mission_id);
+    session.agent ??= run.agent;
+    this.#spokenTo.set(run.mission_id, run);
+    session.talk(text, by).catch(async (err) => {
+      if (err instanceof ChatDropped) return;
+      this.#onError(err);
+      await this.#reporter(run)(clip(`I could not answer that: ${err instanceof Error ? err.message : String(err)}`, TALK_LINE_MAX));
+    });
+  }
+
+  /**
+   * R205-B: the owner's turn itself (MissionSession.talk): the mission's pane and tools, the plan as it stands, the owner's words. The
+   * answer is said in the mission's chat before the session is free again, so it comes before the next step's lines.
+   */
+  async #talkTurn(session: MissionSession, said: string): Promise<MissionTurnOutcome> {
+    const nothing: MissionTurnOutcome = { stop_reason: "cancelled", text: "" };
+    const mission_id = session.mission_id;
+    const run = [...this.#byTask.values()].find((r) => r.mission_id === mission_id && !r.cleanup && !r.stopAsked) ?? this.#spokenTo.get(mission_id);
+    const agent = run?.agent ?? session.agent;
+    if (!run || !agent || this.#ended.has(mission_id)) return nothing;
+    run.agent = agent;
+    run.session_id ??= session.id;
+    const report = this.#reporter(run);
+    const wall_s = missionWallSeconds(1, this.#o.agentWallS);
+    const turn = {
+      agent,
+      session_id: session.id,
+      turn_id: `${run.task.task_id}-owner-${++this.#talks}`,
+      trigger: "owner",
+      ...(run.model ? { model: run.model } : {}),
+      ...(wall_s !== undefined ? { wall_s } : {}),
+      text: this.#talkText(run, said),
+      tools: missionToolsFor(run),
+      pane_id: run.pane_id || ([...(this.#panes.get(mission_id)?.values() ?? [])][0] ?? ""),
+      mission_id,
+      task_id: run.task.task_id,
+    };
+    const io: TurnIO = {
+      step: async (st) => {
+        if (st.action) await report(actionLine("Done at your request", st));
+        return run.steers.splice(0);
+      },
+    };
+    this.#inTalk.set(mission_id, run);
+    let out: MissionTurnOutcome;
+    try {
+      out = await this.#watchedTurn(run, turn, io, "Your message");
+    } catch (err) {
+      this.#onError(err);
+      out = { stop_reason: "error", detail: err instanceof Error ? err.message : String(err) };
+    } finally {
+      if (this.#inTalk.get(mission_id) === run) this.#inTalk.delete(mission_id);
+    }
+    if (out.stop_reason === "cancelled") return nothing;
+    const answer = out.capability_gap
+      ? `I cannot do that here: ${out.capability_gap}`
+      : out.stop_reason === "end" ? (out.text ?? "") : `I could not answer that: ${out.detail ?? out.stop_reason}`;
+    await report(this.#talkReply(run, answer));
+    return { stop_reason: out.stop_reason, text: answer };
+  }
+
+  /** R205-B: what the talk turn is told: how to answer, the pane, the plan with the steps still to do, what waits, then the owner's words. */
+  #talkText(run: Run, said: string): string {
+    const body = chatBodyOf(run.task);
+    const lines = [
+      "The owner is talking to you in this mission's chat. Answer them in a few short plain sentences. If they ask you to do something on your mission's page, do it with your tools. Do not start or carry on a planned step on your own: the mission runner gives you each step.",
+      `Mission ${run.mission_id}, task ${run.task.task_id}.`,
+    ];
+    const objective = str(body["objective"]) ?? str(run.task["objective"]);
+    if (objective) lines.push(`Mission objective: ${objective}`);
+    if (run.pane_id) lines.push(paneLine(run), ...appRuleLines(run));
+    const specs = run.specs ?? specsOf(body);
+    if (specs.length > 0) {
+      const from = run.resumeFrom ?? 1;
+      const results = run.stepResults ?? [];
+      const left = specs.filter((sp) => sp.n >= from && !results.some((r) => r.step === sp.n && (r.confirmed || r.skipped)));
+      lines.push(...planStatusLines(specs, results, run.stepNow ?? from, from));
+      if (left.length > 0) lines.push("Steps still to do:", ...left.slice(0, 8).map((sp) => `${sp.n}. ${clip(sp.instruction, 200)}`));
+    }
+    const ask = runApprovals.pending(run.mission_id).find((a) => a.task_id === run.task.task_id);
+    if (!this.#byTask.has(run.task.task_id) && !this.#opening.has(run.task.task_id)) lines.push("That run has ended; no step is running.");
+    else if (run.asking) lines.push(`Step ${run.asking.step} is paused: it could not be confirmed and waits for the owner's Retry, Skip or Stop.`);
+    else if (ask) lines.push(`${ask.kind === "step" ? `Step ${ask.step} has` : "The steps have"} not run yet: the owner has not approved. Do not do it yourself.`);
+    else if (run.watching) lines.push("A watch step is running now; the runner does its checks.");
+    lines.push(said);
+    return lines.join("\n");
+  }
+
+  /** R205-B: the agent's answer as the mission chat's line, with what still waits for the owner. */
+  #talkReply(run: Run, answer: string): string {
+    let say = answer.replace(/```[a-z]*\n?/gi, "").trim() || "I have nothing to add.";
+    if (/^step\b/i.test(say)) say = `Answer: ${say}`; // a line that starts "Step N" is read as the runner's own step line
+    let waits = "";
+    if (this.#byTask.has(run.task.task_id) || this.#opening.has(run.task.task_id)) {
+      const ask = runApprovals.pending(run.mission_id).find((a) => a.task_id === run.task.task_id);
+      // OWNER_ANSWERS closes the line: the main machine reads the last line to know a step still waits (findings/consume.ts isOwnerQuestion)
+      if (run.asking) waits = `Step ${run.asking.step} still waits for your answer. ${OWNER_ANSWERS}`;
+      else if (ask?.kind === "step") waits = `Step ${ask.step} of ${ask.steps} still waits for your approval: Approve, Change, Skip or Stop.`;
+      else if (ask) waits = "The run still waits for your approval: Approve or Deny.";
+    }
+    const tail = waits ? `\n\n${waits}` : "";
+    return `${clip(say, TALK_LINE_MAX - tail.length)}${tail}`;
+  }
+
+  /** R205-B: the owner's Stop (or the mission's end): the running talk turn is cancelled and those waiting are dropped. True if one ran. */
+  #cutTalk(mission_id: string): boolean {
+    const session = this.#missions.of(mission_id);
+    session.dropTalks();
+    const run = this.#inTalk.get(mission_id);
+    if (!run) return false;
+    this.#inTalk.delete(mission_id);
+    try {
+      run.cutTurn?.();
+    } catch (err) {
+      this.#onError(err);
+    }
+    if (this.#cancelTurn && run.agent) this.#cancelTurn(run.agent, session.id).catch(this.#onError);
+    return true;
+  }
+
+  /**
+   * R205-B: before a step starts: the owner's talk turns end first; after one (or when `pause`, between two steps) the R183 pause.
+   * False when the owner stopped the run meanwhile.
+   */
+  async #beforeStep(run: Run, pause: boolean): Promise<boolean> {
+    let due = pause;
+    for (;;) {
+      for (let talk = this.#missions.of(run.mission_id).talks(); talk; talk = this.#missions.of(run.mission_id).talks()) {
+        if ((await this.#untilStop(run, talk)) === CUT) return false;
+        due = true;
+      }
+      if (!due) return !run.stopAsked;
+      due = false;
+      if (!(await this.#pauseBetweenSteps(run))) return false;
+    }
   }
 
   /** Adds mission_id/task_id to a pane_action payload of a mission canvas (decision 9). */
@@ -1080,6 +1311,7 @@ export class MissionRunner {
     run.running = true;
     run.agent = req.agent;
     run.session_id = req.session_id;
+    if (req.model) run.model = req.model;
     const session = this.#missions.of(run.mission_id);
     session.agent = req.agent; // R205-A: the mission's agent on this machine
     if (run.stopAsked) {
@@ -1300,7 +1532,7 @@ export class MissionRunner {
       if (run.stopAsked) return stopped(spec);
       if (pauseNext) {
         pauseNext = false;
-        if (!(await this.#pauseBetweenSteps(run))) return stopped(spec);
+        if (!(await this.#beforeStep(run, true))) return stopped(spec);
       }
       // R197 Apprentice: the owner approves EVERY step on this machine before it runs (the mode read now: a change applies from here)
       if (!answered.has(spec.n) && this.#modeOf(run.mission_id, body) === "advisor") {
@@ -1337,6 +1569,7 @@ export class MissionRunner {
           await report(clip(`Step ${spec.n} of ${total} changed by you: ${a.text}`));
         }
       }
+      if (!(await this.#beforeStep(run, false))) return stopped(spec); // R205-B: never while the owner's talk turn runs
       run.stepNow = spec.n;
       run.stepSince = this.#now();
       await report(clip(`Step ${spec.n} of ${total}: ${spec.instruction}`));
@@ -2155,15 +2388,14 @@ export class MissionRunner {
     const session = this.#missions.of(run.mission_id);
     return session.step(async () => {
       if (run.stopAsked) return { stop_reason: "cancelled", detail: "stopped by the owner" };
-      return this.#stepTurnNow(run, turnOf(session.preface()), io, spec);
+      return this.#watchedTurn(run, turnOf(session.preface()), io, `Step ${spec.n}${run.stepTotal ? ` of ${run.stepTotal}` : ""}`);
     });
   }
 
-  async #stepTurnNow(run: Run, turn: Parameters<MissionAgentPort["runTurn"]>[0], io: TurnIO, spec: StepSpec): Promise<MissionTurnOutcome> {
+  async #watchedTurn(run: Run, turn: Parameters<MissionAgentPort["runTurn"]>[0], io: TurnIO, head: string): Promise<MissionTurnOutcome> {
     const report = this.#reporter(run);
     const idleMs = Math.max(1, this.#o.stepIdleMs ?? DEFAULT_STEP_IDLE_MS);
     const beatMs = Math.max(1, this.#o.stepHeartbeatMs ?? DEFAULT_STEP_HEARTBEAT_MS);
-    const head = `Step ${spec.n}${run.stepTotal ? ` of ${run.stepTotal}` : ""}`;
     const t0 = Date.now();
     let lastAt = t0;
     let last: string | undefined;
@@ -2317,6 +2549,14 @@ export class MissionRunner {
     for (const [k, v] of this.#bySession) if (v === run) this.#bySession.delete(k);
     if (this.#byTask.get(run.task.task_id) === run) this.#byTask.delete(run.task.task_id);
     if (this.#byPane.get(run.pane_id) === run) this.#byPane.delete(run.pane_id);
+    this.#remember(run);
+  }
+
+  /** R205-B: keeps a task that ended here, so the owner's words for it still reach its mission's agent. */
+  #remember(run: Run): void {
+    this.#past.delete(run.task.task_id);
+    this.#past.set(run.task.task_id, run);
+    if (this.#past.size > PAST_KEPT) this.#past.delete(this.#past.keys().next().value!);
   }
 }
 
