@@ -1,4 +1,4 @@
-// T159 DOM-free & FakeDocument tests for mode.mjs and mode.css (run through src/trust/mode.static.test.ts).
+// R198-C2 / T159 DOM-free & FakeDocument tests for mode.mjs and mode.css (run through src/trust/mode.static.test.ts).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -15,6 +15,7 @@ import {
   renderModeChip,
   renderModeControl,
 } from "./mode.mjs";
+import { mountStop } from "./stop.mjs";
 
 function jsonResponse(status, body) {
   return {
@@ -27,6 +28,40 @@ function jsonResponse(status, body) {
 
 function flushMicrotasks() {
   return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function makeTestDoc() {
+  const doc = new FakeDocument();
+  const docListeners = new Map();
+  doc.activeElement = null;
+  doc.addEventListener = (type, fn) => {
+    if (!docListeners.has(type)) docListeners.set(type, new Set());
+    docListeners.get(type).add(fn);
+  };
+  doc.removeEventListener = (type, fn) => {
+    docListeners.get(type)?.delete(fn);
+  };
+  doc.dispatchDoc = (type, extra = {}) => {
+    const ev = {
+      type,
+      defaultPrevented: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      ...extra,
+    };
+    for (const fn of docListeners.get(type) ?? []) fn(ev);
+    return ev;
+  };
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    el.focus = () => {
+      doc.activeElement = el;
+    };
+    return el;
+  };
+  return doc;
 }
 
 test("mode.mjs never uses innerHTML or HTML sinks, and mode.css uses ember tokens without page background", () => {
@@ -114,22 +149,28 @@ test("effectiveModeForSurface and formatModeChipText return mission mode for ove
   assert.equal(formatModeChipText(modeData, "minion:m1"), "Operator");
 });
 
-test("one click posts the mode; Supervisor posts picked SOP names; override strip shown only in supervisor", async () => {
-  const doc = new FakeDocument();
+test("R198-C2: one #estop only (#mode-slot has zero Stop buttons), direction confirm, SOP picker, and per-minion overrides", async () => {
+  const doc = makeTestDoc();
+  const stopSlot = doc.createElement("div");
+  stopSlot.id = "stop-slot";
   const slot = doc.createElement("div");
-  doc.body.append(slot);
+  slot.id = "mode-slot";
+  doc.body.append(stopSlot, slot);
 
   let currentMode = {
     mission_id: "M1",
     mode: "operator",
     sops: [],
-    minions: [{ minion: "m1", mode: "operator", override: false, sops: [], pane_id: "p1" }],
+    minions: [{ minion: "effibit01", mode: "operator", override: false, sops: [], pane_id: "p1" }],
     counts: { sop_acts_5m: 0, pending_confirmations: 0, open_recommendations: 0 },
   };
   const posts = [];
 
   const fakeFetch = async (url, init = {}) => {
     const method = init.method ?? "GET";
+    if (method === "GET" && url === "/ops/stop") {
+      return jsonResponse(200, { stopped: false, kill_inflight: true, local: false, nodes: [] });
+    }
     if (method === "GET" && url === "/mission/api/M1/mode") {
       return jsonResponse(200, currentMode);
     }
@@ -140,6 +181,9 @@ test("one click posts the mode; Supervisor posts picked SOP names; override stri
           { name: "deploy-check", description: "Verify health page", version: 1, entries: 2, valid: true },
         ],
       });
+    }
+    if (method === "GET" && (url === "/mission/api/machines" || url === "/api/machines")) {
+      return jsonResponse(200, { machines: [{ node_id: "effibit01", host: "effibit01" }] });
     }
     if (method === "POST" && url === "/mission/api/M1/mode") {
       const body = JSON.parse(init.body);
@@ -168,8 +212,14 @@ test("one click posts the mode; Supervisor posts picked SOP names; override stri
     throw new Error(`unexpected fetch ${method} ${url}`);
   };
 
+  const stopMounted = mountStop(stopSlot, { fetch: fakeFetch, autoRefresh: false });
   const mounted = renderModeControl(slot, { missionId: "M1", fetch: fakeFetch, autoRefresh: false });
   await flushMicrotasks();
+
+  // One #estop check: #mode-slot has ZERO #estop / .stop-btn; total #estop on page is 1
+  assert.equal(slot.querySelector("#estop"), null, "#mode-slot must not contain #estop");
+  assert.equal(slot.querySelector(".stop-btn"), null, "#mode-slot must not contain .stop-btn");
+  assert.equal(doc.body.querySelectorAll("#estop").length, 1, "exactly one #estop on the page");
 
   // Initially operator: strip hidden
   const strip = slot.querySelector(".mode-override-strip");
@@ -177,29 +227,32 @@ test("one click posts the mode; Supervisor posts picked SOP names; override stri
   assert.equal(strip.hidden, true);
   assert.equal(slot.querySelector(".mode-desc")?.textContent, MODE_DESCRIPTIONS.operator);
 
-  // Click Apprentice -> confirm dialog -> posts wire value "advisor"
+  // Operator -> Apprentice (more checks): ONE TAP with no confirm dialog
   assert.equal(MODE_LABELS.advisor, "Apprentice");
   const advisorBtn = slot.querySelector('[data-mode="advisor"]');
   assert.ok(advisorBtn);
   assert.equal(advisorBtn.textContent, "Apprentice");
   advisorBtn.click();
-  doc.body.querySelector(".mode-confirm-submit")?.click();
   await flushMicrotasks();
+  assert.equal(doc.body.querySelector(".mode-confirm-dialog"), null);
   assert.deepEqual(posts[0], { mode: "advisor", scope: "mission" });
   assert.equal(slot.querySelector(".mode-desc")?.textContent, MODE_DESCRIPTIONS.advisor);
   assert.equal(strip.hidden, true);
 
-  // Click Supervisor -> confirm dialog -> opens SOP picker & shows override strip
+  // Apprentice -> Supervisor (fewer checks): asks confirm naming machine, then opens SOP picker & shows override strip
   const supBtn = slot.querySelector('[data-mode="supervisor"]');
   assert.ok(supBtn);
   supBtn.click();
-  doc.body.querySelector(".mode-confirm-submit")?.click();
+  const supDlg = doc.body.querySelector(".mode-confirm-dialog");
+  assert.ok(supDlg);
+  assert.match(supDlg.textContent, /Let effibit01 run without asking you\?/);
+  supDlg.querySelector(".mode-confirm-submit")?.click();
   await flushMicrotasks();
   assert.deepEqual(posts[1], { mode: "supervisor", scope: "mission", sops: [] });
   assert.equal(strip.hidden, false);
   assert.match(strip.textContent, /Supervising: 4 SOP actions in the last 5 min/);
   assert.ok(strip.querySelector(".mode-takeover-link"));
-  assert.ok(strip.querySelector(".stop-btn"));
+  assert.equal(strip.querySelector(".stop-btn"), null);
 
   // Pick an SOP -> posts picked SOP names
   const sopCheckboxes = slot.querySelectorAll(".mode-sop-checkbox");
@@ -209,12 +262,12 @@ test("one click posts the mode; Supervisor posts picked SOP names; override stri
   await flushMicrotasks();
   assert.deepEqual(posts[2], { mode: "supervisor", scope: "mission", sops: ["ack-alerts"] });
 
-  // Switch to Operator button in override strip -> confirm dialog -> posts operator
+  // Switch to Operator button in override strip (Supervisor -> Operator, more checks): ONE TAP, no confirm dialog
   const switchOpBtn = strip.querySelector(".mode-switch-operator-btn");
   assert.ok(switchOpBtn);
   switchOpBtn.click();
-  doc.body.querySelector(".mode-confirm-submit")?.click();
   await flushMicrotasks();
+  assert.equal(doc.body.querySelector(".mode-confirm-dialog"), null);
   assert.deepEqual(posts[3], { mode: "operator", scope: "mission" });
   assert.equal(strip.hidden, true);
 
@@ -224,14 +277,15 @@ test("one click posts the mode; Supervisor posts picked SOP names; override stri
   minionSelect.value = "advisor";
   minionSelect.dispatch("change");
   await flushMicrotasks();
-  assert.deepEqual(posts[4], { mode: "advisor", scope: "minion", minion: "m1" });
+  assert.deepEqual(posts[4], { mode: "advisor", scope: "minion", minion: "effibit01" });
 
   minionSelect.value = "";
   minionSelect.dispatch("change");
   await flushMicrotasks();
-  assert.deepEqual(posts[5], { mode: null, scope: "minion", minion: "m1" });
+  assert.deepEqual(posts[5], { mode: null, scope: "minion", minion: "effibit01" });
 
   mounted.destroy();
+  stopMounted.destroy();
 });
 
 test("renderModeChip shows effective mode per surface and refreshes on SSE mission_mode_set", async () => {
@@ -289,38 +343,47 @@ test("renderModeChip shows effective mode per surface and refreshes on SSE missi
   c2.destroy();
 });
 
-test("confirmModeChange supports Esc and backdrop cancel, and renderModeControl confirms before POST", async () => {
-  const doc = new FakeDocument();
+test("R198-C2: confirmModeChange supports Esc/Cancel and renderModeControl confirms only toward fewer checks", async () => {
+  const doc = makeTestDoc();
 
-  // Direct confirmModeChange: Esc cancels, backdrop click cancels
-  const pEsc = confirmModeChange(doc, { from: "advisor", to: "operator" });
+  // Direct confirmModeChange: Esc cancels, Cancel button cancels
+  const pEsc = confirmModeChange(doc, { from: "advisor", to: "supervisor", machine: "effibit01" });
   const dlgEsc = doc.body.querySelector('[role="dialog"]');
   assert.ok(dlgEsc);
-  assert.equal(dlgEsc.getAttribute("aria-modal"), "true");
-  assert.match(dlgEsc.textContent, /Switch mode\?/);
-  assert.match(dlgEsc.textContent, /Apprentice -> Operator/);
-  assert.match(dlgEsc.textContent, new RegExp(MODE_DESCRIPTIONS.operator));
+  assert.match(dlgEsc.textContent, /Let effibit01 run without asking you\?/);
   dlgEsc.dispatch("keydown", { key: "Escape" });
+  doc.dispatchDoc("keydown", { key: "Escape" });
   assert.equal(await pEsc, false);
-  assert.equal(doc.body.querySelector('[role="dialog"]'), null);
+  assert.equal(doc.body.querySelector(".mode-confirm-dialog"), null);
 
-  const pBackdrop = confirmModeChange(doc, { from: "operator", to: "supervisor" });
-  const backdrop = doc.body.querySelector(".mode-confirm-backdrop");
-  assert.ok(backdrop);
-  backdrop.click();
-  assert.equal(await pBackdrop, false);
-  assert.equal(doc.body.querySelector('[role="dialog"]'), null);
+  const pCancel = confirmModeChange(doc, { from: "operator", to: "supervisor", machine: "effibit01" });
+  const dlgCancel = doc.body.querySelector('[role="dialog"]');
+  assert.ok(dlgCancel);
+  dlgCancel.querySelector(".mode-confirm-cancel")?.click();
+  assert.equal(await pCancel, false);
+  assert.equal(doc.body.querySelector(".mode-confirm-dialog"), null);
 
-  // renderModeControl: click Operator while Apprentice -> dialog shown, no fetch; Cancel -> no fetch; Confirm -> 1 POST
+  // renderModeControl: Supervisor -> Apprentice is ONE TAP; Apprentice -> Supervisor confirms naming effibit01
   const slot = doc.createElement("div");
   doc.body.append(slot);
-  let mode = "advisor";
+  let mode = "supervisor";
   const posts = [];
 
   const fakeFetch = async (url, init = {}) => {
     const method = init.method ?? "GET";
     if (method === "GET" && url === "/mission/api/M1/mode") {
-      return jsonResponse(200, { mission_id: "M1", mode, sops: [], minions: [] });
+      return jsonResponse(200, {
+        mission_id: "M1",
+        mode,
+        sops: [],
+        minions: [{ minion: "effibit01", mode, override: false }],
+      });
+    }
+    if (method === "GET" && url === "/mission/api/sops") {
+      return jsonResponse(200, { sops: [] });
+    }
+    if (method === "GET" && (url === "/mission/api/machines" || url === "/api/machines")) {
+      return jsonResponse(200, { machines: [{ node_id: "effibit01", host: "effibit01" }] });
     }
     if (method === "POST" && url === "/mission/api/M1/mode") {
       const body = JSON.parse(init.body);
@@ -335,42 +398,56 @@ test("confirmModeChange supports Esc and backdrop cancel, and renderModeControl 
   await flushMicrotasks();
 
   const advisorBtn = slot.querySelector('[data-mode="advisor"]');
-  const operatorBtn = slot.querySelector('[data-mode="operator"]');
-  assert.equal(advisorBtn.getAttribute("aria-pressed"), "true");
+  const supBtn = slot.querySelector('[data-mode="supervisor"]');
+  assert.equal(supBtn.getAttribute("aria-pressed"), "true");
 
   // Same-mode click -> no dialog, no fetch
+  supBtn.click();
+  await flushMicrotasks();
+  assert.equal(doc.body.querySelector(".mode-confirm-dialog"), null);
+  assert.equal(posts.length, 0);
+
+  // Supervisor -> Apprentice (more checks): ONE TAP, no confirm dialog
   advisorBtn.click();
   await flushMicrotasks();
   assert.equal(doc.body.querySelector(".mode-confirm-dialog"), null);
-  assert.equal(posts.length, 0);
+  assert.deepEqual(posts, [{ mode: "advisor", scope: "mission" }]);
+  assert.equal(advisorBtn.getAttribute("aria-pressed"), "true");
 
-  // Click Operator while Apprentice -> dialog shown naming Apprentice and Operator, no fetch yet
-  operatorBtn.click();
-  const dialog = doc.body.querySelector(".mode-confirm-dialog");
+  // Apprentice -> Supervisor (fewer checks): asks "Let effibit01 run without asking you?"
+  supBtn.click();
+  const dialog = doc.body.querySelector('[role="dialog"]');
   assert.ok(dialog);
-  assert.equal(dialog.getAttribute("role"), "dialog");
-  assert.equal(dialog.getAttribute("aria-modal"), "true");
-  assert.match(dialog.textContent, /Apprentice/);
-  assert.match(dialog.textContent, /Operator/);
-  assert.equal(posts.length, 0);
+  assert.match(dialog.textContent, /Let effibit01 run without asking you\?/);
+  assert.equal(posts.length, 1);
 
-  // Cancel -> no fetch and old mode still pressed
+  // Cancel -> no fetch and Apprentice stays pressed
   dialog.querySelector(".mode-confirm-cancel")?.click();
   await flushMicrotasks();
   assert.equal(doc.body.querySelector(".mode-confirm-dialog"), null);
-  assert.equal(posts.length, 0);
+  assert.equal(posts.length, 1);
   assert.equal(advisorBtn.getAttribute("aria-pressed"), "true");
-  assert.equal(operatorBtn.getAttribute("aria-pressed"), "false");
+  assert.equal(supBtn.getAttribute("aria-pressed"), "false");
 
-  // Click Operator again and Confirm -> exactly one POST with the new mode
-  operatorBtn.click();
-  const dialog2 = doc.body.querySelector(".mode-confirm-dialog");
+  // Esc -> no fetch and Apprentice stays pressed
+  supBtn.click();
+  const dialogEsc = doc.body.querySelector('[role="dialog"]');
+  assert.ok(dialogEsc);
+  dialogEsc.dispatch("keydown", { key: "Escape" });
+  doc.dispatchDoc("keydown", { key: "Escape" });
+  await flushMicrotasks();
+  assert.equal(doc.body.querySelector(".mode-confirm-dialog"), null);
+  assert.equal(posts.length, 1);
+  assert.equal(advisorBtn.getAttribute("aria-pressed"), "true");
+
+  // Confirm -> posts { mode: "supervisor", scope: "mission", sops: [] }
+  supBtn.click();
+  const dialog2 = doc.body.querySelector('[role="dialog"]');
   assert.ok(dialog2);
-  assert.equal(dialog2.querySelector(".mode-confirm-submit")?.textContent, "Switch to Operator");
   dialog2.querySelector(".mode-confirm-submit")?.click();
   await flushMicrotasks();
-  assert.deepEqual(posts, [{ mode: "operator", scope: "mission" }]);
-  assert.equal(operatorBtn.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(posts[1], { mode: "supervisor", scope: "mission", sops: [] });
+  assert.equal(supBtn.getAttribute("aria-pressed"), "true");
 
   mounted.destroy();
 });

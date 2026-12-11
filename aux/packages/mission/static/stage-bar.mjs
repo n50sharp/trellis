@@ -1,35 +1,36 @@
-// Mission stage bar: Setting-up, Apprentice, Operator, Supervisor (spec 015 T208).
+// Three-mode trust segment: Apprentice, Operator, Supervisor (R198-C2, T208).
 // Implements:
+// - docs/ux/v112/r198-spec.md sections 1-3 card C, 6 review fix 1.6 (no Setting-up tab; scope label; confirm only toward fewer checks)
 // - specs/015-ui-flow/spec.md design decision 9 and scenario 4
-// - docs/ui-mockups-2026-11-25/4-operation.html header (four stage names)
 // - aux/packages/canvas/static/theme/ember.css (ember tokens)
 //
 // Plain ES module, no build step. All DOM text goes through textContent; never writes HTML strings.
 
-import { MODE_DESCRIPTIONS, MODE_LABELS, confirmModeChange, normalizeMode } from "./mode.mjs";
+import {
+  MODE_LABELS,
+  MODES,
+  confirmModeChange,
+  ensureModeCss,
+  formatMachineLabel,
+  isFewerChecks,
+  normalizeMode,
+} from "./mode.mjs";
 import { parseStreamEvent } from "./chat.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { pageEventSource } from "./shared-es.mjs";
 
 const API_BASE = "/mission/api";
 
-export const STAGES = ["setting_up", "advisor", "operator", "supervisor"];
+export const STAGES = [...MODES];
 
 export const STAGE_LABELS = {
-  setting_up: "Setting-up",
   advisor: MODE_LABELS.advisor,
   operator: MODE_LABELS.operator,
   supervisor: MODE_LABELS.supervisor,
 };
 
-export const SETTING_UP_TOOLTIP = "Starting the mission leaves Setting-up";
-/** D29: while the mission is a draft or planned, Setting-up reopens its setup page. */
-export const SETTING_UP_OPEN_TOOLTIP = "Open this mission's setup";
-export const SETUP_PAGE = "/mission/static/mission-setup.html";
-
-/** The setup page of one mission (it loads and saves THAT mission, not the last one used). */
-export function setupUrl(missionId) {
-  return `${SETUP_PAGE}?mission=${encodeURIComponent(String(missionId))}`;
+export function modeScopeLabel(missionId) {
+  return missionId ? "Mode · this mission" : "Mode · default for new missions";
 }
 
 const SAMPLE_FIXTURE = {
@@ -46,14 +47,17 @@ function node(doc, tag, cls, text) {
 
 function ensureCss(doc) {
   if (!doc?.head || typeof doc.createElement !== "function") return;
-  if (doc.querySelector?.('link[data-trellis-stage-bar-css="1"]')) return;
-  const href = import.meta?.url ? new URL("./stage-bar.css", import.meta.url).href : "/mission/static/stage-bar.css";
-  if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/")) return;
-  const link = doc.createElement("link");
-  link.rel = "stylesheet";
-  link.href = href;
-  link.setAttribute("data-trellis-stage-bar-css", "1");
-  doc.head.append(link);
+  if (!doc.querySelector?.('link[data-trellis-stage-bar-css="1"]')) {
+    const href = import.meta?.url ? new URL("./stage-bar.css", import.meta.url).href : "/mission/static/stage-bar.css";
+    if (href.startsWith("http:") || href.startsWith("https:") || href.startsWith("/")) {
+      const link = doc.createElement("link");
+      link.rel = "stylesheet";
+      link.href = href;
+      link.setAttribute("data-trellis-stage-bar-css", "1");
+      doc.head.append(link);
+    }
+  }
+  ensureModeCss(doc);
 }
 
 async function readErrorEnvelope(res) {
@@ -68,28 +72,30 @@ async function readErrorEnvelope(res) {
   return { code: "", text: `HTTP ${res.status}` };
 }
 
-/** Derive the active stage from mission state (or mission object) and trust mode. */
-export function stageOf(mission, mode) {
-  const state = typeof mission === "string" ? mission : mission?.state;
-  if (state === "draft" || state === "planned") return "setting_up";
+/** Derive the active mode from mission state (or mission object) and trust mode. */
+export function stageOf(_mission, mode) {
   return normalizeMode(mode);
 }
 
-/** Mount the 4-stage bar (Setting-up, Apprentice, Operator, Supervisor) into `el`. */
+/** Mount the 3-mode segment (Apprentice, Operator, Supervisor) into `el`. */
 export function mountStageBar(el, opts = {}) {
   const doc = opts.doc ?? el?.ownerDocument;
   if (!el || !doc) throw new Error("mountStageBar requires a target element and document");
   ensureCss(doc);
 
+  const win = opts.window ?? doc.defaultView ?? (typeof window !== "undefined" ? window : null);
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const ES = pageEventSource(opts.EventSource);
   const apiBase = opts.apiBase ?? API_BASE;
   const onChange = typeof opts.onChange === "function" ? opts.onChange : () => {};
 
-  let missionId = String(opts.missionId ?? "");
+  let missionId = String(opts.missionId ?? "").trim();
   let missionState = opts.missionState ?? opts.mission?.state ?? "";
+  let missionName = String(opts.mission?.name ?? opts.mission?.objective ?? opts.mission?.text ?? opts.missionName ?? "").trim();
   let currentMode = opts.initialMode ?? "";
   let selectedSops = [];
+  let modeMinions = [];
+  let cachedMachineLabel = "";
   let isSample = false;
   let busy = false;
   let loadingStage = "";
@@ -101,9 +107,10 @@ export function mountStageBar(el, opts = {}) {
   const pageLoader = createPageLoader(doc);
 
   const root = node(doc, "div", "stage-bar-wrap");
+  const scopeLabel = node(doc, "span", "stage-scope-label", modeScopeLabel(missionId));
   const bar = node(doc, "div", "stage-bar");
   bar.setAttribute("role", "group");
-  bar.setAttribute("aria-label", "Mission stage");
+  bar.setAttribute("aria-label", "Mission trust mode");
 
   const buttons = new Map();
   for (const id of STAGES) {
@@ -111,14 +118,9 @@ export function mountStageBar(el, opts = {}) {
     btn.type = "button";
     btn.dataset.stage = id;
     btn.setAttribute("data-stage", id);
-    if (id === "setting_up") {
-      btn.title = SETTING_UP_TOOLTIP;
-      btn.addEventListener("click", () => openSetup());
-    } else {
-      btn.addEventListener("click", () => {
-        void selectStage(id);
-      });
-    }
+    btn.addEventListener("click", () => {
+      void selectStage(id);
+    });
     buttons.set(id, btn);
     bar.append(btn);
   }
@@ -130,46 +132,23 @@ export function mountStageBar(el, opts = {}) {
   errEl.setAttribute("role", "alert");
   errEl.hidden = true;
 
-  root.append(bar, sampleTag, errEl);
+  root.append(scopeLabel, bar, sampleTag, errEl);
   el.replaceChildren(root);
-
-  /** Setting-up can be reopened while the selected mission is a draft or planned, or has ended (R122: set it up again to rerun). */
-  function setupOpen() {
-    return !!missionId && ["draft", "planned", "done", "failed"].includes(missionState);
-  }
-
-  function openSetup() {
-    if (destroyed || busy || !setupOpen()) return;
-    const go = opts.navigate ?? ((url) => doc.defaultView?.location?.assign(url));
-    go(setupUrl(missionId));
-  }
 
   function render() {
     if (destroyed) return;
+    scopeLabel.textContent = modeScopeLabel(missionId);
     const active = stageOf(missionState, currentMode);
-    const activeIdx = STAGES.indexOf(active);
-    const activeMode = normalizeMode(currentMode);
 
-    for (let i = 0; i < STAGES.length; i += 1) {
-      const id = STAGES[i];
+    for (const id of STAGES) {
       const btn = buttons.get(id);
       const isCurrent = id === active;
-      const isDone = activeIdx > i;
-      const isPressed = id === "setting_up" ? isCurrent : id === activeMode;
       btn.classList.toggle("is-active", isCurrent);
-      btn.classList.toggle("is-done", isDone);
-      btn.setAttribute("aria-pressed", isPressed ? "true" : "false");
+      btn.setAttribute("aria-pressed", isCurrent ? "true" : "false");
       if (isCurrent) btn.setAttribute("aria-current", "step");
       else btn.removeAttribute?.("aria-current");
       setButtonLoading(btn, busy && loadingStage === id);
-      if (id === "setting_up") {
-        const canOpen = setupOpen() && !busy;
-        btn.disabled = !canOpen;
-        btn.title = setupOpen() ? SETTING_UP_OPEN_TOOLTIP : SETTING_UP_TOOLTIP;
-        btn.setAttribute("aria-disabled", canOpen ? "false" : "true");
-      } else {
-        btn.disabled = busy;
-      }
+      btn.disabled = busy;
     }
     if (busy) bar.setAttribute("aria-busy", "true");
     else bar.removeAttribute?.("aria-busy");
@@ -190,28 +169,60 @@ export function mountStageBar(el, opts = {}) {
     });
   }
 
+  function getMachineLabelSync() {
+    if (opts.machineName) return opts.machineName;
+    const direct = formatMachineLabel(modeMinions);
+    if (direct !== "your machines") return direct;
+    return cachedMachineLabel || "your machines";
+  }
+
+  async function refreshMachines() {
+    if (opts.machineName) return;
+    if (formatMachineLabel(modeMinions) !== "your machines") {
+      cachedMachineLabel = "";
+      return;
+    }
+    if (!doFetch || destroyed) return;
+    try {
+      const res = await doFetch(`${apiBase}/machines`, { headers: { Accept: "application/json" } });
+      if (!res?.ok) return;
+      const data = await res.json();
+      const list = Array.isArray(data?.machines) ? data.machines : [];
+      const wanted = new Set(modeMinions.map((m) => String(m?.minion ?? "").replace(/^minion:/, "")).filter(Boolean));
+      const matched = wanted.size > 0 ? list.filter((m) => wanted.has(String(m?.node_id ?? ""))) : [];
+      const pool = matched.length > 0 ? matched : list.filter((m) => m?.role !== "overlord" && m?.online !== false);
+      cachedMachineLabel = formatMachineLabel(pool.length > 0 ? pool : list);
+    } catch {
+      // ignore if /machines is unavailable in minimal test stubs
+    }
+  }
+
   async function selectStage(nextStage) {
-    if (destroyed || busy || confirming || nextStage === "setting_up") return;
+    if (destroyed || busy || confirming) return;
     if (!doFetch || !missionId) return;
 
     const fromMode = normalizeMode(currentMode);
     const mode = normalizeMode(nextStage);
     if (mode === fromMode) return;
 
-    confirming = true;
-    let ok = false;
-    try {
-      ok = await confirmModeChange(doc, {
-        from: fromMode,
-        to: mode,
-        description: MODE_DESCRIPTIONS[mode],
-      });
-    } finally {
-      confirming = false;
-    }
-    if (destroyed || !ok) {
-      render();
-      return;
+    if (isFewerChecks(fromMode, mode)) {
+      confirming = true;
+      let ok = false;
+      try {
+        ok = await confirmModeChange(doc, {
+          from: fromMode,
+          to: mode,
+          machine: getMachineLabelSync(),
+          missionName,
+          anchor: root,
+        });
+      } finally {
+        confirming = false;
+      }
+      if (destroyed || !ok) {
+        render();
+        return;
+      }
     }
 
     busy = true;
@@ -259,6 +270,9 @@ export function mountStageBar(el, opts = {}) {
       const list = Array.isArray(data?.missions) ? data.missions : [];
       const hit = list.find((m) => m && m.mission_id === missionId);
       if (hit?.state) missionState = String(hit.state);
+      if (!missionName && (hit?.name || hit?.objective)) {
+        missionName = String(hit.name || hit.objective).trim();
+      }
     } catch {
       // ignore; missionState may be supplied by caller or not needed when running
     }
@@ -267,7 +281,7 @@ export function mountStageBar(el, opts = {}) {
   async function refresh() {
     if (destroyed) return;
     if (!doFetch || !missionId) {
-      isSample = true;
+      isSample = !doFetch;
       missionState = missionState || SAMPLE_FIXTURE.state;
       currentMode = currentMode || SAMPLE_FIXTURE.mode;
       render();
@@ -296,6 +310,8 @@ export function mountStageBar(el, opts = {}) {
       selectedSops = Array.isArray(data?.sops)
         ? data.sops.map((s) => (typeof s === "string" ? s : String(s?.name ?? ""))).filter(Boolean)
         : [];
+      modeMinions = Array.isArray(data?.minions) ? data.minions : [];
+      await refreshMachines();
       isSample = false;
       errorText = "";
       errorCode = "";
@@ -309,6 +325,36 @@ export function mountStageBar(el, opts = {}) {
       emitChange();
     }
   }
+
+  function setMission(nextId, nextState, nextName) {
+    const clean = String(nextId ?? "").trim();
+    const changed = clean !== missionId;
+    missionId = clean;
+    if (nextState !== undefined) missionState = String(nextState ?? "");
+    if (nextName !== undefined) missionName = String(nextName ?? "").trim();
+    else if (changed) missionName = "";
+    if (changed) {
+      modeMinions = [];
+      cachedMachineLabel = "";
+    }
+    errorText = "";
+    errorCode = "";
+    render();
+    if (missionId) void refresh();
+  }
+
+  const onMissionSelected = (ev) => {
+    const detail = ev?.detail;
+    if (!detail || typeof detail !== "object" || detail.source === "stage-bar") return;
+    const nextId = String(detail.missionId ?? "").trim();
+    const nextName = detail.missionName ?? detail.name ?? detail.objective;
+    if (nextId !== missionId) {
+      setMission(nextId, detail.state, nextName !== undefined ? nextName : undefined);
+    } else if (nextName !== undefined && String(nextName).trim() !== missionName) {
+      missionName = String(nextName).trim();
+    }
+  };
+  win?.addEventListener?.("kheira:mission-selected", onMissionSelected);
 
   if (ES) {
     es = new ES(`${apiBase}/stream`);
@@ -328,14 +374,7 @@ export function mountStageBar(el, opts = {}) {
 
   return {
     refresh,
-    setMission(nextId, nextState) {
-      missionId = String(nextId ?? "").trim();
-      if (nextState !== undefined) missionState = String(nextState ?? "");
-      errorText = "";
-      errorCode = "";
-      render();
-      if (missionId) void refresh();
-    },
+    setMission,
     setState(nextState) {
       missionState = String(nextState ?? "");
       render();
@@ -344,6 +383,7 @@ export function mountStageBar(el, opts = {}) {
     destroy() {
       destroyed = true;
       pageLoader.destroy();
+      win?.removeEventListener?.("kheira:mission-selected", onMissionSelected);
       es?.close?.();
       es = null;
       el.replaceChildren();

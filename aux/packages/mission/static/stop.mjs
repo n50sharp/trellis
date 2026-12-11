@@ -1,6 +1,7 @@
-// Fleet-wide Stop button, confirm sheet, stopped banner, and Resume control in #stop-slot (T127).
+// One Stop button (#estop) that acts at once on the shown mission (fleet-wide when none), stopped banner with Resume and
+// "Stop everything too", and pending-approval withdrawal (R198-C2).
 // Implements:
-// - specs/010-ops-setup/spec.md scenario 5 ("Stop") and design decision 3 ("Stop is fleet-wide from the overlord")
+// - docs/ux/v112/r198-spec.md sections 1-3 card C, 6 review fix 2.1 (one #estop, immediate stop, Resume + Stop everything too)
 // - specs/010-ops-setup/tasks.md "HTTP shapes" (/ops/stop: GET, POST {kill_inflight: true}, DELETE)
 // - docs/ux/S42-stop.html and aux/packages/canvas/static/theme/ember.css (ember tokens and .card)
 //
@@ -10,6 +11,7 @@ export const STOP_ROUTE = "/ops/stop";
 /** D41: where the owner's Stop closes every approval request still open in Agent Chat ({decision: "cancel", all: true}). */
 export const APPROVALS_ROUTE = "/mission/api/assist/approval";
 export const POLL_INTERVAL_MS = 3000;
+export const MISSION_SELECTED_EVENT = "kheira:mission-selected";
 
 function node(doc, tag, cls, text) {
   const el = doc.createElement(tag);
@@ -30,6 +32,14 @@ export function formatStopTime(at) {
 }
 
 export function formatBannerHeadline(state) {
+  if (state?.scope === "mission" || (!state?.fleetStopped && state?.stoppedMissionId)) {
+    const label = state?.stoppedMissionName || state?.missionName || "this mission";
+    return `Stopped: ${label}`;
+  }
+  if (state?.stoppedMissionId && state?.fleetStopped) {
+    const label = state?.stoppedMissionName || state?.missionName || "this mission";
+    return `Stopped: ${label} and all machines`;
+  }
   const by = state?.by || "owner";
   const when = formatStopTime(state?.at);
   return `Stopped by ${by} at ${when}`;
@@ -86,9 +96,31 @@ async function extractErrorMessage(res) {
   return `HTTP ${res.status ?? 0}`;
 }
 
+function readPickerMission(doc) {
+  const picker = doc?.getElementById?.("mission-picker");
+  if (!picker) return null;
+  const tag = String(picker.tagName ?? "").toUpperCase();
+  if (tag === "SELECT") {
+    const val = String(picker.value ?? "").trim();
+    if (val.startsWith("__")) return null;
+    const opts = [...(picker.options ?? picker.children ?? [])];
+    const selected = opts.find((o) => String(o?.value ?? "") === val) ?? null;
+    const rawTitle = selected?.getAttribute?.("title") ?? selected?.title ?? "";
+    const rawText = String(selected?.textContent ?? "").split(" · ")[0].trim();
+    return { missionId: val, missionName: val ? (rawTitle || rawText) : "" };
+  }
+  const id = String(picker.dataset?.missionId ?? picker.getAttribute?.("data-mission-id") ?? "").trim();
+  const rawTitle = String(picker.getAttribute?.("title") ?? picker.title ?? "").replace(/^Mission:\s*/i, "").trim();
+  const nameEl = picker.querySelector?.(".mission-picker-name");
+  const name = id ? (rawTitle || String(nameEl?.textContent ?? picker.textContent ?? "").trim()) : "";
+  return id ? { missionId: id, missionName: name } : null;
+}
+
 /**
- * DOM-free state machine for fleet stop:
- * idle -> confirm -> stopping -> stopped -> confirm_resume -> resuming -> resumed.
+ * DOM-free state machine for one Stop:
+ * idle -> stopping -> stopped -> confirm_resume -> resuming -> resumed.
+ * Stops the shown mission when missionId is set (with "Stop everything too" available on the banner),
+ * or fleet-wide (/ops/stop) when no mission is shown.
  */
 export function createStopController(opts = {}) {
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
@@ -96,19 +128,24 @@ export function createStopController(opts = {}) {
   const pollMs = typeof opts.pollMs === "number" && opts.pollMs > 0 ? opts.pollMs : POLL_INTERVAL_MS;
   const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = opts.clearTimer ?? ((id) => clearTimeout(id));
+  const apiBase = opts.apiBase ?? "/mission/api";
   // D41: after a Stop was accepted, close the approval requests that are still open in Agent Chat (on by default; approvalsRoute: null turns it off).
   const approvalsRoute = opts.approvalsRoute === undefined ? APPROVALS_ROUTE : typeof opts.approvalsRoute === "string" ? opts.approvalsRoute : "";
 
   async function closeOpenApprovals() {
-    if (!approvalsRoute || !doFetch) return;
+    if (!approvalsRoute || !doFetch) return 0;
     try {
-      await doFetch(approvalsRoute, {
+      const res = await doFetch(approvalsRoute, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ decision: "cancel", all: true }),
       });
+      if (!res?.ok) return 0;
+      const body = await parseJsonSafe(res);
+      return Number(body?.cancelled ?? body?.withdrawn ?? 0) || 0;
     } catch {
       // the Stop itself already went through; the chat keeps showing what it knew
+      return 0;
     }
   }
 
@@ -118,6 +155,13 @@ export function createStopController(opts = {}) {
   const state = {
     phase: "idle",
     stopped: false,
+    fleetStopped: false,
+    scope: "",
+    missionId: String(opts.missionId ?? "").trim(),
+    missionName: String(opts.missionName ?? "").trim(),
+    stoppedMissionId: "",
+    stoppedMissionName: "",
+    approvalsWithdrawn: 0,
     by: "",
     at: "",
     killInflight: true,
@@ -146,27 +190,40 @@ export function createStopController(opts = {}) {
 
   function syncPolling() {
     stopPolling();
-    if (destroyed || !state.stopped) return;
+    if (destroyed || !state.fleetStopped) return;
     pollId = setTimer(() => {
       pollId = null;
       return refresh();
     }, pollMs);
   }
 
-  function applyStatus(data, nextPhaseWhenIdle) {
-    state.stopped = Boolean(data?.stopped);
-    state.by = state.stopped ? String(data?.by ?? "") : "";
-    state.at = state.stopped ? String(data?.at ?? "") : "";
+  function applyFleetStatus(data, nextPhaseWhenIdle) {
+    state.fleetStopped = Boolean(data?.stopped);
     state.killInflight = data?.kill_inflight !== undefined ? Boolean(data.kill_inflight) : true;
     state.local = Boolean(data?.local);
     state.nodes = normalizeNodes(data?.nodes);
     state.error = "";
-    if (state.stopped) {
+
+    if (state.fleetStopped) {
+      state.stopped = true;
+      state.scope = state.stoppedMissionId ? "both" : "fleet";
+      state.by = String(data?.by ?? "");
+      state.at = String(data?.at ?? "");
       state.phase = state.phase === "confirm_resume" ? "confirm_resume" : "stopped";
-    } else if (nextPhaseWhenIdle) {
-      state.phase = nextPhaseWhenIdle;
-    } else if (state.phase !== "confirm") {
-      state.phase = state.phase === "resumed" ? "resumed" : "idle";
+    } else if (state.stoppedMissionId) {
+      state.stopped = true;
+      state.scope = "mission";
+      state.phase = state.phase === "confirm_resume" ? "confirm_resume" : "stopped";
+    } else {
+      state.stopped = false;
+      state.scope = "";
+      state.by = "";
+      state.at = "";
+      if (nextPhaseWhenIdle) {
+        state.phase = nextPhaseWhenIdle;
+      } else {
+        state.phase = state.phase === "resumed" ? "resumed" : "idle";
+      }
     }
     syncPolling();
     emit();
@@ -181,11 +238,100 @@ export function createStopController(opts = {}) {
     emit();
   }
 
-  function requestStop() {
-    if (state.stopped || state.phase === "stopping" || state.phase === "resuming") return snapshot();
-    state.phase = "confirm";
+  function setMission(nextId, nextName) {
+    const cleanId = String(nextId ?? "").trim();
+    const cleanName = nextName !== undefined ? String(nextName ?? "").trim() : (cleanId === state.missionId ? state.missionName : "");
+    if (cleanId === state.missionId && cleanName === state.missionName) return snapshot();
+    const idChanged = cleanId !== state.missionId;
+    state.missionId = cleanId;
+    state.missionName = cleanName;
+    if (idChanged && state.stopped && !state.fleetStopped) {
+      state.stopped = false;
+      state.scope = "";
+      state.stoppedMissionId = "";
+      state.stoppedMissionName = "";
+      state.approvalsWithdrawn = 0;
+      state.by = "";
+      state.at = "";
+      state.error = "";
+      state.phase = "idle";
+    }
     emit();
     return snapshot();
+  }
+
+  async function stopAll() {
+    if (!doFetch || state.phase === "stopping" || state.phase === "resuming") return snapshot();
+    state.phase = "stopping";
+    state.error = "";
+    emit();
+    try {
+      const res = await doFetch(STOP_ROUTE, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ kill_inflight: true }),
+      });
+      if (!res.ok) {
+        const msg = await extractErrorMessage(res);
+        applyError(msg, state.stopped ? "stopped" : "idle");
+        return snapshot();
+      }
+      const data = await parseJsonSafe(res);
+      const withdrawn = await closeOpenApprovals();
+      if (withdrawn > 0) state.approvalsWithdrawn = (state.approvalsWithdrawn || 0) + withdrawn;
+      applyFleetStatus(data ?? { stopped: true }, "idle");
+    } catch (err) {
+      applyError(err, state.stopped ? "stopped" : "idle");
+    }
+    return snapshot();
+  }
+
+  async function stopShownMission() {
+    if (!doFetch || !state.missionId || state.phase === "stopping" || state.phase === "resuming") return snapshot();
+    const targetId = state.missionId;
+    const targetName = state.missionName;
+    state.phase = "stopping";
+    state.error = "";
+    emit();
+    try {
+      const res = await doFetch(`${apiBase}/${encodeURIComponent(targetId)}/stop`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}",
+      });
+      if (!res.ok) {
+        const msg = await extractErrorMessage(res);
+        applyError(msg, "idle");
+        return snapshot();
+      }
+      const data = await parseJsonSafe(res);
+      const withdrawn = await closeOpenApprovals();
+      state.stopped = true;
+      state.fleetStopped = false;
+      state.scope = "mission";
+      state.stoppedMissionId = targetId;
+      state.stoppedMissionName = String(data?.mission_name ?? data?.name ?? data?.objective ?? targetName ?? "").trim();
+      state.approvalsWithdrawn = withdrawn;
+      state.by = String(data?.by ?? "owner");
+      state.at = String(data?.at ?? "");
+      state.error = "";
+      state.phase = "stopped";
+      syncPolling();
+      emit();
+    } catch (err) {
+      applyError(err, "idle");
+    }
+    return snapshot();
+  }
+
+  function confirmStop() {
+    if (state.stopped || state.phase === "stopping" || state.phase === "resuming") return Promise.resolve(snapshot());
+    if (state.missionId) return stopShownMission();
+    return stopAll();
+  }
+
+  function requestStop() {
+    return confirmStop();
   }
 
   function requestResume() {
@@ -196,10 +342,7 @@ export function createStopController(opts = {}) {
   }
 
   function cancelConfirm() {
-    if (state.phase === "confirm") {
-      state.phase = "idle";
-      emit();
-    } else if (state.phase === "confirm_resume") {
+    if (state.phase === "confirm_resume") {
       state.phase = "stopped";
       emit();
     }
@@ -224,34 +367,9 @@ export function createStopController(opts = {}) {
         return snapshot();
       }
       const data = await parseJsonSafe(res);
-      applyStatus(data ?? {});
+      applyFleetStatus(data ?? {});
     } catch (err) {
       applyError(err);
-    }
-    return snapshot();
-  }
-
-  async function confirmStop() {
-    if (!doFetch || state.phase === "stopping" || state.phase === "resuming") return snapshot();
-    state.phase = "stopping";
-    state.error = "";
-    emit();
-    try {
-      const res = await doFetch(STOP_ROUTE, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ kill_inflight: true }),
-      });
-      if (!res.ok) {
-        const msg = await extractErrorMessage(res);
-        applyError(msg, "idle");
-        return snapshot();
-      }
-      const data = await parseJsonSafe(res);
-      applyStatus(data ?? { stopped: true }, "idle");
-      await closeOpenApprovals();
-    } catch (err) {
-      applyError(err, "idle");
     }
     return snapshot();
   }
@@ -262,19 +380,47 @@ export function createStopController(opts = {}) {
     state.error = "";
     emit();
     try {
-      const res = await doFetch(STOP_ROUTE, {
-        method: "DELETE",
-        headers: { Accept: "application/json" },
-      });
-      if (!res.ok) {
-        const msg = await extractErrorMessage(res);
-        applyError(msg, "idle");
-        return snapshot();
+      if (state.fleetStopped) {
+        const res = await doFetch(STOP_ROUTE, {
+          method: "DELETE",
+          headers: { Accept: "application/json" },
+        });
+        if (!res.ok) {
+          const msg = await extractErrorMessage(res);
+          applyError(msg, "stopped");
+          return snapshot();
+        }
+        const data = await parseJsonSafe(res);
+        state.fleetStopped = Boolean(data?.stopped);
+        state.local = Boolean(data?.local);
+        state.nodes = normalizeNodes(data?.nodes);
       }
-      const data = await parseJsonSafe(res);
-      applyStatus(data ?? { stopped: false }, "resumed");
+      if (state.stoppedMissionId) {
+        const res = await doFetch(`${apiBase}/${encodeURIComponent(state.stoppedMissionId)}/rerun`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: "{}",
+        });
+        if (!res.ok) {
+          const msg = await extractErrorMessage(res);
+          applyError(msg, "stopped");
+          return snapshot();
+        }
+      }
+      state.stopped = false;
+      state.fleetStopped = false;
+      state.scope = "";
+      state.stoppedMissionId = "";
+      state.stoppedMissionName = "";
+      state.approvalsWithdrawn = 0;
+      state.by = "";
+      state.at = "";
+      state.error = "";
+      state.phase = "resumed";
+      syncPolling();
+      emit();
     } catch (err) {
-      applyError(err, "idle");
+      applyError(err, "stopped");
     }
     return snapshot();
   }
@@ -286,7 +432,9 @@ export function createStopController(opts = {}) {
 
   return {
     getState: snapshot,
+    setMission,
     requestStop,
+    stopAll,
     requestResume,
     cancelConfirm,
     clearError,
@@ -312,7 +460,9 @@ function ensureCss(doc) {
 function findHeader(el) {
   let cur = el?.parentNode ?? null;
   while (cur) {
-    if (String(cur.tagName ?? "").toUpperCase() === "HEADER") return cur;
+    const tag = String(cur.tagName ?? "").toUpperCase();
+    const cls = String(cur.className ?? "");
+    if (tag === "HEADER" || cls.split(/\s+/).includes("stagebar")) return cur;
     cur = cur.parentNode ?? null;
   }
   return null;
@@ -332,18 +482,21 @@ function insertBanner(doc, slotEl, banner, bannerHostOpt) {
   (doc.body ?? slotEl).append(banner);
 }
 
-/** Mount the Stop button into `slotEl` (#stop-slot), plus the full-width stopped banner and confirm sheet. */
+/** Mount the Stop button into `slotEl` (#stop-slot), plus the full-width stopped banner and Resume confirm sheet. */
 export function mountStop(slotEl, opts = {}) {
-  const doc = slotEl.ownerDocument;
+  const doc = opts.doc ?? slotEl.ownerDocument;
+  const win = opts.window ?? doc?.defaultView ?? (typeof window !== "undefined" ? window : null);
   ensureCss(doc);
   slotEl.dataset.stopMounted = "1";
 
   const stopBtn = node(doc, "button", "stop-btn");
-  stopBtn.id = "estop";
+  if (slotEl.id === "stop-slot" || !doc.getElementById?.("estop")) {
+    stopBtn.id = "estop";
+  }
   stopBtn.type = "button";
-  stopBtn.title = "Stop everything on every machine";
-  stopBtn.setAttribute("aria-haspopup", "dialog");
-  stopBtn.append(node(doc, "span", "stop-icon"), node(doc, "span", "stop-label", "Stop"));
+  stopBtn.title = "Stop this mission at once";
+  const stopLabel = node(doc, "span", "stop-label", "Stop");
+  stopBtn.append(node(doc, "span", "stop-icon"), stopLabel);
   slotEl.replaceChildren(stopBtn);
 
   const banner = node(doc, "section", "card stop-banner");
@@ -368,7 +521,10 @@ export function mountStop(slotEl, opts = {}) {
   function render(st) {
     const busy = st.phase === "stopping" || st.phase === "resuming";
     stopBtn.disabled = st.stopped || busy;
-    stopBtn.setAttribute("aria-label", st.stopped ? "Everything is stopped" : "Stop everything on every machine");
+    stopLabel.textContent = st.stopped ? "Stopped" : st.phase === "stopping" ? "Stopping..." : "Stop";
+    const stopTarget = st.missionId ? (st.missionName || "this mission") : "everything on every machine";
+    stopBtn.title = st.stopped ? "Stopped" : `Stop ${stopTarget} at once`;
+    stopBtn.setAttribute("aria-label", st.stopped ? "Stopped" : `Stop ${stopTarget} at once`);
     doc.body?.classList?.toggle?.("fleet-stopped", st.stopped);
 
     const showBanner = st.stopped || Boolean(st.error);
@@ -382,37 +538,63 @@ export function mountStop(slotEl, opts = {}) {
       main.append(node(doc, "span", "stop-dot"));
 
       const copy = node(doc, "div", "stop-banner-copy");
+      const baseSub = st.fleetStopped
+        ? "All machines stopped. Running tasks and panes halted until you resume."
+        : "Nothing new will start · other missions keep running.";
+      const withdrawnNote =
+        st.approvalsWithdrawn > 0
+          ? st.approvalsWithdrawn === 1
+            ? " Pending approval withdrawn."
+            : ` ${st.approvalsWithdrawn} pending approvals withdrawn.`
+          : "";
       copy.append(
         node(doc, "strong", "stop-banner-title", formatBannerHeadline(st)),
-        node(doc, "span", "stop-banner-sub", "All machines stopped. Running tasks and panes halted until you resume."),
+        node(doc, "span", "stop-banner-sub", `${baseSub}${withdrawnNote}`),
       );
       main.append(copy);
 
-      const list = node(doc, "ul", "stop-nodes");
-      list.setAttribute("aria-label", "Per-machine stop status");
-      if (st.nodes.length > 0) {
-        for (const entry of st.nodes) {
-          const info = formatNodeEntry(entry);
-          const item = node(doc, "li", `stop-node ${info.isError ? "is-error" : info.ok ? "is-sent" : "is-pending"}`);
-          item.append(
-            node(doc, "span", "stop-node-host", info.label),
-            ": ",
-            node(doc, "span", "stop-node-status", info.statusText),
-          );
+      if (st.fleetStopped) {
+        const list = node(doc, "ul", "stop-nodes");
+        list.setAttribute("aria-label", "Per-machine stop status");
+        if (st.nodes.length > 0) {
+          for (const entry of st.nodes) {
+            const info = formatNodeEntry(entry);
+            const item = node(doc, "li", `stop-node ${info.isError ? "is-error" : info.ok ? "is-sent" : "is-pending"}`);
+            item.append(
+              node(doc, "span", "stop-node-host", info.label),
+              ": ",
+              node(doc, "span", "stop-node-status", info.statusText),
+            );
+            list.append(item);
+          }
+        } else if (st.local) {
+          const item = node(doc, "li", "stop-node is-sent");
+          item.append(node(doc, "span", "stop-node-host", "overlord"), ": ", node(doc, "span", "stop-node-status", "stopped"));
           list.append(item);
         }
-      } else if (st.local) {
-        const item = node(doc, "li", "stop-node is-sent");
-        item.append(node(doc, "span", "stop-node-host", "overlord"), ": ", node(doc, "span", "stop-node-status", "stopped"));
-        list.append(item);
+        main.append(list);
       }
-      main.append(list);
 
+      const actions = node(doc, "div", "stop-banner-actions");
       const resumeBtn = node(doc, "button", "stop-resume-btn", st.phase === "resuming" ? "Resuming..." : "Resume");
       resumeBtn.type = "button";
       resumeBtn.disabled = busy;
-      resumeBtn.addEventListener("click", () => ctrl.requestResume());
-      main.append(resumeBtn);
+      resumeBtn.addEventListener("click", () => {
+        ctrl.requestResume();
+        modalCard.querySelector?.(".stop-cancel-btn")?.focus?.();
+      });
+      actions.append(resumeBtn);
+
+      if (!st.fleetStopped) {
+        const stopAllBtn = node(doc, "button", "stop-all-btn", "Stop everything too");
+        stopAllBtn.type = "button";
+        stopAllBtn.disabled = busy;
+        stopAllBtn.addEventListener("click", () => {
+          void ctrl.stopAll();
+        });
+        actions.append(stopAllBtn);
+      }
+      main.append(actions);
 
       bannerChildren.push(main);
     }
@@ -430,26 +612,20 @@ export function mountStop(slotEl, opts = {}) {
     }
     banner.replaceChildren(...bannerChildren);
 
-    const showModal =
-      st.phase === "confirm" || st.phase === "stopping" || st.phase === "confirm_resume" || st.phase === "resuming";
+    const showModal = st.phase === "confirm_resume" || st.phase === "resuming";
     modalOverlay.hidden = !showModal;
     if (showModal) {
-      const isResume = st.phase === "confirm_resume" || st.phase === "resuming";
-      const title = node(
-        doc,
-        "h3",
-        "stop-modal-title",
-        isResume ? "Resume all machines?" : "Stop everything on every machine?",
-      );
+      const missionLabel = st.stoppedMissionName || "this mission";
+      const titleText = st.stoppedMissionId ? `Resume ${missionLabel}?` : "Resume all machines?";
+      const bodyText = st.stoppedMissionId
+        ? st.fleetStopped
+          ? `Clears the fleet stop on all machines and sets ${missionLabel} up to run again.`
+          : `Sets ${missionLabel} up again so you can approve and run it.`
+        : "Clears the fleet stop on the overlord and sends node.resume to every active minion.";
+
+      const title = node(doc, "h3", "stop-modal-title", titleText);
       title.id = "stop-modal-title";
-      const body = node(
-        doc,
-        "p",
-        "stop-modal-body",
-        isResume
-          ? "Clears the fleet stop on the overlord and sends node.resume to every active minion."
-          : "Stops the overlord and every active minion, kills running tasks and browsers, and blocks new launches until you resume.",
-      );
+      const body = node(doc, "p", "stop-modal-body", bodyText);
       const actions = node(doc, "div", "stop-modal-actions");
       const cancelBtn = node(doc, "button", "stop-cancel-btn", "Cancel");
       cancelBtn.type = "button";
@@ -459,20 +635,13 @@ export function mountStop(slotEl, opts = {}) {
       const confirmBtn = node(
         doc,
         "button",
-        isResume ? "stop-confirm-resume-btn" : "stop-confirm-btn",
-        isResume
-          ? st.phase === "resuming"
-            ? "Resuming..."
-            : "Resume"
-          : st.phase === "stopping"
-            ? "Stopping..."
-            : "Stop",
+        "stop-confirm-resume-btn",
+        st.phase === "resuming" ? "Resuming..." : "Resume",
       );
       confirmBtn.type = "button";
       confirmBtn.disabled = busy;
       confirmBtn.addEventListener("click", () => {
-        if (isResume) void ctrl.confirmResume();
-        else void ctrl.confirmStop();
+        void ctrl.confirmResume();
       });
 
       actions.append(cancelBtn, confirmBtn);
@@ -480,14 +649,25 @@ export function mountStop(slotEl, opts = {}) {
     }
   }
 
+  const initialFromPicker = opts.missionId === undefined ? readPickerMission(doc) : null;
+  const initialMissionId =
+    opts.missionId !== undefined
+      ? opts.missionId
+      : initialFromPicker?.missionId ||
+        new URLSearchParams(win?.location?.search || "").get("mission") ||
+        "";
+  const initialMissionName =
+    opts.missionName !== undefined ? opts.missionName : initialFromPicker?.missionName || "";
+
   ctrl = createStopController({
     ...opts,
+    missionId: initialMissionId,
+    missionName: initialMissionName,
     onChange: render,
   });
 
   stopBtn.addEventListener("click", () => {
-    ctrl.requestStop();
-    modalCard.querySelector?.(".stop-cancel-btn")?.focus?.();
+    void ctrl.requestStop();
   });
 
   modalOverlay.addEventListener("click", (ev) => {
@@ -495,12 +675,45 @@ export function mountStop(slotEl, opts = {}) {
   });
 
   const onKeyDown = (ev) => {
-    if (ev.key !== "Escape") return;
-    const phase = ctrl.getState().phase;
-    if (phase === "confirm" || phase === "confirm_resume") ctrl.cancelConfirm();
+    if (ev?.key !== "Escape") return;
+    if (ctrl.getState().phase === "confirm_resume") ctrl.cancelConfirm();
   };
   if (typeof doc.addEventListener === "function") {
     doc.addEventListener("keydown", onKeyDown);
+  }
+
+  let sawMissionEvent = false;
+  const onMissionSelected = (ev) => {
+    const detail = ev?.detail;
+    if (!detail || typeof detail !== "object" || detail.source === "stop") return;
+    sawMissionEvent = true;
+    const nextId = String(detail.missionId ?? "").trim();
+    const fromDom = nextId ? readPickerMission(doc) : null;
+    const nextName =
+      detail.missionName ??
+      detail.name ??
+      detail.objective ??
+      (fromDom && fromDom.missionId === nextId ? fromDom.missionName : "");
+    ctrl.setMission(nextId, nextName);
+  };
+  win?.addEventListener?.(MISSION_SELECTED_EVENT, onMissionSelected);
+
+  let pickerEl = null;
+  let pickerObs = null;
+  const syncFromPicker = () => {
+    if (sawMissionEvent) return;
+    const picked = readPickerMission(doc);
+    if (picked) ctrl.setMission(picked.missionId, picked.missionName);
+  };
+  if (opts.missionId === undefined) {
+    pickerEl = doc.getElementById?.("mission-picker") ?? null;
+    if (pickerEl) {
+      pickerEl.addEventListener?.("change", syncFromPicker);
+      if (typeof MutationObserver === "function") {
+        pickerObs = new MutationObserver(syncFromPicker);
+        pickerObs.observe(pickerEl, { childList: true });
+      }
+    }
   }
 
   render(ctrl.getState());
@@ -508,15 +721,22 @@ export function mountStop(slotEl, opts = {}) {
 
   return {
     controller: ctrl,
+    setMission: (id, name) => ctrl.setMission(id, name),
     destroy() {
       ctrl.destroy();
       if (typeof doc.removeEventListener === "function") {
         doc.removeEventListener("keydown", onKeyDown);
       }
+      win?.removeEventListener?.(MISSION_SELECTED_EVENT, onMissionSelected);
+      pickerEl?.removeEventListener?.("change", syncFromPicker);
+      pickerObs?.disconnect?.();
       banner.remove();
       modalOverlay.remove();
       slotEl.replaceChildren();
       delete slotEl.dataset.stopMounted;
+    },
+    close() {
+      this.destroy();
     },
   };
 }

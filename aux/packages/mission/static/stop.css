@@ -1,4 +1,4 @@
-/* Fleet Stop button, confirm sheet, and full-width stopped banner (T127; mockup S42-stop).
+/* One Stop button, stopped banner (Resume + Stop everything too), and Resume confirm sheet (R198-C2).
    Uses ember.css tokens and .card; never sets page background. */
 
 #stop-slot {
@@ -30,7 +30,10 @@
 }
 
 .stop-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.68;
+  background: var(--surface-2, var(--card-2));
+  border-color: rgba(255, 130, 100, 0.38);
+  color: var(--text-dim, var(--muted));
   cursor: not-allowed;
   box-shadow: none;
 }
@@ -88,12 +91,12 @@
 
 .stop-banner-sub {
   font-size: 12.5px;
-  color: var(--muted);
+  color: var(--text-dim, var(--muted));
 }
 
 .stop-nodes {
   list-style: none;
-  margin: 0 0 0 auto;
+  margin: 0;
   padding: 0;
   display: flex;
   flex-wrap: wrap;
@@ -127,24 +130,47 @@
   font-weight: 600;
 }
 
+.stop-banner-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .stop-resume-btn {
   height: 36px;
   padding: 0 18px;
   border-radius: 8px;
-  border: 1px solid rgba(34, 197, 94, 0.45);
-  background: linear-gradient(135deg, #14532d, #15803d);
-  color: var(--estop-text, #ffffff);
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--bg);
   font: inherit;
   font-size: 13.5px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
 }
 
-.stop-resume-btn:hover:not(:disabled) {
-  filter: brightness(1.1);
+.stop-all-btn {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 130, 100, 0.38);
+  background: var(--estop, #c92d0f);
+  color: var(--estop-text, #ffffff);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
-.stop-resume-btn:disabled {
+.stop-resume-btn:hover:not(:disabled),
+.stop-all-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.stop-resume-btn:disabled,
+.stop-all-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
@@ -243,9 +269,9 @@
 }
 
 .stop-confirm-resume-btn {
-  border: 1px solid rgba(34, 197, 94, 0.45);
-  background: linear-gradient(135deg, #14532d, #15803d);
-  color: var(--estop-text, #ffffff);
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--bg);
   font-weight: 700;
 }
 

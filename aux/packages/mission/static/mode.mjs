@@ -1,5 +1,6 @@
-// Trust mode control, SOP picker, per-minion overrides, override strip, and mode chip (spec 012 T159).
+// Trust mode control, SOP picker, per-minion overrides, override strip, and mode chip (spec 012 T159, R198-C2).
 // Implements:
+// - docs/ux/v112/r198-spec.md sections 1-3 card C, 6 review fix 1.6 (no duplicate #estop; confirm only toward fewer checks)
 // - specs/012-trust-modes/spec.md design decisions 2 and 5, scenarios 1 and 4
 // - specs/012-trust-modes/tasks.md "HTTP shapes" (GET/POST /mission/api/<id>/mode, GET /mission/api/sops)
 // - aux/packages/canvas/static/theme/ember.css (ember tokens and .card)
@@ -7,12 +8,17 @@
 // Plain ES module, no build step. All DOM text goes through textContent; never writes HTML strings.
 
 import { bareMinionId, canvasHref, parseStreamEvent } from "./chat.mjs";
-import { mountStop } from "./stop.mjs";
 import { pageEventSource } from "./shared-es.mjs";
 
 const API_BASE = "/mission/api";
 
 export const MODES = ["advisor", "operator", "supervisor"];
+
+export const MODE_RANK = {
+  advisor: 0,
+  operator: 1,
+  supervisor: 2,
+};
 
 export const MODE_LABELS = {
   advisor: "Apprentice",
@@ -34,6 +40,8 @@ export const MINION_MODE_RULES = {
   supervisor: "Fully automatic: this machine only reports back to you.",
 };
 
+const RAW_NODE_ID_RE = /^n_[a-z0-9]{8,}$/i;
+
 function node(doc, tag, cls, text) {
   const el = doc.createElement(tag);
   if (cls) el.className = cls;
@@ -45,7 +53,34 @@ export function normalizeMode(raw) {
   return MODES.includes(raw) ? raw : "operator";
 }
 
-function ensureCss(doc) {
+/** True when switching from `from` to `to` moves toward fewer owner checks (requires confirmation). */
+export function isFewerChecks(from, to) {
+  return (MODE_RANK[normalizeMode(to)] ?? 1) > (MODE_RANK[normalizeMode(from)] ?? 1);
+}
+
+/** Plain machine name(s) for confirmation copy; never leaks raw node ids when friendly names are present. */
+export function formatMachineLabel(machine) {
+  const list = Array.isArray(machine) ? machine : machine ? [machine] : [];
+  const names = [];
+  const seen = new Set();
+  for (const item of list) {
+    let raw = "";
+    if (typeof item === "string") {
+      raw = bareMinionId(item).trim();
+    } else if (item && typeof item === "object") {
+      raw = String(item.host || item.name || item.label || "").trim() || bareMinionId(item.minion || item.node_id || "").trim();
+    }
+    if (!raw || RAW_NODE_ID_RE.test(raw) || seen.has(raw)) continue;
+    seen.add(raw);
+    names.push(raw);
+  }
+  if (names.length === 0) return "your machines";
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names[0]} and ${names.length - 1} others`;
+}
+
+export function ensureModeCss(doc) {
   if (!doc?.head || typeof doc.createElement !== "function") return;
   if (doc.querySelector?.('link[data-trellis-mode-css="1"]')) return;
   const href = import.meta?.url ? new URL("./mode.css", import.meta.url).href : "/mission/static/mode.css";
@@ -57,47 +92,71 @@ function ensureCss(doc) {
   doc.head.append(link);
 }
 
-/** Show an in-page modal confirming a mission trust mode change. Resolves true on confirm, false on cancel/Esc/backdrop. */
-export function confirmModeChange(doc, { from, to, description } = {}) {
+function isContainedIn(target, root) {
+  for (let cur = target; cur; cur = cur.parentNode) {
+    if (cur === root) return true;
+  }
+  return false;
+}
+
+/**
+ * Show a small in-place confirmation naming the machine when moving toward fewer checks.
+ * Mounts inside `anchor` when provided (inline popover), else in `doc.body`.
+ * Resolves true on confirm, false on cancel/Esc/outside-click.
+ */
+export function confirmModeChange(doc, { from: _from, to, description, machine, missionName, anchor } = {}) {
   if (!doc?.body || typeof doc.createElement !== "function") {
     return Promise.resolve(false);
   }
-  ensureCss(doc);
+  ensureModeCss(doc);
 
-  const fromLabel = MODE_LABELS[from] ?? String(from ?? "");
-  const toLabel = MODE_LABELS[to] ?? String(to ?? "");
-  const desc = description ?? MODE_DESCRIPTIONS[to] ?? "";
+  const toMode = normalizeMode(to);
+  const toLabel = MODE_LABELS[toMode] ?? String(to ?? "");
+  const who = formatMachineLabel(machine);
+  const missionPart = missionName ? ` of ${missionName}` : "";
+  const desc =
+    description ??
+    (toMode === "supervisor"
+      ? `Supervisor: after you switch, ${who} runs every step${missionPart} with no check from you. Stop stays on.`
+      : `Operator: after you switch, ${who} carries out commands${missionPart} without asking on that machine. Stop stays on.`);
 
   return new Promise((resolve) => {
     let settled = false;
 
-    const backdrop = node(doc, "div", "mode-confirm-backdrop");
-    const dialog = node(doc, "div", "card mode-confirm-dialog");
+    const dialog = node(doc, "div", anchor ? "card mode-confirm-dialog is-inline" : "card mode-confirm-dialog");
     dialog.setAttribute("role", "dialog");
-    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-modal", anchor ? "false" : "true");
     dialog.setAttribute("aria-labelledby", "mode-confirm-title");
 
-    const title = node(doc, "h2", "mode-confirm-title", "Switch mode?");
+    const title = node(doc, "h2", "mode-confirm-title", `Let ${who} run without asking you?`);
     title.id = "mode-confirm-title";
 
-    const transition = node(doc, "p", "mode-confirm-transition", `${fromLabel} -> ${toLabel}`);
     const bodyDesc = node(doc, "p", "mode-confirm-desc", desc);
 
     const actions = node(doc, "div", "mode-confirm-actions");
     const cancelBtn = node(doc, "button", "btn mode-confirm-cancel", "Cancel");
     cancelBtn.type = "button";
-    const confirmBtn = node(doc, "button", "btn mode-confirm-submit", `Switch to ${toLabel}`);
+    const confirmBtn = node(doc, "button", "btn btn-primary mode-confirm-submit", `Switch to ${toLabel}`);
     confirmBtn.type = "button";
 
     actions.append(cancelBtn, confirmBtn);
-    dialog.append(title, transition, bodyDesc, actions);
-    backdrop.append(dialog);
+    dialog.append(title, bodyDesc, actions);
+
+    const host = anchor ? null : node(doc, "div", "mode-confirm-backdrop");
+    if (host) {
+      host.append(dialog);
+    }
+
+    let clickArmed = false;
+    let armTimer = null;
 
     function finish(result) {
       if (settled) return;
       settled = true;
+      if (armTimer !== null) clearTimeout(armTimer);
       doc.removeEventListener?.("keydown", onKeyDown);
-      backdrop.remove();
+      doc.removeEventListener?.("click", onDocClick);
+      (host ?? dialog).remove();
       resolve(result);
     }
 
@@ -108,15 +167,33 @@ export function confirmModeChange(doc, { from, to, description } = {}) {
       }
     }
 
+    function onDocClick(ev) {
+      if (!clickArmed) return;
+      if (ev?.target && !isContainedIn(ev.target, dialog)) {
+        finish(false);
+      }
+    }
+
     cancelBtn.addEventListener("click", () => finish(false));
     confirmBtn.addEventListener("click", () => finish(true));
-    backdrop.addEventListener("click", (ev) => {
-      if (ev?.target === backdrop) finish(false);
-    });
-    backdrop.addEventListener("keydown", onKeyDown);
+    if (host) {
+      host.addEventListener("click", (ev) => {
+        if (ev?.target === host) finish(false);
+      });
+    } else {
+      armTimer = setTimeout(() => {
+        clickArmed = true;
+      }, 0);
+      doc.addEventListener?.("click", onDocClick);
+    }
+    dialog.addEventListener("keydown", onKeyDown);
     doc.addEventListener?.("keydown", onKeyDown);
 
-    doc.body.append(backdrop);
+    if (anchor) {
+      anchor.append(dialog);
+    } else {
+      doc.body.append(host);
+    }
     cancelBtn.focus?.();
   });
 }
@@ -151,6 +228,8 @@ export function buildModeControlModel(modeData, sopsList = []) {
       override: Boolean(m.override),
       sops: Array.isArray(m.sops) ? [...m.sops] : [],
       paneId: m.pane_id ? String(m.pane_id) : "",
+      host: m.host ? String(m.host) : "",
+      name: m.name ? String(m.name) : "",
     }));
 
   const sopActs5m = Number(modeData?.counts?.sop_acts_5m ?? 0) || 0;
@@ -358,10 +437,10 @@ export function createModeController(opts = {}) {
   };
 }
 
-/** Render the Apprentice / Operator / Supervisor control, SOP picker, per-minion overrides, and override strip. */
+/** Render the Apprentice / Operator / Supervisor control, SOP picker, per-minion overrides, and override strip (never mounts #estop). */
 export function renderModeControl(slot, ctx = {}) {
   const doc = slot.ownerDocument;
-  ensureCss(doc);
+  ensureModeCss(doc);
   slot.dataset.modeMounted = "1";
 
   const root = node(doc, "section", "card mode-control");
@@ -411,19 +490,11 @@ export function renderModeControl(slot, ctx = {}) {
   takeOverLink.href = "/canvas/";
   const switchOpBtn = node(doc, "button", "mode-switch-operator-btn", "Switch to Operator");
   switchOpBtn.type = "button";
-  const stripStopSlot = node(doc, "div", "mode-strip-stop");
-  stripActions.append(takeOverLink, switchOpBtn, stripStopSlot);
+  stripActions.append(takeOverLink, switchOpBtn);
   strip.append(stripText, stripActions);
 
   root.append(switchRow, descLine, sopPicker, perMinion, strip);
   slot.replaceChildren(root);
-
-  const stopMount = mountStop(stripStopSlot, {
-    fetch: ctx.fetch,
-    autoRefresh: ctx.autoRefresh ?? false,
-    bannerHost: ctx.bannerHost,
-    modalHost: ctx.modalHost,
-  });
 
   let latestState = {
     model: buildModeControlModel(ctx.initialData ?? { mission_id: ctx.missionId ?? "", mode: "operator" }),
@@ -525,20 +596,24 @@ export function renderModeControl(slot, ctx = {}) {
   async function requestModeChange(nextMode) {
     const targetMode = normalizeMode(nextMode);
     if (confirming || latestState.busy || targetMode === latestState.model.mode) return;
-    confirming = true;
-    let ok = false;
-    try {
-      ok = await confirmModeChange(doc, {
-        from: latestState.model.mode,
-        to: targetMode,
-        description: MODE_DESCRIPTIONS[targetMode],
-      });
-    } finally {
-      confirming = false;
-    }
-    if (!ok) {
-      render(latestState);
-      return;
+    if (isFewerChecks(latestState.model.mode, targetMode)) {
+      confirming = true;
+      let ok = false;
+      try {
+        ok = await confirmModeChange(doc, {
+          from: latestState.model.mode,
+          to: targetMode,
+          machine: ctx.machineName ?? latestState.model.minions,
+          missionName: ctx.missionName,
+          anchor: switchRow,
+        });
+      } finally {
+        confirming = false;
+      }
+      if (!ok) {
+        render(latestState);
+        return;
+      }
     }
     await ctrl.setMissionMode(targetMode);
   }
@@ -555,9 +630,11 @@ export function renderModeControl(slot, ctx = {}) {
     setMission: (id) => ctrl.setMission(id),
     destroy() {
       ctrl.destroy();
-      stopMount.destroy();
       slot.replaceChildren();
       delete slot.dataset.modeMounted;
+    },
+    close() {
+      this.destroy();
     },
   };
 }
@@ -565,7 +642,7 @@ export function renderModeControl(slot, ctx = {}) {
 /** Render the effective mode chip on the overlord or minion side panel header, refreshed on SSE mission_mode_set. */
 export function renderModeChip(el, ctx = {}) {
   const doc = el.ownerDocument;
-  ensureCss(doc);
+  ensureModeCss(doc);
 
   const apiBase = ctx.apiBase ?? API_BASE;
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
@@ -633,7 +710,7 @@ export function renderModeChip(el, ctx = {}) {
   };
 }
 
-// Auto-mount on /mission/ (#mode-slot) and track #mission-picker selection changes.
+// Auto-mount on /mission/ (#mode-slot) and track #mission-picker and kheira:mission-selected changes.
 if (typeof document !== "undefined" && typeof window !== "undefined") {
   const slot = document.getElementById("mode-slot");
   if (slot && !slot.dataset.modeMounted) {
@@ -644,7 +721,7 @@ if (typeof document !== "undefined" && typeof window !== "undefined") {
 
     const syncFromPicker = () => {
       const next = picker?.value || "";
-      if (next) mounted.setMission(next);
+      if (next && !next.startsWith("__")) mounted.setMission(next);
     };
     if (picker) {
       picker.addEventListener("change", syncFromPicker);
@@ -653,5 +730,9 @@ if (typeof document !== "undefined" && typeof window !== "undefined") {
         obs.observe(picker, { childList: true });
       }
     }
+    window.addEventListener("kheira:mission-selected", (ev) => {
+      const nextId = String(ev?.detail?.missionId ?? "").trim();
+      if (nextId) mounted.setMission(nextId);
+    });
   }
 }
