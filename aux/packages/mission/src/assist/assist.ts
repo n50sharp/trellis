@@ -40,7 +40,7 @@ export interface AssistMessage {
 }
 
 /** The turn runner: one prompt in, the agent's final text out. The agent has the pane toolset (profile overlord-assist). */
-export type AssistRunTurn = (prompt: string, opts: { session_id: string; profile: string }) => Promise<string>;
+export type AssistRunTurn = (prompt: string, opts: { session_id: string; profile: string; recall_text?: string }) => Promise<string>;
 
 /** R49/R55: one agent the owner can talk to in Agent Chat besides the helper: a machine's own agent, or the mission agent. */
 export interface TalkTarget {
@@ -866,6 +866,27 @@ function takeTurnTiming(sessionId: string): TurnTimingReport | undefined {
   return t;
 }
 
+/**
+ * R200 F3 (docs/ux/v112/r200-chat-speed.md section 3, F3): the owner's own words while a session's turn runs, so wire_turns.ts
+ * can send them as chat.send recall_text. A side channel like recordTurnTiming above: the turn runners between here and there
+ * (wire_ui_overlord.ts, the local machine's fleet route) pass only the prompt and the session on.
+ */
+const recallTexts = new Map<string, { words: string }>();
+
+export async function withRecallText<T>(sessionId: string, words: string, fn: () => Promise<T>): Promise<T> {
+  const held = { words };
+  recallTexts.set(sessionId, held);
+  try {
+    return await fn();
+  } finally {
+    if (recallTexts.get(sessionId) === held) recallTexts.delete(sessionId);
+  }
+}
+
+export function recallTextFor(sessionId: string): string | undefined {
+  return recallTexts.get(sessionId)?.words;
+}
+
 export function createAssist(deps: AssistDeps): Assist {
   const store = deps.store ?? (deps.stateDir ? fileStore(deps.stateDir) : null);
   const now = deps.now ?? (() => new Date());
@@ -1304,7 +1325,8 @@ export function createAssist(deps: AssistDeps): Assist {
               const onThatMachine = looking.find((l) => l.node === m.node);
               const sent = asksExplore && onThatMachine ? `${text}\n${canvasHint(onThatMachine.pane_id)}` : text;
               if (explored === null) run?.there(); // the machine's own node runs it: a stop is sent there
-              raw = explored !== null ? explored.trim() : (await deps.machineTurn(m.node, withWork ? `${workPreamble()}\n\nOwner: ${sent}` : sent, `chat:${sid}:${m.node}`)).trim();
+              const there = `chat:${sid}:${m.node}`;
+              raw = explored !== null ? explored.trim() : (await withRecallText(there, text, () => deps.machineTurn!(m.node, withWork ? `${workPreamble()}\n\nOwner: ${sent}` : sent, there))).trim();
             } finally {
               run?.end(raw);
             }
@@ -1338,7 +1360,7 @@ export function createAssist(deps: AssistDeps): Assist {
         }
         if (deps.work && STATUS_RE.test(text) && deps.work.status(input.mission_id)) return finish(deps.work.status(input.mission_id));
         for (let step = 0; step < 4; step++) {
-          const raw = await deps.runTurn!(prompt, opts);
+          const raw = await withRecallText(opts.session_id, text, () => deps.runTurn!(prompt, { ...opts, recall_text: text }));
           const parsed = parseMissionAgentReply(raw);
           say = parsed.say || say;
           if (parsed.work && deps.work && withWork) {
@@ -1568,7 +1590,7 @@ export function createAssist(deps: AssistDeps): Assist {
         modelCalled = true;
         timing.pre_model_ms = Math.max(0, Math.round(performance.now() - turnStart));
       }
-      const out = await timed("run_turn_ms", () => deps.runTurn!(p, opts));
+      const out = await timed("run_turn_ms", () => withRecallText(opts.session_id, text, () => deps.runTurn!(p, { ...opts, recall_text: text })));
       const tt = takeTurnTiming(opts.session_id);
       if (tt) agentTiming = tt;
       if (stopped()) throw new AssistError("E_CANCELLED", "stopped");

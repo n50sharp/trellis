@@ -14,7 +14,7 @@ import type { AgentsPort, TurnOutcome, TurnRequest as FleetTurnRequest } from ".
 import type { AgentControlTurns } from "../../mission/src/assist/control.ts";
 import { PLANNER_PROFILE, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import { actionWords, outcomeWords, type MissionAgentPort } from "../../mission/src/runner/index.ts";
-import { recordTurnTiming, shortCache, type TurnTimingReport } from "../../mission/src/assist/assist.ts";
+import { recallTextFor, recordTurnTiming, shortCache, type TurnTimingReport } from "../../mission/src/assist/assist.ts";
 import { STILL_ANSWERING_LINE } from "../../mission/src/assist/turn_queue.ts";
 
 /** The slice of the aux.v1 client the turn runner needs (a JsonRpcPeer in production, a fake in tests). */
@@ -100,6 +100,8 @@ export interface TurnOptions {
   mission?: { mission_id: string; task_id: string; pane_id?: string };
   /** R87: this turn's time limit in seconds (chat.send wall_s -> turn.run wall_s); none keeps the agent's own limit. */
   wall_s?: number;
+  /** R200 F3: the owner's own words, for memory recall (chat.send recall_text); else the words assist.ts holds for the session. */
+  recall_text?: string;
   /** Sees every event of this turn, in order, before the turn resolves. */
   onEvent?: (ev: TurnEvent) => void;
 }
@@ -221,6 +223,8 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
   return {
     async turn(agent, text, opts) {
       const sentAt = performance.now();
+      // R200 F3 (docs/ux/v112/r200-chat-speed.md section 3, F3): `text` wraps the owner's words in the chat's rules
+      const recall_text = opts?.recall_text ?? (opts?.session_id ? recallTextFor(opts.session_id) : undefined);
       const sent = await rpc.call<{ session_id: string; turn_id: string }>("chat.send", {
         agent,
         text,
@@ -228,6 +232,7 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
         ...(opts?.model ? { model: opts.model } : {}),
         ...(opts?.mission ? { mission: opts.mission } : {}),
         ...(opts?.wall_s !== undefined ? { wall_s: opts.wall_s } : {}),
+        ...(recall_text ? { recall_text } : {}),
       });
       return new Promise<TurnOutcome>((resolve, reject) => {
         const w: Waiter = { text: "", sentAt, resolve, reject, ...(opts?.onEvent ? { onEvent: opts.onEvent } : {}) };

@@ -80,7 +80,7 @@ import { REVIEW_TOOL_NAMES, ReviewScheduler, assistantText, runReview, type Revi
 import { resolveProfile, type ResolvedProfile } from "./profile.ts";
 import { redactSecrets } from "./redact.ts";
 import { isTrivialPrompt } from "./retrieval.ts";
-import { planRecall, recallParams } from "./recall_query.ts";
+import { planRecall, RECALL_LIMIT_MS, recallParams, recallTextOf } from "./recall_query.ts";
 import { DenialBreaker, DENIAL_BREAKER_TEXT, denialBreakerMessage, isDenial, resultCode } from "./denial.ts";
 import { buildProvenance, fenceFleetText, fenceToolContent, FLEET_TRIGGER, ProvenanceTable, UNTRUSTED_TOOLS, type ProvenanceEntry } from "./untrusted.ts";
 import {
@@ -1846,6 +1846,14 @@ export class AgentRuntime {
           promptText = `${kept.map((f) => `Follow-up from ${f.by}: ${f.text}`).join("\n")}\n\n${promptText}`;
         }
 
+        // R200 F3 (docs/ux/v112/r200-chat-speed.md section 3, F3): recall looks at the owner's own words (recall_text), not
+        // the rules a chat wraps around them, runs while user_msg is written, and is dropped after RECALL_LIMIT_MS.
+        // C6 (design 1 M3, 6.1): the recall plan is rules only (recall_query.ts): a follow-up also searches with the
+        // previous user text head, past episodes (capsules) are allowed and capped, a date in the prompt boosts that
+        // day. No model call in the turn for recall.
+        const recallText = recallTextOf(params);
+        const recalling = isTrivialPrompt(recallText) ? undefined : this.startRecall(recallText, session.lastUserText, turn.sessionId, timing);
+
         // Ledger first: user_msg before any bus event or model call
         const userReceipt = await this.appendLedgerReceipt(
           "user_msg",
@@ -1884,45 +1892,27 @@ export class AgentRuntime {
         }
 
         let retrieval: RecallHit[] | undefined;
-        // C6 (design 1 M3, 6.1): the recall plan is rules only (recall_query.ts): a follow-up also searches with the
-        // previous user text head, past episodes (capsules) are allowed and capped, a date in the prompt boosts that
-        // day. No model call in the turn for recall.
-        const prevUserText = session.lastUserText;
-        if (!isTrivialPrompt(params.text)) {
-          session.lastUserText = params.text;
-          const recallStart = performance.now();
-          try {
-            const plan = planRecall(params.text, prevUserText !== undefined ? { prevUserText } : {});
-            const r = await busCall<{ hits?: RecallHitWire[] }>(
-              this.bus,
-              "memory.recall",
-              recallParams(plan, {
-                k: this.resolved.context.retrieval.k,
-                max_tokens: this.resolved.context.retrieval.max_tokens,
-                session_id: turn.sessionId,
-              }),
-            );
-            const hits = r.hits ?? [];
-            if (hits.length > 0) {
-              turn.recallIds = hits.map((h) => h.ref);
-              retrieval = hits.map((h) => {
-                const hit: RecallHit = { id: h.ref, text: h.text, source: h.source === "capsule" ? "past episode" : "memory" };
-                if (typeof h.valid_from === "string" && h.valid_from !== "") hit.valid_from = h.valid_from;
-                if (typeof h.confidence === "number") hit.confidence = h.confidence;
-                if (typeof h.importance === "number") hit.importance = h.importance;
-                return hit;
-              });
-            }
-          } catch (err) {
+        if (recalling) {
+          session.lastUserText = recallText;
+          const r = await recalling;
+          if ("error" in r) {
             if (!session.retrievalGuardEmitted) {
               session.retrievalGuardEmitted = true;
+              const err = r.error;
               const detail = `memory.recall unavailable (${err instanceof Error ? err.message : String(err)}); proceeding without automatic retrieval`;
               const guardPayload = { kind: "unavailable", detail };
               const guardLedgerId = await this.appendLedger("guard_notice", guardPayload, turn.sessionId, turn.turnId);
               this.emitBusEvent(turn.sessionId, turn.turnId, "guard_notice", guardPayload, guardLedgerId);
             }
-          } finally {
-            timing.recallMs = Math.max(0, Math.round(performance.now() - recallStart));
+          } else if (r.hits.length > 0) {
+            turn.recallIds = r.hits.map((h) => h.ref);
+            retrieval = r.hits.map((h) => {
+              const hit: RecallHit = { id: h.ref, text: h.text, source: h.source === "capsule" ? "past episode" : "memory" };
+              if (typeof h.valid_from === "string" && h.valid_from !== "") hit.valid_from = h.valid_from;
+              if (typeof h.confidence === "number") hit.confidence = h.confidence;
+              if (typeof h.importance === "number") hit.importance = h.importance;
+              return hit;
+            });
           }
         }
 
@@ -2293,6 +2283,34 @@ export class AgentRuntime {
       timestamp: 0,
     } as Message;
     session.agent.state.messages = [sysMsg, ...session.ctxState.items.map((i) => i.message)];
+  }
+
+  /** R200 F3: one automatic memory.recall, at most RECALL_LIMIT_MS. Never rejects: the turn decides what a failure means. */
+  private async startRecall(
+    text: string,
+    prevUserText: string | undefined,
+    sessionId: string,
+    timing: TurnTiming,
+  ): Promise<{ hits: RecallHitWire[] } | { error: unknown }> {
+    const start = performance.now();
+    try {
+      const plan = planRecall(text, prevUserText !== undefined ? { prevUserText } : {});
+      const r = await busCall<{ hits?: RecallHitWire[] }>(
+        this.bus,
+        "memory.recall",
+        recallParams(plan, {
+          k: this.resolved.context.retrieval.k,
+          max_tokens: this.resolved.context.retrieval.max_tokens,
+          session_id: sessionId,
+        }),
+        RECALL_LIMIT_MS,
+      );
+      return { hits: r.hits ?? [] };
+    } catch (error) {
+      return { error };
+    } finally {
+      timing.recallMs = Math.max(0, Math.round(performance.now() - start));
+    }
   }
 
   private buildTurnTiming(t: TurnTiming, now = performance.now()): {

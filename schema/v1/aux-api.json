@@ -80,7 +80,8 @@
         "agent": "string",
         "session_id": "string?",
         "text": "string",
-        "model": "string?"
+        "model": "string?",
+        "recall_text": "string?"
       },
       "result": {
         "session_id": "string",
@@ -1132,7 +1133,8 @@
         "model": "string?",
         "skills": "[string]?",
         "trigger": "string?",
-        "wall_s": "int?"
+        "wall_s": "int?",
+        "recall_text": "string?"
       },
       "result": {
         "stop_reason": "end|tool_cap|turn_cap|token_cap|wall_cap|cancelled|error|clarify",

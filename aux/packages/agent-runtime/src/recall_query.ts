@@ -13,6 +13,15 @@
 //   <month>"); the date forms are parseNlDate's plus "5 Dec". Rules only, no model.
 // - Hermes plugins/memory/query_rewrite.py is NOT used: it is a model call, and the turn makes none for recall.
 
+/** R200 F3 (docs/ux/v112/r200-chat-speed.md section 3, F3): automatic recall may take this long; a slower one is skipped. */
+export const RECALL_LIMIT_MS = 800;
+
+/** R200 F3: what recall looks at: the owner's own words when the caller sent them (turn.run recall_text), else the whole text. */
+export function recallTextOf(params: { text: string; recall_text?: unknown }): string {
+  const own = typeof params.recall_text === "string" ? params.recall_text.trim() : "";
+  return own !== "" ? own : params.text;
+}
+
 /** A prompt shorter than this is treated as a follow-up of the previous turn. */
 export const FOLLOW_UP_MAX_CHARS = 60;
 /** How much of the previous user text goes into the expanded query. */

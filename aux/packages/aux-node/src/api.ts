@@ -106,11 +106,14 @@ export function chatTurnParams(a: {
   model?: string;
   mission?: { mission_id: string; task_id: string; pane_id?: string };
   wall_s?: number;
+  recall_text?: string;
 }): Record<string, unknown> {
   const params: Record<string, unknown> = { session_id: a.session_id, turn_id: a.turn_id, text: a.text };
   if (a.model !== undefined) params.model = a.model;
   if (a.mission) params.mission = a.mission;
   if (a.wall_s !== undefined) params.wall_s = a.wall_s;
+  // R200 F3 (docs/ux/v112/r200-chat-speed.md section 3, F3): the owner's own words, for the turn's memory recall
+  if (a.recall_text !== undefined) params.recall_text = a.recall_text;
   return params;
 }
 
@@ -331,6 +334,7 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
       validateAgentName(agent);
       const text = requireString(p, "text", true);
       const model = optionalString(p, "model");
+      const recall_text = optionalString(p, "recall_text");
       const session_id = optionalString(p, "session_id") ?? generateUuidV7();
       const turn_id = generateUuidV7();
       // R87: a mission task asks for a longer turn (about 10 minutes per step); plain chat sends none.
@@ -368,7 +372,7 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
       activeTurns.set(turn_id, activeTurn);
 
       ctx.afterResponse(() => {
-        const turnParams = chatTurnParams({ session_id, turn_id, text, ...(model !== undefined ? { model } : {}), ...(mission ? { mission } : {}), ...(wall_s !== undefined ? { wall_s } : {}) });
+        const turnParams = chatTurnParams({ session_id, turn_id, text, ...(model !== undefined ? { model } : {}), ...(mission ? { mission } : {}), ...(wall_s !== undefined ? { wall_s } : {}), ...(recall_text !== undefined ? { recall_text } : {}) });
         running.peer
           .call<Record<string, unknown>>("turn.run", turnParams, { timeoutMs: 0 })
           .then(
