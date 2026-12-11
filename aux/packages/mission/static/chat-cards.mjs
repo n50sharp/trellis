@@ -2,6 +2,9 @@
 // Specification: docs/ux/v112/r198-spec.md section 3, card 0 (a move out of the panel, no behaviour change).
 // Source: moved from ./assist-panel.mjs (R57, R80, R113k, R124, R148b, R181). The panel draws the log through ONE entry point:
 // createChatCards(deps).render(messages, { working, liveSteps }).
+// R198-A1 (card t_0111f6f1, r198-spec.md section 3 card A): the confirm card of destructive chat words (msg.confirm, from the server's
+// assist/chat_actions.ts). It names the target and its run count; only its red button acts (POST <base>/assist/action). It never
+// needs the chat model, like Approve / Deny.
 //
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 
@@ -56,6 +59,22 @@ export function approvalNote(a, nowMs) {
     if (Number.isFinite(ms)) return nowMs >= ms ? "This request ran out of time. Nothing was done." : `Runs out of time in ${leftWords(ms - nowMs)}.`;
   }
   return "";
+}
+
+/** R198-A1: a confirm card still waits for the click (pending, and its end time has not passed on this page's clock). */
+export function confirmIsOpen(c, nowMs) {
+  if (!c || c.state !== "pending") return false;
+  const ms = Date.parse(c.expires_at ?? "");
+  return !(Number.isFinite(ms) && nowMs >= ms);
+}
+
+/** R198-A1: "Changi · 3 runs": what the card acts on, in plain words (the id only in the tooltip). */
+export function confirmTargetLine(c) {
+  const name = String(c?.target?.name ?? "");
+  const runs = Number(c?.runs);
+  if (!Number.isFinite(runs) || c?.verb === "remove_machine") return name;
+  if (c?.verb === "restart_agents") return `${name} · ${runs === 0 ? "nothing running" : `${runs} running`}`;
+  return `${name} · ${runs === 1 ? "1 run" : `${runs} runs`}`;
 }
 
 /** The message text right after the owner's click (the next poll brings the server's own wording). */
@@ -272,6 +291,8 @@ export function createChatCards(deps) {
       }
     }
 
+    if (role === "agent" && msg.confirm && typeof msg.confirm === "object" && !msg.approval) confirmCard(msg, item);
+
     if (role === "agent" && msg.patch && typeof msg.patch === "object" && Object.keys(msg.patch).length > 0) {
       const alreadyApplied = isApplied(msg);
       const btn = node(doc, "button", "btn assist-apply", alreadyApplied ? "Applied" : "Apply suggestion");
@@ -306,6 +327,80 @@ export function createChatCards(deps) {
       item.append(bar);
     }
     return item;
+  }
+
+  /** R198-A1: the target line, then the red button and Keep while it waits, else the outcome line. */
+  function confirmCard(msg, item) {
+    const c = msg.confirm;
+    item.classList.add("assist-msg-confirm");
+    item.dataset.confirm = String(c.state ?? "");
+    const target = node(doc, "p", "assist-confirm-target", confirmTargetLine(c));
+    const ids = c.target?.id ?? (Array.isArray(c.target?.ids) ? c.target.ids.join(", ") : "");
+    if (ids) target.setAttribute("title", ids);
+    item.append(target);
+    if (!confirmIsOpen(c, nowMs())) {
+      const said = c.said || (c.state === "pending" ? "This question ran out of time. Nothing was done." : "");
+      if (said) item.append(node(doc, "p", "assist-approval-note assist-confirm-note", said));
+      return;
+    }
+    const busy = deciding.has(`act:${c.action_id}`);
+    const row = node(doc, "div", "assist-approval-actions assist-confirm-actions");
+    const label = c.confirm_label || "Confirm";
+    // ember.css .btn.danger: the red button; restore is not destructive, so it is the plain primary one
+    const go = node(doc, "button", `btn assist-confirm-go ${c.danger === false ? "btn-primary" : "danger"}`, label);
+    go.type = "button";
+    go.disabled = busy;
+    go.setAttribute("aria-label", `${label} ${c.target?.name ?? ""}`.trim());
+    // ember's .btn.danger is only an outline; the card's button is solid red on every page (the Stop button's own tokens:
+    // white --estop-text on --danger red, the pair ember.test.mjs checks), with no new CSS file
+    if (c.danger !== false && go.style) {
+      go.style.background = "var(--danger)";
+      go.style.borderColor = "var(--block)";
+      go.style.color = "var(--estop-text)";
+    }
+    go.addEventListener("click", (ev) => {
+      ev.preventDefault?.();
+      void decideAction(msg, "confirm");
+    });
+    const keep = node(doc, "button", "btn ghost assist-confirm-keep", c.keep_label || "Keep");
+    keep.type = "button";
+    keep.disabled = busy;
+    keep.addEventListener("click", (ev) => {
+      ev.preventDefault?.();
+      void decideAction(msg, "keep");
+    });
+    row.append(go, keep);
+    item.append(row);
+  }
+
+  /** R198-A1: the click on a confirm card. The only way a destructive-words card acts; the chat model is never asked. */
+  async function decideAction(msg, decision) {
+    const c = msg.confirm;
+    const key = `act:${c?.action_id}`;
+    if (!c?.action_id || !doFetch || deciding.has(key)) return;
+    deciding.add(key);
+    errorLine.textContent = "";
+    redraw();
+    try {
+      const res = await doFetch(`${base}/assist/action`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action_id: c.action_id, decision }),
+      });
+      const data = await res.json().catch(() => null);
+      if ((res.ok || res.status === 409) && data?.state) {
+        msg.confirm = { ...c, state: data.state, ...(data.said ? { said: data.said } : {}), decided_at: new Date().toISOString() };
+      } else if ((res.status === 404 || res.status === 405) && !data?.error?.message) {
+        errorLine.textContent = "This card works in the Overlord chat or the mission's chat, not on this page.";
+      } else {
+        errorLine.textContent = data?.error?.message ?? `HTTP ${res.status}`;
+      }
+    } catch (err) {
+      errorLine.textContent = err?.message ?? String(err);
+    }
+    deciding.delete(key);
+    redraw();
+    await pollApprovals();
   }
 
   /** Approve / Deny / Change / Cancel of an approval message: the core canvas route first, the node-local /assist/approval as fallback. */

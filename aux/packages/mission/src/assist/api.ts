@@ -1,10 +1,13 @@
 // Routes POST and GET /mission/api/assist (spec 015, tasks.md 'HTTP shapes'; T197).
 // Accepts (req, res, deps) and the card's (deps, req, res) order.
+// R198-A1 (card t_0111f6f1, r198-spec.md section 3 card A): destructive chat words (chat_actions.ts) are matched in POST /assist BEFORE
+// the model and answered with a confirm card; only POST /mission/api/assist/action (the card's red button) acts.
 import type http from "node:http";
 import { AssistError, type Assist, type AssistScreen, type CanvasPane } from "./assist.ts";
 import { type ChatApproval, type ChatApprovalMessage, type ChatApprovals, handleChatApprovalHttp } from "./approvals.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
 import { missionLinesOf, type MissionFeedLine, type MissionLineNames } from "./mission_lines.ts";
+import { chatKey, createChatActions, type ChatActions } from "./chat_actions.ts";
 
 export interface AssistApiDeps {
   assist: Assist;
@@ -29,7 +32,24 @@ export interface AssistApiDeps {
    * (missions.ts missionLineNames). Missing: the lines carry no name (the panel then names them by the mission).
    */
   missionLineNames?: (mission_id: string) => MissionLineNames | undefined;
+  /**
+   * R198-A1: the destructive words' confirm cards (chat_actions.ts). Missing: one store per chat engine (deps.assist), acting through the
+   * host the node set with setChatActionHost; with none, the words get a plain line and still never reach the model.
+   */
+  chatActions?: ChatActions;
   now?: () => number;
+}
+
+// The node builds these deps per request (wire_ui_overlord.ts), so the default store hangs off the long-lived assist engine.
+const defaultActions = new WeakMap<object, ChatActions>();
+function actionsOf(deps: AssistApiDeps): ChatActions {
+  if (deps.chatActions) return deps.chatActions;
+  let a = defaultActions.get(deps.assist);
+  if (!a) {
+    a = createChatActions(deps.now ? { now: deps.now } : {});
+    defaultActions.set(deps.assist, a);
+  }
+  return a;
 }
 
 /** R194: the "chat" of an approval asked for in the Overlord chat, which has no mission id. */
@@ -194,6 +214,25 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     }
     return true;
   }
+  // R198-A1: the red button (or Keep) of a destructive-words card. Never the model; a typed "yes" never comes here.
+  if (url.pathname === "/mission/api/assist/action" && req.method === "POST") {
+    try {
+      const by = deps.owner(req);
+      if (!by) throw new AssistError("E_UNAUTHENTICATED", "login required");
+      const b = await readBody(req);
+      const id = b.action_id;
+      const decision = b.decision;
+      if (typeof id !== "string" || !id) throw new AssistError("E_BAD_REQUEST", "action_id is required");
+      if (decision !== "confirm" && decision !== "keep") throw new AssistError("E_BAD_REQUEST", "decision must be confirm or keep");
+      const out = await actionsOf(deps).decide(id, decision, by.replace(/^human:/, ""));
+      if (!out) send(res, 404, { error: { code: "E_NOT_FOUND", message: "That question is not here any more. Nothing was done." } });
+      else send(res, out.closed ? 409 : 200, out);
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? "E_INTERNAL";
+      send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+    }
+    return true;
+  }
   // R123: /stop, /steer and /btw typed in Agent Chat. Their own request: never queued behind the running turn.
   if (url.pathname === "/mission/api/assist/command" && req.method === "POST") {
     try {
@@ -255,7 +294,11 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const messages = await deps.assist.history(screen, asked ?? mission?.id, sid);
       // Approvals the agent waits on are chat messages too (Approve / Deny); oldest first among the history.
       // R194 (v1.1.1 D14): a mission's approvals only in that mission's chat; the Overlord chat shows none of any mission's
-      const withApprovals0 = deps.approvals ? [...messages, ...approvalsForChat(deps, asked ?? mission?.id)].sort((x, y) => String(x.at).localeCompare(String(y.at))) : messages;
+      // R198-A1: the destructive-words lines of this chat (its own only, R194) sit among the history by time
+      const actionLines = actionsOf(deps).messages(chatKey(screen, asked ?? mission?.id));
+      const withApprovals0 = deps.approvals || actionLines.length
+        ? [...messages, ...(deps.approvals ? approvalsForChat(deps, asked ?? mission?.id) : []), ...(actionLines as typeof messages)].sort((x, y) => String(x.at).localeCompare(String(y.at)))
+        : messages;
       // R165: the mission's step lines (what it clicked, typed, ran, and what came of it) are part of this chat while the mission is shown
       const shownMission = screen === "operate" || screen === "browser" ? asked ?? mission?.id : undefined;
       let live = false;
@@ -283,6 +326,15 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const mission = (b.screen === "browser" || (typeof b.to === "string" && b.to)) && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       // R113k: the owner says "stop" in the chat: every open approval of this chat closes as stopped, run and Learn ones too
       if (deps.approvals && typeof b.text === "string" && STOP_WORD.test(b.text)) cancelForChat(deps, typedIn(b, mission));
+      // R198-A1: destructive words are answered here, before the model (so they work while it is down): a confirm card or one plain line
+      if (typeof b.text === "string") {
+        const acted = await actionsOf(deps).handle({ text: b.text, chat: chatKey(b.screen, typedIn(b, mission)), by: by.replace(/^human:/, "") });
+        if (acted) {
+          const r = acted.reply;
+          send(res, 200, { msg_id: r.msg_id, say: r.text, patch: null, ...(r.confirm ? { confirm: r.confirm } : {}), ...(b.screen === "browser" ? { mission: mission ?? (typeof b.mission_id === "string" ? { id: b.mission_id } : null) } : {}) });
+          return true;
+        }
+      }
       const out = await deps.assist.ask({
         screen: b.screen as AssistScreen,
         text: b.text as string,

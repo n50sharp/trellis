@@ -18,6 +18,8 @@ import { createAgentControl } from "./agent_control.ts";
 import type { FleetDelivery } from "./fleet.ts";
 import { createPaneOpMinion, type PaneOpPanes } from "./pane_route.ts";
 import { wireUiOverlord } from "./wire_ui_overlord.ts";
+import { createAssist, createChatApprovals, handleAssist } from "../../mission/src/assist/index.ts";
+import { createChatActions } from "../../mission/src/assist/chat_actions.ts";
 
 const MINION = "m1.example.test";
 const gate = () => ({ decision: "confirm" as const, rule: "operator_rule", mode: "operator" as const });
@@ -184,4 +186,63 @@ test("a notice from a node that did not run the pane op is not listed in the ove
     sub.cb({ from: "evil.example.test", envelope: { kind: "terminal.out", payload: { request_id: "pane_nope", approval_notice: { request_id: "req-x", state: "pending", pane_id: "p", step: 1, kind: "click", label: "", summary: "x", wait_ms: 1000, deadline: 0 } } } } as FleetDelivery);
     assert.equal((await t.history()).filter((m) => m.approval).length, 0);
   } finally { await t.close(); }
+});
+
+// R198-A1 (card t_0111f6f1, r198-model-down.png): with the chat model down, Approve / Deny still work (they come from the approvals
+// store, never the model), and so does the red button of a destructive-words card.
+async function modelDown() {
+  const decided: string[] = [];
+  const approvals = createChatApprovals({ runApprovals: null, decide: async (id, d) => void decided.push(`${id} ${d}`) });
+  const assist = createAssist({}); // no runTurn: the model is down
+  const acted: string[] = [];
+  const chatActions = createChatActions({
+    host: () => ({ missions: () => [{ id: "m-changi", name: "Changi", runs: 3, state: "done" }], archive: async (id, by) => void acted.push(`archive ${id} by ${by}`) }),
+  });
+  const server = http.createServer((req, res) => void handleAssist(req, res, { assist, owner: () => "human:alice", approvals, chatActions }).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  const H = { "content-type": "application/json", "Trellis-Login": "alice" };
+  const post = (p: string, body: unknown) => fetch(`${base}${p}`, { method: "POST", headers: H, body: JSON.stringify(body) });
+  const history = async () => ((await (await fetch(`${base}/assist?screen=operate`, { headers: H })).json()) as { messages: Array<{ text: string; approval?: { state: string; request_id: string }; confirm?: { action_id: string; state: string } }> }).messages;
+  const notice = (request_id: string) => approvals.notice({ request_id, state: "pending", pane_id: "p-1", step: 1, kind: "click", label: "Click Send", summary: "click Send", wait_ms: 120_000, deadline: Date.now() + 120_000 });
+  return { decided, acted, post, history, notice, close: () => server.close() };
+}
+
+test("R198-A1 model down: the chat says the model is down, yet Approve releases the waiting approval", async () => {
+  const s = await modelDown();
+  try {
+    assert.equal((await s.post("/assist", { screen: "operate", text: "click Send" })).status, 503, "the model is really down");
+    s.notice("req-a");
+    assert.equal((await s.history()).find((m) => m.approval)?.approval?.state, "pending");
+    const r = await s.post("/assist/approval", { request_id: "req-a", decision: "approve" });
+    assert.equal(r.status, 200);
+    assert.equal(((await r.json()) as { state: string }).state, "approved");
+    assert.deepEqual(s.decided, ["req-a approve"]);
+    assert.equal((await s.history()).find((m) => m.approval?.request_id === "req-a")?.approval?.state, "approved");
+  } finally { s.close(); }
+});
+
+test("R198-A1 model down: Deny refuses the waiting approval", async () => {
+  const s = await modelDown();
+  try {
+    s.notice("req-d");
+    const r = await s.post("/assist/approval", { request_id: "req-d", decision: "deny" });
+    assert.equal(r.status, 200);
+    assert.equal(((await r.json()) as { state: string }).state, "denied");
+    assert.deepEqual(s.decided, ["req-d deny"]);
+  } finally { s.close(); }
+});
+
+test("R198-A1 model down: 'archive changi' shows the card and its red button archives; a typed yes does not", async () => {
+  const s = await modelDown();
+  try {
+    const r = await s.post("/assist", { screen: "operate", text: "archive the Changi mission" });
+    assert.equal(r.status, 200);
+    const card = ((await r.json()) as { confirm: { action_id: string } }).confirm;
+    assert.equal((await s.post("/assist", { screen: "operate", text: "yes" })).status, 503);
+    assert.deepEqual(s.acted, []);
+    assert.equal((await s.post("/assist/action", { action_id: card.action_id, decision: "confirm" })).status, 200);
+    assert.deepEqual(s.acted, ["archive m-changi by alice"]);
+    assert.equal((await s.history()).find((m) => m.confirm)?.confirm?.state, "done");
+  } finally { s.close(); }
 });

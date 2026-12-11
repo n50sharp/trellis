@@ -105,3 +105,21 @@ test("minion side answers once per request and rejects an empty prompt", async (
   await m.handle({ request_id: "q2", command: "agent_turn", agent_turn: { prompt: " ", session_id: "s" } });
   assert.deepEqual(out.map((o) => o.agent_turn_result), [{ text: "ok" }, { error: { code: "E_BAD_REQUEST", message: "agent_turn needs prompt and session_id" } }]);
 });
+
+// R198-A1 (card t_0111f6f1): destructive words sent to a machine's own agent (the overlord's own minion n-local and every other
+// machine) are never passed to that agent's model; the owner is told where the confirm card is. Other words go through as before.
+test("R198-A1: destructive words never reach a machine's agent, on the self path or over the fleet", async () => {
+  const f = fleet({ effibit01: async (r) => `eff: ${r.prompt}` });
+  for (const node of ["ryzen", "effibit01"]) {
+    for (const words of ["delete all archived missions", "restart the agents on effibit01", "archive this mission", "remove machine effibit01", "delete the Changi mission"]) {
+      const said = await f.machineTurn(node, words, "s1");
+      assert.match(said, /Overlord chat or the mission's chat/, `${node}: ${words}`);
+      assert.doesNotMatch(said, /^(main|eff):/, `${node}: ${words}`);
+    }
+  }
+  assert.equal(f.ran.length, 0, "no turn ran on any minion");
+  // ordinary words (and a file to delete on that machine) still go to the agent
+  assert.equal(await f.machineTurn("ryzen", "delete notes.txt", "s1"), "main: delete notes.txt");
+  assert.equal(await f.machineTurn("effibit01", "yes", "s1"), "eff: yes");
+  assert.equal(f.ran.length, 1);
+});

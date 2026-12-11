@@ -126,3 +126,108 @@ test("POST and GET pass explicit session_id for New chat isolation", async () =>
     assert.equal(sids[1], n.session_id);
   } finally { srv.close(); }
 });
+
+// ---- R198-A1 (card t_0111f6f1): destructive chat words show a confirm card before the model; only the red button acts ----
+
+async function serveActions(host: import("./chat_actions.ts").ChatActionHost | null, runTurn?: Parameters<typeof createAssist>[0]["runTurn"]) {
+  const { createChatActions } = await import("./chat_actions.ts");
+  const assist = createAssist(runTurn ? { runTurn } : {}); // no runTurn: the chat model is down
+  const chatActions = createChatActions({ host: () => host });
+  const srv = http.createServer(async (req, res) => {
+    const ok = await handleAssist(req, res, { assist, owner: (r) => (r.headers["trellis-login"] ? "human:ana" : null), chatActions });
+    if (!ok) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  return { base, close: () => srv.close() };
+}
+
+function actionHost() {
+  const calls: string[] = [];
+  const host: import("./chat_actions.ts").ChatActionHost = {
+    missions: () => [{ id: "m-changi", name: "Changi", runs: 3, state: "done" }, { id: "m-port", name: "Port watch", runs: 1, state: "running" }],
+    delete: async (id, by) => void calls.push(`delete ${id} by ${by}`),
+    archive: async (id, by) => void calls.push(`archive ${id} by ${by}`),
+  };
+  return { host, calls };
+}
+
+type CardMsg = { role: string; text: string; confirm?: { action_id: string; state: string; runs: number; target: { name: string; id?: string } } };
+
+test("R198-A1: 'delete changi' with the model down shows the card (target, run count) and acts only on the red button click", async () => {
+  const { host, calls } = actionHost();
+  const s = await serveActions(host);
+  try {
+    const r = await fetch(`${s.base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "delete changi" }) });
+    assert.equal(r.status, 200, "answered in code: the model being down does not matter");
+    const j = (await r.json()) as { say: string; confirm: CardMsg["confirm"] };
+    assert.match(j.say, /Delete "Changi" and its 3 runs\?/);
+    assert.deepEqual([j.confirm!.target.id, j.confirm!.runs, j.confirm!.state], ["m-changi", 3, "pending"]);
+    assert.deepEqual(calls, []);
+
+    const hist = async (q = "screen=operate") => ((await (await fetch(`${s.base}/mission/api/assist?${q}`, { headers: H })).json()) as { messages: CardMsg[] }).messages;
+    const shown = await hist();
+    assert.deepEqual(shown.map((m) => [m.role, m.text.slice(0, 13)]), [["owner", "delete changi"], ["agent", 'Delete "Chang']]);
+    assert.equal(shown[1]!.confirm!.action_id, j.confirm!.action_id);
+
+    // typed "yes" is ordinary chat (here the model is down: 503), never the card's decision
+    const yes = await fetch(`${s.base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "yes" }) });
+    assert.equal(yes.status, 503);
+    assert.deepEqual(calls, []);
+
+    // the red button: POST /mission/api/assist/action
+    const act = (body: unknown, h: Record<string, string> = H) => fetch(`${s.base}/mission/api/assist/action`, { method: "POST", headers: h, body: JSON.stringify(body) });
+    assert.equal((await act({ action_id: j.confirm!.action_id, decision: "confirm" }, { "content-type": "application/json" })).status, 401);
+    assert.deepEqual(calls, []);
+    const ok = await act({ action_id: j.confirm!.action_id, decision: "confirm" });
+    assert.equal(ok.status, 200);
+    const done = (await ok.json()) as { state: string; said: string };
+    assert.equal(done.state, "done");
+    assert.match(done.said, /Deleted "Changi"/);
+    assert.deepEqual(calls, ["delete m-changi by ana"]);
+    // a second click is refused and never acts again
+    assert.equal((await act({ action_id: j.confirm!.action_id, decision: "confirm" })).status, 409);
+    assert.equal((await act({ action_id: "nope", decision: "confirm" })).status, 404);
+    assert.equal((await act({ action_id: j.confirm!.action_id, decision: "yes" })).status, 400);
+    assert.deepEqual(calls, ["delete m-changi by ana"]);
+    assert.equal((await hist())[1]!.confirm!.state, "done");
+  } finally { s.close(); }
+});
+
+test("R198-A1: the words never reach the model; other words still do", async () => {
+  const { host, calls } = actionHost();
+  const prompts: string[] = [];
+  const s = await serveActions(host, async (p) => (prompts.push(p), '{"say":"ok","patch":null}'));
+  try {
+    const post = (text: string, extra: Record<string, unknown> = {}) => fetch(`${s.base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text, ...extra }) });
+    assert.equal((await post("archive this mission", { mission_id: "m-changi" })).status, 200);
+    assert.equal((await post("delete the Port watch mission")).status, 200); // running: a plain line, still in code
+    assert.equal(prompts.length, 0, "no destructive sentence went to the model");
+    assert.equal((await post("delete notes.txt")).status, 200);
+    assert.equal(prompts.length, 1, "words about no mission go to the agent as before");
+    assert.deepEqual(calls, []);
+  } finally { s.close(); }
+});
+
+test("R198-A1 / R194: a card typed in a mission's chat shows only in that chat", async () => {
+  const { host } = actionHost();
+  const s = await serveActions(host);
+  try {
+    await fetch(`${s.base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "archive this mission", mission_id: "m-changi" }) });
+    const hist = async (q: string) => ((await (await fetch(`${s.base}/mission/api/assist?${q}`, { headers: H })).json()) as { messages: CardMsg[] }).messages;
+    assert.equal((await hist("screen=operate&mission_id=m-changi")).filter((m) => m.confirm).length, 1);
+    assert.equal((await hist("screen=operate")).filter((m) => m.confirm).length, 0);
+    assert.equal((await hist("screen=operate&mission_id=m-port")).filter((m) => m.confirm).length, 0);
+  } finally { s.close(); }
+});
+
+test("R198-A1: with no host wired, sure destructive words get one plain line and never reach the model", async () => {
+  const prompts: string[] = [];
+  const s = await serveActions(null, async (p) => (prompts.push(p), '{"say":"ok","patch":null}'));
+  try {
+    const r = await fetch(`${s.base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "delete all archived missions" }) });
+    assert.equal(r.status, 200);
+    assert.match(((await r.json()) as { say: string }).say, /cannot do that from the chat here yet/);
+    assert.equal(prompts.length, 0);
+  } finally { s.close(); }
+});
