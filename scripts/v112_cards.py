@@ -727,6 +727,51 @@ dict(key="r202", who="t3-claude", pts=3, wave=6, after=["c1", "s5"],
       "overlord wiring: plan card of m1 waits, 'approved' in m1's chat -> approved once, no agent turn; one minion-page case",
  out="a1's destructive confirm cards (click-only), D17 and plan 'Change' (buttons), any panel change."),
 
+ # ---- R203 Mission Run 3 findings (causes proven, harness cafc6f1)
+dict(key="r203b", who="t3-agy", pts=1, wave=6, after=["c1"],
+ title="v1.1.2 R203-B: the overlord sends the mission name in every task, so the minion stops saying 'Unnamed mission'",
+ owns=["aux/packages/mission/src/plan/fanout.ts", "aux/packages/mission/src/plan/work.ts", "aux/packages/mission/src/plan/resume.ts",
+       "aux/packages/mission/src/plan/mission_name_r203b.test.ts", AN + "r196_minion_missions.test.ts", LEARN],
+ accept=ACC("aux-node", "mission"),
+ steps=["Why: R203-B: effibit01 listed Mission Run 3 as 'Unnamed mission'. Proven: D20 reads body.mission_name (task_context.ts l.317) "
+        "but fanout.ts l.201/210/223 and work.ts workTaskBody never write it; D20's test writes it by hand. " + TR("trail ask 'mission_name workTaskBody fanout create'"),
+        "Add mission_name: missionPlainName(mission) (work.ts l.41) to every task body fanout.ts, work.ts (workTaskBody + clean-up) and "
+        "resume.ts create; omit it when the plain name is only the mission id.",
+        "r196_minion_missions.test.ts: one case builds the task through the real fanout body (no hand-written mission_name) and the minion "
+        "Talk to lists 'Mission Run 3'.", TESTS1ST],
+ test="mission_name_r203b.test.ts: fanout (1 step, many steps, clean-up) and takeWork bodies carry mission_name; r196 wiring case green",
+ out="minion-side code (D20 already reads it), renaming missions."),
+
+dict(key="r203c", who="t3-claude", pts=3, wave=7, after=["r202"],
+ title="v1.1.2 R203-C: one mission, one chat history on every page (Mission, Operate, side panel)",
+ owns=[AS + "api.ts", AS + "one_chat_per_mission_r203c.test.ts", AS + "api.test.ts", AS + "r194_no_cross_talk.test.ts", LEARN],
+ accept=ACC("mission"),
+ steps=["Why: R203-C: the owner's lines of Mission Run 3 sit in assist-operate-<id> while the Mission page reads assist-mission-<id> "
+        "(assist.ts sessionId l.774, 25 Nov); a GET with no screen reads assist-null-<id>. " + TR("trail ask 'sessionId history assist-'"),
+        "api.ts GET with a mission_id and no explicit session_id: merge deps.assist.history of 'mission', 'operate' and 'browser' for that "
+        "mission by time, de-duplicated by msg_id (read only; writes and assist.json keys unchanged, no migration; assist.ts not touched: "
+        "s-chain owns it). Without mission_id: as today.",
+        "GET with no or unknown screen -> 400 E_BAD_REQUEST 'screen is required' (never the empty assist-null key).", TESTS1ST],
+ test="one_chat_per_mission_r203c.test.ts: owner line typed on Operate shows on the Mission page GET and the side panel GET of that mission, "
+      "never in another mission's; GET without screen -> 400",
+ out="merging stored keys on disk, the Overlord chat (no mission), assist.ts."),
+
+dict(key="r203d", who="t3-agy", pts=2, wave=8, after=["r202", "s8"],
+ title="v1.1.2 R203-D: a step ask cancelled because the mission ended says why, and the overlord logs what ended each run",
+ owns=[AN + "missions.ts", "aux/packages/mission/src/runner/run.ts", "aux/packages/fleet/src/queue/projection.ts",
+       AN + "cancel_reason_r203d.test.ts", LEARN],
+ accept=ACC("aux-node", "mission", "fleet"),
+ steps=["Why: R203-D: run:4 / run:5 on effibit01 closed 'cancelled' with no reason and the overlord logged only 'run ... is not open'; "
+        "what ended Mission Run 3 twice cannot be proven from the logs. " + TR("trail ask 'cancelAll taskCanceller task.cancel reason'"),
+        "missions.ts taskCanceller: log info {msg:'mission run ended', mission_id, run, reason, by} once per cancelAll; the task.cancel "
+        "payload already carries reason.",
+        "run.ts: runApprovals.cancelTask(task_id, reason) stores the reason; the minion card and chat line read 'Cancelled: <reason>'.",
+        "projection.ts l.288: a late report for a run that ended BLOCK_CANCELLED is logged at debug 'late report of a cancelled run', not "
+        "warn (other 'not open' cases stay warn).", TESTS1ST],
+ test="cancel_reason_r203d.test.ts: stop a running mission with a pending minion step ask -> one info log with reason and by; the ask "
+      "closes cancelled with that reason; a late task.progress for that run logs at debug",
+ out="changing when a mission may be re-planned (planRun rule stays), r203a's mirror."),
+
 ]
 
 UI_KEYS = {"r0", "a1", "a2", "b1", "b2", "c1", "c2", "d", "d17", "e", "f", "g", "p1", "s5b", "mui"}
@@ -791,7 +836,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 8), k
+        assert c["wave"] in range(1, 9), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
