@@ -938,6 +938,13 @@ export function mountTerminal(container, opts = {}) {
 
   return {
     refresh,
+    setNode(nodeId) {
+      if (typeof nodeId !== "string" || !nodeId) return;
+      selectedNode = nodeId;
+      if (machines.some((m) => m.node_id === nodeId)) {
+        machineSelect.value = nodeId;
+      }
+    },
     setStopped(next) {
       stopped = Boolean(next);
       applyStoppedUI();

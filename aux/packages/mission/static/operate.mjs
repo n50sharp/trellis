@@ -29,7 +29,16 @@ import { renderFindings, renderFindingsList } from "./tabs-findings.mjs";
 import { filterPanelPanes } from "./tabs-live.mjs";
 import { paneLabel } from "./pane-label.mjs";
 import { createTabRegistry } from "./tabs.mjs";
-import { isAgentHere, isAgentOpenedPane, sameAppPane } from "./canvas-slots.mjs";
+import {
+  isAgentHere,
+  isAgentOpenedPane,
+  sameAppPane,
+  SOURCE_TASKS,
+  SOURCE_PLAN,
+  parseCanvasSourceKey,
+  buildCanvasSourceGroups,
+  formatCanvasNowLine,
+} from "./canvas-slots.mjs";
 
 const API_BASE = "/mission/api";
 const MISSION_STORAGE_KEY = "trellis.operate.mission";
@@ -417,7 +426,7 @@ export function mountAssistMaximize(doc, panel, shell) {
   if (!panel) return null;
   const btn = doc.createElement("button");
   btn.type = "button";
-  btn.className = "card-size-btn card-size-maximize assist-maximize-btn";
+  btn.className = "assist-maximize-btn";
   btn.dataset.cardId = "assist";
   btn.dataset.cardAction = "maximize";
   let on = false;
@@ -579,11 +588,18 @@ export function mountOperate(rootOrDoc, opts = {}) {
     restartConfirmBtn: getById("restart-confirm-btn"),
     stopSlot: getById("stop-slot"),
     feedback: getById("operate-feedback"),
+    sourceSelect: getById("canvas-source-select"),
+    sourceBtn: getById("canvas-source-btn"),
+    sourceLabel: getById("canvas-source-label"),
+    sourceList: getById("canvas-source-list"),
     panePickerMain: getById("pane-picker-main"),
     frameMain: getById("canvas-frame-main"),
     emptyMain: getById("canvas-empty-main"),
     // R198-B1: the no-mission state in the canvas (r198-no-mission.png)
     noMissionMain: getById("canvas-no-mission-main"),
+    tasksMain: getById("canvas-tasks-main"),
+    planMain: getById("canvas-plan-main"),
+    nowMain: getById("canvas-now-main"),
     shotMain: getById("canvas-shot-main"),
     shotNoteMain: getById("canvas-shot-note-main"),
     // R180: the notice inside each canvas when the tab on screen comes through an add-on older than Kheira
@@ -612,8 +628,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
     // R51: panes open on each online minion (last known rows are kept while a minion is offline) and which minions are offline
     minionPanes: [],
     minionNodes: {},
+    machines: [],
     // R180: every machine's name (picker entries), the pane the mission's agent acts in, Kheira's add-on version
     machineNames: {},
+    sourceListOpen: false,
     agentPaneKey: "",
     ownerPick: false,
     extCurrent: "",
@@ -656,6 +674,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
   // R138c: with "No mission" the shared canvas state lives under the no-mission id (_none), like Open app; every screen on No mission shares it
   const canvasStateUrl = () => `${apiBase}/missions/${encodeURIComponent(state.selectedId || NO_MISSION_APP_ID)}/canvas-state`;
   const shownKey = { main: "" };
+  let pendingTerminalNode = "";
+  const sourceItemByKey = new Map();
   let agentMissionId = "";
   let seededAgentPanes = false;
   const seenAgentKeys = new Set();
@@ -734,11 +754,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
   // R138c: a minion's panes (the owner's attached tabs, apps opened there) do not depend on a mission: listed with No mission too
   async function applyMachinesForMinionPanes(machines) {
     if (state.sampleMode || !doFetch) return false;
-    const before = JSON.stringify([state.minionPanes, state.minionNodes, state.machineNames]);
+    const before = JSON.stringify([state.machines, state.minionPanes, state.minionNodes, state.machineNames]);
+    const list = Array.isArray(machines) ? machines.filter((m) => m?.node_id) : [];
     const nodes = {};
     const rows = [];
     const names = {};
-    for (const m of Array.isArray(machines) ? machines : []) {
+    for (const m of list) {
       // R180: every picker entry names its machine, the main machine's own panes too
       if (m?.node_id) names[m.node_id] = m.name || m.host || m.node_id;
       if (!m?.node_id || m.role === "overlord" || m.overlord) continue;
@@ -755,10 +776,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
         rows.push(...old);
       }
     }
+    state.machines = list;
     state.minionNodes = nodes;
     state.minionPanes = rows;
     state.machineNames = names;
-    return JSON.stringify([state.minionPanes, state.minionNodes, state.machineNames]) !== before;
+    return JSON.stringify([state.machines, state.minionPanes, state.minionNodes, state.machineNames]) !== before;
   }
   /** Reads which minions are online and the panes open on each; true when the list changed. Slow (every ~8 s), not every poll. */
   async function loadMinionPanes(force = false) {
@@ -1356,12 +1378,202 @@ export function mountOperate(rootOrDoc, opts = {}) {
     return out;
   }
 
+  const PLAN_COLUMNS = [
+    ["needs_you", "Needs you"],
+    ["in_progress", "In progress"],
+    ["assigned", "Assigned"],
+    ["todo", "To do"],
+    ["blocked", "Blocked"],
+    ["done", "Done"],
+  ];
+
+  function boardTasksWithColumn(board) {
+    const cols = board?.columns && typeof board.columns === "object" ? board.columns : {};
+    const rows = [];
+    for (const [colKey, colLabel] of PLAN_COLUMNS) {
+      const list = Array.isArray(cols[colKey]) ? cols[colKey] : [];
+      for (const task of list) rows.push({ colKey, colLabel, task });
+    }
+    return rows;
+  }
+
+  function friendlyMachineName(nodeId) {
+    if (!nodeId || typeof nodeId !== "string") return "";
+    return state.machineNames[nodeId] || state.minionNodes[nodeId]?.name || "";
+  }
+
+  function renderCanvasTasks(container, board) {
+    if (!container) return;
+    const rows = boardTasksWithColumn(board);
+    if (rows.length === 0) {
+      const p = doc.createElement("p");
+      p.className = "canvas-view-empty";
+      p.textContent = state.selectedId ? "No assigned tasks for this mission yet." : "Pick a mission to see its tasks.";
+      container.replaceChildren(p);
+      return;
+    }
+    const list = doc.createElement("ul");
+    list.className = "canvas-tasks-list";
+    for (const { colKey, colLabel, task } of rows) {
+      const li = doc.createElement("li");
+      li.className = "canvas-task-item";
+      const head = doc.createElement("div");
+      head.className = "canvas-task-head";
+      const title = doc.createElement("span");
+      title.className = "canvas-task-title";
+      title.textContent = task?.title || "Task";
+      const badge = doc.createElement("span");
+      badge.className = `status-pill state-${colKey}`;
+      badge.textContent = colLabel;
+      head.append(title, badge);
+      li.append(head);
+      const who = friendlyMachineName(task?.minion);
+      const steps = Array.isArray(task?.steps) ? task.steps : [];
+      const metaParts = [];
+      if (who) metaParts.push(who);
+      if (steps.length > 0) metaParts.push(`${steps.length} step${steps.length === 1 ? "" : "s"}`);
+      if (metaParts.length > 0) {
+        const meta = doc.createElement("p");
+        meta.className = "canvas-task-meta";
+        meta.textContent = metaParts.join(" · ");
+        li.append(meta);
+      }
+      list.append(li);
+    }
+    container.replaceChildren(list);
+  }
+
+  function renderCanvasPlan(container, board) {
+    if (!container) return;
+    const cols = board?.columns && typeof board.columns === "object" ? board.columns : {};
+    const sections = [];
+    for (const [colKey, colLabel] of PLAN_COLUMNS) {
+      const items = Array.isArray(cols[colKey]) ? cols[colKey] : [];
+      if (items.length === 0) continue;
+      const sec = doc.createElement("section");
+      sec.className = "canvas-plan-col";
+      const h = doc.createElement("h3");
+      h.className = "canvas-plan-col-title";
+      h.textContent = `${colLabel} (${items.length})`;
+      sec.append(h);
+      const ul = doc.createElement("ul");
+      ul.className = "canvas-plan-list";
+      for (const task of items) {
+        const li = doc.createElement("li");
+        li.className = "canvas-plan-item";
+        const title = doc.createElement("div");
+        title.className = "canvas-plan-item-title";
+        const who = friendlyMachineName(task?.minion);
+        title.textContent = who ? `${task?.title || "Task"} — ${who}` : (task?.title || "Task");
+        li.append(title);
+        const steps = Array.isArray(task?.steps) ? task.steps : [];
+        if (steps.length > 0) {
+          const ol = doc.createElement("ol");
+          ol.className = "canvas-plan-steps";
+          steps.forEach((step, idx) => {
+            const stepLi = doc.createElement("li");
+            stepLi.className = "canvas-plan-step";
+            stepLi.textContent = step?.line || (step?.instruction ? `Step ${step.step_no ?? idx + 1}: ${step.instruction}` : `Step ${idx + 1}`);
+            ol.append(stepLi);
+          });
+          li.append(ol);
+        }
+        ul.append(li);
+      }
+      sec.append(ul);
+      sections.push(sec);
+    }
+    if (sections.length === 0) {
+      const p = doc.createElement("p");
+      p.className = "canvas-view-empty";
+      p.textContent = state.selectedId ? "No plan steps for this mission yet." : "Pick a mission to see its plan.";
+      container.replaceChildren(p);
+      return;
+    }
+    container.replaceChildren(...sections);
+  }
+
+  function renderNowFeed() {
+    if (!el.nowMain) return;
+    const isStopped = Boolean(stopHandle?.controller?.state?.()?.stopped) || Boolean(doc.body?.classList?.contains?.("fleet-stopped"));
+    el.nowMain.textContent = formatCanvasNowLine({
+      stopped: isStopped,
+      board: state.board,
+      machines: state.machines,
+    });
+  }
+
+  function setSourceListOpen(open, { focus = false } = {}) {
+    state.sourceListOpen = Boolean(open);
+    if (el.sourceList) el.sourceList.hidden = !state.sourceListOpen;
+    if (el.sourceBtn) {
+      el.sourceBtn.setAttribute("aria-expanded", String(state.sourceListOpen));
+      el.sourceBtn.classList?.toggle?.("is-open", state.sourceListOpen);
+      if (!state.sourceListOpen && focus) el.sourceBtn.focus?.();
+    }
+    if (state.sourceListOpen) {
+      const selected = el.sourceList?.querySelector?.('[aria-selected="true"]');
+      (selected || el.sourceList)?.focus?.();
+    }
+  }
+
+  function syncSourcePickerSelection(key) {
+    if (el.sourceLabel) {
+      const info = sourceItemByKey.get(key);
+      el.sourceLabel.textContent = info?.displayLabel || "No pane";
+      if (el.sourceBtn) el.sourceBtn.title = info?.displayLabel || "No pane";
+    }
+    if (el.sourceList) {
+      for (const opt of el.sourceList.querySelectorAll?.('[role="option"]') ?? []) {
+        const optKey = opt.dataset?.key ?? opt.getAttribute?.("data-key") ?? "";
+        opt.setAttribute("aria-selected", optKey === key ? "true" : "false");
+      }
+    }
+  }
+
   async function applyCanvasChoice(slot, picker, frame, emptyEl, key, keep = false) {
     if (picker) picker.value = key;
+    syncSourcePickerSelection(key);
     syncNoMission(key);
+    const parsed = parseCanvasSourceKey(key);
     // R180: a tab whose add-on is older than Kheira says so inside the canvas (its picture may stop moving)
-    renderExtOlderNotice(el.extNoteMain, key ? findPaneByKey(key) : null, state.extCurrent);
-    openAppHandles[slot]?.setClosable(Boolean(key));
+    renderExtOlderNotice(el.extNoteMain, parsed.kind === "pane" ? findPaneByKey(key) : null, state.extCurrent);
+    openAppHandles[slot]?.setClosable(parsed.kind === "pane");
+
+    if (parsed.kind === "terminal" || parsed.kind === "tasks" || parsed.kind === "plan") {
+      ++probeSeq[slot];
+      shotViews[slot]?.stop();
+      if (frame) {
+        frame.hidden = true;
+        frame.removeAttribute?.("src");
+        if ("src" in frame) frame.src = "";
+      }
+      if (el.shotMain) el.shotMain.hidden = true;
+      if (el.shotNoteMain) el.shotNoteMain.hidden = true;
+      if (emptyEl) emptyEl.hidden = true;
+      if (el.agentNoteMain) el.agentNoteMain.hidden = true;
+      if (el.terminalSlot) el.terminalSlot.hidden = parsed.kind !== "terminal";
+      if (el.tasksMain) {
+        el.tasksMain.hidden = parsed.kind !== "tasks";
+        if (parsed.kind === "tasks") renderCanvasTasks(el.tasksMain, state.board);
+      }
+      if (el.planMain) {
+        el.planMain.hidden = parsed.kind !== "plan";
+        if (parsed.kind === "plan") renderCanvasPlan(el.planMain, state.board);
+      }
+      shownKey[slot] = key;
+      if (parsed.kind === "terminal") {
+        pendingTerminalNode = parsed.nodeId || "";
+        if (pendingTerminalNode) terminalHandle?.setNode?.(pendingTerminalNode);
+        if (!keep) void terminalHandle?.refresh?.();
+      }
+      return;
+    }
+
+    if (el.terminalSlot) el.terminalSlot.hidden = true;
+    if (el.tasksMain) el.tasksMain.hidden = true;
+    if (el.planMain) el.planMain.hidden = true;
+
     if (!frame || !emptyEl) return;
     // a poll that changed nothing for this slot must not reload its app
     if (keep && key && shownKey[slot] === key) return;
@@ -1560,9 +1772,100 @@ export function mountOperate(rootOrDoc, opts = {}) {
       }
     };
 
-    populate(el.panePickerMain);
-
     const allKnownPanes = [...livePanes, ...[...minionGroups.values()].flat()];
+    const allSourcePanes = [...allKnownPanes];
+    const sourcePaneSeen = new Set(allSourcePanes.map(paneOptionKey));
+    for (const pane of [...state.panes, ...state.ownerPanes, ...state.agentPanes, ...state.minionPanes]) {
+      const k = paneOptionKey(pane);
+      if (k && !sourcePaneSeen.has(k)) {
+        sourcePaneSeen.add(k);
+        allSourcePanes.push(pane);
+      }
+    }
+
+    let sourceGroups = [];
+    if (el.sourceList) {
+      const taskRows = boardTasksWithColumn(state.board);
+      const planStepsCount = taskRows.reduce((n, r) => n + (Array.isArray(r.task?.steps) ? r.task.steps.length : 0), 0);
+      const planBadge = planStepsCount > 0 ? `${planStepsCount} step${planStepsCount === 1 ? "" : "s"}` : "";
+      sourceGroups = buildCanvasSourceGroups({
+        machines: state.machines,
+        panes: allSourcePanes,
+        labelForPane: (p) => entryText(p),
+        taskCount: taskRows.length,
+        planBadge,
+        includePlan: true,
+      });
+
+      sourceItemByKey.clear();
+      const groupNodes = [];
+      for (const group of sourceGroups) {
+        const groupEl = doc.createElement("div");
+        groupEl.className = "canvas-source-group";
+        groupEl.setAttribute("role", "group");
+        groupEl.setAttribute("aria-label", group.label);
+
+        const headEl = doc.createElement("div");
+        headEl.className = "canvas-source-group-label";
+        headEl.setAttribute("role", "presentation");
+        headEl.textContent = group.label;
+        groupEl.append(headEl);
+
+        for (const item of group.items) {
+          sourceItemByKey.set(item.key, {
+            ...item,
+            groupLabel: group.label,
+            displayLabel: item.kind === "terminal" ? `${group.label} · ${item.label}` : item.label,
+          });
+          const btn = doc.createElement("button");
+          btn.type = "button";
+          btn.className = "canvas-source-item";
+          btn.setAttribute("role", "option");
+          btn.setAttribute("data-key", item.key);
+          if (btn.dataset) btn.dataset.key = item.key;
+          btn.setAttribute("aria-selected", "false");
+
+          const lbl = doc.createElement("span");
+          lbl.className = "canvas-source-item-label";
+          lbl.textContent = item.label;
+          btn.append(lbl);
+
+          if (item.badge) {
+            const badgeEl = doc.createElement("span");
+            badgeEl.className = "canvas-source-badge";
+            badgeEl.textContent = item.badge;
+            btn.append(badgeEl);
+          }
+
+          btn.addEventListener("click", () => {
+            setSourceListOpen(false);
+            commitSourceChoice("main", item.key, el.panePickerMain, el.frameMain, el.emptyMain);
+          });
+          groupEl.append(btn);
+        }
+        groupNodes.push(groupEl);
+      }
+      el.sourceList.replaceChildren(...groupNodes);
+
+      if (el.panePickerMain) {
+        el.panePickerMain.textContent = "";
+        const noneOpt = doc.createElement("option");
+        noneOpt.value = "";
+        noneOpt.textContent = "No pane";
+        el.panePickerMain.appendChild(noneOpt);
+        for (const group of sourceGroups) {
+          for (const item of group.items) {
+            const opt = doc.createElement("option");
+            opt.value = item.key;
+            opt.textContent = item.kind === "terminal" ? `${group.label} · ${item.label}` : item.label;
+            el.panePickerMain.appendChild(opt);
+          }
+        }
+      }
+    } else {
+      populate(el.panePickerMain);
+    }
+
     renderStalePanes(allKnownPanes, labelOpts);
 
     if (agentMissionId !== state.selectedId) {
@@ -1582,6 +1885,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const keys = livePanes.map(paneOptionKey);
     const minionKeys = [...minionGroups.values()].flat().map(paneOptionKey);
     const hasPaneKey = (k) => Boolean(k) && (keys.includes(k) || minionKeys.includes(k));
+    const hasSourceKey = (k) => hasPaneKey(k) || (Boolean(el.sourceList) && sourceItemByKey.has(k));
     if (autoAgentKey.main && !hasPaneKey(autoAgentKey.main)) autoAgentKey.main = "";
 
     // R44: the slots come from the main machine; the browser's own memory is only the fallback when it cannot be read
@@ -1589,7 +1893,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const savedMain = state.canvasServer ? fromServer("main") : readStorage(storage, paneStorageKey(state.selectedId, "main"));
     // R180: the main machine moved the canvas to a pane of another machine the page has not listed yet: read that machine's panes now
     // (not on the next slow list poll), so the canvas shows the agent's pane at once
-    if (savedMain && savedMain !== "__none__" && !hasPaneKey(savedMain) && !askedPaneLists.has(savedMain)) {
+    if (savedMain && savedMain !== "__none__" && !hasSourceKey(savedMain) && !askedPaneLists.has(savedMain)) {
       askedPaneLists.add(savedMain);
       void loadMinionPanes(true).then((changed) => (changed ? renderPanePickers({ keep: true }) : undefined)).catch(() => {});
     }
@@ -1608,7 +1912,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     // R180 part A: while the owner's pick holds, nothing switches the canvas by itself (not a new step, not the agent moving)
     if (state.canvasServer && state.ownerPick) autoAgentKey.main = "";
     let mainKey = autoAgentKey.main ||
-      (savedMain === "__none__" ? "" : savedMain ? (hasPaneKey(savedMain) ? savedMain : "") : defaultMain);
+      (savedMain === "__none__" ? "" : savedMain ? (hasSourceKey(savedMain) ? savedMain : "") : defaultMain);
 
     // D78: any pane an agent opens (source mission_task or agent) is put on the canvas when it is empty or shows the same app;
     // otherwise it is listed in the picker (R180 item 6: no second canvas to spill into; the server moves the canvas to the pane the agent acts in).
@@ -1640,6 +1944,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const agentPane = state.agentPaneKey ? allKnownPanes.find((p) => isAgentHere(p, state.agentPaneKey)) ?? null : null;
     renderAgentNote(el.agentNoteMain, agentPane && !isAgentHere(findPaneByKey(mainKey), state.agentPaneKey) ? entryText(agentPane) : "");
 
+    renderNowFeed();
     await applyCanvasChoice("main", el.panePickerMain, el.frameMain, el.emptyMain, mainKey, keep);
   }
 
@@ -2011,6 +2316,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
           fetch: slotFetch,
           EventSource: slotES,
         });
+        if (pendingTerminalNode) terminalHandle?.setNode?.(pendingTerminalNode);
       } else {
         renderPlaceholder(doc, el.terminalSlot, "Terminal ready in T209");
       }
@@ -2132,6 +2438,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
     await mountDynamicSlots({ keepChat });
     mountStaticControls();
+    if (!state.sampleMode && stopHandle?.controller?.refresh) {
+      await stopHandle.controller.refresh().catch(() => {});
+    }
+    renderNowFeed();
     mountDrawerTabs();
   }
 
@@ -2334,26 +2644,39 @@ export function mountOperate(rootOrDoc, opts = {}) {
     });
   }
 
+  function commitSourceChoice(slot, val, picker, frame, emptyEl) {
+    if (picker) picker.value = val;
+    autoAgentKey[slot] = "";
+    if (state.canvasServer) {
+      state.serverSlots = { ...state.serverSlots, [slot]: val };
+      // R180 part A: the owner's pick holds; picking the agent's own pane (or No pane) follows the agent again
+      state.ownerPick = Boolean(val) && val !== state.agentPaneKey;
+      if (val && val === state.agentPaneKey) renderAgentNote(el.agentNoteMain, ""); // shows the agent's pane now: no wait for the poll
+      void postCanvas({ op: "slot", slot, key: val });
+    } else {
+      writeStorage(storage, paneStorageKey(state.selectedId, slot), val || "__none__");
+    }
+    void applyCanvasChoice(slot, picker, frame, emptyEl, val);
+  }
+
   function wirePaneControl(slot, picker, frame, emptyEl) {
-    const commit = () => {
-      const val = picker?.value || "";
-      autoAgentKey[slot] = "";
-      if (state.canvasServer) {
-        state.serverSlots = { ...state.serverSlots, [slot]: val };
-        // R180 part A: the owner's pick holds; picking the agent's own pane (or No pane) follows the agent again
-        state.ownerPick = Boolean(val) && val !== state.agentPaneKey;
-        if (val && val === state.agentPaneKey) renderAgentNote(el.agentNoteMain, ""); // shows the agent's pane now: no wait for the poll
-        void postCanvas({ op: "slot", slot, key: val });
-      } else {
-        writeStorage(storage, paneStorageKey(state.selectedId, slot), val || "__none__");
-      }
-      void applyCanvasChoice(slot, picker, frame, emptyEl, val);
-    };
-    picker?.addEventListener("change", commit);
+    picker?.addEventListener("change", () => commitSourceChoice(slot, picker?.value || "", picker, frame, emptyEl));
     frame?.addEventListener?.("error", () => showEmptyCanvas(frame, emptyEl));
   }
 
   wirePaneControl("main", el.panePickerMain, el.frameMain, el.emptyMain);
+
+  el.sourceBtn?.addEventListener("click", (ev) => {
+    ev?.stopPropagation?.();
+    if (ev?.detail === 0 && state.sourceListOpen) return;
+    setSourceListOpen(!state.sourceListOpen);
+  });
+  el.sourceBtn?.addEventListener("keydown", (ev) => {
+    if (ev?.key === "ArrowDown" || ev?.key === "Enter" || ev?.key === " ") {
+      ev?.preventDefault?.();
+      setSourceListOpen(true);
+    }
+  });
 
   el.drawerToggleBtn?.addEventListener("click", () => setDrawerOpen(!state.drawerOpen));
   el.menuDrawerBtn?.addEventListener("click", () => {
@@ -2428,6 +2751,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const keyTarget = typeof doc.addEventListener === "function" ? doc : doc.body;
   const onKeyDown = (ev) => {
     if (ev?.key !== "Escape") return;
+    if (state.sourceListOpen) return setSourceListOpen(false, { focus: true });
     if (state.listOpen) return setListOpen(false);
     if (el.needsList && !el.needsList.hidden) return setNeedsListOpen(false);
     if (browserUi.open) setBrowserDialogOpen(false);
@@ -2439,10 +2763,17 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (state.menuOpen && el.menuWrap && !isInside(ev?.target, el.menuWrap)) {
       setMenuOpen(false);
     }
+    if (state.sourceListOpen && !isInside(ev?.target, el.sourceSelect ?? el.sourceBtn) && !isInside(ev?.target, el.sourceList)) {
+      setSourceListOpen(false);
+    }
     // R198-C1: a click outside the mission list or the needs-you list closes it
     if (state.listOpen && !isInside(ev?.target, el.missionSelect ?? el.missionPicker) && !isInside(ev?.target, el.missionList)) setListOpen(false, { focus: false });
     if (el.needsList && !el.needsList.hidden && !isInside(ev?.target, el.needsList) && !isInside(ev?.target, el.needsChip)) setNeedsListOpen(false);
   };
+  const bodyObserver = typeof MutationObserver === "function" && doc?.body
+    ? new MutationObserver(() => renderNowFeed())
+    : null;
+  bodyObserver?.observe?.(doc.body, { attributes: true, attributeFilter: ["class"] });
   keyTarget?.addEventListener?.("keydown", onKeyDown);
   keyTarget?.addEventListener?.("click", onDocClick);
 
@@ -2578,6 +2909,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       openAppHandles.main?.close();
       learnHandles.main?.destroy();
       memoryHandles.main?.destroy();
+      bodyObserver?.disconnect?.();
       stopCanvasPoll();
       pageFeed.destroy();
       doc.removeEventListener?.("visibilitychange", onVisibility);

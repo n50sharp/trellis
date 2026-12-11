@@ -999,7 +999,8 @@ select:focus-visible {
    (each .canvas-panel is its own z-index:1 stacking context) and stop it clipping the box. Stays below the header/Menu (30),
    drawer (40) and dialogs (50/60). */
 .canvas-panel:has(.open-app-form:not([hidden])),
-.canvas-panel:has(.learn-panel:not([hidden])) {
+.canvas-panel:has(.learn-panel:not([hidden])),
+.canvas-panel:has(.canvas-source-list:not([hidden])) {
   z-index: 25;
   overflow: visible;
 }
@@ -1078,65 +1079,35 @@ select:focus-visible {
 .browser-status { margin: 0.25rem 0; }
 .browser-tabs { margin: 0 0 0.5rem 1.1rem; padding: 0; max-height: 8rem; overflow: auto; }
 
-/* R43: Maximize / minimize for Main Canvas and Terminal (Agent Chat stays fixed) */
-.card-size-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.card-size-btn,
-.card-size-chip {
+/* Maximized Agent Chat button */
+.assist-maximize-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  min-width: 26px;
+  min-height: 26px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
   color: var(--text-dim);
   font: inherit;
-  font-family: var(--font-sans);
-  font-size: 12.5px;
-  font-weight: 600;
   cursor: pointer;
   padding: 4px 7px;
   line-height: 1;
-  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 
-.card-size-btn {
-  min-width: 26px;
-  min-height: 26px;
-}
-
-.card-size-chip {
-  padding: 5px 10px;
-  border-color: var(--line-2);
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.card-size-btn:hover,
-.card-size-chip:hover {
+.assist-maximize-btn:hover {
   background: rgba(255, 255, 255, 0.06);
   border-color: var(--line);
   color: var(--text-hi);
 }
 
-.card-size-btn:active,
-.card-size-chip:active {
-  transform: scale(0.95);
-}
-
-.card-size-btn:focus-visible,
-.card-size-chip:focus-visible {
+.assist-maximize-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-.card-size-btn[aria-pressed="true"] {
+.assist-maximize-btn[aria-pressed="true"] {
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -1435,13 +1406,257 @@ select:focus-visible {
     var(--accent-soft);
 }
 
-/* the terminal at the canvas foot: a short strip, its own list scrolls */
-#canvas-main > .terminal-slot.canvas-foot {
+/* R198-D: unified canvas source picker grouped by machine, embedded Terminal/Tasks/Plan views, and one-line "now" feed */
+.canvas-source-select {
+  position: relative;
+  min-width: 0;
+  flex: 0 1 340px;
+}
+
+.canvas-source-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--rad-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.canvas-source-btn:hover {
+  border-color: var(--line);
+  color: var(--text-hi);
+}
+
+.canvas-source-btn:focus-visible,
+.canvas-source-btn.is-open {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.canvas-source-prefix {
   flex: 0 0 auto;
-  max-height: 168px;
-  min-height: 0;
-  overflow: auto;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.canvas-source-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--text-hi);
+}
+
+.canvas-source-chevron {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.canvas-source-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 28;
+  min-width: 300px;
+  width: max-content;
+  max-width: min(460px, 88vw);
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-panel);
+  white-space: normal;
+}
+
+.canvas-source-list[hidden] {
+  display: none;
+}
+
+.canvas-source-group + .canvas-source-group {
+  margin-top: 6px;
+  padding-top: 6px;
   border-top: 1px solid var(--line-divider);
+}
+
+.canvas-source-group-label {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.02em;
+}
+
+.canvas-source-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px 7px 26px;
+  border: 1px solid transparent;
+  border-radius: var(--rad-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  position: relative;
+}
+
+.canvas-source-item:hover {
+  background: rgba(255, 226, 196, 0.08);
+  color: var(--text-hi);
+}
+
+.canvas-source-item[aria-selected="true"] {
+  background: var(--accent-soft);
+  border-color: rgba(246, 188, 98, 0.55);
+  color: var(--text-hi);
+}
+
+.canvas-source-item[aria-selected="true"]::before {
+  content: "\2713";
+  position: absolute;
+  left: 9px;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.canvas-source-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-source-badge {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--rad-pill);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+#canvas-view-main > .terminal-slot,
+.canvas-tasks,
+.canvas-plan {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+}
+
+#canvas-view-main > .terminal-slot[hidden],
+.canvas-tasks[hidden],
+.canvas-plan[hidden] {
+  display: none;
+}
+
+.canvas-tasks,
+.canvas-plan {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.canvas-view-empty {
+  margin: 0;
+  padding: 20px 8px;
+  color: var(--text-dim);
+  font-size: 13.5px;
+}
+
+.canvas-tasks-list,
+.canvas-plan-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.canvas-task-item,
+.canvas-plan-item {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-sm);
+  background: var(--surface-2);
+}
+
+.canvas-task-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.canvas-task-title,
+.canvas-plan-item-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-hi);
+}
+
+.canvas-task-meta {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.canvas-plan-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.canvas-plan-col-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.canvas-plan-steps {
+  margin: 6px 0 0 18px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.canvas-now {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 7px 14px;
+  border-top: 1px solid var(--line-divider);
+  font-size: 12.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 600px) {
@@ -1458,6 +1673,7 @@ select:focus-visible {
 /* one focus ring for every control on the page: 2 px amber */
 .topbar :is(button, a, select):focus-visible,
 .canvas-bar :is(button, a, select):focus-visible,
+.canvas-source-item:focus-visible,
 .operate-menu .menu-item:focus-visible,
 .canvas-no-mission .btn:focus-visible {
   outline: 2px solid var(--accent);

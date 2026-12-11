@@ -75,9 +75,16 @@
       <div class="operate-left">
         <section id="canvas-main" class="card panel canvas-panel" aria-label="Main Canvas">
           <div class="panel-header canvas-bar">
-            <h2>Main Canvas</h2>
             <div class="canvas-controls">
-              <select id="pane-picker" aria-label="Main Canvas pane">
+              <div id="canvas-source-select" class="canvas-source-select">
+                <button id="canvas-source-btn" type="button" class="canvas-source-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="canvas-source-list">
+                  <span class="canvas-source-prefix">Showing</span>
+                  <span id="canvas-source-label" class="canvas-source-label">No pane</span>
+                  <span class="canvas-source-chevron" aria-hidden="true">&#9662;</span>
+                </button>
+                <div id="canvas-source-list" class="canvas-source-list card" role="listbox" aria-label="Canvas sources" tabindex="-1" hidden></div>
+              </div>
+              <select id="pane-picker" aria-label="Main Canvas pane" hidden>
                 <option value="">No pane</option>
               </select>
             </div>
@@ -89,19 +96,18 @@
           <div id="canvas-view-main" class="canvas-view">
             <iframe id="canvas-frame" title="Main Canvas" hidden></iframe>
             <div id="canvas-empty" class="canvas-empty">No app is open on this machine yet. Ask in the chat to open one.</div>
-          </div>
-        </section>
-
-        <section id="tasks-panel" class="card panel tasks-panel" aria-label="Assigned tasks">
-          <div class="panel-header">
-            <h2>Assigned tasks</h2>
-            <div class="panel-header-end">
-              <span id="tasks-count" class="count-pill" title="Tasks assigned to this machine">0</span>
+            <div id="canvas-tasks" class="canvas-tasks" hidden>
+              <div class="canvas-tasks-head">
+                <span class="canvas-tasks-heading">Assigned tasks</span>
+                <span id="tasks-count" class="count-pill" title="Tasks assigned to this machine">0</span>
+              </div>
+              <ul id="tasks-list" class="tasks-list"></ul>
+              <p id="tasks-older-note" class="tasks-older-note" hidden></p>
+              <p id="tasks-empty" class="tasks-empty">No tasks yet. The overlord will assign work to this machine.</p>
             </div>
+            <div id="canvas-terminal" class="canvas-terminal" hidden></div>
           </div>
-          <ul id="tasks-list" class="tasks-list"></ul>
-          <p id="tasks-older-note" class="tasks-older-note" hidden></p>
-          <p id="tasks-empty" class="tasks-empty">No tasks yet. The overlord will assign work to this machine.</p>
+          <p id="canvas-now" class="canvas-now" role="status" aria-live="polite"></p>
         </section>
       </div>
 

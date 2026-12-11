@@ -694,3 +694,64 @@ test("expiryTimer skips GET /terminal/calls when container or ancestor is hidden
   h.close();
   assert.deepEqual(cleared, [1, 2]);
 });
+
+test("R198-D: mountTerminal handle exposes setNode(nodeId) which switches #term-machine and posts commands to that node", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.append(slot);
+
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/machines": () => ({
+      status: 200,
+      body: {
+        machines: [
+          { node_id: "overlord", host: "ryzen", role: "overlord", online: true },
+          { node_id: "node-1", host: "effibit01", role: "minion", online: true },
+        ],
+      },
+    }),
+    "GET /mission/api/terminal": () => ({ status: 200, body: { rows: [] } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "POST /mission/api/terminal": (body) => ({
+      status: 200,
+      body: {
+        request_id: "t-setnode",
+        node: body.node,
+        command: body.command,
+        state: "awaiting_approval",
+        expires_at: new Date(Date.now() + 120000).toISOString(),
+        at: new Date().toISOString(),
+      },
+    }),
+  });
+
+  const handle = mountTerminal(slot, { doc, fetch, EventSource: null });
+  await flush();
+
+  const select = slot.querySelector("#term-machine");
+  const input = slot.querySelector(".term-input");
+  assert.equal(select.value, "node-1");
+
+  assert.equal(typeof handle.setNode, "function", "handle exposes setNode");
+  handle.setNode("overlord");
+  assert.equal(select.value, "overlord");
+
+  input.value = "uname -a";
+  input.dispatch("keydown", { key: "Enter" });
+  await flush();
+
+  const posts = calls.filter((c) => c.method === "POST" && c.url === "/mission/api/terminal");
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].body, { node: "overlord", command: "uname -a" });
+
+  handle.setNode("node-1");
+  assert.equal(select.value, "node-1");
+  input.value = "pwd";
+  input.dispatch("keydown", { key: "Enter" });
+  await flush();
+  const posts2 = calls.filter((c) => c.method === "POST" && c.url === "/mission/api/terminal");
+  assert.equal(posts2.length, 2);
+  assert.deepEqual(posts2[1].body, { node: "node-1", command: "pwd" });
+
+  handle.close();
+});

@@ -81,6 +81,7 @@ const PAGES: Record<string, string> = {
   "chat.mjs": "chat.mjs", // mode.mjs imports it
   "shared-es.mjs": "shared-es.mjs", // chat.mjs, mode.mjs and terminal.mjs import it
   "terminal.mjs": "terminal.mjs", // the terminal as a canvas source (card b)
+  "terminal.css": "terminal.css", // its styles when Terminal is shown as a canvas source (R198-D)
   "context-meter.mjs": "context-meter.mjs", // D5: minion-operate.html loads it (#context-meter under Agent Chat); it was a 404 here
   "floating.mjs": "floating.mjs", // pre-added for floating mode (card g; until that file exists this is a 404 like any missing file)
   "floating.css": "floating.css",

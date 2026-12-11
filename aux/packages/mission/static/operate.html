@@ -121,7 +121,15 @@
         <section id="canvas-main" class="card panel canvas-panel" aria-label="Canvas">
           <div class="panel-header canvas-bar">
             <div class="canvas-controls">
-              <select id="pane-picker-main" aria-label="Canvas: what to show" title="Canvas: what to show">
+              <div id="canvas-source-select" class="canvas-source-select">
+                <button id="canvas-source-btn" type="button" class="canvas-source-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="canvas-source-list">
+                  <span class="canvas-source-prefix">Showing</span>
+                  <span id="canvas-source-label" class="canvas-source-label">No pane</span>
+                  <span class="canvas-source-chevron" aria-hidden="true">&#9662;</span>
+                </button>
+                <div id="canvas-source-list" class="canvas-source-list card" role="listbox" aria-label="Canvas sources" tabindex="-1" hidden></div>
+              </div>
+              <select id="pane-picker-main" aria-label="Canvas: what to show" title="Canvas: what to show" hidden>
                 <option value="">No pane</option>
               </select>
               <!-- R198-B1: Open app, Watch/Learn and Memory are said in the chat ("open notepad on effibit01", "start learning",
@@ -158,9 +166,11 @@
               <p>Tell the chat what you want done, for example <em>&ldquo;new mission: watch the nightly backup&rdquo;</em>, or press the button.</p>
               <a id="canvas-no-mission-new" class="btn btn-primary" href="./mission-setup.html?new=1">New mission</a>
             </div>
+            <div id="canvas-tasks-main" class="canvas-tasks" hidden></div>
+            <div id="canvas-plan-main" class="canvas-plan" hidden></div>
+            <div id="terminal-slot" class="terminal-slot" hidden></div>
           </div>
-          <!-- R198-B1: the terminal sits at the canvas foot (no card of its own) until card D makes it a canvas source -->
-          <div id="terminal-slot" class="terminal-slot canvas-foot"></div>
+          <p id="canvas-now-main" class="canvas-now" role="status" aria-live="polite"></p>
         </section>
       </div>
 

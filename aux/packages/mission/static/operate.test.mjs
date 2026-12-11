@@ -2005,8 +2005,6 @@ test("R67c: icon-only and ambiguous controls have a tooltip (title / aria-label)
   }
   assert.doesNotMatch(html, /id="refresh-missions-btn"/, "R198: Refresh missions is said in the chat");
   assert.match(html, /id="menu-toggle-btn"[^>]*aria-label="Settings"/, "the Settings icon is named");
-  const sizeMod = readStatic("./card-size.mjs");
-  assert.match(sizeMod, /setAttribute\("title", label\)/);
 });
 
 /** WCAG contrast of the small caption colours the two pages use, over the lightest backdrop the glass can sit on */
@@ -3362,4 +3360,362 @@ test("R198-C1: operate.html: #mission-picker is a button (aria-haspopup listbox)
   assert.match(css, /button#mission-picker\.mission-select-btn:focus-visible,\s*\.topbar \.mission-select button#mission-picker\.mission-select-btn\.is-open\s*\{\s*outline:\s*2px solid var\(--accent\)/, "2 px amber ring on focus and while open");
   assert.match(css, /\.mission-list\s*\{[^}]*max-height:\s*60vh[^}]*overflow-y:\s*auto/s, "more than 8 rows scroll");
   assert.match(css, /\.at-sync\s*\{[^}]*color:\s*var\(--text-dim\)[^}]*font-size:\s*12px/s, "the sync note: --dim at 12px");
+});
+
+// ---- R198-D: unified canvas source picker, Tasks & Plan & Terminal inside #canvas-view-main, and #canvas-now-main ----
+
+function makeD198Dom() {
+  const doc = makeB1Dom();
+  const make = (tag, id, cls = "") => {
+    const el = doc.createElement(tag);
+    if (id) el.id = id;
+    if (cls) el.className = cls;
+    el.value = "";
+    return el;
+  };
+  const canvasMain = doc.getElementById("canvas-main");
+  const sourceSelect = make("div", "canvas-source-select", "canvas-source-select");
+  const sourceBtn = make("button", "canvas-source-btn", "canvas-source-btn");
+  sourceBtn.type = "button";
+  sourceBtn.setAttribute("aria-haspopup", "listbox");
+  sourceBtn.setAttribute("aria-expanded", "false");
+  sourceBtn.setAttribute("aria-controls", "canvas-source-list");
+  const sourceLabel = make("span", "canvas-source-label", "canvas-source-label");
+  sourceBtn.append(sourceLabel);
+  const sourceList = make("div", "canvas-source-list", "canvas-source-list card");
+  sourceList.setAttribute("role", "listbox");
+  sourceList.hidden = true;
+  sourceSelect.append(sourceBtn, sourceList);
+
+  const canvasView = make("div", "canvas-view-main", "canvas-view");
+  const frameMain = doc.getElementById("canvas-frame-main");
+  const shotMain = doc.getElementById("canvas-shot-main");
+  const shotNoteMain = doc.getElementById("canvas-shot-note-main");
+  const emptyMain = doc.getElementById("canvas-empty-main");
+  const noMissionMain = doc.getElementById("canvas-no-mission-main");
+  const tasksMain = make("div", "canvas-tasks-main", "canvas-tasks");
+  tasksMain.hidden = true;
+  const planMain = make("div", "canvas-plan-main", "canvas-plan");
+  planMain.hidden = true;
+  const terminalSlot = doc.getElementById("terminal-slot");
+  terminalSlot.hidden = true;
+  doc.getElementById("terminal-panel")?.remove();
+  canvasView.append(frameMain, shotMain, shotNoteMain, emptyMain, noMissionMain, tasksMain, planMain, terminalSlot);
+
+  const nowMain = make("p", "canvas-now-main", "canvas-now");
+  canvasMain.append(sourceSelect, canvasView, nowMain);
+  return doc;
+}
+
+test("R198-D: operate.html has #canvas-source-btn, #canvas-source-list (listbox), #canvas-tasks-main, #canvas-plan-main, #canvas-now-main, and #terminal-slot inside #canvas-view-main", () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  assert.match(html, /id="canvas-source-btn"/);
+  assert.match(html, /id="canvas-source-list"[^>]*role="listbox"/);
+  assert.match(html, /id="canvas-tasks-main"/);
+  assert.match(html, /id="canvas-plan-main"/);
+  assert.match(html, /id="canvas-now-main"/);
+  assert.doesNotMatch(html, /class="[^"]*\bcanvas-foot\b/);
+
+  const viewStart = html.indexOf('id="canvas-view-main"');
+  const nowStart = html.indexOf('id="canvas-now-main"');
+  assert.ok(viewStart > 0 && nowStart > viewStart, "#canvas-now-main sits after #canvas-view-main");
+  const viewHtml = html.slice(viewStart, nowStart);
+  assert.ok(viewHtml.includes('id="terminal-slot"'), "#terminal-slot lives inside #canvas-view-main");
+  assert.ok(viewHtml.includes('id="canvas-tasks-main"'), "#canvas-tasks-main lives inside #canvas-view-main");
+  assert.ok(viewHtml.includes('id="canvas-plan-main"'), "#canvas-plan-main lives inside #canvas-view-main");
+});
+
+test("R198-D: canvas source picker lists every source grouped by machine plus This mission (nothing hidden)", async () => {
+  const doc = makeD198Dom();
+  const { op } = mountWith(
+    doc,
+    {
+      "GET /mission/api/missions": () => ({
+        status: 200,
+        body: { login: "cheng", missions: [{ mission_id: "m-1", objective: "Watch backup", state: "running" }] },
+      }),
+      "GET /mission/api/machines": () => ({
+        status: 200,
+        body: {
+          machines: [
+            { node_id: "n-ryzen", name: "ryzen", role: "overlord", online: true },
+            { node_id: "n-eff", name: "effibit01", role: "minion", online: true },
+          ],
+        },
+      }),
+      "GET /mission/api/m-1/kanban": () => ({
+        status: 200,
+        body: {
+          mission_id: "m-1",
+          columns: {
+            todo: [{ task_id: "t-2", title: "Summarize", state: "todo" }],
+            assigned: [],
+            in_progress: [{ task_id: "t-1", title: "Check logs", minion: "n-eff", pane_id: "p-1", state: "in_progress" }],
+            needs_you: [],
+            done: [],
+          },
+          minions: [],
+        },
+      }),
+      "GET /api/panes": () => ({
+        status: 200,
+        body: { panes: [{ pane_id: "p-ov", node_id: "n-ryzen", title: "Overlord App" }] },
+      }),
+      "GET /mission/api/minion-panes?node=n-eff": () => ({
+        status: 200,
+        body: {
+          panes: [
+            { pane_id: "p-1", node_id: "n-eff", node_name: "effibit01", title: "Logs" },
+            { pane_id: "x-tab", node_id: "n-eff", node_name: "effibit01", title: "Mail", source: "browser_ext" },
+          ],
+        },
+      }),
+      "GET /mission/api/missions/m-1/canvas-state": () => ({
+        status: 200,
+        body: { rev: "r-1", slots: {}, owner_panes: [], agent_panes: [] },
+      }),
+    },
+    { location: { search: "?mission=m-1", hash: "" }, minionListMs: 0 },
+  );
+  await op.ready;
+  await settle();
+
+  const btn = doc.getElementById("canvas-source-btn");
+  const list = doc.getElementById("canvas-source-list");
+  btn.click();
+  assert.equal(list.hidden, false);
+
+  const listText = list.textContent;
+  assert.match(listText, /Overlord \(ryzen\)/);
+  assert.match(listText, /effibit01/);
+  assert.match(listText, /This mission/);
+
+  const options = list.querySelectorAll('[role="option"]');
+  const keys = options.map((o) => o.dataset?.key || o.getAttribute("data-key") || "");
+  for (const expectedKey of ["n-ryzen\0p-ov", "src:terminal:n-ryzen", "n-eff\0p-1", "n-eff\0x-tab", "src:terminal:n-eff", "src:tasks", "src:plan"]) {
+    assert.ok(keys.includes(expectedKey), `missing option for ${expectedKey}; got ${JSON.stringify(keys)}`);
+  }
+  const tabOpt = options.find((o) => (o.dataset?.key || o.getAttribute("data-key")) === "n-eff\0x-tab");
+  assert.match(tabOpt.textContent, /tab/i);
+  assert.ok(options.some((o) => (o.dataset?.key || o.getAttribute("data-key")) === "src:tasks" && /Assigned tasks/.test(o.textContent)));
+  assert.ok(options.some((o) => (o.dataset?.key || o.getAttribute("data-key")) === "src:plan" && /Plan/.test(o.textContent)));
+  op.close();
+});
+
+test("R198-D: picking Terminal for a machine unhides #terminal-slot, hides other views, selects that node in #term-machine, and Enter posts command", async () => {
+  const doc = makeD198Dom();
+  const { op, calls } = mountWith(
+    doc,
+    {
+      "GET /mission/api/missions": () => ({
+        status: 200,
+        body: { login: "cheng", missions: [{ mission_id: "m-1", objective: "Watch backup", state: "running" }] },
+      }),
+      "GET /mission/api/machines": () => ({
+        status: 200,
+        body: {
+          machines: [
+            { node_id: "n-ryzen", name: "ryzen", role: "overlord", online: true },
+            { node_id: "n-eff", name: "effibit01", role: "minion", online: true },
+          ],
+        },
+      }),
+      "GET /mission/api/m-1/kanban": () => ({
+        status: 200,
+        body: { mission_id: "m-1", columns: { todo: [], assigned: [], in_progress: [], needs_you: [], done: [] }, minions: [] },
+      }),
+      "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+      "GET /mission/api/minion-panes": () => ({ status: 200, body: { panes: [] } }),
+      "GET /mission/api/missions/m-1/canvas-state": () => ({
+        status: 200,
+        body: { rev: "r-1", slots: {}, owner_panes: [], agent_panes: [] },
+      }),
+      "GET /mission/api/terminal": () => ({ status: 200, body: { rows: [] } }),
+      "GET /mission/api/terminal/calls": () => ({ status: 200, body: { calls: [] } }),
+      "GET /mission/api/terminal/calls?mission=m-1&lite=1": () => ({ status: 200, body: { calls: [] } }),
+      "GET /mission/api/terminal/calls?lite=1": () => ({ status: 200, body: { calls: [] } }),
+      "POST /mission/api/terminal": (body) => ({
+        status: 200,
+        body: {
+          request_id: "t-cmd-1",
+          node: body.node,
+          command: body.command,
+          state: "awaiting_approval",
+          expires_at: new Date(Date.now() + 120000).toISOString(),
+          at: new Date().toISOString(),
+        },
+      }),
+    },
+    { location: { search: "?mission=m-1", hash: "" }, minionListMs: 0 },
+  );
+  await op.ready;
+  await settle();
+
+  doc.getElementById("canvas-source-btn").click();
+  const list = doc.getElementById("canvas-source-list");
+  const termOpt = list.querySelectorAll('[role="option"]').find((o) => (o.dataset?.key || o.getAttribute("data-key")) === "src:terminal:n-ryzen");
+  assert.ok(termOpt, "Terminal option for overlord n-ryzen exists");
+  termOpt.click();
+  await settle();
+
+  assert.equal(doc.getElementById("terminal-slot").hidden, false);
+  assert.equal(doc.getElementById("canvas-frame-main").hidden, true);
+  assert.equal(doc.getElementById("canvas-shot-main").hidden, true);
+  assert.equal(doc.getElementById("canvas-empty-main").hidden, true);
+  assert.equal(doc.getElementById("canvas-tasks-main").hidden, true);
+  assert.equal(doc.getElementById("canvas-plan-main").hidden, true);
+
+  const termSlot = doc.getElementById("terminal-slot");
+  const machineSelect = termSlot.querySelector("#term-machine");
+  assert.equal(machineSelect.value, "n-ryzen");
+
+  const input = termSlot.querySelector(".term-input");
+  input.value = "hostname";
+  input.dispatch("keydown", { key: "Enter" });
+  await settle();
+
+  const termPost = calls.find((c) => c.method === "POST" && c.url === "/mission/api/terminal");
+  assert.ok(termPost, "Enter in terminal posts POST /mission/api/terminal");
+  assert.deepEqual(termPost.body, { node: "n-ryzen", command: "hostname" });
+  op.close();
+});
+
+test("R198-D: picking Assigned tasks renders tasks without raw IDs; picking Plan renders mission plan columns and steps", async () => {
+  const doc = makeD198Dom();
+  const { op } = mountWith(
+    doc,
+    {
+      "GET /mission/api/missions": () => ({
+        status: 200,
+        body: { login: "cheng", missions: [{ mission_id: "m-1", objective: "Watch backup", state: "running" }] },
+      }),
+      "GET /mission/api/machines": () => ({
+        status: 200,
+        body: { machines: [{ node_id: "n-eff", name: "effibit01", role: "minion", online: true }] },
+      }),
+      "GET /mission/api/m-1/kanban": () => ({
+        status: 200,
+        body: {
+          mission_id: "m-1",
+          columns: {
+            todo: [{ task_id: "t-raw-2", title: "Write summary", state: "todo" }],
+            assigned: [],
+            in_progress: [
+              {
+                task_id: "t-raw-1",
+                title: "Check Grafana",
+                minion: "n-eff",
+                state: "in_progress",
+                steps: [{ step_no: 1, instruction: "Open Grafana", line: "Step 1: Open Grafana" }],
+              },
+            ],
+            needs_you: [],
+            done: [],
+          },
+          minions: [],
+        },
+      }),
+      "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+      "GET /mission/api/minion-panes": () => ({ status: 200, body: { panes: [] } }),
+      "GET /mission/api/missions/m-1/canvas-state": () => ({
+        status: 200,
+        body: { rev: "r-1", slots: {}, owner_panes: [], agent_panes: [] },
+      }),
+    },
+    { location: { search: "?mission=m-1", hash: "" }, minionListMs: 0 },
+  );
+  await op.ready;
+  await settle();
+
+  const btn = doc.getElementById("canvas-source-btn");
+  const list = doc.getElementById("canvas-source-list");
+  btn.click();
+  const tasksOpt = list.querySelectorAll('[role="option"]').find((o) => (o.dataset?.key || o.getAttribute("data-key")) === "src:tasks");
+  assert.ok(tasksOpt);
+  tasksOpt.click();
+  await settle();
+
+  const tasksView = doc.getElementById("canvas-tasks-main");
+  assert.equal(tasksView.hidden, false);
+  assert.equal(doc.getElementById("terminal-slot").hidden, true);
+  assert.equal(doc.getElementById("canvas-plan-main").hidden, true);
+  assert.equal(doc.getElementById("canvas-frame-main").hidden, true);
+  assert.match(tasksView.textContent, /Check Grafana/);
+  assert.match(tasksView.textContent, /Write summary/);
+  assert.doesNotMatch(tasksView.textContent, /t-raw-1|t-raw-2|n-eff/);
+
+  btn.click();
+  const planOpt = list.querySelectorAll('[role="option"]').find((o) => (o.dataset?.key || o.getAttribute("data-key")) === "src:plan");
+  assert.ok(planOpt);
+  planOpt.click();
+  await settle();
+
+  const planView = doc.getElementById("canvas-plan-main");
+  assert.equal(planView.hidden, false);
+  assert.equal(tasksView.hidden, true);
+  assert.equal(doc.getElementById("terminal-slot").hidden, true);
+  assert.match(planView.textContent, /In progress/i);
+  assert.match(planView.textContent, /Step 1: Open Grafana/);
+  op.close();
+});
+
+test("R198-D: #canvas-now-main shows the one-line 'now' feed under the canvas for active, stopped, and idle states", async () => {
+  const doc = makeD198Dom();
+  let stopped = false;
+  let active = true;
+  const { op } = mountWith(
+    doc,
+    {
+      "GET /ops/stop": () => ({ status: 200, body: { stopped } }),
+      "GET /mission/api/missions": () => ({
+        status: 200,
+        body: { login: "cheng", missions: [{ mission_id: "m-1", objective: "Watch backup", state: "running" }] },
+      }),
+      "GET /mission/api/machines": () => ({
+        status: 200,
+        body: { machines: [{ node_id: "n-eff", name: "effibit01", role: "minion", online: true }] },
+      }),
+      "GET /mission/api/m-1/kanban": () => ({
+        status: 200,
+        body: {
+          mission_id: "m-1",
+          columns: {
+            todo: [],
+            assigned: [],
+            in_progress: active ? [{ task_id: "t-99", title: "Watch logs", minion: "n-eff", state: "in_progress" }] : [],
+            needs_you: [],
+            done: [],
+          },
+          minions: [],
+        },
+      }),
+      "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+      "GET /mission/api/minion-panes": () => ({ status: 200, body: { panes: [] } }),
+      "GET /mission/api/missions/m-1/canvas-state": () => ({
+        status: 200,
+        body: { rev: "r-1", slots: {}, owner_panes: [], agent_panes: [] },
+      }),
+    },
+    { location: { search: "?mission=m-1", hash: "" }, minionListMs: 0 },
+  );
+  await op.ready;
+  await settle();
+
+  const nowEl = doc.getElementById("canvas-now-main");
+  assert.match(nowEl.textContent, /Watch logs/);
+  assert.match(nowEl.textContent, /effibit01/);
+  assert.doesNotMatch(nowEl.textContent, /t-99|n-eff/);
+
+  stopped = true;
+  await op.refresh();
+  await settle();
+  assert.match(nowEl.textContent, /stopped/i);
+
+  stopped = false;
+  active = false;
+  await op.refresh();
+  await settle();
+  assert.match(nowEl.textContent, /idle|ready|online|no active/i);
+  assert.doesNotMatch(nowEl.textContent, /n-eff/);
+  op.close();
 });

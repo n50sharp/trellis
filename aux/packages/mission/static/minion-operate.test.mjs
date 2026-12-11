@@ -754,7 +754,7 @@ test("minion-operate.mjs: Open app, Watch/Learn, Memory, card min/max and the ch
   assert.doesNotMatch(src, /tasks\/clear|task-mission-chat|Join link|Show older/);
 });
 
-test("R66/R192/R198-E: grid areas - LEFT column 1 is Main Canvas on top and Assigned tasks below (no Terminal), RIGHT column 2 is #assist-panel alone", () => {
+test("R66/R192/R198-D: grid areas - LEFT column 1 is one #canvas-main card containing #canvas-tasks, #canvas-terminal, #canvas-now (no #tasks-panel), RIGHT column 2 is #assist-panel alone", () => {
   const css = read("minion-operate.css");
   const html = read("minion-operate.html");
   assert.match(css, /#assist-panel\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1\s*\/\s*-1/s);
@@ -766,9 +766,15 @@ test("R66/R192/R198-E: grid areas - LEFT column 1 is Main Canvas on top and Assi
   assert.match(topLevel[0], /class="operate-left"/);
   assert.match(topLevel[1], /id="assist-panel"/);
   const left = main.slice(0, main.indexOf('<aside id="assist-panel"'));
-  for (const id of ["canvas-main", "tasks-panel"]) assert.ok(left.includes(`id="${id}"`), `${id} inside the left area`);
-  assert.ok(left.indexOf('id="canvas-main"') < left.indexOf('id="tasks-panel"'), "Main Canvas on top, Assigned tasks below");
-  assert.ok(!left.includes("terminal"), "no Terminal in the left column");
+  assert.ok(left.includes('id="canvas-main"'), "canvas-main inside the left area");
+  assert.ok(!left.includes('id="tasks-panel"'), "no separate #tasks-panel card");
+  assert.equal((left.match(/<section\b/g) ?? []).length, 1, "one card on the left (#canvas-main)");
+  for (const id of ["canvas-source-btn", "canvas-source-list", "canvas-tasks", "tasks-list", "canvas-terminal", "canvas-now"]) {
+    assert.ok(left.includes(`id="${id}"`), `${id} inside #canvas-main`);
+  }
+  assert.ok(left.indexOf('id="tasks-list"') > left.indexOf('id="canvas-tasks"'), "#tasks-list inside #canvas-tasks");
+  assert.ok(!html.includes('id="terminal-slot"'), "never id=terminal-slot");
+  assert.ok(!html.includes('id="terminal-panel"'), "never id=terminal-panel");
   assert.match(css, /@media\s*\(max-width:\s*899px\)/);
   assert.doesNotMatch(html + css, /bg-human|bg-shapes/);
   assert.match(html, /\.\/background\.css/);
@@ -1189,5 +1195,180 @@ test("Stop stops this machine only: with pollMs 0 a stopped machine starts no St
   await flush(10);
   assert.equal(d.stopBanner.hidden, false, "it is stopped");
   assert.deepEqual(timers, [], "pollMs 0 turns the Stop poll off too");
+  page.close();
+});
+
+// ---- R198-D: unified canvas source picker, embedded Tasks & calls-only Terminal, and #canvas-now ----
+
+function makeD198MinionDom(doc = makeDoc()) {
+  const d = makeDom(doc);
+  const add = (tag, id, cls = "", parent = doc.body) => {
+    const el = doc.createElement(tag);
+    if (id) el.id = id;
+    if (cls) el.className = cls;
+    parent.appendChild(el);
+    return el;
+  };
+  d.canvasMain = add("section", "canvas-main", "card panel canvas-panel");
+  d.sourceSelect = add("div", "canvas-source-select", "canvas-source-select", d.canvasMain);
+  d.sourceBtn = add("button", "canvas-source-btn", "canvas-source-btn", d.sourceSelect);
+  d.sourceBtn.type = "button";
+  d.sourceBtn.setAttribute("aria-haspopup", "listbox");
+  d.sourceBtn.setAttribute("aria-expanded", "false");
+  d.sourceBtn.setAttribute("aria-controls", "canvas-source-list");
+  d.sourceLabel = add("span", "canvas-source-label", "canvas-source-label", d.sourceBtn);
+  d.sourceList = add("div", "canvas-source-list", "canvas-source-list card", d.sourceSelect);
+  d.sourceList.setAttribute("role", "listbox");
+  d.sourceList.hidden = true;
+  d.canvasMain.appendChild(d.picker);
+
+  d.canvasView = add("div", "canvas-view-main", "canvas-view", d.canvasMain);
+  d.frame.hidden = true;
+  d.canvasView.appendChild(d.frame);
+  d.canvasView.appendChild(d.canvasEmpty);
+
+  d.canvasTasks = add("div", "canvas-tasks", "canvas-tasks", d.canvasView);
+  d.canvasTasks.hidden = true;
+  d.canvasTasks.append(d.count, d.list, d.older, d.empty);
+
+  d.canvasTerminal = add("div", "canvas-terminal", "canvas-terminal", d.canvasView);
+  d.canvasTerminal.hidden = true;
+
+  d.canvasNow = add("p", "canvas-now", "canvas-now", d.canvasMain);
+  return d;
+}
+
+test("R198-D: minion-operate.html has #canvas-source-btn, #canvas-source-list, #canvas-tasks, #canvas-terminal, #canvas-now and no #tasks-panel", () => {
+  const html = read("minion-operate.html");
+  assert.match(html, /id="canvas-source-btn"/);
+  assert.match(html, /id="canvas-source-list"[^>]*role="listbox"/);
+  assert.match(html, /id="canvas-tasks"/);
+  assert.match(html, /id="canvas-terminal"/);
+  assert.match(html, /id="canvas-now"/);
+  assert.doesNotMatch(html, /id="tasks-panel"/);
+  assert.doesNotMatch(html, /id="terminal-slot"/);
+  assert.doesNotMatch(html, /id="terminal-panel"/);
+});
+
+test("R198-D: minion source picker lists this machine's panes/tabs + Terminal + Assigned tasks (no Plan)", async () => {
+  const d = makeD198MinionDom();
+  const f = fakeFetch({
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: TASKS } }),
+    "GET /mission/api/minion/missions": () => ({ status: 200, body: { missions: [{ mission_id: "m1", name: "Watch logs", state: "running" }] } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
+    "GET /mission/api/minion/panes": () => ({
+      status: 200,
+      body: {
+        node_id: "n-1",
+        node_name: "effibit01",
+        panes: [
+          { pane_id: "p1", node_id: "n-1", title: "Grafana", url: "http://127.0.0.1:3000/" },
+          { pane_id: "x-1", node_id: "n-1", title: "Inbox", source: "browser_ext" },
+        ],
+      },
+    }),
+  });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null });
+  await page.ready;
+
+  d.sourceBtn.click();
+  assert.equal(d.sourceList.hidden, false);
+  const options = d.sourceList.querySelectorAll('[role="option"]');
+  const keys = options.map((o) => o.dataset?.key || o.getAttribute("data-key") || "");
+  assert.ok(keys.includes("n-1\0p1"));
+  assert.ok(keys.includes("n-1\0x-1"));
+  assert.ok(keys.includes("src:terminal:n-1"));
+  assert.ok(keys.includes("src:tasks"));
+  assert.equal(keys.includes("src:plan"), false, "minion picker has no Plan");
+  page.close();
+});
+
+test("R198-D: picking Terminal on minion shows #canvas-terminal (callsOnly) and hides #canvas-frame and #canvas-tasks", async () => {
+  const d = makeD198MinionDom();
+  const f = fakeFetch({
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: TASKS } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
+    "GET /mission/api/minion/panes": () => ({
+      status: 200,
+      body: { node_id: "n-1", node_name: "effibit01", panes: [{ pane_id: "p1", node_id: "n-1", title: "Grafana" }] },
+    }),
+    "GET /mission/api/terminal/calls?lite=1": () => ({
+      status: 200,
+      body: {
+        calls: [
+          { call_id: "c1", node: "n-1", agent: "worker", tool: "bash", args_summary: "ls", state: "ok", excerpt: "ok", at: "2026-12-11T10:00:00Z", seq: 1 },
+        ],
+      },
+    }),
+  });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null });
+  await page.ready;
+
+  d.sourceBtn.click();
+  const termOpt = d.sourceList.querySelectorAll('[role="option"]').find((o) => (o.dataset?.key || o.getAttribute("data-key")) === "src:terminal:n-1");
+  assert.ok(termOpt);
+  termOpt.click();
+  await flush(15);
+
+  assert.equal(d.canvasTerminal.hidden, false);
+  assert.equal(d.frame.hidden, true);
+  assert.equal(d.canvasEmpty.hidden, true);
+  assert.equal(d.canvasTasks.hidden, true);
+  assert.equal(d.canvasTerminal.querySelector(".term-form")?.hidden, true, "callsOnly hides the command form");
+  assert.ok(d.canvasTerminal.querySelectorAll(".term-call").length >= 1, "tool calls render inside #canvas-terminal");
+  page.close();
+});
+
+test("R198-D: picking Assigned tasks on minion shows #canvas-tasks and hides #canvas-frame and #canvas-terminal", async () => {
+  const d = makeD198MinionDom();
+  const f = fakeFetch({
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: TASKS } }),
+    "GET /mission/api/minion/missions": () => ({ status: 200, body: { missions: [{ mission_id: "m1", name: "Watch logs", state: "running" }] } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
+    "GET /mission/api/minion/panes": () => ({
+      status: 200,
+      body: { node_id: "n-1", node_name: "effibit01", panes: [{ pane_id: "p1", node_id: "n-1", title: "Grafana" }] },
+    }),
+  });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null });
+  await page.ready;
+
+  d.sourceBtn.click();
+  const tasksOpt = d.sourceList.querySelectorAll('[role="option"]').find((o) => (o.dataset?.key || o.getAttribute("data-key")) === "src:tasks");
+  assert.ok(tasksOpt);
+  tasksOpt.click();
+  await flush(15);
+
+  assert.equal(d.canvasTasks.hidden, false);
+  assert.equal(d.frame.hidden, true);
+  assert.equal(d.canvasEmpty.hidden, true);
+  assert.equal(d.canvasTerminal.hidden, true);
+  assert.equal(d.list.querySelectorAll(".task-card").length, 3);
+  page.close();
+});
+
+test("R198-D: #canvas-now shows a one-line feed under the canvas for running, stopped, and idle states", async () => {
+  const d = makeD198MinionDom();
+  let stopped = false;
+  let tasks = [{ task_id: "t-run-1", title: "Build the report", state: "running" }];
+  const f = fakeFetch({
+    "GET /ops/stop": () => ({ status: 200, body: { stopped } }),
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
+    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", node_name: "effibit01", panes: [] } }),
+  });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null });
+  await page.ready;
+
+  assert.match(d.canvasNow.textContent, /Build the report/);
+  assert.doesNotMatch(d.canvasNow.textContent, /t-run-1/);
+
+  tasks = [];
+  await page.refresh();
+  assert.match(d.canvasNow.textContent, /idle|ready|online|no active/i);
+
+  stopped = true;
+  await page.stop.controller.refresh();
+  assert.match(d.canvasNow.textContent, /stopped/i);
   page.close();
 });
