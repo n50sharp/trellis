@@ -11,7 +11,7 @@ import type { LedgerEvent } from "@trellis/aux-sdk";
 import { Projector, bgJob } from "../../memory/src/projection.ts";
 import { fixture, type FakeLedger } from "../../memory/src/testdata/helpers.ts";
 import { AgentManager } from "./agents.ts";
-import { attachBackground, BackgroundService, resetNodeBackground, type BackgroundAgentsPort } from "./background.ts";
+import { attachBackground, BackgroundService, resetNodeBackground, SCHEDULED_KINDS, type BackgroundAgentsPort } from "./background.ts";
 import { BackgroundGate, type GateClock } from "./background_gate.ts";
 import { getSessionHistory, listSessions } from "./sessions.ts";
 
@@ -244,5 +244,37 @@ test("heartbeat: a scheduled kind with no run for 26 h is reported on the row; a
   h.ledger.clock += 27 * HOUR;
   const stale = h.svc.staleKinds();
   assert.ok(stale.some((s) => /^curator has not run since 2026-12-09 \d\d:\d\d$/.test(s)), JSON.stringify(stale));
-  assert.equal(stale.length, 4, "the seeded kinds are stale too after 27 h");
+  assert.equal(stale.length, 5, "the seeded kinds are stale too after 27 h (v1.1.2 M11: workflow is one of them)");
+});
+
+// v1.1.2 M11 (research/v1.1-memory-skills/06-v1.1.2-design.md decision 3): the daily `workflow` job is a scheduled kind and
+// is handed out with its input: the step fingerprints whose second ok run came since the job before (workflow_seen).
+test("M11: bg.next hands the workflow job the fingerprints with a second ok run, after the other daily kinds", async (t) => {
+  const h = await harness(t);
+  assert.ok(SCHEDULED_KINDS.includes("workflow"));
+  for (const [turn, agent] of [["t-1", "overlord"], ["t-2", "coder"]] as const) {
+    for (const [i, tool] of ["browser", "read_file", "shell", "send_message"].entries()) {
+      h.ledger.push({ kind: "tool_call", agent_id: agent, session_id: `s-${turn}`, turn_id: turn, payload: { tool_call_id: `${turn}-${i}`, tool, args: { path: `/tmp/${turn}-${i}` } } });
+    }
+    h.ledger.push({ kind: "turn_outcome", agent_id: agent, session_id: `s-${turn}`, turn_id: turn, payload: { turn_id: turn, session_id: `s-${turn}`, agent_id: agent, goal: "g", result: "done", steps: 4, tools_failed: 0, owner_signal: "none", ms: 5 } });
+  }
+  h.ledger.push({ kind: "cron_run", payload: { job_id: "system:background:daily", run_id: "r1", outcome: "ok" } });
+  const kinds: string[] = [];
+  let wf: Awaited<ReturnType<BackgroundService["next"]>>["job"] = null;
+  for (let i = 0; i < 20 && !wf; i++) {
+    const got = (await h.svc.next({ wait_ms: 0 })).job;
+    if (!got) break;
+    kinds.push(got.kind);
+    if (got.kind === "workflow") wf = got;
+    else await h.svc.done({ job_id: got.job_id, status: "done" });
+  }
+  assert.ok(wf, `no workflow job handed out: ${kinds.join(", ")}`);
+  assert.equal(kinds.at(-1), "workflow", "after the other daily kinds");
+  const runs = (wf.input as { runs: Array<{ first: unknown; second: unknown; steps: string[] }> }).runs;
+  assert.equal(runs.length, 1);
+  assert.deepEqual(runs[0]!.first, { turn_id: "t-1", agent: "overlord" });
+  assert.deepEqual(runs[0]!.second, { turn_id: "t-2", agent: "coder" });
+  assert.equal(runs[0]!.steps.length, 4);
+  await h.svc.done({ job_id: wf.job_id, status: "done" });
+  assert.equal(bgJob(h.db, wf.job_id)!.state, "done");
 });

@@ -31,11 +31,11 @@ test("D3: the daily run queues one sleep job per agent that spoke (never backgro
   ]);
   // the machine-wide daily kinds stay as they were
   const machine = db.db.prepare("SELECT kind FROM bg_jobs WHERE for_agent IS NULL ORDER BY kind").all().map((r) => (r as { kind: string }).kind);
-  assert.deepEqual(machine, ["curator", "failure_notes", "health_sweep"]);
-  // hand-out order: review first, ..., the sleep jobs last (after the handover and the curator)
+  assert.deepEqual(machine, ["curator", "failure_notes", "health_sweep", "workflow"]); // v1.1.2 M11: workflow is machine-wide
+  // hand-out order: review first, ..., the sleep jobs after the handover and the curator; M11's workflow job after sleep
   const ready = bgReadyJobs(db, "2030-01-01T00:00:00.000Z", 50).map((j) => j.kind);
   assert.equal(ready[0], "review");
-  assert.deepEqual(ready.slice(-2), ["sleep", "sleep"]);
+  assert.deepEqual(ready.slice(-3), ["sleep", "sleep", "workflow"]);
   assert.ok(ready.indexOf("handover") < ready.indexOf("sleep") && ready.indexOf("curator") < ready.indexOf("sleep"));
   // the heartbeat's seed: when the first sleep job was queued
   assert.match(bgFirstQueued(db, "sleep") ?? "", /^2026-11-01T/);

@@ -70,7 +70,7 @@ test("bg_job_run moves a job: started, stopped keeps the attempt, failed retries
   assert.equal(bgJob(db, "j1")!.attempts, 3);
 });
 
-test("handover cron runs make one handover job per agent that spoke; the daily job makes curator, health_sweep, failure_notes; install jobs once", async (t) => {
+test("handover cron runs make one handover job per agent that spoke; the daily job makes curator, health_sweep, failure_notes, workflow; install jobs once", async (t) => {
   const { db, ledger } = await fixture(t, { vectors: false });
   ledger.userMsg("hi", { agent_id: "overlord" });
   ledger.userMsg("hi", { agent_id: "coder" });
@@ -87,7 +87,7 @@ test("handover cron runs make one handover job per agent that spoke; the daily j
   const handovers = rows.filter((r) => r.kind === "handover");
   assert.deepEqual(handovers.map((r) => r.for_agent), ["coder", "overlord"]);
   assert.ok(handovers.every((r) => r.ref === "day"));
-  assert.deepEqual(rows.filter((r) => r.for_agent === null).map((r) => r.kind).sort(), ["curator", "failure_notes", "health_sweep", "migrate_profile", "migrate_skill_format"]);
+  assert.deepEqual(rows.filter((r) => r.for_agent === null).map((r) => r.kind).sort(), ["curator", "failure_notes", "health_sweep", "migrate_profile", "migrate_skill_format", "workflow"]);
 
   // ordering: an owner_change goes first, then reviews, then the rest (oldest first)
   ledger.push({ kind: "turn_outcome", session_id: "s9", payload: outcome("t-9", "s9", "x") });

@@ -6,16 +6,21 @@
 // plus first_seen_at (Hermes: when the curator first anchored the skill's clock). The B2 names (count, last_used, patches,
 // last_patched, agent_created) are still written next to them, so skills.ts skills_list, aux-node wire_learn and an older
 // node that reads this file keep working.
+// v1.1.2 M11 (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3 and 4): `workflow` is who made a skill the
+// background workflow job drafted from two ok runs with the same steps; such a skill starts in the state `candidate` (kept
+// after 2 ok uses, retired after 2 failed ones: m11b). The curator archives only agent / review skills and moves only active
+// <-> stale, so it leaves a candidate alone; a use never makes a candidate active.
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { atomicWriteFileSync } from "@trellis/tools";
 import { atomicWrite } from "./common.ts";
 
-/** Who made a skill (design 1 M5). Only `agent` and `review` are ever archived by the curator. */
-export type CreatedBy = "owner" | "agent" | "review" | "learn" | "fleet" | "starter" | "unknown";
-export const CREATED_BY: readonly CreatedBy[] = ["owner", "agent", "review", "learn", "fleet", "starter", "unknown"];
-export type SkillState = "active" | "stale" | "archived";
-export const SKILL_STATES: readonly SkillState[] = ["active", "stale", "archived"];
+/** Who made a skill (design 1 M5; v1.1.2 M11 adds `workflow`). Only `agent` and `review` are ever archived by the curator. */
+export type CreatedBy = "owner" | "agent" | "review" | "learn" | "fleet" | "starter" | "workflow" | "unknown";
+export const CREATED_BY: readonly CreatedBy[] = ["owner", "agent", "review", "learn", "fleet", "starter", "workflow", "unknown"];
+/** v1.1.2 M11: `candidate` is a workflow skill not yet kept. */
+export type SkillState = "active" | "stale" | "archived" | "candidate";
+export const SKILL_STATES: readonly SkillState[] = ["active", "stale", "archived", "candidate"];
 
 export interface SkillUse {
   /** Hermes use_count: skill_view of SKILL.md or a `/skill-name` message. */
@@ -189,10 +194,10 @@ export function recordPatch(file: string, name: string, now: Date): Promise<void
   });
 }
 
-/** Hermes record_created: a create is a new skill, so the record starts over with who made it. */
+/** Hermes record_created: a create is a new skill, so the record starts over with who made it (M11: workflow -> candidate). */
 export function recordCreated(file: string, name: string, by: CreatedBy, now: Date): Promise<void> {
   return updateUsage(file, (u) => {
-    u[name] = { ...emptyRecord(now), created_by: by, state_at: now.toISOString() };
+    u[name] = { ...emptyRecord(now), created_by: by, state_at: now.toISOString(), ...(by === "workflow" ? { state: "candidate" as const } : {}) };
   });
 }
 

@@ -276,6 +276,39 @@ CREATE TABLE IF NOT EXISTS lesson_use (
 );
 `;
 
+/**
+ * v1.1.2 M11 (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3 and 6): workflow skills from successful runs.
+ * `workflow_steps` holds one row per tool call of a turn that has no outcome yet (the normalised step, never the raw args);
+ * the turn's first turn_outcome folds them into `workflow_seen` and deletes them. `workflow_seen` keeps one row per step
+ * fingerprint of an ok run with >= 3 steps: the first run, how many ok runs, and the second run (the one that makes a
+ * candidate for the daily `workflow` job). Filled by projection.ts, so both are rebuilt from the ledger. Created with
+ * IF NOT EXISTS on every open (no schema_version bump).
+ */
+export const WORKFLOW_SQL = `
+CREATE TABLE IF NOT EXISTS workflow_steps (
+  turn_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  agent_id TEXT,
+  step TEXT NOT NULL,
+  ts TEXT NOT NULL,
+  PRIMARY KEY (turn_id, seq)
+);
+CREATE TABLE IF NOT EXISTS workflow_seen (
+  fingerprint TEXT PRIMARY KEY,
+  steps TEXT NOT NULL,
+  first_turn TEXT NOT NULL,
+  first_agent TEXT,
+  first_at TEXT NOT NULL,
+  ok_runs INTEGER NOT NULL DEFAULT 0,
+  second_turn TEXT,
+  second_agent TEXT,
+  second_at TEXT,
+  last_turn TEXT NOT NULL,
+  last_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS workflow_seen_second ON workflow_seen(second_at);
+`;
+
 /** Derived tables: dropped and replayed by Projector.rebuild(). */
 export const DERIVED_SQL = `
 CREATE TABLE IF NOT EXISTS ledger_events (
@@ -371,7 +404,8 @@ ${BG_JOBS_SQL}
 ${SKILL_RUNS_SQL}
 ${FACTS_SQL}
 ${CONFLICTS_SQL}
-${LESSON_USE_SQL}`;
+${LESSON_USE_SQL}
+${WORKFLOW_SQL}`;
 
 export const DERIVED_TABLES = [
   "ledger_events",
@@ -389,6 +423,8 @@ export const DERIVED_TABLES = [
   "memory_facts",
   "memory_conflicts",
   "lesson_use",
+  "workflow_steps",
+  "workflow_seen",
 ];
 
 const MIGRATIONS: { version: number; name: string; up: (db: DatabaseSync) => void }[] = [
@@ -578,6 +614,7 @@ export function openNodeDb(path: string, opts: OpenOptions): NodeDb {
     db.exec(FACTS_SQL); // D1: the same for facts with time (subject + kind)
     db.exec(CONFLICTS_SQL); // D2: the same for the save check's flagged conflicts
     db.exec(LESSON_USE_SQL); // M10: the same for lesson usage / helped / hurt counts
+    db.exec(WORKFLOW_SQL); // M11: the same for workflow step fingerprints
   } catch (err) {
     db.close();
     throw err;

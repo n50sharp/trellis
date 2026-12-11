@@ -8,7 +8,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { SkillStore } from "./skills.ts";
 import { createSkillAdopter } from "./adopt.ts";
-import { readUsage, recordCreated, recordPatch, recordUse, setState, usageFile, usageSettled } from "./usage.ts";
+import { CREATED_BY, readUsage, recordCreated, recordPatch, recordUse, setState, SKILL_STATES, usageFile, usageSettled } from "./usage.ts";
 import { creatorsFromLedger, currentWriteOrigin, inferCreatedBy, withWriteOrigin } from "./provenance.ts";
 import { installStarterSkills } from "../../aux-node/src/skills_home.ts";
 import { fakeLedger, rmrf, tempHome } from "./testutil.ts";
@@ -166,4 +166,32 @@ test("the migration infers created_by: starter, learned, fleet, review, agent, e
   assert.equal(inferCreatedBy(sk("agent-one"), hints), "agent");
   assert.equal(inferCreatedBy(sk("who-knows"), hints), "unknown");
   assert.equal(inferCreatedBy(sk("who-knows"), {}), "unknown");
+});
+
+// v1.1.2 M11 (research/v1.1-memory-skills/06-v1.1.2-design.md decision 3): a skill the background workflow job drafts from two
+// ok runs is created_by workflow and starts as a candidate (kept or retired later by its uses, m11b); the curator never
+// archives it (only agent / review skills are archived) and leaves the candidate state alone.
+test("M11: created_by workflow starts a candidate; the record reads back as written", async () => {
+  const home = tempHome();
+  const shared = tempHome("trellis-shared-");
+  try {
+    const now = new Date("2026-12-11T03:40:00Z");
+    assert.ok(CREATED_BY.includes("workflow"));
+    assert.ok(SKILL_STATES.includes("candidate"));
+    const store = new SkillStore({ home, sharedDir: shared, now: () => now, append: async () => [] });
+    await withWriteOrigin("workflow", () => store.manage({ action: "create", name: "march-report", content: md("march-report") }));
+    await store.manage({ action: "create", name: "by-turn-2", content: md("by-turn-2") });
+    await usageSettled();
+    const u = await readUsage(usageFile(shared));
+    assert.equal(u["march-report"]!.created_by, "workflow");
+    assert.equal(u["march-report"]!.state, "candidate");
+    assert.equal(u["march-report"]!.created_at, now.toISOString());
+    assert.equal(u["by-turn-2"]!.state, "active", "any other origin starts active as before");
+    // a use does not make a candidate active (keeping it is m11b's rule, after 2 ok uses)
+    await recordUse(usageFile(shared), "march-report", now);
+    assert.equal((await readUsage(usageFile(shared)))["march-report"]!.state, "candidate");
+  } finally {
+    rmrf(home);
+    rmrf(shared);
+  }
 });

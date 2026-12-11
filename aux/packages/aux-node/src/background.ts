@@ -18,6 +18,10 @@
 // v1.1.1 D3 (research/v1.1-memory-skills/05-v1.1.1-design.md D3): `sleep` is a scheduled kind too. It is queued only for
 // agents that spoke (projection.ts DAILY_AGENT_KINDS), so its heartbeat starts at the first sleep job ever queued
 // (bgFirstQueued), not at first sight: a machine nobody chats on has nothing to consolidate and is not reported.
+// v1.1.2 M11 (research/v1.1-memory-skills/06-v1.1.2-design.md decision 3): `workflow` is a scheduled kind (queued every day,
+// machine-wide, so its heartbeat is the normal one). bg.next hands a workflow job its input: job.input.runs = the step
+// fingerprints whose second ok run came since the workflow job before it (memory projection.ts workflowCandidates), because
+// the background agent never opens node.db; the job (agent-runtime background/jobs/workflow.ts) reads the runs by turn id.
 //
 // The jobs live in node.db `bg_jobs` (memory/src/projection.ts applyBg), derived from the ledger. This file hands out
 // one job at a time to the background agent over the bus (bg.next long-poll, only while the gate is open; bg.done),
@@ -36,7 +40,7 @@ import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
 import { redactSensitiveText } from "../../aux-sdk/src/redact.ts";
 import { parseTomlSubset, resolveAuxConfigDir } from "./config.ts";
 import type { NodeDb } from "../../memory/src/db.ts";
-import { BG_MAX_FAILURES, bgCounts, bgFirstQueued, bgJob, bgLastDone, bgReadyJobs, type BgJobRow } from "../../memory/src/projection.ts";
+import { BG_MAX_FAILURES, WORKFLOW_JOB, bgCounts, bgFirstQueued, bgJob, bgLastDone, bgReadyJobs, workflowCandidates, type BgJobRow, type WorkflowCandidate } from "../../memory/src/projection.ts";
 import { ensureBackgroundProfile } from "./agent_profiles.ts";
 import { BACKGROUND_AGENT, BackgroundGate, defaultClaimFile, osCpuSampler, type GateClock, type GateLog } from "./background_gate.ts";
 
@@ -52,7 +56,7 @@ export const REVIEW_MAX_AGE_MS = 7 * 24 * 3_600_000;
 /** A stop the background agent does not confirm within this time is recorded here, and the slot is freed. */
 export const STOP_CONFIRM_MS = 10_000;
 /** Kinds the scheduler starts; each must have run within STALE_MS (the heartbeat). */
-export const SCHEDULED_KINDS: readonly string[] = Object.freeze(["curator", "handover", "health_sweep", "failure_notes", "sleep"]);
+export const SCHEDULED_KINDS: readonly string[] = Object.freeze(["curator", "handover", "health_sweep", "failure_notes", "sleep", "workflow"]);
 /** v1.1.1 D3: scheduled kinds made only on a day someone spoke; their heartbeat starts at the first job ever queued. */
 export const BUSY_DAY_KINDS: ReadonlySet<string> = new Set(["sleep"]);
 
@@ -121,6 +125,8 @@ export interface BgHandedJob {
   attempt: number;
   /** C18: what earlier tries of this job already wrote ("already saved, do not repeat"). */
   earlier_changes?: string[];
+  /** v1.1.2 M11: what the job reads that only node.db knows (workflow: the candidate runs). */
+  input?: { runs: WorkflowCandidate[] };
 }
 
 export interface BackgroundStatus {
@@ -350,6 +356,7 @@ export class BackgroundService {
               ref: fresh.ref,
               attempt,
               ...(earlier?.length ? { earlier_changes: [...earlier] } : {}),
+              ...(fresh.kind === WORKFLOW_JOB ? { input: { runs: workflowCandidates(this.#o.db()!, fresh.job_id) } } : {}),
             },
           };
         }

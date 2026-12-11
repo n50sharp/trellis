@@ -19,6 +19,8 @@
 //   whole pass (the failure_notes undo route).
 // - v1.1.2 M10 (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 1 and 6): the `lesson` job kind (jobs/lessons.ts),
 //   one per finished task (memory/src/projection.ts queueLesson); it reads its turn with readTurn (exported for it).
+// - v1.1.2 M11 (06-v1.1.2-design.md decisions 3 and 6): the daily `workflow` job kind (jobs/workflow.ts): a candidate skill
+//   from two ok runs with the same steps (bg.next hands it job.input.runs), T1 gate first, created_by workflow.
 import fs from "node:fs";
 import path from "node:path";
 import type { LedgerEvent } from "@trellis/aux-sdk";
@@ -43,6 +45,8 @@ import { SLEEP_RUNNERS, SLEEP_UNDO_RE, undoSleep } from "./jobs/sleep.ts";
 // jobs/lessons.ts imports readTurn / outcomeOf / digestFromEvents from here: runLessonJob is a function declaration, so it is
 // ready for JOB_RUNNERS below whichever of the two files is loaded first.
 import { runLessonJob } from "./jobs/lessons.ts";
+// jobs/workflow.ts imports readTurn / outcomeOf / digestFromEvents from here too (runWorkflowJob: a function declaration).
+import { runWorkflowJob } from "./jobs/workflow.ts";
 
 /** A job as bg.next hands it out (aux-node background.ts BgHandedJob). */
 export interface BgJob {
@@ -53,6 +57,8 @@ export interface BgJob {
   attempt: number;
   /** What earlier tries of this job already wrote (a stopped or failed try's changes). */
   earlier_changes?: string[];
+  /** v1.1.2 M11: what only node.db knows, handed out with the job (workflow: {runs}, aux-node background.ts). */
+  input?: unknown;
 }
 
 export interface JobEnv {
@@ -421,4 +427,6 @@ export const JOB_RUNNERS: Readonly<Record<string, JobRunner>> = Object.freeze({
   ...SLEEP_RUNNERS,
   // v1.1.2 M10: up to 2 strategy lessons per finished task, ok and failed (queued by memory/src/projection.ts queueLesson)
   lesson: runLessonJob,
+  // v1.1.2 M11: the daily workflow pass: two ok runs with the same steps -> one candidate skill (created_by workflow)
+  workflow: runWorkflowJob,
 });

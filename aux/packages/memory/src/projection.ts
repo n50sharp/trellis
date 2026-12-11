@@ -25,8 +25,17 @@
 //   turn: once ever; lessonAgent is the one rule, the job re-checks its turn with it). No new table: bg_jobs only.
 // - research/v1.1-memory-skills/06-v1.1.2-design.md decision 2 (v1.1.2 M10 lesson ranking): `lesson_use` derived table
 //   filled in applyOutcome from turn_outcome.recall_ids x (result, owner_signal) for lesson items.
+// - research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3 and 6 (v1.1.2 M11 workflow skills): each tool_call of an
+//   agent turn adds its normalised step to `workflow_steps` (workflowStep: the tool name + its key args, never raw values);
+//   the turn's first turn_outcome folds an ok run (result done) with >= 3 steps into `workflow_seen` by step fingerprint
+//   (foldWorkflow); the daily run queues one machine-wide `workflow` job per run, handed out after sleep (BG_KIND_LAST), and
+//   workflowCandidates gives it the fingerprints whose second ok run came since the workflow job before it. Sources: Hermes
+//   Agent v1.0 (MIT) agent/tool_guardrails.py ToolCallSignature.from_call / canonical_tool_args (a tool call's identity is
+//   its name plus its sorted args) -> workflowStep keeps the sorted arg names and only the key values; Kheira aux-sdk
+//   fingerprint.ts hash12 / normaliseErrorText (masked, ids / numbers / quotes -> #) for the values and the fingerprint.
 
 import type { LedgerEvent } from "@trellis/aux-sdk";
+import { hash12, normaliseErrorText } from "../../aux-sdk/src/fingerprint.ts";
 import { DERIVED_SQL, DERIVED_TABLES, type NodeDb } from "./db.ts";
 import { contentText, estimateTokens, flattenFields, normAgent, splitChunks } from "./text.ts";
 import { applySkillEvent, SKILL_HEALTH_KINDS } from "./skill_runs.ts";
@@ -549,10 +558,18 @@ const HANDOVER_JOBS: Record<string, { level: "day" | "week"; windowMs: number }>
   "system:handover:day": { level: "day", windowMs: 24 * 3_600_000 },
   "system:handover:week": { level: "week", windowMs: 7 * 24 * 3_600_000 },
 };
-/** v1.1.1 D3: `sleep` (the nightly memory pass) is queued per agent that spoke in the 24 h before the run (DAILY_AGENT_KINDS). */
-export const DAILY_KINDS = ["curator", "health_sweep", "failure_notes", "sleep"] as const;
+/**
+ * v1.1.1 D3: `sleep` (the nightly memory pass) is queued per agent that spoke in the 24 h before the run (DAILY_AGENT_KINDS).
+ * v1.1.2 M11: `workflow` (candidate skills from two ok runs with the same steps) once per machine and run.
+ */
+export const DAILY_KINDS = ["curator", "health_sweep", "failure_notes", "sleep", "workflow"] as const;
 /** Daily kinds made once per agent that spoke (the handover's activeAgents), not once per machine. */
 const DAILY_AGENT_KINDS: ReadonlySet<string> = new Set(["sleep"]);
+/**
+ * M11: daily kinds whose job covers its own run's window (workflowCandidates: since the job before it), so a newer run never
+ * replaces a waiting one (dedupe_key = job_id) and nothing between two runs is lost.
+ */
+const DAILY_RUN_KINDS: ReadonlySet<string> = new Set(["workflow"]);
 const DAY_MS = 24 * 3_600_000;
 const INSTALL_KINDS = ["migrate_profile", "migrate_skill_format"] as const;
 /** A failed job is tried again after these waits; the third failure is final (gave_up). */
@@ -564,7 +581,7 @@ export const BG_KIND_ORDER: readonly string[] = Object.freeze(["owner_change", "
  * v1.1.1 D3: kinds handed out after all the rest: the sleep pass reads the whole day, so it waits for the day's reviews, save
  * checks, the 03:00 handover and the curator.
  */
-export const BG_KIND_LAST: readonly string[] = Object.freeze(["sleep"]);
+export const BG_KIND_LAST: readonly string[] = Object.freeze(["sleep", "workflow"]);
 
 export type BgJobState = "waiting" | "running" | "done" | "gave_up" | "skipped";
 
@@ -726,7 +743,8 @@ function applyBg(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
           }
           continue;
         }
-        enqueueBg(db, ev, { job_id: `${kind}:${runId}`, kind, for_agent: null, ref: runId, dedupe_key: kind, not_before: null });
+        const jobId = `${kind}:${runId}`;
+        enqueueBg(db, ev, { job_id: jobId, kind, for_agent: null, ref: runId, dedupe_key: DAILY_RUN_KINDS.has(kind) ? jobId : kind, not_before: null });
       }
     }
   } else if (ev.kind === "cron_job" && str(p.job_id) === BG_DAILY_JOB_ID) {
@@ -821,6 +839,140 @@ function queueLesson(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   if (who === null) return;
   const turnId = str(p.turn_id)!;
   enqueueBg(db, ev, { job_id: `${LESSON_JOB}:${turnId}`, kind: LESSON_JOB, for_agent: who, ref: turnId, dedupe_key: `${LESSON_JOB}:${turnId}`, not_before: null });
+}
+
+// --- v1.1.2 M11 (06-v1.1.2-design.md decisions 3 and 6): step fingerprints of ok runs -> workflow skill candidates ---
+
+/** The daily background job that drafts candidate skills (agent-runtime background/jobs/workflow.ts). */
+export const WORKFLOW_JOB = "workflow";
+/** A run with fewer tool steps is not a workflow worth a skill. */
+export const WORKFLOW_MIN_STEPS = 3;
+/** Most candidates one workflow job gets (one curation call each), and how far back a job looks at most. */
+export const WORKFLOW_MAX_PER_RUN = 10;
+export const WORKFLOW_LOOKBACK_MS = 7 * DAY_MS;
+/** Args whose value says what kind of step it is (an action, a mode, the program a command runs); every other value varies. */
+const WORKFLOW_KEY_ARGS: ReadonlySet<string> = new Set(["action", "op", "mode", "kind", "method", "type", "toolset", "command", "cmd"]);
+const WORKFLOW_VALUE_MAX = 40;
+
+/** A command's program: the first word without its folder ("/usr/bin/python3 x.py" -> "python3"). */
+function programOf(cmd: string): string {
+  const first = cmd.trim().split(/\s+/)[0] ?? "";
+  return first.split(/[\\/]/).pop() ?? "";
+}
+
+/**
+ * One step as the fingerprint sees it: `tool(arg names sorted, key args with their normalised value)`, e.g.
+ * `browser(action=open,url)` (Hermes ToolCallSignature: name + canonical sorted args, here without the values that change
+ * from run to run). A key value is masked and normalised (aux-sdk normaliseErrorText) and cut, so no raw value is kept.
+ */
+export function workflowStep(tool: string, args: unknown): string {
+  const a = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
+  const parts = Object.keys(a)
+    .sort()
+    .map((k) => {
+      const v = a[k];
+      if (!WORKFLOW_KEY_ARGS.has(k) || typeof v !== "string") return k;
+      const n = normaliseErrorText(k === "command" || k === "cmd" ? programOf(v) : v).slice(0, WORKFLOW_VALUE_MAX);
+      return n ? `${k}=${n}` : k;
+    });
+  return `${tool}(${parts.join(",")})`;
+}
+
+/** The step fingerprint of a run: 12 hex (aux-sdk hash12) over its steps in order. */
+export function workflowFingerprint(steps: readonly string[]): string {
+  return hash12(steps.join("\n"));
+}
+
+/**
+ * The buffer key of a tool call: its turn id; an event read without one (an older ledger row, a reader that drops it) falls
+ * back to its session, which runs one turn at a time (`session:<id>`, read back by foldWorkflow with the outcome's session).
+ */
+function workflowKey(turnId: string | null, sessionId: string | null): string | null {
+  return turnId ?? (sessionId !== null ? `session:${sessionId}` : null);
+}
+
+/** M11: a tool call of an agent turn (never the background agent's) adds its step to the turn's buffer. */
+function recordWorkflowStep(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
+  const key = workflowKey(str(ev.turn_id), str(ev.session_id));
+  const tool = str(payloadOf(ev).tool);
+  if (key === null || tool === null || agent === null || agent === BG_AGENT) return;
+  db.stmt("INSERT OR IGNORE INTO workflow_steps(turn_id, seq, agent_id, step, ts) VALUES (?, ?, ?, ?, ?)").run(key, ev.seq, agent, workflowStep(tool, payloadOf(ev).args), ev.ts);
+}
+
+/**
+ * M11: the turn's first turn_outcome empties its step buffer; an ok run (result done) of an agent with >= WORKFLOW_MIN_STEPS
+ * steps counts one ok run for its fingerprint. The run that makes ok_runs 2 is recorded as the second run (a candidate).
+ * A failed, capped, stopped or asked run counts nothing (only successful runs make a workflow skill).
+ */
+function foldWorkflow(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
+  const p = payloadOf(ev);
+  const turnId = str(p.turn_id) ?? str(ev.turn_id);
+  if (p.update === true || turnId === null) return;
+  const bySession = workflowKey(null, str(p.session_id) ?? str(ev.session_id)) ?? turnId;
+  const steps = (db.stmt("SELECT step FROM workflow_steps WHERE turn_id IN (?, ?) ORDER BY seq").all(turnId, bySession) as { step: string }[]).map((r) => r.step);
+  db.stmt("DELETE FROM workflow_steps WHERE turn_id IN (?, ?)").run(turnId, bySession);
+  const who = normAgent(str(p.agent_id)) ?? agent;
+  if (who === null || who === BG_AGENT || str(p.result) !== "done" || steps.length < WORKFLOW_MIN_STEPS) return;
+  const fp = workflowFingerprint(steps);
+  const row = db.stmt("SELECT ok_runs FROM workflow_seen WHERE fingerprint = ?").get(fp) as { ok_runs: number } | undefined;
+  if (row === undefined) {
+    db.stmt(
+      "INSERT INTO workflow_seen(fingerprint, steps, first_turn, first_agent, first_at, ok_runs, last_turn, last_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+    ).run(fp, JSON.stringify(steps), turnId, who, ev.ts, turnId, ev.ts);
+    return;
+  }
+  const n = row.ok_runs + 1;
+  db.stmt(
+    "UPDATE workflow_seen SET ok_runs = ?, last_turn = ?, last_at = ?, " +
+      "second_turn = CASE WHEN ? = 2 THEN ? ELSE second_turn END, second_agent = CASE WHEN ? = 2 THEN ? ELSE second_agent END, " +
+      "second_at = CASE WHEN ? = 2 THEN ? ELSE second_at END WHERE fingerprint = ?",
+  ).run(n, turnId, ev.ts, n, turnId, n, who, n, ev.ts, fp);
+}
+
+/** One fingerprint the workflow job drafts a skill for: its steps and its first two ok runs (each read back by turn id). */
+export interface WorkflowCandidate {
+  fingerprint: string;
+  steps: string[];
+  first: { turn_id: string; agent: string };
+  second: { turn_id: string; agent: string };
+  second_at: string;
+}
+
+/**
+ * M11: what one `workflow` job gets (aux-node background.ts hands it out as job.input.runs): the fingerprints whose second ok
+ * run came after the workflow job before it (at most WORKFLOW_LOOKBACK_MS back; the first job looks back one day) and no
+ * later than this job was queued, oldest first, at most WORKFLOW_MAX_PER_RUN. Deterministic: a rebuild gives the same list.
+ */
+export function workflowCandidates(db: NodeDb, jobId: string): WorkflowCandidate[] {
+  const job = db.stmt("SELECT kind, created_at, created_seq FROM bg_jobs WHERE job_id = ?").get(jobId) as
+    | { kind: string; created_at: string; created_seq: number }
+    | undefined;
+  if (job === undefined || job.kind !== WORKFLOW_JOB) return [];
+  const prev = db.stmt("SELECT MAX(created_at) AS at FROM bg_jobs WHERE kind = ? AND created_seq < ?").get(WORKFLOW_JOB, job.created_seq) as { at: string | null } | undefined;
+  const floor = addMs(job.created_at, -WORKFLOW_LOOKBACK_MS);
+  const since = prev?.at ? (prev.at > floor ? prev.at : floor) : addMs(job.created_at, -DAY_MS);
+  const rows = db
+    .stmt(
+      "SELECT fingerprint, steps, first_turn, first_agent, second_turn, second_agent, second_at FROM workflow_seen " +
+        "WHERE ok_runs >= 2 AND second_at > ? AND second_at <= ? ORDER BY second_at, fingerprint LIMIT ?",
+    )
+    .all(since, job.created_at, WORKFLOW_MAX_PER_RUN) as Array<{ fingerprint: string; steps: string; first_turn: string; first_agent: string; second_turn: string; second_agent: string; second_at: string }>;
+  return rows.map((r) => {
+    let steps: string[] = [];
+    try {
+      const v = JSON.parse(r.steps) as unknown;
+      if (Array.isArray(v)) steps = v.filter((x): x is string => typeof x === "string");
+    } catch {
+      /* an unreadable row gives no steps */
+    }
+    return {
+      fingerprint: r.fingerprint,
+      steps,
+      first: { turn_id: r.first_turn, agent: r.first_agent },
+      second: { turn_id: r.second_turn, agent: r.second_agent },
+      second_at: r.second_at,
+    };
+  });
 }
 
 /** D2: one memory_conflicts row per pair (stored a < b, so the same pair flagged twice is one row). */
@@ -978,7 +1130,9 @@ export function applyEvent(db: NodeDb, ev: LedgerEvent, originOf: OriginFn = def
   } else if (ev.kind === "turn_outcome") {
     applyOutcome(db, ev, agent);
     queueLesson(db, ev, agent); // v1.1.2 M10
+    foldWorkflow(db, ev, agent); // v1.1.2 M11
   }
+  if (ev.kind === "tool_call") recordWorkflowStep(db, ev, agent); // v1.1.2 M11 (also a text kind above)
   if (ev.kind === "bg_job" || ev.kind === "bg_job_run" || ev.kind === "turn_outcome" || ev.kind === "cron_run" || ev.kind === "cron_job") {
     applyBg(db, ev, agent);
   }
