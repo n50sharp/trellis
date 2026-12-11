@@ -72,6 +72,8 @@ SPEED = ("R200 (owner: 'speed in responding the kheira chat is important'). Desi
          "the gain with the F1 'assist timing' log line: quote before/after numbers from a stub turn in the handoff. ")
 NOTNOW = "Floating card H (Windows always-on-top window) and the core patch (K3, K4, error classifier) are not in v1.1.2."
 
+R205 = D + "research/v1.1-memory-skills/07-r205-one-agent-per-minion.md"
+MR = f"{P}/mission/src/runner/"
 CARDS = [
  # ------------------------------------------------------------------ wave 1
  dict(key="s1", who="t3-agy", pts=2, wave=1, after=[],
@@ -772,9 +774,113 @@ dict(key="r203d", who="t3-agy", pts=2, wave=8, after=["r202", "s8"],
       "closes cancelled with that reason; a late task.progress for that run logs at debug",
  out="changing when a mission may be re-planned (planRun rule stays), r203a's mirror."),
 
+ # ---- R205 (Cheng 11 Dec): one session, one agent, one canvas per mission on a minion (design: research/v1.1-memory-skills/07-r205-one-agent-per-minion.md)
+
+dict(key="r205a", who="t3-claude", pts=5, wave=9, after=["r203d"],
+ title="v1.1.2 R205-A: one session per mission on a minion, with a brief holding the whole step list",
+ owns=[MR + "mission_session.ts", MR + "run.ts", f"{P}/fleet/src/minion/intake.ts", MR + "r205a_one_session.test.ts",
+       MR + "run.test.ts", MR + "steps.test.ts", MR + "steps_d109a.test.ts", MR + "run_stuck.test.ts", MR + "v1011_changi.test.ts",
+       MR + "r148_verbose_steps.test.ts", MR + "r161_step_skills.test.ts", f"{P}/fleet/src/minion/intake_r205a.test.ts", LEARN],
+ accept=ACC("mission", "fleet"),
+ steps=["Why: R205 + R204 (owner's help mid-step reached an agent without the remaining steps). Design " + R205 + " sections 1, 2.1. " +
+        TR("trail ask 'stepTurnText turnOf runSteps session_id'", "trail skeleton aux/packages/fleet/src/minion/intake.ts"),
+        "mission_session.ts: MissionSession {id, agent, brief, step, talk, steer, cancel, busy} with ONE turn at a time (reuse "
+        "assist/turn_queue.ts); missionSessions().of(mission_id) -> id 'mission:<mission_id>'.",
+        "intake.ts: option sessionFor(task) -> mission tasks use 'mission:<mission_id>'; other tasks keep generateUuidV7(); steer/cancel "
+        "follow e.session_id unchanged.",
+        "run.ts: #runSteps sends the brief once per run (objective, mode, the WHOLE step list with done-when, app/pane, fixed rules); "
+        "stepTurnText becomes 'Now do step N of M' + plan status block (done/now/next/skipped/changed, <= 15 lines) + D109b advice + R160 "
+        "skills; runner notes (verdict, owner decision) ride the next turn. done-when check, idle cut-off, R183 pause, R197 asks, "
+        "watch steps unchanged.",
+        "Prove two mission tasks of two missions run at once on one machine (A8 TaskRunner); pin it.",
+        "Re-pin owned tests that assert the old step prompt or one session per task; remove no other assertion.", TESTS1ST],
+ test="r205a_one_session.test.ts: a 3-step task -> brief + 3 step turns all in session mission:m1; step 2's prompt lists steps 1-3 with "
+      "1 confirmed; a second run of m1 uses the same session; mission m2 at the same time uses mission:m2; done-when and 3 s pause unchanged",
+ out="owner words (r205b), the chat view (r205c), pane claims (r205d), rollover (r205e), UI."),
+
+dict(key="r205b", who="t3-claude", pts=4, wave=10, after=["r205a", "r202"],
+ title="v1.1.2 R205-B: the owner's words for a mission reach that mission's agent (steer or talk turn)",
+ owns=[MR + "run.ts", MR + "mission_session.ts", f"{P}/mission/src/minionui/ui.ts", MR + "r205b_owner_words.test.ts",
+       MR + "r112c_approval.test.ts", MR + "r195_owner_confirm.test.ts", MR + "r197_modes.test.ts", MR + "watch.test.ts",
+       AN + "r205b_owner_words_wiring.test.ts", LEARN],
+ accept=ACC("mission", "aux-node"),
+ steps=["Why: R204/R205. Design " + R205 + " section 2.2. " + TR("trail ask 'steer NOT_RUNNING_NOTE asking replyOf steerMission'"),
+        "run.ts steer(): coded answers first (Stop, r202 approve words for THIS mission's card, Apprentice Approve/Change/Skip/Stop, "
+        "Retry/Skip, R195 'step N worked' / 'mission done', goto) exactly as today; then a running step turn -> #steerTurn into it; "
+        "otherwise MissionSession.talk(text) and the answer goes to the mission chat; the runner waits for a talk turn before the next "
+        "step's 3 s pause. Remove the kept-note path and the 'I did not understand' answer; a waiting ask stays waiting.",
+        "ui.ts steerMission: unchanged route; the overlord's task.steer lands in the same order. Ship R204's failing test from "
+        "docs/e2e-effibit01/2026-12-11/r204-step-help.md (if present) unchanged.", TESTS1ST],
+ test="r205b_owner_words.test.ts: help typed during step 2 reaches step 2's turn and steps 3-4 still run; words typed while step 3's "
+      "Apprentice ask waits get an answer that names step 4, the ask still waits; 'approved' answers the card with no agent turn; words "
+      "for m2 never reach m1 (R194); wiring test through the real minion page POST",
+ out="the chat view store (r205c), pane claims (r205d), UI."),
+
+dict(key="r205c", who="t3-claude", pts=3, wave=11, after=["r205b", "r203b"],
+ title="v1.1.2 R205-C: a minion's mission chat is a view of that mission's session, kept across restarts",
+ owns=[f"{P}/mission/src/minionui/ui.ts", AN + "wire_ui_minion.ts", f"{P}/mission/src/minionui/r196_mission_chat.test.ts",
+       AN + "r196_minion_missions.test.ts", AN + "r194_mission_chat.test.ts", f"{P}/mission/src/minionui/r205c_chat_view.test.ts", LEARN],
+ accept=ACC("mission", "aux-node"),
+ steps=["Why: R205 + 8 Dec 'nothing hidden'. Design " + R205 + " sections 2.4 and 3. " + TR("trail ask 'missionTalk missionChat missionSince'"),
+        "ui.ts: GET mission chat = owner lines + agent replies read from the ledger session(s) mission:<id>[:seg] + task.progress step "
+        "lines + this mission's approvals, by time; remove missionTalk/missionMsgNo. New chat = hide-before time only.",
+        "No file migration (memory-only today); old uuid sessions stay readable in the ledger.", TESTS1ST],
+ test="r205c_chat_view.test.ts: owner line + reply in m1 survive a page server restart; m2 shows none of them; New chat hides, "
+      "session continues; r196/r194 pinned cases green",
+ out="the machine chat (minion-page), UI layout."),
+
+dict(key="r205d", who="t3-claude", pts=4, wave=11, after=["r205b"],
+ title="v1.1.2 R205-D: one session per tab: a pane belongs to one mission; a second mission needing it waits",
+ owns=[MR + "pane_claims.ts", MR + "run.ts", AR + "pane-host.ts", MR + "r205d_pane_claims.test.ts", AR + "pane-host.test.ts",
+       AN + "r205d_agent_turn_pane.test.ts", LEARN],
+ accept=ACC("mission", "agent-runtime", "aux-node"),
+ steps=["Why: R205 two missions on one machine + 8 Dec one session per tab + R203 note (overlord agent_turn clicked a mission pane). "
+        "Design " + R205 + " section 2.3. " + TR("trail ask 'panes stampPaneAction pane-host act session_id'"),
+        "pane_claims.ts: pane_id -> owner session; app key (desktop app_id, attached tab R127) -> owner mission. run.ts claims what it opens "
+        "and releases at endMission. pane-host act/snapshot from a non-owner session -> refused with the plain line of the design.",
+        "A second mission needing a claimed app: one chat line, re-check every 10 s, after 2 min the owner question (Apprentice/Operator) "
+        "or a stop with a report line (Supervisor).", TESTS1ST],
+ test="r205d_pane_claims.test.ts: m2's pane_act on m1's pane refused; same desktop app -> m2 waits then gets it when m1 ends; "
+      "agent_turn from the overlord chat cannot act on m1's pane (wiring test)",
+ out="core-side leases, UI."),
+
+dict(key="r205e", who="t3-agy", pts=3, wave=11, after=["r205b", "s4"],
+ title="v1.1.2 R205-E: mission session warm on arrival, rollover when full, closed when the mission ends; measured",
+ owns=[MR + "mission_session.ts", MR + "r205e_rollover.test.ts", AR + "session_warm_r200.test.ts", LEARN],
+ accept=ACC("mission", "agent-runtime"),
+ steps=["Why: R205 + R200 speed. Design " + R205 + " section 2.5. " + TR("trail ask 'warmSession context_usage compaction'"),
+        "Warm mission:<id> (session.warm) when the task arrives. At a run's brief: used/window > 0.6 or >= 3 compactions -> segment "
+        "mission:<id>:<n+1> seeded with brief + results digest (<= 40 lines). end(id) on mission done/archive: no more turns.",
+        "Measure before/after on one 4-step run: step-1 first tool call ms and input tokens per step; numbers in the card result.", TESTS1ST],
+ test="r205e_rollover.test.ts: fake usage 0.7 -> next run starts segment 2 with the digest; warm called on arrival; ended session refuses turns",
+ out="the runtime's compaction itself."),
+
+dict(key="r205f", who="t3-agy", pts=4, wave=12, after=["r205c", "e", "c1", "d17", "s5b", "g"],
+ title="v1.1.2 R205-F: minion page mission picker: This machine + one entry per mission, own chat and canvas",
+ owns=[MS + "minion-operate.html", MS + "minion-operate.mjs", MS + "minion-operate.css", MS + "minion_r196.test.mjs",
+       MS + "minion_r205f.test.mjs", f"{P}/mission/src/minionui/static.test.ts", LEARN],
+ accept=ACC("mission"),
+ steps=[UI + "Why: R205 refined ('the UI need to be updated as well to support multiple missions'). Design " + R205 +
+        " section 4 (needs only; dev2 designs the look first).",
+        "Picker: This machine, then open missions (name, state, needs-you mark); picking shows that chat + only that mission's panes; "
+        "input names its target; waiting-for-app line; reuse c1's kheira:mission-selected event and e's stripped page.", TESTS1ST],
+ test="minion_r205f.test.mjs: two missions -> three entries; picking m2 shows m2's lines and panes only; typing goes to m2; real browser check",
+ out="the overlord's machine view (r205g)."),
+
+dict(key="r205g", who="t3-claude", pts=2, wave=13, after=["r205b", "r205d", "r205f"],
+ title="v1.1.2 R205-G: overlord view of a minion lists its missions; Supervisor test of two missions on one minion",
+ owns=[MS + "operate.mjs", MS + "r205g_minion_missions.test.mjs", UB + "r205g_minion_missions.static.test.ts", AN + "r205g_two_missions_e2e.test.ts", LEARN],
+ accept=ACC("mission", "aux-node"),
+ steps=[UI + "Why: R205. Design " + R205 + " sections 2.4 and 4 item 6.",
+        "Overlord machine view: the missions running on that minion, each opening its mission chat.",
+        "Supervisor e2e (no question asked): two missions, 3 steps each, on one fake minion; owner help typed into m1 at step 2; both "
+        "finish all steps; no line of m1 in m2's chat.", TESTS1ST],
+ test="r205g_two_missions_e2e.test.ts green; r205g_minion_missions.test.mjs: two missions listed for effibit01",
+ out="new transport."),
+
 ]
 
-UI_KEYS = {"r0", "a1", "a2", "b1", "b2", "c1", "c2", "d", "d17", "e", "f", "g", "p1", "s5b", "mui"}
+UI_KEYS = {"r0", "a1", "a2", "b1", "b2", "c1", "c2", "d", "d17", "e", "f", "g", "p1", "s5b", "mui", "r205f", "r205g"}
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never Kheira's own install there. MINION SIDE: Ryzen runs the overlord AND its own local minion (node n-local, fleet.ts selfRunner); every fix must work on both paths. TESTS ON RYZEN ONLY (owner rule): never run node --test / pnpm test / go test on this Linux box, not in a subagent either; commit, then /home/ngom/trellis-demo/ryzen-test.sh <worktree> <packages>.\\n"
          "Commit after each step.")
@@ -836,7 +942,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 9), k
+        assert c["wave"] in range(1, 14), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
