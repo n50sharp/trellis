@@ -23,6 +23,8 @@
 // - research/v1.1-memory-skills/06-v1.1.2-design.md decisions 1 and 6 (v1.1.2 M10 strategy lessons): every finished task
 //   (a turn_outcome with steps >= 2, or a mission task end), ok AND failed, queues one `lesson` job (queueLesson, job_id per
 //   turn: once ever; lessonAgent is the one rule, the job re-checks its turn with it). No new table: bg_jobs only.
+// - research/v1.1-memory-skills/06-v1.1.2-design.md decision 2 (v1.1.2 M10 lesson ranking): `lesson_use` derived table
+//   filled in applyOutcome from turn_outcome.recall_ids x (result, owner_signal) for lesson items.
 
 import type { LedgerEvent } from "@trellis/aux-sdk";
 import { DERIVED_SQL, DERIVED_TABLES, type NodeDb } from "./db.ts";
@@ -341,9 +343,130 @@ function count(v: unknown): number {
   return n === null || n < 0 ? 0 : Math.round(n);
 }
 
+/** SQL condition identifying a lesson item in memory_items (M10 subject 'lesson', or D3/M10 'Lesson:' mark). */
+export const LESSON_ITEM_SQL =
+  "(EXISTS (SELECT 1 FROM memory_facts f WHERE f.item_id = m.item_id AND f.subject = 'lesson') OR lower(ltrim(m.text)) LIKE 'lesson:%')";
+
+/** M10 decision 2: helped when turn is ok (done) and not corrected; hurt when failed/capped or corrected. */
+function lessonOutcomeDelta(result: string, signal: string): { helped: number; hurt: number } {
+  if (signal === "correction") return { helped: 0, hurt: 1 };
+  if (result === "done") return { helped: 1, hurt: 0 };
+  if (result === "failed" || result === "capped") return { helped: 0, hurt: 1 };
+  return { helped: 0, hurt: 0 };
+}
+
+/** Deduplicated lesson item ids from a turn's recall_ids (accepts bare item_id or `item:<id>`). */
+function recalledLessonIds(db: NodeDb, recallIds: readonly string[]): string[] {
+  if (recallIds.length === 0) return [];
+  const check = db.stmt(`SELECT 1 AS x FROM memory_items m WHERE m.item_id = ? AND ${LESSON_ITEM_SQL} LIMIT 1`);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of recallIds) {
+    const id = raw.replace(/^item:/, "");
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    if (check.get(id) !== undefined) out.push(id);
+  }
+  return out;
+}
+
+/** M10: increment lesson_use counters for a turn_outcome's recalled lesson items. */
+function recordLessonUse(db: NodeDb, recallIds: readonly string[], result: string, signal: string, ts: string): void {
+  const ids = recalledLessonIds(db, recallIds);
+  if (ids.length === 0) return;
+  const { helped, hurt } = lessonOutcomeDelta(result, signal);
+  const upsert = db.stmt(
+    "INSERT INTO lesson_use(item_id, used, helped, hurt, last_used) VALUES (?, 1, ?, ?, ?) " +
+      "ON CONFLICT(item_id) DO UPDATE SET " +
+      "used = lesson_use.used + 1, " +
+      "helped = lesson_use.helped + excluded.helped, " +
+      "hurt = lesson_use.hurt + excluded.hurt, " +
+      "last_used = CASE WHEN excluded.last_used > lesson_use.last_used THEN excluded.last_used ELSE lesson_use.last_used END",
+  );
+  for (const id of ids) upsert.run(id, helped, hurt, ts);
+}
+
+/** M10: adjust helped/hurt on an existing turn when a late owner_signal update arrives. */
+function adjustLessonUse(db: NodeDb, recallIds: readonly string[], dHelped: number, dHurt: number): void {
+  if (dHelped === 0 && dHurt === 0) return;
+  const ids = recalledLessonIds(db, recallIds);
+  if (ids.length === 0) return;
+  const upd = db.stmt("UPDATE lesson_use SET helped = MAX(0, helped + ?), hurt = MAX(0, hurt + ?) WHERE item_id = ?");
+  for (const id of ids) upd.run(dHelped, dHurt, id);
+}
+
+/** One open lesson with its lesson_use counts. */
+export interface ListedLesson {
+  item_id: string;
+  agent_id: string | null;
+  scope: string;
+  text: string;
+  valid_from: string;
+  used: number;
+  helped: number;
+  hurt: number;
+  last_used: string | null;
+  source_event_ids: string[];
+}
+
+/** M10: open lessons within the last `days` days (default 7), ordered by helped - hurt DESC, newest first. */
+export function listLessons(
+  db: NodeDb,
+  o: { agent_id?: string; days?: number; now?: number; limit?: number } = {},
+): ListedLesson[] {
+  const days = Math.max(1, Math.min(3650, Math.floor(o.days ?? 7)));
+  const now = o.now ?? Date.now();
+  const nowIso = new Date(now).toISOString();
+  const cutoff = new Date(now - days * DAY_MS).toISOString();
+  const limit = Math.max(1, Math.min(1000, Math.floor(o.limit ?? 100)));
+  const agent = o.agent_id !== undefined ? normAgent(o.agent_id) : null;
+  const parts = [
+    LESSON_ITEM_SQL,
+    "(m.valid_to IS NULL OR m.valid_to > ?)",
+    "m.valid_from >= ?",
+  ];
+  const params: (string | bigint)[] = [nowIso, cutoff];
+  if (agent !== null) {
+    parts.push("(m.agent_id = ? OR m.sensitivity <> 'secret')");
+    params.push(agent);
+  }
+  const rows = db
+    .stmt(
+      "SELECT m.item_id, m.agent_id, m.scope, m.text, m.valid_from, m.source_event_ids, " +
+        "COALESCE(u.used, 0) AS used, COALESCE(u.helped, 0) AS helped, COALESCE(u.hurt, 0) AS hurt, u.last_used " +
+        `FROM memory_items m LEFT JOIN lesson_use u ON u.item_id = m.item_id WHERE ${parts.join(" AND ")} ` +
+        "ORDER BY (COALESCE(u.helped, 0) - COALESCE(u.hurt, 0)) DESC, m.valid_from DESC, m.item_id ASC LIMIT ?",
+    )
+    .all(...params, BigInt(limit)) as Array<{
+    item_id: string;
+    agent_id: string | null;
+    scope: string;
+    text: string;
+    valid_from: string;
+    source_event_ids: string;
+    used: number | bigint;
+    helped: number | bigint;
+    hurt: number | bigint;
+    last_used: string | null;
+  }>;
+  return rows.map((r) => ({
+    item_id: r.item_id,
+    agent_id: r.agent_id,
+    scope: r.scope,
+    text: r.text,
+    valid_from: r.valid_from,
+    used: Number(r.used),
+    helped: Number(r.helped),
+    hurt: Number(r.hurt),
+    last_used: r.last_used,
+    source_event_ids: JSON.parse(r.source_event_ids) as string[],
+  }));
+}
+
 /**
  * C4: one `outcomes` row per turn_id. The first record writes every field; an `update: true` record (the late
  * owner_signal, card C18) changes owner_signal only, or makes the row from its own fields when no first record exists.
+ * M10: updates `lesson_use` from turn_outcome.recall_ids x (result, owner_signal).
  */
 function applyOutcome(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   const p = payloadOf(ev);
@@ -351,10 +474,30 @@ function applyOutcome(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   if (turnId === null) return;
   const signalIn = str(p.owner_signal);
   const signal = signalIn !== null && OWNER_SIGNALS.has(signalIn) ? signalIn : "none";
-  if (p.update === true) {
+  const prev = db.stmt("SELECT result, owner_signal, recall_ids FROM outcomes WHERE turn_id = ?").get(turnId) as
+    | { result: string; owner_signal: string; recall_ids: string }
+    | undefined;
+  if (p.update === true && prev !== undefined) {
     const r = db.stmt("UPDATE outcomes SET owner_signal = ? WHERE turn_id = ?").run(signal, turnId);
-    if (Number(r.changes) > 0) return;
+    if (Number(r.changes) > 0) {
+      const before = lessonOutcomeDelta(prev.result, prev.owner_signal);
+      const after = lessonOutcomeDelta(prev.result, signal);
+      const dh = after.helped - before.helped;
+      const dr = after.hurt - before.hurt;
+      if (dh !== 0 || dr !== 0) {
+        let ids: string[] = [];
+        try {
+          ids = strArray(JSON.parse(prev.recall_ids));
+        } catch {
+          ids = [];
+        }
+        adjustLessonUse(db, ids, dh, dr);
+      }
+      return;
+    }
   }
+  const result = str(p.result) ?? "unknown";
+  const recallIds = strArray(p.recall_ids);
   db.stmt(
     "INSERT INTO outcomes(turn_id, session_id, agent_id, mission_id, task_id, goal, result, steps, tools_failed, tokens_in, " +
       "tokens_out, cache_read, cache_write, cost_usd, cache_hit, recall_ids, skills_used, owner_signal, review, ms, event_id, seq, ts) " +
@@ -373,7 +516,7 @@ function applyOutcome(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
     str(p.mission_id),
     str(p.task_id),
     typeof p.goal === "string" ? p.goal : "",
-    str(p.result) ?? "unknown",
+    result,
     count(p.steps),
     count(p.tools_failed),
     count(p.tokens_in),
@@ -382,7 +525,7 @@ function applyOutcome(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
     count(p.cache_write),
     num(p.cost_usd) ?? 0,
     num(p.cache_hit) ?? 0,
-    JSON.stringify(strArray(p.recall_ids)),
+    JSON.stringify(recallIds),
     JSON.stringify(strArray(p.skills_used)),
     signal,
     str(p.review),
@@ -391,6 +534,9 @@ function applyOutcome(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
     ev.seq,
     ev.ts,
   );
+  if (prev === undefined) {
+    recordLessonUse(db, recallIds, result, signal, ev.ts);
+  }
 }
 
 // --- C17 (v1.1.0, docs/78-v110-design.md 6.2): the background job queue ---

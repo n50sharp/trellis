@@ -121,9 +121,24 @@ export async function loadFixtureEvents(jsonlPath = join(DEFAULT_EVALSET_DIR, "f
   return events;
 }
 
-/** Load all cases-*.json files from the evalset directory, sorted by filename then id. */
-export async function loadEvalCases(evalsetDir = DEFAULT_EVALSET_DIR): Promise<EvalCase[]> {
-  const entries = (await readdir(evalsetDir)).filter((f) => f.startsWith("cases-") && f.endsWith(".json")).sort();
+export interface LoadEvalCasesOptions {
+  evalsetDir?: string;
+  /** M10: load only this cases file (e.g. "cases-m10.json"). */
+  only?: string;
+  /** M10: include cases-m10.json in the full list (left out by default so M6 stays 50 cases). */
+  includeM10?: boolean;
+}
+
+/** Load cases-*.json files from the evalset directory (excludes cases-m10.json unless asked). */
+export async function loadEvalCases(dirOrOpts: string | LoadEvalCasesOptions = DEFAULT_EVALSET_DIR): Promise<EvalCase[]> {
+  const opts = typeof dirOrOpts === "string" ? { evalsetDir: dirOrOpts } : dirOrOpts;
+  const evalsetDir = opts.evalsetDir ?? DEFAULT_EVALSET_DIR;
+  const entries = (await readdir(evalsetDir))
+    .filter((f) => {
+      if (opts.only !== undefined) return f === opts.only;
+      return f.startsWith("cases-") && f.endsWith(".json") && (opts.includeM10 === true || f !== "cases-m10.json");
+    })
+    .sort();
   const all: EvalCase[] = [];
   for (const file of entries) {
     const raw = await readFile(join(evalsetDir, file), "utf8");

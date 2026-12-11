@@ -12,12 +12,14 @@
 //   valid_from <= t AND (valid_to IS NULL OR valid_to > t), closed items included for that query.
 // - research/v1.1-memory-skills/05-v1.1.1-design.md D4: relevance floor min_rel on r / maxRrf and IDF-weighted
 //   matched-term coverage (min_idf_cov) unless vector score >= 0.35 or date window matched.
+// - research/v1.1-memory-skills/06-v1.1.2-design.md decision 2 (v1.1.2 M10): recall orders lessons by helped - hurt;
+//   hurt >= 2 with helped 0 falls under the D4 floor (kept, not deleted).
 // Reuse: mnemosyne core/triples.py TripleStore.query(as_of) validity test (valid_from <= t, valid_until null or > t)
 //   -> recallFilter; shape only, over memory_items.
 
 import { CoreError, type LedgerEvent } from "@trellis/aux-sdk";
 import type { NodeDb } from "./db.ts";
-import type { ChunkSource, Origin, ReadFn } from "./projection.ts";
+import { LESSON_ITEM_SQL, type ChunkSource, type Origin, type ReadFn } from "./projection.ts";
 import { estimateTokens, ftsQuote, identifierTokens, normAgent, snippet, wordTokens } from "./text.ts";
 
 export type Scope = "node" | "project" | "fleet";
@@ -59,6 +61,8 @@ export const RECALL_WEIGHTS = {
   min_idf_cov: 0.30,
   /** D4: a vector hit with cosine similarity at least this strong is kept even below min_rel / min_idf_cov. */
   min_vec_strong: 0.35,
+  /** M10: a lesson with hurt >= this and helped === 0 falls under the D4 floor (kept in memory_items, not recalled). */
+  lesson_hurt_floor: 2,
 } as const;
 
 export interface RecallQuery {
@@ -401,16 +405,30 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
     "SELECT item_id, agent_id, scope, project, sensitivity, text, importance, confidence, valid_from, valid_to, supersedes, " +
       "source_event_ids FROM memory_items WHERE item_id = ?",
   );
+  const lessonStmt = db.stmt(
+    `SELECT ${LESSON_ITEM_SQL} AS is_lesson, COALESCE(u.helped, 0) AS helped, COALESCE(u.hurt, 0) AS hurt ` +
+      "FROM memory_items m LEFT JOIN lesson_use u ON u.item_id = m.item_id WHERE m.item_id = ?",
+  );
   const capStmt = db.stmt("SELECT capsule_id, text, event_id, ts, sensitivity FROM capsules WHERE capsule_id = ?");
-  const hits: RecallHit[] = [];
+  const hits: Array<{ hit: RecallHit; lessonNet: number | null }> = [];
   for (const { row, rrf: r, listCount: lc, vecScore: vs } of best.values()) {
     let hit: RecallHit;
     let importance: number = W.default_importance;
     let boost = 0;
     let dateMatched = false;
+    let lessonNet: number | null = null;
+    let lessonDropped = false;
     if (row.source === "item") {
       const m = itemStmt.get(row.source_id) as ItemMeta | undefined;
       if (m === undefined) continue;
+      const lu = lessonStmt.get(m.item_id) as { is_lesson: number; helped: number | bigint; hurt: number | bigint } | undefined;
+      if (lu !== undefined && Number(lu.is_lesson) === 1) {
+        const helped = Number(lu.helped);
+        const hurt = Number(lu.hurt);
+        lessonNet = helped - hurt;
+        lessonDropped = hurt >= W.lesson_hurt_floor && helped === 0;
+        if (lessonNet !== 0) boost += Math.max(-0.15, Math.min(0.15, lessonNet * 0.05));
+      }
       importance = m.importance;
       hit = {
         ref: m.item_id,
@@ -474,17 +492,35 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
     hit.score =
       W.rel * (r / maxRrf) + W.rec * recency(hit.valid_from, recencyNow) + W.imp * importance + W.scope * scopeBoost + boost;
     if (q.abstain !== false) {
+      if (lessonDropped) continue;
       const rel = r / maxRrf;
       if (rel < W.min_rel && lc < 2 && vs < W.min_vec_strong && !dateMatched) continue;
       const cov = idfScorer(hit.text);
       if (cov < W.min_idf_cov && vs < W.min_vec_strong && !dateMatched) continue;
     }
-    hits.push(hit);
+    hits.push({ hit, lessonNet });
   }
-  hits.sort((a, b) => b.score - a.score || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
+  const byScoreRef = (a: { hit: RecallHit }, b: { hit: RecallHit }) =>
+    b.hit.score - a.hit.score || (a.hit.ref < b.hit.ref ? -1 : a.hit.ref > b.hit.ref ? 1 : 0);
+  hits.sort(byScoreRef);
+  // M10: order lessons strictly by helped - hurt (slot-preserving so non-lesson ranking is unchanged and sort stays transitive).
+  const lessonSlots: number[] = [];
+  const lessonEntries: typeof hits = [];
+  hits.forEach((entry, i) => {
+    if (entry.lessonNet !== null) {
+      lessonSlots.push(i);
+      lessonEntries.push(entry);
+    }
+  });
+  if (lessonEntries.length > 1) {
+    lessonEntries.sort((a, b) => b.lessonNet! - a.lessonNet! || byScoreRef(a, b));
+    lessonSlots.forEach((slot, j) => {
+      hits[slot] = lessonEntries[j]!;
+    });
+  }
   const top: RecallHit[] = [];
   let capsules = 0;
-  for (const h of hits) {
+  for (const { hit: h } of hits) {
     if (top.length >= k) break;
     if (h.source === "capsule") {
       if (capsules >= maxCapsules) continue;

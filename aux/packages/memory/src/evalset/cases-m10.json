@@ -1,0 +1,35 @@
+[
+  {
+    "id": "m10-01",
+    "ability": "lesson_ranking",
+    "ask": "deploy canary rollback script",
+    "agent_id": "overlord",
+    "expect_refs": ["it-m10-helped-1"],
+    "expect_absent_refs": []
+  },
+  {
+    "id": "m10-02",
+    "ability": "lesson_ranking",
+    "ask": "excel save dialog prompt",
+    "agent_id": "overlord",
+    "expect_refs": ["it-m10-helped-2"],
+    "expect_absent_refs": ["it-m10-hurt-only-2"]
+  },
+  {
+    "id": "m10-03",
+    "ability": "lesson_ranking",
+    "ask": "windows build cache clean",
+    "agent_id": "overlord",
+    "expect_refs": [],
+    "expect_absent_refs": ["it-m10-hurt-only-3"],
+    "unanswerable": true
+  },
+  {
+    "id": "m10-04",
+    "ability": "lesson_ranking",
+    "ask": "docker compose port conflict",
+    "agent_id": "overlord",
+    "expect_refs": ["it-m10-helped-4"],
+    "expect_absent_refs": []
+  }
+]

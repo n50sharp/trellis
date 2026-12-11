@@ -261,6 +261,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS memory_conflicts_pair ON memory_conflicts(a, b
 CREATE INDEX IF NOT EXISTS memory_conflicts_b ON memory_conflicts(b);
 `;
 
+/**
+ * M10 (v1.1.2, research/v1.1-memory-skills/06-v1.1.2-design.md decision 2): per-lesson usage and outcome counts
+ * filled by projection.ts from turn_outcome.recall_ids x (result, owner_signal). Rebuilt from the ledger.
+ * Created with IF NOT EXISTS on every open (no schema_version bump).
+ */
+export const LESSON_USE_SQL = `
+CREATE TABLE IF NOT EXISTS lesson_use (
+  item_id TEXT PRIMARY KEY,
+  used INTEGER NOT NULL DEFAULT 0,
+  helped INTEGER NOT NULL DEFAULT 0,
+  hurt INTEGER NOT NULL DEFAULT 0,
+  last_used TEXT NOT NULL
+);
+`;
+
 /** Derived tables: dropped and replayed by Projector.rebuild(). */
 export const DERIVED_SQL = `
 CREATE TABLE IF NOT EXISTS ledger_events (
@@ -355,7 +370,8 @@ ${OUTCOMES_SQL}
 ${BG_JOBS_SQL}
 ${SKILL_RUNS_SQL}
 ${FACTS_SQL}
-${CONFLICTS_SQL}`;
+${CONFLICTS_SQL}
+${LESSON_USE_SQL}`;
 
 export const DERIVED_TABLES = [
   "ledger_events",
@@ -372,6 +388,7 @@ export const DERIVED_TABLES = [
   "skill_health",
   "memory_facts",
   "memory_conflicts",
+  "lesson_use",
 ];
 
 const MIGRATIONS: { version: number; name: string; up: (db: DatabaseSync) => void }[] = [
@@ -560,6 +577,7 @@ export function openNodeDb(path: string, opts: OpenOptions): NodeDb {
     db.exec(SKILL_RUNS_SQL); // C12: the same for skill run history, failure groups and skill health
     db.exec(FACTS_SQL); // D1: the same for facts with time (subject + kind)
     db.exec(CONFLICTS_SQL); // D2: the same for the save check's flagged conflicts
+    db.exec(LESSON_USE_SQL); // M10: the same for lesson usage / helped / hurt counts
   } catch (err) {
     db.close();
     throw err;

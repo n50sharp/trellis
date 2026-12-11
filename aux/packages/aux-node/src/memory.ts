@@ -56,7 +56,7 @@ import { registerProjection, type SchedulerProjection, type SyncResult as Schedu
 
 import { redactSensitiveText } from "../../aux-sdk/src/redact.ts";
 import type { SkillHealthReviewPayload } from "../../aux-sdk/src/types.ts";
-import { bgLastDoneFor, conflictWith, MEMORY_CONFLICT_KIND, memoryConflicts } from "../../memory/src/projection.ts";
+import { bgLastDoneFor, conflictWith, listLessons, MEMORY_CONFLICT_KIND, memoryConflicts } from "../../memory/src/projection.ts";
 import { skillFailures, skillRun, skillRuns, whatChanged, type SkillHealthRow, type SkillRunRow, type SkillWrite } from "../../memory/src/skill_runs.ts";
 import { MAX_REVIEWS_PER_PASS, type SkillReviewFacts } from "../../skills/src/health_review.ts";
 
@@ -970,8 +970,8 @@ export class MemoryService {
   }
 
   /**
-   * bus memory.manage {action: list|history|conflicts|keep|forget|edit|restore|undo, ref?, text?, query?, subject?, kind?,
-   * session_id?}: the chat tool memory_manage.
+   * bus memory.manage {action: list|lessons|history|conflicts|keep|forget|edit|restore|undo, ref?, text?, query?, subject?,
+   * kind?, days?, session_id?}: the chat tool memory_manage.
    */
   async manage(caller: string, params: unknown): Promise<{ text: string; rows?: MemoryRow[]; [k: string]: unknown }> {
     const m = "memory.manage";
@@ -985,6 +985,23 @@ export class MemoryService {
       const rows = [...(await this.#itemRows(q)), ...(await this.#noteRows(q)), ...(await this.#skillRows(q))];
       const text = rows.length ? rows.map((r) => `${r.ref}${r.state && r.state !== "open" && r.state !== "active" ? ` (${r.state})` : ""}: ${r.text.replace(/\s+/g, " ").slice(0, 160)}`).join("\n") : "(nothing remembered yet)";
       return { text, rows };
+    }
+    if (action === "lessons") {
+      // M10: "what did you learn this week?" lists open lessons in the window with used/helped/hurt counts
+      const days = optInt(p, "days", m, 365) ?? 7;
+      const lessons = listLessons(this.db, { agent_id: agent, days, now: this.#now() }).map((l) => ({
+        ...l,
+        ref: itemRef(l.item_id),
+      }));
+      const text = lessons.length
+        ? lessons
+            .map(
+              (l) =>
+                `${l.ref} (used ${l.used}, helped ${l.helped}, hurt ${l.hurt}): ${l.text.replace(/\s+/g, " ").slice(0, 160)}`,
+            )
+            .join("\n")
+        : `No lessons learned in the last ${days} ${days === 1 ? "day" : "days"}.`;
+      return { text, lessons };
     }
     if (action === "history") {
       // D1: "what was the owner's timezone over time": every value of the fact, with when it was true
@@ -1001,7 +1018,7 @@ export class MemoryService {
     }
     if (action === "conflicts") return this.#conflictsText(agent);
     if (action === "keep") return this.#keep(caller, agent, p);
-    if (action !== "forget" && action !== "edit" && action !== "restore" && action !== "undo") throw bad(`${m}: action must be list, history, conflicts, keep, forget, edit, restore or undo`);
+    if (action !== "forget" && action !== "edit" && action !== "restore" && action !== "undo") throw bad(`${m}: action must be list, lessons, history, conflicts, keep, forget, edit, restore or undo`);
     const ref = parseRef(p.ref);
     if (!ref) throw bad(`${m}: ref must be one from the list or the Memory page (item:..., note:..., skill:..., change:...)`);
     const text = optStr(p, "text", m);
