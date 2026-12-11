@@ -202,6 +202,13 @@
   padding: 2px 4px;
 }
 
+/* R200 F5b: growing reply bubble shown under Thinking… while the answer is written */
+.assist-msg-partial {
+  border-style: dashed;
+  border-color: var(--line-2, var(--border-2));
+  opacity: 0.92;
+}
+
 .assist-new-messages {
   flex: 0 0 auto;
   align-self: center;

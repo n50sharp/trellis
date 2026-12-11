@@ -107,6 +107,8 @@ export function parseChatCommand(text) {
 /** R113k: how long an approval may be open before the panel slows its poll (1 minute), and the slowest it then polls (every 5 s). */
 const APPROVAL_SLOW_AFTER_MS = 60_000;
 const APPROVAL_SLOW_POLL_MS = 5000;
+/** R200 F5b: poll GET /mission/api/assist/partial every 250 ms while a turn runs so the reply shows as it is written. */
+const PARTIAL_POLL_MS = 250;
 
 function buildAssistUrl(base, screen, missionId, sessionId) {
   const qs = new URLSearchParams();
@@ -115,6 +117,15 @@ function buildAssistUrl(base, screen, missionId, sessionId) {
   // R163: after New chat every history read names the new session, so an old session's messages never come back
   if (sessionId) qs.set("session_id", sessionId);
   return `${base}/assist?${qs.toString()}`;
+}
+
+function buildPartialUrl(base, screen, missionId, sessionId, since) {
+  const qs = new URLSearchParams();
+  qs.set("screen", screen || "mission");
+  if (missionId) qs.set("mission_id", missionId);
+  if (sessionId) qs.set("session_id", sessionId);
+  qs.set("since", String(since > 0 ? since : 0));
+  return `${base}/assist/partial?${qs.toString()}`;
 }
 
 /**
@@ -154,6 +165,7 @@ export function mountAssist(el, opts = {}) {
   let lastMsgSignature = "";
   let messages = [];
   const pollMs = typeof opts.pollMs === "number" ? opts.pollMs : 1500;
+  const partialPollMs = typeof opts.partialPollMs === "number" ? opts.partialPollMs : (pollMs === 0 ? 0 : PARTIAL_POLL_MS);
   const idlePollMs = typeof opts.idlePollMs === "number" && opts.idlePollMs > 0 ? opts.idlePollMs : 0;
   // R165: while the mission's own lines keep arriving (the server says `live`) the panel asks every few seconds, not every idlePollMs
   const livePollMs = typeof opts.livePollMs === "number" && opts.livePollMs > 0 ? opts.livePollMs : 3000;
@@ -172,6 +184,14 @@ export function mountAssist(el, opts = {}) {
   let closed = false;
   // D24: another screen's agent turn is running (the server says so with the history)
   let remoteWorking = false;
+  // R200 F5b: live partial reply while the helper writes its answer (250 ms poll of GET /assist/partial)
+  let partialText = "";
+  let partialSeq = 0;
+  let partialTimer = null;
+  let partialInFlightEpoch = 0;
+  let partialEpoch = 0;
+  let partialStopped = false;
+  let partialUnsupported = false;
   // D101: the node's chat session as the last poll or New chat told us. When it changes under us (New chat pressed in another
   // window or in the browser add-on) this window starts empty too; a node that names none (the overlord) never clears anything.
   let seenChatSession = null;
@@ -424,13 +444,40 @@ export function mountAssist(el, opts = {}) {
     dot.setAttribute("aria-label", status === "wait" ? "Thinking" : status === "error" ? "Error" : "Ready");
   }
 
+  function clearPartialTimer() {
+    if (partialTimer !== null) {
+      clearTimeout(partialTimer);
+      partialTimer = null;
+    }
+  }
+
+  function resetPartial({ stopped = false } = {}) {
+    partialEpoch += 1;
+    partialText = "";
+    partialSeq = 0;
+    partialStopped = stopped;
+    clearPartialTimer();
+  }
+
+  function shouldPollPartial() {
+    return !closed && partialPollMs > 0 && !partialUnsupported && Boolean(doFetch) && !partialStopped && (waiting || remoteWorking) && (!talk.current || Boolean(talk.current.assist));
+  }
+
   function draw(forceScroll = false) {
     const wasAtBottom = !userScrolledUp && isNearBottom();
-    const sig = `${messages.length}:${messages[messages.length - 1]?.msg_id ?? ""}:${waiting ? 1 : 0}:${remoteWorking ? 1 : 0}:${liveSteps.length}`;
+    const shownPartial = (waiting || remoteWorking) && !partialStopped && partialText ? talk.friendlyText(partialText) : "";
+    const sig = `${messages.length}:${messages[messages.length - 1]?.msg_id ?? ""}:${waiting ? 1 : 0}:${remoteWorking ? 1 : 0}:${liveSteps.length}:${shownPartial}`;
     const hasNew = sig !== lastMsgSignature;
     lastMsgSignature = sig;
 
     const nodes = cards.render(messages, { working: waiting || remoteWorking, liveSteps });
+    if (shownPartial) {
+      const bubble = node(doc, "div", "assist-msg assist-msg-agent assist-msg-partial");
+      bubble.append(node(doc, "p", "assist-msg-text assist-partial-text", shownPartial));
+      const idx = nodes.findIndex((n) => n?.classList?.contains?.("assist-thinking"));
+      if (idx >= 0) nodes.splice(idx + 1, 0, bubble);
+      else nodes.push(bubble);
+    }
     const banner = talk.banner();
     if (banner) nodes.push(banner);
     log.replaceChildren(...nodes);
@@ -756,6 +803,7 @@ export function mountAssist(el, opts = {}) {
       if (chatSession) {
         if (seenChatSession && seenChatSession !== chatSession && messages.length > 0) {
           messages = [];
+          resetPartial();
           cleared = true;
         }
         seenChatSession = chatSession;
@@ -768,6 +816,12 @@ export function mountAssist(el, opts = {}) {
       const rw = data?.working === true && !waiting;
       if (rw !== remoteWorking) {
         remoteWorking = rw;
+        if (rw) {
+          partialStopped = false;
+          schedulePartialPoll();
+        } else if (!waiting) {
+          resetPartial();
+        }
         changed = true;
       }
       // R124: the live step lines come on this same poll (the server sends them only while the agent works)
@@ -894,12 +948,63 @@ export function mountAssist(el, opts = {}) {
   }
 
   const onVisibility = () => {
-    if (!closed && doc?.visibilityState !== "hidden" && currentPollIntervalMs() > 0) {
-      void pollApprovals();
+    if (!closed && doc?.visibilityState !== "hidden") {
+      if (currentPollIntervalMs() > 0) void pollApprovals();
+      if (shouldPollPartial()) schedulePartialPoll();
     }
   };
   if (!opts.feed && doc?.addEventListener) {
     doc.addEventListener("visibilitychange", onVisibility);
+  }
+
+  async function pollPartial() {
+    if (!shouldPollPartial() || partialInFlightEpoch === partialEpoch || doc?.visibilityState === "hidden") return;
+    const epoch = partialEpoch;
+    partialInFlightEpoch = epoch;
+    try {
+      const res = await doFetch(buildPartialUrl(base, screen, missionId, customSessionId, partialSeq), {
+        headers: { Accept: "application/json" },
+      });
+      if (epoch !== partialEpoch || !shouldPollPartial()) return;
+      if (!res.ok) {
+        if (res.status === 404 || res.status === 405) partialUnsupported = true;
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      if (epoch !== partialEpoch || !shouldPollPartial() || !data) return;
+      if (data.active === false) {
+        if (partialText !== "" || partialSeq !== 0) {
+          partialText = "";
+          partialSeq = 0;
+          draw();
+        }
+        return;
+      }
+      if (typeof data.seq === "number" && data.seq > partialSeq) {
+        partialSeq = data.seq;
+      }
+      if (typeof data.say === "string" && data.say !== partialText) {
+        partialText = data.say;
+        draw();
+      }
+    } catch {
+      // the next poll tries again
+    } finally {
+      if (partialInFlightEpoch === epoch) partialInFlightEpoch = 0;
+      if (epoch === partialEpoch && shouldPollPartial()) schedulePartialPoll();
+    }
+  }
+
+  function schedulePartialPoll() {
+    if (!shouldPollPartial() || doc?.visibilityState === "hidden") return;
+    if (partialTimer !== null || partialInFlightEpoch === partialEpoch) return;
+    const epoch = partialEpoch;
+    partialTimer = setTimeout(() => {
+      partialTimer = null;
+      if (epoch !== partialEpoch) return;
+      void pollPartial();
+    }, partialPollMs);
+    partialTimer?.unref?.();
   }
 
   function schedulePoll() {
@@ -1305,6 +1410,7 @@ export function mountAssist(el, opts = {}) {
       return;
     }
     const side = cmd.name === "btw";
+    if (cmd.name === "stop") resetPartial({ stopped: true });
     const ownerId = `local-cmd-${Date.now()}`;
     // /steer shows only its own "steering: <text>" line; /stop and /btw show what the owner typed first
     if (cmd.name !== "steer") messages.push({ msg_id: ownerId, role: "owner", text: typed, ...(side ? { side: true } : {}), at: new Date().toISOString() });
@@ -1408,6 +1514,14 @@ export function mountAssist(el, opts = {}) {
       }
       waiting = assistInflight > 0;
       sending = assistInflight > 0;
+      if (assistInflight === 0) resetPartial();
+      else {
+        partialEpoch += 1;
+        partialText = "";
+        partialSeq = 0;
+        clearPartialTimer();
+        schedulePartialPoll();
+      }
       return endedAt;
     };
     /** A question that failed gives its words back to an empty box, so the owner can send them again. */
@@ -1417,9 +1531,12 @@ export function mountAssist(el, opts = {}) {
         resizeInput();
       }
     };
+    if (assistInflight === 1) resetPartial();
+    else partialStopped = false;
     setStatus("wait");
     draw();
     schedulePoll();
+    schedulePartialPoll();
 
     const payload = {
       screen,
@@ -1584,6 +1701,7 @@ export function mountAssist(el, opts = {}) {
   async function newChat() {
     chatGeneration += 1; // D101 review: a reply still on its way from before New chat is dropped
     liveSteps = []; // R124: the old chat's step lines go too
+    resetPartial();
     let nextMessages = [];
     if (doFetch) {
       // R163: whatever goes wrong on the node (on Windows the sessions file could not be saved: EPERM), the owner still gets an empty
@@ -1650,6 +1768,7 @@ export function mountAssist(el, opts = {}) {
     sending = false;
     assistInflight = 0; // R181: the old chat's open questions no longer count (their answers are dropped by chatGeneration)
     inflightOwners.length = 0;
+    resetPartial();
     errorLine.textContent = "";
     setStatus("ok");
     draw(true);
@@ -1697,6 +1816,8 @@ export function mountAssist(el, opts = {}) {
     talk.reset(name);
     customSessionId = null;
     hasLoadedOnce = false;
+    partialUnsupported = false;
+    resetPartial();
     input.placeholder = "Ask how to fill this in…";
     return Promise.all([refresh(), talk.load(false)]).then(() => undefined);
   }
@@ -1717,11 +1838,14 @@ export function mountAssist(el, opts = {}) {
       screen = nextScreen || "mission";
       customSessionId = null;
       hasLoadedOnce = false;
+      partialUnsupported = false;
+      resetPartial();
       return refresh();
     },
     close() {
       closed = true;
       stopTalking();
+      resetPartial();
       if (pollTimer !== null) {
         clearTimeout(pollTimer);
         pollTimer = null;
