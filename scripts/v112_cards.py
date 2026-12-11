@@ -477,7 +477,7 @@ CARDS = [
          "removed.", TESTS1ST],
   test="the picker lists every source grouped by machine; terminal as a source runs a command; screenshot r198-canvas-picker.png",
   out="the header (c1)."),
- dict(key="e", who="t3-claude", pts=5, wave=6, after=["c1"],
+ dict(key="e", who="t3-claude", pts=5, wave=6, after=["c1", "l1"],
   title="v1.1.2 R198-E minion page stripped; Stop for this machine; read-only mode chip; whitelist every new file",
   owns=[MS + "minion-operate.html", MS + "minion-operate.mjs", MS + "minion-operate.css", AN + "minion_pages.ts", AN + "minion_pages.test.ts",
         MS + "minion-operate.test.mjs", MS + "minion_r196.test.mjs", MS + "ext-update.test.mjs", MS + "v101_d68_d69.test.mjs",
@@ -535,6 +535,22 @@ CARDS = [
          "and a busy photo (fail -> 85% or solid behind text). floating.* are already whitelisted (e).", TESTS1ST],
   test="enter/leave by words and icon; corner snap; approval never takes focus; screenshots r199-*.png at 1440x900 and 1920x1080",
   out="card H (always-on-top Windows window): not in v1.1.2."),
+ # ---- 11 Dec effibit01 v1.1.1 Part A findings (docs/e2e-effibit01/2026-12-11/failures-v111.md, harness 5c73e67)
+ dict(key="l1", who="t3-agy", pts=2, wave=2, after=["r0"],
+  title="v1.1.2 L1 aux log: one info line per pane/tab open and close (who, source, pane id)",
+  owns=[f"{P}/aux-node/src/minion_pages.ts", f"{P}/aux-node/src/minion_pages_panelog.test.ts", f"{P}/mission/src/browserext/service.ts",
+        f"{P}/mission/src/browserext/panelog.test.ts", LEARN],
+  accept=ACC("aux-node", "mission"),
+  steps=["11 Dec effibit01 A12: the agent opened example.com, the pane was gone 5 s later, and trellis-aux.log could not say "
+         "who closed it (it has no pane lines at all). " +
+         TR("trail ask 'minion open-app close-app openTab'", "trail ask 'browser_ext tab removed pane closed'"),
+         "Log one info line msg 'pane opened' / 'pane closed' with pane_id, source (browser_ext|kheira), opened_by "
+         "(owner|agent|mission|attached), closed_by (owner tab close|agent|api|restart), and the app origin only "
+         "(no path, no query, no page text). No behaviour change.", TESTS1ST],
+  test="open + close of a browser_ext pane and a kheira pane each write exactly one opened and one closed line; a tab "
+       "closed in the browser says closed_by 'owner tab close'; no URL query or path in the line",
+  out="any change to how panes open or close."),
+
 ]
 
 UI_KEYS = {"r0", "a1", "a2", "b1", "b2", "c1", "c2", "d", "d17", "e", "f", "g", "p1", "s5b", "mui"}
