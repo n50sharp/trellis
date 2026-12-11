@@ -54,6 +54,8 @@ export {
   UuidV7Generator,
 } from "./uuidv7.ts";
 
+export { missionSessionId } from "./mission_session_id.ts"; // R205-A
+
 export {
   createJsonRpcPeer,
   DEFAULT_MAX_LINE_BYTES,

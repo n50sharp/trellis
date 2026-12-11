@@ -26,6 +26,12 @@
 //                its one extra try, then the run stops with a report line (no waiting question). Asks are per run, never cached per
 //                mission (D48's cache let run 15's successor run unasked); chat-work tasks pass the same gate; a mode change applies
 //                from the next step.
+//   - R205-A     (v1.1.2; research/v1.1-memory-skills/07-r205-one-agent-per-minion.md 2.1): ONE session per mission on this machine
+//                (mission:<mission_id>, mission_session.ts; the TaskRunner runs every task of the mission in it). #runSteps sends the brief
+//                once per run (objective, mode, the WHOLE step list with done-when, app and pane, fixed rules): it rides the run's first
+//                agent step turn, so it costs no model call of its own. Each step turn says "Now do step N of M" with the plan status
+//                (done / now / next / skipped / changed, <= 15 lines); runner notes (a step's check, the owner's decision) ride the next
+//                turn. One turn at a time per mission session (MissionSession.step).
 //   - clean-up   (R68): a task whose body says cleanup (the owner wrote a clean-up step) opens no app and runs no agent turn:
 //                it closes every app this mission opened on this machine (AppHost.closeMission) and ends done. Nothing else
 //                closes a mission's apps (a task's end does not), so an owner-opened app or attached tab always stays.
@@ -44,6 +50,7 @@ import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { MODE_RULES, type Mode } from "../trust/modes.ts";
 import { runApprovals, type RunDecision } from "../trust/run_approvals.ts";
 import type { AgentStep, AppHost, MissionAgentPort, MissionTurnOutcome, RunnerApp, Steer, TaskAssign, TaskSteer, TurnIO } from "./types.ts";
+import { missionSessions, type MissionSession, type MissionSessions } from "./mission_session.ts";
 
 /** Tools a mission agent gets (registry names): the five pane tools plus mission_finding (T108). */
 export const MISSION_TOOLS = ["pane_open", "pane_snapshot", "pane_act", "pane_lease", "pane_list", "mission_finding"] as const;
@@ -244,6 +251,9 @@ interface Run {
   /** v1.0.11: the planned steps' count, and when (runner clock) the step being worked was posted as begun: a cap line says that step's real minutes. */
   stepTotal?: number;
   stepSince?: number;
+  /** R205-A: the run's planned steps (an owner's Change replaces one in place) and the step it started from, for the plan status block. */
+  specs?: StepSpec[];
+  resumeFrom?: number;
 }
 
 type Body = Record<string, unknown>;
@@ -424,23 +434,109 @@ export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Ar
   return lines.join("\n");
 }
 
-/** R112d: the turn text for ONE planned step: its goal and done-when (the agent works the page until the page shows it). */
-function stepTurnText(run: Run, body: Body, spec: StepSpec, again: string[] = [], skills: string[] = []): string {
-  const lines = [`Mission ${run.mission_id}, task ${run.task.task_id}.`];
+/** R205-A: the fixed rules of a mission step, said once per run in the brief (before R205 they were repeated in every step prompt). */
+function fixedRuleLines(): string[] {
+  return [
+    NO_RELOAD_RULE, LAYER_ON_RULE, SEARCH_BOX_RULE, // R168
+    NO_SETTLE_WAIT_RULE, FINDING_RULE, // R174
+    CANVAS_APP_RULE,
+    PLAIN_REPLY,
+    `Use the tools ${MISSION_TOOLS.join(", ")}. Record anything you find with mission_finding. If a step needs a tool you do not have, stop and say what you need in plain words.`,
+  ];
+}
+
+/** R205-A: where the step's app is and which pane or window to use (in the brief, and in every later step prompt so compaction never loses it). */
+function paneLine(run: Run): string {
+  return `Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${whereOf(run)}, pane ${run.pane_id}. ${run.window_query ? "Use that window (desktop_snapshot, desktop_act)" : "Use that pane (pane_snapshot, pane_act)"}; never open the same app a second time.`;
+}
+
+/**
+ * R205-A: the run's brief, sent once per run in the mission's session (it rides the run's first agent step turn): the mission and its
+ * objective, the mode, the WHOLE step list with each done-when, the app and pane, and the fixed rules.
+ */
+function missionBrief(run: Run, body: Body, specs: StepSpec[], mode: Mode | undefined, from = 1): string {
+  const name = str(body["mission_name"]);
+  const lines = [`Mission brief (once per run; keep it for every step): mission ${run.mission_id}${name ? ` "${name}"` : ""}, task ${run.task.task_id}. I give you this machine's steps one at a time and check each one against its done-when on the page.`];
   const objective = str(body["objective"]) ?? str(run.task["objective"]);
   if (objective) lines.push(`Mission objective: ${objective}`);
-  lines.push(`Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${whereOf(run)}, pane ${run.pane_id}. ${run.window_query ? "Use that window (desktop_snapshot, desktop_act)" : "Use that pane (pane_snapshot, pane_act)"}; never open the same app a second time.`);
-  lines.push(...appRuleLines(run));
+  const interests = strList(body["interests"] ?? run.task["interests"]);
+  if (interests.length > 0) lines.push(`Report anything about: ${interests.join("; ")}`);
+  if (mode) lines.push(`Mode: ${MODE_RULES[mode].label}${mode === "advisor" ? " (the owner approves each step before it runs)" : mode === "supervisor" ? " (no questions: a step that fails ends the run with a report)" : ""}.`);
+  lines.push(`This machine's steps (${specs.length}), in order:`);
+  for (const sp of specs) {
+    const goal = sp.goal !== sp.instruction ? ` Goal: ${clip(sp.goal, 160)}.` : "";
+    const watch = sp.kind === "watch" ? ` (a watch: every ${sp.every_s ?? 60} s for ${sp.for_min ?? 5} min; I run the checks)` : "";
+    lines.push(`${sp.n}. ${clip(sp.instruction, 240)}.${goal} Done when: ${clip(sp.done_when, 200)}.${watch}`);
+  }
+  if (from > 1) lines.push(`Steps 1..${from - 1} were done in an earlier run; this run starts at step ${from}. Do not repeat them.`);
+  if (run.pane_id) lines.push(paneLine(run), ...appRuleLines(run));
+  lines.push(...fixedRuleLines());
+  lines.push("End of the brief.");
+  return lines.join("\n");
+}
+
+/** R205-A: the plan status lines' cap (header included). */
+export const PLAN_STATUS_MAX = 15;
+
+/**
+ * R205-A: the plan status block re-sent with every step (so the plan survives compaction): one line per step, done / now / next /
+ * skipped / changed by the owner, at most PLAN_STATUS_MAX lines (a long plan shows the steps around the current one and counts the rest).
+ */
+export function planStatusLines(specs: StepSpec[], results: StepResult[], now: number, from = 1): string[] {
+  const total = specs.length;
+  const nowAt = Math.max(0, specs.findIndex((sp) => sp.n === now));
+  // the step texts are in the brief and in "Do ONLY this step now": a row names the step by its number only (a row that repeated the text
+  // would put every step's words in every prompt)
+  const row = (sp: StepSpec, k: number): string => {
+    const r = [...results].reverse().find((x) => x.step === sp.n);
+    const changed = (sp as EditedSpec).edited_from !== undefined ? " (changed by the owner)" : "";
+    if (sp.n === now) return `${sp.n} → now${changed}`;
+    if (r?.skipped) return `${sp.n} skipped by the owner`;
+    if (r?.confirmed) return `${sp.n} ✓ ${r.by_owner ? "confirmed by the owner" : r.doubt ? "done with doubt" : "confirmed"}: ${clip(r.evidence, 80)}`;
+    if (r) return `${sp.n} ✗ not confirmed: ${clip(r.evidence, 80)}`;
+    if (sp.n < from) return `${sp.n} ✓ done in an earlier run`;
+    return `${sp.n} ○ ${k === nowAt + 1 ? "next" : "later"}${changed}`;
+  };
+  const head = `Plan (step ${now} of ${total}):`;
+  const room = PLAN_STATUS_MAX - 1;
+  if (total <= room) return [head, ...specs.map(row)];
+  // a long plan: the steps around the current one; the earlier and later ones counted on one line each
+  const shown = room - 2;
+  const start = Math.min(Math.max(0, nowAt - 3), total - shown);
+  const end = start + shown;
+  const out = [head];
+  if (start > 0) {
+    const before = specs.slice(0, start).map((sp) => [...results].reverse().find((x) => x.step === sp.n));
+    const ok = before.filter((r) => r?.confirmed && !r.skipped).length;
+    const skipped = before.filter((r) => r?.skipped).length;
+    out.push(`${specs[0]!.n}-${specs[start - 1]!.n}: ${ok} confirmed, ${skipped} skipped, ${start - ok - skipped} not confirmed or done earlier`);
+  }
+  out.push(...specs.slice(start, end).map((sp, j) => row(sp, start + j)));
+  if (end < total) out.push(`${specs[end]!.n}-${specs[total - 1]!.n}: still to do`);
+  return out;
+}
+
+/**
+ * R112d: the turn text for ONE planned step: its goal and done-when (the agent works the page until the page shows it).
+ * R205-A: "Now do step N of M" with the plan status block; `preface` (the run's brief when this is its first agent step turn, and the
+ * runner notes since the last turn) comes first. The fixed rules are in the brief, not repeated here.
+ */
+function stepTurnText(run: Run, body: Body, spec: StepSpec, again: string[] = [], skills: string[] = [], plan: { preface?: string[]; status?: string[] } = {}): string {
+  const preface = plan.preface ?? [];
+  const briefed = preface.some((l) => l.startsWith("Mission brief"));
+  const lines = [...preface];
+  lines.push(`Mission ${run.mission_id}, task ${run.task.task_id}. Now do step ${spec.n} of ${run.stepTotal ?? spec.n}.`);
+  if (!briefed) {
+    const objective = str(body["objective"]) ?? str(run.task["objective"]);
+    if (objective) lines.push(`Mission objective: ${objective}`);
+    lines.push(paneLine(run), ...appRuleLines(run));
+  }
   lines.push(`Do ONLY this step now: ${spec.instruction}`);
   if (spec.goal !== spec.instruction) lines.push(`Its goal: ${spec.goal}`);
+  lines.push(...(plan.status ?? []));
   lines.push(...skills); // R160: the app's working skills and the rule to use one that fits (empty when the app has none)
   lines.push(`Done when: ${spec.done_when}. The result of your last pane_act already shows the page (read it with pane_snapshot only when it did not); stop as soon as the page shows this, and say what it shows. If it cannot be reached, say what the page shows instead.`);
   lines.push(...again);
-  lines.push(NO_RELOAD_RULE, LAYER_ON_RULE, SEARCH_BOX_RULE); // R168
-  lines.push(NO_SETTLE_WAIT_RULE, FINDING_RULE); // R174
-  lines.push(CANVAS_APP_RULE);
-  lines.push(PLAIN_REPLY);
-  lines.push(`Use the tools ${MISSION_TOOLS.join(", ")}. If this step needs a tool you do not have, stop and say what you need in plain words.`);
   lines.push(STEP_DONE_ASK);
   return lines.join("\n");
 }
@@ -492,10 +588,22 @@ export class MissionRunner {
   #steerTurn?: (agent: string, session_id: string, text: string, by: string) => Promise<void>;
   /** R112e review: the inner agents port's cancelTurn (agents()): owner Stop cancels a running watch check's agent turn at once. */
   #cancelTurn?: (agent: string, session_id: string) => Promise<void>;
+  /** R205-A: ONE session per mission on this machine (mission:<mission_id>): one turn at a time, the brief and runner notes ride its next turn. */
+  readonly #missions: MissionSessions;
 
   constructor(opts: MissionRunnerOptions) {
     this.#o = opts;
     this.#onError = opts.onError ?? (() => {});
+    this.#missions = missionSessions({
+      steerTurn: (agent, session_id, text, by) => (this.#steerTurn ? this.#steerTurn(agent, session_id, text, by) : Promise.reject(new Error("no turn.steer on this machine"))),
+      cancelTurn: (agent, session_id) => (this.#cancelTurn ? this.#cancelTurn(agent, session_id) : Promise.resolve()),
+      onError: (err) => this.#onError(err),
+    });
+  }
+
+  /** R205-A: the mission's one session on this machine (mission:<mission_id>). */
+  missionSession(mission_id: string): MissionSession {
+    return this.#missions.of(mission_id);
   }
 
   /** Registers the hook on a TaskRunner (or the process-wide onTask). Returns the unregister function. */
@@ -645,6 +753,7 @@ export class MissionRunner {
     const sessions = [...(this.#sessions.get(mission_id)?.values() ?? [])];
     this.#panes.delete(mission_id);
     this.#sessions.delete(mission_id);
+    this.#missions.end(mission_id); // R205-A: no more turns of its session here (the ledger keeps its history)
     this.#release(mission_id); // R180: the mission ended: the tabs it held are free
     try {
       return (await this.#o.host.closeMission?.({ mission_id, sessions })) ?? [];
@@ -971,6 +1080,8 @@ export class MissionRunner {
     run.running = true;
     run.agent = req.agent;
     run.session_id = req.session_id;
+    const session = this.#missions.of(run.mission_id);
+    session.agent = req.agent; // R205-A: the mission's agent on this machine
     if (run.stopAsked) {
       run.running = false;
       return { stop_reason: "cancelled" }; // R127: cancelled before its turn began
@@ -1023,16 +1134,18 @@ export class MissionRunner {
       out =
         specs.length > 0
           ? await this.#runSteps(run, req, io, specs)
-          : await this.#o.agent.runTurn(
-              {
-                ...req,
-                ...(wall_s !== undefined ? { wall_s } : {}),
-                tools: missionToolsFor(run),
-                pane_id: run.pane_id,
-                mission_id: run.mission_id,
-                task_id: run.task.task_id,
-              },
-              io,
+          : await session.step(() =>
+              this.#o.agent.runTurn(
+                {
+                  ...req,
+                  ...(wall_s !== undefined ? { wall_s } : {}),
+                  tools: missionToolsFor(run),
+                  pane_id: run.pane_id,
+                  mission_id: run.mission_id,
+                  task_id: run.task.task_id,
+                },
+                io,
+              ),
             );
     } catch (err) {
       this.#onError(err);
@@ -1109,6 +1222,14 @@ export class MissionRunner {
     run.places = placesOf(specs);
     const wall_s = missionWallSeconds(1, this.#o.agentWallS);
     let i = missionResumeStep(body) - 1;
+    // R205-A: the brief (the WHOLE step list) once per run in the mission's session: it rides the run's first agent step turn
+    run.specs = specs;
+    run.resumeFrom = i + 1;
+    const session = this.#missions.of(run.mission_id);
+    // built when it is sent, so it lists the plan as it is then (a step the owner changed before it ran shows the owner's text only)
+    session.brief(() => missionBrief(run, body, specs, this.#modeOf(run.mission_id, body), run.resumeFrom ?? 1));
+    /** R205-A: a runner note (a step's check, the owner's decision) for the session's next turn. */
+    const note = (text: string): void => session.note(clip(text, 240));
     // D109b: the stuck state of the step being worked: when it began, whether its one extra try is spent, what the last try ended with
     let stuck: { step: number; since: number; extraUsed: boolean; last?: LastTry } | undefined;
     const stoppedAt = (spec: StepSpec): MissionTurnOutcome => ({ stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner at step ${spec.n} of ${total}: ${spec.instruction}`, 500) });
@@ -1167,6 +1288,7 @@ export class MissionRunner {
         const from = results.findIndex((x) => x.step >= specs[k]!.n);
         if (from >= 0) results.splice(from);
       }
+      note(`The owner moved the run to step ${specs[k]!.n}.`);
       await report(clip(`Going to step ${specs[k]!.n} of ${total} as you said.`), k > i && tried && r ? stepTry(spec, tried, r, "skipped") : undefined);
       delete run.capStep;
       i = k;
@@ -1192,6 +1314,7 @@ export class MissionRunner {
         }
         if (a.decision === "skip") {
           results.push({ step: spec.n, instruction: spec.instruction, way: "none", tried: [], confirmed: false, skipped: true, evidence: "skipped by the owner before it ran" });
+          note(`The owner skipped step ${spec.n} before it ran.`);
           await report(clip(`Skipping step ${spec.n} of ${total} as you said.`));
           i++;
           continue;
@@ -1210,6 +1333,7 @@ export class MissionRunner {
             edited_from: spec.instruction,
           };
           specs[i] = spec = edited;
+          note(`The owner changed step ${spec.n} before it ran; its new text is in the plan.`);
           await report(clip(`Step ${spec.n} of ${total} changed by you: ${a.text}`));
         }
       }
@@ -1251,6 +1375,7 @@ export class MissionRunner {
         const w = await this.#runWatch(run, req, port, spec, total);
         if ("out" in w) return w.out;
         results.push(w.result);
+        note(`Step ${spec.n} (a watch) ended: ${w.result.evidence}`);
         delete run.capStep;
         i++;
         pauseNext = true;
@@ -1298,6 +1423,7 @@ export class MissionRunner {
         await this.#endHeld(run, port, spec, tried, false);
         await report(clip(`Step ${spec.n} of ${total} confirmed with doubt: ${clip(r.evidence, 90)}. I am going on; say Stop to end the mission.`), stepTry(spec, tried, r, "doubt"));
         results.push({ ...r, confirmed: true, doubt: true, evidence: clip(`with doubt: ${r.evidence}`, 160) });
+        note(`Step ${spec.n} was checked: not shown on the page, going on with doubt: ${r.evidence}`);
         delete run.capStep;
         i++;
         pauseNext = true;
@@ -1307,6 +1433,7 @@ export class MissionRunner {
         // R195: confirmed by the extra try: the first try's held recording is not kept (as before: only a try confirmed on its own is learned)
         await this.#endHeld(run, port, spec, tried, false);
         results.push(r);
+        note(`Step ${spec.n} was checked: confirmed${r.lenient ? " on your word" : ""}: ${r.evidence}`);
         // R159: accepted on the agent's word (the page did not show it failed): said so in the line, and a bare Stop then ends the task (as after a doubt)
         if (r.lenient) run.doubted = true;
         await report(clip(`Step ${spec.n} of ${total} confirmed (${r.way === "none" ? "already so" : r.way}${r.lenient ? ", lenient" : ""}): ${r.evidence}`), stepTry(spec, tried, r, r.lenient ? "doubt" : "confirmed"));
@@ -1334,6 +1461,7 @@ export class MissionRunner {
         if (skill && port.skillResult) await port.skillResult({ pane_id: run.pane_id, name: skill, confirmed: true, message: "the owner said it worked" }).catch((err) => this.#onError(err));
         const ok: StepResult = { ...r, confirmed: true, by_owner: true, evidence: clip(`confirmed by the owner; the page showed: ${r.evidence}`, 160), ...(learned ? { learned } : {}), ...(skill ? { skill } : {}) };
         results.push(ok);
+        note(`The owner said step ${spec.n} worked.`);
         await report(clip(`Step ${spec.n} of ${total} confirmed by you: you said it worked.`), stepTry(spec, tried, ok, "confirmed"));
         delete run.capStep;
         i++;
@@ -1342,9 +1470,13 @@ export class MissionRunner {
       }
       await this.#endHeld(run, port, spec, tried, false);
       if (answer === "goto" && (await goTo(spec, run.named, tried, r))) continue;
-      if (answer === "retry" || answer === "goto") continue;
+      if (answer === "retry" || answer === "goto") {
+        note(`Step ${spec.n} was not confirmed (${r.evidence}); the owner asked to try it again.`);
+        continue;
+      }
       if (answer === "skip") {
         results.push({ ...r, skipped: true });
+        note(`Step ${spec.n} was not confirmed; the owner skipped it.`);
         await report(clip(`Skipping step ${spec.n} of ${total} as you said.`), stepTry(spec, tried, r, "skipped"));
         delete run.capStep;
         i++;
@@ -1687,7 +1819,7 @@ export class MissionRunner {
     lines.push(CANVAS_APP_RULE);
     lines.push(`Use the tools ${MISSION_TOOLS.join(", ")}.`);
     const quiet: TurnIO = { step: async () => run.steers.splice(0) };
-    const out = await this.#o.agent.runTurn(this.#turnOf(run, req, lines.join("\n"), wall_s), quiet);
+    const out = await this.#missions.of(run.mission_id).step(() => this.#o.agent.runTurn(this.#turnOf(run, req, lines.join("\n"), wall_s), quiet));
     if (out.stop_reason !== "end") return { readable: false, detail: clip(out.detail ?? `the agent stopped (${out.stop_reason})`, 100) };
     return readingOf(out.text);
   }
@@ -1916,7 +2048,11 @@ export class MissionRunner {
     let out: MissionTurnOutcome;
     try {
       const told = [...staleTold, ...coverTold, ...(again ? stuckLines({ ...again.last, advice: again.advice }) : [])];
-      out = await this.#stepTurn(run, this.#turnOf(run, req, stepTurnText(run, chatBodyOf(run.task), spec, told, await this.#skillLines(run, port)), wall_s), io, spec);
+      const skills = await this.#skillLines(run, port);
+      // R205-A: the plan status block, and what rides this turn (the run's brief on its first agent step turn, the runner notes); taken
+      // inside the session's turn so a turn that waits for another one of this mission carries what was noted meanwhile
+      const status = planStatusLines(run.specs ?? [spec], run.stepResults ?? [], spec.n, run.resumeFrom ?? 1);
+      out = await this.#stepTurn(run, (preface) => this.#turnOf(run, req, stepTurnText(run, chatBodyOf(run.task), spec, told, skills, { preface, status }), wall_s), io, spec);
     } catch (err) {
       this.#onError(err);
       out = { stop_reason: BLOCK_AGENT_CRASH, detail: err instanceof Error ? err.message : String(err) };
@@ -2013,7 +2149,17 @@ export class MissionRunner {
    * and ends as STEP_IDLE: the step goes on as a try that was not confirmed (the extra try, then the owner's question), never a silent
    * wait for the whole step limit. The cut-off does not wait for the cancelled turn to come back.
    */
-  async #stepTurn(run: Run, turn: Parameters<MissionAgentPort["runTurn"]>[0], io: TurnIO, spec: StepSpec): Promise<MissionTurnOutcome> {
+  async #stepTurn(run: Run, turnOf: (preface: string[]) => Parameters<MissionAgentPort["runTurn"]>[0], io: TurnIO, spec: StepSpec): Promise<MissionTurnOutcome> {
+    // R205-A: one turn at a time in the mission's session; the lock is held until this step's wait ends (also when the idle cut-off or the
+    // owner's Stop ends it before the cancelled turn comes back, as before)
+    const session = this.#missions.of(run.mission_id);
+    return session.step(async () => {
+      if (run.stopAsked) return { stop_reason: "cancelled", detail: "stopped by the owner" };
+      return this.#stepTurnNow(run, turnOf(session.preface()), io, spec);
+    });
+  }
+
+  async #stepTurnNow(run: Run, turn: Parameters<MissionAgentPort["runTurn"]>[0], io: TurnIO, spec: StepSpec): Promise<MissionTurnOutcome> {
     const report = this.#reporter(run);
     const idleMs = Math.max(1, this.#o.stepIdleMs ?? DEFAULT_STEP_IDLE_MS);
     const beatMs = Math.max(1, this.#o.stepHeartbeatMs ?? DEFAULT_STEP_HEARTBEAT_MS);

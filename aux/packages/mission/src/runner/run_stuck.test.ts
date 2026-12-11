@@ -168,7 +168,7 @@ test("a stuck step uses the posted recommendation once and the mission goes on w
         firstTurnAt = Date.now();
         await pause(15); // so "when the step began" and "now" are not the same millisecond
       }
-      if (/Turn on Live Flights/.test(req.text)) page.lines = [...livePage];
+      if (/Do ONLY this step now: Turn on Live Flights/.test(req.text)) page.lines = [...livePage];
       else if (req.text.includes(advice)) page.lines = [...changiPage];
     },
   });
@@ -325,7 +325,7 @@ test("R159: 'Step done: yes' on a page that shows the step's place is accepted a
   const r = rig({
     page: [...cardPlace],
     agent: (req, page) => {
-      if (/Turn on Live Flights/.test(req.text)) page.lines = [...livePage];
+      if (/Do ONLY this step now: Turn on Live Flights/.test(req.text)) page.lines = [...livePage];
       return YES;
     },
   });
@@ -446,7 +446,7 @@ test("'stop' sent while the step after a doubt pass is running ends the task bef
   const r: Rig = rig({
     page: [...cardPlace],
     agent: async (req, page) => {
-      if (/Turn on Live Flights/.test(req.text)) {
+      if (/Do ONLY this step now: Turn on Live Flights/.test(req.text)) {
         page.lines = [...livePage];
         await r.say("Stop.");
       }
@@ -459,7 +459,8 @@ test("'stop' sent while the step after a doubt pass is running ends the task bef
   assert.ok(blocked, "the task ends blocked");
   assert.equal(blocked!.payload["block_reason"], "owner_stopped");
   assert.equal(r.turns.length, 2, "step 3 did not run");
-  assert.ok(!r.turns.some((t) => /Open the weather panel/.test(t.text)));
+  // R205-A: the first turn's brief lists every step; step 3 never became the step being done
+  assert.ok(!r.turns.some((t) => /Do ONLY this step now: Open the weather panel/.test(t.text)));
 });
 
 test("after a doubt pass, a longer message that only mentions stop does not end the task", async () => {
@@ -467,7 +468,7 @@ test("after a doubt pass, a longer message that only mentions stop does not end 
   const r = rig({
     page: [...cardPlace],
     agent: (req, page) => {
-      if (/Turn on Live Flights/.test(req.text)) page.lines = [...livePage];
+      if (/Do ONLY this step now: Turn on Live Flights/.test(req.text)) page.lines = [...livePage];
       return YES;
     },
     onSend: async (s, self) => {

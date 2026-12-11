@@ -168,7 +168,7 @@ test("Skip goes on to the next step; the skipped step is kept for the report", a
   const r = rig({
     skill: async () => ({ status: "done", message: "Done." }),
     agent: (req, page) => {
-      if (/Turn on Live Flights/.test(req.text)) page.lines = ['switch "Live Flights: ON"', 'img "aircraft"'];
+      if (/Do ONLY this step now: Turn on Live Flights/.test(req.text)) page.lines = ['switch "Live Flights: ON"', 'img "aircraft"'];
     },
   });
   await r.assign({ instruction: "do the steps", steps_meta: [goStep, liveStep] });

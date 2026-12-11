@@ -62,7 +62,7 @@ test("R148a: the mission chat shows each action of a step, its outcome, and the 
     steps_meta: [STEP3, STEP4],
     steps: { look: async () => [...page] },
     agent: async (req, io) => {
-      if (/Live Flights/.test(req.text ?? "")) {
+      if (/Do ONLY this step now: [^\n]*Live Flights/.test(req.text ?? "")) { // R205-A: the step being done (the brief lists every step)
         // as the node's agent port reports a tool call (wire_turns.ts missionAgentPort): what it did and what came of it
         await io.step({ tools: ["pane_act"], summary: 'step 4 click: click "Live Flights" (result ok)\n\n<untrusted source="pane">switch "Live Flights: ON" ...</untrusted>', action: actionWords("pane_act", { kind: "click", text: "Live Flights", pane_id: "pane-1" }), outcome: 'ok: click "Live Flights" (result ok)', ok: true });
         page[1] = 'switch "Live Flights: ON"';

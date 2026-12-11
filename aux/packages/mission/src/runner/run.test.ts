@@ -582,7 +582,8 @@ test("R68: the clean-up step closes exactly the panes this mission opened (the r
   assert.equal(h.turns.length, turnsBefore, "and runs no agent turn");
   assert.equal(h.cleanups.length, 1);
   assert.equal(h.cleanups[0]!.mission_id, "mis-1");
-  assert.deepEqual(h.cleanups[0]!.sessions.map((x) => x.agent), ["m1", "m1"], "the mission's earlier turns name the panes agents opened");
+  // R205-A: both tasks of the mission ran in its one session (mission:<mission_id>), which names the panes agents opened
+  assert.deepEqual(h.cleanups[0]!.sessions, [{ agent: "m1", session_id: "mission:mis-1" }], "the mission's one session names the panes agents opened");
   const last = h.sent.at(-1)!;
   assert.equal(last.kind, "task.result");
   assert.equal(last.payload["outcome"], "done");

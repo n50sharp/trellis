@@ -116,7 +116,8 @@ test("R145: a mission step run on the main machine moves to running, posts 'Step
         runTurn: async (req: { text?: string }, io: { step(s: Record<string, unknown>): Promise<unknown> }) => {
           turns++;
           // step 3's turn is busy when the owner says Stop; R148: its first action already shows in the chat
-          if (/Live Flights/.test(req.text ?? "")) {
+          // R205-A: the step being done (the run's first agent step turn carries the brief, which lists every step)
+          if (/Do ONLY this step now: [^\n]*Live Flights/.test(req.text ?? "")) {
             await io.step({ tools: ["pane_act"], summary: 'step 9 click: click "DATA LIBRARY" (result ok)', action: 'clicked "DATA LIBRARY"', outcome: "ok: the DATA LIBRARY panel opened", ok: true });
             return new Promise((res) => (hung = res as never));
           }

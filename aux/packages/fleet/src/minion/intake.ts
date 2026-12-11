@@ -7,19 +7,24 @@
 // - Redelivery is idempotent on (task_id, run_id). A new run_id for a held task_id is a reclaim (flow 6.2, E31-S02):
 //   the stale run is stopped without reporting and the new run is claimed.
 // - body is the task text or a task object (mission task); an object becomes JSON turn text unless a hook rewrites it.
-// - A known task is claimed at once (task.claim with lease_expires), then queued for its agent; at most one task
-//   runs per agent, the rest wait locally in arrival order.
+// - A known task is claimed at once (task.claim with lease_expires), then queued in its lane (R205-A below); at most one
+//   task runs per lane, the rest wait locally in arrival order.
 // - The turn runs through the existing agents API (turn.run, trigger "fleet" so the body is fenced as untrusted);
 //   the lease is renewed every lease/3 while it runs, also across a cut link (orphan mode).
 // - end → task.result(result_ref); cancelled → task.blocked "cancelled"; any other stop_reason → task.blocked
 //   with that reason. task.cancel stops a running turn or drops a queued task, reporting blocked "cancelled".
 // - onTask(hook) lets a wrapper (T107 mission tasks) see every task before its turn and adjust the turn text.
+// - R205-A (v1.1.2; research/v1.1-memory-skills/07-r205-one-agent-per-minion.md 2.1): every task of ONE mission runs in that mission's
+//   session, mission:<mission_id> (TaskRunner.missionSessionId), so every run of the mission on this machine talks to the same agent
+//   session; other tasks keep a fresh session each (sessionFor option overrides both). Tasks queue per lane: a mission task in the lane
+//   of its agent and session (two missions run at once, two tasks of one mission one after the other), any other task in its agent's lane
+//   (one at a time per agent, as before).
 
 import crypto from "node:crypto";
 import { LeaseKeeper } from "./lease.ts";
 import { BLOCK_CANCELLED, BLOCK_INVALID_TASK, BLOCK_UNKNOWN_AGENT, createReporter, type Reporter } from "./report.ts";
 import type { AgentsPort, FleetSender, ScheduleEvery, TaskAssign, TaskCancel, TurnOutcome } from "./types.ts";
-import { generateUuidV7 } from "@trellis/aux-sdk";
+import { generateUuidV7, missionSessionId } from "@trellis/aux-sdk";
 
 /** What a hook may change about the turn; returning nothing keeps the task as delivered. */
 export interface TaskHookResult {
@@ -62,6 +67,11 @@ export interface TaskRunnerOptions {
   leaseMs?: number;
   /** Agent for a task that names none. Without it such a task is refused as unknown_agent. */
   defaultAgent?: string;
+  /**
+   * R205-A: the agent session a task runs in. Undefined (or no option): a mission task uses mission:<mission_id>, any other task a fresh
+   * uuid. Steer and cancel follow the session chosen here.
+   */
+  sessionFor?: (task: Readonly<TaskAssign>) => string | undefined;
   /** Turns a final agent text into a result_ref (`sha256:` blob ref). Default: sha256 of the text. */
   storeResult?: (task: Readonly<TaskAssign>, text: string) => Promise<string>;
   now?: () => number;
@@ -75,6 +85,8 @@ interface Entry {
   task: TaskAssign;
   agent: string;
   session_id: string;
+  /** R205-A: the queue this task waits in and runs from (one task at a time per lane). */
+  lane: string;
   state: TaskState;
   abort: AbortController;
   cancelled: boolean;
@@ -107,17 +119,30 @@ export function turnText(body: TaskAssign["body"]): string {
   return typeof body === "string" ? body : JSON.stringify(body);
 }
 
+/** R205-A: a task's mission, or undefined for a task that is not a mission's. */
+function missionOf(task: Readonly<TaskAssign>): string | undefined {
+  return typeof task.mission_id === "string" && task.mission_id !== "" ? task.mission_id : undefined;
+}
+
 export class TaskRunner {
+  /** R205-A: the one agent session of a mission on this machine (the mission runner's MissionSession uses the same id). */
+  static missionSessionId(mission_id: string): string {
+    return missionSessionId(mission_id);
+  }
+
   readonly report: Reporter;
   readonly lease: LeaseKeeper;
   readonly #sender: FleetSender;
   readonly #agents: AgentsPort;
   readonly #defaultAgent: string | undefined;
+  readonly #sessionFor: ((task: Readonly<TaskAssign>) => string | undefined) | undefined;
   readonly #storeResult: (task: Readonly<TaskAssign>, text: string) => Promise<string>;
   readonly #onError: (err: unknown) => void;
   readonly #hooks: TaskHook[] = [];
   readonly #tasks = new Map<string, Entry>();
+  /** Waiting task ids per lane (R205-A: an agent, or an agent's mission session). */
   readonly #queues = new Map<string, string[]>();
+  /** Lanes with a task running. */
   readonly #busy = new Set<string>();
   readonly #idle = new Set<() => void>();
   #paused = false;
@@ -126,6 +151,7 @@ export class TaskRunner {
     this.#sender = opts.sender;
     this.#agents = opts.agents;
     this.#defaultAgent = opts.defaultAgent;
+    this.#sessionFor = opts.sessionFor;
     this.#storeResult = opts.storeResult ?? (async (_t, text) => sha256Ref(text));
     this.#onError = opts.onError ?? (() => {});
     this.report = createReporter({
@@ -209,10 +235,13 @@ export class TaskRunner {
       return "refused";
     }
     if (held) await this.#supersede(held); // reclaim: a new run of a task_id we held
+    const session_id = this.#sessionOf(task);
     const entry: Entry = {
       task,
       agent,
-      session_id: generateUuidV7(),
+      session_id,
+      // R205-A: a mission's tasks share its session, so they share a lane (one turn at a time in a session); other missions run beside it
+      lane: missionOf(task) !== undefined ? `${agent}\0${session_id}` : agent,
       state: "queued",
       abort: new AbortController(),
       cancelled: false,
@@ -220,10 +249,10 @@ export class TaskRunner {
     this.#tasks.set(task.task_id, entry);
     await this.report.claim(task.task_id, this.lease.expiresAt());
     this.lease.hold(task.task_id); // a queued task is claimed too, so its lease is kept alive
-    const q = this.#queues.get(agent) ?? [];
+    const q = this.#queues.get(entry.lane) ?? [];
     q.push(task.task_id);
-    this.#queues.set(agent, q);
-    this.#pump(agent);
+    this.#queues.set(entry.lane, q);
+    this.#pump(entry.lane);
     return "claimed";
   }
 
@@ -237,8 +266,8 @@ export class TaskRunner {
     e.cancelled = true;
     e.abort.abort(typeof reason === "string" && reason.trim() ? reason.trim() : undefined);
     if (e.state === "queued") {
-      const q = this.#queues.get(e.agent);
-      if (q) this.#queues.set(e.agent, q.filter((id) => id !== task_id));
+      const q = this.#queues.get(e.lane);
+      if (q) this.#queues.set(e.lane, q.filter((id) => id !== task_id));
       await this.#finish(e, "blocked", () => this.report.blocked(task_id, BLOCK_CANCELLED));
       return true;
     }
@@ -259,7 +288,7 @@ export class TaskRunner {
   /** Ends a pause and starts queued tasks again. */
   resume(): void {
     this.#paused = false;
-    for (const agent of this.#queues.keys()) this.#pump(agent);
+    for (const lane of this.#queues.keys()) this.#pump(lane);
   }
 
   /** Number of tasks running now. */
@@ -296,8 +325,8 @@ export class TaskRunner {
     e.cancelled = true;
     e.abort.abort();
     if (e.state === "queued") {
-      const q = this.#queues.get(e.agent);
-      if (q) this.#queues.set(e.agent, q.filter((id) => id !== e.task.task_id));
+      const q = this.#queues.get(e.lane);
+      if (q) this.#queues.set(e.lane, q.filter((id) => id !== e.task.task_id));
       e.state = "blocked";
       return;
     }
@@ -306,6 +335,19 @@ export class TaskRunner {
     } catch (err) {
       this.#onError(err);
     }
+  }
+
+  /** R205-A: the session a task runs in: the sessionFor option, else mission:<mission_id> for a mission task, else a fresh uuid. */
+  #sessionOf(task: Readonly<TaskAssign>): string {
+    let chosen: string | undefined;
+    try {
+      chosen = this.#sessionFor?.(task);
+    } catch (err) {
+      this.#onError(err);
+    }
+    if (typeof chosen === "string" && chosen !== "") return chosen;
+    const mission_id = missionOf(task);
+    return mission_id !== undefined ? TaskRunner.missionSessionId(mission_id) : generateUuidV7();
   }
 
   #current(e: Entry): boolean {
@@ -327,25 +369,26 @@ export class TaskRunner {
     await fn(createReporter({ sender: this.#sender, runIdOf: () => task.run_id }));
   }
 
-  #pump(agent: string): void {
-    if (this.#busy.has(agent) || this.#paused) return;
-    const q = this.#queues.get(agent);
+  #pump(lane: string): void {
+    if (this.#busy.has(lane) || this.#paused) return;
+    const q = this.#queues.get(lane);
     const next = q?.shift();
     if (next === undefined) {
+      if (q) this.#queues.delete(lane); // a mission's lane goes once empty (a machine sees many missions over time)
       this.#maybeIdle();
       return;
     }
     const e = this.#tasks.get(next);
     if (!e || e.cancelled || e.state !== "queued") {
-      this.#pump(agent);
+      this.#pump(lane);
       return;
     }
-    this.#busy.add(agent);
+    this.#busy.add(lane);
     void this.#run(e)
       .catch((err) => this.#onError(err))
       .finally(() => {
-        this.#busy.delete(agent);
-        this.#pump(agent);
+        this.#busy.delete(lane);
+        this.#pump(lane);
       });
   }
 

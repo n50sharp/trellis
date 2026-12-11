@@ -54,8 +54,9 @@ test("R160: the step prompt lists the app's working skills (the port is asked fo
   assert.match(p, /  - "Show in gods eye view" \(app command\) \[needs: area\.place\]: The map shows the given place in view/);
   assert.match(p, /  - "Turn on live flights over the map view": The Live Flights layer switch says ON/);
   assert.match(p, /If a skill fits this step, use it .* If none fits, do the step yourself on the page\. Say in your answer which skill you used, or that none fit\./);
-  // the skills come before the done-when line, inside the step prompt
-  assert.ok(p.indexOf("Learned skills of this app") < p.indexOf("Done when:"), p);
+  // the skills come before the done-when line, inside the step prompt (R205-A: after the brief, whose step list has each step's done-when)
+  assert.ok(p.indexOf("Learned skills of this app") < p.lastIndexOf("Done when:"), p);
+  assert.ok(p.indexOf("Learned skills of this app") > p.indexOf("Do ONLY this step now"), p);
   assert.match(p, /Do ONLY this step now: Type show live flights over Singapore and submit/);
 });
 
