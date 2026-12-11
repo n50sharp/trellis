@@ -119,6 +119,7 @@ import { atomicWrite } from "../../skills/src/common.ts";
 import { setCleanupStore } from "./cleanup_hook.ts";
 import type { StepPort } from "../../mission/src/runner/steps.ts";
 import type { MissionLedgerEvent, MissionsCorePort } from "./missions.ts";
+import { createLogger, type Logger } from "../../aux-sdk/src/log.ts";
 
 /** The slice of PaneController the learn wiring uses (structural, so tests pass a small fake). */
 export interface LearnPaneController {
@@ -613,6 +614,17 @@ export interface LearnWiringOptions {
   egressFetch?: OpFetch;
   /** R117: optional T1 change-proposal port when wire_learn runs without bindLearnOps. */
   propose?: LearnOpsPorts["propose"];
+  /** X5: structured logger for exploring try lines (defaults to aux-sdk createLogger). */
+  logger?: Pick<Logger, "info">;
+}
+
+function safeOrigin(url: string): string {
+  try {
+    const o = new URL(url).origin;
+    return o === "null" ? "" : o;
+  } catch {
+    return "";
+  }
 }
 
 const sha256 = (b: Uint8Array | string): string => createHash("sha256").update(b).digest("hex");
@@ -1416,6 +1428,7 @@ export async function backupLearnedSkills(stateDir: string, ids: string[], at: D
 
 /** Null when this node has no pane controller (or browser extension) or no state dir (nothing to watch, nowhere to save). */
 export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
+  const auxLog = o.logger ?? createLogger();
   const ext = o.browserExt !== undefined ? o.browserExt : (nodeBrowserExt()?.service ?? null);
   if ((!o.controller && !ext) || !o.stateDir) return null;
   const ctl: LearnPaneController = o.controller ?? { list: () => [], get: () => undefined };
@@ -2703,7 +2716,26 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       // D110a: what the app's exploring skill says to do with each item (not-reached first, failed ones by another way, covered ones left alone)
       const run = exploreRuns.get(sessionId);
       if (run) run.plan ??= new ExplorePlan(run.loaded.journal, run.loaded.method, { ...(run.build ? { build: run.build } : {}), now: now(), known: new Map(known.map((k) => [itemKey(k.name), k.status])) });
-      const res = await exploreObjectives({ seed, features: w.features, surface: objectives, limitMs, now, known, ...readyGap, ...(run?.plan ? { plan: run.plan } : {}) });
+      const res = await exploreObjectives({
+        seed,
+        features: w.features,
+        surface: objectives,
+        limitMs,
+        now,
+        known,
+        ...readyGap,
+        ...(run?.plan ? { plan: run.plan } : {}),
+        onTry: (t) => {
+          auxLog.info("explore try", {
+            origin: safeOrigin(w.app.origin),
+            item: t.item,
+            ...(t.way ? { way: t.way } : {}),
+            outcome: t.outcome,
+            presses: t.presses,
+            seconds: Number((Math.max(0, t.ms) / 1000).toFixed(1)),
+          });
+        },
+      });
       if (run) run.trail.push(...res.trail);
       if (pass <= 1 && res.coverage && res.coverage.length > 0) saveSeedCoverage(w.app.origin, res.coverage);
       if (toldState.has(sessionId)) res.skipped = res.skipped.filter((x) => x.name !== SAVED_STATE_NOT_PUT_BACK.name);

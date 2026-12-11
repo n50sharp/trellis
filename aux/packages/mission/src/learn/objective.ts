@@ -310,6 +310,16 @@ export interface KnownSkill {
   controls?: string[];
 }
 
+export type ExploreTryWay = "tool" | "read" | "address" | "click";
+
+export interface ExploreTry {
+  item: string;
+  way?: ExploreTryWay;
+  outcome: ItemTrail["outcome"];
+  presses: number;
+  ms: number;
+}
+
 export interface ObjectiveOptions {
   seed?: SeedList | undefined;
   features: FeatureList;
@@ -326,6 +336,8 @@ export interface ObjectiveOptions {
   readyMaxMs?: number;
   /** D110a: what the app's exploring skill says to do with each item (order, ways left to try, items to leave alone). Absent: every item, every way. */
   plan?: ExplorePlan;
+  /** X5: called once per exploring try (no page text, no typed value, no URL path or query). */
+  onTry?: (t: ExploreTry) => void;
 }
 
 export interface ObjectiveResult extends SweepResult {
@@ -440,8 +452,31 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   // R152: the journal's "covered" is checked against the skills saved NOW; a plan built without them gets the ones this pass was given
   if (plan && o.known && !plan.ctx.known) plan.ctx.known = new Map(o.known.map((k) => [itemKey(k.name), k.status]));
   const cur: { p0: number; way?: Way; earlier: Array<{ way: Way; why: string }>; available: Way[]; text?: string; control?: string } = { p0: 0, earlier: [], available: [] };
+  const covOutcome = (c: SeedCoverageItem): ItemTrail["outcome"] =>
+    c.status === "covered"
+      ? "covered"
+      : c.status === "failed"
+        ? "failed"
+        : c.skipped === "left_alone" || c.notReached === "refused by the guard" || c.why === "not a control: a page address setting"
+          ? "left_alone"
+          : "not_reached";
+  const tryWay = (w: Way | undefined): ExploreTryWay | undefined =>
+    w === "tool" || w === "read" || w === "address" || w === "click" ? w : undefined;
+  const emitTry = (t: ExploreTry): void => {
+    try {
+      o.onTry?.(t);
+    } catch {
+      // best effort
+    }
+  };
+  let itemT0 = o.onTry ? o.now() : 0;
   const pushCov = (c: SeedCoverageItem): void => {
-    coverage.push({ ...c, ...(cur.way ? { way: cur.way } : {}), presses: Math.max(0, tried - cur.p0), ...(cur.earlier.length ? { earlier: [...cur.earlier] } : {}), available: [...cur.available], ...(cur.text !== undefined ? { text: cur.text } : {}), ...(cur.control ? { control: cur.control } : {}) });
+    const presses = Math.max(0, tried - cur.p0);
+    coverage.push({ ...c, ...(cur.way ? { way: cur.way } : {}), presses, ...(cur.earlier.length ? { earlier: [...cur.earlier] } : {}), available: [...cur.available], ...(cur.text !== undefined ? { text: cur.text } : {}), ...(cur.control ? { control: cur.control } : {}) });
+    if (!c.skipped && o.onTry) {
+      const way = tryWay(cur.way);
+      emitTry({ item: c.name, ...(way ? { way } : {}), outcome: covOutcome(c), presses, ms: Math.max(0, o.now() - itemT0) });
+    }
   };
   const featureTrail: ItemTrail[] = [];
   let timeUp = false;
@@ -818,6 +853,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   /** D110a: the ways this seed item has here (the plan picks among them). */
   const waysOf = (i: SeedItem): Way[] => [...(i.tool && s.tool ? (["tool"] as Way[]) : []), ...(i.kind === "read" && has(i, "tool", "api") && s.read ? (["read"] as Way[]) : []), ...(addressKeyOf(i) ? (["address"] as Way[]) : []), "click"];
   for (const item of ordered) {
+    if (o.onTry) itemT0 = o.now();
     cur.p0 = tried;
     delete cur.way;
     delete cur.control;
@@ -1044,8 +1080,14 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     o.features.markDone(f);
     const name = featureSkillName(f);
     const p0 = tried;
+    const featT0 = o.onTry ? o.now() : 0;
     const ft = (outcome: ItemTrail["outcome"], extra: Partial<ItemTrail> = {}): void => {
-      featureTrail.push({ name: fkey(f), kind: "feature", outcome, presses: Math.max(0, tried - p0), available: ["click"], text: f.name, ...extra });
+      const presses = Math.max(0, tried - p0);
+      featureTrail.push({ name: fkey(f), kind: "feature", outcome, presses, available: ["click"], text: f.name, ...extra });
+      if (!extra.skipped && o.onTry) {
+        const way = tryWay(extra.way);
+        emitTry({ item: fkey(f), ...(way ? { way } : {}), outcome, presses, ms: Math.max(0, o.now() - featT0) });
+      }
     };
     // D110a: the exploring skill's journal: a feature it says is done, given up or not to be touched is left alone
     const dp = plan?.decide({ name: fkey(f), kind: "feature", ways: ["click"], text: f.name });
@@ -1088,7 +1130,9 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   const untried = pending().length;
   for (const f of pending()) {
     skipped.push({ name: f.name, why: "the time was up" });
-    featureTrail.push({ name: switchBase(f.name) ?? f.name, kind: "feature", outcome: "not_reached", why: "the time was up", presses: 0, available: ["click"], text: f.name });
+    const name = switchBase(f.name) ?? f.name;
+    featureTrail.push({ name, kind: "feature", outcome: "not_reached", why: "the time was up", presses: 0, available: ["click"], text: f.name });
+    emitTry({ item: name, outcome: "not_reached", presses: 0, ms: 0 });
   }
   for (const g of grouped.values()) {
     const list = `${g.names.slice(0, 3).join(", ")}${g.names.length > 3 ? ", ..." : ""}`;
@@ -1146,7 +1190,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     name: c.name,
     kind: "ability",
     ...(c.way ? { way: c.way } : {}),
-    outcome: c.status === "covered" ? "covered" : c.status === "failed" ? "failed" : c.skipped === "left_alone" || c.notReached === "refused by the guard" || c.why === "not a control: a page address setting" ? "left_alone" : "not_reached",
+    outcome: covOutcome(c),
     ...(c.skipped ? { skipped: c.skipped } : {}),
     ...(c.skillName && c.status === "covered" ? { skill: c.skillName } : {}),
     ...(c.why ? { why: c.why } : {}),
