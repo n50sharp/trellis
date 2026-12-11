@@ -132,3 +132,23 @@ blink,
   color: var(--block-text, #fca5a5);
   border-color: var(--block, #ef4444);
 }
+
+/* 5. One focus ring (2 px amber) for every control (R198-B2, r198-spec.md 6 / 5.4) */
+:focus-visible,
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[role="button"]:focus-visible,
+[role="listbox"]:focus-visible,
+[role="option"]:focus-visible,
+[role="tab"]:focus-visible,
+[tabindex]:focus-visible,
+.btn:focus-visible,
+.stage-bar-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent, #f6bc62)) !important;
+  outline-offset: 2px !important;
+  box-shadow: none !important;
+}

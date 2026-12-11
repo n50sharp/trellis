@@ -198,3 +198,203 @@ test("R102: ember.css uses pyramid background (startup.jpg) with light overlay (
     );
   }
 });
+
+function resolveToken(vars, name, seen = new Set()) {
+  assert.ok(!seen.has(name), `cyclic CSS variable reference: ${name}`);
+  const raw = vars.get(name);
+  if (raw === undefined) return undefined;
+  seen.add(name);
+  const exact = raw.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/i);
+  if (exact) {
+    return resolveToken(vars, exact[1], seen);
+  }
+  return raw.replace(/var\(\s*(--[a-z0-9-]+)\s*\)/gi, (_, ref) => {
+    const resolved = resolveToken(vars, ref, new Set(seen));
+    assert.ok(resolved !== undefined, `missing referenced token ${ref} in ${name}`);
+    return resolved;
+  });
+}
+
+function compositeOver(fgRgbaOrHex, bgHex, alphaOverride) {
+  const [br, bg, bb] = parseHex(bgHex).map((c) => Math.round(c * 255));
+  const val = fgRgbaOrHex.trim();
+  let fr;
+  let fg;
+  let fb;
+  let alpha = 1;
+  if (val.startsWith("#")) {
+    [fr, fg, fb] = parseHex(val).map((c) => Math.round(c * 255));
+  } else {
+    const m = val.match(
+      /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*([0-9]*\.?[0-9]+))?\s*\)$/i,
+    );
+    assert.ok(m, `expected hex or rgb/rgba color, got ${fgRgbaOrHex}`);
+    fr = Number(m[1]);
+    fg = Number(m[2]);
+    fb = Number(m[3]);
+    if (m[4] !== undefined) alpha = Number(m[4]);
+  }
+  if (alphaOverride !== undefined) alpha = alphaOverride;
+  const r = Math.round(fr * alpha + br * (1 - alpha));
+  const g = Math.round(fg * alpha + bg * (1 - alpha));
+  const b = Math.round(fb * alpha + bb * (1 - alpha));
+  const toHex = (n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, "0");
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+test("R198-B2: all text tokens, both faint tokens, button pairs, status dots, and floating tokens meet contrast and token rules", () => {
+  const css = readFileSync(fileURLToPath(new URL("./ember.css", import.meta.url)), "utf8");
+  const vars = parseRootVars(css);
+
+  const bgInk = resolveToken(vars, "--bg-ink");
+  const surfaceSolid = resolveToken(vars, "--surface-solid");
+  const card2 = resolveToken(vars, "--card-2");
+  const surface1 = resolveToken(vars, "--surface-1");
+  const surface2 = resolveToken(vars, "--surface-2");
+  const bg = resolveToken(vars, "--bg");
+  assert.ok(bgInk && surfaceSolid && card2 && surface1 && surface2 && bg, "base surfaces must be defined");
+
+  // Both faint tokens must resolve to #bfa183
+  const textFaint = resolveToken(vars, "--text-faint");
+  const faint = resolveToken(vars, "--faint");
+  assert.ok(textFaint, "--text-faint must exist in :root");
+  assert.ok(faint, "--faint must exist in :root");
+  assert.equal(textFaint.toLowerCase(), "#bfa183", "--text-faint must resolve to #bfa183");
+  assert.equal(faint.toLowerCase(), "#bfa183", "--faint must resolve to #bfa183");
+
+  const surfaces = [
+    ["--bg-ink", bgInk],
+    ["--surface-solid", surfaceSolid],
+    ["--card-2", card2],
+    ["--surface-1 over --bg-ink", compositeOver(surface1, bgInk)],
+    ["--surface-1 over --bg", compositeOver(surface1, bg)],
+    ["--surface-2 over --bg-ink", compositeOver(surface2, bgInk)],
+    ["--surface-2 over --bg", compositeOver(surface2, bg)],
+    ["--bg", bg],
+  ];
+
+  const textTokens = [
+    "--text-hi",
+    "--text",
+    "--text-2",
+    "--text-dim",
+    "--muted",
+    "--text-faint",
+    "--faint",
+    "--accent",
+    "--link",
+    "--ok-text",
+    "--attn-text",
+    "--block-text",
+    "--off-text",
+    "--danger-text",
+  ];
+
+  for (const token of textTokens) {
+    const fgHex = resolveToken(vars, token);
+    assert.ok(fgHex, `missing text token ${token}`);
+    for (const [bgName, bgHex] of surfaces) {
+      const ratio = contrastRatio(fgHex, bgHex);
+      assert.ok(
+        ratio >= 4.5,
+        `contrast ${token} (${fgHex}) on ${bgName} (${bgHex}) = ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+      );
+    }
+  }
+
+  // Button contrast pairs (>= 4.5:1)
+  const estopText = resolveToken(vars, "--estop-text");
+  assert.equal(estopText?.toLowerCase(), "#ffffff", "--estop-text must be #ffffff");
+  for (const stopBgToken of ["--estop", "--danger"]) {
+    const stopBg = resolveToken(vars, stopBgToken);
+    assert.ok(stopBg, `missing ${stopBgToken}`);
+    const ratio = contrastRatio(estopText, stopBg);
+    assert.ok(
+      ratio >= 4.5,
+      `contrast --estop-text (${estopText}) on ${stopBgToken} (${stopBg}) = ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+    );
+  }
+
+  const gradBtn = resolveToken(vars, "--grad-btn") ?? "";
+  const gradBtnStops = [...gradBtn.matchAll(/#[0-9a-fA-F]{6}/g)].map((m) => m[0]);
+  assert.ok(gradBtnStops.length >= 2, "--grad-btn must have at least 2 hex stops");
+  for (const stop of gradBtnStops) {
+    const ratio = contrastRatio(estopText, stop);
+    assert.ok(
+      ratio >= 4.5,
+      `contrast --estop-text (${estopText}) on --grad-btn(${stop}) = ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+    );
+  }
+
+  const accentInk = resolveToken(vars, "--accent-ink");
+  assert.ok(accentInk, "missing --accent-ink");
+  for (const startBgToken of ["--accent", "--accent-deep"]) {
+    const startBg = resolveToken(vars, startBgToken);
+    assert.ok(startBg, `missing ${startBgToken}`);
+    const ratio = contrastRatio(accentInk, startBg);
+    assert.ok(
+      ratio >= 4.5,
+      `contrast --accent-ink (${accentInk}) on ${startBgToken} (${startBg}) = ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+    );
+  }
+
+  const grad = resolveToken(vars, "--grad") ?? "";
+  const gradStops = [...grad.matchAll(/#[0-9a-fA-F]{6}/g)].map((m) => m[0]);
+  assert.ok(gradStops.length >= 2, "--grad must have at least 2 hex stops");
+  for (const stop of gradStops) {
+    const ratio = contrastRatio(accentInk, stop);
+    assert.ok(
+      ratio >= 4.5,
+      `contrast --accent-ink (${accentInk}) on --grad(${stop}) = ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+    );
+  }
+
+  // Green/amber dots and --text-dim on solid surfaces
+  const dotSurfaces = [
+    ["--bg-ink", bgInk],
+    ["--surface-solid", surfaceSolid],
+    ["--card-2", card2],
+    ["--bg", bg],
+  ];
+  for (const fgToken of ["--ok", "--attn", "--text-dim"]) {
+    const fgHex = resolveToken(vars, fgToken);
+    assert.ok(fgHex, `missing ${fgToken}`);
+    for (const [bgName, bgHex] of dotSurfaces) {
+      const ratio = contrastRatio(fgHex, bgHex);
+      assert.ok(
+        ratio >= 4.5,
+        `contrast ${fgToken} (${fgHex}) on ${bgName} (${bgHex}) = ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+      );
+    }
+  }
+
+  // 5 floating tokens in :root
+  const floatIdle = resolveToken(vars, "--float-bg-idle");
+  const floatActive = resolveToken(vars, "--float-bg-active");
+  const floatW = resolveToken(vars, "--float-w");
+  const floatH = resolveToken(vars, "--float-h");
+  const floatEdge = resolveToken(vars, "--float-edge");
+  assert.ok(floatIdle !== undefined, "missing --float-bg-idle in :root");
+  assert.ok(floatActive !== undefined, "missing --float-bg-active in :root");
+  assert.equal(parseFloat(floatIdle), 0.78, "--float-bg-idle must parse to 0.78");
+  assert.equal(parseFloat(floatActive), 0.94, "--float-bg-active must parse to 0.94");
+  assert.equal(floatW, "360px", "--float-w must be 360px");
+  assert.equal(floatH, "520px", "--float-h must be 520px");
+  assert.equal(floatEdge, "20px", "--float-edge must be 20px");
+
+  const floatIdleComposite = compositeOver(bgInk, "#ffffff", parseFloat(vars.get("--float-bg-idle")));
+  for (const fgToken of ["--text-hi", "--text", "--text-dim"]) {
+    const fgHex = resolveToken(vars, fgToken);
+    const ratio = contrastRatio(fgHex, floatIdleComposite);
+    assert.ok(
+      ratio >= 4.5,
+      `contrast ${fgToken} (${fgHex}) on --bg-ink@${floatIdle} over #ffffff (${floatIdleComposite}) = ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+    );
+  }
+
+  // .btn:focus-visible uses outline: 2px solid var(--focus-ring) and no box-shadow
+  const btnFocusMatch = css.match(/\.btn:focus-visible\s*\{([^}]*)\}/s);
+  assert.ok(btnFocusMatch, ".btn:focus-visible block must exist in ember.css");
+  assert.match(btnFocusMatch[1], /outline:\s*2px solid var\(--focus-ring\)/);
+  assert.doesNotMatch(btnFocusMatch[1], /box-shadow\b/);
+});

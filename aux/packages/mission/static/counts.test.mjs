@@ -307,6 +307,45 @@ test("calm.css exists and satisfies calm cards design rules", () => {
   assert.ok(css.includes(".tab-badge[hidden]"), "must hide zero badge in CSS");
 });
 
+test("R198-B2: calm.css enforces one 2px amber focus ring for every control", () => {
+  const cssPath = path.join(__dirname, "calm.css");
+  const css = fs.readFileSync(cssPath, "utf-8");
+
+  assert.match(
+    css,
+    /:focus-visible[^{]*\{[^}]*outline:\s*2px solid var\(--focus-ring[^;]*\)\s*!important/s,
+    "calm.css must enforce outline: 2px solid var(--focus-ring...) !important on :focus-visible",
+  );
+  assert.match(
+    css,
+    /:focus-visible[^{]*\{[^}]*outline-offset:\s*2px\s*!important/s,
+    "calm.css must enforce outline-offset: 2px !important on :focus-visible",
+  );
+  assert.match(
+    css,
+    /:focus-visible[^{]*\{[^}]*box-shadow:\s*none\s*!important/s,
+    "calm.css must enforce box-shadow: none !important on :focus-visible",
+  );
+
+  const requiredSelectors = [
+    "button:focus-visible",
+    "a:focus-visible",
+    "input:focus-visible",
+    "select:focus-visible",
+    "textarea:focus-visible",
+    '[role="button"]:focus-visible',
+    '[role="listbox"]:focus-visible',
+    '[role="option"]:focus-visible',
+    '[role="tab"]:focus-visible',
+    "[tabindex]:focus-visible",
+    ".btn:focus-visible",
+    ".stage-bar-btn:focus-visible",
+  ];
+  for (const selector of requiredSelectors) {
+    assert.ok(css.includes(selector), `calm.css must include ${selector}`);
+  }
+});
+
 test("createCountsController polls and refreshes on SSE kanban event", async () => {
   let fetchedUrls = [];
   const fakeFetch = async (url) => {

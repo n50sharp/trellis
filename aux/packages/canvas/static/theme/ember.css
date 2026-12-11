@@ -17,7 +17,7 @@
   --text-hi: #fff3e6;
   --text: #f6e4cf;
   --text-dim: #cfb294;
-  --text-faint: #a98a6d;
+  --text-faint: #bfa183;
 
   --accent: #f6bc62;
   --accent-deep: #e07a4f;
@@ -50,6 +50,13 @@
   --t-fast: 160ms;
   --t-med: 220ms;
 
+  /* ---- R198-B2 / R199 floating shell tokens ---- */
+  --float-bg-idle: 0.78;
+  --float-bg-active: 0.94;
+  --float-w: 360px;
+  --float-h: 520px;
+  --float-edge: 20px;
+
   /* ---- Legacy aliases kept for backwards compatibility ---- */
   --bg:#4a382f;
   --bg-2: #241610;
@@ -61,7 +68,7 @@
   --border-2: rgba(255, 226, 196, 0.24);
   --text-2: #f6e4cf;
   --muted: #cfb294;
-  --faint: #a98a6d;
+  --faint: #bfa183;
   --link: #f6bc62;
   --accent-2: #e07a4f;
   --accent-2-d: #c4633b;
@@ -232,8 +239,8 @@ h2 {
 }
 
 .btn:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--bg-ink), 0 0 0 4px var(--accent);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .btn:disabled {
