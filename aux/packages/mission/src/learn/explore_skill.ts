@@ -1,4 +1,7 @@
 // D110a (Kheira v1.0.8, docs: CHANGELOG D110a) & v1.1.2 X3 (docs/e2e-effibit01/2026-12-11/explore-causes.md section 2, fix 2): exploring is a skill that improves itself after every run and continues where it stopped.
+// v1.1.2 X4 (explore-causes.md fix 3; Cheng 11 Dec: "how many skills were tried and it can repeated"): a covered item whose saved skill works is
+// RE-CHECKED (action "recheck": its own saved test is run again, after the not-yet-tried items) instead of skipped; each re-check is a try in the
+// journal (way "recheck") and the closing line counts the tries (triesLine).
 // One `explore-<app>` skill per app, in the same skills folder and the same SKILL.md format as every other skill:
 //   SKILL.md               the app's exploring METHOD in plain steps (which ways to reach a feature and in what order, what to skip, how long a
 //                          command may take), plus the same method as JSON (the fence below) so the next run reads it back exactly;
@@ -43,7 +46,8 @@ const SKIPS_KEPT = 40;
 export const TIMEOUT_MIN_MS = 6_000;
 export const TIMEOUT_MAX_MS = 30_000;
 
-export type Way = "tool" | "read" | "address" | "click" | "agent";
+/** v1.1.2 X4: "recheck" = the saved skill's own test run again (journal only: never a way of the method, never in DEFAULT_WAYS). */
+export type Way = "tool" | "read" | "address" | "click" | "agent" | "recheck";
 export const DEFAULT_WAYS: readonly Way[] = ["tool", "read", "address", "click", "agent"];
 export type Outcome = "covered" | "failed" | "not_reached" | "left_alone";
 
@@ -53,6 +57,7 @@ const WAY_WORDS: Record<Way, string> = {
   address: "the app's address keys",
   click: "pressing the control",
   agent: "the agent looking around itself",
+  recheck: "a re-check of its saved skill",
 };
 export const wayWords = (w: Way): string => WAY_WORDS[w];
 
@@ -217,13 +222,16 @@ export interface ItemAsk {
 export interface ItemPlan {
   key: string;
   name: string;
-  action: "try" | "skip";
-  /** 0 = not reached last time, 1 = failed (another way), 2 = new. */
+  /** v1.1.2 X4: "recheck" = covered by a saved WORKING skill: nothing is pressed now, the skill's own test is run again after the pass. */
+  action: "try" | "skip" | "recheck";
+  /** 0 = not reached last time, 1 = failed (another way), 2 = new (and re-checks, which come after everything else). */
   priority: 0 | 1 | 2;
   /** Ways to use now, in order. */
   ways: Way[];
   skip?: "covered" | "gave_up" | "left_alone" | "same_way";
   skipWhy?: string;
+  /** v1.1.2 X4: the saved skill to re-check (action "recheck"). */
+  recheck?: string;
   /** Had an earlier attempt (any run). */
   again: boolean;
   /** Is tried by a way no earlier attempt used. */
@@ -321,6 +329,8 @@ export class ExplorePlan {
         if (known && status === undefined) return { ...base, action: "try", priority: 1, again: true, newWay: false, reopened: "its skill is no longer saved" };
         if (known && status === "untested") return { ...base, action: "try", priority: 1, again: true, newWay: false, reopened: "its skill has not been test-run yet" };
         if (status === "not_working") return { ...base, action: "try", priority: 1, again: true, newWay: false, reopened: "its skill's test run failed" };
+        // v1.1.2 X4: a saved skill that works is re-checked (its own test, run after the pass), not skipped: a second run shows real tries
+        if (status === "working") return { ...base, action: "recheck", priority: 2, recheck: e.skill!, again: true };
         return { ...base, action: "skip", priority: 2, skip: "covered", skipWhy: e.skill ? `already covered by ${e.skill}` : "already covered", again: true };
       }
       case "left_alone": {
@@ -347,7 +357,12 @@ export class ExplorePlan {
 
 /** R152: the test status of the saved skill a journal entry names (undefined: no such skill is saved now). The app's name before a colon is not part of it. */
 function coveringStatus(known: PlanCtx["known"], skill: string): "working" | "not_working" | "untested" | undefined {
-  return known?.get(itemKey(skill)) ?? known?.get(itemKey(skill.replace(/^[^:]*:\s*/, "")));
+  return skillByName(known, skill);
+}
+
+/** v1.1.2 X4: a saved skill found by the name a journal entry gives it (map keyed by itemKey of the skill's name; an "App: " prefix is ignored). */
+export function skillByName<T>(m: ReadonlyMap<string, T> | undefined, skill: string): T | undefined {
+  return m?.get(itemKey(skill)) ?? m?.get(itemKey(skill.replace(/^[^:]*:\s*/, "")));
 }
 
 function safeTest(re: string, text: string): boolean {
@@ -378,6 +393,11 @@ export interface ItemTrail {
   earlier?: Array<{ way: Way; why: string }>;
   /** The on-screen feature this ability was pressed through: it is covered too, so it is not pressed again as a feature. */
   control?: string;
+  /**
+   * v1.1.2 X4: a re-check that was due but did not run (the item stays covered, nothing is written to its journal entry): "not_reached" = the
+   * time was up (or the skill could not be found or run), "unsafe" = its test would change the app's data, so it is never re-run.
+   */
+  recheck?: "not_reached" | "unsafe";
 }
 
 /** The journal after a run: an attempt added per item that was tried, last outcomes updated, gave-up worked out. */
@@ -402,6 +422,11 @@ export function recordRun(j: Journal, trail: readonly ItemTrail[], ctx: { nowIso
     else if (t.outcome !== "covered") delete cur.skill;
     if (t.why) cur.why = t.why;
     else delete cur.why;
+    if (t.way === "recheck") {
+      recordRecheck(cur, t, { at: ctx.nowIso, run, ...(ctx.build ? { build: ctx.build } : {}) });
+      items[key] = cur;
+      continue;
+    }
     for (const e of t.earlier ?? []) foldAttempt(cur.ways, { way: e.way, outcome: "failed", why: e.why, at: ctx.nowIso, run, ...(ctx.build ? { build: ctx.build } : {}), ...(t.text !== undefined ? { text: t.text } : {}), presses: 0 });
     if (t.way) {
       foldAttempt(cur.ways, { way: t.way, outcome: t.outcome, ...(t.why ? { why: t.why } : {}), at: ctx.nowIso, run, ...(ctx.build ? { build: ctx.build } : {}), ...(t.text !== undefined ? { text: t.text } : {}), presses: t.presses });
@@ -423,6 +448,65 @@ export function recordRun(j: Journal, trail: readonly ItemTrail[], ctx: { nowIso
     items[key] = cur;
   }
   return { ...j, runs: run, updated_at: ctx.nowIso, ...(ctx.build ? { build: ctx.build } : {}), items };
+}
+
+/**
+ * v1.1.2 X4: one re-check in the journal (way "recheck"). Passed: the item stays covered and only the newest passed re-check is kept (a re-check
+ * every run must not push the ways that found the item out of ATTEMPTS_KEPT). Failed: the item is failed again with the test's reason, the
+ * re-check attempt and the attempts that had covered it are marked test_failed, so the same ways may be tried again (as applyTests does).
+ */
+function recordRecheck(cur: JournalItem, t: ItemTrail, stamp: { at: string; run: number; build?: string }): void {
+  if (t.skill) cur.skill = t.skill;
+  if (t.outcome === "covered") {
+    cur.ways = cur.ways.filter((a) => !(a.way === "recheck" && a.outcome === "covered"));
+    cur.ways.push({ way: "recheck", outcome: "covered", ...stamp, presses: 0 });
+    cur.last = "covered";
+    delete cur.why;
+    cur.gave_up = false;
+    cur.untested = false;
+  } else {
+    const why = t.why?.trim() || "its test run did not reach its goal";
+    cur.ways = cur.ways.map((a) => (a.outcome === "covered" && a.way !== "recheck" ? { ...a, test_failed: true } : a));
+    cur.ways.push({ way: "recheck", outcome: "failed", why, ...stamp, presses: 0, test_failed: true });
+    cur.last = "failed";
+    cur.why = why;
+    cur.untested = false;
+    cur.gave_up = giveUp(cur);
+  }
+  if (cur.ways.length > ATTEMPTS_KEPT) cur.ways.splice(0, cur.ways.length - ATTEMPTS_KEPT);
+}
+
+/** v1.1.2 X4: how one due re-check went: works / failed (its test ran), not_reached (time up, or it could not be found or run), unsafe (never run). */
+export interface RecheckRun {
+  name: string;
+  kind: "ability" | "feature";
+  skill: string;
+  result: "works" | "failed" | "not_reached" | "unsafe";
+  /** failed: the test's reason; not_reached / unsafe: why it was not run (plain words). */
+  why?: string;
+}
+
+/**
+ * v1.1.2 X4: the run's trail with the re-checks in it. The pass left a re-checked item as skipped "covered" (nothing pressed); a re-check that
+ * ran replaces that entry with a try of way "recheck" (covered = still works, failed = not working); one that did not run keeps it skipped and is
+ * marked (recheck: not_reached / unsafe) so the closing line can count it while its journal entry stays as it was.
+ */
+export function mergeRechecks(trail: readonly ItemTrail[], runs: readonly RecheckRun[]): ItemTrail[] {
+  const out = [...trail];
+  for (const r of runs) {
+    const key = journalKey(r.kind, r.name);
+    const i = out.findIndex((t) => t.skipped === "covered" && journalKey(t.kind, t.name) === key);
+    const was = i >= 0 ? out[i] : undefined;
+    let next: ItemTrail;
+    if (r.result === "works" || r.result === "failed") {
+      next = { name: r.name, kind: r.kind, way: "recheck", outcome: r.result === "works" ? "covered" : "failed", skill: r.skill, presses: 0, ...(r.result === "failed" && r.why ? { why: r.why } : {}), ...(was?.text !== undefined ? { text: was.text } : {}) };
+    } else {
+      next = { ...(was ?? { name: r.name, kind: r.kind, outcome: "covered" as const, presses: 0 }), skipped: "covered", skill: r.skill, recheck: r.result, ...(r.why ? { why: r.why } : {}) };
+    }
+    if (i >= 0) out[i] = next;
+    else out.push(next);
+  }
+  return out;
 }
 
 /** Every way the item had failed at least GAVE_UP_AFTER times (an item with no way at all is not given up: it is waiting for one). */
@@ -828,6 +912,53 @@ export async function forgetCovered(port: ExploreSkillPort, app: { name: string;
 
 // ---- the owner's words ------------------------------------------------------------------------------------------------------------
 
+/** v1.1.2 X4: the tries of one run, for the closing line (triesLine). */
+export interface TriesCount {
+  /** Items that were really tried (a way was used: a tool call, a read, an address key, a press, or a re-check of a saved skill). */
+  tries: number;
+  /** Tries on items that were not re-checks (not yet tried, failed before, not reached before, or new). */
+  newItems: number;
+  /** Re-checks of saved skills that ran, and how many of them still work. */
+  rechecks: number;
+  stillWork: number;
+  /** Tries that failed (re-checks included). */
+  failed: number;
+  /** Items (and due re-checks) the run did not reach. */
+  notReached: number;
+  /** Due re-checks that were not run because their test would change the app's data. */
+  unsafe: number;
+}
+
+/** v1.1.2 X4: the tries of a run's trail (after mergeRechecks). */
+export function triesOf(trail: readonly ItemTrail[]): TriesCount {
+  const c: TriesCount = { tries: 0, newItems: 0, rechecks: 0, stillWork: 0, failed: 0, notReached: 0, unsafe: 0 };
+  for (const t of trail) {
+    if (t.recheck === "not_reached") c.notReached++;
+    else if (t.recheck === "unsafe") c.unsafe++;
+    if (t.skipped) continue;
+    if (!t.way) {
+      if (t.outcome === "not_reached") c.notReached++;
+      continue;
+    }
+    c.tries++;
+    if (t.way === "recheck") {
+      c.rechecks++;
+      if (t.outcome === "covered") c.stillWork++;
+    } else c.newItems++;
+    if (t.outcome === "failed") c.failed++;
+  }
+  return c;
+}
+
+/** v1.1.2 X4: "I made N tries: X new items, Y re-checks of saved skills (Z still work), W failed; T not reached." (+ the re-checks not re-run). */
+export function triesLine(c: TriesCount, unsafeSkills: readonly string[] = []): string {
+  const n = (k: number, one: string, many: string): string => `${k} ${k === 1 ? one : many}`;
+  const names = [...new Set(unsafeSkills)];
+  const named = names.length > 0 ? ` (${names.slice(0, 5).join(", ")}${names.length > 5 ? ", ..." : ""})` : "";
+  const unsafe = c.unsafe > 0 ? ` I did not re-run ${n(c.unsafe, "saved skill", "saved skills")}${named}: ${c.unsafe === 1 ? "its test" : "their tests"} would change the app's data.` : "";
+  return `I made ${n(c.tries, "try", "tries")}: ${n(c.newItems, "new item", "new items")}, ${n(c.rechecks, "re-check of saved skills", "re-checks of saved skills")} (${c.stillWork} still work), ${c.failed} failed; ${c.notReached} not reached.${unsafe}`;
+}
+
 /** What the closing message counts (the plan and the trail of this run). */
 export interface Continued {
   firstTime: boolean;
@@ -837,6 +968,8 @@ export interface Continued {
   left: number;
   changes: string[];
   version: number;
+  /** v1.1.2 X4: the run's tries (re-checks of saved skills included). */
+  tries?: TriesCount;
 }
 
 export function continuedFrom(plan: ExplorePlan | undefined, trail: readonly ItemTrail[], saved: SavedRun): Continued {
@@ -849,16 +982,18 @@ export function continuedFrom(plan: ExplorePlan | undefined, trail: readonly Ite
   let known = 0;
   for (const t of trail) {
     if (t.skipped) {
-      known++;
+      // v1.1.2 X4: a re-check that was due but not reached is counted as not reached, not as already known
+      if (t.recheck !== "not_reached") known++;
       continue;
     }
-    if (t.outcome === "covered" && was(t)?.last !== "covered") newSkills++;
+    // v1.1.2 X4: a re-check that still works is not a new skill
+    if (t.outcome === "covered" && t.way !== "recheck" && was(t)?.last !== "covered") newSkills++;
     const e = was(t);
     // tried by a way none of its earlier attempts used
     if (t.way && e && e.ways.length > 0 && decided.get(journalKey(t.kind, t.name))?.newWay && !e.ways.some((a) => a.way === t.way)) newWay++;
   }
   const left = Object.values(saved.journal.items).filter((i) => (i.last === "failed" || i.last === "not_reached") && !i.gave_up).length;
-  return { firstTime: first, newSkills, newWay, alreadyKnown: known, left, changes: saved.changes, version: saved.version };
+  return { firstTime: first, newSkills, newWay, alreadyKnown: known, left, changes: saved.changes, version: saved.version, tries: triesOf(trail) };
 }
 
 /** The line the owner reads at the end of a run. */

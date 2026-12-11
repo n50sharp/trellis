@@ -114,7 +114,7 @@ import type { ShareAnswer, ShareEntry, ShareList } from "../../mission/src/plan/
 import { scanPackage, shouldAllowInstall } from "../../skills/src/scan.ts";
 import { recordPatch, recordUse, usageFile } from "../../skills/src/usage.ts";
 import { addHostMemory, createHostApprover, lookupAddresses, readHostMemory } from "./explore_hosts.ts";
-import { EXPLORE_PREFIX, ExplorePlan, appBuild, continuedFrom, forgetCovered, itemKey, loadExplore, methodPromptText, saveRun, startFresh, TIMEOUT_MAX_MS, type Continued, type ExploreSkillPort, type ItemTrail, type LoadedExplore } from "../../mission/src/learn/explore_skill.ts";
+import { EXPLORE_PREFIX, ExplorePlan, appBuild, continuedFrom, forgetCovered, itemKey, loadExplore, mergeRechecks, methodPromptText, saveRun, skillByName, startFresh, TIMEOUT_MAX_MS, type Continued, type ExploreSkillPort, type ItemTrail, type LoadedExplore, type RecheckRun } from "../../mission/src/learn/explore_skill.ts";
 import { atomicWrite } from "../../skills/src/common.ts";
 import { setCleanupStore } from "./cleanup_hook.ts";
 import type { StepPort } from "../../mission/src/runner/steps.ts";
@@ -2549,6 +2549,14 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     build?: string;
     plan?: ExplorePlan;
     trail: ItemTrail[];
+    /** v1.1.2 X4: the items a saved working skill covers (from the passes), re-checked by recheck() after the pass and the new skills' tests. */
+    rechecks?: Array<{ name: string; kind: "ability" | "feature"; skill: string }>;
+    /** v1.1.2 X4: the app's saved skills by item key of their name -> skill id (the re-check finds its skill by the name the journal gives). */
+    skillIds?: Map<string, string>;
+    /** v1.1.2 X4: the copy of the site's saved state (verify drops it from keptState; the re-checks start from it too). */
+    keeper?: SiteStateKeeper;
+    /** v1.1.2 X4: how the re-checks went (review merges them into the trail). */
+    rechecked?: RecheckRun[];
   }
   const exploreRuns = new Map<string, ExploreRun>();
   const explorePort: ExploreSessionPort = {
@@ -2702,8 +2710,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       // D108d: a later pass of the same session works only on what is new (the abilities of the list were tried in the first pass)
       const seed = pass > 1 ? undefined : seedsNow.get(w.app.origin) ?? seedStore.load(w.app.origin);
       // D108: the skills this app already has and how their test went: an ability or feature a WORKING one covers is skipped, the rest comes first
-      const known: KnownSkill[] = (await service.listWithData().catch(() => []))
-        .filter((x) => x.info.app.origin === w.app.origin && !w.kept.some((k) => k.id === x.info.id))
+      const mine = (await service.listWithData().catch(() => [])).filter((x) => x.info.app.origin === w.app.origin && !w.kept.some((k) => k.id === x.info.id));
+      const known: KnownSkill[] = mine
         .map((x) => ({
           name: x.data.name,
           ...(x.data.goal?.objective ? { objective: x.data.goal.objective } : {}),
@@ -2736,7 +2744,15 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           });
         },
       });
-      if (run) run.trail.push(...res.trail);
+      if (run) {
+        run.trail.push(...res.trail);
+        // v1.1.2 X4: what a working skill covers is re-checked after the pass (recheck); the skills are found by name, the keeper is kept for them
+        run.skillIds ??= new Map();
+        for (const x of mine) run.skillIds.set(itemKey(x.data.name), x.info.id);
+        run.rechecks ??= [];
+        for (const r of res.rechecks ?? []) if (!run.rechecks.some((x) => x.kind === r.kind && itemKey(x.name) === itemKey(r.name))) run.rechecks.push(r);
+        run.keeper ??= keptState.get(w.sessionId);
+      }
       if (pass <= 1 && res.coverage && res.coverage.length > 0) saveSeedCoverage(w.app.origin, res.coverage);
       if (toldState.has(sessionId)) res.skipped = res.skipped.filter((x) => x.name !== SAVED_STATE_NOT_PUT_BACK.name);
       else if (res.skipped.some((x) => x.name === SAVED_STATE_NOT_PUT_BACK.name)) toldState.add(sessionId);
@@ -2758,9 +2774,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       try {
         const observed = toolSeen.get(run.app.origin);
         toolSeen.delete(run.app.origin);
-        const saved = await saveRun(exploreFiles, run.app, run.loaded, { trail: run.trail, tests, ...(run.build ? { build: run.build } : {}), nowIso: new Date(now()).toISOString(), ...(observed ? { observed } : {}) });
+        // v1.1.2 X4: each re-check that ran is a try of way "recheck" in the journal; one that did not run leaves its item as it was
+        const trail = run.rechecked && run.rechecked.length > 0 ? mergeRechecks(run.trail, run.rechecked) : run.trail;
+        const saved = await saveRun(exploreFiles, run.app, run.loaded, { trail, tests, ...(run.build ? { build: run.build } : {}), nowIso: new Date(now()).toISOString(), ...(observed ? { observed } : {}) });
         toolLimits.set(run.app.origin, saved.method.timeouts);
-        return continuedFrom(run.plan ?? new ExplorePlan(run.loaded.journal, run.loaded.method, { now: now() }), run.trail, saved);
+        return continuedFrom(run.plan ?? new ExplorePlan(run.loaded.journal, run.loaded.method, { now: now() }), trail, saved);
       } catch {
         return undefined;
       }
@@ -2840,6 +2858,81 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           saveSeedCoverage(origin, applyTestRunsToCoverage(cur.coverage, out, saved));
         }
       }
+      return out;
+    },
+    /**
+     * v1.1.2 X4 (explore-causes.md fix 3): re-checks the saved skills that cover this run's items (the pass listed them, ExploreRun.rechecks), after
+     * the new skills' tests, in the time left of the same run and under the same one approval. Each runs its own saved test through the same path
+     * as verify (service.verify in the same pane, from the owner's saved state, put back after): no second runner and no model call. A pass keeps
+     * the item covered; a fail is written by service.verify as a failed test (the skill is "not working", as any test run does). A skill whose
+     * test would change the app's data is never re-run. Each re-check that ran writes one X5 'explore try' line (way recheck). Never throws.
+     */
+    async recheck(sessionId, limitMs): Promise<RecheckRun[]> {
+      const run = exploreRuns.get(sessionId);
+      if (!run || !run.rechecks || run.rechecks.length === 0) return [];
+      const paneId = endedPane.get(sessionId);
+      const t0 = now();
+      const keeper = run.keeper;
+      const bySkill = new Map<string, { result: RecheckRun["result"]; why?: string }>();
+      const out: RecheckRun[] = [];
+      let ran = false;
+      for (const item of run.rechecks) {
+        const s0 = now();
+        const put = (r: { result: RecheckRun["result"]; why?: string }): void => {
+          out.push({ ...item, result: r.result, ...(r.why ? { why: r.why } : {}) });
+          if (r.result !== "works" && r.result !== "failed") return;
+          auxLog.info("explore try", { origin: safeOrigin(run.app.origin), item: item.name, way: "recheck", outcome: r.result === "works" ? "covered" : "failed", presses: 0, seconds: Number((Math.max(0, now() - s0) / 1000).toFixed(1)) });
+        };
+        const id = skillByName(run.skillIds, item.skill);
+        if (!id || !paneId) {
+          put({ result: "not_reached", why: "I could not find the skill again to test it" });
+          continue;
+        }
+        const had = bySkill.get(id);
+        if (had) {
+          put(had);
+          continue;
+        }
+        let data: LearnedSkillData | undefined;
+        try {
+          data = (await service.get(id)).data;
+        } catch {
+          // gone (deleted since the pass)
+        }
+        if (!data) {
+          put({ result: "not_reached", why: "the skill is no longer saved" });
+          continue;
+        }
+        // a re-check never changes the app's data: an unsafe skill is never re-run (said even when the time is up)
+        const unsafe = unsafeReason(data);
+        if (unsafe) {
+          const r = { result: "unsafe" as const, why: `its test would change the app's data (${unsafe})` };
+          bySkill.set(id, r);
+          put(r);
+          continue;
+        }
+        const left = limitMs - (now() - t0);
+        if (left <= 0) {
+          put({ result: "not_reached", why: "the time was up" });
+          continue;
+        }
+        ran = true;
+        const t = await inPaneTurn(paneId, async () => {
+          await keeper?.putBack();
+          try {
+            return await service.verify(id, paneId, { limitMs: Math.max(1, left) });
+          } finally {
+            await keeper?.putBack().catch(() => false);
+          }
+        }).catch((e: unknown): SkillTest => ({ status: "untested", reason: `the test run could not start (${(e as Error)?.message ?? String(e)})` }));
+        const r: { result: RecheckRun["result"]; why?: string } =
+          t.status === "working" ? { result: "works" } : t.status === "not_working" ? { result: "failed", why: t.reason ?? "its test run did not reach its goal" } : { result: "not_reached", why: t.reason ?? "it could not be run" };
+        bySkill.set(id, r);
+        put(r);
+      }
+      // the test runs press things too, so the saved state is put back once more after the last one
+      if (ran && keeper && paneId) await inPaneTurn(paneId, () => keeper.putBack()).catch(() => false);
+      run.rechecked = out;
       return out;
     },
   };

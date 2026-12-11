@@ -111,15 +111,15 @@ test("R152: a covered item counts only while a saved WORKING skill still covers 
   assert.match(gone.reopened ?? "", /no longer saved/);
   // another skill of the app is saved, not this one: still not covered
   assert.equal(planOf(j, new Map([[itemKey("Show launches"), "working" as const]])).decide(askOf("Earthquakes")).action, "try");
-  // the skill is saved and works: left alone
+  // the skill is saved and works: nothing is pressed; v1.1.2 X4: its own test is run again after the pass (a re-check), no longer just skipped
   const ok = planOf(j, new Map([[key, "working" as const]])).decide(askOf("Earthquakes"));
-  assert.equal(ok.action, "skip");
-  assert.equal(ok.skip, "covered");
+  assert.equal(ok.action, "recheck");
+  assert.equal(ok.recheck, "Get earthquakes");
   // saved but its test run fails, or it was never test-run: not "covered by a working skill"
   assert.match(planOf(j, new Map([[key, "not_working" as const]])).decide(askOf("Earthquakes")).reopened ?? "", /test run failed/);
   assert.equal(planOf(j, new Map([[key, "untested" as const]])).decide(askOf("Earthquakes")).action, "try");
   // a title with the app's name in front still finds it
-  assert.equal(planOf(covered("Earthquakes", "Quake Map: Get earthquakes"), new Map([[key, "working" as const]])).decide(askOf("Earthquakes")).skip, "covered");
+  assert.equal(planOf(covered("Earthquakes", "Quake Map: Get earthquakes"), new Map([[key, "working" as const]])).decide(askOf("Earthquakes")).action, "recheck");
 });
 
 test("R152: an item whose journal entry names no skill ('by an earlier run') is not trusted once the skills are known", () => {
@@ -138,9 +138,10 @@ test("R152: after every skill is deleted, a feature the journal said was covered
   assert.ok(saved.every((e) => e.last === "covered" && e.skill), "run 1 covered both and named the skill");
   const working: KnownSkill[] = saved.map((e) => ({ name: e.skill as string, status: "working" as const }));
 
-  // run 2, skills still saved and working: nothing is pressed, both are listed as covered
+  // run 2, skills still saved and working: nothing is pressed, both are listed as covered (and, v1.1.2 X4, due a re-check of their skill)
   const r2 = await oneRun(skills, T0 + 86_400_000, working);
   assert.deepEqual(r2.app.presses, []);
+  assert.deepEqual(r2.res.rechecks.map((r) => r.skill).sort(), working.map((w) => w.name).sort());
   assert.deepEqual(r2.res.alreadyCovered.map((a) => a.name).sort(), ["Earthquakes", "Launches"]);
   assert.match(r2.res.message, /Already covered by a working skill/);
 

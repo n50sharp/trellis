@@ -1,4 +1,5 @@
-// R115 (Kheira v1.0.6) objective-first exploring (docs 67-68, items 2 and 7) & v1.1.2 X3 (docs/e2e-effibit01/2026-12-11/explore-causes.md section 2, fix 2). Exploring used to save "open panel X" skills and call a skill
+// R115 (Kheira v1.0.6) objective-first exploring (docs 67-68, items 2 and 7) & v1.1.2 X3 (docs/e2e-effibit01/2026-12-11/explore-causes.md section 2, fix 2)
+// & v1.1.2 X4 (same doc, fix 3: an item a saved WORKING skill covers is listed in `rechecks`, re-checked by its own test after the pass). Exploring used to save "open panel X" skills and call a skill
 // working when the panel opened. Now it works down the feature seed list (R114, seed.ts) and then the visible features, and for each one:
 //   1. writes the objective in plain words (refusing vague names such as "Look around" and bare panel names),
 //   2. tries to reach it, best way first: a read-only tool (when the session has one) > the address > clicks,
@@ -358,6 +359,11 @@ export interface ObjectiveResult extends SweepResult {
   untried: number;
   /** D110a: per item what this run did (the way used, the outcome, presses spent): what the exploring journal records. */
   trail: ItemTrail[];
+  /**
+   * v1.1.2 X4: the items (with the exploring skill's plan) that a saved WORKING skill covers: nothing was pressed for them; the wiring runs each
+   * skill's own saved test after the pass (mergeRechecks puts the results in the trail). They are also in alreadyCovered, as before.
+   */
+  rechecks: Array<{ name: string; kind: "ability" | "feature"; skill: string }>;
 }
 
 const key1 = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
@@ -516,6 +522,8 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   const ready = pageReady(o);
   const calm = pageCalm(o);
   const alreadyCovered: Array<{ name: string; skill: string }> = [];
+  // v1.1.2 X4: what a working skill covers is re-checked after the pass (only with the exploring skill's plan: it records the re-checks)
+  const rechecks: ObjectiveResult["rechecks"] = [];
   const working = (objective: string, f?: Feature, seedCovered?: string): string | undefined => {
     const k = (o.known ?? []).filter((x) => x.status === "working");
     const hit = k.find((x) => {
@@ -883,6 +891,16 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
       else pushCov({ ...base, status: "failed" });
       continue;
     }
+    // v1.1.2 X4: covered by a saved skill that works: nothing is pressed now; its own test runs again after the pass (a re-check is a try)
+    if (dp?.action === "recheck" || (plan && has1)) {
+      const skill = dp?.action === "recheck" && dp.recheck ? dp.recheck : (has1 ?? dp?.recheck ?? "");
+      alreadyCovered.push({ name: item.name, skill });
+      pushCov({ name: item.name, skillName: skill, kind: item.kind, status: "covered", via: last?.via ?? "screen", skipped: "covered" });
+      rechecks.push({ name: item.name, kind: "ability", skill });
+      const ctl = pending().map((f) => ({ f, n: overlap(item, f) })).filter((x) => x.n > 0).sort((x, y) => y.n - x.n)[0]?.f;
+      if (ctl) o.features.markDone(ctl);
+      continue;
+    }
     const allow = new Set<Way>(dp?.ways ?? ["tool", "read", "address", "click", "agent"]);
     if (has1) {
       alreadyCovered.push({ name: item.name, skill: has1 });
@@ -1097,10 +1115,17 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
       ft(dp.skip === "covered" ? "covered" : dp.skip === "left_alone" ? "left_alone" : "failed", { skipped: dp.skip!, ...(was?.skill ? { skill: was.skill } : {}), ...(dp.skipWhy ? { why: dp.skipWhy } : {}) });
       continue;
     }
+    if (dp?.action === "recheck" && dp.recheck) {
+      alreadyCovered.push({ name: f.name, skill: dp.recheck });
+      ft("covered", { skipped: "covered", skill: dp.recheck });
+      rechecks.push({ name: fkey(f), kind: "feature", skill: dp.recheck });
+      continue;
+    }
     const has2 = working(name, f);
     if (has2) {
       alreadyCovered.push({ name: f.name, skill: has2 });
       ft("covered", { skipped: "covered", skill: has2 });
+      if (plan) rechecks.push({ name: fkey(f), kind: "feature", skill: has2 });
       continue;
     }
     const vague = vagueTitle(name);
@@ -1200,7 +1225,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     ...(c.earlier ? { earlier: c.earlier } : {}),
     ...(c.control ? { control: c.control } : {}),
   }));
-  return { saved, updated, viaTool, alreadyCovered, appWide, appChanged, startViewMissing, tried, untried, trail: [...seedTrail, ...featureTrail], skipped, timeUp, coverage: sortCoverageMostUsefulFirst(coverage, seedItems), message: `${head}${toolLine}${coveredLine}${appLine}${changedLine} ${tail}` };
+  return { saved, updated, viaTool, alreadyCovered, rechecks, appWide, appChanged, startViewMissing, tried, untried, trail: [...seedTrail, ...featureTrail], skipped, timeUp, coverage: sortCoverageMostUsefulFirst(coverage, seedItems), message: `${head}${toolLine}${coveredLine}${appLine}${changedLine} ${tail}` };
 }
 
 const MAX_LISTS = 4;

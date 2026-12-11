@@ -1,3 +1,5 @@
+// v1.1.2 X4 (docs/e2e-effibit01/2026-12-11/explore-causes.md fix 3): after the tests, the saved skills that cover items are re-checked and the closing
+// message counts the tries (triesLine).
 // D73 (Kheira v1.0.2): exploring from Agent Chat. When the owner's message to a machine's agent asks to explore an app, KHEIRA
 // (this file, in code) starts the safe exploring session, and only then runs the agent turn, so every pane action of that turn
 // goes through the exploring guard (mission/src/learn/explore.ts) from its first click. Before this the agent was only told to
@@ -12,7 +14,7 @@
 import { exploreMark } from "../../../agent-runtime/src/types.ts";
 import { looksLikeAddress } from "../learn/app_name.ts";
 import { applyTestRunsToCoverage, formatCoverageReport } from "../learn/coverage.ts";
-import { continuedLine, type Continued } from "../learn/explore_skill.ts";
+import { continuedLine, triesLine, type Continued, type RecheckRun } from "../learn/explore_skill.ts";
 import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, skippedMessage, type SweepResult } from "../learn/explore.ts";
 import { onExploreStop } from "../learn/explore_stop.ts";
 import { chatSessionKey, heldElsewhereText, nodeHolds, type TabHolds } from "../browserext/holds.ts";
@@ -277,6 +279,11 @@ export interface ExploreSessionPort {
    * ledger entry), and says what it did for the closing line. Never throws; undefined when this machine keeps no exploring skill.
    */
   review?(session_id: string, tests: readonly SkillTestRun[]): Promise<Continued | undefined>;
+  /**
+   * v1.1.2 X4: after the new skills' tests, re-checks the saved skills that cover items of this run (each one's own saved test, same test path,
+   * same pane), in `limitMs` (the time left of the same run). A skill whose test would change data is never re-run. Never throws for one skill.
+   */
+  recheck?(session_id: string, limitMs: number): Promise<RecheckRun[]>;
 }
 
 export interface ExplorePromptInput {
@@ -385,8 +392,11 @@ export function usedMessage(usedMs: number, givenMinutes: number): string {
   return `I used ${m} of the ${given} you gave me.`;
 }
 
-export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: SweepSummary, tests?: readonly SkillTestRun[], used?: { ms: number; minutes: number }, continued?: Continued): string {
+export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: SweepSummary, tests?: readonly SkillTestRun[], used?: { ms: number; minutes: number }, continued?: Continued, rechecks?: readonly RecheckRun[]): string {
   const lines: string[] = [];
+  // v1.1.2 X4: an item whose saved skill was due a re-check is counted in the tries line, not listed as "left alone"
+  const rechecked = continued?.tries && rechecks ? new Set(rechecks.map((r) => r.name)) : undefined;
+  if (rechecked && sweep?.alreadyCovered) sweep = { ...sweep, alreadyCovered: sweep.alreadyCovered.filter((a) => !rechecked.has(a.name)) };
   const said = agentSaid.trim();
   if (said) lines.push(said);
   if (end.saved.length > 0) {
@@ -431,6 +441,8 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
   if (end.refused > 0) lines.push(`I refused ${end.refused} action${end.refused === 1 ? "" : "s"} that were not safe while exploring.`);
   // D110a: what was continued from the last run, and what the exploring method learned
   if (continued) lines.push(continuedLine(continued, app));
+  // v1.1.2 X4: how many tries the run made (re-checks of saved skills included); new skills are reported above, not required
+  if (continued?.tries) lines.push(triesLine(continued.tries, (rechecks ?? []).filter((r) => r.result === "unsafe").map((r) => r.skill)));
   if (used) lines.push(usedMessage(used.ms, used.minutes));
   return lines.join("\n\n");
 }
@@ -681,9 +693,17 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
       tests = t;
     }
     if (halt.signal.aborted) return stoppedLine(s.app);
+    // v1.1.2 X4: then the saved skills that cover this run's items are re-checked (their own tests), in what is left of the same time
+    let rechecks: RecheckRun[] | undefined;
+    if (deps.session.recheck && !turnBusy) {
+      const r = await Promise.race([Promise.resolve(deps.session.recheck(s.session_id, Math.max(0, until - now()))).catch(() => undefined), stopSignal]);
+      if (r === "stop") return stoppedLine(s.app);
+      rechecks = r;
+    }
+    if (halt.signal.aborted) return stoppedLine(s.app);
     // D110a: the run goes into the app's exploring skill (journal + reviewed method) and the closing line says what was continued
     const continued = await Promise.resolve(deps.session.review?.(s.session_id, tests ?? [])).catch(() => undefined);
-    const closing = exploreClosing(s.app, end, said, failed, sweep, tests, { ms: now() - startedAt, minutes: s.minutes }, continued);
+    const closing = exploreClosing(s.app, end, said, failed, sweep, tests, { ms: now() - startedAt, minutes: s.minutes }, continued, rechecks);
     return sweepFailed ? `${closing}\n\nI could not go through the list of clickable features (${sweepFailed.slice(0, 200)}), so some features may not have their own skill.` : closing;
   }
 }
