@@ -44,6 +44,8 @@ export interface RunApproval {
   requested_at: string;
   decided_at?: string;
   decided_by?: string;
+  /** R203-D: why a cancelled ask ended (from task.cancel / stopTask). */
+  reason?: string;
 }
 
 export interface RunApprovalRequest {
@@ -67,7 +69,7 @@ export interface RunApprovals {
    */
   decide(id: string, decision: RunDecision, by?: string, text?: string): boolean;
   /** Ends the pending request of a task that is gone (cancelled, redirected). */
-  cancelTask(task_id: string): void;
+  cancelTask(task_id: string, reason?: string): void;
   pending(mission_id?: string): RunApproval[];
   /** Pending first, then the recently decided ones (newest last), kept to a short window. */
   list(mission_id?: string): RunApproval[];
@@ -104,7 +106,7 @@ export function createRunApprovals(now: () => Date = () => new Date()): RunAppro
     for (const r of done.slice(0, Math.max(0, done.length - KEEP_DECIDED))) rows.delete(r.id);
   };
   const STATE: Record<RunDecision, RunApprovalState> = { approve: "approved", deny: "denied", edit: "changed", skip: "skipped" };
-  const finish = (id: string, state: RunApprovalState, decision: RunDecision, by?: string, text?: string): boolean => {
+  const finish = (id: string, state: RunApprovalState, decision: RunDecision, by?: string, text?: string, reason?: string): boolean => {
     const row = rows.get(id);
     const w = waiters.get(id);
     if (!row || row.state !== "pending" || !w) return false;
@@ -115,6 +117,7 @@ export function createRunApprovals(now: () => Date = () => new Date()): RunAppro
     row.state = state;
     row.decided_at = now().toISOString();
     if (by) row.decided_by = by;
+    if (reason) row.reason = reason;
     waiters.delete(id);
     w(decision);
     trim();
@@ -147,8 +150,9 @@ export function createRunApprovals(now: () => Date = () => new Date()): RunAppro
       return { approval, decision };
     },
     decide: (id, decision, by, text) => (STATE[decision] ? finish(id, STATE[decision], decision, by, text) : false),
-    cancelTask(task_id) {
-      for (const r of [...rows.values()]) if (r.task_id === task_id && r.state === "pending") finish(r.id, "cancelled", "deny");
+    cancelTask(task_id, reason) {
+      const r = typeof reason === "string" && reason.trim() ? reason.trim() : undefined;
+      for (const row of [...rows.values()]) if (row.task_id === task_id && row.state === "pending") finish(row.id, "cancelled", "deny", undefined, undefined, r);
     },
     pending: (mission_id) => [...rows.values()].filter((r) => r.state === "pending" && (!mission_id || r.mission_id === mission_id)),
     list(mission_id) {

@@ -600,7 +600,10 @@ export class MissionRunner {
     this.#bySession.set(ctx.session_id, run);
     this.#byTask.set(task.task_id, run);
     // R127: a task.cancel (the mission was stopped or archived) ends the run whatever it waits on, so the machine's task really ends
-    ctx.signal?.addEventListener("abort", () => this.#halt(run), { once: true });
+    ctx.signal?.addEventListener("abort", () => {
+      const reason = typeof ctx.signal?.reason === "string" && ctx.signal.reason.trim() ? ctx.signal.reason.trim() : undefined;
+      this.#halt(run, reason);
+    }, { once: true });
     if (pane_id) this.#byPane.set(pane_id, run);
     const notes = this.#notes.get(task.task_id) ?? [];
     this.#notes.delete(task.task_id);
@@ -652,26 +655,26 @@ export class MissionRunner {
   }
 
   /** R127: stop a task of this runner now (its mission was stopped or archived): returns false when it is not running here. */
-  stopTask(task_id: string): boolean {
+  stopTask(task_id: string, reason?: string): boolean {
     const run = this.#byTask.get(task_id);
     if (!run) {
       // v1.0.12 review: a task still waiting for its run approval or opening its app stops there (no step runs)
       const opening = this.#opening.get(task_id);
       if (!opening) return false;
       opening.stop = true;
-      runApprovals.cancelTask(task_id);
+      runApprovals.cancelTask(task_id, reason);
       return true;
     }
-    this.#halt(run);
+    this.#halt(run, reason);
     return true;
   }
 
   /** R127: ends a run whatever it waits on: the owner's answer to a paused step, a timed watch, the agent's turn; no later step runs. */
-  #halt(run: Run): void {
+  #halt(run: Run, reason?: string): void {
     if (run.stopAsked) return;
     run.stopAsked = true;
     this.#stopHolds(run.mission_id); // R180 review (3): the mission was stopped here: its tabs are free
-    runApprovals.cancelTask(run.task.task_id); // R197: a step waiting for its Apprentice approval ends now (its ask closes as cancelled)
+    runApprovals.cancelTask(run.task.task_id, reason); // R197: a step waiting for its Apprentice approval ends now (its ask closes as cancelled)
     // a watch's own stop cancels its reading turn (no agent turn runs between its checks): cancelled once, not twice
     const watching = run.watching;
     try {
@@ -810,14 +813,14 @@ export class MissionRunner {
     if (opening && BARE_STOP_RE.test(payload.text)) {
       // v1.0.12 review: the task is still waiting for its run approval or opening its app: it stops there, no step runs
       opening.stop = true;
-      runApprovals.cancelTask(payload.task_id);
+      runApprovals.cancelTask(payload.task_id, "stopped by owner");
       return "steered";
     }
     if (run && BARE_STOP_RE.test(payload.text)) {
       // R146: the owner's bare Stop ends the run at ANY step, as archive does (stopTask): the question it waits on, its watch or the
       // agent's turn ends and no later step runs. Before, only a doubted step, a watch or a paused question heard it; mid-step it went
       // to the agent as a note (effibit01 Changi run: Stop during step 3's extra try, then steps 4, 5 and 6 still ran).
-      this.#halt(run);
+      this.#halt(run, "stopped by owner");
       return "steered";
     }
     if (run?.asking) {

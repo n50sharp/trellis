@@ -26,7 +26,7 @@ import { MissionStore, Missions, missionHandlers } from "../../mission/src/index
 import type { ApprovalNoticeIn } from "../../mission/src/assist/index.ts";
 import { fanoutHandlers, onlineMinions, planMission, planToolHandlers, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import { loadChangesConfig, loadTailConfig, parseTomlSubset } from "./config.ts";
-import { computeBackoffMs } from "./node.ts";
+import { computeBackoffMs, writeLogLine } from "./node.ts";
 import { resolveAgentHome } from "./passthrough.ts";
 import { wireFleetMemory } from "./wire_fleetmem.ts";
 import { wireChangesMinion } from "./wire_changes_minion.ts";
@@ -58,6 +58,8 @@ export interface FleetContext {
   configDir?: string;
   stateDir?: string;
   onError?: (err: unknown) => void;
+  /** R203-D: structured log sink (defaults to writeLogLine on stderr). */
+  log?: (entry: { level: "debug" | "info" | "warn" | "error"; msg: string; [k: string]: unknown }) => void;
   /** Overrides the socket adapter around `core` (tests). */
   fleetCore?: FleetCorePort;
   /** Minion: runs task turns on local agents. Default lists none, so every task is refused as unknown_agent. */
@@ -238,12 +240,14 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
     selfIdCache = (typeof st?.node_id === "string" && st.node_id) || hello?.node_id || "";
     return selfIdCache;
   };
+  const emitLog = ctx.log ?? writeLogLine;
   const selfSender = {
     async send(kind: string, payload: Record<string, unknown>): Promise<unknown> {
       machineWork.event(kind, payload); // R86: what the main machine's own runner said, for the chat note
       const from = await selfId();
       const r = await consumeTaskEvent({ kind, from, payload }, { queue: tasks as never, dispatcher: dispatch.dispatcher, leases: dispatch.leases });
       if (r.applied) void tick();
+      else if (r.cancelled) emitLog({ level: "debug", msg: "late report of a cancelled run", kind, from, ...(r.task_id ? { task_id: r.task_id } : {}), reason: r.reason });
       else onError(new Error(`${kind} from the main machine not applied: ${r.reason ?? "unknown"}`));
       return { msg_id: "self" };
     },
@@ -330,6 +334,10 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
       { queue: tasks as never, dispatcher: dispatch.dispatcher, leases: dispatch.leases },
     ).then((r) => {
       if (r.applied) return tick();
+      if (r.cancelled) {
+        emitLog({ level: "debug", msg: "late report of a cancelled run", kind: d.envelope.kind, from, ...(r.task_id ? { task_id: r.task_id } : {}), reason: r.reason });
+        return undefined;
+      }
       onError(new Error(`${d.envelope.kind} from ${from} not applied: ${r.reason ?? "unknown"}`));
       return undefined;
     }, onError);

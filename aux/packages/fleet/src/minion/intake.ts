@@ -230,12 +230,12 @@ export class TaskRunner {
   /** task.cancel: stop the running turn or drop the queued task; reports blocked "cancelled". */
   async cancel(payload: unknown): Promise<boolean> {
     if (typeof payload !== "object" || payload === null) return false;
-    const { task_id } = payload as TaskCancel;
+    const { task_id, reason } = payload as TaskCancel;
     if (typeof task_id !== "string") return false;
     const e = this.#tasks.get(task_id);
     if (!e || e.state === "done" || e.state === "blocked" || e.cancelled) return false;
     e.cancelled = true;
-    e.abort.abort();
+    e.abort.abort(typeof reason === "string" && reason.trim() ? reason.trim() : undefined);
     if (e.state === "queued") {
       const q = this.#queues.get(e.agent);
       if (q) this.#queues.set(e.agent, q.filter((id) => id !== task_id));

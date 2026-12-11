@@ -35,6 +35,8 @@ export interface ConsumeResult {
   task_id?: string;
   /** Why nothing changed (bad payload, not the run holder, queue refused the transition). */
   reason?: string;
+  /** R203-D: true when a late report hit a run whose task ended blocked "cancelled". */
+  cancelled?: boolean;
 }
 
 export const MINION_TASK_KINDS = ["task.claim", "task.progress", "task.result", "task.blocked"] as const;
@@ -71,7 +73,8 @@ export async function consumeTaskEvent(ev: MinionTaskEvent, opts: ConsumeOptions
     if (nonEmpty(payload.lease_expires)) rec.lease_expires = payload.lease_expires;
   } else {
     const run = queue.store.runs(task_id).find((r) => r.run_id === run_id);
-    if (!run || run.state === "ended") return { ...out, reason: `run ${run_id} is not open on ${task_id}` };
+    const cancelled = Boolean(run?.state === "ended" && run.outcome === "blocked" && task.state === "blocked" && task.block_reason === "cancelled");
+    if (!run || run.state === "ended") return { ...out, ...(cancelled ? { cancelled: true } : {}), reason: `run ${run_id} is not open on ${task_id}` };
     if (run.claimed_by !== ev.from) return { ...out, reason: `run ${run_id} is held by ${run.claimed_by}, not ${ev.from}` };
     if (ev.kind === "task.progress") {
       kind = "task_progress";

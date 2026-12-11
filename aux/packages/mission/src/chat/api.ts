@@ -510,13 +510,14 @@ const RUN_DONE: Record<string, string> = { approved: "Approved", denied: "Denied
 /** An Apprentice run approval as an approval message of the mission chat (msg_id = request_id = run:<n>). */
 export function runApprovalMessage(a: RunApproval, seq: number): ChatMessage {
   const done = RUN_DONE[a.state];
+  const text = a.state === "cancelled" && a.reason ? `Cancelled: ${a.reason}` : `Waiting for your approval (Apprentice): ${a.what}`;
   return {
     msg_id: a.id,
     mission_id: a.mission_id,
     from: a.minion === "overlord" ? "overlord" : `minion:${a.minion}`,
     type: "approval",
     refs: { request_id: a.id, task_id: a.task_id },
-    text: `Waiting for your approval (Apprentice): ${a.what}`,
+    text,
     actions: [
       { action: "approve", label: "Approve", ...(done ? { done } : {}) },
       { action: "deny", label: "Deny", ...(done ? { done } : {}) },

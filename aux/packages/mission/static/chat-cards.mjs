@@ -54,6 +54,7 @@ function leftWords(ms) {
 
 /** R80 / R113k: the line under an approval message: the choice with who and when, the countdown while it waits, or that it ran out of time or was stopped. */
 export function approvalNote(a, nowMs) {
+  if (a.state === "cancelled" && a.reason) return `Cancelled: ${a.reason}`;
   if (a.state === "approved" || a.state === "denied" || a.state === "changed" || (a.state === "cancelled" && a.decided_at)) {
     const t = clock(a.decided_at);
     const verb = a.state === "approved" ? "Approved" : a.state === "changed" ? "Change requested" : a.state === "cancelled" ? "Cancelled" : "Denied";
@@ -385,15 +386,15 @@ function decidedText(msg, state) {
     const t = clock(msg.approval.decided_at);
     return `Approved${t ? ` at ${t}` : ""}. Running now.\n\n${String(msg.approval.summary).replace(/\s*\.+\s*$/, "")}`;
   }
-  return orderText(state, msg.approval?.summary || msg.approval?.label || "this", msg.approval?.stopped === true);
+  return orderText(state, msg.approval?.summary || msg.approval?.label || "this", msg.approval?.stopped === true, msg.approval?.reason);
 }
 
-function orderText(state, what, stopped = false) {
+function orderText(state, what, stopped = false, reason = "") {
   return state === "pending" ? `I need your approval to do this: ${what}.`
     : state === "approved" ? `Approved: ${what}.`
     : state === "denied" ? `Denied: ${what}. I did not run it.`
     : state === "changed" ? `Changing the plan: ${what}.` // R112c review: a plan the owner asked to change
-    : state === "cancelled" ? (stopped ? `Stopped: ${what}. I did not run it.` : `Cancelled: ${what}. Nothing was run.`)
+    : state === "cancelled" ? (reason ? `Cancelled: ${reason}` : stopped ? `Stopped: ${what}. I did not run it.` : `Cancelled: ${what}. Nothing was run.`)
     : state === "expired" || state === "timeout" ? `Ran out of time: ${what}. Nobody answered, so I did not do it.`
     : `The approval expired before it was used, so I did not run: ${what}.`;
 }

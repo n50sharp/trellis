@@ -68,6 +68,8 @@ export interface ApplyResult {
   applied: boolean;
   /** Why the event changed nothing (unknown task, illegal transition, duplicate, not a task kind, seen). */
   reason?: string;
+  /** R203-D: true when a late report hit a run whose task ended blocked "cancelled". */
+  cancelled?: boolean;
   task_id?: string;
   /** For a create whose idempotency key already exists: the task that holds it. */
   existing_id?: string;
@@ -89,10 +91,12 @@ type P = Record<string, unknown>;
 class Reject extends Error {
   readonly reason: string;
   readonly existing_id: string | undefined;
-  constructor(reason: string, existingId?: string) {
+  readonly cancelled: boolean;
+  constructor(reason: string, existingId?: string, cancelled = false) {
     super(reason);
     this.reason = reason;
     this.existing_id = existingId;
+    this.cancelled = cancelled;
   }
 }
 
@@ -191,6 +195,7 @@ export class TaskProjection {
     } catch (err) {
       if (err instanceof Reject) {
         const out: ApplyResult = { applied: false, reason: err.reason };
+        if (err.cancelled) out.cancelled = true;
         if (err.existing_id) out.existing_id = err.existing_id;
         if (typeof payload.task_id === "string") out.task_id = payload.task_id;
         return out;
@@ -285,14 +290,23 @@ export class TaskProjection {
       return null;
     }
     const run = this.store.run(run_id);
-    if (!run || run.task_id !== taskId || run.state === "ended") throw new Reject(`run ${run_id} is not open on ${taskId}`);
+    if (!run || run.task_id !== taskId || run.state === "ended") {
+      const task = run?.state === "ended" && run.outcome === "blocked" ? this.store.get(taskId) : null;
+      const cancelled = Boolean(task && task.state === "blocked" && task.block_reason === "cancelled");
+      throw new Reject(`run ${run_id} is not open on ${taskId}`, undefined, cancelled);
+    }
     return run;
   }
 
   private progress(p: P, at: string): ApplyResult {
     if (p.op !== undefined && p.op !== "progress") throw new Reject(`unknown task_progress op: ${String(p.op)}`);
     const t = this.task(p);
-    if (t.state !== "claimed" && t.state !== "running") throw new Reject(`no progress on a ${t.state} task`);
+    if (t.state !== "claimed" && t.state !== "running") {
+      const runId = str(p, "run_id", false);
+      const run = runId ? this.store.run(runId) : null;
+      const cancelled = Boolean(t.state === "blocked" && t.block_reason === "cancelled" && run?.task_id === t.task_id && run.state === "ended" && run.outcome === "blocked");
+      throw new Reject(`no progress on a ${t.state} task`, undefined, cancelled);
+    }
     const run = this.openRun(p, t.task_id, true)!;
     this.store.updateRun(run.run_id, { state: "running" });
     if (t.state !== "running") this.store.setState(t.task_id, "running", at);
