@@ -1,26 +1,65 @@
-// Minion Operation page tests (T218), DOM-free; run through src/minionui/static.test.ts.
+// Minion Operation page tests (T218, R198-E), DOM-free; run through src/minionui/static.test.ts.
+// R198-E: the page lost Open app, Watch/Learn, Memory, card min/max, the chat Maximize, Clear finished, Show older, the Terminal and the
+// mode pill button; Stop acts on this machine only; the mode is a read-only chip; no card shows a raw id.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { FLOW_STEPS, mountFlowNav } from "../src/minionui/flow-nav.mjs";
-import { mountLearn } from "./learn.mjs";
-import { embedHref, localOpenAppFetch, mountMinionOperate, paneKey, paneLabel, taskStateLabel } from "./minion-operate.mjs";
+import * as pageMod from "./minion-operate.mjs";
+import { MODE_CHIP_SCOPE, describeTask, embedHref, mountMinionOperate, mountMinionStop, paneKey, paneLabel, taskStateLabel } from "./minion-operate.mjs";
+import { APPROVALS_ROUTE } from "./stop.mjs";
 
-function makeDom() {
+const read = (name) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
+/** source without comment lines: a removed module named in a comment is not an import */
+const code = (name) => read(name).replace(/^\s*(\/\/|\/\*|\*).*$/gm, "");
+const flush = (ms = 5) => new Promise((r) => setTimeout(r, ms));
+
+/** a FakeDocument with document-level listeners (Escape closes the Resume question) and focus(), like stop.test.mjs */
+function makeDoc() {
   const doc = new FakeDocument();
-  const add = (tag, id, cls = "") => {
+  const docListeners = new Map();
+  doc.activeElement = null;
+  doc.addEventListener = (type, fn) => {
+    if (!docListeners.has(type)) docListeners.set(type, new Set());
+    docListeners.get(type).add(fn);
+  };
+  doc.removeEventListener = (type, fn) => {
+    docListeners.get(type)?.delete(fn);
+  };
+  doc.dispatchDoc = (type, extra = {}) => {
+    const ev = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...extra };
+    for (const fn of docListeners.get(type) ?? []) fn(ev);
+    return ev;
+  };
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    el.focus = () => {
+      doc.activeElement = el;
+    };
+    return el;
+  };
+  return doc;
+}
+
+function makeDom(doc = makeDoc()) {
+  const add = (tag, id, cls = "", parent = doc.body) => {
     const el = doc.createElement(tag);
     el.id = id;
     if (cls) el.className = cls;
-    doc.body.appendChild(el);
+    parent.appendChild(el);
     return el;
   };
   const d = {
     doc,
+    stopSlot: add("span", "minion-stop-slot", "minion-stop-slot"),
     linkState: add("span", "link-state"),
     login: add("span", "owner-login"),
+    chip: add("span", "mode-chip", "mode-chip minion-mode-chip"),
+    stopBanner: add("section", "stop-banner", "card stop-banner"),
+    stopOverlay: add("div", "stop-confirm-overlay", "stop-modal-ov"),
     menuBtn: add("button", "menu-btn"),
     menu: add("nav", "menu"),
     menuConnectBrowserBtn: add("button", "menu-connect-browser-btn"),
@@ -28,8 +67,7 @@ function makeDom() {
     list: add("ul", "tasks-list"),
     empty: add("p", "tasks-empty"),
     count: add("span", "tasks-count"),
-    clearBtn: add("button", "tasks-clear"),
-    older: add("button", "tasks-older"),
+    older: add("p", "tasks-older-note"),
     assistSlot: add("div", "assist-slot"),
     browserBackdrop: add("div", "browser-dialog-backdrop"),
     browserAddress: add("code", "browser-address"),
@@ -48,15 +86,16 @@ function makeDom() {
     picker: add("select", "pane-picker"),
     frame: add("iframe", "canvas-frame"),
     canvasEmpty: add("div", "canvas-empty"),
-    openSlot: add("span", "open-app-slot"),
-    learnSlot: add("span", "learn-slot-main"),
-    appName: add("input", "open-app-name"),
-    modePill: add("span", "mode-pill"),
   };
-  d.modePill.hidden = true;
+  add("div", "", "card stop-modal", d.stopOverlay).setAttribute("role", "dialog");
+  d.chip.setAttribute("aria-readonly", "true");
+  d.chip.hidden = true;
+  d.stopBanner.hidden = true;
+  d.stopOverlay.hidden = true;
   d.menu.hidden = true;
   d.dialog.hidden = true;
   d.browserBackdrop.hidden = true;
+  d.older.hidden = true;
   return d;
 }
 
@@ -72,13 +111,20 @@ function fakeFetch(handlers) {
     const method = init.method ?? "GET";
     calls.push({ url, method, body: init.body ? JSON.parse(init.body) : undefined });
     const out = handlers[`${method} ${url}`]?.() ?? { status: 404, body: {} };
-    return { ok: out.status < 400, status: out.status, json: async () => out.body };
+    return { ok: out.status < 400, status: out.status, json: async () => out.body, text: async () => JSON.stringify(out.body) };
   };
   fn.calls = calls;
   return fn;
 }
 
 const FLOW = { login: "sam", step: "operate", setup_complete: true, join: { state: "joined", overlord: "overlord-1" } };
+const pad2 = (n) => String(n).padStart(2, "0");
+const localHHMM = (iso) => {
+  const d = new Date(iso);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+};
+
+// ---- the tasks list ---------------------------------------------------------------------------------------------
 
 test("lists the assigned tasks with their state, and nothing of the overlord's board", async () => {
   const d = makeDom();
@@ -86,13 +132,12 @@ test("lists the assigned tasks with their state, and nothing of the overlord's b
     "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: TASKS } }),
     "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
   });
-  const page = mountMinionOperate({ doc: d.doc, fetch: f, navigate: () => {}, pollMs: 0 });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, navigate: () => {}, pollMs: 0, stopSetTimer: () => null });
   await page.ready;
   const cards = d.list.querySelectorAll(".task-card");
   assert.equal(cards.length, 3);
   assert.match(cards[0].textContent, /Build the report/);
   assert.match(cards[0].textContent, /Working/);
-  assert.match(cards[0].textContent, /mission m1/);
   assert.match(cards[1].textContent, /Done/);
   assert.match(cards[2].textContent, /Blocked/);
   assert.equal(d.count.textContent, "3");
@@ -100,15 +145,17 @@ test("lists the assigned tasks with their state, and nothing of the overlord's b
   assert.equal(d.linkState.textContent, "Joined · overlord-1");
   assert.equal(d.login.textContent, "sam");
   assert.equal(d.doc.body.all().some((e) => e.innerHTMLWrites > 0), false);
+  page.close();
 });
 
 test("no tasks: the empty line shows", async () => {
   const d = makeDom();
   const f = fakeFetch({ "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }), "GET /mission/api/flow": () => ({ status: 200, body: FLOW }) });
-  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null });
   await page.ready;
   assert.equal(d.empty.hidden, false);
   assert.equal(d.count.textContent, "0");
+  page.close();
 });
 
 test("the Agent Chat mounts into its slot for the operate screen", async () => {
@@ -119,6 +166,7 @@ test("the Agent Chat mounts into its slot for the operate screen", async () => {
     doc: d.doc,
     fetch: f,
     pollMs: 0,
+    stopSetTimer: () => null,
     mountAssist: (el, o) => {
       mounted = { el, o };
       return { close() {} };
@@ -128,8 +176,8 @@ test("the Agent Chat mounts into its slot for the operate screen", async () => {
   assert.equal(mounted.el, d.assistSlot);
   assert.equal(mounted.o.screen, "operate");
   assert.equal(mounted.o.apiBase, "/mission/api");
+  page.close();
 });
-
 test("menu opens and the reset dialog asks before it posts the confirm word", async () => {
   const d = makeDom();
   let went = "";
@@ -195,24 +243,6 @@ test("minion flow bar: Welcome, Join, Operation only, with done marks from the f
   assert.match(bar.links.operate.textContent, /Operation/);
 });
 
-test("minion-operate.html: ember theme, assist-panel.css, no plan board, team or fleet controls", () => {
-  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
-  assert.match(html, /theme\/ember\.css/);
-  assert.match(html, /assist-panel\.css/);
-  assert.match(html, /Agent Chat/);
-  assert.match(html, /Main Canvas/);
-  assert.match(html, /id="pane-picker"/);
-  assert.match(html, /id="open-app-slot"/);
-  assert.match(html, /<iframe id="canvas-frame"/);
-  assert.match(html, /id="menu-connect-browser-btn"[^>]*>\s*Connect my browser\.\.\./);
-  assert.match(html, /href="\/get\/trellis-browser-ext\.zip"/);
-  assert.match(html, /Reset setup/);
-  assert.match(html, /Owner and AI/);
-  assert.doesNotMatch(html, /Mission Plan|Plan &amp; approvals|new-mission/i);
-  assert.doesNotMatch(readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8"), /innerHTML/);
-  assert.doesNotMatch(readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8"), /url\(|#[0-9a-f]{3,6}\b/i);
-});
-
 // ---- the Main Canvas box (card t_b1f33ebd) ----------------------------------------------------------------------
 
 const PANES = [
@@ -225,11 +255,10 @@ function canvasFetch(state) {
   return fakeFetch({
     "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }),
     "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
-    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", panes: state.panes } }),
-    "POST /mission/api/minion/open-app": () => ({ status: 200, body: { pane_id: "p9", node_id: "n-1", url: "http://127.0.0.1:9/", title: "Nine" } }),
-    "POST /mission/api/minion/close-app": () => ({ status: 200, body: { pane_id: "p3" } }),
+    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", node_name: "effibit01", panes: state.panes } }),
   });
 }
+
 
 test("the picker lists every pane on this machine with who opened it, and the newest shows in the canvas", async () => {
   const d = makeDom();
@@ -238,7 +267,7 @@ test("the picker lists every pane on this machine with who opened it, and the ne
   await page.ready;
   const opts = d.picker.querySelectorAll("option");
   assert.deepEqual(opts.map((o) => o.value), ["", "n-1\0p3", "n-1\0p2", "n-1\0p1"]);
-  assert.match(opts[1].textContent, /My app · you/);
+  assert.match(opts[1].textContent, /My app · effibit01 · you/, "R180: the entry names this machine and who opened it");
   assert.match(opts[2].textContent, /overlord/);
   assert.match(opts[3].textContent, /by mission/);
   assert.equal(d.frame.getAttribute("src"), "/canvas/?pane=n-1%00p3&embed=1");
@@ -273,124 +302,6 @@ test("a refresh picks up a pane the overlord opened since, without moving the ch
   await page.refresh();
   assert.equal(d.picker.querySelectorAll("option").length, 4);
   assert.equal(page.state().selected, "n-1\0p2");
-});
-
-test("Open app... mounts open-app.mjs on a local adapter: this machine only, the address (and name) goes to the local open-app", async () => {
-  const d = makeDom();
-  const state = { panes: PANES };
-  const f = canvasFetch(state);
-  let mounted;
-  const page = mountMinionOperate({
-    doc: d.doc,
-    fetch: f,
-    pollMs: 0,
-    mountOpenApp: (doc, slot, o) => {
-      mounted = { slot, o, closable: null };
-      return { setClosable: (on) => (mounted.closable = on), close() {} };
-    },
-  });
-  await page.ready;
-  assert.equal(mounted.slot, d.openSlot);
-  assert.equal(mounted.o.getMissionId(), "local");
-  // one machine, this one
-  const machines = await (await mounted.o.fetch("/mission/api/machines")).json();
-  assert.deepEqual(machines.machines.map((m) => [m.node_id, m.online]), [["n-1", true]]);
-  assert.equal((await (await mounted.o.fetch("/mission/api/missions/local/open-app?node_id=n-1")).json()).open, true);
-  d.appName.value = "Nine";
-  const out = await mounted.o.fetch("/mission/api/missions/local/open-app", { method: "POST", body: JSON.stringify({ node_id: "n-1", url: "http://127.0.0.1:9/", canvas: "main" }) });
-  assert.equal(out.ok, true);
-  const post = f.calls.find((c) => c.method === "POST" && c.url === "/mission/api/minion/open-app");
-  assert.deepEqual(post.body, { url: "http://127.0.0.1:9/", title: "Nine" });
-  // opened: the new pane is selected at once; R96: any pane on this machine (owner, overlord, mission) is closable
-  state.panes = [{ pane_id: "p9", node_id: "n-1", title: "Nine", url: "http://127.0.0.1:9/", opened_by: "owner" }, ...PANES];
-  await mounted.o.onOpened({ pane_id: "p9", node_id: "n-1" });
-  assert.equal(page.state().selected, "n-1\0p9");
-  assert.equal(mounted.closable, true);
-  d.picker.value = "n-1\0p2"; // the overlord's pane: R96 shows Close app and posts close-app with p2
-  d.picker.dispatch("change");
-  assert.equal(mounted.closable, true);
-  await mounted.o.onClose();
-  assert.ok(f.calls.some((c) => c.url === "/mission/api/minion/close-app" && c.body.pane_id === "p2"));
-  d.picker.value = "n-1\0p3";
-  d.picker.dispatch("change");
-  assert.equal(mounted.closable, true);
-  await mounted.o.onClose();
-  assert.ok(f.calls.some((c) => c.url === "/mission/api/minion/close-app" && c.body.pane_id === "p3"));
-});
-
-test("R81: minion adapter forwards desktop_app (no url) and onOpened adds no desktop pane to the picker", async () => {
-  const d = makeDom();
-  const state = { panes: PANES };
-  const f = canvasFetch({
-    ...state,
-  });
-  const baseFetch = async (url, init = {}) => {
-    if ((init.method ?? "GET") === "POST" && url === "/mission/api/minion/open-app") {
-      const b = JSON.parse(init.body || "{}");
-      f.calls.push({ method: "POST", url, body: b });
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          pane_id: "desktop:7",
-          node_id: "n-1",
-          title: "Untitled - Notepad",
-          desktop_app: b.desktop_app,
-          window: { title: "Untitled - Notepad", process: "notepad.exe", pid: 7 },
-        }),
-      };
-    }
-    return f(url, init);
-  };
-
-  let mounted;
-  const page = mountMinionOperate({
-    doc: d.doc,
-    fetch: baseFetch,
-    pollMs: 0,
-    mountOpenApp: (doc, slot, o) => {
-      mounted = { slot, o, closable: null };
-      return { setClosable: (on) => (mounted.closable = on), close() {} };
-    },
-  });
-  await page.ready;
-  const prevSelected = page.state().selected;
-
-  const res = await mounted.o.fetch("/mission/api/missions/local/open-app", {
-    method: "POST",
-    body: JSON.stringify({ node_id: "n-1", desktop_app: "notepad", canvas: "main" }),
-  });
-  assert.equal(res.ok, true);
-  const post = f.calls.find((c) => c.method === "POST" && c.url === "/mission/api/minion/open-app");
-  assert.deepEqual(post.body, { desktop_app: "notepad" });
-  assert.equal("url" in post.body, false);
-
-  await mounted.o.onOpened({
-    pane_id: "desktop:7",
-    node_id: "n-1",
-    desktop_app: "notepad",
-    title: "Untitled - Notepad",
-    window: { title: "Untitled - Notepad", process: "notepad.exe", pid: 7 },
-  });
-  assert.equal(page.state().selected, prevSelected, "desktop start does not change the selected canvas pane");
-  assert.equal(
-    f.calls.some((c) => c.method === "POST" && c.url === "/mission/api/minion/canvas"),
-    false,
-    "desktop start does not share a desktop pane to the canvas",
-  );
-  const values = d.picker.querySelectorAll("option").map((o) => o.value);
-  assert.equal(values.some((v) => v.includes("desktop:")), false, "picker has no desktop row");
-});
-
-test("helpers: pane key, embed href, label and the local open-app fetch passes other calls through", async () => {
-  assert.equal(paneKey({ node_id: "n", pane_id: "p" }), "n\0p");
-  assert.equal(paneKey({}), "");
-  assert.equal(embedHref(""), "");
-  assert.equal(paneLabel({ pane_id: "p", title: "T", url: "http://a/", opened_by: "overlord" }), "T · overlord");
-  const seen = [];
-  const f = localOpenAppFetch(async (u) => (seen.push(u), { ok: true }), () => "n", () => "");
-  await f("/mission/api/other");
-  assert.deepEqual(seen, ["/mission/api/other"]);
 });
 
 test("minion page Menu drop-down stacks above the Agent Chat and Tasks columns", () => {
@@ -457,9 +368,8 @@ test("Menu -> Connect my browser: shows ticket, loopback address, download link,
   page.close();
 });
 
-test("D88: existing Main Canvas picker shows attached browser_ext panes from /mission/api/minion/panes and keeps them closable (detachable)", async () => {
+test("D88: existing Main Canvas picker shows attached browser_ext panes from /mission/api/minion/panes (no Close app button on the minion page any more)", async () => {
   const d = makeDom();
-  let closable = null;
   const f = fakeFetch({
     "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }),
     "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
@@ -477,7 +387,6 @@ test("D88: existing Main Canvas picker shows attached browser_ext panes from /mi
     doc: d.doc,
     fetch: f,
     pollMs: 0,
-    mountOpenApp: () => ({ setClosable: (on) => (closable = on), close() {} }),
   });
   await page.ready;
   const opts = d.picker.querySelectorAll("option");
@@ -486,7 +395,6 @@ test("D88: existing Main Canvas picker shows attached browser_ext panes from /mi
   assert.equal(opts[1].value, "n-1\0x-42-112233");
   assert.match(opts[1].textContent, /Inbox · owner tab/); // R180
   assert.equal(d.picker.value, "n-1\0x-42-112233");
-  assert.equal(closable, true);
   assert.equal(d.frame.getAttribute("src"), "/canvas/?pane=n-1%00x-42-112233&embed=1");
   page.close();
 });
@@ -522,7 +430,6 @@ test("R37: minion-operate resizes canvas iframe height from trellis-canvas-heigh
     fetch: f,
     pollMs: 0,
     window: fakeWin,
-    mountOpenApp: () => ({ setClosable() {}, close() {} }),
   });
   await page.ready;
 
@@ -573,7 +480,6 @@ test("R34: minion-operate.html menu has Restart agents and Restart Kheira with c
     doc: d.doc,
     fetch: f,
     pollMs: 0,
-    mountOpenApp: () => ({ setClosable() {}, close() {} }),
     restartInitialDelayMs: 0,
     restartPollMs: 1,
     onRestartReconnected: () => {
@@ -630,7 +536,6 @@ test("D51: minion operate page reloads at most once even if Restart reconnects t
     doc: d.doc,
     fetch: f,
     pollMs: 0,
-    mountOpenApp: () => ({ setClosable() {}, close() {} }),
     restartInitialDelayMs: 0,
     restartPollMs: 1,
   });
@@ -695,14 +600,13 @@ test("R44: two screens on the minion page follow one shared canvas pane; an agen
   pb.close();
 });
 
-test("R46/R66: minion-operate.css keeps the 16:9 canvas-view scroll (R37) and the Main Canvas fills its nested-grid cell", () => {
+test("R46/R66: minion-operate.css keeps the 16:9 canvas-view scroll (R37) ", () => {
   const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
   assert.match(css, /\.canvas-view\s*\{[^}]*flex:\s*1/s);
   assert.match(css, /\.canvas-view\s*\{[^}]*overflow:\s*auto/s);
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*width:\s*100%/s);
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9/s);
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*height:\s*auto/s);
-  assert.match(css, /\.operate-left\s*>\s*#canvas-main\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s);
 });
 
 test("D22/R66/R192: html/body/shell keep a definite height chain; the shell is the 2-column grid (1fr + fixed chat) with 24px gap and padding", () => {
@@ -711,34 +615,7 @@ test("D22/R66/R192: html/body/shell keep a definite height chain; the shell is t
   assert.match(css, /body\s*\{[^}]*height:\s*100vh[^}]*display:\s*flex[^}]*flex-direction:\s*column/s);
   assert.match(css, /\.operate-shell\s*\{[^}]*flex:\s*1[^}]*min-height:\s*0/s);
   assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+var\(--chat-w,\s*420px\)/s);
-  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s);
   assert.match(css, /\.operate-shell\s*\{[^}]*gap:\s*24px[^}]*padding:\s*24px/s);
-  assert.match(css, /\.terminal-slot\s*>\s*\.term-root\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/s);
-});
-
-/** the R66/R192 grid contract, read from the page itself: two areas only, the right one is Agent Chat from row 1 to the last */
-test("R66/R192: grid areas - LEFT column 1 holds the nested grid (1fr), RIGHT column 2 is #assist-panel alone (var(--chat-w, 420px)), rows 1 / -1", () => {
-  const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
-  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
-  assert.match(css, /#assist-panel\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1\s*\/\s*-1/s);
-  assert.match(css, /\.operate-left\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*1\s*\/\s*-1/s);
-  assert.match(css, /\.operate-left\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)[^}]*gap:\s*24px/s);
-  // the shell has exactly two direct children: .operate-left and #assist-panel
-  const main = html.slice(html.indexOf('<main id="operate-root"'), html.indexOf("</main>"));
-  const topLevel = [...main.matchAll(/\n {6}<(div|aside|section) ([^>]*)>/g)].map((m) => m[2]);
-  assert.equal(topLevel.length, 2, `shell children: ${topLevel.join(" | ")}`);
-  assert.match(topLevel[0], /class="operate-left"/);
-  assert.match(topLevel[1], /id="assist-panel"/);
-  // Main Canvas on top, then Terminal + Assigned tasks as the bottom row, all inside .operate-left
-  const left = main.slice(0, main.indexOf('<aside id="assist-panel"'));
-  for (const id of ["canvas-main", "terminal-panel", "tasks-panel"]) assert.ok(left.includes(`id="${id}"`), `${id} inside the left area`);
-  assert.ok(left.indexOf('id="canvas-main"') < left.indexOf('id="terminal-panel"'));
-  assert.ok(left.indexOf('id="terminal-panel"') < left.indexOf('id="tasks-panel"'));
-  // mobile: one column below ~900px
-  assert.match(css, /@media\s*\(max-width:\s*899px\)/);
-  // the page keeps the shared startup picture: no bg-human / bg-shapes files are linked by the page
-  assert.doesNotMatch(html + css, /bg-human|bg-shapes/);
-  assert.match(html, /\.\/background\.css/);
 });
 
 test("R63: minion header is two rows - the title alone on line 1 (64px, no wrap), Welcome / Join / Operation steps on line 2 (40px)", () => {
@@ -777,88 +654,6 @@ test("R63: no unlabelled '-' pill - the owner badge is hidden until the login is
   withLogin.close();
 });
 
-function addPanels(d) {
-  const { doc } = d;
-  const mk = (tag, id, cls = "", parent = doc.body) => {
-    const e = doc.createElement(tag);
-    if (id) e.id = id;
-    if (cls) e.className = cls;
-    parent.appendChild(e);
-    return e;
-  };
-  const left = mk("div", "", "operate-left");
-  const strip = mk("div", "operate-minimized-strip", "minimized-strip", left);
-  strip.hidden = true;
-  const main = mk("section", "canvas-main", "card panel", left);
-  const mainSlot = mk("span", "card-size-slot-main", "card-size-actions", main);
-  const bottom = mk("div", "", "operate-bottom", left);
-  const term = mk("section", "terminal-panel", "card panel terminal-panel", bottom);
-  const termSlot = mk("div", "terminal-slot", "terminal-slot", term);
-  const tasks = mk("section", "tasks-panel", "card panel tasks-panel", bottom);
-  const tasksSlot = mk("span", "card-size-slot-tasks", "card-size-actions", tasks);
-  const chat = mk("aside", "assist-panel", "card panel assist-panel");
-  return { left, strip, main, mainSlot, bottom, term, termSlot, tasks, tasksSlot, chat };
-}
-
-test("R64: Main Canvas, Terminal and Assigned tasks get the overlord's minimize / maximize buttons (card-size.mjs); Agent Chat gets only a maximize (D35)", async () => {
-  const d = makeDom();
-  const p = addPanels(d);
-  const page = mountMinionOperate({ doc: d.doc, pollMs: 0, fetch: fakeFetch({}) });
-  await page.ready;
-  const btns = (el) => el.querySelectorAll(".card-size-btn");
-  assert.deepEqual(btns(p.main).map((b) => b.dataset.cardAction), ["minimize", "maximize"]);
-  assert.deepEqual(btns(p.tasks).map((b) => b.dataset.cardAction), ["minimize", "maximize"]);
-  assert.deepEqual(btns(p.chat).map((b) => b.dataset.cardAction), ["maximize"], "Agent Chat has a maximize button and no minimize (D35)");
-  // icon-only buttons carry a name for tooltips and screen readers, and the tasks card is called by its own name
-  for (const b of [...btns(p.main), ...btns(p.tasks)]) {
-    assert.ok(b.getAttribute("title") && b.getAttribute("aria-label"), "icon-only button needs title and aria-label");
-  }
-  assert.match(btns(p.tasks)[0].getAttribute("aria-label"), /^Minimize Assigned tasks$/);
-  assert.match(btns(p.tasks)[1].getAttribute("title"), /^Maximize Assigned tasks$/);
-  // Terminal: card-size's actions are the terminal bar's, appended to .term-controls once terminal.mjs has drawn it
-  const bar = d.doc.createElement("div");
-  bar.className = "term-controls";
-  p.termSlot.appendChild(bar);
-  const actions = page.cardSize.terminalActions;
-  assert.ok(actions, "the terminal card has an actions slot");
-
-  // minimize Assigned tasks: the panel goes, a chip in the strip brings it back, the layout classes follow
-  btns(p.tasks)[0].click();
-  assert.equal(p.tasks.hidden, true);
-  assert.ok(p.tasks.classList.contains("is-minimized"));
-  assert.equal(p.strip.hidden, false);
-  const chip = p.strip.querySelector(".card-size-chip");
-  assert.match(chip.getAttribute("aria-label"), /^Restore Assigned tasks$/);
-  assert.ok(p.left.classList.contains("has-strip"));
-  assert.ok(p.bottom.classList.contains("single-visible"), "Terminal takes the whole bottom row");
-  chip.click();
-  assert.equal(p.tasks.hidden, false);
-  assert.equal(p.strip.hidden, true);
-
-  // maximize Main Canvas: Terminal and tasks fold into the strip; the second click restores
-  btns(p.main)[1].click();
-  assert.ok(p.left.classList.contains("has-maximized"));
-  assert.equal(p.tasks.hidden, true);
-  assert.equal(p.term.hidden, true);
-  assert.match(p.strip.querySelectorAll(".card-size-chip").map((c) => c.textContent).join(" "), /Assigned tasks/);
-  assert.doesNotMatch(p.strip.querySelectorAll(".card-size-chip").map((c) => c.textContent).join(" "), /Canvas 2/);
-  btns(p.main)[1].click();
-  assert.equal(p.tasks.hidden, false);
-  assert.equal(p.term.hidden, false);
-  assert.equal(page.cardSize.getState().maximized, null);
-  page.close();
-});
-
-test("R64: the minion page runs the overlord's code - it imports card-size.mjs and carries no second copy of the min/max logic", () => {
-  const js = readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8");
-  const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
-  assert.match(js, /import \{ mountCardSize \} from "\.\/card-size\.mjs"/);
-  // D35: only the Agent Chat's own two-state toggle (mountAssistMaximize) names is-maximized here; the three cards' logic is card-size.mjs's
-  const rest = js.replace(/export function mountAssistMaximize[\s\S]*?\n}\n/, "");
-  assert.doesNotMatch(rest, /is-minimized|is-maximized|has-maximized/);
-  for (const cls of [".card-size-actions", ".card-size-btn", ".card-size-chip", ".minimized-strip"]) assert.ok(css.includes(cls), `${cls} styled`);
-});
-
 test("R65/R67: panel look - 14px radius, 20px padding, glass from the shared theme, no page-local .btn", () => {
   const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
   assert.match(css, /\.panel\s*\{[^}]*border-radius:\s*var\(--rad\)/s);
@@ -881,100 +676,6 @@ test("R58: Menu stays secondary, .btn-primary and .btn:disabled rules exist, and
   assert.match(css, /\.canvas-controls\s+select,\s*\.canvas-controls\s+input\s*\{[^}]*font-size:\s*13px[^}]*height:\s*32px/s);
 });
 
-test("every module the minion page imports is on the minion page server whitelist (R64 card-size.mjs)", () => {
-  // A static import the minion server answers 404 aborts the whole module graph, so nothing on the page would run.
-  const pagesSrc = readFileSync(new URL("../../aux-node/src/minion_pages.ts", import.meta.url), "utf8");
-  const served = new Set([...pagesSrc.matchAll(/^\s*"([^"]+)":\s*"[^"]+",/gm)].map((m) => m[1]));
-  const src = readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8");
-  const imports = [...src.matchAll(/^import\s[^;]*?from\s+"\.\/([^"]+)";/gms)].map((m) => m[1]);
-  assert.ok(imports.includes("card-size.mjs"), "minion-operate.mjs imports card-size.mjs");
-  for (const name of imports) assert.ok(served.has(name), `${name} is imported by minion-operate.mjs but not served by minion_pages.ts`);
-});
-
-// D35 (v0.10.15): Agent Chat gets a maximize button (no minimize) on the minion page too.
-test("D35: #assist-panel on the minion page has one maximize button (no minimize) that spans the shell and restores", async () => {
-  const d = makeDom();
-  const shell = d.doc.createElement("main");
-  shell.id = "operate-root";
-  shell.className = "operate-shell";
-  const panel = d.doc.createElement("aside");
-  panel.id = "assist-panel";
-  panel.className = "card panel assist-panel";
-  shell.append(panel);
-  d.doc.body.appendChild(shell);
-  const f = fakeFetch({ "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }), "GET /mission/api/flow": () => ({ status: 200, body: FLOW }) });
-  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, mountAssist: () => ({ close() {} }) });
-  await page.ready;
-  assert.equal(panel.querySelectorAll(".card-size-maximize").length, 1);
-  assert.equal(panel.querySelectorAll(".card-size-minimize").length, 0);
-  const btn = panel.querySelector(".card-size-maximize");
-  assert.equal(btn.getAttribute("aria-label"), "Maximize Agent Chat");
-  btn.click();
-  assert.equal(panel.classList.contains("is-maximized"), true);
-  assert.equal(shell.classList.contains("assist-maximized"), true);
-  assert.equal(btn.getAttribute("aria-label"), "Restore Agent Chat");
-  btn.click();
-  assert.equal(panel.classList.contains("is-maximized"), false);
-  assert.equal(shell.classList.contains("assist-maximized"), false);
-  page.close();
-});
-
-test("D35: minion-operate.html carries the maximize layout rules inline (the minion server only serves its own files)", () => {
-  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
-  assert.match(html, /\.operate-shell\.assist-maximized > #assist-panel\s*\{[^}]*grid-column:\s*1 \/ -1/);
-  assert.match(html, /\.operate-shell\.assist-maximized > \.operate-left\s*\{[^}]*display:\s*none/);
-  assert.doesNotMatch(html, /start-bar\.css/, "start-bar.css is not on the minion page whitelist");
-  assert.match(html, /id="assist-panel"/);
-});
-
-// R73 (Cheng 30 Nov): the mode is chosen on the overlord; the minion page only SHOWS it, and Apprentice tasks wait here.
-test("R73 the page shows the current mode read-only: a pill with no buttons and no mode request", async () => {
-  for (const [mode, label] of [["advisor", "Apprentice"], ["operator", "Operator"], ["supervisor", "Supervisor"]]) {
-    const d = makeDom();
-    const f = fakeFetch({
-      "GET /mission/api/minion/mode": () => ({ status: 200, body: { mode, label, rule: `rule for ${mode}` } }),
-    });
-    const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
-    await page.ready;
-    assert.equal(d.modePill.hidden, false);
-    assert.equal(d.modePill.textContent, `Mode: ${label}`);
-    assert.equal(d.modePill.dataset.mode, mode);
-    assert.match(d.modePill.getAttribute("title"), /chosen on the overlord/);
-    assert.deepEqual(d.modePill.querySelectorAll("button"), [], "no mode buttons on the minion");
-    assert.deepEqual(f.calls.filter((c) => /\/mode$/.test(c.url) && c.method !== "GET"), [], "the page never sets the mode");
-    page.close();
-  }
-});
-
-test("R73 no mode yet: the pill stays hidden", async () => {
-  const d = makeDom();
-  const f = fakeFetch({ "GET /mission/api/minion/mode": () => ({ status: 200, body: { mode: null, label: "" } }) });
-  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
-  await page.ready;
-  assert.equal(d.modePill.hidden, true);
-  page.close();
-});
-
-// R80 (v0.11.1): an Apprentice approval is an Agent Chat message with Approve / Deny inside; the page has no panel of its own.
-test("R80 the minion page has no run-approvals panel and never asks for one", async () => {
-  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
-  assert.doesNotMatch(html, /id="run-approvals/, "no separate approvals panel");
-  assert.doesNotMatch(html, /Waiting for your approval/);
-  assert.match(html, /id="mode-pill"/);
-  assert.match(html, /id="assist-panel"/, "the Agent Chat holds the approvals");
-  assert.doesNotMatch(html, /id="mode-(advisor|operator|supervisor)/, "no mode buttons on the minion");
-  const src = readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /run-approvals/, "the page code does not read or decide run approvals itself");
-  const d = makeDom();
-  const f = fakeFetch({ "GET /mission/api/minion/mode": () => ({ status: 200, body: { mode: "advisor", label: "Apprentice", rule: "x" } }) });
-  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
-  await page.ready;
-  assert.deepEqual(f.calls.filter((c) => /run-approvals/.test(c.url)), []);
-  assert.equal(d.doc.getElementById("run-approvals"), null);
-  assert.equal("approvals" in page.state(), false);
-  page.close();
-});
-
 test("R80 the Agent Chat on the minion page keeps polling while idle, so a new approval message shows up by itself", async () => {
   const d = makeDom();
   const seen = [];
@@ -987,234 +688,506 @@ test("R80 the Agent Chat on the minion page keeps polling while idle, so a new a
   page.close();
 });
 
-// ---- D41: "Watch me" on the minion page ---------------------------------------------------------------------------
 
-test("R96/R97 minion-operate.html: Main Canvas header follows the overlord's order (picker, Watch/Learn, name, Open app, size) and links learn.css", () => {
-  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
-  assert.match(html, /<span id="learn-slot-main" class="learn-slot" hidden><\/span>/);
-  assert.match(html, /href="\.\/learn\.css"/);
-  const pickerIdx = html.indexOf('id="pane-picker"');
-  const learnIdx = html.indexOf('id="learn-slot-main"');
-  const nameIdx = html.indexOf('id="open-app-name"');
-  const openIdx = html.indexOf('id="open-app-slot"');
-  const sizeIdx = html.indexOf('id="card-size-slot-main"');
-  const viewIdx = html.indexOf('id="canvas-view-main"');
-  assert.ok(pickerIdx > 0 && pickerIdx < learnIdx && learnIdx < nameIdx && nameIdx < openIdx && openIdx < sizeIdx && sizeIdx < viewIdx, "header order: picker, learn-slot, name, open-app-slot, size");
-  assert.match(readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8"), /import\("\.\/learn\.mjs"\)/);
+// ---- the page markup and the layout (R198-E) ------------------------------------------------------------------------
+
+const GONE = [
+  "learn-slot-main", "memory-slot-main", "open-app-name", "open-app-slot", "card-size-slot-main", "card-size-slot-tasks",
+  "operate-minimized-strip", "terminal-panel", "terminal-slot", "tasks-clear", 'id="tasks-older"', "assist-maximize", "join.html",
+  "minion-terminal.mjs", "learn.css", "memory.css", "mode-pill",
+];
+
+test("minion-operate.html: ember theme, Agent Chat, Main Canvas, stop.css and mode.css, no inline style and none of the removed controls", () => {
+  const html = read("minion-operate.html");
+  assert.match(html, /theme\/ember\.css/);
+  assert.match(html, /assist-panel\.css/);
+  assert.match(html, /href="\.\/stop\.css"/);
+  assert.match(html, /href="\.\/mode\.css"/);
+  assert.match(html, /href="\.\/minion-operate\.css"/);
+  assert.match(html, /Agent Chat/);
+  assert.match(html, /Main Canvas/);
+  assert.match(html, /id="pane-picker"/);
+  assert.match(html, /<iframe id="canvas-frame"/);
+  assert.match(html, /id="menu-connect-browser-btn"[^>]*>\s*Connect my browser\.\.\./);
+  assert.match(html, /href="\/get\/trellis-browser-ext\.zip"/);
+  assert.match(html, /Reset setup/);
+  assert.match(html, /Owner and AI/);
+  assert.match(html, /href="\.\/welcome\.html"/);
+  assert.doesNotMatch(html, /Mission Plan|Plan &amp; approvals|new-mission/i);
+  assert.doesNotMatch(html, /<style\b/i, "no inline style block");
+  assert.match(html, /src="\.\/context-meter\.mjs"/);
+  assert.doesNotMatch(html, /minion-terminal\.mjs/);
+  assert.doesNotMatch(html, /join\.html/);
+  for (const gone of GONE) assert.ok(!html.includes(gone), `${gone} is gone from minion-operate.html`);
+  assert.doesNotMatch(read("minion-operate.mjs"), /innerHTML/);
+  assert.doesNotMatch(read("minion-operate.css"), /url\(|#[0-9a-f]{3,6}\b/i);
 });
 
-test("D41: Watch me mounts on the minion page with this machine's mode, and watches the pane shown in the canvas (an attached Chrome tab cannot be watched)", async () => {
+test("minion-operate.html: the Stop slot sits in the header, the stop banner and the Resume dialog are there, and the mode chip is a span, not a button", () => {
+  const html = read("minion-operate.html");
+  const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+  assert.match(header, /<span id="minion-stop-slot"/);
+  assert.match(html, /<section id="stop-banner"[^>]*role="status"[^>]*\bhidden\b/s);
+  assert.match(html, /<div id="stop-confirm-overlay"[^>]*\bhidden\b/);
+  assert.match(html, /role="dialog"[^>]*aria-modal="true"|aria-modal="true"[^>]*role="dialog"/);
+  const chip = html.match(/<(\w+)\s+id="mode-chip"[^>]*>/);
+  assert.ok(chip, "#mode-chip exists");
+  assert.equal(chip[1], "span");
+  assert.match(chip[0], /aria-readonly="true"/);
+  assert.match(chip[0], /class="[^"]*\bmode-chip\b[^"]*\bminion-mode-chip\b/);
+  assert.doesNotMatch(chip[0], /tabindex|role=|onclick/);
+  assert.doesNotMatch(html, /<button[^>]*id="mode-chip"/);
+  // the steps bar holds the flow, the role pill, the chip and the link state, in that order
+  const steps = html.slice(html.indexOf('<div class="stepsbar'));
+  const order = ['id="flow-slot"', 'class="role-pill"', 'id="mode-chip"', 'id="link-state"'].map((s) => steps.indexOf(s));
+  assert.ok(order.every((n) => n > 0) && order.every((n, i) => i === 0 || n > order[i - 1]), `steps bar order: ${order}`);
+});
+
+test("minion-operate.mjs: Open app, Watch/Learn, Memory, card min/max and the chat Maximize are gone from the module, its exports and its imports", () => {
+  for (const name of ["localOpenAppFetch", "mountMinionCardSize", "mountAssistMaximize"]) assert.equal(pageMod[name], undefined, `${name} is no longer exported`);
+  assert.equal(typeof pageMod.describeTask, "function");
+  assert.equal(typeof pageMod.mountMinionStop, "function");
+  assert.equal(pageMod.MODE_CHIP_SCOPE, "Mode · set on the overlord");
+  const src = code("minion-operate.mjs");
+  for (const mod of ["card-size.mjs", "learn.mjs", "memory.mjs", "open-app.mjs"]) assert.ok(!src.includes(mod), `minion-operate.mjs does not import ${mod}`);
+  assert.match(src, /from\s+"\.\/stop\.mjs"/, "Stop is the shared createStopController");
+  assert.doesNotMatch(src, /tasks\/clear|task-mission-chat|Join link|Show older/);
+});
+
+test("R66/R192/R198-E: grid areas - LEFT column 1 is Main Canvas on top and Assigned tasks below (no Terminal), RIGHT column 2 is #assist-panel alone", () => {
+  const css = read("minion-operate.css");
+  const html = read("minion-operate.html");
+  assert.match(css, /#assist-panel\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1\s*\/\s*-1/s);
+  assert.match(css, /\.operate-left\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*1\s*\/\s*-1/s);
+  // the shell has exactly two direct children: .operate-left and #assist-panel
+  const main = html.slice(html.indexOf('<main id="operate-root"'), html.indexOf("</main>"));
+  const topLevel = [...main.matchAll(/\n {6}<(div|aside|section) ([^>]*)>/g)].map((m) => m[2]);
+  assert.equal(topLevel.length, 2, `shell children: ${topLevel.join(" | ")}`);
+  assert.match(topLevel[0], /class="operate-left"/);
+  assert.match(topLevel[1], /id="assist-panel"/);
+  const left = main.slice(0, main.indexOf('<aside id="assist-panel"'));
+  for (const id of ["canvas-main", "tasks-panel"]) assert.ok(left.includes(`id="${id}"`), `${id} inside the left area`);
+  assert.ok(left.indexOf('id="canvas-main"') < left.indexOf('id="tasks-panel"'), "Main Canvas on top, Assigned tasks below");
+  assert.ok(!left.includes("terminal"), "no Terminal in the left column");
+  assert.match(css, /@media\s*\(max-width:\s*899px\)/);
+  assert.doesNotMatch(html + css, /bg-human|bg-shapes/);
+  assert.match(html, /\.\/background\.css/);
+});
+
+test("R198-E: .minion-mode-chip does not look pressable: dashed border, transparent background, default cursor", () => {
+  const css = read("minion-operate.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  const bodies = [...css.matchAll(/(?:^|[},])\s*\.minion-mode-chip\s*\{([^}]*)\}/g)].map((m) => m[1]).join("\n");
+  assert.ok(bodies, "a .minion-mode-chip rule exists");
+  assert.match(bodies, /border-style\s*:\s*dashed/);
+  assert.match(bodies, /background\s*:\s*transparent/);
+  assert.match(bodies, /cursor\s*:\s*default/);
+});
+
+test("every module the minion page imports is on the minion page server whitelist, and none of the removed ones are", () => {
+  // A static import the minion server answers 404 aborts the whole module graph, so nothing on the page would run.
+  const pagesSrc = readFileSync(new URL("../../aux-node/src/minion_pages.ts", import.meta.url), "utf8");
+  const served = new Set([...pagesSrc.matchAll(/^\s*"([^"]+)":\s*"[^"]+",/gm)].map((m) => m[1]));
+  const src = readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8");
+  const imports = [...src.matchAll(/^import\s[^;]*?from\s+"\.\/([^"]+)";/gms)].map((m) => m[1]);
+  assert.ok(imports.includes("stop.mjs"), "minion-operate.mjs imports stop.mjs");
+  assert.ok(!imports.includes("card-size.mjs"));
+  for (const name of imports) assert.ok(served.has(name), `${name} is imported by minion-operate.mjs but not served by minion_pages.ts`);
+});
+
+test("D50: minion-served modules (minion-operate, assist-panel, stop, mode) do not import live-feed.mjs", () => {
+  for (const name of ["minion-operate.mjs", "assist-panel.mjs", "stop.mjs", "mode.mjs"]) {
+    assert.doesNotMatch(read(name), /live-feed\.mjs/, `${name} is whitelisted in minion_pages.ts and must not import live-feed.mjs`);
+  }
+});
+
+// ---- removed controls stay removed ------------------------------------------------------------------------------------
+
+test("R198-E: the page never mounts Open app, Watch/Learn or Memory, even when a mount function is passed, and has no Open app / Learn / Memory element", async () => {
   const d = makeDom();
-  const state = { panes: [...PANES, { pane_id: "x1", node_id: "n-1", title: "My Chrome tab", url: "https://a.test/", source: "browser_ext", lease: { state: "agent", holder: "agent" } }] };
-  const f = canvasFetch(state);
-  let mounted;
-  let destroyed = 0;
+  let mounted = 0;
+  const f = canvasFetch({ panes: PANES });
   const page = mountMinionOperate({
     doc: d.doc,
     fetch: f,
     pollMs: 0,
-    mountLearn: (doc, slot, o) => {
-      mounted = { slot, o };
-      return { refresh: async () => {}, destroy: () => destroyed++ };
-    },
+    stopSetTimer: () => null,
+    mountOpenApp: () => (mounted++, { setClosable() {}, close() {} }),
+    mountLearn: () => (mounted++, { refresh: async () => {}, destroy() {} }),
+    mountMemory: () => (mounted++, { destroy() {} }),
   });
   await page.ready;
-  assert.equal(mounted.slot, d.learnSlot);
-  assert.equal(mounted.o.apiBase, "/mission/api");
-  assert.equal(mounted.o.missionId(), "minion", "mountLearn reads GET /mission/api/minion/mode, the mode of the mission on this machine");
-  assert.equal(mounted.o.fetch, f);
-  // the newest pane is shown first (p3): that is the one that is watched
-  assert.deepEqual({ ...mounted.o.getPane(), frame: undefined }, { pane_id: "p3", label: "My app", frame: undefined });
-  assert.equal(mounted.o.getPane().frame, d.frame, "the canvas frame is told the session (postMessage)");
-  d.picker.value = "n-1\0x1";
-  d.picker.dispatch("change");
-  assert.deepEqual({ ...mounted.o.getPane(), frame: undefined }, { pane_id: "x1", label: "My Chrome tab", source: "browser_ext", frame: undefined }, "D59: a tab attached from Chrome returns its pane with source browser_ext");
-  d.picker.value = "";
-  d.picker.dispatch("change");
-  assert.equal(mounted.o.getPane(), null, "no pane shown, nothing to watch");
+  assert.equal(mounted, 0);
+  for (const sel of [".open-app-btn", ".open-app-close", ".learn-toggle", ".memory-toggle", ".card-size-btn", ".card-size-chip"]) assert.equal(d.doc.body.querySelectorAll(sel).length, 0, sel);
+  assert.equal(f.calls.some((c) => /open-app|close-app|\/learn\/|memory/.test(c.url)), false, "no request for the removed controls");
+  for (const name of ["openMissionChat", "chatMission", "cardSize", "assistMaximize"]) assert.equal(name in page, false, `no ${name} on the handle`);
   page.close();
-  assert.equal(destroyed, 1);
 });
 
-test("D41: with the real learn.mjs the control shows in Apprentice mode only and starts a recording on the pane in the canvas", async () => {
+test("R198-E: the chat Maximize and the card minimize / maximize buttons are gone from the page", async () => {
   const d = makeDom();
-  let mode = { mode: "advisor", label: "Apprentice", mission_id: "m-1", rule: "r", run_approval: true };
-  const state = { panes: PANES };
-  const f = fakeFetch({
-    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }),
-    "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
-    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", panes: state.panes } }),
-    "GET /mission/api/minion/mode": () => ({ status: 200, body: mode }),
-    "GET /mission/api/learn/skills": () => ({ status: 200, body: { skills: [{ id: "learned-my-app-open", title: "My app: open", name: "open", app: { name: "My app" }, steps: 2 }] } }),
-    "POST /mission/api/learn/start": () => ({ status: 200, body: { session: { id: "lr-1", name: "show cloud layer", steps: 0, secrets: 0 } } }),
-  });
-  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, mountLearn: (doc, slot, o) => mountLearn(doc, slot, { ...o, pollMs: 0 }) });
+  const shell = d.doc.createElement("main");
+  shell.id = "operate-root";
+  shell.className = "operate-shell";
+  const panel = d.doc.createElement("aside");
+  panel.id = "assist-panel";
+  panel.className = "card panel assist-panel";
+  shell.append(panel);
+  d.doc.body.appendChild(shell);
+  const page = mountMinionOperate({ doc: d.doc, fetch: fakeFetch({}), pollMs: 0, stopSetTimer: () => null, mountAssist: () => ({ close() {} }) });
   await page.ready;
-  await new Promise((r) => setTimeout(r, 0));
-  assert.equal(d.learnSlot.hidden, false, "Apprentice mode: Watch me is there");
-  const toggle = d.learnSlot.querySelector(".learn-toggle");
-  assert.equal(toggle.textContent, "Watch/Learn", "R84: one Watch/Learn button");
-  assert.equal(d.learnSlot.querySelector(".learn-api-toggle"), null, "R84: no separate Learn API button");
-  // R84: one Watch/Learn press with an app in the canvas starts both captures at once, named after the app (renamed in the review card).
-  toggle.click();
-  await new Promise((r) => setTimeout(r, 0));
-  const start = f.calls.find((c) => c.url === "/mission/api/learn/start");
-  assert.deepEqual(start.body, { name: "My app task", pane_id: "p3" });
-  assert.ok(f.calls.some((c) => c.url === "/mission/api/learn/api/start"), "the data-call capture starts with the same press");
-  assert.match(d.learnSlot.querySelector(".learn-rec-status").textContent, /Watching: /);
+  assert.equal(d.doc.body.querySelectorAll(".card-size-maximize").length, 0);
+  assert.equal(d.doc.body.querySelectorAll(".card-size-minimize").length, 0);
+  assert.equal(panel.classList.contains("is-maximized"), false);
+  assert.equal(shell.classList.contains("assist-maximized"), false);
   page.close();
-
-  // R97: another mode (or empty mode): the control stays visible and can watch
-  const d2 = makeDom();
-  mode = { mode: "operator", label: "Operator", mission_id: "m-1", rule: "r", run_approval: false };
-  const page2 = mountMinionOperate({ doc: d2.doc, fetch: f, pollMs: 0, mountLearn: (doc, slot, o) => mountLearn(doc, slot, { ...o, pollMs: 0 }) });
-  await page2.ready;
-  await new Promise((r) => setTimeout(r, 0));
-  assert.equal(d2.learnSlot.hidden, false, "R97: Watch/Learn is visible in Operator mode too");
-  // No pane selected: clicking Watch/Learn keeps it visible and says why
-  d2.picker.value = "";
-  d2.picker.dispatch("change");
-  d2.learnSlot.querySelector(".learn-toggle").click();
-  await new Promise((r) => setTimeout(r, 0));
-  assert.equal(d2.learnSlot.hidden, false);
-  assert.match(d2.learnSlot.querySelector(".learn-app").textContent, /Open an app on this machine in the canvas first/);
-  page2.close();
 });
 
-test("D50: minion-served modules (minion-operate, assist-panel, learn) do not import live-feed.mjs", async () => {
-  const fs = await import("node:fs");
-  for (const name of ["minion-operate.mjs", "assist-panel.mjs", "learn.mjs"]) {
-    const src = fs.readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
-    assert.doesNotMatch(src, /live-feed\.mjs/, `${name} is whitelisted in minion_pages.ts and must not import live-feed.mjs`);
-  }
+test("helpers: pane key, embed href and label", () => {
+  assert.equal(paneKey({ node_id: "n", pane_id: "p" }), "n\0p");
+  assert.equal(paneKey({}), "");
+  assert.equal(embedHref(""), "");
+  assert.equal(paneLabel({ pane_id: "p", title: "T", url: "http://a/", opened_by: "overlord" }), "T · overlord");
 });
 
-// R83 (v0.11.2): Clear finished + the cap of 20 finished tasks with "Show older (N)".
+// ---- no raw ids on a task card ------------------------------------------------------------------------------------------
+
+test("no raw ids: describeTask names the mission, the machine and the time in words, and keeps the ids in the tooltip only", () => {
+  const at = "2026-11-26T10:07:00Z";
+  const missions = [{ mission_id: "m-a", name: "Find flights" }, { mission_id: "m-n" }];
+  const full = describeTask({ task_id: "t-7f3a", title: "Build the report", mission_id: "m-a", assigned_at: at }, { missions, machineName: "effibit01" });
+  assert.equal(full.title, "Build the report");
+  assert.equal(full.meta, `Mission: Find flights · on effibit01 · assigned ${localHHMM(at)}`);
+  assert.equal(full.tooltip, "Task t-7f3a · mission m-a");
+  for (const text of [full.title, full.meta]) assert.doesNotMatch(text, /t-7f3a|m-a/);
+
+  const unknown = describeTask({ task_id: "t1", title: "X", mission_id: "m-zzz" }, { missions });
+  assert.equal(unknown.meta, "Mission: name not known yet");
+  assert.equal(unknown.tooltip, "Task t1 · mission m-zzz");
+  assert.equal(describeTask({ task_id: "t1", title: "X", mission_id: "m-zzz" }).meta, "Mission: name not known yet", "no options at all");
+
+  assert.equal(describeTask({ task_id: "t1", title: "X", mission_id: "m-n" }, { missions }).meta, "Mission: Unnamed mission");
+
+  const none = describeTask({ task_id: "t2", title: "Y" }, { missions });
+  assert.equal(none.meta, "", "no mission, no machine, no time: nothing to say");
+  assert.equal(none.tooltip, "Task t2");
+
+  assert.equal(describeTask({ task_id: "t3", title: "Z" }, { machineName: "box" }).meta, "on box");
+  assert.equal(describeTask({ task_id: "t3", title: "Z", assigned_at: at }).meta, `assigned ${localHHMM(at)}`);
+  assert.equal(describeTask({ task_id: "t3", title: "Z", assigned_at: "not a date" }).meta, "", "an unparsable time is left out");
+  assert.equal(describeTask({ task_id: "t3", title: "Z", assigned_at: at }, { machineName: "" }).meta, `assigned ${localHHMM(at)}`, "an empty machine name is left out");
+
+  assert.equal(describeTask({ task_id: "t-9" }).title, "Untitled task", "never the id");
+  assert.equal(describeTask({ task_id: "t-9", title: "" }).title, "Untitled task");
+});
+
+test("no raw ids: no task card shows a task or mission id; the list item's title carries them", async () => {
+  const d = makeDom();
+  const tasks = [
+    { task_id: "t-7f3a", title: "Open the map", state: "running", mission_id: "m-a", assigned_at: "2026-11-26T10:00:00Z" },
+    { task_id: "t-8b21", state: "queued", mission_id: "m-b" },
+    { task_id: "t-9c00", title: "Old job", state: "done" },
+  ];
+  const f = fakeFetch({
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks } }),
+    "GET /mission/api/minion/missions": () => ({ status: 200, body: { missions: [{ mission_id: "m-a", name: "Find flights", state: "running" }] } }),
+    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", node_name: "effibit01", panes: [] } }),
+  });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null });
+  await page.ready;
+  const cards = d.list.querySelectorAll(".task-card");
+  assert.equal(cards.length, 3);
+  for (const c of cards) assert.doesNotMatch(c.textContent, /t-7f3a|t-8b21|t-9c00|m-a|m-b/, `no id in "${c.textContent}"`);
+  assert.equal(cards[0].querySelector(".task-title").textContent, "Open the map");
+  assert.match(cards[0].querySelector(".task-meta").textContent, /^Mission: Find flights · on effibit01 · assigned \d\d:\d\d$/);
+  assert.equal(cards[1].querySelector(".task-title").textContent, "Untitled task");
+  assert.match(cards[1].querySelector(".task-meta").textContent, /Mission: name not known yet/);
+  assert.equal(cards[0].getAttribute("title"), "Task t-7f3a · mission m-a");
+  assert.equal(cards[1].getAttribute("title"), "Task t-8b21 · mission m-b");
+  assert.equal(cards[2].getAttribute("title"), "Task t-9c00");
+  assert.equal(cards[0].dataset.taskId, "t-7f3a");
+  assert.ok(cards[0].querySelector(".status-pill").classList.contains("state-running"));
+  page.close();
+});
+
+// R83 (v0.11.2), R198-E: the cap of 20 finished tasks stays; Clear finished and Show older are gone
 const FIN = (n) => Array.from({ length: n }, (_, i) => ({ task_id: `f${i}`, title: `Finished ${i}`, state: i % 2 ? "blocked" : "done", assigned_at: `2026-11-30T10:${String(59 - i).padStart(2, "0")}:00Z` }));
 
-test("R83: at most 20 finished tasks show (newest first), running ones always; Show older (N) reveals the rest", async () => {
+test("R83: at most 20 finished tasks show (newest first), running ones always, and a plain note says how many older ones are not shown", async () => {
   const d = makeDom();
   const tasks = [{ task_id: "r1", title: "Running one", state: "running" }, { task_id: "r2", title: "Running two", state: "queued" }, ...FIN(30)];
   const f = fakeFetch({ "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks } }), "GET /mission/api/flow": () => ({ status: 200, body: FLOW }) });
-  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null });
   await page.ready;
   assert.equal(d.list.querySelectorAll(".task-card").length, 22, "2 running + 20 finished");
   assert.equal(d.list.querySelectorAll(".task-card")[2].dataset.taskId, "f0", "newest finished first");
   assert.equal(d.older.hidden, false);
-  assert.equal(d.older.textContent, "Show older (10)");
-  assert.equal(d.count.textContent, "32");
+  assert.equal(d.older.textContent, "10 older finished tasks are not shown.");
+  assert.equal(d.older.tagName, "P", "a note, not a button");
   d.older.click();
-  assert.equal(d.list.querySelectorAll(".task-card").length, 32);
-  assert.equal(d.older.hidden, true);
+  assert.equal(d.list.querySelectorAll(".task-card").length, 22, "nothing to click: the older ones stay hidden");
+  page.close();
 });
 
-test("R83: Clear finished posts to /tasks/clear, then the list holds only the running tasks; the button is off when nothing is finished", async () => {
+test("R83: with 20 finished tasks the older-tasks note stays hidden", async () => {
   const d = makeDom();
-  let tasks = [{ task_id: "r1", title: "Running one", state: "running" }, ...FIN(30)];
-  const f = fakeFetch({
-    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks } }),
-    "POST /mission/api/minion/tasks/clear": () => { tasks = tasks.filter((t) => t.state === "running"); return { status: 200, body: { cleared: 30 } }; },
-    "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
-  });
-  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
+  const f = fakeFetch({ "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: FIN(20) } }), "GET /mission/api/flow": () => ({ status: 200, body: FLOW }) });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null });
   await page.ready;
-  assert.equal(d.clearBtn.disabled, false);
-  d.clearBtn.click();
-  await new Promise((r) => setTimeout(r, 0));
-  await new Promise((r) => setTimeout(r, 0));
-  assert.equal(f.calls.filter((c) => c.method === "POST" && c.url === "/mission/api/minion/tasks/clear").length, 1);
-  const cards = d.list.querySelectorAll(".task-card");
-  assert.deepEqual(cards.map((c) => c.dataset.taskId), ["r1"]);
-  assert.equal(d.count.textContent, "1");
-  assert.equal(d.clearBtn.disabled, true, "nothing finished is left to clear");
+  assert.equal(d.list.querySelectorAll(".task-card").length, 20);
   assert.equal(d.older.hidden, true);
+  page.close();
 });
 
-test("R99b: localOpenAppFetch forwards real_browser true to /mission/api/minion/open-app when ticked", async () => {
-  const posts = [];
-  const f = localOpenAppFetch(
-    async (u, init) => {
-      posts.push({ url: u, body: JSON.parse(init?.body || "{}") });
-      return { ok: true, status: 200, json: async () => ({ pane_id: "x-1-s1" }) };
-    },
-    () => "n1",
-    () => "Mail",
-  );
-  await f("/mission/api/missions/local/open-app", { method: "POST", body: JSON.stringify({ node_id: "n1", url: "https://mail.example/", real_browser: true }) });
-  assert.deepEqual(posts[0], { url: "/mission/api/minion/open-app", body: { url: "https://mail.example/", title: "Mail", real_browser: true } });
-
-  await f("/mission/api/missions/local/open-app", { method: "POST", body: JSON.stringify({ node_id: "n1", url: "https://mail.example/" }) });
-  assert.deepEqual(posts[1], { url: "/mission/api/minion/open-app", body: { url: "https://mail.example/", title: "Mail" } });
-
-  await f("/mission/api/missions/local/open-app", { method: "POST", body: JSON.stringify({ node_id: "n1", url: "https://mail.example/", real_browser: false }) });
-  assert.deepEqual(posts[2], { url: "/mission/api/minion/open-app", body: { url: "https://mail.example/", title: "Mail", real_browser: false } });
-
-  await f("/mission/api/missions/local/open-app", { method: "POST", body: JSON.stringify({ node_id: "n1", desktop_app: "msedge --app=https://mail.example/", real_browser: false }) });
-  assert.deepEqual(posts[3], { url: "/mission/api/minion/open-app", body: { desktop_app: "msedge --app=https://mail.example/", real_browser: false } });
-});
-
-test("D59 & D60: minion page Watch/Learn works on a browser_ext pane and matches overlord button highlights", async () => {
-  const { mountOpenApp } = await import("./open-app.mjs");
-  const { mountLearn } = await import("./learn.mjs");
+test("R198-E: there is no Clear finished: the page never POSTs /mission/api/minion/tasks/clear and no button asks for it", async () => {
   const d = makeDom();
-  const panes = [
-    { pane_id: "x-42-tab", title: "Attached Tab", url: "https://app.example/", source: "browser_ext" },
-    { pane_id: "p-local", title: "Local App", url: "http://127.0.0.1:3000", source: "owner_open_app" },
-  ];
-  const f = fakeFetch({
-    "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
-    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", panes } }),
-    "GET /mission/api/minion/mode": () => ({ status: 200, body: { mode: "advisor", label: "Apprentice", mission_id: "m-1", rule: "r", run_approval: false } }),
-    "GET /mission/api/learn/skills": () => ({ status: 200, body: { skills: [] } }),
-    "GET /mission/api/browser/learn/status": () => ({ status: 200, body: { attached: true, api: { learning: false, session: null }, rec: { recording: false, session: null } } }),
-    "POST /mission/api/browser/learn/rec/start": (b) => ({ status: 200, body: { session: { id: "lr-ext", name: b.name, state: "recording", steps: 0, secrets: 0 } } }),
-    "POST /mission/api/browser/learn/watch/start": () => ({ status: 200, body: { rec: { session: { id: "lr-ext", name: "task", state: "recording", steps: 0, secrets: 0 } }, api: { session: { id: "la-ext", pane_id: "x-42-tab", state: "learning" } } } }),
-    "POST /mission/api/browser/learn/api/start": () => ({ status: 200, body: { session: { id: "la-ext", pane_id: "x-42-tab", state: "learning" } } }),
-    "POST /mission/api/browser/learn/rec/stop": () => ({ status: 200, body: { skill: { id: "s1", title: "Attached Tab: task", name: "task", app: { name: "Attached Tab", origin: "https://app.example" }, steps: 1 } } }),
-    "POST /mission/api/browser/learn/api/stop": () => ({ status: 200, body: { endpoints: [] } }),
-    "POST /mission/api/learn/start": (b) => ({ status: 200, body: { session: { id: "lr-loc", name: b.name, steps: 0, secrets: 0 } } }),
-    "POST /mission/api/learn/api/start": () => ({ status: 200, body: { session: { id: "la-loc", pane_id: "p-local" } } }),
-  });
-
-  const page = mountMinionOperate({
-    doc: d.doc,
-    fetch: f,
-    pollMs: 0,
-    mountOpenApp: (doc, slot, o) => mountOpenApp(doc, slot, o),
-    mountLearn: (doc, slot, o) => mountLearn(doc, slot, { ...o, pollMs: 0 }),
-  });
+  const tasks = [{ task_id: "r1", title: "Running one", state: "running" }, ...FIN(30)];
+  const f = fakeFetch({ "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks } }), "GET /mission/api/flow": () => ({ status: 200, body: FLOW }) });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null });
   await page.ready;
-  await new Promise((r) => setTimeout(r, 0));
+  await page.refresh();
+  await flush(10);
+  assert.equal(f.calls.some((c) => /tasks\/clear/.test(c.url)), false);
+  assert.doesNotMatch(d.list.textContent, /Clear finished|Show older/);
+  page.close();
+});
 
-  // D60: Open app button is plain until clicked, btn-primary while open, plain when closed
-  const openBtn = d.openSlot.querySelector(".open-app-btn");
-  assert.equal(openBtn.classList.contains("btn-primary"), false, "Open app starts plain");
-  openBtn.click();
-  assert.equal(openBtn.classList.contains("btn-primary"), true, "Open app highlighted while open");
-  d.openSlot.querySelector(".open-app-cancel").click();
-  assert.equal(openBtn.classList.contains("btn-primary"), false, "Open app plain when closed");
+// ---- the mode chip is read-only (R73, R198-E) -----------------------------------------------------------------------------
 
-  // D59 / R106: browser_ext pane selected -> Watch/Learn calls /mission/api/browser/learn/watch/start once and highlights
-  const learnBtn = d.learnSlot.querySelector(".learn-toggle");
-  assert.equal(learnBtn.classList.contains("btn-primary"), false, "Watch/Learn starts plain");
-  learnBtn.click();
-  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
-  // R106: one combined start request (one approval), not rec/start + api/start
-  assert.equal(f.calls.filter((c) => c.url === "/mission/api/browser/learn/watch/start" && c.body.pane_id === "x-42-tab").length, 1);
-  assert.equal(f.calls.some((c) => c.url === "/mission/api/browser/learn/rec/start" || c.url === "/mission/api/browser/learn/api/start"), false);
-  assert.equal(learnBtn.classList.contains("btn-primary"), true, "Watch/Learn highlighted while recording");
-  assert.equal(learnBtn.classList.contains("learn-live"), true, "Watch/Learn has learn-live while recording");
+test("the mode chip is not a button: a read-only span showing 'Mode · set on the overlord' and the mode, and clicking it sends nothing", async () => {
+  for (const [mode, label] of [["advisor", "Apprentice"], ["operator", "Operator"], ["supervisor", "Supervisor"]]) {
+    const d = makeDom();
+    const f = fakeFetch({ "GET /mission/api/minion/mode": () => ({ status: 200, body: { mode, rule: `rule for ${mode}.` } }) });
+    const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null });
+    await page.ready;
+    const chip = d.chip;
+    assert.equal(chip.hidden, false);
+    assert.equal(chip.tagName, "SPAN");
+    assert.equal(chip.getAttribute("aria-readonly"), "true");
+    assert.equal(chip.getAttribute("tabindex"), null, "not focusable");
+    assert.equal(chip.getAttribute("role"), null, "no button role");
+    assert.equal(chip.querySelector(".mode-chip-scope").textContent, "Mode · set on the overlord");
+    assert.equal(chip.querySelector(".mode-chip-scope").textContent, MODE_CHIP_SCOPE);
+    assert.equal(chip.querySelector(".mode-chip-value").textContent, label);
+    assert.ok(chip.classList.contains("mode-chip"));
+    assert.ok(chip.classList.contains(`mode-chip-${mode}`));
+    assert.equal(chip.dataset.mode, mode);
+    assert.equal(chip.getAttribute("title"), `rule for ${mode}. The mode is set on the overlord.`);
+    assert.deepEqual(chip.querySelectorAll("button"), [], "no mode buttons on the minion");
+    const before = f.calls.length;
+    chip.click();
+    chip.dispatch("keydown", { key: "Enter" });
+    await flush();
+    assert.equal(f.calls.length, before, "clicking the chip sends no request");
+    assert.deepEqual(f.calls.filter((c) => /\/mode$/.test(c.url) && c.method !== "GET"), [], "the page never sets the mode");
+    page.close();
+  }
+});
 
-  // Stop recording -> returns to review; dismiss review, switch to local pane -> uses /mission/api/learn/start
-  d.learnSlot.querySelector(".learn-stop").click();
-  await new Promise((r) => setTimeout(r, 20));
-  d.learnSlot.querySelector(".learn-review-dismiss")?.click();
-  d.learnSlot.querySelector(".learn-toggle").click(); // close panel
-  d.picker.value = "n-1\0p-local";
-  d.picker.dispatch("change");
-  await new Promise((r) => setTimeout(r, 20));
-  learnBtn.click();
-  await new Promise((r) => setTimeout(r, 20));
-  assert.ok(f.calls.some((c) => c.url === "/mission/api/learn/start" && c.body.pane_id === "p-local"), "local pane keeps old path");
+test("the mode chip stays hidden when there is no mode yet, or the mode is unknown", async () => {
+  for (const body of [{ mode: null, label: "" }, { mode: "wizard" }, {}]) {
+    const d = makeDom();
+    const f = fakeFetch({ "GET /mission/api/minion/mode": () => ({ status: 200, body }) });
+    const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null });
+    await page.ready;
+    assert.equal(d.chip.hidden, true, JSON.stringify(body));
+    page.close();
+  }
+  const d = makeDom();
+  const page = mountMinionOperate({ doc: d.doc, fetch: fakeFetch({}), pollMs: 0, stopSetTimer: () => null });
+  await page.ready;
+  assert.equal(d.chip.hidden, true, "a node without the mode route");
+  page.close();
+});
+
+// R80 (v0.11.1): an Apprentice approval is an Agent Chat message with Approve / Deny inside; the page has no panel of its own.
+test("R80 the minion page has no run-approvals panel and never asks for one", async () => {
+  const html = read("minion-operate.html");
+  assert.doesNotMatch(html, /id="run-approvals/, "no separate approvals panel");
+  assert.doesNotMatch(html, /Waiting for your approval/);
+  assert.match(html, /id="mode-chip"/);
+  assert.match(html, /id="assist-panel"/, "the Agent Chat holds the approvals");
+  assert.doesNotMatch(html, /id="mode-(advisor|operator|supervisor)/, "no mode buttons on the minion");
+  assert.doesNotMatch(read("minion-operate.mjs"), /run-approvals/, "the page code does not read or decide run approvals itself");
+  const d = makeDom();
+  const f = fakeFetch({ "GET /mission/api/minion/mode": () => ({ status: 200, body: { mode: "advisor", label: "Apprentice", rule: "x" } }) });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null });
+  await page.ready;
+  assert.deepEqual(f.calls.filter((c) => /run-approvals/.test(c.url)), []);
+  assert.equal(d.doc.getElementById("run-approvals"), null);
+  assert.equal("approvals" in page.state(), false);
+  page.close();
+});
+
+// ---- Stop stops this machine only (R198-E) ------------------------------------------------------------------------------------
+
+const STOPPED_AT = "2026-12-11T09:30:15.000Z";
+
+/** a node that remembers Stop: GET/POST/DELETE /ops/stop and the approvals route, every call recorded */
+function stopNode({ stopped = false, failPost = false } = {}) {
+  const st = { stopped };
+  const answer = () => (st.stopped ? { stopped: true, local: true, scope: "machine", by: "sam", at: STOPPED_AT, closed: 1 } : { stopped: false, local: true, scope: "machine" });
+  return {
+    st,
+    fetch: fakeFetch({
+      "GET /ops/stop": () => ({ status: 200, body: answer() }),
+      "POST /ops/stop": () => {
+        if (failPost) return { status: 500, body: { error: { message: "core down" } } };
+        st.stopped = true;
+        return { status: 200, body: answer() };
+      },
+      "DELETE /ops/stop": () => {
+        st.stopped = false;
+        return { status: 200, body: answer() };
+      },
+      [`POST ${APPROVALS_ROUTE}`]: () => ({ status: 200, body: { cancelled: 1 } }),
+      "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
+      "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }),
+    }),
+  };
+}
+
+const posts = (f) => f.calls.filter((c) => c.method === "POST").map((c) => ({ url: c.url, body: c.body }));
+
+/** the shared checks of a Stop click: one /ops/stop, then the approvals, nothing aimed at a mission or another machine */
+async function checkStopClick(d, f) {
+  const estop = d.stopSlot.querySelector("#estop");
+  assert.ok(estop, "Stop button #estop is drawn into the slot");
+  assert.ok(estop.classList.contains("stop-btn"));
+  assert.equal(estop.getAttribute("title"), "Stop this machine at once");
+  assert.equal(estop.getAttribute("aria-label"), "Stop this machine at once");
+  assert.equal(estop.querySelector(".stop-label").textContent, "Stop");
+  assert.equal(d.stopBanner.hidden, true, "nothing stopped yet");
+  estop.click();
+  await flush(10);
+  assert.deepEqual(posts(f), [
+    { url: "/ops/stop", body: { kill_inflight: true } },
+    { url: APPROVALS_ROUTE, body: { decision: "cancel", all: true } },
+  ]);
+  assert.equal(f.calls.filter((c) => c.method === "POST" && c.url === "/ops/stop").length, 1, "exactly one /ops/stop per click");
+  assert.equal(f.calls.some((c) => /\/mission\/api\/[^/]+\/stop/.test(c.url)), false, "never a mission stop route");
+  assert.equal(f.calls.some((c) => /\/(nodes?|fleet|machines)\b/.test(c.url)), false, "never a node or fleet route");
+  assert.equal(d.stopBanner.hidden, false);
+  assert.ok(d.stopBanner.classList.contains("is-stopped"));
+  assert.equal(d.stopBanner.querySelector(".stop-banner-title").textContent, `Stopped on this machine at ${localHHMM(STOPPED_AT)}`);
+  assert.match(d.stopBanner.querySelector(".stop-banner-sub").textContent, /Other machines keep running/);
+  assert.equal(d.stopBanner.querySelector(".stop-resume-btn").textContent, "Resume");
+  assert.equal(d.stopBanner.querySelector(".stop-all-btn"), null, "'Stop everything too' is not on a minion");
+  assert.equal(estop.disabled, true);
+  assert.equal(estop.querySelector(".stop-label").textContent, "Stopped");
+  return estop;
+}
+
+/** Resume: the question, Cancel and Escape keep the stop, Confirm sends DELETE and clears it */
+async function checkResume(d, f, estop) {
+  const resume = () => d.stopBanner.querySelector(".stop-resume-btn");
+  resume().click();
+  assert.equal(d.stopOverlay.hidden, false, "the Resume question opens");
+  assert.equal(d.stopOverlay.querySelector(".stop-modal-title").textContent, "Resume this machine?");
+  assert.equal(d.stopOverlay.querySelector(".stop-cancel-btn").textContent, "Cancel");
+  assert.equal(d.stopOverlay.querySelector(".stop-confirm-resume-btn").textContent, "Resume");
+  d.stopOverlay.querySelector(".stop-cancel-btn").click();
+  await flush();
+  assert.equal(d.stopOverlay.hidden, true, "Cancel closes the question");
+  assert.equal(d.stopBanner.hidden, false, "and the banner stays");
+  resume().click();
+  assert.equal(d.stopOverlay.hidden, false);
+  d.doc.dispatchDoc("keydown", { key: "Escape" });
+  await flush();
+  assert.equal(d.stopOverlay.hidden, true, "Escape closes the question");
+  assert.equal(d.stopBanner.hidden, false);
+  assert.equal(f.calls.some((c) => c.method === "DELETE"), false, "nothing resumed yet");
+  resume().click();
+  d.stopOverlay.querySelector(".stop-confirm-resume-btn").click();
+  await flush(10);
+  assert.equal(f.calls.filter((c) => c.method === "DELETE" && c.url === "/ops/stop").length, 1);
+  assert.equal(d.stopBanner.hidden, true, "resumed: the banner goes");
+  assert.equal(d.stopOverlay.hidden, true);
+  assert.equal(estop.disabled, false);
+  assert.equal(estop.querySelector(".stop-label").textContent, "Stop");
+}
+
+test("Stop stops this machine only: mountMinionStop - one /ops/stop {kill_inflight:true}, then the approvals are closed, banner and button say so", async () => {
+  const d = makeDom();
+  const node = stopNode();
+  const stop = mountMinionStop(d.doc, { slot: d.stopSlot, banner: d.stopBanner, overlay: d.stopOverlay, fetch: node.fetch, setTimer: () => null, clearTimer: () => {}, autoRefresh: false });
+  assert.ok(stop.controller, "the handle exposes the controller");
+  assert.equal(typeof stop.destroy, "function");
+  await checkStopClick(d, node.fetch);
+  stop.destroy();
+});
+
+test("Stop stops this machine only: Resume asks first, Cancel and Escape keep it stopped, Confirm sends DELETE /ops/stop (mountMinionStop)", async () => {
+  const d = makeDom();
+  const node = stopNode();
+  const stop = mountMinionStop(d.doc, { slot: d.stopSlot, banner: d.stopBanner, overlay: d.stopOverlay, fetch: node.fetch, setTimer: () => null, clearTimer: () => {}, autoRefresh: false });
+  const estop = await checkStopClick(d, node.fetch);
+  await checkResume(d, node.fetch, estop);
+  assert.equal(node.st.stopped, false);
+  stop.destroy();
+});
+
+test("Stop stops this machine only: through mountMinionOperate the Stop button, the banner and Resume work the same", async () => {
+  const d = makeDom();
+  const node = stopNode();
+  const page = mountMinionOperate({ doc: d.doc, fetch: node.fetch, pollMs: 0, stopSetTimer: () => null, mountAssist: () => ({ close() {} }) });
+  await page.ready;
+  await flush();
+  node.fetch.calls.length = 0;
+  const estop = await checkStopClick(d, node.fetch);
+  await checkResume(d, node.fetch, estop);
+  assert.equal(typeof page.stop, "object", "the handle carries the Stop");
+  page.close();
+});
+
+test("Stop stops this machine only: a stopped machine shows the banner at load (GET /ops/stop), a running one keeps it hidden", async () => {
+  const d = makeDom();
+  const node = stopNode({ stopped: true });
+  const page = mountMinionOperate({ doc: d.doc, fetch: node.fetch, pollMs: 0, stopSetTimer: () => null, mountAssist: () => ({ close() {} }) });
+  await page.ready;
+  await flush(10);
+  assert.ok(node.fetch.calls.some((c) => c.method === "GET" && c.url === "/ops/stop"));
+  assert.equal(d.stopBanner.hidden, false);
+  assert.equal(d.stopBanner.querySelector(".stop-banner-title").textContent, `Stopped on this machine at ${localHHMM(STOPPED_AT)}`);
+  assert.equal(d.stopSlot.querySelector("#estop").disabled, true);
+  assert.equal(d.stopBanner.querySelector(".stop-all-btn"), null);
+  assert.deepEqual(posts(node.fetch), [], "looking at the state posts nothing");
+  page.close();
+
+  const d2 = makeDom();
+  const running = stopNode({ stopped: false });
+  const page2 = mountMinionOperate({ doc: d2.doc, fetch: running.fetch, pollMs: 0, stopSetTimer: () => null, mountAssist: () => ({ close() {} }) });
+  await page2.ready;
+  await flush(10);
+  assert.equal(d2.stopBanner.hidden, true);
+  assert.equal(d2.stopSlot.querySelector("#estop").disabled, false);
+  page2.close();
+});
+
+test("Stop stops this machine only: a failed Stop (500 core down) shows the error in the banner and leaves Stop pressable", async () => {
+  const d = makeDom();
+  const node = stopNode({ failPost: true });
+  const page = mountMinionOperate({ doc: d.doc, fetch: node.fetch, pollMs: 0, stopSetTimer: () => null, mountAssist: () => ({ close() {} }) });
+  await page.ready;
+  await flush();
+  d.stopSlot.querySelector("#estop").click();
+  await flush(10);
+  const err = d.stopBanner.querySelector(".stop-banner-error");
+  assert.ok(err, "an error row");
+  assert.match(err.textContent, /core down/);
+  assert.equal(d.stopSlot.querySelector("#estop").disabled, false);
+  assert.equal(d.stopBanner.querySelector(".stop-all-btn"), null);
+  assert.equal(node.st.stopped, false);
+  page.close();
+});
+
+test("Stop stops this machine only: with pollMs 0 a stopped machine starts no Stop poll timer", async () => {
+  const d = makeDom();
+  const node = stopNode({ stopped: true });
+  const timers = [];
+  const page = mountMinionOperate({ doc: d.doc, fetch: node.fetch, pollMs: 0, stopSetTimer: (fn, ms) => (timers.push(ms), null), mountAssist: () => ({ close() {} }) });
+  await page.ready;
+  await flush(10);
+  assert.equal(d.stopBanner.hidden, false, "it is stopped");
+  assert.deepEqual(timers, [], "pollMs 0 turns the Stop poll off too");
   page.close();
 });

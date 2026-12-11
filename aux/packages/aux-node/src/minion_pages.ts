@@ -1,4 +1,4 @@
-// Minion page server (card T218; spec 015 minion flow). A person sitting at a minion opens
+// Minion page server (card T218; spec 015 minion flow; R198-E: docs/ux/v112/r198-spec.md section 1 "Minion page" and review fix 6.2). A person sitting at a minion opens
 // http://127.0.0.1:4480/mission/ and gets Welcome (no team step) -> Join the overlord -> the minion Operation page.
 // LOOPBACK ONLY: the server binds 127.0.0.1 and nothing else, so no port opens on the tailnet or the LAN
 // (e2e006 S08 keeps holding). Other owner access still goes through the overlord's page.
@@ -55,7 +55,6 @@ const PAGES: Record<string, string> = {
   "voice.mjs": "voice.mjs", // R77: Agent Chat Talk button (browser VAD + voice socket)
   "voice-player.mjs": "voice-player.mjs", // R77: imported by voice.mjs
   "voice.css": "voice.css", // R77: voice button & status styles
-  "card-size.mjs": "card-size.mjs", // R64: minion-operate.mjs imports it for the panel minimize / maximize buttons
   "pane-label.mjs": "pane-label.mjs", // D49: shared pane picker labels
   "canvas-slots.mjs": "canvas-slots.mjs", // R180: the agent's pane / "agent is here" (minion-operate.mjs and pane-label.mjs import it)
   "ext-update.mjs": "ext-update.mjs", // R180: the canvas notice for a tab whose add-on is older than Kheira
@@ -65,6 +64,7 @@ const PAGES: Record<string, string> = {
   "memory.mjs": "memory.mjs", // v1.1.0 C10: Memory tab on the minion Operation page; minion-operate.mjs imports it
   "memory.css": "memory.css", // its styles (memory.mjs loads them next to itself; a missing entry here is a 404 on the page)
   "assist-panel.css": "assist-panel.css",
+  "chat.css": "chat.css", // R198-E: assist-panel.mjs loads it next to itself (ensureCss(doc, "chat.css")); it was a 404 on the minion page
   "version-label.mjs": "version-label.mjs",
   "restart.mjs": "restart.mjs",
   "loading.mjs": "loading.mjs",
@@ -73,7 +73,21 @@ const PAGES: Record<string, string> = {
   "startup.css": "startup.css",
   "background.css": "background.css",
   "img/startup.jpg": "img/startup.jpg",
+  // R198-E (review fix 6.2): every new file a minion page loads is listed here, or it is a 404 on the page.
+  "stop.mjs": "stop.mjs", // the minion Stop (this machine only): minion-operate.mjs imports createStopController
+  "stop.css": "stop.css", // its button, stopped banner and Resume question
+  "mode.mjs": "mode.mjs", // the read-only mode chip: minion-operate.mjs imports the mode names
+  "mode.css": "mode.css", // .mode-chip
+  "chat.mjs": "chat.mjs", // mode.mjs imports it
+  "shared-es.mjs": "shared-es.mjs", // chat.mjs, mode.mjs and terminal.mjs import it
+  "terminal.mjs": "terminal.mjs", // the terminal as a canvas source (card b)
+  "context-meter.mjs": "context-meter.mjs", // D5: minion-operate.html loads it (#context-meter under Agent Chat); it was a 404 here
+  "floating.mjs": "floating.mjs", // pre-added for floating mode (card g; until that file exists this is a 404 like any missing file)
+  "floating.css": "floating.css",
 };
+
+/** R198-E: the names this server serves under /mission/static/ (tests prove every file the minion pages load is among them). */
+export const MINION_STATIC_NAMES: readonly string[] = Object.freeze(Object.keys(PAGES));
 
 /** Files that come from the minionui source dir instead of the shared static dir. */
 const MINION_UI_DIR = path.resolve(fileURLToPath(new URL("../../mission/src/minionui", import.meta.url)));
@@ -290,6 +304,9 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     const here = agentPaneHere();
     return { node_name, ...(here ? { agent_pane: here } : {}), ext_current: CURRENT_EXT_VERSION };
   };
+  // R198-E: this machine's own Stop (null = not stopped); see the /ops/stop routes below
+  let stopState: { at: string; by: string; closed: number } | null = null;
+  const stopAnswer = (): Record<string, unknown> => ({ stopped: stopState !== null, local: true, scope: "machine", ...(stopState ?? {}) });
   const tailnet = createTailnetIdentity(opts.tailnetStatus ? { readStatus: opts.tailnetStatus } : undefined);
 
   const hostOk = async (req: http.IncomingMessage): Promise<boolean> => {
@@ -525,7 +542,13 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     // on one (AgentControl.stopAll: a pane action ends with approval_stopped, a terminal OK watcher hears a Deny). `stopAll` is
     // AgentControl.stopAll; without it the chat's own cancelAll does the same work. A route in `restart` may answer /ops/stop itself:
     // the Stop then takes effect only when that answer is 2xx. Host and Origin were checked above, like for every route here.
-    const stopNow = (): number => (opts.stopAll ? opts.stopAll() : (opts.approvals?.cancelAll() ?? 0));
+    // R198-E: the page's Stop acts on THIS machine only. What it does is the D42 work above (no core stop: the core's fleet stop is the
+    // overlord's); the page shows "Stopped on this machine" until Resume, so GET answers that state and DELETE clears it.
+    const stopNow = (): number => {
+      const closed = opts.stopAll ? opts.stopAll() : (opts.approvals?.cancelAll() ?? 0);
+      stopState = { at: new Date().toISOString(), by: opts.login?.() || "owner", closed };
+      return closed;
+    };
     let stoppedByUs = false;
     const stopsHere = pathname === "/ops/stop" && method === "POST" && Boolean(opts.stopAll || opts.approvals);
     if (stopsHere) {
@@ -538,19 +561,27 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     if (stopsHere) {
       // D42: nothing else answered POST /ops/stop: answer it here, so the owner's Stop on this machine really closes the approvals.
       stoppedByUs = true;
-      return sendJson(res, 200, { stopped: true, closed: stopNow() });
+      const closed = stopNow();
+      return sendJson(res, 200, { ...stopAnswer(), closed });
+    }
+    if (pathname === "/ops/stop" && method === "GET") return sendJson(res, 200, stopAnswer());
+    if (pathname === "/ops/stop" && method === "DELETE") {
+      stopState = null;
+      return sendJson(res, 200, stopAnswer());
+    }
+    const sub = pathname.startsWith("/mission/static/") ? pathname.slice("/mission/static/".length) : pathname.startsWith("/mission/") ? pathname.slice("/mission/".length) : null;
+    if ((method === "GET" || method === "HEAD") && (sub === "operate.html" || sub === "minion-operate.html")) {
+      // Before setup is complete the Operation page forwards to the current step page. R198-E: this server sends the page itself, as
+      // written: the minion page has no Terminal card (ui.ts would add one to a page without it).
+      const flow = await ui.flow();
+      if (!flow.setup_complete) return redirect(res, STEP_PAGE[flow.step] ?? STEP_PAGE.welcome!);
+      return sendFile(path.join(staticDir, "minion-operate.html"), req, res);
     }
     if (await ui.handle(req, res)) return;
     if (method !== "GET" && method !== "HEAD") return plain(res, 405, "E_BAD_REQUEST", "method not allowed");
 
-    const sub = pathname.startsWith("/mission/static/") ? pathname.slice("/mission/static/".length) : pathname.startsWith("/mission/") ? pathname.slice("/mission/".length) : null;
     if (sub === null) return plain(res, 404, "E_NOT_FOUND", "not found");
     if (sub.startsWith("theme/")) return sendUnder(themeDir, sub.slice("theme/".length), req, res);
-    if (sub === "operate.html" || sub === "minion-operate.html") {
-      // Before setup is complete the Operation page forwards to the current step page.
-      const flow = await ui.flow();
-      if (!flow.setup_complete) return redirect(res, STEP_PAGE[flow.step] ?? STEP_PAGE.welcome!);
-    }
     const file = Object.prototype.hasOwnProperty.call(PAGES, sub) ? PAGES[sub] : undefined;
     if (file) return sendFile(path.join(MINION_UI_FILES.has(file) ? MINION_UI_DIR : staticDir, file), req, res);
     // An overlord-only page (mission setup, team) is not on a minion: send the person to where they belong.

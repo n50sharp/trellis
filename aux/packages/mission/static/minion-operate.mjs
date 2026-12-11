@@ -1,20 +1,24 @@
 // Minion Operation page (served as /mission/static/operate.html on a minion): the tasks assigned to this machine
-// with their state, plus the Agent Chat. No plan board, team or fleet controls. Menu: Settings (Owner and AI, Join)
-// and Reset setup (POST /mission/api/flow/reset {"confirm":"reset"}, the same API as the overlord).
+// with their state, plus the Agent Chat. No plan board, team or fleet controls. Menu: Settings (Owner and AI, Connect my
+// browser, Restart agents, Restart Kheira) and Reset setup (POST /mission/api/flow/reset {"confirm":"reset"}, the same API as the overlord).
 // The Main Canvas box (card t_b1f33ebd): a pane picker over every pane open on THIS machine (the owner's, the overlord's,
-// a mission's), "Open app..." (the overlord page's open-app.mjs on a local adapter, no machine picker) and the canvas page
-// embedded for the selected pane, with Take over / Hand back inside it. All of it talks to this page's own loopback server.
-// All text goes in through textContent.
+// a mission's) and the canvas page embedded for the selected pane, with Take over / Hand back inside it. All of it talks to
+// this page's own loopback server. All text goes in through textContent.
+// R198-E (docs/ux/v112/r198-spec.md section 1 "Minion page", review fixes 1.7 and 2.1): minimal page. Open app, Watch/Learn,
+// Memory, min/max, the chat's Maximize, the Terminal card, Clear finished, Show older, a link per task to its mission's chat and
+// Join are gone (the chat does them; a mission's chat is in Talk to). Added: Stop for THIS machine with the stopped banner (stop.mjs's
+// controller), and a read-only mode chip ("Mode · set on the overlord"). Task cards name the mission and machine, never ids.
 
-import { mountCardSize } from "./card-size.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { paneLabel } from "./pane-label.mjs";
 import { isAgentHere, isAgentOpenedPane, sameAppPane } from "./canvas-slots.mjs";
 import { renderExtOlderNotice } from "./ext-update.mjs";
 import { createRestartController } from "./restart.mjs";
+import { createStopController } from "./stop.mjs";
+import { MODE_LABELS } from "./mode.mjs";
 
-// R73: what the mode means on this machine (the same words as mode.mjs MINION_MODE_RULES; shown, never chosen here).
-const MODE_PILL = { advisor: "Apprentice", operator: "Operator", supervisor: "Supervisor" };
+/** R198-E (review fix 1.7): the mode chip's words; the mode is set on the overlord, this page only shows it. */
+export const MODE_CHIP_SCOPE = "Mode · set on the overlord";
 
 const STATE_LABEL = { queued: "Waiting", running: "Working", done: "Done", blocked: "Blocked" };
 const LINK_LABEL = { none: "Not joined", pending: "Waiting", joined: "Joined" };
@@ -52,184 +56,143 @@ export function embedHref(key) {
 
 export { paneLabel };
 
-/**
- * Open-app.mjs speaks the overlord's mission API. On a minion the same widget gets a fetch that answers it from this
- * machine: one machine (this one), no allow box (prototype open mode), and Open goes to /mission/api/minion/open-app.
- */
-export function localOpenAppFetch(doFetch, getNode, getName) {
-  const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
-  return async (url, init = {}) => {
-    const path = String(url);
-    const method = init.method ?? "GET";
-    if (method === "GET" && path === "/mission/api/machines") {
-      return json(200, { machines: [{ node_id: getNode(), host: "This machine", role: "minion", online: true, state: "active" }] });
-    }
-    if (method === "GET" && /^\/mission\/api\/missions\/[^/]+\/open-app\?/.test(path)) return json(200, { apps: [], open: true });
-    if (method === "POST" && /^\/mission\/api\/missions\/[^/]+\/open-app$/.test(path)) {
-      const body = JSON.parse(init.body || "{}");
-      const name = String(getName?.() || "").trim();
-      const rb = body.real_browser === true ? { real_browser: true } : body.real_browser === false ? { real_browser: false } : {};
-      const payload = body.desktop_app !== undefined
-        ? { desktop_app: body.desktop_app, ...rb }
-        : { url: body.url, ...(name ? { title: name } : {}), ...rb };
-      return doFetch("/mission/api/minion/open-app", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(payload),
-      });
-    }
-    return doFetch(url, init);
-  };
-}
-
-
-const TASKS_CARD_TITLE = "Assigned tasks";
-
-/** Rename the overlord's "Canvas 2" card (the id Assigned tasks is mounted under) in a label or chip text. */
-function renameTasksCard(text) {
-  return typeof text === "string" ? text.replace("Canvas 2", TASKS_CARD_TITLE) : text;
+/** "HH:MM" in this machine's time, or "" for a missing or unreadable time. */
+function clock(at) {
+  const ms = Date.parse(at ?? "");
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 /**
- * R64: mount card-size.mjs (the overlord's minimize / maximize code) on the minion page. Terminal's buttons go into the
- * Terminal bar once terminal.mjs has drawn it (the mount shim runs on its own).
+ * R198-E (review fix 3): what a task card says. Plain names only: the mission by its name and this machine by its name; the
+ * task and mission ids go in the tooltip, never in the text.
  */
-export function mountMinionCardSize(doc, byId) {
-  const tasksPanel = byId("tasks-panel");
-  const query = (sel) => doc.querySelector?.(sel) ?? doc.body?.querySelector?.(sel) ?? null;
-  const handle = mountCardSize(doc, {
-    leftEl: query(".operate-left"),
-    bottomEl: query(".operate-bottom"),
-    stripEl: byId("operate-minimized-strip"),
-    cards: {
-      main: { panel: byId("canvas-main"), slot: byId("card-size-slot-main") },
-      terminal: { panel: byId("terminal-panel") },
-      second: { panel: tasksPanel, slot: byId("card-size-slot-tasks") },
-    },
-  });
-  const walk = (n, fn) => {
-    for (const c of n?.children ?? []) {
-      fn(c);
-      walk(c, fn);
-    }
-  };
-  const relabel = () => {
-    for (const root of [byId("card-size-slot-tasks"), byId("operate-minimized-strip")]) {
-      walk(root, (node) => {
-        for (const attr of ["title", "aria-label"]) {
-          const v = node.getAttribute?.(attr);
-          if (v && v.includes("Canvas 2")) node.setAttribute(attr, renameTasksCard(v));
-        }
-        if (node.tagName === "SPAN" && node.textContent === "Canvas 2") node.textContent = TASKS_CARD_TITLE;
-      });
-    }
-  };
-  relabel();
-  // card-size.mjs rewrites its labels on every state change: follow it after each of its buttons (and a strip chip)
-  // has run its own handler, and through a MutationObserver where there is one.
-  const sizeButtons = [];
-  for (const root of [byId("card-size-slot-main"), byId("card-size-slot-tasks"), handle?.terminalActions]) {
-    walk(root, (n) => n.tagName === "BUTTON" && sizeButtons.push(n));
-  }
-  for (const b of sizeButtons) b.addEventListener?.("click", relabel);
-  byId("operate-minimized-strip")?.addEventListener?.("click", relabel);
-  const win = doc.defaultView;
-  const Observer = win?.MutationObserver ?? (typeof MutationObserver === "function" ? MutationObserver : null);
-  const observers = [];
-  if (Observer) {
-    for (const target of [byId("card-size-slot-tasks"), byId("operate-minimized-strip")]) {
-      if (!target) continue;
-      const mo = new Observer(relabel);
-      mo.observe(target, { subtree: true, childList: true, attributes: true, attributeFilter: ["title", "aria-label"] });
-      observers.push(mo);
-    }
-  }
-  // Terminal: put the buttons into terminal.mjs's bar as soon as it exists
-  const actions = handle?.terminalActions ?? null;
-  const slot = byId("terminal-slot");
-  const attach = () => {
-    const bar = slot?.querySelector?.(".term-controls") ?? null;
-    if (!actions || !bar) return false;
-    bar.append(actions);
-    return true;
-  };
-  if (actions && slot && !attach() && Observer) {
-    const mo = new Observer(() => {
-      if (attach()) mo.disconnect();
-    });
-    mo.observe(slot, { subtree: true, childList: true });
-    observers.push(mo);
-  }
-  const destroy = handle?.destroy;
-  return handle ? { ...handle, destroy() { for (const o of observers) o.disconnect?.(); destroy?.call(handle); } } : handle;
+export function describeTask(task, { missions = [], machineName = "" } = {}) {
+  const t = task ?? {};
+  const mission = t.mission_id ? missions.find((m) => m?.mission_id === t.mission_id) ?? null : null;
+  const missionWords = mission ? `Mission: ${mission.name || "Unnamed mission"}` : t.mission_id ? "Mission: name not known yet" : "";
+  const when = clock(t.assigned_at);
+  const meta = [missionWords, machineName ? `on ${machineName}` : "", when ? `assigned ${when}` : ""].filter(Boolean).join(" · ");
+  const tooltip = `Task ${t.task_id ?? ""}${t.mission_id ? ` · mission ${t.mission_id}` : ""}`;
+  return { title: t.title || "Untitled task", meta, tooltip };
 }
 
 /**
- * D35: Agent Chat gets a maximize button and no minimize (the layout never shrinks the rail). Same button classes and the
- * same maximized panel class as card-size.mjs; that module only knows the three canvas/terminal cards by id, so the
- * Agent Chat's own two-state toggle lives here. The panel then spans the whole shell and the left column is hidden by
- * CSS (display only, its iframes are never removed). Same helper as in operate.mjs (that module mounts itself on import,
- * so the minion page cannot import it).
+ * R198-E (review fix 2.1): Stop on a minion acts on THIS machine only, at once: POST /ops/stop (this page's own server closes every
+ * approval still open here and ends every action waiting on one), then the stopped banner with Resume (DELETE /ops/stop after a
+ * question). stop.mjs's controller does the requests; the words are the minion's (no mission, no "Stop everything too").
+ * opts = { slot, banner, overlay, fetch, setTimer, clearTimer, pollMs, autoRefresh }.
  */
-function assistIcon(doc, restore) {
-  const mk = (tag) => (typeof doc.createElementNS === "function" ? doc.createElementNS("http://www.w3.org/2000/svg", tag) : doc.createElement(tag));
-  const svg = mk("svg");
-  for (const [k, v] of [["width", "14"], ["height", "14"], ["viewBox", "0 0 24 24"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"], ["aria-hidden", "true"]]) {
-    svg.setAttribute(k, v);
-  }
-  const rect = mk("rect");
-  const dims = restore ? [["x", "7"], ["y", "4"], ["width", "13"], ["height", "13"], ["rx", "2"]] : [["x", "4"], ["y", "4"], ["width", "16"], ["height", "16"], ["rx", "2"]];
-  for (const [k, v] of dims) rect.setAttribute(k, v);
-  svg.append(rect);
-  if (restore) {
-    const path = mk("path");
-    path.setAttribute("d", "M4 9v10a1 1 0 0 0 1 1h10");
-    svg.append(path);
-  }
-  return svg;
-}
-
-export function mountAssistMaximize(doc, panel, shell) {
-  if (!panel) return null;
-  const btn = doc.createElement("button");
+export function mountMinionStop(doc, opts = {}) {
+  const { slot, banner } = opts;
+  if (!doc || !slot) return null;
+  const btn = node(doc, "button", "stop-btn");
+  btn.id = "estop";
   btn.type = "button";
-  btn.className = "card-size-btn card-size-maximize assist-maximize-btn";
-  btn.dataset.cardId = "assist";
-  btn.dataset.cardAction = "maximize";
-  let on = false;
-  const sync = () => {
-    const label = on ? "Restore Agent Chat" : "Maximize Agent Chat";
-    btn.setAttribute("aria-label", label);
-    btn.setAttribute("title", label);
-    btn.title = label;
-    btn.setAttribute("aria-pressed", on ? "true" : "false");
-    btn.replaceChildren(assistIcon(doc, on));
-    for (const [node, cls] of [[panel, "is-maximized"], [shell, "assist-maximized"]]) {
-      if (!node?.classList) continue;
-      if (on) node.classList.add(cls);
-      else node.classList.remove(cls);
+  const label = node(doc, "span", "stop-label", "Stop");
+  btn.append(node(doc, "span", "stop-icon"), label);
+  slot.replaceChildren(btn);
+  const overlay = opts.overlay ?? null;
+  let modal = overlay?.querySelector?.(".stop-modal") ?? null;
+  if (overlay && !modal) {
+    modal = node(doc, "div", "card stop-modal");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-labelledby", "stop-modal-title");
+    overlay.append(modal);
+  }
+  let ctrl = null;
+  const render = (st) => {
+    const busy = st.phase === "stopping" || st.phase === "resuming";
+    btn.disabled = st.stopped || busy;
+    label.textContent = st.stopped ? "Stopped" : st.phase === "stopping" ? "Stopping..." : "Stop";
+    const words = st.stopped ? "Stopped" : "Stop this machine at once";
+    btn.title = words;
+    btn.setAttribute("aria-label", words);
+    if (banner) {
+      banner.hidden = !(st.stopped || st.error);
+      banner.classList?.toggle?.("is-stopped", st.stopped);
+      banner.classList?.toggle?.("has-error", Boolean(st.error));
+      const rows = [];
+      if (st.stopped) {
+        const main = node(doc, "div", "stop-banner-main");
+        const copy = node(doc, "div", "stop-banner-copy");
+        const when = clock(st.at);
+        copy.append(
+          node(doc, "strong", "stop-banner-title", when ? `Stopped on this machine at ${when}` : "Stopped on this machine"),
+          node(doc, "span", "stop-banner-sub", "Approvals waiting here were closed and the actions waiting on them ended. Other machines keep running."),
+        );
+        const actions = node(doc, "div", "stop-banner-actions");
+        const resume = node(doc, "button", "stop-resume-btn", st.phase === "resuming" ? "Resuming..." : "Resume");
+        resume.type = "button";
+        resume.disabled = busy;
+        resume.addEventListener("click", () => {
+          ctrl.requestResume();
+          modal?.querySelector?.(".stop-cancel-btn")?.focus?.();
+        });
+        actions.append(resume);
+        main.append(node(doc, "span", "stop-dot"), copy, actions);
+        rows.push(main);
+      }
+      if (st.error) {
+        const err = node(doc, "div", "stop-banner-error");
+        err.setAttribute("role", "alert");
+        const dismiss = node(doc, "button", "stop-error-dismiss", "Dismiss");
+        dismiss.type = "button";
+        dismiss.setAttribute("aria-label", "Dismiss error");
+        dismiss.addEventListener("click", () => ctrl.clearError());
+        err.append(node(doc, "span", "stop-error-text", st.error), dismiss);
+        rows.push(err);
+      }
+      banner.replaceChildren(...rows);
+    }
+    const asking = st.phase === "confirm_resume" || st.phase === "resuming";
+    if (overlay) overlay.hidden = !asking;
+    if (asking && modal) {
+      const title = node(doc, "h3", "stop-modal-title", "Resume this machine?");
+      title.id = "stop-modal-title";
+      const actions = node(doc, "div", "stop-modal-actions");
+      const cancel = node(doc, "button", "stop-cancel-btn", "Cancel");
+      cancel.type = "button";
+      cancel.disabled = busy;
+      cancel.addEventListener("click", () => ctrl.cancelConfirm());
+      const confirm = node(doc, "button", "stop-confirm-resume-btn", st.phase === "resuming" ? "Resuming..." : "Resume");
+      confirm.type = "button";
+      confirm.disabled = busy;
+      confirm.addEventListener("click", () => void ctrl.confirmResume());
+      actions.append(cancel, confirm);
+      modal.replaceChildren(title, node(doc, "p", "stop-modal-body", "Clears the stop on this machine. Work from the overlord carries on here as usual."), actions);
     }
   };
-  const onClick = () => {
-    on = !on;
-    sync();
+  ctrl = createStopController({
+    fetch: opts.fetch,
+    ...(opts.setTimer ? { setTimer: opts.setTimer } : {}),
+    ...(opts.clearTimer ? { clearTimer: opts.clearTimer } : {}),
+    ...(opts.pollMs ? { pollMs: opts.pollMs } : {}),
+    onChange: render,
+  });
+  btn.addEventListener("click", () => void ctrl.requestStop());
+  overlay?.addEventListener?.("click", (ev) => {
+    if (ev?.target === overlay) ctrl.cancelConfirm();
+  });
+  const onKey = (ev) => {
+    if (ev?.key === "Escape" && ctrl.getState().phase === "confirm_resume") ctrl.cancelConfirm();
   };
-  btn.addEventListener("click", onClick);
-  sync();
-  panel.append(btn);
+  doc.addEventListener?.("keydown", onKey);
+  render(ctrl.getState());
+  const ready = opts.autoRefresh === false ? Promise.resolve() : ctrl.refresh().then(() => {});
   return {
-    isMaximized: () => on,
-    restore() {
-      on = false;
-      sync();
-    },
+    controller: ctrl,
+    ready,
     destroy() {
-      btn.removeEventListener?.("click", onClick);
+      ctrl.destroy();
+      doc.removeEventListener?.("keydown", onKey);
     },
   };
 }
 
-/** opts = { doc, fetch, navigate, mountAssist, mountOpenApp, mountLearn, mountMemory, pollMs }. pollMs 0 turns the refresh timer off. */
+/** opts = { doc, fetch, navigate, mountAssist, pollMs, window, stopSetTimer }. pollMs 0 turns the refresh timers off (the Stop poll too). */
 export function mountMinionOperate(opts = {}) {
   const doc = opts.doc ?? (typeof document !== "undefined" ? document : null);
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
@@ -239,7 +202,10 @@ export function mountMinionOperate(opts = {}) {
     linkState: byId("link-state"),
     login: byId("owner-login"),
     feedback: byId("operate-feedback"),
-    modePill: byId("mode-pill"),
+    modeChip: byId("mode-chip"),
+    stopSlot: byId("minion-stop-slot"),
+    stopBanner: byId("stop-banner"),
+    stopOverlay: byId("stop-confirm-overlay"),
     menuBtn: byId("menu-btn"),
     menu: byId("menu"),
     menuConnectBrowserBtn: byId("menu-connect-browser-btn"),
@@ -255,8 +221,7 @@ export function mountMinionOperate(opts = {}) {
     list: byId("tasks-list"),
     empty: byId("tasks-empty"),
     count: byId("tasks-count"),
-    clearBtn: byId("tasks-clear"),
-    older: byId("tasks-older"),
+    olderNote: byId("tasks-older-note"),
     assistSlot: byId("assist-slot"),
     extUpdateBanner: byId("ext-update-banner"),
     browserBackdrop: byId("browser-dialog-backdrop"),
@@ -278,10 +243,6 @@ export function mountMinionOperate(opts = {}) {
     extNote: byId("canvas-ext-note"),
     agentNote: byId("canvas-agent-note"),
     canvasEmpty: byId("canvas-empty"),
-    openSlot: byId("open-app-slot"),
-    learnSlot: byId("learn-slot-main"),
-    memorySlot: byId("memory-slot-main"),
-    appName: byId("open-app-name"),
   };
   let panes = [];
   let nodeId = "local";
@@ -297,14 +258,11 @@ export function mountMinionOperate(opts = {}) {
   let extCurrent = ""; // R180: the add-on version this Kheira ships
   let seededAgentPanes = false;
   const seenAgentKeys = new Set();
-  let openApp = null;
   let tasks = [];
-  // v1.1.1 D20 (R196): the open missions this machine got work for (GET /mission/api/minion/missions) and the one whose chat Agent Chat shows
+  // v1.1.1 D20 (R196): the open missions this machine got work for (GET /mission/api/minion/missions): task cards name them.
+  // R198-E: a mission's chat is picked in Agent Chat's Talk to (assist-panel.mjs), no longer from a button on the task.
   let missions = [];
-  let chatMission = "";
   let assistHandle = null;
-  let showOlder = false; // R83: false = at most FINISHED_SHOWN finished tasks on screen
-  let clearing = false;
   let resetting = false;
   const pageLoader = createPageLoader(doc);
 
@@ -315,97 +273,55 @@ export function mountMinionOperate(opts = {}) {
   };
 
   function paintTasks() {
-    // R83: running and waiting tasks always show; of the finished ones (done, blocked) the newest FINISHED_SHOWN, then "Show older (N)".
+    // R83: running and waiting tasks always show; of the finished ones (done, blocked) the newest FINISHED_SHOWN, then a plain
+    // line says how many older ones are not shown (R198-E: no Clear finished / Show older buttons; the chat does that).
     const finished = tasks.filter(isFinished).length;
-    const hiddenOlder = showOlder ? 0 : Math.max(0, finished - FINISHED_SHOWN);
+    const hiddenOlder = Math.max(0, finished - FINISHED_SHOWN);
     let seen = 0;
     const shown = tasks.filter((t) => {
       if (!isFinished(t)) return true;
       seen += 1;
-      return showOlder || seen <= FINISHED_SHOWN;
+      return seen <= FINISHED_SHOWN;
     });
     if (dom.count) dom.count.textContent = String(tasks.length);
     if (dom.empty) dom.empty.hidden = tasks.length > 0;
-    if (dom.clearBtn) dom.clearBtn.disabled = finished === 0 || clearing;
-    if (dom.older) {
-      dom.older.hidden = hiddenOlder === 0;
-      dom.older.textContent = `Show older (${hiddenOlder})`;
+    if (dom.olderNote) {
+      dom.olderNote.hidden = hiddenOlder === 0;
+      dom.olderNote.textContent = hiddenOlder === 0 ? "" : `${hiddenOlder} older finished ${hiddenOlder === 1 ? "task is" : "tasks are"} not shown.`;
     }
     if (!dom.list) return;
     const items = shown.map((t) => {
+      const words = describeTask(t, { missions, machineName });
       const li = node(doc, "li", "task-card");
       li.dataset.taskId = t.task_id;
-      li.append(node(doc, "p", "task-title", t.title || t.task_id));
+      li.setAttribute("title", words.tooltip);
+      li.append(node(doc, "p", "task-title", words.title));
       const pill = node(doc, "span", `status-pill state-${t.state}`, taskStateLabel(t.state));
       pill.dataset.state = t.state;
       li.append(pill);
-      // R196: the mission by its plain name once this machine knows it (the id only on a node without the missions route)
-      const mission = t.mission_id ? missions.find((m) => m.mission_id === t.mission_id) : null;
-      const missionWords = mission ? `Mission: ${mission.name || "Unnamed mission"}` : t.mission_id ? `mission ${t.mission_id}` : "";
-      const meta = [missionWords, t.assigned_at ? `assigned ${t.assigned_at}` : "", t.task_id]
-        .filter(Boolean)
-        .join(" · ");
-      li.append(node(doc, "p", "task-meta", meta));
-      if (mission) {
-        // R196: opens this mission's chat in Agent Chat: every order from the overlord, every step here, its approvals, and a box to steer it
-        const btn = node(doc, "button", "btn btn-small ghost task-mission-chat", "Mission chat");
-        btn.type = "button";
-        // its own row under the line above, as wide as its words (the card is a two-column grid; minion-operate.css is not this card's file)
-        if (btn.style) Object.assign(btn.style, { gridColumn: "1 / -1", justifySelf: "start" });
-        btn.setAttribute("aria-label", `Open the chat of ${mission.name || "this mission"}`);
-        if (chatMission === mission.mission_id) btn.setAttribute("aria-pressed", "true");
-        btn.addEventListener("click", (ev) => {
-          ev?.preventDefault?.();
-          openMissionChat(mission.mission_id);
-        });
-        li.append(btn);
-      }
+      if (words.meta) li.append(node(doc, "p", "task-meta", words.meta));
       return li;
     });
     dom.list.replaceChildren(...items);
   }
 
-  // R83: "Clear finished" hides every finished task of this machine's list (the node keeps a cleared-before time; ledger and audit stay).
-  async function clearFinished() {
-    if (!doFetch || clearing) return;
-    clearing = true;
-    paintTasks();
-    try {
-      const res = await doFetch("/mission/api/minion/tasks/clear", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: "{}" });
-      if (res?.ok) {
-        const out = await res.json().catch(() => ({}));
-        const n = Number(out?.cleared) || 0;
-        feedback(dom.feedback, n === 0 ? "No finished tasks to clear." : `Cleared ${n} finished task${n === 1 ? "" : "s"}. They stay in the history.`, "ok");
-        showOlder = false;
-      } else {
-        feedback(dom.feedback, "Could not clear the finished tasks. Try again.", "error");
-      }
-    } catch {
-      feedback(dom.feedback, "Could not clear the finished tasks. Try again.", "error");
-    } finally {
-      clearing = false;
-    }
-    await loadTasks();
-  }
-  dom.clearBtn?.addEventListener?.("click", () => void clearFinished());
-  dom.older?.addEventListener?.("click", () => {
-    showOlder = true;
-    paintTasks();
-  });
-
+  // R73 + R198-E (review fix 1.7): the mode of the mission running here, read-only: a dashed chip (minion-operate.css), aria-readonly,
+  // never a button; the owner changes the mode on the overlord.
   function applyModeData(data) {
-    if (!dom.modePill) return;
-    const label = MODE_PILL[data?.mode];
-    dom.modePill.hidden = !label;
-    if (!label) return;
-    dom.modePill.textContent = `Mode: ${label}`;
-    dom.modePill.dataset.mode = data.mode;
-    dom.modePill.setAttribute("title", `${data.rule ?? ""} The mode is chosen on the overlord.`.trim());
+    const chip = dom.modeChip;
+    if (!chip) return;
+    const mode = typeof data?.mode === "string" && Object.prototype.hasOwnProperty.call(MODE_LABELS, data.mode) ? data.mode : "";
+    chip.hidden = !mode;
+    if (!mode) return;
+    chip.className = `mode-chip minion-mode-chip mode-chip-${mode}`;
+    chip.dataset.mode = mode;
+    chip.setAttribute("aria-readonly", "true");
+    chip.setAttribute("title", `${data.rule ?? ""} The mode is set on the overlord.`.trim());
+    chip.replaceChildren(node(doc, "span", "mode-chip-scope", MODE_CHIP_SCOPE), node(doc, "span", "mode-chip-value", MODE_LABELS[mode]));
   }
 
-  // R73: the mode of the mission running here, read-only; the owner changes it on the overlord.
   async function loadMode() {
-    if (!doFetch || !dom.modePill) return;
+    if (!doFetch || !dom.modeChip) return;
     try {
       const res = await doFetch("/mission/api/minion/mode", { headers: { Accept: "application/json" } });
       if (!res?.ok) return;
@@ -417,13 +333,6 @@ export function mountMinionOperate(opts = {}) {
 
   // R80 (v0.11.1): an Apprentice task that waits for the owner is an Agent Chat message with Approve / Deny inside
   // (assist-panel.mjs, history from GET /mission/api/assist). This page has no panel of its own for it any more.
-
-  /** R196: Agent Chat shows that mission's chat (the shared panel's setMission; "" is this machine's own chat). */
-  function openMissionChat(missionId) {
-    chatMission = missionId || "";
-    paintTasks();
-    void assistHandle?.setMission?.(chatMission);
-  }
 
   async function loadMissions() {
     if (!doFetch) return;
@@ -454,9 +363,6 @@ export function mountMinionOperate(opts = {}) {
     }
   }
 
-  // R96 / D88: any pane on this machine (opened by owner/overlord/mission, or attached browser_ext tab) is closable/detachable.
-  const closable = (key) => panes.some((p) => paneKey(p) === key);
-
   function paintCanvas() {
     if (!dom.picker) return;
     const keys = panes.map(paneKey);
@@ -476,7 +382,6 @@ export function mountMinionOperate(opts = {}) {
       }));
       dom.picker.value = selected;
     }
-    openApp?.setClosable(Boolean(selected) && closable(selected));
     // R180: a tab whose add-on is older than Kheira says so inside the canvas
     renderExtOlderNotice(dom.extNote, selected ? panes.find((p) => paneKey(p) === selected) ?? null : null, extCurrent);
     // R180 part A: the canvas shows another pane than the one the agent works in: a small plain line says where the agent is
@@ -541,7 +446,9 @@ export function mountMinionOperate(opts = {}) {
     panes = Array.isArray(data?.panes) ? data.panes : [];
     if (data?.node_id) nodeId = data.node_id;
     // R180: this machine's name, the pane its agent acts in, and Kheira's add-on version
+    const nameBefore = machineName;
     machineName = typeof data?.node_name === "string" ? data.node_name : machineName;
+    if (machineName !== nameBefore) paintTasks(); // R198-E: task cards say which machine by name
     agentPane = typeof data?.agent_pane === "string" ? data.agent_pane : "";
     if (typeof data?.ext_current === "string") extCurrent = data.ext_current;
     for (const p of panes) if (!p.node_id) p.node_id = nodeId;
@@ -580,106 +487,13 @@ export function mountMinionOperate(opts = {}) {
     }
   }
 
-  async function onOpened(pane) {
-    if (String(pane?.pane_id || "").startsWith("desktop:") || pane?.desktop_app) return;
-    chosenNone = false;
-    selected = paneKey({ node_id: pane.node_id || nodeId, pane_id: pane.pane_id });
-    shareMain(selected);
-    await loadPanes();
-    if (dom.appName) dom.appName.value = "";
-  }
-
-  async function closeSelected() {
-    const id = selected.split("\0")[1];
-    if (!id || !doFetch || !closable(selected)) return;
-    const pane = panes.find((p) => paneKey(p) === selected);
-    const isExt = pane?.source === "browser_ext";
-    try {
-      const res = await doFetch("/mission/api/minion/close-app", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ pane_id: id }),
-      });
-      if (!res?.ok) {
-        let msg = `request failed (${res?.status ?? "error"})`;
-        try {
-          const body = await res?.json?.();
-          msg = body?.error?.message || body?.message || msg;
-        } catch {
-          /* ignore non-JSON error body */
-        }
-        throw new Error(msg);
-      }
-      if (isExt) {
-        feedback(dom.feedback, "Tab detached from Kheira; it stays open in Edge.", "ok");
-      }
-    } catch (err) {
-      feedback(dom.feedback, `Could not ${isExt ? "detach the tab" : "close the app"}: ${err?.message ?? err}`, "err");
-      return;
-    }
-    selected = "";
-    chosenNone = true;
-    shareMain("");
-    await loadPanes();
-  }
-
   dom.picker?.addEventListener("change", () => {
     selected = dom.picker.value || "";
     chosenNone = !selected;
     ownerPick = Boolean(selected) && paneIdOf(selected) !== paneIdOf(agentPane);
     shareMain(selected);
     paintCanvas();
-    void learnHandle?.refresh?.();
   });
-
-  if (dom.openSlot && opts.mountOpenApp && doFetch) {
-    openApp = opts.mountOpenApp(doc, dom.openSlot, {
-      canvas: "main",
-      apiBase: "/mission/api",
-      fetch: localOpenAppFetch(doFetch, () => nodeId, () => dom.appName?.value),
-      getMissionId: () => "local",
-      onOpened: (pane) => void onOpened(pane),
-      onClose: () => void closeSelected(),
-      onOpen: () => {
-        learnHandle?.closePanel?.();
-        memoryHandle?.closePanel?.();
-      },
-    });
-  }
-
-  // R97/D59: Watch/Learn is always shown on the minion page (even when no mission is running or in Operator/Supervisor mode).
-  // Attached Chrome tabs (source "browser_ext") use /mission/api/browser/learn/*; local panes use /mission/api/learn/*.
-  let learnHandle = null;
-  if (dom.learnSlot && opts.mountLearn && doFetch) {
-    learnHandle = opts.mountLearn(doc, dom.learnSlot, {
-      apiBase: "/mission/api",
-      fetch: doFetch,
-      missionId: () => "minion",
-      alwaysShow: true,
-      onOpen: () => {
-        openApp?.cancel?.();
-        memoryHandle?.closePanel?.();
-      },
-      getPane: () => {
-        const p = selected ? panes.find((x) => paneKey(x) === selected) : null;
-        if (!p) return null;
-        return { pane_id: p.pane_id, label: p.title || p.app || p.pane_id, ...(p.source ? { source: p.source } : {}), frame: dom.frame };
-      },
-    });
-  }
-
-  // v1.1.0 C10: Memory tab beside Learned skills (read-only; edits go through Kheira in chat).
-  let memoryHandle = null;
-  if (dom.memorySlot && opts.mountMemory && doFetch) {
-    memoryHandle = opts.mountMemory(doc, dom.memorySlot, {
-      apiBase: "/mission/api",
-      fetch: doFetch,
-      onOpen: () => {
-        openApp?.cancel?.();
-        learnHandle?.closePanel?.();
-      },
-    });
-  }
 
   function applyFlowData(flow) {
     const state = flow?.join?.state in LINK_LABEL ? flow.join.state : "none";
@@ -914,20 +728,20 @@ export function mountMinionOperate(opts = {}) {
     }
   });
 
-  // R64: Main Canvas, Terminal and Assigned tasks get the overlord's minimize / maximize buttons (card-size.mjs, the same
-  // module and classes). Agent Chat keeps no size buttons (the layout never shrinks the rail). card-size.mjs knows the
-  // overlord's three cards by id (main, terminal, second); the minion's bottom-right panel is Assigned tasks, so it is
-  // mounted as the "second" card and its labels are renamed below.
-  const cardSizeHandle = mountMinionCardSize(doc, byId);
-  // D35: Agent Chat gets a maximize button (no minimize); the panel then spans the whole shell.
-  const assistMaxHandle = mountAssistMaximize(doc, byId("assist-panel"), doc.querySelector?.(".operate-shell") ?? byId("operate-root"));
-
-  // Agent Chat: the shared panel, a fixed box with its input at the bottom.
-  // (declared before the first paint: a task's Mission chat button calls it)
+  // Agent Chat: the shared panel, a fixed box with its input at the bottom (its Talk to lists this machine's missions, R196).
   const mountAssistFn = opts.mountAssist;
   if (dom.assistSlot && mountAssistFn) {
     assistHandle = mountAssistFn(dom.assistSlot, { screen: "operate", apiBase: "/mission/api", fetch: doFetch ?? undefined, idlePollMs: opts.pollMs === 0 ? 0 : 8000 });
   }
+
+  // R198-E: Stop for this machine (stop.mjs's controller on this page's own /ops/stop); with pollMs 0 no poll timer runs.
+  const stopHandle = mountMinionStop(doc, {
+    slot: dom.stopSlot,
+    banner: dom.stopBanner,
+    overlay: dom.stopOverlay,
+    ...(doFetch ? { fetch: doFetch } : {}),
+    ...(opts.pollMs === 0 ? { setTimer: () => null } : opts.stopSetTimer ? { setTimer: opts.stopSetTimer } : {}),
+  });
 
   paintTasks();
   const ready = pageLoader.track(() => Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode(), pollBrowserStatus(true)])).then(() => {});
@@ -965,25 +779,19 @@ export function mountMinionOperate(opts = {}) {
 
   return {
     ready,
-    refresh: () => Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode(), learnHandle?.refresh?.(), memoryHandle?.refresh?.()]).then(() => {}),
+    refresh: () => Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode()]).then(() => {}),
     reset,
-    state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected, missions: missions.slice(), chatMission }),
-    openMissionChat,
+    state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected, missions: missions.slice() }),
+    stop: stopHandle,
     close() {
       win?.removeEventListener?.("message", onMessage);
       doc?.removeEventListener?.("visibilitychange", onVisibility);
       if (timer !== null) stopEvery?.(timer);
       if (browserUi.tick !== null) stopEvery?.(browserUi.tick);
       if (browserUi.poll !== null) stopEvery?.(browserUi.poll);
-      openApp?.close?.();
-      learnHandle?.destroy?.();
-      memoryHandle?.destroy?.();
       assistHandle?.close?.();
-      cardSizeHandle?.destroy?.();
-      assistMaxHandle?.destroy?.();
+      stopHandle?.destroy?.();
     },
-    cardSize: cardSizeHandle,
-    assistMaximize: assistMaxHandle,
   };
 }
 
@@ -997,17 +805,7 @@ if (typeof document !== "undefined" && document.getElementById("operate-root")) 
       });
     })
     .catch(() => {});
-  Promise.all([
-    import("./assist-panel.mjs").catch(() => null),
-    import("./open-app.mjs").catch(() => null),
-    import("./learn.mjs").catch(() => null),
-    import("./memory.mjs").catch(() => null),
-  ]).then(([assist, app, learn, memory]) =>
-    mountMinionOperate({
-      ...(assist ? { mountAssist: assist.mountAssist } : {}),
-      ...(app ? { mountOpenApp: app.mountOpenApp } : {}),
-      ...(learn ? { mountLearn: learn.mountLearn } : {}),
-      ...(memory ? { mountMemory: memory.mountMemory } : {}),
-    }),
-  );
+  import("./assist-panel.mjs")
+    .catch(() => null)
+    .then((assist) => mountMinionOperate(assist ? { mountAssist: assist.mountAssist } : {}));
 }

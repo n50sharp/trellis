@@ -7,12 +7,12 @@ import { test } from "node:test";
 
 const read = (rel: string): string => fs.readFileSync(new URL(`../../static/${rel}`, import.meta.url), "utf8");
 
-test("R83: the minion page has the Clear finished button beside the task count and the Terminal has a Clear button", () => {
+test("R83 + R198-E: the minion page has no Clear finished or Show older button (the chat does it); the Terminal keeps its Clear button", () => {
   const html = read("minion-operate.html");
-  assert.match(html, /id="tasks-clear"/);
-  assert.match(html, /id="tasks-older"/);
-  assert.match(html, /id="tasks-clear"[^>]*>Clear finished</);
-  assert.ok(html.indexOf('id="tasks-count"') < html.indexOf('id="tasks-clear"'), "button sits next to the count");
+  assert.match(html, /id="tasks-count"/);
+  assert.doesNotMatch(html, /id="tasks-clear"/);
+  assert.doesNotMatch(html, /id="tasks-older"/);
+  assert.doesNotMatch(html, /Clear finished|Show older/);
   assert.match(read("terminal.mjs"), /term-clear/);
 });
 

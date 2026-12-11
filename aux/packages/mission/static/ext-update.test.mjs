@@ -26,8 +26,6 @@ function makeMinionDoc() {
   add("ul", "tasks-list");
   add("p", "tasks-empty");
   add("span", "tasks-count");
-  add("button", "tasks-clear");
-  add("button", "tasks-older");
   add("div", "assist-slot");
   add("div", "browser-dialog-backdrop").hidden = true;
   add("code", "browser-address");
@@ -46,10 +44,7 @@ function makeMinionDoc() {
   add("select", "pane-picker");
   add("iframe", "canvas-frame");
   add("div", "canvas-empty");
-  add("span", "open-app-slot");
-  add("span", "learn-slot-main");
-  add("input", "open-app-name");
-  add("span", "mode-pill");
+  add("span", "mode-chip").hidden = true;
   return doc;
 }
 
@@ -97,8 +92,6 @@ test("D100: minion page shows plain update line and zip link on mismatch, and hi
     doc: doc1,
     pollMs: 0,
     mountAssist: () => ({ close() {} }),
-    mountOpenApp: () => ({ refresh: async () => {} }),
-    mountLearn: () => ({ setPane() {}, destroy() {} }),
     fetch: mockFetch({
       "/mission/api/tasks": () => ({ status: 200, body: { tasks: [] } }),
       "/mission/api/flow": () => ({ status: 200, body: { setup_complete: true, link_state: "joined", login: "ngom" } }),
@@ -128,8 +121,6 @@ test("D100: minion page shows plain update line and zip link on mismatch, and hi
     doc: doc2,
     pollMs: 0,
     mountAssist: () => ({ close() {} }),
-    mountOpenApp: () => ({ refresh: async () => {} }),
-    mountLearn: () => ({ setPane() {}, destroy() {} }),
     fetch: mockFetch({
       "/mission/api/tasks": () => ({ status: 200, body: { tasks: [] } }),
       "/mission/api/flow": () => ({ status: 200, body: { setup_complete: true, link_state: "joined", login: "ngom" } }),

@@ -478,7 +478,7 @@ test("D5 (D3): sleep-pass changes render quoted source words and undo words", as
   handle.destroy();
 });
 
-test("D5: overlord + minion integration renders conflicts, fact history, sleep quotes, stays strictly read-only, and satisfies CSS/JS invariants", async () => {
+test("D5: overlord integration (minion: no Memory since R198-E) renders conflicts, fact history, sleep quotes, stays strictly read-only, and satisfies CSS/JS invariants", async () => {
   const sharedData = {
     items: [
       {
@@ -589,7 +589,7 @@ test("D5: overlord + minion integration renders conflicts, fact history, sleep q
     op.close();
   }
 
-  // 2) Minion via mountMinionOperate
+  // 2) Minion via mountMinionOperate: R198-E took Memory off the minion page (the chat does it), so nothing mounts there
   {
     const doc = new FakeDocument();
     const add = (tag, id) => {
@@ -619,28 +619,16 @@ test("D5: overlord + minion integration renders conflicts, fact history, sleep q
       return json(200, {});
     };
 
+    let mounted = 0;
     const page = mountMinionOperate({
       doc,
       fetch: mFetch,
       pollMs: 0,
-      mountMemory: (d, s, o) => mountMemory(d, s, o),
+      mountMemory: (d, s, o) => (mounted++, mountMemory(d, s, o)),
     });
     await flush();
-
-    memorySlot.querySelector(".memory-toggle").click();
-    await flush();
-    await flush();
-
-    const panel = memorySlot.querySelector(".memory-panel");
-    assert.ok(panel, "minion Memory panel mounted");
-    assert.equal(panel.hidden, false, "minion Memory panel opens");
-    const txt = panel.textContent;
-    assert.match(txt, /tell Kheira: keep 3f2a/);
-    assert.match(txt, /since 9 Dec \(before:/);
-    assert.match(txt, /My daughter's name is Lina/);
-    assert.match(txt, /undo background change sleep:r1:overlord/);
-    assertStrictlyReadOnly(memorySlot, panel, "minion");
-
+    assert.equal(mounted, 0, "minion page never mounts Memory");
+    assert.equal(memorySlot.querySelector(".memory-toggle"), null, "no Memory toggle on the minion page");
     page.close();
   }
 

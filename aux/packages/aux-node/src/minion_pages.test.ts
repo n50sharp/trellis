@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-import { DEFAULT_MINION_PAGES_PORT, loadMinionPagesConfig, startMinionPages, type MinionPagesHandle } from "./minion_pages.ts";
+import { DEFAULT_MINION_PAGES_PORT, MINION_STATIC_NAMES, loadMinionPagesConfig, startMinionPages, type MinionPagesHandle } from "./minion_pages.ts";
 import { BrowserExtService, createBrowserExtHttp } from "../../mission/src/browserext/index.ts";
 import { createChatApprovals } from "../../mission/src/assist/index.ts";
 import { MISSION_STATIC_DIR } from "../../mission/src/index.ts";
@@ -423,10 +423,10 @@ async function operatePage() {
   return r;
 }
 
-test("D41: every file the minion Operation page loads (html, scripts, styles, modules they import) is served by the minion page server", async () => {
+test("D41/R198-E: every file the minion Operation page loads is served, and it no longer loads Watch/Learn, Memory, Open app, card-size or the Terminal", async () => {
   const { get } = await operatePage();
   const dir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../mission/static");
-  const wanted = new Set<string>(["learn.mjs", "learn.css", "memory.mjs", "memory.css"]);
+  const wanted = new Set<string>();
   const html = fs.readFileSync(path.join(dir, "minion-operate.html"), "utf8");
   for (const m of html.matchAll(/(?:src|href)="\.\/([^"#?]+)"/g)) wanted.add(m[1]!);
   const queue = [...wanted].filter((f) => f.endsWith(".mjs"));
@@ -448,26 +448,18 @@ test("D41: every file the minion Operation page loads (html, scripts, styles, mo
     // a module that loads its own stylesheet next to itself: new URL("./x.css", import.meta.url)
     for (const m of src.matchAll(/new URL\(\s*["']\.\/([^"']+\.css)["']\s*,\s*import\.meta\.url/g)) wanted.add(m[1]!);
   }
-  assert.ok(wanted.has("learn.mjs") && wanted.has("memory.mjs") && wanted.has("minion-operate.css"), [...wanted].join(","));
+  assert.ok(wanted.has("minion-operate.css") && wanted.has("stop.mjs") && wanted.has("stop.css") && wanted.has("mode.css"), [...wanted].join(","));
+  for (const gone of ["learn.mjs", "learn.css", "memory.mjs", "memory.css", "card-size.mjs", "open-app.mjs", "minion-terminal.mjs"]) {
+    assert.ok(!wanted.has(gone), `the minion page must not load ${gone}`);
+  }
   const missing: string[] = [];
   for (const f of wanted) {
-    if (f === "version-label.mjs" && !fs.existsSync(path.join(dir, f))) continue;
     const r = await get(`/mission/static/${f}`);
     if (r.status !== 200) missing.push(`${f}: ${r.status}`);
   }
   assert.deepEqual(missing, [], "files the page needs are not served");
-  const js = await get("/mission/static/learn.mjs");
-  assert.equal(js.headers.get("content-type"), "text/javascript; charset=utf-8");
-  assert.equal((await get("/mission/static/learn.css")).headers.get("content-type"), "text/css; charset=utf-8");
-  const memJs = await get("/mission/static/memory.mjs");
-  assert.equal(memJs.status, 200);
-  assert.equal(memJs.headers.get("content-type"), "text/javascript; charset=utf-8");
-  const memCss = await get("/mission/static/memory.css");
-  assert.equal(memCss.status, 200);
-  assert.equal(memCss.headers.get("content-type"), "text/css; charset=utf-8");
   const op = await (await get("/mission/static/operate.html")).text();
-  assert.match(op, /id="learn-slot-main"/, "the minion Operation page has the Watch me slot");
-  assert.match(op, /id="memory-slot-main"/, "the minion Operation page has the Memory slot");
+  for (const id of ["learn-slot-main", "memory-slot-main", "open-app-slot", "card-size-slot-main"]) assert.doesNotMatch(op, new RegExp(`id="${id}"`), `${id} is gone from the served page`);
 });
 
 test("D41: /mission/api/learn/* is the node's learn service on the minion page (Host and Origin checked like every route)", async () => {
@@ -511,7 +503,8 @@ test("D41: a Stop that reaches this node closes every approval request still ope
     approvals,
     restart: async (req, res) => {
       if (new URL(req.url ?? "/", "http://x").pathname !== "/ops/stop") return false;
-      res.writeHead(req.method === "POST" && req.headers["x-fail"] ? 500 : 200, { "Content-Type": "application/json" });
+      if (req.method !== "POST") return false; // GET and DELETE are the page server's own
+      res.writeHead(req.headers["x-fail"] ? 500 : 200, { "Content-Type": "application/json" });
       res.end("{}");
       return true;
     },
@@ -521,9 +514,65 @@ test("D41: a Stop that reaches this node closes every approval request still ope
   await fetch(`${base}/ops/stop`, { method: "POST", headers: { "x-fail": "1" } });
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(approvals.messages()[0]!.approval.state, "pending", "a Stop that failed closes nothing");
+  assert.equal(((await (await fetch(`${base}/ops/stop`)).json()) as { stopped: boolean }).stopped, false, "a failed Stop is not recorded");
   assert.equal((await fetch(`${base}/ops/stop`, { method: "POST" })).status, 200);
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(approvals.messages()[0]!.approval.state, "cancelled");
+  // R198-E: restart's 2xx answer counts: the machine is now stopped
+  const after = (await (await fetch(`${base}/ops/stop`)).json()) as { stopped: boolean; local: boolean; scope: string };
+  assert.equal(after.stopped, true);
+  assert.equal(after.local, true);
+  assert.equal(after.scope, "machine");
+});
+
+test("R198-E: POST /ops/stop stops this machine only: closes the open approval, answers who and when, GET agrees, DELETE resumes", async () => {
+  const approvals = createChatApprovals({ decide: async () => true });
+  approvals.notice({ request_id: "r1", state: "pending", pane_id: "p", step: 1, kind: "click", label: "x", summary: "Click x", wait_ms: 120_000, deadline: Date.now() + 120_000 });
+  const h = await startMinionPages({ stateDir: tmp(), port: 0, join: async () => ({ state: "joined" }), login: () => "sam", approvals });
+  open.push(h);
+  const base = `http://127.0.0.1:${h.port}`;
+  const before = await (await fetch(`${base}/ops/stop`)).json();
+  assert.equal(before.stopped, false);
+  assert.equal(before.local, true);
+  assert.equal(before.scope, "machine");
+
+  const t0 = Date.now();
+  const post = await fetch(`${base}/ops/stop`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kill_inflight: true }) });
+  assert.equal(post.status, 200);
+  const body = await post.json();
+  assert.equal(body.stopped, true);
+  assert.equal(body.local, true);
+  assert.equal(body.scope, "machine");
+  assert.equal(body.by, "sam");
+  assert.equal(body.closed, 1);
+  assert.match(body.at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/);
+  assert.ok(Date.parse(body.at) >= t0 - 1000 && Date.parse(body.at) <= Date.now() + 1000, "at is now");
+  assert.equal(approvals.messages()[0]!.approval.state, "cancelled");
+
+  const got = await (await fetch(`${base}/ops/stop`)).json();
+  assert.equal(got.stopped, true);
+  assert.equal(got.by, "sam");
+  assert.equal(got.at, body.at);
+
+  const del = await fetch(`${base}/ops/stop`, { method: "DELETE" });
+  assert.equal(del.status, 200);
+  assert.deepEqual(await del.json(), { stopped: false, local: true, scope: "machine" });
+  assert.equal((await (await fetch(`${base}/ops/stop`)).json()).stopped, false);
+});
+
+test("R198-E: a Stop from a foreign Origin is 403 and closes nothing, records nothing", async () => {
+  const approvals = createChatApprovals({ decide: async () => true });
+  approvals.notice({ request_id: "r1", state: "pending", pane_id: "p", step: 1, kind: "click", label: "x", summary: "Click x", wait_ms: 120_000, deadline: Date.now() + 120_000 });
+  const h = await startMinionPages({ stateDir: tmp(), port: 0, join: async () => ({ state: "joined" }), login: () => "sam", approvals });
+  open.push(h);
+  const base = `http://127.0.0.1:${h.port}`;
+  const evil = await fetch(`${base}/ops/stop`, { method: "POST", headers: { Origin: "http://evil.example", "Content-Type": "application/json" }, body: JSON.stringify({ kill_inflight: true }) });
+  assert.equal(evil.status, 403);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(approvals.messages()[0]!.approval.state, "pending", "the approval stays open");
+  assert.equal((await (await fetch(`${base}/ops/stop`)).json()).stopped, false);
+  const evilDelete = await fetch(`${base}/ops/stop`, { method: "DELETE", headers: { Origin: "http://evil.example" } });
+  assert.equal(evilDelete.status, 403);
 });
 
 test("R99b: POST /mission/api/minion/open-app with real_browser true calls openTab and returns its pane", async () => {
@@ -728,20 +777,22 @@ test("R198-0: talk-to.mjs and chat-cards.mjs are served as JavaScript", async ()
   }
 });
 
-test("R198-0: every module the minion pages import is served", async () => {
-  const { get } = await up();
-  // Two script tags of minion-operate.html are broken already and stay out of scope: minion-terminal.mjs (no such file)
-  // and context-meter.mjs (the file exists but is not in the whitelist; serving it would change what the page shows).
-  const knownBroken = new Set(["minion-terminal.mjs", "context-meter.mjs"]);
+test("R198-E: every file the minion pages load (scripts, stylesheets, and what those import) is served; nothing is exempt", async () => {
+  const { get } = await operatePage();
   const base = "http://minion/mission/static/";
   const queue: Array<{ path: string; from: string }> = [];
-  for (const page of ["minion-operate.html", "welcome.html", "join.html"]) {
-    const html = fs.readFileSync(path.join(MISSION_STATIC_DIR, page), "utf8");
-    const entries = [...html.matchAll(/<script type="module" src="([^"]+)"/g)].map((m) => m[1]!);
-    assert.ok(entries.length > 0, `${page} has module scripts`);
-    for (const src of entries) {
-      const url = new URL(src, base);
-      if (!knownBroken.has(path.posix.basename(url.pathname))) queue.push({ path: url.pathname, from: page });
+  for (const page of ["operate.html", "welcome.html", "join.html"]) {
+    const res = await get(`/mission/static/${page}`);
+    assert.equal(res.status, 200, `${page} is served (not redirected)`);
+    const html = await res.text();
+    const scripts = [...html.matchAll(/<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1]!);
+    const sheets = [...html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"/g)].map((m) => m[1]!);
+    assert.ok(scripts.length > 0, `${page} has module scripts`);
+    assert.ok(sheets.length > 0, `${page} has stylesheets`);
+    for (const ref of [...scripts, ...sheets]) {
+      const url = new URL(ref, `${base}${page}`);
+      if (url.origin !== "http://minion") continue;
+      queue.push({ path: url.pathname, from: page });
     }
   }
   const seen = new Set<string>();
@@ -756,13 +807,59 @@ test("R198-0: every module the minion pages import is served", async () => {
       notServed.push(`${next.path} (${r.status}, wanted by ${next.from})`);
       continue;
     }
+    if (!next.path.endsWith(".mjs")) continue;
     const code = body.replace(/^\s*(\/\/|\/\*|\*).*$/gm, ""); // an import named in a comment is not an import
-    for (const m of code.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+\.mjs)["']/g)) {
-      queue.push({ path: new URL(m[1]!, new URL(next.path, base)).pathname, from: next.path });
-    }
+    const refs = [
+      // static import / re-export, side-effect import, dynamic import("./x.mjs")
+      ...[...code.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+\.mjs)["']/g)].map((m) => m[1]!),
+      // a module that loads a file next to itself: new URL("./x.css", import.meta.url)
+      ...[...code.matchAll(/new URL\(\s*["'](\.{1,2}\/[^"']+\.(?:css|mjs))["']\s*,\s*import\.meta\.url/g)].map((m) => m[1]!),
+      // a module that loads a stylesheet by plain name, resolved next to itself: ensureCss(doc, "chat.css", ...)
+      ...[...code.matchAll(/ensureCss\(\s*doc\s*,\s*["']([^"']+\.css)["']/g)].map((m) => `./${m[1]}`),
+    ];
+    for (const ref of refs) queue.push({ path: new URL(ref, new URL(next.path, base)).pathname, from: next.path });
   }
   assert.deepEqual(notServed, []);
-  for (const name of ["assist-panel.mjs", "talk-to.mjs", "chat-cards.mjs"]) {
+  for (const name of ["assist-panel.mjs", "talk-to.mjs", "chat-cards.mjs", "stop.mjs", "context-meter.mjs"]) {
     assert.ok(seen.has(`/mission/static/${name}`), `the pages import ${name}`);
   }
+  for (const name of ["stop.css", "mode.css", "minion-operate.css", "chat.css"]) assert.ok(seen.has(`/mission/static/${name}`), `the pages link ${name}`);
+  for (const gone of ["card-size.mjs", "minion-terminal.mjs", "learn.mjs", "memory.mjs", "open-app.mjs"]) {
+    assert.ok(!seen.has(`/mission/static/${gone}`), `no minion page loads ${gone} any more`);
+  }
+});
+
+test("R198-E: MINION_STATIC_NAMES lists what the minion serves; stop and mode files are served with their types, card-size.mjs is not", async () => {
+  for (const name of ["stop.mjs", "stop.css", "mode.mjs", "mode.css", "chat.mjs", "shared-es.mjs", "terminal.mjs", "floating.mjs", "floating.css", "chat.css", "context-meter.mjs", "talk-to.mjs", "chat-cards.mjs"]) {
+    assert.ok(MINION_STATIC_NAMES.includes(name), `${name} is in MINION_STATIC_NAMES`);
+  }
+  assert.ok(!MINION_STATIC_NAMES.includes("card-size.mjs"), "card-size.mjs left the minion page");
+  const { get } = await up();
+  assert.equal((await get("/mission/static/card-size.mjs")).status, 404);
+  const types: Record<string, string> = {
+    "stop.mjs": "text/javascript; charset=utf-8",
+    "stop.css": "text/css; charset=utf-8",
+    "mode.mjs": "text/javascript; charset=utf-8",
+    "mode.css": "text/css; charset=utf-8",
+    "terminal.mjs": "text/javascript; charset=utf-8",
+  };
+  for (const [name, type] of Object.entries(types)) {
+    const r = await get(`/mission/static/${name}`);
+    assert.equal(r.status, 200, name);
+    assert.equal(r.headers.get("content-type"), type, name);
+  }
+});
+
+test("R198-E: the served operate.html has no Terminal panel and no minion-terminal.mjs, and a stopped-machine banner and chip are in it", async () => {
+  const { get } = await operatePage();
+  const op = await (await get("/mission/static/operate.html")).text();
+  assert.doesNotMatch(op, /id="terminal-slot"/);
+  assert.doesNotMatch(op, /id="terminal-panel"/);
+  assert.doesNotMatch(op, /minion-terminal\.mjs/);
+  assert.match(op, /id="minion-stop-slot"/);
+  assert.match(op, /id="stop-banner"/);
+  assert.match(op, /<span id="mode-chip"[^>]*aria-readonly="true"/);
+  // before setup the page still forwards to the current step
+  const fresh = await up();
+  assert.equal((await fresh.get("/mission/static/operate.html")).status, 302);
 });

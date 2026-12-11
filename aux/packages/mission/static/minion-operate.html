@@ -8,24 +8,9 @@
     <link rel="stylesheet" href="./background.css" />
     <link rel="stylesheet" href="./assist-panel.css" />
     <link rel="stylesheet" href="./startup.css" />
+    <link rel="stylesheet" href="./stop.css" />
+    <link rel="stylesheet" href="./mode.css" />
     <link rel="stylesheet" href="./minion-operate.css" />
-    <link rel="stylesheet" href="./learn.css" />
-    <link rel="stylesheet" href="./memory.css" />
-    <!-- D35: Agent Chat maximize. Inline because the minion page server only serves its own whitelisted files (the overlord page has the same rules in its own stylesheet). -->
-    <style>
-      #assist-panel { position: relative; }
-      #assist-panel > .assist-maximize-btn { position: absolute; top: 15px; right: 12px; z-index: 3; }
-      #assist-panel .assist-header { padding-right: 52px; }
-      .operate-shell.assist-maximized > .operate-left { display: none; }
-      .operate-shell.assist-maximized > #assist-panel { grid-column: 1 / -1; grid-row: 1 / -1; }
-      /* D41: Watch me joins the Main Canvas header; the pane picker gives way so the header stays one row. */
-      #canvas-main .canvas-bar h2 { white-space: nowrap; }
-      #canvas-main .canvas-controls #pane-picker { max-width: 170px; min-width: 0; text-overflow: ellipsis; }
-      #canvas-main .canvas-controls .open-app-name { width: 120px; min-width: 0; }
-      /* R73: the mode is chosen on the overlord; this page only shows it (a pill, no buttons). R80: Apprentice approvals arrive as Agent Chat messages with Approve / Deny inside. */
-      .mode-pill { display: inline-flex; align-items: center; gap: 6px; }
-      .mode-pill[hidden] { display: none; }
-    </style>
   </head>
   <body>
     <header class="topbar card">
@@ -35,6 +20,8 @@
       </div>
 
       <div class="topbar-controls">
+        <!-- R198-E: Stop acts on this machine only (minion-operate.mjs draws the button; the overlord stops missions and the fleet) -->
+        <span id="minion-stop-slot" class="minion-stop-slot"></span>
         <span id="owner-login" class="owner-badge" title="Signed in on this machine" hidden></span>
         <div class="menu-wrap">
           <button id="menu-btn" type="button" class="btn btn-small" aria-haspopup="menu" aria-expanded="false" aria-controls="menu">
@@ -43,7 +30,6 @@
           <nav id="menu" class="menu card" role="menu" aria-label="Settings" hidden>
             <p class="menu-group">Settings</p>
             <a role="menuitem" href="./welcome.html">Owner and AI</a>
-            <a role="menuitem" href="./join.html">Join</a>
             <button id="menu-connect-browser-btn" type="button" role="menuitem">Connect my browser...</button>
             <p class="menu-group">Restart</p>
             <button id="menu-restart-aux-btn" type="button" role="menuitem">
@@ -70,9 +56,15 @@
       <div id="flow-slot" class="steps-slot"></div>
       <div class="steps-notes">
         <span class="role-pill">Minion</span>
-        <span id="mode-pill" class="status-pill mode-pill" data-mode="" title="The mode is chosen on the overlord" hidden></span>
+        <!-- R198-E (review fix 1.7): the mode is set on the overlord; this chip only shows it (dashed, read-only, never a button) -->
+        <span id="mode-chip" class="mode-chip minion-mode-chip" data-mode="" aria-readonly="true" hidden></span>
         <span id="link-state" class="status-pill state-none" data-state="none">Not joined</span>
       </div>
+    </div>
+
+    <section id="stop-banner" class="card stop-banner" role="status" aria-live="polite" hidden></section>
+    <div id="stop-confirm-overlay" class="stop-modal-ov" hidden>
+      <div class="card stop-modal" role="dialog" aria-modal="true" aria-labelledby="stop-modal-title"></div>
     </div>
 
     <p id="operate-feedback" class="feedback-line" aria-live="polite"></p>
@@ -81,7 +73,6 @@
 
     <main id="operate-root" class="operate-shell">
       <div class="operate-left">
-        <div id="operate-minimized-strip" class="minimized-strip" role="toolbar" aria-label="Minimized panels" hidden></div>
         <section id="canvas-main" class="card panel canvas-panel" aria-label="Main Canvas">
           <div class="panel-header canvas-bar">
             <h2>Main Canvas</h2>
@@ -89,11 +80,6 @@
               <select id="pane-picker" aria-label="Main Canvas pane">
                 <option value="">No pane</option>
               </select>
-              <span id="learn-slot-main" class="learn-slot" hidden></span>
-              <span id="memory-slot-main" class="memory-slot" hidden></span>
-              <input id="open-app-name" class="open-app-name" type="text" autocomplete="off" placeholder="Name (optional)" aria-label="Name of the app to open" />
-              <span id="open-app-slot" class="open-app-slot"></span>
-              <span id="card-size-slot-main" class="card-size-actions"></span>
             </div>
           </div>
           <!-- R180: said when the tab on screen comes through a browser add-on older than Kheira -->
@@ -102,27 +88,21 @@
           <p id="canvas-agent-note" class="canvas-agent-note" role="status" aria-live="polite" hidden></p>
           <div id="canvas-view-main" class="canvas-view">
             <iframe id="canvas-frame" title="Main Canvas" hidden></iframe>
-            <div id="canvas-empty" class="canvas-empty">No app is open on this machine yet. Use Open app... to open one.</div>
+            <div id="canvas-empty" class="canvas-empty">No app is open on this machine yet. Ask in the chat to open one.</div>
           </div>
         </section>
 
-        <div class="operate-bottom">
-          <section id="terminal-panel" class="card panel terminal-panel" aria-label="Terminal"><div id="terminal-slot" class="terminal-slot"></div></section>
-
-          <section id="tasks-panel" class="card panel tasks-panel" aria-label="Assigned tasks">
-            <div class="panel-header">
-              <h2>Assigned tasks</h2>
-              <div class="panel-header-end">
-                <span id="tasks-count" class="count-pill" title="Tasks assigned to this machine">0</span>
-                <button id="tasks-clear" type="button" class="btn btn-small ghost tasks-clear" title="Hide the tasks that are done or stopped. Running and waiting ones stay. The history is kept." disabled>Clear finished</button>
-                <span id="card-size-slot-tasks" class="card-size-actions"></span>
-              </div>
+        <section id="tasks-panel" class="card panel tasks-panel" aria-label="Assigned tasks">
+          <div class="panel-header">
+            <h2>Assigned tasks</h2>
+            <div class="panel-header-end">
+              <span id="tasks-count" class="count-pill" title="Tasks assigned to this machine">0</span>
             </div>
-            <ul id="tasks-list" class="tasks-list"></ul>
-            <button id="tasks-older" type="button" class="btn btn-small ghost tasks-older" hidden>Show older (0)</button>
-            <p id="tasks-empty" class="tasks-empty">No tasks yet. The overlord will assign work to this machine.</p>
-          </section>
-        </div>
+          </div>
+          <ul id="tasks-list" class="tasks-list"></ul>
+          <p id="tasks-older-note" class="tasks-older-note" hidden></p>
+          <p id="tasks-empty" class="tasks-empty">No tasks yet. The overlord will assign work to this machine.</p>
+        </section>
       </div>
 
       <aside id="assist-panel" class="card panel assist-panel" aria-label="Agent Chat">
@@ -199,7 +179,6 @@
 
     <script type="module" src="./startup.mjs"></script>
     <script type="module" src="./minion-operate.mjs"></script>
-    <script type="module" src="./minion-terminal.mjs"></script>
     <script type="module" src="./version-label.mjs"></script>
     <script type="module" src="./context-meter.mjs"></script>
   </body>

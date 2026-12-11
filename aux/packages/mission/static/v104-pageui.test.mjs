@@ -9,7 +9,6 @@ import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { mountOperate } from "./operate.mjs";
 import { mountMinionOperate } from "./minion-operate.mjs";
 import { mountLearn } from "./learn.mjs";
-import { mountOpenApp } from "./open-app.mjs";
 
 function makeClock(start = 1_000_000) {
   let t = start;
@@ -89,13 +88,9 @@ function makeMinionDoc() {
   add("ul", "tasks-list");
   add("p", "tasks-empty");
   add("span", "tasks-count");
-  add("button", "tasks-clear");
-  add("button", "tasks-older");
   add("select", "pane-picker");
   add("iframe", "canvas-frame");
   add("div", "canvas-empty");
-  add("span", "open-app-slot");
-  add("span", "learn-slot-main");
   add("div", "assist-slot");
   return doc;
 }
@@ -127,50 +122,9 @@ function makeOverlordDoc() {
   return doc;
 }
 
-test("D88: minion page shows Close app for browser_ext tab, detaches it, and says it stays open in Edge", async () => {
+test("D88/R198-E: the minion page has no Close app / Open app control any more, and an attached browser tab stays in the picker", async () => {
   const doc = makeMinionDoc();
-  const calls = [];
-  let panes = [
-    { pane_id: "x-42-abc", source: "browser_ext", opened_by: "owner", title: "God's Eye View", app: "godseye.test", url: "https://godseye.test/" },
-  ];
-  const fetch = makeFakeFetch({
-    "GET /mission/api/minion/tasks": () => ({ body: { tasks: [] } }),
-    "GET /mission/api/flow": () => ({ body: { stage: "ready", mode: "advisor" } }),
-    "GET /mission/api/minion/panes": () => ({ body: { node_id: "n-effibit", panes } }),
-    "GET /mission/api/mode": () => ({ body: { mode: "advisor" } }),
-    "POST /mission/api/minion/close-app": (body) => {
-      calls.push(body);
-      panes = [];
-      return { body: { pane_id: body.pane_id } };
-    },
-  });
-  const page = mountMinionOperate({
-    doc,
-    fetch,
-    pollMs: 0,
-    mountOpenApp,
-    mountLearn: () => ({ refresh: () => {}, destroy: () => {} }),
-    mountAssist: () => ({ close: () => {} }),
-  });
-  await page.ready;
-
-  const closeBtn = doc.getElementById("open-app-slot").querySelector(".open-app-close");
-  assert.ok(closeBtn, "Close app button exists");
-  assert.equal(closeBtn.hidden, false, "Close app is shown for browser_ext tab on minion page");
-
-  closeBtn.click();
-  await new Promise((r) => setTimeout(r, 15));
-
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].pane_id, "x-42-abc");
-  const fb = doc.getElementById("operate-feedback")?.textContent || "";
-  assert.match(fb, /detach/i);
-  assert.match(fb, /Edge/i);
-  page.close();
-});
-
-test("D88: minion page reports error and does not claim detach when close-app returns non-ok", async () => {
-  const doc = makeMinionDoc();
+  const log = [];
   const panes = [
     { pane_id: "x-42-abc", source: "browser_ext", opened_by: "owner", title: "God's Eye View", app: "godseye.test", url: "https://godseye.test/" },
   ];
@@ -178,27 +132,22 @@ test("D88: minion page reports error and does not claim detach when close-app re
     "GET /mission/api/minion/tasks": () => ({ body: { tasks: [] } }),
     "GET /mission/api/flow": () => ({ body: { stage: "ready", mode: "advisor" } }),
     "GET /mission/api/minion/panes": () => ({ body: { node_id: "n-effibit", panes } }),
-    "GET /mission/api/mode": () => ({ body: { mode: "advisor" } }),
-    "POST /mission/api/minion/close-app": () => ({ status: 500, body: { error: { message: "node refused close" } } }),
-  });
+  }, log);
+  let mounted = 0;
   const page = mountMinionOperate({
     doc,
     fetch,
     pollMs: 0,
-    mountOpenApp,
-    mountLearn: () => ({ refresh: () => {}, destroy: () => {} }),
+    mountOpenApp: () => (mounted++, { close() {} }),
+    mountLearn: () => (mounted++, { destroy() {} }),
     mountAssist: () => ({ close: () => {} }),
   });
   await page.ready;
-
-  const closeBtn = doc.getElementById("open-app-slot").querySelector(".open-app-close");
-  closeBtn.click();
-  await new Promise((r) => setTimeout(r, 15));
-
-  const fb = doc.getElementById("operate-feedback")?.textContent || "";
-  assert.match(fb, /Could not detach the tab/i);
-  assert.match(fb, /node refused close/i);
-  assert.doesNotMatch(fb, /Tab detached/i);
+  assert.equal(mounted, 0, "Open app and Watch/Learn are not mounted on the minion page");
+  assert.equal(doc.body.querySelectorAll(".open-app-close").length, 0, "no Close app button");
+  assert.equal(log.some((c) => /close-app|open-app/.test(c.url)), false, "no open-app or close-app request");
+  const opts = doc.getElementById("pane-picker").querySelectorAll("option");
+  assert.deepEqual(opts.map((o) => o.value), ["", "n-effibit\0x-42-abc"], "the attached tab is still in the Main Canvas picker");
   page.close();
 });
 
@@ -263,9 +212,6 @@ test("D86: idle minion page makes < 90 requests over 60 s (< 1.5 req/s)", async 
     "GET /mission/api/flow": () => ({ body: { stage: "ready", mode: "advisor" } }),
     "GET /mission/api/minion/panes": () => ({ body: { node_id: "n-1", panes: [] } }),
     "GET /mission/api/mode": () => ({ body: { mode: "advisor" } }),
-    "GET /mission/api/learn/skills": () => ({ body: { skills: [] } }),
-    "GET /mission/api/learn/api/status*": () => ({ body: { sessions: [] } }),
-    "GET /mission/api/assist/learn-reviews": () => ({ body: { reviews: [] } }),
   }, reqs);
 
   const page = mountMinionOperate({
@@ -274,8 +220,6 @@ test("D86: idle minion page makes < 90 requests over 60 s (< 1.5 req/s)", async 
     now: clock.now,
     setInterval: clock.setInterval,
     clearInterval: clock.clearInterval,
-    mountOpenApp,
-    mountLearn: (d, slot, ctx) => mountLearn(d, slot, { ...ctx, now: clock.now, setInterval: clock.setInterval, clearInterval: clock.clearInterval }),
     mountAssist: () => ({ close: () => {} }),
   });
   await page.ready;
@@ -283,8 +227,8 @@ test("D86: idle minion page makes < 90 requests over 60 s (< 1.5 req/s)", async 
 
   await clock.advance(60_000);
   assert.ok(reqs.length < 90, `expected < 90 requests over 60 s, got ${reqs.length}`);
-  const statusReqs = reqs.filter((r) => r.url.includes("/learn/api/status"));
-  assert.ok(statusReqs.length <= 5, `expected idle learn status <= 5 times in 60 s (every 15 s), got ${statusReqs.length}`);
+  assert.equal(reqs.filter((r) => r.url.includes("/learn/")).length, 0, "the minion page makes no Watch/Learn requests");
+  assert.equal(reqs.filter((r) => r.method === "POST").length, 0, "an idle page posts nothing (no Stop, no clear)");
   page.close();
 });
 

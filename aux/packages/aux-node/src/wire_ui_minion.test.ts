@@ -641,7 +641,7 @@ test("R38: the minion page lists this machine's agent tool calls and Approve res
   }
 });
 
-test("R38 rework: the real minion page serves the Terminal panel, and ?mission= selects a mission task's calls via context_usage", async () => {
+test("R38 rework + R198-E: the real minion page has no Terminal card (terminal.mjs still served), and ?mission= selects a mission task's calls via context_usage", async () => {
   const { wireMinionPages } = await import("./wire_ui_minion.ts");
   const { createContextMeter } = await import("../../mission/src/web/context_meter.ts");
   const meter = createContextMeter();
@@ -663,7 +663,7 @@ test("R38 rework: the real minion page serves the Terminal panel, and ?mission= 
     assert.equal((await fetch(`${root}/static/operate.html`, { redirect: "manual" })).status, 302, "behind setup");
     fs.writeFileSync(path.join(dir, "state", "welcome.json"), JSON.stringify({ name: "Sam", setup_complete: true }));
     const html = await (await fetch(`${root}/static/operate.html`)).text();
-    assert.match(html, /id="terminal-slot"/);
+    assert.doesNotMatch(html, /id="terminal-slot"/, "R198-E: the minion page has no Terminal card");
     assert.equal((await fetch(`${root}/static/terminal.mjs`)).status, 200);
     meter.feed({ agent: "worker", session_id: "uuid-task", type: "context_usage", data: { used: 1, budget: 2, window: 3, model: "x", mission_id: "m-1" } });
     const scoped = (await (await fetch(`${root}/api/terminal/calls?mission=m-1`)).json()) as { calls: Array<{ call_id: string }> };

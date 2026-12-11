@@ -54,11 +54,11 @@ for (const file of FILES) {
   });
 }
 
-test("D21/R192: maximize rules still span all columns on overlord and minion", () => {
+test("D21/R192: the overlord's maximize rule spans all columns; the minion page has no maximize rule left (R198-E)", () => {
   const startBar = stripComments(readFileSync(new URL("./start-bar.css", import.meta.url), "utf8"));
   const minionHtml = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
   assert.equal(lastValue(startBar, ".operate-shell.assist-maximized > #assist-panel", "grid-column"), "1 / -1");
-  assert.match(minionHtml, /\.operate-shell\.assist-maximized\s*>\s*#assist-panel\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s);
+  assert.doesNotMatch(minionHtml, /assist-maximized|assist-maximize/);
 });
 
 const MIME = {
@@ -143,7 +143,7 @@ async function measureInBrowser(pages) {
       for (const [label, width, height, maximize] of [
         ["1440", 1440, 900, false],
         ["2560", 2560, 1440, false],
-        ["2560max", 2560, 1440, true],
+        ...(page === "operate.html" ? [["2560max", 2560, 1440, true]] : []),
         ["390", 390, 844, false],
       ]) {
         await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
@@ -185,13 +185,17 @@ test("D21/R192 browser check: chat width stays 420px at 1440 and 2560, canvas gr
   for (const page of ["operate.html", "minion-operate.html"]) {
     const r1440 = res[page]["1440"];
     const r2560 = res[page]["2560"];
-    const r2560max = res[page]["2560max"];
+    const r2560max = res[page]["2560max"]; // overlord only: the minion page has no maximize
     const r390 = res[page]["390"];
     assert.equal(r1440.chatWidth, 420, `${page} 1440px chat width`);
     assert.equal(r2560.chatWidth, r1440.chatWidth, `${page} 2560px chat width equals 1440px`);
     assert.ok(r2560.leftWidth > r1440.leftWidth, `${page} canvas grows at 2560px (${r2560.leftWidth} > ${r1440.leftWidth})`);
-    assert.equal(r2560max.leftDisplay, "none", `${page} maximized hides .operate-left`);
-    assert.ok(r2560max.chatWidth > 2000, `${page} maximized chat spans full width (${r2560max.chatWidth})`);
+    if (page === "operate.html") {
+      assert.equal(r2560max.leftDisplay, "none", `${page} maximized hides .operate-left`);
+      assert.ok(r2560max.chatWidth > 2000, `${page} maximized chat spans full width (${r2560max.chatWidth})`);
+    } else {
+      assert.equal(r2560max, undefined, `${page} has no maximize step`);
+    }
     assert.equal(r390.shellDisplay, "flex", `${page} 390px uses flex column`);
     assert.ok(r390.chatTop >= r390.leftBottom, `${page} 390px stacks chat (${r390.chatTop}) below canvas (${r390.leftBottom})`);
   }

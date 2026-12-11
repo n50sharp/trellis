@@ -11,13 +11,13 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
 const q = (root, sel) => root.querySelector(sel);
 
-test("operate.mjs getPane passes the pane's `source` (as the minion page does)", () => {
+test("operate.mjs getPane passes the pane's `source`; R198-E: the minion page has no Watch/Learn", () => {
   const op = readFileSync(new URL("./operate.mjs", import.meta.url), "utf8");
   const line = op.split("\n").find((l) => l.includes("return { pane_id: key.split"));
   assert.ok(line, "found operate.mjs getPane return");
   assert.equal(/source: pane.source/.test(line), true, `operate.mjs getPane: ${line.trim()}`);
   const mi = readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8");
-  assert.ok(mi.includes("...(p.source ? { source: p.source } : {})"), "minion page passes source");
+  assert.doesNotMatch(mi, /learn\.mjs|mountLearn/, "R198-E: the minion page mounts no Watch/Learn");
 });
 
 test("Watch/Learn on the owner's attached tab posts /browser/learn/watch/start, never the local routes (even with no source given)", async () => {

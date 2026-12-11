@@ -11,7 +11,7 @@ import { startMinionPages } from "./minion_pages.ts";
 const dirs: string[] = [];
 after(() => dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 
-test("30 finished + 2 running tasks: POST /mission/api/minion/tasks/clear leaves the 2 running; the page serves the new button", async () => {
+test("30 finished + 2 running tasks: POST /mission/api/minion/tasks/clear leaves the 2 running; the page has no Clear finished button (R198-E: the chat clears)", async () => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "minion-r83-"));
   dirs.push(stateDir);
   fs.writeFileSync(path.join(stateDir, "welcome.json"), JSON.stringify({ name: "Ada", provider: "p", model: "m", by: "human:sam", at: "2026-12-01T10:00:00Z", setup_complete: true, completed_at: "2026-12-01T10:00:00Z", role: "minion" }));
@@ -29,7 +29,7 @@ test("30 finished + 2 running tasks: POST /mission/api/minion/tasks/clear leaves
     assert.equal(out.cleared, 30);
     assert.deepEqual((await get("mission/api/minion/tasks")).tasks.map((t: { task_id: string }) => t.task_id).sort(), ["q1", "r1"]);
     const html = await (await fetch(`${base}mission/static/operate.html`)).text();
-    assert.match(html, /id="tasks-clear"/);
+    assert.doesNotMatch(html, /id="tasks-clear"/, "R198-E: no Clear finished button on the minion page; the route stays for the chat");
     assert.equal((await fetch(`${base}mission/static/terminal.mjs`)).status, 200);
     assert.equal((await fetch(`${base}mission/static/live-feed.mjs`)).status === 200, false, "live-feed.mjs is not served on a minion");
   } finally {

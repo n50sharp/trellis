@@ -25,17 +25,16 @@ function ruleBodies(css, selector) {
 }
 const decl = (body, prop) => body.match(new RegExp(`(?:^|[;\\s])${prop}\\s*:\\s*([^;]+)`))?.[1]?.trim();
 
-test("D68 CSS: both operate.css and minion-operate.css lift and unclip .canvas-panel when .learn-panel is open", () => {
-  for (const name of ["operate.css", "minion-operate.css"]) {
-    const css = readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
-    const body = ruleBodies(css, ".canvas-panel:has(.learn-panel:not([hidden]))");
-    assert.ok(body, `${name} lifts .canvas-panel:has(.learn-panel:not([hidden]))`);
-    assert.ok(Number(decl(body, "z-index")) > 1, `${name} lifted z-index > 1`);
-    assert.equal(decl(body, "overflow"), "visible", `${name} sets overflow: visible when Watch/Learn is open`);
-  }
+test("D68 CSS: operate.css lifts and unclips .canvas-panel when .learn-panel is open; the minion page has no Watch/Learn rule left", () => {
+  const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
+  const body = ruleBodies(css, ".canvas-panel:has(.learn-panel:not([hidden]))");
+  assert.ok(body, "operate.css lifts .canvas-panel:has(.learn-panel:not([hidden]))");
+  assert.ok(Number(decl(body, "z-index")) > 1, "operate.css lifted z-index > 1");
+  assert.equal(decl(body, "overflow"), "visible", "operate.css sets overflow: visible when Watch/Learn is open");
   const learnCss = readFileSync(new URL("./learn.css", import.meta.url), "utf8");
   const panelBody = ruleBodies(learnCss, ".learn-panel");
   assert.match(decl(panelBody, "overflow") || decl(panelBody, "overflow-y") || "", /auto|scroll/, "learn.css sets overflow auto/scroll on .learn-panel");
+  assert.doesNotMatch(readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8"), /learn-panel/, "no Watch/Learn rule on the minion page");
 });
 
 test("D68 JS: 25 skills -> learn panel scrollHeight > clientHeight and bottom fits inside 1440x900 and 1280x720 windows", async () => {
@@ -79,95 +78,35 @@ test("D68 JS: 25 skills -> learn panel scrollHeight > clientHeight and bottom fi
   }
 });
 
-function makeMinionDom() {
+test("D69 minion page: Open app and Watch/Learn are gone, so there is no last-clicked-wins to keep", async () => {
   const doc = new FakeDocument();
-  const byId = {};
-  const add = (tag, id, cls) => {
-    const e = doc.createElement(tag);
-    e.id = id;
-    if (cls) e.className = cls;
-    doc.body.append(e);
-    byId[id] = e;
-    return e;
+  const add = (tag, id) => {
+    const el = doc.createElement(tag);
+    el.id = id;
+    doc.body.appendChild(el);
+    return el;
   };
-  add("span", "link-state");
-  add("span", "owner-login");
-  add("span", "mode-pill");
-  add("button", "menu-btn");
-  add("nav", "menu");
-  add("button", "reset-btn");
-  add("p", "operate-feedback");
-  add("select", "pane-picker");
-  add("span", "learn-slot-main", "learn-slot");
-  add("input", "open-app-name");
-  add("span", "open-app-slot", "open-app-slot");
-  add("iframe", "canvas-frame");
-  add("div", "canvas-empty");
   add("ul", "tasks-list");
-  add("button", "tasks-clear");
-  add("button", "tasks-older");
   add("p", "tasks-empty");
   add("span", "tasks-count");
   add("div", "assist-slot");
-  add("span", "app-version");
-  return { doc, byId };
-}
-
-test("D69 minion page: last clicked of Open app and Watch/Learn wins, and running recording keeps running", async () => {
-  const { doc, byId } = makeMinionDom();
-  const panes = [{ pane_id: "p-1", title: "Demo App", url: "http://127.0.0.1:3000", source: "owner_open_app" }];
-  const fetch = async (url, init = {}) => {
-    const method = init.method || "GET";
-    if (url === "/mission/api/flow") return json(200, { join: { state: "joined" }, login: "cheng" });
-    if (url === "/mission/api/minion/panes") return json(200, { node_id: "n-1", panes });
-    if (url === "/mission/api/minion/mode") return json(200, { mode: "advisor" });
-    if (url === "/mission/api/learn/skills") return json(200, { skills: [], ops: [] });
-    if (url.endsWith("/learn/start") && method === "POST") return json(200, { session: { id: "lr-1", name: "Demo", steps: 0, secrets: 0 } });
-    if (url.endsWith("/learn/api/start") && method === "POST") return json(200, { session: { id: "la-1", pane_id: "p-1" } });
-    return json(200, {});
-  };
-
+  add("select", "pane-picker");
+  add("iframe", "canvas-frame");
+  add("div", "canvas-empty");
+  let called = 0;
   const page = mountMinionOperate({
     doc,
-    fetch,
     pollMs: 0,
-    mountOpenApp: (d, s, o) => mountOpenApp(d, s, o),
-    mountLearn: (d, s, o) => mountLearn(d, s, { ...o, pollMs: 0 }),
+    fetch: async () => json(404, {}),
+    mountAssist: () => ({ close() {} }),
+    mountOpenApp: () => (called++, { close() {} }),
+    mountLearn: () => (called++, { destroy() {} }),
   });
   await page.ready;
-  await flush();
-
-  const learnBtn = byId["learn-slot-main"].querySelector(".learn-toggle");
-  const learnPanel = byId["learn-slot-main"].querySelector(".learn-panel");
-  const openBtn = byId["open-app-slot"].querySelector(".open-app-btn");
-  const openForm = byId["open-app-slot"].querySelector(".open-app-form");
-
-  // 1. Click Watch/Learn (starts recording & opens panel) -> Open app still closed
-  learnBtn.click();
-  await flush();
-  await flush();
-  assert.equal(learnPanel.hidden, false, "Watch/Learn panel is open");
-  assert.equal(openForm.hidden, true, "Open app form is closed");
-  assert.equal(learnBtn.classList.contains("learn-live"), true, "Watch/Learn recording is running");
-
-  // 2. Click Open app while Watch/Learn is open -> Watch/Learn panel closes, Open app opens, recording keeps running!
-  openBtn.click();
-  await flush();
-  assert.equal(learnPanel.hidden, true, "Watch/Learn panel closed when Open app clicked");
-  assert.equal(openForm.hidden, false, "Open app form opened");
-  assert.equal(learnBtn.classList.contains("learn-live"), true, "running Watch/Learn recording keeps running");
-
-  // 3. Click Watch/Learn while Open app is open -> Open app closes, Watch/Learn opens
-  learnBtn.click();
-  await flush();
-  assert.equal(openForm.hidden, true, "Open app form closed when Watch/Learn clicked");
-  assert.equal(learnPanel.hidden, false, "Watch/Learn panel opened");
-
-  // 4. Click Watch/Learn's own button again -> closes Watch/Learn
-  learnBtn.click();
-  await flush();
-  assert.equal(learnPanel.hidden, true, "clicking own button closes Watch/Learn");
-  assert.equal(openForm.hidden, true, "Open app remains closed");
+  assert.equal(called, 0, "the minion page never mounts Open app or Watch/Learn");
+  assert.equal(doc.body.querySelectorAll(".open-app-btn").length + doc.body.querySelectorAll(".learn-toggle").length, 0);
+  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /learn-slot-main|open-app-slot|open-app-name|learn\.css/);
   page.close();
 });
 

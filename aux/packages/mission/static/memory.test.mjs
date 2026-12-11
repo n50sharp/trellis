@@ -239,8 +239,8 @@ test("C10: header hides unknown stats and search box queries the API", async () 
   handle.destroy();
 });
 
-test("C10: operate.html, operate.mjs, minion-operate.html, and minion-operate.mjs wire Memory beside Learned skills", async () => {
-  for (const file of ["./operate.html", "./minion-operate.html"]) {
+test("C10: operate.html and operate.mjs wire Memory beside Learned skills; R198-E: the minion page has no Memory (the chat does it)", async () => {
+  for (const file of ["./operate.html"]) {
     const html = readFileSync(new URL(file, import.meta.url), "utf8");
     assert.ok(html.includes('id="memory-slot-main"'), `${file} has #memory-slot-main`);
     assert.ok(html.includes('href="./memory.css"'), `${file} links memory.css`);
@@ -251,8 +251,11 @@ test("C10: operate.html, operate.mjs, minion-operate.html, and minion-operate.mj
   }
   const operateJs = readFileSync(new URL("./operate.mjs", import.meta.url), "utf8");
   assert.match(operateJs, /import \{ mountMemory \} from "\.\/memory\.mjs"/);
+  const minionHtml = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
+  assert.ok(!minionHtml.includes('id="memory-slot-main"'), "minion-operate.html has no #memory-slot-main");
+  assert.ok(!minionHtml.includes('href="./memory.css"'), "minion-operate.html does not link memory.css");
   const minionJs = readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8");
-  assert.match(minionJs, /import\("\.\/memory\.mjs"\)/);
+  assert.doesNotMatch(minionJs, /memory\.mjs/);
 
   // Minion mount check with stub API
   const doc = new FakeDocument();
@@ -285,21 +288,15 @@ test("C10: operate.html, operate.mjs, minion-operate.html, and minion-operate.mj
     return json(200, {});
   };
 
+  let mounted = 0;
   const page = mountMinionOperate({
     doc,
     fetch: mFetch,
     pollMs: 0,
-    mountMemory: (d, s, o) => mountMemory(d, s, o),
+    mountMemory: (d, s, o) => (mounted++, mountMemory(d, s, o)),
   });
   await flush();
-  memorySlot.querySelector(".memory-toggle").click();
-  await flush();
-  await flush();
-
-  const panel = memorySlot.querySelector(".memory-panel");
-  assert.equal(panel.hidden, false, "minion Memory panel opens");
-  assert.match(panel.textContent, /What I remember/);
-  assert.match(panel.textContent, /item:3f2a/);
-  assert.equal(collectButtons(panel).length, 0, "minion Memory panel has no action buttons");
+  assert.equal(mounted, 0, "R198-E: the minion page never mounts Memory");
+  assert.equal(memorySlot.querySelector(".memory-toggle"), null, "no Memory toggle on the minion page");
   page.close();
 });

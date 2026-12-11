@@ -255,8 +255,8 @@ body {
   color: var(--danger-text);
 }
 
-/* R66 + D21/R192: two grid areas only. LEFT column 1 (.operate-left, a nested grid: Main Canvas on top; Terminal +
-   Assigned tasks below) takes minmax(0, 1fr) so extra window width goes to the canvas; RIGHT column 2 = #assist-panel,
+/* R66 + D21/R192: two grid areas only. LEFT column 1 (.operate-left, a nested grid: Main Canvas on top; Assigned tasks
+   below, R198-E: no Terminal card any more) takes minmax(0, 1fr) so extra window width goes to the canvas; RIGHT column 2 = #assist-panel,
    rows 1 / -1, fixed at var(--chat-w, 420px) down to the 24px page padding. Nothing else ever enters the right column.
    minmax(0, 1fr) rows keep a tall bottom panel from opening a third row under the rail. */
 .operate-shell {
@@ -277,8 +277,9 @@ body {
   --row-main: 1;
   --row-bottom: 2;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
+  /* R198-E: the canvas gets the larger share; the task list scrolls inside its card */
+  grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
   gap: 24px;
   min-height: 0;
   min-width: 0;
@@ -299,8 +300,9 @@ body {
   grid-row: var(--row-bottom);
 }
 
-.operate-bottom > #tasks-panel {
-  grid-column: 2 / 3;
+.operate-bottom > #tasks-panel,
+.operate-left > #tasks-panel {
+  grid-column: 1 / -1;
   grid-row: var(--row-bottom);
 }
 
@@ -750,11 +752,10 @@ body {
   overflow-y: auto;
 }
 
-/* D58 (v0.11.4) + D68 (v1.0.1): while the Open app or Watch/Learn box is open, lift its panel above the sibling panels
+/* D58 (v0.11.4): while the Open app box is open, lift its panel above the sibling panels
    (each .canvas-panel is its own z-index:1 stacking context) and stop it clipping the box. Stays below the header/Menu (30),
    drawer (40) and dialogs (50/60). */
-.canvas-panel:has(.open-app-form:not([hidden])),
-.canvas-panel:has(.learn-panel:not([hidden])) {
+.canvas-panel:has(.open-app-form:not([hidden])) {
   z-index: 25;
   overflow: visible;
 }
@@ -1004,11 +1005,6 @@ body {
   display: none;
 }
 
-/* R94: keep primary button ink contrast when Watch/Learn is active alongside .learn-live */
-.btn.btn-primary.learn-toggle.learn-live {
-  color: var(--accent-ink);
-}
-
 /* R180: plain notice inside a canvas when the tab on screen comes through a browser add-on older than Kheira */
 .canvas-ext-note {
   margin: 0 0 8px;
@@ -1034,3 +1030,49 @@ body {
 .canvas-agent-note[hidden] {
   display: none;
 }
+
+/* R198-E (review fix 1.7): the mode chip is information, not a control: dashed outline, no fill, default cursor, so it never
+   looks pressable. The overlord's mode segment is where the mode is set. Colours come from mode.css (.mode-chip-<mode>). */
+.minion-mode-chip {
+  gap: 6px;
+  border-style: dashed;
+  background: transparent;
+  cursor: default;
+  user-select: none;
+}
+
+.minion-mode-chip[hidden] {
+  display: none;
+}
+
+.minion-mode-chip .mode-chip-scope {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.minion-mode-chip .mode-chip-value {
+  font-weight: 700;
+}
+
+/* R198-E: Stop for this machine sits first in the header controls (stop.css draws the button) */
+.minion-stop-slot {
+  display: inline-flex;
+  align-items: center;
+}
+
+.minion-stop-slot:empty {
+  display: none;
+}
+
+/* the stopped banner spans the page under the steps bar, inside the same 24px side padding as the grid */
+#stop-banner {
+  width: auto; /* stop.css sets 100%; with the side margins that would push Resume off the right edge */
+  margin: 12px 24px 0;
+}
+
+.tasks-older-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
