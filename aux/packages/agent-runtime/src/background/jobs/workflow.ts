@@ -1,36 +1,41 @@
-// v1.1.2 M11 workflow skills (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3 and 6; CHANGELOG R185 plan M11).
-// The daily `workflow` job (memory/src/projection.ts DAILY_KINDS, handed out after `sleep`) turns two ok runs with the same
-// steps into ONE draft text skill:
-// 1. input: bg.next hands the job job.input.runs (aux-node background.ts, from memory projection.ts workflowCandidates): the
-//    step fingerprints (tool names + normalised key args, projection.ts workflowStep) whose SECOND ok run came since the
-//    workflow job before. No input -> nothing to do, no model call.
-// 2. read: both runs by turn id (jobs.ts readTurn, history.turn through aux-node, each from its own agent). A run that reads
-//    back not ok, the background agent's own run, or a secret turn (K2) is never sent to a model.
-// 3. ask: ONE curation-lane call (save_check.ts laneAsk) with both runs: the owner's request, the tool steps with their
-//    arguments (masked, aux-sdk redact), the final answer. The answer is JSON: a skill name, a one-line description, when to
-//    use it and the steps in plain words, or {"skill": null}; anything else changes nothing (a warning).
-// 4. check, then write: the draft SKILL.md (Agent Skills format: name + description front matter, Kheira keys under
-//    metadata) goes through the T1 gate (skills/src/gate.ts runT1Gate: name, front matter, size, forbidden patterns,
-//    injection scan). Only a pass writes it, with skill_manage create inside withWriteOrigin('workflow') (created_by
-//    workflow, skills/src/provenance.ts), and its usage record starts in the state `candidate` (skills/src/usage.ts). Kept or
-//    retired after use is m11b; sharing is m12.
+// v1.1.2 M11 workflow skills (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3, 4 and 6; CHANGELOG R185 plan M11).
+// The daily `workflow` job (memory/src/projection.ts DAILY_KINDS, handed out after `sleep`):
+// - Reviews existing `candidate` workflow skills: `skill.health` counts `skill_run` events (`decideWorkflowCandidate` in
+//   skills/src/health_review.ts). 2 ok runs -> kept (`keepCandidate`, removes `candidate: true` from SKILL.md so `(new)`
+//   drops from the skill index); 2 failed runs first -> retired via `skill.in_use` + `memory.owner_change` (`skill:<name> retire`)
+//   only when idle, and listed in Changes made in the background. A kept (`active`) skill is never retired by this rule.
+// - Turns two ok runs with the same steps (job.input.runs) into ONE draft text skill:
+//   1. input: bg.next hands the job job.input.runs (aux-node background.ts, from memory projection.ts workflowCandidates): the
+//      step fingerprints (tool names + normalised key args, projection.ts workflowStep) whose SECOND ok run came since the
+//      workflow job before. No input -> nothing to do, no model call.
+//   2. read: both runs by turn id (jobs.ts readTurn, history.turn through aux-node, each from its own agent). A run that reads
+//      back not ok, the background agent's own run, or a secret turn (K2) is never sent to a model.
+//   3. ask: ONE curation-lane call (save_check.ts laneAsk) with both runs: the owner's request, the tool steps with their
+//      arguments (masked, aux-sdk redact), the final answer. The answer is JSON: a skill name, a one-line description, when to
+//      use it and the steps in plain words, or {"skill": null}; anything else changes nothing (a warning).
+//   4. check, then write: the draft SKILL.md (Agent Skills format: name + description front matter, Kheira keys under
+//      metadata) goes through the T1 gate (skills/src/gate.ts runT1Gate: name, front matter, size, forbidden patterns,
+//      injection scan). Only a pass writes it, with skill_manage create inside withWriteOrigin('workflow') (created_by
+//      workflow, skills/src/provenance.ts), and its usage record starts in the state `candidate` (skills/src/usage.ts).
 // bg.stop stops at once: nothing is read or asked after the stop, and an answer that arrives after it is dropped unwritten.
 // A second try of the job makes no second call for a fingerprint whose skill is already there (metadata workflow_fingerprint).
 // Sources:
 // - Kheira background/jobs/lessons.ts (the one-call job shape: Stopped, laneAsk, the strict JSON parse with a fence strip,
-//   onCount for tests), jobs.ts readTurn / outcomeOf / digestFromEvents, skills/src/gate.ts runT1Gate (the T1 gate of the
-//   adopt and change paths), skills/src/provenance.ts withWriteOrigin (Hermes tools/skill_provenance.py, MIT).
+//   onCount for tests), jobs.ts readTurn / outcomeOf / digestFromEvents / OWNER_CHANGE_METHOD, skills/src/gate.ts runT1Gate,
+//   skills/src/provenance.ts withWriteOrigin (Hermes tools/skill_provenance.py, MIT), skills/src/health_review.ts.
 // - Agent Skills format (C3: name + description, Kheira keys under `metadata`), as aux-sdk skill_meta.ts reads it.
 // - Hermes Agent v1.0 (MIT) agent/tool_guardrails.py ToolCallSignature (name + canonical args) -> the step fingerprint, in
 //   memory/src/projection.ts workflowStep (one copy; this file only reads it from the job input).
 // R189: helpers have no token or money cap. Watch out: core's gate.run is an aux-only call (core api.go PermAux), so the
 // background agent runs the T1 checks with a local gate port (lint defaults: SKILL_NAME_RE, 64 KB, scan); see localGatePort.
+import fsp from "node:fs/promises";
 import path from "node:path";
 import type { LedgerEvent } from "@trellis/aux-sdk";
-import { runT1Gate, setState, SKILL_NAME_RE, usageFile, usageSettled, type CoreGatePort, type GateResult } from "@trellis/skills";
+import { isCandidateSkill, keepCandidate, runT1Gate, setState, SKILL_FILE, SKILL_NAME_RE, usageFile, usageSettled, type CoreGatePort, type GateResult, type Skill } from "@trellis/skills";
 import { redactSensitiveText } from "../../../../aux-sdk/src/redact.ts";
+import { decideWorkflowCandidate } from "../../../../skills/src/health_review.ts";
 import { withWriteOrigin } from "../../../../skills/src/provenance.ts";
-import { digestFromEvents, outcomeOf, readTurn, type JobCtx, type JobEnv, type JobResult, type JobRunner } from "../jobs.ts";
+import { digestFromEvents, outcomeOf, OWNER_CHANGE_METHOD, readTurn, type JobCtx, type JobEnv, type JobResult, type JobRunner, type OwnerChangeAnswer } from "../jobs.ts";
 import { laneAsk, type SaveCheckAsk } from "../save_check.ts";
 
 export const WORKFLOW_JOB = "workflow";
@@ -69,6 +74,9 @@ export interface WorkflowCount {
   made: number;
   gate_failed: number;
   skipped: number;
+  kept: number;
+  retired: number;
+  waiting: number;
   stopped: boolean;
 }
 
@@ -176,6 +184,7 @@ export function workflowSkillText(d: WorkflowDraft, fingerprint: string): string
     "metadata:",
     `  created_by: ${WORKFLOW_CREATED_BY}`,
     `  workflow_fingerprint: "${fingerprint}"`,
+    "  candidate: true",
     "---",
     `# ${title}`,
     "",
@@ -227,10 +236,28 @@ function runsOf(ctx: JobCtx): WorkflowRun[] {
   return runs.filter((r): r is WorkflowRun => !!r && typeof r === "object" && typeof (r as WorkflowRun).fingerprint === "string" && ref((r as WorkflowRun).first) && ref((r as WorkflowRun).second));
 }
 
-/** The daily workflow job: one draft skill per candidate fingerprint, written only after the T1 gate passes. */
+/** Removes `candidate: true` from SKILL.md on promotion so SkillStore cache, mirrors and skillIndex drop `(new)`. */
+async function clearCandidateFlag(skills: JobEnv["skills"], s: Skill): Promise<void> {
+  try {
+    const rawMd = await fsp.readFile(path.join(s.path, SKILL_FILE), "utf8");
+    const m = /\r?\n[ \t]+candidate:[ \t]*true(?=[ \t]*\r?\n)/.exec(rawMd);
+    if (!m) return;
+    const lineStart = rawMd.lastIndexOf("\n", Math.max(0, m.index - 1)) + 1;
+    await skills.manage({
+      action: "patch",
+      name: s.name,
+      old_string: rawMd.slice(lineStart, m.index + m[0].length),
+      new_string: rawMd.slice(lineStart, m.index),
+    });
+  } catch {
+    // best effort: the usage sidecar already marks the skill active
+  }
+}
+
+/** The daily workflow job: reviews existing candidates (2 ok -> keep, 2 fails -> retire when idle), then drafts new candidates. */
 export async function runWorkflow(env: JobEnv, ctx: JobCtx, o: WorkflowJobOptions = {}): Promise<JobResult> {
   const runs = runsOf(ctx);
-  const count: WorkflowCount = { candidates: runs.length, model_calls: 0, made: 0, gate_failed: 0, skipped: 0, stopped: false };
+  const count: WorkflowCount = { candidates: runs.length, model_calls: 0, made: 0, gate_failed: 0, skipped: 0, kept: 0, retired: 0, waiting: 0, stopped: false };
   const done = (r: JobResult): JobResult => (o.onCount?.(count, ctx.job), r);
   if (ctx.signal.aborted) {
     count.stopped = true;
@@ -239,6 +266,7 @@ export async function runWorkflow(env: JobEnv, ctx: JobCtx, o: WorkflowJobOption
   const now = (env.now ?? (() => new Date()))();
   const changes: string[] = [];
   const warnings: string[] = [];
+  let waiting = 0;
   let model: SaveCheckAsk | undefined;
   const ask: SaveCheckAsk = (req) => {
     if (ctx.signal.aborted) throw new Stopped("stopped");
@@ -263,6 +291,66 @@ export async function runWorkflow(env: JobEnv, ctx: JobCtx, o: WorkflowJobOption
 
   let failure: string | undefined;
   try {
+    // M11 decision 4: evaluate existing candidate skills before drafting new ones
+    const listed = await env.skills.list();
+    const usage = await env.skills.usage();
+    for (const s of listed) {
+      stopCheck();
+      const u = usage[s.name];
+      const isCand = u !== undefined ? u.state === "candidate" : isCandidateSkill(s);
+      if (!isCand) continue;
+      const healthRes = await env.bus
+        .request<{ health?: { state?: string; good_runs?: number; bad_runs?: number } }>("skill.health", { action: "status", skill: s.name })
+        .catch(() => undefined);
+      ctx.touch();
+      stopCheck();
+      const decision = decideWorkflowCandidate({
+        state: "candidate",
+        good_runs: Number(healthRes?.health?.good_runs ?? 0),
+        bad_runs: Number(healthRes?.health?.bad_runs ?? 0),
+        ...(typeof healthRes?.health?.state === "string" ? { health_state: healthRes.health.state } : {}),
+      });
+      if (decision.action === "keep") {
+        await keepCandidate(usageFile(env.skills.rootOf(s)), s.name, now);
+        await clearCandidateFlag(env.skills, s);
+        count.kept++;
+        changes.push(clip(`kept workflow skill ${s.name} after ${decision.ok} ok runs`, 200));
+      } else if (decision.action === "retire") {
+        const inUse = await env.bus.request<{ in_use?: boolean }>("skill.in_use", { skill: s.name }).catch(() => ({ in_use: true }));
+        ctx.touch();
+        stopCheck();
+        if (inUse?.in_use !== false) {
+          waiting++;
+          count.waiting++;
+          continue;
+        }
+        let r: OwnerChangeAnswer | undefined;
+        try {
+          r = await env.bus.request<OwnerChangeAnswer>(OWNER_CHANGE_METHOD, { ref: `skill:${s.name} retire`, job_id: ctx.job.job_id });
+          ctx.touch();
+        } catch (err) {
+          stopCheck();
+          warnings.push(`workflow ${s.name}: could not retire (${err instanceof Error ? err.message : String(err)})`);
+          continue;
+        }
+        stopCheck();
+        if (r?.status === "applied") {
+          await setState(usageFile(env.skills.rootOf(s)), s.name, "archived", now);
+          count.retired++;
+          changes.push(clip(r.line ?? `retired workflow skill ${s.name} after ${decision.failed} failed runs`, 200));
+        } else if (r?.status === "waiting") {
+          waiting++;
+          count.waiting++;
+        } else if (r?.status === "skipped") {
+          await setState(usageFile(env.skills.rootOf(s)), s.name, "archived", now);
+        } else if (r?.status === "needs_attention") {
+          changes.push(clip(r.line ?? `workflow skill ${s.name} needs attention`, 200));
+        } else {
+          warnings.push(`workflow ${s.name}: could not retire (${r?.status ?? "no owner_change answer"})`);
+        }
+      }
+    }
+
     for (const c of runs) {
       stopCheck();
       // a second try of the job: the skill of this fingerprint is there already (no second call)
@@ -326,6 +414,7 @@ export async function runWorkflow(env: JobEnv, ctx: JobCtx, o: WorkflowJobOption
   const note = warnings.length ? warnings.join("; ").slice(0, 300) : undefined;
   if (failure) return done({ status: "failed", changes, error: failure.slice(0, 300) });
   if (count.stopped) return done({ status: "failed", changes, error: "stopped" });
+  if (waiting > 0) return done({ status: "failed", changes, error: `${waiting} skill(s) in use: tried again later` });
   return done({ status: "done", changes, ...(note ? { error: note } : {}) });
 }
 

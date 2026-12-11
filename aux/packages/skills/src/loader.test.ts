@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { SKILLS_GUIDANCE, loadSkills, offeredToAgents, parseSkillText, skillIndex, skillsListRows } from "./loader.ts";
+import { SKILLS_GUIDANCE, isCandidateSkill, loadSkills, offeredToAgents, parseSkillText, skillIndex, skillsListRows } from "./loader.ts";
+import { keepCandidate, recordCreated, usageFile } from "./usage.ts";
 import { splitFrontmatter } from "./yaml.ts";
 import { FIXTURES, TESTDATA, homeWithFixtures, rmrf, snapshotTree, tempHome } from "./testutil.ts";
 
@@ -209,6 +210,70 @@ test("metadata wins over the same top-level key; pinned and version read from me
     const [s] = (await loadSkills(path.join(home, "skills"))).skills;
     assert.equal(s!.version, "2.0.0");
     assert.equal(s!.pinned, true);
+  } finally {
+    rmrf(home);
+  }
+});
+
+test("M11b: candidate workflow skills stay offered, show (new) in skillIndex (byte-stable), and drop (new) once kept", async () => {
+  const home = tempHome();
+  try {
+    const dir = path.join(home, "skills");
+    fs.mkdirSync(path.join(dir, "march-report"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "march-report", "SKILL.md"),
+      "---\nname: march-report\ndescription: Convert and send the March report.\n---\nsteps\n",
+    );
+    fs.mkdirSync(path.join(dir, "plain-skill"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "plain-skill", "SKILL.md"),
+      "---\nname: plain-skill\ndescription: Regular active skill.\n---\nsteps\n",
+    );
+    const t0 = new Date("2026-12-11T04:00:00Z");
+    await recordCreated(usageFile(dir), "march-report", "workflow", t0);
+
+    // 1. Candidate via .usage.json state: "candidate"
+    const loaded1 = (await loadSkills(dir)).skills;
+    const cand = loaded1.find((s) => s.name === "march-report")!;
+    const plain = loaded1.find((s) => s.name === "plain-skill")!;
+    assert.equal(isCandidateSkill(cand), true);
+    assert.equal(isCandidateSkill(plain), false);
+    assert.equal(offeredToAgents(cand), true);
+
+    const idx1 = skillIndex(loaded1);
+    const idx2 = skillIndex((await loadSkills(dir)).skills);
+    assert.equal(idx1, idx2, "skillIndex is byte-stable");
+    assert.equal(skillIndex([plain, cand]), idx1, "skillIndex is byte-stable regardless of input order");
+    assert.match(idx1, /- march-report \(new\): Convert and send the March report\./);
+    assert.match(idx1, /- plain-skill: Regular active skill\./);
+
+    // 2. Candidate via frontmatter.metadata.candidate === true or { candidate: true }
+    const fmParsed = parseSkillText("---\nname: fm-cand\ndescription: Frontmatter candidate.\nmetadata:\n  candidate: true\n---\nbody\n");
+    assert.equal(isCandidateSkill({ frontmatter: fmParsed.frontmatter }), true);
+    assert.equal(offeredToAgents({ frontmatter: fmParsed.frontmatter }), true);
+    assert.match(
+      skillIndex([{ name: "fm-cand", description: "Frontmatter candidate.", frontmatter: fmParsed.frontmatter }]),
+      /- fm-cand \(new\): Frontmatter candidate\./,
+    );
+
+    assert.equal(isCandidateSkill({ candidate: true }), true);
+    assert.equal(isCandidateSkill({ candidate: false }), false);
+    assert.equal(isCandidateSkill({}), false);
+    assert.equal(offeredToAgents({ candidate: true }), true);
+    assert.match(
+      skillIndex([{ name: "inline-cand", description: "Inline candidate.", candidate: true }]),
+      /- inline-cand \(new\): Inline candidate\./,
+    );
+
+    // 3. Once kept via keepCandidate, loadSkills no longer marks it candidate and skillIndex drops (new)
+    const t1 = new Date("2026-12-11T05:00:00Z");
+    assert.equal(await keepCandidate(usageFile(dir), "march-report", t1), true);
+    const loadedAfter = (await loadSkills(dir)).skills;
+    const kept = loadedAfter.find((s) => s.name === "march-report")!;
+    assert.equal(isCandidateSkill(kept), false);
+    const idxAfter = skillIndex(loadedAfter);
+    assert.doesNotMatch(idxAfter, /\(new\)/);
+    assert.match(idxAfter, /- march-report: Convert and send the March report\./);
   } finally {
     rmrf(home);
   }

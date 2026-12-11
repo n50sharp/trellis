@@ -334,3 +334,81 @@ export function planFailureNoteCleanup(groups: ReadonlyMap<string, readonly Memo
   }
   return ops;
 }
+
+// ---------- workflow candidate lifecycle (v1.1.2 M11, 06-v1.1.2-design.md decision 4) ----------
+
+/** A candidate workflow skill is kept after this many ok runs (`worked`). */
+export const WORKFLOW_KEEP_RUNS = 2;
+/** A candidate workflow skill is retired after this many failed runs (`failed` / `needs_agent`) before it is kept. */
+export const WORKFLOW_RETIRE_FAILS = 2;
+
+export interface WorkflowRunFact {
+  result: string;
+  seq?: number;
+  at?: string;
+}
+
+export interface WorkflowCandidateFacts {
+  /** Current usage state ("candidate", "active", "stale", "archived", ...). Only "candidate" is ever decided here. */
+  state: string;
+  /** Individual skill_run events (when available); whichever count reaches 2 first decides. */
+  runs?: readonly WorkflowRunFact[];
+  /** Aggregate counts from skill_health when individual runs are not passed. */
+  good_runs?: number;
+  bad_runs?: number;
+  /** Optional skill_health.state ("working", "broken_after_working", "never_worked", ...). */
+  health_state?: string;
+  /** Whether the skill is currently in use; a candidate is never retired while true. */
+  in_use?: boolean;
+}
+
+export interface WorkflowCandidateDecision {
+  action: "keep" | "retire" | "wait" | "none";
+  ok: number;
+  failed: number;
+  reason: string;
+}
+
+/**
+ * Pure M11 decision for one workflow candidate:
+ * - Only `state === "candidate"` is evaluated (a kept `active` skill is never retired by this rule).
+ * - 2 ok runs -> `keep`; 2 failed runs first -> `retire` (or `wait` when `in_use === true`); else `wait`.
+ * - Unjudged runs (`untested`, `held`, `needs_input`, `already_past`) are ignored.
+ */
+export function decideWorkflowCandidate(f: WorkflowCandidateFacts): WorkflowCandidateDecision {
+  if (f.state !== "candidate") {
+    return { action: "none", ok: Math.max(0, Math.floor(f.good_runs ?? 0)), failed: Math.max(0, Math.floor(f.bad_runs ?? 0)), reason: "not a candidate" };
+  }
+  if (f.runs !== undefined) {
+    const ordered = f.runs
+      .map((r, i) => ({ r, i }))
+      .sort((a, b) => (a.r.seq ?? 0) - (b.r.seq ?? 0) || ((a.r.at ?? "") < (b.r.at ?? "") ? -1 : (a.r.at ?? "") > (b.r.at ?? "") ? 1 : 0) || a.i - b.i)
+      .map((x) => x.r);
+    let ok = 0;
+    let failed = 0;
+    for (const r of ordered) {
+      if (r.result === "worked") {
+        ok++;
+        if (ok >= WORKFLOW_KEEP_RUNS) return { action: "keep", ok, failed, reason: `${ok} ok runs` };
+      } else if (r.result === "failed" || r.result === "needs_agent") {
+        failed++;
+        if (failed >= WORKFLOW_RETIRE_FAILS) {
+          if (f.in_use === true) return { action: "wait", ok, failed, reason: "skill is in use" };
+          return { action: "retire", ok, failed, reason: `${failed} failed runs first` };
+        }
+      }
+    }
+    return { action: "wait", ok, failed, reason: "waiting for 2 ok or 2 failed runs" };
+  }
+  const ok = Math.max(0, Math.floor(f.good_runs ?? 0));
+  const failed = Math.max(0, Math.floor(f.bad_runs ?? 0));
+  if (ok >= WORKFLOW_KEEP_RUNS && (failed < WORKFLOW_RETIRE_FAILS || f.health_state === "broken_after_working" || f.health_state === "working")) {
+    return { action: "keep", ok, failed, reason: `${ok} ok runs` };
+  }
+  if (failed >= WORKFLOW_RETIRE_FAILS && ok < WORKFLOW_KEEP_RUNS) {
+    if (f.in_use === true) return { action: "wait", ok, failed, reason: "skill is in use" };
+    return { action: "retire", ok, failed, reason: `${failed} failed runs first` };
+  }
+  if (ok >= WORKFLOW_KEEP_RUNS) return { action: "keep", ok, failed, reason: `${ok} ok runs` };
+  return { action: "wait", ok, failed, reason: "waiting for 2 ok or 2 failed runs" };
+}

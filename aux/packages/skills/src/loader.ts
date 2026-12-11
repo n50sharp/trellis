@@ -14,6 +14,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { parseYaml, splitFrontmatter, type YamlValue } from "./yaml.ts";
 import { liftMetadata } from "./spec.ts";
+import { readUsage, usageFile } from "./usage.ts";
 
 // The Agent Skills format API (v1.1.0 C3), exported from here because index.ts re-exports this file.
 export { DESCRIPTION_MAX, KHEIRA_KEYS, NAME_MAX, SPEC_KEYS, SpecFormError, liftMetadata, specOk, toSpecForm, validateSkill, type SkillProblem } from "./spec.ts";
@@ -35,6 +36,8 @@ export interface Skill {
   shared?: boolean;
   /** R141: a learned skill's last test run on this machine (its "Test run:" line); absent for any other skill. */
   learnedStatus?: LearnedTestStatus;
+  /** v1.1.2 M11: true when this workflow skill is still a candidate (shown with `(new)` in the skill index). */
+  candidate?: boolean;
 }
 
 /** R141: what the last test run of a learned skill on this machine said. */
@@ -49,11 +52,25 @@ export function learnedTestStatus(body: string): LearnedTestStatus {
 /**
  * R141 (Cheng: "a lot of skills that I not sure it working ... without causing confusion to the agents"): a learned skill is offered to
  * agents (skill index, skills_list, the learned skills of the owner's app) only when its last test run on this machine worked. Untested and
- * not-working ones stay on the Learned skills page, marked, and are tested there. Every other skill is always offered.
+ * not-working ones stay on the Learned skills page, marked, and are tested there. Every other skill (including M11 candidates) is offered.
  */
-export function offeredToAgents(s: { frontmatter?: { [k: string]: YamlValue }; learnedStatus?: LearnedTestStatus }): boolean {
+export function offeredToAgents(s: { frontmatter?: { [k: string]: YamlValue }; learnedStatus?: LearnedTestStatus; candidate?: boolean }): boolean {
   if (s.frontmatter?.["learned"] !== true) return true;
   return s.learnedStatus === "working";
+}
+
+/**
+ * v1.1.2 M11 (06-v1.1.2-design.md decision 4): true when a skill is an unkept workflow candidate (explicit flag / usage sidecar,
+ * or frontmatter `metadata.candidate: true` / `metadata.state: candidate` when loaded without a sidecar).
+ */
+export function isCandidateSkill(s: { candidate?: boolean; frontmatter?: { [k: string]: YamlValue } }): boolean {
+  if (typeof s.candidate === "boolean") return s.candidate;
+  const fm = s.frontmatter;
+  if (!fm) return false;
+  const meta = fm["metadata"] && typeof fm["metadata"] === "object" && !Array.isArray(fm["metadata"]) ? (fm["metadata"] as Record<string, unknown>) : undefined;
+  const state = meta?.["state"] ?? fm["state"];
+  const cand = meta?.["candidate"] ?? fm["candidate"];
+  return cand === true || state === "candidate";
 }
 
 export interface InvalidSkill {
@@ -167,6 +184,7 @@ export async function loadSkillDir(skillDir: string, pins?: Set<string>, version
     files: await listFiles(skillDir),
     frontmatter: p.frontmatter,
     ...(p.frontmatter["learned"] === true ? { learnedStatus: learnedTestStatus(p.body) } : {}),
+    ...(isCandidateSkill({ frontmatter: p.frontmatter }) ? { candidate: true } : {}),
   };
 }
 
@@ -180,6 +198,7 @@ export async function loadSkills(dir: string, enabled?: readonly string[]): Prom
   const invalid: InvalidSkill[] = [];
   const pins = await readPinList(dir);
   const versions = await readVersions(dir);
+  const usage = await readUsage(usageFile(dir));
   const want = enabled && enabled.length > 0 ? new Set(enabled) : null;
   const seen = new Map<string, string>();
 
@@ -208,6 +227,8 @@ export async function loadSkills(dir: string, enabled?: readonly string[]): Prom
       }
       try {
         const s = await loadSkillDir(sub, pins, versions);
+        const u = usage[s.name];
+        if (u !== undefined) s.candidate = u.state === "candidate";
         const prev = seen.get(s.name);
         if (prev) {
           invalid.push({ path: sub, reason: `duplicate skill name ${JSON.stringify(s.name)} (first at ${prev})` });
@@ -236,13 +257,13 @@ function oneLine(s: string): string {
  * bytes do not change unless a skill's name or description does (ADR-005 cached prefix). Empty string when
  * there are no skills.
  */
-export function skillIndex(all: readonly (Pick<Skill, "name" | "description" | "shared"> & Partial<Pick<Skill, "frontmatter" | "learnedStatus">>)[]): string {
+export function skillIndex(all: readonly (Pick<Skill, "name" | "description" | "shared"> & Partial<Pick<Skill, "frontmatter" | "learnedStatus" | "candidate">>)[]): string {
   // R141: a learned skill that is untested or not working is not offered (offeredToAgents)
   const skills = all.filter(offeredToAgents);
   if (skills.length === 0) return "";
   // Shared skills (one folder per node) first, then the agent's own; each group sorted by name.
   const sorted = [...skills].sort((a, b) => Number(!!b.shared) - Number(!!a.shared) || cmp(a.name, b.name));
-  const lines = sorted.map((s) => `- ${oneLine(s.name)}: ${oneLine(s.description)}`);
+  const lines = sorted.map((s) => `- ${oneLine(s.name)}${isCandidateSkill(s) ? " (new)" : ""}: ${oneLine(s.description)}`);
   return `<skills>\nSkills you can load by name before a task they fit (only name and description shown here):\n${lines.join("\n")}\n${SKILLS_GUIDANCE}\n</skills>`;
 }
 

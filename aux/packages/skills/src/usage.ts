@@ -214,3 +214,21 @@ export function setState(file: string, name: string, state: SkillState, now: Dat
     u[name] = r;
   });
 }
+
+/** True when a usage record is an unkept M11 workflow candidate. */
+export function isCandidate(u: Pick<SkillUse, "state"> | undefined): boolean {
+  return u?.state === "candidate";
+}
+
+/** M11: promotes a `candidate` skill to `active` (kept); returns false with no write for any other state or missing record. */
+export function keepCandidate(file: string, name: string, now: Date): Promise<boolean> {
+  let kept = false;
+  return updateUsage(file, (u) => {
+    const r = u[name];
+    if (!r || r.state !== "candidate") return false;
+    r.state = "active";
+    r.state_at = now.toISOString();
+    u[name] = r;
+    kept = true;
+  }).then(() => kept);
+}

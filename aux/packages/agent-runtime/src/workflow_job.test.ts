@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { SkillStore, readUsage, usageFile, usageSettled, type CoreGatePort } from "@trellis/skills";
+import { SkillStore, loadSkills, readUsage, recordCreated, setState, skillIndex, usageFile, usageSettled, type CoreGatePort } from "@trellis/skills";
 
 import { JOB_RUNNERS, type BgJob, type JobCtx, type JobEnv } from "./background/jobs.ts";
 import {
@@ -48,12 +48,13 @@ function turnEvents(turn: string, agent: string, n: number, o: { result?: string
   return out;
 }
 
-function fakeBus(turns: Record<string, Ev[]>) {
+function fakeBus(turns: Record<string, Ev[]>, handlers: Record<string, (params: Record<string, unknown>) => unknown> = {}) {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const bus = {
     request: async <R>(method: string, params: unknown): Promise<R> => {
       const p = (params ?? {}) as Record<string, unknown>;
       calls.push({ method, params: p });
+      if (method in handlers) return handlers[method]!(p) as R;
       if (method === "history.turn") return { events: turns[String(p.turn_id)] ?? [] } as R;
       return { ok: true } as R;
     },
@@ -63,14 +64,14 @@ function fakeBus(turns: Record<string, Ev[]>) {
 
 const CANDIDATE: WorkflowRun = { fingerprint: FP, steps: STEP_KEYS, first: { turn_id: "t-1", agent: "overlord" }, second: { turn_id: "t-2", agent: "coder" } };
 
-function setup(t: { after(fn: () => void): void }, turns: Record<string, Ev[]>) {
+function setup(t: { after(fn: () => void): void }, turns: Record<string, Ev[]>, handlers: Record<string, (params: Record<string, unknown>) => unknown> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workflow-job-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const shared = path.join(dir, "shared-skills");
   const now = new Date();
   const ledger: unknown[] = [];
   const skills = new SkillStore({ home: path.join(dir, "home"), sharedDir: shared, now: () => now, append: async (e) => (ledger.push(...(e as unknown[])), []) });
-  const { bus, calls } = fakeBus(turns);
+  const { bus, calls } = fakeBus(turns, handlers);
   const env = { bus, skills, home: path.join(dir, "home"), workspace: dir, now: () => now } as unknown as JobEnv;
   return { env, calls, shared, skills, ledger };
 }
@@ -218,4 +219,146 @@ test("M11: the sweep stops at once on bg.stop: nothing asked after the stop, not
   assert.equal(model2.asks.length, 1);
   assert.equal(s.calls.length - before, 2, "only the first candidate's two runs were read");
   assert.deepEqual(skillDirs(s.shared), []);
+});
+
+test("M11b (a): candidate with 2 good runs is kept, drops candidate: true and (new) in skillIndex", async (t) => {
+  let health: Record<string, unknown> = { state: "untested", good_runs: 0, bad_runs: 0 };
+  const s = setup(t, { "t-1": turnEvents("t-1", "overlord", 1), "t-2": turnEvents("t-2", "coder", 2) }, {
+    "skill.health": () => ({ health }),
+  });
+  const counts: WorkflowCount[] = [];
+  const job = makeWorkflowJob({
+    ask: stubModel(() => JSON.stringify(DRAFT)).ask,
+    onCount: (c) => void counts.push(c),
+  });
+
+  const drafted = await job(s.env, ctxFor([CANDIDATE]));
+  assert.equal(drafted.status, "done", drafted.error);
+  const skillMdPath = path.join(s.shared, DRAFT.name, "SKILL.md");
+  assert.match(fs.readFileSync(skillMdPath, "utf8"), /candidate:\s*true/);
+  assert.match(skillIndex((await loadSkills(s.shared)).skills), new RegExp(`- ${DRAFT.name} \\(new\\):`));
+
+  health = { state: "working", good_runs: 2, bad_runs: 0 };
+  const r = await job(s.env, ctxFor([]));
+  assert.equal(r.status, "done", r.error);
+  await usageSettled();
+  const u = (await readUsage(usageFile(s.shared)))[DRAFT.name]!;
+  assert.equal(u.state, "active");
+  assert.doesNotMatch(fs.readFileSync(skillMdPath, "utf8"), /\bcandidate\s*:/);
+  const idx = skillIndex((await loadSkills(s.shared)).skills);
+  assert.doesNotMatch(idx, /\(new\)/);
+  assert.match(idx, new RegExp(`- ${DRAFT.name}: `));
+  assert.ok(r.changes.some((c) => c.includes(`kept workflow skill ${DRAFT.name}`)));
+  assert.equal(counts[1]!.kept, 1);
+  assert.equal(counts[1]!.retired, 0);
+  assert.equal(counts[1]!.waiting, 0);
+});
+
+test("M11b (b): candidate with 2 bad runs when idle is retired via skill.in_use + memory.owner_change", async (t) => {
+  let health: Record<string, unknown> = { state: "untested", good_runs: 0, bad_runs: 0 };
+  const s = setup(t, { "t-1": turnEvents("t-1", "overlord", 1), "t-2": turnEvents("t-2", "coder", 2) }, {
+    "skill.health": () => ({ health }),
+    "skill.in_use": () => ({ in_use: false }),
+    "memory.owner_change": (p) => ({
+      status: "applied",
+      line: `retired ${String(p.ref ?? "").split(" ")[0]?.replace(/^skill:/, "skill ")} (moved to the archive; files kept)`,
+    }),
+  });
+  const counts: WorkflowCount[] = [];
+  const job = makeWorkflowJob({
+    ask: stubModel(() => JSON.stringify(DRAFT)).ask,
+    onCount: (c) => void counts.push(c),
+  });
+  assert.equal((await job(s.env, ctxFor([CANDIDATE]))).status, "done");
+
+  health = { state: "never_worked", good_runs: 0, bad_runs: 2 };
+  const beforeCalls = s.calls.length;
+  const r = await job(s.env, ctxFor([]));
+  assert.equal(r.status, "done", r.error);
+  const newCalls = s.calls.slice(beforeCalls);
+  assert.ok(newCalls.some((c) => c.method === "skill.in_use" && c.params.skill === DRAFT.name));
+  const oc = newCalls.find((c) => c.method === "memory.owner_change");
+  assert.ok(oc, "memory.owner_change was called");
+  assert.equal(oc.params.ref, `skill:${DRAFT.name} retire`);
+  assert.equal(oc.params.job_id, "workflow:r1");
+  await usageSettled();
+  assert.equal((await readUsage(usageFile(s.shared)))[DRAFT.name]!.state, "archived");
+  assert.ok(r.changes.some((c) => c.includes(`retired skill ${DRAFT.name}`)));
+  assert.equal(counts[1]!.retired, 1);
+  assert.equal(counts[1]!.kept, 0);
+  assert.equal(counts[1]!.waiting, 0);
+});
+
+test("M11b (c): candidate with 2 bad runs while in use is not retired, increments waiting and fails softly", async (t) => {
+  let health: Record<string, unknown> = { state: "untested", good_runs: 0, bad_runs: 0 };
+  const s = setup(t, { "t-1": turnEvents("t-1", "overlord", 1), "t-2": turnEvents("t-2", "coder", 2) }, {
+    "skill.health": () => ({ health }),
+    "skill.in_use": () => ({ in_use: true }),
+    "memory.owner_change": () => {
+      throw new Error("memory.owner_change must not be called while in use");
+    },
+  });
+  const counts: WorkflowCount[] = [];
+  const job = makeWorkflowJob({
+    ask: stubModel(() => JSON.stringify(DRAFT)).ask,
+    onCount: (c) => void counts.push(c),
+  });
+  assert.equal((await job(s.env, ctxFor([CANDIDATE]))).status, "done");
+
+  health = { state: "never_worked", good_runs: 0, bad_runs: 2 };
+  const beforeCalls = s.calls.length;
+  const r = await job(s.env, ctxFor([]));
+  const newCalls = s.calls.slice(beforeCalls);
+  assert.ok(newCalls.some((c) => c.method === "skill.in_use" && c.params.skill === DRAFT.name));
+  assert.equal(newCalls.some((c) => c.method === "memory.owner_change"), false);
+  await usageSettled();
+  assert.equal((await readUsage(usageFile(s.shared)))[DRAFT.name]!.state, "candidate");
+  assert.equal(counts[1]!.waiting, 1);
+  assert.equal(counts[1]!.retired, 0);
+  assert.equal(r.status, "failed");
+  assert.match(r.error ?? "", /in use: tried again later/);
+});
+
+test("M11b (d): a kept skill (state active, no candidate) is never retired even with bad_runs: 5", async (t) => {
+  const s = setup(t, {}, {
+    "skill.health": () => ({ health: { state: "broken_after_working", good_runs: 2, bad_runs: 5 } }),
+    "skill.in_use": () => {
+      throw new Error("skill.in_use must not be called for an active skill");
+    },
+    "memory.owner_change": () => {
+      throw new Error("memory.owner_change must not be called for an active skill");
+    },
+  });
+  await s.skills.manage({
+    action: "create",
+    name: DRAFT.name,
+    content: [
+      "---",
+      `name: ${DRAFT.name}`,
+      `description: "${DRAFT.description}"`,
+      "metadata:",
+      "  created_by: workflow",
+      `  workflow_fingerprint: "${FP}"`,
+      "---",
+      "1. Step one",
+      "2. Step two",
+      "",
+    ].join("\n"),
+  });
+  await usageSettled();
+  await recordCreated(usageFile(s.shared), DRAFT.name, "workflow", new Date());
+  await setState(usageFile(s.shared), DRAFT.name, "active", new Date());
+
+  const counts: WorkflowCount[] = [];
+  const r = await makeWorkflowJob({
+    ask: stubModel(() => JSON.stringify(DRAFT)).ask,
+    onCount: (c) => void counts.push(c),
+  })(s.env, ctxFor([]));
+  assert.equal(r.status, "done", r.error);
+  assert.equal(s.calls.some((c) => c.method === "skill.in_use"), false);
+  assert.equal(s.calls.some((c) => c.method === "memory.owner_change"), false);
+  assert.equal((await readUsage(usageFile(s.shared)))[DRAFT.name]!.state, "active");
+  assert.equal(counts[0]!.kept, 0);
+  assert.equal(counts[0]!.retired, 0);
+  assert.equal(counts[0]!.waiting, 0);
 });

@@ -8,7 +8,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { SkillStore } from "./skills.ts";
 import { createSkillAdopter } from "./adopt.ts";
-import { CREATED_BY, readUsage, recordCreated, recordPatch, recordUse, setState, SKILL_STATES, usageFile, usageSettled } from "./usage.ts";
+import { CREATED_BY, isCandidate, keepCandidate, readUsage, recordCreated, recordPatch, recordUse, setState, SKILL_STATES, usageFile, usageSettled } from "./usage.ts";
 import { creatorsFromLedger, currentWriteOrigin, inferCreatedBy, withWriteOrigin } from "./provenance.ts";
 import { installStarterSkills } from "../../aux-node/src/skills_home.ts";
 import { fakeLedger, rmrf, tempHome } from "./testutil.ts";
@@ -193,5 +193,53 @@ test("M11: created_by workflow starts a candidate; the record reads back as writ
   } finally {
     rmrf(home);
     rmrf(shared);
+  }
+});
+
+test("M11b: isCandidate and keepCandidate promote only candidate records to active", async () => {
+  const dir = tempHome();
+  try {
+    const file = usageFile(path.join(dir, "skills"));
+    const t0 = new Date("2026-12-11T04:00:00Z");
+    const t1 = new Date("2026-12-11T05:00:00Z");
+    const t2 = new Date("2026-12-11T06:00:00Z");
+
+    await recordCreated(file, "wf-cand", "workflow", t0);
+    await recordCreated(file, "act-skill", "agent", t0);
+    await recordCreated(file, "stale-skill", "agent", t0);
+    await setState(file, "stale-skill", "stale", t0);
+    await recordCreated(file, "arch-skill", "agent", t0);
+    await setState(file, "arch-skill", "archived", t0);
+
+    let u = await readUsage(file);
+    assert.equal(isCandidate(u["wf-cand"]), true);
+    assert.equal(isCandidate(u["act-skill"]), false);
+    assert.equal(isCandidate(u["stale-skill"]), false);
+    assert.equal(isCandidate(u["arch-skill"]), false);
+    assert.equal(isCandidate(u["missing"]), false);
+
+    assert.equal(await keepCandidate(file, "wf-cand", t1), true);
+    u = await readUsage(file);
+    assert.equal(u["wf-cand"]!.state, "active");
+    assert.equal(u["wf-cand"]!.created_by, "workflow");
+    assert.equal(u["wf-cand"]!.state_at, t1.toISOString());
+    assert.equal(isCandidate(u["wf-cand"]), false);
+
+    // active, archived, or missing records return false and make no change
+    assert.equal(await keepCandidate(file, "wf-cand", t2), false);
+    assert.equal(await keepCandidate(file, "act-skill", t2), false);
+    assert.equal(await keepCandidate(file, "arch-skill", t2), false);
+    assert.equal(await keepCandidate(file, "missing", t2), false);
+
+    const after = await readUsage(file);
+    assert.equal(after["wf-cand"]!.state, "active");
+    assert.equal(after["wf-cand"]!.state_at, t1.toISOString());
+    assert.equal(after["act-skill"]!.state, "active");
+    assert.equal(after["act-skill"]!.state_at, t0.toISOString());
+    assert.equal(after["arch-skill"]!.state, "archived");
+    assert.equal(after["arch-skill"]!.state_at, t0.toISOString());
+    assert.equal(after["missing"], undefined);
+  } finally {
+    rmrf(dir);
   }
 });
