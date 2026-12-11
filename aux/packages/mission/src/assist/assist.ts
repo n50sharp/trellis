@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { atomicWriteJson, renameWithRetry, type AtomicWriteOptions } from "@trellis/aux-sdk";
-import { checkedLine, evidenceNote } from "./evidence.ts";
+import { asksForAction, checkedLine, evidenceNote } from "./evidence.ts";
 import { LATE, withinCap } from "../runner/step_check.ts";
 import { extUpdateMessage, getRegisteredBrowserStatus, type ExtStatusSummary } from "../browserext/service.ts";
 import type { ChatTaskInfo } from "../chat/project.ts";
@@ -358,9 +358,19 @@ export interface NewChatResult {
   message: AssistMessage;
 }
 
+/** R200 F5: the helper's reply while it is written. `say` is the whole text so far; it is left out when nothing changed since `since`. */
+export interface PartialReply {
+  active: boolean;
+  seq: number;
+  say?: string;
+  msg_id?: string;
+}
+
 export interface Assist {
   ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; mission_implicit?: boolean; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[]; to?: string }): Promise<AssistAnswer>;
   history(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<AssistMessage[]>;
+  /** R200 F5: the reply being written in this chat (GET /mission/api/assist/partial); `since` is the last `seq` the page got. */
+  partial?(screen: AssistScreen, missionId?: string, sessionId?: string, since?: number): Promise<PartialReply>;
   /** D24: true while an agent turn for this chat is running (the owner's message is already in the history). */
   working?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<boolean>;
   /** R124: the step lines of the turn running now for this chat (steps.ts); GET assist carries them while `working`. */
@@ -1007,6 +1017,90 @@ export function recallTextFor(sessionId: string): string | undefined {
   return recallTexts.get(sessionId)?.words;
 }
 
+/**
+ * R200 F5 (docs/ux/v112/r200-chat-speed.md section 3, F5): the agent's events while the helper's model call runs, by runtime
+ * session. wire_turns.ts hands them over; the same side channel as recallTextFor above.
+ */
+export interface ReplyEvent {
+  type?: string;
+  data?: Record<string, unknown>;
+}
+
+const replySinks = new Map<string, (ev: ReplyEvent) => void>();
+
+async function withReplySink<T>(sessionId: string, sink: (ev: ReplyEvent) => void, fn: () => Promise<T>): Promise<T> {
+  replySinks.set(sessionId, sink);
+  try {
+    return await fn();
+  } finally {
+    if (replySinks.get(sessionId) === sink) replySinks.delete(sessionId);
+  }
+}
+
+export function replyPieceSinkFor(sessionId: string): ((ev: ReplyEvent) => void) | undefined {
+  return replySinks.get(sessionId);
+}
+
+const ESCAPES: Record<string, string> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
+
+/** The JSON string that starts after the quote at `from - 1`, decoded as far as it has come (a half escape or half emoji is held back). */
+function readString(s: string, from: number): { text: string; end: number; closed: boolean } {
+  let text = "";
+  for (let i = from; i < s.length; i++) {
+    const c = s[i]!;
+    if (c === '"') return { text, end: i, closed: true };
+    if (c !== "\\") {
+      text += c;
+      continue;
+    }
+    const e = s[i + 1];
+    if (e === undefined) break;
+    if (e !== "u") {
+      text += ESCAPES[e] ?? e;
+      i += 1;
+      continue;
+    }
+    const hex = s.slice(i + 2, i + 6);
+    if (hex.length < 4) break;
+    text += String.fromCharCode(parseInt(hex, 16) || 0);
+    i += 5;
+  }
+  return { text: text.replace(/[\uD800-\uDBFF]$/, ""), end: s.length, closed: false };
+}
+
+/**
+ * R200 F5: reads a reply that is still being written. `say` is the top-level "say" string as far as it has come; `acts` is true
+ * once a top-level pane_act / take_work object has started (that reply is a step, not an answer).
+ */
+export function readPartialReply(raw: string): { say: string; acts: boolean } {
+  const out = { say: "", acts: false };
+  let depth = 0;
+  let key = "";
+  let value = false; // at depth 1: after the ":" of `key`
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i]!;
+    if (depth === 0 && c !== "{") continue;
+    if (c === '"') {
+      const s = readString(raw, i + 1);
+      if (depth === 1) {
+        if (!value) key = s.text;
+        else if (key === "say") out.say = s.text;
+        value = false;
+      }
+      i = s.end;
+    } else if (c === "{" || c === "[") {
+      if (depth === 1 && value && c === "{" && (key === "pane_act" || key === "take_work")) out.acts = true;
+      value = false;
+      depth++;
+    } else if (c === "}" || c === "]") {
+      // like extractJson: the first object that has a say is the reply
+      if (--depth === 0 && (out.say || out.acts)) break;
+    } else if (depth === 1 && c === ":") value = true;
+    else if (depth === 1 && c === ",") value = false;
+  }
+  return out;
+}
+
 let registeredWarmSession: WarmSessionFn | null = null;
 
 /** R200 F4 (pattern from browserext/service.ts registerBrowserStatusSupplier): registers the node's session-warm host without changing wire_ui_overlord.ts. */
@@ -1036,6 +1130,10 @@ export function createAssist(deps: AssistDeps): Assist {
   // a message sent while the agent still answers waits for its turn instead of reaching the agent's busy session ("turn already
   // running", HTTP 500 before). Its line goes into the history when its turn starts, so every answer sits under its own question.
   const chatQueue = createChatQueue();
+  // R200 F5: the helper's reply while it is written, per chat. An entry is there only while its words may be shown: Stop, a reply
+  // that turns out to be a step, and the finished answer all remove it.
+  const partials = new Map<string, { msg_id: string; say: string; seq: number }>();
+  let partialSeq = 0; // one counter for all chats and turns, so a page's `since` never hides a later reply
   const serial = serialWrites;
   // R200 F9: one chat at a time (its own file), never every chat; the list returned is the caller's to change
   const load = async (sid: string): Promise<AssistMessage[]> => (store ? store.readChat(sid) : [...(mem[sid] ?? [])]);
@@ -1225,6 +1323,11 @@ export function createAssist(deps: AssistDeps): Assist {
     const msg_id = `am_${randomUUID().slice(0, 8)}`;
     let epoch0 = 0;
     const stopped = (): boolean => (stopEpoch.get(sid) ?? 0) !== epoch0;
+    let live: { msg_id: string; say: string; seq: number } | undefined; // R200 F5: this turn's partial reply
+    let firstSayMs: number | undefined;
+    const endPartial = (): void => {
+      if (live && partials.get(sid) === live) partials.delete(sid);
+    };
     try {
       inCode = askedMachine ? "" : await timed("in_code_machine_ms", () => inCodeMachine());
       toMachine = askedMachine || inCode;
@@ -1285,6 +1388,7 @@ export function createAssist(deps: AssistDeps): Assist {
           path: timingPath,
           ...timing,
           ...(agentTiming ?? {}),
+          ...(firstSayMs !== undefined ? { first_say_ms: firstSayMs } : {}),
           total_ms: Math.max(0, Math.round(performance.now() - turnStart)),
         }),
       );
@@ -1317,10 +1421,40 @@ export function createAssist(deps: AssistDeps): Assist {
         if (stopped() && (e as { code?: string }).code === "E_CANCELLED") return { msg_id, say: "Stopped.", patch: null };
         throw e;
       } finally {
+        endPartial();
         const n = (inflight.get(sid) ?? 1) - 1;
         if (n <= 0) inflight.delete(sid);
         else inflight.set(sid, n);
       }
+    }
+    // R200 F5: takes the agent's events of one model call and keeps the say of its JSON reply readable while it grows. A new
+    // assistant message starts the text again and a tool call drops it: words said before a tool are not the answer (Hermes
+    // gateway/stream_consumer.py starts a new segment at the same boundary).
+    function replySink(): (ev: ReplyEvent) => void {
+      const p = live!;
+      let raw = "";
+      let ended = false;
+      const show = (say: string): void => {
+        if (say === p.say) return;
+        p.say = say;
+        p.seq = ++partialSeq;
+      };
+      return (ev) => {
+        if (partials.get(sid) !== p || stopped()) return;
+        if (ev.type === "message_end") ended = true;
+        else if (ev.type === "tool_execution_start") {
+          raw = "";
+          show("");
+        } else if (ev.type === "message_update" && typeof ev.data?.delta === "string") {
+          if (ended) raw = "";
+          ended = false;
+          raw += ev.data.delta;
+          const r = readPartialReply(raw);
+          if (r.acts) return endPartial();
+          if (r.say) firstSayMs ??= Math.max(0, Math.round(performance.now() - turnStart));
+          show(r.say);
+        }
+      };
     }
     // D14: the mission's chat (a mission chosen on this page), else the Overlord chat
     function missionChat(): string | undefined {
@@ -1729,27 +1863,33 @@ export function createAssist(deps: AssistDeps): Assist {
     timing.prompt_chars = prompt.length;
     timing.rules_in_system = rulesInSystem ? 1 : 0;
     const opts = { session_id: u.run > 0 ? `${sid}~r${u.run}` : sid, profile: "overlord-assist" };
-    const run = async (p: string): Promise<string> => {
+    // R200 F5: a turn that may end in a step (the owner asks for one, or names a machine, and there is a pane or a machine for
+    // it) shows no words before it is over. Only the helper's own answer streams, never the follow-ups of a pane or hand-off step.
+    const canStep = (!!deps.paneAct && !!(main || canvasShown?.length || tabs.length)) || fleet.length > 0;
+    if (!(canStep && (asksForAction(text) || namedMachines(text, fleet).length > 0))) partials.set(sid, (live = { msg_id, say: "", seq: 0 }));
+    const run = async (p: string, stream = false): Promise<string> => {
       if (stopped()) throw new AssistError("E_CANCELLED", "stopped");
       if (!modelCalled) {
         modelCalled = true;
         timing.pre_model_ms = Math.max(0, Math.round(performance.now() - turnStart));
       }
       markWarmed(opts.session_id);
-      const out = await timed("run_turn_ms", () => withRecallText(opts.session_id, text, () => deps.runTurn!(p, { ...opts, recall_text: text })));
+      const call = () => withRecallText(opts.session_id, text, () => deps.runTurn!(p, { ...opts, recall_text: text }));
+      const out = await timed("run_turn_ms", () => (stream && live ? withReplySink(opts.session_id, replySink(), call) : call()));
       const tt = takeTurnTiming(opts.session_id);
       if (tt) agentTiming = tt;
       if (stopped()) throw new AssistError("E_CANCELLED", "stopped");
       u.size += Math.ceil((p.length + out.length) / 4);
       return out;
     };
-    let raw = await run(prompt);
+    let raw = await run(prompt, true);
     let parsed = parseReply(screen, raw) ?? plainWordsReply(screen, raw);
     if (!parsed) {
-      const again = await run(retryPrompt(text));
+      const again = await run(retryPrompt(text), true);
       const second = parseReply(screen, again);
       parsed = second ?? { say: raw, patch: null };
     }
+    if (parsed.pane || parsed.work) endPartial();
     // D38/D39: a step that names a machine's agent is handed over (a task on that machine under the mission); the helper
     // WAITS for the machine agent's answer, which is posted to the chat in full as that agent's own message.
     const handed: Array<{ label: string; ok: boolean; result: string }> = [];
@@ -1968,7 +2108,10 @@ export function createAssist(deps: AssistDeps): Assist {
     const pending = pendingSteers.get(sid)!;
     const typed = input.typed ?? `/${input.command}${arg ? ` ${arg}` : ""}`;
     // /stop marks the session stopped BEFORE the cancel goes out: a cancelled turn whose end arrives first must not post its partial reply
-    if (input.command === "stop") stopEpoch.set(sid, (stopEpoch.get(sid) ?? 0) + 1);
+    if (input.command === "stop") {
+      stopEpoch.set(sid, (stopEpoch.get(sid) ?? 0) + 1);
+      partials.delete(sid); // R200 F5: the words being written go at once, not when the cancelled turn ends
+    }
     // R181: /stop also drops the messages still waiting for their turn in this chat (a typed stop dropped them already); review fix
     // (t_92c8d907 #4): for every agent the chat talks to (the helper, a machine's agent, the Mission agent), not the helper's only
     const dropped = input.command === "stop" ? chatQueue.dropChat(sid) : 0;
@@ -1997,5 +2140,11 @@ export function createAssist(deps: AssistDeps): Assist {
     return { ...result, msg_id };
   }
 
-  return { ask, command, history, working, newChat, newChatInfo, currentSessionId, talkTargets, offlineTargets, overlordInfo, postAgent, ...(deps.openMissions ? { talkList } : {}) };
+  async function partial(screen: AssistScreen, missionId?: string, sessionId?: string, since = 0): Promise<PartialReply> {
+    const p = partials.get(await currentSessionId(screen, missionId, sessionId));
+    if (!p) return { active: false, seq: 0, say: "" };
+    return { active: true, seq: p.seq, msg_id: p.msg_id, ...(p.seq > since ? { say: p.say } : {}) };
+  }
+
+  return { ask, partial, command, history, working, newChat, newChatInfo, currentSessionId, talkTargets, offlineTargets, overlordInfo, postAgent, ...(deps.openMissions ? { talkList } : {}) };
 }

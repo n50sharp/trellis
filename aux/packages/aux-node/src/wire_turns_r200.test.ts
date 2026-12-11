@@ -11,7 +11,7 @@ import { RPC_UNHANDLED, startFakeCoreAndUpstream, testEndpoint } from "../../age
 import type { AgentProfile, CatalogModel } from "../../agent-runtime/src/types.ts";
 import * as assistMod from "../../mission/src/assist/assist.ts";
 import { startAuxApiServer } from "./api.ts";
-import { connectAuxRpc, createAuxTurns, minionAgentsPort, overlordRunTurn, type AuxRpc } from "./wire_turns.ts";
+import { connectAuxRpc, createAuxTurns, minionAgentsPort, observeSessionEvents, overlordRunTurn, type AuxRpc } from "./wire_turns.ts";
 
 interface TimingShape {
   pre_ms?: number;
@@ -597,4 +597,69 @@ test("R200 F4 timing proof: after GET of chat history the first message skips re
   const postAfterFail = await fetch(`${base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", mission_id: "m-fail-warm", text: "OK" }) });
   assert.equal(postAfterFail.status, 200);
   assert.equal(((await postAfterFail.json()) as { say: string }).say, "Recovered");
+});
+
+// R200 F5a (card t_6f369b9f): the agent's text pieces reach the chat's partial reply through overlordRunTurn's onEvent.
+test("R200 F5a: overlordRunTurn feeds the agent's events to the chat's partial reply and keeps session observers", async () => {
+  let notify: ((params: unknown) => void) | undefined;
+  let sent!: () => void;
+  const sentP = new Promise<void>((r) => (sent = r));
+  const rpc: AuxRpc = {
+    async call<T = unknown>(method: string): Promise<T> {
+      if (method === "agent.list") return { agents: [{ agent: "overlord-assist" }] } as T;
+      if (method === "chat.send") {
+        queueMicrotask(sent);
+        return { session_id: "s-stream", turn_id: "t-stream" } as T;
+      }
+      return {} as T;
+    },
+    onNotification(method: string, cb: (params: unknown) => void) {
+      if (method === "event") notify = cb;
+    },
+  };
+  const run = overlordRunTurn(await createAuxTurns(rpc));
+  const seen: string[] = [];
+  let stopWatching: (() => void) | undefined;
+  let runtimeSid = "";
+  const assist = assistMod.createAssist({
+    log: () => undefined,
+    runTurn: async (prompt: string, opts: { session_id: string }) => {
+      runtimeSid = opts.session_id;
+      stopWatching = observeSessionEvents(opts.session_id, (ev) => seen.push(ev.type ?? ""));
+      return (await run({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 } as never)).text;
+    },
+  });
+  const partial = () =>
+    (assist as unknown as { partial(s: string, m?: string, sid?: string, since?: number): Promise<{ active: boolean; seq: number; say?: string }> }).partial("team", undefined, "s-stream");
+  let ended = false;
+  const emit = (type: string, data: Record<string, unknown>) => {
+    if (type === "turn_end") ended = true;
+    notify!({ agent: "overlord-assist", session_id: runtimeSid, turn_id: "t-stream", type, data });
+  };
+  const answer = assist.ask({ screen: "team", session_id: "s-stream", text: "hello" });
+  const settle = () => new Promise<void>((r) => setImmediate(r));
+  try {
+    await sentP;
+    await settle();
+    emit("message_update", { delta: '{"say":"Hel' });
+    const a = await partial();
+    assert.equal(a.active, true);
+    assert.equal(a.say?.replace(/^Kheira: /, ""), "Hel");
+    emit("message_update", { delta: 'lo there"}' });
+    const b = await partial();
+    assert.equal(b.say?.replace(/^Kheira: /, ""), "Hello there");
+    assert.ok(b.seq > a.seq);
+    emit("message_end", { content: [{ type: "text", text: '{"say":"Hello there"}' }] });
+    emit("turn_end", { stop_reason: "end" });
+    assert.equal((await answer).say, "Kheira: Hello there");
+    assert.equal((await partial()).active, false);
+    assert.deepEqual(seen, ["message_update", "message_update", "message_end", "turn_end"], "session observers still see every event");
+  } finally {
+    if (!ended) {
+      emit("message_end", { content: [{ type: "text", text: '{"say":"Hello there"}' }] });
+      emit("turn_end", { stop_reason: "end" });
+    }
+    await answer.catch(() => undefined);
+    stopWatching?.();
+  }
 });

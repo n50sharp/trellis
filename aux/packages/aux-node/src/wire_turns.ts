@@ -15,7 +15,7 @@ import type { AgentControlTurns } from "../../mission/src/assist/control.ts";
 import { PLANNER_PROFILE, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import { actionWords, outcomeWords, type MissionAgentPort } from "../../mission/src/runner/index.ts";
 // R200 F4 (docs/ux/v112/r200-chat-speed.md section 3, F4): session.warm reaches the agent via AuxTurns.warm and overlordRunTurn.
-import { recallTextFor, recordTurnTiming, registerWarmSession, shortCache, type TurnTimingReport } from "../../mission/src/assist/assist.ts";
+import { recallTextFor, recordTurnTiming, registerWarmSession, replyPieceSinkFor, shortCache, type TurnTimingReport } from "../../mission/src/assist/assist.ts";
 import { STILL_ANSWERING_LINE } from "../../mission/src/assist/turn_queue.ts";
 
 /** The slice of the aux.v1 client the turn runner needs (a JsonRpcPeer in production, a fake in tests). */
@@ -90,6 +90,19 @@ function sessionOnEvent(session_id: string | undefined): { onEvent: (ev: TurnEve
           // an observer never breaks the turn
         }
       }
+    },
+  };
+}
+
+/** R200 F5 (docs/ux/v112/r200-chat-speed.md section 3, F5): the session's observers, and for a chat helper's turn also assist.ts, which shows the reply while it is written. */
+function replyOnEvent(session_id: string, isAssist: boolean): { onEvent: (ev: TurnEvent) => void } | undefined {
+  const watched = sessionOnEvent(session_id);
+  const reply = isAssist ? replyPieceSinkFor(session_id) : undefined;
+  if (!reply) return watched;
+  return {
+    onEvent: (ev) => {
+      reply(ev);
+      watched?.onEvent(ev);
     },
   };
 }
@@ -336,7 +349,7 @@ export function overlordRunTurn(
     const session_id = reqExt.session_id || (req.mission_id.startsWith("assist:") ? req.mission_id.slice("assist:".length) : undefined);
     const profile = reqExt.profile || (isAssist ? "overlord-assist" : undefined);
     const fallback = (preferred && names.includes(preferred) ? preferred : undefined) ?? (names.includes("overlord") ? "overlord" : names[0]);
-    const opts = session_id ? { session_id, ...sessionOnEvent(session_id) } : undefined;
+    const opts = session_id ? { session_id, ...replyOnEvent(session_id, isAssist) } : undefined;
     const withTiming = (out: TurnOutcome) => {
       const outExt = out as TurnOutcome & { first_event_ms?: number; timing?: Record<string, unknown> };
       const raw = outExt.timing;

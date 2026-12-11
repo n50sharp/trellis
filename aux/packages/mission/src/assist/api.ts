@@ -353,6 +353,25 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     }
     return true;
   }
+  // R200 F5 (docs/ux/v112/r200-chat-speed.md section 3, F5): the reply as it is written; the page asks every 250 ms while it waits.
+  // `since` is the last `seq` it got: `say` (the whole text so far) comes only when there is something newer.
+  if (url.pathname === "/mission/api/assist/partial" && req.method === "GET") {
+    try {
+      if (!deps.owner(req)) throw new AssistError("E_UNAUTHENTICATED", "login required");
+      const sid = url.searchParams.get("session_id") || undefined;
+      const asked = url.searchParams.get("screen") as AssistScreen | null;
+      if (!sid && !asked) throw new AssistError("E_BAD_REQUEST", "session_id or screen is required");
+      // the same chat as GET /mission/api/assist: the side panel follows the selected mission
+      const screen = asked ?? "operate";
+      const missionId = url.searchParams.get("mission_id") || (screen === "browser" ? deps.selectedMission?.()?.id : undefined);
+      const since = Number(url.searchParams.get("since")) || 0;
+      send(res, 200, deps.assist.partial ? await deps.assist.partial(screen, missionId, sid, since) : { active: false, seq: 0, say: "" });
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? "E_INTERNAL";
+      send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+    }
+    return true;
+  }
   if (url.pathname !== "/mission/api/assist") return false;
   if (req.method !== "GET" && req.method !== "POST") return false;
   try {

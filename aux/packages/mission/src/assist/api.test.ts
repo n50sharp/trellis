@@ -284,3 +284,63 @@ test("R200 F4: GET /mission/api/assist and POST /mission/api/assist/new warm the
     srv.close();
   }
 });
+
+// ---- R200 F5a (card t_6f369b9f): GET /mission/api/assist/partial gives the reply while it is written ----
+test("R200 F5a: GET assist/partial streams the reply of its own chat only", async () => {
+  const mod = (await import("./assist.ts")) as unknown as { replyPieceSinkFor(sid: string): ((ev: { type: string; data: Record<string, unknown> }) => void) | undefined };
+  let started!: (sid: string) => void;
+  const sidP = new Promise<string>((r) => (started = r));
+  let finish!: (text: string) => void;
+  const textP = new Promise<string>((r) => (finish = r));
+  const s = await serve(async (_p, o) => (started(o.session_id), textP));
+  let post: Promise<Response> | undefined;
+  type P = { active: boolean; seq: number; say?: string; msg_id?: string };
+  const get = async (q: string) => {
+    const r = await fetch(`${s.base}/mission/api/assist/partial?${q}`, { headers: H });
+    assert.equal(r.status, 200);
+    return (await r.json()) as P;
+  };
+  try {
+    post = fetch(`${s.base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "team", session_id: "s-partial-1", text: "hello" }) });
+    const sid = await sidP;
+    assert.equal((await fetch(`${s.base}/mission/api/assist/partial?session_id=s-partial-1`)).status, 401);
+    assert.equal((await fetch(`${s.base}/mission/api/assist/partial`, { headers: H })).status, 400);
+    assert.equal((await fetch(`${s.base}/mission/api/assist/partial?since=0`, { headers: H })).status, 400);
+    const sink = mod.replyPieceSinkFor(sid);
+    assert.ok(sink, "a piece sink while the model call runs");
+    sink({ type: "message_update", data: { delta: '{"say":"Hello' } });
+    const a = await get("session_id=s-partial-1&since=0");
+    assert.equal(a.active, true);
+    assert.equal(a.say?.replace(/^Kheira: /, ""), "Hello");
+    assert.ok(a.seq > 0);
+    assert.ok(a.msg_id);
+    const same = await get(`session_id=s-partial-1&since=${a.seq}`);
+    assert.deepEqual([same.active, same.seq, same.say], [true, a.seq, undefined]);
+    assert.equal((await get("session_id=s-partial-other&since=0")).active, false);
+    sink({ type: "message_update", data: { delta: ' there"}' } });
+    const b = await get(`session_id=s-partial-1&since=${a.seq}`);
+    assert.equal(b.say?.replace(/^Kheira: /, ""), "Hello there");
+    assert.ok(b.seq > a.seq);
+    finish('{"say":"Hello there"}');
+    const done = (await (await post).json()) as { say: string; msg_id: string };
+    assert.equal(done.say, "Kheira: Hello there");
+    assert.equal(done.msg_id, a.msg_id);
+    assert.equal((await get("session_id=s-partial-1")).active, false);
+  } finally {
+    finish('{"say":"Hello there"}');
+    await post?.catch(() => undefined);
+    s.close();
+  }
+});
+
+test("R200 F5a: GET assist/partial accepts screen instead of session_id", async () => {
+  const s = await serve(async () => '{"say":"ok"}');
+  try {
+    for (const q of ["screen=team", "screen=operate&mission_id=m1"]) {
+      const r = await fetch(`${s.base}/mission/api/assist/partial?${q}`, { headers: H });
+      assert.equal(r.status, 200);
+      assert.deepEqual(await r.json(), { active: false, seq: 0, say: "" });
+    }
+    assert.equal((await fetch(`${s.base}/mission/api/assist/partial?screen=team`)).status, 401);
+  } finally { s.close(); }
+});
