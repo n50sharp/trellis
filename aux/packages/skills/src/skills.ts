@@ -9,6 +9,10 @@
 // throws before any file changes), back up when more than one file in the skill changes, then write each file
 // atomically (temp + rename).
 //
+// R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, F2): list() keeps its answer until a skills folder or a SKILL.md changes (the agent
+// lists the skills on every turn). The change stamp is ported from Hermes agent utils/files.py (MIT): file_signature and
+// racy_content_digest, and agent/prompt_builder.py _build_skills_manifest.
+//
 // v1.1.0 C3 (docs/78-v110-design.md 1 M5 "Format"): the version bump also finds metadata.version, `migrateFormat` moves a
 // skill's front matter into the Agent Skills form, and `specForm` makes `create` write that form.
 
@@ -85,6 +89,62 @@ export interface SkillsOptions {
    * <state>/skill-versions, outside the skills folder). Absent = no version keep.
    */
   versions?: VersionKeep;
+  /**
+   * R200 F2: a file changed less than this many ms ago is "racily clean" (its timestamp may not have ticked yet): list() then also
+   * compares its bytes. Default 2000 (Hermes RACY_MTIME_WINDOW_NS); 0 trusts the timestamps alone (tests).
+   */
+  racyWindowMs?: number;
+}
+
+/** R200 F2: Hermes utils/files.py RACY_MTIME_WINDOW_NS, in ms. */
+const RACY_WINDOW_MS = 2000;
+/** R200 F2: how deep a skills folder holds skills (loader.ts MAX_DEPTH: `<dir>/<name>/SKILL.md` or one category level deeper). */
+const STAMP_DEPTH = 2;
+
+/**
+ * R200 F2: the change key of one path, as Hermes file_signature: mtime, size, inode and ctime (an atomic replace changes the inode, and
+ * ctime cannot be set back). While the newer of mtime and ctime is inside the racy window a file also gives a digest of its bytes
+ * (Hermes racy_content_digest: two same-size writes in one timestamp tick share all four); a folder gives its entry names.
+ */
+async function pathKey(p: string, racyMs: number, file: boolean): Promise<string> {
+  const st = await fsp.stat(p, { bigint: true });
+  const key = `${st.mtimeNs}:${st.size}:${st.ino}:${st.ctimeNs}`;
+  const newest = st.mtimeNs > st.ctimeNs ? st.mtimeNs : st.ctimeNs;
+  if (racyMs <= 0 || BigInt(Date.now()) * 1_000_000n - newest >= BigInt(racyMs) * 1_000_000n) return key;
+  if (file) return `${key}:${createHash("sha256").update(await fsp.readFile(p)).digest("hex").slice(0, 32)}`;
+  return `${key}:${(await fsp.readdir(p)).sort(cmp).join("/")}`;
+}
+
+/**
+ * R200 F2: the change stamp of a skills folder, walked as loader.ts loadSkills walks it: every entry name, each folder-level file
+ * (pins, version counter), and per skill its folder and SKILL.md keys. Deeper files of a skill are not looked at (a change there shows
+ * after the next write through the store or of its SKILL.md).
+ */
+async function folderStamp(dir: string, racyMs: number, depth = 0, out: string[] = []): Promise<string[]> {
+  let entries;
+  try {
+    entries = await fsp.readdir(dir, { withFileTypes: true });
+  } catch (err: any) {
+    out.push(`${dir}!${err?.code ?? "unreadable"}`);
+    return out;
+  }
+  entries.sort((a, b) => cmp(a.name, b.name));
+  for (const e of entries) {
+    const p = path.join(dir, e.name);
+    if (e.isFile()) {
+      if (depth === 0) out.push(`${p}=${await pathKey(p, racyMs, true).catch(() => "gone")}`);
+      continue;
+    }
+    if (!e.isDirectory() || e.name.startsWith(".")) continue;
+    const skillKey = await pathKey(path.join(p, SKILL_FILE), racyMs, true).catch(() => null);
+    if (skillKey === null) {
+      out.push(`${p}/`);
+      if (depth + 1 < STAMP_DEPTH) await folderStamp(p, racyMs, depth + 1, out);
+      continue;
+    }
+    out.push(`${p}/${SKILL_FILE}=${skillKey}`, `${p}/=${await pathKey(p, racyMs, false).catch(() => "gone")}`);
+  }
+  return out;
 }
 
 export interface ManageArgs {
@@ -198,6 +258,8 @@ export class SkillStore {
   /** Shared skills folder, or undefined. Listed first; `create` writes here. */
   readonly sharedDir: string | undefined;
   private readonly opts: SkillsOptions;
+  /** R200 F2: the last list() answer and the folders' stamp it was read under. */
+  private listed: { stamp: string; skills: Skill[] } | undefined;
 
   constructor(opts: SkillsOptions) {
     this.opts = opts;
@@ -240,9 +302,19 @@ export class SkillStore {
     if (!r.ok) throw new ToolError("E_POLICY_FORBID", `refused by the injection scan (${r.rule}): ${r.reason}`);
   }
 
-  /** Skills offered to the model (profile `enabled` applies). */
+  /**
+   * Skills offered to the model (profile `enabled` applies). R200 F2: read from disk only when a skills folder changed since the
+   * last answer (the stamp is taken before the read, so a change during the read shows at the next list).
+   */
   async list(): Promise<Skill[]> {
-    return this.loadAll(this.opts.enabled);
+    const racyMs = this.opts.racyWindowMs ?? RACY_WINDOW_MS;
+    const parts: string[] = [];
+    for (const r of this.roots()) parts.push(`#${r}`, ...(await folderStamp(r, racyMs)));
+    const stamp = parts.join("\n");
+    if (this.listed?.stamp === stamp) return [...this.listed.skills];
+    const skills = await this.loadAll(this.opts.enabled);
+    this.listed = { stamp, skills };
+    return [...skills];
   }
 
   /** `skills.list` rows: active (enabled) and archived. */
@@ -372,6 +444,7 @@ export class SkillStore {
   ): Promise<{ diff_ref: string; backup?: string }> {
     const diff_ref = await this.ref(diff);
     await this.opts.append([{ kind: "skill_write", payload: { skill: s.name, op, diff_ref, version }, sensitivity: "internal" }]);
+    this.listed = undefined; // R200 F2: a write through the store is listed at once (whatever its timestamps say)
     // C14: the bytes the skill had before this write are kept (best effort: a failed keep never blocks the owner's write)
     if (this.opts.versions && op !== "create" && s.path) {
       const dir = s.path;
@@ -383,6 +456,7 @@ export class SkillStore {
     for (const c of changes) await atomicWrite(c.abs, c.data);
     if (opts.counter) await atomicWrite(path.join(opts.counterDir ?? this.dir, VERSIONS_FILE), JSON.stringify(opts.counter, Object.keys(opts.counter).sort(cmp), 2) + "\n");
     if (opts.after) await opts.after();
+    this.listed = undefined;
     return backup ? { diff_ref, backup } : { diff_ref };
   }
 

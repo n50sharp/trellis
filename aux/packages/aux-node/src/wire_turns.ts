@@ -14,7 +14,7 @@ import type { AgentsPort, TurnOutcome, TurnRequest as FleetTurnRequest } from ".
 import type { AgentControlTurns } from "../../mission/src/assist/control.ts";
 import { PLANNER_PROFILE, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import { actionWords, outcomeWords, type MissionAgentPort } from "../../mission/src/runner/index.ts";
-import { recordTurnTiming, type TurnTimingReport } from "../../mission/src/assist/assist.ts";
+import { recordTurnTiming, shortCache, type TurnTimingReport } from "../../mission/src/assist/assist.ts";
 import { STILL_ANSWERING_LINE } from "../../mission/src/assist/turn_queue.ts";
 
 /** The slice of the aux.v1 client the turn runner needs (a JsonRpcPeer in production, a fake in tests). */
@@ -260,11 +260,23 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
   };
 }
 
+/** R200 F2: how long overlordRunTurn reuses the agent list. */
+const AGENT_LIST_CACHE_MS = 10_000;
+
 const ASSIST_NOT_READY = "The chat helper is not ready yet. Restart Kheira so it can start, then try again.";
 
 /** The overlord planning/judging/assist turn: uses req.profile (or "overlord-assist" for assist:<sid>) if available, else preferred / "overlord". Assist turns never fall back to a full-tool agent (D27). */
-export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, preferred?: string, warn?: (msg: string) => void): RunTurnFn {
+export function overlordRunTurn(
+  turns: Pick<AuxTurns, "turn" | "listAgents">,
+  preferred?: string,
+  warn?: (msg: string) => void,
+  opts: { listCacheMs?: number; now?: () => number } = {},
+): RunTurnFn {
   const missing = new Set<string>();
+  // R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, F2): agent.list is asked once per AGENT_LIST_CACHE_MS, not on every turn
+  // (an agent that is gone fails its turn with "does not exist" and the list is asked again at once).
+  const listMs = opts.listCacheMs ?? AGENT_LIST_CACHE_MS;
+  const listAgents = shortCache(() => turns.listAgents(), listMs, opts.now);
   const warnOnce = (helper: string, fallback?: string): void => {
     if (missing.has(helper)) return;
     missing.add(helper);
@@ -276,7 +288,7 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
   };
   return async (req) => {
     const listStart = performance.now();
-    const names = await turns.listAgents();
+    const names = await listAgents();
     const agent_list_ms = Math.max(0, Math.round(performance.now() - listStart));
     const reqExt = req as typeof req & { session_id?: string; profile?: string };
     const isAssist = req.mission_id.startsWith("assist:") || reqExt.profile === "overlord-assist";
@@ -311,6 +323,7 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
         return withTiming(out);
       } catch (err) {
         if (!isMissingAgent(err)) throw err;
+        listAgents.forget();
         warnOnce(helper, fallback);
         return { text: JSON.stringify({ say: ASSIST_NOT_READY, patch: null }), stop_reason: "end" };
       }
@@ -323,6 +336,7 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
           return withTiming(out);
         } catch (err) {
           if (!isMissingAgent(err)) throw err;
+          listAgents.forget();
           warnOnce(PLANNER_PROFILE, "overlord-assist");
         }
       } else {

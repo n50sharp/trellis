@@ -1,6 +1,7 @@
 // Assist: the overlord agent answers the owner on the setup pages and proposes a form patch the page applies on
 // click (spec 015 design decision 4 and scenario 2; tasks.md 'HTTP shapes' and 'Assist patches' = T197).
 // The service never writes a mission, a team or a setting: it validates the patch and returns it.
+// R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, card F2): answer() runs its lookups side by side, each within LOOKUP_MS.
 import { DEFAULT_AGENT_NAME, applyNamePrefix, readAgentName } from "../../../agent-runtime/src/default_rules.ts";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
@@ -9,6 +10,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { atomicWriteJson, type AtomicWriteOptions } from "@trellis/aux-sdk";
 import { checkedLine, evidenceNote } from "./evidence.ts";
+import { LATE, withinCap } from "../runner/step_check.ts";
 import { extUpdateMessage, getRegisteredBrowserStatus, type ExtStatusSummary } from "../browserext/service.ts";
 import type { ChatTaskInfo } from "../chat/project.ts";
 import { formatCanvasContext, formatMachinesBlock, normalizeCanvasContext, type OperateCanvasContext } from "./context.ts";
@@ -218,6 +220,10 @@ export interface AssistDeps {
    * mission's chat reads only that machine's tab and acts on no other machine's pane. Null: no run works anywhere now (no limit then).
    */
   missionMachine?: (mission_id: string) => Promise<{ node: string; name: string } | null | undefined> | { node: string; name: string } | null | undefined;
+  /** R200 F2: the most each lookup before the model call may take, in ms (default 500). */
+  lookupMs?: number;
+  /** R200 F2: how long the machines list and the browser add-on status are reused, in ms (default 10000; 0 = read every turn). */
+  lookupCacheMs?: number;
   /** D14: the missions with a running or blocked run (waiting: a step waits for Retry / Skip / Stop): the Overlord chat never talks for them. */
   liveMissions?: () => Promise<Array<{ mission_id: string; name: string; waiting?: boolean }>> | Array<{ mission_id: string; name: string; waiting?: boolean }>;
   /**
@@ -390,6 +396,35 @@ const ROLL_AT = 100_000;
 const HISTORY_TURNS = 6;
 const PAGE_CHARS = 6000;
 const PAGE_READ_MS = 20_000;
+/** R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, F2): the most a lookup before the model call may take; a slower one is left out. */
+const LOOKUP_MS = 500;
+/** R200 F2: how long the machines list and the browser add-on status are reused between turns. */
+const LOOKUP_CACHE_MS = 10_000;
+/** R200 F2: the mission's machine when its lookup was too slow: the turn reads no tab and acts on no pane (D14 / R194: never another machine's). */
+const MACHINE_NOT_KNOWN = { node: "", name: "this mission's machine" } as const;
+
+/**
+ * R200 F2: `load` once per `ttlMs` (callers within that time share one answer, even a pending one); a failed answer is not kept.
+ * `forget()` drops the kept answer. `clock` is in ms (default performance.now; tests move it by hand).
+ */
+export function shortCache<T>(load: () => Promise<T> | T, ttlMs: number, clock: () => number = () => performance.now()): (() => Promise<T>) & { forget(): void } {
+  let hit: { at: number; p: Promise<T> } | undefined;
+  const get = (): Promise<T> => {
+    const t = clock();
+    if (hit && t - hit.at < ttlMs) return hit.p;
+    const entry = { at: t, p: Promise.resolve().then(load) };
+    hit = entry;
+    entry.p.catch(() => {
+      if (hit === entry) hit = undefined;
+    });
+    return entry.p;
+  };
+  return Object.assign(get, {
+    forget: () => {
+      hit = undefined;
+    },
+  });
+}
 
 /** D14: two node names of one machine: equal, or both this node's own ("overlord" is how the main machine's own panes are named). */
 function sameNode(a: string | undefined, b: string | undefined, own: string): boolean {
@@ -834,6 +869,11 @@ function takeTurnTiming(sessionId: string): TurnTimingReport | undefined {
 export function createAssist(deps: AssistDeps): Assist {
   const store = deps.store ?? (deps.stateDir ? fileStore(deps.stateDir) : null);
   const now = deps.now ?? (() => new Date());
+  // R200 F2: the machines list and the add-on status shown in the helper's prompt are reused for 10 s (hand-offs read machines fresh)
+  const lookupMs = deps.lookupMs ?? LOOKUP_MS;
+  const cacheMs = deps.lookupCacheMs ?? LOOKUP_CACHE_MS;
+  const machinesForPrompt = deps.machines ? shortCache(() => deps.machines!(), cacheMs) : undefined;
+  const browserStatusForPrompt = shortCache(() => (deps.browserStatus ?? getRegisteredBrowserStatus)(), cacheMs);
   let mem: Record<string, AssistMessage[]> = {};
   let activeSessions: Record<string, string> = {};
   const sessionsFile = deps.stateDir ? path.join(deps.stateDir, "assist-sessions.json") : null;
@@ -974,6 +1014,9 @@ export function createAssist(deps: AssistDeps): Assist {
       machines_block_ms: 0,
       browser_status_ms: 0,
       run_turn_ms: 0,
+      // R200 F2: wall time of the side-by-side lookups, and from the request to the first model call
+      lookups_ms: 0,
+      pre_model_ms: 0,
     };
     type TimingKey = keyof typeof timing;
     const timed = async <T,>(key: TimingKey, fn: () => Promise<T> | T): Promise<T> => {
@@ -984,6 +1027,17 @@ export function createAssist(deps: AssistDeps): Assist {
         timing[key] += Math.max(0, Math.round(performance.now() - t0));
       }
     };
+    // R200 F2: a lookup before the model call: `failed` when it throws, `late` (default `failed`) when it takes longer than lookupMs
+    const lookup = <T,>(key: TimingKey, fn: () => Promise<T> | T, failed: T, late: T = failed): Promise<T> =>
+      timed(key, async () => {
+        try {
+          const v = await withinCap(Promise.resolve().then(fn), lookupMs);
+          return v === LATE ? late : v;
+        } catch {
+          return failed;
+        }
+      });
+    let modelCalled = false;
     let timingPath: "answer" | "answer_to" | "coded" | "stop" = "answer";
     let agentTiming: TurnTimingReport | undefined;
     // R135: "explore this app" and "use source code <folder>" are Kheira's in-code paths (D73, R134 SRC-3) whichever Talk-to entry the
@@ -1410,17 +1464,13 @@ export function createAssist(deps: AssistDeps): Assist {
         return { msg_id, say: ended, patch: null };
       }),
     );
-    const snapshot = screen === "operate" && input.mission_id && deps.context ? await timed("context_ms", () => deps.context!(input.mission_id!)) : undefined;
-    const earlier = deps.sessionFallback ? ((await timed("load_save_ms", () => load()))[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
     // The page the owner is looking at, read fresh for every operate turn: "what is on the screen" is answered from it
     // (not from the chat memory) and a click has its refs at once. A pane that does not answer leaves the prompt without it.
     const main = screen === "operate" ? normalizeCanvasContext(input.context).main_canvas : null;
     // v1.1.1 D14 (R194, bug 10 Dec: the helper read the Overlord's own God's Eye View tab instead of effibit01's attached tab): in a
     // mission's chat the helper reads only the tab of the machine the mission's current run works on, and acts on no other machine's pane
     const mid = missionChat();
-    const machine = mid && deps.missionMachine ? await timed("mission_machine_ms", async () => (await Promise.resolve(deps.missionMachine!(mid)).catch(() => null)) ?? null) : null;
-    const own = machine ? await timed("main_node_ms", async () => String((await Promise.resolve(deps.mainNode?.()).catch(() => undefined)) ?? "").trim()) : "";
-    const onMachine = (node: string | undefined): boolean => !machine || sameNode(node, machine.node, own);
+    const pageScreen = screen === "operate" || screen === "browser";
     const readPane = async (node: string, pane_id: string): Promise<string | undefined> => {
       return timed("read_pane_ms", async () => {
         try {
@@ -1433,11 +1483,36 @@ export function createAssist(deps: AssistDeps): Assist {
         }
       });
     };
+    // R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, F2): the lookups before the model call run side by side, each within lookupMs;
+    // a slow one is left out of the prompt like a failed one, and the mission ones run only in a mission's chat. The chat history and the
+    // session sizes are this node's own files: read side by side too, never cut short (a missing size would restart the agent session).
+    // Outside a mission's chat no machine limits the page, so the main canvas is read beside them (in one it waits for the mission's machine).
+    const lookupsStart = performance.now();
+    const mainRead = !mid && main && main.node_id && deps.paneAct ? readPane(main.node_id, main.pane_id) : undefined;
+    const [snapshot, history, machine, ownNode, allTabs, usage, brief, fleet, machinesBlock, bStatus] = await Promise.all([
+      screen === "operate" && input.mission_id && deps.context ? lookup<unknown>("context_ms", () => deps.context!(input.mission_id!), undefined) : undefined,
+      deps.sessionFallback ? timed("load_save_ms", () => load()) : undefined,
+      // a mission machine not known in time reads no tab and acts on no pane (never another machine's); a failed lookup is no limit, as before
+      mid && deps.missionMachine ? lookup<{ node: string; name: string } | null>("mission_machine_ms", async () => (await deps.missionMachine!(mid)) ?? null, null, MACHINE_NOT_KNOWN) : null,
+      mid && deps.missionMachine && deps.mainNode ? lookup("main_node_ms", async () => String((await deps.mainNode!()) ?? "").trim(), "") : "",
+      pageScreen && deps.browserTabs ? lookup<BrowserTab[]>("browser_tabs_ms", () => deps.browserTabs!(), []) : ([] as BrowserTab[]),
+      timed("load_usage_ms", () => loadUsage()),
+      // The selected mission's objective and steps reach the helper (the operate snapshot used to be empty), and the machines
+      // whose agent it may hand a step to (D38).
+      pageScreen && input.mission_id && deps.missionBrief ? lookup("mission_brief_ms", async () => String(await deps.missionBrief!(input.mission_id!)), "") : "",
+      workOpen && pageScreen && machinesForPrompt ? lookup<TalkMachine[]>("machines_ms", () => machinesForPrompt(), []) : ([] as TalkMachine[]),
+      pageScreen && input.mission_id ? lookup("machines_block_ms", () => machinesBlockFor(input.mission_id!), "") : "",
+      lookup<ExtStatusSummary | null | undefined>("browser_status_ms", () => browserStatusForPrompt(), null),
+    ]);
+    timing.lookups_ms = Math.max(0, Math.round(performance.now() - lookupsStart));
+    const earlier = history ? (history[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
+    const own = machine ? ownNode : "";
+    const onMachine = (node: string | undefined): boolean => !machine || sameNode(node, machine.node, own);
     let pageText: string | undefined;
-    if (main && main.node_id && deps.paneAct && onMachine(main.node_id)) pageText = await readPane(main.node_id, main.pane_id);
+    if (mainRead) pageText = await mainRead;
+    else if (main && main.node_id && deps.paneAct && onMachine(main.node_id)) pageText = await readPane(main.node_id, main.pane_id);
     // The owner's attached browser tabs (extension): both screens list them; the browser screen also reads the newest one.
-    let tabs: BrowserTab[] = [];
-    if ((screen === "operate" || screen === "browser") && deps.browserTabs) tabs = await timed("browser_tabs_ms", () => Promise.resolve(deps.browserTabs!()).catch(() => []));
+    let tabs: BrowserTab[] = allTabs;
     if (machine) tabs = tabs.filter((t) => onMachine(t.node));
     const canvasShown = machine ? input.canvas?.filter((c) => onMachine(c.node)) : input.canvas;
     let readOn: { node: string; pane_id: string } | undefined = pageText !== undefined && main ? { node: main.node_id, pane_id: main.pane_id } : undefined;
@@ -1460,10 +1535,9 @@ export function createAssist(deps: AssistDeps): Assist {
     const tabRule = !machine
       ? ""
       : cannotSee
-        ? `This is the chat of a mission whose run works on ${machine.name} (node ${machine.node}). You cannot see ${machine.name}'s tab right now: never say what an app shows or which step is done on screen, and act on no pane. Say: "${cannotSee}"`
+        ? `This is the chat of a mission whose run works on ${machine.name}${machine.node ? ` (node ${machine.node})` : ""}. You cannot see ${machine.name}'s tab right now: never say what an app shows or which step is done on screen, and act on no pane. Say: "${cannotSee}"`
         : `This is the chat of a mission whose run works on ${machine.name} (node ${machine.node}). The page read above is ${machine.name}'s tab (pane ${readOn?.pane_id ?? ""}). Read and act only on ${machine.name}'s panes (node ${machine.node}); never on another machine's.`;
     // D12 #8: a session that has grown past rollAt continues in a fresh runtime session; the chat log the owner sees stays under `sid`.
-    const usage = await timed("load_usage_ms", () => loadUsage());
     const u = usage[sid] ?? { size: 0, run: 0 };
     let rolled = false;
     if (u.size >= (deps.rollAt ?? ROLL_AT)) {
@@ -1471,15 +1545,8 @@ export function createAssist(deps: AssistDeps): Assist {
       u.size = 0;
       rolled = true;
     }
-    const carried = rolled || u.run > 0 ? ((await timed("load_save_ms", () => load()))[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
+    const carried = rolled || u.run > 0 ? ((history ?? (await timed("load_save_ms", () => load())))[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
     const memory = deps.sessionFallback ? earlier : rolled ? carried : undefined;
-    // The selected mission's objective and steps reach the helper (the operate snapshot used to be empty), and the machines
-    // whose agent it may hand a step to (D38).
-    const brief = (screen === "operate" || screen === "browser") && input.mission_id && deps.missionBrief ? await timed("mission_brief_ms", async () => String(await Promise.resolve(deps.missionBrief!(input.mission_id!)).catch(() => ""))) : "";
-    const fleet = workOpen && (screen === "operate" || screen === "browser") && deps.machines ? await timed("machines_ms", () => Promise.resolve(deps.machines!()).catch(() => [])) : [];
-    const machinesBlock = (screen === "operate" || screen === "browser") && input.mission_id ? await timed("machines_block_ms", () => machinesBlockFor(input.mission_id!)) : "";
-    const statusFn = deps.browserStatus ?? getRegisteredBrowserStatus;
-    const bStatus = await timed("browser_status_ms", () => Promise.resolve(statusFn()).catch(() => null));
     const extUpdateNotice = extUpdateMessage(bStatus, true) ?? "";
     const extras: PromptExtras = {
       ...(machinesBlock ? { machinesBlock } : {}),
@@ -1497,6 +1564,10 @@ export function createAssist(deps: AssistDeps): Assist {
     const opts = { session_id: u.run > 0 ? `${sid}~r${u.run}` : sid, profile: "overlord-assist" };
     const run = async (p: string): Promise<string> => {
       if (stopped()) throw new AssistError("E_CANCELLED", "stopped");
+      if (!modelCalled) {
+        modelCalled = true;
+        timing.pre_model_ms = Math.max(0, Math.round(performance.now() - turnStart));
+      }
       const out = await timed("run_turn_ms", () => deps.runTurn!(p, opts));
       const tt = takeTurnTiming(opts.session_id);
       if (tt) agentTiming = tt;

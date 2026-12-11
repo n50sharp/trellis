@@ -89,3 +89,33 @@ test("R200 F1: createAuxTurns.turn and overlordRunTurn propagate first_event_ms,
   assert.deepEqual(runRes.timing.model_ms, [45]);
   assert.equal(runRes.timing.agent_total_ms, 62);
 });
+
+// R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, card F2): agent.list is asked once per 10 s, not on every turn.
+function listCountingTurns(agents: string[]) {
+  const state = { lists: 0, turns: 0, agents };
+  const turns = {
+    async listAgents() {
+      state.lists += 1;
+      return [...state.agents];
+    },
+    async turn() {
+      state.turns += 1;
+      return { stop_reason: "end", text: '{"say":"OK","patch":null}' };
+    },
+  };
+  return { state, turns };
+}
+
+test("R200 F2: overlordRunTurn reads agent.list once for two turns within 10 s, again after 10 s", async () => {
+  let clock = 1_000;
+  const { state, turns } = listCountingTurns(["overlord-assist"]);
+  const run = overlordRunTurn(turns as never, undefined, undefined, { now: () => clock });
+  const req = { mission_id: "assist:s1", prompt: "hi" } as never;
+  await run(req);
+  await run(req);
+  assert.equal(state.turns, 2);
+  assert.equal(state.lists, 1, "agent.list is cached between turns");
+  clock += 10_001;
+  await run(req);
+  assert.equal(state.lists, 2, "the cache expires after 10 s");
+});

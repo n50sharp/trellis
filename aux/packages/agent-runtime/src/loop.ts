@@ -2,6 +2,7 @@
 // session rebuild from ledger.read, caps, retry/fallback error handling, usage/cost, and model.set.
 // Spec: docs/spec/03-architecture.md section 5.2 A3, docs/spec/05-design.md sections 2.2, 5.1, 6.1,
 // schema/v1/aux-api.json, schema/v1/events.json, stories E04-S03, E04-S04, E06-S05, E06-S06, E20-S01, E20-S03, E20-S04.
+// R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, F2): the learned-skills note waits at most OWNER_SKILLS_NOTE_MS.
 // T045 (spec 005 plan decisions 8, 9): escalation tools with runtime-built provenance (escalate.ts, untrusted.ts),
 // and checkpoints before the first write of each turn (checkpoint-wiring.ts), stories E05-S06, E10-S06, E04-S05.
 // T046 (spec 005 plan decisions 5, 6, 7; stories E20-S02, E20-S05 agent side, E06-S05; scenarios 4, 6, 7): fallback
@@ -226,6 +227,11 @@ interface ActiveTurnState {
 
 /** R87: after this many "no image model" answers in one turn, further vision_analyze calls are blocked at the gate. */
 const VISION_NO_MODEL_LIMIT = 3;
+/**
+ * R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, F2): the most the learned-skills note of the owner's pane may hold a chat turn
+ * before the model call (ms). A slower pane list leaves the note out, as a failed one does.
+ */
+const OWNER_SKILLS_NOTE_MS = 300;
 const VISION_BLOCKED_REASON =
   "E_CAP_REACHED No model on this machine can read images, and vision_analyze already said so. Do not look at the screen again in this task; use the page text tools, or tell the owner once that an image model is needed.";
 /** R87: the one line the owner gets when the agent kept looking after the block. */
@@ -1817,7 +1823,12 @@ export class AgentRuntime {
 
         // R125: name the learned skills of the app on the owner's pane, so a fitting one is run before hand work.
         if (turn.ownerChat) {
-          const note = await this.ownerAppSkillsNote(activeSkills);
+          // R200 F2: within OWNER_SKILLS_NOTE_MS (ownerAppSkillsNote never throws; a late note is dropped)
+          let noteTimer: NodeJS.Timeout | undefined;
+          const note = await Promise.race([
+            this.ownerAppSkillsNote(activeSkills),
+            new Promise<string>((res) => (noteTimer = setTimeout(() => res(""), OWNER_SKILLS_NOTE_MS))),
+          ]).finally(() => clearTimeout(noteTimer));
           if (note) this.compiler.addContext(session.ctxState, note);
         }
 
