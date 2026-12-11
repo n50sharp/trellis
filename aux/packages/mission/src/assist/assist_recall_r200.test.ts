@@ -94,8 +94,17 @@ test("R200 F3: the helper turn gets the owner's own words, not the prompt", asyn
   assert.equal(held(seen[0]!.session_id), undefined, "cleared after the turn");
 });
 
-test("R200 F3: the helper's retry turn gets the owner's words too", async (t) => {
+test("R200 F3 + F8: a plain-words reply is the answer in one turn, and that turn got the owner's words", async (t) => {
   const { deps, seen } = stubDeps(t, ["this is not JSON", OK_REPLY]);
+  const out = await createAssist(deps as never).ask({ screen: "operate", mission_id: "m1", text: WORDS });
+  assert.equal(seen.length, 1, "R200 F8: plain words cost no second model call");
+  assert.match(out.say, /this is not JSON/);
+  assert.equal(seen[0]!.recall_text, WORDS);
+  assert.equal(seen[0]!.held, WORDS);
+});
+
+test("R200 F3: the helper's retry turn (a cut-off JSON reply) gets the owner's words too", async (t) => {
+  const { deps, seen } = stubDeps(t, ['{"say": "cut', OK_REPLY]);
   await createAssist(deps as never).ask({ screen: "operate", mission_id: "m1", text: WORDS });
   assert.equal(seen.length, 2);
   for (const s of seen) {

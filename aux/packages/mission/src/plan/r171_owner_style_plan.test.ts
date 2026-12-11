@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { createChatApprovals } from "../assist/approvals.ts";
+import { assistChatFile, moveLegacyAssistHistory, readAssistChatsSync } from "../assist/assist.ts";
 import { PlanJournalStore, emptyPlanJournal, recordTry, rankedLessons, type StepTry } from "../learn/plan_journal.ts";
 import { lessonText, type WayLesson } from "../learn/plan_journal_words.ts";
 import { collectAppAbilities, type AbilitySkill } from "./abilities.ts";
@@ -167,7 +168,8 @@ test("R171: the planning prompt carries the owner's planning rules", async () =>
   assert.doesNotMatch(prompt, /first a step that finds it with a command/);
 });
 
-/** The owner's Agent Chat with the mission selected (assist.json: chat session -> messages), from test-m2-plan-change-assist.json. */
+/** The owner's Agent Chat with the mission selected (chat session -> messages), from test-m2-plan-change-assist.json (an old assist.json;
+ * R200 F9 keeps each chat in its own file under assist-chats/, read back whole with readAssistChatsSync). */
 const HISTORY = {
   "assist-operate-m-1": [
     { msg_id: "a1o", role: "owner", text: "why i not seeing the changes in the canvas?", at: "2026-12-07T15:40:45Z" },
@@ -197,13 +199,31 @@ test("R171 / R170: the owner's Agent Chat instructions for the mission are read 
   assert.deepEqual(ownerChatNotes(undefined, "m-1"), []);
 });
 
-test("R171 / R170: the owner's chat instructions reach the planner in the top owner block, and are kept as the app's owner lessons", async () => {
+/** R200 F9: the fixture as the owner's machine has it after the update: the old assist.json moved into one file per chat. */
+async function chatFiles(t: TestContext): Promise<string> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r171-chats-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "assist.json"), JSON.stringify(HISTORY));
+  await moveLegacyAssistHistory(dir);
+  assert.ok(!fs.existsSync(path.join(dir, "assist.json")));
+  for (const sid of Object.keys(HISTORY)) assert.ok(fs.existsSync(assistChatFile(dir, sid)), sid);
+  return dir;
+}
+
+test("R171 + R200 F9: the same instructions are read from the per-chat files", async (t) => {
+  const dir = await chatFiles(t);
+  assert.deepEqual(ownerChatNotes(readAssistChatsSync(dir), "m-1"), NOTES);
+  assert.deepEqual(ownerChatNotes(readAssistChatsSync(dir), "m-2"), ["zoom to paris"]);
+});
+
+test("R171 / R170: the owner's chat instructions reach the planner in the top owner block, and are kept as the app's owner lessons", async (t) => {
+  const dir = await chatFiles(t);
   const kept: Array<{ apps: string[]; notes: string[] }> = [];
   const prompts: string[] = [];
   const m = missions();
   const out = await planMission(
     {
-      ...deps(m, { ownerNotes: (id: string) => ownerChatNotes(HISTORY, id), rememberOwner: (apps: string[], said: { notes: string[] }) => void kept.push({ apps, notes: said.notes }) }),
+      ...deps(m, { ownerNotes: (id: string) => ownerChatNotes(readAssistChatsSync(dir), id), rememberOwner: (apps: string[], said: { notes: string[] }) => void kept.push({ apps, notes: said.notes }) }),
       runTurn: async (r: { prompt: string }) => (prompts.push(r.prompt), { text: TONIGHT }),
     } as never,
     "m-1",

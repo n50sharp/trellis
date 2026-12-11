@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 
-import { createAssist, postMissionChatLine, setAssistWriteOptionsForTest, SAVE_FAILED_LINE } from "./assist.ts";
+import { createAssist, postMissionChatLine, readAssistChatsSync, setAssistWriteOptionsForTest, SAVE_FAILED_LINE } from "./assist.ts";
 
 function failingIo(failures: number, opts?: { inPlaceFails?: boolean }) {
   let left = failures;
@@ -51,9 +51,11 @@ function failingIo(failures: number, opts?: { inPlaceFails?: boolean }) {
 afterEach(() => setAssistWriteOptionsForTest({}));
 
 const tmp = (n: string) => fs.mkdtempSync(path.join(os.tmpdir(), `assist-eperm-${n}-`));
-const leftovers = (dir: string) => fs.readdirSync(dir).filter((f) => f.includes("tmp"));
+// R200 F9: the chat files sit in <state>/assist-chats/, so temp files are looked for in sub-folders too
+const leftovers = (dir: string) => fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => f.includes("tmp"));
+const savedText = (dir: string) => JSON.stringify(readAssistChatsSync(dir));
 
-test("rename over assist.json fails with EPERM twice: ask answers normally, history saved, no temp left", async () => {
+test("rename over the chat file fails with EPERM twice: ask answers normally, history saved, no temp left", async () => {
   const dir = tmp("a");
   try {
     const fake = failingIo(2);
@@ -62,23 +64,22 @@ test("rename over assist.json fails with EPERM twice: ask answers normally, hist
     const out = await a.ask({ screen: "operate", text: "save what you did today as memory" });
     assert.equal(out.say, "Saved it to memory.");
     assert.ok(fake.calls.rename >= 3);
-    const hist = JSON.parse(fs.readFileSync(path.join(dir, "assist.json"), "utf8")) as Record<string, Array<{ text: string }>>;
-    assert.match(JSON.stringify(hist), /save what you did today as memory/);
-    assert.match(JSON.stringify(hist), /Saved it to memory/);
+    assert.match(savedText(dir), /save what you did today as memory/);
+    assert.match(savedText(dir), /Saved it to memory/);
     assert.deepEqual(leftovers(dir), []);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("rename always EPERM: the in-place fallback still saves assist.json and the answer is normal", async () => {
+test("rename always EPERM: the in-place fallback still saves the chat file and the answer is normal", async () => {
   const dir = tmp("b");
   try {
     setAssistWriteOptionsForTest(failingIo(Infinity).options);
     const a = createAssist({ stateDir: dir, agentName: () => "", runTurn: async () => '{"say":"Hello there.","patch":null}' });
     const out = await a.ask({ screen: "operate", text: "hello" });
     assert.equal(out.say, "Hello there.");
-    assert.match(fs.readFileSync(path.join(dir, "assist.json"), "utf8"), /Hello there\./);
+    assert.match(savedText(dir), /Hello there\./);
     assert.deepEqual(leftovers(dir), []);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -164,7 +165,7 @@ test("postMissionChatLine retries the rename too (EPERM twice) and leaves no tem
     const fake = failingIo(2);
     setAssistWriteOptionsForTest(fake.options);
     assert.equal(await postMissionChatLine(dir, "m1", "hello from the mission"), true);
-    assert.match(fs.readFileSync(path.join(dir, "assist.json"), "utf8"), /hello from the mission/);
+    assert.match(savedText(dir), /hello from the mission/);
     assert.equal(fake.calls.rename, 3);
     assert.deepEqual(leftovers(dir), []);
   } finally {

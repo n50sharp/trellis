@@ -5,6 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { readAssistChatsSync } from "../../mission/src/assist/assist.ts";
 
 import type { FleetDelivery } from "./fleet.ts";
 import { loadMissionsConfig, originAllowed, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
@@ -606,7 +607,7 @@ test("D32: planning runs on the planner profile, a non-JSON answer is retried on
     assert.ok(reqs.every((r) => r.profile === "overlord-plan"), "planning never runs on a profile with terminal tools");
     assert.doesNotMatch(reqs[0]!.prompt, /call the mission\.plan tool/i);
     assert.match(reqs[1]!.prompt, /JSON object only/);
-    const hist = JSON.parse(fs.readFileSync(path.join(stateDir, "assist.json"), "utf8")) as Record<string, Array<{ text: string; role: string }>>;
+    const hist = readAssistChatsSync(stateDir); // R200 F9: one file per chat under assist-chats/
     const mine = hist[`assist-mission-${id}`] ?? [];
     assert.equal(mine.length, 1, "posted once");
     assert.match(mine[0]!.text, /^I could not plan this mission: invalid JSON: no JSON object in the answer/);

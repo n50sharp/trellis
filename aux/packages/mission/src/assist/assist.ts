@@ -4,13 +4,16 @@
 // R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, card F2): answer() runs its lookups side by side, each within LOOKUP_MS.
 // R200 F4 (docs/ux/v112/r200-chat-speed.md section 3, card F4): history() and newChatInfo() warm the agent session in the background at most once per session.
 // R200 F6 (docs/ux/v112/r200-chat-speed.md section 3, card F6): when the overlord-assist profile holds the fixed rules in its system prompt, a turn sends only what changed.
+// R200 F8 (same doc, card F8): on operate/browser a reply with no JSON but plain words is the answer (no pane action, no second model call).
+// R200 F9 (same doc, card F9): one small file per chat session under <aux state>/assist-chats/ (Hermes' one-file-per-session
+// layout, session_rescue.py) instead of one assist.json read and rewritten whole twice per turn; the old file is moved in once.
 import { DEFAULT_AGENT_NAME, applyNamePrefix, readAgentName } from "../../../agent-runtime/src/default_rules.ts";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
-import { atomicWriteJson, type AtomicWriteOptions } from "@trellis/aux-sdk";
+import { createHash, randomUUID } from "node:crypto";
+import { atomicWriteJson, renameWithRetry, type AtomicWriteOptions } from "@trellis/aux-sdk";
 import { checkedLine, evidenceNote } from "./evidence.ts";
 import { LATE, withinCap } from "../runner/step_check.ts";
 import { extUpdateMessage, getRegisteredBrowserStatus, type ExtStatusSummary } from "../browserext/service.ts";
@@ -126,9 +129,10 @@ export function findMachine<T extends TalkMachine>(machines: readonly T[], wante
   return machines.find((m) => keys(m).includes(w)) ?? machines.find((m) => keys(m).includes(wp));
 }
 
+/** R200 F9: the chat history, one chat session at a time: a turn reads and writes only its own chat. */
 export interface AssistStore {
-  read(): Promise<Record<string, AssistMessage[]>>;
-  write(data: Record<string, AssistMessage[]>): Promise<void>;
+  readChat(sessionId: string): Promise<AssistMessage[]>;
+  writeChat(sessionId: string, messages: AssistMessage[]): Promise<void>;
 }
 
 /** R123: the live agent behind a chat's commands. `session_id` is the agent runtime session of the chat (`sid`, or `sid~rN` after a roll). */
@@ -148,7 +152,7 @@ export interface AssistDeps {
   runTurn?: AssistRunTurn;
   /** R123: /stop, /steer and /btw reach the live agent through this; without it /steer waits for the next turn and /btw runs as a turn of its own session. */
   control?: AssistControl;
-  /** Where assist.json lives (<aux state>/assist.json) when no store is injected. */
+  /** The aux state folder: the chat files live in <stateDir>/assist-chats/ (R200 F9) when no store is injected. */
   stateDir?: string;
   store?: AssistStore;
   /** R162: where a failed save is logged (default console.error). */
@@ -688,6 +692,18 @@ function parseReply(screen: AssistScreen, text: string): { say: string; patch: R
   }
 }
 
+/**
+ * R200 F8: on operate/browser a reply with no JSON at all, only words, is the answer itself (a say, no patch, no pane action):
+ * asking the model again cost a second full call (~2 s) for words the owner could read already. A reply that started JSON and
+ * broke ("{" in it) still gets the one retry, and so does every other screen (its form patch needs the JSON).
+ */
+function plainWordsReply(screen: AssistScreen, text: string): { say: string; patch: null } | null {
+  if (screen !== "operate" && screen !== "browser") return null;
+  const words = text.trim();
+  if (!words || words.includes("{") || !/\p{L}/u.test(words)) return null;
+  return { say: words, patch: null };
+}
+
 /** D12: the retry asks again in the full answer shape (pane_act allowed) and never quotes the unreadable text back. */
 function retryPrompt(ownerText: string): string {
   return [
@@ -705,22 +721,144 @@ export function setAssistWriteOptionsForTest(o: AtomicWriteOptions): void {
   assistWriteOpts = o;
 }
 
-function fileStore(dir: string): AssistStore {
-  const file = path.join(dir, "assist.json");
+// R200 F9: every chat session is its own file, <aux state>/assist-chats/chat-<id>.json = {"session_id", "messages"}, written whole
+// with the shared atomic write (temp + rename, R162 retry on Windows EPERM/EACCES/EBUSY, in-place fallback). Before, one assist.json
+// held every chat (409 KB on Ryzen) and was read and rewritten whole twice per turn.
+export const ASSIST_CHATS_DIR = "assist-chats";
+const LEGACY_HISTORY = "assist.json";
+
+/** The chat file's name: ids keep [a-z0-9_-]; every other character (capitals too: Windows names are case-blind) is %hex of its UTF-8
+ * bytes, so two ids never share a file and no id can leave the folder or hit a reserved name ("chat-" prefix). Long ids end in a hash. */
+function chatFileName(sid: string): string {
+  const safe = sid.replace(/[^a-z0-9_-]/gu, (c) => [...Buffer.from(c, "utf8")].map((b) => `%${b.toString(16).padStart(2, "0")}`).join(""));
+  const short = safe.length > 150 ? `${safe.slice(0, 100)}~${createHash("sha256").update(sid).digest("hex").slice(0, 16)}` : safe;
+  return `chat-${short}.json`;
+}
+
+/** R200 F9: the file that holds one chat session's messages. */
+export function assistChatFile(stateDir: string, sid: string): string {
+  return path.join(stateDir, ASSIST_CHATS_DIR, chatFileName(sid));
+}
+
+function parseChatFile(text: string): { session_id: string; messages: AssistMessage[] } | null {
+  const v = JSON.parse(text) as { session_id?: unknown; messages?: unknown } | null;
+  if (!v || typeof v.session_id !== "string" || !Array.isArray(v.messages)) return null;
+  return { session_id: v.session_id, messages: v.messages as AssistMessage[] };
+}
+
+const errCode = (e: unknown): string => String((e as { code?: unknown } | null)?.code ?? "");
+
+async function readChatFile(stateDir: string, sid: string): Promise<AssistMessage[]> {
+  const file = assistChatFile(stateDir, sid);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const v = parseChatFile(await fs.readFile(file, "utf8"));
+      return v && v.session_id === sid ? v.messages : [];
+    } catch (e) {
+      // a missing file is an empty chat; a busy one (Windows: something holds it for a moment) is read once more before giving up
+      if (errCode(e) === "ENOENT" || e instanceof SyntaxError || attempt >= 1) return [];
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  }
+}
+
+/** Older messages first (an old assist.json), then the chat file's; a message already in the file is never added twice. */
+function mergeChat(older: readonly AssistMessage[] | undefined, newer: readonly AssistMessage[]): AssistMessage[] {
+  if (!older?.length) return [...newer];
+  const have = new Set(newer.map((m) => m?.msg_id));
+  return [...older.filter((m) => m && typeof m === "object" && !have.has(m.msg_id)), ...newer].slice(-KEEP);
+}
+
+const historyObject = (v: unknown): Record<string, AssistMessage[]> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, AssistMessage[]>) : {});
+
+// One move per state folder at a time (every chat of the process waits for it); a failed move is tried again on the next read.
+const legacyMoves = new Map<string, Promise<void>>();
+
+/**
+ * R200 F9: an assist.json left by an older version is moved into the chat files, then kept as assist.json.bak (assist.json.<ms>.bak
+ * when a .bak is there already). Each chat is merged by message id, so a move cut short and done again never doubles a message,
+ * and nothing in the old file is lost (it stays whole in the .bak). Costs one stat per read or write once the file is gone.
+ */
+export async function moveLegacyAssistHistory(stateDir: string, log: (line: string) => void = (l) => console.error(l)): Promise<void> {
+  const key = path.resolve(stateDir);
+  const running = legacyMoves.get(key);
+  if (running) return running;
+  const file = path.join(stateDir, LEGACY_HISTORY);
+  // registered before the first await, so two chats reading at once share one move
+  const move = (async () => {
+    if (!(await fs.stat(file).then(() => true, () => false))) return;
+    let text: string;
+    try {
+      text = await fs.readFile(file, "utf8");
+    } catch (e) {
+      if (errCode(e) === "ENOENT") return;
+      throw e;
+    }
+    let old: Record<string, AssistMessage[]> = {};
+    try {
+      old = historyObject(JSON.parse(text));
+    } catch {
+      /* unreadable: nothing to move, the file is still kept whole as .bak */
+    }
+    await fs.mkdir(path.join(stateDir, ASSIST_CHATS_DIR), { recursive: true });
+    for (const [sid, list] of Object.entries(old)) {
+      if (!Array.isArray(list) || !sid) continue;
+      const now = await readChatFile(stateDir, sid);
+      await atomicWriteJson(assistChatFile(stateDir, sid), { session_id: sid, messages: mergeChat(list, now) }, assistWriteOpts);
+    }
+    let bak = `${file}.bak`;
+    if (await fs.stat(bak).then(() => true, () => false)) bak = `${file}.${Date.now()}.bak`;
+    await renameWithRetry(file, bak, assistWriteOpts);
+  })()
+    .catch((e) => log(`[assist] could not move ${file} into the chat files yet (tried again on the next read): ${(e as Error)?.message ?? e}`))
+    .finally(() => legacyMoves.delete(key));
+  legacyMoves.set(key, move);
+  return move;
+}
+
+/**
+ * R200 F9: every chat session's messages, for readers of the whole history (the planner's owner notes, R171). Reads the chat files
+ * and an assist.json no one has moved yet (merged the same way); never writes. Sync: the planner's ownerNotes hook is sync.
+ */
+export function readAssistChatsSync(stateDir: string): Record<string, AssistMessage[]> {
+  const out: Record<string, AssistMessage[]> = {};
+  let names: string[] = [];
+  try {
+    names = fsSync.readdirSync(path.join(stateDir, ASSIST_CHATS_DIR));
+  } catch {
+    /* no chats yet */
+  }
+  for (const n of names) {
+    if (!n.startsWith("chat-") || !n.endsWith(".json")) continue;
+    try {
+      const v = parseChatFile(fsSync.readFileSync(path.join(stateDir, ASSIST_CHATS_DIR, n), "utf8"));
+      if (v) out[v.session_id] = v.messages;
+    } catch {
+      /* a file being replaced right now: skipped this time */
+    }
+  }
+  let legacy: Record<string, AssistMessage[]> = {};
+  try {
+    legacy = historyObject(JSON.parse(fsSync.readFileSync(path.join(stateDir, LEGACY_HISTORY), "utf8")));
+  } catch {
+    /* moved already, or never there */
+  }
+  for (const [sid, list] of Object.entries(legacy)) if (Array.isArray(list)) out[sid] = mergeChat(list, out[sid] ?? []);
+  return out;
+}
+
+function fileStore(dir: string, log?: (line: string) => void): AssistStore {
   return {
-    async read() {
-      try {
-        return JSON.parse(await fs.readFile(file, "utf8")) as Record<string, AssistMessage[]>;
-      } catch {
-        return {};
-      }
+    async readChat(sid) {
+      await moveLegacyAssistHistory(dir, log);
+      return readChatFile(dir, sid);
     },
-    async write(data) {
-      await fs.mkdir(dir, { recursive: true });
-      // Write a temp file and rename it over assist.json: a read that lands mid-write used to see half a file,
-      // read() turned that into {} and the next write saved only the new message, wiping the chat history.
-      // R162: the shared write retries the rename on Windows EPERM/EACCES/EBUSY and falls back to an in-place write.
-      await atomicWriteJson(file, data, assistWriteOpts);
+    async writeChat(sid, messages) {
+      await moveLegacyAssistHistory(dir, log);
+      await fs.mkdir(path.join(dir, ASSIST_CHATS_DIR), { recursive: true });
+      // the whole (small) chat file is replaced: a read that lands mid-write never sees half a file (it would read as an empty
+      // chat and the next write would wipe it); R162: the shared write retries the rename on Windows EPERM/EACCES/EBUSY.
+      await atomicWriteJson(assistChatFile(dir, sid), { session_id: sid, messages }, assistWriteOpts);
     },
   };
 }
@@ -800,25 +938,20 @@ function serialWrites<T>(fn: () => Promise<T>): Promise<T> {
  */
 export async function postMissionChatLine(stateDir: string, missionId: string, text: string, now: () => Date = () => new Date()): Promise<boolean> {
   return serialWrites(async () => {
-    const histFile = path.join(stateDir, "assist.json");
-    const readJson = async <T,>(f: string, empty: T): Promise<T> => {
-      try {
-        return JSON.parse(await fs.readFile(f, "utf8")) as T;
-      } catch {
-        return empty;
-      }
-    };
-    const sessions = await readJson<Record<string, string>>(path.join(stateDir, "assist-sessions.json"), {});
+    let sessions: Record<string, string> = {};
+    try {
+      sessions = JSON.parse(await fs.readFile(path.join(stateDir, "assist-sessions.json"), "utf8")) as Record<string, string>;
+    } catch {
+      /* no New chat yet */
+    }
     const key = sessionId("mission", missionId);
     const sid = sessions[key] || key;
-    const data = await readJson<Record<string, AssistMessage[]>>(histFile, {});
-    const list = data[sid] ?? [];
+    // R200 F9: only that chat's own file is read and replaced (the same store the chat itself uses)
+    const store = fileStore(stateDir);
+    const list = await store.readChat(sid);
     if (list.length && list[list.length - 1]!.text === text) return false;
     list.push({ msg_id: `am_${randomUUID().slice(0, 8)}`, role: "agent", text, patch: null, at: now().toISOString() });
-    data[sid] = list.slice(-KEEP);
-    await fs.mkdir(stateDir, { recursive: true });
-    // temp file + rename, like fileStore.write: a reader must never see half a file (it reads as {} and the history is lost)
-    await atomicWriteJson(histFile, data, assistWriteOpts);
+    await store.writeChat(sid, list.slice(-KEEP));
     return true;
   });
 }
@@ -882,14 +1015,14 @@ export function registerWarmSession(fn: WarmSessionFn | null): void {
 }
 
 export function createAssist(deps: AssistDeps): Assist {
-  const store = deps.store ?? (deps.stateDir ? fileStore(deps.stateDir) : null);
+  const store = deps.store ?? (deps.stateDir ? fileStore(deps.stateDir, deps.log) : null);
   const now = deps.now ?? (() => new Date());
   // R200 F2: the machines list and the add-on status shown in the helper's prompt are reused for 10 s (hand-offs read machines fresh)
   const lookupMs = deps.lookupMs ?? LOOKUP_MS;
   const cacheMs = deps.lookupCacheMs ?? LOOKUP_CACHE_MS;
   const machinesForPrompt = deps.machines ? shortCache(() => deps.machines!(), cacheMs) : undefined;
   const browserStatusForPrompt = shortCache(() => (deps.browserStatus ?? getRegisteredBrowserStatus)(), cacheMs);
-  let mem: Record<string, AssistMessage[]> = {};
+  const mem: Record<string, AssistMessage[]> = {};
   let activeSessions: Record<string, string> = {};
   const sessionsFile = deps.stateDir ? path.join(deps.stateDir, "assist-sessions.json") : null;
   const inflight = new Map<string, number>();
@@ -904,7 +1037,8 @@ export function createAssist(deps: AssistDeps): Assist {
   // running", HTTP 500 before). Its line goes into the history when its turn starts, so every answer sits under its own question.
   const chatQueue = createChatQueue();
   const serial = serialWrites;
-  const load = async () => (store ? store.read() : mem);
+  // R200 F9: one chat at a time (its own file), never every chat; the list returned is the caller's to change
+  const load = async (sid: string): Promise<AssistMessage[]> => (store ? store.readChat(sid) : [...(mem[sid] ?? [])]);
   // R162: a failed save (Windows EPERM while something else holds assist.json) is logged and tried once more; the owner never
   // sees the raw error as the agent's answer. After the second failure SaveFailed is thrown: ask() turns it into one plain line.
   const log = deps.log ?? ((line: string) => console.error(line));
@@ -928,18 +1062,19 @@ export function createAssist(deps: AssistDeps): Assist {
         log(`[assist] session warm failed for ${rtSessionId}: ${(err as Error)?.message ?? err}`);
       });
   };
-  const save = async (d: Record<string, AssistMessage[]>) => {
+  const save = async (sid: string, list: AssistMessage[]) => {
+    const d = list.slice(-KEEP);
     if (!store) {
-      mem = d;
+      mem[sid] = d;
       return;
     }
     try {
-      await store.write(d);
+      await store.writeChat(sid, d);
     } catch (e1) {
       log(`[assist] could not save the chat, trying again: ${(e1 as Error)?.message ?? e1}`);
       await new Promise((r) => setTimeout(r, deps.saveRetryMs ?? 300));
       try {
-        await store.write(d);
+        await store.writeChat(sid, d);
       } catch (e2) {
         log(`[assist] could not save the chat: ${(e2 as Error)?.message ?? e2}`);
         throw new SaveFailed(e2);
@@ -947,9 +1082,9 @@ export function createAssist(deps: AssistDeps): Assist {
     }
   };
   // for a save that comes after the answer exists: the answer still goes to the owner; the failure is only logged
-  const saveKeep = async (d: Record<string, AssistMessage[]>) => {
+  const saveKeep = async (sid: string, list: AssistMessage[]) => {
     try {
-      await save(d);
+      await save(sid, list);
     } catch (e) {
       if (!(e instanceof SaveFailed)) throw e;
     }
@@ -1018,9 +1153,7 @@ export function createAssist(deps: AssistDeps): Assist {
       const model = rawModel || readConfiguredModel(deps.configDir, deps.stateDir) || null;
       const text = `New chat started - earlier messages are forgotten. Talking to ${agent} on ${machine}, ${model ? `model ${model}` : "model not set"}.`;
       const message: AssistMessage = { msg_id: `am_${randomUUID().slice(0, 8)}`, role: "agent", text, patch: null, at: now().toISOString() };
-      const data = await load();
-      data[next] = [message];
-      await saveKeep(data);
+      await saveKeep(next, [message]);
       triggerWarm(next);
       return { session_id: next, agent, machine, model, message };
     });
@@ -1161,11 +1294,9 @@ export function createAssist(deps: AssistDeps): Assist {
       epoch0 = stopEpoch.get(sid) ?? 0;
       const savedOwner = await timed("load_save_ms", () =>
         serial(async () => {
-          const data = await load();
-          const list = data[sid] ?? [];
+          const list = await load(sid);
           list.push({ msg_id: `${msg_id}o`, role: "owner", text, at: now().toISOString() });
-          data[sid] = list.slice(-KEEP);
-          await save(data);
+          await save(sid, list);
           return true;
         }),
       ).catch((e) => {
@@ -1231,13 +1362,11 @@ export function createAssist(deps: AssistDeps): Assist {
       const line = say;
       const id = `am_${randomUUID().slice(0, 8)}`;
       return serial(async () => {
-        const data = await load();
-        const list = data[sid] ?? [];
+        const list = await load(sid);
         const at = now().toISOString();
         list.push({ msg_id: `${id}o`, role: "owner", text, at });
         list.push({ msg_id: id, role: "agent", text: line, patch: null, at });
-        data[sid] = list.slice(-KEEP);
-        await saveKeep(data);
+        await saveKeep(sid, list);
         return { msg_id: id, say: line, patch: null };
       });
     }
@@ -1266,19 +1395,15 @@ export function createAssist(deps: AssistDeps): Assist {
       });
       const msg_id = `am_${randomUUID().slice(0, 8)}`;
       await serial(async () => {
-        const data = await load();
-        const list = data[sid] ?? [];
+        const list = await load(sid);
         list.push({ msg_id: `${msg_id}o`, role: "owner", text, at: now().toISOString() });
-        data[sid] = list.slice(-KEEP);
-        await saveKeep(data);
+        await saveKeep(sid, list);
       });
       const say = ((await stopping) ?? "").trim() || STOPPED_EXPLORING;
       return serial(async () => {
-        const data = await load();
-        const list = data[sid] ?? [];
+        const list = await load(sid);
         list.push({ msg_id, role: "agent", text: say, patch: null, at: now().toISOString() });
-        data[sid] = list.slice(-KEEP);
-        await saveKeep(data);
+        await saveKeep(sid, list);
         return { msg_id, say, patch: null };
       });
     }
@@ -1409,11 +1534,9 @@ export function createAssist(deps: AssistDeps): Assist {
       say = line;
       if (!plain) say = applyNamePrefix(say, name, input.by);
       return serial(async () => {
-        const data = await load();
-        const list = data[sid] ?? [];
+        const list = await load(sid);
         list.push({ msg_id, role: "agent", text: say, patch: null, at: now().toISOString() });
-        data[sid] = list.slice(-KEEP);
-        await saveKeep(data);
+        await saveKeep(sid, list);
         return { msg_id, say, patch: null };
       });
       }
@@ -1496,11 +1619,9 @@ export function createAssist(deps: AssistDeps): Assist {
     const ended = await endMissionOnStop();
     if (ended) return timed("load_save_ms", () =>
       serial(async () => {
-        const data = await load();
-        const list = data[sid] ?? [];
+        const list = await load(sid);
         list.push({ msg_id, role: "agent", text: ended, patch: null, at: now().toISOString() });
-        data[sid] = list.slice(-KEEP);
-        await saveKeep(data);
+        await saveKeep(sid, list);
         return { msg_id, say: ended, patch: null };
       }),
     );
@@ -1531,7 +1652,7 @@ export function createAssist(deps: AssistDeps): Assist {
     const mainRead = !mid && main && main.node_id && deps.paneAct ? readPane(main.node_id, main.pane_id) : undefined;
     const [snapshot, history, machine, ownNode, allTabs, usage, brief, fleet, machinesBlock, bStatus] = await Promise.all([
       screen === "operate" && input.mission_id && deps.context ? lookup<unknown>("context_ms", () => deps.context!(input.mission_id!), undefined) : undefined,
-      deps.sessionFallback ? timed("load_save_ms", () => load()) : undefined,
+      deps.sessionFallback ? timed("load_save_ms", () => load(sid)) : undefined,
       // a mission machine not known in time reads no tab and acts on no pane (never another machine's); a failed lookup is no limit, as before
       mid && deps.missionMachine ? lookup<{ node: string; name: string } | null>("mission_machine_ms", async () => (await deps.missionMachine!(mid)) ?? null, null, MACHINE_NOT_KNOWN) : null,
       mid && deps.missionMachine && deps.mainNode ? lookup("main_node_ms", async () => String((await deps.mainNode!()) ?? "").trim(), "") : "",
@@ -1545,7 +1666,7 @@ export function createAssist(deps: AssistDeps): Assist {
       lookup<ExtStatusSummary | null | undefined>("browser_status_ms", () => browserStatusForPrompt(), null),
     ]);
     timing.lookups_ms = Math.max(0, Math.round(performance.now() - lookupsStart));
-    const earlier = history ? (history[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
+    const earlier = history ? history.filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
     const own = machine ? ownNode : "";
     const onMachine = (node: string | undefined): boolean => !machine || sameNode(node, machine.node, own);
     let pageText: string | undefined;
@@ -1585,7 +1706,7 @@ export function createAssist(deps: AssistDeps): Assist {
       u.size = 0;
       rolled = true;
     }
-    const carried = rolled || u.run > 0 ? ((history ?? (await timed("load_save_ms", () => load())))[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
+    const carried = rolled || u.run > 0 ? (history ?? (await timed("load_save_ms", () => load(sid)))).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
     const memory = deps.sessionFallback ? earlier : rolled ? carried : undefined;
     const extUpdateNotice = extUpdateMessage(bStatus, true) ?? "";
     // R200 F6: the rules ride in the system prompt only when the profile the turn runs on holds them (else the message keeps them)
@@ -1623,7 +1744,7 @@ export function createAssist(deps: AssistDeps): Assist {
       return out;
     };
     let raw = await run(prompt);
-    let parsed = parseReply(screen, raw);
+    let parsed = parseReply(screen, raw) ?? plainWordsReply(screen, raw);
     if (!parsed) {
       const again = await run(retryPrompt(text));
       const second = parseReply(screen, again);
@@ -1722,12 +1843,10 @@ export function createAssist(deps: AssistDeps): Assist {
     if (agentName) parsed = { ...parsed, say: applyNamePrefix(parsed.say, agentName, input.by) };
     return timed("load_save_ms", () =>
       serial(async () => {
-        const data = await load();
-        const list = data[sid] ?? [];
+        const list = await load(sid);
         const at = now().toISOString();
         list.push({ msg_id, role: "agent", text: parsed!.say, patch: parsed!.patch, at });
-        data[sid] = list.slice(-KEEP);
-        await saveKeep(data);
+        await saveKeep(sid, list);
         return { msg_id, say: parsed!.say, patch: parsed!.patch, ...(acted ? { acted } : {}) };
       }),
     );
@@ -1817,7 +1936,7 @@ export function createAssist(deps: AssistDeps): Assist {
     if (explicitSessionId?.trim() || ["mission", "team", "operate", "browser"].includes(screen)) {
       triggerWarm(await runtimeSession(sid));
     }
-    return (await load())[sid] ?? [];
+    return load(sid);
   }
 
   async function working(screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<boolean> {
@@ -1827,11 +1946,9 @@ export function createAssist(deps: AssistDeps): Assist {
 
   const postAgent = (session_id: string, text: string): Promise<void> =>
     serial(async () => {
-      const data = await load();
-      const list = data[session_id] ?? [];
+      const list = await load(session_id);
       list.push({ msg_id: `am_${randomUUID().slice(0, 8)}`, role: "agent", text, patch: null, at: now().toISOString() });
-      data[session_id] = list.slice(-KEEP);
-      await saveKeep(data);
+      await saveKeep(session_id, list);
     });
   /** R123: the runtime session a chat's agent turns run in now (a chat that rolled over continues in `sid~rN`). */
   const runtimeSession = async (sid: string): Promise<string> => {
@@ -1864,20 +1981,18 @@ export function createAssist(deps: AssistDeps): Assist {
         ...(deps.control?.btw ? { btw: (q: string) => deps.control!.btw!(rt, q) } : {}),
         ...(deps.runTurn ? { sideTurn: (prompt: string) => deps.runTurn!(prompt, { session_id: `${sid}~btw`, profile: "overlord-assist" }) } : {}),
         running: () => inflight.has(sid),
-        transcript: async (): Promise<TranscriptLine[]> => ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-")).map((m) => ({ role: m.role, text: m.text, ...(m.side ? { side: true } : {}) })),
+        transcript: async (): Promise<TranscriptLine[]> => (await load(sid)).filter((m) => !m.msg_id.startsWith("ap-")).map((m) => ({ role: m.role, text: m.text, ...(m.side ? { side: true } : {}) })),
       },
       { ...(input.by ? { by: input.by } : {}), pending },
     );
     const result = extra ? { ...result0, say: `${result0.say}${extra}` } : result0;
     const msg_id = `am_${randomUUID().slice(0, 8)}`;
     await serial(async () => {
-      const data = await load();
-      const list = data[sid] ?? [];
+      const list = await load(sid);
       // /steer shows only its "steering: <text>" line; /stop and /btw show what the owner typed, then the answer
       if (input.command !== "steer" && result.kind !== "usage") list.push({ msg_id: `${msg_id}o`, role: "owner", text: typed, ...(result.side ? { side: true } : {}), at: now().toISOString() });
       list.push({ msg_id, role: "agent", text: result.say, patch: null, ...(result.side ? { side: true } : {}), at: now().toISOString() });
-      data[sid] = list.slice(-KEEP);
-      await saveKeep(data);
+      await saveKeep(sid, list);
     });
     return { ...result, msg_id };
   }

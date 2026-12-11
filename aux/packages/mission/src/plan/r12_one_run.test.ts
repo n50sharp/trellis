@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { createAssist as createAssistReal } from "../assist/assist.ts";
+import { createAssist as createAssistReal, readAssistChatsSync } from "../assist/assist.ts";
 import { byTime, FindingsConsumer, SUPERSEDED } from "../findings/consume.ts";
 import { pausedQuestion } from "../runner/steps.ts";
 import type { MissionEvent } from "../store/projection.ts";
@@ -102,7 +102,8 @@ test("D12: while run 15 is still running the helper hands nothing out and the ch
   assert.equal(w.takes.length, 0, "no task while the run runs");
   assert.equal(w.plans.length, 0, "no new plan while the run runs");
   assert.ok(s.prompts[1]!.includes(busy), "the helper hears why");
-  assert.ok(fs.readFileSync(path.join(dir, "assist.json"), "utf8").includes(busy), "the owner reads it in the mission's chat");
+  // R200 F9: the mission's chat is its own file under assist-chats/
+  assert.ok(readAssistChatsSync(dir)["assist-operate-m-1"]!.some((m) => m.text.includes(busy)), "the owner reads it in the mission's chat");
 });
 
 // ---- the findings consumer: older runs' open rows are closed when a new run is set up --------------------------------

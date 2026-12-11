@@ -70,12 +70,13 @@ test("no model -> E_UNAVAILABLE", async () => {
   await assert.rejects(createAssist({}).ask({ screen: "mission", text: "hi" }), (e: { code: string; message: string }) => e.code === "E_UNAVAILABLE" && e.message === NO_MODEL);
 });
 
-test("history persists in assist.json", async () => {
+test("history persists in the chat's own file (R200 F9: assist-chats/, no assist.json)", async () => {
   const dir = fs.mkdtempSync("/tmp/assist-");
   const s = scripted(['{"say":"hi","patch":null}']);
   await createAssist({ runTurn: s.runTurn, stateDir: dir }).ask({ screen: "team", text: "yo" });
   assert.equal((await createAssist({ stateDir: dir }).history("team")).length, 2);
-  assert.ok(fs.existsSync(`${dir}/assist.json`));
+  assert.ok(fs.existsSync(`${dir}/assist-chats/chat-assist-team.json`));
+  assert.ok(!fs.existsSync(`${dir}/assist.json`));
 });
 
 test("source never mentions secrets", () => {

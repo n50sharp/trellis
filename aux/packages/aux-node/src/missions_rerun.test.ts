@@ -8,6 +8,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { readAssistChatsSync } from "../../mission/src/assist/assist.ts";
 
 import { startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
 import type { FleetDelivery } from "./fleet.ts";
@@ -123,7 +124,7 @@ async function rig() {
   })) as MissionsHandle;
   const said = (id: string): string[] => {
     try {
-      const hist = JSON.parse(fs.readFileSync(path.join(stateDir, "assist.json"), "utf8")) as Record<string, Array<{ text: string }>>;
+      const hist = readAssistChatsSync(stateDir); // R200 F9: one file per chat under assist-chats/
       return (hist[`assist-mission-${id}`] ?? []).map((m) => m.text);
     } catch {
       return [];

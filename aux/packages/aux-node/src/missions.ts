@@ -59,7 +59,7 @@ import { nodeLearnSkillCard, nodeStepPort } from "./wire_learn.ts";
 import type { StepPort } from "../../mission/src/runner/index.ts";
 import type { WorkRequest } from "../../mission/src/assist/index.ts";
 import { postMissionChatLine } from "../../mission/src/assist/index.ts";
-import { isOpenMission } from "../../mission/src/assist/assist.ts";
+import { isOpenMission, readAssistChatsSync } from "../../mission/src/assist/assist.ts";
 import type { MissionLineNames } from "../../mission/src/assist/mission_lines.ts";
 import { APPROVAL_REFUSAL, blockOf, continueBlocked, continueText, QUESTION_REFUSAL, stopReason, type BlockedTask, type MissionBlock } from "../../mission/src/plan/resume.ts";
 import { byTime, isOwnerQuestion } from "../../mission/src/findings/consume.ts";
@@ -981,11 +981,12 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     },
     // R158: the planner reads its own lessons for the mission's apps, and a started step carries how its app showed it done before
     plannerLessons: (apps: string[]) => plannerJournal?.lessonsFor(apps) ?? [],
-    // R171 (R170's chat part): the owner's Agent Chat instructions for the mission (assist.json) reach the planner, and are kept as owner lessons
+    // R171 (R170's chat part): the owner's Agent Chat instructions for the mission reach the planner, and are kept as owner lessons.
+    // R200 F9: every chat is its own file under <state>/assist-chats/; the one reader also reads an assist.json not moved yet.
     ownerNotes: (mission_id: string) => {
       if (!ctx.stateDir) return [];
       try {
-        return ownerChatNotes(JSON.parse(fs.readFileSync(path.join(ctx.stateDir, "assist.json"), "utf8")), mission_id);
+        return ownerChatNotes(readAssistChatsSync(ctx.stateDir), mission_id);
       } catch {
         return [];
       }

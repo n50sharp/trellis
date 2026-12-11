@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { readAssistChatsSync } from "../../mission/src/assist/assist.ts";
 import { isSkillsOp } from "../../mission/src/plan/index.ts";
 import { wireUiMinion } from "./wire_ui_minion.ts";
 import { overlordAskSkills, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
@@ -109,8 +110,9 @@ test("a minion that does not answer is left out and the owner gets one plain not
   const { h, prompt, id } = await planPrompt(f, dir);
   try {
     assert.match(prompt, /Go to \[place\]/, "the machine that answered still counts");
-    for (let i = 0; i < 50 && !fs.existsSync(path.join(dir, "assist.json")); i++) await new Promise((r) => setTimeout(r, 20));
-    const hist = JSON.parse(fs.readFileSync(path.join(dir, "assist.json"), "utf8")) as Record<string, Array<{ text: string }>>;
+    // R200 F9: the mission's chat is its own file under assist-chats/
+    for (let i = 0; i < 50 && !readAssistChatsSync(dir)[`assist-mission-${id}`]; i++) await new Promise((r) => setTimeout(r, 20));
+    const hist = readAssistChatsSync(dir);
     const notes = (hist[`assist-mission-${id}`] ?? []).map((m) => m.text).filter((t) => /could not ask/.test(t));
     assert.equal(notes.length, 1, "told once");
     assert.match(notes[0]!, /Tablet.*did not answer.*without its saved skills/);
