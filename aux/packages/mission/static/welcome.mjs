@@ -269,6 +269,11 @@ function defaultNavigate(url) {
 /**
  * Mount the interactive welcome controller onto root.
  */
+/**
+ * R198-F (docs/ux/v112/r198-spec.md section 1 "Setup pages", card F; audit W1-W10): no Refresh list (the model list
+ * loads on open and on provider change); after setup the wizard step nav hides and a plain "Done" goes back to
+ * Operation. Keys are still sent only by the Save (Continue) button.
+ */
 export function mountWelcome(root, opts = {}) {
   const doc = opts.doc ?? root?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
@@ -285,7 +290,6 @@ export function mountWelcome(root, opts = {}) {
     baseUrlLine: byId("provider-base-url"),
     modelSelect: byId("model"),
     modelOther: byId("model-other"),
-    modelRefresh: byId("model-refresh"),
     modelNote: byId("model-note"),
     keyInput: byId("ai-key"),
     keyHint: byId("key-hint"),
@@ -315,6 +319,9 @@ export function mountWelcome(root, opts = {}) {
     isolationRestartBtn: byId("isolation-restart-btn"),
     continueBtn: byId("continue-btn"),
     errorLine: byId("welcome-error"),
+    flowSlot: byId("flow-slot"),
+    headActions: byId("welcome-head-actions"),
+    sub: byId("welcome-sub"),
   };
 
   const state = {
@@ -351,8 +358,11 @@ export function mountWelcome(root, opts = {}) {
       backLink.id = "back-to-operate-btn";
       backLink.className = "btn";
       backLink.href = STEP_URLS.operate;
-      backLink.textContent = "Back to Operation";
-      if (typeof dom.form.insertBefore === "function" && dom.errorLine && dom.errorLine.parentNode === dom.form) {
+      backLink.textContent = "Done";
+      backLink.title = "Back to Operation";
+      if (dom.headActions) {
+        dom.headActions.appendChild(backLink);
+      } else if (typeof dom.form.insertBefore === "function" && dom.errorLine && dom.errorLine.parentNode === dom.form) {
         dom.form.insertBefore(backLink, dom.errorLine);
       } else {
         dom.form.appendChild(backLink);
@@ -366,6 +376,9 @@ export function mountWelcome(root, opts = {}) {
     if (dom.continueBtn) {
       dom.continueBtn.textContent = state.setupComplete ? "Save" : "Continue";
     }
+    // R198-F: the wizard step nav only while setup is not complete; after it the page is "Owner and AI" settings
+    if (dom.flowSlot) dom.flowSlot.hidden = state.setupComplete;
+    if (dom.sub && state.setupComplete) dom.sub.textContent = "Owner and AI";
     ensureBackToOperateButton();
   }
 
@@ -950,7 +963,6 @@ export function mountWelcome(root, opts = {}) {
       const provider = currentProvider();
       if (!doFetch || !provider) return;
       const id = provider.id;
-      setButtonLoading(dom.modelRefresh, true);
       let data = null;
       try {
         const res = await doFetch(`/mission/api/welcome/models?provider=${encodeURIComponent(id)}${refresh ? "&refresh=1" : ""}`, { headers: { Accept: "application/json" } });
@@ -958,7 +970,6 @@ export function mountWelcome(root, opts = {}) {
       } catch {
         data = null;
       }
-      setButtonLoading(dom.modelRefresh, false);
       if (state.selectedProviderId !== id) return; // the owner moved on to another provider meanwhile
       if (!data || !Array.isArray(data.models) || data.models.length === 0) {
         setModelNote("Could not load the live model list. Showing the built-in list.");
@@ -1217,12 +1228,6 @@ export function mountWelcome(root, opts = {}) {
   if (dom.modelSelect) {
     dom.modelSelect.addEventListener("change", () => {
       onModelChange(dom.modelSelect.value);
-    });
-  }
-  if (dom.modelRefresh) {
-    dom.modelRefresh.addEventListener("click", (ev) => {
-      ev?.preventDefault?.();
-      loadModels(true);
     });
   }
   if (dom.isolationOnBtn) {

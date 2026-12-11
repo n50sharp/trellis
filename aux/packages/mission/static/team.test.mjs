@@ -8,7 +8,6 @@ import {
   SAMPLE_TEAM_FIXTURE,
   TEAM_POLL_INTERVAL_MS,
   badgeLabelForState,
-  canDecrementSize,
   mountTeam,
 } from "./team.mjs";
 
@@ -38,11 +37,10 @@ function makeTeamDom() {
   authkeyForm.append(authkeyInput, authkeySave);
   authkeySection.append(authkeyForm, authkeyFeedback);
 
-  const sizeDec = make("button", "size-dec");
-  const sizeInput = make("input", "team-size");
-  const sizeInc = make("button", "size-inc");
-  const sizeReason = make("p", "size-reason");
-  sizeReason.hidden = true;
+  // R198-F: no -/number/+ size controls; one Add machine button and a machine count.
+  const flowSlot = make("div", "flow-slot");
+  const teamCount = make("span", "team-count");
+  const addMachineBtn = make("button", "add-machine-btn");
   const summary = make("div", "team-summary");
   const pairs = make("div", "pairs");
   const status = make("span", "status");
@@ -54,10 +52,8 @@ function makeTeamDom() {
     sampleTag,
     ownerBadge,
     authkeySection,
-    sizeDec,
-    sizeInput,
-    sizeInc,
-    sizeReason,
+    teamCount,
+    addMachineBtn,
     summary,
     pairs,
     fastSection,
@@ -65,7 +61,7 @@ function makeTeamDom() {
     nextBtn,
     assistSlot,
   );
-  doc.body.append(root);
+  doc.body.append(flowSlot, root);
   return { doc, root };
 }
 
@@ -97,7 +93,7 @@ test("team.html links ember.css first, includes #flow-slot, and team.mjs avoids 
   assert.notEqual(teamCssIdx, -1, "must link ./team.css");
   assert.ok(emberIdx < teamCssIdx, "theme/ember.css must come before team.css");
   assert.match(html, /id="flow-slot"/);
-  assert.match(html, /members \+ agents/);
+  assert.match(html, /id="add-machine-btn"[^>]*>Add machine</);
   assert.doesNotMatch(html, /ryzen/i);
 
   const js = readFileSync(new URL("./team.mjs", import.meta.url), "utf8");
@@ -147,18 +143,35 @@ test("badgeLabelForState maps all five states and badges share identical styling
   ctrl.close();
 });
 
-test("size counter adds/removes rows, name blur saves via PUT /mission/api/team, and joined/pending removal is blocked", async () => {
+test("R198-F: no team-size controls anywhere: no -/number/+ in team.html, none rendered, none wired in team.mjs", async () => {
+  const html = readFileSync(new URL("./team.html", import.meta.url), "utf8");
+  for (const gone of ["size-dec", "size-inc", "team-size", "size-reason", "counter-btn", "Team Size", "members + agents"]) {
+    assert.ok(!html.includes(gone), `team.html still has ${gone}`);
+  }
+  const js = readFileSync(new URL("./team.mjs", import.meta.url), "utf8");
+  for (const gone of ["size-dec", "size-inc", "team-size", "size-reason", "canDecrementSize"]) {
+    assert.ok(!js.includes(gone), `team.mjs still has ${gone}`);
+  }
+
+  const { doc, root } = makeTeamDom();
+  const { fetch } = makeFakeFetch({
+    "GET /ops/setup": () => ({ status: 200, body: { owner_login: "alice@example.test", authkey_present: true } }),
+    "GET /mission/api/team": () => ({ status: 200, body: { size: 1, members: [{ member_id: "m1", name: "Alpha", agent_no: 1, state: "joined", node_id: "n1" }] } }),
+  });
+  const ctrl = mountTeam(root, { doc, fetch, setInterval: () => 1, clearInterval: () => {} });
+  await ctrl.ready;
+  assert.equal(root.querySelectorAll(".counter-btn").length, 0);
+  assert.equal(doc.getElementById("team-count").textContent, "· 1");
+  assert.equal(typeof ctrl.setSize, "undefined", "the page has no size setter any more");
+  ctrl.close();
+});
+
+test("R198-F: Add machine adds one row, saves the team, and shows its one-time install line in a copy box that Hide removes", async () => {
   const { doc, root } = makeTeamDom();
   let members = [{ member_id: "m1", name: "Alpha", agent_no: 1, state: "joined", node_id: "n1" }];
   const { fetch, calls } = makeFakeFetch({
-    "GET /ops/setup": () => ({
-      status: 200,
-      body: { owner_login: "alice@example.test", authkey_present: true },
-    }),
-    "GET /mission/api/team": () => ({
-      status: 200,
-      body: { size: members.length, members },
-    }),
+    "GET /ops/setup": () => ({ status: 200, body: { owner_login: "alice@example.test", authkey_present: true } }),
+    "GET /mission/api/team": () => ({ status: 200, body: { size: members.length, members } }),
     "PUT /mission/api/team": (body) => {
       members = body.members.map((m, idx) => ({
         member_id: m.member_id || `m${idx + 1}`,
@@ -169,38 +182,98 @@ test("size counter adds/removes rows, name blur saves via PUT /mission/api/team,
       }));
       return { status: 200, body: { size: members.length, members } };
     },
+    "POST /ops/setup/install-line": (body) => ({
+      status: 200,
+      body: { os: body.os, line: `curl -fsSL https://hub.example.test/get/install.sh?l=${body.label} | sh`, expires_at: "2026-12-11T10:15:00Z" },
+    }),
   });
-
   const ctrl = mountTeam(root, { doc, fetch, setInterval: () => 1, clearInterval: () => {} });
   await ctrl.ready;
+  assert.equal(root.querySelectorAll(".pair-wrap").length, 1);
 
-  // Last member is joined -> '-' button is disabled with a one-line reason
-  assert.equal(doc.getElementById("size-dec").disabled, true);
-  assert.equal(doc.getElementById("size-reason").hidden, false);
-  assert.match(doc.getElementById("size-reason").textContent, /joined or pending/i);
-  assert.equal(canDecrementSize(members).allowed, false);
+  doc.getElementById("add-machine-btn").click();
+  await new Promise((r) => setTimeout(r, 10));
 
-  // Increase size to 2 -> adds row and saves via PUT
-  await ctrl.setSize(2);
   assert.equal(root.querySelectorAll(".pair-wrap").length, 2);
-  assert.equal(doc.getElementById("team-size").value, "2");
-  assert.equal(doc.getElementById("size-dec").disabled, false);
+  assert.equal(doc.getElementById("team-count").textContent, "· 2");
+  const put = calls.filter((c) => c.method === "PUT" && c.url === "/mission/api/team");
+  assert.equal(put.length, 1);
+  assert.equal(put[0].body.members.length, 2);
+  const lines = calls.filter((c) => c.method === "POST" && c.url === "/ops/setup/install-line");
+  assert.deepEqual(lines.map((c) => c.body), [{ os: "linux", label: "m2" }]);
+  const box = root.querySelector(".row-install");
+  assert.ok(box, "the copy box shows");
+  assert.match(box.textContent, /Shown once/);
+  assert.match(box.textContent, /kept out of the chat/);
+  assert.match(root.querySelector(".install-box").textContent, /install\.sh\?l=m2/);
+  assert.ok(root.querySelector(".copy-btn"));
 
-  // Edit second member name and blur -> PUT /mission/api/team
+  // Edit the new member name and blur -> PUT /mission/api/team
   const inputs = root.querySelectorAll(".member-name");
   inputs[1].value = "Beta";
   inputs[1].dispatch("input");
   inputs[1].dispatch("blur");
   await new Promise((r) => setTimeout(r, 10));
+  const puts = calls.filter((c) => c.method === "PUT" && c.url === "/mission/api/team");
+  assert.equal(puts[puts.length - 1].body.members[1].name, "Beta");
 
-  const putCalls = calls.filter((c) => c.method === "PUT" && c.url === "/mission/api/team");
-  assert.ok(putCalls.length >= 2);
-  assert.equal(putCalls[putCalls.length - 1].body.members[1].name, "Beta");
+  root.querySelector(".install-hide").click();
+  assert.equal(root.querySelectorAll(".row-install").length, 0, "Hide removes the line for good");
+  ctrl.close();
+});
 
-  // Trying to shrink below joined member clamps to 1 and keeps joined member
-  await ctrl.setSize(0);
-  assert.equal(ctrl.state().members.length, 1);
-  assert.equal(doc.getElementById("size-dec").disabled, true);
+test("R198-F: secrets are saved only by their Save button: Add machine, typing, blur and polls never send the auth key", async () => {
+  const { doc, root } = makeTeamDom();
+  let hasKey = false;
+  let saved = [];
+  const intervals = [];
+  const { fetch, calls } = makeFakeFetch({
+    "GET /ops/setup": () => ({ status: 200, body: { owner_login: "alice@example.test", authkey_present: hasKey } }),
+    "POST /ops/setup/authkey": () => {
+      hasKey = true;
+      return { status: 200, body: { ok: true } };
+    },
+    "GET /mission/api/team": () => ({ status: 200, body: { size: saved.length, members: saved } }),
+    "PUT /mission/api/team": (body) => {
+      saved = body.members.map((m, i) => ({ member_id: `m${i + 1}`, name: m.name, agent_no: i + 1, state: "not_sent" }));
+      return { status: 200, body: { members: saved } };
+    },
+    "POST /ops/setup/install-line": (body) => ({ status: 200, body: { os: body.os, line: "curl x | sh", expires_at: "" } }),
+  });
+  const ctrl = mountTeam(root, {
+    doc,
+    fetch,
+    setInterval: (fn, ms) => {
+      intervals.push({ fn, ms });
+      return intervals.length;
+    },
+    clearInterval: () => {},
+  });
+  await ctrl.ready;
+
+  const keyInput = doc.getElementById("authkey-input");
+  keyInput.value = "tskey-auth-secret";
+  keyInput.dispatch("input");
+  keyInput.dispatch("blur");
+  doc.getElementById("add-machine-btn").click();
+  await new Promise((r) => setTimeout(r, 10));
+  await intervals[0].fn();
+
+  const keyPosts = () => calls.filter((c) => c.method === "POST" && c.url === "/ops/setup/authkey");
+  assert.equal(keyPosts().length, 0, "nothing saved the key yet");
+  assert.equal(calls.filter((c) => c.url === "/ops/setup/install-line").length, 0, "no install line before a key is saved");
+  assert.equal(doc.getElementById("authkey-section").hidden, false);
+  assert.match(doc.getElementById("authkey-feedback").textContent, /Save a Tailscale auth key first/);
+  assert.equal(keyInput.value, "tskey-auth-secret", "the typed key waits for Save");
+  for (const c of calls) {
+    assert.ok(!JSON.stringify(c.body ?? "").includes("tskey-auth-secret") || c.url === "/ops/setup/authkey", `${c.method} ${c.url} carried the key`);
+  }
+
+  // The Save button (form submit) saves it, then the waiting install line is made
+  doc.getElementById("authkey-form").dispatch("submit");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(keyPosts().length, 1);
+  assert.equal(calls.filter((c) => c.url === "/ops/setup/install-line").length, 1);
   ctrl.close();
 });
 
@@ -396,6 +469,35 @@ test("Finish setup posts finish, stays on the page on 409 and shows the reason i
   ctrl.close();
 });
 
+test("R198-F: once setup is complete the step nav hides and Finish setup becomes Done (back to Operation, no finish call)", async () => {
+  const { doc, root } = makeTeamDom();
+  const navigated = [];
+  let complete = true;
+  const { fetch, calls } = makeFakeFetch({
+    "GET /ops/setup": () => ({ status: 200, body: { owner_login: "a@example.test", authkey_present: true } }),
+    "GET /mission/api/team": () => ({ status: 200, body: { size: 0, members: [] } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: complete ? "operate" : "team", setup_complete: complete } }),
+  });
+  const ctrl = mountTeam(root, { doc, fetch, setInterval: () => 1, clearInterval: () => {}, navigate: (h) => navigated.push(h), mountAssist: () => {} });
+  await ctrl.ready;
+  assert.equal(doc.getElementById("flow-slot").hidden, true);
+  const btn = root.children.find((c) => c.id === "next-btn");
+  assert.equal(btn.textContent, "Done");
+  btn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(navigated, ["/mission/static/operate.html"]);
+  assert.equal(calls.filter((c) => c.url === "/mission/api/flow/finish").length, 0);
+  ctrl.close();
+
+  complete = false;
+  const second = makeTeamDom();
+  const ctrl2 = mountTeam(second.root, { doc: second.doc, fetch, setInterval: () => 1, clearInterval: () => {}, mountAssist: () => {} });
+  await ctrl2.ready;
+  assert.equal(second.doc.getElementById("flow-slot").hidden, false, "step nav shows while setup is not complete");
+  assert.equal(second.root.children.find((c) => c.id === "next-btn").textContent, "Finish setup");
+  ctrl2.close();
+});
+
 test("falls back to built-in sample fixture and shows Sample data tag when GET /mission/api/team fails", async () => {
   const { doc, root } = makeTeamDom();
   let teamAvailable = false;
@@ -433,7 +535,7 @@ test("falls back to built-in sample fixture and shows Sample data tag when GET /
   assert.equal(doc.getElementById("sample-tag").hidden, false);
   assert.equal(doc.getElementById("sample-tag").textContent, "Sample data");
   assert.equal(root.querySelectorAll(".pair-wrap").length, SAMPLE_TEAM_FIXTURE.members.length);
-  assert.equal(doc.getElementById("team-size").value, String(SAMPLE_TEAM_FIXTURE.members.length));
+  assert.equal(doc.getElementById("team-count").textContent, `· ${SAMPLE_TEAM_FIXTURE.members.length}`);
   assert.equal(doc.getElementById("owner-login").textContent, SAMPLE_TEAM_FIXTURE.owner_login);
 
   // When the API later succeeds on poll, Sample data tag hides and real members render
@@ -466,7 +568,7 @@ test("falls back to built-in sample fixture when fetch rejects", async () => {
   ctrl.close();
 });
 
-test("R53: renders Open <name>'s Kheira link in new tab when page_url is known and for overlord; nothing when unknown", async () => {
+test("R53 + R198-F: renders an Open <name>'s Kheira link icon in a new tab when page_url is known and for overlord; nothing when unknown", async () => {
   const { doc, root } = makeTeamDom();
   const { fetch } = makeFakeFetch({
     "GET /ops/setup": () => ({
@@ -502,14 +604,19 @@ test("R53: renders Open <name>'s Kheira link in new tab when page_url is known a
   const ctrl = mountTeam(root, { doc, fetch, setInterval: () => 1, clearInterval: () => {} });
   await ctrl.ready;
 
+  // R198-F: the long "Open X's Kheira" buttons are now small link icons; the full words stay as the label and tooltip.
   const links = root.querySelectorAll(".trellis-link");
   assert.equal(links.length, 2);
-  assert.equal(links[0].textContent, "Open Main Box's Kheira");
+  assert.equal(links[0].getAttribute("aria-label"), "Open Main Box's Kheira");
+  assert.equal(links[0].getAttribute("title"), "Open Main Box's Kheira");
+  assert.equal(links[0].textContent, "↗", "an icon, not a long button");
+  assert.ok(!links[0].className.split(" ").includes("btn"), "not styled as a button");
   assert.equal(links[0].href, "https://main.taile6e66b.ts.net/mission/");
   assert.equal(links[0].target, "_blank");
   assert.equal(links[0].rel, "noopener noreferrer");
 
-  assert.equal(links[1].textContent, "Open Linux Minion's Kheira");
+  assert.equal(links[1].getAttribute("aria-label"), "Open Linux Minion's Kheira");
+  assert.equal(links[1].textContent, "↗");
   assert.equal(links[1].href, "https://minion-1.taile6e66b.ts.net:4480/mission/");
   assert.equal(links[1].target, "_blank");
 
@@ -567,6 +674,18 @@ test("R76 Fast decisions (JEV) card renders settings and numbers, disables On be
   assert.ok(reasonEl && reasonEl.textContent.length > 0, "plain reason is shown when On is disabled");
   assert.match(reasonEl.textContent, /95%/);
 
+  // R198-F: fast readings, cap and the numbers sit under a closed More details; the mode buttons stay in view
+  const more = fastCard.querySelector("#fast-more");
+  assert.ok(more, "More details fold exists");
+  assert.equal(more.tagName, "DETAILS");
+  assert.notEqual(more.open, true, "closed by default");
+  for (const id of ["#fast-readings", "#fast-cap", "#fast-today", "#fast-agreement"]) {
+    assert.ok(more.querySelector(id), `${id} is inside More details`);
+  }
+  assert.ok(!more.querySelector(".fast-mode-btn"), "Off / Watch only / On stay outside the fold");
+  assert.match(more.querySelector("summary").textContent, /More details/);
+  assert.match(more.querySelector("summary").textContent, /fast readings on · cap US\$2/);
+
   // Toggle "Send reduced readings" -> POST { readings: "off" }
   const readingsToggle = fastCard.querySelector("#fast-readings");
   assert.ok(readingsToggle);
@@ -583,6 +702,11 @@ test("R76 Fast decisions (JEV) card renders settings and numbers, disables On be
   capInput.dispatch("change");
   await new Promise((r) => setTimeout(r, 10));
 
+  // An opened fold stays open when the card redraws after a save
+  assert.equal(fastCard.querySelector("#fast-more").open, false);
+  fastCard.querySelector("#fast-more").open = true;
+  fastCard.querySelector("#fast-more").dispatch("toggle");
+
   // Click Off -> POST { mode: "off" }
   offBtn.click();
   await new Promise((r) => setTimeout(r, 10));
@@ -592,6 +716,7 @@ test("R76 Fast decisions (JEV) card renders settings and numbers, disables On be
   assert.deepEqual(posts[0].body, { readings: "off" });
   assert.deepEqual(posts[1].body, { daily_cap_usd: 5 });
   assert.deepEqual(posts[2].body, { mode: "off" });
+  assert.equal(fastCard.querySelector("#fast-more").open, true, "the owner's open fold is kept across redraws");
   ctrl.close();
 });
 

@@ -1,4 +1,7 @@
 // Trellis Mission Setup page (specs/015-ui-flow/spec.md scenario 2 & design decision 6).
+// R198-F (docs/ux/v112/r198-spec.md section 1 "Setup pages", card F): no "+ Add" buttons; every list ends in an
+// empty trailing row and Enter adds the next one; the lists fold under More details with a count line; the wizard
+// step nav shows only while setup is not complete; "Done" goes back to Operation.
 // Plain ES module, no build step. Every DOM text write uses textContent.
 
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
@@ -90,6 +93,29 @@ function renderChipList(doc, container, items, onRemove) {
   });
 }
 
+/** R198-F: "2 sub goals", "1 criterion": the More details count line words. */
+function countWords(n, one, many) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** R198-F: the More details summary line, e.g. "· 2 sub goals · 1 role · window 09:00–17:00 UTC". Empty parts are left out. */
+export function moreDetailsCountText({ subGoals = 0, roles = 0, systems = 0, window = null, criteria = 0, constraints = 0, interests = 0 } = {}) {
+  const parts = [];
+  if (subGoals) parts.push(countWords(subGoals, "sub goal", "sub goals"));
+  if (roles) parts.push(countWords(roles, "role", "roles"));
+  if (systems) parts.push(countWords(systems, "system", "systems"));
+  const span = [window?.from, window?.to].filter(Boolean).join("–");
+  if (span) parts.push(`window ${span}${window?.tz ? ` ${window.tz}` : ""}`);
+  if (criteria) parts.push(countWords(criteria, "criterion", "criteria"));
+  if (constraints) parts.push(countWords(constraints, "constraint", "constraints"));
+  if (interests) parts.push(countWords(interests, "interest", "interests"));
+  return parts.length ? `· ${parts.join(" · ")}` : "";
+}
+
+function isEnterKey(ev) {
+  return ev?.key === "Enter" && !ev.isComposing && !ev.shiftKey;
+}
+
 function addStringDraftItem(inputEl, targetList, renderFn) {
   const val = inputEl?.value?.trim() ?? "";
   if (!val) return;
@@ -126,27 +152,24 @@ export function mountMissionSetup({
     fieldName: doc.getElementById("field-name"),
     fieldObjective: doc.getElementById("field-objective"),
     subObjectivesList: doc.getElementById("sub-objectives-list"),
-    btnAddSubObjective: doc.getElementById("btn-add-sub-objective"),
     rolesList: doc.getElementById("roles-list"),
-    btnAddRole: doc.getElementById("btn-add-role"),
     systemsList: doc.getElementById("systems-list"),
-    btnAddSystem: doc.getElementById("btn-add-system"),
     // R113m: the machines the mission is pinned to (the page may leave this list out: the mission then keeps the machines it has)
     machinesList: doc.getElementById("machines-list"),
-    btnAddMachine: doc.getElementById("btn-add-machine"),
+    moreCount: doc.getElementById("more-details-count"),
+    moreDetails: doc.getElementById("more-details"),
+    flowSlot: doc.getElementById("flow-slot"),
+    formTitle: doc.getElementById("form-title"),
     fieldAreaAsset: doc.getElementById("field-area-asset"),
     fieldScope: doc.getElementById("field-scope"),
     fieldWindowFrom: doc.getElementById("field-window-from"),
     fieldWindowTo: doc.getElementById("field-window-to"),
     fieldWindowTz: doc.getElementById("field-window-tz"),
     criteriaInput: doc.getElementById("criteria-input"),
-    btnAddCriterion: doc.getElementById("btn-add-criterion"),
     criteriaList: doc.getElementById("criteria-list"),
     constraintInput: doc.getElementById("constraint-input"),
-    btnAddConstraint: doc.getElementById("btn-add-constraint"),
     constraintsList: doc.getElementById("constraints-list"),
     interestInput: doc.getElementById("interest-input"),
-    btnAddInterest: doc.getElementById("btn-add-interest"),
     interestsList: doc.getElementById("interests-list"),
     setupFeedback: doc.getElementById("setup-feedback"),
     btnNext: doc.getElementById("btn-next"),
@@ -200,6 +223,9 @@ export function mountMissionSetup({
   }
 
   function syncActionButtons() {
+    // R198-F: the wizard step nav only while setup is not complete
+    if (el.flowSlot) el.flowSlot.hidden = state.setupComplete;
+    if (el.formTitle) el.formTitle.textContent = isNewMode ? "New mission" : "Mission setup";
     if (el.btnDelete) el.btnDelete.hidden = !state.editId || Boolean(el.deleteRow && !el.deleteRow.hidden);
     if (state.editId || state.locked) {
       if (el.btnNext) {
@@ -208,7 +234,7 @@ export function mountMissionSetup({
       }
       if (el.btnBackOperate) {
         el.btnBackOperate.hidden = false;
-        el.btnBackOperate.textContent = "Back to Operation";
+        el.btnBackOperate.textContent = "Done";
         el.btnBackOperate.className = "btn next-btn";
         const id = state.editId || requestedId;
         el.btnBackOperate.setAttribute?.("href", id ? `./operate.html?mission=${encodeURIComponent(id)}` : "./operate.html");
@@ -232,7 +258,7 @@ export function mountMissionSetup({
       }
       if (el.btnBackOperate) {
         el.btnBackOperate.hidden = false;
-        el.btnBackOperate.textContent = "Back to Operation";
+        el.btnBackOperate.textContent = "Done";
         el.btnBackOperate.className = "btn btn-primary next-btn";
       }
       return;
@@ -255,58 +281,132 @@ export function mountMissionSetup({
     return btn;
   }
 
+  /** R198-F: a row "has text" when any of its inputs is not blank. */
+  function rowHasText(row) {
+    return Array.from(row?.querySelectorAll?.("input") ?? []).some((input) => String(input.value ?? "").trim() !== "");
+  }
+
+  function lastChild(list) {
+    const kids = list?.children ?? [];
+    return kids.length ? kids[kids.length - 1] : null;
+  }
+
+  /** R198-F: every list ends in one empty row (the place to type the next entry). */
+  function ensureTrailingRow(list, addRow) {
+    if (!list) return;
+    const last = lastChild(list);
+    if (!last || rowHasText(last)) addRow();
+  }
+
+  /**
+   * R198-F: Enter in a list row never submits; in the trailing row with text it adds the next empty row and moves
+   * there. Replaces the old "+ Add" buttons.
+   */
+  function wireRow(row, list, addRow) {
+    for (const input of Array.from(row.querySelectorAll?.("input") ?? [])) {
+      input.addEventListener("keydown", (ev) => {
+        if (!isEnterKey(ev)) return;
+        ev.preventDefault?.();
+        if (!rowHasText(row) || lastChild(list) !== row) return;
+        const next = addRow();
+        next?.querySelector?.("input")?.focus?.();
+        updateMoreCount();
+      });
+    }
+  }
+
+  function removeRow(row, list, addRow) {
+    row.remove();
+    ensureTrailingRow(list, addRow);
+    updateMoreCount();
+  }
+
   function addSubObjectiveRow(value = "") {
-    if (!el.subObjectivesList) return;
+    if (!el.subObjectivesList) return null;
+    const list = el.subObjectivesList;
     const row = makeEl(doc, "div", "dyn-row");
     const input = makeEl(doc, "input", "row-grow sub-objective-input");
     input.type = "text";
-    input.placeholder = "Sub objective";
+    input.placeholder = "Sub goal (press Enter for the next)";
+    input.setAttribute("aria-label", "Sub goal");
     input.value = value ?? "";
-    const rm = createRemoveButton(() => row.remove(), "Remove sub objective");
+    const rm = createRemoveButton(() => removeRow(row, list, addSubObjectiveRow), "Remove sub goal");
     row.append(input, rm);
-    el.subObjectivesList.appendChild(row);
+    wireRow(row, list, addSubObjectiveRow);
+    list.appendChild(row);
+    return row;
   }
 
   function addRoleRow(role = {}) {
-    if (!el.rolesList) return;
+    if (!el.rolesList) return null;
+    const list = el.rolesList;
     const row = makeEl(doc, "div", "dyn-row");
     const nameInput = makeEl(doc, "input", "row-role-name role-name-input");
     nameInput.type = "text";
     nameInput.placeholder = "Role (e.g. Admin)";
+    nameInput.setAttribute("aria-label", "Role name");
     nameInput.value = role?.name ?? "";
 
     const doesInput = makeEl(doc, "input", "row-grow role-does-input");
     doesInput.type = "text";
-    doesInput.placeholder = "What this role does / is responsible for";
+    doesInput.placeholder = "What this role does (press Enter for the next)";
+    doesInput.setAttribute("aria-label", "What this role does");
     doesInput.value = role?.does ?? "";
 
-    const rm = createRemoveButton(() => row.remove(), "Remove role");
+    const rm = createRemoveButton(() => removeRow(row, list, () => addRoleRow()), "Remove role");
     row.append(nameInput, doesInput, rm);
-    el.rolesList.appendChild(row);
+    wireRow(row, list, () => addRoleRow());
+    list.appendChild(row);
+    return row;
   }
 
   function addSystemRow(value = "") {
-    if (!el.systemsList) return;
+    if (!el.systemsList) return null;
+    const list = el.systemsList;
     const row = makeEl(doc, "div", "dyn-row");
     const input = makeEl(doc, "input", "row-grow system-input");
     input.type = "text";
     input.placeholder = SYSTEM_PLACEHOLDER;
+    input.setAttribute("aria-label", "System");
     input.value = value ?? "";
-    const rm = createRemoveButton(() => row.remove(), "Remove system");
+    const rm = createRemoveButton(() => removeRow(row, list, addSystemRow), "Remove system");
     row.append(input, rm);
-    el.systemsList.appendChild(row);
+    wireRow(row, list, addSystemRow);
+    list.appendChild(row);
+    return row;
   }
 
   function addMachineRow(value = "") {
-    if (!el.machinesList) return;
+    if (!el.machinesList) return null;
+    const list = el.machinesList;
     const row = makeEl(doc, "div", "dyn-row");
     const input = makeEl(doc, "input", "row-grow machine-input");
     input.type = "text";
     input.placeholder = "Machine name (every step goes there)";
     input.value = value ?? "";
-    const rm = createRemoveButton(() => row.remove(), "Remove machine");
+    const rm = createRemoveButton(() => removeRow(row, list, addMachineRow), "Remove machine");
     row.append(input, rm);
-    el.machinesList.appendChild(row);
+    wireRow(row, list, addMachineRow);
+    list.appendChild(row);
+    return row;
+  }
+
+  /** R198-F: the counts shown next to "More details", so a closed fold still says what is inside. */
+  function updateMoreCount() {
+    if (!el.moreCount) return;
+    el.moreCount.textContent = moreDetailsCountText({
+      subGoals: readSubObjectives().length,
+      roles: readRoles().length,
+      systems: readSystems().length,
+      window: {
+        from: (el.fieldWindowFrom?.value ?? "").trim(),
+        to: (el.fieldWindowTo?.value ?? "").trim(),
+        tz: (el.fieldWindowTz?.value ?? "").trim(),
+      },
+      criteria: state.draftCriteria.length,
+      constraints: state.draftConstraints.length,
+      interests: state.draftInterests.length,
+    });
   }
 
   function renderMoreDetailLists() {
@@ -322,6 +422,7 @@ export function mountMissionSetup({
       state.draftInterests.splice(idx, 1);
       renderMoreDetailLists();
     });
+    updateMoreCount();
   }
 
   function readSubObjectives() {
@@ -360,8 +461,8 @@ export function mountMissionSetup({
     state.machines = Array.isArray(items) ? items.filter((x) => typeof x === "string" && x.trim() !== "") : [];
     if (!el.machinesList) return;
     el.machinesList.textContent = "";
-    const list = state.machines.length > 0 ? state.machines : [""];
-    for (const item of list) addMachineRow(String(item ?? ""));
+    for (const item of state.machines) addMachineRow(String(item ?? ""));
+    ensureTrailingRow(el.machinesList, addMachineRow);
   }
 
   function getForm() {
@@ -378,22 +479,22 @@ export function mountMissionSetup({
   function setSubObjectives(items) {
     if (!el.subObjectivesList) return;
     el.subObjectivesList.textContent = "";
-    const list = Array.isArray(items) && items.length > 0 ? items : [""];
-    for (const item of list) addSubObjectiveRow(String(item ?? ""));
+    for (const item of Array.isArray(items) ? items : []) addSubObjectiveRow(String(item ?? ""));
+    ensureTrailingRow(el.subObjectivesList, addSubObjectiveRow);
   }
 
   function setRoles(items) {
     if (!el.rolesList) return;
     el.rolesList.textContent = "";
-    const list = Array.isArray(items) && items.length > 0 ? items : [{}];
-    for (const item of list) addRoleRow(item && typeof item === "object" ? item : {});
+    for (const item of Array.isArray(items) ? items : []) addRoleRow(item && typeof item === "object" ? item : {});
+    ensureTrailingRow(el.rolesList, () => addRoleRow());
   }
 
   function setSystems(items) {
     if (!el.systemsList) return;
     el.systemsList.textContent = "";
-    const list = Array.isArray(items) && items.length > 0 ? items : [""];
-    for (const item of list) addSystemRow(String(item ?? ""));
+    for (const item of Array.isArray(items) ? items : []) addSystemRow(String(item ?? ""));
+    ensureTrailingRow(el.systemsList, addSystemRow);
   }
 
   function applyPatch(patch) {
@@ -417,6 +518,7 @@ export function mountMissionSetup({
     if ("machines" in patch && Array.isArray(patch.machines)) {
       setMachines(patch.machines);
     }
+    updateMoreCount();
   }
 
   function buildCreatePayload() {
@@ -720,19 +822,21 @@ export function mountMissionSetup({
   addSystemRow();
 
   // Wire UI events
-  el.btnAddSubObjective?.addEventListener("click", () => addSubObjectiveRow());
-  el.btnAddRole?.addEventListener("click", () => addRoleRow());
-  el.btnAddSystem?.addEventListener("click", () => addSystemRow());
-  el.btnAddMachine?.addEventListener("click", () => addMachineRow());
-  el.btnAddCriterion?.addEventListener("click", () =>
-    addStringDraftItem(el.criteriaInput, state.draftCriteria, renderMoreDetailLists),
-  );
-  el.btnAddConstraint?.addEventListener("click", () =>
-    addStringDraftItem(el.constraintInput, state.draftConstraints, renderMoreDetailLists),
-  );
-  el.btnAddInterest?.addEventListener("click", () =>
-    addStringDraftItem(el.interestInput, state.draftInterests, renderMoreDetailLists),
-  );
+  // R198-F: Enter adds a criterion, constraint or interest (no Add buttons); it never submits the page.
+  // (by key: prefill replaces the state arrays, so a captured array would go stale)
+  for (const [input, key] of [
+    [el.criteriaInput, "draftCriteria"],
+    [el.constraintInput, "draftConstraints"],
+    [el.interestInput, "draftInterests"],
+  ]) {
+    input?.addEventListener("keydown", (ev) => {
+      if (!isEnterKey(ev)) return;
+      ev.preventDefault?.();
+      addStringDraftItem(input, state[key], renderMoreDetailLists);
+    });
+  }
+  // typing in a row or the window fields keeps the count line true
+  el.moreDetails?.addEventListener("input", () => updateMoreCount());
   el.btnNext?.addEventListener("click", () => {
     void handleNext();
   });

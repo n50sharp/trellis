@@ -67,6 +67,31 @@ body {
   color: var(--text-dim);
 }
 
+/* R198-F: after setup, "Done" (back to Operation) sits at the right of the heading row */
+.welcome-head-actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 8px;
+}
+
+/* R198-F: Save and the one-line "when the list loads" note share a row (no Refresh list button) */
+.save-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.save-row .field-hint {
+  margin: 0;
+}
+
+.save-row .btn,
+.welcome-head-actions .btn {
+  width: auto;
+  margin-top: 0;
+}
+
 .sample-tag {
   display: inline-flex;
   align-items: center;

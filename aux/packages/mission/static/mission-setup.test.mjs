@@ -24,42 +24,39 @@ function makeMissionSetupDom() {
   const fieldName = make("input", "field-name");
   const fieldObjective = make("textarea", "field-objective");
   const subObjectivesList = make("div", "sub-objectives-list");
-  const btnAddSubObjective = make("button", "btn-add-sub-objective");
   const rolesList = make("div", "roles-list");
-  const btnAddRole = make("button", "btn-add-role");
   const systemsList = make("div", "systems-list");
-  const btnAddSystem = make("button", "btn-add-system");
 
+  // R198-F: the lists live under More details and have no "+ Add" buttons (an empty trailing row, Enter adds).
   const moreDetails = make("details", "more-details");
+  const moreCount = make("span", "more-details-count");
   const fieldAreaAsset = make("input", "field-area-asset");
   const fieldScope = make("input", "field-scope");
   const fieldWindowFrom = make("input", "field-window-from");
   const fieldWindowTo = make("input", "field-window-to");
   const fieldWindowTz = make("input", "field-window-tz");
   const criteriaInput = make("input", "criteria-input");
-  const btnAddCriterion = make("button", "btn-add-criterion");
   const criteriaList = make("ul", "criteria-list");
   const constraintInput = make("input", "constraint-input");
-  const btnAddConstraint = make("button", "btn-add-constraint");
   const constraintsList = make("ul", "constraints-list");
   const interestInput = make("input", "interest-input");
-  const btnAddInterest = make("button", "btn-add-interest");
   const interestsList = make("ul", "interests-list");
 
   moreDetails.append(
+    moreCount,
+    subObjectivesList,
+    rolesList,
+    systemsList,
     fieldAreaAsset,
     fieldScope,
     fieldWindowFrom,
     fieldWindowTo,
     fieldWindowTz,
     criteriaInput,
-    btnAddCriterion,
     criteriaList,
     constraintInput,
-    btnAddConstraint,
     constraintsList,
     interestInput,
-    btnAddInterest,
     interestsList,
   );
 
@@ -83,12 +80,6 @@ function makeMissionSetupDom() {
     sampleDataTag,
     fieldName,
     fieldObjective,
-    subObjectivesList,
-    btnAddSubObjective,
-    rolesList,
-    btnAddRole,
-    systemsList,
-    btnAddSystem,
     moreDetails,
     setupFeedback,
     btnBackOperate,
@@ -98,6 +89,16 @@ function makeMissionSetupDom() {
     assistSlot,
   );
   return { doc };
+}
+
+/** R198-F: press Enter in an input (the way the owner adds the next row now that "+ Add" is gone). */
+function pressEnter(input) {
+  return input.dispatch("keydown", { key: "Enter" });
+}
+
+function lastRow(listId, doc) {
+  const kids = doc.getElementById(listId).children;
+  return kids[kids.length - 1];
 }
 
 function makeFakeFetch(routes) {
@@ -158,7 +159,7 @@ test("mission-setup.html links ember.css first, has #flow-slot, #assist-slot, cl
   assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML/);
 });
 
-test("add and remove rows for sub objectives, roles, and systems", async () => {
+test("R198-F: Enter in the trailing row adds the next row; an empty row adds nothing; removing keeps one empty trailing row", async () => {
   const { doc } = makeMissionSetupDom();
   const { fetchFn } = makeFakeFetch({
     "GET /mission/api/missions": () => ({ status: 200, body: { missions: [] } }),
@@ -167,25 +168,115 @@ test("add and remove rows for sub objectives, roles, and systems", async () => {
   const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage() });
   await api.ready;
 
+  for (const id of ["sub-objectives-list", "roles-list", "systems-list"]) {
+    assert.equal(doc.getElementById(id).children.length, 1, `${id} starts with one empty row`);
+  }
+
+  // Enter on an empty row adds nothing (and still keeps the form from submitting)
+  const emptyEv = pressEnter(lastRow("sub-objectives-list", doc).querySelector(".sub-objective-input"));
+  assert.equal(emptyEv.defaultPrevented, true);
   assert.equal(doc.getElementById("sub-objectives-list").children.length, 1);
-  assert.equal(doc.getElementById("roles-list").children.length, 1);
-  assert.equal(doc.getElementById("systems-list").children.length, 1);
 
-  doc.getElementById("btn-add-sub-objective").click();
-  doc.getElementById("btn-add-role").click();
-  doc.getElementById("btn-add-system").click();
-
+  lastRow("sub-objectives-list", doc).querySelector(".sub-objective-input").value = "Check logs";
+  const ev = pressEnter(lastRow("sub-objectives-list", doc).querySelector(".sub-objective-input"));
+  assert.equal(ev.defaultPrevented, true, "Enter never submits the page");
   assert.equal(doc.getElementById("sub-objectives-list").children.length, 2);
+  assert.equal(lastRow("sub-objectives-list", doc).querySelector(".sub-objective-input").value, "", "the new row is the empty trailing row");
+
+  lastRow("roles-list", doc).querySelector(".role-name-input").value = "Operator";
+  pressEnter(lastRow("roles-list", doc).querySelector(".role-does-input"));
   assert.equal(doc.getElementById("roles-list").children.length, 2);
+
+  lastRow("systems-list", doc).querySelector(".system-input").value = "backup-cli";
+  pressEnter(lastRow("systems-list", doc).querySelector(".system-input"));
+  assert.equal(doc.getElementById("systems-list").children.length, 2);
+
+  // Enter on a filled row that is not the last adds no second empty row
+  pressEnter(doc.getElementById("systems-list").children[0].querySelector(".system-input"));
   assert.equal(doc.getElementById("systems-list").children.length, 2);
 
   doc.getElementById("sub-objectives-list").children[0].querySelector(".del-btn").click();
   doc.getElementById("roles-list").children[0].querySelector(".del-btn").click();
   doc.getElementById("systems-list").children[0].querySelector(".del-btn").click();
+  for (const id of ["sub-objectives-list", "roles-list", "systems-list"]) {
+    assert.equal(doc.getElementById(id).children.length, 1, `${id} keeps its empty trailing row`);
+  }
 
-  assert.equal(doc.getElementById("sub-objectives-list").children.length, 1);
-  assert.equal(doc.getElementById("roles-list").children.length, 1);
+  // Removing the only row leaves an empty trailing row, never an empty list
+  doc.getElementById("systems-list").children[0].querySelector(".del-btn").click();
   assert.equal(doc.getElementById("systems-list").children.length, 1);
+  assert.equal(api.getForm().systems.length, 0);
+});
+
+test("R198-F: success criteria, constraints and interests are added with Enter, no Add buttons", async () => {
+  const { doc } = makeMissionSetupDom();
+  const { fetchFn } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 200, body: { missions: [] } }),
+  });
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage() });
+  await api.ready;
+
+  const crit = doc.getElementById("criteria-input");
+  crit.value = "  Zero missed backups  ";
+  const ev = pressEnter(crit);
+  assert.equal(ev.defaultPrevented, true);
+  assert.equal(crit.value, "");
+  assert.equal(doc.getElementById("criteria-list").children.length, 1);
+  pressEnter(crit);
+  assert.equal(doc.getElementById("criteria-list").children.length, 1, "Enter on an empty input adds nothing");
+
+  doc.getElementById("constraint-input").value = "Read-only";
+  pressEnter(doc.getElementById("constraint-input"));
+  doc.getElementById("interest-input").value = "Timeout";
+  pressEnter(doc.getElementById("interest-input"));
+  assert.equal(doc.getElementById("constraints-list").children.length, 1);
+  assert.equal(doc.getElementById("interests-list").children.length, 1);
+
+  // Other keys do nothing
+  doc.getElementById("interest-input").value = "Checksum";
+  doc.getElementById("interest-input").dispatch("keydown", { key: "a" });
+  assert.equal(doc.getElementById("interests-list").children.length, 1);
+});
+
+test("R198-F: mission-setup.html has no + Add buttons and folds every list under More details", () => {
+  const html = readFileSync(new URL("./mission-setup.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /btn-add-/);
+  assert.doesNotMatch(html, />\s*\+\s*Add/);
+  assert.doesNotMatch(html, />\s*Add\s*</, "no plain Add buttons either");
+  const open = html.indexOf('<details id="more-details"');
+  const close = html.indexOf("</details>", open);
+  assert.ok(open > 0 && close > open);
+  for (const id of ["sub-objectives-list", "roles-list", "systems-list", "criteria-list", "constraints-list", "interests-list"]) {
+    const at = html.indexOf(`id="${id}"`);
+    assert.ok(at > open && at < close, `${id} sits inside More details`);
+  }
+  assert.ok(html.indexOf('id="field-objective"') < open, "name and objective stay open above More details");
+  assert.match(html, /id="more-details-count"/);
+  const js = readFileSync(new URL("./mission-setup.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(js, /btn-add-/);
+});
+
+test("R198-F: the More details line counts what is inside, and a prefilled list still ends in an empty row", async () => {
+  const { doc } = makeMissionSetupDom();
+  const { fetchFn } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 500, body: { error: { message: "unavailable" } } }),
+  });
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage() });
+  await api.ready;
+
+  // SAMPLE_MISSION_FIXTURE: 2 sub goals, 2 roles, 3 systems, window 00:00-06:00 UTC, 1 criterion, 1 constraint, 2 interests
+  assert.equal(doc.getElementById("sub-objectives-list").children.length, 3);
+  assert.equal(doc.getElementById("roles-list").children.length, 3);
+  assert.equal(doc.getElementById("systems-list").children.length, 4);
+  assert.equal(
+    doc.getElementById("more-details-count").textContent,
+    "· 2 sub goals · 2 roles · 3 systems · window 00:00–06:00 UTC · 1 criterion · 1 constraint · 2 interests",
+  );
+
+  lastRow("systems-list", doc).querySelector(".system-input").value = "pager";
+  pressEnter(lastRow("systems-list", doc).querySelector(".system-input"));
+  assert.match(doc.getElementById("more-details-count").textContent, /· 4 systems ·/);
+  assert.deepEqual(api.getForm().systems, [...SAMPLE_MISSION_FIXTURE.systems, "pager"]);
 });
 
 test("Next with empty main objective is blocked with inline message", async () => {
@@ -234,7 +325,7 @@ test("create body includes More details and trimmed non-empty arrays, and naviga
   doc.getElementById("field-objective").value = "  Watch nightly backups  ";
 
   doc.getElementById("sub-objectives-list").children[0].querySelector(".sub-objective-input").value = "  Check logs  ";
-  doc.getElementById("btn-add-sub-objective").click();
+  pressEnter(doc.getElementById("sub-objectives-list").children[0].querySelector(".sub-objective-input"));
   doc.getElementById("sub-objectives-list").children[1].querySelector(".sub-objective-input").value = "   ";
 
   const roleRow = doc.getElementById("roles-list").children[0];
@@ -242,10 +333,8 @@ test("create body includes More details and trimmed non-empty arrays, and naviga
   roleRow.querySelector(".role-does-input").value = "Reviews alerts";
 
   doc.getElementById("systems-list").children[0].querySelector(".system-input").value = "  https://app.example.test  ";
-  doc.getElementById("btn-add-system").click();
-  doc.getElementById("systems-list").children[1].querySelector(".system-input").value = "";
-  doc.getElementById("btn-add-system").click();
-  doc.getElementById("systems-list").children[2].querySelector(".system-input").value = "  backup-cli  ";
+  pressEnter(doc.getElementById("systems-list").children[0].querySelector(".system-input"));
+  lastRow("systems-list", doc).querySelector(".system-input").value = "  backup-cli  ";
 
   doc.getElementById("field-area-asset").value = "Backups";
   doc.getElementById("field-scope").value = "Production only";
@@ -254,11 +343,11 @@ test("create body includes More details and trimmed non-empty arrays, and naviga
   doc.getElementById("field-window-tz").value = "UTC";
 
   doc.getElementById("criteria-input").value = "Zero missed backups";
-  doc.getElementById("btn-add-criterion").click();
+  pressEnter(doc.getElementById("criteria-input"));
   doc.getElementById("constraint-input").value = "Read-only";
-  doc.getElementById("btn-add-constraint").click();
+  pressEnter(doc.getElementById("constraint-input"));
+  // typed but not yet added with Enter: still saved (the page flushes the half-typed entry)
   doc.getElementById("interest-input").value = "Timeout";
-  doc.getElementById("btn-add-interest").click();
 
   await api.handleNext();
 
@@ -497,7 +586,7 @@ test("?new=1 starts empty, labels button Create mission, creates a mission and o
   assert.equal(navigated, "./operate.html?mission=mis_new_99");
 });
 
-test("when setup_complete is true without ?new=1, shows Back to Operation instead of Next", async () => {
+test("when setup_complete is true without ?new=1, shows Done instead of Next and hides the setup steps", async () => {
   const { doc } = makeMissionSetupDom();
   const { fetchFn } = makeFakeFetch({
     "GET /mission/api/missions": () => ({
@@ -519,8 +608,20 @@ test("when setup_complete is true without ?new=1, shows Back to Operation instea
   assert.equal(doc.getElementById("btn-next").hidden, true);
   const backBtn = doc.getElementById("btn-back-operate");
   assert.equal(backBtn.hidden, false);
-  assert.equal(backBtn.textContent, "Back to Operation");
+  assert.equal(backBtn.textContent, "Done");
   assert.equal(backBtn.href, "./operate.html");
+  assert.equal(doc.getElementById("flow-slot").hidden, true, "R198-F: no wizard step nav once setup is complete");
+});
+
+test("R198-F: the wizard step nav shows while setup is not complete", async () => {
+  const { doc } = makeMissionSetupDom();
+  const { fetchFn } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 200, body: { missions: [] } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "mission", setup_complete: false } }),
+  });
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage() });
+  await api.ready;
+  assert.equal(doc.getElementById("flow-slot").hidden, false);
 });
 
 test("mission-setup.html has Kheira beta branding and #field-name above #field-objective", () => {

@@ -1,6 +1,10 @@
 // Trellis Team setup page (/mission/static/team.html).
 // Implements specs/015-ui-flow/spec.md scenario 3 & design decision 5 and specs/015-ui-flow/tasks.md "HTTP shapes"
 // (/mission/api/team, /ops/setup/install-line, /ops/setup/approve, /mission/api/flow).
+// R198-F (docs/ux/v112/r198-spec.md section 1 "Setup pages", card F; audit T1-T9): no -/number/+ size controls for the team,
+// "Add machine" is one button that adds a row and shows its one-time install line in a copy box (outside the chat);
+// "Open X's Kheira" is a small link icon; fast readings and the cap sit under More details; the wizard step nav shows
+// only while setup is not complete and "Finish setup" becomes "Done" after it. The auth key is saved only by its button.
 // Plain ES module, no build step. All DOM text updates use textContent only.
 
 import {
@@ -62,15 +66,6 @@ export function isProtectedMember(member) {
   return member?.state === "joined" || member?.state === "pending";
 }
 
-export function canDecrementSize(members) {
-  const list = Array.isArray(members) ? members : [];
-  if (list.length === 0) return { allowed: false, reason: "" };
-  if (isProtectedMember(list[list.length - 1])) {
-    return { allowed: false, reason: "Cannot remove a joined or pending member." };
-  }
-  return { allowed: true, reason: "" };
-}
-
 export function flowTargetHref(step) {
   return FLOW_ROUTES[step] || FLOW_ROUTES.operate;
 }
@@ -94,6 +89,10 @@ function memberKey(member, index) {
   return member?.member_id || `idx:${index}`;
 }
 
+function newMember(members) {
+  return { member_id: "", name: "", agent_no: nextAgentNo(members), state: "not_sent", node_id: "", expires_at: "" };
+}
+
 export function mountTeam(root, opts = {}) {
   const doc = opts.doc ?? root?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
@@ -114,10 +113,9 @@ export function mountTeam(root, opts = {}) {
     authkeyInput: byId("authkey-input"),
     authkeySave: byId("authkey-save"),
     authkeyFeedback: byId("authkey-feedback"),
-    sizeDec: byId("size-dec"),
-    sizeInput: byId("team-size"),
-    sizeInc: byId("size-inc"),
-    sizeReason: byId("size-reason"),
+    flowSlot: byId("flow-slot"),
+    teamCount: byId("team-count"),
+    addMachineBtn: byId("add-machine-btn"),
     summary: byId("team-summary"),
     pairs: byId("pairs"),
     fastSection: byId("fast-section"),
@@ -135,11 +133,14 @@ export function mountTeam(root, opts = {}) {
     installLines: new Map(),
     pendingRequestIndex: null,
     approvingNodeId: "",
-    sizeReason: "",
     statusText: "",
     fast: null,
     fastReason: "",
     fastSaving: false,
+    /** R198-F: the owner's open/closed choice for the fast-decisions More details (kept across redraws). */
+    fastMoreOpen: false,
+    /** R198-F: from GET /mission/api/flow; after setup the step nav hides and Finish setup becomes Done. */
+    setupComplete: false,
   };
 
   let timerId = null;
@@ -159,27 +160,18 @@ export function mountTeam(root, opts = {}) {
       dom.authkeySection.hidden = state.setupInfo ? !model.showAuthKey : true;
     }
 
-    if (dom.sizeInput) dom.sizeInput.value = String(state.members.length);
-    const decCheck = canDecrementSize(state.members);
-    if (dom.sizeDec) {
-      dom.sizeDec.disabled = !decCheck.allowed;
-      dom.sizeDec.title = decCheck.reason;
-    }
-    if (dom.sizeInc) {
-      dom.sizeInc.disabled = state.members.length >= MAX_TEAM_SIZE;
-    }
-
-    const reason = state.sizeReason || decCheck.reason;
-    if (dom.sizeReason) {
-      dom.sizeReason.textContent = reason;
-      dom.sizeReason.hidden = !reason;
-    }
-
+    if (dom.teamCount) dom.teamCount.textContent = `· ${state.members.length}`;
+    if (dom.addMachineBtn) dom.addMachineBtn.disabled = state.members.length >= MAX_TEAM_SIZE;
     if (dom.summary) {
       const joined = state.members.filter((m) => m.state === "joined").length;
-      const pending = state.members.length - joined;
-      dom.summary.textContent =
-        `${state.members.length} members · ${state.members.length} agents · ${joined} joined · ${pending} pending`;
+      const waiting = state.members.length - joined;
+      dom.summary.textContent = waiting > 0 ? `${joined} joined · ${waiting} not joined yet` : "";
+      dom.summary.hidden = waiting === 0;
+    }
+    if (dom.flowSlot) dom.flowSlot.hidden = state.setupComplete;
+    if (dom.nextBtn) {
+      dom.nextBtn.textContent = state.setupComplete ? "Done" : "Finish setup";
+      dom.nextBtn.title = state.setupComplete ? "Back to Operation" : "";
     }
     if (dom.status) dom.status.textContent = state.statusText;
   }
@@ -190,6 +182,12 @@ export function mountTeam(root, opts = {}) {
     if (!info) return;
 
     const box = el(doc, "div", "row-install");
+    const lead = el(
+      doc,
+      "p",
+      "install-lead",
+      "Install line for this machine. Shown once, kept out of the chat history; run it on the new machine before it expires.",
+    );
     const tabs = el(doc, "div", "ostabs");
     tabs.setAttribute("role", "tablist");
 
@@ -222,7 +220,14 @@ export function mountTeam(root, opts = {}) {
         render();
       }
     });
-    codeline.append(pre, copyBtn);
+    // R198-F: Hide drops the line for good (a new one needs Send request again)
+    const hideBtn = el(doc, "button", "btn install-hide", "Hide");
+    hideBtn.type = "button";
+    hideBtn.addEventListener("click", () => {
+      state.installLines.delete(key);
+      render();
+    });
+    codeline.append(pre, copyBtn, hideBtn);
 
     const meta = el(doc, "div", "install-meta");
     meta.append(el(doc, "span", "install-expiry", info.expires_at ? `Expires: ${info.expires_at}` : ""));
@@ -230,13 +235,17 @@ export function mountTeam(root, opts = {}) {
       meta.append(el(doc, "span", `feedback-line ${info.feedbackTone || ""}`, info.feedback));
     }
 
-    box.append(tabs, codeline, meta);
+    box.append(lead, tabs, codeline, meta);
     wrap.append(box);
   }
 
+  /** R53 + R198-F: a small link icon to that machine's own page; the full words stay as label and tooltip. */
   function trellisLink(name, pageUrl) {
     if (typeof pageUrl !== "string" || !/^https?:\/\//i.test(pageUrl)) return null;
-    const a = el(doc, "a", "btn trellis-link", `Open ${name || "machine"}'s Kheira`);
+    const words = `Open ${name || "machine"}'s Kheira`;
+    const a = el(doc, "a", "trellis-link icon-link", "↗");
+    a.setAttribute("aria-label", words);
+    a.title = words;
     a.href = pageUrl;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
@@ -256,12 +265,11 @@ export function mountTeam(root, opts = {}) {
     if (!openLink) return null;
     const wrap = el(doc, "div", "pair-wrap overlord-wrap");
     const row = el(doc, "div", "pair overlord-row");
-    const nameEl = el(doc, "span", "overlord-name", ov.name || "Overlord");
-    const link = el(doc, "span", "pair-link", "⇄");
-    const roleBox = el(doc, "div", "agentbox", "Overlord · this machine");
+    const nameEl = el(doc, "span", "overlord-name", `${ov.name || "Overlord"} · this machine`);
+    const self = el(doc, "span", "self-chip", "this machine");
     const actions = el(doc, "div", "row-actions");
     actions.append(openLink);
-    row.append(nameEl, link, roleBox, actions);
+    row.append(nameEl, self, actions);
     wrap.append(row);
     return wrap;
   }
@@ -270,7 +278,7 @@ export function mountTeam(root, opts = {}) {
     if (!dom.pairs) return;
     const ovRow = renderOverlordRow();
     if (state.members.length === 0) {
-      const hint = el(doc, "p", "hint", "Set team size above 0 to add members and paired agents.");
+      const hint = el(doc, "p", "hint", "No machines yet. Add machine gives you a one-time install line for the new machine.");
       dom.pairs.replaceChildren(...(ovRow ? [ovRow, hint] : [hint]));
       return;
     }
@@ -284,10 +292,10 @@ export function mountTeam(root, opts = {}) {
 
       const nameInput = el(doc, "input", "member-name");
       nameInput.type = "text";
-      nameInput.placeholder = "Member name";
+      nameInput.placeholder = "Machine name";
       nameInput.value = m.name || "";
       nameInput.dataset.index = String(i);
-      nameInput.setAttribute("aria-label", `Member ${i + 1} name`);
+      nameInput.setAttribute("aria-label", `Machine ${i + 1} name`);
       nameInput.addEventListener("input", (ev) => {
         m.name = ev?.target?.value ?? nameInput.value ?? "";
       });
@@ -295,12 +303,7 @@ export function mountTeam(root, opts = {}) {
         void saveTeam();
       });
 
-      const link = el(doc, "span", "pair-link", "⇄");
-
       const agentNo = m.agent_no || i + 1;
-      const agentBox = el(doc, "div", "agentbox");
-      agentBox.append("Agent ", el(doc, "b", "", `#${agentNo}`), " · paired automatically");
-
       const badge = el(doc, "span", "badge", badgeLabelForState(m.state));
 
       const actions = el(doc, "div", "row-actions");
@@ -320,7 +323,7 @@ export function mountTeam(root, opts = {}) {
       const openLink = trellisLink(m.name || `Agent #${agentNo}`, m.page_url);
       if (openLink) actions.append(openLink);
 
-      row.append(nameInput, link, agentBox, badge, actions);
+      row.append(nameInput, badge, actions);
       wrap.append(row);
       renderInstallBox(wrap, m, i);
       return wrap;
@@ -364,7 +367,7 @@ export function mountTeam(root, opts = {}) {
     };
     const gate = fastAgreementGate(f.agreement);
 
-    const heading = doc.createElement("h2");
+    const heading = doc.createElement("h3");
     heading.textContent = "Fast decisions (JEV)";
 
     const modeRow = doc.createElement("div");
@@ -451,6 +454,7 @@ export function mountTeam(root, opts = {}) {
     optsRow.append(readingsLabel, capLabel);
 
     const t = f.today ?? {};
+    // (the stats below go into the fold too)
     const decisions = Number(t.decisions ?? 0);
     const avgSec = (Number(t.avg_ms ?? 0) / 1000).toFixed(1);
     const fellBack = Number(t.fell_back ?? 0);
@@ -468,7 +472,22 @@ export function mountTeam(root, opts = {}) {
     agreeEl.className = "fast-stat";
     agreeEl.textContent = `Agreement: ${agrees} of ${cases} (${pct}%), needs 95%`;
 
-    host.replaceChildren(heading, modeRow, reasonEl, optsRow, todayEl, agreeEl);
+    // R198-F (T7): fast readings, the cap and the numbers are rarely touched: under a closed More details
+    const more = doc.createElement("details");
+    more.id = "fast-more";
+    more.className = "more-details";
+    more.open = state.fastMoreOpen;
+    more.addEventListener("toggle", () => {
+      state.fastMoreOpen = Boolean(more.open);
+    });
+    const summary = doc.createElement("summary");
+    const summaryCount = doc.createElement("span");
+    summaryCount.className = "more-count";
+    summaryCount.textContent = ` · fast readings ${f.readings === "reduced" ? "on" : "off"} · cap US$${f.daily_cap_usd ?? 1}`;
+    summary.append("More details", summaryCount);
+    more.append(summary, optsRow, todayEl, agreeEl);
+
+    host.replaceChildren(heading, modeRow, reasonEl, more);
   }
 
   async function loadFastSettings() {
@@ -660,34 +679,31 @@ export function mountTeam(root, opts = {}) {
     }
   }
 
-  async function setSize(rawSize) {
-    const parsed = Number.isFinite(Number(rawSize)) ? Math.trunc(Number(rawSize)) : 0;
-    let target = Math.max(0, Math.min(MAX_TEAM_SIZE, parsed));
-    const minAllowed = lastProtectedIndex(state.members) + 1;
-    if (target < minAllowed) {
-      target = minAllowed;
-      state.sizeReason = "Cannot remove a joined or pending member.";
-    } else {
-      state.sizeReason = "";
-    }
-
-    if (target > state.members.length) {
-      while (state.members.length < target) {
-        state.members.push({
-          member_id: "",
-          name: "",
-          agent_no: nextAgentNo(state.members),
-          state: "not_sent",
-          node_id: "",
-          expires_at: "",
-        });
-      }
-    } else if (target < state.members.length) {
-      state.members = state.members.slice(0, target);
-    }
-
+  /**
+   * R198-F: "Add machine" replaces the -/number/+ size controls. One new row, saved, then its one-time install line
+   * (the copy box). With no auth key saved yet it asks for the key first and never saves the typed one by itself.
+   */
+  async function addMachine() {
+    if (state.members.length >= MAX_TEAM_SIZE) return false;
+    state.members.push(newMember(state.members));
     render();
-    await saveTeam();
+    const ok = await saveTeam();
+    if (!ok) return false;
+    await sendRequest(state.members.length - 1);
+    return true;
+  }
+
+  /** R198-F: is setup complete? (GET /mission/api/flow; missing or failing means not yet.) */
+  async function loadFlow() {
+    if (!doFetch) return;
+    try {
+      const res = await doFetch("/mission/api/flow", { headers: { Accept: "application/json" } });
+      const data = res?.ok ? await readJsonSafe(res) : null;
+      state.setupComplete = data?.setup_complete === true;
+    } catch {
+      state.setupComplete = false;
+    }
+    renderHeaderAndCounter();
   }
 
   async function sendRequest(index, osOverride) {
@@ -769,14 +785,7 @@ export function mountTeam(root, opts = {}) {
     }
 
     while (state.members.length < targetSize) {
-      state.members.push({
-        member_id: "",
-        name: "",
-        agent_no: nextAgentNo(state.members),
-        state: "not_sent",
-        node_id: "",
-        expires_at: "",
-      });
+      state.members.push(newMember(state.members));
     }
     if (targetSize < state.members.length) {
       state.members = state.members.slice(0, targetSize);
@@ -797,6 +806,11 @@ export function mountTeam(root, opts = {}) {
 
   /** Finish setup (card T216): POST /mission/api/flow/finish, then open the Operation page. A 409 shows its reason. */
   async function finish() {
+    // R198-F: after setup the button is "Done": back to Operation, nothing to finish
+    if (state.setupComplete) {
+      navigate(FLOW_ROUTES.operate);
+      return true;
+    }
     if (!doFetch) {
       navigate(FLOW_ROUTES.operate);
       return false;
@@ -861,14 +875,8 @@ export function mountTeam(root, opts = {}) {
   if (dom.authkeySave && !dom.authkeyForm) {
     dom.authkeySave.addEventListener("click", () => void saveAuthKey());
   }
-  if (dom.sizeDec) {
-    dom.sizeDec.addEventListener("click", () => void setSize(state.members.length - 1));
-  }
-  if (dom.sizeInc) {
-    dom.sizeInc.addEventListener("click", () => void setSize(state.members.length + 1));
-  }
-  if (dom.sizeInput) {
-    dom.sizeInput.addEventListener("change", () => void setSize(dom.sizeInput.value));
+  if (dom.addMachineBtn) {
+    dom.addMachineBtn.addEventListener("click", () => void addMachine());
   }
   if (dom.nextBtn) {
     dom.nextBtn.addEventListener("click", () => void finish());
@@ -876,7 +884,7 @@ export function mountTeam(root, opts = {}) {
 
   render();
   renderFastCard();
-  const ready = pageLoader.track(() => Promise.all([loadSetup(), loadTeam(), loadFastSettings(), initAssist()]));
+  const ready = pageLoader.track(() => Promise.all([loadSetup(), loadTeam(), loadFastSettings(), loadFlow(), initAssist()]));
   timerId = setInt(() => loadTeam({ fromPoll: true }), pollMs);
 
   return {
@@ -885,7 +893,7 @@ export function mountTeam(root, opts = {}) {
     saveAuthKey,
     loadTeam,
     saveTeam,
-    setSize,
+    addMachine,
     sendRequest,
     approveMember,
     applyPatch,

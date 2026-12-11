@@ -22,16 +22,29 @@
 
     <main class="setup-layout">
       <section class="card panel form-panel" aria-label="Mission setup form">
+        <!-- R198-F: one header row with the title and the page actions; the lists fold under More details. -->
+        <header class="form-head">
+          <h2 id="form-title" class="form-title">Mission setup</h2>
+          <span id="setup-feedback" class="feedback-line" aria-live="polite"></span>
+          <div class="footer-actions">
+            <button id="btn-delete-mission" type="button" class="btn danger" hidden>Delete mission</button>
+            <span id="delete-confirm-row" class="delete-confirm-row" role="group" aria-label="Confirm delete" hidden>
+              <span id="delete-confirm-text">Delete this mission for good? It cannot be restored.</span>
+              <button id="btn-delete-confirm" type="button" class="btn danger">Yes, delete</button>
+              <button id="btn-delete-cancel" type="button" class="btn">Cancel</button>
+            </span>
+            <a id="btn-back-operate" href="./operate.html" class="btn next-btn" hidden>Done</a>
+            <button id="btn-next" type="button" class="btn btn-primary next-btn">Next →</button>
+          </div>
+        </header>
         <div class="form-scroll">
           <section class="setup-section">
-            <h2><label for="field-name">Mission name</label></h2>
-            <p class="hint">A short name to identify this mission in lists (optional).</p>
+            <h3><label for="field-name">Name</label></h3>
             <input id="field-name" type="text" maxlength="80" placeholder="e.g. Weekly price check" />
           </section>
 
           <section class="setup-section">
-            <h2>1. Main Mission Objective</h2>
-            <p class="hint">The one big outcome this mission must achieve.</p>
+            <h3><label for="field-objective">Objective</label></h3>
             <textarea
               id="field-objective"
               rows="3"
@@ -39,30 +52,24 @@
             ></textarea>
           </section>
 
-          <section class="setup-section">
-            <h2>2. Sub Mission Objectives</h2>
-            <p class="hint">Smaller steps that together deliver the main objective.</p>
-            <div id="sub-objectives-list" class="dynamic-list"></div>
-            <button id="btn-add-sub-objective" type="button" class="btn add-btn">+ Add sub objective</button>
-          </section>
-
-          <section class="setup-section">
-            <h2>3. User Roles</h2>
-            <p class="hint">Who is involved, and what do they do?</p>
-            <div id="roles-list" class="dynamic-list"></div>
-            <button id="btn-add-role" type="button" class="btn add-btn">+ Add role</button>
-          </section>
-
-          <section class="setup-section">
-            <h2>4. Systems / Applications</h2>
-            <p class="hint">A URL (https://…) or a folder or application name.</p>
-            <div id="systems-list" class="dynamic-list"></div>
-            <button id="btn-add-system" type="button" class="btn add-btn">+ Add system</button>
-          </section>
-
           <details id="more-details" class="more-details">
-            <summary>More details</summary>
+            <summary>More details <span id="more-details-count" class="more-count"></span></summary>
             <div class="more-details-body">
+              <div class="field-block">
+                <span class="field-label">Sub goals</span>
+                <div id="sub-objectives-list" class="dynamic-list" aria-label="Sub goals"></div>
+              </div>
+
+              <div class="field-block">
+                <span class="field-label">Roles (who does what)</span>
+                <div id="roles-list" class="dynamic-list" aria-label="Roles"></div>
+              </div>
+
+              <div class="field-block">
+                <span class="field-label">Systems (a URL, a folder or an application name)</span>
+                <div id="systems-list" class="dynamic-list" aria-label="Systems"></div>
+              </div>
+
               <div class="fields-grid">
                 <label class="field-block" for="field-area-asset">
                   <span class="field-label">Area / asset</span>
@@ -87,48 +94,26 @@
               <div class="lists-grid">
                 <div class="field-block">
                   <span class="field-label">Success criteria</span>
-                  <div class="list-add-row">
-                    <input id="criteria-input" type="text" placeholder="Add criterion" aria-label="Add success criterion" />
-                    <button id="btn-add-criterion" type="button" class="btn">Add</button>
-                  </div>
                   <ul id="criteria-list" class="chip-list"></ul>
+                  <input id="criteria-input" type="text" placeholder="Type a criterion, press Enter" aria-label="Add success criterion" />
                 </div>
 
                 <div class="field-block">
                   <span class="field-label">Constraints</span>
-                  <div class="list-add-row">
-                    <input id="constraint-input" type="text" placeholder="Add constraint" aria-label="Add constraint" />
-                    <button id="btn-add-constraint" type="button" class="btn">Add</button>
-                  </div>
                   <ul id="constraints-list" class="chip-list"></ul>
+                  <input id="constraint-input" type="text" placeholder="Type a constraint, press Enter" aria-label="Add constraint" />
                 </div>
 
                 <div class="field-block">
                   <span class="field-label">Interests</span>
-                  <div class="list-add-row">
-                    <input id="interest-input" type="text" placeholder="Add interest" aria-label="Add interest" />
-                    <button id="btn-add-interest" type="button" class="btn">Add</button>
-                  </div>
                   <ul id="interests-list" class="chip-list"></ul>
+                  <input id="interest-input" type="text" placeholder="Type an interest, press Enter" aria-label="Add interest" />
                 </div>
               </div>
             </div>
           </details>
+          <p class="hint more-hint">Every list ends in an empty row: type, press Enter, and the next row appears.</p>
         </div>
-
-        <footer class="form-footer">
-          <span id="setup-feedback" class="feedback-line" aria-live="polite"></span>
-          <div class="footer-actions">
-            <button id="btn-delete-mission" type="button" class="btn danger" hidden>Delete mission</button>
-            <span id="delete-confirm-row" class="delete-confirm-row" role="group" aria-label="Confirm delete" hidden>
-              <span id="delete-confirm-text">Delete this mission for good? It cannot be restored.</span>
-              <button id="btn-delete-confirm" type="button" class="btn danger">Yes, delete</button>
-              <button id="btn-delete-cancel" type="button" class="btn">Cancel</button>
-            </span>
-            <a id="btn-back-operate" href="./operate.html" class="btn next-btn" hidden>Back to Operation</a>
-            <button id="btn-next" type="button" class="btn btn-primary next-btn">Next →</button>
-          </div>
-        </footer>
       </section>
 
       <aside id="assist-slot" class="card panel assist-panel" aria-label="Agent Chat"></aside>

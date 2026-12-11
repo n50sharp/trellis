@@ -17,8 +17,10 @@
         <header class="welcome-head">
           <h1>Kheira beta<span>.</span></h1>
           <div class="welcome-sub-row">
-            <p class="sub">Welcome</p>
+            <p id="welcome-sub" class="sub">Welcome</p>
             <span id="sample-tag" class="sample-tag" hidden>Sample data</span>
+            <!-- R198-F: after setup, a plain Done (back to Operation) sits here -->
+            <span id="welcome-head-actions" class="welcome-head-actions"></span>
           </div>
         </header>
 
@@ -51,7 +53,6 @@
               aria-label="Other model id"
               hidden
             />
-            <button type="button" id="model-refresh" class="btn">Refresh list</button>
             <p id="model-note" class="field-hint" aria-live="polite"></p>
           </div>
 
@@ -88,7 +89,10 @@
             </div>
           </div>
 
-          <button id="continue-btn" type="submit" class="btn pri">Continue</button>
+          <div class="save-row">
+            <button id="continue-btn" type="submit" class="btn pri">Continue</button>
+            <p class="field-hint">Model list loads on open and when you change provider.</p>
+          </div>
           <p id="welcome-error" class="feedback-line" aria-live="polite"></p>
         </form>
       </section>

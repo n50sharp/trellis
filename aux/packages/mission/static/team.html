@@ -25,9 +25,15 @@
 
     <main id="team-root" class="layout">
       <section class="panel form card" aria-label="Team setup">
+        <!-- R198-F: title and the one page action in a header row; no -/number/+ size controls; Add machine is one button. -->
+        <header class="panel-head">
+          <h2 class="panel-title">Team</h2>
+          <span id="status" class="status-text" aria-live="polite"></span>
+          <button id="next-btn" type="button" class="btn pri next">Finish setup</button>
+        </header>
         <div class="scroll">
           <section id="authkey-section" class="authkey-card card" aria-label="Tailscale auth key" hidden>
-            <h2>Tailscale auth key</h2>
+            <h3>Tailscale auth key <span class="hint">(a secret: it never goes through the chat)</span></h3>
             <p class="hint">
               No Tailscale auth key is stored on the overlord yet. Paste one so new machines can join your tailnet.
             </p>
@@ -45,32 +51,15 @@
             <p id="authkey-feedback" class="feedback-line" aria-live="polite"></p>
           </section>
 
-          <h2>1. Team Size</h2>
-          <p class="hint">
-            Number of team members. Every member is automatically paired with one agent, so agents = members.
-          </p>
-          <div class="counter">
-            <button id="size-dec" type="button" class="counter-btn" aria-label="Decrease team size">−</button>
-            <input id="team-size" type="number" min="0" max="50" value="0" aria-label="Team size" />
-            <button id="size-inc" type="button" class="counter-btn" aria-label="Increase team size">+</button>
-            <span class="hint counter-label">members + agents</span>
+          <div class="machines-head">
+            <h3>Machines <span id="team-count" class="count"></span></h3>
+            <button id="add-machine-btn" type="button" class="btn">Add machine</button>
           </div>
-          <p id="size-reason" class="feedback-line warn" aria-live="polite" hidden></p>
-          <div id="team-summary" class="summary"></div>
-
-          <h2>2. Member &amp; Agent Pairs</h2>
-          <p class="hint">
-            Enter each member's name. Every member is a machine with its own agent; send a join request to get an install line for that machine.
-          </p>
+          <p id="team-summary" class="summary"></p>
           <div id="pairs" class="pairs"></div>
 
-          <section id="fast-section" class="fast-card card" aria-label="Fast decisions (JEV)"></section>
+          <section id="fast-section" class="fast-card" aria-label="Fast decisions (JEV)"></section>
         </div>
-
-        <footer class="footer">
-          <span id="status" class="status-text" aria-live="polite"></span>
-          <button id="next-btn" type="button" class="btn pri next">Finish setup</button>
-        </footer>
       </section>
 
       <aside class="panel chat card" aria-label="Agent Chat">

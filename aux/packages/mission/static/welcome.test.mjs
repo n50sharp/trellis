@@ -56,7 +56,6 @@ function makeWelcomeDom() {
   const modelSelect = make("select", "model");
   const modelOther = make("input", "model-other");
   modelOther.hidden = true;
-  const modelRefresh = make("button", "model-refresh", "btn");
   const modelNote = make("p", "model-note", "field-hint");
   const keyInput = make("input", "ai-key");
   keyInput.type = "password";
@@ -84,9 +83,10 @@ function makeWelcomeDom() {
   isolationRestart.append(isolationRestartNote, isolationRestartBtn);
   isolationSection.append(isolationStatus, isolationOn, isolationOff, isolationConfirm, isolationRestart);
 
-  form.append(nameInput, providerSelect, baseUrlLine, modelSelect, modelOther, modelRefresh, modelNote, keyInput, keyHint, isolationSection, continueBtn, errorLine);
+  form.append(nameInput, providerSelect, baseUrlLine, modelSelect, modelOther, modelNote, keyInput, keyHint, isolationSection, continueBtn, errorLine);
   root.append(sampleTag, form);
-  doc.body.append(root);
+  const flowSlot = make("div", "flow-slot");
+  doc.body.append(flowSlot, root);
   return { doc, root };
 }
 
@@ -343,7 +343,7 @@ test("falls back to built-in sample fixture and shows Sample data tag when backe
   assert.equal(doc.getElementById("welcome-error").textContent, "");
 });
 
-test("when setup_complete is true, welcome acts as settings: prefilled, Save button, Back to Operation link, never navigates into flow", async () => {
+test("when setup_complete is true, welcome acts as settings: prefilled, Save button, Done link, no step nav, never navigates into flow", async () => {
   const { doc, root } = makeWelcomeDom();
   const navigated = [];
   const { fetch, calls } = makeFakeFetch({
@@ -381,10 +381,11 @@ test("when setup_complete is true, welcome acts as settings: prefilled, Save but
   assert.equal(doc.getElementById("name").value, "Alice");
   assert.equal(doc.getElementById("continue-btn").textContent, "Save");
   const backLink = doc.getElementById("back-to-operate-btn");
-  assert.ok(backLink, "Back to Operation link must exist");
+  assert.ok(backLink, "Done link must exist");
   assert.equal(backLink.hidden, false);
-  assert.equal(backLink.textContent, "Back to Operation");
+  assert.equal(backLink.textContent, "Done", "R198-F: a plain Done back to Operation");
   assert.equal(backLink.href, "/mission/static/operate.html");
+  assert.equal(doc.getElementById("flow-slot").hidden, true, "R198-F: no wizard step nav once setup is complete");
 
   doc.getElementById("name").value = "Alice Updated";
   const ok = await ctrl.submit();
@@ -400,16 +401,13 @@ const BASE_ROUTES = () => ({
   "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome", setup_complete: false } }),
 });
 
-test("R27: the Nous picker lists the full live list with limits, keeps the saved model, and Refresh list refetches", async () => {
+test("R27 + R198-F: the Nous picker lists the full live list with limits, keeps the saved model; no Refresh list, the list loads on open and on provider change", async () => {
   const { doc, root } = makeWelcomeDom();
-  let live = ["x/one", "x/two", "hermes-4-70b", "x/four"];
+  const live = ["x/one", "x/two", "hermes-4-70b", "x/four"];
   const { fetch, calls } = makeFakeFetch({
     ...BASE_ROUTES(),
     "GET /mission/api/welcome/models?provider=nous": () => ({ status: 200, body: { provider: "nous", source: "cache", fetched_at: "2026-11-27T10:00:00Z", message: "", models: live.map((id, i) => ({ id, label: id, ...(i === 0 ? { context_window: 200000 } : {}) })) } }),
-    "GET /mission/api/welcome/models?provider=nous&refresh=1": () => {
-      live = [...live, "x/five"];
-      return { status: 200, body: { provider: "nous", source: "live", fetched_at: "2026-11-27T11:00:00Z", message: "", models: live.map((id) => ({ id, label: id })) } };
-    },
+    "GET /mission/api/welcome/models?provider=anthropic": () => ({ status: 200, body: { provider: "anthropic", source: "live", message: "", models: [{ id: "claude-x", label: "Claude X" }] } }),
   });
   const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
   await ctrl.ready;
@@ -420,11 +418,75 @@ test("R27: the Nous picker lists the full live list with limits, keeps the saved
   assert.match(sel.children[0].textContent, /x\/one/);
   assert.match(sel.children[0].textContent, /200k/, "a reported context window is shown, an unreported one is not guessed");
   assert.doesNotMatch(sel.children[1].textContent, /\dk/);
-  doc.getElementById("model-refresh").click();
+  assert.equal(doc.getElementById("model-refresh"), null);
+
+  const modelGets = () => calls.filter((c) => c.method === "GET" && c.url.startsWith("/mission/api/welcome/models")).map((c) => c.url);
+  assert.deepEqual(modelGets(), ["/mission/api/welcome/models?provider=nous"], "loaded once on open");
+  const provider = doc.getElementById("provider");
+  provider.value = "anthropic";
+  provider.dispatch("change");
   await ctrl.modelsReady();
-  assert.equal(sel.children.length, 6);
-  assert.ok(calls.some((c) => c.url === "/mission/api/welcome/models?provider=nous&refresh=1"));
-  assert.equal(sel.value, "hermes-4-70b");
+  assert.deepEqual(sel.children.map((o) => o.value), ["claude-x", OTHER_MODEL_VALUE]);
+  assert.deepEqual(modelGets(), ["/mission/api/welcome/models?provider=nous", "/mission/api/welcome/models?provider=anthropic"]);
+  assert.ok(!modelGets().some((u) => u.includes("refresh=1")), "the page never asks for a forced refresh");
+});
+
+test("R198-F: welcome.html has no Refresh list button and says when the list loads", () => {
+  const html = readFileSync(new URL("./welcome.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /model-refresh/);
+  assert.doesNotMatch(html, /Refresh list/);
+  assert.match(html, /Model list loads on open and when you change provider\./);
+  const js = readFileSync(new URL("./welcome.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(js, /model-refresh|modelRefresh/);
+});
+
+test("R198-F: the wizard step nav shows while setup is not complete", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const { fetch } = makeFakeFetch(BASE_ROUTES());
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  assert.equal(doc.getElementById("flow-slot").hidden, false);
+  assert.equal(doc.getElementById("back-to-operate-btn")?.hidden ?? true, true);
+});
+
+test("R198-F: the AI key is sent only by Save: provider, model and isolation changes never carry it", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const { fetch, calls } = makeFakeFetch({
+    ...BASE_ROUTES(),
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", setup_complete: true } }),
+    "POST /ops/setup/provider": () => ({ status: 200, body: { ok: true, key_set: true } }),
+    "PUT /mission/api/welcome": (body) => ({ status: 200, body: { ...body, done: true, providers: SAMPLE_PROVIDERS } }),
+    "POST /mission/api/welcome/isolation": () => ({ status: 200, body: { state: "on", configured: "on", restart_needed: false } }),
+  });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  await ctrl.modelsReady();
+  doc.getElementById("name").value = "Overlord";
+  const key = doc.getElementById("ai-key");
+  key.value = "sk-secret-123";
+  key.dispatch("input");
+  key.dispatch("blur");
+  const provider = doc.getElementById("provider");
+  provider.value = "anthropic";
+  provider.dispatch("change");
+  await ctrl.modelsReady();
+  const model = doc.getElementById("model");
+  model.value = "claude-opus-4-5";
+  model.dispatch("change");
+  doc.getElementById("isolation-on").click();
+  await new Promise((r) => setTimeout(r, 10));
+
+  const carried = () => calls.filter((c) => JSON.stringify(c.body ?? "").includes("sk-secret-123") || c.url.includes("sk-secret-123"));
+  assert.deepEqual(carried(), [], "nothing sent the key before Save");
+  assert.equal(calls.filter((c) => c.method === "POST" && c.url === "/ops/setup/provider").length, 0);
+  assert.equal(key.value, "sk-secret-123", "the typed key waits for Save");
+
+  assert.equal(await ctrl.submit(), true);
+  const posts = calls.filter((c) => c.method === "POST" && c.url === "/ops/setup/provider");
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.key, "sk-secret-123");
+  assert.equal(carried().length, 1, "only the Save call carried it");
+  assert.equal(key.value, "", "and the box is cleared after Save");
 });
 
 test("R27: when the list call fails the preset list stays and the page says why in plain words", async () => {

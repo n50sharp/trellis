@@ -75,6 +75,11 @@ body {
   gap: 8px;
 }
 
+/* R198-F: the step nav is gone once setup is complete */
+.flow-slot[hidden] {
+  display: none !important;
+}
+
 .setup-layout {
   flex: 1;
   min-height: 0;
@@ -94,6 +99,29 @@ body {
   flex-direction: column;
 }
 
+/* R198-F: title and page actions share one header row (no footer bar) */
+.form-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px 12px 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.form-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-hi);
+}
+
+.form-head .feedback-line {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+}
+
 .form-scroll {
   flex: 1;
   overflow-y: auto;
@@ -102,6 +130,13 @@ body {
 
 .setup-section {
   margin-bottom: 22px;
+}
+
+.setup-section h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
 }
 
 .setup-section h2 {
@@ -211,17 +246,6 @@ textarea.bad {
   font-size: 13px;
 }
 
-.add-btn {
-  background: transparent;
-  border: 1px dashed var(--accent);
-  color: var(--accent);
-  font-size: 13px;
-}
-
-.add-btn:hover:not(:disabled) {
-  background: rgba(224, 162, 74, 0.1);
-}
-
 .del-btn {
   flex: none;
   width: 36px;
@@ -229,6 +253,20 @@ textarea.bad {
   text-align: center;
   color: var(--muted);
   background: transparent;
+  opacity: 0;
+}
+
+/* R198-F: the remove cross shows on hover or focus of its row (M2 "x: KEEP on hover") */
+.dyn-row:hover .del-btn,
+.dyn-row:focus-within .del-btn,
+.del-btn:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .del-btn {
+    opacity: 1;
+  }
 }
 
 .del-btn:hover:not(:disabled) {
@@ -249,6 +287,16 @@ textarea.bad {
   font-weight: 600;
   color: var(--text-2);
   user-select: none;
+}
+
+.more-count {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+.more-hint {
+  margin-top: 10px;
 }
 
 .more-details-body {
@@ -290,15 +338,6 @@ textarea.bad {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.list-add-row {
-  display: flex;
-  gap: 8px;
-}
-
-.list-add-row input {
-  flex: 1;
 }
 
 .chip-list {
