@@ -6,7 +6,7 @@ import { createExploreChat, matchExplore, splitCanvasHint, type ExplorePaneRow, 
 import { createChatExploreStops, isExploreStop, stopExploringTurn, STOPPED_EXPLORING } from "../../mission/src/assist/explore_chat_stop.ts";
 import { exploreSkillText, nodeExploreSession, nodeSourceHost } from "./wire_learn.ts";
 import { createNodeSourceChat, type NodeSourceChat } from "./wire_source_chat.ts";
-import { createFindingsFeed, createTaskContext, machineWork, withTaskContext, type WorkRecorder, type WorkTask } from "../../mission/src/chat/task_context.ts";
+import { createFindingsFeed, createTaskContext, machineWork, withTaskContext, type WorkLine, type WorkRecorder, type WorkTask } from "../../mission/src/chat/task_context.ts";
 import { createStepFeed, chatKey } from "../../mission/src/assist/steps.ts";
 import { ChatDropped, createChatQueue, droppedLine, NOT_SENT_NEW_CHAT, NOT_SENT_STOPPED, waitingLine } from "../../mission/src/assist/turn_queue.ts";
 import type { ChatStep } from "../../mission/src/assist/steps.ts";
@@ -21,6 +21,8 @@ import type { ChatMessage, JoinInfo, MinionChat, MinionTask } from "../../missio
 import { createMinionAgentsHttp, steerLocal } from "../../mission/src/chat/minion_agents.ts";
 import { loadFleetConfig, type FleetCorePort } from "./fleet.ts";
 import { evidenceNote, type ChatApprovals } from "../../mission/src/assist/index.ts";
+import { answerByWords, approvalsForChat, approvalsOfMission } from "../../mission/src/assist/api.ts";
+import { approvalWordOf } from "../../mission/src/assist/mission_words.ts";
 import { createMinionChatCommand } from "../../mission/src/minionui/command.ts";
 import { extUpdateMessage, getRegisteredBrowserStatus, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
 import type { OwnerTurns } from "../../pane/src/index.ts";
@@ -459,6 +461,59 @@ export function attachedTabPane(rows: readonly ExplorePaneRow[], ctx: AddonMessa
   return tabs.length === 1 ? tabs[0]!.pane_id : undefined;
 }
 
+/** A request's body, read in front of the page route that reads it again: it gets it back exactly as it came. */
+async function peekBody(req: import("node:http").IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const c of req) {
+      const b = Buffer.isBuffer(c) ? c : Buffer.from(c as string);
+      size += b.length;
+      if (size <= 1024 * 1024) chunks.push(b); // a body past the route's own limit (64 KiB) is still too large for it; the rest is only read, not kept
+    }
+  } finally {
+    const buf = Buffer.concat(chunks);
+    Object.defineProperty(req, Symbol.asyncIterator, { configurable: true, value: async function* () { yield buf; } });
+  }
+  return Buffer.concat(chunks);
+}
+
+/**
+ * R202 (docs/e2e-effibit01/2026-12-11/r202-approve-by-words.md section 5): "approve" / "yes" / "deny" typed in a MISSION's chat of this
+ * page answers the one approval of that mission that waits here, instead of going to its running task as guidance. Put in front of the
+ * page route (which only steers); anything else passes through untouched. `lines()` are what was said, for the mission's chat history.
+ */
+export function createMinionMissionWords(o: { approvals: Pick<ChatApprovals, "messages" | "decide"> & Partial<Pick<ChatApprovals, "open">>; now?: () => Date }): {
+  handler: (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => Promise<boolean>;
+  lines(): WorkLine[];
+} {
+  const said: WorkLine[] = [];
+  let n = 0;
+  return {
+    async handler(req, res) {
+      if (req.method !== "POST" || new URL(req.url ?? "/", "http://x").pathname !== "/mission/api/assist") return false;
+      let b: { text?: unknown; mission_id?: unknown };
+      try {
+        b = JSON.parse((await peekBody(req)).toString("utf8")) ?? {};
+      } catch {
+        return false; // the route says what is wrong with the body
+      }
+      const mission = typeof b.mission_id === "string" ? b.mission_id.trim() : "";
+      const text = typeof b.text === "string" ? b.text.trim() : "";
+      if (!mission || !approvalWordOf(text)) return false;
+      const say = await answerByWords(o.approvals, approvalsOfMission({ approvals: o.approvals }, mission), text, "owner");
+      if (!say) return false;
+      const id = `approve-words-${++n}`;
+      said.push({ id, task_id: "", mission_id: mission, at: (o.now?.() ?? new Date()).toISOString(), text: `You said "${text}". ${say}` });
+      if (said.length > 100) said.splice(0, said.length - 100);
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ msg_id: `agent:${id}`, say, patch: null }));
+      return true;
+    },
+    lines: () => said.slice(),
+  };
+}
+
 /**
  * D78: the add-on's side panel talks to this page server (POST /mission/api/assist). The page route hands the chat only the words, so
  * this handler, put in front of it, keeps the rest of that message (which tabs are attached) for the chat and then gives the route its
@@ -472,25 +527,13 @@ export function createAddonContextSniffer(o: { now?: () => number; maxAgeMs?: nu
     async handler(req, res) {
       void res;
       if (req.method !== "POST" || new URL(req.url ?? "/", "http://x").pathname !== "/mission/api/assist") return false;
-      const chunks: Buffer[] = [];
-      let size = 0;
+      const buf = await peekBody(req);
       try {
-        for await (const c of req) {
-          const b = Buffer.isBuffer(c) ? c : Buffer.from(c as string);
-          size += b.length;
-          if (size <= 1024 * 1024) chunks.push(b); // a body past the route's own limit (64 KiB) is still too large for it; the rest is only read, not kept
-        }
-      } finally {
-        const buf = Buffer.concat(chunks);
-        // the route reads the body again: give it back exactly as it came
-        Object.defineProperty(req, Symbol.asyncIterator, { configurable: true, value: async function* () { yield buf; } });
-        try {
-          const b = JSON.parse(buf.toString("utf8")) as { screen?: unknown; text?: unknown; context?: unknown };
-          if (b && b.screen === "browser" && typeof b.text === "string" && b.context && typeof b.context === "object") last = { text: b.text.trim(), at: clock(), ctx: b.context as AddonMessageContext };
-          else last = undefined;
-        } catch {
-          last = undefined;
-        }
+        const b = JSON.parse(buf.toString("utf8")) as { screen?: unknown; text?: unknown; context?: unknown };
+        if (b && b.screen === "browser" && typeof b.text === "string" && b.context && typeof b.context === "object") last = { text: b.text.trim(), at: clock(), ctx: b.context as AddonMessageContext };
+        else last = undefined;
+      } catch {
+        last = undefined;
       }
       return false;
     },
@@ -511,7 +554,7 @@ export function createMinionChat(deps: {
   /** Agent control (agent_control.ts): while the owner's message runs, the agent's pane actions count as the owner's. */
   ownerTurns?: Pick<OwnerTurns, "begin">;
   /** Approvals the agent waits on, shown in the chat with Approve / Deny. */
-  approvals?: Pick<ChatApprovals, "messages"> & Partial<Pick<ChatApprovals, "cancelAll" | "subscribe">>;
+  approvals?: Pick<ChatApprovals, "messages"> & Partial<Pick<ChatApprovals, "cancelAll" | "subscribe" | "decide" | "open">>;
   /** R31 rule 4: the agent's own name (Welcome page); replies shown to the owner start with "<Name>: ". Omitted = no prefix. */
   agentName?: () => string;
   /** R47: owner login / display names to strip from the start of a reply. */
@@ -740,6 +783,18 @@ export function createMinionChat(deps: {
         : log.slice(),
     async ask(text) {
       const chat = sessionId;
+      // R202: "approve" / "yes" / "deny" answers the one card that waits in this machine's own chat (never a mission's, R194); it never
+      // waits behind the running turn, which may be the very turn that waits for this answer
+      const decide = deps.approvals?.decide;
+      if (decide && approvalWordOf(text)) {
+        const approvals = deps.approvals!;
+        const say = await answerByWords({ decide: decide.bind(approvals) }, approvalsForChat({ approvals }, undefined), text, "owner");
+        if (say) {
+          push("owner", text);
+          push("agent", say);
+          return say;
+        }
+      }
       // R181: a bare "stop" never waits behind the running turn: while this chat explores it ends the exploring (askInner, as before);
       // while an ordinary turn runs it is the /stop command (the turn is cancelled, the messages still waiting are dropped)
       if (isExploreStop(text) && queue.busy(chat) && !exploreStops.running(chat)) {
@@ -1083,6 +1138,8 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
     fast: w.fast,
     onError: w.onError,
   });
+  // R202: approve / deny words in a mission's chat of this page
+  const missionWords = w.control ? createMinionMissionWords({ approvals: w.control.approvals }) : undefined;
   try {
     const handle = await startMinionPages({
       port: cfg.port,
@@ -1114,12 +1171,14 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       missionWork: () => minionWorkTasks(w.work ?? machineWork, tracker, w.runner),
       missionFeed: () => {
         const rec = (w.work as Pick<WorkRecorder, "tasks" | "lines" | "feed"> | undefined) ?? machineWork;
-        return rec.feed?.() ?? rec.lines?.() ?? [];
+        const lines = rec.feed?.() ?? rec.lines?.() ?? [];
+        const said = missionWords?.lines() ?? [];
+        return said.length ? [...lines, ...said].sort((a, b) => a.at.localeCompare(b.at)) : lines;
       },
       steer: steerLocal,
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),
       ...(paneHost && canvas ? { panesHost: paneHost, canvas, nodeId } : {}),
-      restart: composeHttp(addonContext.handler, createMinionAgentsHttp({ tasks: tracker.tasks, steer: steerLocal, login: () => "owner" }), createRestartHttpHandler({ coreCall: (m, p) => w.port.call(m, p), role: "minion" })),
+      restart: composeHttp(addonContext.handler, ...(missionWords ? [missionWords.handler] : []), createMinionAgentsHttp({ tasks: tracker.tasks, steer: steerLocal, login: () => "owner" }), createRestartHttpHandler({ coreCall: (m, p) => w.port.call(m, p), role: "minion" })),
       onError: w.onError,
     });
     return {

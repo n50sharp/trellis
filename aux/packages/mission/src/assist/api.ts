@@ -2,12 +2,16 @@
 // Accepts (req, res, deps) and the card's (deps, req, res) order.
 // R198-A1 (card t_0111f6f1, r198-spec.md section 3 card A): destructive chat words (chat_actions.ts) are matched in POST /assist BEFORE
 // the model and answered with a confirm card; only POST /mission/api/assist/action (the card's red button) acts.
+// R202 (docs/e2e-effibit01/2026-12-11/r202-approve-by-words.md section 5): "approve" / "yes" / "deny" typed or said while one approval
+// waits in that chat presses its button, before the model; no agent turn. A destructive-words card above stays click-only.
+import { randomUUID } from "node:crypto";
 import type http from "node:http";
 import { AssistError, type Assist, type AssistScreen, type CanvasPane } from "./assist.ts";
 import { type ChatApproval, type ChatApprovalMessage, type ChatApprovals, handleChatApprovalHttp } from "./approvals.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
 import { missionLinesOf, type MissionFeedLine, type MissionLineNames } from "./mission_lines.ts";
 import { chatKey, createChatActions, type ChatActions } from "./chat_actions.ts";
+import { approvalWordOf } from "./mission_words.ts";
 
 export interface AssistApiDeps {
   assist: Assist;
@@ -52,6 +56,57 @@ function actionsOf(deps: AssistApiDeps): ChatActions {
   return a;
 }
 
+/** R202: the owner's words and the answer to them, kept per chat and listed with its history (like chat_actions.ts's own lines). */
+type WordLine = { msg_id: string; role: "owner" | "agent"; text: string; at: string; patch?: null };
+const WORD_LINES_KEPT = 100;
+const wordChats = new WeakMap<object, Map<string, WordLine[]>>(); // per chat engine, as defaultActions
+function wordChatsOf(deps: AssistApiDeps): Map<string, WordLine[]> {
+  let m = wordChats.get(deps.assist);
+  if (!m) wordChats.set(deps.assist, (m = new Map()));
+  return m;
+}
+function keepWordLines(deps: AssistApiDeps, chat: string, text: string, say: string): string {
+  const msg_id = `am_${randomUUID().slice(0, 8)}`;
+  const t = (deps.now ?? Date.now)();
+  const chats = wordChatsOf(deps);
+  chats.set(
+    chat,
+    [...(chats.get(chat) ?? []), { msg_id: `${msg_id}o`, role: "owner" as const, text, at: new Date(t).toISOString() }, { msg_id, role: "agent" as const, text: say, patch: null, at: new Date(t + 1).toISOString() }].slice(-WORD_LINES_KEPT),
+  );
+  return msg_id;
+}
+
+/** R202: the short name of a card: a plan's own "Plan for ..." line (as approvals.ts approvalText), else the first line of what it asks. */
+function cardLine(a: ChatApproval): string {
+  const lines = (a.summary || a.label || a.kind || "an action").split("\n").map((l) => l.trim()).filter(Boolean);
+  const line = (a.kind === "plan" ? lines.find((l) => l.startsWith("Plan for ")) : undefined) ?? lines[0] ?? "an action";
+  return (line.length > 140 ? `${line.slice(0, 137)}...` : line).replace(/[\s.:]+$/, "");
+}
+
+/**
+ * R202: answers the owner's words with the one approval that waits among `shown` (the cards of the chat they were typed in, R194).
+ * Returns the line to say back, or undefined when the words are no approval word or nothing waits (they then go on as any message).
+ * With two or more waiting, or a step number that is not the waiting one's, nothing is decided.
+ */
+export async function answerByWords(approvals: Pick<ChatApprovals, "decide">, shown: readonly ChatApprovalMessage[], text: string, by: string): Promise<string | undefined> {
+  const word = approvalWordOf(text);
+  if (!word) return undefined;
+  const waiting = shown.filter((m) => m.approval.state === "pending").map((m) => m.approval);
+  const [a] = waiting;
+  if (!a) return undefined;
+  if (waiting.length > 1) return `${waiting.length === 2 ? "Two" : waiting.length} approvals wait here: ${waiting.map(cardLine).join("; ")}. Click the one you mean.`;
+  const named = /\bstep\s+(\d+)/i.exec(text)?.[1];
+  if (named && a.step !== undefined && a.step !== Number(named)) return `The approval that waits here is for step ${a.step}, not step ${Number(named)}. Nothing was done.`;
+  try {
+    await approvals.decide(a.request_id, word, by);
+  } catch (e) {
+    // a card that waits on another machine is decided by the core when its button is clicked; this node cannot do it
+    if (a.node) return `That one waits on another machine, so I cannot answer it from words. Please click ${word === "approve" ? "Approve" : "Deny"} on its card.`;
+    return `I could not ${word} that: ${String((e as Error)?.message ?? e).replace(/[\s.]+$/, "")}. Please use the buttons on its card.`;
+  }
+  return `${word === "approve" ? "Approved" : "Denied"}: ${cardLine(a)}.`;
+}
+
 /** R194: the "chat" of an approval asked for in the Overlord chat, which has no mission id. */
 export const OVERLORD_CHAT = "";
 
@@ -88,12 +143,18 @@ export function createHelperAsks(approvals: Pick<ChatApprovals, "subscribe">) {
   };
 }
 
+/** What it takes to know which chat an approval belongs to. */
+export interface ApprovalScope {
+  approvals?: Pick<ChatApprovals, "messages"> & Partial<Pick<ChatApprovals, "open">>;
+  missionOfApproval?: AssistApiDeps["missionOfApproval"];
+}
+
 /**
  * v1.1.1 D14 (R194, Cheng 10 Dec: "Approval will go to the mission chat only and not appearing current overlord and mission chat"): the mission
  * each approval message belongs to (undefined: no mission's, e.g. the helper's own pane action). Plan approvals say it; a run approval
  * (Apprentice, Retry/Skip/Stop) is found by its request id; any other by missionOfApproval.
  */
-function approvalMissions(deps: AssistApiDeps, list: readonly ChatApprovalMessage[]): Map<string, string | undefined> {
+function approvalMissions(deps: ApprovalScope, list: readonly ChatApprovalMessage[]): Map<string, string | undefined> {
   const open = new Map<string, string>();
   for (const o of deps.approvals?.open?.() ?? []) if (o.mission_id) open.set(o.request_id, o.mission_id);
   const out = new Map<string, string | undefined>();
@@ -108,7 +169,7 @@ function approvalMissions(deps: AssistApiDeps, list: readonly ChatApprovalMessag
  * R194: the approvals one chat shows: a mission's chat only its own mission's, the Overlord chat none of any mission's. One of OVERLORD_CHAT
  * shows only there. Ones nobody is known to own show everywhere, so none is ever hidden.
  */
-export function approvalsForChat(deps: AssistApiDeps, mission_id: string | undefined): ChatApprovalMessage[] {
+export function approvalsForChat(deps: ApprovalScope, mission_id: string | undefined): ChatApprovalMessage[] {
   if (!deps.approvals) return [];
   const list = deps.approvals.messages();
   const of = approvalMissions(deps, list);
@@ -116,6 +177,14 @@ export function approvalsForChat(deps: AssistApiDeps, mission_id: string | undef
     const owner = of.get(m.approval.request_id);
     return owner === undefined || owner === (mission_id ?? OVERLORD_CHAT);
   });
+}
+
+/** R202: only the approvals known to be this mission's (the minion page's mission chat lists no others). */
+export function approvalsOfMission(deps: ApprovalScope, mission_id: string): ChatApprovalMessage[] {
+  if (!deps.approvals) return [];
+  const list = deps.approvals.messages();
+  const of = approvalMissions(deps, list);
+  return list.filter((m) => of.get(m.approval.request_id) === mission_id);
 }
 
 /**
@@ -202,6 +271,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const screen = b.screen as AssistScreen;
       const mission = screen === "browser" && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       const missionId = typeof b.mission_id === "string" ? b.mission_id : mission?.id;
+      wordChatsOf(deps).delete(chatKey(screen, missionId)); // R202: New chat starts without the old approve / deny lines
       if (deps.assist.newChatInfo) {
         const info = await deps.assist.newChatInfo(screen, missionId);
         void Promise.resolve(deps.assist.warm?.(screen, missionId, info.session_id)).catch(() => undefined);
@@ -299,7 +369,9 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       // Approvals the agent waits on are chat messages too (Approve / Deny); oldest first among the history.
       // R194 (v1.1.1 D14): a mission's approvals only in that mission's chat; the Overlord chat shows none of any mission's
       // R198-A1: the destructive-words lines of this chat (its own only, R194) sit among the history by time
-      const actionLines = actionsOf(deps).messages(chatKey(screen, asked ?? mission?.id));
+      // R202: so do the owner's approve / deny words and what was said back
+      const key = chatKey(screen, asked ?? mission?.id);
+      const actionLines = [...actionsOf(deps).messages(key), ...(wordChatsOf(deps).get(key) ?? [])];
       const withApprovals0 = deps.approvals || actionLines.length
         ? [...messages, ...(deps.approvals ? approvalsForChat(deps, asked ?? mission?.id) : []), ...(actionLines as typeof messages)].sort((x, y) => String(x.at).localeCompare(String(y.at)))
         : messages;
@@ -330,6 +402,16 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const mission = (b.screen === "browser" || (typeof b.to === "string" && b.to)) && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       // R113k: the owner says "stop" in the chat: every open approval of this chat closes as stopped, run and Learn ones too
       if (deps.approvals && typeof b.text === "string" && STOP_WORD.test(b.text)) cancelForChat(deps, typedIn(b, mission));
+      // R202: "approve" / "yes" / "deny", typed or said, answers the one card that waits in this chat; no agent turn
+      if (deps.approvals && typeof b.text === "string" && approvalWordOf(b.text)) {
+        const chat = typedIn(b, mission);
+        const say = await answerByWords(deps.approvals, approvalsForChat(deps, chat), b.text, by.replace(/^human:/, ""));
+        if (say) {
+          const msg_id = keepWordLines(deps, chatKey(b.screen, chat), b.text.trim(), say);
+          send(res, 200, { msg_id, say, patch: null, ...(b.screen === "browser" ? { mission: mission ?? (typeof b.mission_id === "string" ? { id: b.mission_id } : null) } : {}) });
+          return true;
+        }
+      }
       // R198-A1: destructive words are answered here, before the model (so they work while it is down): a confirm card or one plain line
       if (typeof b.text === "string") {
         const acted = await actionsOf(deps).handle({ text: b.text, chat: chatKey(b.screen, typedIn(b, mission)), by: by.replace(/^human:/, "") });

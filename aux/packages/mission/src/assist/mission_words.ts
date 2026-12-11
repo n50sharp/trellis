@@ -37,6 +37,24 @@ export function missionWordOf(text: unknown): MissionWord | undefined {
   return r;
 }
 
+// R202 (Cheng 11 Dec: "Using voice or typing approved instead of clicking on the approval button seem to create a new session while the
+// approval still wait for the button click"; docs/e2e-effibit01/2026-12-11/r202-approve-by-words.md section 5): the words that press a
+// waiting card's Approve or Deny button. A fixed list, never a model; a bare "no" is not on it (too common in normal talk).
+const APPROVAL_MAX_WORDS = 5;
+const OBJECT = "(?: (?:it|the mission|the plan|step \\d+))?";
+const TAIL = "(?: please)?(?: thanks| thank you)?";
+const APPROVE_RE = new RegExp(`^(?:please )?(?:(?:yes|ok|okay) )?(?:please )?(?:yes|(?:ok|okay) go(?: ahead)?|go ahead|(?:i )?approved?${OBJECT})${TAIL}$`);
+const DENY_RE = new RegExp(`^(?:please )?(?:(?:ok|okay) )?(?:please )?(?:i )?(?:deny|denied|reject)${OBJECT}${TAIL}$`);
+
+/** R202: "approved", "Yes, approve it.", "reject": the button the owner's typed or spoken words press, or undefined when they are not one. */
+export function approvalWordOf(text: unknown): "approve" | "deny" | undefined {
+  if (typeof text !== "string" || NOT_AN_ANSWER.test(text.trim())) return undefined;
+  const words = text.toLowerCase().replace(/[,.!;:]+/g, " ").trim().split(/\s+/);
+  if (words.length > APPROVAL_MAX_WORDS) return undefined;
+  const t = words.join(" ");
+  return APPROVE_RE.test(t) ? "approve" : DENY_RE.test(t) ? "deny" : undefined;
+}
+
 /** R195: the step number a "worked:<n>" / "goto:<n>" word names, or undefined. */
 export function wordStep(word: MissionWord): number | undefined {
   const m = /^(?:worked|goto):(\d+)$/.exec(word);
