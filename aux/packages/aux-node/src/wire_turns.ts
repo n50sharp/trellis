@@ -14,6 +14,7 @@ import type { AgentsPort, TurnOutcome, TurnRequest as FleetTurnRequest } from ".
 import type { AgentControlTurns } from "../../mission/src/assist/control.ts";
 import { PLANNER_PROFILE, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import { actionWords, outcomeWords, type MissionAgentPort } from "../../mission/src/runner/index.ts";
+import { recordTurnTiming, type TurnTimingReport } from "../../mission/src/assist/assist.ts";
 import { STILL_ANSWERING_LINE } from "../../mission/src/assist/turn_queue.ts";
 
 /** The slice of the aux.v1 client the turn runner needs (a JsonRpcPeer in production, a fake in tests). */
@@ -157,12 +158,23 @@ export async function connectAuxRpc(socketPath: string): Promise<AuxRpc> {
 }
 
 export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
-  type Waiter = { text: string; final?: boolean; onEvent?: (ev: TurnEvent) => void; resolve: (o: TurnOutcome) => void; reject: (e: Error) => void };
+  type Waiter = {
+    text: string;
+    final?: boolean;
+    sentAt: number;
+    firstEventMs?: number;
+    onEvent?: (ev: TurnEvent) => void;
+    resolve: (o: TurnOutcome) => void;
+    reject: (e: Error) => void;
+  };
   const waiters = new Map<string, Waiter>();
   // Events can arrive before chat.send's response is processed: buffer by turn_id until a waiter exists.
   const early = new Map<string, BusEvent[]>();
 
   const apply = (turn_id: string, w: Waiter, ev: BusEvent): void => {
+    if (w.firstEventMs === undefined) {
+      w.firstEventMs = Math.max(0, Math.round(performance.now() - w.sentAt));
+    }
     try {
       w.onEvent?.({ ...(ev.type !== undefined ? { type: ev.type } : {}), ...(ev.data ? { data: ev.data } : {}) });
     } catch {
@@ -180,7 +192,14 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
     } else if (ev.type === "turn_end") {
       waiters.delete(turn_id);
       const stop = typeof ev.data?.stop_reason === "string" ? ev.data.stop_reason : "end";
-      w.resolve({ stop_reason: stop, text: w.text });
+      const timing = ev.data?.timing && typeof ev.data.timing === "object" && !Array.isArray(ev.data.timing) ? (ev.data.timing as Record<string, unknown>) : undefined;
+      const out: TurnOutcome & { first_event_ms?: number; timing?: Record<string, unknown> } = {
+        stop_reason: stop,
+        text: w.text,
+        ...(w.firstEventMs !== undefined ? { first_event_ms: w.firstEventMs } : {}),
+        ...(timing ? { timing } : {}),
+      };
+      w.resolve(out);
     } else if (ev.type === "error") {
       waiters.delete(turn_id);
       w.reject(turnError(ev.data));
@@ -201,6 +220,7 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
 
   return {
     async turn(agent, text, opts) {
+      const sentAt = performance.now();
       const sent = await rpc.call<{ session_id: string; turn_id: string }>("chat.send", {
         agent,
         text,
@@ -210,7 +230,7 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
         ...(opts?.wall_s !== undefined ? { wall_s: opts.wall_s } : {}),
       });
       return new Promise<TurnOutcome>((resolve, reject) => {
-        const w: Waiter = { text: "", resolve, reject, ...(opts?.onEvent ? { onEvent: opts.onEvent } : {}) };
+        const w: Waiter = { text: "", sentAt, resolve, reject, ...(opts?.onEvent ? { onEvent: opts.onEvent } : {}) };
         waiters.set(sent.turn_id, w);
         const buffered = early.get(sent.turn_id);
         early.delete(sent.turn_id);
@@ -255,13 +275,31 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
     }
   };
   return async (req) => {
+    const listStart = performance.now();
     const names = await turns.listAgents();
+    const agent_list_ms = Math.max(0, Math.round(performance.now() - listStart));
     const reqExt = req as typeof req & { session_id?: string; profile?: string };
     const isAssist = req.mission_id.startsWith("assist:") || reqExt.profile === "overlord-assist";
     const session_id = reqExt.session_id || (req.mission_id.startsWith("assist:") ? req.mission_id.slice("assist:".length) : undefined);
     const profile = reqExt.profile || (isAssist ? "overlord-assist" : undefined);
     const fallback = (preferred && names.includes(preferred) ? preferred : undefined) ?? (names.includes("overlord") ? "overlord" : names[0]);
     const opts = session_id ? { session_id, ...sessionOnEvent(session_id) } : undefined;
+    const withTiming = (out: TurnOutcome) => {
+      const outExt = out as TurnOutcome & { first_event_ms?: number; timing?: Record<string, unknown> };
+      const raw = outExt.timing;
+      const report: TurnTimingReport = {
+        agent_list_ms,
+        ...(typeof outExt.first_event_ms === "number" ? { first_event_ms: outExt.first_event_ms } : {}),
+        ...(typeof raw?.pre_ms === "number" ? { pre_ms: raw.pre_ms } : {}),
+        ...(typeof raw?.recall_ms === "number" ? { recall_ms: raw.recall_ms } : {}),
+        ...(Array.isArray(raw?.model_ms) ? { model_ms: raw.model_ms.filter((n): n is number => typeof n === "number") } : {}),
+        ...(typeof raw?.tools_ms === "number" ? { tools_ms: raw.tools_ms } : {}),
+        ...(typeof raw?.ledger_ms === "number" ? { ledger_ms: raw.ledger_ms } : {}),
+        ...(typeof raw?.total_ms === "number" ? { agent_total_ms: raw.total_ms } : {}),
+      };
+      if (isAssist && session_id) recordTurnTiming(session_id, report);
+      return { text: out.text ?? "", stop_reason: out.stop_reason, timing: report };
+    };
     if (isAssist) {
       const helper = profile || "overlord-assist";
       if (!names.includes(helper) || missing.has(helper)) {
@@ -270,7 +308,7 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
       }
       try {
         const out = await turns.turn(helper, req.prompt, opts);
-        return { text: out.text ?? "", stop_reason: out.stop_reason };
+        return withTiming(out);
       } catch (err) {
         if (!isMissingAgent(err)) throw err;
         warnOnce(helper, fallback);
@@ -282,7 +320,7 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
       if (names.includes(PLANNER_PROFILE) && !missing.has(PLANNER_PROFILE)) {
         try {
           const out = await turns.turn(PLANNER_PROFILE, req.prompt, opts);
-          return { text: out.text ?? "", stop_reason: out.stop_reason };
+          return withTiming(out);
         } catch (err) {
           if (!isMissingAgent(err)) throw err;
           warnOnce(PLANNER_PROFILE, "overlord-assist");
@@ -296,7 +334,7 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
     const agent = wanted ?? fallback;
     if (!agent) throw new Error("no agent configured on this node to run the mission turn");
     const out = await turns.turn(agent, req.prompt, opts);
-    return { text: out.text ?? "", stop_reason: out.stop_reason };
+    return withTiming(out);
   };
 }
 

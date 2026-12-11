@@ -802,6 +802,35 @@ export async function postMissionChatLine(stateDir: string, missionId: string, t
   });
 }
 
+/** R200 F1: per-turn timing from overlordRunTurn + agent-runtime, handed to assist.ts to log in trellis-aux.log. */
+export interface TurnTimingReport {
+  agent_list_ms?: number;
+  first_event_ms?: number;
+  pre_ms?: number;
+  recall_ms?: number;
+  model_ms?: number[];
+  tools_ms?: number;
+  ledger_ms?: number;
+  agent_total_ms?: number;
+}
+
+const recentTurnTimings = new Map<string, TurnTimingReport>();
+
+export function recordTurnTiming(sessionId: string, timing: TurnTimingReport): void {
+  if (!sessionId) return;
+  if (recentTurnTimings.size >= 128) {
+    const oldest = recentTurnTimings.keys().next().value;
+    if (oldest !== undefined) recentTurnTimings.delete(oldest);
+  }
+  recentTurnTimings.set(sessionId, timing);
+}
+
+function takeTurnTiming(sessionId: string): TurnTimingReport | undefined {
+  const t = recentTurnTimings.get(sessionId);
+  if (t) recentTurnTimings.delete(sessionId);
+  return t;
+}
+
 export function createAssist(deps: AssistDeps): Assist {
   const store = deps.store ?? (deps.stateDir ? fileStore(deps.stateDir) : null);
   const now = deps.now ?? (() => new Date());
@@ -927,65 +956,126 @@ export function createAssist(deps: AssistDeps): Assist {
     if (typeof text !== "string" || text.trim() === "") throw new AssistError("E_BAD_REQUEST", "text is required");
     const askedMachine = input.to?.startsWith("machine:") ? input.to.slice("machine:".length) : "";
     if (input.to && !askedMachine && input.to !== "mission") throw new AssistError("E_BAD_REQUEST", "to must be machine:<node> or mission");
+    const turnStart = performance.now();
+    const timing = {
+      in_code_machine_ms: 0,
+      current_session_id_ms: 0,
+      coded_answer_ms: 0,
+      work_open_ms: 0,
+      load_save_ms: 0,
+      context_ms: 0,
+      mission_machine_ms: 0,
+      main_node_ms: 0,
+      read_pane_ms: 0,
+      browser_tabs_ms: 0,
+      load_usage_ms: 0,
+      mission_brief_ms: 0,
+      machines_ms: 0,
+      machines_block_ms: 0,
+      browser_status_ms: 0,
+      run_turn_ms: 0,
+    };
+    type TimingKey = keyof typeof timing;
+    const timed = async <T,>(key: TimingKey, fn: () => Promise<T> | T): Promise<T> => {
+      const t0 = performance.now();
+      try {
+        return await fn();
+      } finally {
+        timing[key] += Math.max(0, Math.round(performance.now() - t0));
+      }
+    };
+    let timingPath: "answer" | "answer_to" | "coded" | "stop" = "answer";
+    let agentTiming: TurnTimingReport | undefined;
     // R135: "explore this app" and "use source code <folder>" are Kheira's in-code paths (D73, R134 SRC-3) whichever Talk-to entry the
     // owner picked: the chat helper (the default, no `to`) and the Mission agent hand them to the machine route below. Before this only
     // `to: machine:<node>` caught them, and on Ryzen (6 Dec, v1.0.10) the helper's model answered them itself.
-    const inCode = askedMachine ? "" : await inCodeMachine();
-    const toMachine = askedMachine || inCode;
-    const sid = await currentSessionId(screen, input.mission_id, input.session_id);
-    // v1.0.12 (card t_f0c00ad9): a bare "stop" typed while this chat's exploring runs ends the exploring session (its agent turn is
-    // cancelled by explore_chat.ts) and gets ONE plain line; any other message, or "stop" with nothing exploring, goes on as before
-    if (isExploreStop(text) && exploreStops.running(sid)) return stopChatExploring();
-    // v1.1.1 D14 (R194): words that answer a mission's waiting step, and the Overlord chat's words about a mission, are answered in code at
-    // once (never by a model, never behind a long answer)
-    const coded = await codedAnswer();
-    if (coded) return coded;
-    if (!toMachine && !deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
-    // R181: one waiting line per agent the chat talks to (the helper, a machine's agent, the mission agent): their turns run in
-    // different agent sessions, so a message to the helper never waits behind a machine's long exploring
-    const queueKey = toMachine ? `${sid}|machine:${toMachine}` : input.to === "mission" ? `${sid}|mission` : sid;
-    const stopWord = STOP_RE.test(text) || ENDS_MISSION_RE.test(text) || isExploreStop(text);
-    // R181: a stop typed while the helper is answering never waits behind the answer: it stops the running turn at once (as /stop
-    // does), drops the messages still waiting and, when it ends the selected mission (R155), ends that too. A stop to a busy machine or
-    // mission agent drops what waits for it and goes the ordinary way at once, as before.
-    if (stopWord && chatQueue.busy(queueKey)) {
-      if (queueKey === sid) return stopWhileBusy();
-      chatQueue.drop(queueKey);
-    }
-    // R135: mission work (take_work, hand-offs) only while the selected mission still takes it; a closed one is plain chat
-    const workOpen = !!(deps.work && input.mission_id) && (await Promise.resolve(deps.work!.open ? deps.work!.open(input.mission_id!) : true).catch(() => true)) !== false;
-    // D48: a machine gets ONE hand-off per request (all its steps in one task); only a clean-up step may follow it.
+    let sid = "";
+    let toMachine = askedMachine;
+    let inCode = "";
+    let workOpen = false;
     const handedNodes = new Set<string>();
     let planAsked: string | null = null; // D12: the plan card asked for in this turn (one, however many machines the helper names)
     let busySaid = false; // D12: the "still running" line is posted once per turn
-    // D24: the owner's line goes into the shared history when its turn starts (R181: at once when nothing else is being answered,
-    // else after the answer before it), before the agent turn runs, so other screens' polls show it within seconds; `working` tells
-    // them the agent is answering. The agent's reply is added when it lands.
     const msg_id = `am_${randomUUID().slice(0, 8)}`;
-    let epoch0 = stopEpoch.get(sid) ?? 0;
+    let epoch0 = 0;
     const stopped = (): boolean => (stopEpoch.get(sid) ?? 0) !== epoch0;
     try {
-      // R181 review fix (t_92c8d907 #2): a message that waits for a machine's or the Mission agent's long run (an exploring can take
-      // 15-30 min) says so in the chat at once; a message waiting for the helper's answer is shown "waiting" by the panel
-      const forWhat = queueKey === sid ? "" : toMachine ? `${toMachine}'s agent finishes your earlier request` : "the Mission agent finishes your earlier request";
-      const onWait = forWhat ? () => void postAgent(sid, waitingLine(text, forWhat)).catch(() => undefined) : undefined;
-      return stopWord && chatQueue.busy(queueKey) ? await runNow() : await chatQueue.run(queueKey, runNow, onWait ? { onWait } : undefined);
-    } catch (e) {
-      // R181: a stop came while this message waited: it never reached the agent and never went into the history
-      if (e instanceof ChatDropped) return { msg_id, say: NOT_SENT_STOPPED, patch: null };
-      throw e;
+      inCode = askedMachine ? "" : await timed("in_code_machine_ms", () => inCodeMachine());
+      toMachine = askedMachine || inCode;
+      sid = await timed("current_session_id_ms", () => currentSessionId(screen, input.mission_id, input.session_id));
+      epoch0 = stopEpoch.get(sid) ?? 0;
+      // v1.0.12 (card t_f0c00ad9): a bare "stop" typed while this chat's exploring runs ends the exploring session (its agent turn is
+      // cancelled by explore_chat.ts) and gets ONE plain line; any other message, or "stop" with nothing exploring, goes on as before
+      if (isExploreStop(text) && exploreStops.running(sid)) {
+        timingPath = "stop";
+        return await stopChatExploring();
+      }
+      // v1.1.1 D14 (R194): words that answer a mission's waiting step, and the Overlord chat's words about a mission, are answered in code at
+      // once (never by a model, never behind a long answer)
+      const coded = await timed("coded_answer_ms", () => codedAnswer());
+      if (coded) {
+        timingPath = "coded";
+        return coded;
+      }
+      if (!toMachine && !deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
+      // R181: one waiting line per agent the chat talks to (the helper, a machine's agent, the mission agent): their turns run in
+      // different agent sessions, so a message to the helper never waits behind a machine's long exploring
+      const queueKey = toMachine ? `${sid}|machine:${toMachine}` : input.to === "mission" ? `${sid}|mission` : sid;
+      const stopWord = STOP_RE.test(text) || ENDS_MISSION_RE.test(text) || isExploreStop(text);
+      // R181: a stop typed while the helper is answering never waits behind the answer: it stops the running turn at once (as /stop
+      // does), drops the messages still waiting and, when it ends the selected mission (R155), ends that too. A stop to a busy machine or
+      // mission agent drops what waits for it and goes the ordinary way at once, as before.
+      if (stopWord && chatQueue.busy(queueKey)) {
+        if (queueKey === sid) {
+          timingPath = "stop";
+          return await stopWhileBusy();
+        }
+        chatQueue.drop(queueKey);
+      }
+      // R135: mission work (take_work, hand-offs) only while the selected mission still takes it; a closed one is plain chat
+      workOpen = !!(deps.work && input.mission_id) && (await timed("work_open_ms", () => Promise.resolve(deps.work!.open ? deps.work!.open(input.mission_id!) : true).catch(() => true))) !== false;
+      // D48: a machine gets ONE hand-off per request (all its steps in one task); only a clean-up step may follow it.
+      // D24: the owner's line goes into the shared history when its turn starts (R181: at once when nothing else is being answered,
+      // else after the answer before it), before the agent turn runs, so other screens' polls show it within seconds; `working` tells
+      // them the agent is answering. The agent's reply is added when it lands.
+      try {
+        // R181 review fix (t_92c8d907 #2): a message that waits for a machine's or the Mission agent's long run (an exploring can take
+        // 15-30 min) says so in the chat at once; a message waiting for the helper's answer is shown "waiting" by the panel
+        const forWhat = queueKey === sid ? "" : toMachine ? `${toMachine}'s agent finishes your earlier request` : "the Mission agent finishes your earlier request";
+        const onWait = forWhat ? () => void postAgent(sid, waitingLine(text, forWhat)).catch(() => undefined) : undefined;
+        return stopWord && chatQueue.busy(queueKey) ? await runNow() : await chatQueue.run(queueKey, runNow, onWait ? { onWait } : undefined);
+      } catch (e) {
+        // R181: a stop came while this message waited: it never reached the agent and never went into the history
+        if (e instanceof ChatDropped) return { msg_id, say: NOT_SENT_STOPPED, patch: null };
+        throw e;
+      }
+    } finally {
+      log(
+        JSON.stringify({
+          ts: now().toISOString(),
+          level: "info",
+          msg: "assist timing",
+          screen,
+          path: timingPath,
+          ...timing,
+          ...(agentTiming ?? {}),
+          total_ms: Math.max(0, Math.round(performance.now() - turnStart)),
+        }),
+      );
     }
     // This message's turn (the earlier ones of the chat are answered).
     async function runNow(): Promise<AssistAnswer> {
       epoch0 = stopEpoch.get(sid) ?? 0;
-      const savedOwner = await serial(async () => {
-        const data = await load();
-        const list = data[sid] ?? [];
-        list.push({ msg_id: `${msg_id}o`, role: "owner", text, at: now().toISOString() });
-        data[sid] = list.slice(-KEEP);
-        await save(data);
-        return true;
-      }).catch((e) => {
+      const savedOwner = await timed("load_save_ms", () =>
+        serial(async () => {
+          const data = await load();
+          const list = data[sid] ?? [];
+          list.push({ msg_id: `${msg_id}o`, role: "owner", text, at: now().toISOString() });
+          data[sid] = list.slice(-KEEP);
+          await save(data);
+          return true;
+        }),
+      ).catch((e) => {
         if (e instanceof SaveFailed) return false;
         throw e;
       });
@@ -993,7 +1083,11 @@ export function createAssist(deps: AssistDeps): Assist {
       if (!savedOwner) return { msg_id, say: SAVE_FAILED_LINE, patch: null };
       inflight.set(sid, (inflight.get(sid) ?? 0) + 1);
       try {
-        return input.to || inCode ? await answerTo() : await answer();
+        if (input.to || inCode) {
+          timingPath = "answer_to";
+          return await answerTo();
+        }
+        return await answer();
       } catch (e) {
         // /stop was typed while this turn ran: the command already said "Stopped."; nothing more is added to the chat
         if (stopped() && (e as { code?: string }).code === "E_CANCELLED") return { msg_id, say: "Stopped.", patch: null };
@@ -1306,40 +1400,44 @@ export function createAssist(deps: AssistDeps): Assist {
     }
     async function answer(): Promise<AssistAnswer> {
     const ended = await endMissionOnStop();
-    if (ended) return serial(async () => {
-      const data = await load();
-      const list = data[sid] ?? [];
-      list.push({ msg_id, role: "agent", text: ended, patch: null, at: now().toISOString() });
-      data[sid] = list.slice(-KEEP);
-      await saveKeep(data);
-      return { msg_id, say: ended, patch: null };
-    });
-    const snapshot = screen === "operate" && input.mission_id && deps.context ? await deps.context(input.mission_id) : undefined;
-    const earlier = deps.sessionFallback ? ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
+    if (ended) return timed("load_save_ms", () =>
+      serial(async () => {
+        const data = await load();
+        const list = data[sid] ?? [];
+        list.push({ msg_id, role: "agent", text: ended, patch: null, at: now().toISOString() });
+        data[sid] = list.slice(-KEEP);
+        await saveKeep(data);
+        return { msg_id, say: ended, patch: null };
+      }),
+    );
+    const snapshot = screen === "operate" && input.mission_id && deps.context ? await timed("context_ms", () => deps.context!(input.mission_id!)) : undefined;
+    const earlier = deps.sessionFallback ? ((await timed("load_save_ms", () => load()))[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
     // The page the owner is looking at, read fresh for every operate turn: "what is on the screen" is answered from it
     // (not from the chat memory) and a click has its refs at once. A pane that does not answer leaves the prompt without it.
     const main = screen === "operate" ? normalizeCanvasContext(input.context).main_canvas : null;
     // v1.1.1 D14 (R194, bug 10 Dec: the helper read the Overlord's own God's Eye View tab instead of effibit01's attached tab): in a
     // mission's chat the helper reads only the tab of the machine the mission's current run works on, and acts on no other machine's pane
     const mid = missionChat();
-    const machine = mid && deps.missionMachine ? ((await Promise.resolve(deps.missionMachine(mid)).catch(() => null)) ?? null) : null;
-    const own = machine ? String((await Promise.resolve(deps.mainNode?.()).catch(() => undefined)) ?? "").trim() : "";
+    const machine = mid && deps.missionMachine ? await timed("mission_machine_ms", async () => (await Promise.resolve(deps.missionMachine!(mid)).catch(() => null)) ?? null) : null;
+    const own = machine ? await timed("main_node_ms", async () => String((await Promise.resolve(deps.mainNode?.()).catch(() => undefined)) ?? "").trim()) : "";
     const onMachine = (node: string | undefined): boolean => !machine || sameNode(node, machine.node, own);
     const readPane = async (node: string, pane_id: string): Promise<string | undefined> => {
-      try {
-        return await Promise.race([
-          paneAct({ node, pane_id, kind: "snapshot" }),
-          new Promise<string>((_, no) => setTimeout(() => no(new Error("pane read timed out")), PAGE_READ_MS).unref?.()),
-        ]);
-      } catch {
-        return undefined;
-      }
+      return timed("read_pane_ms", async () => {
+        try {
+          return await Promise.race([
+            paneAct({ node, pane_id, kind: "snapshot" }),
+            new Promise<string>((_, no) => setTimeout(() => no(new Error("pane read timed out")), PAGE_READ_MS).unref?.()),
+          ]);
+        } catch {
+          return undefined;
+        }
+      });
     };
     let pageText: string | undefined;
     if (main && main.node_id && deps.paneAct && onMachine(main.node_id)) pageText = await readPane(main.node_id, main.pane_id);
     // The owner's attached browser tabs (extension): both screens list them; the browser screen also reads the newest one.
     let tabs: BrowserTab[] = [];
-    if ((screen === "operate" || screen === "browser") && deps.browserTabs) tabs = await Promise.resolve(deps.browserTabs()).catch(() => []);
+    if ((screen === "operate" || screen === "browser") && deps.browserTabs) tabs = await timed("browser_tabs_ms", () => Promise.resolve(deps.browserTabs!()).catch(() => []));
     if (machine) tabs = tabs.filter((t) => onMachine(t.node));
     const canvasShown = machine ? input.canvas?.filter((c) => onMachine(c.node)) : input.canvas;
     let readOn: { node: string; pane_id: string } | undefined = pageText !== undefined && main ? { node: main.node_id, pane_id: main.pane_id } : undefined;
@@ -1365,7 +1463,7 @@ export function createAssist(deps: AssistDeps): Assist {
         ? `This is the chat of a mission whose run works on ${machine.name} (node ${machine.node}). You cannot see ${machine.name}'s tab right now: never say what an app shows or which step is done on screen, and act on no pane. Say: "${cannotSee}"`
         : `This is the chat of a mission whose run works on ${machine.name} (node ${machine.node}). The page read above is ${machine.name}'s tab (pane ${readOn?.pane_id ?? ""}). Read and act only on ${machine.name}'s panes (node ${machine.node}); never on another machine's.`;
     // D12 #8: a session that has grown past rollAt continues in a fresh runtime session; the chat log the owner sees stays under `sid`.
-    const usage = await loadUsage();
+    const usage = await timed("load_usage_ms", () => loadUsage());
     const u = usage[sid] ?? { size: 0, run: 0 };
     let rolled = false;
     if (u.size >= (deps.rollAt ?? ROLL_AT)) {
@@ -1373,15 +1471,15 @@ export function createAssist(deps: AssistDeps): Assist {
       u.size = 0;
       rolled = true;
     }
-    const carried = rolled || u.run > 0 ? ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
+    const carried = rolled || u.run > 0 ? ((await timed("load_save_ms", () => load()))[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
     const memory = deps.sessionFallback ? earlier : rolled ? carried : undefined;
     // The selected mission's objective and steps reach the helper (the operate snapshot used to be empty), and the machines
     // whose agent it may hand a step to (D38).
-    const brief = (screen === "operate" || screen === "browser") && input.mission_id && deps.missionBrief ? String(await Promise.resolve(deps.missionBrief(input.mission_id)).catch(() => "")) : "";
-    const fleet = workOpen && (screen === "operate" || screen === "browser") && deps.machines ? await Promise.resolve(deps.machines()).catch(() => []) : [];
-    const machinesBlock = (screen === "operate" || screen === "browser") && input.mission_id ? await machinesBlockFor(input.mission_id) : "";
+    const brief = (screen === "operate" || screen === "browser") && input.mission_id && deps.missionBrief ? await timed("mission_brief_ms", async () => String(await Promise.resolve(deps.missionBrief!(input.mission_id!)).catch(() => ""))) : "";
+    const fleet = workOpen && (screen === "operate" || screen === "browser") && deps.machines ? await timed("machines_ms", () => Promise.resolve(deps.machines!()).catch(() => [])) : [];
+    const machinesBlock = (screen === "operate" || screen === "browser") && input.mission_id ? await timed("machines_block_ms", () => machinesBlockFor(input.mission_id!)) : "";
     const statusFn = deps.browserStatus ?? getRegisteredBrowserStatus;
-    const bStatus = await Promise.resolve(statusFn()).catch(() => null);
+    const bStatus = await timed("browser_status_ms", () => Promise.resolve(statusFn()).catch(() => null));
     const extUpdateNotice = extUpdateMessage(bStatus, true) ?? "";
     const extras: PromptExtras = {
       ...(machinesBlock ? { machinesBlock } : {}),
@@ -1399,7 +1497,9 @@ export function createAssist(deps: AssistDeps): Assist {
     const opts = { session_id: u.run > 0 ? `${sid}~r${u.run}` : sid, profile: "overlord-assist" };
     const run = async (p: string): Promise<string> => {
       if (stopped()) throw new AssistError("E_CANCELLED", "stopped");
-      const out = await deps.runTurn!(p, opts);
+      const out = await timed("run_turn_ms", () => deps.runTurn!(p, opts));
+      const tt = takeTurnTiming(opts.session_id);
+      if (tt) agentTiming = tt;
       if (stopped()) throw new AssistError("E_CANCELLED", "stopped");
       u.size += Math.ceil((p.length + out.length) / 4);
       return out;
@@ -1502,15 +1602,17 @@ export function createAssist(deps: AssistDeps): Assist {
     // D14 (R194): in a mission's chat the reply is named by the mission, never by the Overlord's own name
     const agentName = (await missionLabel()) || (deps.agentName ? deps.agentName() : deps.stateDir ? readAgentName(deps.stateDir) : DEFAULT_AGENT_NAME);
     if (agentName) parsed = { ...parsed, say: applyNamePrefix(parsed.say, agentName, input.by) };
-    return serial(async () => {
-      const data = await load();
-      const list = data[sid] ?? [];
-      const at = now().toISOString();
-      list.push({ msg_id, role: "agent", text: parsed!.say, patch: parsed!.patch, at });
-      data[sid] = list.slice(-KEEP);
-      await saveKeep(data);
-      return { msg_id, say: parsed!.say, patch: parsed!.patch, ...(acted ? { acted } : {}) };
-    });
+    return timed("load_save_ms", () =>
+      serial(async () => {
+        const data = await load();
+        const list = data[sid] ?? [];
+        const at = now().toISOString();
+        list.push({ msg_id, role: "agent", text: parsed!.say, patch: parsed!.patch, at });
+        data[sid] = list.slice(-KEEP);
+        await saveKeep(data);
+        return { msg_id, say: parsed!.say, patch: parsed!.patch, ...(acted ? { acted } : {}) };
+      }),
+    );
     }
   }
 

@@ -236,6 +236,7 @@ interface TurnTiming {
   startedAt: number;
   /** Set when the first model call is about to start. */
   preEndedAt?: number;
+  recallMs?: number;
   modelStartedAt?: number;
   modelMs: number[];
   toolsMs: number;
@@ -1878,6 +1879,7 @@ export class AgentRuntime {
         const prevUserText = session.lastUserText;
         if (!isTrivialPrompt(params.text)) {
           session.lastUserText = params.text;
+          const recallStart = performance.now();
           try {
             const plan = planRecall(params.text, prevUserText !== undefined ? { prevUserText } : {});
             const r = await busCall<{ hits?: RecallHitWire[] }>(
@@ -1908,6 +1910,8 @@ export class AgentRuntime {
               const guardLedgerId = await this.appendLedger("guard_notice", guardPayload, turn.sessionId, turn.turnId);
               this.emitBusEvent(turn.sessionId, turn.turnId, "guard_notice", guardPayload, guardLedgerId);
             }
+          } finally {
+            timing.recallMs = Math.max(0, Math.round(performance.now() - recallStart));
           }
         }
 
@@ -2280,9 +2284,26 @@ export class AgentRuntime {
     session.agent.state.messages = [sysMsg, ...session.ctxState.items.map((i) => i.message)];
   }
 
+  private buildTurnTiming(t: TurnTiming, now = performance.now()): {
+    pre_ms: number;
+    recall_ms: number;
+    model_ms: number[];
+    tools_ms: number;
+    ledger_ms: number;
+    total_ms: number;
+  } {
+    return {
+      pre_ms: Math.max(0, Math.round((t.preEndedAt ?? now) - t.startedAt)),
+      recall_ms: Math.max(0, Math.round(t.recallMs ?? 0)),
+      model_ms: t.modelMs,
+      tools_ms: Math.max(0, Math.round(t.toolsMs)),
+      ledger_ms: Math.max(0, Math.round(t.ledgerMs)),
+      total_ms: Math.max(0, Math.round(now - t.startedAt)),
+    };
+  }
+
   /** R82-C1: one aux line per turn: where the time went (ms). pre = before the first model call. */
   private logTurnTiming(turn: ActiveTurnState, t: TurnTiming): void {
-    const now = performance.now();
     console.error(
       JSON.stringify({
         level: "info",
@@ -2290,11 +2311,7 @@ export class AgentRuntime {
         agent: this.agentId,
         session: turn.sessionId,
         turn: turn.turnId,
-        pre_ms: Math.round((t.preEndedAt ?? now) - t.startedAt),
-        model_ms: t.modelMs,
-        tools_ms: Math.round(t.toolsMs),
-        ledger_ms: Math.round(t.ledgerMs),
-        total_ms: Math.round(now - t.startedAt),
+        ...this.buildTurnTiming(t),
       }),
     );
   }
@@ -2669,9 +2686,12 @@ export class AgentRuntime {
       }
     }
 
+    const timingState = this.turnTimings.get(turn.turnId);
+    const timing = timingState ? this.buildTurnTiming(timingState) : undefined;
     this.emitBusEvent(turn.sessionId, turn.turnId, "turn_end", {
       stop_reason: stopReason,
       usage: turn.turnUsage,
+      ...(timing ? { timing } : {}),
     });
     // C4: the outcome record, after turn_end and never awaited by the reply.
     this.recordOutcome(turn, stopReason);
@@ -2680,11 +2700,13 @@ export class AgentRuntime {
     // C18: in a real agent process the review is the background agent's `review` job (from this turn's turn_outcome).
     if (this.inAgentLearning) this.startReview(session, turn, stopReason);
 
-    return {
+    const result: TurnRunResult & { timing?: ReturnType<AgentRuntime["buildTurnTiming"]> } = {
       stop_reason: stopReason,
       usage: turn.turnUsage,
       ...(turn.unattended ? { text: cleanReply(turn.lastAssistantText ?? "") } : {}), // D44: no leaked tool-call markup in the answer
+      ...(timing ? { timing } : {}),
     };
+    return result;
   }
 
   private async emitSyntheticAssistantMessage(
