@@ -203,9 +203,12 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const mission = screen === "browser" && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       const missionId = typeof b.mission_id === "string" ? b.mission_id : mission?.id;
       if (deps.assist.newChatInfo) {
-        send(res, 200, await deps.assist.newChatInfo(screen, missionId));
+        const info = await deps.assist.newChatInfo(screen, missionId);
+        void Promise.resolve(deps.assist.warm?.(screen, missionId, info.session_id)).catch(() => undefined);
+        send(res, 200, info);
       } else {
         const session_id = await deps.assist.newChat(screen, missionId);
+        void Promise.resolve(deps.assist.warm?.(screen, missionId, session_id)).catch(() => undefined);
         send(res, 200, { session_id });
       }
     } catch (e) {
@@ -292,6 +295,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       // The side panel (screen browser) works in the selected mission's context and history.
       const mission = screen === "browser" && !asked ? deps.selectedMission?.() ?? null : null;
       const messages = await deps.assist.history(screen, asked ?? mission?.id, sid);
+      void Promise.resolve(deps.assist.warm?.(screen, asked ?? mission?.id, sid)).catch(() => undefined);
       // Approvals the agent waits on are chat messages too (Approve / Deny); oldest first among the history.
       // R194 (v1.1.1 D14): a mission's approvals only in that mission's chat; the Overlord chat shows none of any mission's
       // R198-A1: the destructive-words lines of this chat (its own only, R194) sit among the history by time

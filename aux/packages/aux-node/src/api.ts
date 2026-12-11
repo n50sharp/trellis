@@ -474,6 +474,28 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
       return { messages };
     });
 
+    // R200 F4 (docs/ux/v112/r200-chat-speed.md section 3, F4): warm an agent's session from the ledger without a turn.
+    peer.handle("session.warm", async (rawParams) => {
+      const p = asObj(rawParams);
+      const agent = requireString(p, "agent");
+      validateAgentName(agent);
+      const session_id = requireString(p, "session_id");
+
+      await agents.checkStopStatus(agent);
+      await agents.startAgent(agent);
+
+      const running = agents.getRunningEntry(agent);
+      if (!running) {
+        throw new CoreError({
+          code: "E_UNAVAILABLE",
+          message: `agent "${agent}" is not running`,
+          retryable: true,
+        });
+      }
+      const res = await running.peer.call<{ ok?: boolean }>("session.warm", { session_id });
+      return { ok: res?.ok !== false };
+    });
+
     peer.handle("model.list", () => {
       const models = loadModelsCatalog(configDir);
       return { models };

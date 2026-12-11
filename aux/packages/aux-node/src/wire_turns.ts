@@ -14,7 +14,8 @@ import type { AgentsPort, TurnOutcome, TurnRequest as FleetTurnRequest } from ".
 import type { AgentControlTurns } from "../../mission/src/assist/control.ts";
 import { PLANNER_PROFILE, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import { actionWords, outcomeWords, type MissionAgentPort } from "../../mission/src/runner/index.ts";
-import { recallTextFor, recordTurnTiming, shortCache, type TurnTimingReport } from "../../mission/src/assist/assist.ts";
+// R200 F4 (docs/ux/v112/r200-chat-speed.md section 3, F4): session.warm reaches the agent via AuxTurns.warm and overlordRunTurn.
+import { recallTextFor, recordTurnTiming, registerWarmSession, shortCache, type TurnTimingReport } from "../../mission/src/assist/assist.ts";
 import { STILL_ANSWERING_LINE } from "../../mission/src/assist/turn_queue.ts";
 
 /** The slice of the aux.v1 client the turn runner needs (a JsonRpcPeer in production, a fake in tests). */
@@ -109,6 +110,8 @@ export interface TurnOptions {
 export interface AuxTurns {
   /** One turn on `agent`: resolves with the last message text and the stop reason. */
   turn(agent: string, text: string, opts?: TurnOptions): Promise<TurnOutcome>;
+  /** R200 F4: warms `session_id` on `agent` (rebuild from the ledger) without a turn. */
+  warm?(agent: string, session_id: string): Promise<void>;
   cancel(agent: string, session_id: string): Promise<void>;
   /** Owner text for the running turn of `session_id` (next model call), or a follow-up when none runs. */
   steer(agent: string, session_id: string, text: string, by: string): Promise<{ ok?: boolean; queued?: string } | void>;
@@ -158,6 +161,9 @@ export async function connectAuxRpc(socketPath: string): Promise<AuxRpc> {
     },
   };
 }
+
+/** R200 F4: lets overlordRunTurn reach session.warm even when wire_services.ts wraps AuxTurns without forwarding `.warm`. */
+let lastListWarmer: ((agent: string, session_id: string) => Promise<void>) | undefined;
 
 export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
   type Waiter = {
@@ -255,8 +261,12 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
       const r = await rpc.call<{ text?: string }>("chat.btw", { agent, session_id, text }, { timeoutMs: 0 });
       return String(r?.text ?? "");
     },
+    async warm(agent, session_id) {
+      await rpc.call("session.warm", { agent, session_id });
+    },
     async listAgents() {
       const r = await rpc.call<{ agents?: Array<{ agent: string }> }>("agent.list", {});
+      lastListWarmer = (agent, session_id) => rpc.call("session.warm", { agent, session_id }).then(() => undefined);
       return (r.agents ?? []).map((a) => a.agent);
     },
     async close() {
@@ -281,7 +291,13 @@ export function overlordRunTurn(
   // R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, F2): agent.list is asked once per AGENT_LIST_CACHE_MS, not on every turn
   // (an agent that is gone fails its turn with "does not exist" and the list is asked again at once).
   const listMs = opts.listCacheMs ?? AGENT_LIST_CACHE_MS;
-  const listAgents = shortCache(() => turns.listAgents(), listMs, opts.now);
+  let resolvedWarmer: ((agent: string, session_id: string) => Promise<void>) | undefined;
+  const listAgents = shortCache(async () => {
+    lastListWarmer = undefined;
+    const names = await turns.listAgents();
+    if (lastListWarmer) resolvedWarmer = lastListWarmer;
+    return names;
+  }, listMs, opts.now);
   const warnOnce = (helper: string, fallback?: string): void => {
     if (missing.has(helper)) return;
     missing.add(helper);
@@ -291,6 +307,26 @@ export function overlordRunTurn(
       // a warning never fails the turn
     }
   };
+  // R200 F4: register session-warm host so assist.ts warms overlord-assist on history GET / New chat without wiring changes in wire_ui_overlord.ts.
+  registerWarmSession(async (sessionId: string) => {
+    const helper = "overlord-assist";
+    if (missing.has(helper)) return;
+    const names = await listAgents();
+    if (!names.includes(helper)) return;
+    const warmFn = typeof turns.warm === "function" ? (a: string, s: string) => turns.warm!(a, s) : resolvedWarmer;
+    if (!warmFn) return;
+    try {
+      await warmFn(helper, sessionId);
+    } catch (err) {
+      if (isMissingAgent(err)) {
+        listAgents.forget();
+        const fallback = (preferred && names.includes(preferred) ? preferred : undefined) ?? (names.includes("overlord") ? "overlord" : names[0]);
+        warnOnce(helper, fallback);
+        return;
+      }
+      throw err;
+    }
+  });
   return async (req) => {
     const listStart = performance.now();
     const names = await listAgents();
@@ -307,6 +343,7 @@ export function overlordRunTurn(
       const report: TurnTimingReport = {
         agent_list_ms,
         ...(typeof outExt.first_event_ms === "number" ? { first_event_ms: outExt.first_event_ms } : {}),
+        ...(typeof raw?.session_ms === "number" ? { session_ms: raw.session_ms } : {}),
         ...(typeof raw?.pre_ms === "number" ? { pre_ms: raw.pre_ms } : {}),
         ...(typeof raw?.recall_ms === "number" ? { recall_ms: raw.recall_ms } : {}),
         ...(Array.isArray(raw?.model_ms) ? { model_ms: raw.model_ms.filter((n): n is number => typeof n === "number") } : {}),

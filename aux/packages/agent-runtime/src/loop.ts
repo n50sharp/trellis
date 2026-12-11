@@ -3,6 +3,7 @@
 // Spec: docs/spec/03-architecture.md section 5.2 A3, docs/spec/05-design.md sections 2.2, 5.1, 6.1,
 // schema/v1/aux-api.json, schema/v1/events.json, stories E04-S03, E04-S04, E06-S05, E06-S06, E20-S01, E20-S03, E20-S04.
 // R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, F2): the learned-skills note waits at most OWNER_SKILLS_NOTE_MS.
+// R200 F4 (docs/ux/v112/r200-chat-speed.md section 3, F4): session.warm runs getOrCreateSession without a turn.
 // T045 (spec 005 plan decisions 8, 9): escalation tools with runtime-built provenance (escalate.ts, untrusted.ts),
 // and checkpoints before the first write of each turn (checkpoint-wiring.ts), stories E05-S06, E10-S06, E04-S05.
 // T046 (spec 005 plan decisions 5, 6, 7; stories E20-S02, E20-S05 agent side, E06-S05; scenarios 4, 6, 7): fallback
@@ -240,6 +241,8 @@ const VISION_STOP_TEXT = "No model on this machine can read images, so I stopped
 /** R82-C1: where the time of one turn goes; one aux log line per turn (pre, each model call, tools, ledger). */
 interface TurnTiming {
   startedAt: number;
+  /** R200 F4: ms spent in getOrCreateSession (0 when warmed beforehand). */
+  sessionMs?: number;
   /** Set when the first model call is about to start. */
   preEndedAt?: number;
   recallMs?: number;
@@ -460,6 +463,9 @@ export class AgentRuntime {
   private readonly pendingOutcomes = new Set<Promise<void>>();
   private defaultModel: CatalogModel;
   private readonly sessions = new Map<string, SessionEntry>();
+  /** R200 F4: deduplicates concurrent session builds (e.g. session.warm followed closely by turn.run). */
+  private readonly pendingSessions = new Map<string, Promise<SessionEntry>>();
+  private closed = false;
   private readonly provenanceTables = new Map<string, ProvenanceTable>();
   private readonly checkpointers = new Map<string, BeforeWriteHook>();
   private readonly checkpointHook?: (sessionId: string) => BeforeWriteHook;
@@ -813,6 +819,8 @@ export class AgentRuntime {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
+    this.pendingSessions.clear();
     if (this.pendingOutcomes.size > 0) {
       // C4: let the outcome records in flight land, but never hold a shutdown for long on a stuck core
       let timer: NodeJS.Timeout | undefined;
@@ -845,6 +853,8 @@ export class AgentRuntime {
     switch (method) {
       case "turn.run":
         return this.runTurn(params as unknown as TurnRunParams);
+      case "session.warm":
+        return this.warmSession(params as { session_id?: string });
       case "turn.cancel":
         return this.cancelTurn(params as unknown as TurnCancelParams);
       case "turn.steer":
@@ -964,9 +974,31 @@ export class AgentRuntime {
     return capsules;
   }
 
+  /** R200 F4: rebuilds and caches the session from the ledger without running a turn. */
+  async warmSession(params: { session_id?: string }): Promise<{ ok: boolean }> {
+    if (!params?.session_id || typeof params.session_id !== "string") {
+      throw new CoreError({ code: "E_BAD_REQUEST", message: "session.warm requires session_id" });
+    }
+    await this.getOrCreateSession(params.session_id);
+    return { ok: true };
+  }
+
   private async getOrCreateSession(sessionId: string, mission?: MissionTurnContext): Promise<SessionEntry> {
     const existing = this.sessions.get(sessionId);
     if (existing) return existing;
+    const inflight = this.pendingSessions.get(sessionId);
+    if (inflight) return inflight;
+
+    const p = this.createSession(sessionId, mission);
+    this.pendingSessions.set(sessionId, p);
+    try {
+      return await p;
+    } finally {
+      if (this.pendingSessions.get(sessionId) === p) this.pendingSessions.delete(sessionId);
+    }
+  }
+
+  private async createSession(sessionId: string, mission?: MissionTurnContext): Promise<SessionEntry> {
 
     const notesSnap = await this.notes.snapshot(sessionId);
     const skillIdx = skillIndex(await this.skills.list());
@@ -1242,7 +1274,7 @@ export class AgentRuntime {
     this.carriedFollowUps.delete(sessionId);
 
     agent.subscribe((ev) => this.onAgentEvent(entry, ev));
-    this.sessions.set(sessionId, entry);
+    if (!this.closed) this.sessions.set(sessionId, entry);
     return entry;
   }
 
@@ -1693,7 +1725,9 @@ export class AgentRuntime {
       throw new CoreError({ code: "E_BAD_REQUEST", message: "turn.run requires session_id, turn_id, and text" });
     }
 
+    const sessionStart = performance.now();
     const session = await this.getOrCreateSession(params.session_id, params.mission);
+    const sessionMs = performance.now() - sessionStart;
     session.toolCtxState.mission = params.mission;
     if (session.activeTurn) {
       throw new CoreError({ code: "E_CONFLICT", message: `turn already running for session ${params.session_id}` });
@@ -1754,7 +1788,7 @@ export class AgentRuntime {
     }
 
     session.activeTurn = turn;
-    const timing: TurnTiming = { startedAt: performance.now(), modelMs: [], toolsMs: 0, ledgerMs: 0 };
+    const timing: TurnTiming = { startedAt: sessionStart, sessionMs, modelMs: [], toolsMs: 0, ledgerMs: 0 };
     this.turnTimings.set(turn.turnId, timing);
     this.turnUsageCalls.set(turn.turnId, []);
     // R82-C1: the owner wrote, so the idle capsule is not wanted any more: no timer, and a summary still running is dropped.
@@ -2314,6 +2348,7 @@ export class AgentRuntime {
   }
 
   private buildTurnTiming(t: TurnTiming, now = performance.now()): {
+    session_ms: number;
     pre_ms: number;
     recall_ms: number;
     model_ms: number[];
@@ -2322,6 +2357,7 @@ export class AgentRuntime {
     total_ms: number;
   } {
     return {
+      session_ms: Math.max(0, Math.round(t.sessionMs ?? 0)),
       pre_ms: Math.max(0, Math.round((t.preEndedAt ?? now) - t.startedAt)),
       recall_ms: Math.max(0, Math.round(t.recallMs ?? 0)),
       model_ms: t.modelMs,

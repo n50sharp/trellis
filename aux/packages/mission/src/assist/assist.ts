@@ -2,6 +2,7 @@
 // click (spec 015 design decision 4 and scenario 2; tasks.md 'HTTP shapes' and 'Assist patches' = T197).
 // The service never writes a mission, a team or a setting: it validates the patch and returns it.
 // R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, card F2): answer() runs its lookups side by side, each within LOOKUP_MS.
+// R200 F4 (docs/ux/v112/r200-chat-speed.md section 3, card F4): history() and newChatInfo() warm the agent session in the background at most once per session.
 import { DEFAULT_AGENT_NAME, applyNamePrefix, readAgentName } from "../../../agent-runtime/src/default_rules.ts";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
@@ -139,6 +140,9 @@ export interface AssistControl {
   btw?(session_id: string, question: string): Promise<string>;
 }
 
+/** R200 F4: warms the agent runtime session for `sessionId` before the first message. */
+export type WarmSessionFn = (sessionId: string) => Promise<void> | void;
+
 export interface AssistDeps {
   runTurn?: AssistRunTurn;
   /** R123: /stop, /steer and /btw reach the live agent through this; without it /steer waits for the next turn and /btw runs as a turn of its own session. */
@@ -233,6 +237,8 @@ export interface AssistDeps {
   openMissions?: () => Promise<Array<{ mission_id: string; name: string; state?: string; waiting?: boolean }>> | Array<{ mission_id: string; name: string; state?: string; waiting?: boolean }>;
   /** R193: whether `node` is this node's own machine (its agent is the Overlord entry, never an "other machine"). Default: mainNode. */
   isOwnMachine?: (node: string) => Promise<boolean> | boolean;
+  /** R200 F4: warm the runtime session in the background on history GET and New chat (default: host registered by overlordRunTurn). */
+  warmSession?: WarmSessionFn;
 }
 
 /** R50: what an agent asks for with take_work (the mission_take_work tool). */
@@ -368,6 +374,8 @@ export interface Assist {
   command?(input: { screen: AssistScreen; command: Exclude<ChatCommandName, "new">; text: string; mission_id?: string; session_id?: string; by?: string }): Promise<ChatCommandResult & { msg_id: string }>;
   newChat(screen: AssistScreen, missionId?: string): Promise<string>;
   newChatInfo?(screen: AssistScreen, missionId?: string): Promise<NewChatResult>;
+  /** R200 F4: optional hook for custom Assist implementations to warm a session on GET / New chat. */
+  warm?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<void> | void;
   currentSessionId(screen: AssistScreen, missionId?: string): Promise<string>;
 }
 
@@ -841,6 +849,7 @@ export async function postMissionChatLine(stateDir: string, missionId: string, t
 export interface TurnTimingReport {
   agent_list_ms?: number;
   first_event_ms?: number;
+  session_ms?: number;
   pre_ms?: number;
   recall_ms?: number;
   model_ms?: number[];
@@ -887,6 +896,13 @@ export function recallTextFor(sessionId: string): string | undefined {
   return recallTexts.get(sessionId)?.words;
 }
 
+let registeredWarmSession: WarmSessionFn | null = null;
+
+/** R200 F4 (pattern from browserext/service.ts registerBrowserStatusSupplier): registers the node's session-warm host without changing wire_ui_overlord.ts. */
+export function registerWarmSession(fn: WarmSessionFn | null): void {
+  registeredWarmSession = fn;
+}
+
 export function createAssist(deps: AssistDeps): Assist {
   const store = deps.store ?? (deps.stateDir ? fileStore(deps.stateDir) : null);
   const now = deps.now ?? (() => new Date());
@@ -914,6 +930,26 @@ export function createAssist(deps: AssistDeps): Assist {
   // R162: a failed save (Windows EPERM while something else holds assist.json) is logged and tried once more; the owner never
   // sees the raw error as the agent's answer. After the second failure SaveFailed is thrown: ask() turns it into one plain line.
   const log = deps.log ?? ((line: string) => console.error(line));
+  // R200 F4: each runtime session is warmed at most once, in the background; failures are logged only.
+  const warmedSessions = new Set<string>();
+  const markWarmed = (rtSessionId: string): void => {
+    if (!rtSessionId) return;
+    if (warmedSessions.size >= 512) {
+      const oldest = warmedSessions.values().next().value;
+      if (oldest !== undefined) warmedSessions.delete(oldest);
+    }
+    warmedSessions.add(rtSessionId);
+  };
+  const triggerWarm = (rtSessionId: string): void => {
+    const fn = deps.warmSession ?? registeredWarmSession;
+    if (!fn || !rtSessionId || warmedSessions.has(rtSessionId)) return;
+    markWarmed(rtSessionId);
+    void Promise.resolve()
+      .then(() => fn(rtSessionId))
+      .catch((err) => {
+        log(`[assist] session warm failed for ${rtSessionId}: ${(err as Error)?.message ?? err}`);
+      });
+  };
   const save = async (d: Record<string, AssistMessage[]>) => {
     if (!store) {
       mem = d;
@@ -1007,6 +1043,7 @@ export function createAssist(deps: AssistDeps): Assist {
       const data = await load();
       data[next] = [message];
       await saveKeep(data);
+      triggerWarm(next);
       return { session_id: next, agent, machine, model, message };
     });
   const newChat = async (screen: AssistScreen, missionId?: string): Promise<string> => (await newChatInfo(screen, missionId)).session_id;
@@ -1590,6 +1627,7 @@ export function createAssist(deps: AssistDeps): Assist {
         modelCalled = true;
         timing.pre_model_ms = Math.max(0, Math.round(performance.now() - turnStart));
       }
+      markWarmed(opts.session_id);
       const out = await timed("run_turn_ms", () => withRecallText(opts.session_id, text, () => deps.runTurn!(p, { ...opts, recall_text: text })));
       const tt = takeTurnTiming(opts.session_id);
       if (tt) agentTiming = tt;
@@ -1789,6 +1827,9 @@ export function createAssist(deps: AssistDeps): Assist {
 
   async function history(screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<AssistMessage[]> {
     const sid = await currentSessionId(screen, missionId, explicitSessionId);
+    if (explicitSessionId?.trim() || ["mission", "team", "operate", "browser"].includes(screen)) {
+      triggerWarm(await runtimeSession(sid));
+    }
     return (await load())[sid] ?? [];
   }
 

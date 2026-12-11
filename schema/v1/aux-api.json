@@ -126,6 +126,17 @@
         "messages": "[{event_id, kind, ts, content[], model?}]"
       }
     },
+    "session.warm": {
+      "by": "cli",
+      "params": {
+        "agent": "string",
+        "session_id": "string"
+      },
+      "result": {
+        "ok": "bool"
+      },
+      "notes": "R200 F4: starts the agent if stopped and warms the session from the ledger (getOrCreateSession) without a turn"
+    },
     "model.list": {
       "by": "cli",
       "params": {},
@@ -1151,6 +1162,16 @@
       "result": {
         "ok": "bool"
       }
+    },
+    "session.warm": {
+      "from": "aux",
+      "params": {
+        "session_id": "string"
+      },
+      "result": {
+        "ok": "bool"
+      },
+      "notes": "R200 F4: warms the session (getOrCreateSession, rebuild from ledger) without a turn"
     },
     "model.set": {
       "from": "aux",

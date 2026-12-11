@@ -399,3 +399,202 @@ test("R200 F3 timing C: through the real chat.send, 'OK' reaches turn.run as rec
   assert.equal(recalls, 0, "memory.recall is never called for 'OK'");
   assert.equal(timing.recall_ms, 0, `recall_ms ${timing.recall_ms}, expected 0`);
 });
+
+// R200 F4 (docs/ux/v112/r200-chat-speed.md section 3, card F4): wire_turns session.warm + end-to-end timing proof.
+test("R200 F4: createAuxTurns.warm calls session.warm and overlordRunTurn wires warm even behind a lazy wrapper", async (t) => {
+  const registerWarmSession = (assistMod as unknown as { registerWarmSession?: (fn: unknown) => void }).registerWarmSession;
+  t.after(() => registerWarmSession?.(null));
+
+  const calls: Array<{ method: string; params: unknown }> = [];
+  const rpc: AuxRpc = {
+    async call<T = unknown>(method: string, params?: unknown): Promise<T> {
+      calls.push({ method, params });
+      if (method === "agent.list") return { agents: [{ agent: "overlord-assist" }] } as T;
+      return { ok: true } as T;
+    },
+    onNotification() {},
+  };
+
+  const turns = await createAuxTurns(rpc);
+  assert.equal(typeof (turns as { warm?: unknown }).warm, "function", "createAuxTurns exposes warm()");
+  await (turns as { warm: (a: string, s: string) => Promise<void> }).warm("overlord-assist", "s-direct");
+  assert.deepEqual(calls.find((c) => c.method === "session.warm"), {
+    method: "session.warm",
+    params: { agent: "overlord-assist", session_id: "s-direct" },
+  });
+
+  // Simulate wire_services.ts's lazy wrapper (only turn + listAgents, no .warm property).
+  calls.length = 0;
+  const lazy = {
+    turn: turns.turn,
+    listAgents: turns.listAgents,
+  };
+  overlordRunTurn(lazy as never);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wire-turns-warm-lazy-r200-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const assist = assistMod.createAssist({ stateDir: dir, agentName: () => "", runTurn: async () => '{"say":"OK","patch":null}' });
+  await assist.history("operate", "m-lazy");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(
+    calls.filter((c) => c.method === "session.warm"),
+    [{ method: "session.warm", params: { agent: "overlord-assist", session_id: "assist-operate-m-lazy" } }],
+  );
+});
+
+test("R200 F4 timing proof: after GET of chat history the first message skips rebuild (~0 ms session_ms), and a warm failure does not break chat", async (t) => {
+  const registerWarmSession = (assistMod as unknown as { registerWarmSession?: (fn: unknown) => void }).registerWarmSession;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wire-turns-e2e-warm-r200-"));
+  const configDir = path.join(dir, "config");
+  fs.mkdirSync(path.join(configDir, "agents"), { recursive: true });
+  fs.writeFileSync(
+    path.join(configDir, "models.toml"),
+    [
+      "[model.claude-e2e-r200]",
+      'provider = "anthropic"',
+      'api = "anthropic-messages"',
+      'egress_profile = "anthropic"',
+      "context_window = 200000",
+      "max_output = 4096",
+      "cost_input = 3.0",
+      "cost_output = 15.0",
+      "cost_cache_read = 0.3",
+      "cost_cache_write = 3.75",
+      'capabilities = ["text", "tools"]',
+      "",
+    ].join("\n"),
+  );
+  fs.writeFileSync(
+    path.join(configDir, "agents", "overlord-assist.toml"),
+    ['persona = "You are a concise assistant."', 'role = "worker"', 'model = "claude-e2e-r200"', 'toolsets = ["files"]', "", "[caps]", "turns = 10", "tool_calls = 20", "input_tokens = 1000000", "wall_s = 60", ""].join("\n"),
+  );
+
+  const fake = await startFakeCoreAndUpstream();
+  const cleanups: Array<() => unknown> = [];
+  t.after(async () => {
+    registerWarmSession?.(null);
+    for (const c of cleanups.reverse()) await c();
+    await fake.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  let agentReady!: () => void;
+  let agentFailed!: (err: unknown) => void;
+  const ready = new Promise<void>((resolve, reject) => {
+    agentReady = resolve;
+    agentFailed = reject;
+  });
+
+  let sessionLedgerReads = 0;
+  let warmFailuresRemaining = 0;
+  const startAgentProcess = async (launch_id: string): Promise<void> => {
+    const core = new CoreClient({ endpoint: fake.coreEndpoint });
+    cleanups.push(() => core.close());
+    await core.hello();
+    const origLedgerRead = core.ledgerRead.bind(core);
+    core.ledgerRead = (async (p) => {
+      if (p?.filter?.session_id) {
+        sessionLedgerReads += 1;
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      return origLedgerRead(p);
+    }) as typeof core.ledgerRead;
+
+    const bus = await connectBus(fake.coreEndpoint);
+    cleanups.push(() => bus.close());
+    const hello = await bus.request<{ profile: AgentProfile; catalog: CatalogModel[] }>("bus.hello", { agent: "overlord-assist", launch_id, version: "0.0.0" });
+    const profile: AgentProfile = { ...hello.profile, learning: { review: false, curator: false } };
+    const runtime = new AgentRuntime({ agentId: "overlord-assist", workspace: path.join(dir, "ws"), home: fs.mkdtempSync(path.join(dir, "home-")), coreEndpoint: fake.coreEndpoint, core, bus, profile, catalog: hello.catalog, retryBackoffsMs: [10, 20] });
+    cleanups.push(() => runtime.close());
+  };
+
+  fake.setRpcHandler((method) => {
+    if (method === "stop.status") return { local: false, fleet: false, kill_inflight: false };
+    if (method === "health.ping" || method === "proc.signal") return { ok: true };
+    if (method === "proc.list") return { launches: [] };
+    if (method === "proc.launch") {
+      startAgentProcess("L-r200-warm").then(agentReady, agentFailed);
+      return { launch_id: "L-r200-warm" };
+    }
+    return RPC_UNHANDLED;
+  });
+
+  const auxCore = new CoreClient({ endpoint: fake.coreEndpoint });
+  cleanups.push(() => auxCore.close());
+  const sock = testEndpoint("trellis-aux-warm-e2e-r200");
+  cleanups.push(sock.cleanup);
+  const server = await startAuxApiServer({ socketPath: sock.endpoint, configDir, stateDir: path.join(dir, "state"), core: auxCore, log: () => undefined });
+  cleanups.push(() => server.close());
+  const rpc = await connectAuxRpc(sock.endpoint);
+  cleanups.push(() => rpc.close?.());
+  const origCall = rpc.call.bind(rpc);
+  rpc.call = (async <T = unknown>(method: string, params?: unknown, opts?: { timeoutMs?: number }): Promise<T> => {
+    if (method === "session.warm" && warmFailuresRemaining > 0) {
+      warmFailuresRemaining -= 1;
+      throw new Error("simulated warm failure");
+    }
+    return origCall<T>(method, params, opts);
+  }) as typeof rpc.call;
+
+  await rpc.call("agent.start", { agent: "overlord-assist" });
+  await ready;
+
+  const runTurn = overlordRunTurn(await createAuxTurns(rpc), "overlord");
+  const logs: string[] = [];
+  const assist = assistMod.createAssist({
+    stateDir: path.join(dir, "assist"),
+    agentName: () => "",
+    runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text,
+    log: (line: string) => logs.push(line),
+  });
+  const { handleAssist } = await import("../../mission/src/assist/api.ts");
+  const http = await import("node:http");
+  const srv = http.createServer((req, res) => void handleAssist(req, res, { assist, owner: () => "human:ana" }).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  cleanups.push(() => new Promise<void>((r) => srv.close(() => r())));
+  const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  const H = { "content-type": "application/json", "trellis-login": "ana" };
+
+  // Warm cache for agent.list first so both before/after compare only the session rebuild gain.
+  fake.enqueueStep({ type: "anthropic_text", chunks: ['{"say":"Warm","patch":null}'], usage: { input_tokens: 100, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, delayMs: 0 });
+  await fetch(`${base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "team", session_id: "s-prime", text: "OK" }) });
+
+  // BEFORE (no GET before first message): pays the 400 ms ledger rebuild during POST.
+  fake.enqueueStep({ type: "anthropic_text", chunks: ['{"say":"Cold","patch":null}'], usage: { input_tokens: 100, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, delayMs: 0 });
+  const coldRes = await fetch(`${base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", mission_id: "m-cold", text: "OK" }) });
+  assert.equal(coldRes.status, 200);
+  const coldLine = logs.filter((l) => l.includes('"msg":"assist timing"')).at(-1)!;
+  console.log(`R200 F4 timing BEFORE (no GET): ${coldLine}`);
+  const coldTiming = JSON.parse(coldLine) as { session_ms?: number; first_event_ms?: number; run_turn_ms?: number; total_ms?: number };
+  assert.ok((coldTiming.session_ms ?? -1) >= 350, `expected cold session_ms >= 350, got ${coldTiming.session_ms}`);
+
+  // AFTER (GET history warms the session in background, then first message skips rebuild).
+  const readsBeforeGet = sessionLedgerReads;
+  const g = await fetch(`${base}/mission/api/assist?screen=operate&mission_id=m-warmed`, { headers: H });
+  assert.equal(g.status, 200);
+  for (let i = 0; i < 60 && sessionLedgerReads === readsBeforeGet; i++) await new Promise((r) => setTimeout(r, 25));
+  await new Promise((r) => setTimeout(r, 450));
+  assert.equal(sessionLedgerReads, readsBeforeGet + 1, "GET warmed the session from the ledger");
+
+  fake.enqueueStep({ type: "anthropic_text", chunks: ['{"say":"Hot","patch":null}'], usage: { input_tokens: 100, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, delayMs: 0 });
+  const readsBeforePost = sessionLedgerReads;
+  const hotRes = await fetch(`${base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", mission_id: "m-warmed", text: "OK" }) });
+  assert.equal(hotRes.status, 200);
+  assert.equal(sessionLedgerReads, readsBeforePost, "POST after GET did not re-read the ledger");
+  const hotLine = logs.filter((l) => l.includes('"msg":"assist timing"')).at(-1)!;
+  console.log(`R200 F4 timing AFTER (after GET): ${hotLine}`);
+  const hotTiming = JSON.parse(hotLine) as { session_ms?: number; first_event_ms?: number; run_turn_ms?: number; total_ms?: number };
+  assert.ok((hotTiming.session_ms ?? 999) <= 20, `expected warmed session_ms <= 20, got ${hotTiming.session_ms}`);
+  assert.ok((hotTiming.first_event_ms ?? 999) + 250 < (coldTiming.first_event_ms ?? 0), `first_event_ms improved: cold=${coldTiming.first_event_ms} hot=${hotTiming.first_event_ms}`);
+
+  // Failure case: warm fails on GET, chat still works.
+  warmFailuresRemaining = 1;
+  const gFail = await fetch(`${base}/mission/api/assist?screen=operate&mission_id=m-fail-warm`, { headers: H });
+  assert.equal(gFail.status, 200);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(logs.some((l) => l.includes("simulated warm failure")), "warm failure logged");
+  fake.enqueueStep({ type: "anthropic_text", chunks: ['{"say":"Recovered","patch":null}'], usage: { input_tokens: 100, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, delayMs: 0 });
+  const postAfterFail = await fetch(`${base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", mission_id: "m-fail-warm", text: "OK" }) });
+  assert.equal(postAfterFail.status, 200);
+  assert.equal(((await postAfterFail.json()) as { say: string }).say, "Recovered");
+});

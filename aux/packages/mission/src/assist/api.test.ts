@@ -231,3 +231,56 @@ test("R198-A1: with no host wired, sure destructive words get one plain line and
     assert.equal(prompts.length, 0);
   } finally { s.close(); }
 });
+
+test("R200 F4: GET /mission/api/assist and POST /mission/api/assist/new warm the session in background at most once and warm failures do not break chat", async () => {
+  const warmed: string[] = [];
+  const logs: string[] = [];
+  let failWarm = false;
+  let releaseSlow!: () => void;
+  const slow = new Promise<void>((r) => {
+    releaseSlow = r;
+  });
+  const assist = createAssist({
+    agentName: () => "",
+    log: (line: string) => logs.push(line),
+    warmSession: async (sid: string) => {
+      warmed.push(sid);
+      if (failWarm) throw new Error("warm refused");
+      if (sid === "assist-operate-m-warm") await slow;
+    },
+    runTurn: async () => '{"say":"OK","patch":null}',
+  } as never);
+  const srv = http.createServer(async (req, res) => {
+    const ok = await handleAssist(req, res, { assist, owner: (r) => (r.headers["trellis-login"] ? "human:ana" : null) });
+    if (!ok) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  try {
+    // GET returns immediately while warmSession is still pending, and polling again does not re-warm.
+    const t0 = performance.now();
+    const g1 = await fetch(`${base}/mission/api/assist?screen=operate&mission_id=m-warm`, { headers: H });
+    assert.equal(g1.status, 200);
+    assert.ok(performance.now() - t0 < 200, "GET history does not block on warmSession");
+    await fetch(`${base}/mission/api/assist?screen=operate&mission_id=m-warm`, { headers: H });
+    releaseSlow();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(warmed, ["assist-operate-m-warm"]);
+
+    // New chat warms the new session once even if warmSession fails; chat still works.
+    failWarm = true;
+    const n = await fetch(`${base}/mission/api/assist/new`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", mission_id: "m-warm" }) });
+    assert.equal(n.status, 200);
+    const created = (await n.json()) as { session_id: string };
+    await fetch(`${base}/mission/api/assist?screen=operate&mission_id=m-warm`, { headers: H });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(warmed, ["assist-operate-m-warm", created.session_id]);
+    assert.ok(logs.some((l) => l.includes("warm refused")), "warm error logged");
+
+    const p = await fetch(`${base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", mission_id: "m-warm", text: "OK" }) });
+    assert.equal(p.status, 200);
+    assert.equal(((await p.json()) as { say: string }).say, "OK");
+  } finally {
+    srv.close();
+  }
+});
