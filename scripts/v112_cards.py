@@ -249,7 +249,8 @@ CARDS = [
   title="v1.1.2 M11 workflow skills: two ok runs with the same steps make a candidate skill (T1 gate, made by workflow)",
   owns=[BG + "jobs/workflow.ts", BG + "jobs.ts", AR + "workflow_job.test.ts", ME + "db.ts", ME + "projection.ts",
         ME + "workflow_seen.test.ts", ME + "sleep_jobs.test.ts", AN + "background.ts", AN + "memory_m9.test.ts",
-        SK + "usage.ts", SK + "usage.test.ts", LEARN],
+        SK + "usage.ts", SK + "usage.test.ts",
+        ME + "bg_jobs.test.ts", AN + "background.test.ts", AN + "background_runtime.test.ts", LEARN],
   accept=ACC("agent-runtime", "memory", "aux-node", "skills"),
   steps=["Why: plan M11, design " + MDES + " decisions 3 and 6. " +
          TR("trail ask 'readTurn tool calls ledger turn_id'", "trail skeleton aux/packages/skills/src/gate.ts",
