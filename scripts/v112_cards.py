@@ -563,7 +563,7 @@ CARDS = [
          "panel acts at once, the pill turns red with Resume; Esc: navigator.keyboard.lock(['Escape']) where supported, else a "
          "message; one hotkey plus 'Move to corner'; focus order Stop, Take over, chat input; Recording · Stop pill while learn "
          "runs; Take over toggles to Give back; reduced-motion branch; measured pixel contrast of idle text over white, #808080 "
-         "and a busy photo (fail -> 85% or solid behind text). floating.* are already whitelisted (e).", TESTS1ST],
+         "and a busy photo (fail -> 85% or solid behind text). floating.* are already whitelisted (e).", "Cheng 11 Dec (verbatim): \"don't forget the full app page and floating chat for minion also\". The minion page (minion-operate.html/.mjs) gets the SAME full-screen app mode with the floating chat as the overlord: the app fills the screen, the floating panel holds that machine's chat (and, after R205, the picked mission's chat), Stop for this machine, Take over, the read-only mode chip and the Apprentice step approval card (answered here on the minion). One test on the minion page proves it.", TESTS1ST],
   test="enter/leave by words and icon; corner snap; approval never takes focus; screenshots r199-*.png at 1440x900 and 1920x1080",
   out="card H (always-on-top Windows window): not in v1.1.2."),
  # ---- 11 Dec effibit01 v1.1.1 Part A findings (docs/e2e-effibit01/2026-12-11/failures-v111.md, harness 5c73e67)
