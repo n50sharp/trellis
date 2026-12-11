@@ -36,6 +36,7 @@ R200 = D + "docs/ux/v112/r200-chat-speed.md"
 R198 = D + "docs/ux/v112/r198-spec.md"
 AUDIT = D + "docs/ux/v112/r198-button-audit.md"
 MDES = D + "research/v1.1-memory-skills/06-v1.1.2-design.md"
+EXC = D + "docs/e2e-effibit01/2026-12-11/explore-causes.md"
 V112 = ("\n\nv1.1.2 RULES (every card): your design is named in the steps (if that file is not readable on your machine, the steps "
         "here are complete). The owner's words: grep -n -E '^[|] (R185|R19[0-9]|R200) ' CHANGELOG.md. Nothing slows a reply; "
         "background work runs only in the one background helper per machine (idle only, stops at once, one job at a time). "
@@ -578,6 +579,99 @@ CARDS = [
   test="open + close of a browser_ext pane and a kheira pane each write exactly one opened and one closed line; a tab "
        "closed in the browser says closed_by 'owner tab close'; no URL query or path in the line",
   out="any change to how panes open or close."),
+ # ---- 11 Dec exploring fixes. Cheng (verbatim): "Yes ads the 4 fixes to v1 .1.2" = fixes 1-4 of EXC "The fix I would make now".
+ # x3, x5, x4 share objective.ts / explore_skill.ts / wire_learn.ts: chained x3 -> x5 -> x4 (x2 -> x5 for wire_learn.ts).
+ dict(key="x2", who="t3-claude", pts=3, wave=1, after=[],
+  title="v1.1.2 X2 exploring: a failed or timed-out network capture start never blocks the next run on that tab",
+  owns=[f"{P}/browser-ext/src/debugger_driver.ts", f"{P}/browser-ext/test/learn_ext.test.ts", f"{P}/browser-ext/test/netcapture_orphan_x2.test.ts",
+        f"{P}/browser-ext/test/manifest.test.ts", f"{P}/mission/src/learn/apilearn.ts", f"{P}/mission/src/learn/apilearn.test.ts",
+        f"{P}/mission/src/learn/apilearn_unstick_x2.test.ts", AN + "wire_learn.ts", AN + "wire_learn_unstick_x2.test.ts", LEARN],
+  accept=ACC("browser-ext", "mission", "aux-node"),
+  steps=["Why: " + EXC + " cause 1 and fix 1. Repeat 2 on effibit01: 'cannot look at the app's network: the browser did not "
+         "answer in 30 s'; repeat 3: 'Network capture is already running on tab 128652370'. The start timed out on the Kheira "
+         "side, so no handle came back and apilearn.ts finally (it stops only when a handle exists) sent no stop, while the add-on "
+         "finished starting the capture later. Every later exploring run on that tab fails until the tab is reloaded. " +
+         TR("trail skeleton aux/packages/browser-ext/src/debugger_driver.ts", "trail ask 'openCapture startNetCapture stopNetCapture'",
+            "trail ask 'learn_api_start learn_api_stop'"),
+         "Kheira side: in the add-on branch of openCapture (aux-node/src/wire_learn.ts) a start that throws (time-out or "
+         "error) sends a stop for that pane in the background (not awaited, errors ignored) before the error goes back, so the "
+         "failure reply is not 30 s slower. apilearn.ts finally keeps stopping a kept-but-unused handle as today; its test proves "
+         "a failed open leaves nothing running and the owner's reply text is unchanged.",
+         "Add-on side: debugger_driver.ts startNetCapture on a tab that already has a capture stops the old one (drops its "
+         "listeners, its calls are not sent) and starts fresh, instead of refusing. Kheira already refuses a second learn on "
+         "one pane (E_CONFLICT in apilearn.ts), so the old one can only be an orphan. Watch me keeps its refusal.",
+         "Do not bump the add-on version (static/manifest.json, CURRENT_EXT_VERSION): the release does. manifest.test.ts "
+         "and learn_ext.test.ts pass with no assertion removed; an old add-on (no change) is still helped by the Kheira-side stop. "
+         "No change to the 8-minute budget or the one approval.", TESTS1ST],
+  test="a stub add-on that answers the start after the time-out gets a stop for that tab; a second start on a tab with an orphaned "
+       "capture succeeds and only the new capture's calls are sent; Watch me still refuses a second start",
+  out="exploring's choices (x3, x4); the log lines (x5); the e2e A16 rule (harness test)."),
+ dict(key="x3", who="t3-agy", pts=3, wave=1, after=[],
+  title="v1.1.2 X3 exploring: the 27 page-address keys are tried once, not every run; re-open only on a newer app version",
+  owns=[f"{P}/mission/src/learn/explore_skill.ts", f"{P}/mission/src/learn/objective.ts", f"{P}/mission/src/learn/explore_skill.test.ts",
+        f"{P}/mission/src/learn/explore_stale_x3.test.ts", f"{P}/mission/src/learn/objective_address_x3.test.ts",
+        f"{P}/mission/src/learn/look_address_d109a.test.ts", f"{P}/mission/src/learn/objective.test.ts",
+        f"{P}/mission/src/learn/r158_plan_journal.test.ts", f"{P}/mission/src/learn/explore_covered_r152.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: " + EXC + " section 2 and fix 2. The page address keys of God's Eye View (v, lat, lon, ... direct) become items "
+         "named like: The v setting in the address (seed.ts). The address way finds no control named bi or kf, fails at once "
+         "(0 presses), and comes back every run: explore_skill.ts #decide sets anyStale when ANY attempt ever was on an older app "
+         "build, and these items have one from 6 Dec. They never reach gave up either (click stays at 1 fail). " +
+         TR("trail skeleton aux/packages/mission/src/learn/explore_skill.ts", "trail ask 'stale anyStale lastStale decide'",
+            "trail ask 'address way overlap no control on the screen'"),
+         "explore_skill.ts: a way is re-opened only when ITS LATEST attempt is stale (older app build or 7 days), not when any "
+         "attempt ever was; the failed and left alone branches use that per-way rule.",
+         "objective.ts: an address-key item (source address) with no matching on-screen control ends as left alone with why "
+         "'not a control: a page address setting', presses 0, recorded once; it is no longer counted as a failure or listed in "
+         "the owner's 'I skipped' sentence, and it stays left alone until the app build changes.",
+         "Old journals load unchanged (no journal field renamed or removed). Fixture built like the 11 Dec journal: 27 keys with "
+         "one old-build attempt each, plus style with only a current-build one. No change to the 8-minute budget or the "
+         "approval.", TESTS1ST],
+  test="with that fixture a run tries none of the 27 keys again on the same build and style stays skipped; a newer build "
+       "re-opens them once; an address key with no control is left alone with 'not a control', 0 presses, not a failure",
+  out="re-checking skills (x4); the capture (x2); logging (x5)."),
+ dict(key="x5", who="t3-agy", pts=2, wave=2, after=["x2", "x3"],
+  title="v1.1.2 X5 aux log: one info line per exploring try (item, way, outcome, seconds)",
+  owns=[f"{P}/mission/src/learn/objective.ts", f"{P}/mission/src/learn/objective_trylog_x5.test.ts", AN + "wire_learn.ts",
+        AN + "wire_learn_trylog_x5.test.ts", LEARN],
+  accept=ACC("mission", "aux-node"),
+  steps=["Why: " + EXC + " fix 4: run 6 made 7 browser tries in 9 minutes and nothing in trellis-aux.log says where the time "
+         "went. Pane open / close lines exist since card l1 (merged): reuse that logger, createLogger from aux-sdk/src/log.ts as "
+         "mission/src/browserext/service.ts does for 'pane opened'; not stderr (stderr never reaches the aux log). " +
+         TR("trail ask 'pane opened createLogger browserext service'", "trail ask 'exploreObjectives featureTrail pushCov'"),
+         "objective.ts: an optional onTry callback called once per try with item name, way (tool, read, address, click), "
+         "outcome (covered, failed, left_alone, not_reached), presses and ms; no page text, no typed value, no URL path or query. "
+         "wire_learn.ts passes it to exploreObjectives and writes one info line msg 'explore try' with those fields (seconds "
+         "with one decimal) plus the app origin.",
+         "No behaviour change; journals unchanged; no change to the 8-minute budget or the approval.", TESTS1ST],
+  test="a stub explore with 3 tries (one click ok, one address left alone, one time-out) writes exactly 3 'explore try' lines "
+       "with item, way, outcome and seconds >= 0; no URL query, path or typed value in them",
+  out="pane lines (l1, merged); re-checks (x4 logs them through this line)."),
+ dict(key="x4", who="t3-claude", pts=5, wave=3, after=["x5"],
+  title="v1.1.2 X4 exploring re-checks saved skills (own test) and counts them as tries; closing message says how many",
+  owns=[f"{P}/mission/src/learn/explore_skill.ts", f"{P}/mission/src/learn/objective.ts", f"{P}/mission/src/learn/explore_recheck_x4.test.ts",
+        f"{P}/mission/src/learn/explore_covered_r152.test.ts", f"{P}/mission/src/learn/explore_skill.test.ts",
+        f"{P}/mission/src/assist/explore_chat.ts", f"{P}/mission/src/assist/explore_chat_d110a.test.ts",
+        f"{P}/mission/src/assist/explore_chat_tries_x4.test.ts", f"{P}/mission/src/assist/explore_chat_skilltest.test.ts",
+        AN + "wire_learn.ts", AN + "wire_learn_recheck_x4.test.ts", AN + "wire_learn_skilltest_ext.test.ts", LEARN],
+  accept=ACC("mission", "aux-node"),
+  steps=["Why: " + EXC + " fix 3. Cheng 11 Dec: 'The check should not be about new skills as there are already existing but how "
+         "many skills were tried and it can repeated.' Today a covered item whose skill is saved and working is skipped "
+         "(covered), so a second run shows almost no work. " +
+         TR("trail ask 'coveringStatus covered skip known status'", "trail ask 'skill test run replay outcomeOfReplay'",
+            "trail ask 'is finished, but no steps were recorded'"),
+         "explore_skill.ts: a covered item with a working saved skill gets a new action recheck (instead of skip covered), "
+         "after the not-yet-tried items. wire_learn.ts runs that skill's own saved test through the existing skill test path "
+         "(no second runner, no model call); a pass keeps it covered, a fail marks the skill not working as a test run does "
+         "today. Each re-check is a try in the journal (way recheck) and writes one x5 'explore try' line.",
+         "explore_chat.ts closing message states the count: 'I made N tries: X new items, Y re-checks of saved skills (Z still "
+         "work), W failed; T not reached.' New skills are reported, not required.",
+         "Re-checks run inside the same 8-minute budget (unchanged) and the same one approval; a re-check never changes the "
+         "app's data (a skill whose test would change data is not re-run, and the message says so). Old journals load "
+         "unchanged (recheck is a new value; a reader that does not know it ignores it).", TESTS1ST],
+  test="a journal with 5 covered items and working skills gives 5 re-check tries (4 pass, 1 fail -> not working); the closing "
+       "message names the tries count; a change-data skill is not re-run; the time limit still stops the run",
+  out="the e2e A16 rule (harness e2e-effibit01.py, separate); the capture (x2)."),
 
 ]
 
