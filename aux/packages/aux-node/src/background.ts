@@ -72,9 +72,12 @@ export function loadBackgroundConfig(configDir: string | undefined): { settle_s?
   return out;
 }
 
-/** A review older than 7 days is never handed out (newer turns of the session cover it). */
+/**
+ * A review older than 7 days is never handed out (newer turns of the session cover it); v1.1.2 M10: nor is a lesson of a task
+ * older than 7 days (a node.db rebuild queues one for every old turn; agent-runtime jobs/lessons.ts LESSON_MAX_AGE_MS).
+ */
 function expiredReview(job: Pick<BgJobRow, "kind" | "created_at">, now: number): boolean {
-  return job.kind === "review" && now - Date.parse(job.created_at) > REVIEW_MAX_AGE_MS;
+  return (job.kind === "review" || job.kind === "lesson") && now - Date.parse(job.created_at) > REVIEW_MAX_AGE_MS;
 }
 
 export function backgroundLabel(machine: string): string {

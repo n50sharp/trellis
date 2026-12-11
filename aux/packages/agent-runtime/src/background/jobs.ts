@@ -17,6 +17,8 @@
 //   queues no save_check job for them).
 // - v1.1.1 D3 (05-v1.1.1-design.md D3): the nightly `sleep` job kind (jobs/sleep.ts); "undo sleep:<run>:<agent>" reverses a
 //   whole pass (the failure_notes undo route).
+// - v1.1.2 M10 (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 1 and 6): the `lesson` job kind (jobs/lessons.ts),
+//   one per finished task (memory/src/projection.ts queueLesson); it reads its turn with readTurn (exported for it).
 import fs from "node:fs";
 import path from "node:path";
 import type { LedgerEvent } from "@trellis/aux-sdk";
@@ -38,6 +40,9 @@ import { SKILL_HEALTH_RUNNERS } from "./jobs/skill_health.ts";
 import { FAILURE_NOTES_RUNNERS, FAILURE_NOTES_UNDO_RE, undoFailureNotes } from "./jobs/failure_notes.ts";
 import { SAVE_CHECK_RUNNERS, saveCheck, saveCheckIO, type SaveCheckAsk } from "./save_check.ts";
 import { SLEEP_RUNNERS, SLEEP_UNDO_RE, undoSleep } from "./jobs/sleep.ts";
+// jobs/lessons.ts imports readTurn / outcomeOf / digestFromEvents from here: runLessonJob is a function declaration, so it is
+// ready for JOB_RUNNERS below whichever of the two files is loaded first.
+import { runLessonJob } from "./jobs/lessons.ts";
 
 /** A job as bg.next hands it out (aux-node background.ts BgHandedJob). */
 export interface BgJob {
@@ -131,7 +136,8 @@ export function digestFromEvents(events: readonly LedgerEvent[], outcome?: TurnO
   return { userText, assistantText, tools, steers, stopReason };
 }
 
-async function readTurn(env: JobEnv, ctx: JobCtx, agent: string, turnId: string): Promise<TurnRead> {
+/** One turn of `agent` read back from its ledger through aux-node (history.turn); review, usage_fold and lesson jobs use it. */
+export async function readTurn(env: JobEnv, ctx: JobCtx, agent: string, turnId: string): Promise<TurnRead> {
   const r = await env.bus.request<TurnRead>("history.turn", { agent, turn_id: turnId });
   ctx.touch();
   return { events: Array.isArray(r?.events) ? r.events : [], ...(typeof r?.next_user_text === "string" ? { next_user_text: r.next_user_text } : {}) };
@@ -413,4 +419,6 @@ export const JOB_RUNNERS: Readonly<Record<string, JobRunner>> = Object.freeze({
   ...SAVE_CHECK_RUNNERS,
   // v1.1.1 D3: the nightly sleep pass (the day's owner turns -> facts and lessons through the save check; stale importance)
   ...SLEEP_RUNNERS,
+  // v1.1.2 M10: up to 2 strategy lessons per finished task, ok and failed (queued by memory/src/projection.ts queueLesson)
+  lesson: runLessonJob,
 });

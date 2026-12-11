@@ -30,7 +30,7 @@ function review(ledger: FakeLedger, turn: string, session: string, agent = "over
     kind: "turn_outcome",
     agent_id: agent,
     session_id: session,
-    payload: { turn_id: turn, session_id: session, agent_id: agent, goal: "g", result: "done", steps: 3, tools_failed: 0, owner_signal: "none", ms: 5, review: "3 tool calls" },
+    payload: { turn_id: turn, session_id: session, agent_id: agent, goal: "g", result: "done", steps: 1, tools_failed: 0, owner_signal: "none", ms: 5, review: "3 tool calls" },
   });
 }
 

@@ -20,6 +20,9 @@
 // - research/v1.1-memory-skills/05-v1.1.1-design.md D3 (v1.1.1 M9 sleep pass, decision 4): the daily run queues one `sleep`
 //   job per agent that spoke in the 24 h before it (DAILY_KINDS / DAILY_AGENT_KINDS, the handover's activeAgents); sleep is
 //   handed out after every other kind (BG_KIND_LAST). No new table: bg_jobs only.
+// - research/v1.1-memory-skills/06-v1.1.2-design.md decisions 1 and 6 (v1.1.2 M10 strategy lessons): every finished task
+//   (a turn_outcome with steps >= 2, or a mission task end), ok AND failed, queues one `lesson` job (queueLesson, job_id per
+//   turn: once ever; lessonAgent is the one rule, the job re-checks its turn with it). No new table: bg_jobs only.
 
 import type { LedgerEvent } from "@trellis/aux-sdk";
 import { DERIVED_SQL, DERIVED_TABLES, type NodeDb } from "./db.ts";
@@ -642,6 +645,38 @@ function queueSaveCheck(db: NodeDb, ev: LedgerEvent, agent: string | null): void
   });
 }
 
+// --- v1.1.2 M10 (06-v1.1.2-design.md decision 1): one strategy-lesson job per finished task ---
+
+/** The background lesson job of one finished task (agent-runtime background/jobs/lessons.ts reads ref = the turn id). */
+export const LESSON_JOB = "lesson";
+/** A turn with fewer tool calls is trivial (no lesson), unless it ends a mission task. */
+export const LESSON_MIN_STEPS = 2;
+/** Results of a finished task: ok (done) and failed (failed, capped: ran out of steps). stopped / asked did not finish. */
+export const LESSON_RESULTS: ReadonlySet<string> = new Set(["done", "failed", "capped"]);
+
+/**
+ * M10: the agent a turn_outcome payload asks a lesson for, or null. A finished task is a first record (not the late
+ * owner_signal update) of a turn that ended ok or failed, with steps >= LESSON_MIN_STEPS or a mission task id; never the
+ * background agent's own turn (K5). The silent scheduled run and the secret turn are caught by the job, which sees the reply.
+ */
+export function lessonAgent(p: Record<string, unknown>, agent: string | null): string | null {
+  if (p.update === true || str(p.turn_id) === null) return null;
+  const who = normAgent(str(p.agent_id)) ?? agent;
+  if (who === null || who === BG_AGENT) return null;
+  if (!LESSON_RESULTS.has(str(p.result) ?? "")) return null;
+  if (count(p.steps) < LESSON_MIN_STEPS && str(p.task_id) === null) return null;
+  return who;
+}
+
+/** M10: one waiting `lesson` job per finished task; job_id and dedupe_key name the turn, so a newer task never replaces it. */
+function queueLesson(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
+  const p = payloadOf(ev);
+  const who = lessonAgent(p, agent);
+  if (who === null) return;
+  const turnId = str(p.turn_id)!;
+  enqueueBg(db, ev, { job_id: `${LESSON_JOB}:${turnId}`, kind: LESSON_JOB, for_agent: who, ref: turnId, dedupe_key: `${LESSON_JOB}:${turnId}`, not_before: null });
+}
+
 /** D2: one memory_conflicts row per pair (stored a < b, so the same pair flagged twice is one row). */
 function applyConflict(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   const p = payloadOf(ev);
@@ -796,6 +831,7 @@ export function applyEvent(db: NodeDb, ev: LedgerEvent, originOf: OriginFn = def
     applyConflict(db, ev, agent); // D2
   } else if (ev.kind === "turn_outcome") {
     applyOutcome(db, ev, agent);
+    queueLesson(db, ev, agent); // v1.1.2 M10
   }
   if (ev.kind === "bg_job" || ev.kind === "bg_job_run" || ev.kind === "turn_outcome" || ev.kind === "cron_run" || ev.kind === "cron_job") {
     applyBg(db, ev, agent);

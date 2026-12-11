@@ -9,7 +9,7 @@ import { BG_DAILY_JOB_ID, Projector, bgCounts, bgJob, bgLastDone, bgReadyJobs } 
 import { fixture } from "./testdata/helpers.ts";
 
 function outcome(turnId: string, session: string, review: string | undefined, agent = "a1"): Record<string, unknown> {
-  return { turn_id: turnId, session_id: session, agent_id: agent, goal: "g", result: "done", steps: 2, tools_failed: 0, owner_signal: "none", ms: 10, ...(review ? { review } : {}) };
+  return { turn_id: turnId, session_id: session, agent_id: agent, goal: "g", result: "done", steps: 1, tools_failed: 0, owner_signal: "none", ms: 10, ...(review ? { review } : {}) };
 }
 
 function all(db: NodeDb): Record<string, unknown>[] {
