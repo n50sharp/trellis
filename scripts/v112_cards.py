@@ -268,13 +268,17 @@ CARDS = [
  dict(key="s4", who="t3-agy", pts=3, wave=4, after=["s3", "a1"],
   title="v1.1.2 F4 R200 chat speed: warm the chat session when the panel opens and on New chat",
   owns=[AR + "loop.ts", AR + "session_warm_r200.test.ts", AS + "api.ts", AS + "api.test.ts", AS + "assist.ts",
-        AS + "assist_warm_r200.test.ts", LEARN],
-  accept=ACC("mission", "agent-runtime"),
+        AS + "assist_warm_r200.test.ts", AN + "api.ts", AN + "api_session_warm_r200.test.ts", "schema/v1/aux-api.json",
+        AN + "wire_turns.ts", AN + "wire_turns_r200.test.ts", LEARN],
+  accept=ACC("mission", "agent-runtime", "aux-node"),
   steps=[SPEED.format(f="F4 (3-7 s on the first message)") + TR("trail ask 'getOrCreateSession rebuild ledger'",
             "trail ask 'assist GET session history new chat'"),
          "loop.ts: a session.warm call that runs getOrCreateSession (rebuild from the ledger) without a turn. assist.ts / api.ts "
          "call it when the panel loads its history (GET) and on New chat, server side (no page file changes), at most once per "
-         "session, in the background; a failure is logged only.", TESTS1ST],
+         "session, in the background; a failure is logged only.",
+         "Wiring: loop.ts answers a new agent call session.warm (next to turn.run); aux-node/src/api.ts handles bus method "
+         "session.warm and forwards it to the agent (as chat.send -> turn.run), listed in schema/v1/aux-api.json; the mission "
+         "side reaches it through the host in aux-node/src/wire_turns.ts (as overlordRunTurn does).", TESTS1ST],
   test="after a GET of the chat history the first message skips the rebuild (timing line shows ~0 ms for it); a warm failure "
        "does not break the chat",
   out="page changes."),
@@ -292,12 +296,12 @@ CARDS = [
          "docs/design/2026-12-11-r198-chat-words.md says yes with a test, else keep and list it. " +
          TR("trail skeleton aux/packages/mission/static/operate.mjs"),
          "Delete per section 1: archived checkbox, Refresh, the 5 menu items, Missions link, Stop mission strip, Memory, "
-         "Watch/Learn, Open app form, card-size slots (drop the import; d deletes the file), Terminal card shell, duplicate "
+         "Watch/Learn, Open app form, card-size slots (drop the import), Terminal card shell, duplicate "
          "mode-seg + Per minion, their dialogs. Keep mission-picker and its list logic. Settings order: e-mail, Owner and AI, "
          "Plan & alerts, Team, Connect my browser, Restart agents, Restart Kheira, Start setup again.",
          "Failed mission: plain New mission, no primary Start, no retry, no raw ids. No-mission state as r198-no-mission.png. "
-         "Icon buttons: aria-label + title; names truncate at ~280 px with a tooltip. Rewrite the listed tests; add bridges for "
-         "operate-no-mission and mission-label (never run today).", TESTS1ST],
+         "Icon buttons: aria-label + title; names cut at ~280 px + tooltip. Rewrite the listed tests; add bridges for "
+         "operate-no-mission and mission-label. Drop the chat Maximize button too (p1 cannot); keep its CSS (r192_width).", TESTS1ST],
   test="each removed id is absent; mission-picker lists open missions; Settings order as above; failed status has no "
        ".btn-primary start; screenshot 1440x900 matches r198-after-operate.png",
   out="header selector, Stop, mode (c1, c2); canvas sources (d); tokens (b2)."),
@@ -343,7 +347,9 @@ CARDS = [
          "an icon with aria-label and title; the New messages jump stays; the hint line under the box lists the sentences "
          "('Say: new mission · open notepad on effibit01 · show the plan · stop'). Styles go in chat.css (assist-panel.css belongs "
          "to d17 then c1).",
-         "Rewrite the listed tests for the removed ids; /new still works.", TESTS1ST],
+         "Rewrite the listed tests for the removed ids; /new still works. The Maximize button is made in operate.mjs and "
+         "minion-operate.mjs, not in this panel: card b1 removes it on the overlord and card e on the minion; you remove the "
+         "Steps toggle and New chat only.", TESTS1ST],
   test="the three buttons are gone; 'new chat' words and /new still start a fresh chat; the mic is inside the box; screenshot "
        "1440x900 and 390 px",
   out="Talk-to sync (c1); streaming text (s5b)."),
@@ -365,13 +371,15 @@ CARDS = [
  dict(key="m11b", who="t3-agy", pts=3, wave=4, after=["m11a"],
   title="v1.1.2 M11 a workflow skill is kept after 2 ok uses and retired after 2 failed ones",
   owns=[SK + "usage.ts", SK + "usage.test.ts", SK + "health_review.ts", SK + "workflow_keep.test.ts", BG + "jobs/workflow.ts",
-        AR + "workflow_job.test.ts", LEARN],
+        AR + "workflow_job.test.ts", SK + "loader.ts", SK + "loader.test.ts", LEARN],
   accept=ACC("skills", "agent-runtime"),
   steps=["Why: M11 'kept only after 2 successful uses', design " + MDES + " decision 4. " +
          TR("trail ask 'textSkillRuns skill_run'", "trail skeleton aux/packages/skills/src/health_review.ts"),
          "skill_run events count per candidate: 2 ok runs -> kept; 2 failed runs first -> retired through the existing rollback / "
          "owner_change path, only when the skill is not in use, and listed in Changes made in the background. A candidate shows "
-         "'(new)' in the skill index.", TESTS1ST],
+         "'(new)' in the skill index.",
+         "Wiring: the skill index is skillIndex() in skills/src/loader.ts (offeredToAgents filter): the '(new)' mark goes there, "
+         "a candidate must stay offered, and the index bytes stay the same while nothing changes (ADR-005 cached prefix).", TESTS1ST],
   test="2 ok runs keep it; 2 fails retire it while idle and not during a run; a kept skill is never retired by this rule",
   out="sharing (m12)."),
  # ------------------------------------------------------------------ wave 5
@@ -428,7 +436,8 @@ CARDS = [
   title="v1.1.2 M12 fleet sharing: lessons and kept skills flow between machines with source and version, private stays",
   owns=[ME + "propose.ts", ME + "propose.test.ts", BG + "jobs/share.ts", BG + "jobs.ts", AR + "share_job.test.ts",
         ME + "projection.ts", ME + "sleep_jobs.test.ts", AN + "background.ts", AN + "memory_m9.test.ts", AN + "wire_fleetmem.test.ts",
-        f"{P}/mission/src/plan/skills_sync.ts", f"{P}/mission/src/plan/skills_sync.test.ts", LEARN],
+        f"{P}/mission/src/plan/skills_sync.ts", f"{P}/mission/src/plan/skills_sync.test.ts", ME + "bg_jobs.test.ts",
+        AN + "background.test.ts", AN + "background_runtime.test.ts", AN + "wire_changes_minion.ts", AN + "wire_changes_minion.test.ts", LEARN],
   accept=ACC("memory", "agent-runtime", "aux-node", "mission"),
   steps=["Why: plan M12, design " + MDES + " decision 5. " +
          TR("trail skeleton aux/packages/memory/src/propose.ts", "trail skeleton aux/packages/mission/src/plan/skills_sync.ts",
@@ -438,7 +447,10 @@ CARDS = [
          "skills through the R134 share (createSkillSync / adopt.ts, no second path) with source and version.",
          "Privacy check before any fleet write: only lessons and kept workflow skills; aux-sdk redact finds nothing; no subject of "
          "a node-scope owner fact (owner, people, paths, accounts) appears; else it stays node. 'keep this lesson on this "
-         "machine' sets scope node.", TESTS1ST],
+         "machine' sets scope node.",
+         "Wiring: share goes in DAILY_KINDS / BG_KIND_LAST (projection.ts), SCHEDULED_KINDS (aux-node background.ts) and JOB_RUNNERS; "
+         "bg_jobs.test.ts (daily kinds list), background.test.ts (seeded kinds count) and background_runtime.test.ts pin them. The "
+         "minion has a fleetmem handler for skill only (aux-node wire_changes_minion.ts): register the lesson handler there.", TESTS1ST],
   test="a planted owner fact, a key and a path never leave the machine; a clean lesson reaches the stub fleet with from_node "
        "and revision; a minion adopts it once",
   out="the Memory page (mui)."),
@@ -446,14 +458,17 @@ CARDS = [
  dict(key="s6", who="t3-claude", pts=5, wave=6, after=["s5"],
   title="v1.1.2 F6 R200 smaller chat prompt: fixed rules once in the system prompt, fewer toolsets for plain chat",
   owns=[AS + "assist.ts", AS + "assist.test.ts", AN + "agent_profiles.ts", AN + "agent_profiles.test.ts", AN + "r86_chat_context.test.ts",
-        AS + "assist_prompt_r200.test.ts", LEARN],
+        AS + "assist_prompt_r200.test.ts", AN + "wire_ui_overlord.test.ts", AN + "skills_home.test.ts", LEARN],
   accept=ACC("mission", "aux-node"),
   steps=[SPEED.format(f="F6") + TR("trail ask 'PLAIN_REPLY PANE_HELP HANDOFF_HELP'", "trail skeleton aux/packages/aux-node/src/agent_profiles.ts"),
          "Put PLAIN_REPLY, PANE_HELP and HANDOFF_HELP in the overlord-assist profile's system prompt (agent_profiles.ts writes "
          "auxconf/agents/overlord-assist.toml) as a stable prefix; each turn sends only what changed (page read, tabs, brief). "
          "Drop planning and web toolsets from plain chat or load them only when the owner's words need them.",
          "The pane and hand-off behaviour depends on these rules: every existing assist test passes; add a test that the user "
-         "message no longer carries the rules.", TESTS1ST],
+         "message no longer carries the rules.",
+         "Wiring: agent_profiles.ts writes overlord-assist.toml only when it is missing today, so an installed machine would keep "
+         "the old prompt: upgrade an existing file (keep the owner's model line). wire_ui_overlord.test.ts (l.51) and "
+         "skills_home.test.ts pin its toolsets list: update them to the new list.", TESTS1ST],
   test="a turn's user message is under 1.5k chars for plain chat; the system prompt holds the rules once; pane_act and hand-off "
        "cases pass",
   out="the model choice (s7 report)."),
@@ -466,7 +481,7 @@ CARDS = [
          "final answer replaces it. Stop cuts the stream. No half steps for pane_act turns (the server sends none).", TESTS1ST],
   test="a stub partial route makes the text grow in 3 polls and the final answer replaces it; Stop ends polling",
   out="the server half (s5)."),
- dict(key="d", who="t3-agy", pts=4, wave=6, after=["c1"],
+ dict(key="d", who="t3-agy", pts=4, wave=7, after=["c1", "e"],
   title="v1.1.2 R198-D canvas: Terminal and Assigned tasks as sources grouped by machine; no card-size buttons",
   owns=[MS + "canvas-slots.mjs", MS + "canvas-view.mjs", MS + "card-size.mjs", MS + "card-size.test.mjs", MS + "terminal.mjs",
         MS + "terminal.css", MS + "terminal.test.mjs", MS + "canvas-view.test.mjs", MS + "r180-one-canvas.test.mjs",
@@ -477,14 +492,16 @@ CARDS = [
          "One canvas whose source picker is grouped by machine and lists every pane, tab, Terminal, Assigned tasks and Plan "
          "(nothing hidden, 8 Dec rule); delete card-size.mjs and its test (b1 already dropped its use); the Terminal card shell "
          "goes, the terminal shows as a source; a one-line 'now' feed under the canvas. r180-owner-pick passes with no assertion "
-         "removed.", TESTS1ST],
+         "removed.", "Delete card-size.mjs only when grep -rn card-size aux/packages finds no importer: b1 drops it from operate.*, "
+         "e from minion-operate.* and the minion_pages.ts whitelist (that is why this card waits for e).", TESTS1ST],
   test="the picker lists every source grouped by machine; terminal as a source runs a command; screenshot r198-canvas-picker.png",
   out="the header (c1)."),
  dict(key="e", who="t3-claude", pts=5, wave=6, after=["c1", "l1"],
   title="v1.1.2 R198-E minion page stripped; Stop for this machine; read-only mode chip; whitelist every new file",
   owns=[MS + "minion-operate.html", MS + "minion-operate.mjs", MS + "minion-operate.css", AN + "minion_pages.ts", AN + "minion_pages.test.ts",
         MS + "minion-operate.test.mjs", MS + "minion_r196.test.mjs", MS + "ext-update.test.mjs", MS + "v101_d68_d69.test.mjs",
-        MS + "v104-pageui.test.mjs", f"{P}/mission/src/minionui/static.test.ts", LEARN],
+        MS + "v104-pageui.test.mjs", f"{P}/mission/src/minionui/static.test.ts", MS + "r192_width.test.mjs",
+        UB + "r192_width.static.test.ts", LEARN],
   accept=ACC("mission", "aux-node"),
   steps=[UI + "Why: R198 " + R198 + " section 1 'Minion page', card E, review fixes 6.2 and 1.7. " +
          TR("trail skeleton aux/packages/aux-node/src/minion_pages.ts", "trail ask 'minion stop route ops/stop'"),
@@ -493,7 +510,8 @@ CARDS = [
          "does today) with the stopped banner, and a read-only mode chip: dashed, aria-readonly, 'Mode · set on the overlord'. "
          "Task cards show machine and mission names, never ids. minion_r196 keeps proving the mission chat exists (in Talk to).",
          "minion_pages.ts whitelist adds stop.mjs, stop.css, mode.mjs, mode.css, terminal.mjs and pre-adds floating.mjs, "
-         "floating.css; a test proves every script and stylesheet the minion pages load is whitelisted. Use the D20 stub "
+         "floating.css, and drops card-size.mjs (min/max and the chat Maximize button leave minion-operate.mjs; card d deletes "
+         "the file after you); a test proves every script and stylesheet the minion pages load is whitelisted. Use the D20 stub "
          "docs/ux/v111-d20/r196-stub.mjs; do not contact effibit01.", TESTS1ST],
   test="whitelist test passes; Stop stops this machine only; the chip is not a button; no raw ids; screenshots "
        "r198-after-minion.png and r198-stopped-minion.png",
@@ -501,25 +519,32 @@ CARDS = [
  dict(key="mui", who="t3-agy", pts=3, wave=6, after=["m12", "b1"],
   title="v1.1.2 M10-M12 Memory page: Lessons and Workflow skills lists, read-only, with where each came from",
   owns=[MS + "memory.mjs", MS + "memory.css", MS + "memory.test.mjs", MS + "memory_v112.test.mjs", UB + "memory_v112.static.test.ts",
-        f"{P}/mission/src/memory/**", LEARN],
-  accept=ACC("mission"),
+        f"{P}/mission/src/memory/**", AN + "memory.ts", AN + "memory_v112_lists.test.ts", LEARN],
+  accept=ACC("mission", "aux-node"),
   steps=[UI + "Why: M10-M12, design " + MDES + " section 0. " + TR("trail skeleton aux/packages/mission/static/memory.mjs",
             "trail ask 'memory page routes mission/src/memory'"),
          "Read-only lists: Lessons (sentence, from task + result, helped / hurt, 'from <machine>' when shared) and Workflow "
-         "skills (name, 'used n of 2 to keep' / kept / retired). Changes by chat words only (no new buttons).", TESTS1ST],
+         "skills (name, 'used n of 2 to keep' / kept / retired). Changes by chat words only (no new buttons).",
+         "Wiring: add the two lists to MEMORY_LISTS and the routes in mission/src/memory/memory_http.ts; their data comes through "
+         "aux-node/src/memory.ts (the lessons action of memory.manage from m10b, lesson_use counts). The minion page uses "
+         "nodeMemoryHttp through minion_pages.ts (card e owns it): if that needs a change, stop and say so.", TESTS1ST],
   test="stub data renders both lists with counts and source machine; no button changes data; screenshot 1440x900",
   out="the jobs (m10a-m12)."),
  # ------------------------------------------------------------------ wave 7
  dict(key="s8", who="t3-claude", pts=5, wave=7, after=["s6"],
   title="v1.1.2 F8+F9 R200 no second model call for a plain-words reply; one small file per chat instead of assist.json",
   owns=[AS + "assist.ts", AS + "assist.test.ts", AS + "assist_eperm_r162.test.ts", AS + "assist_store_atomic.test.ts",
-        AS + "assist_store_r200.test.ts", AN + "missions.test.ts", AN + "missions_rerun.test.ts", AN + "missions_abilities.test.ts", LEARN],
+        AS + "assist_store_r200.test.ts", AN + "missions.test.ts", AN + "missions_rerun.test.ts", AN + "missions_abilities.test.ts", AN + "missions.ts",
+        f"{P}/mission/src/plan/r12_one_run.test.ts", f"{P}/mission/src/plan/r171_owner_style_plan.test.ts", LEARN],
   accept=ACC("mission", "aux-node"),
   steps=[SPEED.format(f="F8 then F9") + TR("trail ask 'parseReply retryPrompt'", "trail ask 'assist.json load save saveKeep'"),
          "F8: for operate/browser, a reply with no JSON but plain words is taken as say (no pane_act), no second model call.",
          "F9: one file per chat session under the assist state folder instead of rewriting the 409 KB assist.json twice per turn; "
          "a one-time move of the old file (kept as .bak), atomic_file writes, the R162 EPERM retry kept. Readers of assist.json "
-         "in aux-node missions code read through the same load.", TESTS1ST],
+         "in aux-node missions code read through the same load.",
+         "Wiring: aux-node/src/missions.ts reads assist.json itself (R171 ownerChatNotes, ~l.988): switch it to the new load; "
+         "mission/src/plan/r12_one_run.test.ts reads assist.json from disk and r171_owner_style_plan.test.ts uses an assist.json "
+         "fixture: update both to the per-chat files.", TESTS1ST],
   test="a plain-words reply costs one model call; a turn writes only its chat's file; an old assist.json is moved once and "
        "nothing is lost; EPERM twice still saves",
   out="streaming (s5)."),
