@@ -52,12 +52,51 @@ function leftWords(ms) {
   return `${min} minute${min === 1 ? "" : "s"}`;
 }
 
-/** R80 / R113k: the line under an approval message: the choice with who and when, the countdown while it waits, or that it ran out of time or was stopped. */
+/** R197 (D17): true for an Apprentice per-step check (Approve / Change / Skip / Stop). */
+export function isStepAsk(a) {
+  if (!a || a.kind === "plan") return false;
+  if (a.kind === "step") return true;
+  if (Array.isArray(a.choices) && (a.choices.includes("change") || a.choices.includes("edit"))) return true;
+  return a.mode === "advisor" && (typeof a.step_text === "string" || typeof a.step === "number");
+}
+
+/** R197 (D17): true for an Operator once-per-run start check ("Start this run on <machine>?"). */
+function isOperatorStartAsk(a) {
+  if (!a || a.kind === "plan" || isStepAsk(a)) return false;
+  return a.mode === "operator" || (a.kind === "start" && a.mode !== "advisor");
+}
+
+/** R197 (D17): plain step text for the Apprentice edit box (from step_text, else stripped from "Step N of M: ..."). */
+export function stepTextOf(a) {
+  if (typeof a?.step_text === "string" && a.step_text !== "") return a.step_text;
+  const raw = String(a?.summary || a?.label || "").trim();
+  const m = /^Step\s+\d+(?:\s+of\s+\d+)?\s*:\s*(.+)$/is.exec(raw);
+  return m ? m[1].trim() : raw;
+}
+
+function machineOf(msg, a) {
+  const m = String(a?.machine || a?.minion || a?.node || msg?.machine || msg?.minion || "").trim();
+  return m || "this machine";
+}
+
+/** R80 / R113k / R197: the line under an approval message: the choice with who and when, the countdown while it waits, or that it ran out of time or was stopped. */
 export function approvalNote(a, nowMs) {
   if (a.state === "cancelled" && a.reason) return `Cancelled: ${a.reason}`;
-  if (a.state === "approved" || a.state === "denied" || a.state === "changed" || (a.state === "cancelled" && a.decided_at)) {
+  if (
+    a.state === "approved" ||
+    a.state === "denied" ||
+    a.state === "changed" ||
+    a.state === "skipped" ||
+    (a.state === "cancelled" && a.decided_at)
+  ) {
     const t = clock(a.decided_at);
-    const verb = a.state === "approved" ? "Approved" : a.state === "changed" ? "Change requested" : a.state === "cancelled" ? "Cancelled" : "Denied";
+    const verb =
+      a.state === "approved" ? "Approved"
+        : a.state === "changed" ? (isStepAsk(a) || a.edited_text ? "Changed" : "Change requested")
+        : a.state === "skipped" ? "Skipped"
+        : a.state === "cancelled" ? "Cancelled"
+        : isStepAsk(a) || isOperatorStartAsk(a) ? "Stopped"
+        : "Denied";
     return t ? `${verb} by ${whoWords(a.decided_by)} at ${t}` : "";
   }
   if (a.state === "expired" || a.state === "timeout") return "Ran out of time. Nothing was done.";
@@ -381,12 +420,25 @@ export function createPageActions(deps) {
 /** The message text right after the owner's click (the next poll brings the server's own wording). */
 function decidedText(msg, state) {
   if (msg.approval?.late) return msg.text;
+  const a = msg.approval;
   // R148(b): an approved plan keeps every step in the chat, marked with the time it was approved (the server's text says the same)
-  if (msg.approval?.kind === "plan" && state === "approved" && msg.approval.summary) {
-    const t = clock(msg.approval.decided_at);
-    return `Approved${t ? ` at ${t}` : ""}. Running now.\n\n${String(msg.approval.summary).replace(/\s*\.+\s*$/, "")}`;
+  if (a?.kind === "plan" && state === "approved" && a.summary) {
+    const t = clock(a.decided_at);
+    return `Approved${t ? ` at ${t}` : ""}. Running now.\n\n${String(a.summary).replace(/\s*\.+\s*$/, "")}`;
   }
-  return orderText(state, msg.approval?.summary || msg.approval?.label || "this", msg.approval?.stopped === true, msg.approval?.reason);
+  const what = String(a?.summary || a?.label || (isStepAsk(a) ? stepTextOf(a) : "") || "this").replace(/\s*\.+\s*$/, "");
+  if (isStepAsk(a)) {
+    if (state === "approved") return `Approved: ${what}.`;
+    if (state === "changed") return a.edited_text ? `Changed by you: ${a.edited_text}. Running it instead of: ${what}.` : `Change requested: ${what}.`;
+    if (state === "skipped") return `Skipped: ${what}. Going on to the next step.`;
+    if (state === "denied") return `Stopped before this step: ${what}. The run ends here.`;
+  }
+  if (isOperatorStartAsk(a)) {
+    const on = `Start this run on ${machineOf(msg, a)}`;
+    if (state === "approved") return `Approved: ${on}.`;
+    if (state === "denied") return `Stopped: ${on}. Nothing was run.`;
+  }
+  return orderText(state, what, a?.stopped === true, a?.reason);
 }
 
 function orderText(state, what, stopped = false, reason = "") {
@@ -437,6 +489,8 @@ export function createChatCards(deps) {
   const appliedMsgs = new WeakSet();
   const deciding = new Set();
   const openFolds = new Set();
+  const stepDrafts = new Map();
+  const stepInputs = new Map();
   // R198-A2: the one dispatcher of page actions, and what each line's action came to (by msg_id)
   const pageActions = createPageActions({
     doc,
@@ -533,7 +587,15 @@ export function createChatCards(deps) {
       mic.setAttribute("aria-label", "Spoken");
       item.append(mic);
     }
-    const textEl = node(doc, "p", "assist-msg-text", role === "agent" ? talk.friendlyText(msg.text ?? "") : (msg.text ?? ""));
+    const a = role === "agent" && msg.approval && typeof msg.approval === "object" ? msg.approval : null;
+    const open = a ? approvalIsOpen(a, nowMs()) : false;
+    const msgText =
+      a && open && isOperatorStartAsk(a)
+        ? `Start this run on ${machineOf(msg, a)}?`
+        : a && open && isStepAsk(a) && !String(msg.text ?? "").trim()
+          ? (a.step && a.steps ? `Step ${a.step} of ${a.steps}` : a.step ? `Step ${a.step}` : "Check this step before it runs.")
+          : (role === "agent" ? talk.friendlyText(msg.text ?? "") : (msg.text ?? ""));
+    const textEl = node(doc, "p", "assist-msg-text", msgText);
     if (msg.unavailable) {
       textEl.append(" ");
       const link = node(doc, "a", "assist-welcome-link", "Set up a model");
@@ -549,75 +611,7 @@ export function createChatCards(deps) {
       item.append(node(doc, "span", "assist-msg-queue-tag", msg.notSent ? `not sent: ${msg.notSent}` : "waiting"));
     }
 
-    if (role === "agent" && msg.approval && typeof msg.approval === "object") {
-      item.classList.add("assist-msg-approval");
-      item.dataset.approval = String(msg.approval.state ?? "");
-      const note = approvalNote(msg.approval, nowMs());
-      if (note) item.append(node(doc, "p", "assist-approval-note", note));
-      if (approvalIsOpen(msg.approval, nowMs())) {
-        const row = node(doc, "div", "assist-approval-actions");
-        const busy = deciding.has(msg.approval.request_id);
-        if (msg.approval.kind === "plan") {
-          const approveBtn = node(doc, "button", "btn assist-approve", "Approve");
-          approveBtn.type = "button";
-          approveBtn.disabled = busy;
-          approveBtn.addEventListener("click", (ev) => {
-            ev.preventDefault?.();
-            void decideApproval(msg, "approve");
-          });
-          const changeBtn = node(doc, "button", "btn assist-change", "Change");
-          changeBtn.type = "button";
-          changeBtn.disabled = busy;
-          const cancelBtn = node(doc, "button", "btn assist-cancel", "Cancel");
-          cancelBtn.type = "button";
-          cancelBtn.disabled = busy;
-          cancelBtn.addEventListener("click", (ev) => {
-            ev.preventDefault?.();
-            void decideApproval(msg, "cancel");
-          });
-          row.append(approveBtn, changeBtn, cancelBtn);
-          item.append(row);
-
-          const changeForm = node(doc, "form", "assist-change-form");
-          changeForm.hidden = true;
-          const changeInput = doc.createElement("input");
-          changeInput.type = "text";
-          changeInput.className = "assist-change-input";
-          changeInput.placeholder = "What should change?";
-          const sendBtn = node(doc, "button", "btn assist-change-send", "Send");
-          sendBtn.type = "submit";
-          sendBtn.disabled = busy;
-          changeForm.append(changeInput, sendBtn);
-          changeBtn.addEventListener("click", (ev) => {
-            ev.preventDefault?.();
-            changeForm.hidden = !changeForm.hidden;
-            if (!changeForm.hidden) changeInput.focus?.();
-          });
-          changeForm.addEventListener("submit", (ev) => {
-            ev.preventDefault?.();
-            const note = String(changeInput.value || "").trim();
-            if (!note) {
-              errorLine.textContent = "Please say what should change.";
-              return;
-            }
-            void decideApproval(msg, "change", note);
-          });
-          item.append(changeForm);
-        } else {
-          for (const [decision, label, cls] of [["approve", "Approve", "assist-approve"], ["deny", "Deny", "assist-deny"]]) {
-            const b = node(doc, "button", `btn ${cls}`, label);
-            b.type = "button";
-            b.disabled = busy;
-            b.addEventListener("click", (ev) => {
-              ev.preventDefault?.();
-              void decideApproval(msg, decision);
-            });
-            row.append(b);
-          }
-          item.append(row);
-        }
-      }
-    }
+    if (a) renderApproval(msg, item, a, open);
 
     // R198-A2: the POST answer's copy of a line carries its card or page action only in its msg_id
     const payload = role === "agent" && !msg.approval ? replyPayload(msg) : null;
@@ -659,6 +653,170 @@ export function createChatCards(deps) {
       item.append(bar);
     }
     return item;
+  }
+
+  /** R80 / R112c / R197: render pending or closed approval controls inside the agent message bubble. */
+  function renderApproval(msg, item, a, open) {
+    item.classList.add("assist-msg-approval");
+    item.dataset.approval = String(a.state ?? "");
+    const note = approvalNote(a, nowMs());
+    if (note) item.append(node(doc, "p", "assist-approval-note", note));
+    if (!open) {
+      stepDrafts.delete(a.request_id);
+      stepInputs.delete(a.request_id);
+      return;
+    }
+    const busy = deciding.has(a.request_id);
+    if (a.kind === "plan") {
+      const row = node(doc, "div", "assist-approval-actions");
+      const approveBtn = node(doc, "button", "btn assist-approve", "Approve");
+      approveBtn.type = "button";
+      approveBtn.disabled = busy;
+      approveBtn.addEventListener("click", (ev) => {
+        ev.preventDefault?.();
+        void decideApproval(msg, "approve");
+      });
+      const changeBtn = node(doc, "button", "btn assist-change", "Change");
+      changeBtn.type = "button";
+      changeBtn.disabled = busy;
+      const cancelBtn = node(doc, "button", "btn assist-cancel", "Cancel");
+      cancelBtn.type = "button";
+      cancelBtn.disabled = busy;
+      cancelBtn.addEventListener("click", (ev) => {
+        ev.preventDefault?.();
+        void decideApproval(msg, "cancel");
+      });
+      row.append(approveBtn, changeBtn, cancelBtn);
+      item.append(row);
+
+      const changeForm = node(doc, "form", "assist-change-form");
+      changeForm.hidden = true;
+      const changeInput = doc.createElement("input");
+      changeInput.type = "text";
+      changeInput.className = "assist-change-input";
+      changeInput.placeholder = "What should change?";
+      const sendBtn = node(doc, "button", "btn assist-change-send", "Send");
+      sendBtn.type = "submit";
+      sendBtn.disabled = busy;
+      changeForm.append(changeInput, sendBtn);
+      changeBtn.addEventListener("click", (ev) => {
+        ev.preventDefault?.();
+        changeForm.hidden = !changeForm.hidden;
+        if (!changeForm.hidden) changeInput.focus?.();
+      });
+      changeForm.addEventListener("submit", (ev) => {
+        ev.preventDefault?.();
+        const changeNote = String(changeInput.value || "").trim();
+        if (!changeNote) {
+          errorLine.textContent = "Please say what should change.";
+          return;
+        }
+        void decideApproval(msg, "change", changeNote);
+      });
+      item.append(changeForm);
+      return;
+    }
+
+    if (isStepAsk(a)) {
+      const editWrap = node(doc, "div", "assist-step-edit");
+      const label = node(doc, "label", "assist-step-label", "Step text");
+      const inputId = `assist-step-${String(a.request_id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
+      label.setAttribute("for", inputId);
+
+      const prev = stepInputs.get(a.request_id);
+      const wasFocused = Boolean(prev && doc?.activeElement === prev);
+      const selStart = wasFocused ? prev.selectionStart : null;
+      const selEnd = wasFocused ? prev.selectionEnd : null;
+
+      const stepInput = doc.createElement("textarea");
+      stepInput.id = inputId;
+      stepInput.className = "assist-step-input";
+      stepInput.rows = 2;
+      stepInput.placeholder = "What should this step do?";
+      stepInput.setAttribute("aria-label", "Step text");
+      stepInput.disabled = busy;
+      stepInput.value = stepDrafts.has(a.request_id) ? stepDrafts.get(a.request_id) : stepTextOf(a);
+      stepInputs.set(a.request_id, stepInput);
+      stepInput.addEventListener("input", () => {
+        stepDrafts.set(a.request_id, stepInput.value);
+      });
+      const submitChange = () => {
+        const edited = String(stepInput.value ?? "").trim();
+        if (!edited) {
+          errorLine.textContent = "Please say what the step should be instead.";
+          stepInput.focus?.();
+          return;
+        }
+        stepDrafts.set(a.request_id, stepInput.value);
+        void decideApproval(msg, "change", edited);
+      };
+      stepInput.addEventListener("keydown", (ev) => {
+        if ((ev?.ctrlKey || ev?.metaKey) && ev?.key === "Enter") {
+          ev.preventDefault?.();
+          submitChange();
+        }
+      });
+      if (wasFocused) {
+        queueMicrotask(() => {
+          if (stepInput.isConnected !== false) {
+            stepInput.focus?.({ preventScroll: true });
+            if (typeof selStart === "number" && typeof selEnd === "number") stepInput.setSelectionRange?.(selStart, selEnd);
+          }
+        });
+      }
+      editWrap.append(label, stepInput);
+      item.append(editWrap);
+
+      const row = node(doc, "div", "assist-approval-actions assist-step-actions");
+      const approveBtn = node(doc, "button", "btn assist-approve", "Approve");
+      approveBtn.type = "button";
+      approveBtn.disabled = busy;
+      approveBtn.addEventListener("click", (ev) => {
+        ev.preventDefault?.();
+        void decideApproval(msg, "approve");
+      });
+      const changeBtn = node(doc, "button", "btn assist-change", "Change");
+      changeBtn.type = "button";
+      changeBtn.disabled = busy;
+      changeBtn.addEventListener("click", (ev) => {
+        ev.preventDefault?.();
+        submitChange();
+      });
+      const skipBtn = node(doc, "button", "btn assist-skip", "Skip");
+      skipBtn.type = "button";
+      skipBtn.disabled = busy;
+      skipBtn.addEventListener("click", (ev) => {
+        ev.preventDefault?.();
+        void decideApproval(msg, "skip");
+      });
+      const stopBtn = node(doc, "button", "btn assist-stop", "Stop");
+      stopBtn.type = "button";
+      stopBtn.disabled = busy;
+      stopBtn.addEventListener("click", (ev) => {
+        ev.preventDefault?.();
+        void decideApproval(msg, "deny");
+      });
+      row.append(approveBtn, changeBtn, skipBtn, stopBtn);
+      item.append(row);
+      return;
+    }
+
+    const row = node(doc, "div", "assist-approval-actions");
+    const pairs =
+      isOperatorStartAsk(a) || a.kind === "start"
+        ? [["approve", "Approve", "assist-approve"], ["deny", "Stop", "assist-stop"]]
+        : [["approve", "Approve", "assist-approve"], ["deny", "Deny", "assist-deny"]];
+    for (const [decision, label, cls] of pairs) {
+      const b = node(doc, "button", `btn ${cls}`, label);
+      b.type = "button";
+      b.disabled = busy;
+      b.addEventListener("click", (ev) => {
+        ev.preventDefault?.();
+        void decideApproval(msg, decision);
+      });
+      row.append(b);
+    }
+    item.append(row);
   }
 
   /** R198-A1: the target line, then the red button and Keep while it waits, else the outcome line. */
@@ -799,7 +957,12 @@ export function createChatCards(deps) {
       // The owner's decision goes first through the core canvas route (it decides as human:<login>, the only
       // principal the core lets decide an approval; the node's own aux socket is refused). Where the page has no
       // such route (a bare minion page: 404, or 405 for a POST to an unknown path) the node-local route is the fallback.
-      const state = decision === "approve" ? "approved" : decision === "change" ? "changed" : decision === "cancel" ? "cancelled" : "denied";
+      const state =
+        decision === "approve" ? "approved"
+          : decision === "change" ? "changed"
+          : decision === "skip" ? "skipped"
+          : decision === "cancel" ? "cancelled"
+          : "denied";
       const body = { decision };
       if (msg.approval.node) body.node = msg.approval.node;
       // R80 / R112c: run:<n> and plan:<id> are this node's own approvals, not core ones: the node route decides them.
@@ -810,9 +973,11 @@ export function createChatCards(deps) {
         body: JSON.stringify(body),
       });
       if (canvas.ok) {
-        msg.approval = { ...msg.approval, state, decided_at: new Date().toISOString() };
+        msg.approval = { ...msg.approval, state, ...(decision === "change" && note ? { edited_text: note } : {}), decided_at: new Date().toISOString() };
         msg.text = decidedText(msg, state);
-        if (decision === "approve") holdLive();
+        stepDrafts.delete(id);
+        stepInputs.delete(id);
+        if (decision === "approve" || decision === "change" || decision === "skip") holdLive();
       } else if (canvas.status !== 404 && canvas.status !== 405 && canvas.status !== 501) {
         const errBody = await canvas.json().catch(() => null);
         errorLine.textContent = errBody?.error?.message ?? errBody?.message ?? `HTTP ${canvas.status}`;
@@ -828,9 +993,17 @@ export function createChatCards(deps) {
         } else {
           const data = await res.json().catch(() => null);
           const done = data?.state ?? state;
-          msg.approval = { ...msg.approval, state: done, decided_at: data?.decided_at ?? new Date().toISOString(), ...(data?.decided_by ? { decided_by: data.decided_by } : {}) };
+          msg.approval = {
+            ...msg.approval,
+            state: done,
+            ...(decision === "change" && note ? { edited_text: note } : {}),
+            decided_at: data?.decided_at ?? new Date().toISOString(),
+            ...(data?.decided_by ? { decided_by: data.decided_by } : {}),
+          };
           msg.text = decidedText(msg, done);
-          if (done === "approved" || decision === "approve") holdLive();
+          stepDrafts.delete(id);
+          stepInputs.delete(id);
+          if (done === "approved" || decision === "approve" || decision === "change" || decision === "skip") holdLive();
         }
       }
     } catch (err) {
