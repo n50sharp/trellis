@@ -580,7 +580,7 @@ test("R107: attachApp when the add-on is paired but never connects gives up afte
   try {
     await r.pair();
     const t0 = Date.now();
-    await assert.rejects(r.ext.attachApp({ since: Date.now(), waitMs: 120 }), /add-on|browser/i);
+    await assert.rejects(r.ext.attachApp({ since: Date.now(), waitMs: 120 }), /Edge is not running on .+: open Edge and the app tab, then ask again/);
     assert.ok(Date.now() - t0 < 2000);
     assert.equal(r.asked.length, 0);
   } finally { await r.close(); }

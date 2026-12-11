@@ -161,7 +161,7 @@ test("D104 (B9): Edge started on the address but the add-on never connected -> s
   try {
     await assert.rejects(
       r.panes.open({ agentId: "ag", url: "https://example.org/" }),
-      (e: Error) => /page is open in your browser/i.test(e.message) && /add-on did not connect/i.test(e.message) && !/nothing was opened|no page to show|\bdone\b/i.test(e.message),
+      (e: Error) => /Edge is not running on .+: open Edge and the app tab, then ask again/.test(e.message) && !/nothing was opened|no page to show|\bdone\b/i.test(e.message),
     );
     assert.equal(r.launched.length, 1, "Edge was started once, on the address");
     assert.deepEqual(r.launched[0]!.args, ["https://example.org/"]);

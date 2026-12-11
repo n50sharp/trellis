@@ -54,7 +54,7 @@ function connectExt(svc: BrowserExtService, opts: { tabId?: number; url?: string
 
 test("openTab + tab_detached writes exactly one pane opened and one pane closed line with origin only", async () => {
   const records: LogRecord[] = [];
-  const logger = createLogger({ sinks: [(r) => records.push(r)] });
+  const logger = createLogger({ sinks: [(r) => { if (r.msg === "pane opened" || r.msg === "pane closed") records.push(r); }] });
   const svc = new BrowserExtService({ nodeId: "ryzen", requestTimeoutMs: 2000, log: logger as never });
   const ws = connectExt(svc, { tabId: 7, url: "https://example.com/secret/path?token=abc&foo=1" });
 
@@ -93,7 +93,7 @@ test("openTab + tab_detached writes exactly one pane opened and one pane closed 
 
 test("attached tab (unprompted tab_attached) logs opened_by attached; releasePane logs closed_by api; close() logs closed_by restart", () => {
   const records: LogRecord[] = [];
-  const logger = createLogger({ sinks: [(r) => records.push(r)] });
+  const logger = createLogger({ sinks: [(r) => { if (r.msg === "pane opened" || r.msg === "pane closed") records.push(r); }] });
   const svc = new BrowserExtService({ nodeId: "ryzen", requestTimeoutMs: 2000, log: logger as never });
   const ws = connectExt(svc);
 

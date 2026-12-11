@@ -13,7 +13,7 @@ import {
   type ExtPaneEvent,
   type ExtPaneView,
 } from "../../mission/src/browserext/index.ts";
-import { OPEN_TAB_ADDRESS_NOT_CONNECTED } from "../../mission/src/browserext/service.ts";
+import { OPEN_TAB_ADDRESS_NOT_CONNECTED, OPEN_TAB_NOT_CONNECTED } from "../../mission/src/browserext/service.ts";
 import { createFilePairingStore, PAIRING_FILE, type PairingStore } from "../../mission/src/browserext/pairing_store.ts";
 import { APP_WINDOW_HOST, appWindowMarker, noAnswerNote, notSetUpNote } from "../../mission/src/openapp/auto.ts";
 import { canonicalJson } from "../../pane/src/driver/safety.ts";
@@ -78,10 +78,28 @@ function plainStamp(stamp: unknown): boolean {
   return !!stamp && typeof stamp === "object" && !Array.isArray(stamp) && Object.keys(stamp).every((k) => k === "in_canvas");
 }
 
+/** Plain message when the paired browser add-on is not connected (Edge is not running or closed). */
+export function edgeNotRunningText(machine: string, app?: string): string {
+  const m = machine.trim() || os.hostname();
+  const a = app?.trim();
+  const target = !a || /^the app$/i.test(a) ? "the app" : /^the\s+/i.test(a) ? a : `the ${a}`;
+  return `Edge is not running on ${m}: open Edge and ${target} tab, then ask again`;
+}
+
+function isAddonNotConnectedError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return (
+    err.message === OPEN_TAB_ADDRESS_NOT_CONNECTED ||
+    err.message === OPEN_TAB_NOT_CONNECTED ||
+    err.message === "the browser is not connected" ||
+    err.message === "the browser disconnected"
+  );
+}
+
 /** D104 (B9): the plain refusal when the add-on could not open the page in the owner's Edge. Never starts with "Done". */
 function notOpenedText(url: string, err: unknown): string {
-  // D67: Edge was started on the address but the add-on did not connect: the page IS open, Kheira just cannot use the tab. Say that, not "nothing was opened".
-  if (err instanceof Error && err.message === OPEN_TAB_ADDRESS_NOT_CONNECTED) return OPEN_TAB_ADDRESS_NOT_CONNECTED;
+  if (err instanceof Error && err.message.startsWith("Edge is not running on ")) return err.message;
+  if (isAddonNotConnectedError(err)) return edgeNotRunningText(os.hostname());
   let site = url;
   try {
     site = new URL(url).host;
@@ -514,28 +532,52 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     close?: (paneId: string, reason?: string) => Promise<void>;
     setCanvas?: (slots: { main?: string | null; second?: string | null }) => void;
   };
-  const unavailable = (what: string) => Object.assign(new Error(`${what}: no browser pane controller on this node`), { code: "E_UNAVAILABLE" });
+  const unavailable = (what: string) => {
+    if (service.isPaired() && !service.status().connected) {
+      return Object.assign(new Error(edgeNotRunningText(os.hostname())), { code: "E_UNAVAILABLE" });
+    }
+    return Object.assign(new Error(`${what}: no browser pane controller on this node`), { code: "E_UNAVAILABLE" });
+  };
+  const asEdgeNotRunning = (err: unknown, app?: string): Error | undefined => {
+    if (!service.isPaired() || service.status().connected) return undefined;
+    if (!(err instanceof Error)) return undefined;
+    const code = (err as { code?: unknown }).code;
+    if (isAddonNotConnectedError(err) || code === "E_UNAVAILABLE" || code === "detached") {
+      return Object.assign(new Error(edgeNotRunningText(os.hostname(), app)), { code: "E_UNAVAILABLE" });
+    }
+    return undefined;
+  };
 
   // opts.waitMs (R101a rework): a caller that must answer within a deadline (a minion answering the overlord's open-app ask) waits less
-  const openRealTab = (url: string, opts: { waitMs?: number } = {}): Promise<ExtPaneView> =>
-    service.openTab(url, {
-      launchBrowser: async (address) => {
-        // lazy: panes.ts imports this file, so its nodeDesktop is read at call time
-        const desktop = o.desktop ? o.desktop() : (await import("./panes.ts")).nodeDesktop();
-        // D67: the browser starts ON the address, so the owner never sees an empty page while the add-on wakes
-        const r = await startRealBrowser(desktop, { url: address, ...(o.launchEnv ?? {}) });
-        return r.onAddress ? { started_on_address: true } : undefined;
-      },
-      ...(opts.waitMs ? { waitMs: opts.waitMs } : o.openTabWaitMs ? { waitMs: o.openTabWaitMs } : {}),
-    });
+  const openRealTab = async (url: string, opts: { waitMs?: number } = {}): Promise<ExtPaneView> => {
+    try {
+      return await service.openTab(url, {
+        launchBrowser: async (address) => {
+          // lazy: panes.ts imports this file, so its nodeDesktop is read at call time
+          const desktop = o.desktop ? o.desktop() : (await import("./panes.ts")).nodeDesktop();
+          // D67: the browser starts ON the address, so the owner never sees an empty page while the add-on wakes
+          const r = await startRealBrowser(desktop, { url: address, ...(o.launchEnv ?? {}) });
+          return r.onAddress ? { started_on_address: true } : undefined;
+        },
+        ...(opts.waitMs ? { waitMs: opts.waitMs } : o.openTabWaitMs ? { waitMs: o.openTabWaitMs } : {}),
+      });
+    } catch (err) {
+      throw asEdgeNotRunning(err) ?? err;
+    }
+  };
 
   // R107: the add-on is handed a marker address that means "attach the app window opened since then" (it never opens a tab for it)
   const attachApp = async (a: { since: number; appId?: string; startUrl?: string; waitMs?: number }): Promise<ExtPaneView> => {
-    const pane = await service.openTab(appWindowMarker(a.since, a.appId, a.startUrl), {
-      // the app is already started: no browser to start; with no add-on connected yet, wait for it (then attach_tab is used)
-      launchBrowser: async () => ({ started_on_address: true }),
-      ...(a.waitMs ? { waitMs: a.waitMs } : o.openTabWaitMs ? { waitMs: o.openTabWaitMs } : {}),
-    });
+    let pane: ExtPaneView;
+    try {
+      pane = await service.openTab(appWindowMarker(a.since, a.appId, a.startUrl), {
+        // the app is already started: no browser to start; with no add-on connected yet, wait for it (then attach_tab is used)
+        launchBrowser: async () => ({ started_on_address: true }),
+        ...(a.waitMs ? { waitMs: a.waitMs } : o.openTabWaitMs ? { waitMs: o.openTabWaitMs } : {}),
+      });
+    } catch (err) {
+      throw asEdgeNotRunning(err) ?? err;
+    }
     let host = "";
     try {
       host = new URL(pane.url).hostname;

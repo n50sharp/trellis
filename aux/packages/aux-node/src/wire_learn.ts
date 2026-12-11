@@ -104,7 +104,7 @@ import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
 import type { InputEvent } from "../../pane/src/index.ts";
 import { validateAppUrl } from "../../mission/src/openapp/url.ts";
 import { normRef } from "../../mission/src/browserext/service.ts";
-import { extActWrapFor, nodeBrowserExt, wrapExtAct } from "./browser_ext.ts";
+import { edgeNotRunningText, extActWrapFor, nodeBrowserExt, wrapExtAct } from "./browser_ext.ts";
 import { sharedSkillsDir, starterSkillsSource } from "./skills_home.ts";
 // R134 SHARE-3: a skill that arrives from another machine (see "arrival" below)
 import { unpackSkill, validatePackage, type SharePackage } from "../../mission/src/learn/share_pack.ts";
@@ -1613,6 +1613,14 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       },
     });
   };
+  const edgeGoneError = (app?: string): LearnError =>
+    new LearnError("E_UNAVAILABLE", edgeNotRunningText((o.machine ?? (() => os.hostname()))(), app));
+  const addonDisconnected = (paneId?: string): boolean => {
+    if (!ext || typeof ext.status !== "function" || ext.status().connected) return false;
+    if (paneId && ext.isExtId(paneId)) return true;
+    return typeof ext.isPaired === "function" && ext.isPaired();
+  };
+
   const baseApiApprove = apiLearnApprove(approvals, { minion: (o.machine ?? (() => "this machine"))(), mission: () => approvals.currentMode()?.mission_id });
   const ports: ApiLearnPorts = {
     mode: o.mode ?? (() => approvals.currentMode()?.mode),
@@ -1648,6 +1656,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           // v1.1.2 X2: a start that timed out can still finish in the add-on, and with no handle nothing else stops it, so an old
           // add-on refused every later run on that tab until a reload. Send the stop now, not awaited: the reply is not held up.
           void ext.stopNetCapture(p.pane_id).catch(() => {});
+          if (addonDisconnected(p.pane_id)) throw edgeGoneError(panes.app(p.pane_id)?.name);
           throw e;
         }
         return {
@@ -2108,6 +2117,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return title ? { title } : {};
   };
   const notAnswering = (label: string, e: unknown): LearnError => {
+    if (ext && typeof ext.status === "function" && !ext.status().connected) return edgeGoneError(label);
     const why = ((e as Error)?.message ?? String(e)).replace(/[.\s]+$/, "");
     return new LearnError("E_UNAVAILABLE", `your browser tab with ${label} is not answering (${why}). ${CANNOT_START_HINT}`);
   };
@@ -2168,7 +2178,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     }
     if (service.stepTimeline(paneId).length > 0 || api.status(paneId).learning) throw new LearnError("E_CONFLICT", "already watching this app; stop that one first");
     const found = panes.app(paneId);
-    if (!found) throw new LearnError("E_NOT_FOUND", `no open pane ${paneId}`);
+    if (!found) {
+      if (addonDisconnected(paneId)) throw edgeGoneError(appNameIn);
+      throw new LearnError("E_NOT_FOUND", `no open pane ${paneId}`);
+    }
     // D74/D78: the app's real name: the name given at Open app, else the page title (never just its address), else the host
     const looked = isExt ? await probeTab(paneId, appNameIn?.trim() || found.name || "the app") : undefined;
     const pageTitle = isExt ? looked?.title : await panes.view(paneId).then((v) => v.title, () => undefined);
@@ -2366,7 +2379,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         if (w) return runningView(w);
       }
     }
-    if (want && !own.has(want)) throw new LearnError("E_NOT_FOUND", `no open pane ${want}`);
+    if (want && !own.has(want)) {
+      if (addonDisconnected(want)) throw edgeGoneError();
+      throw new LearnError("E_NOT_FOUND", `no open pane ${want}`);
+    }
     const { hint, app_name } = decodeLearnHint(c.app_name);
     if (c.action === "start") {
       if (!want) throw new LearnError("E_BAD_REQUEST", "pane_id is required to start: call pane_list and pass the app's pane_id");
@@ -2587,7 +2603,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     async open(url, agent): Promise<ExplorePaneRow> {
       const v = validateAppUrl(url);
       if (!v.ok) throw new LearnError("E_BAD_REQUEST", v.message);
-      if (typeof ctl.open !== "function") throw new LearnError("E_UNAVAILABLE", "this machine cannot open an app pane right now");
+      if (typeof ctl.open !== "function") throw addonDisconnected() ? edgeGoneError() : new LearnError("E_UNAVAILABLE", "this machine cannot open an app pane right now");
       const agentId = agent?.trim() || "overlord";
       // opened_by matches OWNER_STAMP in wire_ui_minion.ts so the pane picker shows it as the owner's (D93 review)
       const opened = (await ctl.open({ agentId, url: v.value.url, stamp: { source: "owner_open_app", url: v.value.url, title: v.value.host, opened_by: "minion-page-owner" }, trellisOnly: true })) as { pane?: { pane_id?: string; title?: string } } | undefined;
@@ -2602,7 +2618,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       const tab = ext?.list().find((t) => t.pane_id === pane_id);
       const ctlRow = ctl.list().find((p) => p.pane_id === pane_id);
       const row = tab ? undefined : ctlRow;
-      if (!row && !tab) throw new LearnError("E_NOT_FOUND", `no open pane ${pane_id}`);
+      if (!row && !tab) {
+        if (addonDisconnected(pane_id)) throw edgeGoneError();
+        throw new LearnError("E_NOT_FOUND", `no open pane ${pane_id}`);
+      }
       const who = agent?.trim() || ctlRow?.agent_id || "overlord";
       // the skill is named after the app's real name (the name given at Open app, else the page title, else the host), resolved by startWatch
       const r = (await startWatch(who, pane_id, { explore: true, minutes }, undefined, signal, { kheira: true, agents: [...(agent ? [agent] : []), ...(ctlRow?.agent_id ? [ctlRow.agent_id] : [])] })) as { watch: { id: string; ends_at: string } };

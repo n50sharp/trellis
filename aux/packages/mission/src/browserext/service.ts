@@ -483,6 +483,11 @@ export class BrowserExtService {
         s.browser = str(m.browser, 80);
         s.extVersion = str(m.ext_version, 40);
         s.caps = new Set(Array.isArray(m.caps) ? m.caps.slice(0, 20).map((c) => str(c, 40)) : []);
+        this.log.info("browser add-on connected", {
+          ...(s.browser ? { browser: s.browser } : {}),
+          ...(s.extVersion ? { ext_version: s.extVersion } : {}),
+          tabs: s.tabs.size,
+        });
         this.wakeWaiters();
         return;
       case "tab_attached": {
@@ -630,6 +635,10 @@ export class BrowserExtService {
   /** Ends a session's tabs and requests. `resumable`: the socket is gone but the pairing stays (until its expiry) for a reconnect. */
   private endSession(s: Session, reason: string, resumable = false): void {
     if (this.sessions.get(s.token) !== s) return;
+    const wasConnected = Boolean(s.ws);
+    const browser = s.browser;
+    const extVersion = s.extVersion;
+    const tabs = s.tabs.size;
     if (!resumable) this.sessions.delete(s.token);
     // D64: a closed connection counts as the last time the browser was seen; a pairing that never connected keeps its old time
     if (resumable && s.ws) this.touch(s, true);
@@ -648,6 +657,16 @@ export class BrowserExtService {
       delete s.caps;
       delete s.browser;
       delete s.extVersion;
+    } else {
+      s.ws = undefined;
+    }
+    if (wasConnected) {
+      this.log.info("browser add-on disconnected", {
+        reason,
+        ...(browser ? { browser } : {}),
+        ...(extVersion ? { ext_version: extVersion } : {}),
+        tabs,
+      });
     }
     if (ws && !ws.closed) ws.close(1000, reason);
   }
