@@ -157,6 +157,12 @@ export interface MissionRunnerOptions {
   stepHeartbeatMs?: number;
   /** R183: the pause after each plan step before the next one starts (ms; default 3000; 0 = none). Not after the last step; the owner's Stop ends it at once. */
   stepPauseMs?: number;
+  /** R205-E: warms a mission session on task arrival (default: agent.warmSession when present). */
+  warmSession?: (agent: string, session_id: string) => Promise<void>;
+  /** R205-E: reads latest context usage {used, window, compactions?} for a mission session segment at brief() time. */
+  contextUsage?: (session_id: string, mission_id: string) => { used?: number; window?: number; compactions?: number } | null | undefined | Promise<{ used?: number; window?: number; compactions?: number } | null | undefined>;
+  /** R205-E: reads compaction count for a mission session segment at brief() time. */
+  compactions?: (session_id: string, mission_id: string) => number | Promise<number>;
   /** R205-D: how often a mission waiting for another mission's app looks again (ms; default 10 s). */
   appRecheckMs?: number;
   /** R205-D: how long it waits before the owner is asked, or in Supervisor the task stops (ms; default 2 minutes). */
@@ -628,10 +634,14 @@ export class MissionRunner {
   constructor(opts: MissionRunnerOptions) {
     this.#o = opts;
     this.#onError = opts.onError ?? (() => {});
+    const warmSession = opts.warmSession ?? opts.agent.warmSession;
     this.#missions = missionSessions({
       steerTurn: (agent, session_id, text, by) => (this.#steerTurn ? this.#steerTurn(agent, session_id, text, by) : Promise.reject(new Error("no turn.steer on this machine"))),
       cancelTurn: (agent, session_id) => (this.#cancelTurn ? this.#cancelTurn(agent, session_id) : Promise.resolve()),
       talkTurn: (session, text) => this.#talkTurn(session, text),
+      ...(warmSession ? { warmSession: (agent, session_id) => warmSession(agent, session_id) } : {}),
+      ...(opts.contextUsage ? { contextUsage: opts.contextUsage } : {}),
+      ...(opts.compactions ? { compactions: opts.compactions } : {}),
       onError: (err) => this.#onError(err),
     });
   }
@@ -678,6 +688,9 @@ export class MissionRunner {
   async #openRun(task: TaskAssign, ctx: minion.TaskContext, mission_id: string, opening: { stop: boolean }): Promise<minion.TaskHookResult | undefined> {
     this.#ended.delete(mission_id); // R122: a rerun of an ended mission runs here again
     this.#stopped.delete(mission_id);
+    const arrivalSession = this.#missions.of(mission_id);
+    arrivalSession.agent ??= ctx.agent;
+    void arrivalSession.warm(ctx.agent);
     const body = parseBody(task.body);
     const chatWork = body["chat_work"] === true; // R50: work taken from Agent Chat has no planned app; the agent opens what it needs
     const cleanup = body["cleanup"] === true; // R68: a clean-up step opens no app
@@ -721,7 +734,7 @@ export class MissionRunner {
         } else {
           const opened = await this.#o.host.open({
             agentId: ctx.agent,
-            sessionId: ctx.session_id,
+            sessionId: arrivalSession.id,
             source: app.source,
             ...(url !== undefined ? { url } : {}),
             ...(app.source === "desktop" ? { command: app.command } : {}),
@@ -752,7 +765,7 @@ export class MissionRunner {
     const hint = pane_id ? this.#hints.get(pane_id) : undefined;
     const run: Run = { task, mission_id, app, pane_id, ...(hint?.window_query ? { window_query: hint.window_query } : {}), ...(hint?.attached ? { attached: true } : {}), running: false, steps: 0, steers: [], ...(chatBodyOf(task).chat_work === true && chatBodyOf(task).watch ? { watch: true } : {}), ...(cleanup ? { cleanup: true } : {}), ...(!cleanup && body["cleanup_last"] === true ? { cleanupLast: true } : {}) };
     const mine = this.#sessions.get(mission_id) ?? new Map();
-    mine.set(`${ctx.agent}\0${ctx.session_id}`, { agent: ctx.agent, session_id: ctx.session_id });
+    mine.set(`${ctx.agent}\0${arrivalSession.id}`, { agent: ctx.agent, session_id: arrivalSession.id });
     this.#sessions.set(mission_id, mine);
     this.#bySession.set(ctx.session_id, run);
     this.#byTask.set(task.task_id, run);
@@ -1115,7 +1128,7 @@ export class MissionRunner {
       const agent = run?.agent ?? session.agent;
       if (this.#steerTurn && agent) {
         try {
-          await this.#steerTurn(agent, run?.session_id ?? session.id, payload.text, by);
+          await this.#steerTurn(agent, session.id, payload.text, by);
           return "steered";
         } catch (err) {
           this.#onError(err);
@@ -1206,7 +1219,7 @@ export class MissionRunner {
     const agent = run?.agent ?? session.agent;
     if (!run || !agent || this.#ended.has(mission_id)) return nothing;
     run.agent = agent;
-    run.session_id ??= session.id;
+    run.session_id = session.id;
     const report = this.#reporter(run);
     const wall_s = missionWallSeconds(1, this.#o.agentWallS);
     const turn = {
@@ -1410,10 +1423,10 @@ export class MissionRunner {
   async #runMission(run: Run, req: minion.TurnRequest): Promise<minion.TurnOutcome> {
     run.running = true;
     run.agent = req.agent;
-    run.session_id = req.session_id;
     if (req.model) run.model = req.model;
     const session = this.#missions.of(run.mission_id);
     session.agent = req.agent; // R205-A: the mission's agent on this machine
+    run.session_id = session.id;
     if (run.stopAsked) {
       run.running = false;
       return { stop_reason: "cancelled" }; // R127: cancelled before its turn began
@@ -1470,6 +1483,7 @@ export class MissionRunner {
               this.#o.agent.runTurn(
                 {
                   ...req,
+                  session_id: session.id,
                   ...(wall_s !== undefined ? { wall_s } : {}),
                   tools: missionToolsFor(run),
                   pane_id: run.pane_id,
@@ -1526,8 +1540,11 @@ export class MissionRunner {
 
   /** The turn request for one agent turn of this task (the pane tools, this task's ids). */
   #turnOf(run: Run, req: minion.TurnRequest, text: string, wall_s?: number) {
+    const session = this.#missions.of(run.mission_id);
+    run.session_id = session.id;
     return {
       ...req,
+      session_id: session.id,
       text,
       ...(wall_s !== undefined ? { wall_s } : {}),
       tools: missionToolsFor(run),
@@ -1559,9 +1576,16 @@ export class MissionRunner {
     run.resumeFrom = i + 1;
     const session = this.#missions.of(run.mission_id);
     // built when it is sent, so it lists the plan as it is then (a step the owner changed before it ran shows the owner's text only)
-    session.brief(() => missionBrief(run, body, specs, this.#modeOf(run.mission_id, body), run.resumeFrom ?? 1));
-    /** R205-A: a runner note (a step's check, the owner's decision) for the session's next turn. */
-    const note = (text: string): void => session.note(clip(text, 240));
+    await session.brief(() => missionBrief(run, body, specs, this.#modeOf(run.mission_id, body), run.resumeFrom ?? 1));
+    run.session_id = session.id;
+    const mine = this.#sessions.get(run.mission_id);
+    if (mine) mine.set(`${req.agent}\0${session.id}`, { agent: req.agent, session_id: session.id });
+    /** R205-A/R205-E: a runner note (a step's check, the owner's decision) for the session's next turn and rollover digest. */
+    const note = (text: string): void => {
+      const clipped = clip(text, 240);
+      session.note(clipped);
+      session.recordResult(clipped);
+    };
     // D109b: the stuck state of the step being worked: when it began, whether its one extra try is spent, what the last try ended with
     let stuck: { step: number; since: number; extraUsed: boolean; last?: LastTry } | undefined;
     const stoppedAt = (spec: StepSpec): MissionTurnOutcome => ({ stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner at step ${spec.n} of ${total}: ${spec.instruction}`, 500) });

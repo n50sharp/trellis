@@ -439,11 +439,34 @@ export function minionAgentsPort(turns: Pick<AuxTurns, "turn" | "cancel" | "list
  * pane toolset drives the app the runner opened; the pane id is in the turn text), and every finished tool call is
  * one step for io.step, which the runner turns into a task.progress line.
  */
+function isNoWarmRpc(err: unknown): boolean {
+  const e = err as { code?: string; message?: string } | null;
+  return e?.code === "E_NOT_FOUND" || /unexpected\s+session\.warm|unknown.*session\.warm|method not found/i.test(String(e?.message ?? ""));
+}
+
 export function missionAgentPort(
-  turns: Pick<AuxTurns, "turn" | "steer"> & Partial<Pick<AuxTurns, "cancel">>,
+  turns: Pick<AuxTurns, "turn" | "steer"> & Partial<Pick<AuxTurns, "cancel" | "warm" | "listAgents">>,
   opts: { ownerDenied?: (taskId: string) => string | undefined; graceMs?: number } = {},
 ): MissionAgentPort {
+  let resolvedWarmer: ((agent: string, session_id: string) => Promise<void>) | undefined;
   return {
+    async warmSession(agent, session_id) {
+      try {
+        if (typeof turns.warm === "function") {
+          await turns.warm(agent, session_id);
+          return;
+        }
+        if (!resolvedWarmer && typeof turns.listAgents === "function") {
+          lastListWarmer = undefined;
+          await turns.listAgents();
+          if (lastListWarmer) resolvedWarmer = lastListWarmer;
+        }
+        if (resolvedWarmer) await resolvedWarmer(agent, session_id);
+      } catch (err) {
+        if (isNoWarmRpc(err)) return;
+        throw err;
+      }
+    },
     async runTurn(req, io) {
       // Card t_e199a150: the owner pressed Deny for this task. The agent is told to end the step as blocked; if it keeps
       // going, the turn is cancelled after a short grace and the task ends blocked either way (capability_gap).

@@ -25,6 +25,7 @@ import { FleetTasks, TaskStore } from "../../fleet/src/queue/index.ts";
 import { MissionStore, Missions } from "../../mission/src/index.ts";
 import { parseStaleAfterS } from "../../mission/src/runner/fresh.ts";
 import { createMissionRunner, type AppHost, type MissionAgentPort, type MissionRunner, type StepResult } from "../../mission/src/runner/index.ts";
+import { nodeContextMeter } from "../../mission/src/web/context_meter.ts";
 import { FindingsConsumer, findingToolHandlers, type FindingContext, type FindingPane } from "../../mission/src/findings/index.ts";
 import { isDesktopPaneId } from "../../mission/src/openapp/minion.ts";
 import { KanbanProjection } from "../../mission/src/kanban/project.ts";
@@ -422,6 +423,9 @@ function localMissionRunner(
     onPaneUse: (e) => emitPaneUse(e),
     // R183: the pause between plan steps (KHEIRA_STEP_PAUSE_MS; default 3000, 0 = none)
     ...(/^\d+$/.test(process.env["KHEIRA_STEP_PAUSE_MS"] ?? "") ? { stepPauseMs: Number(process.env["KHEIRA_STEP_PAUSE_MS"]) } : {}),
+    // R205-E: context usage and compaction count from the node's meter for rollover at brief() time
+    contextUsage: (session_id) => nodeContextMeter().sessionUsage(session_id),
+    compactions: (session_id) => nodeContextMeter().compactions(session_id),
     // R112d: a plan's once steps run one by one (skill, direct way, agent on the page) with their done-when checked from page structure
     // D109e: the port reads this node's ledger, so a stuck step's extra try gets the mission's recommendation lines
     // R112e: ...and a timed watch step keeps a small picture (a stored frame of the pane) at its start, on each target change and at its end
@@ -453,6 +457,14 @@ function localMissionRunner(
 
   // Capture the inner AgentsPort's cancelTurn when startFleet wraps it, so archiving a running mission can cancel
   // steps running on the overlord's own TaskRunner (fleet.ts selfSend does not subscribe to task.cancel on the bus).
+  const findRunning = (session_id: string): FindingContext | undefined => {
+    const direct = running.get(session_id);
+    if (direct) return direct;
+    for (const fc of running.values()) {
+      if (runner.missionSession(fc.mission_id).id === session_id) return fc;
+    }
+    return undefined;
+  };
   let cancelLocalTurn: ((agent: string, session_id: string) => Promise<void>) | null = null;
   const origAgents = runner.agents.bind(runner);
   runner.agents = (inner) => {
@@ -462,7 +474,7 @@ function localMissionRunner(
     return {
       ...port,
       runTurn: async (req) => {
-        const mission_id = running.get(req.session_id)?.mission_id;
+        const mission_id = findRunning(req.session_id)?.mission_id;
         if (!mission_id) return port.runTurn(req);
         const end = await stepTabs.hold(mission_id); // D109d: the step meets the owner's attached tabs
         try {
@@ -476,7 +488,7 @@ function localMissionRunner(
 
   // The finding tool reports for the mission task whose turn started last and is not cancelled.
   const running = new Map<string, FindingContext>();
-  const activeByTask = new Map<string, { agent: string; session_id: string }>();
+  const activeByTask = new Map<string, { agent: string; session_id: string; mission_id: string }>();
   let current: FindingContext | null = null;
   const hook: TaskHook = async (task, tctx: TaskContext) => {
     const res = await runner.hook(task, tctx);
@@ -484,7 +496,7 @@ function localMissionRunner(
     if (mission_id && !(res && "block" in res && res.block)) {
       const fc: FindingContext = { mission_id, task_id: task.task_id, agent_id: tctx.agent, session_id: tctx.session_id };
       running.set(tctx.session_id, fc);
-      activeByTask.set(task.task_id, { agent: tctx.agent, session_id: tctx.session_id });
+      activeByTask.set(task.task_id, { agent: tctx.agent, session_id: tctx.session_id, mission_id });
       current = fc;
       tctx.signal.addEventListener("abort", () => {
         running.delete(tctx.session_id);
@@ -505,7 +517,10 @@ function localMissionRunner(
   const cancelTask = async (taskId: string, reason?: string): Promise<void> => {
     runner.stopTask(taskId, reason); // R127: a step waiting on the owner, a watch or a page call ends too, not only the agent's turn
     const entry = activeByTask.get(taskId);
-    if (entry && cancelLocalTurn) await cancelLocalTurn(entry.agent, entry.session_id);
+    if (entry && cancelLocalTurn) {
+      const ses = runner.missionSession(entry.mission_id);
+      await cancelLocalTurn(entry.agent, ses.segment > 1 ? ses.id : entry.session_id);
+    }
   };
   // R180: an agent acting on a pane (pane socket, panes.ts) is matched to its running step's mission here; the run's chat lines then name it
   const unPaneUse = setPaneUseMission((agent, paneId) => runner.notePaneUse(agent, paneId));

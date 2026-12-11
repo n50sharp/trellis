@@ -117,6 +117,8 @@ export interface MissionTurnOutcome {
 /** Port to the agent runtime for mission turns (tools + step reporting + steer). */
 export interface MissionAgentPort {
   runTurn(req: MissionTurnRequest, io: TurnIO): Promise<MissionTurnOutcome>;
+  /** R205-E: warms `session_id` on `agent` (session.warm) when a mission task arrives. */
+  warmSession?(agent: string, session_id: string): Promise<void>;
 }
 
 /** `task.steer` payload (O2M, spec 009 O10a): owner text for a minion's task. */

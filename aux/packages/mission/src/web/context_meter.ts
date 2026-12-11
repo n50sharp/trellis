@@ -28,8 +28,14 @@ export interface ContextMeter extends ContextMeterPort {
   record(key: string, usage: ContextUsage): void;
   /** One runtime report: recorded under its mission, session and agent, and as the node's latest. */
   report(r: ContextReport): void;
-  /** Feeds a `context_usage` bus event (api.ts dispatchBusEvent); anything else or malformed numbers are ignored. */
+  /** Feeds a `context_usage` or `compaction` bus event (api.ts dispatchBusEvent); anything else or malformed numbers are ignored. */
   feed(ev: { agent?: string; session_id?: string; type?: string; data?: Record<string, unknown> }): boolean;
+  /** R205-E: exact latest usage for `sessionId` (no node-wide fallback, null when unknown). */
+  sessionUsage(sessionId: string): ContextUsage | null;
+  /** R205-E: compaction count observed on the bus for `sessionId`. */
+  compactions(sessionId: string): number;
+  /** R205-E: records one compaction for `sessionId`. */
+  recordCompaction(sessionId: string): void;
   /** Before the first call: the node asks its runtime for the default model's budget and window (used 0). */
   setDefault(fn: (() => Promise<ContextUsage | null>) | null): void;
 }
@@ -43,6 +49,7 @@ const num = (v: unknown): v is number => typeof v === "number" && Number.isFinit
  */
 export function createContextMeter(): ContextMeter {
   const latest = new Map<string, ContextUsage>();
+  const compactionCounts = new Map<string, number>();
   let last: ContextUsage | null = null;
   let fallback: (() => Promise<ContextUsage | null>) | null = null;
   const meter: ContextMeter = {
@@ -56,7 +63,23 @@ export function createContextMeter(): ContextMeter {
       for (const k of [r.mission_id, r.session_id, r.agent ? `agent:${r.agent}` : undefined]) if (k) latest.set(k, u);
       last = u;
     },
+    recordCompaction(sessionId) {
+      if (!sessionId) return;
+      compactionCounts.set(sessionId, (compactionCounts.get(sessionId) ?? 0) + 1);
+    },
+    compactions(sessionId) {
+      return sessionId ? (compactionCounts.get(sessionId) ?? 0) : 0;
+    },
+    sessionUsage(sessionId) {
+      const hit = sessionId ? latest.get(sessionId) : undefined;
+      return hit ? { ...hit } : null;
+    },
     feed(ev) {
+      if (ev.type === "compaction") {
+        if (typeof ev.session_id !== "string" || !ev.session_id) return false;
+        meter.recordCompaction(ev.session_id);
+        return true;
+      }
       if (ev.type !== "context_usage" || !ev.data) return false;
       const d = ev.data;
       if (!num(d.used) || !num(d.budget) || !num(d.window) || typeof d.model !== "string") return false;
