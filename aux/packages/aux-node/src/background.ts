@@ -22,6 +22,13 @@
 // machine-wide, so its heartbeat is the normal one). bg.next hands a workflow job its input: job.input.runs = the step
 // fingerprints whose second ok run came since the workflow job before it (memory projection.ts workflowCandidates), because
 // the background agent never opens node.db; the job (agent-runtime background/jobs/workflow.ts) reads the runs by turn id.
+// v1.1.2 M12 (06-v1.1.2-design.md decision 5): `share` is a scheduled kind (daily, machine-wide, handed out last). bg.next
+// hands it job.input = projection.ts shareInput (lessons not yet shared at their revision + the private terms of node-scope
+// facts). The background agent has no fleet link, so when its share job reports done this file writes: the same privacy
+// check (memory propose.ts shareCheck) runs again right before each write; a pass -> proposeFleetMemory (memory_proposed
+// with item_id, from_node = this machine, revision, then memory.propose through the minion's fleet.send, propose.ts
+// fleetProposer); a fail -> memory_share_checked (the lesson stays node scope at that revision). No fleet link: nothing
+// leaves, the lessons wait. A stop (the gate closed) ends it at once.
 //
 // The jobs live in node.db `bg_jobs` (memory/src/projection.ts applyBg), derived from the ledger. This file hands out
 // one job at a time to the background agent over the bus (bg.next long-poll, only while the gate is open; bg.done),
@@ -34,13 +41,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { CoreError, atomicWriteJsonSync, generateUuidV7 } from "@trellis/aux-sdk";
+import { CoreError, atomicWriteJsonSync, generateUuidV7, redactForFleet } from "@trellis/aux-sdk";
 import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
 
 import { redactSensitiveText } from "../../aux-sdk/src/redact.ts";
 import { parseTomlSubset, resolveAuxConfigDir } from "./config.ts";
 import type { NodeDb } from "../../memory/src/db.ts";
-import { BG_MAX_FAILURES, WORKFLOW_JOB, bgCounts, bgFirstQueued, bgJob, bgLastDone, bgReadyJobs, workflowCandidates, type BgJobRow, type WorkflowCandidate } from "../../memory/src/projection.ts";
+import { BG_MAX_FAILURES, WORKFLOW_JOB, bgCounts, bgFirstQueued, bgJob, bgLastDone, bgReadyJobs, shareInput, workflowCandidates, type BgJobRow, type ShareInput, type WorkflowCandidate } from "../../memory/src/projection.ts";
+import { SHARE_CHECKED_KIND, SHARE_JOB, fleetProposer, proposeFleetMemory, shareCheck } from "../../memory/src/propose.ts";
 import { ensureBackgroundProfile } from "./agent_profiles.ts";
 import { BACKGROUND_AGENT, BackgroundGate, defaultClaimFile, osCpuSampler, type GateClock, type GateLog } from "./background_gate.ts";
 
@@ -56,7 +64,7 @@ export const REVIEW_MAX_AGE_MS = 7 * 24 * 3_600_000;
 /** A stop the background agent does not confirm within this time is recorded here, and the slot is freed. */
 export const STOP_CONFIRM_MS = 10_000;
 /** Kinds the scheduler starts; each must have run within STALE_MS (the heartbeat). */
-export const SCHEDULED_KINDS: readonly string[] = Object.freeze(["curator", "handover", "health_sweep", "failure_notes", "sleep", "workflow"]);
+export const SCHEDULED_KINDS: readonly string[] = Object.freeze(["curator", "handover", "health_sweep", "failure_notes", "sleep", "workflow", SHARE_JOB]);
 /** v1.1.1 D3: scheduled kinds made only on a day someone spoke; their heartbeat starts at the first job ever queued. */
 export const BUSY_DAY_KINDS: ReadonlySet<string> = new Set(["sleep"]);
 
@@ -125,8 +133,8 @@ export interface BgHandedJob {
   attempt: number;
   /** C18: what earlier tries of this job already wrote ("already saved, do not repeat"). */
   earlier_changes?: string[];
-  /** v1.1.2 M11: what the job reads that only node.db knows (workflow: the candidate runs). */
-  input?: { runs: WorkflowCandidate[] };
+  /** v1.1.2 M11/M12: what the job reads that only node.db knows (workflow: the candidate runs; share: lessons + private terms). */
+  input?: { runs: WorkflowCandidate[] } | ShareInput;
 }
 
 export interface BackgroundStatus {
@@ -357,6 +365,7 @@ export class BackgroundService {
               attempt,
               ...(earlier?.length ? { earlier_changes: [...earlier] } : {}),
               ...(fresh.kind === WORKFLOW_JOB ? { input: { runs: workflowCandidates(this.#o.db()!, fresh.job_id) } } : {}),
+              ...(fresh.kind === SHARE_JOB ? { input: shareInput(this.#o.db()!) } : {}),
             },
           };
         }
@@ -385,12 +394,14 @@ export class BackgroundService {
       await this.#finishStopped(cur.lease.stoppedFor ?? (typeof p.error === "string" && p.error ? p.error : "stopped by the background agent"), changes);
       return { ok: true, status };
     }
+    // v1.1.2 M12: the fleet write of a finished share job, while this job still holds the machine's slot
+    if (status === "done" && cur.job.kind === SHARE_JOB) changes.push(...(await this.#shareLessons(cur.lease.signal)));
     let final: string = status;
     const extra: Record<string, unknown> = {
       ms: typeof p.ms === "number" && p.ms >= 0 ? Math.round(p.ms) : this.#clock.now() - cur.startedAt,
       ...(typeof p.model_calls === "number" && p.model_calls >= 0 ? { model_calls: Math.round(p.model_calls) } : {}),
       ...(typeof p.cost_usd === "number" && p.cost_usd >= 0 ? { cost_usd: p.cost_usd } : {}),
-      ...(Array.isArray(p.changes) ? { changes } : {}),
+      ...(Array.isArray(p.changes) || changes.length ? { changes: changes.slice(0, 50) } : {}),
     };
     if (status === "failed") {
       const error = maskError(p.error ?? "failed");
@@ -404,6 +415,56 @@ export class BackgroundService {
     this.#clear();
     await this.#record(cur.job, final, cur.attempt, extra);
     return { ok: true, status: final };
+  }
+
+  /**
+   * v1.1.2 M12: shares the lessons the share job may give (shareInput), each checked again right before its write. Returns
+   * plain lines for "Changes made in the background". Never throws: a lesson that cannot be sent is offered again tomorrow.
+   */
+  async #shareLessons(signal: AbortSignal): Promise<string[]> {
+    const db = await this.#synced().catch(() => null);
+    if (!db) return [];
+    const input = shareInput(db);
+    if (input.lessons.length === 0) return [];
+    const send = fleetProposer();
+    const machine = (this.#o.machine?.() || os.hostname()).slice(0, 120);
+    let shared = 0;
+    let kept = 0;
+    let waiting = 0;
+    for (const l of input.lessons) {
+      if (signal.aborted || this.#closed) break;
+      const agent = l.agent_id ?? BACKGROUND_AGENT;
+      const v = shareCheck({ kind: "lesson", text: l.text, sensitivity: l.sensitivity }, { privateTerms: input.private });
+      if (!v.ok) {
+        await this.#o.append([{ kind: SHARE_CHECKED_KIND, agent_id: agent, sensitivity: "internal", payload: { item_id: l.item_id, revision: l.revision, verdict: "node", reason: v.reason } } as LedgerAppendEventInput]);
+        kept++;
+        continue;
+      }
+      if (!send) {
+        waiting++;
+        continue;
+      }
+      try {
+        await proposeFleetMemory(
+          { send, append: this.#o.append, redact: (t) => redactForFleet(t) },
+          { item_id: l.item_id, text: l.text, agent_id: agent, sensitivity: l.sensitivity === "public" ? "public" : "internal", source_event_ids: [], from_node: machine, revision: l.revision },
+        );
+        shared++;
+      } catch (e) {
+        waiting++;
+        this.#log("warn", "share: a lesson could not be sent", { item_id: l.item_id, error: maskError(e) });
+        // memory_proposed may be on the ledger already: offered again tomorrow (projection drops its fleet_share row)
+        await this.#o
+          .append([{ kind: SHARE_CHECKED_KIND, agent_id: agent, sensitivity: "internal", payload: { item_id: l.item_id, revision: l.revision, verdict: "retry", scope_before: l.scope } } as LedgerAppendEventInput])
+          .catch(() => undefined);
+      }
+    }
+    await this.#o.sync?.().catch(() => undefined);
+    const lines: string[] = [];
+    if (shared) lines.push(`${shared === 1 ? "1 lesson" : `${shared} lessons`} shared with the other machines (from ${machine})`.slice(0, 200));
+    if (kept) lines.push(`${kept === 1 ? "1 lesson stays" : `${kept} lessons stay`} on this machine: the privacy check kept ${kept === 1 ? "it" : "them"} here`);
+    if (waiting) lines.push(`${waiting === 1 ? "1 lesson waits" : `${waiting} lessons wait`}: no link to the other machines right now`);
+    return lines;
   }
 
   #clear(): void {

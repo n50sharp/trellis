@@ -31,11 +31,16 @@ test("D3: the daily run queues one sleep job per agent that spoke (never backgro
   ]);
   // the machine-wide daily kinds stay as they were
   const machine = db.db.prepare("SELECT kind FROM bg_jobs WHERE for_agent IS NULL ORDER BY kind").all().map((r) => (r as { kind: string }).kind);
-  assert.deepEqual(machine, ["curator", "failure_notes", "health_sweep", "workflow"]); // v1.1.2 M11: workflow is machine-wide
+  assert.deepEqual(machine, ["curator", "failure_notes", "health_sweep", "share", "workflow"]); // v1.1.2 M11: workflow is machine-wide; M12: share too
   // hand-out order: review first, ..., the sleep jobs after the handover and the curator; M11's workflow job after sleep
   const ready = bgReadyJobs(db, "2030-01-01T00:00:00.000Z", 50).map((j) => j.kind);
   assert.equal(ready[0], "review");
+  // v1.1.2 M12: share is handed out after workflow, and only once no workflow job waits (a skill kept today is shared today)
   assert.deepEqual(ready.slice(-3), ["sleep", "sleep", "workflow"]);
+  assert.ok(!ready.includes("share"), "share waits for the workflow job");
+  db.db.prepare("UPDATE bg_jobs SET state = 'done' WHERE kind = 'workflow'").run();
+  assert.equal(bgReadyJobs(db, "2030-01-01T00:00:00.000Z", 50).at(-1)!.kind, "share");
+  db.db.prepare("UPDATE bg_jobs SET state = 'waiting' WHERE kind = 'workflow'").run(); // back as the ledger says (rebuild check below)
   assert.ok(ready.indexOf("handover") < ready.indexOf("sleep") && ready.indexOf("curator") < ready.indexOf("sleep"));
   // the heartbeat's seed: when the first sleep job was queued
   assert.match(bgFirstQueued(db, "sleep") ?? "", /^2026-11-01T/);

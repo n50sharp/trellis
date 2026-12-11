@@ -8,7 +8,9 @@ import { test } from "node:test";
 
 import type { LedgerEvent } from "@trellis/aux-sdk";
 
-import { Projector, bgJob } from "../../memory/src/projection.ts";
+import { Projector, bgJob, fleetShareOf, shareInput } from "../../memory/src/projection.ts";
+import { SHARE_CHECKED_KIND, setFleetProposer } from "../../memory/src/propose.ts";
+import { remember } from "../../memory/src/remember.ts";
 import { fixture, type FakeLedger } from "../../memory/src/testdata/helpers.ts";
 import { AgentManager } from "./agents.ts";
 import { attachBackground, BackgroundService, resetNodeBackground, SCHEDULED_KINDS, type BackgroundAgentsPort } from "./background.ts";
@@ -244,7 +246,7 @@ test("heartbeat: a scheduled kind with no run for 26 h is reported on the row; a
   h.ledger.clock += 27 * HOUR;
   const stale = h.svc.staleKinds();
   assert.ok(stale.some((s) => /^curator has not run since 2026-12-09 \d\d:\d\d$/.test(s)), JSON.stringify(stale));
-  assert.equal(stale.length, 5, "the seeded kinds are stale too after 27 h (v1.1.2 M11: workflow is one of them)");
+  assert.equal(stale.length, 6, "the seeded kinds are stale too after 27 h (v1.1.2 M11: workflow is one of them; M12: share too)");
 });
 
 // v1.1.2 M11 (research/v1.1-memory-skills/06-v1.1.2-design.md decision 3): the daily `workflow` job is a scheduled kind and
@@ -277,4 +279,109 @@ test("M11: bg.next hands the workflow job the fingerprints with a second ok run,
   assert.equal(runs[0]!.steps.length, 4);
   await h.svc.done({ job_id: wf.job_id, status: "done" });
   assert.equal(bgJob(h.db, wf.job_id)!.state, "done");
+});
+
+// v1.1.2 M12 (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5): the daily `share` job is a scheduled kind, handed
+// out last with its input (shareInput); when it reports done, aux-node checks each lesson again and proposes only the clean
+// ones through the minion's fleet.send (propose.ts fleetProposer), with from_node (this machine) and revision.
+test("M12: the share job proposes ONLY the clean lesson; the owner's name, a key and a path never leave the machine", async (t) => {
+  const h = await harness(t);
+  assert.ok(SCHEDULED_KINDS.includes("share"));
+  const sent: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+  setFleetProposer((m) => void sent.push(JSON.parse(JSON.stringify(m))));
+  t.after(() => setFleetProposer(null));
+  const plant = async (text: string, extra: { subject?: string; kind?: string } = {}): Promise<string> => {
+    const src = h.ledger.userMsg("remember this", { agent_id: "overlord" });
+    const r = await remember(h.db, { text, agent_id: "overlord", scope: "node", source_event_ids: [src.event_id], ...extra }, { append: h.ledger.append, now: () => h.ledger.clock });
+    return r.item_id;
+  };
+  await plant("The owner's name is Cheng Ngom", { subject: "owner", kind: "name" });
+  const ids = {
+    owner: await plant("Lesson: ask Cheng before a deploy"),
+    key: await plant("Lesson: use token sk-abc123def456ghi789jkl0 for the release"),
+    path: await plant("Lesson: the build output lives in /home/ngom/projects/x"),
+    clean: await plant("Lesson: run the tests before a deploy"),
+  };
+  h.ledger.push({ kind: "cron_run", payload: { job_id: "system:background:daily", run_id: "r1", outcome: "ok" } });
+  const kinds: string[] = [];
+  let share: Awaited<ReturnType<BackgroundService["next"]>>["job"] = null;
+  for (let i = 0; i < 30 && !share; i++) {
+    const got = (await h.svc.next({ wait_ms: 0 })).job;
+    if (!got) break;
+    kinds.push(got.kind);
+    if (got.kind === "share") share = got;
+    else await h.svc.done({ job_id: got.job_id, status: "done" });
+  }
+  assert.ok(share, `no share job handed out: ${kinds.join(", ")}`);
+  assert.equal(kinds.at(-1), "share");
+  assert.ok(kinds.indexOf("workflow") >= 0 && kinds.indexOf("workflow") < kinds.indexOf("share"), "share after workflow");
+  assert.equal(sent.length, 0, "nothing is sent before the job reports done");
+  const input = share.input as { lessons: Array<{ item_id: string; revision: number }>; private: string[] };
+  assert.deepEqual(input.lessons.map((l) => l.item_id).sort(), Object.values(ids).sort());
+  assert.ok(input.private.includes("cheng") && input.private.includes("ngom"), JSON.stringify(input.private));
+
+  await h.svc.done({ job_id: share.job_id, status: "done" });
+  assert.equal(bgJob(h.db, share.job_id)!.state, "done");
+  // exactly ONE memory.propose, for the clean lesson, with this machine's name and the lesson's revision
+  assert.equal(sent.length, 1, JSON.stringify(sent));
+  assert.equal(sent[0]!.kind, "memory.propose");
+  assert.equal(sent[0]!.payload.item_id, ids.clean);
+  assert.equal(sent[0]!.payload.from_node, "ryzen");
+  assert.equal(sent[0]!.payload.revision, 1);
+  assert.equal(sent[0]!.payload.text, "Lesson: run the tests before a deploy");
+  const wire = JSON.stringify(sent);
+  for (const bad of ["Cheng", "Ngom", "ngom", "sk-abc", "/home/", ids.owner, ids.key, ids.path]) assert.ok(!wire.includes(bad), `${bad} never leaves: ${wire}`);
+  // the three that stay: memory_share_checked (verdict node) on the ledger, and the reasons never quote the term
+  const checked = h.ledger.events.filter((e) => e.kind === SHARE_CHECKED_KIND).map((e) => e.payload as Record<string, unknown>);
+  assert.deepEqual(checked.map((c) => c.item_id).sort(), [ids.owner, ids.key, ids.path].sort());
+  assert.ok(checked.every((c) => c.verdict === "node" && c.revision === 1), JSON.stringify(checked));
+  assert.ok(!JSON.stringify(checked).toLowerCase().includes("cheng"));
+  const proposed = h.ledger.events.filter((e) => e.kind === "memory_proposed").map((e) => e.payload as Record<string, unknown>);
+  assert.deepEqual(proposed.map((p) => [p.item_id, p.from_node, p.revision]), [[ids.clean, "ryzen", 1]]);
+  // the job's changes say what happened
+  const run = h.ledger.events.filter((e) => e.kind === "bg_job_run" && (e.payload as { job_id?: string }).job_id === share!.job_id && (e.payload as { status?: string }).status === "done");
+  const changes = ((run.at(-1)?.payload as { changes?: string[] } | undefined)?.changes ?? []).join("\n");
+  assert.match(changes, /1 lesson shared with the other machines \(from ryzen\)/);
+  assert.match(changes, /3 lessons stay on this machine/);
+  // after sync: nothing left to offer; the clean lesson is shared at revision 1 and fleet scope, the rest stay node
+  await new Projector({ db: h.db, read: h.ledger.read }).sync();
+  assert.deepEqual(shareInput(h.db).lessons, []);
+  assert.equal(fleetShareOf(h.db, ids.clean)?.state, "shared");
+  assert.equal(fleetShareOf(h.db, ids.owner)?.state, "node");
+  assert.equal((h.db.stmt("SELECT scope FROM memory_items WHERE item_id = ?").get(ids.clean) as { scope: string }).scope, "fleet");
+  assert.equal((h.db.stmt("SELECT scope FROM memory_items WHERE item_id = ?").get(ids.path) as { scope: string }).scope, "node");
+});
+
+test("M12: no fleet link -> the share job sends nothing and the clean lesson waits; a send error offers it again", async (t) => {
+  const h = await harness(t);
+  setFleetProposer(null);
+  t.after(() => setFleetProposer(null));
+  const src = h.ledger.userMsg("remember this", { agent_id: "overlord" });
+  const { item_id } = await remember(h.db, { text: "Lesson: run the tests before a deploy", agent_id: "overlord", scope: "node", source_event_ids: [src.event_id] }, { append: h.ledger.append, now: () => h.ledger.clock });
+  const runShareJob = async (): Promise<void> => {
+    h.ledger.clock += 24 * HOUR;
+    h.ledger.push({ kind: "cron_run", payload: { job_id: "system:background:daily", run_id: `r-${h.ledger.clock}`, outcome: "ok" } });
+    for (let i = 0; i < 30; i++) {
+      const got = (await h.svc.next({ wait_ms: 0 })).job;
+      if (!got) break;
+      await h.svc.done({ job_id: got.job_id, status: "done" });
+      if (got.kind === "share") return;
+    }
+    assert.fail("no share job handed out");
+  };
+  await runShareJob();
+  assert.equal(h.ledger.events.filter((e) => e.kind === "memory_proposed").length, 0);
+  assert.deepEqual(shareInput(h.db).lessons.map((l) => l.item_id), [item_id], "still offered");
+
+  // a send that fails: memory_proposed is on the ledger, then a retry check; the lesson is offered again
+  setFleetProposer(() => {
+    throw new Error("fleet down");
+  });
+  await runShareJob();
+  await new Projector({ db: h.db, read: h.ledger.read }).sync();
+  const retry = h.ledger.events.filter((e) => e.kind === SHARE_CHECKED_KIND).map((e) => e.payload as Record<string, unknown>);
+  assert.deepEqual(retry.map((r) => [r.item_id, r.verdict]), [[item_id, "retry"]]);
+  assert.deepEqual(shareInput(h.db).lessons.map((l) => l.item_id), [item_id], "offered again");
+  const row = h.db.db.prepare("SELECT scope FROM memory_items WHERE item_id = ?").get(item_id) as { scope: string };
+  assert.equal(row.scope, "node", "it never left: back to node scope");
 });

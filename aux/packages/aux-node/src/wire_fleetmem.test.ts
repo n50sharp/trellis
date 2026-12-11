@@ -5,6 +5,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { wireFleetMemory, type FleetMemoryPort } from "./wire_fleetmem.ts";
+import { wireChangesMinion } from "./wire_changes_minion.ts";
+import { setFleetProposer } from "../../memory/src/propose.ts";
 
 type D = { from?: string; envelope: { kind: string; sender?: string; payload?: unknown } };
 
@@ -190,4 +192,33 @@ test("C1: an item that throws 3 times moves to skipped and later items apply", a
   assert.equal(tries.filter((v) => v === 1).length, 3, "no fourth try while the cursor passes it");
   await m.dispose();
   assert.deepEqual(readNodeDb(stateDir), { since: 2, skipped: [{ version: 1, kind: "skill", reason: "failed", tries: 3 }] });
+});
+
+// v1.1.2 M12 (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5): a minion wired with the changes wire adopts a
+// curated fleet lesson from memory.items once, as a memory_write with scope fleet and the fleet version.
+test("M12: a minion with the lesson handler applies a memory.items lesson once", async () => {
+  const f = fakeFleet();
+  scriptedOverlord(f, [
+    { kind: "lesson", version: 1, item_id: "L-1", text: "Lesson: run the tests before a deploy", source_node: "n-2" },
+    { kind: "lesson", version: 2, item_id: "L-2", text: "Lesson: use token sk-abc123def456ghi789jkl0", source_node: "n-2" },
+  ]);
+  const port = f.port("n-local", "minion");
+  const m = wireFleetMemory({ port });
+  const dispose = wireChangesMinion({ port: port as never, fleetmem: m, config: { opt_out: [] }, pullEveryMs: 60_000 });
+  try {
+    await tick();
+    await m.pullNow();
+    await tick();
+    const writes = f.ledger.filter((e) => e.kind === "memory_write");
+    assert.equal(writes.length, 1, JSON.stringify(f.ledger));
+    assert.equal(writes[0]!.payload.item_id, "L-1");
+    assert.equal(writes[0]!.payload.scope, "fleet");
+    assert.equal(writes[0]!.payload.fleet_version, 1);
+    assert.equal(writes[0]!.payload.from_node, "n-2");
+    assert.ok(!JSON.stringify(f.ledger).includes("sk-abc"), "the lesson with a key is never written");
+  } finally {
+    await dispose();
+    await m.dispose();
+    setFleetProposer(null);
+  }
 });

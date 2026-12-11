@@ -21,6 +21,8 @@
 //   one per finished task (memory/src/projection.ts queueLesson); it reads its turn with readTurn (exported for it).
 // - v1.1.2 M11 (06-v1.1.2-design.md decisions 3 and 6): the daily `workflow` job kind (jobs/workflow.ts): a candidate skill
 //   from two ok runs with the same steps (bg.next hands it job.input.runs), T1 gate first, created_by workflow.
+// - v1.1.2 M12 (06-v1.1.2-design.md decision 5): the daily `share` job kind (jobs/share.ts): the privacy check of lessons
+//   (bg.next hands it job.input = {lessons, private}) and the fleet share mark of kept workflow skills.
 import fs from "node:fs";
 import path from "node:path";
 import type { LedgerEvent } from "@trellis/aux-sdk";
@@ -47,6 +49,7 @@ import { SLEEP_RUNNERS, SLEEP_UNDO_RE, undoSleep } from "./jobs/sleep.ts";
 import { runLessonJob } from "./jobs/lessons.ts";
 // jobs/workflow.ts imports readTurn / outcomeOf / digestFromEvents from here too (runWorkflowJob: a function declaration).
 import { runWorkflowJob } from "./jobs/workflow.ts";
+import { SHARE_RUNNERS } from "./jobs/share.ts";
 
 /** A job as bg.next hands it out (aux-node background.ts BgHandedJob). */
 export interface BgJob {
@@ -57,7 +60,7 @@ export interface BgJob {
   attempt: number;
   /** What earlier tries of this job already wrote (a stopped or failed try's changes). */
   earlier_changes?: string[];
-  /** v1.1.2 M11: what only node.db knows, handed out with the job (workflow: {runs}, aux-node background.ts). */
+  /** v1.1.2 M11/M12: what only node.db knows, handed out with the job (workflow: {runs}; share: {lessons, private}; aux-node background.ts). */
   input?: unknown;
 }
 
@@ -429,4 +432,6 @@ export const JOB_RUNNERS: Readonly<Record<string, JobRunner>> = Object.freeze({
   lesson: runLessonJob,
   // v1.1.2 M11: the daily workflow pass: two ok runs with the same steps -> one candidate skill (created_by workflow)
   workflow: runWorkflowJob,
+  // v1.1.2 M12: the daily share pass: lessons and kept workflow skills to the fleet, after the privacy check
+  ...SHARE_RUNNERS,
 });

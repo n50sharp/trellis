@@ -34,11 +34,18 @@
 //   its name plus its sorted args) -> workflowStep keeps the sorted arg names and only the key values; Kheira aux-sdk
 //   fingerprint.ts hash12 / normaliseErrorText (masked, ids / numbers / quotes -> #) for the values and the fingerprint.
 
+// - research/v1.1-memory-skills/06-v1.1.2-design.md decision 5 (v1.1.2 M12 fleet sharing): the daily machine-wide `share`
+//   job (DAILY_KINDS, handed out last: BG_KIND_LAST) gets shareInput (the lessons not yet shared at their revision, and the
+//   private terms of the node-scope facts). `fleet_share` (one row per lesson: shared at a revision / kept on this machine
+//   by the check / kept here by the owner) is filled from memory_proposed, memory_share_checked and a memory_write with
+//   keep_here; it is made with CREATE TABLE IF NOT EXISTS here (ensureFleetShare), no schema_version bump. A minion's
+//   adopted fleet lesson is a memory_write add with fleet_version: one fleet version is adopted once (applyMemoryWrite).
 import type { LedgerEvent } from "@trellis/aux-sdk";
 import { hash12, normaliseErrorText } from "@trellis/aux-sdk";
 import { DERIVED_SQL, DERIVED_TABLES, type NodeDb } from "./db.ts";
 import { contentText, estimateTokens, flattenFields, normAgent, splitChunks } from "./text.ts";
 import { applySkillEvent, SKILL_HEALTH_KINDS } from "./skill_runs.ts";
+import { FLEET_BY, privateTerms, SHARE_CHECKED_KIND, SHARE_JOB, type PrivateFact } from "./propose.ts";
 
 export type ChunkSource = "event" | "capsule" | "item" | "skill";
 export type Origin = "human" | "automation";
@@ -273,6 +280,9 @@ function applyMemoryWrite(db: NodeDb, ev: LedgerEvent, agent: string | null): vo
   const op = str(p.op);
   if (itemId === null || op === null) return;
   const old = db.stmt("SELECT * FROM memory_items WHERE item_id = ?").get(itemId) as ItemRow | undefined;
+  // v1.1.2 M12: a fleet lesson a minion adopts (by fleet, fleet_version): one fleet version is adopted once
+  const fleetVersion = str(p.by) === FLEET_BY ? num(p.fleet_version) : null;
+  if (fleetVersion !== null && old !== undefined && ((old as { fleet_version?: number | null }).fleet_version ?? -1) >= fleetVersion) return;
   const eventIds = old === undefined ? [] : (JSON.parse(old.event_ids) as string[]);
   eventIds.push(ev.event_id);
 
@@ -332,6 +342,8 @@ function applyMemoryWrite(db: NodeDb, ev: LedgerEvent, agent: string | null): vo
     JSON.stringify(eventIds),
   );
   applyFact(db, p, itemId, row);
+  if (fleetVersion !== null) db.stmt("UPDATE memory_items SET fleet_version = ? WHERE item_id = ?").run(fleetVersion, itemId);
+  if (p.keep_here === true) markFleetShare(db, itemId, "kept_here", 0, ev, {}); // M12: "keep this lesson on this machine"
   if (old === undefined || old.text !== row.text || old.sensitivity !== row.sensitivity) {
     replaceChunks(db, "item", itemId, row.text, {
       agent_id: row.agent_id,
@@ -561,8 +573,9 @@ const HANDOVER_JOBS: Record<string, { level: "day" | "week"; windowMs: number }>
 /**
  * v1.1.1 D3: `sleep` (the nightly memory pass) is queued per agent that spoke in the 24 h before the run (DAILY_AGENT_KINDS).
  * v1.1.2 M11: `workflow` (candidate skills from two ok runs with the same steps) once per machine and run.
+ * v1.1.2 M12: `share` (lessons and kept workflow skills to the fleet, after the privacy check) once per machine and day.
  */
-export const DAILY_KINDS = ["curator", "health_sweep", "failure_notes", "sleep", "workflow"] as const;
+export const DAILY_KINDS = ["curator", "health_sweep", "failure_notes", "sleep", "workflow", "share"] as const;
 /** Daily kinds made once per agent that spoke (the handover's activeAgents), not once per machine. */
 const DAILY_AGENT_KINDS: ReadonlySet<string> = new Set(["sleep"]);
 /**
@@ -581,7 +594,7 @@ export const BG_KIND_ORDER: readonly string[] = Object.freeze(["owner_change", "
  * v1.1.1 D3: kinds handed out after all the rest: the sleep pass reads the whole day, so it waits for the day's reviews, save
  * checks, the 03:00 handover and the curator.
  */
-export const BG_KIND_LAST: readonly string[] = Object.freeze(["sleep", "workflow"]);
+export const BG_KIND_LAST: readonly string[] = Object.freeze(["sleep", "workflow", SHARE_JOB]);
 
 export type BgJobState = "waiting" | "running" | "done" | "gave_up" | "skipped";
 
@@ -841,6 +854,116 @@ function queueLesson(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   enqueueBg(db, ev, { job_id: `${LESSON_JOB}:${turnId}`, kind: LESSON_JOB, for_agent: who, ref: turnId, dedupe_key: `${LESSON_JOB}:${turnId}`, not_before: null });
 }
 
+// --- v1.1.2 M12 (06-v1.1.2-design.md decision 5): what the share job gets, and what was shared ---
+
+/** Most lessons one share job looks at (the rest wait for the next day). */
+export const SHARE_MAX_LESSONS = 50;
+
+const FLEET_SHARE_SQL =
+  "CREATE TABLE IF NOT EXISTS fleet_share (item_id TEXT PRIMARY KEY, state TEXT NOT NULL, revision INTEGER NOT NULL, " +
+  "from_node TEXT, proposal_id TEXT, reason TEXT, at TEXT NOT NULL)";
+const fleetShareReady = new WeakSet<object>();
+
+/**
+ * M12: the derived `fleet_share` table (IF NOT EXISTS, no schema_version bump). It is not in db.ts DERIVED_TABLES, so a
+ * rebuild keeps it; the replay of the same ledger writes the same rows again (upserts by item_id, latest event wins).
+ */
+export function ensureFleetShare(db: NodeDb): void {
+  if (fleetShareReady.has(db.db)) return;
+  db.db.exec(FLEET_SHARE_SQL);
+  fleetShareReady.add(db.db);
+}
+
+/** One row of fleet_share: shared at a revision, kept on this machine by the check (node), or by the owner (kept_here). */
+export interface FleetShareRow {
+  item_id: string;
+  state: "shared" | "node" | "kept_here";
+  revision: number;
+  from_node: string | null;
+  proposal_id: string | null;
+  reason: string | null;
+  at: string;
+}
+
+function markFleetShare(db: NodeDb, itemId: string, state: FleetShareRow["state"], revision: number, ev: LedgerEvent, extra: { from_node?: string | null; proposal_id?: string | null; reason?: string | null }): void {
+  ensureFleetShare(db);
+  db.stmt(
+    "INSERT INTO fleet_share(item_id, state, revision, from_node, proposal_id, reason, at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(item_id) DO UPDATE SET state = excluded.state, revision = excluded.revision, " +
+      "from_node = COALESCE(excluded.from_node, fleet_share.from_node), proposal_id = COALESCE(excluded.proposal_id, fleet_share.proposal_id), " +
+      "reason = excluded.reason, at = excluded.at",
+  ).run(itemId, state, revision, extra.from_node ?? null, extra.proposal_id ?? null, extra.reason ?? null, ev.ts);
+}
+
+/** M12: memory_proposed of a shared lesson (item_id + revision) and memory_share_checked (kept on this machine). */
+function applyShareEvent(db: NodeDb, ev: LedgerEvent): void {
+  const p = payloadOf(ev);
+  const itemId = str(p.item_id);
+  const revision = num(p.revision);
+  if (itemId === null || revision === null) return; // a proposal without a revision is a new fleet copy (spec 011)
+  if (ev.kind === "memory_proposed") {
+    markFleetShare(db, itemId, "shared", revision, ev, { from_node: str(p.from_node), proposal_id: str(p.proposal_id) });
+    db.stmt("UPDATE memory_items SET scope = 'fleet' WHERE item_id = ? AND scope = 'node'").run(itemId);
+    return;
+  }
+  if (str(p.verdict) === "retry") {
+    // aux-node could not send it (no link): it is offered again at the next share job
+    ensureFleetShare(db);
+    const dropped = db.stmt("DELETE FROM fleet_share WHERE item_id = ? AND state = 'shared'").run(itemId).changes;
+    // it never left: back to the scope it had before the proposal (aux-node sends scope_before)
+    if (dropped > 0 && str(p.scope_before) === "node") db.stmt("UPDATE memory_items SET scope = 'node' WHERE item_id = ? AND scope = 'fleet'").run(itemId);
+    return;
+  }
+  markFleetShare(db, itemId, "node", revision, ev, { reason: str(p.reason) });
+}
+
+/** The share row of an item, or undefined. */
+export function fleetShareOf(db: NodeDb, itemId: string): FleetShareRow | undefined {
+  ensureFleetShare(db);
+  return db.stmt("SELECT * FROM fleet_share WHERE item_id = ?").get(itemId) as FleetShareRow | undefined;
+}
+
+/** One lesson the share job may offer: its revision is the number of writes it had here. */
+export interface ShareLesson {
+  item_id: string;
+  agent_id: string | null;
+  text: string;
+  sensitivity: string;
+  scope: string;
+  revision: number;
+}
+
+/** What one `share` job gets (aux-node background.ts hands it out as job.input): lessons and the private terms. */
+export interface ShareInput {
+  lessons: ShareLesson[];
+  /** Terms of node-scope facts that never leave the machine (memory/src/propose.ts privateTerms). */
+  private: string[];
+}
+
+/**
+ * M12: the open lessons written here (not adopted from the fleet, not secret, not kept here by the owner) that were never
+ * shared or checked at their revision, oldest first; and the private terms of this machine's node-scope facts.
+ */
+export function shareInput(db: NodeDb, limit = SHARE_MAX_LESSONS): ShareInput {
+  ensureFleetShare(db);
+  const lessons = db
+    .stmt(
+      "SELECT m.item_id, m.agent_id, m.text, m.sensitivity, m.scope, json_array_length(m.event_ids) AS revision " +
+        "FROM memory_items m LEFT JOIN fleet_share s ON s.item_id = m.item_id " +
+        "WHERE m.valid_to IS NULL AND m.fleet_version IS NULL AND m.sensitivity <> 'secret' AND m.scope IN ('node', 'fleet') " +
+        `AND ${LESSON_ITEM_SQL} AND (s.item_id IS NULL OR (s.state IN ('shared', 'node') AND s.revision < json_array_length(m.event_ids))) ` +
+        "ORDER BY m.valid_from ASC, m.item_id ASC LIMIT ?",
+    )
+    .all(Math.max(1, limit)) as unknown as ShareLesson[];
+  const facts = db
+    .stmt(
+      "SELECT f.subject AS subject, f.kind AS kind, m.text AS text FROM memory_facts f JOIN memory_items m ON m.item_id = f.item_id " +
+        "WHERE m.scope = 'node' AND m.valid_to IS NULL AND f.subject <> 'lesson'",
+    )
+    .all() as unknown as PrivateFact[];
+  return { lessons: lessons.map((l) => ({ ...l, revision: Number(l.revision) })), private: privateTerms(facts) };
+}
+
 // --- v1.1.2 M11 (06-v1.1.2-design.md decisions 3 and 6): step fingerprints of ok runs -> workflow skill candidates ---
 
 /** The daily background job that drafts candidate skills (agent-runtime background/jobs/workflow.ts). */
@@ -1046,11 +1169,19 @@ const BG_ORDER_SQL =
   BG_KIND_LAST.map((k, i) => ` WHEN '${k}' THEN ${BG_KIND_ORDER.length + 1 + i}`).join("") +
   ` ELSE ${BG_KIND_ORDER.length} END`;
 
+/**
+ * v1.1.2 M12: the share job is ready only when no workflow job waits or runs: a skill the day's workflow job keeps is shared
+ * the same day, and a workflow job waiting for its retry holds the share job back (it gives up after its third try).
+ */
+const SHARE_AFTER_WORKFLOW_SQL =
+  `AND NOT (kind = '${SHARE_JOB}' AND EXISTS (SELECT 1 FROM bg_jobs w WHERE w.kind = '${WORKFLOW_JOB}' AND w.state IN ('waiting', 'running'))) `;
+
 /** Waiting jobs that may be handed out at `nowIso`, in hand-out order. */
 export function bgReadyJobs(db: NodeDb, nowIso: string, limit = 20): BgJobRow[] {
   return db
     .stmt(
-      `SELECT * FROM bg_jobs WHERE state = 'waiting' AND (next_try_at IS NULL OR next_try_at <= ?) ORDER BY ${BG_ORDER_SQL}, created_seq, job_id LIMIT ?`,
+      `SELECT * FROM bg_jobs WHERE state = 'waiting' AND (next_try_at IS NULL OR next_try_at <= ?) ${SHARE_AFTER_WORKFLOW_SQL}` +
+        `ORDER BY ${BG_ORDER_SQL}, created_seq, job_id LIMIT ?`,
     )
     .all(nowIso, limit) as unknown as BgJobRow[];
 }
@@ -1125,6 +1256,8 @@ export function applyEvent(db: NodeDb, ev: LedgerEvent, originOf: OriginFn = def
   } else if (ev.kind === "memory_write") {
     applyMemoryWrite(db, ev, agent);
     queueSaveCheck(db, ev, agent); // D2
+  } else if (ev.kind === "memory_proposed" || ev.kind === SHARE_CHECKED_KIND) {
+    applyShareEvent(db, ev); // v1.1.2 M12
   } else if (ev.kind === MEMORY_CONFLICT_KIND) {
     applyConflict(db, ev, agent); // D2
   } else if (ev.kind === "turn_outcome") {

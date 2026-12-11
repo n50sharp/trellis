@@ -14,7 +14,9 @@ import { appKey, packSkill, readSkillFolder, SHARE_MAX_BYTES, type SharePackage 
 import { buildSkillText, parseSkillText, skillId } from "../learn/skillfile.ts";
 import type { LearnedSkillData } from "../learn/types.ts";
 import { createSkillsMinion, createSkillsRemote, type ShareList, type SharePort } from "./skills_remote.ts";
-import { createSkillShare, createSkillSync } from "./skills_sync.ts";
+import { createSkillShare, createSkillSync, workflowUid } from "./skills_sync.ts";
+import { createHash } from "node:crypto";
+import { shareHash, withShareMark } from "../../../memory/src/propose.ts";
 
 const APP = "Quake Map";
 const OBJECTIVE = "Earthquakes in the last day";
@@ -703,4 +705,88 @@ test("sharing switched off: the list says off and nothing is written", async (t)
   await b.share.install(await version("week"), [v1.content_sha]);
   await b.share.remove(v1.uid, { deleted_at: new Date(w.now().getTime() + 60_000).toISOString(), history: [v1.content_sha] });
   assert.equal(md(b), text);
+});
+
+// ---- v1.1.2 M12: kept workflow skills (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5) --------------------
+
+function workflowMd(name: string, body: string[] = ["1. Run the tests", "2. Build the release", "3. Tell the owner it is ready"]): string {
+  return ["---", `name: ${name}`, 'description: "Check the build before a release"', "metadata:", "  created_by: workflow", "  version: 2", "---", ...body, ""].join("\n");
+}
+const mark = (text: string): string => withShareMark(text, shareHash(text))!;
+const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
+
+test("M12: a kept workflow skill with a valid share mark is listed as kind workflow with made_on; no mark or a stale mark is not", async (t) => {
+  const w = world(t);
+  const a = machine(w, "a", { pane: false });
+  const marked = mark(workflowMd("release-check"));
+  put(w, path.join(a.dir, "release-check"), "SKILL.md", marked);
+  put(w, path.join(a.dir, "no-mark"), "SKILL.md", workflowMd("no-mark"));
+  put(w, path.join(a.dir, "edited-later"), "SKILL.md", mark(workflowMd("edited-later")).replace("2. Build the release", "2. Push the release"));
+  const cand = workflowMd("draft-check").replace("  created_by: workflow", "  created_by: workflow\n  candidate: true");
+  put(w, path.join(a.dir, "draft-check"), "SKILL.md", mark(cand));
+
+  const l = await a.share.list();
+  assert.deepEqual(l.skills.map((s) => s.skill), ["release-check"], JSON.stringify(l));
+  assert.equal(l.unshared, undefined, "a skill that does not travel is not an error");
+  const e = l.skills[0]!;
+  assert.equal(e.kind, "workflow");
+  assert.equal(e.made_on, "a");
+  assert.equal(e.uid, workflowUid("release-check"));
+  assert.equal(e.content_sha, sha256(marked));
+  assert.equal(e.state, "present");
+
+  const pkg = await a.share.get(e.uid);
+  assert.equal(pkg.kind, "workflow");
+  assert.equal(pkg.skill, "release-check");
+  assert.equal(pkg.made_on, "a");
+  assert.equal(pkg.content_sha, sha256(marked));
+  assert.deepEqual(pkg.files, [{ path: "SKILL.md", content: marked }]);
+  assert.equal(pkg.version, "2");
+  await assert.rejects(a.share.get(workflowUid("no-mark")));
+
+  // the skill is edited after the check: it stops travelling until the share job checks it again
+  put(w, path.join(a.dir, "release-check"), "SKILL.md", marked.replace("3. Tell the owner it is ready", "3. Tell the owner"));
+  assert.deepEqual((await a.share.list()).skills.map((s) => s.skill), []);
+});
+
+test("M12: a workflow package installs on another machine with no app open; a tampered package is refused", async (t) => {
+  const w = world(t);
+  const a = machine(w, "a", { pane: false });
+  const b = machine(w, "b", { pane: false, port: 42013 });
+  const marked = mark(workflowMd("release-check"));
+  put(w, path.join(a.dir, "release-check"), "SKILL.md", marked);
+  const pkg = await a.share.get(workflowUid("release-check"));
+
+  const ans = await b.share.install(pkg, []);
+  assert.deepEqual([ans.state, ans.skill], ["installed", "release-check"], JSON.stringify(ans));
+  assert.ok(has(b, "release-check"));
+  assert.match(md(b, "release-check"), /1\. Run the tests/);
+  const installed = kinds(b.events, "skill_share_installed");
+  assert.equal(installed.length, 1, JSON.stringify(b.events));
+  assert.equal(installed[0]!.payload.source, "a", "the source machine is recorded");
+  assert.equal(installed[0]!.payload.version, "2");
+
+  // tampered: the text changed, the hash fixed up -> the mark no longer matches
+  const c = machine(w, "c", { pane: false, port: 42023 });
+  const changed = marked.replace("2. Build the release", "2. Push the release");
+  const r1 = await c.share.install({ ...pkg, files: [{ path: "SKILL.md", content: changed }], content_sha: sha256(changed) }, []);
+  assert.equal(r1.state, "refused", JSON.stringify(r1));
+  // the text and its hash do not match
+  const r2 = await c.share.install({ ...pkg, files: [{ path: "SKILL.md", content: changed }] }, []);
+  assert.equal(r2.state, "refused", JSON.stringify(r2));
+  assert.match(r2.reason ?? "", /hash/);
+  // a path added and the mark + hash made again: the privacy check on arrival refuses it
+  const pathy = mark(workflowMd("release-check", ["1. Read /home/ngom/reports/march.xlsx", "2. Convert it"]));
+  const r3 = await c.share.install({ ...pkg, files: [{ path: "SKILL.md", content: pathy }], content_sha: sha256(pathy) }, []);
+  assert.equal(r3.state, "refused", JSON.stringify(r3));
+  // a key, re-marked
+  const keyed = mark(workflowMd("release-check", ["1. Use token sk-abc123def456ghi789jkl0", "2. Build the release"]));
+  const r4 = await c.share.install({ ...pkg, files: [{ path: "SKILL.md", content: keyed }], content_sha: sha256(keyed) }, []);
+  assert.equal(r4.state, "refused", JSON.stringify(r4));
+  // a second file, or another identity
+  const r5 = await c.share.install({ ...pkg, files: [...pkg.files, { path: "scripts/x.sh", content: "echo hi" }] }, []);
+  assert.equal(r5.state, "refused", JSON.stringify(r5));
+  const r6 = await c.share.install({ ...pkg, uid: workflowUid("other-skill") }, []);
+  assert.equal(r6.state, "refused", JSON.stringify(r6));
+  assert.equal(has(c, "release-check"), false, "nothing written on c");
 });

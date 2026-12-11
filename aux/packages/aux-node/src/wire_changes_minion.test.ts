@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fleetProposer, setFleetProposer } from "../../memory/src/propose.ts";
 import { wireChangesMinion } from "./wire_changes_minion.ts";
 
 const files = [{ path: "skills/example-test/SKILL.md", content: "---\nname: example-test\ndescription: d\n---\nbody" }];
@@ -135,4 +136,82 @@ test("the skill lands in the agent home's skills dir (resolveAgentHome), which t
     else process.env.TRELLIS_AGENT_HOMES = prev;
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// v1.1.2 M12 (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5): the minion wire hands its fleet.send to the share
+// job (propose.ts setFleetProposer) and adopts a curated fleet lesson once per item_id@version through the ledger.
+test("M12: the lesson handler adopts a fleet lesson once (memory_write scope fleet, fleet_version, from_node); a key is never written", async () => {
+  setFleetProposer(null);
+  const ledger: { kind: string; payload: Record<string, unknown> }[] = [];
+  const sends: { method: string; params: any }[] = [];
+  const handlers = new Map<string, (i: unknown) => unknown>();
+  const port = {
+    async ledgerAppend(events: { kind: string; payload: Record<string, unknown> }[]) {
+      ledger.push(...events);
+      return [];
+    },
+    async call(method: string, params: any) {
+      sends.push({ method, params });
+      return { ok: true };
+    },
+  };
+  const dispose = wireChangesMinion({
+    port,
+    fleetmem: { dispose() {}, registerHandler: (k, fn) => void handlers.set(k, fn as never), pullNow: async () => {} },
+    config: { opt_out: [] },
+    pullEveryMs: 60_000,
+  });
+  try {
+    const lesson = handlers.get("lesson");
+    assert.ok(lesson, "the lesson handler is registered");
+    const item = { item_id: "L-1", version: 3, kind: "lesson", text: "Lesson: run the tests before a deploy", source_node: "n-2" };
+    await lesson!(item);
+    await lesson!({ ...item });
+    const writes = ledger.filter((e) => e.kind === "memory_write");
+    assert.equal(writes.length, 1, JSON.stringify(ledger));
+    const p = writes[0]!.payload;
+    assert.equal(p.item_id, "L-1");
+    assert.equal(p.op, "add");
+    assert.equal(p.scope, "fleet");
+    assert.equal(p.fleet_version, 3);
+    assert.equal(p.from_node, "n-2");
+    assert.equal(p.by, "fleet");
+    assert.equal(p.text, item.text);
+    // a newer version of the same item is adopted
+    await lesson!({ ...item, version: 4, text: "Lesson: run all the tests before a deploy" });
+    assert.equal(ledger.filter((e) => e.kind === "memory_write").length, 2);
+    // a lesson that holds a key, or not a lesson: nothing
+    await lesson!({ item_id: "L-2", version: 5, kind: "lesson", text: "Lesson: use token sk-abc123def456ghi789jkl0", source_node: "n-2" });
+    await lesson!({ item_id: "L-3", version: 6, kind: "lesson", text: "" });
+    assert.equal(ledger.filter((e) => e.kind === "memory_write").length, 2);
+    assert.ok(!JSON.stringify(ledger).includes("sk-abc"));
+
+    // the share job's sender is this wire's fleet.send while wired
+    const send = fleetProposer();
+    assert.equal(typeof send, "function");
+    await send!({ kind: "memory.propose", payload: { item_id: "x" } });
+    assert.deepEqual(sends.at(-1), { method: "fleet.send", params: { kind: "memory.propose", payload: { item_id: "x" } } });
+  } finally {
+    await dispose();
+  }
+  assert.equal(fleetProposer(), null, "reset on dispose");
+});
+
+test("M12: disposing an older wire does not drop a newer wire's sender", async () => {
+  const mk = () =>
+    wireChangesMinion({
+      port: { async ledgerAppend() { return []; }, async call() { return { ok: true }; } },
+      fleetmem: { dispose() {}, registerHandler() {}, pullNow: async () => {} },
+      config: { opt_out: [] },
+      pullEveryMs: 60_000,
+    });
+  const first = mk();
+  const firstSend = fleetProposer();
+  const second = mk();
+  const secondSend = fleetProposer();
+  assert.notEqual(firstSend, secondSend);
+  await first();
+  assert.equal(fleetProposer(), secondSend);
+  await second();
+  assert.equal(fleetProposer(), null);
 });

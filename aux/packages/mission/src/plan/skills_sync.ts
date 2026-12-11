@@ -12,7 +12,15 @@
 //   tools/skills_hub.py append_audit_log: a ledger event is action, skill, source, trust level, verdict, extra.
 //   tools/skills_hub_install.py hub_install_lock: one change at a time on a machine, and one tick at a time.
 // The package, its hash and its checks are share_pack.ts; the files are written by skills/src/adopt.ts.
+//
+// v1.1.2 M12 (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5): a kept workflow skill travels the same way, as a
+// package of kind "workflow" (one SKILL.md, no app, so it never waits for one): packed only when its SKILL.md holds the share
+// mark the daily share job wrote after the privacy check and the mark still equals the hash of its text (memory propose.ts
+// sharedSkillOk: a later edit is never shared unchecked), with its source machine (made_on) and version (content_sha,
+// version). checkPackage is the one check of every arriving package: share_pack.ts validatePackage for an app skill,
+// checkWorkflowPackage (the mark, the hash, the safety scan, the privacy check again) for a workflow skill.
 
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { atomicWrite } from "../../../skills/src/common.ts";
@@ -21,6 +29,9 @@ import { SkillStore } from "../../../skills/src/skills.ts";
 import { appKey, packSkill, readSkillFolder, unpackSkill, validatePackage, type SharePackage } from "../learn/share_pack.ts";
 import { LEARNED_PREFIX, skillJson } from "../learn/skillfile.ts";
 import { LearnError, type MadeBy } from "../learn/types.ts";
+import { SKILL_NAME_RE } from "../../../skills/src/skills.ts";
+import { scanText } from "../../../skills/src/scan.ts";
+import { sharedSkillOk, shareCheck, withoutShareMark } from "../../../memory/src/propose.ts";
 import type { ShareAnswer, ShareDeleted, ShareEntry, ShareList, SharePort, ShareScope } from "./skills_remote.ts";
 
 export const SYNC_EVERY_MS = 60_000;
@@ -31,6 +42,66 @@ const SHARED_FOLDER = /^(learned-|app-driver-)[a-z0-9-]*$/;
 const DRIVER_PREFIX = "app-driver-";
 const UID = /^[0-9a-f]{32}$/;
 const SHA = /^[0-9a-f]{64}$/;
+
+// ---- v1.1.2 M12: kept workflow skills -----------------------------------------------------------------------------
+
+export const WORKFLOW_KIND = "workflow";
+const WORKFLOW_MAX_BYTES = 64 * 1024;
+const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
+/** One identity per skill name across the machines (a newer version of the same skill replaces the older one). */
+export const workflowUid = (skill: string): string => sha256(`workflow:${skill}`).slice(0, 32);
+
+const isWorkflowPackage = (raw: unknown): boolean => !!raw && typeof raw === "object" && (raw as { kind?: unknown }).kind === WORKFLOW_KIND;
+
+/** A kept workflow skill folder as a package, or null when it may not travel (no valid share mark, a candidate, too big). */
+export function packWorkflowSkill(skill: string, md: string, machine: string): SharePackage | null {
+  if (!SKILL_NAME_RE.test(skill) || Buffer.byteLength(md) > WORKFLOW_MAX_BYTES || !sharedSkillOk(md)) return null;
+  const front = parseFrontmatter(md);
+  if (front.name !== skill) return null;
+  const meta = front.frontmatter["metadata"];
+  const v = String((meta && typeof meta === "object" ? (meta as Record<string, unknown>)["version"] : undefined) ?? front.frontmatter["version"] ?? "1");
+  return {
+    v: 1,
+    kind: WORKFLOW_KIND as SharePackage["kind"],
+    skill,
+    uid: workflowUid(skill),
+    app_key: "",
+    app_name: "",
+    content_sha: sha256(md),
+    version: /^[0-9A-Za-z.-]{1,32}$/.test(v) ? v : "1",
+    steps_version: 1,
+    ...(machine ? { made_on: machine.slice(0, 120) } : {}),
+    files: [{ path: "SKILL.md", content: md }],
+  };
+}
+
+/** The checks of an arriving workflow package: its shape, hash, share mark, the safety scan and the privacy check again. */
+export function checkWorkflowPackage(raw: unknown): SharePackage {
+  const bad = (reason: string): never => {
+    throw new LearnError("E_SHARE_FORMAT", `This shared skill is not accepted: ${reason}.`);
+  };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) bad("it is not a package");
+  const p = raw as SharePackage;
+  if (p.v !== 1 || !isWorkflowPackage(p)) bad("it is a kind of package this version does not know");
+  if (typeof p.skill !== "string" || !SKILL_NAME_RE.test(p.skill) || p.uid !== workflowUid(p.skill)) bad("its identity is not well formed");
+  if (p.made_on !== undefined && (typeof p.made_on !== "string" || p.made_on.length > 120)) bad("its source machine is not well formed");
+  if (typeof p.version !== "string" || !/^[0-9A-Za-z.-]{1,32}$/.test(p.version)) bad("its version is not well formed");
+  if (!Array.isArray(p.files) || p.files.length !== 1 || p.files[0]?.path !== "SKILL.md" || typeof p.files[0].content !== "string") bad("a workflow skill is one SKILL.md");
+  const md = p.files[0]!.content;
+  if (Buffer.byteLength(md) > WORKFLOW_MAX_BYTES) bad("it is too big");
+  if (p.content_sha !== sha256(md)) bad("the content does not match its hash");
+  if (!sharedSkillOk(md) || parseFrontmatter(md).name !== p.skill) bad("it was not checked for sharing on the machine it comes from");
+  const scan = scanText(md);
+  if (!scan.ok) bad(`the safety check refused SKILL.md: ${scan.reason}`);
+  const privacy = shareCheck({ kind: "skill", text: withoutShareMark(md) });
+  if (!privacy.ok) bad(`the privacy check refused it: ${privacy.reason}`);
+  return p;
+}
+
+/** The one check of every arriving package (an app skill: share_pack.ts; a workflow skill: checkWorkflowPackage). */
+export async function checkPackage(raw: unknown): Promise<SharePackage> {
+  return isWorkflowPackage(raw) ? checkWorkflowPackage(raw) : validatePackage(raw);
+}
 
 export type ShareAudit = (events: Array<{ kind: string; payload: Record<string, unknown>; sensitivity: "internal" }>) => Promise<unknown>;
 
@@ -210,6 +281,15 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
     return { pkg, origin, ...(status ? { status } : {}), savedAt };
   }
 
+  /** M12: a kept workflow skill folder as a package, or null when it does not travel. */
+  async function packWorkflow(folder: string): Promise<{ pkg: SharePackage; origin: string; savedAt: Date } | null> {
+    const file = path.join(d.skillsDir(), folder, "SKILL.md");
+    const md = await fs.readFile(file, "utf8").catch(() => "");
+    const pkg = md ? packWorkflowSkill(folder, md, d.machine) : null;
+    if (!pkg) return null;
+    return { pkg, origin: "", savedAt: (await fs.stat(file)).mtime };
+  }
+
   /** Every skill folder that may travel, and what disappeared since the last look. Changes `s`. */
   async function scan(s: ShareState): Promise<{ locals: Local[]; unshared: Array<{ skill: string; reason: string }> }> {
     const locals: Local[] = [];
@@ -217,12 +297,18 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
     const root = d.skillsDir();
     if (!(await isDir(root))) return { locals, unshared };
     for (const p of panes()) s.apps[appKey(p.name)] = p.origin;
-    const folders = (await fs.readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory() && SHARED_FOLDER.test(e.name)).map((e) => e.name).sort();
+    // M12: every other folder is looked at only for a kept workflow skill with a valid share mark
+    const folders = (await fs.readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort();
     for (const folder of folders) {
       if (!(await there(path.join(root, folder, "SKILL.md")))) continue;
       let got: Awaited<ReturnType<typeof pack>>;
       try {
-        got = await pack(folder);
+        if (SHARED_FOLDER.test(folder)) got = await pack(folder);
+        else {
+          const wf = await packWorkflow(folder);
+          if (!wf) continue;
+          got = wf;
+        }
       } catch (err) {
         unshared.push({ skill: folder, reason: why(err) });
         if (!reported.has(`${folder}:${why(err)}`)) {
@@ -306,6 +392,7 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
     if (have && !history.includes(have.entry.content_sha) && old?.local_hash !== have.hash) {
       return { state: "kept", skill: have.entry.skill, reason: "this machine changed this skill, so its own copy was kept" };
     }
+    if (isWorkflowPackage(pkg)) return placeWorkflow(s, pkg, history, have, old);
     const origin = have?.origin || originFor(pkg, locals, s);
     if (!origin) {
       s.waiting[pkg.uid] = { package: pkg, history, since: now() };
@@ -355,6 +442,39 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
     return { state: "installed", skill: folder };
   }
 
+  /** M12: a workflow skill needs no app: installed under its own name (a same-named skill of this machine is kept). */
+  async function placeWorkflow(s: ShareState, pkg: SharePackage, history: string[], have: Local | undefined, old: Installed | undefined): Promise<ShareAnswer> {
+    const folder = have?.entry.skill ?? pkg.skill;
+    if (!have && (await there(path.join(d.skillsDir(), folder)))) return { state: "kept", skill: folder, reason: "a skill of this machine already has this name" };
+    const done = await d.install({ name: folder, files: pkg.files.map((f) => ({ path: f.path, content: f.content })) });
+    if (!done.adopted.includes(folder)) {
+      const reason = done.skipped[0]?.reason ?? "it was not installed";
+      if (reason === "pinned") return { state: "kept", skill: folder, reason: "this machine's copy is pinned" };
+      if (reason === "opt_out") return { state: "hidden", skill: folder, reason: "this machine is set not to take this skill" };
+      return refuse(pkg, reason);
+    }
+    const local = (await packWorkflow(folder))?.pkg.content_sha ?? pkg.content_sha;
+    s.installed[folder] = {
+      skill: folder,
+      identifier: pkg.uid,
+      app_key: pkg.app_key,
+      source: pkg.made_on ?? "",
+      trust_level: "realm",
+      scan_verdict: "safe",
+      content_hash: pkg.content_sha,
+      local_hash: local,
+      install_path: folder,
+      files: pkg.files.map((f) => f.path),
+      shas: union(old?.shas, history, [pkg.content_sha]),
+      installed_at: old?.installed_at ?? now(),
+      updated_at: now(),
+    };
+    delete s.waiting[pkg.uid];
+    delete s.hidden[pkg.uid];
+    await audit(d.append, "installed", { skill: folder, uid: pkg.uid, source: pkg.made_on ?? "", trust_level: "realm", verdict: "safe", content_hash: pkg.content_sha, version: pkg.version });
+    return { state: "installed", skill: folder };
+  }
+
   /** Waiting packages whose app is known now are installed. */
   async function wake(s: ShareState): Promise<void> {
     if (Object.keys(s.waiting).length === 0) return;
@@ -362,7 +482,7 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
     for (const w of Object.values(s.waiting)) {
       if (!originFor(w.package, locals, s)) continue;
       try {
-        const answer = await place(s, await validatePackage(w.package), w.history, locals);
+        const answer = await place(s, await checkPackage(w.package), w.history, locals);
         if (answer.state !== "waiting") delete s.waiting[w.package.uid];
       } catch (err) {
         if (err instanceof LearnError) delete s.waiting[w.package.uid]; // else: tried again at the next look
@@ -421,7 +541,7 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
         if (!enabled()) return { state: "refused" as const, reason: "sharing is switched off on this machine" };
         let pkg: SharePackage;
         try {
-          pkg = await validatePackage(raw);
+          pkg = await checkPackage(raw);
         } catch (err) {
           return refuse(raw, why(err));
         }
@@ -619,7 +739,7 @@ export function createSkillSync(d: SkillSyncDeps): SkillSync {
       try {
         const got = await m.port.get(x.uid);
         try {
-          pkg = await validatePackage(got);
+          pkg = await checkPackage(got);
           if (pkg.uid !== x.uid || pkg.content_sha !== x.content_sha) continue; // changed since the list: next pass
         } catch (err) {
           ix.refused[`${x.uid}:${x.content_sha}`] = why(err);
@@ -673,7 +793,7 @@ export function createSkillSync(d: SkillSyncDeps): SkillSync {
           if (mine.some((x) => x.content_sha === e.content_hash)) continue;
           if (m.list.deleted.some((g) => g.uid === uid && g.shas.includes(e.content_hash))) continue;
           if (asked?.sha === e.content_hash && (asked.state === "kept" || asked.state === "hidden" || (asked.state === "refused" && date().getTime() - Date.parse(asked.at) < RETRY_REFUSED_MS))) continue;
-          pkg ??= await validatePackage(JSON.parse(await fs.readFile(path.join(d.realmDir(), e.install_path, "package.json"), "utf8")));
+          pkg ??= await checkPackage(JSON.parse(await fs.readFile(path.join(d.realmDir(), e.install_path, "package.json"), "utf8")));
           await audit(d.append, "sent", { skill: e.skill, uid, source: e.source, to: m.name, trust_level: e.trust_level, verdict: e.scan_verdict, content_hash: e.content_hash });
           const a = await m.port.install(pkg, e.history);
           e.answered[m.node] = { sha: e.content_hash, state: a.state, at: now(), ...(a.reason ? { reason: a.reason } : {}) };

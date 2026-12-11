@@ -6,6 +6,12 @@
 // R134 SHARE-2 (docs/design/2026-12-06-r134-use-source-code.md 1.2, 1.7): both ends of skill sharing build this
 // machine's side here, so a shared skill goes through the same adopter and the same core change check (gate.ts) as a
 // rolled-out one. The switch is aux.toml `[skills] share = false` (default on).
+//
+// v1.1.2 M12 (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5): this wire also (1) hands its fleet.send to the
+// share job's fleet write (memory propose.ts setFleetProposer; aux-node background.ts uses it), and (2) registers the
+// fleet memory handler for kind `lesson`: a curated lesson from the overlord is adopted once into this node's memory as a
+// memory_write add with scope fleet, fleet_version, from_node and revision (propose.ts fleetLessonEvent), appended to the
+// ledger so a node.db rebuild keeps it; the projection adopts one fleet version once (memory projection.ts).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,6 +27,7 @@ import { sharedSkillsDir } from "./skills_home.ts";
 import { changeToolSpec, proposeT1Change, type ChangeEvent, type ChangeFile } from "../../fleet/src/minion/change.ts";
 import type { ChangesConfig } from "./config.ts";
 import type { FleetMemoryHandle } from "./wire_fleetmem.ts";
+import { fleetLessonEvent, fleetProposer, setFleetProposer, type FleetSend } from "../../memory/src/propose.ts";
 
 export type Disposer = () => void | Promise<void>;
 
@@ -172,6 +179,24 @@ export function wireChangesMinion(deps: ChangesMinionDeps): Disposer {
       });
     });
   }
+
+  // v1.1.2 M12: the share job's lessons go to the overlord through this machine's fleet.send
+  const proposer: FleetSend = (m) => port.call("fleet.send", m);
+  setFleetProposer(proposer);
+  disposers.push(() => {
+    if (fleetProposer() === proposer) setFleetProposer(null);
+  });
+  // v1.1.2 M12: a curated fleet lesson is adopted once (item_id + fleet version), through the ledger
+  const adopted = new Set<string>();
+  deps.fleetmem.registerHandler("lesson", async (item: unknown) => {
+    const ev = fleetLessonEvent(item);
+    if (!ev) return; // not a usable lesson (or it holds a key): nothing is written
+    const p = ev.payload as { item_id: string; fleet_version: number };
+    const key = `${p.item_id}@${p.fleet_version}`;
+    if (adopted.has(key)) return;
+    await append([ev as { kind: string; payload: Record<string, unknown>; sensitivity?: string }]);
+    adopted.add(key);
+  });
 
   if (deps.skills || deps.skillsDir) {
     try {
