@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { createRestartHttpHandler, createToolRestartBridge } from "./restart.ts";
+import { createRestartHttpHandler } from "./restart.ts";
 import { wireUiOverlord } from "./wire_ui_overlord.ts";
 import { wireMinionPages } from "./wire_ui_minion.ts";
 import { DEFAULT_AGENT_TOOLSETS } from "./skills_home.ts";
@@ -66,18 +66,6 @@ test("aux-node restart HTTP handler handles GET, POST, bad target, and probation
   assert.equal(conf.status, 409);
   assert.match((await conf.json()).message, /probation/);
   assert.equal(calls.length, 2);
-});
-
-test("createToolRestartBridge forwards to core node.restart", async () => {
-  let seen: Record<string, unknown> | undefined;
-  const bridge = createToolRestartBridge(async (_m, p) => {
-    seen = p;
-    return { ok: true, target: "all", message: "ok" } as never;
-  });
-  const res = await bridge({ target: "all", node: "m-1" });
-  assert.equal(res.ok, true);
-  assert.equal(seen?.target, "all");
-  assert.equal(seen?.node, "m-1");
 });
 
 test("real wiring: wireUiOverlord, wireMinionPages, and DEFAULT_AGENT_TOOLSETS", async () => {

@@ -132,34 +132,3 @@ export function createRestartHttpHandler(deps: RestartHttpDeps) {
     }
   };
 }
-
-/**
- * Bridge for @trellis/tools `trellis_restart` -> core `node.restart`. D11: the tool runs inside the asking agent's own
- * turn, so waiting in place would wait for itself; when this machine is busy it answers at once and restarts in the
- * background once idle (the turn has ended), or sends the plain line through notify when the 30 minutes run out.
- */
-export function createToolRestartBridge(coreCall: CoreCaller, deps: IdleWaitDeps & { notify?: (line: string) => void } = {}) {
-  const idle = idleOpts(deps);
-  const notify = deps.notify ?? ((line: string) => process.stderr.write(JSON.stringify({ level: "warn", msg: line }) + "\n"));
-  type Result = { ok: boolean; target: string; node?: string; message?: string };
-  return async (req: { target: "aux" | "all"; node?: string; now?: boolean }): Promise<Result> => {
-    const restart = () =>
-      coreCall<Result>("node.restart", { target: req.target, ...(req.node ? { node: req.node } : {}), reason: "agent tool trellis_restart" });
-    let running: string[] = [];
-    if (!req.node && req.now !== true) {
-      try {
-        running = idle.busy();
-      } catch {
-        running = ["work this machine cannot name"];
-      }
-    }
-    if (running.length === 0) return await restart();
-    void (async () => {
-      const left = await waitForIdle(idle.busy, idle.wait);
-      if (left.length > 0) notify(notIdleLine("restarted", left));
-      else await restart();
-    })().catch((e) => notify(`not restarted: ${String((e as Error)?.message ?? e)}`));
-    const what = running.length > 1 ? `${running.slice(0, -1).join(", ")} and ${running[running.length - 1]}` : running[0];
-    return { ok: true, target: req.target, message: `Restarts when ${what} ends (at most ${Math.round(idle.wait.capMs / 60_000)} minutes). Say restart now to do it anyway.` };
-  };
-}

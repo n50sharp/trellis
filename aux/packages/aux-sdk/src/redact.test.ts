@@ -1,13 +1,12 @@
 // Tests for the one secret-masking module (card t_aa1a14ce, v1.1.0 K2; docs/78-v110-design.md, docs/80 section 4 K2).
 // Part 1 replays the three old copies' tests (agent-runtime helpers.test.ts "redaction (step 3)", memory redact.test.ts,
-// mission learn.test.ts secretText) against this module. Part 2 is the ported Hermes cases (agent/redact.py,
-// agent/redaction/exact_stream.py). Imported from index.test.ts (aux-sdk runs only that file).
+// mission learn.test.ts secretText) against this module. Part 2 is the ported Hermes cases (agent/redact.py).
+// Imported from index.test.ts (aux-sdk runs only that file).
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
   REDACTED,
-  SecretStreamScrubber,
   isSecretFieldName,
   maskSecret,
   redactCredentialShapes,
@@ -152,39 +151,5 @@ describe("redact: ported Hermes shapes", () => {
     assert.equal(maskSecret("sk-proj-1234567890abcd"), "sk-p...abcd");
     assert.equal(maskSecret("short"), "***");
     assert.equal(maskSecret(""), "");
-  });
-});
-
-describe("redact: stream form", () => {
-  test("a vault value split across two chunks is masked", () => {
-    const s = new SecretStreamScrubber({ values: ["Vault-Value-42xyz"] });
-    let out = s.feed("line one Vault-Va");
-    assert.ok(!out.includes("Vault-Va"), "the partial value is held back");
-    out += s.feed("lue-42xyz tail\n");
-    out += s.flush();
-    assert.equal(out, `line one ${REDACTED} tail\n`);
-  });
-
-  test("an sk- key split across two chunks is masked", () => {
-    const s = new SecretStreamScrubber();
-    const out = s.feed("export key sk-ant-abcd") + s.feed("efgh12345678 done\nnext line\n") + s.flush();
-    assert.ok(!out.includes("efgh12345678"), out);
-    assert.ok(!out.includes("sk-ant-abcd"), out);
-    assert.ok(out.endsWith("done\nnext line\n"), out);
-  });
-
-  test("a private key block split over chunks is masked; plain text passes through whole", () => {
-    const s = new SecretStreamScrubber();
-    const out = s.feed("a\n-----BEGIN RSA PRIVATE KEY-----\nMIIab") + s.feed("cdef\n-----END RSA PRIVATE KEY-----\nb\n") + s.flush();
-    assert.equal(out, `a\n${REDACTED}\nb\n`);
-    const p = new SecretStreamScrubber();
-    assert.equal(p.feed("hello\nwor") + p.feed("ld\n") + p.flush(), "hello\nworld\n");
-  });
-
-  test("only the partial line is held; a complete line is released at once", () => {
-    const s = new SecretStreamScrubber({ values: ["zzSecretValue"] });
-    assert.equal(s.feed("done\npartial"), "done\n");
-    assert.equal(s.heldBack(), "partial");
-    assert.equal(s.flush(), "partial");
   });
 });

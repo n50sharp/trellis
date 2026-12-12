@@ -16,7 +16,6 @@ export const INPUT_MAX_EVENTS = 64;
 export const INPUT_MAX_BYTES = 8 * 1024;
 export const INPUT_MAX_TEXT_BYTES = 4 * 1024;
 export const INPUT_MAX_AGE_MS = 2_000;
-export const SILENCE_MS = 30_000;
 
 export interface InputBatch {
   pane_id: string;
@@ -293,38 +292,4 @@ export async function cdpHitTest(cdp: CdpLike, x: number, y: number): Promise<Hi
   const bx = Math.min(...xs);
   const by = Math.min(...ys);
   return { box: { x: bx, y: by, w: Math.max(...xs) - bx, h: Math.max(...ys) - by } };
-}
-
-/**
- * The 30 s silence timer: while a human holds the lease, no input for 30 s calls onSilence (the controller moves
- * the lease to paused, never to agent). feed() on each accepted batch; stop() when the lease leaves human.
- */
-export class SilenceTimer {
-  private handle: unknown = undefined;
-  private readonly clock: Clock;
-  private readonly ms: number;
-  private readonly onSilence: () => void;
-
-  constructor(onSilence: () => void, opts: { ms?: number; clock?: Clock } = {}) {
-    this.onSilence = onSilence;
-    this.ms = opts.ms ?? SILENCE_MS;
-    this.clock = opts.clock ?? systemClock;
-  }
-
-  feed(): void {
-    this.stop();
-    this.handle = this.clock.setTimeout(() => {
-      this.handle = undefined;
-      this.onSilence();
-    }, this.ms);
-  }
-
-  stop(): void {
-    if (this.handle !== undefined) this.clock.clearTimeout(this.handle);
-    this.handle = undefined;
-  }
-
-  get armed(): boolean {
-    return this.handle !== undefined;
-  }
 }

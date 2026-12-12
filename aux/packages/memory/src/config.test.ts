@@ -1,9 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import path from "node:path";
 
 import {
-  configureEmbedder,
   HashEmbedder,
   ModelFilesError,
   parseMemoryEmbedderConfig,
@@ -11,6 +9,7 @@ import {
   remember,
   type Embedder,
   type EmbedGuardNotice,
+  type EmbedLogFn,
 } from "./index.ts";
 import { fixture, NOW, type FakeLedger } from "./testdata/helpers.ts";
 import type { NodeDb } from "./db.ts";
@@ -56,6 +55,12 @@ async function seedFacts(db: NodeDb, ledger: FakeLedger, count: number): Promise
   }
 }
 
+/** Set the hooks, then start a generation for an already loaded embedder (what the memory wiring does; the product has no caller yet). */
+function useEmbedder(db: NodeDb, emb: Embedder, hooks: { log?: EmbedLogFn; onGuardNotice?: (n: EmbedGuardNotice) => void } = {}) {
+  db.embeddings.setHooks(hooks);
+  return db.embeddings.setEmbedder(emb);
+}
+
 test("parseMemoryEmbedderConfig validates [memory] embedder, model_id, dim and quantisation", () => {
   assert.deepEqual(parseMemoryEmbedderConfig({ embedder: "minilm" }), {
     mode: "minilm",
@@ -96,60 +101,33 @@ test("parseMemoryEmbedderConfig validates [memory] embedder, model_id, dim and q
   );
 });
 
-test("configureEmbedder emits guard_notice and degrades cleanly when model files are missing", async (t) => {
-  const { db, dir } = await fixture(t, { vectors: true });
-  const logs: Array<{ level: string; msg: string; fields?: Record<string, unknown> }> = [];
-  const notices: EmbedGuardNotice[] = [];
-
-  const res = await configureEmbedder(
-    db,
-    { embedder: "minilm", model_dir: path.join(dir, "missing-model") },
-    {
-      log: (level, msg, fields) => logs.push({ level, msg, fields }),
-      onGuardNotice: (n) => {
-        notices.push(n);
-      },
-    },
-  );
-
-  assert.equal(res.fallbackUsed, true);
-  assert.equal(res.embedder, null);
-  assert.ok(res.error && res.error.includes("missing"));
-  assert.equal(notices.length, 1);
-  assert.equal(notices[0]!.kind, "unavailable");
-  assert.match(notices[0]!.detail, /all-MiniLM-L6-v2@onnx-int8/);
-  assert.ok(logs.some((l) => l.level === "error" && l.msg.includes("failed to load local ONNX embedder")));
-});
-
-test("generation switch on config edit: queries never read a partial generation, logs progress, and emits guard_notice on failure", async (t) => {
+test("generation switch: queries never read a partial generation, logs progress, and emits guard_notice on failure", async (t) => {
   const f = await fixture(t, { vectors: true });
   const logs: Array<{ level: string; msg: string; fields?: Record<string, unknown> }> = [];
   const notices: EmbedGuardNotice[] = [];
 
   // 1. Start with hash embedder (gen 1) and seed 5 facts.
-  const r1 = await configureEmbedder(f.db, "hash", {
+  const g1 = useEmbedder(f.db, new HashEmbedder(), {
     log: (level, msg, fields) => logs.push({ level, msg, fields }),
     onGuardNotice: (n) => {
       notices.push(n);
     },
   });
   await f.db.embeddings.whenIdle();
-  assert.equal(r1.generation?.generation, 1);
+  assert.equal(g1?.generation, 1);
   await seedFacts(f.db, f.ledger, 5);
   assert.equal(f.db.embeddings.queryGeneration()?.generation, 1);
 
   // 2. Edit config to minilm (gated after batch 1 so gen 2 is partially embedded in vec_chunks_g2!).
   f.db.embeddings.batchSize = 2;
   const partialMini = new GatedTestEmbedder("all-MiniLM-L6-v2@onnx-int8", 384, true);
-  const r2 = await configureEmbedder(f.db, "minilm", {
+  const g2 = useEmbedder(f.db, partialMini, {
     log: (level, msg, fields) => logs.push({ level, msg, fields }),
     onGuardNotice: (n) => {
       notices.push(n);
     },
-    loadMiniLm: async () => partialMini,
   });
-  assert.equal(r2.fallbackUsed, false);
-  assert.equal(r2.generation?.generation, 2);
+  assert.equal(g2?.generation, 2);
 
   // Let batch 1 finish and block on batch 2: vec_chunks_g2 has 2 rows (partial), state is still "building".
   await new Promise((r) => setTimeout(r, 30));
@@ -190,17 +168,12 @@ test("generation switch on config edit: queries never read a partial generation,
   // 3. A failing background re-embed (gen 3) keeps gen 2 active and emits guard_notice once.
   const crashy = new GatedTestEmbedder("all-MiniLM-L6-v2@onnx-custom", 384, false);
   crashy.failOnBatch = 1;
-  await configureEmbedder(
-    f.db,
-    { embedder: "minilm" },
-    {
-      log: (level, msg, fields) => logs.push({ level, msg, fields }),
-      onGuardNotice: (n) => {
-        notices.push(n);
-      },
-      loadMiniLm: async () => crashy,
+  useEmbedder(f.db, crashy, {
+    log: (level, msg, fields) => logs.push({ level, msg, fields }),
+    onGuardNotice: (n) => {
+      notices.push(n);
     },
-  );
+  });
   await f.db.embeddings.whenIdle();
   assert.equal(f.db.embeddings.queryGeneration()?.generation, 2, "failed gen 3 never replaces complete gen 2");
   assert.equal(notices.length, 1);
@@ -211,7 +184,7 @@ test("generation switch on config edit: queries never read a partial generation,
 
 test("cross-restart config switch keeps complete hash generation serving queries until new generation completes", async (t) => {
   const f = await fixture(t, { vectors: true });
-  await configureEmbedder(f.db, "hash");
+  useEmbedder(f.db, new HashEmbedder());
   await f.db.embeddings.whenIdle();
   await seedFacts(f.db, f.ledger, 4);
   assert.equal(f.db.embeddings.queryGeneration()?.generation, 1);
@@ -220,7 +193,11 @@ test("cross-restart config switch keeps complete hash generation serving queries
   const db2 = f.open(true);
   db2.embeddings.batchSize = 2;
   const gated = new GatedTestEmbedder("all-MiniLM-L6-v2@onnx-int8", 384, true);
-  await configureEmbedder(db2, "minilm", { loadMiniLm: async () => gated });
+  // a complete hash generation from before the restart keeps serving queries (it needs its embedder attached)
+  for (const g of db2.embeddings.listGenerations()) {
+    if (g.state === "complete" && g.modelId.startsWith("hash-v1-")) db2.embeddings.attachCompleteEmbedder(new HashEmbedder({ dim: g.dim, id: g.modelId }));
+  }
+  useEmbedder(db2, gated);
   await new Promise((r) => setTimeout(r, 30));
 
   assert.equal(db2.embeddings.queryGeneration()?.generation, 1, "reopened db keeps complete hash gen 1 while gen 2 builds");

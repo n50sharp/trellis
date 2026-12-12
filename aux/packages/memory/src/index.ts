@@ -35,7 +35,6 @@ export type { EncodedText, TokenizerConfigJson, TokenizerJson } from "./tokenize
 
 export {
   DEFAULT_LINUX_AUX_STATE,
-  fetchModelFiles,
   findExistingModelDir,
   MINILM_SPEC,
   ModelFilesError,
@@ -45,7 +44,6 @@ export {
   verifyModelFiles,
 } from "./model-files.ts";
 export type {
-  FetchModelOptions,
   ModelErrorCode,
   ModelFileSpec,
   ModelSpec,
@@ -56,10 +54,8 @@ export type {
 export { DEFAULT_MINILM_BATCH, loadOnnxRuntime, MiniLmEmbedder } from "./minilm.ts";
 export type { MiniLmLoadOptions } from "./minilm.ts";
 
-export { configureEmbedder, parseMemoryEmbedderConfig } from "./config.ts";
+export { parseMemoryEmbedderConfig } from "./config.ts";
 export type {
-  ConfigureEmbedderOptions,
-  ConfigureEmbedderResult,
   EmbedderMode,
   MemoryEmbedderConfig,
   ResolvedMemoryEmbedderConfig,

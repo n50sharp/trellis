@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import type { InputEvent } from "../index.ts";
-import { coalesceMoves, type HumanPaneAction, InputForwarder, SilenceTimer, toCdp } from "./input.ts";
+import { coalesceMoves, type HumanPaneAction, InputForwarder, toCdp } from "./input.ts";
 import { OverlayPublisher } from "./overlay.ts";
 import { SerialPublisher } from "./publish.ts";
 import { FakeCdp, FakeClock, FakeCore } from "./testkit.ts";
@@ -215,24 +215,4 @@ describe("10.6 mapping table", () => {
       assert.deepEqual(toCdp(ev).map((c) => [c.method, c.params]), want);
     });
   }
-});
-
-describe("SilenceTimer", () => {
-  test("fires after 30 s without input; each feed restarts it", () => {
-    const clock = new FakeClock();
-    let fired = 0;
-    const t = new SilenceTimer(() => fired++, { clock });
-    t.feed();
-    clock.advance(29_000);
-    t.feed();
-    clock.advance(29_999);
-    assert.equal(fired, 0);
-    clock.advance(1);
-    assert.equal(fired, 1);
-    assert.equal(t.armed, false);
-    t.feed();
-    t.stop();
-    clock.advance(60_000);
-    assert.equal(fired, 1);
-  });
 });

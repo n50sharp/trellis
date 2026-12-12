@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { test } from "node:test";
 import { BackgroundGate } from "./background_gate.ts";
-import { createRestartHttpHandler, createToolRestartBridge, machineBusy } from "./restart.ts";
+import { createRestartHttpHandler, machineBusy } from "./restart.ts";
 import { IDLE_CAP_MS } from "../../fleet/src/minion/update.ts";
 
 function post(body: unknown): IncomingMessage {
@@ -117,33 +117,4 @@ test("a restart of another node is not held by this machine's work", async () =>
   assert.equal(out.status, 200);
   assert.equal(calls[0]!.params!["node"], "n-other");
   assert.equal(time.t.sleeps, 0);
-});
-
-test("the agent tool asked during its own turn: answers at once, restarts after the turn, never during it", async () => {
-  const time = fakeTime();
-  const { calls, coreCall } = core(time.t);
-  let turnOpen = true;
-  const lines: string[] = [];
-  const bridge = createToolRestartBridge(coreCall, { busy: () => (turnOpen ? ["a chat turn"] : []), now: time.now, sleep: async (ms) => { await time.sleep(ms); if (time.t.now >= 3_000) turnOpen = false; }, pollMs: 1_000, notify: (l) => lines.push(l) });
-  const r = await bridge({ target: "aux" });
-  assert.equal(r.ok, true);
-  assert.equal(calls.length, 0, "not restarted inside the turn");
-  assert.match(String(r.message), /^Restarts when a chat turn ends \(at most 30 minutes\)\. Say restart now to do it anyway\.$/);
-  for (let i = 0; i < 20 && calls.length === 0; i++) await new Promise((r2) => setImmediate(r2));
-  assert.equal(calls.length, 1);
-  assert.ok(calls[0]!.at >= 3_000);
-  assert.deepEqual(lines, []);
-});
-
-test("the agent tool: the cap sends the plain line; now restarts at once", async () => {
-  const time = fakeTime();
-  const { calls, coreCall } = core(time.t);
-  const lines: string[] = [];
-  const bridge = createToolRestartBridge(coreCall, { busy: () => ["a mission step"], now: time.now, sleep: time.sleep, pollMs: 60_000, notify: (l) => lines.push(l) });
-  await bridge({ target: "all" });
-  for (let i = 0; i < 200 && lines.length === 0; i++) await new Promise((r2) => setImmediate(r2));
-  assert.deepEqual(lines, ["not restarted: a mission step is running; say restart now to do it anyway"]);
-  assert.equal(calls.length, 0);
-  await bridge({ target: "all", now: true });
-  assert.equal(calls.length, 1);
 });

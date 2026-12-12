@@ -2,13 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import http from "node:http";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 import {
-  configureEmbedder,
-  fetchModelFiles,
   findExistingModelDir,
   HashEmbedder,
   MINILM_SPEC,
@@ -80,7 +77,7 @@ test("BertWordPieceTokenizer normalises, isolates punctuation, tokenises WordPie
   assert.deepEqual(capped.attentionMask, [1, 1, 1, 1, 1, 1]);
 });
 
-test("model-files: resolvePlatformStateDir, resolveModelDir, verifyModelFiles (missing/corrupt) and fetchModelFiles", async (t) => {
+test("model-files: resolvePlatformStateDir, resolveModelDir, verifyModelFiles (ok/missing/corrupt)", async (t) => {
   const dir = await tempDirOnly(t);
   const prevState = process.env.TRELLIS_AUX_STATE;
   const prevModel = process.env.TRELLIS_EMBED_MODEL_DIR;
@@ -96,7 +93,7 @@ test("model-files: resolvePlatformStateDir, resolveModelDir, verifyModelFiles (m
   assert.equal(resolvePlatformStateDir(), dir);
   assert.equal(resolveModelDir(), path.join(dir, "models", "Xenova", "all-MiniLM-L6-v2"));
 
-  // Build a tiny deterministic fake ModelSpec + local HTTP server (no network).
+  // Build a tiny deterministic fake ModelSpec (no network).
   const filesData: Record<string, Buffer> = {
     "onnx/model_quantized.onnx": Buffer.from("fake-onnx-bytes"),
     "tokenizer.json": Buffer.from('{"model":{"vocab":{"[PAD]":0,"[UNK]":100,"[CLS]":101,"[SEP]":102}}}'),
@@ -116,44 +113,14 @@ test("model-files: resolvePlatformStateDir, resolveModelDir, verifyModelFiles (m
     (err: unknown) => err instanceof ModelFilesError && err.code === "missing" && err.message.includes(missingDir),
   );
 
-  // Local HTTP server serving the fixture files
-  let requests = 0;
-  let corruptWeights = false;
-  const server = http.createServer((req, res) => {
-    requests++;
-    const prefix = `/${spec.repo}/resolve/main/`;
-    if (!req.url?.startsWith(prefix)) {
-      res.writeHead(404).end();
-      return;
-    }
-    const rel = req.url.slice(prefix.length);
-    const body = rel === "onnx/model_quantized.onnx" && corruptWeights ? Buffer.from("tampered") : filesData[rel];
-    if (!body) {
-      res.writeHead(404).end();
-      return;
-    }
-    res.writeHead(200, { "content-length": String(body.length) }).end(body);
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => server.close());
-  const addr = server.address() as { port: number };
-  const baseUrl = `http://127.0.0.1:${addr.port}`;
-
-  // Corrupt download is rejected before committing
-  corruptWeights = true;
-  await assert.rejects(
-    () => fetchModelFiles({ stateDir: dir, spec, baseUrl }),
-    (err: unknown) => err instanceof ModelFilesError && err.code === "corrupt",
-  );
-  assert.equal(fs.existsSync(path.join(dir, "models", "Xenova", "all-MiniLM-L6-v2", "onnx", "model_quantized.onnx")), false);
-
-  // Valid one-time fetch commits all files, second call is offline-safe (0 HTTP requests)
-  corruptWeights = false;
-  const verified = await fetchModelFiles({ stateDir: dir, spec, baseUrl });
-  assert.equal(requests, 5);
-  const requestsAfterFetch = requests;
-  await fetchModelFiles({ stateDir: dir, spec, baseUrl });
-  assert.equal(requests, requestsAfterFetch, "verified files are reused without fetching");
+  // Files that match the pinned sizes and checksums verify, offline
+  const modelDir = resolveModelDir({ stateDir: dir, repo: spec.repo });
+  for (const [relPath, buf] of Object.entries(filesData)) {
+    const dest = path.join(modelDir, ...relPath.split("/"));
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, buf);
+  }
+  const verified = verifyModelFiles(modelDir, spec);
 
   // Corrupting a file on disk fails verifyModelFiles with code "corrupt"
   fs.writeFileSync(verified.weightsPath, "bad-data");
@@ -246,7 +213,7 @@ test("MiniLmEmbedder end-to-end generation switch and hybrid recall on real node
   const { db, ledger } = await fixture(t, { vectors: true });
   const logs: Array<{ level: string; msg: string; fields?: Record<string, unknown> }> = [];
 
-  await configureEmbedder(db, "hash");
+  db.embeddings.setEmbedder(new HashEmbedder());
   await db.embeddings.whenIdle();
 
   const src = ledger.userMsg("seed");
@@ -267,20 +234,16 @@ test("MiniLmEmbedder end-to-end generation switch and hybrid recall on real node
   }
 
   db.embeddings.batchSize = 2;
-  const res = await configureEmbedder(
-    db,
-    { embedder: "minilm", model_dir: realModelDir! },
-    { log: (level, msg, fields) => logs.push({ level, msg, fields }) },
-  );
-  assert.equal(res.fallbackUsed, false);
-  assert.equal(res.generation?.modelId, "all-MiniLM-L6-v2@onnx-int8");
-  assert.equal(res.generation?.dim, 384);
-  assert.equal(res.generation?.quantizer, "int8");
-  assert.equal(res.generation?.licence, "Apache-2.0");
+  db.embeddings.setHooks({ log: (level, msg, fields) => logs.push({ level, msg, fields }) });
+  const generation = db.embeddings.setEmbedder(await MiniLmEmbedder.load({ modelDir: realModelDir! }));
+  assert.equal(generation?.modelId, "all-MiniLM-L6-v2@onnx-int8");
+  assert.equal(generation?.dim, 384);
+  assert.equal(generation?.quantizer, "int8");
+  assert.equal(generation?.licence, "Apache-2.0");
 
   await db.embeddings.whenIdle();
   const qGen = db.embeddings.queryGeneration();
-  assert.equal(qGen?.generation, res.generation?.generation);
+  assert.equal(qGen?.generation, generation?.generation);
   assert.equal(qGen?.state, "complete");
   assert.ok(logs.some((l) => l.msg === "re-embed complete"));
 

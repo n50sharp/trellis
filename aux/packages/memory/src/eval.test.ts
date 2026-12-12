@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { configureEmbedder, findExistingModelDir } from "./index.ts";
+import { findExistingModelDir, MiniLmEmbedder } from "./index.ts";
 import {
   formatMemEvalLine,
   loadEvalCases,
@@ -78,7 +78,7 @@ test("evalset: runEval prints MEMEVAL in minilm mode when vendored model is pres
   const events = await loadFixtureEvents();
   const cases = await loadEvalCases();
   const { db } = await fixture(t, { vectors: true });
-  await configureEmbedder(db, "minilm", { modelDir });
+  db.embeddings.setEmbedder(await MiniLmEmbedder.load({ modelDir }));
   await projectFixture(db, events);
   await db.embeddings.catchUp();
 

@@ -5,8 +5,8 @@
 // Rules are the UNION of the three old copies (a trust boundary: no rule lost) plus shapes ported from Hermes Agent v1.0
 // (MIT License, Copyright (c) Nous Research): agent/redact.py (redact_sensitive_text, redact_credential_shapes, the
 // _PREFIX_PATTERNS vendor list, _CLI_SECRET_FLAG_RE, _CLI_LOGIN_P_RE, _NUMERIC_FIELD_RE, _JSON_ANY_KEY_FIELD_RE, _TELEGRAM_RE,
-// _URL_BARE_TOKEN_RE, is_secret_field_name, mask_secret) and agent/redaction/exact_stream.py (ExactValueStreamScrubber:
-// a value split across two chunks is held back until it is whole). Ported rules only, not the 2,000-line file: Discord,
+// _URL_BARE_TOKEN_RE, is_secret_field_name, mask_secret). The stream form (exact_stream.py ExactValueStreamScrubber) was
+// removed in v1.2.0 H2: nothing outside its tests used it. Ported rules only, not the 2,000-line file: Discord,
 // Zhipu, Hermes-home, phone and approval-display specifics are left out; Kheira does not meet them.
 //
 // Marker: "[REDACTED]" everywhere (the old copies' marker; callers and stored records already carry it). maskSecret is the
@@ -74,8 +74,6 @@ const PREFIX_SOURCES: readonly string[] = [
 const PREFIX_RE = new RegExp(`(?<![A-Za-z0-9_-])(?:${PREFIX_SOURCES.join("|")})`, "g");
 
 const PRIVATE_KEY_RE = /-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----/g;
-const PRIVATE_KEY_BEGIN_RE = /-----BEGIN[A-Z ]*PRIVATE KEY-----/g;
-const PRIVATE_KEY_END_RE = /-----END[A-Z ]*PRIVATE KEY-----/;
 
 // memory/src/redact.ts: a URL with user:password is masked whole (host and path too: fleet text leaves the machine).
 // Covers connection strings (postgres://, mysql://, mongodb+srv://, redis://, amqp://).
@@ -302,116 +300,4 @@ export function secretText(text: string): boolean {
   // one long unbroken string with letters and digits mixed (a generated key), not a sentence or a plain word
   if (!/\s/.test(t) && t.length >= 24 && /[A-Za-z]/.test(t) && /\d/.test(t) && /^[A-Za-z0-9+/=_-]+$/.test(t)) return true;
   return false;
-}
-
-// ---------- stream form (Hermes agent/redaction/exact_stream.py ExactValueStreamScrubber) ----------
-
-/** Longest end of `tail` (shorter than `value`) that is a prefix of `value` (KMP). */
-function suffixPrefix(tail: string, value: string): number {
-  const fail = new Array<number>(value.length).fill(0);
-  for (let i = 1, m = 0; i < value.length; i++) {
-    while (m && value[i] !== value[m]) m = fail[m - 1]!;
-    if (value[i] === value[m]) m++;
-    fail[i] = m;
-  }
-  let matched = 0;
-  for (const ch of tail) {
-    while (matched && value[matched] !== ch) matched = fail[matched - 1]!;
-    if (value[matched] === ch) matched++;
-    if (matched === value.length) matched = fail[matched - 1]!; // a whole value is not a partial one
-  }
-  return matched;
-}
-
-/**
- * Start of the span the longest-first value mask would replace that straddles `cut`, else `cut` (Hermes _masked_span_start):
- * the cut moves back once, so a value is never released in two halves.
- */
-function maskedSpanStart(text: string, values: readonly string[], cut: number): number {
-  const spans: [number, number][] = [];
-  for (const v of values) {
-    let at = text.indexOf(v);
-    while (at !== -1 && at < cut) {
-      const end = at + v.length;
-      if (spans.some(([s, e]) => s < end && e > at)) {
-        at = text.indexOf(v, at + 1);
-        continue;
-      }
-      if (cut < end) return at;
-      spans.push([at, end]);
-      at = text.indexOf(v, end);
-    }
-  }
-  return cut;
-}
-
-export interface StreamOptions {
-  /** Exact secret values to mask even when split across chunks. */
-  values?: readonly string[];
-  /** Also apply the shape rules (default true): the partial last line, and an open private key block, are held back. */
-  shapes?: boolean;
-  /** Most chars held back for shapes before a long line is released at its last space (default 8192). */
-  maxHold?: number;
-}
-
-/**
- * Feed output chunks in order; every secret leaves masked, even one split across two chunks. Exact values: the stream's end
- * is held while it could still be the start of a value. Shapes: the partial last line is held (a key, flag or header sits on
- * one line), and from an unterminated private key BEGIN line. A complete line is released at once.
- */
-export class SecretStreamScrubber {
-  private carry = "";
-  private readonly values: string[];
-  private readonly shapes: boolean;
-  private readonly maxHold: number;
-
-  constructor(opts: StreamOptions = {}) {
-    this.values = exactValues(opts.values);
-    this.shapes = opts.shapes ?? true;
-    this.maxHold = opts.maxHold ?? 8192;
-  }
-
-  /** The masked part of the stream so far that no later chunk can still change. */
-  feed(chunk: string): string {
-    const raw = this.carry + chunk;
-    let cut = raw.length;
-    if (this.shapes) cut = Math.min(cut, this.shapeCut(raw));
-    for (const v of this.values) {
-      const held = suffixPrefix(raw.slice(Math.max(0, raw.length - v.length + 1)), v);
-      cut = Math.min(cut, raw.length - held);
-    }
-    cut = maskedSpanStart(raw, this.values, cut);
-    this.carry = raw.slice(cut);
-    return this.mask(raw.slice(0, cut));
-  }
-
-  /** Everything still held back, masked: the stream has ended. */
-  flush(): string {
-    const rest = this.carry;
-    this.carry = "";
-    return rest ? this.mask(rest) : "";
-  }
-
-  /** The text still held back, without releasing it. */
-  heldBack(): string {
-    return this.carry;
-  }
-
-  private mask(text: string): string {
-    if (!text) return text;
-    return this.shapes ? redactSensitiveText(text, { values: this.values }) : maskValues(text, this.values, { n: 0 });
-  }
-
-  private shapeCut(raw: string): number {
-    let cut = raw.lastIndexOf("\n") + 1;
-    if (raw.length - cut > this.maxHold) {
-      const sp = Math.max(raw.lastIndexOf(" "), raw.lastIndexOf("\t"));
-      cut = sp >= cut ? sp + 1 : raw.length - Math.min(256, raw.length - cut);
-    }
-    // an open private key block: hold from its BEGIN line until the END line arrives (bounded by maxHold * 8)
-    let begin = -1;
-    for (const m of raw.slice(0, cut).matchAll(PRIVATE_KEY_BEGIN_RE)) begin = m.index ?? -1;
-    if (begin !== -1 && !PRIVATE_KEY_END_RE.test(raw.slice(begin)) && raw.length - begin <= this.maxHold * 8) cut = begin;
-    return cut;
-  }
 }

@@ -1,4 +1,5 @@
-// Model file resolution, SHA-256 verification, and explicit one-time fetch for local embedding models.
+// Model file resolution and SHA-256 verification for local embedding models. The one-time download was removed in v1.2.0 H2:
+// scripts/fetch-model.sh reads modelManifest below and does the download at release build.
 // Specification references:
 // - docs/spikes/M1-embedding.md §4, §6 (all-MiniLM-L6-v2 Apache-2.0, 384d, int8 ONNX)
 // - docs/spec/01-prd.md E03-S02 (offline local model, checksum verified, licence recorded)
@@ -7,8 +8,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
 export const DEFAULT_LINUX_AUX_STATE = "/var/lib/trellis/aux/state";
@@ -231,73 +230,6 @@ export function verifyModelFiles(modelDir: string, spec: ModelSpec = MINILM_SPEC
     tokenizerConfigPath: path.join(modelDir, ...spec.tokenizerConfigRelPath.split("/")),
     configPath,
   };
-}
-
-export interface FetchModelOptions {
-  modelDir?: string;
-  stateDir?: string;
-  spec?: ModelSpec;
-  /** Override base URL (for local HTTP test fixtures or mirrors). Default: https://huggingface.co */
-  baseUrl?: string;
-  fetchImpl?: typeof fetch;
-  /** Overwrite corrupt files instead of failing (default false). */
-  overwriteCorrupt?: boolean;
-  log?: (msg: string) => void;
-}
-
-/**
- * Fetch missing model + tokenizer files once into the target state dir and verify SHA-256 checksums before
- * committing each file. Never called automatically at runtime or in unit tests.
- */
-export async function fetchModelFiles(opts: FetchModelOptions = {}): Promise<VerifiedModelPaths> {
-  const spec = opts.spec ?? MINILM_SPEC;
-  const modelDir = resolveModelDir({ modelDir: opts.modelDir, stateDir: opts.stateDir, repo: spec.repo });
-  const baseUrl = (opts.baseUrl ?? "https://huggingface.co").replace(/\/+$/, "");
-  const doFetch = opts.fetchImpl ?? fetch;
-
-  for (const f of spec.files) {
-    const dest = path.join(modelDir, ...f.relPath.split("/"));
-    if (fs.existsSync(dest)) {
-      const st = fs.statSync(dest);
-      if (st.isFile() && st.size === f.size && sha256FileSync(dest) === f.sha256) {
-        continue;
-      }
-      if (!opts.overwriteCorrupt) {
-        throw new ModelFilesError(
-          "corrupt",
-          `existing model file failed checksum verification: ${dest} (refusing to use corrupt file)`,
-          dest,
-        );
-      }
-    }
-
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    const url = `${baseUrl}/${spec.repo}/resolve/main/${f.relPath}`;
-    opts.log?.(`fetching ${url}`);
-    const res = await doFetch(url, { redirect: "follow" });
-    if (!res.ok || !res.body) {
-      throw new ModelFilesError("missing", `failed to fetch ${url}: HTTP ${res.status}`, dest);
-    }
-    const part = `${dest}.part-${process.pid}`;
-    try {
-      await pipeline(Readable.fromWeb(res.body as never), fs.createWriteStream(part));
-      const actual = sha256FileSync(part);
-      const actualSize = fs.statSync(part).size;
-      if (actualSize !== f.size || actual !== f.sha256) {
-        throw new ModelFilesError(
-          "corrupt",
-          `downloaded file failed checksum verification: ${url} (expected ${f.sha256} / ${f.size}B, got ${actual} / ${actualSize}B)`,
-          dest,
-        );
-      }
-      fs.renameSync(part, dest);
-    } catch (err) {
-      fs.rmSync(part, { force: true });
-      throw err;
-    }
-  }
-
-  return verifyModelFiles(modelDir, spec);
 }
 
 /**
