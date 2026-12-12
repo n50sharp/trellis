@@ -48,7 +48,7 @@ import {
   type TurnInput,
   type ViewItem,
 } from "@trellis/context";
-import { createAgentFiles, learnedSkillsBlock, learnedSkillsFor, runCuratorIfDue, skillIndex, slashSkill, type Notes, type NotesApplyResult, type NotesOptions, type Skill, type SkillStore } from "@trellis/skills";
+import { createAgentFiles, learnedSkillsBlock, learnedSkillsFor, skillIndex, slashSkill, type Notes, type NotesApplyResult, type NotesOptions, type Skill, type SkillStore } from "@trellis/skills";
 import { createDefaultRegistry, createModelVisionBackend, isClarifyResult, ToolError, visionTools, missionTools, MISSION_TOOLSET, type MissionTurnContext, type CleanupToolCore, type GuardNotice, type PaneToolHost, type PaneView, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
 import { askOwnerToRun, OWNER_ASK_WAIT_MS } from "@trellis/tools";
 import { createExecuteCodeTool } from "../../tools/src/code_exec.ts";
@@ -75,9 +75,9 @@ import {
 } from "./errors.ts";
 import { makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
 import { startMcp, type McpRuntimeHandle } from "./mcp_runtime.ts";
-import { makeLaneChat, makeLaneSummarize } from "./lane.ts";
+import { makeLaneSummarize } from "./lane.ts";
 import { cleanReply } from "./reply_clean.ts";
-import { REVIEW_TOOL_NAMES, ReviewScheduler, assistantText, runReview, type ReviewResult, type ReviewTool, type TurnDigest } from "./review.ts";
+import { assistantText } from "./review.ts";
 import { resolveProfile, type ResolvedProfile } from "./profile.ts";
 import { redactSecrets } from "./redact.ts";
 import { isTrivialPrompt } from "./retrieval.ts";
@@ -132,13 +132,6 @@ export interface AgentRuntimeOptions {
   paneHost?: PaneToolHost;
   /** R31: aux state dir holding rules.md and welcome.json (default: TRELLIS_AUX_STATE, else the per-OS default). */
   stateDir?: string;
-  /**
-   * B2 (v0.10.2): the post-turn review and the daily skills curator inside this agent process. v1.1.0 C18 moved both
-   * to the background agent (background/main.ts): every real agent process sets false (main.ts AGENT_PROCESS_OPTIONS),
-   * so a turn makes 0 curation-lane calls and no curator timer runs. The default (on) is kept only for the old B2 tests
-   * (learning.test.ts); remove it with them.
-   */
-  inAgentLearning?: boolean;
 }
 
 /** Tool result the model gets for clarify in an unattended (cron) run. */
@@ -549,8 +542,6 @@ export class AgentRuntime {
     const files = createAgentFiles(filesOpts);
     this.skills = files.skills;
     this.notes = files.notes;
-    this.inAgentLearning = opts.inAgentLearning ?? true;
-    if (this.inAgentLearning) this.startCurator();
 
     for (const tool of [
       ...busTools({
@@ -860,8 +851,6 @@ export class AgentRuntime {
     this.sessions.clear();
     this.provenanceTables.clear();
     this.checkpointers.clear();
-    if (this.curatorTimer) clearInterval(this.curatorTimer);
-    this.reviewAbort.abort();
     await this.mcp.close();
   }
 
@@ -2208,27 +2197,7 @@ export class AgentRuntime {
     }
   }
 
-  // --- B2 (v0.10.2): agents learn by themselves -------------------------------------------------------------
-
-  /** C18: false in every real agent process (main.ts); see AgentRuntimeOptions.inAgentLearning. */
-  private readonly inAgentLearning: boolean;
-  private reviewSession: SessionEntry | undefined;
-  private readonly reviewAbort = new AbortController();
-  private curatorTimer: ReturnType<typeof setInterval> | undefined;
-  private readonly reviewer: ReviewScheduler = new ReviewScheduler({
-    enabled: () => this.resolved.learning.review,
-    minToolCalls: () => this.resolved.learning.min_tool_calls,
-    run: (d, reason) => this.runReviewFor(d, reason),
-    onDone: (r, reason, err) => {
-      const detail = err ? `error: ${err instanceof Error ? err.message : String(err)}` : r?.error ? `error: ${r.error}` : `${r?.writes.filter((w) => w.ok).length ?? 0} writes`;
-      console.error(JSON.stringify({ level: err || r?.error ? "warn" : "info", msg: "post-turn review", agent: this.agentId, reason, detail }));
-    },
-  });
-
-  /** Test hook: resolves when the running post-turn review (if any) is done. */
-  async reviewIdle(): Promise<void> {
-    await this.reviewer.idle();
-  }
+  // --- C4: the turn outcome (the review hand-off to the background agent) ---------------------------------
 
   /**
    * C4 (docs/78-v110-design.md 1 M2, 6.1): one `turn_outcome` per turn, built from what the turn already holds (outcome.ts,
@@ -2278,78 +2247,6 @@ export class AgentRuntime {
       });
     this.pendingOutcomes.add(p);
   }
-
-  private startReview(session: SessionEntry, turn: ActiveTurnState, stopReason: TurnStopReason): void {
-    try {
-      if (this.reviewer.running) return;
-      this.reviewSession = session;
-      const digest: TurnDigest = {
-        userText: turn.userText,
-        assistantText: turn.lastAssistantText ?? assistantText(turn.lastAssistantMsg),
-        tools: turn.digestTools,
-        steers: turn.steers,
-        stopReason,
-      };
-      this.reviewer.maybeStart(digest);
-    } catch {
-      // learning must never break a turn
-    }
-  }
-
-  /** One review: the `curation` lane with the memory / notes / skills tools of the session. Costs are `usage` events. */
-  private async runReviewFor(digest: TurnDigest, reason: string): Promise<ReviewResult> {
-    const session = this.reviewSession;
-    if (!session?.toolCtx) return { rounds: 0, writes: [], error: "no session" };
-    const raw = await this.registry.toAgentTools(session.toolCtx, ["memory", "notes", "skills"]);
-    const tools = new Map<string, ReviewTool>();
-    let n = 0;
-    for (const t of raw) {
-      if (!(REVIEW_TOOL_NAMES as readonly string[]).includes(t.name)) continue;
-      tools.set(t.name, {
-        declaration: toToolDeclaration(t) as never,
-        run: async (args, signal) => {
-          const r = (await t.execute(`review-${Date.now()}-${n++}`, args, signal)) as {
-            content: Array<{ type: string; text?: string }>;
-            isError?: boolean;
-          };
-          const text = r.content.filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n");
-          return { text, isError: r.isError === true };
-        },
-      });
-    }
-    const chat = makeLaneChat({
-      lane: "curation",
-      config: this.resolved.lanes.curation,
-      catalog: this.catalog,
-      coreEndpoint: this.coreEndpoint,
-      onUsage: async (u) => {
-        await this.appendLedger("usage", u, session.sessionId, null);
-      },
-    });
-    return runReview({ chat, tools, digest, reason, signal: this.reviewAbort.signal });
-  }
-
-  /** Once a day, when no session has worked for 5 minutes: tidy the skills folder (merge duplicates, flag stale, fix front matter). */
-  private startCurator(): void {
-    if (!this.resolved.learning.curator) return;
-    const tick = async () => {
-      const now = Date.now();
-      for (const s of this.sessions.values()) {
-        if (s.activeTurn || (s.lastTurnEndedAt !== undefined && now - s.lastTurnEndedAt < 5 * 60_000)) return;
-      }
-      try {
-        const rep = await runCuratorIfDue(this.skills);
-        if (rep) console.error(JSON.stringify({ level: "info", msg: "skills curator", agent: this.agentId, actions: rep.actions.length }));
-      } catch (e) {
-        console.error(JSON.stringify({ level: "warn", msg: "skills curator failed", agent: this.agentId, error: e instanceof Error ? e.message : String(e) }));
-      }
-    };
-    this.curatorTimer = setInterval(() => void tick(), 15 * 60_000);
-    this.curatorTimer.unref?.();
-    /** Test hook. */
-    this.runCuratorNow = tick;
-  }
-  runCuratorNow: (() => Promise<void>) | undefined;
 
   /** True while a core budget stop holds: until its period rolls over or a later budget_state clears it. */
   private async stillBudgetStopped(): Promise<boolean> {
@@ -2871,10 +2768,6 @@ export class AgentRuntime {
     });
     // C4: the outcome record, after turn_end and never awaited by the reply.
     this.recordOutcome(turn, stopReason);
-
-    // B2: the answer is out; the review (if the turn qualifies) starts on a later tick and never delays the result.
-    // C18: in a real agent process the review is the background agent's `review` job (from this turn's turn_outcome).
-    if (this.inAgentLearning) this.startReview(session, turn, stopReason);
 
     const result: TurnRunResult & { timing?: ReturnType<AgentRuntime["buildTurnTiming"]> } = {
       stop_reason: stopReason,

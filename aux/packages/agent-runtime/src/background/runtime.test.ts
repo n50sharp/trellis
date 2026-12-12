@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
@@ -19,7 +19,6 @@ import type { LaneUsage } from "../sub_agent.ts";
 import { startFakeCoreAndUpstream, type StoredLedgerEvent } from "../test-harness.ts";
 import type { AgentProfile, CatalogModel } from "../types.ts";
 import type { BgJob, JobEnv, JobRunner } from "./jobs.ts";
-import { AGENT_PROCESS_OPTIONS } from "./mode.ts";
 import { BackgroundRuntime, type BgPeer } from "./runtime.ts";
 
 const CATALOG: CatalogModel[] = [
@@ -38,7 +37,7 @@ function tmp(prefix: string): string {
   return d;
 }
 
-/** One chat agent through the real loop (learning.test.ts harness), with the given runtime options. */
+/** One chat agent through the real loop , with the given runtime options. */
 async function agentHarness(opts: Partial<AgentRuntimeOptions> = {}, initialLedger?: StoredLedgerEvent[]) {
   const workspace = tmp("trellis-c18-ws-");
   const home = tmp("trellis-c18-home-");
@@ -137,21 +136,14 @@ function fixtureTurn(agent: string, session: string, turn: string, userText: str
 }
 
 describe("C18: review and curator leave the agent loop", () => {
-  test("after a qualifying turn the agent process makes 0 curation-lane calls and has no curator timer; the background job makes the same writes as the old in-agent review", async () => {
-    // before (B2): the in-agent review of this turn
-    const old = await agentHarness();
-    old.fake.enqueueStep(threeCalls(3));
-    old.fake.enqueueStep({ type: "anthropic_text", chunks: ["All done."] });
-    for (const s of reviewSteps()) old.fake.enqueueStep(s);
-    await old.auxBus.call("turn.run", { session_id: "s1", turn_id: "t1", text: "ship the release" });
-    await old.runtime.reviewIdle();
-    const oldRem = old.busCalls.find((c) => c.method === "memory.remember")!;
-    const oldSkill = readFileSync(join(old.home, "skills", "ship-it", "SKILL.md"), "utf8");
-
-    // now: every agent process is built with AGENT_PROCESS_OPTIONS (main.ts)
-    assert.match(readFileSync(new URL("../main.ts", import.meta.url), "utf8"), /\.\.\.AGENT_PROCESS_OPTIONS/, "main.ts builds agents without in-agent learning");
-    const h = await agentHarness(AGENT_PROCESS_OPTIONS);
-    assert.equal(h.runtime.runCuratorNow, undefined, "no startCurator timer in an agent process");
+  test("after a qualifying turn the agent process makes 0 curation-lane calls and has no curator timer; the background job writes the memory and the skill", async () => {
+    // the agent process has no in-agent learning at all: no option, no review scheduler, no curator timer in its source
+    for (const f of ["../loop.ts", "../main.ts", "./mode.ts"]) {
+      const src = readFileSync(new URL(f, import.meta.url), "utf8");
+      assert.doesNotMatch(src, /inAgent[L]earning|AGENT_PROCESS_[O]PTIONS|startCura[t]or|review[I]dle|runReview[F]or/, `${f} has no in-agent review or curator`);
+    }
+    const h = await agentHarness();
+    assert.equal((h.runtime as unknown as { runCuratorNow?: unknown }).runCuratorNow, undefined, "no curator timer in an agent process");
     h.fake.enqueueStep(threeCalls(3));
     h.fake.enqueueStep({ type: "anthropic_text", chunks: ["All done."] });
     for (const s of reviewSteps()) h.fake.enqueueStep(s);
@@ -183,20 +175,33 @@ describe("C18: review and curator leave the agent loop", () => {
     assert.deepEqual(done.changes, ['saved fact "Owner ships on Fridays."', "skill create ship-it"]);
     // same writes as before
     assert.equal(remembered.length, 1);
-    assert.equal(remembered[0]!.text, oldRem.params.text);
+    assert.equal(remembered[0]!.text, "Owner ships on Fridays.");
     assert.equal(remembered[0]!.agent, "test-agent", "written for the agent whose turn it was");
     const userEv = turnEvents.find((e) => e.kind === "user_msg")!;
     assert.deepEqual(remembered[0]!.source_event_ids, [userEv.event_id], "sourced to the turn's user message, as before");
     assert.equal(remembered[0]!.session_id, "s1");
     const newSkill = join(bg.home, "skills", "ship-it", "SKILL.md");
     assert.ok(existsSync(newSkill));
-    assert.equal(noDates(readFileSync(newSkill, "utf8")), noDates(oldSkill), "the same skill file as the in-agent review wrote");
+    const written = noDates(readFileSync(newSkill, "utf8"));
+    assert.ok(written.includes("name: ship-it") && written.includes("1. test\n2. tag"), "the skill the review job wrote");
     // R189: no day limit: usage per call with lane curation and job_id, and the budget is never asked
     assert.equal(bg.usage.length, 2);
     assert.ok(bg.usage.every((u) => u.lane === "curation" && u.job_id === "review:t1"));
     assert.ok(!h.fake.coreCalls.slice(coreCallsBefore).some((c) => /budget/.test(c.method)), "a background job never asks a budget");
     const reviewReq = JSON.stringify(h.fake.upstreamRequests[2]!.parsedBody);
     assert.ok(reviewReq.includes("ship the release") && reviewReq.includes("skills_list"), "the review sees the turn digest");
+  });
+
+  test("a /skill-name message counts one use of that skill in the agent process (moved from learning.test.ts)", async () => {
+    const h = await agentHarness();
+    mkdirSync(join(h.home, "skills", "triage"), { recursive: true });
+    writeFileSync(join(h.home, "skills", "triage", "SKILL.md"), "---\nname: triage\ndescription: Triage bugs\n---\nCheck logs.\n");
+    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["ok"] });
+    await h.auxBus.call("turn.run", { session_id: "s6", turn_id: "t1", text: "/triage the login bug" });
+    const file = join(h.home, "skills.usage.json");
+    await waitFor(() => existsSync(file), 2000, "skills.usage.json");
+    const u = JSON.parse(readFileSync(file, "utf8")) as Record<string, { count: number }>;
+    assert.equal(u["triage"]!.count, 1);
   });
 
   test("bg.stop mid-review aborts the model call, records stopped with what was saved, and the re-run does not save the same fact twice", async () => {
@@ -283,7 +288,7 @@ describe("C18: review and curator leave the agent loop", () => {
     const summary = "## Goal\nShip the release\n## Decisions\nUse pnpm\n## Open items\nNone\n## Next actions\nNone\n";
 
     // before: the agent's own context.handover
-    const h = await agentHarness(AGENT_PROCESS_OPTIONS, seeded);
+    const h = await agentHarness({}, seeded);
     h.fake.enqueueStep({ type: "anthropic_text", chunks: [summary] });
     h.fake.enqueueStep({ type: "anthropic_text", chunks: [summary] });
     const r = await h.auxBus.call<{ capsule_id?: string }>("context.handover", { level: "day" });

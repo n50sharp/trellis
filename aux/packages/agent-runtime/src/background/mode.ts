@@ -1,10 +1,6 @@
-// v1.1.0 C18 (docs/78-v110-design.md 6.0, 6.1): what a normal agent process no longer does. The post-turn review and the
-// daily skills curator run in the background agent (background/main.ts); a chat agent only appends its turn_outcome
-// (whose `review` field is the hand-off). main.ts builds every agent process with these options.
+// v1.1.0 C18 (docs/78-v110-design.md 6.0, 6.1): the post-turn review and the daily skills curator run only in the
+// background agent (background/main.ts); a chat agent only appends its turn_outcome (whose `review` field is the hand-off).
 import os from "node:os";
-import type { AgentRuntimeOptions } from "../loop.ts";
-
-export const AGENT_PROCESS_OPTIONS: Readonly<Pick<AgentRuntimeOptions, "inAgentLearning">> = Object.freeze({ inAgentLearning: false });
 
 /** Lowest CPU priority (Linux nice 19, Windows idle class) for the background process; a refusal is only logged. */
 export function lowerPriority(log: (msg: string) => void = () => {}): boolean {
