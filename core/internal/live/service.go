@@ -75,10 +75,98 @@ type pendingReply struct {
 	local           chan []byte // in-process request (requestLocal): the reply goes here, not onto NATS
 }
 
+// MaxSubscribers is the most live.subscribe streams one service serves at once (R206): the 65th is refused
+// with E_UNAVAILABLE instead of growing memory without bound.
+const MaxSubscribers = 64
+
+// Per-subscriber queue depths (R206). Only the newest frame matters, so frames keep 8 and drop the oldest;
+// every other kind keeps 64 and drops the newest when full (a lease or input must not be lost to a later one).
+const (
+	frameQueueDepth = 8
+	otherQueueDepth = 64
+)
+
+// subscriber holds the pending messages of one live.subscribe stream in a small bounded queue; a pump
+// goroutine hands them to out one at a time, so a reader that stopped reading pins at most the queue
+// (8 frames + 64 others) and the one message in flight.
 type subscriber struct {
 	kinds map[string]bool
-	ch    chan Message
+	out   chan Message
+
+	mu     sync.Mutex
+	q      []Message
+	frames int // how many of q are live.frame
+	wake   chan struct{}
+	done   chan struct{}
+	once   sync.Once
 }
+
+func newSubscriber(kinds map[string]bool) *subscriber {
+	sub := &subscriber{kinds: kinds, out: make(chan Message), wake: make(chan struct{}, 1), done: make(chan struct{})}
+	go sub.pump()
+	return sub
+}
+
+// offer queues m without blocking; false means m was dropped (a non-frame kind with its queue full).
+func (sub *subscriber) offer(m Message) bool {
+	sub.mu.Lock()
+	defer sub.mu.Unlock()
+	if m.Header.Kind == "live.frame" {
+		if sub.frames >= frameQueueDepth {
+			for i := range sub.q {
+				if sub.q[i].Header.Kind == "live.frame" {
+					sub.removeAt(i)
+					break
+				}
+			}
+		}
+		sub.frames++
+	} else if len(sub.q)-sub.frames >= otherQueueDepth {
+		return false
+	}
+	sub.q = append(sub.q, m)
+	select {
+	case sub.wake <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+// removeAt drops q[i] and releases its body for the GC. The caller holds sub.mu.
+func (sub *subscriber) removeAt(i int) {
+	if sub.q[i].Header.Kind == "live.frame" {
+		sub.frames--
+	}
+	n := copy(sub.q[i:], sub.q[i+1:])
+	sub.q[i+n] = Message{}
+	sub.q = sub.q[:i+n]
+}
+
+func (sub *subscriber) pump() {
+	defer close(sub.out)
+	for {
+		sub.mu.Lock()
+		if len(sub.q) == 0 {
+			sub.mu.Unlock()
+			select {
+			case <-sub.wake:
+				continue
+			case <-sub.done:
+				return
+			}
+		}
+		m := sub.q[0]
+		sub.removeAt(0)
+		sub.mu.Unlock()
+		select {
+		case sub.out <- m:
+		case <-sub.done:
+			return
+		}
+	}
+}
+
+func (sub *subscriber) stop() { sub.once.Do(func() { close(sub.done) }) }
 
 type paneQueue struct {
 	mu    sync.Mutex
@@ -192,7 +280,7 @@ func (s *Service) Close() {
 	}
 	s.natsSub = nil
 	for id, sub := range s.subs {
-		close(sub.ch)
+		sub.stop()
 		delete(s.subs, id)
 	}
 	s.mu.Unlock()
@@ -274,10 +362,7 @@ func (s *Service) publishLocal(self string, h Header, body []byte) (bool, error)
 	}
 	for _, sub := range s.subs {
 		if len(sub.kinds) == 0 || sub.kinds[h.Kind] {
-			select {
-			case sub.ch <- msg:
-			default:
-			}
+			sub.offer(msg)
 		}
 	}
 	return false, nil
@@ -464,12 +549,16 @@ func (s *Service) Subscribe(kinds []string) (<-chan Message, func(), error) {
 		}
 		want[k] = true
 	}
-	sub := &subscriber{kinds: want, ch: make(chan Message, 256)}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return nil, nil, errs.New(errs.EUnavailable, "live: service closed")
 	}
+	if len(s.subs) >= MaxSubscribers {
+		s.mu.Unlock()
+		return nil, nil, errs.New(errs.EUnavailable, fmt.Sprintf("live: %d live streams are already open; close one and try again", MaxSubscribers))
+	}
+	sub := newSubscriber(want)
 	id := s.nextSub
 	s.nextSub++
 	s.subs[id] = sub
@@ -483,7 +572,7 @@ func (s *Service) Subscribe(kinds []string) (<-chan Message, func(), error) {
 			}
 		}
 	}
-	return sub.ch, func() { s.unsub(id) }, nil
+	return sub.out, func() { s.unsub(id) }, nil
 }
 
 // SubscriberCount is the number of live subscribers right now (for trellisd's periodic 'mem' line).
@@ -497,7 +586,7 @@ func (s *Service) unsub(id int) {
 	s.mu.Lock()
 	if sub, ok := s.subs[id]; ok {
 		delete(s.subs, id)
-		close(sub.ch)
+		sub.stop()
 	}
 	s.mu.Unlock()
 }
@@ -571,10 +660,7 @@ func (s *Service) onNATSMsg(m *nats.Msg) {
 	}
 	for _, sub := range s.subs {
 		if len(sub.kinds) == 0 || sub.kinds[hdr.Kind] {
-			select {
-			case sub.ch <- msg:
-			default:
-			}
+			sub.offer(msg)
 		}
 	}
 	s.mu.Unlock()
@@ -729,10 +815,8 @@ func (s *Service) requestLocal(ctx context.Context, self, kind string, body []by
 	delivered := false
 	for _, sub := range s.subs {
 		if len(sub.kinds) == 0 || sub.kinds[kind] {
-			select {
-			case sub.ch <- msg:
+			if sub.offer(msg) {
 				delivered = true
-			default:
 			}
 		}
 	}

@@ -181,7 +181,22 @@ func (s *Server) dispatchFleet(ctx context.Context, principal, method string, ra
 		if e := decodeBudgetParams(raw, &p); e != nil {
 			return nil, rpcCodeInvalidParams, e
 		}
-		ch, cancel := s.Fleet.Subscribe(p.Kinds)
+		var ch <-chan fleetd.Delivery
+		var cancel func()
+		if c, ok := s.Fleet.(interface {
+			SubscribeCapped(kinds []string) (<-chan fleetd.Delivery, func(), error)
+		}); ok {
+			var serr error
+			if ch, cancel, serr = c.SubscribeCapped(p.Kinds); serr != nil { // at most fleetd.MaxSubscribers streams
+				var e *errs.Error
+				if !errors.As(serr, &e) {
+					e = errs.New(errs.EUnavailable, serr.Error())
+				}
+				return nil, rpcCodeServerError, e
+			}
+		} else {
+			ch, cancel = s.Fleet.Subscribe(p.Kinds)
+		}
 		return Takeover{Result: FleetSubscribeResult{Subscribed: true}, Run: func(ctx context.Context, conn io.ReadWriteCloser) {
 			defer cancel()
 			ctx, stop := context.WithCancel(ctx)
@@ -193,7 +208,7 @@ func (s *Server) dispatchFleet(ctx context.Context, principal, method string, ra
 				case <-ctx.Done():
 					return
 				case d, ok := <-ch:
-					if !ok || enc.Encode(d) != nil {
+					if !ok || encodeWithDeadline(enc, conn, d) != nil {
 						return
 					}
 				}

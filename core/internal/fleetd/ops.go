@@ -3,6 +3,7 @@ package fleetd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"time"
 
@@ -227,16 +228,43 @@ func (r *Runtime) SubscriberCount() int {
 	return len(r.subs)
 }
 
-// Subscribe is fleet.subscribe: verified messages of the given kinds (all when empty) until
-// cancel is called. A subscriber that falls 256 messages behind loses the newest ones.
+// MaxSubscribers is the most fleet.subscribe streams one runtime serves at once (R206): the 65th is refused
+// with E_UNAVAILABLE instead of growing memory without bound.
+const MaxSubscribers = 64
+
+// Queue depths of one fleet.subscribe stream (R206): in is only the hand-off from the link's fan-out (which never
+// blocks), out is what the client can fall behind by before it loses the newest messages.
+const (
+	subInDepth  = 16
+	subOutDepth = 64
+)
+
+// Subscribe is fleet.subscribe without the cap error: when MaxSubscribers streams are open it returns a closed
+// channel. The API uses SubscribeCapped to refuse the 65th with E_UNAVAILABLE.
 func (r *Runtime) Subscribe(kinds []string) (<-chan Delivery, func()) {
+	ch, cancel, err := r.SubscribeCapped(kinds)
+	if err != nil {
+		closed := make(chan Delivery)
+		close(closed)
+		return closed, func() {}
+	}
+	return ch, cancel
+}
+
+// SubscribeCapped is fleet.subscribe: verified messages of the given kinds (all when empty) until cancel is
+// called. A subscriber that falls 64 messages behind loses the newest ones; the 65th open stream gets E_UNAVAILABLE.
+func (r *Runtime) SubscribeCapped(kinds []string) (<-chan Delivery, func(), error) {
 	want := map[string]bool{}
 	for _, k := range kinds {
 		want[k] = true
 	}
-	in := make(chan Delivery, 256)
-	out := make(chan Delivery, 256)
+	in := make(chan Delivery, subInDepth)
+	out := make(chan Delivery, subOutDepth)
 	r.mu.Lock()
+	if len(r.subs) >= MaxSubscribers {
+		r.mu.Unlock()
+		return nil, nil, errs.New(errs.EUnavailable, fmt.Sprintf("fleet: %d fleet streams are already open; close one and try again", MaxSubscribers))
+	}
 	id := r.nextSub
 	r.nextSub++
 	r.subs[id] = in
@@ -267,7 +295,7 @@ func (r *Runtime) Subscribe(kinds []string) (<-chan Delivery, func()) {
 			delete(r.subs, id)
 			close(stop)
 		}
-	}
+	}, nil
 }
 
 // CodePeerAPICompiledIn is the doctor finding for a trellisd built with Tailscale's PeerAPI server

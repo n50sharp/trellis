@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
@@ -67,7 +68,7 @@ func (s *Server) RegisterLive(svc LiveService) {
 				case <-ctx.Done():
 					return
 				case m, ok := <-ch:
-					if !ok || enc.Encode(m) != nil {
+					if !ok || encodeWithDeadline(enc, conn, m) != nil {
 						return
 					}
 				}
@@ -87,6 +88,19 @@ func (s *Server) RegisterLive(svc LiveService) {
 		}
 		return OKResult{OK: true}, nil
 	})
+}
+
+// StreamWriteDeadline is how long one write to a live.subscribe or fleet.subscribe client may block (R206): a
+// client that stopped reading loses its stream after this, instead of pinning its queued frames until the pipe closes.
+const StreamWriteDeadline = 5 * time.Second
+
+// encodeWithDeadline writes v as one JSON line. A write still blocked after StreamWriteDeadline closes conn, which
+// fails the write; the caller then returns and its deferred cancel unsubscribes. (The takeover connection hides
+// SetWriteDeadline, so a timer that closes it is the one way that works on every transport.)
+func encodeWithDeadline(enc *json.Encoder, conn io.Closer, v any) error {
+	t := time.AfterFunc(StreamWriteDeadline, func() { _ = conn.Close() })
+	defer t.Stop()
+	return enc.Encode(v)
 }
 
 func handleLivePublish(svc LiveService, w http.ResponseWriter, r *http.Request) {
