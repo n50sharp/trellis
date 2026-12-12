@@ -18,17 +18,12 @@
 package e2e008_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -38,10 +33,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -52,7 +45,6 @@ import (
 	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/release"
-	"trellis.dev/core/internal/tailnet"
 )
 
 const (
@@ -201,191 +193,12 @@ func resolveE8Env(t *testing.T) e8Env {
 	}
 }
 
-func resolveChromeDir(t *testing.T, dir string) (resolvedDir, binPath, sha string) {
-	t.Helper()
-	candidates := []string{
-		dir,
-		filepath.Join(dir, "chrome-headless-shell-linux64"),
-	}
-	for _, c := range candidates {
-		b := filepath.Join(c, "chrome-headless-shell")
-		if fi, err := os.Stat(b); err == nil && fi.Mode().IsRegular() {
-			sum, err := sha256FileHex(b)
-			if err != nil {
-				t.Fatalf("hash %s: %v", b, err)
-			}
-			return c, b, sum
-		}
-	}
-	t.Fatalf("chrome-headless-shell binary not found in %s", dir)
-	return "", "", ""
-}
-
-func sha256FileHex(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func detectHostTailnetLogin(t *testing.T) string {
-	t.Helper()
-	out, err := exec.Command("tailscale", "status", "--json").Output()
-	if err != nil {
-		t.Fatalf("tailscale status --json failed (set TRELLIS_E2E_OWNER_LOGIN): %v", err)
-	}
-	var st struct {
-		Self *struct {
-			UserID json.Number `json:"UserID"`
-		} `json:"Self"`
-		User map[string]struct {
-			LoginName string `json:"LoginName"`
-		} `json:"User"`
-	}
-	if err := json.Unmarshal(out, &st); err != nil || st.Self == nil {
-		t.Fatalf("parse tailscale status --json: %v", err)
-	}
-	u := st.User[st.Self.UserID.String()]
-	if strings.TrimSpace(u.LoginName) == "" {
-		t.Fatalf("host tailscale status has empty Self login (set TRELLIS_E2E_OWNER_LOGIN)")
-	}
-	return strings.TrimSpace(u.LoginName)
-}
-
-func readGoTags(t *testing.T, repoRoot string) string {
-	t.Helper()
-	out, err := exec.Command("bash", filepath.Join(repoRoot, "scripts", "go-tags.sh")).Output()
-	if err != nil {
-		return "ts_omit_peerapiserver"
-	}
-	return strings.TrimSpace(string(out))
-}
-
-func resolveLXDImages() []string {
-	if raw := strings.TrimSpace(os.Getenv("TRELLIS_E2E_IMAGES")); raw != "" {
-		var out []string
-		for _, p := range strings.Split(raw, ",") {
-			if s := strings.TrimSpace(p); s != "" {
-				out = append(out, s)
-			}
-		}
-		if len(out) > 0 {
-			return out
-		}
-	}
-	return defaultLXDImages()
-}
-
-func requireNonEmptyFile(t *testing.T, name, path string) {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("%s (%s): %v", name, path, err)
-	}
-	if len(strings.TrimSpace(string(b))) == 0 {
-		t.Fatalf("%s (%s) is empty", name, path)
-	}
-}
-
-func findRepoRoot(t *testing.T) string {
-	t.Helper()
-	if r := strings.TrimSpace(os.Getenv("TRELLIS_E2E_REPO_ROOT")); r != "" {
-		return r
-	}
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("Getwd: %v", err)
-	}
-	for i := 0; i < 8; i++ {
-		if _, err := os.Stat(filepath.Join(dir, "policy", "default.cedar")); err == nil {
-			if _, err := os.Stat(filepath.Join(dir, "schema", "v1", "core-api.json")); err == nil {
-				return dir
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	t.Fatalf("could not find repo root from cwd")
-	return ""
-}
-
-func randHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
 func testHostname(tag string) string {
 	return e8HostPrefix + tag + "-" + randHex(3)
 }
 
 // ---------------------------------------------------------------------------------------------------------
 // Join argument parsing & redaction
-
-type parsedJoinArg struct {
-	V               int    `json:"v"`
-	GetURL          string `json:"get_url"`
-	OverlordHost    string `json:"overlord_host"`
-	OverlordNodeKey string `json:"overlord_node_key"`
-	RealmID         string `json:"realm_id"`
-	RealmPub        string `json:"realm_pub"`
-	Epoch           int64  `json:"epoch"`
-	SumsSHA256      string `json:"sums_sha256"`
-	Invite          string `json:"invite"`
-	AuthKey         string `json:"authkey"`
-	OS              string `json:"os"`
-}
-
-var joinArgTokenRE = regexp.MustCompile(`t7\.[A-Za-z0-9_-]+`)
-
-func extractJoinArg(line string) (string, parsedJoinArg, error) {
-	m := joinArgTokenRE.FindString(line)
-	if m == "" {
-		return "", parsedJoinArg{}, fmt.Errorf("no t7.<base64url> join argument found")
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(m, "t7."))
-	if err != nil {
-		return "", parsedJoinArg{}, fmt.Errorf("decode join arg: %w", err)
-	}
-	var j parsedJoinArg
-	if err := json.Unmarshal(raw, &j); err != nil {
-		return "", parsedJoinArg{}, fmt.Errorf("unmarshal join arg: %w", err)
-	}
-	return m, j, nil
-}
-
-func redactInstallLine(line string) string {
-	return joinArgTokenRE.ReplaceAllString(line, "t7.<REDACTED>")
-}
-
-func parseGetURLHostPort(getURL string) (host, port string, err error) {
-	u, err := url.Parse(strings.TrimSpace(getURL))
-	if err != nil {
-		return "", "", err
-	}
-	host = u.Hostname()
-	port = u.Port()
-	if port == "" {
-		if u.Scheme == "https" {
-			port = "443"
-		} else {
-			port = fleetd.PortFrontDoor
-		}
-	}
-	if host == "" {
-		return "", "", fmt.Errorf("empty host in get_url %q", getURL)
-	}
-	return host, port, nil
-}
 
 // ---------------------------------------------------------------------------------------------------------
 // Aux bundle staging for e2e008 (includes pane, canvas + static/, tools, aux-node, agent-runtime, cli)
@@ -482,24 +295,6 @@ type e8DepCopier struct {
 	nodeExe     string
 	placed      map[string]string
 	workspace   []string
-}
-
-func resolveNodeModuleFrom(dir, name string) (string, bool) {
-	for {
-		if filepath.Base(dir) != "node_modules" {
-			cand := filepath.Join(dir, "node_modules", filepath.FromSlash(name))
-			if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
-				if real, err := filepath.EvalSymlinks(cand); err == nil {
-					return real, true
-				}
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", false
-		}
-		dir = parent
-	}
 }
 
 func (c *e8DepCopier) placeDeps(srcReal, dstPkg string) {
@@ -646,82 +441,8 @@ func e8CopyFile(t *testing.T, src, dst string, mode fs.FileMode) {
 	}
 }
 
-func stripSDKTypes(t *testing.T, sdkDir, nodeExe string) {
-	t.Helper()
-	script := `
-const fs = require("node:fs"), path = require("node:path"), { stripTypeScriptTypes } = require("node:module");
-const dir = process.argv[1];
-const re = /((?:from|import)\s*\(?\s*["'])(\.{1,2}\/[^"']+)\.ts(["'])/g;
-const walk = (d) => {
-  for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-    const p = path.join(d, e.name);
-    if (e.isDirectory()) { walk(p); continue; }
-    if (!e.name.endsWith(".ts")) continue;
-    if (e.name.endsWith(".test.ts") || e.name.endsWith(".d.ts")) { fs.rmSync(p); continue; }
-    const js = stripTypeScriptTypes(fs.readFileSync(p, "utf8"), { mode: "strip" }).replace(re, "$1$2.js$3");
-    fs.writeFileSync(p.slice(0, -3) + ".js", js);
-    fs.rmSync(p);
-  }
-};
-walk(path.join(dir, "src"));
-const pj = path.join(dir, "package.json");
-fs.writeFileSync(pj, fs.readFileSync(pj, "utf8").replace(/(\.\/src\/[^"']*?)\.ts(["'])/g, "$1.js$2"));
-`
-	if out, err := exec.Command(nodeExe, "-e", script, sdkDir).CombinedOutput(); err != nil {
-		t.Fatalf("stripSDKTypes: %v\n%s", err, out)
-	}
-}
-
 // ---------------------------------------------------------------------------------------------------------
 // Binary frame stream parser ([u32 BE headerLen][JSON header][body]) for /canvas/<node>/<pane>/stream
-
-type canvasStreamItem struct {
-	Header     map[string]any
-	Body       []byte
-	ReceivedAt time.Time
-}
-
-type canvasStreamReader struct {
-	br  *bufio.Reader
-	buf bytes.Buffer
-}
-
-func newCanvasStreamReader(r io.Reader) *canvasStreamReader {
-	return &canvasStreamReader{br: bufio.NewReaderSize(r, 128*1024)}
-}
-
-func (sr *canvasStreamReader) next() (canvasStreamItem, error) {
-	var lenBuf [4]byte
-	if _, err := io.ReadFull(sr.br, lenBuf[:]); err != nil {
-		return canvasStreamItem{}, err
-	}
-	hdrLen := binary.BigEndian.Uint32(lenBuf[:])
-	if hdrLen == 0 || hdrLen > 64*1024 {
-		return canvasStreamItem{}, fmt.Errorf("invalid stream header length %d", hdrLen)
-	}
-	hdrBytes := make([]byte, hdrLen)
-	if _, err := io.ReadFull(sr.br, hdrBytes); err != nil {
-		return canvasStreamItem{}, err
-	}
-	var hdr map[string]any
-	if err := json.Unmarshal(hdrBytes, &hdr); err != nil {
-		return canvasStreamItem{}, fmt.Errorf("unmarshal stream header: %w", err)
-	}
-	var bodyLen int
-	if bl, ok := hdr["body_len"].(float64); ok && bl > 0 {
-		bodyLen = int(bl)
-	}
-	if bodyLen > 512*1024 {
-		return canvasStreamItem{}, fmt.Errorf("stream body_len %d exceeds 512 KiB", bodyLen)
-	}
-	body := make([]byte, bodyLen)
-	if bodyLen > 0 {
-		if _, err := io.ReadFull(sr.br, body); err != nil {
-			return canvasStreamItem{}, err
-		}
-	}
-	return canvasStreamItem{Header: hdr, Body: body, ReceivedAt: time.Now().UTC()}, nil
-}
 
 // ---------------------------------------------------------------------------------------------------------
 // Scenario 4 FPS + frame age metrics & docs/e2e008-linux.txt writer
@@ -961,14 +682,14 @@ func (r *e8Rig) dumpDiag(t *testing.T) {
 		if b.box == nil {
 			continue
 		}
-		out, _ := b.box.exec("sh", "-c", script)
+		out, _ := b.box.Exec("sh", "-c", script)
 		_ = os.WriteFile(filepath.Join(dir, t.Name()+"-"+b.name+".txt"), []byte(out), 0o644)
 	}
 	t.Logf("diagnostics kept in %s", dir)
 	// TRELLIS_E2E_HOLD=<file>: keep the failed rig up for probing until that file is removed (max 30 min).
 	if hold := os.Getenv("TRELLIS_E2E_HOLD"); hold != "" {
-		_ = os.WriteFile(hold, []byte(fmt.Sprintf("ov=%s mn=%s\n", r.ov.name, r.mn.name)), 0o644)
-		t.Logf("holding rig (ov=%s mn=%s) until %s is removed", r.ov.name, r.mn.name, hold)
+		_ = os.WriteFile(hold, []byte(fmt.Sprintf("ov=%s mn=%s\n", r.ov.Name, r.mn.Name)), 0o644)
+		t.Logf("holding rig (ov=%s mn=%s) until %s is removed", r.ov.Name, r.mn.Name, hold)
 		for i := 0; i < 900; i++ {
 			if _, err := os.Stat(hold); err != nil {
 				break
@@ -981,11 +702,11 @@ func (r *e8Rig) dumpDiag(t *testing.T) {
 func (r *e8Rig) setupShopApp(t *testing.T) {
 	t.Helper()
 	// The bundled node binary is dynamically linked: the minimal images need libatomic (and friends).
-	r.app.installNodeLibs(t)
-	r.app.pushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
-	r.app.mustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
-	r.app.pushDir(t, filepath.Join(r.env.repoRoot, "testdata", "apps", "shop"), e8ShopDir)
-	r.app.mustExec(t, "mkdir", "-p", "/var/log/trellis-shop")
+	r.app.InstallNodeLibs(t)
+	r.app.PushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
+	r.app.MustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
+	r.app.PushDir(t, filepath.Join(r.env.repoRoot, "testdata", "apps", "shop"), e8ShopDir)
+	r.app.MustExec(t, "mkdir", "-p", "/var/log/trellis-shop")
 
 	unitTpl := `[Unit]
 Description=Trellis E2E Shop App (%s)
@@ -999,12 +720,12 @@ Restart=always
 [Install]
 WantedBy=multi-user.target
 `
-	r.app.writeFile(t, "/etc/systemd/system/trellis-shop-a.service", []byte(fmt.Sprintf(unitTpl, "A", e8ShopDir, 8080, e8ShopLogA, "app-a-"+randHex(4))), 0o644)
-	r.app.writeFile(t, "/etc/systemd/system/trellis-shop-b.service", []byte(fmt.Sprintf(unitTpl, "B", e8ShopDir, 8081, e8ShopLogB, "app-b-"+randHex(4))), 0o644)
-	r.app.mustExec(t, "systemctl", "daemon-reload")
-	r.app.mustExec(t, "systemctl", "enable", "--now", "trellis-shop-a.service", "trellis-shop-b.service")
+	r.app.WriteFile(t, "/etc/systemd/system/trellis-shop-a.service", []byte(fmt.Sprintf(unitTpl, "A", e8ShopDir, 8080, e8ShopLogA, "app-a-"+randHex(4))), 0o644)
+	r.app.WriteFile(t, "/etc/systemd/system/trellis-shop-b.service", []byte(fmt.Sprintf(unitTpl, "B", e8ShopDir, 8081, e8ShopLogB, "app-b-"+randHex(4))), 0o644)
+	r.app.MustExec(t, "systemctl", "daemon-reload")
+	r.app.MustExec(t, "systemctl", "enable", "--now", "trellis-shop-a.service", "trellis-shop-b.service")
 
-	r.appIP = r.app.ipv4(t)
+	r.appIP = r.app.IPv4(t)
 	r.appOriginA = fmt.Sprintf("http://%s:8080", r.appIP)
 	r.appOriginB = fmt.Sprintf("http://%s:8081", r.appIP)
 
@@ -1026,32 +747,32 @@ WantedBy=multi-user.target
 func (r *e8Rig) setupOverlord(t *testing.T, auxSlotLocal string, auxStateJSON []byte) {
 	t.Helper()
 	deb := findLinuxDeb(t, r.env.releaseDir)
-	r.ov.pushFile(t, deb, "/tmp/trellis.deb")
-	r.ov.mustExec(t, "dpkg", "-i", "/tmp/trellis.deb")
-	r.ov.mustExec(t, "rm", "-f", "/tmp/trellis.deb")
+	r.ov.PushFile(t, deb, "/tmp/trellis.deb")
+	r.ov.MustExec(t, "dpkg", "-i", "/tmp/trellis.deb")
+	r.ov.MustExec(t, "rm", "-f", "/tmp/trellis.deb")
 
-	r.ov.installNodeLibs(t)
-	r.ov.pushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
-	r.ov.mustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
-	r.ov.pushDir(t, auxSlotLocal, e8AuxSlotDir)
-	r.ov.writeFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
-	r.ov.mustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
+	r.ov.InstallNodeLibs(t)
+	r.ov.PushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
+	r.ov.MustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
+	r.ov.PushDir(t, auxSlotLocal, e8AuxSlotDir)
+	r.ov.WriteFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
+	r.ov.MustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
 
 	getStage := filepath.Join(r.root, "ov-get")
 	if err := stageGetDir(r.env.releaseDir, r.env.repoRoot, getStage); err != nil {
 		t.Fatalf("stageGetDir: %v", err)
 	}
-	r.ov.pushDir(t, getStage, "/var/lib/trellis/get")
+	r.ov.PushDir(t, getStage, "/var/lib/trellis/get")
 
 	ovKeyRaw, err := os.ReadFile(r.env.overlordKeyFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.ov.writeFile(t, filepath.Join(e8StateDir, "fleetd", "authkey"), ovKeyRaw, 0o600)
-	r.ov.mustExec(t, "mkdir", "-p", "/etc/trellis/aux", "/var/lib/trellis/aux-state", "/var/log/trellis")
-	r.ov.writeFile(t, "/etc/trellis/aux/aux.toml", []byte("schema_version = 1\n[canvas]\nsocket = \""+e8CanvasSock+"\"\n"), 0o644)
-	r.ov.writeFile(t, "/etc/trellis/aux/models.toml", []byte(""), 0o644)
-	r.ov.writeFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n"), 0o644)
+	r.ov.WriteFile(t, filepath.Join(e8StateDir, "fleetd", "authkey"), ovKeyRaw, 0o600)
+	r.ov.MustExec(t, "mkdir", "-p", "/etc/trellis/aux", "/var/lib/trellis/aux-state", "/var/log/trellis")
+	r.ov.WriteFile(t, "/etc/trellis/aux/aux.toml", []byte("schema_version = 1\n[canvas]\nsocket = \""+e8CanvasSock+"\"\n"), 0o644)
+	r.ov.WriteFile(t, "/etc/trellis/aux/models.toml", []byte(""), 0o644)
+	r.ov.WriteFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n"), 0o644)
 
 	coreToml := fmt.Sprintf(`[fleet]
 enabled = true
@@ -1064,14 +785,14 @@ lease_s = 10
 cred_ttl_s = 120
 require_cred = true
 `, r.ovHost, e8StateDir, r.env.ownerLogin)
-	r.ov.writeFile(t, "/etc/trellis/core.toml", []byte(coreToml), 0o600)
-	r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "role", "set", "overlord", "--state-dir", e8StateDir, "--ledger", e8StateDir+"/ledger.db")
+	r.ov.WriteFile(t, "/etc/trellis/core.toml", []byte(coreToml), 0o600)
+	r.ov.MustExec(t, "/opt/trellis/bin/trellisd", "role", "set", "overlord", "--state-dir", e8StateDir, "--ledger", e8StateDir+"/ledger.db")
 
-	r.ov.mustExec(t, "systemctl", "daemon-reload")
-	r.ov.mustExec(t, "systemctl", "enable", "--now", "trellis-boot.service")
+	r.ov.MustExec(t, "systemctl", "daemon-reload")
+	r.ov.MustExec(t, "systemctl", "enable", "--now", "trellis-boot.service")
 
 	waitUntil(t, 45*time.Second, "overlord realm active", func() bool {
-		out, err := r.ov.exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", e8StateDir)
+		out, err := r.ov.Exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", e8StateDir)
 		if err != nil {
 			return false
 		}
@@ -1097,7 +818,7 @@ require_cred = true
 func (r *e8Rig) prepareMinionBase(t *testing.T, auxSlotLocal string, auxStateJSON []byte) {
 	t.Helper()
 	// Install bubblewrap, fonts, ss/pgrep, curl, and Chromium runtime libs inside the minion container.
-	r.mn.mustExec(t, "sh", "-c",
+	r.mn.MustExec(t, "sh", "-c",
 		"export DEBIAN_FRONTEND=noninteractive && "+
 			"apt-get update -qq && "+
 			"apt-get install -y -qq curl ca-certificates bubblewrap fonts-dejavu-core iproute2 procps "+
@@ -1106,17 +827,17 @@ func (r *e8Rig) prepareMinionBase(t *testing.T, auxSlotLocal string, auxStateJSO
 			"(apt-get install -y -qq libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libasound2t64 || "+
 			"apt-get install -y -qq libatk1.0-0 libatk-bridge2.0-0 libcups2 libasound2)")
 
-	r.mn.installNodeLibs(t)
-	r.mn.pushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
-	r.mn.mustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
-	r.mn.pushDir(t, r.env.chromeDir, e8ChromeDir)
-	r.mn.mustExec(t, "chmod", "-R", "a+rX", e8ChromeDir)
-	r.mn.mustExec(t, "chmod", "0755", e8ChromeBin)
-	r.mn.mustExec(t, e8ChromeBin, "--version")
+	r.mn.InstallNodeLibs(t)
+	r.mn.PushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
+	r.mn.MustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
+	r.mn.PushDir(t, r.env.chromeDir, e8ChromeDir)
+	r.mn.MustExec(t, "chmod", "-R", "a+rX", e8ChromeDir)
+	r.mn.MustExec(t, "chmod", "0755", e8ChromeBin)
+	r.mn.MustExec(t, e8ChromeBin, "--version")
 
-	r.mn.pushDir(t, auxSlotLocal, e8AuxSlotDir)
-	r.mn.writeFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
-	r.mn.mustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
+	r.mn.PushDir(t, auxSlotLocal, e8AuxSlotDir)
+	r.mn.WriteFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
+	r.mn.MustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
 }
 
 func (r *e8Rig) joinAndStartMinion(t *testing.T) {
@@ -1126,11 +847,11 @@ func (r *e8Rig) joinAndStartMinion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.ov.writeFile(t, "/tmp/e8-mn-authkey", mnKeyRaw, 0o600)
-	line := strings.TrimSpace(r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "node", "invite", "--os", "linux",
+	r.ov.WriteFile(t, "/tmp/e8-mn-authkey", mnKeyRaw, 0o600)
+	line := strings.TrimSpace(r.ov.MustExec(t, "/opt/trellis/bin/trellisd", "node", "invite", "--os", "linux",
 		"--state-dir", e8StateDir, "--ledger", e8StateDir+"/ledger.db", "--admin-socket", e8CoreAdminEP,
 		"--authkey-file", "/tmp/e8-mn-authkey"))
-	r.ov.mustExec(t, "rm", "-f", "/tmp/e8-mn-authkey")
+	r.ov.MustExec(t, "rm", "-f", "/tmp/e8-mn-authkey")
 
 	_, jarg, err := extractJoinArg(line)
 	if err != nil {
@@ -1147,23 +868,23 @@ enabled = true
 chromium_path = %q
 chromium_sha256 = %q
 `, e8ChromeBin, r.env.chromeSHA256)
-	r.mn.writeFile(t, "/etc/trellis/core.toml", []byte(paneToml), 0o600)
+	r.mn.WriteFile(t, "/etc/trellis/core.toml", []byte(paneToml), 0o600)
 
 	// Reach overlord :4443 from pre-tailnet minion via an LXD proxy device.
 	proxyDev := "trellis-get"
-	r.mn.addProxyDevice(t, proxyDev, "127.0.0.1:"+getPort, net.JoinHostPort(r.ovAddr, getPort))
+	r.mn.AddProxyDevice(t, proxyDev, "127.0.0.1:"+getPort, net.JoinHostPort(r.ovAddr, getPort))
 	shortHost := strings.Split(getHost, ".")[0]
 	hostsLine := fmt.Sprintf("127.0.0.1 %s %s # trellis-e8-tmp", getHost, shortHost)
-	r.mn.mustExec(t, "sh", "-c", fmt.Sprintf("cp /etc/hosts /etc/hosts.e8bak && printf '%%s\\n' %q >> /etc/hosts", hostsLine))
+	r.mn.MustExec(t, "sh", "-c", fmt.Sprintf("cp /etc/hosts /etc/hosts.e8bak && printf '%%s\\n' %q >> /etc/hosts", hostsLine))
 	cleanupProxy := func() {
-		_, _ = r.mn.exec("sh", "-c", "if [ -f /etc/hosts.e8bak ]; then mv /etc/hosts.e8bak /etc/hosts; fi")
-		r.mn.removeDevice(proxyDev)
+		_, _ = r.mn.Exec("sh", "-c", "if [ -f /etc/hosts.e8bak ]; then mv /etc/hosts.e8bak /etc/hosts; fi")
+		r.mn.RemoveDevice(proxyDev)
 	}
 	t.Cleanup(cleanupProxy)
 
 	pasteCmd := strings.ReplaceAll(line, "&& sudo sh ", "&& sh ")
 	start := time.Now()
-	out, err := r.mn.exec("sh", "-c", pasteCmd)
+	out, err := r.mn.Exec("sh", "-c", pasteCmd)
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("pasted Linux install line failed (%v, %s):\n%s", err, elapsed, redactInstallLine(out))
@@ -1174,21 +895,21 @@ chromium_sha256 = %q
 	cleanupProxy()
 
 	// The installer must leave its paths usable by the agent user; belt and braces for the test image.
-	r.mn.mustExec(t, "sh", "-c", "chmod -R a+rX /opt/trellis 2>/dev/null || true")
+	r.mn.MustExec(t, "sh", "-c", "chmod -R a+rX /opt/trellis 2>/dev/null || true")
 
-	r.mnNodeID = strings.TrimSpace(r.mn.mustExec(t, "cat", e8StateDir+"/fleetd/node_id"))
+	r.mnNodeID = strings.TrimSpace(r.mn.MustExec(t, "cat", e8StateDir+"/fleetd/node_id"))
 	if r.mnNodeID == "" {
 		t.Fatal("minion missing fleetd/node_id after join")
 	}
 
 	// Grant work scope on overlord.
-	r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "node", "scope", r.mnNodeID, "add", "work",
+	r.ov.MustExec(t, "/opt/trellis/bin/trellisd", "node", "scope", r.mnNodeID, "add", "work",
 		"--state-dir", e8StateDir, "--ledger", e8StateDir+"/ledger.db", "--admin-socket", e8CoreAdminEP)
 
 	// Configure minion policy, egress, sandbox, agent, and restart trellis-boot.service.
-	r.mn.mustExec(t, "systemctl", "stop", "trellis-boot.service")
-	r.mn.mustExec(t, "/opt/trellis/bin/trellisd", "ctl", "agent", "create", "--state-dir", e8StateDir, "--ledger", e8StateDir+"/ledger.db", r.agent)
-	r.mn.mustExec(t, "sh", "-c", fmt.Sprintf("printf 'e8-secret-key\\n' | /opt/trellis/bin/trellisd ctl secret put anthropic --scope node --state-dir %s", e8StateDir))
+	r.mn.MustExec(t, "systemctl", "stop", "trellis-boot.service")
+	r.mn.MustExec(t, "/opt/trellis/bin/trellisd", "ctl", "agent", "create", "--state-dir", e8StateDir, "--ledger", e8StateDir+"/ledger.db", r.agent)
+	r.mn.MustExec(t, "sh", "-c", fmt.Sprintf("printf 'e8-secret-key\\n' | /opt/trellis/bin/trellisd ctl secret put anthropic --scope node --state-dir %s", e8StateDir))
 
 	basePolicy, err := os.ReadFile(filepath.Join(r.env.policyDir, "default.cedar"))
 	if err != nil {
@@ -1223,7 +944,7 @@ when {
 	context.risk <= 3
 };
 `, r.agent, r.bridgeIP, r.agent, r.appIP)
-	r.mn.writeFile(t, "/etc/trellis/policy/default.cedar", append(basePolicy, []byte(extraPolicy)...), 0o644)
+	r.mn.WriteFile(t, "/etc/trellis/policy/default.cedar", append(basePolicy, []byte(extraPolicy)...), 0o644)
 
 	egressToml := fmt.Sprintf(`[profile.anthropic]
 base_url = "http://%s:%d"
@@ -1233,11 +954,11 @@ model = true
 provider = "anthropic"
 timeout_s = 60
 agents = [%q]
-`, r.bridgeIP, r.upstream.port(), r.agent)
-	r.mn.writeFile(t, "/etc/trellis/egress.toml", []byte(egressToml), 0o644)
-	r.mn.writeFile(t, "/etc/trellis/sandbox.toml", []byte("schema_version = 1\n\n[linux]\nmode = \"auto\"\n"), 0o644)
+`, r.bridgeIP, r.upstream.Port(), r.agent)
+	r.mn.WriteFile(t, "/etc/trellis/egress.toml", []byte(egressToml), 0o644)
+	r.mn.WriteFile(t, "/etc/trellis/sandbox.toml", []byte("schema_version = 1\n\n[linux]\nmode = \"auto\"\n"), 0o644)
 
-	r.mn.mustExec(t, "mkdir", "-p", "/etc/trellis/aux/agents", "/var/lib/trellis/aux-state", "/var/log/trellis")
+	r.mn.MustExec(t, "mkdir", "-p", "/etc/trellis/aux/agents", "/var/lib/trellis/aux-state", "/var/log/trellis")
 	modelsToml := fmt.Sprintf(`[model.%q]
 provider = "anthropic"
 api = "anthropic-messages"
@@ -1248,7 +969,7 @@ cost_input = 3.0
 cost_output = 15.0
 capabilities = ["text", "tools"]
 `, e8ModelPrimary)
-	r.mn.writeFile(t, "/etc/trellis/aux/models.toml", []byte(modelsToml), 0o644)
+	r.mn.WriteFile(t, "/etc/trellis/aux/models.toml", []byte(modelsToml), 0o644)
 	agentToml := fmt.Sprintf(`persona = "You are the trellis spec-008 e2e test agent."
 role = "tester"
 model = %q
@@ -1260,10 +981,10 @@ tool_calls = 40
 input_tokens = 5000000
 wall_s = 180
 `, e8ModelPrimary)
-	r.mn.writeFile(t, "/etc/trellis/aux/agents/"+r.agent+".toml", []byte(agentToml), 0o644)
-	r.mn.writeFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n[handover]\ndaily = \"03:00\"\n"), 0o644)
+	r.mn.WriteFile(t, "/etc/trellis/aux/agents/"+r.agent+".toml", []byte(agentToml), 0o644)
+	r.mn.WriteFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n[handover]\ndaily = \"03:00\"\n"), 0o644)
 
-	r.mn.mustExec(t, "systemctl", "start", "trellis-boot.service")
+	r.mn.MustExec(t, "systemctl", "start", "trellis-boot.service")
 	waitUntil(t, 45*time.Second, "minion link up", func() bool {
 		raw, err := r.mnCallAdminErr("fleet.status", nil)
 		if err != nil {
@@ -1294,18 +1015,18 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 `, e8AuxSlotDir, e8CoreAuxEP, e8AuxEP, e8AuxLog, e8AuxLog)
-	box.writeFile(t, "/etc/systemd/system/trellis-aux.service", []byte(unit), 0o644)
-	box.mustExec(t, "systemctl", "daemon-reload")
-	box.mustExec(t, "systemctl", "enable", "--now", "trellis-aux.service")
+	box.WriteFile(t, "/etc/systemd/system/trellis-aux.service", []byte(unit), 0o644)
+	box.MustExec(t, "systemctl", "daemon-reload")
+	box.MustExec(t, "systemctl", "enable", "--now", "trellis-aux.service")
 	// On a slow start, show the aux log: a startup crash otherwise reads as a bare 30 s timeout.
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		if _, err := box.exec("test", "-S", e8AuxEP); err == nil {
+		if _, err := box.Exec("test", "-S", e8AuxEP); err == nil {
 			return
 		}
 		if time.Now().After(deadline) {
-			logTail, _ := box.exec("sh", "-c", "tail -n 40 "+e8AuxLog+" 2>&1; systemctl status trellis-aux.service --no-pager 2>&1 | tail -n 8")
-			t.Fatalf("timed out after 30s waiting for: %s aux.v1 socket ready\n--- aux log ---\n%s", box.name, logTail)
+			logTail, _ := box.Exec("sh", "-c", "tail -n 40 "+e8AuxLog+" 2>&1; systemctl status trellis-aux.service --no-pager 2>&1 | tail -n 8")
+			t.Fatalf("timed out after 30s waiting for: %s aux.v1 socket ready\n--- aux log ---\n%s", box.Name, logTail)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -1321,7 +1042,7 @@ func (r *e8Rig) chat(t *testing.T, sessionID, prompt string) (string, string) {
 	if sessionID != "" {
 		args = append(args, "--session", sessionID)
 	}
-	out, err := r.mn.exec(args...)
+	out, err := r.mn.Exec(args...)
 	if err != nil {
 		t.Fatalf("trellis chat %q failed: %v\n%s", prompt, err, out)
 	}
@@ -1365,54 +1086,6 @@ func (r *e8Rig) mnCallAux(t *testing.T, method string, params any) (json.RawMess
 	return callBoxRPC(r.mn, e8CoreAuxEP, true, method, params)
 }
 
-func callBoxRPC(box *lxdBox, ep string, sendHello bool, method string, params any) (json.RawMessage, error) {
-	pJSON, _ := json.Marshal(params)
-	script := `
-const net = require("node:net");
-const [ep, hello, method, pRaw] = process.argv.slice(1);
-const s = net.createConnection({ path: ep });
-let buf = "", id = 1, stage = hello === "1" ? 0 : 1;
-const send = (m, p) => s.write(JSON.stringify({ jsonrpc: "2.0", id: id++, method: m, params: p }) + "\n");
-s.on("connect", () => {
-  if (stage === 0) send("core.hello", { client_version: "0.1.0", api: ["core.v1"] });
-  else send(method, JSON.parse(pRaw || "null"));
-});
-s.on("data", (d) => {
-  buf += d.toString("utf8");
-  let idx;
-  while ((idx = buf.indexOf("\n")) >= 0) {
-    const line = buf.slice(0, idx).trim();
-    buf = buf.slice(idx + 1);
-    if (!line) continue;
-    const msg = JSON.parse(line);
-    if (stage === 0) {
-      if (msg.error) { console.error(JSON.stringify(msg.error)); process.exit(1); }
-      stage = 1;
-      send(method, JSON.parse(pRaw || "null"));
-      continue;
-    }
-    if (msg.error) { console.error(JSON.stringify(msg.error)); process.exit(1); }
-    // Exit only after stdout drains: on a pipe a large write is async, and process.exit() right after it cut
-    // ledger.read pages over ~64 KiB (truncated JSON once the S05 ledger grew).
-    s.end();
-    process.stdout.write(JSON.stringify(msg.result ?? null), () => process.exit(0));
-    return;
-  }
-});
-s.on("error", (e) => { console.error(e.message); process.exit(1); });
-setTimeout(() => { console.error("rpc timeout"); process.exit(1); }, 15000);
-`
-	hFlag := "0"
-	if sendHello {
-		hFlag = "1"
-	}
-	out, err := box.exec("/opt/trellis/bin/node", "-e", script, ep, hFlag, method, string(pJSON))
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w (%s)", method, err, strings.TrimSpace(out))
-	}
-	return json.RawMessage(strings.TrimSpace(out)), nil
-}
-
 func (r *e8Rig) boxLedgerAll(t *testing.T, box *lxdBox) []api.EventRecord {
 	t.Helper()
 	var out []api.EventRecord
@@ -1428,7 +1101,7 @@ func (r *e8Rig) boxLedgerAll(t *testing.T, box *lxdBox) []api.EventRecord {
 			}
 			raw, err := callBoxRPC(box, e8CoreAdminEP, true, "ledger.read", map[string]any{"from_seq": from, "limit": 500})
 			if err != nil {
-				rerr = fmt.Errorf("%s ledger.read: %v", box.name, err)
+				rerr = fmt.Errorf("%s ledger.read: %v", box.Name, err)
 				continue
 			}
 			res = api.LedgerReadResult{}
@@ -1498,148 +1171,6 @@ func (r *e8Rig) openCanvasStream(t *testing.T, ctx context.Context, paneID strin
 	return resp, newCanvasStreamReader(resp.Body)
 }
 
-func findLinuxDeb(t *testing.T, releaseDir string) string {
-	t.Helper()
-	matches, _ := filepath.Glob(filepath.Join(releaseDir, "trellis_*_*.deb"))
-	arch := "amd64"
-	if runtime.GOARCH == "arm64" {
-		arch = "arm64"
-	}
-	for _, m := range matches {
-		if strings.Contains(filepath.Base(m), "_"+arch+".deb") {
-			return m
-		}
-	}
-	if len(matches) > 0 {
-		return matches[0]
-	}
-	t.Fatalf("no trellis_*.deb found in %s", releaseDir)
-	return ""
-}
-
-func stageGetDir(releaseDir, repoRoot, dstDir string) error {
-	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		return err
-	}
-	if releaseDir != "" {
-		if err := copyTree(releaseDir, dstDir); err != nil {
-			return err
-		}
-		getSub := filepath.Join(releaseDir, "get")
-		if info, err := os.Stat(getSub); err == nil && info.IsDir() {
-			if err := copyTree(getSub, dstDir); err != nil {
-				return err
-			}
-		}
-	}
-	if repoRoot != "" {
-		pkgGet := filepath.Join(repoRoot, "packaging", "get")
-		for _, name := range []string{"install.sh", "install.ps1"} {
-			dst := filepath.Join(dstDir, name)
-			if _, err := os.Stat(dst); errors.Is(err, os.ErrNotExist) {
-				if b, err := os.ReadFile(filepath.Join(pkgGet, name)); err == nil {
-					if err := os.WriteFile(dst, b, 0o644); err != nil {
-						return err
-					}
-				}
-			}
-		}
-	}
-	return nil
-}
-
-func copyTree(src, dst string) error {
-	return filepath.WalkDir(src, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
-			return nil
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		mode := info.Mode().Perm()
-		if mode == 0 {
-			mode = 0o644
-		}
-		return os.WriteFile(target, b, mode)
-	})
-}
-
-func startRawTSNet(t *testing.T, stateDir, hostname, authKeyFile string) *tailnet.TSNetNode {
-	t.Helper()
-	n, err := tailnet.NewTSNet(tailnet.Config{
-		StateDir: stateDir, Hostname: hostname, AuthKey: authKeyFile, Ephemeral: true,
-	})
-	if err != nil {
-		t.Fatalf("tailnet.NewTSNet(%s): %v", hostname, err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-	if err := n.Start(ctx); err != nil {
-		_ = n.Close()
-		t.Fatalf("TSNetNode.Start(%s): %v", hostname, err)
-	}
-	t.Cleanup(func() {
-		_ = n.Close()
-		logoutTailnetState(stateDir, hostname)
-	})
-	return n
-}
-
-func waitUntil(t *testing.T, timeout time.Duration, desc string, pred func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
-		if pred() {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for: %s", timeout, desc)
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
-}
-
-func payloadOf(ev api.EventRecord) map[string]any {
-	m := map[string]any{}
-	_ = json.Unmarshal(ev.Payload, &m)
-	return m
-}
-
-func ofKind(evs []api.EventRecord, kind string) []api.EventRecord {
-	var out []api.EventRecord
-	for _, ev := range evs {
-		if ev.Kind == kind {
-			out = append(out, ev)
-		}
-	}
-	return out
-}
-
-func mustGenKey(t *testing.T) ed25519.PrivateKey {
-	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return priv
-}
-
 type shopReqRecord struct {
 	TS        string `json:"ts"`
 	Method    string `json:"method"`
@@ -1650,7 +1181,7 @@ type shopReqRecord struct {
 
 func readShopRecorderLog(t *testing.T, box *lxdBox, logPath string) []shopReqRecord {
 	t.Helper()
-	out, err := box.exec("cat", logPath)
+	out, err := box.Exec("cat", logPath)
 	if err != nil {
 		return nil
 	}
@@ -1676,10 +1207,10 @@ func assertStringAbsentOnContainers(t *testing.T, ov, mn *lxdBox, forbidden stri
 		// 1. Grep via ledger.read RPC across all events.
 		raw, err := callBoxRPC(box, e8CoreAdminEP, true, "ledger.read", map[string]any{"from_seq": 1, "limit": 5000})
 		if err != nil {
-			t.Fatalf("%s ledger.read for grep: %v", box.name, err)
+			t.Fatalf("%s ledger.read for grep: %v", box.Name, err)
 		}
 		if strings.Contains(string(raw), forbidden) {
-			t.Fatalf("%s ledger.read unexpectedly contains %q", box.name, forbidden)
+			t.Fatalf("%s ledger.read unexpectedly contains %q", box.Name, forbidden)
 		}
 		// 2. Grep raw SQLite ledger.db (binary: -a, plus a text dump through sqlite3 when available),
 		//    blobs/manifests/objects, and logs on disk.
@@ -1697,29 +1228,9 @@ func assertStringAbsentOnContainers(t *testing.T, ov, mn *lxdBox, forbidden stri
 			e8StateDir, forbidden,
 			forbidden,
 		)
-		out, err := box.exec("sh", "-c", cmd)
+		out, err := box.Exec("sh", "-c", cmd)
 		if err != nil {
-			t.Fatalf("typed string %q found in %s ledger/manifests/logs:\n%s\n(%v)", forbidden, box.name, out, err)
+			t.Fatalf("typed string %q found in %s ledger/manifests/logs:\n%s\n(%v)", forbidden, box.Name, out, err)
 		}
-	}
-}
-
-func stringVal(v any) string {
-	s, _ := v.(string)
-	return s
-}
-
-func intVal(v any) int {
-	switch n := v.(type) {
-	case float64:
-		return int(n)
-	case int:
-		return n
-	case int64:
-		return int(n)
-	default:
-		s, _ := v.(string)
-		i, _ := strconv.Atoi(s)
-		return i
 	}
 }

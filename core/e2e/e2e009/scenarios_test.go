@@ -114,7 +114,7 @@ func TestE2E009MissionCore(t *testing.T) {
 	}
 	ms.trust = newTrustScript()
 	ms.tail = newTailScript(loadRulesDraft(t).FetchURL)
-	rig.upstream.setScript(ms.reply)
+	rig.upstream.SetScript(ms.reply)
 	t.Cleanup(func() { ms.hold4.open(); ms.hold5.open(); ms.trust.openAll(); ms.tail.openAll() })
 	r := &run{rig: rig, script: ms, taskOf: map[string]string{}}
 
@@ -407,7 +407,7 @@ func (r *run) s4KanbanPanelsCanvas(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	resp, sr := r.rig.openCanvasStream(t, ctx, r.rig.mns[0].nodeID, card.PaneID)
-	if _, err := sr.next(); err != nil {
+	if _, err := sr.Next(); err != nil {
 		t.Fatalf("no frame from the watched pane: %v", err)
 	}
 	_ = resp.Body.Close()
@@ -417,7 +417,7 @@ func (r *run) s4KanbanPanelsCanvas(t *testing.T) {
 
 	// Minions open no inbound port: every TCP listener on a minion is loopback.
 	for i, m := range r.rig.mns {
-		out := m.box.mustExec(t, "ss", "-ltnH")
+		out := m.box.MustExec(t, "ss", "-ltnH")
 		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 			f := strings.Fields(line)
 			if len(f) < 4 {
@@ -598,13 +598,13 @@ func (r *run) dumpEvidence(t *testing.T) {
 		boxes = append(boxes, m.box)
 	}
 	for _, b := range boxes {
-		tail, _ := b.exec("sh", "-c", "tail -n 60 "+e9AuxLog+" 2>&1; journalctl -u trellis-aux --no-pager -n 40 -o cat 2>&1")
-		t.Logf("=== %s aux.log tail ===\n%s", b.name, tail)
+		tail, _ := b.Exec("sh", "-c", "tail -n 60 "+e9AuxLog+" 2>&1; journalctl -u trellis-aux --no-pager -n 40 -o cat 2>&1")
+		t.Logf("=== %s aux.log tail ===\n%s", b.Name, tail)
 		counts := map[string]int{}
 		for from := int64(1); ; {
 			raw, err := callBoxRPC(b, e9CoreAdminEP, true, "ledger.read", map[string]any{"from_seq": from, "limit": 500})
 			if err != nil {
-				t.Logf("%s ledger.read: %v", b.name, err)
+				t.Logf("%s ledger.read: %v", b.Name, err)
 				break
 			}
 			var res api.LedgerReadResult
@@ -619,16 +619,16 @@ func (r *run) dumpEvidence(t *testing.T) {
 			}
 			from = res.Events[len(res.Events)-1].Seq + 1
 		}
-		t.Logf("=== %s ledger kinds === %v", b.name, counts)
+		t.Logf("=== %s ledger kinds === %v", b.Name, counts)
 		if b == r.rig.ov {
 			imp := map[string]int{}
 			for _, ev := range r.rig.boxLedgerImported(t, b) {
 				imp[ev.NodeID+" "+ev.Kind]++
 			}
-			t.Logf("=== %s imported kinds === %v", b.name, imp)
+			t.Logf("=== %s imported kinds === %v", b.Name, imp)
 		}
 		for _, ev := range r.missionEvents(t, b, "pane_observed") {
-			t.Logf("=== %s pane_observed === %s", b.name, truncate(string(ev.Payload), 300))
+			t.Logf("=== %s pane_observed === %s", b.Name, truncate(string(ev.Payload), 300))
 		}
 	}
 	if code, body := r.rig.ownerJSON(t, "GET", "/mission/api/"+url.PathEscape(r.missionID)+"/kanban", nil); code == 200 {

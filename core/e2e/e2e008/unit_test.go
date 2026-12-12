@@ -37,11 +37,11 @@ func TestUnit_CanvasStreamParserAndPerfStats(t *testing.T) {
 	writeMsg(map[string]any{"kind": "live.overlay", "pane_id": "p-1", "seq": 2, "overlay": map[string]any{"item": "action", "event_id": "ev-1"}}, nil)
 
 	sr := newCanvasStreamReader(&wire)
-	m1, err := sr.next()
+	m1, err := sr.Next()
 	if err != nil || m1.Header["kind"] != "live.frame" || string(m1.Body) != "jpeg-1" {
 		t.Fatalf("first message = (%+v, %v)", m1, err)
 	}
-	m2, err := sr.next()
+	m2, err := sr.Next()
 	if err != nil || m2.Header["kind"] != "live.overlay" || len(m2.Body) != 0 {
 		t.Fatalf("second message = (%+v, %v)", m2, err)
 	}

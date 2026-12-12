@@ -10,8 +10,6 @@ package e2e006_test
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -780,13 +778,4 @@ func verifyBadFramesViaJetStream(t *testing.T, ps *realm.PinStore, ovNet, mnNet 
 			t.Fatalf("missing peer_rejected event for %q (seen=%v)", r, seenReasons)
 		}
 	}
-}
-
-func mustGenKey(t *testing.T) ed25519.PrivateKey {
-	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return priv
 }

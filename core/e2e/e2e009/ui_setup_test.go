@@ -242,9 +242,9 @@ func u6SetupGate(t *testing.T, r *run, u *uiState) {
 // and Finish completes (aux/packages/mission/src/welcome/welcome.ts, minionui/ui.ts), on the overlord and on a minion.
 func setupRecordFiles(t *testing.T, box *lxdBox) []string {
 	t.Helper()
-	out, err := box.exec("find", "/var/lib/trellis/aux-state", "-type", "f", "-name", "welcome.json")
+	out, err := box.Exec("find", "/var/lib/trellis/aux-state", "-type", "f", "-name", "welcome.json")
 	if err != nil {
-		t.Fatalf("find the setup record in %s: %v", box.name, err)
+		t.Fatalf("find the setup record in %s: %v", box.Name, err)
 	}
 	var files []string
 	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
@@ -276,7 +276,7 @@ func u7SetupSurvivesRestart(t *testing.T, r *run, u *uiState) {
 		t.Fatal("no setup record welcome.json in /var/lib/trellis/aux-state on the overlord")
 	}
 	for _, f := range files {
-		body := rig.ov.mustExec(t, "cat", f)
+		body := rig.ov.MustExec(t, "cat", f)
 		if strings.Contains(body, u.spec.Welcome.Key) {
 			t.Fatalf("the setup record %s holds the AI key value", f)
 		}
@@ -361,7 +361,7 @@ func (r *e9Rig) minionHTTP(t *testing.T, i int, method, path string, body any) (
 		b, _ := json.Marshal(body)
 		args = append(args, "-H", "Content-Type: application/json", "-d", string(b))
 	}
-	out, err := r.mns[i].box.exec(args...)
+	out, err := r.mns[i].box.Exec(args...)
 	if err != nil {
 		t.Fatalf("minion %d %s %s: %v (%s)", i+1, method, path, err, out)
 	}
@@ -408,9 +408,9 @@ func u9MinionPages(t *testing.T, r *run, u *uiState) {
 	mn := rig.mns[i]
 
 	// Loopback only: nothing answers on the minion's LAN or tailnet address for this port.
-	lan := strings.TrimSpace(mn.box.mustExec(t, "sh", "-c", "ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -n1"))
+	lan := strings.TrimSpace(mn.box.MustExec(t, "sh", "-c", "ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -n1"))
 	addrs := map[string]string{"LAN": lan}
-	if out, err := mn.box.exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", e9StateDir); err == nil {
+	if out, err := mn.box.Exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", e9StateDir); err == nil {
 		var st struct {
 			Addr string `json:"addr"`
 		}
@@ -423,12 +423,12 @@ func u9MinionPages(t *testing.T, r *run, u *uiState) {
 			_ = c.Close()
 			t.Fatalf("something listens on the minion's %s address %s:%s; the minion pages must be loopback only", what, a, minionPagePort)
 		}
-		if out, err := mn.box.exec("curl", "-sS", "--max-time", "3", "-o", "/dev/null", "http://"+net.JoinHostPort(a, minionPagePort)+"/mission/"); err == nil {
+		if out, err := mn.box.Exec("curl", "-sS", "--max-time", "3", "-o", "/dev/null", "http://"+net.JoinHostPort(a, minionPagePort)+"/mission/"); err == nil {
 			t.Fatalf("minion answers on its %s address %s:%s from inside (%s)", what, a, minionPagePort, out)
 		}
 		t.Logf("checked: nothing listens on the minion's %s address %s port %s (host dial and in-container curl both fail)", what, a, minionPagePort)
 	}
-	if out, err := mn.box.exec("sh", "-c", "ss -ltnH | awk '{print $4}' | grep ':"+minionPagePort+"$' || true"); err == nil {
+	if out, err := mn.box.Exec("sh", "-c", "ss -ltnH | awk '{print $4}' | grep ':"+minionPagePort+"$' || true"); err == nil {
 		for _, l := range strings.Fields(out) {
 			if !strings.HasPrefix(l, "127.0.0.1:") && !strings.HasPrefix(l, "[::1]:") {
 				t.Fatalf("port %s is bound on %s, want loopback only", minionPagePort, l)
@@ -463,15 +463,15 @@ func u9MinionPages(t *testing.T, r *run, u *uiState) {
 	rig.minionWantRedirect(t, i, "/mission/", "operate")
 
 	// The setup is saved locally: a restart of the minion's aux keeps it.
-	mn.box.mustExec(t, "systemctl", "restart", "trellis-aux.service")
+	mn.box.MustExec(t, "systemctl", "restart", "trellis-aux.service")
 	waitUntil(t, 90*time.Second, "minion pages answer after the aux restart", func() bool {
-		out, err := mn.box.exec("curl", "-s", "--max-time", "5", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:"+minionPagePort+"/mission/api/flow")
+		out, err := mn.box.Exec("curl", "-s", "--max-time", "5", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:"+minionPagePort+"/mission/api/flow")
 		return err == nil && strings.TrimSpace(out) == "200"
 	})
 	rig.minionWantRedirect(t, i, "/mission/", "operate")
 	files := setupRecordFiles(t, mn.box)
 	if len(files) == 0 {
-		t.Fatalf("no setup record welcome.json in /var/lib/trellis/aux-state on %s", mn.box.name)
+		t.Fatalf("no setup record welcome.json in /var/lib/trellis/aux-state on %s", mn.box.Name)
 	}
 	t.Logf("checked: U9 minion pages: loopback only, welcome -> join -> operate, finish 409 then 200, setup record %v survives an aux restart", files)
 }

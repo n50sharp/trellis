@@ -666,24 +666,6 @@ type e7DepCopier struct {
 	workspace   []string
 }
 
-func resolveNodeModuleFrom(dir, name string) (string, bool) {
-	for {
-		if filepath.Base(dir) != "node_modules" {
-			cand := filepath.Join(dir, "node_modules", filepath.FromSlash(name))
-			if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
-				if real, err := filepath.EvalSymlinks(cand); err == nil {
-					return real, true
-				}
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", false
-		}
-		dir = parent
-	}
-}
-
 func (c *e7DepCopier) placeDeps(srcReal, dstPkg string) {
 	raw, err := os.ReadFile(filepath.Join(srcReal, "package.json"))
 	if err != nil {
@@ -819,31 +801,5 @@ func e7CopyFile(t *testing.T, src, dst string, mode fs.FileMode) {
 	}
 	if err := out.Close(); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func stripSDKTypes(t *testing.T, sdkDir, nodeExe string) {
-	t.Helper()
-	script := `
-const fs = require("node:fs"), path = require("node:path"), { stripTypeScriptTypes } = require("node:module");
-const dir = process.argv[1];
-const re = /((?:from|import)\s*\(?\s*["'])(\.{1,2}\/[^"']+)\.ts(["'])/g;
-const walk = (d) => {
-  for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-    const p = path.join(d, e.name);
-    if (e.isDirectory()) { walk(p); continue; }
-    if (!e.name.endsWith(".ts")) continue;
-    if (e.name.endsWith(".test.ts") || e.name.endsWith(".d.ts")) { fs.rmSync(p); continue; }
-    const js = stripTypeScriptTypes(fs.readFileSync(p, "utf8"), { mode: "strip" }).replace(re, "$1$2.js$3");
-    fs.writeFileSync(p.slice(0, -3) + ".js", js);
-    fs.rmSync(p);
-  }
-};
-walk(path.join(dir, "src"));
-const pj = path.join(dir, "package.json");
-fs.writeFileSync(pj, fs.readFileSync(pj, "utf8").replace(/(\.\/src\/[^"']*?)\.ts(["'])/g, "$1.js$2"));
-`
-	if out, err := exec.Command(nodeExe, "-e", script, sdkDir).CombinedOutput(); err != nil {
-		t.Fatalf("stripSDKTypes: %v\n%s", err, out)
 	}
 }

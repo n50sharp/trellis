@@ -184,14 +184,14 @@ when {
 		if selfExe, err := os.Executable(); err == nil {
 			ctrName := "trellis-test-e7-s12-p99-" + randHex(2)
 			box := launchLXDBox(t, env.images[0], ctrName)
-			box.mustExec(t, "mkdir", "-p", "/tmp/p99check")
+			box.MustExec(t, "mkdir", "-p", "/tmp/p99check")
 			if out, err := exec.Command("lxc", "file", "push", "-q", selfExe, ctrName+"/tmp/p99check/e2e007.test").CombinedOutput(); err != nil {
 				t.Fatalf("push test binary to LXD: %v\n%s", err, out)
 			}
 			if out, err := exec.Command("lxc", "file", "push", "-rq", env.policyDir, ctrName+"/tmp/p99check/").CombinedOutput(); err != nil {
 				t.Fatalf("push policy dir to LXD: %v\n%s", err, out)
 			}
-			out := box.mustExec(t, "env", "TRELLIS_E2E_REPO_ROOT=/tmp/p99check", "/tmp/p99check/e2e007.test", "-test.v", "-test.run=^TestUnit_PolicyDecideP99$")
+			out := box.MustExec(t, "env", "TRELLIS_E2E_REPO_ROOT=/tmp/p99check", "/tmp/p99check/e2e007.test", "-test.v", "-test.run=^TestUnit_PolicyDecideP99$")
 			t.Logf("LXD minion (%s) 10,000-decision p99:\n%s", env.images[0], out)
 		}
 	}

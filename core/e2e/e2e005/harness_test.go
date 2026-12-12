@@ -848,22 +848,6 @@ func (s *e5Suite) ledgerAfter(t *testing.T, afterSeq int64) []api.EventRecord {
 	return out
 }
 
-func payloadOf(ev api.EventRecord) map[string]any {
-	m := map[string]any{}
-	_ = json.Unmarshal(ev.Payload, &m)
-	return m
-}
-
-func ofKind(evs []api.EventRecord, kind string) []api.EventRecord {
-	var out []api.EventRecord
-	for _, ev := range evs {
-		if ev.Kind == kind {
-			out = append(out, ev)
-		}
-	}
-	return out
-}
-
 // ---------------------------------------------------------------------------------------------------------
 // Aux bundle staging (packages: aux-node, agent-runtime, cli, scheduler, checkpoints)
 
@@ -1042,37 +1026,6 @@ func copyPackageFiles(t *testing.T, src, dst string) {
 	}
 }
 
-func stripSDKTypes(t *testing.T, sdkDir string) {
-	t.Helper()
-	nodeExe, err := exec.LookPath("node")
-	if err != nil {
-		t.Fatalf("stripSDKTypes: node not found: %v", err)
-	}
-	script := `
-const fs = require("node:fs"), path = require("node:path"), { stripTypeScriptTypes } = require("node:module");
-const dir = process.argv[1];
-const re = /((?:from|import)\s*\(?\s*["'])(\.{1,2}\/[^"']+)\.ts(["'])/g;
-const walk = (d) => {
-  for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-    const p = path.join(d, e.name);
-    if (e.isDirectory()) { walk(p); continue; }
-    if (!e.name.endsWith(".ts")) continue;
-    if (e.name.endsWith(".test.ts") || e.name.endsWith(".d.ts")) { fs.rmSync(p); continue; }
-    const js = stripTypeScriptTypes(fs.readFileSync(p, "utf8"), { mode: "strip" }).replace(re, "$1$2.js$3");
-    fs.writeFileSync(p.slice(0, -3) + ".js", js);
-    fs.rmSync(p);
-  }
-};
-walk(path.join(dir, "src"));
-const pj = path.join(dir, "package.json");
-fs.writeFileSync(pj, fs.readFileSync(pj, "utf8").replace(/(\.\/src\/[^"']*?)\.ts(["'])/g, "$1.js$2"));
-`
-	cmd := exec.Command(nodeExe, "-e", script, sdkDir)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("stripSDKTypes: %v\n%s", err, string(out))
-	}
-}
-
 func signAuxBundleWithKey(t *testing.T, dir, version string, priv ed25519.PrivateKey) (string, []byte) {
 	t.Helper()
 	var files []release.ManifestFile
@@ -1141,20 +1094,6 @@ func waitForBootReadyAndHello(t *testing.T, ep, statusPath string, _ *managedPro
 		_, err = callJSONRPC(ep, nil, "core.hello", map[string]any{"client_version": "0.1.0", "api": []string{"core.v1"}})
 		return err == nil
 	})
-}
-
-func waitUntil(t *testing.T, timeout time.Duration, desc string, pred func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
-		if pred() {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for: %s", timeout, desc)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
 }
 
 func copyTreeNoSymlinks(t *testing.T, srcDir, dstDir string) {

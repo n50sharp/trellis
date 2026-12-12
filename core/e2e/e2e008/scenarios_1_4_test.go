@@ -26,7 +26,7 @@ func TestS01_OpenIsolated(t *testing.T) {
 	rig := setupE8Rig(t)
 
 	var paneA, paneB, lastToolA string
-	rig.upstream.setScript(func(req *upstreamRequest, nth int) upstreamReply {
+	rig.upstream.SetScript(func(req *upstreamRequest, nth int) upstreamReply {
 		switch req.Marker {
 		case "s01-open-a":
 			if n := len(req.ToolResults); n > 0 {
@@ -55,7 +55,7 @@ func TestS01_OpenIsolated(t *testing.T) {
 	start := time.Now()
 	rig.chat(t, "", "E8[s01-open-a] open shop A")
 	if paneA == "" {
-		t.Fatalf("s01-open-a did not return a pane_id; tool result: %q\nminion diag:\n%s", lastToolA, rig.mn.diag())
+		t.Fatalf("s01-open-a did not return a pane_id; tool result: %q\nminion diag:\n%s", lastToolA, rig.mn.Diag())
 	}
 
 	// Within 10 s: pane_opened in minion ledger.
@@ -78,7 +78,7 @@ func TestS01_OpenIsolated(t *testing.T) {
 	// usernames (e.g. "trellis-a-shopper") are truncated and shown as
 	// "trellis+".  Widen the user field (user:32) so the real username is
 	// compared against, instead of the truncated display.
-	psOut := strings.TrimSpace(rig.mn.mustExec(t, "sh", "-c", "ps -eo 'user:32,pid,comm=' | grep chrome-headless || true"))
+	psOut := strings.TrimSpace(rig.mn.MustExec(t, "sh", "-c", "ps -eo 'user:32,pid,comm=' | grep chrome-headless || true"))
 	if psOut == "" {
 		t.Fatalf("no chrome-headless-shell processes running on minion")
 	}
@@ -92,13 +92,13 @@ func TestS01_OpenIsolated(t *testing.T) {
 			t.Fatalf("chromium process %s running as %q, want %q", fields[1], fields[0], osUser)
 		}
 		chromePIDs = append(chromePIDs, fields[1])
-		cg := rig.mn.mustExec(t, "cat", "/proc/"+fields[1]+"/cgroup")
+		cg := rig.mn.MustExec(t, "cat", "/proc/"+fields[1]+"/cgroup")
 		if !strings.Contains(cg, rig.agent) && !strings.Contains(cg, "trellis-agents") {
 			t.Fatalf("chromium pid %s cgroup %q does not name agent %q or trellis-agents", fields[1], cg, rig.agent)
 		}
 	}
 
-	ssOut := rig.mn.mustExec(t, "ss", "-ltnp")
+	ssOut := rig.mn.MustExec(t, "ss", "-ltnp")
 	for _, line := range strings.Split(ssOut, "\n") {
 		if strings.Contains(line, "chrome") || strings.Contains(line, osUser) {
 			t.Fatalf("chromium owns listening socket in ss -ltnp:\n%s", ssOut)
@@ -113,7 +113,7 @@ func TestS01_OpenIsolated(t *testing.T) {
 	// Profile dir is <agent home>/panes/<app-slug>/.
 	agentHome := filepath.Join("/var/lib/trellis/agents", rig.agent)
 	slugA := pane.Slug(rig.appOriginA)
-	rig.mn.mustExec(t, "test", "-d", filepath.Join(agentHome, "panes", slugA))
+	rig.mn.MustExec(t, "test", "-d", filepath.Join(agentHome, "panes", slugA))
 
 	// Open second app and verify separate profile + cookie isolation via recorder logs.
 	rig.chat(t, "", "E8[s01-open-b] open shop B")
@@ -124,7 +124,7 @@ func TestS01_OpenIsolated(t *testing.T) {
 	if slugB == slugA {
 		t.Fatalf("expected distinct slugs for %s and %s", rig.appOriginA, rig.appOriginB)
 	}
-	rig.mn.mustExec(t, "test", "-d", filepath.Join(agentHome, "panes", slugB))
+	rig.mn.MustExec(t, "test", "-d", filepath.Join(agentHome, "panes", slugB))
 
 	recsA := readShopRecorderLog(t, rig.app, e8ShopLogA)
 	recsB := readShopRecorderLog(t, rig.app, e8ShopLogB)
@@ -143,7 +143,7 @@ func TestS02_EgressByPolicy(t *testing.T) {
 	var paneID string
 	var results []string
 	var mu sync.Mutex
-	rig.upstream.setScript(func(req *upstreamRequest, nth int) upstreamReply {
+	rig.upstream.SetScript(func(req *upstreamRequest, nth int) upstreamReply {
 		switch req.Marker {
 		case "s02-egress":
 			switch nth {
@@ -235,7 +235,7 @@ func TestS03_Drive(t *testing.T) {
 	var snapshots []string
 	var staleErrText string
 
-	rig.upstream.setScript(func(req *upstreamRequest, nth int) upstreamReply {
+	rig.upstream.SetScript(func(req *upstreamRequest, nth int) upstreamReply {
 		if req.Marker != "s03-drive" {
 			return upstreamReply{Text: []string{"ok"}}
 		}
@@ -332,7 +332,7 @@ func TestS04_WatchLive(t *testing.T) {
 	rig := setupE8Rig(t)
 
 	var paneID string
-	rig.upstream.setScript(func(req *upstreamRequest, nth int) upstreamReply {
+	rig.upstream.SetScript(func(req *upstreamRequest, nth int) upstreamReply {
 		switch req.Marker {
 		case "s04-open":
 			if nth == 1 {
@@ -378,7 +378,7 @@ func TestS04_WatchLive(t *testing.T) {
 	streamDone := make(chan error, 1)
 	go func() {
 		for {
-			item, err := sr.next()
+			item, err := sr.Next()
 			if err != nil {
 				streamDone <- err
 				return
@@ -478,7 +478,7 @@ s.on("data", (d) => {
 });
 setTimeout(() => { console.log(String(frames)); process.exit(0); }, 4000);
 `, e8CoreAuxEP, paneID)
-	out := strings.TrimSpace(rig.ov.mustExec(t, "/opt/trellis/bin/node", "-e", checkScript))
+	out := strings.TrimSpace(rig.ov.MustExec(t, "/opt/trellis/bin/node", "-e", checkScript))
 	if out != "0" {
 		t.Fatalf("minion still sent %s frames 20s after stream closed", out)
 	}

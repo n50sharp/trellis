@@ -20,12 +20,6 @@ import (
 	"time"
 )
 
-type upstreamCall struct {
-	ID   string
-	Name string
-	Args map[string]any
-}
-
 type upstreamUsage struct {
 	In         int
 	Out        int

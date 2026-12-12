@@ -154,7 +154,7 @@ func setupE9Rig(t *testing.T) *e9Rig {
 	// The test app must answer from every minion (through the host's LXD routing); a dead app is a setup failure.
 	for _, m := range rig.mns {
 		waitUntil(t, 30*time.Second, m.host+" reaches the test app", func() bool {
-			_, err := m.box.exec("curl", "-fsS", "-o", "/dev/null", "--max-time", "5", env.appOrigin+"/")
+			_, err := m.box.Exec("curl", "-fsS", "-o", "/dev/null", "--max-time", "5", env.appOrigin+"/")
 			return err == nil
 		})
 	}
@@ -230,34 +230,34 @@ func (r *e9Rig) setupOverlord(t *testing.T, auxSlotLocal string, auxStateJSON []
 	t.Helper()
 	r.startNeighbour(t) // spec 013 scenario 6: the neighbour runs before Trellis is installed
 	deb := findLinuxDeb(t, r.env.releaseDir)
-	r.ov.pushFile(t, deb, "/tmp/trellis.deb")
-	r.ov.mustExec(t, "dpkg", "-i", "/tmp/trellis.deb")
-	r.ov.mustExec(t, "rm", "-f", "/tmp/trellis.deb")
+	r.ov.PushFile(t, deb, "/tmp/trellis.deb")
+	r.ov.MustExec(t, "dpkg", "-i", "/tmp/trellis.deb")
+	r.ov.MustExec(t, "rm", "-f", "/tmp/trellis.deb")
 
-	r.ov.installNodeLibs(t)
-	r.ov.pushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
-	r.ov.mustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
-	r.ov.pushDir(t, auxSlotLocal, e9AuxSlotDir)
-	r.ov.writeFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
-	r.ov.writeFile(t, "/etc/trellis/owner-keys.json", r.ownerKeysJSON(t), 0o644)
-	r.ov.mustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
+	r.ov.InstallNodeLibs(t)
+	r.ov.PushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
+	r.ov.MustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
+	r.ov.PushDir(t, auxSlotLocal, e9AuxSlotDir)
+	r.ov.WriteFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
+	r.ov.WriteFile(t, "/etc/trellis/owner-keys.json", r.ownerKeysJSON(t), 0o644)
+	r.ov.MustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
 
 	getStage := filepath.Join(r.root, "ov-get")
 	if err := stageGetDir(r.env.releaseDir, r.env.repoRoot, getStage); err != nil {
 		t.Fatalf("stageGetDir: %v", err)
 	}
-	r.ov.pushDir(t, getStage, "/var/lib/trellis/get")
+	r.ov.PushDir(t, getStage, "/var/lib/trellis/get")
 
 	ovKeyRaw, err := os.ReadFile(r.env.overlordKeyFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.ov.writeFile(t, filepath.Join(e9StateDir, "fleetd", "authkey"), ovKeyRaw, 0o600)
-	r.ov.mustExec(t, "mkdir", "-p", "/etc/trellis/aux/agents", "/var/lib/trellis/aux-state", "/var/log/trellis")
-	r.ov.writeFile(t, "/etc/trellis/aux/aux.toml", []byte("schema_version = 1\n[canvas]\nsocket = \""+e9CanvasSock+"\"\n[mission]\nenabled = true\ndefault_mode = \"supervisor\"\ndefault_sops = [\"sop-e2e-all\"]\n[updates]\ndir = \""+e9ReleasesDir+"\"\ndrain_s = 30\n"), 0o644)
-	r.ov.mustExec(t, "mkdir", "-p", e9ReleasesDir)
+	r.ov.WriteFile(t, filepath.Join(e9StateDir, "fleetd", "authkey"), ovKeyRaw, 0o600)
+	r.ov.MustExec(t, "mkdir", "-p", "/etc/trellis/aux/agents", "/var/lib/trellis/aux-state", "/var/log/trellis")
+	r.ov.WriteFile(t, "/etc/trellis/aux/aux.toml", []byte("schema_version = 1\n[canvas]\nsocket = \""+e9CanvasSock+"\"\n[mission]\nenabled = true\ndefault_mode = \"supervisor\"\ndefault_sops = [\"sop-e2e-all\"]\n[updates]\ndir = \""+e9ReleasesDir+"\"\ndrain_s = 30\n"), 0o644)
+	r.ov.MustExec(t, "mkdir", "-p", e9ReleasesDir)
 	r.writeCoexist(t)
-	r.ov.writeFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n"), 0o644)
+	r.ov.WriteFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n"), 0o644)
 
 	coreToml := fmt.Sprintf(`[fleet]
 enabled = true
@@ -270,11 +270,11 @@ lease_s = 10
 cred_ttl_s = 120
 require_cred = true
 `, r.ovHost, e9StateDir, r.env.ownerLogin)
-	r.ov.writeFile(t, "/etc/trellis/core.toml", []byte(coreToml), 0o600)
-	r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "role", "set", "overlord", "--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db")
+	r.ov.WriteFile(t, "/etc/trellis/core.toml", []byte(coreToml), 0o600)
+	r.ov.MustExec(t, "/opt/trellis/bin/trellisd", "role", "set", "overlord", "--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db")
 
 	// The overlord planner is an ordinary agent turn (design decision 4) on the fake model.
-	r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "ctl", "agent", "create", "--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", e9PlannerAgent)
+	r.ov.MustExec(t, "/opt/trellis/bin/trellisd", "ctl", "agent", "create", "--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", e9PlannerAgent)
 	// Spec 012: the rig keeps scenarios 1 to 6 as they were by running every mission in supervisor with an allow-all SOP.
 	// Seeded only after `ctl agent create`: agent creation owns the agent home and refuses one that already exists.
 	sopMD, err := os.ReadFile(filepath.Join("testdata", "sop-e2e-all", "SKILL.md"))
@@ -282,11 +282,11 @@ require_cred = true
 		t.Fatal(err)
 	}
 	plannerHome := "/var/lib/trellis/agents/" + e9PlannerAgent
-	r.ov.mustExec(t, "mkdir", "-p", plannerHome+"/skills/sop-e2e-all")
-	r.ov.writeFile(t, plannerHome+"/skills/sop-e2e-all/SKILL.md", sopMD, 0o644)
-	r.ov.mustExec(t, "chown", "-R", "--reference="+plannerHome, plannerHome+"/skills")
-	r.ov.mustExec(t, "sh", "-c", fmt.Sprintf("printf 'e9-secret-key\\n' | /opt/trellis/bin/trellisd ctl secret put anthropic --scope node --state-dir %s", e9StateDir))
-	cedar, egress, models := modelEgressConfig(r.bridgeIP, r.upstream.port(), e9PlannerAgent)
+	r.ov.MustExec(t, "mkdir", "-p", plannerHome+"/skills/sop-e2e-all")
+	r.ov.WriteFile(t, plannerHome+"/skills/sop-e2e-all/SKILL.md", sopMD, 0o644)
+	r.ov.MustExec(t, "chown", "-R", "--reference="+plannerHome, plannerHome+"/skills")
+	r.ov.MustExec(t, "sh", "-c", fmt.Sprintf("printf 'e9-secret-key\\n' | /opt/trellis/bin/trellisd ctl secret put anthropic --scope node --state-dir %s", e9StateDir))
+	cedar, egress, models := modelEgressConfig(r.bridgeIP, r.upstream.Port(), e9PlannerAgent)
 	basePolicy, err := os.ReadFile(filepath.Join(r.env.policyDir, "default.cedar"))
 	if err != nil {
 		t.Fatal(err)
@@ -295,17 +295,17 @@ require_cred = true
 	// The overlord's bundle also carries the minions' permits: a rules publish or rollback replaces a minion's
 	// whole bundle with the overlord's, and the minions must keep their model and app access through it.
 	minionCedar, _, _ := r.minionPermits()
-	r.ov.writeFile(t, "/etc/trellis/policy/default.cedar", append(append(basePolicy, []byte(cedar)...), []byte(minionCedar)...), 0o644)
-	r.ov.writeFile(t, "/etc/trellis/egress.toml", []byte(egress), 0o644)
-	r.ov.writeFile(t, "/etc/trellis/aux/models.toml", []byte(models), 0o644)
-	r.ov.writeFile(t, "/etc/trellis/aux/agents/"+e9PlannerAgent+".toml",
+	r.ov.WriteFile(t, "/etc/trellis/policy/default.cedar", append(append(basePolicy, []byte(cedar)...), []byte(minionCedar)...), 0o644)
+	r.ov.WriteFile(t, "/etc/trellis/egress.toml", []byte(egress), 0o644)
+	r.ov.WriteFile(t, "/etc/trellis/aux/models.toml", []byte(models), 0o644)
+	r.ov.WriteFile(t, "/etc/trellis/aux/agents/"+e9PlannerAgent+".toml",
 		[]byte(agentConfig("You are the trellis spec-009 e2e overlord planner.", []string{"memory", "history"})), 0o644)
 
-	r.ov.mustExec(t, "systemctl", "daemon-reload")
-	r.ov.mustExec(t, "systemctl", "enable", "--now", "trellis-boot.service")
+	r.ov.MustExec(t, "systemctl", "daemon-reload")
+	r.ov.MustExec(t, "systemctl", "enable", "--now", "trellis-boot.service")
 
 	waitUntil(t, 45*time.Second, "overlord realm active", func() bool {
-		out, err := r.ov.exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", e9StateDir)
+		out, err := r.ov.Exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", e9StateDir)
 		if err != nil {
 			return false
 		}
@@ -329,7 +329,7 @@ require_cred = true
 
 func (r *e9Rig) prepareMinionBase(t *testing.T, m *e9Minion, auxSlotLocal string, auxStateJSON []byte) {
 	t.Helper()
-	m.box.mustExec(t, "sh", "-c",
+	m.box.MustExec(t, "sh", "-c",
 		"export DEBIAN_FRONTEND=noninteractive && "+
 			"apt-get update -qq && "+
 			"apt-get install -y -qq curl ca-certificates bubblewrap fonts-dejavu-core iproute2 procps "+
@@ -338,18 +338,18 @@ func (r *e9Rig) prepareMinionBase(t *testing.T, m *e9Minion, auxSlotLocal string
 			"(apt-get install -y -qq libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libasound2t64 || "+
 			"apt-get install -y -qq libatk1.0-0 libatk-bridge2.0-0 libcups2 libasound2)")
 
-	m.box.installNodeLibs(t)
-	m.box.pushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
-	m.box.mustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
-	m.box.pushDir(t, r.env.chromeDir, e9ChromeDir)
-	m.box.mustExec(t, "chmod", "-R", "a+rX", e9ChromeDir)
-	m.box.mustExec(t, "chmod", "0755", e9ChromeBin)
-	m.box.mustExec(t, e9ChromeBin, "--version")
+	m.box.InstallNodeLibs(t)
+	m.box.PushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
+	m.box.MustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
+	m.box.PushDir(t, r.env.chromeDir, e9ChromeDir)
+	m.box.MustExec(t, "chmod", "-R", "a+rX", e9ChromeDir)
+	m.box.MustExec(t, "chmod", "0755", e9ChromeBin)
+	m.box.MustExec(t, e9ChromeBin, "--version")
 
-	m.box.pushDir(t, auxSlotLocal, e9AuxSlotDir)
-	m.box.writeFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
-	m.box.writeFile(t, "/etc/trellis/owner-keys.json", r.ownerKeysJSON(t), 0o644)
-	m.box.mustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
+	m.box.PushDir(t, auxSlotLocal, e9AuxSlotDir)
+	m.box.WriteFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
+	m.box.WriteFile(t, "/etc/trellis/owner-keys.json", r.ownerKeysJSON(t), 0o644)
+	m.box.MustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
 }
 
 func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
@@ -367,11 +367,11 @@ func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
 	// Spec 015 U3: with the UI flow on, the line is minted by the front door with the team member's label.
 	line := r.uiInstallLine(t, idx, strings.TrimSpace(string(keyRaw)))
 	if line == "" {
-		r.ov.writeFile(t, "/tmp/e9-mn-authkey", keyRaw, 0o600)
-		line = strings.TrimSpace(r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "node", "invite", "--os", "linux",
+		r.ov.WriteFile(t, "/tmp/e9-mn-authkey", keyRaw, 0o600)
+		line = strings.TrimSpace(r.ov.MustExec(t, "/opt/trellis/bin/trellisd", "node", "invite", "--os", "linux",
 			"--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", "--admin-socket", e9CoreAdminEP,
 			"--authkey-file", "/tmp/e9-mn-authkey"))
-		r.ov.mustExec(t, "rm", "-f", "/tmp/e9-mn-authkey")
+		r.ov.MustExec(t, "rm", "-f", "/tmp/e9-mn-authkey")
 	}
 
 	_, jarg, err := extractJoinArg(line)
@@ -384,29 +384,29 @@ func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
 	}
 
 	paneToml := fmt.Sprintf("[pane]\nenabled = true\nchromium_path = %q\nchromium_sha256 = %q\n", e9ChromeBin, r.env.chromeSHA256)
-	m.box.writeFile(t, "/etc/trellis/core.toml", []byte(paneToml), 0o600)
+	m.box.WriteFile(t, "/etc/trellis/core.toml", []byte(paneToml), 0o600)
 
 	proxyDev := "trellis-get"
-	m.box.addProxyDevice(t, proxyDev, "127.0.0.1:"+getPort, net.JoinHostPort(r.ovAddr, getPort))
+	m.box.AddProxyDevice(t, proxyDev, "127.0.0.1:"+getPort, net.JoinHostPort(r.ovAddr, getPort))
 	shortHost := strings.Split(getHost, ".")[0]
 	hostsLine := fmt.Sprintf("127.0.0.1 %s %s # trellis-e9-tmp", getHost, shortHost)
-	m.box.mustExec(t, "sh", "-c", fmt.Sprintf("cp /etc/hosts /etc/hosts.e9bak && printf '%%s\\n' %q >> /etc/hosts", hostsLine))
+	m.box.MustExec(t, "sh", "-c", fmt.Sprintf("cp /etc/hosts /etc/hosts.e9bak && printf '%%s\\n' %q >> /etc/hosts", hostsLine))
 	cleanupProxy := func() {
-		_, _ = m.box.exec("sh", "-c", "if [ -f /etc/hosts.e9bak ]; then mv /etc/hosts.e9bak /etc/hosts; fi")
-		m.box.removeDevice(proxyDev)
+		_, _ = m.box.Exec("sh", "-c", "if [ -f /etc/hosts.e9bak ]; then mv /etc/hosts.e9bak /etc/hosts; fi")
+		m.box.RemoveDevice(proxyDev)
 	}
 	t.Cleanup(cleanupProxy)
 
 	pasteCmd := strings.ReplaceAll(line, "&& sudo sh ", "&& sh ")
 	start := time.Now()
-	out, err := m.box.exec("sh", "-c", pasteCmd)
+	out, err := m.box.Exec("sh", "-c", pasteCmd)
 	// Exit 8 is "installed and running, quarantined until the owner approves" (packaging/get/README.md): with the UI
 	// flow on the join waits for the owner's approval from the Team page (uiApprove below), so it is not a failure.
 	if err != nil && !(r.uiOn() && strings.Contains(err.Error(), "exit status 8") && strings.Contains(out, "quarantined")) {
 		t.Fatalf("%s: pasted Linux install line failed (%v, %s):\n%s", m.host, err, time.Since(start), redactInstallLine(out))
 	}
 	cleanupProxy()
-	m.box.mustExec(t, "sh", "-c", "chmod -R a+rX /opt/trellis 2>/dev/null || true")
+	m.box.MustExec(t, "sh", "-c", "chmod -R a+rX /opt/trellis 2>/dev/null || true")
 
 	if r.uiOn() && idx <= 1 {
 		// A quarantined node has no fleetd/node_id yet; the Team page names it as soon as it knocks.
@@ -416,37 +416,37 @@ func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
 			return id != ""
 		})
 	} else {
-		m.nodeID = strings.TrimSpace(m.box.mustExec(t, "cat", e9StateDir+"/fleetd/node_id"))
+		m.nodeID = strings.TrimSpace(m.box.MustExec(t, "cat", e9StateDir+"/fleetd/node_id"))
 	}
 	if m.nodeID == "" {
 		t.Fatalf("%s missing fleetd/node_id after join", m.host)
 	}
 	r.uiApprove(t, idx, m.nodeID)
-	r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "node", "scope", m.nodeID, "add", "work",
+	r.ov.MustExec(t, "/opt/trellis/bin/trellisd", "node", "scope", m.nodeID, "add", "work",
 		"--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", "--admin-socket", e9CoreAdminEP)
 
-	m.box.mustExec(t, "systemctl", "stop", "trellis-boot.service")
+	m.box.MustExec(t, "systemctl", "stop", "trellis-boot.service")
 	// The LXD base image runs its own sshd on 0.0.0.0:22; scenario 4 checks that the minion (Trellis) opens no
 	// inbound port, so the image's sshd is not left listening (lxc exec reaches the container without it).
-	m.box.mustExec(t, "sh", "-c", "systemctl disable --now ssh.socket ssh.service 2>/dev/null; systemctl stop ssh 2>/dev/null; true")
-	m.box.mustExec(t, "/opt/trellis/bin/trellisd", "ctl", "agent", "create", "--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", e9MinionAgent)
-	m.box.mustExec(t, "sh", "-c", fmt.Sprintf("printf 'e9-secret-key\\n' | /opt/trellis/bin/trellisd ctl secret put anthropic --scope node --state-dir %s", e9StateDir))
+	m.box.MustExec(t, "sh", "-c", "systemctl disable --now ssh.socket ssh.service 2>/dev/null; systemctl stop ssh 2>/dev/null; true")
+	m.box.MustExec(t, "/opt/trellis/bin/trellisd", "ctl", "agent", "create", "--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", e9MinionAgent)
+	m.box.MustExec(t, "sh", "-c", fmt.Sprintf("printf 'e9-secret-key\\n' | /opt/trellis/bin/trellisd ctl secret put anthropic --scope node --state-dir %s", e9StateDir))
 
 	basePolicy, err := os.ReadFile(filepath.Join(r.env.policyDir, "default.cedar"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cedar, egress, models := r.minionPermits()
-	m.box.writeFile(t, "/etc/trellis/policy/default.cedar", append(basePolicy, []byte(cedar)...), 0o644)
-	m.box.writeFile(t, "/etc/trellis/egress.toml", []byte(egress), 0o644)
-	m.box.writeFile(t, "/etc/trellis/sandbox.toml", []byte("schema_version = 1\n\n[linux]\nmode = \"auto\"\n"), 0o644)
-	m.box.mustExec(t, "mkdir", "-p", "/etc/trellis/aux/agents", "/var/lib/trellis/aux-state", "/var/log/trellis")
-	m.box.writeFile(t, "/etc/trellis/aux/models.toml", []byte(models), 0o644)
-	m.box.writeFile(t, "/etc/trellis/aux/agents/"+e9MinionAgent+".toml",
+	m.box.WriteFile(t, "/etc/trellis/policy/default.cedar", append(basePolicy, []byte(cedar)...), 0o644)
+	m.box.WriteFile(t, "/etc/trellis/egress.toml", []byte(egress), 0o644)
+	m.box.WriteFile(t, "/etc/trellis/sandbox.toml", []byte("schema_version = 1\n\n[linux]\nmode = \"auto\"\n"), 0o644)
+	m.box.MustExec(t, "mkdir", "-p", "/etc/trellis/aux/agents", "/var/lib/trellis/aux-state", "/var/log/trellis")
+	m.box.WriteFile(t, "/etc/trellis/aux/models.toml", []byte(models), 0o644)
+	m.box.WriteFile(t, "/etc/trellis/aux/agents/"+e9MinionAgent+".toml",
 		[]byte(agentConfig("You are the trellis spec-009 e2e minion agent.", []string{"files", "web", "memory", "history", "escalation", "pane", "skills"})), 0o644)
-	m.box.writeFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n[handover]\ndaily = \"03:00\"\n"), 0o644)
+	m.box.WriteFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n[handover]\ndaily = \"03:00\"\n"), 0o644)
 
-	m.box.mustExec(t, "systemctl", "start", "trellis-boot.service")
+	m.box.MustExec(t, "systemctl", "start", "trellis-boot.service")
 	waitUntil(t, 45*time.Second, m.host+" link up", func() bool {
 		raw, err := callBoxRPC(m.box, e9CoreAdminEP, true, "fleet.status", nil)
 		if err != nil {
@@ -467,7 +467,7 @@ slot=$(cat %[1]s 2>/dev/null || true)
 case "$slot" in a|b) ;; *) slot=a ;; esac
 exec /opt/trellis/bin/node %[2]s/$slot/packages/aux-node/src/main.ts --socket %[3]s --aux-socket %[4]s --aux-config /etc/trellis/aux --aux-state /var/lib/trellis/aux-state --interval-ms 1000
 `, strings.TrimSuffix(e9AuxSlotDir, "/a")+"/current", strings.TrimSuffix(e9AuxSlotDir, "/a"), e9CoreAuxEP, e9AuxEP)
-	box.writeFile(t, "/opt/trellis/bin/aux-run.sh", []byte(run), 0o755)
+	box.WriteFile(t, "/opt/trellis/bin/aux-run.sh", []byte(run), 0o755)
 	unit := fmt.Sprintf(`[Unit]
 Description=Trellis Aux Service
 After=trellis-boot.service
@@ -484,11 +484,11 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 `, e9AuxLog, e9AuxLog)
-	box.writeFile(t, "/etc/systemd/system/trellis-aux.service", []byte(unit), 0o644)
-	box.mustExec(t, "systemctl", "daemon-reload")
-	box.mustExec(t, "systemctl", "enable", "--now", "trellis-aux.service")
-	waitUntil(t, 30*time.Second, box.name+" aux.v1 socket ready", func() bool {
-		_, err := box.exec("test", "-S", e9AuxEP)
+	box.WriteFile(t, "/etc/systemd/system/trellis-aux.service", []byte(unit), 0o644)
+	box.MustExec(t, "systemctl", "daemon-reload")
+	box.MustExec(t, "systemctl", "enable", "--now", "trellis-aux.service")
+	waitUntil(t, 30*time.Second, box.Name+" aux.v1 socket ready", func() bool {
+		_, err := box.Exec("test", "-S", e9AuxEP)
 		return err == nil
 	})
 }
@@ -596,11 +596,11 @@ func (r *e9Rig) startNeighbour(t *testing.T) {
 	t.Helper()
 	for _, n := range r.coexist.Neighbours {
 		unit := strings.TrimSuffix(n.Unit, ".service")
-		r.ov.mustExec(t, "sh", "-c", fmt.Sprintf(
+		r.ov.MustExec(t, "sh", "-c", fmt.Sprintf(
 			"command -v python3 >/dev/null || (apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 >/dev/null); "+
 				"mkdir -p /srv/%[1]s && systemd-run --quiet --unit %[1]s python3 -m http.server %[2]d --bind 127.0.0.1 --directory /srv/%[1]s", unit, n.Port))
 		waitUntil(t, 30*time.Second, "neighbour "+n.Name+" answers", func() bool {
-			_, err := r.ov.exec("curl", "-fsS", "-o", "/dev/null", "--max-time", "3", n.Health)
+			_, err := r.ov.Exec("curl", "-fsS", "-o", "/dev/null", "--max-time", "3", n.Health)
 			return err == nil
 		})
 	}
@@ -610,14 +610,14 @@ func (r *e9Rig) startNeighbour(t *testing.T) {
 func (r *e9Rig) writeCoexist(t *testing.T) {
 	t.Helper()
 	b, _ := json.Marshal(r.coexist)
-	r.ov.writeFile(t, "/etc/trellis/coexist.json", b, 0o644)
+	r.ov.WriteFile(t, "/etc/trellis/coexist.json", b, 0o644)
 }
 
 // minionPermits is what a minion's policy adds on top of the packaged rules (the model upstream and the app tunnel),
 // with its egress and models config. A rules publish replaces the minion's whole bundle with the overlord's, so
 // the fleet-tail draft is built on the overlord's rules plus this, or the minions could no longer reach the model.
 func (r *e9Rig) minionPermits() (cedar, egress, models string) {
-	cedar, egress, models = modelEgressConfig(r.bridgeIP, r.upstream.port(), e9MinionAgent)
+	cedar, egress, models = modelEgressConfig(r.bridgeIP, r.upstream.Port(), e9MinionAgent)
 	appHost, appPort := originHostPort(r.env.appOrigin)
 	cedar += fmt.Sprintf(`
 @id("e2e009-permit-app-tunnel")

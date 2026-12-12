@@ -1,8 +1,9 @@
-//go:build e2e && privileged
+//go:build e2e
 
-// Scripted fake Anthropic SSE model upstream for e2e009, running on the host's LXD bridge IP so
-// LXD minion containers reach it through core egress + Cedar policy without external network access.
-package e2e009_test
+// Scripted fake Anthropic (and openai-completions) SSE model upstream of the shared e2e harness (e2e009 version),
+// running on the host's LXD bridge IP so LXD minion containers reach it through core egress + Cedar policy
+// without external network access.
+package e2ekit
 
 import (
 	"encoding/json"
@@ -17,22 +18,22 @@ import (
 	"time"
 )
 
-type upstreamCall struct {
+type UpstreamCall struct {
 	ID   string
 	Name string
 	Args map[string]any
 }
 
-type upstreamReply struct {
+type UpstreamReply struct {
 	Status  int
 	Body    string
 	Headers map[string]string
 	Text    []string
-	Calls   []upstreamCall
+	Calls   []UpstreamCall
 	Delay   time.Duration
 }
 
-type upstreamRequest struct {
+type UpstreamRequest struct {
 	At           time.Time
 	Model        string
 	Marker       string
@@ -42,42 +43,48 @@ type upstreamRequest struct {
 	RawBody      string
 }
 
-type scriptFunc func(req *upstreamRequest, nth int) upstreamReply
+type ScriptFunc func(req *UpstreamRequest, nth int) UpstreamReply
 
-type fakeUpstream struct {
+// MarkerRule says how a request's script marker (for example E9[s1]) is found: RE has one group; LatestTurn takes
+// the last match in the latest user prompt (else the last in all text), as e2e008 does; otherwise the first match
+// in all text, as e2e009 does.
+type MarkerRule struct {
+	RE         *regexp.Regexp
+	LatestTurn bool
+}
+
+type FakeUpstream struct {
+	rule   MarkerRule
 	ln     net.Listener
 	srv    *http.Server
 	mu     sync.Mutex
-	script scriptFunc
-	reqs   []upstreamRequest
+	script ScriptFunc
+	reqs   []UpstreamRequest
 	counts map[string]int
 }
 
-var e9MarkerRE = regexp.MustCompile(`E9\[([a-z0-9_-]+)\]`)
-
-func startFakeUpstream(t *testing.T, ip string, script scriptFunc) *fakeUpstream {
+func StartFakeUpstream(t *testing.T, ip string, rule MarkerRule, script ScriptFunc) *FakeUpstream {
 	t.Helper()
 	ln, err := net.Listen("tcp4", net.JoinHostPort(ip, "0"))
 	if err != nil {
 		t.Fatalf("fake upstream listen %s:0: %v", ip, err)
 	}
-	u := &fakeUpstream{ln: ln, script: script, counts: map[string]int{}}
+	u := &FakeUpstream{rule: rule, ln: ln, script: script, counts: map[string]int{}}
 	u.srv = &http.Server{Handler: u, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = u.srv.Serve(ln) }()
 	t.Cleanup(func() { _ = u.srv.Close() })
 	return u
 }
 
-func (u *fakeUpstream) port() int { return u.ln.Addr().(*net.TCPAddr).Port }
+func (u *FakeUpstream) Port() int { return u.ln.Addr().(*net.TCPAddr).Port }
 
-func (u *fakeUpstream) setScript(fn scriptFunc) {
+func (u *FakeUpstream) SetScript(fn ScriptFunc) {
 	u.mu.Lock()
 	u.script = fn
 	u.mu.Unlock()
 }
 
-// tail describes the last n requests: model, marker, size and the start of the last user text (diagnostics).
-func (u *fakeUpstream) tail(n int) []string {
+func (u *FakeUpstream) Tail(n int) []string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	from := max(0, len(u.reqs)-n)
@@ -88,10 +95,10 @@ func (u *fakeUpstream) tail(n int) []string {
 	return out
 }
 
-func (u *fakeUpstream) byMarker(marker string) []upstreamRequest {
+func (u *FakeUpstream) ByMarker(marker string) []UpstreamRequest {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	var out []upstreamRequest
+	var out []UpstreamRequest
 	for _, r := range u.reqs {
 		if r.Marker == marker {
 			out = append(out, r)
@@ -100,9 +107,9 @@ func (u *fakeUpstream) byMarker(marker string) []upstreamRequest {
 	return out
 }
 
-func (u *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (u *FakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 16<<20))
-	req := parseAnthropicRequest(body)
+	req := ParseAnthropicRequest(body, u.rule)
 
 	u.mu.Lock()
 	key := req.Model + ":" + req.Marker
@@ -130,15 +137,13 @@ func (u *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/chat/completions") { // an openai-completions model (the Welcome preset for nous)
-		writeOpenAISSE(w, req.Model, reply)
+		WriteOpenAISSE(w, req.Model, reply)
 		return
 	}
-	writeAnthropicSSE(w, req.Model, reply)
+	WriteAnthropicSSE(w, req.Model, reply)
 }
 
-// writeOpenAISSE answers a streamed chat completion with the scripted text and calls (the shape the openai-completions
-// adapter reads: delta chunks, a finish chunk with usage, [DONE]).
-func writeOpenAISSE(w http.ResponseWriter, model string, reply upstreamReply) {
+func WriteOpenAISSE(w http.ResponseWriter, model string, reply UpstreamReply) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	fl, _ := w.(http.Flusher)
@@ -175,8 +180,8 @@ func writeOpenAISSE(w http.ResponseWriter, model string, reply upstreamReply) {
 	}
 }
 
-func parseAnthropicRequest(body []byte) upstreamRequest {
-	req := upstreamRequest{At: time.Now(), RawBody: string(body)}
+func ParseAnthropicRequest(body []byte, rule MarkerRule) UpstreamRequest {
+	req := UpstreamRequest{At: time.Now(), RawBody: string(body)}
 	var raw struct {
 		Model    string            `json:"model"`
 		Messages []json.RawMessage `json:"messages"`
@@ -235,13 +240,25 @@ func parseAnthropicRequest(body []byte) upstreamRequest {
 		}
 	}
 	req.AllText = strings.Join(all, "\n")
-	if m := e9MarkerRE.FindStringSubmatch(req.AllText); len(m) == 2 {
-		req.Marker = m[1]
+	switch {
+	case rule.RE == nil:
+	case rule.LatestTurn:
+		// The marker of THIS turn is in the latest user prompt; in a continued session AllText also holds every
+		// earlier prompt, and its first marker belongs to an older turn (e2e008 S04-S06 answered the wrong script).
+		if m := rule.RE.FindAllStringSubmatch(req.LastUserText, -1); len(m) > 0 {
+			req.Marker = m[len(m)-1][1]
+		} else if m := rule.RE.FindAllStringSubmatch(req.AllText, -1); len(m) > 0 {
+			req.Marker = m[len(m)-1][1]
+		}
+	default:
+		if m := rule.RE.FindStringSubmatch(req.AllText); len(m) == 2 {
+			req.Marker = m[1]
+		}
 	}
 	return req
 }
 
-func writeAnthropicSSE(w http.ResponseWriter, model string, reply upstreamReply) {
+func WriteAnthropicSSE(w http.ResponseWriter, model string, reply UpstreamReply) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	fl, _ := w.(http.Flusher)
@@ -282,8 +299,7 @@ func writeAnthropicSSE(w http.ResponseWriter, model string, reply upstreamReply)
 	emit("message_stop", map[string]any{"type": "message_stop"})
 }
 
-// extractSnapshotRef finds the `[eN]` ref on the first snapshot line containing all substrings in mustContain.
-func extractSnapshotRef(text string, mustContain ...string) string {
+func ExtractSnapshotRef(text string, mustContain ...string) string {
 	re := regexp.MustCompile(`^\[([a-z0-9]+)\]\s+`)
 	for _, line := range strings.Split(text, "\n") {
 		trim := strings.TrimSpace(line)
@@ -305,8 +321,7 @@ func extractSnapshotRef(text string, mustContain ...string) string {
 	return ""
 }
 
-// extractPaneID finds `pane p-...` from a pane_open tool result.
-func extractPaneID(text string) string {
+func ExtractPaneID(text string) string {
 	re := regexp.MustCompile(`\b(p-[A-Za-z0-9_-]+)\b`)
 	m := re.FindStringSubmatch(text)
 	if len(m) == 2 {

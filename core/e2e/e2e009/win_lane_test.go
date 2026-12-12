@@ -19,31 +19,6 @@ import (
 	"time"
 )
 
-func winLaneOn() bool { return os.Getenv("TRELLIS_E2E_MINION_OS") == "windows" }
-
-func winLaneToken(t *testing.T) string {
-	t.Helper()
-	b, err := os.ReadFile(os.Getenv("TRELLIS_E2E_COORD_TOKEN_FILE"))
-	if err != nil {
-		t.Fatalf("coord token: %v", err)
-	}
-	return strings.TrimSpace(string(b))
-}
-
-func winLaneGet(url, tok string) (int, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("Authorization", "Bearer "+tok)
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	return resp.StatusCode, nil
-}
-
 // TestWinLane_Coordinator runs on the Linux side: serves /healthz and waits for the minion's /done.
 func TestWinLane_Coordinator(t *testing.T) {
 	if os.Getenv("TRELLIS_E2E_COORDINATOR") != "1" {

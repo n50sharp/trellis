@@ -52,8 +52,6 @@ func requirePrivileged(t *testing.T) {
 	t.Fatalf("privileged e2e007 suite requires Administrator or LocalSystem membership")
 }
 
-func exeSuffix() string { return ".exe" }
-
 func endpointFlag() string { return "--pipe" }
 
 func adminEndpointFlag() string { return "--admin-pipe" }
@@ -387,21 +385,9 @@ func firstNonLoopbackIPv4(t *testing.T) string {
 	return "127.0.0.1"
 }
 
-// LXD is Linux-only; Windows does not run LXD containers locally.
-type lxdBox struct{}
-
-func lxdEnabled() bool                                      { return false }
-func defaultLXDImages() []string                            { return nil }
-func launchLXDBox(t *testing.T, _, _ string) *lxdBox        { t.Helper(); return nil }
-func (*lxdBox) delete()                                     {}
-func (*lxdBox) restart(t *testing.T)                        { t.Helper() }
-func (*lxdBox) addProxyDevice(t *testing.T, _, _, _ string) { t.Helper() }
-func (*lxdBox) removeDevice(string)                         {}
-func (*lxdBox) pullFile(t *testing.T, _, _ string)          { t.Helper() }
-func (*lxdBox) pushFile(t *testing.T, _, _ string)          { t.Helper() }
-func (*lxdBox) exec(...string) (string, error)              { return "", fmt.Errorf("lxd unsupported on windows") }
-func (*lxdBox) mustExec(t *testing.T, _ ...string) string   { t.Helper(); return "" }
-func extractTar(_, _ string) error                          { return fmt.Errorf("tar unsupported") }
+func launchLXDBox(t *testing.T, _, _ string) *lxdBox { t.Helper(); return nil }
+func restartBox(t *testing.T, _ *lxdBox)             { t.Helper() }
+func extractTar(_, _ string) error                   { return fmt.Errorf("tar unsupported") }
 
 // osProcPaused reports whether every thread of pid is suspended: proc.signal pause has no separate launch state
 // (the launch stays "running"), so the OS process state is the observable effect.

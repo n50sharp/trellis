@@ -46,8 +46,6 @@ func requirePrivileged(t *testing.T) {
 	t.Fatalf("privileged e2e006 suite requires Administrator or LocalSystem membership")
 }
 
-func exeSuffix() string { return ".exe" }
-
 func endpointFlag() string { return "--pipe" }
 
 func adminEndpointFlag() string { return "--admin-pipe" }

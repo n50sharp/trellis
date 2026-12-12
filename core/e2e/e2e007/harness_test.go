@@ -24,9 +24,7 @@ package e2e007_test
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
@@ -34,12 +32,9 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io/fs"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -47,14 +42,11 @@ import (
 	"testing"
 	"time"
 
-	"tailscale.com/tsnet"
-
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/registry"
-	"trellis.dev/core/internal/tailnet"
 )
 
 const (
@@ -238,63 +230,6 @@ func resolveE7Env(t *testing.T) e7Env {
 	}
 }
 
-func resolveLXDImages() []string {
-	if raw := strings.TrimSpace(os.Getenv("TRELLIS_E2E_IMAGES")); raw != "" {
-		var out []string
-		for _, p := range strings.Split(raw, ",") {
-			if s := strings.TrimSpace(p); s != "" {
-				out = append(out, s)
-			}
-		}
-		if len(out) > 0 {
-			return out
-		}
-	}
-	return defaultLXDImages()
-}
-
-func requireNonEmptyFile(t *testing.T, name, path string) {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("%s (%s): %v", name, path, err)
-	}
-	if len(strings.TrimSpace(string(b))) == 0 {
-		t.Fatalf("%s (%s) is empty", name, path)
-	}
-}
-
-func findRepoRoot(t *testing.T) string {
-	t.Helper()
-	if r := strings.TrimSpace(os.Getenv("TRELLIS_E2E_REPO_ROOT")); r != "" {
-		return r
-	}
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("Getwd: %v", err)
-	}
-	for i := 0; i < 8; i++ {
-		if _, err := os.Stat(filepath.Join(dir, "policy", "default.cedar")); err == nil {
-			if _, err := os.Stat(filepath.Join(dir, "schema", "v1", "core-api.json")); err == nil {
-				return dir
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	t.Fatalf("could not find repo root from cwd")
-	return ""
-}
-
-func randHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
 func testHostname(tag string) string {
 	return e7HostPrefix + tag + "-" + randHex(3)
 }
@@ -302,130 +237,8 @@ func testHostname(tag string) string {
 // ---------------------------------------------------------------------------------------------------------
 // Release /get staging helpers
 
-// stageGetDir copies the release output directory and packaging/get installers into dstDir
-// so the overlord's :4443/get/ serves install.sh, install.ps1, SHA256SUMS, .deb packages,
-// windows-amd64 binaries, and policy/.
-func stageGetDir(releaseDir, repoRoot, dstDir string) error {
-	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		return err
-	}
-	if releaseDir != "" {
-		if err := copyTree(releaseDir, dstDir); err != nil {
-			return fmt.Errorf("copy release dir %s: %w", releaseDir, err)
-		}
-		getSub := filepath.Join(releaseDir, "get")
-		if info, err := os.Stat(getSub); err == nil && info.IsDir() {
-			if err := copyTree(getSub, dstDir); err != nil {
-				return fmt.Errorf("copy release get/ %s: %w", getSub, err)
-			}
-		}
-	}
-	if repoRoot != "" {
-		pkgGet := filepath.Join(repoRoot, "packaging", "get")
-		for _, name := range []string{"install.sh", "install.ps1"} {
-			dst := filepath.Join(dstDir, name)
-			if _, err := os.Stat(dst); errors.Is(err, os.ErrNotExist) {
-				if b, err := os.ReadFile(filepath.Join(pkgGet, name)); err == nil {
-					if err := os.WriteFile(dst, b, 0o644); err != nil {
-						return err
-					}
-				}
-			}
-		}
-	}
-	return nil
-}
-
-func copyTree(src, dst string) error {
-	return filepath.WalkDir(src, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
-			return nil
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		mode := info.Mode().Perm()
-		if mode == 0 {
-			mode = 0o644
-		}
-		return os.WriteFile(target, b, mode)
-	})
-}
-
 // ---------------------------------------------------------------------------------------------------------
 // Install line and join argument parsing (never logs authkey or invite)
-
-type parsedJoinArg struct {
-	V               int    `json:"v"`
-	GetURL          string `json:"get_url"`
-	OverlordHost    string `json:"overlord_host"`
-	OverlordNodeKey string `json:"overlord_node_key"`
-	RealmID         string `json:"realm_id"`
-	RealmPub        string `json:"realm_pub"`
-	Epoch           int64  `json:"epoch"`
-	SumsSHA256      string `json:"sums_sha256"`
-	Invite          string `json:"invite"`
-	AuthKey         string `json:"authkey"`
-	OS              string `json:"os"`
-}
-
-var joinArgTokenRE = regexp.MustCompile(`t7\.[A-Za-z0-9_-]+`)
-
-func extractJoinArg(line string) (string, parsedJoinArg, error) {
-	m := joinArgTokenRE.FindString(line)
-	if m == "" {
-		return "", parsedJoinArg{}, fmt.Errorf("no t7.<base64url> join argument found in invite line")
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(m, "t7."))
-	if err != nil {
-		return "", parsedJoinArg{}, fmt.Errorf("decode join arg: %w", err)
-	}
-	var j parsedJoinArg
-	if err := json.Unmarshal(raw, &j); err != nil {
-		return "", parsedJoinArg{}, fmt.Errorf("unmarshal join arg: %w", err)
-	}
-	return m, j, nil
-}
-
-func redactInstallLine(line string) string {
-	return joinArgTokenRE.ReplaceAllString(line, "t7.<REDACTED>")
-}
-
-func parseGetURLHostPort(getURL string) (host, port string, err error) {
-	u, err := url.Parse(strings.TrimSpace(getURL))
-	if err != nil {
-		return "", "", err
-	}
-	host = u.Hostname()
-	port = u.Port()
-	if port == "" {
-		if u.Scheme == "https" {
-			port = "443"
-		} else {
-			port = fleetd.PortFrontDoor
-		}
-	}
-	if host == "" {
-		return "", "", fmt.Errorf("empty host in get_url %q", getURL)
-	}
-	return host, port, nil
-}
 
 // ---------------------------------------------------------------------------------------------------------
 // Managed trellisd fleet node
@@ -1078,77 +891,8 @@ func subscribeStream(ep string, kinds []string) (<-chan fleetd.Delivery, func(),
 // ---------------------------------------------------------------------------------------------------------
 // Tailnet node helpers & cleanup (logout ephemeral nodes so they vanish)
 
-func logoutTailnetState(t *testing.T, stateDir, hostname string) {
-	if t != nil {
-		t.Helper()
-	}
-	tsDir := filepath.Join(stateDir, "tailnet")
-	if _, err := os.Stat(filepath.Join(tsDir, "tailscaled.state")); err != nil {
-		return
-	}
-	srv := &tsnet.Server{
-		Dir:      tsDir,
-		Hostname: hostname,
-		Logf:     func(string, ...any) {},
-		UserLogf: func(string, ...any) {},
-	}
-	defer func() { _ = srv.Close() }()
-	if err := srv.Start(); err != nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-	lc, err := srv.LocalClient()
-	if err != nil {
-		return
-	}
-	st, err := lc.StatusWithoutPeers(ctx)
-	if err != nil || st.BackendState != "Running" {
-		return
-	}
-	_ = lc.Logout(ctx)
-}
-
-func startRawTSNet(t *testing.T, stateDir, hostname, authKeyFile string) *tailnet.TSNetNode {
-	t.Helper()
-	n, err := tailnet.NewTSNet(tailnet.Config{
-		StateDir:  stateDir,
-		Hostname:  hostname,
-		AuthKey:   authKeyFile,
-		Ephemeral: true,
-	})
-	if err != nil {
-		t.Fatalf("tailnet.NewTSNet(%s): %v", hostname, err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-	if err := n.Start(ctx); err != nil {
-		_ = n.Close()
-		t.Fatalf("TSNetNode.Start(%s): %v", hostname, err)
-	}
-	t.Cleanup(func() {
-		_ = n.Close()
-		logoutTailnetState(t, stateDir, hostname)
-	})
-	return n
-}
-
 // ---------------------------------------------------------------------------------------------------------
 // Fleet setup & wait helpers
-
-func waitUntil(t *testing.T, timeout time.Duration, desc string, pred func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
-		if pred() {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for: %s", timeout, desc)
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-}
 
 func waitMinionLinkUp(t *testing.T, mn *fleetNode, timeout time.Duration) fleetd.Status {
 	t.Helper()
@@ -1401,22 +1145,6 @@ func pairMinionJoined(t *testing.T, env e7Env, ovMod, mnMod func(*nodeSpec)) (ov
 	return ov, mn, ovSt.RealmID, ovSt.NodeKey
 }
 
-func payloadOf(ev api.EventRecord) map[string]any {
-	m := map[string]any{}
-	_ = json.Unmarshal(ev.Payload, &m)
-	return m
-}
-
-func ofKind(evs []api.EventRecord, kind string) []api.EventRecord {
-	var out []api.EventRecord
-	for _, ev := range evs {
-		if ev.Kind == kind {
-			out = append(out, ev)
-		}
-	}
-	return out
-}
-
 func mustWriteFile(t *testing.T, path string, data []byte) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -1425,15 +1153,6 @@ func mustWriteFile(t *testing.T, path string, data []byte) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatalf("write %s: %v", path, err)
 	}
-}
-
-func mustGenKey(t *testing.T) ed25519.PrivateKey {
-	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return priv
 }
 
 func containsAllStrings(s string, subs ...string) bool {

@@ -80,7 +80,7 @@ func TestS01_InstallLineLinux(t *testing.T) {
 			box := launchLXDBox(t, image, ctrName)
 
 			// Minimal container images (e.g. Debian) may omit curl; ensure curl is available for the pasted line.
-			box.mustExec(t, "sh", "-c", "command -v curl >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq curl ca-certificates)")
+			box.MustExec(t, "sh", "-c", "command -v curl >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq curl ca-certificates)")
 
 			line := ov.nodeInvite(t, "linux")
 			_, jarg, err := extractJoinArg(line)
@@ -94,13 +94,13 @@ func TestS01_InstallLineLinux(t *testing.T) {
 
 			// Reach overlord :4443 from inside the pre-tailnet container via an LXD proxy device on the host.
 			proxyDev := "trellis-get"
-			box.addProxyDevice(t, proxyDev, "127.0.0.1:"+getPort, net.JoinHostPort(ovSt.Addr, getPort))
+			box.AddProxyDevice(t, proxyDev, "127.0.0.1:"+getPort, net.JoinHostPort(ovSt.Addr, getPort))
 			shortHost := strings.Split(getHost, ".")[0]
 			hostsLine := fmt.Sprintf("127.0.0.1 %s %s # trellis-e7-tmp", getHost, shortHost)
-			box.mustExec(t, "sh", "-c", fmt.Sprintf("cp /etc/hosts /etc/hosts.e7bak && printf '%%s\\n' %q >> /etc/hosts", hostsLine))
+			box.MustExec(t, "sh", "-c", fmt.Sprintf("cp /etc/hosts /etc/hosts.e7bak && printf '%%s\\n' %q >> /etc/hosts", hostsLine))
 			cleanupProxy := func() {
-				_, _ = box.exec("sh", "-c", "if [ -f /etc/hosts.e7bak ]; then mv /etc/hosts.e7bak /etc/hosts; fi")
-				box.removeDevice(proxyDev)
+				_, _ = box.Exec("sh", "-c", "if [ -f /etc/hosts.e7bak ]; then mv /etc/hosts.e7bak /etc/hosts; fi")
+				box.RemoveDevice(proxyDev)
 			}
 			t.Cleanup(cleanupProxy)
 
@@ -109,11 +109,11 @@ func TestS01_InstallLineLinux(t *testing.T) {
 
 			// Run the pasted line as root (drop `sudo ` when sudo is absent in a minimal container).
 			pasteCmd := line
-			if _, serr := box.exec("command", "-v", "sudo"); serr != nil {
+			if _, serr := box.Exec("command", "-v", "sudo"); serr != nil {
 				pasteCmd = strings.ReplaceAll(pasteCmd, "&& sudo sh ", "&& sh ")
 			}
 			start := time.Now()
-			out, err := box.exec("sh", "-c", pasteCmd)
+			out, err := box.Exec("sh", "-c", pasteCmd)
 			elapsed := time.Since(start)
 			if err != nil {
 				t.Fatalf("pasted Linux install line failed (%v, %s):\n%s", err, elapsed, redactInstallLine(out))
@@ -126,14 +126,14 @@ func TestS01_InstallLineLinux(t *testing.T) {
 			cleanupProxy()
 
 			// Auth key and invite files must be deleted after login/join.
-			if _, err := box.exec("test", "!", "-e", "/var/lib/trellis/core/fleetd/authkey"); err != nil {
+			if _, err := box.Exec("test", "!", "-e", "/var/lib/trellis/core/fleetd/authkey"); err != nil {
 				t.Fatalf("authkey file still present on minion %s after join", image)
 			}
-			if _, err := box.exec("test", "!", "-e", "/var/lib/trellis/core/fleetd/invite"); err != nil {
+			if _, err := box.Exec("test", "!", "-e", "/var/lib/trellis/core/fleetd/invite"); err != nil {
 				t.Fatalf("invite file still present on minion %s after join", image)
 			}
 
-			rsOut := box.mustExec(t, "/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", "/var/lib/trellis/core")
+			rsOut := box.MustExec(t, "/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", "/var/lib/trellis/core")
 			var mnRS struct {
 				State  string `json:"state"`
 				NodeID string `json:"node_id"`
@@ -143,7 +143,7 @@ func TestS01_InstallLineLinux(t *testing.T) {
 				t.Fatalf("unexpected container realm status %q: %v", rsOut, err)
 			}
 			// realm status carries no node id; the minion's id is the file the core wrote at join.
-			mnRS.NodeID = strings.TrimSpace(box.mustExec(t, "cat", "/var/lib/trellis/core/fleetd/node_id"))
+			mnRS.NodeID = strings.TrimSpace(box.MustExec(t, "cat", "/var/lib/trellis/core/fleetd/node_id"))
 			if mnRS.NodeID == "" {
 				t.Fatalf("minion %s has no fleetd/node_id after join", image)
 			}
@@ -171,9 +171,9 @@ func TestS01_InstallLineLinux(t *testing.T) {
 			waitForHelloFrom(t, helloCh, mnRS.NodeID, 20*time.Second)
 
 			// Reboot container and verify systemd brings trellisd back connected with no manual action.
-			box.restart(t)
+			restartBox(t, box)
 			waitUntil(t, 60*time.Second, image+" reconnect after reboot", func() bool {
-				out, err := box.exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", "/var/lib/trellis/core")
+				out, err := box.Exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", "/var/lib/trellis/core")
 				return err == nil && strings.Contains(out, `"connected"`)
 			})
 
@@ -182,23 +182,23 @@ func TestS01_InstallLineLinux(t *testing.T) {
 
 			// The reboot cleared /tmp, so the installer the owner pasted is gone: put the same script back from the
 			// release (the real uninstall is the same script re-downloaded from the overlord's /get/).
-			box.pushFile(t, filepath.Join(env.releaseDir, "get", "install.sh"), "/tmp/trellis-install.sh")
+			box.PushFile(t, filepath.Join(env.releaseDir, "get", "install.sh"), "/tmp/trellis-install.sh")
 
 			// --uninstall keeps state, removes service and binaries.
-			box.mustExec(t, "sh", "/tmp/trellis-install.sh", "--uninstall")
-			if _, err := box.exec("test", "!", "-e", "/opt/trellis/bin/trellisd"); err != nil {
+			box.MustExec(t, "sh", "/tmp/trellis-install.sh", "--uninstall")
+			if _, err := box.Exec("test", "!", "-e", "/opt/trellis/bin/trellisd"); err != nil {
 				t.Fatalf("--uninstall did not remove /opt/trellis/bin/trellisd")
 			}
-			if _, err := box.exec("test", "-d", "/var/lib/trellis/core"); err != nil {
+			if _, err := box.Exec("test", "-d", "/var/lib/trellis/core"); err != nil {
 				t.Fatalf("--uninstall did not preserve /var/lib/trellis/core")
 			}
 
 			// --uninstall --purge removes state and /etc/trellis too.
-			box.mustExec(t, "sh", "/tmp/trellis-install.sh", "--uninstall", "--purge")
-			if _, err := box.exec("test", "!", "-e", "/var/lib/trellis/core"); err != nil {
+			box.MustExec(t, "sh", "/tmp/trellis-install.sh", "--uninstall", "--purge")
+			if _, err := box.Exec("test", "!", "-e", "/var/lib/trellis/core"); err != nil {
 				t.Fatalf("--uninstall --purge did not remove /var/lib/trellis/core")
 			}
-			if _, err := box.exec("test", "!", "-e", "/etc/trellis"); err != nil {
+			if _, err := box.Exec("test", "!", "-e", "/etc/trellis"); err != nil {
 				t.Fatalf("--uninstall --purge did not remove /etc/trellis")
 			}
 		})
@@ -207,10 +207,10 @@ func TestS01_InstallLineLinux(t *testing.T) {
 
 func logoutContainerTSNet(t *testing.T, box *lxdBox, tmpParent, stateDir, host string) {
 	t.Helper()
-	_, _ = box.exec("systemctl", "stop", "trellis-boot.service")
+	_, _ = box.Exec("systemctl", "stop", "trellis-boot.service")
 	tarLocal := filepath.Join(tmpParent, "ctr-ts-"+randHex(2)+".tar")
-	if _, err := box.exec("tar", "-C", stateDir, "-cf", "/tmp/e7-ts.tar", "tailnet"); err == nil {
-		box.pullFile(t, "/tmp/e7-ts.tar", tarLocal)
+	if _, err := box.Exec("tar", "-C", stateDir, "-cf", "/tmp/e7-ts.tar", "tailnet"); err == nil {
+		box.PullFile(t, "/tmp/e7-ts.tar", tarLocal)
 		tmpState := filepath.Join(tmpParent, "ctr-logout-"+randHex(2))
 		_ = os.MkdirAll(tmpState, 0o700)
 		if extractTar(tarLocal, tmpState) == nil {

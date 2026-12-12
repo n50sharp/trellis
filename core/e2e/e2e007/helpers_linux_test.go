@@ -33,8 +33,6 @@ func requirePrivileged(t *testing.T) {
 	}
 }
 
-func exeSuffix() string { return "" }
-
 func endpointFlag() string { return "--socket" }
 
 func adminEndpointFlag() string { return "--admin-socket" }
@@ -42,20 +40,6 @@ func adminEndpointFlag() string { return "--admin-socket" }
 func hostsFilePath() string { return "/etc/hosts" }
 
 func flushDNS() {}
-
-func makeTempRoot(t *testing.T, prefix string) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", prefix)
-	if err != nil {
-		t.Fatalf("MkdirTemp(%s): %v", prefix, err)
-	}
-	if err := os.Chmod(dir, 0o755); err != nil {
-		_ = os.RemoveAll(dir)
-		t.Fatalf("Chmod 0755 %s: %v", dir, err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
-}
 
 func endpointFor(t *testing.T, _, name string) string {
 	t.Helper()
@@ -311,33 +295,13 @@ func firstNonLoopbackIPv4(t *testing.T) string {
 // ---------------------------------------------------------------------------------------------------------
 // LXD container helpers (Scenario 1 & Linux minion tests)
 
-type lxdBox struct {
-	name string
-}
-
-func lxdEnabled() bool {
-	if v := strings.TrimSpace(os.Getenv("TRELLIS_E2E_LXD")); v == "0" {
-		return false
-	}
-	_, err := exec.LookPath("lxc")
-	return err == nil
-}
-
-func defaultLXDImages() []string {
-	ubuntu := "ubuntu:24.04"
-	if exec.Command("lxc", "image", "info", "ubuntu:26.04").Run() == nil {
-		ubuntu = "ubuntu:26.04"
-	}
-	return []string{ubuntu, "images:debian/13"}
-}
-
 func launchLXDBox(t *testing.T, image, name string) *lxdBox {
 	t.Helper()
 	if out, err := exec.Command("lxc", "launch", "-q", image, name).CombinedOutput(); err != nil {
 		t.Fatalf("lxc launch %s %s: %v\n%s", image, name, err, string(out))
 	}
-	b := &lxdBox{name: name}
-	t.Cleanup(func() { b.delete() })
+	b := &lxdBox{Name: name}
+	t.Cleanup(func() { b.Delete() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -353,75 +317,26 @@ func launchLXDBox(t *testing.T, image, name string) *lxdBox {
 	return b
 }
 
-func (b *lxdBox) delete() {
-	if b == nil || b.name == "" {
-		return
-	}
-	_ = exec.Command("lxc", "delete", "-f", b.name).Run()
-}
-
-func (b *lxdBox) restart(t *testing.T) {
+func restartBox(t *testing.T, b *lxdBox) {
 	t.Helper()
-	if out, err := exec.Command("lxc", "restart", b.name).CombinedOutput(); err != nil {
-		t.Fatalf("lxc restart %s: %v\n%s", b.name, err, string(out))
+	if out, err := exec.Command("lxc", "restart", b.Name).CombinedOutput(); err != nil {
+		t.Fatalf("lxc restart %s: %v\n%s", b.Name, err, string(out))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	for {
-		if err := exec.CommandContext(ctx, "lxc", "exec", b.name, "--", "systemctl", "is-system-running", "--wait").Run(); err == nil {
+		if err := exec.CommandContext(ctx, "lxc", "exec", b.Name, "--", "systemctl", "is-system-running", "--wait").Run(); err == nil {
 			return
 		}
 		// degraded or running both accept exec once systemd finishes boot.
-		if out, _ := exec.CommandContext(ctx, "lxc", "exec", b.name, "--", "systemctl", "is-active", "trellis-boot.service").CombinedOutput(); strings.TrimSpace(string(out)) == "active" {
+		if out, _ := exec.CommandContext(ctx, "lxc", "exec", b.Name, "--", "systemctl", "is-active", "trellis-boot.service").CombinedOutput(); strings.TrimSpace(string(out)) == "active" {
 			return
 		}
 		if ctx.Err() != nil {
-			t.Fatalf("timed out waiting for rebooted LXD container %s", b.name)
+			t.Fatalf("timed out waiting for rebooted LXD container %s", b.Name)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-}
-
-func (b *lxdBox) addProxyDevice(t *testing.T, devName, listenAddr, connectAddr string) {
-	t.Helper()
-	args := []string{
-		"config", "device", "add", b.name, devName, "proxy",
-		"bind=instance",
-		"listen=tcp:" + listenAddr,
-		"connect=tcp:" + connectAddr,
-	}
-	if out, err := exec.Command("lxc", args...).CombinedOutput(); err != nil {
-		t.Fatalf("lxc %v: %v\n%s", args, err, string(out))
-	}
-}
-
-func (b *lxdBox) removeDevice(devName string) {
-	if b == nil || b.name == "" {
-		return
-	}
-	_ = exec.Command("lxc", "config", "device", "remove", b.name, devName).Run()
-}
-
-func (b *lxdBox) pullFile(t *testing.T, src, dst string) {
-	t.Helper()
-	if out, err := exec.Command("lxc", "file", "pull", "-q", b.name+src, dst).CombinedOutput(); err != nil {
-		t.Fatalf("lxc file pull %s:%s -> %s: %v\n%s", b.name, src, dst, err, string(out))
-	}
-}
-
-func (b *lxdBox) exec(args ...string) (string, error) {
-	cmdArgs := append([]string{"exec", b.name, "--"}, args...)
-	out, err := exec.Command("lxc", cmdArgs...).CombinedOutput()
-	return string(out), err
-}
-
-func (b *lxdBox) mustExec(t *testing.T, args ...string) string {
-	t.Helper()
-	out, err := b.exec(args...)
-	if err != nil {
-		t.Fatalf("lxc exec %s %v: %v\n%s", b.name, args, err, out)
-	}
-	return out
 }
 
 func extractTar(tarPath, dstDir string) error {
@@ -438,12 +353,4 @@ func osProcPaused(pid int) bool {
 	s := string(b)
 	i := strings.LastIndexByte(s, ')')
 	return i >= 0 && i+2 < len(s) && s[i+2] == 'T'
-}
-
-// pushFile copies a host file into the container (dst is the absolute path inside it).
-func (b *lxdBox) pushFile(t *testing.T, src, dst string) {
-	t.Helper()
-	if out, err := exec.Command("lxc", "file", "push", "-q", src, b.name+dst).CombinedOutput(); err != nil {
-		t.Fatalf("lxc file push %s -> %s%s: %v\n%s", src, b.name, dst, err, out)
-	}
 }

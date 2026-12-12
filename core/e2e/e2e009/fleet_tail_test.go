@@ -222,7 +222,7 @@ func (r *e9Rig) minionsApplied(t *testing.T, hash string) bool {
 
 func (r *e9Rig) ovRealm(t *testing.T) (fleetd.RealmStatus, bool) {
 	var st fleetd.RealmStatus
-	out, err := r.ov.exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", e9StateDir)
+	out, err := r.ov.Exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", e9StateDir)
 	if err != nil || json.Unmarshal([]byte(out), &st) != nil {
 		return st, false
 	}
@@ -232,17 +232,17 @@ func (r *e9Rig) ovRealm(t *testing.T) (fleetd.RealmStatus, bool) {
 // startOverlord starts core and aux again and waits for the realm to be active.
 func (r *e9Rig) startOverlord(t *testing.T) fleetd.RealmStatus {
 	t.Helper()
-	r.ov.mustExec(t, "systemctl", "start", "trellis-boot.service")
-	r.ov.mustExec(t, "systemctl", "start", "trellis-aux.service")
+	r.ov.MustExec(t, "systemctl", "start", "trellis-boot.service")
+	r.ov.MustExec(t, "systemctl", "start", "trellis-aux.service")
 	var st fleetd.RealmStatus
 	if !waitSoft(90*time.Second, func() bool {
 		var ok bool
 		st, ok = r.ovRealm(t)
 		return ok
 	}) {
-		out, _ := r.ov.exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", e9StateDir)
+		out, _ := r.ov.Exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", e9StateDir)
 		t.Logf("realm status after start: %+v; raw: %s", st, strings.TrimSpace(out))
-		jl, _ := r.ov.exec("journalctl", "-u", "trellis-boot.service", "-n", "40", "--no-pager", "-o", "cat")
+		jl, _ := r.ov.Exec("journalctl", "-u", "trellis-boot.service", "-n", "40", "--no-pager", "-o", "cat")
 		t.Logf("trellis-boot journal:\n%s", jl)
 		t.Fatalf("overlord realm did not become active after start")
 	}
@@ -251,8 +251,8 @@ func (r *e9Rig) startOverlord(t *testing.T) fleetd.RealmStatus {
 
 func (r *e9Rig) stopOverlord(t *testing.T) {
 	t.Helper()
-	r.ov.mustExec(t, "systemctl", "stop", "trellis-aux.service")
-	r.ov.mustExec(t, "systemctl", "stop", "trellis-boot.service")
+	r.ov.MustExec(t, "systemctl", "stop", "trellis-aux.service")
+	r.ov.MustExec(t, "systemctl", "stop", "trellis-boot.service")
 }
 
 type traceSpan struct {
@@ -589,7 +589,7 @@ func f4BackupRestore(t *testing.T, fr *run, _ *tailScript, st *tailState) {
 	rig := fr.rig
 	ov := rig.ov
 	const keyFile = "/root/e2e-owner-backup.key"
-	ov.mustExec(t, "/opt/trellis/bin/trellisd", "backup", "init-key", "--out", keyFile, "--state-dir", e9StateDir)
+	ov.MustExec(t, "/opt/trellis/bin/trellisd", "backup", "init-key", "--out", keyFile, "--state-dir", e9StateDir)
 	var run struct {
 		OK        bool   `json:"ok"`
 		Dir       string `json:"dir"`
@@ -607,10 +607,10 @@ func f4BackupRestore(t *testing.T, fr *run, _ *tailScript, st *tailState) {
 
 	rig.stopOverlord(t)
 	restore := []string{"/opt/trellis/bin/trellisd", "restore", run.Dir, "--owner-key", keyFile, "--state-dir", e9StateDir, "--aux-state", "/var/lib/trellis/aux-state"}
-	if out, err := ov.exec(restore...); err == nil {
+	if out, err := ov.Exec(restore...); err == nil {
 		t.Fatalf("restore without --bump-epoch succeeded: %s", out)
 	}
-	out := ov.mustExec(t, append(restore, "--bump-epoch")...)
+	out := ov.MustExec(t, append(restore, "--bump-epoch")...)
 	t.Logf("restore: %s", strings.TrimSpace(out))
 
 	after := rig.startOverlord(t)
@@ -630,7 +630,7 @@ func f4BackupRestore(t *testing.T, fr *run, _ *tailScript, st *tailState) {
 			var fst fleetd.Status
 			return json.Unmarshal(res, &fst) == nil && fst.Epoch == after.Epoch && fst.Link == "up"
 		}) {
-			jl, _ := mn.box.exec("journalctl", "-u", "trellis-boot.service", "-n", "40", "--no-pager", "-o", "cat")
+			jl, _ := mn.box.Exec("journalctl", "-u", "trellis-boot.service", "-n", "40", "--no-pager", "-o", "cat")
 			t.Logf("%s last fleet.status: %s\ntrellis-boot journal:\n%s", mn.host, last, jl)
 			t.Fatalf("%s did not come online on epoch %d", mn.host, after.Epoch)
 		}
@@ -725,8 +725,8 @@ func f5SignedRollout(t *testing.T, fr *run, _ *tailScript, _ *tailState) {
 		t.Fatal(err)
 	}
 	dst := e9ReleasesDir + "/" + newAux
-	rig.ov.pushDir(t, relDir, dst)
-	rig.ov.mustExec(t, "chmod", "-R", "a+rX", e9ReleasesDir)
+	rig.ov.PushDir(t, relDir, dst)
+	rig.ov.MustExec(t, "chmod", "-R", "a+rX", e9ReleasesDir)
 
 	waitUntil(t, 30*time.Second, "the release is listed on the Machines page data", func() bool {
 		for _, rel := range rig.updatesView(t).Releases {
@@ -785,8 +785,8 @@ func f5SignedRollout(t *testing.T, fr *run, _ *tailScript, _ *tailState) {
 				t.Logf("fleet.status of %s: %.300s %v", m2.host, string(res), err)
 			}
 			for _, b := range []*lxdBox{mn.box, rig.ov} {
-				jl, _ := b.exec("sh", "-c", "journalctl -u trellis-boot.service -n 25 --no-pager -o cat; echo ---; tail -15 "+e9AuxLog)
-				t.Logf("%s journal and aux log:\n%s", b.name, jl)
+				jl, _ := b.Exec("sh", "-c", "journalctl -u trellis-boot.service -n 25 --no-pager -o cat; echo ---; tail -15 "+e9AuxLog)
+				t.Logf("%s journal and aux log:\n%s", b.Name, jl)
 			}
 			t.Fatalf("%s: no update_result done for %s", mn.host, newAux)
 		}
@@ -807,8 +807,8 @@ func f5SignedRollout(t *testing.T, fr *run, _ *tailScript, _ *tailState) {
 		t.Logf("GET updates: %d %s", code, b)
 		t.Logf("overlord fleet.status: %.800s", string(rig.ovCallAdmin(t, "fleet.status", nil)))
 		for _, bx := range []*lxdBox{rig.ov, rig.mns[0].box} {
-			st, _ := bx.exec("sh", "-c", "cat /var/lib/trellis/aux/state.json | head -c 900; ls /var/lib/trellis/aux")
-			t.Logf("%s aux slots: %s", bx.name, st)
+			st, _ := bx.Exec("sh", "-c", "cat /var/lib/trellis/aux/state.json | head -c 900; ls /var/lib/trellis/aux")
+			t.Logf("%s aux slots: %s", bx.Name, st)
 		}
 		t.Fatalf("GET updates still shows a machine behind %s", newAux)
 	}
@@ -877,7 +877,7 @@ func f5SignedRollout(t *testing.T, fr *run, _ *tailScript, _ *tailState) {
 func f6Coexist(t *testing.T, fr *run, _ *tailScript, _ *tailState) {
 	rig := fr.rig
 	// doctor exits non-zero when any check fails; the JSON on stdout is what matters, and a failing coexist check fails below.
-	out, _ := rig.ov.exec("/opt/trellis/bin/trellisd", "doctor", "--state-dir", e9StateDir, "--core-config", "/etc/trellis/core.toml")
+	out, _ := rig.ov.Exec("/opt/trellis/bin/trellisd", "doctor", "--state-dir", e9StateDir, "--core-config", "/etc/trellis/core.toml")
 	i := strings.Index(out, "{")
 	if i < 0 {
 		t.Fatalf("doctor printed no JSON: %.300s", out)
@@ -907,7 +907,7 @@ func f6Coexist(t *testing.T, fr *run, _ *tailScript, _ *tailState) {
 		t.Fatalf("doctor has no coexist check although /etc/trellis/coexist.json lists %d neighbours: %.300s", len(rig.coexist.Neighbours), out)
 	}
 	for _, n := range rig.coexist.Neighbours {
-		if _, err := rig.ov.exec("curl", "-fsS", "-o", "/dev/null", "--max-time", "3", n.Health); err != nil {
+		if _, err := rig.ov.Exec("curl", "-fsS", "-o", "/dev/null", "--max-time", "3", n.Health); err != nil {
 			t.Fatalf("neighbour %s is no longer green after the install and the fleet tail", n.Name)
 		}
 	}

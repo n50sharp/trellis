@@ -33,27 +33,11 @@ func requirePrivileged(t *testing.T) {
 	}
 }
 
-func exeSuffix() string { return "" }
-
 func endpointFlag() string { return "--socket" }
 
 func hostsFilePath() string { return "/etc/hosts" }
 
 func flushDNS() {}
-
-func makeTempRoot(t *testing.T, prefix string) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", prefix)
-	if err != nil {
-		t.Fatalf("MkdirTemp(%s): %v", prefix, err)
-	}
-	if err := os.Chmod(dir, 0o755); err != nil {
-		_ = os.RemoveAll(dir)
-		t.Fatalf("Chmod 0755 %s: %v", dir, err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
-}
 
 func endpointFor(t *testing.T, _, name string) string {
 	t.Helper()

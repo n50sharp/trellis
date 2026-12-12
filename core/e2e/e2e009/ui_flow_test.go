@@ -339,9 +339,9 @@ func (r *run) uiFlow(t *testing.T) {
 	}
 	u := &uiState{spec: loadUIFlow(t)}
 	ur := &run{rig: r.rig, script: r.script, taskOf: map[string]string{}}
-	r.rig.upstream.setScript(ur.uiScript(u.spec))
+	r.rig.upstream.SetScript(ur.uiScript(u.spec))
 	t.Cleanup(func() {
-		r.rig.upstream.setScript(r.script.reply)
+		r.rig.upstream.SetScript(r.script.reply)
 		if u.srv != nil {
 			_ = u.srv.Close()
 		}
@@ -437,7 +437,7 @@ func u1Welcome(t *testing.T, r *run, u *uiState) {
 			t.Fatalf("ledger event %s carries the key", ev.Kind)
 		}
 	}
-	toml := rig.ov.mustExec(t, "cat", "/etc/trellis/egress.toml")
+	toml := rig.ov.MustExec(t, "cat", "/etc/trellis/egress.toml")
 	if !strings.Contains(toml, "[profile."+w.Provider+"]") || strings.Contains(toml, w.Key) {
 		t.Fatalf("egress.toml lacks the profile or holds the key:\n%s", toml)
 	}
@@ -445,7 +445,7 @@ func u1Welcome(t *testing.T, r *run, u *uiState) {
 	// An agent holds the profile and the model catalog it was launched with (they come in its bus hello), so a planner
 	// that already ran in S1 to S6 takes the owner's new model when aux starts it again; on a first run no agent
 	// has started yet. The restart stands for that: aux comes back and answers.
-	rig.ov.mustExec(t, "systemctl", "restart", "trellis-aux.service")
+	rig.ov.MustExec(t, "systemctl", "restart", "trellis-aux.service")
 	waitUntil(t, 90*time.Second, "aux answers again after the restart", func() bool {
 		code, _ := rig.ownerJSON(t, "GET", "/mission/api/flow", nil)
 		return code == 200
@@ -468,9 +468,9 @@ func u2MissionSetup(t *testing.T, r *run, u *uiState) {
 	// The assist turn reached the scripted upstream through the provider the welcome saved, with the injected header.
 	if !u.proxy.seen("Bearer " + u.spec.Welcome.Key) {
 		shapes := u.proxy.shapes()
-		models, _ := r.rig.ov.exec("cat", "/etc/trellis/aux/models.toml")
-		egress, _ := r.rig.ov.exec("cat", "/etc/trellis/egress.toml")
-		agent, _ := r.rig.ov.exec("cat", "/etc/trellis/aux/agents/overlord.toml")
+		models, _ := r.rig.ov.Exec("cat", "/etc/trellis/aux/models.toml")
+		egress, _ := r.rig.ov.Exec("cat", "/etc/trellis/egress.toml")
+		agent, _ := r.rig.ov.Exec("cat", "/etc/trellis/aux/agents/overlord.toml")
 		t.Fatalf("the scripted upstream saw no Authorization: Bearer *** on the assist turn; header shapes seen %v\nmodels.toml:\n%s\negress.toml:\n%s\nagents/overlord.toml:\n%s", shapes, models, egress, agent)
 	}
 
@@ -491,9 +491,9 @@ func u2MissionSetup(t *testing.T, r *run, u *uiState) {
 		t.Fatalf("created mission %+v, want an id and state draft", created.Mission)
 	}
 	if !waitSoft(60*time.Second, func() bool { return r.mission(t).State == "planned" }) {
-		t.Logf("ui mission %+v; scripted model saw uplan x%d, uassist x%d", r.mission(t), len(rig.upstream.byMarker("uplan")), len(rig.upstream.byMarker("uassist")))
-		t.Logf("last scripted model requests: %q", rig.upstream.tail(6))
-		jl, _ := rig.ov.exec("sh", "-c", "journalctl -u trellis-boot.service -n 40 --no-pager -o cat | cut -c1-300; echo ---; ls /var/lib/trellis/aux-state | head -20")
+		t.Logf("ui mission %+v; scripted model saw uplan x%d, uassist x%d", r.mission(t), len(rig.upstream.ByMarker("uplan")), len(rig.upstream.ByMarker("uassist")))
+		t.Logf("last scripted model requests: %q", rig.upstream.Tail(6))
+		jl, _ := rig.ov.Exec("sh", "-c", "journalctl -u trellis-boot.service -n 40 --no-pager -o cat | cut -c1-300; echo ---; ls /var/lib/trellis/aux-state | head -20")
 		t.Logf("overlord journal:\n%s", jl)
 		for _, ev := range rig.boxLedgerAll(t, rig.ov) {
 			if ev.Kind == "policy_decision" || strings.HasPrefix(ev.Kind, "mission_") {
@@ -512,7 +512,7 @@ func u2MissionSetup(t *testing.T, r *run, u *uiState) {
 	if plan.Plan == nil || len(plan.Plan.Steps) != 2 {
 		t.Fatalf("ui plan %+v, want 2 steps", plan.Plan)
 	}
-	reqs := rig.upstream.byMarker("uplan")
+	reqs := rig.upstream.ByMarker("uplan")
 	if len(reqs) == 0 {
 		t.Fatal("the planner turn never reached the scripted model")
 	}

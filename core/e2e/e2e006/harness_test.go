@@ -22,8 +22,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,8 +36,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"tailscale.com/tsnet"
 
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/events"
@@ -185,48 +181,6 @@ func resolveE6Env(t *testing.T) e6Env {
 		pinFile:         strings.TrimSpace(os.Getenv("TRELLIS_E2E_PIN_FILE")),
 		coord:           cc,
 	}
-}
-
-func requireNonEmptyFile(t *testing.T, name, path string) {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("%s (%s): %v", name, path, err)
-	}
-	if len(strings.TrimSpace(string(b))) == 0 {
-		t.Fatalf("%s (%s) is empty", name, path)
-	}
-}
-
-func findRepoRoot(t *testing.T) string {
-	t.Helper()
-	if r := strings.TrimSpace(os.Getenv("TRELLIS_E2E_REPO_ROOT")); r != "" {
-		return r
-	}
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("Getwd: %v", err)
-	}
-	for i := 0; i < 8; i++ {
-		if _, err := os.Stat(filepath.Join(dir, "policy", "default.cedar")); err == nil {
-			if _, err := os.Stat(filepath.Join(dir, "schema", "v1", "core-api.json")); err == nil {
-				return dir
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	t.Fatalf("could not find repo root from cwd")
-	return ""
-}
-
-func randHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 func testHostname(tag string) string {
@@ -775,77 +729,8 @@ func subscribeStream(ep string, kinds []string) (<-chan fleetd.Delivery, func(),
 // ---------------------------------------------------------------------------------------------------------
 // Tailnet node helpers & cleanup (logout ephemeral nodes so they vanish)
 
-func logoutTailnetState(t *testing.T, stateDir, hostname string) {
-	if t != nil {
-		t.Helper()
-	}
-	tsDir := filepath.Join(stateDir, "tailnet")
-	if _, err := os.Stat(filepath.Join(tsDir, "tailscaled.state")); err != nil {
-		return
-	}
-	srv := &tsnet.Server{
-		Dir:      tsDir,
-		Hostname: hostname,
-		Logf:     func(string, ...any) {},
-		UserLogf: func(string, ...any) {},
-	}
-	defer func() { _ = srv.Close() }()
-	if err := srv.Start(); err != nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-	lc, err := srv.LocalClient()
-	if err != nil {
-		return
-	}
-	st, err := lc.StatusWithoutPeers(ctx)
-	if err != nil || st.BackendState != "Running" {
-		return
-	}
-	_ = lc.Logout(ctx)
-}
-
-func startRawTSNet(t *testing.T, stateDir, hostname, authKeyFile string) *tailnet.TSNetNode {
-	t.Helper()
-	n, err := tailnet.NewTSNet(tailnet.Config{
-		StateDir:  stateDir,
-		Hostname:  hostname,
-		AuthKey:   authKeyFile,
-		Ephemeral: true,
-	})
-	if err != nil {
-		t.Fatalf("tailnet.NewTSNet(%s): %v", hostname, err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-	if err := n.Start(ctx); err != nil {
-		_ = n.Close()
-		t.Fatalf("TSNetNode.Start(%s): %v", hostname, err)
-	}
-	t.Cleanup(func() {
-		_ = n.Close()
-		logoutTailnetState(t, stateDir, hostname)
-	})
-	return n
-}
-
 // ---------------------------------------------------------------------------------------------------------
 // Fleet setup & wait helpers
-
-func waitUntil(t *testing.T, timeout time.Duration, desc string, pred func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
-		if pred() {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for: %s", timeout, desc)
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-}
 
 func waitMinionLinkUp(t *testing.T, mn *fleetNode, timeout time.Duration) fleetd.Status {
 	t.Helper()
@@ -1109,22 +994,6 @@ func verifyMinionOverlordHost(t *testing.T, mn *fleetNode, wantHost string) {
 	if !overlordHostMatches(gotHost, wantHost) {
 		t.Fatalf("connected overlord host %q does not match TRELLIS_E2E_OVERLORD_HOST %q", gotHost, wantHost)
 	}
-}
-
-func payloadOf(ev api.EventRecord) map[string]any {
-	m := map[string]any{}
-	_ = json.Unmarshal(ev.Payload, &m)
-	return m
-}
-
-func ofKind(evs []api.EventRecord, kind string) []api.EventRecord {
-	var out []api.EventRecord
-	for _, ev := range evs {
-		if ev.Kind == kind {
-			out = append(out, ev)
-		}
-	}
-	return out
 }
 
 func mustWriteFile(t *testing.T, path string, data []byte) {

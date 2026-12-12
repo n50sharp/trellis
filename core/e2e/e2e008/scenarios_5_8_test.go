@@ -35,7 +35,7 @@ func TestS05_IrreversibleApproval(t *testing.T) {
 	rig := setupE8Rig(t)
 
 	var paneID, deleteRef, payRef string
-	rig.upstream.setScript(func(req *upstreamRequest, nth int) upstreamReply {
+	rig.upstream.SetScript(func(req *upstreamRequest, nth int) upstreamReply {
 		switch req.Marker {
 		case "s05-open":
 			if nth == 1 {
@@ -109,7 +109,7 @@ func TestS05_IrreversibleApproval(t *testing.T) {
 	)
 	go func() {
 		for {
-			item, err := sr.next()
+			item, err := sr.Next()
 			if err != nil {
 				return
 			}
@@ -287,7 +287,7 @@ func TestS06_TakeOverAndHandBack(t *testing.T) {
 	rig := setupE8Rig(t)
 
 	var paneID, searchRef, heldErr, afterSnap string
-	rig.upstream.setScript(func(req *upstreamRequest, nth int) upstreamReply {
+	rig.upstream.SetScript(func(req *upstreamRequest, nth int) upstreamReply {
 		switch req.Marker {
 		case "s06-init":
 			if nth == 1 {
@@ -505,7 +505,7 @@ const req = http.request({ socketPath: %q, path: "/live.publish", method: "POST"
 });
 req.end("{}");
 `, e8CoreAuxEP, string(hdr))
-		out := strings.TrimSpace(rig.mn.mustExec(t, "/opt/trellis/bin/node", "-e", script))
+		out := strings.TrimSpace(rig.mn.MustExec(t, "/opt/trellis/bin/node", "-e", script))
 		if out != "403" {
 			t.Fatalf("minion aux POST /live.publish %s status=%s, want 403", kind, out)
 		}
@@ -516,7 +516,7 @@ req.end("{}");
 
 	// 4. A10 refuses an agent `type` into a password field (BLOCKED).
 	var blockedErr string
-	rig.upstream.setScript(func(req *upstreamRequest, nth int) upstreamReply {
+	rig.upstream.SetScript(func(req *upstreamRequest, nth int) upstreamReply {
 		if req.Marker != "s07-pw" {
 			return upstreamReply{Text: []string{"ok"}}
 		}
@@ -655,7 +655,7 @@ func TestS08_StopAndVerify(t *testing.T) {
 	rig := setupE8Rig(t)
 
 	var paneID string
-	rig.upstream.setScript(func(req *upstreamRequest, nth int) upstreamReply {
+	rig.upstream.SetScript(func(req *upstreamRequest, nth int) upstreamReply {
 		if req.Marker == "s08-open" {
 			if nth == 1 {
 				return upstreamReply{Calls: []upstreamCall{{
@@ -669,7 +669,7 @@ func TestS08_StopAndVerify(t *testing.T) {
 	})
 
 	rig.chat(t, "", "E8[s08-open] open shop before stop")
-	if out := strings.TrimSpace(rig.mn.mustExec(t, "sh", "-c", "pgrep -f '[c]hrome-headless-shell' || true")); out == "" {
+	if out := strings.TrimSpace(rig.mn.MustExec(t, "sh", "-c", "pgrep -f '[c]hrome-headless-shell' || true")); out == "" {
 		t.Fatal("expected chrome-headless-shell running before emergency stop")
 	}
 
@@ -677,7 +677,7 @@ func TestS08_StopAndVerify(t *testing.T) {
 	rig.mnCallAdmin(t, "stop.set", map[string]any{"kill_inflight": true, "by": "owner", "reason": "e2e008 s08"})
 
 	waitUntil(t, 15*time.Second, "chromium processes killed on stop", func() bool {
-		out, _ := rig.mn.exec("sh", "-c", "pgrep -f '[c]hrome-headless-shell' || true")
+		out, _ := rig.mn.Exec("sh", "-c", "pgrep -f '[c]hrome-headless-shell' || true")
 		return strings.TrimSpace(out) == ""
 	})
 
@@ -695,13 +695,13 @@ func TestS08_StopAndVerify(t *testing.T) {
 	for _, box := range []*lxdBox{rig.ov, rig.mn} {
 		raw, err := callBoxRPC(box, e8CoreAdminEP, true, "ledger.verify", map[string]any{})
 		if err != nil {
-			t.Fatalf("%s ledger.verify: %v", box.name, err)
+			t.Fatalf("%s ledger.verify: %v", box.Name, err)
 		}
 		var vr struct {
 			OK bool `json:"ok"`
 		}
 		if json.Unmarshal(raw, &vr) != nil || !vr.OK {
-			t.Fatalf("%s ledger.verify failed: %s", box.name, string(raw))
+			t.Fatalf("%s ledger.verify failed: %s", box.Name, string(raw))
 		}
 	}
 	_ = os.Stdout

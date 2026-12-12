@@ -22,7 +22,7 @@ func skillPresentOn(box *lxdBox, name string) bool {
 	if box == nil || name == "" || strings.ContainsAny(name, " /'\"") {
 		return false
 	}
-	out, err := box.exec("sh", "-c", "find /var/lib /root /home /opt /etc -type f -path '*/skills/"+name+"/SKILL.md' 2>/dev/null | head -n 1")
+	out, err := box.Exec("sh", "-c", "find /var/lib /root /home /opt /etc -type f -path '*/skills/"+name+"/SKILL.md' 2>/dev/null | head -n 1")
 	return err == nil && strings.TrimSpace(out) != ""
 }
 
