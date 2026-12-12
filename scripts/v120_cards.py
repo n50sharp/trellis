@@ -8,6 +8,8 @@ housekeeping lists: research/v1.2/01-housekeeping.md (harness).
 Written by ChiefEngineer (card t_d58ffa47), DRY RUN by default. Nothing here creates a card unless --create is given.
 Usage: python3 scripts/v120_cards.py [--wave=N] [--only=key,key] [--md]     dry run: parse check + table (--md: markdown)
        python3 scripts/v120_cards.py --create --wave=N                       create ONE wave (orchestrator)
+Waves 5-11 (keys n1-n53, card t_6af10328): the thermo-nuclear clean-up, Cheng 12 Dec "remove all the unnecessary checks and
+slop"; behaviour unchanged; design and ranking in research/v1.2/03-thermo-nuclear.md; `after` completed by _autolink().
 Order: the two meters (m0a, m0b) are in wave 1 so every later card proves its saving with the same 'mem' log line.
 No two cards of one wave own the same file (asserted); cards that share a file are chained by `after` across waves.
 """
@@ -43,6 +45,15 @@ V120 = ("\n\nv1.2.0 RULES (every card): R206 memory down, R207 housekeeping. You
         "cli run only flat src/*.test.ts; mission runs src/**/*.test.ts (a static *.test.mjs needs a *.static.test.ts bridge under "
         "mission/src). Anything you add (timer, log line, option) is wired in the live path in a file this card owns; if that needs a "
         "file you do not own, stop and say so in the handoff.")
+TN = D + "research/v1.2/03-thermo-nuclear.md"
+TNRULE = ("\n\nTHERMO-NUCLEAR RULES (every n-card, Cheng 12 Dec): SAME BEHAVIOUR. First pin today's behaviour with tests that pass on "
+          "the OLD code and still pass after; then delete complexity (do not just move it); no new option, flag or mode. Quote `wc -l` "
+          "of the owned product files before/after in the handoff. A new test case goes into the module's main test file unless this "
+          "card names a new test file. Test globs: agent-runtime, aux-node, memory, tools, skills, cli run only flat src/*.test.ts; "
+          "mission runs src/**/*.test.ts (a static *.test.mjs needs a *.static.test.ts bridge under mission/src). Import across "
+          "packages by @trellis/<pkg>, never ../../<pkg>/src. Evidence and line numbers (approximate, re-check with trail): " + TN +
+          " item named in step 1.")
+COMMON_TN = COMMON + REUSE + TNRULE
 COMMON = COMMON + REUSE + V120
 F = "/home/ngom/.local/bin/kheira-accept"  # Cheng 5 Dec: card checks run on Ryzen (WSL)
 GO = "bash /home/ngom/trellis-demo/ryzen-test.sh . go"  # core: gofmt, vet linux+windows, go test, on Ryzen
@@ -503,7 +514,565 @@ CARDS = [
   out="moving the card scripts to the harness repo (orchestrator step in 00-plan)."),
 ]
 
-UI_KEYS = set()  # no card owns a mission/static page file (only their tests)
+# ====================================================================== thermo-nuclear clean-up (t_6af10328, waves 5-11)
+# Cheng 12 Dec (verbatim): "For v1.2.0 ask chiefenginner to use thermo-nuclear skill to check the codebase and remove all the
+# unnecessary checks and slop i. The code base." Evidence + ranking: research/v1.2/03-thermo-nuclear.md (harness). Every n-card
+# keeps behaviour; `after` is completed from shared files (_autolink below), so the listed `after` is the minimum.
+TNB = ("Kheira v1.2.0 thermo-nuclear clean-up (Cheng 12 Dec: 'remove all the unnecessary checks and slop'). Behaviour stays the "
+       "same. Find code with Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning. No deploy.")
+SWEEP = ("Comments only. Remove card ids, version tags and change history from comments (R123, D108i, C18, T046, t_1234abcd, "
+         "'v1.1.2 X2:', 'Review t99...', 'Ryzen v1.0.16:'); keep the sentence that says WHY the code is shaped this way now; delete "
+         "comments that only narrate the next line or only name history; delete commented-out code. Never touch code, strings, log "
+         "text, test titles, CHANGELOG or docs. If a test reads a file's source text and asserts a comment, leave that comment and "
+         "list it in the handoff. Proof in the handoff: `git diff -U0 | grep -E '^[-+][^-+]' | grep -vE '^[-+][[:space:]]*(//|/[*]|[*]|#|$)'` "
+         "prints nothing (only comment lines changed), plus the count of removed lines.")
+GOV = "go vet with -tags e2e,privileged on linux and GOOS=windows"
+
+
+def TNC(**c):
+    c.setdefault("tn", True)
+    c.setdefault("brief", TNB)
+    c.setdefault("common", COMMON_TN)
+    return c
+
+
+CARDS += [
+ # ------------------------------------------------------------------ wave 5: deletions and duplicates, low risk
+ TNC(key="n1", who="t3-agy", pts=2, wave=5, after=[],
+  title="v1.2.0 N1 Go: one atomic write + one create-exclusive (internal/fsx), one systemctl/cmd runner; copies deleted",
+  owns=[CI + "fsx/fsx.go", CI + "fsx/fsx_test.go", CI + "realm/realm.go", CI + "boot/boot.go", CI + "broker/grant.go",
+        CI + "release/release.go", CI + "supervisor/restart_linux.go", CI + "supervisor/restart_windows.go",
+        CI + "supervisor/restart_cmd.go", LEARN],
+  accept=ACC(go=True),
+  steps=["Why: item N1. Proven identical bodies: broker/grant.go:106 createExclusive == realm/realm.go:64 createExclusive; "
+         "supervisor/restart_linux.go:48 runSystemctl == restart_windows.go:48 runWinCmd (same body, two names). " +
+         TR("trail grep 'func writeAtomic' core", "trail callers createExclusive"),
+         "New internal/fsx (standard library only): WriteAtomic(path, data, perm) and CreateExclusive(path, data). Replace "
+         "realm.writeAtomic (realm.go:83), boot.writeAtomic (boot.go:269) and release.atomicWriteFile (release.go:1014) ONLY where "
+         "the body does the same (temp file in the same dir, fsync, rename); keep a copy that differs and say why. One runCmd in "
+         "restart_cmd.go (no build tag) replaces runSystemctl/runWinCmd.",
+         "Leave vault writeAtomicForScope (per-scope ACL), tailnet writeAtomicFile (injected temp) and cred.WriteKeyAtomic.", TESTS1ST],
+  test="fsx_test.go: WriteAtomic replaces content and leaves no temp file, also after a failed write; CreateExclusive fails on an "
+       "existing file; realm, boot, broker, release and supervisor tests pass unchanged",
+  out="vault, tailnet and cred writers; Windows security helpers (accounts/vault DPAPI, v1.3)."),
+ TNC(key="n2a", who="t3-claude", pts=4, wave=5, after=["h4"],
+  title="v1.2.0 N2a Go: one TOML-subset parser (internal/tomlsub) for doctor aux.toml, egress.toml and sandbox.toml",
+  owns=[CI + "tomlsub/tomlsub.go", CI + "tomlsub/tomlsub_test.go", CT + "doctor_aux.go", CT + "doctor_aux_test.go",
+        CI + "egress/config.go", CI + "egress/config_test.go", CI + "sandbox/sandbox.go", CI + "sandbox/sandbox_test.go", LEARN],
+  accept=ACC(go=True),
+  steps=["Why: item N2. Ten hand-written TOML readers in core strip comments differently, so one line can mean two things. "
+         "doctor_aux.go:356-823 holds the most complete parser (tables, keys, quotes, arrays, scalars, inline comments); "
+         "egress/config.go has its own stripComment/unquote/parseStringArray and sandbox.go its own stripTOMLComment/"
+         "unquoteTOMLString (byte-identical to egress unquote). " + TR("trail skeleton core/cmd/trellisd/doctor_aux.go",
+                                                                     "trail grep stripComment core"),
+         "Move the doctor_aux parser unchanged into internal/tomlsub: Parse(data, path) -> Doc with Table(name), typed getters and "
+         "line numbers for errors. egress and sandbox read through it; their private parsers go. doctor_aux keeps "
+         "validateAuxConfigValues and the checks (file 1,167 -> < 750 lines).",
+         "Pin first: a table test of each old reader on its fixtures and on edge lines (key = 'a#b' # c in double quotes, single "
+         "quotes, escapes, arrays over several lines). Where the old readers disagreed, the tomlsub result wins; list every changed "
+         "edge line in the handoff.", TESTS1ST],
+  test="tomlsub_test.go: the edge-line table; egress and sandbox config tests pass unchanged; doctor_aux_test passes",
+  out="core.toml readers (n2b); frontdoor_setup.go (it rewrites the file)."),
+ TNC(key="n4", who="t3-claude", pts=5, wave=5, after=["m1"],
+  title="v1.2.0 N4 core API: one route table (permissions, params, handler) instead of four dispatch layers",
+  owns=[CI + "api/api.go", CI + "api/tail.go", CI + "api/ops.go", CI + "api/hooks.go", CI + "api/broker.go", CI + "api/budget.go",
+        CI + "api/pane_tools.go", CI + "api/audit.go", CI + "api/restart.go", CI + "api/http.go", CI + "api/routes.go",
+        CI + "api/routes_test.go", LEARN],
+  accept=ACC(go=True, py="scripts/test_api_compat.py"),
+  steps=["Why: item N4. dispatch (api.go:983) is a switch, then a default ladder (dispatchTail, ad-hoc ifs for gate.run, "
+         "telemetry.flight_recorder, escalation.consume, then dispatchOps), plus the registered() hook map; permissions live apart in "
+         "MethodPermissions (api.go:115, 80 lines) and OpPermissions. A new method is edited in 3-4 places. " +
+         TR("trail skeleton core/internal/api/api.go", "trail callers dispatchTail", "trail callers registered"),
+         "One table map[string]route{perms, params mode, handler}; dispatch = one lookup; an unregistered method or a nil subsystem "
+         "gives E_UNAVAILABLE in one place. MethodPermissions is derived from the table (keep the exported name if gen or "
+         "api_compat reads it). One decode helper replaces decodeParams (broker.go:80), decodeBudgetParams (budget.go:62), "
+         "decodePaneParams (pane_tools.go:319) and the inline unmarshals in ops/audit/restart/http; each route keeps its CURRENT "
+         "strictness (empty or null params, unknown fields).",
+         "routes_test.go first, on the OLD code: a golden list of every method -> permissions, params strictness and the error for "
+         "an unknown method. Same list after.", TESTS1ST],
+  test="routes_test.go golden list equal before/after; scripts/test_api_compat.py passes; all api tests pass",
+  out="live.go and fleet.go dispatch (called from the table as they are); ledger.read strategy (n5)."),
+ TNC(key="n8", who="t3-agy", pts=1, wave=5, after=["t1"],
+  title="v1.2.0 N8 secret masking: one test pins pane and browser-ext masking tables equal (they are hand copies)",
+  owns=["scripts/test_mask_parity.py", "scripts/ci.sh", LEARN],
+  accept=ACC(py="scripts/test_mask_parity.py"),
+  steps=["Why: item N8. aux/packages/pane/src/driver/netcapture.ts and browser-ext/src/netcapture.ts carry hand copies of "
+         "ASSET_EXT, ANALYTICS, SENSITIVE_KEY, SENSITIVE_HEADER, looksSecret, maskText/maskBody/maskUrl/maskHeaders (identical "
+         "today). The add-on has no shared runtime (its build strips types per file), so a shared import is not possible; a drift in "
+         "secret masking would be silent.",
+         "scripts/test_mask_parity.py (python, no deps): extract those definitions from both files and assert they are equal; do "
+         "the same for the sensitive-field patterns in pane/src/driver/sensitive.ts vs browser-ext/src/sensitive.ts and for "
+         "keys.ts. Where they differ TODAY, do not change product code: mark the case expected-different with the reason and list "
+         "it in the handoff (owner decision). ci.sh runs the test.", TESTS1ST],
+  test="test_mask_parity.py passes on main and fails when one regex in one copy is edited (prove with a temp copy in the test)",
+  out="one shared driver core for pane and browser-ext (v1.3)."),
+ TNC(key="n10", who="t3-agy", pts=2, wave=5, after=["m7"],
+  title="v1.2.0 N10 agent-runtime: delete the in-agent review/curator path every real process switches off",
+  owns=[AR + "loop.ts", AR + "main.ts", AR + "background/mode.ts", AR + "learning.test.ts", AR + "background/runtime.test.ts", LEARN],
+  accept=ACC("agent-runtime"),
+  steps=["Why: item N10. loop.ts:139 inAgentLearning defaults to true, but the only product constructor (main.ts:42) passes "
+         "AGENT_PROCESS_OPTIONS = { inAgentLearning: false } (background/mode.ts:7); the option's own comment says the default is kept "
+         "only for the old B2 tests (learning.test.ts) and should go with them. So reviewer, startReview, runReviewFor, startCurator "
+         "and the curator timer in loop.ts (~2100-2240, 2766) never run in a real process. " +
+         TR("trail callers startCurator", "trail callers reviewIdle", "trail callers AGENT_PROCESS_OPTIONS"),
+         "Delete the option, that code and AGENT_PROCESS_OPTIONS (main.ts and background/runtime.test.ts stop passing it). Keep "
+         "review.ts (the background agent uses it). learning.test.ts: delete; first check each of its cases is covered by the "
+         "background jobs tests and move any uncovered one there (name it in the handoff).", TESTS1ST],
+  test="agent-runtime suite green; git grep -n inAgentLearning finds nothing; a turn makes no curation-lane call (existing test)",
+  out="loop.ts split (n11)."),
+ TNC(key="n13", who="t3-agy", pts=3, wave=5, after=["t2"],
+  title="v1.2.0 N13 wire_learn.ts quick wins: one ask-the-owner helper, one origin parser, machine name once, no identity table",
+  owns=[AN + "wire_learn.ts", AN + "origin.ts", AN + "wire_learn.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: item N13. In wire_learn.ts: approvals.request + Promise.race timeout + cancelTask is pasted at ~1574, ~1607, ~2352 "
+         "and ~2987 (abort variant); the machine-name expression `(o.machine ?? (() => 'this machine'))()` appears 10 times "
+         "(os.hostname() fallback at ~1516, ~1617); five private URL-origin parsers (safeOrigin ~621, sameOrigin ~1008, originOfUrl "
+         "~1789, originOnly ~3406, originOnlyOf ~3605); KEY_CODES (~146) maps every key to itself except space -> 'Space'; "
+         "`watchApprovalsAgent = approvals` (~1767) is a second name; uniqueName (~1780) lists every skill up to 20 times. " +
+         TR("trail skeleton aux/packages/aux-node/src/wire_learn.ts"),
+         "askOwner(approvals, {tag, what, waitMs, signal}) -> Promise<boolean>; resolve the machine name once (keep both fallbacks "
+         "as two named values if they differ); origin.ts originOf(url): string | null and sameOrigin(a, b), each caller keeps its "
+         "own fallback explicitly; KEY_CODES -> a one-line function; one approvals name; list skills once. Import the atomic save "
+         "from @trellis/aux-sdk (atomicWriteFile), not the skills alias atomicWrite (card n12 deletes it).", TESTS1ST],
+  test="wire_learn.test.ts: askOwner true on approve, false on deny and on timeout (fake clock) and the task is cancelled on "
+       "timeout; originOf for http, https, 'null' and a bad URL; the wire_learn suites stay green",
+  out="origin parsers in other aux-node files; the wire_learn split (n16a, n16b)."),
+ TNC(key="n14", who="t3-agy", pts=2, wave=5, after=[],
+  title="v1.2.0 N14 minion pages: one handler per route (open-app and panes are handled twice) + a test for the file list",
+  owns=[AN + "minion_pages.ts", AN + "minion_pages.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: item N14. minion_pages.ts handles POST /mission/api/minion/open-app at ~430 AND ~513, GET /mission/api/minion/panes "
+         "at ~423 AND ~525 with different replies (the second leaves out local panes); which copy answers depends on whether "
+         "panesHost and canvas are set. The error-status mapping (400/501/502) is pasted at ~421 and ~521, the pane-row mapping at "
+         "~478-485. /ops/stop works through res.once('finish') plus a stoppedByUs flag. " +
+         TR("trail skeleton aux/packages/aux-node/src/minion_pages.ts"),
+         "Pin first: for the 4 setups (panesHost+canvas, browserExt only, both, none) record status and JSON of both routes on the "
+         "OLD code. Then one route table [method, path, handler] with one errorStatus(code); /ops/stop becomes an explicit "
+         "restart-hook-then-local-stop chain. Same 4 x 2 results.",
+         "The static file list (~lines 20-88) has 404'd a minion page each time a new file was forgotten (its comments say so 4 "
+         "times). Add a test that walks the imports and ensureCss names reachable from minion-operate.html and asserts each is in "
+         "the list.", TESTS1ST],
+  test="minion_pages.test.ts: the 4-setup x 2-route matrix equal before/after; /ops/stop answers the same both ways; the "
+       "import-walk test passes on main and fails when an entry is removed",
+  out="serving static files by a deny-list instead of a list (owner decision, security)."),
+ TNC(key="n22", who="t3-claude", pts=5, wave=5, after=["t5a"],
+  title="v1.2.0 N22 mission runner: one step-end path and one answer resolver; run.ts split (2,690 -> < 1,000 lines)",
+  owns=[MI + "runner/run.ts", MI + "runner/step_loop.ts", MI + "runner/watch_step.ts", MI + "runner/turn_text.ts",
+        MI + "runner/run_lifecycle.ts", MI + "runner/step_loop.test.ts", MI + "trust/policy.ts", MI + "trust/policy.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item N22. #runSteps (run.ts ~1564-1851) repeats the step-end tail by hand (results.push, note, report, "
+         "`delete run.capStep` x10, `pauseNext = true` x7, five hand-built skipped StepResults); the owner's answer is handled by "
+         "two if-chains with slightly different rules (watch 'nothing chosen' ~1708-1729, unconfirmed step ~1813-1846); "
+         "#modeOf(...) === 'advisor'/'supervisor' is compared 9 times in the loop. " +
+         TR("trail skeleton aux/packages/mission/src/runner/run.ts", "trail callers runSteps"),
+         "type StepEnd + one #finishStep(end); one resolveAnswer(answer, ctx) -> StepAction for both paths. Where the two chains "
+         "differ today, keep the difference as an explicit ctx field (pinned by a test) and list each one in the handoff for the "
+         "owner. trust/policy.ts: askBeforeEachStep(mode), askWhenUnconfirmed(mode), reportNoAnswer(mode) replace the mode string "
+         "compares in the runner. StepResult keeps its fields (the UI reads them).",
+         "Split: turn_text.ts (the prompt text at the top of run.ts), watch_step.ts (#runWatch, #watchOtherWay, #watchViaAgent), "
+         "run_lifecycle.ts (#openRun, #waitForApp, #halt, endMission, stopTask), step_loop.ts. MissionRunner stays the coordinator.",
+         TESTS1ST],
+  test="step_loop.test.ts first, on the old loop: each step end gives the same results, notes and report lines; worked / retry / "
+       "skip / goto n / stop / timeout on both paths give the same next step; runner suite green; wc -l run.ts < 1000",
+  out="unifying the two answer rule sets (owner decision); trust mode strings outside the runner (n21)."),
+ TNC(key="n23", who="t3-claude", pts=5, wave=5, after=["t5a"],
+  title="v1.2.0 N23 assist: turn data travels with the call (3 global maps go); prompts, JSON reader, machines, chat files out",
+  owns=[MI + "assist/assist.ts", MI + "assist/machines.ts", MI + "assist/prompts.ts", MI + "assist/partial_json.ts",
+        MI + "assist/chat_files.ts", MI + "assist/partial_json.test.ts", MI + "plan/turn.ts", AN + "wire_turns.ts", LEARN],
+  accept=ACC("mission", "aux-node"),
+  steps=["Why: item N23. assist.ts ~982-1045 keeps recentTurnTimings, recallTexts and replySinks as module-global maps (with "
+         "withRecallText, withReplySink, recordTurnTiming, recallTextFor) because AssistRunTurn (~55) passes only the prompt and "
+         "session; aux-node wire_turns.ts reads them back. plan/turn.ts has its own copy of the lenient JSON extractor. " +
+         TR("trail callers recallTextFor", "trail callers recordTurnTiming", "trail skeleton aux/packages/mission/src/assist/assist.ts"),
+         "Widen the AssistRunTurn options to {session_id, profile, recall_text?, onEvent?, onTiming?}; wire_turns.ts takes them from "
+         "the options; the three maps and their helpers go.",
+         "Move out of assist.ts, unchanged: machines.ts (friendlyMachineName, findMachine, namedMachines), prompts.ts (SYSTEM, "
+         "SHAPE, assistPrompt, followUpPrompt, handoffPrompt, retryPrompt), partial_json.ts (readString, readPartialReply, "
+         "balancedEnd, extractJson; plan/turn.ts uses it instead of its own), chat_files.ts (fileStore, readAssistChatsSync, "
+         "moveLegacyAssistHistory). assist.ts 2,150 -> < 1,300 lines.", TESTS1ST],
+  test="partial_json.test.ts: the assist and plan extractors give the old results on the existing fixtures and on truncated "
+       "JSON; a turn's recall text and reply events reach wire_turns through the options; mission and aux-node suites green",
+  out="splitting ask() into a Turn object (v1.3)."),
+ TNC(key="n24", who="t3-claude", pts=4, wave=5, after=["t5a"],
+  title="v1.2.0 N24 learn: exploreObjectives (one 808-line function) -> a run context + nav, items and features modules",
+  owns=[MI + "learn/objective.ts", MI + "learn/objective_nav.ts", MI + "learn/objective_items.ts", MI + "learn/objective_features.ts",
+        MI + "learn/objective.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item N24. exploreObjectives (objective.ts ~439-1247) has ~60 inner closures and mutable lets, a seed-item pass "
+         "(~863-1040) and a feature pass (~1085-1155); the page helpers (home, atStart, openedBy, switchBack, settle, fresh, press, "
+         "pressAppWide, CLOSER) are re-created on every call. " + TR("trail skeleton aux/packages/mission/src/learn/objective.ts"),
+         "An ExploreRun context record; objective_nav.ts (page helpers, pure given the surface), objective_items.ts (the seed pass; "
+         "exploreItemCards already started it), objective_features.ts; one finish(ctx) builds the result. Same results.",
+         TESTS1ST],
+  test="objective.test.ts: one new case drives both passes on a fake surface and snapshots the result on the old code; all "
+       "objective cases green after",
+  out="the other learn/ explore modules (v1.3)."),
+ TNC(key="n33", who="t3-agy", pts=2, wave=5, after=[],
+  title="v1.2.0 N33 canvas page: drop its second copy of approval-class and pause inference; drop the dead chat form",
+  owns=[f"{P}/canvas/static/app.mjs", f"{P}/canvas/static/index.html", f"{P}/canvas/static/app.css",
+        f"{P}/canvas/src/server/cache.ts", f"{P}/canvas/src/server/static-page.test.ts", f"{P}/canvas/src/server/cache.test.ts", LEARN],
+  accept=ACC("canvas"),
+  steps=["Why: item N33. canvas/static/app.mjs:90 inferApprovalClass and :105 inferPausedFrom re-derive what "
+         "src/server/cache.ts:17 inferApprovalClass and :33 inferNonPausedState already put on every item (the client copy "
+         "hardcodes 'submit_unknown_form'). #chat-input ships disabled and the chatForm/btnChatSend listeners only "
+         "preventDefault (app.mjs:1122-1126). " + TR("trail callers inferApprovalClass", "trail grep chat-form aux/packages/canvas"),
+         "First prove the server sends approval_class and the paused-from field on every item and lease frame (test on cache.ts); "
+         "if it does, the client uses them and its two inference functions go; if a frame can come without them, keep the client "
+         "copy and say which. Remove the dead chat form, its listeners and its CSS.", TESTS1ST],
+  test="cache.test.ts: every item and lease frame carries the two fields; canvas suite green",
+  out="mountCanvas split of app.mjs (v1.3)."),
+ # ------------------------------------------------------------------ wave 6
+ TNC(key="n2b", who="t3-claude", pts=4, wave=6, after=["n2a", "m2"],
+  title="v1.2.0 N2b Go: core.toml parsed once into one typed config; five hand-written readers deleted",
+  owns=[CI + "budget/config.go", CI + "budget/config_fleet.go", CI + "budget/config_test.go", CI + "nousauth/nousauth.go",
+        CI + "nousauth/fallback.go", CI + "nousauth/nousauth_test.go", CT + "prototype.go", CT + "pane.go", CT + "pane_test.go",
+        CT + "main.go", CT + "coreconfig.go", CT + "coreconfig_test.go", LEARN],
+  accept=ACC(go=True),
+  steps=["Why: item N2. core.toml is read by budget/config.go (+stripComment/unquote), config_fleet.go, nousauth.go:74 "
+         "(+stripComment), fallback.go:63, cmd prototype.go:25 and pane.go:60, each with its own line scanner, and runServe passes "
+         "the path on so the file is parsed at least five times at start. " + TR("trail grep core.toml core", "trail ask 'runServe coreConfig'"),
+         "All read through internal/tomlsub (card n2a). runServe loads core.toml once into CoreConfig{Budget, Fleet, Nous, "
+         "Prototype, Egress, Pane} (coreconfig.go) and passes each table instead of the path.",
+         "Leave fleetd/frontdoor_setup.go (it rewrites the file line by line). Pin first: every reader's result on its existing "
+         "fixtures equals before.", TESTS1ST],
+  test="coreconfig_test.go: one core.toml fixture -> every table equals what the old readers returned (golden values from the "
+       "current tests); the file is read once per start (counting reader)",
+  out="aux.toml (aux side, n15)."),
+ TNC(key="n5", who="t3-claude", pts=4, wave=6, after=["n4"],
+  title="v1.2.0 N5 ledger paging owned by package ledger (one Page reader, one event-row scan); API handlers shrink",
+  owns=[CI + "ledger/ledger.go", CI + "ledger/query.go", CI + "ledger/import.go", CI + "ledger/page.go", CI + "ledger/page_test.go",
+        CI + "api/api.go", CI + "api/audit.go", LEARN],
+  accept=ACC(go=True),
+  steps=["Why: item N5. handleLedgerRead (api.go, 157 lines, 4 paging loops) and handleAuditExport (audit.go, 142) hold the read "
+         "strategy; their matches closure re-implements ledger/query.go eventMatchesFilter; the 17-column event row is listed and "
+         "scanned in ledger.go Read and Verify, query.go scanEventRows and import.go. " +
+         TR("trail skeleton core/internal/ledger/query.go", "trail callers eventMatchesFilter"),
+         "ledger.Page(filter, cursor, limit) -> (events, next) owns index-vs-scan and local-vs-imported; one eventCols const and one "
+         "scanEvent(rows); Verify iterates scanEvent. The API keeps only the agent-principal rule. Same results, same 500 cap.",
+         TESTS1ST],
+  test="page_test.go first, golden from the old handlers: same events and next cursor for index, scan, imported and node_id "
+       "filters and the 500 cap; ledger_read_r82_test and ledger_imported_test pass unchanged",
+  out="ledger write path."),
+ TNC(key="n7", who="t3-agy", pts=1, wave=6, after=["h4"],
+  title="v1.2.0 N7 Go test helpers: one copy each (ledger reader x3, set diff x2, policy engine x2) in internal/testkit",
+  owns=[CI + "testkit/testkit.go", CI + "release/release_test.go", CI + "supervisor/supervisor_linux_test.go",
+        CI + "supervisor/supervisor_windows_test.go", CI + "egress/egress_test.go", CI + "join/join_test.go",
+        CI + "events/events_test.go", CI + "errs/errs_test.go", LEARN],
+  accept=ACC(go=True),
+  steps=["Why: item N7. readLedgerEvents is copied in release_test.go:111, supervisor_linux_test.go:33, supervisor_windows_test.go:38; "
+         "errs_test diffSets == events_test diffKindSets; egress_test testEngine == join_test engine.",
+         "internal/testkit (imported only by tests, so never linked into a binary) holds one copy each; the test files use it.",
+         TESTS1ST],
+  test="all core tests pass; go list -deps ./cmd/... does not contain internal/testkit",
+  out="Windows privileged helpers (t6); e2e helpers (t6)."),
+ TNC(key="n11", who="t3-claude", pts=5, wave=6, after=["n10"],
+  title="v1.2.0 N11 agent-runtime loop.ts: one TurnStop value instead of 8 flags; split into modules (3,021 -> < 1,000)",
+  owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "session_store.ts", AR + "model_call.ts", AR + "idle_capsule.ts", AR + "steer.ts",
+        AR + "turn_stop.test.ts", AR + "redact.ts", AR + "fast_privacy.ts", AR + "index.ts", f"{P}/aux-sdk/src/index.ts", LEARN],
+  accept=ACC("agent-runtime", "aux-sdk"),
+  steps=["Why: item N11. A turn's outcome is spread over budgetStop, capHit, wallCapHit (== capHit.reason 'wall_cap'), "
+         "denialBreakerDetail, visionStopDetail, errorResult, cancelled, clarifyText; finalizeTurn (~2685-2775) rebuilds the stop "
+         "reason with a 7-step if/else whose order is the policy. The abort fan-out is pasted in the wall timer (~1814) and the hard "
+         "stop (~1984). " + TR("trail skeleton aux/packages/agent-runtime/src/loop.ts", "trail callers finalizeTurn"),
+         "turn.stop: TurnStop (one union), set once, first writer wins (= today's precedence, pinned by test); one table maps it to "
+         "stop reason, synthetic text, guard notice and error event; turn.abortAll() replaces the pasted fan-out.",
+         "Split: session_store.ts (createSession, rebuildSessionFromLedger, warm), model_call.ts (executeWithRetryAndFallback, "
+         "budget), idle_capsule.ts (+ compaction), steer.ts (steer, btw, follow-ups); AgentRuntime stays the RPC facade. Also: "
+         "export redactSecrets and REDACTED from the aux-sdk index; delete the redact.ts shim; importers use @trellis/aux-sdk.",
+         TESTS1ST],
+  test="turn_stop.test.ts first, on the old code: for each pair of stop causes in one turn, stop reason and text equal today's; "
+       "agent-runtime suite green; wc -l loop.ts < 1000",
+  out="process model, LRU (m7)."),
+ TNC(key="n12", who="t3-agy", pts=2, wave=6, after=["h3", "n13"],
+  title="v1.2.0 N12 delete re-export shims and alias names (tools atomic_file.ts, atomicWrite); checkpoints uses shared save",
+  owns=[f"{P}/tools/src/atomic_file.ts", f"{P}/tools/src/files.ts", f"{P}/skills/src/common.ts", f"{P}/skills/src/adopt.ts",
+        f"{P}/skills/src/curator.ts", f"{P}/skills/src/notes.ts", f"{P}/skills/src/skills.ts", f"{P}/skills/src/usage.ts",
+        f"{P}/fleet/src/minion/update.ts", MI + "minionui/ui.ts", MI + "team/team.ts", MI + "chat/work.ts", MI + "welcome/isolation.ts",
+        MI + "welcome/welcome.ts", MI + "canvasstate/state.ts", MI + "learn/seed.ts", MI + "learn/vocab.ts", MI + "plan/skills_sync.ts",
+        f"{P}/checkpoints/src/store.ts", f"{P}/checkpoints/src/store.test.ts", f"{P}/checkpoints/package.json", LEARN],
+  accept=ACC("tools", "skills", "fleet", "mission", "checkpoints"),
+  steps=["Why: item N12. tools/src/atomic_file.ts only re-exports @trellis/aux-sdk 'to keep the old import path'; 9 files import "
+         "it by a relative path (fleet minion/update.ts, mission minionui/ui.ts, team/team.ts, chat/work.ts, welcome/isolation.ts, "
+         "welcome/welcome.ts, canvasstate/state.ts, learn/seed.ts, learn/vocab.ts). tools/src/files.ts and skills/src/common.ts "
+         "export `atomicWrite = atomicWriteFile` (a second name). checkpoints/src/store.ts:63 has its own atomicWriteFile with no "
+         "fsync and no rename retry (Windows).",
+         "Import from @trellis/aux-sdk; delete the shim and both aliases (callers use atomicWriteFile). This card MAY add the "
+         "dependency '@trellis/aux-sdk': 'workspace:*' to checkpoints/package.json (no other package.json change); store.ts uses "
+         "the shared save.", TESTS1ST],
+  test="the five suites green; git grep -nE 'tools/src/atomic_file|atomicWrite\\b' finds nothing; store.test.ts: a manifest "
+       "write leaves no temp file",
+  out="canonical JSON copies (different semantics, v1.3)."),
+ TNC(key="n15", who="t3-claude", pts=4, wave=6, after=["n14", "m10", "m0b"],
+  title="v1.2.0 N15 aux.toml read once into one typed config; TOML-subset parser out of config.ts (1,047 -> < 700)",
+  owns=[AN + "config.ts", AN + "toml_subset.ts", AN + "config.test.ts", AN + "background.ts", AN + "fleet.ts", AN + "minion_pages.ts",
+        AN + "missions.ts", AN + "tailnet.ts", AN + "wire_changes_minion.ts", AN + "wire_services.ts", AN + "wire_ui_minion.ts",
+        AN + "main.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: item N15. aux.toml is read and parsed in 13 places in 8 files (config.ts ~847, 989, 1009, 1020, 1037; "
+         "background.ts ~76; fleet.ts ~117; minion_pages.ts ~129; missions.ts ~229; tailnet.ts ~147, 168; wire_changes_minion.ts "
+         "~69), each with `configDir ? (readTomlFile(path.join(configDir, 'aux.toml')) ?? {}) : {}` and private str/pos/table "
+         "coercers. " + TR("trail grep aux.toml aux/packages/aux-node/src", "trail callers readTomlFile"),
+         "loadAuxToml(configDir): AuxToml in config.ts (one decoder per section, the defaults each reader has today), called once "
+         "at node start and passed down. Move the TOML-subset parser (config.ts ~80-530) unchanged into toml_subset.ts. Also "
+         "missions.ts:219 originAllowed(_apps, url) ignores _apps: drop the parameter.",
+         "Some tests read main.ts / wire_services.ts source text (panes.test.ts, wire_trust_minion.test.ts, "
+         "missions_watch_pictures.test.ts): keep those exact lines; if one must change, stop and list it.", TESTS1ST],
+  test="config.test.ts: one aux.toml fixture -> loadAuxToml gives the values each old reader returned; a missing file gives the "
+       "defaults; the file is parsed once per start (counting reader)",
+  out="the startOverlord split (n17)."),
+ TNC(key="n16a", who="t3-claude", pts=5, wave=6, after=["n13"],
+  title="v1.2.0 N16a wire_learn.ts split 1: explore port, ext recording, repair and step learning into own modules",
+  owns=[AN + "wire_learn.ts", AN + "learn_explore_port.ts", AN + "learn_ext_recording.ts", AN + "learn_repair.ts", AN + "learn_step.ts",
+        AN + "wire_learn.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: item N16. createLearnWiring (wire_learn.ts ~1430-3643) is one 2,213-line closure holding ~15 subsystems with "
+         "shared mutable state; close() (~3601-3640) tears ~15 resources down by hand. " +
+         TR("trail skeleton aux/packages/aux-node/src/wire_learn.ts", "trail ask 'explorePort repairHooks stepRecs'"),
+         "Move 4 subsystems out, each a factory that takes what it uses as parameters and returns {api, dispose}: explorePort "
+         "(~2578-2962), ext recording (~3036-3206), repair hooks (~3225-3316), step learning (~3327-3406). close() runs one "
+         "disposer list.", TESTS1ST],
+  test="wire_learn.test.ts: close() disposes every module exactly once (spy); the wire_learn suites green unchanged",
+  out="part 2 (n16b)."),
+ TNC(key="n18", who="t3-claude", pts=4, wave=6, after=["m5b", "t3"],
+  title="v1.2.0 N18 aux-node MemoryService (1,663-line class) split: history, skill health, manage rows, sleep inputs",
+  owns=[AN + "memory.ts", AN + "memory_history.ts", AN + "memory_skill_health.ts", AN + "memory_manage.ts", AN + "memory_sleep.ts",
+        AN + "memory.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: item N18. MemoryService (memory.ts ~364-2027) holds recall/remember, history search/grep/expand, capsules, "
+         "outcomes, notes, skill health and reviews, owner changes, save-check and conflicts, facts, sleep inputs, importance and "
+         "five list projections, and reaches the global background service (#queue -> nodeBackground()). " +
+         TR("trail skeleton aux/packages/aux-node/src/memory.ts", "trail callers nodeBackground"),
+         "Move history, skill health, manage/list rows and sleep inputs into the four modules; MemoryService keeps the DB handle and "
+         "the bus methods as one-line delegations; the background enqueue is passed in, not read from nodeBackground(). Bus method "
+         "names and replies unchanged.", TESTS1ST],
+  test="memory.test.ts: one call per bus method gives the same reply before/after (snapshot); wc -l memory.ts < 1000",
+  out="typed bus params (v1.3)."),
+ # ------------------------------------------------------------------ wave 7
+ TNC(key="n6", who="t3-agy", pts=2, wave=7, after=["n2b", "n4"],
+  title="v1.2.0 N6 Go boundaries: one restart result type; term accounts typed (no any adapter in runServe)",
+  owns=[CI + "api/restart.go", CI + "fleetd/frontdoor_restart.go", CI + "term/term.go", CI + "term/term_test.go", CT + "main.go", LEARN],
+  accept=ACC(go=True),
+  steps=["Why: item N6. api.RestartResult (restart.go:22) has the same fields as fleetd.RestartResponse "
+         "(frontdoor_restart.go:26); runServe copies one into the other in two closures (main.go ~642-656). term.Config.Accounts is "
+         "`any // an agentLister` (term.go:64, type-asserted at ~179; main.go ~629 builds `var termAccounts any`).",
+         "Define the result once in fleetd; api uses it; the two closures go. Type Accounts as the agentLister interface.", TESTS1ST],
+  test="restart and term tests pass unchanged; a compile-time assertion that the accounts value implements agentLister",
+  out="fleetd Runtime overlord/minion split (v1.3)."),
+ TNC(key="n16b", who="t3-claude", pts=5, wave=7, after=["n16a"],
+  title="v1.2.0 N16b wire_learn.ts split 2: pane actor interceptors instead of patching actor.act; file < 1,000 lines",
+  owns=[AN + "wire_learn.ts", AN + "learn_tool_access.ts", AN + "learn_api_capture.ts", AN + "learn_agent_watch.ts",
+        AN + "learn_trials.ts", AN + "wire_learn.test.ts", f"{P}/pane/src/controller/act.ts",
+        f"{P}/pane/src/controller/act_interceptor.test.ts", LEARN],
+  accept=ACC("aux-node", "pane"),
+  steps=["Why: item N16. hookActor (~1797-1885) replaces actor.act AND actor.driver.snapshot and restores them with "
+         "hasOwnProperty plus a 'someone wrapped on top' escape; hookRepair (~3275-3316) swaps actor.act again; ctl.open is replaced "
+         "by guardedOpen (~2970-2980). " + TR("trail skeleton aux/packages/pane/src/controller/act.ts", "trail callers hookActor"),
+         "PaneActor.use(interceptor) -> dispose in act.ts (before(request), after(outcome), onSnapshot(view), registration order). "
+         "Explore check, download refusal, off-site bounce, feature capture and repair become interceptors; all "
+         "had/prev/orig/wrapped/restore code goes.",
+         "Move the tool client + approvals (~1540), API capture ports (~1625), Watch/Learn sessions (~1730-2310) and test "
+         "panes/arrival/trials (~3406-3498) into the four modules. The ext-tab vs desktop forks (ext?.isExtId(paneId), 6 places) "
+         "pick the backend once per pane id inside them. Duck-typed checks on methods the interface already requires (typeof "
+         "ext.status !== 'function') go.", TESTS1ST],
+  test="act_interceptor.test.ts: interceptors run in order, dispose removes only its own, a refusing before() gives the same "
+       "outcome the patch gave; wire_learn suites green; wc -l wire_learn.ts < 1000",
+  out="act.ts process-wide setters (setApprovalHoldMs, setSkillRunner: v1.3)."),
+ TNC(key="n17", who="t3-claude", pts=5, wave=7, after=["n15", "t2"],
+  title="v1.2.0 N17 missions.ts: startOverlord split into overlord_* modules; mission exports its port types (59 casts go)",
+  owns=[AN + "missions.ts", AN + "overlord_chat.ts", AN + "overlord_plan.ts", AN + "overlord_judge.ts", AN + "overlord_web.ts",
+        AN + "missions.test.ts", MI + "index.ts", LEARN],
+  accept=ACC("aux-node", "mission"),
+  steps=["Why: item N17. startOverlord (missions.ts ~715-2210) is a 1,495-line closure with 59 `as never` casts where aux-node "
+         "adapters and @trellis/mission types drifted (createGapHandler ~851-889, planMission ~1091, missionPlainName x7, "
+         "listMissions ~1409). " + TR("trail skeleton aux/packages/aux-node/src/missions.ts",
+                                      "trail grep 'as never' aux/packages/aux-node/src/missions.ts"),
+         "Export the port types the casts hide (GapDeps, PlanDeps, MissionRecord, ...) from mission/src/index.ts; type the adapters "
+         "once; 0 `as never` left in missions.ts. Split into overlord_chat/plan/judge/web. Exported names other packages import stay.",
+         TESTS1ST],
+  test="git grep -c 'as never' missions.ts = 0; missions and mission suites green; wc -l missions.ts < 1000",
+  out="fleet.ts startOverlord/startMinion naming."),
+ TNC(key="n20", who="t3-agy", pts=3, wave=7, after=["n12", "m10"],
+  title="v1.2.0 N20 mission: one HTTP helper module (read body, send JSON, error status) instead of ~47 copies",
+  owns=[MI + "http.ts", MI + "http.test.ts", MI + "*/api.ts", MI + "browserext/http.ts", MI + "canvasstate/minion_panes.ts",
+        MI + "chat/minion_agents.ts", MI + "judge/confirm.ts", MI + "learn/health_http.ts", MI + "learn/plan_journal_http.ts",
+        MI + "memory/memory_http.ts", MI + "minionui/ui.ts", MI + "team/team.ts", MI + "terminal/service.ts", MI + "trust/audit.ts",
+        MI + "trust/recommend.ts", MI + "voice/server.ts", MI + "web/routes.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item N20. 27 route modules each define json/send/sendJson (24 copies), readBody/readJson (13), fail (10) and a "
+         "code -> status map (14). They drifted: a bad JSON body is {} in some, E_BAD_REQUEST in others, OpenAppError in openapp; "
+         "5 of the 13 body readers cap the size (8 KB to 256 KB), 8 read without a cap; headers differ. " + TR("trail grep 'function readBody' aux/packages/mission/src"),
+         "src/http.ts: readJsonObject(req, {maxBytes, badJson}), sendJson(res, status, body, headers?), sendError(res, err), one "
+         "ERROR_STATUS map. Each module passes options that keep its CURRENT behaviour (pin per module first). Making bad JSON a "
+         "400 and capping every body is an owner decision listed in the design file: do not change it here.", TESTS1ST],
+  test="http.test.ts: empty body, bad JSON (both modes), over the cap, error -> status; each module's existing route tests green",
+  out="the route-table helper; coerce helpers (n21)."),
+ TNC(key="n30", who="t3-agy", pts=3, wave=7, after=["t4", "n15"],
+  title="v1.2.0 N30 mission pages: one page-kit (DOM builder, CSS loader, navigate) instead of ~37 private copies",
+  owns=[MS + "page-kit.mjs", MS + "page-kit.test.mjs", MI + "ui/page_kit.static.test.ts", MS + "audit-tab.mjs", MS + "chat-cards.mjs",
+        MS + "chat.mjs", MS + "floating.mjs", MS + "kanban.mjs", MS + "learn.mjs", MS + "memory.mjs", MS + "minion-operate.mjs",
+        MS + "mission-setup.mjs", MS + "mode.mjs", MS + "open-app.mjs", MS + "rules-tab.mjs", MS + "setup.mjs", MS + "stage-bar.mjs",
+        MS + "stop.mjs", MS + "tabs-*.mjs", MS + "team.mjs", MS + "terminal.mjs", MS + "assist-panel.mjs", MS + "loading.mjs",
+        MS + "startup.mjs", MS + "join.mjs", MS + "welcome.mjs", AN + "minion_pages.ts", LEARN],
+  accept=ACC("mission", "aux-node"),
+  steps=["Why: item N30. A DOM builder el/node/makeEl(doc, tag, cls, text) is defined in 19 page modules, ensureCss/"
+         "ensureStylesheet in 11, defaultNavigate in 7 (chat-cards.mjs already exports node; assist-panel.mjs:17 already has the "
+         "parameterised ensureCss(doc, file, attr)).",
+         "static/page-kit.mjs exports node, ensureCss(doc, file, attr?) and navigate; every copy goes. Do NOT merge the fetch/error "
+         "helpers (they throw different error shapes the pages show; v1.3). Add page-kit.mjs to the minion page file list in "
+         "aux-node minion_pages.ts (a file missing there is a 404 on the minion page).", TESTS1ST],
+  test="page-kit.test.mjs (bridged): node and ensureCss behave as the old copies (same element, one link per file); all mission "
+       "static tests green; the minion_pages import-walk test (n14) green",
+  out="apiJson/readJsonSafe error shapes; page events contract (v1.3)."),
+ # ------------------------------------------------------------------ wave 8
+ TNC(key="n21", who="t3-agy", pts=2, wave=8, after=["n20"], auto=True,
+  title="v1.2.0 N21 mission: one coerce/text util (str, norm, clip, num, words, originOf) named by what it returns",
+  owns=[MI + "util/coerce.ts", MI + "util/text.ts", MI + "util/util.test.ts", MI + "assist/*.ts", MI + "browserext/*.ts",
+        MI + "canvasstate/state.ts", MI + "chat/task_context.ts", MI + "fast/router.ts", MI + "learn/*.ts", MI + "ops/machines.ts",
+        MI + "plan/*.ts", MI + "rules/api.ts", MI + "runner/*.ts", MI + "store/projection.ts", MI + "team/team.ts",
+        MI + "terminal/toolfeed.ts", MI + "traces/*.ts", MI + "trust/*.ts", MI + "web/context_meter.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item N21. 47 mission files define their own str (20 copies, at least 6 meanings: '' vs undefined, trim or not, "
+         "clip or not), norm (15; 8 identical), clip (7), num (7), words (7), originOf (5, returning string, null or undefined). " +
+         TR("trail grep 'const str =' aux/packages/mission/src"),
+         "util/coerce.ts (optStr, strOr, optNum, strList, asRecord) and util/text.ts (clip, normSpace, words, originOf): one name "
+         "per meaning. Replace each copy with the helper of the SAME meaning (read each body); a copy with a meaning no helper has "
+         "stays and is listed.", TESTS1ST],
+  test="util.test.ts: each helper on '', spaces, numbers, null, undefined, objects; mission suite green",
+  out="aux-node and other packages' copies."),
+ TNC(key="n31", who="t3-claude", pts=4, wave=8, after=["n30"],
+  title="v1.2.0 N31 the two Operation pages share parts: browser connect, update banner, mission list, canvas sources, CSS",
+  owns=[MS + "operate.mjs", MS + "minion-operate.mjs", MS + "browser-connect.mjs", MS + "mission-list.mjs",
+        MS + "canvas-source-list.mjs", MS + "operate.css", MS + "minion-operate.css", MS + "operate-shell.css", MS + "operate.html",
+        MS + "minion-operate.html", MS + "operate-parts.test.mjs", MI + "ui/operate_parts.static.test.ts", AN + "minion_pages.ts", LEARN],
+  accept=ACC("mission", "aux-node"),
+  steps=["Why: item N31. minion-operate.mjs says it reuses operate.mjs but re-types it: the browser-connect dialog (operate "
+         "~1309-1398 vs minion ~1567-1700, error handling already drifted), renderExtUpdateBanner (minion ~1580 re-implements "
+         "ext-update.mjs:60), the mission list keyboard nav (~2150-2260 vs ~797-830), the needs-you chip, the canvas source list "
+         "DOM (~1845-1920 vs ~1158-1200); 96 of 196 selectors in operate.css appear verbatim in minion-operate.css.",
+         "browser-connect.mjs, mission-list.mjs, canvas-source-list.mjs and operate-shell.css, imported by both pages; minion uses "
+         "ext-update.mjs renderExtUpdateBanner. Where the copies behave differently today (e.g. browser error text), keep each "
+         "page's behaviour via a parameter and list it. New files go into the minion page list in minion_pages.ts.", TESTS1ST],
+  test="operate-parts.test.mjs (bridged): each part on both pages' DOM gives today's output; operate and minion-operate tests "
+       "green; the minion_pages import-walk test green; wc -l of both pages and both CSS files before/after",
+  out="mountOperate controllers (n32)."),
+ TNC(key="n34", who="t3-agy", pts=2, wave=8, after=["n30"],
+  title="v1.2.0 N34 chat panel: voice picking lives in voice.mjs only; one listbox key handler; recipient parse as a function",
+  owns=[MS + "assist-panel.mjs", MS + "voice.mjs", MS + "assist-panel-parts.test.mjs", MI + "ui/assist_panel_parts.static.test.ts",
+        LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item N34. pickBrowserVoice is duplicated in assist-panel.mjs:47 and voice.mjs:60 (detectReplyLang ~ detectLang); "
+         "the ArrowUp/Down/Enter/Tab/Escape block is pasted twice in assist-panel.mjs (~1661-1703, slash list and mention list); "
+         "submitPrompt's routing (command, @agent, @machine regex, picker target, task fallback; machineByHandle with 4 match rules "
+         "~1481) is inline; the failure cleanup is pasted twice (~1581-1586, ~1644-1649).",
+         "assist-panel imports voice picking from voice.mjs; one listboxKeys(list, {onPick, onClose}); resolveRecipient(text, "
+         "talk) -> {kind, to, text} as an exported pure function; one fail() for the cleanup.", TESTS1ST],
+  test="assist-panel-parts.test.mjs (bridged): resolveRecipient table (command, @agent, @machine by each of the 4 rules, picker, "
+       "fallback) equals today's routing; listbox keys; assist-panel tests green",
+  out="the chat turn queue object (v1.3)."),
+ TNC(key="n40", who="t3-agy", pts=3, wave=8, after=["t2", "t3"], auto=True,
+  title="v1.2.0 N40 aux-node tests: one copy of each fake (core socket, core, ext) in testutil.ts; source-text asserts go",
+  owns=[AN + "testutil.ts", AN + "spend.test.ts", AN + "wire_learn*.test.ts", AN + "fleet_resubscribe.test.ts",
+        AN + "r136_tab_joins_step.test.ts", AN + "r180_one_session_per_tab.test.ts", AN + "api.test.ts", AN + "main_wiring.test.ts",
+        AN + "missions*.test.ts", AN + "panes.test.ts", AN + "wire_trust_minion.test.ts", AN + "kheira_names.test.ts",
+        AN + "tail_wiring.test.ts", AN + "fast_act.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: item N40. fakeCoreSocket / fakeCore / fakeExt are defined locally in 14 test files although testutil.ts "
+         "startFakeCore exists; 6 tests assert the source TEXT of main.ts / wire_services.ts (panes.test.ts ~1222, "
+         "wire_trust_minion.test.ts ~130, missions_watch_pictures.test.ts ~72, kheira_names.test.ts, tail_wiring.test.ts ~148, "
+         "fast_act.test.ts ~249), so any refactor breaks them.",
+         "Move the fakes into testutil.ts and import them. Replace each source-text assert with a behaviour assert on the wired "
+         "object when one exists; if the behaviour is already covered elsewhere, delete the assert and name the covering test.",
+         TESTS1ST],
+  test="aux-node suite: same sorted test-title list before/after (paste the diff, must be empty) and same pass count",
+  out="real-time sleeps in tests (v1.3)."),
+ # ------------------------------------------------------------------ wave 9-10
+ TNC(key="n32", who="t3-claude", pts=5, wave=9, after=["n31"],
+  title="v1.2.0 N32 Operation page: mountOperate (~2,460-line closure) -> controllers + one pane index; operate.mjs < 1,000",
+  owns=[MS + "operate.mjs", MS + "operate-panes.mjs", MS + "operate-startbar.mjs", MS + "operate-drawer.mjs",
+        MS + "operate-reset.mjs", MS + "operate-split.test.mjs", MI + "ui/operate_split.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item N32. mountOperate (operate.mjs ~542-3000) has ~75 inner functions; four parallel pane lists (state.panes, "
+         "ownerPanes, agentPanes, minionPanes) are merged and deduped by paneOptionKey in 3+ loops inside renderPanePickers "
+         "(~1744-2033); operate.mjs:139-148 patches HTMLCollection.prototype.some at import; ~20 `typeof x === 'function'` guards "
+         "exist only so tests can pass partial fakes.",
+         "One PaneIndex (keyed map with origin tag: byKey, forMission, grouped) built once per refresh; controllers in the pattern "
+         "stop.mjs/restart.mjs use (createXController({doc, api, state})): panes/canvas sources, start bar, drawer tabs, reset "
+         "dialog. Fix the children.some() callers with [...children].some and drop the prototype patch. Resolve deps once with real "
+         "no-op defaults; drop the guards on deps mount always provides.", TESTS1ST],
+  test="operate-split.test.mjs (bridged): PaneIndex dedupe equals today's picker list on the operate test fixtures; all operate "
+       "tests green; wc -l operate.mjs < 1000",
+  out="sample mode branches (owner decision); page events contract (v1.3)."),
+ TNC(key="n41", who="t3-agy", pts=3, wave=10, after=["t4"], auto=True,
+  title="v1.2.0 N41 mission page tests: one test kit (fake fetch, host, storage, waitFor, DOM) instead of 16-way copies",
+  owns=[MS + "test-kit.mjs", MS + "*.test.mjs", MI + "ui/test_kit.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item N41. In the static tests (after t4's merges): makeFakeFetch is copied in 16 files, makeHost 14, "
+         "makeMemoryStorage 11, waitFor 11, makeOperateDom 10, flushMicrotasks 7; 46 test files read page source text, many "
+         "asserting regexes over JS/CSS instead of behaviour.",
+         "static/test-kit.mjs exports the fakes; the tests import it. Keep the real policy checks over source (no innerHTML sinks, "
+         "CSS uses tokens) in ONE lint-style test; a source-regex assert whose behaviour another test covers is deleted (name the "
+         "covering test).", TESTS1ST],
+  test="mission suite: same sorted test-title list before/after (empty diff), same pass count",
+  out="product page code."),
+ # ------------------------------------------------------------------ wave 11: comment sweeps (last: they touch every file)
+ TNC(key="n50", who="t3-agy", pts=3, wave=11, after=[], auto=True,
+  title="v1.2.0 N50 comment sweep mission/src: card ids and change history out, the why stays",
+  owns=[MI + "**", LEARN], accept=ACC("mission"),
+  steps=["Why: item N50. ~1,900 comment lines in mission/src name cards or versions (R205-A, D108g, 'Review t99bb8177', "
+         "'v1.0.12 review') instead of stating the invariant.", SWEEP],
+  test="mission suite green; the comment-only diff check prints nothing", out="code changes of any kind."),
+ TNC(key="n51", who="t3-agy", pts=2, wave=11, after=[], auto=True,
+  title="v1.2.0 N51 comment sweep mission/static (pages and CSS): card ids and change history out, the why stays",
+  owns=[MS + "**", LEARN], accept=ACC("mission"),
+  steps=["Why: item N51. ~600 tagged comment lines in mission/static pages and CSS (operate.mjs 97, assist-panel.mjs 52, "
+         "talk-to.mjs 38, operate.css 24, minion-operate.css 25, ...).", SWEEP],
+  test="mission suite green; the comment-only diff check prints nothing", out="code changes of any kind."),
+ TNC(key="n52", who="t3-agy", pts=2, wave=11, after=[], auto=True,
+  title="v1.2.0 N52 comment sweep aux-node: card ids and change history out, the why stays",
+  owns=[AN + "**", LEARN], accept=ACC("aux-node"),
+  steps=["Why: item N52. ~920 tagged comment lines in aux-node/src product files (wire_learn.ts ~220, missions.ts ~140).", SWEEP],
+  test="aux-node suite green; the comment-only diff check prints nothing", out="code changes of any kind."),
+ TNC(key="n53", who="t3-agy", pts=3, wave=11, after=[], auto=True,
+  title="v1.2.0 N53 comment sweep agent-runtime, pane, browser-ext, tools, skills, memory, fleet, aux-sdk, canvas",
+  owns=[f"{P}/{d}/**" for d in ("agent-runtime", "pane", "browser-ext", "tools", "skills", "memory", "fleet", "aux-sdk", "canvas")] + [LEARN],
+  accept=ACC("agent-runtime", "pane", "browser-ext", "tools", "skills", "memory", "fleet", "aux-sdk", "canvas"),
+  steps=["Why: item N53. ~900 tagged comment lines (agent-runtime 256, browser-ext 128, pane 127, tools 108, skills 98, memory "
+         "78, fleet 48, canvas 30, aux-sdk 28); loop.ts opens with 12 lines of story.", SWEEP],
+  test="the nine suites green; the comment-only diff check prints nothing", out="code changes of any kind."),
+ TNC(key="n3", who="t3-agy", pts=2, wave=11, after=[], auto=True,
+  title="v1.2.0 N3 Go hygiene: one spelling per error code (E_*), card ids out of core comments",
+  owns=["core/**", LEARN], accept=ACC(go=True),
+  steps=["Why: item N3. errs.go:32-52 adds CamelCase aliases for every code; product code uses both (EBadRequest 201 vs "
+         "E_BAD_REQUEST 106, EInternal 148 vs E_INTERNAL 80, EUnavailable 108 vs E_UNAVAILABLE 48), often in one file. Keep E_* "
+         "(the same text as the wire code, greppable from TypeScript): `gofmt -r 'errs.EBadRequest -> errs.E_BAD_REQUEST' -w` per "
+         "alias (inside package errs without the prefix), then delete the alias block; " + GOV + ".",
+         "Go comments: " + SWEEP],
+  test="go vet linux+windows (also " + GOV + ") and all core tests green; `git grep -nE 'errs\\.E[A-Z][a-z]' core` finds nothing",
+  out="any other code change."),
+]
+
+
+def _autolink():
+    """n-cards: an earlier-wave card that owns a file this card owns must be merged first. auto=True cards get every such card
+    in `after` (sweeps); other n-cards get a link only when no listed `after` already reaches it. Same-wave overlaps stay an
+    error (check())."""
+    keys = [x["key"] for x in CARDS]
+    for c in CARDS:
+        if not c.get("tn"):
+            continue
+        for o in CARDS:
+            if o is c or o["wave"] >= c["wave"] or o["key"] in c["after"]:
+                continue
+            if not any(x != LEARN and y != LEARN and _overlap(x, y) for x in c["owns"] for y in o["owns"]):
+                continue
+            by = {k["key"]: k for k in CARDS}
+            reached = set(c["after"]).union(*[ancestors(by, a) for a in c["after"]]) if c["after"] else set()
+            if c.get("auto") or o["key"] not in reached:
+                c["after"].append(o["key"])
+        c["after"].sort(key=keys.index)
+
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51"}  # n-cards that own mission/static page files (behaviour unchanged)
+BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
          "Kheira's own install there (the orchestrator measures the install with the read-only probe after the release). MINION SIDE: "
@@ -531,7 +1100,8 @@ def body(c):
     head = [f"repo: {REPO}", "owns: " + ", ".join(c["owns"]), "accept: " + c["accept"], "tier: " + tier(c)]
     steps = "\n".join(f"{i}. {s}" for i, s in enumerate(c["steps"], 1))
     after = ("This card starts after: " + ", ".join(c["after"]) + " (merged first; build on main as it is then).\n\n" if c["after"] else "")
-    return ("\n".join(head) + "\n\n" + BRIEF + "\n\n" + c["title"] + "\n\n" + after + COMMON + "\n\nSteps, in order:\n" + steps +
+    return ("\n".join(head) + "\n\n" + c.get("brief", BRIEF) + "\n\n" + c["title"] + "\n\n" + after + c.get("common", COMMON) +
+            "\n\nSteps, in order:\n" + steps +
             "\n\nTest to write first: " + c["test"] + "\n\nOut of scope: " + c["out"] + "\n\n" + TAIL7 + "\n")
 
 
@@ -579,7 +1149,8 @@ def check():
         assert c["accept"].endswith("&& echo accept-ok"), k
         assert LEARN in c["owns"], k
         assert "effibit" not in c["accept"], k
-        assert "Measure" in " ".join(c["steps"]) or c["key"].startswith(("h", "t")), (k, "memory card must name its measurement")
+        assert "Measure" in " ".join(c["steps"]) or c["key"].startswith(("h", "t")) or c.get("tn"), (k, "memory card must name its measurement")
+        assert not c.get("tn") or c["steps"][0].startswith("Why: item "), (k, "n-card step 1 names its design item")
         if len(body(c)) > MAX_BODY:
             warn.append(f"TOO LONG {k}: {len(body(c))}")
         filters = set(re.findall(r"--filter (\S+)", c["accept"]))
@@ -594,7 +1165,7 @@ def check():
         for o in c["owns"]:
             for flat in ("agent-runtime", "aux-node", "memory", "tools", "skills", "cli"):
                 pre = f"{P}/{flat}/src/"
-                if o.startswith(pre) and o.endswith(".test.ts") and "/" in o[len(pre):]:
+                if o.startswith(pre) and o.endswith(".test.ts") and "/" in o[len(pre):] and o not in BRIDGED:
                     raise AssertionError((k, "nested test never runs", o))
             if "*" in o or o == LEARN:
                 if "*" in o and not o.endswith("/**"):
@@ -620,6 +1191,7 @@ def check():
 
 def main():
     rc = m.run_card_mod()
+    _autolink()
     warn = check()
     waves = [int(a.split("=", 1)[1]) for a in sys_argv0 if a.startswith("--wave=")]
     only = [k for a in sys_argv0 if a.startswith("--only=") for k in a.split("=", 1)[1].split(",")]
