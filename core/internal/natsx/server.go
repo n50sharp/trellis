@@ -58,6 +58,7 @@ type Config struct {
 // Server is a running in-process NATS JetStream server.
 type Server struct {
 	ns     *server.Server
+	opts   *server.Options
 	ln     net.Listener
 	inner  string // 127.0.0.1:port the nats server listens on
 	auth   *authenticator
@@ -115,6 +116,9 @@ func Start(cfg Config) (*Server, error) {
 		CustomClientAuthentication: auth,
 		MaxControlLine:             4096,
 		DisableShortFirstPing:      true,
+		MaxPending:                 8 << 20,         // R206 M4: cap per-client pending buffer (default 64 MiB)
+		WriteDeadline:              2 * time.Second, // R206 M4: cut stalled writers promptly
+		JetStreamMaxMemory:         64 << 20,        // R206 M4: cap JetStream memory storage (default 75% of RAM)
 	}
 	ns, err := server.NewServer(opts)
 	if err != nil {
@@ -127,7 +131,7 @@ func Start(cfg Config) (*Server, error) {
 		return nil, errors.New("natsx: server not ready")
 	}
 	s := &Server{
-		ns: ns, ln: cfg.Listener, inner: ns.Addr().String(), auth: auth, splice: st,
+		ns: ns, opts: opts, ln: cfg.Listener, inner: ns.Addr().String(), auth: auth, splice: st,
 		conns: map[net.Conn]struct{}{},
 	}
 	s.wg.Add(1)

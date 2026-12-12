@@ -40,6 +40,22 @@ func (r *Runtime) HTTPSNote() string {
 	return r.ftls.note
 }
 
+var (
+	frontIdleTimeout = 60 * time.Second
+	frontReadTimeout = 30 * time.Second
+)
+
+// newFrontDoorServer builds a front-door HTTP server with bounded idle and read timeouts.
+// WriteTimeout is intentionally unset (0) so reverse-proxied streaming frames are never cut.
+func newFrontDoorServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       frontReadTimeout,
+		IdleTimeout:       frontIdleTimeout,
+	}
+}
+
 // serveFrontDoor serves h on the :4443 listener front (https + http redirect when the node has a certificate).
 func (r *Runtime) serveFrontDoor(ctx context.Context, front net.Listener, h http.Handler) {
 	var dns string
@@ -59,7 +75,7 @@ func (r *Runtime) serveFrontDoor(ctx context.Context, front net.Listener, h http
 		}
 	}
 	if dns == "" {
-		hs := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
+		hs := newFrontDoorServer(h)
 		go func() { _ = hs.Serve(front) }()
 		r.onClose(func() { _ = hs.Close() })
 		return
@@ -67,14 +83,14 @@ func (r *Runtime) serveFrontDoor(ctx context.Context, front net.Listener, h http
 	cfg := &tls.Config{GetCertificate: get, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}}
 	base := "https://" + dns
 	if ln443, err := r.node.Listen("tcp", ":443"); err == nil {
-		hs := &http.Server{Handler: redirectPages(base, h), ReadHeaderTimeout: 5 * time.Second}
+		hs := newFrontDoorServer(redirectPages(base, h))
 		go func() { _ = hs.Serve(newSniffListener(ln443, cfg)) }()
 		r.onClose(func() { _ = hs.Close() })
 	} else {
 		base += ":" + PortFrontDoor
 		r.cfg.Logf("fleetd: :443 not available (%v); https links use %s", err, base)
 	}
-	hs := &http.Server{Handler: redirectPages(base, h), ReadHeaderTimeout: 5 * time.Second}
+	hs := newFrontDoorServer(redirectPages(base, h))
 	go func() { _ = hs.Serve(newSniffListener(front, cfg)) }()
 	r.onClose(func() { _ = hs.Close() })
 	r.ftls.mu.Lock()
@@ -99,7 +115,6 @@ type sniffListener struct {
 	cfg  *tls.Config
 	ch   chan net.Conn
 	done chan struct{}
-	once sync.Once
 	err  error
 }
 
