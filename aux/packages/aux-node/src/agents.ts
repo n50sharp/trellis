@@ -34,6 +34,11 @@ export const DEFAULT_AGENT_ENTRYPOINT = path.resolve(
 
 export const DEFAULT_BUS_ATTACH_TIMEOUT_MS = 35_000;
 export const DEFAULT_BUS_HELLO_TIMEOUT_MS = 30_000;
+/** v1.2.0 M6 (R206): an agent process with no turn for this long is stopped; the next send / warm / cron job starts it. */
+export const IDLE_AGENT_STOP_MS = 30 * 60_000;
+export const IDLE_AGENT_CHECK_MS = 60_000;
+/** Calls to an agent's runtime that are a turn: in flight they block the idle stop, and their start and end restart the clock. */
+const TURN_METHODS = new Set(["turn.run", "turn.btw", "context.handover"]);
 
 export type AgentState = "stopped" | "starting" | "running" | "paused";
 export type AgentSignal = "pause" | "resume" | "stop" | "kill";
@@ -104,6 +109,14 @@ interface ActiveAgentEntry {
   state: "running" | "paused";
   peer: JsonRpcPeer;
   pid?: number;
+  /** M6: ms clock time of the last turn start / end, approval step or start; the idle stop counts from it. */
+  lastActiveAt: number;
+  /** M6: turn calls in flight, and approval waits (exec_approval.watch) in flight; either blocks the idle stop. */
+  turnsInFlight: number;
+  approvalsOpen: number;
+  /** M6: a clean stop was sent; the entry is no longer handed out, a new start waits for `closed`. */
+  stopping: boolean;
+  closed: Promise<void>;
 }
 
 export interface AgentManagerOptions {
@@ -122,6 +135,12 @@ export interface AgentManagerOptions {
    * wire_changes_minion.ts), filled after the services start; read per call. agent is the connected agent.
    */
   busExtensions?: { handlers: Record<string, (agent: string, params: unknown) => Promise<unknown>> };
+  /** M6: idle time before a clean stop (default IDLE_AGENT_STOP_MS). */
+  idleStopMs?: number;
+  /** M6: how often the idle sweep looks (default IDLE_AGENT_CHECK_MS); 0 = no timer, sweepIdle() is called by hand. */
+  idleCheckMs?: number;
+  /** M6: the clock of the idle time (tests inject a fake one). */
+  idleClock?: { now(): number };
 }
 
 /**
@@ -361,6 +380,10 @@ export class AgentManager {
 
   private readonly active = new Map<string, ActiveAgentEntry>();
   private readonly starting = new Map<string, Promise<{ launch_id: string }>>();
+  private readonly idleStopMs: number;
+  private readonly idleCheckMs: number;
+  private readonly idleClock: { now(): number };
+  private idleTimer: NodeJS.Timeout | null = null;
 
   constructor(opts: AgentManagerOptions) {
     this.core = opts.core;
@@ -373,11 +396,14 @@ export class AgentManager {
     this.rules = opts.rules;
     this.onBusEvent = opts.onBusEvent;
     this.onAgentStopped = opts.onAgentStopped;
+    this.idleStopMs = opts.idleStopMs ?? IDLE_AGENT_STOP_MS;
+    this.idleCheckMs = opts.idleCheckMs ?? IDLE_AGENT_CHECK_MS;
+    this.idleClock = opts.idleClock ?? { now: () => Date.now() };
   }
 
   getRunningEntry(agent: string): { launchId: string; state: "running" | "paused"; peer: JsonRpcPeer; pid?: number } | null {
     const entry = this.active.get(agent);
-    if (!entry || entry.peer.isClosed) {
+    if (!entry || entry.peer.isClosed || entry.stopping) {
       return null;
     }
     return { launchId: entry.launchId, state: entry.state, peer: entry.peer, ...(entry.pid ? { pid: entry.pid } : {}) };
@@ -407,7 +433,7 @@ export class AgentManager {
   listRunningEntries(): Array<{ agent: string; launchId: string; peer: JsonRpcPeer }> {
     const out: Array<{ agent: string; launchId: string; peer: JsonRpcPeer }> = [];
     for (const entry of this.active.values()) {
-      if (!entry.peer.isClosed && entry.state === "running") {
+      if (!entry.peer.isClosed && !entry.stopping && entry.state === "running") {
         out.push({ agent: entry.agent, launchId: entry.launchId, peer: entry.peer });
       }
     }
@@ -445,7 +471,8 @@ export class AgentManager {
     }
 
     const existing = this.active.get(agent);
-    if (existing && !existing.peer.isClosed) {
+    if (existing && !existing.peer.isClosed && !existing.stopping) {
+      existing.lastActiveAt = this.idleClock.now(); // a send, warm or cron job is use: the idle clock restarts
       return { launch_id: existing.launchId };
     }
 
@@ -454,7 +481,11 @@ export class AgentManager {
       return inflight;
     }
 
-    const task = this.doStartAgent(agent, opts).finally(() => {
+    const stopping = existing && !existing.peer.isClosed ? existing : null;
+    const task = (async () => {
+      if (stopping) await this.waitStopped(stopping); // M6: a send that meets an idle stop in progress starts a fresh agent
+      return this.doStartAgent(agent, opts);
+    })().finally(() => {
       if (this.starting.get(agent) === task) {
         this.starting.delete(agent);
       }
@@ -503,14 +534,22 @@ export class AgentManager {
       throw err;
     }
 
+    let markClosed!: () => void;
     const entry: ActiveAgentEntry = {
       agent,
       launchId,
       state: "running",
       peer,
+      lastActiveAt: this.idleClock.now(),
+      turnsInFlight: 0,
+      approvalsOpen: 0,
+      stopping: false,
+      closed: new Promise<void>((resolve) => (markClosed = resolve)),
       ...(typeof launchRes.pid === "number" && launchRes.pid > 0 ? { pid: launchRes.pid } : {}),
     };
     this.active.set(agent, entry);
+    this.trackTurns(entry);
+    this.ensureIdleTimer();
 
     peer.onNotification("event", (params) => {
       this.handleBusEventNotification(agent, params);
@@ -521,10 +560,117 @@ export class AgentManager {
       if (current === entry) {
         this.active.delete(agent);
       }
+      if (this.active.size === 0) this.stopIdleTimer(); // M6: no agent left, nothing to sweep until the next start
+      markClosed();
       this.onAgentStopped?.(agent, launchId);
     });
 
     return { launch_id: launchId };
+  }
+
+  /** M6: wraps the agent peer's call() so turn calls are counted (in flight blocks the idle stop; start and end restart its clock). */
+  private trackTurns(entry: ActiveAgentEntry): void {
+    const peer = entry.peer;
+    const original = peer.call.bind(peer) as (method: string, params?: unknown, options?: unknown) => Promise<unknown>;
+    (peer as unknown as { call: typeof original }).call = (method, params, options) => {
+      if (!TURN_METHODS.has(method)) return original(method, params, options);
+      entry.turnsInFlight++;
+      entry.lastActiveAt = this.idleClock.now();
+      const done = (): void => {
+        entry.turnsInFlight--;
+        entry.lastActiveAt = this.idleClock.now();
+      };
+      let res: Promise<unknown>;
+      try {
+        res = original(method, params, options);
+      } catch (err) {
+        done();
+        throw err;
+      }
+      return res.finally(done);
+    };
+  }
+
+  /** M6: an approval waiting for the owner (exec_approval.watch in flight) blocks the idle stop; every approval step is activity. */
+  private trackApproval(agent: string, method: string, result: Promise<unknown>): Promise<unknown> {
+    if (!method.startsWith("exec_approval.")) return result;
+    const entry = this.active.get(agent);
+    if (!entry) return result;
+    entry.lastActiveAt = this.idleClock.now();
+    if (method !== "exec_approval.watch") return result;
+    entry.approvalsOpen++;
+    return Promise.resolve(result).finally(() => {
+      entry.approvalsOpen--;
+      entry.lastActiveAt = this.idleClock.now();
+    });
+  }
+
+  /**
+   * M6 (R206): stops every agent (not the background agent, which has its own rule; not a paused one) that has had no turn for
+   * idleStopMs and has no turn running, no approval open and no start in progress. The stop is the clean one of agent.signal stop;
+   * the next send / session.warm / cron job starts the agent again (startAgent). Returns how many stops were sent.
+   */
+  async sweepIdle(): Promise<number> {
+    const now = this.idleClock.now();
+    const due: ActiveAgentEntry[] = [];
+    for (const entry of this.active.values()) {
+      if (entry.agent === BACKGROUND_AGENT || entry.peer.isClosed || entry.stopping || entry.state !== "running") continue;
+      if (entry.turnsInFlight > 0 || entry.approvalsOpen > 0 || this.starting.has(entry.agent)) continue;
+      if (now - entry.lastActiveAt < this.idleStopMs) continue;
+      entry.stopping = true; // set before any await: from here no caller is handed this process
+      due.push(entry);
+    }
+    const results = await Promise.all(
+      due.map(async (entry) => {
+        try {
+          await this.signalAgent(entry.agent, "stop");
+          return 1;
+        } catch {
+          entry.stopping = false; // the stop did not go out: the agent stays usable and is looked at again next sweep
+          return 0;
+        }
+      }),
+    );
+    return results.reduce<number>((a, b) => a + b, 0);
+  }
+
+  /** M6: waits for a process told to stop to close (kill after 5 s) so a new start does not meet the old one. */
+  private async waitStopped(entry: ActiveAgentEntry): Promise<void> {
+    const closedWithin = async (ms: number): Promise<boolean> => {
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), ms);
+        timer.unref();
+      });
+      try {
+        return await Promise.race([entry.closed.then(() => true), timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    if (await closedWithin(5_000)) return;
+    await callCore(this.core, "proc.signal", { launch_id: entry.launchId, signal: "kill" }).catch(() => {});
+    entry.peer.close();
+    if (await closedWithin(5_000)) return;
+    throw new CoreError({ code: "E_UNAVAILABLE", message: `agent "${entry.agent}" did not stop`, retryable: true });
+  }
+
+  private ensureIdleTimer(): void {
+    if (this.idleTimer || this.idleCheckMs <= 0) return;
+    this.idleTimer = setInterval(() => {
+      void this.sweepIdle().catch(() => 0);
+      if (this.active.size === 0) this.stopIdleTimer(); // no agent left: nothing to look at until the next start
+    }, this.idleCheckMs);
+    this.idleTimer.unref();
+  }
+
+  private stopIdleTimer(): void {
+    if (this.idleTimer) clearInterval(this.idleTimer);
+    this.idleTimer = null;
+  }
+
+  idleTimerRunning(): boolean {
+    return this.idleTimer !== null;
   }
 
   private awaitBusHello(peer: JsonRpcPeer, agent: string, launchId: string): Promise<void> {
@@ -645,7 +791,7 @@ export class AgentManager {
           peer.handle(method, (params) => {
             const h = this.busExtensions?.handlers[method] ?? memoryExtensionHandler(this.memory, method);
             if (!h) throw new CoreError({ code: "E_UNAVAILABLE", message: `${method}: not offered on this node`, retryable: false });
-            return h(agent, params);
+            return this.trackApproval(agent, method, h(agent, params));
           });
         }
         resolve();
@@ -781,6 +927,7 @@ export class AgentManager {
   }
 
   closeAll(): void {
+    this.stopIdleTimer();
     for (const entry of this.active.values()) {
       entry.peer.close();
     }
