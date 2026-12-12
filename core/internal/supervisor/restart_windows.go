@@ -19,7 +19,7 @@ func (m *osServiceManager) Restart(ctx context.Context, target RestartTarget) er
 	}
 	run := m.cfg.Exec
 	if run == nil {
-		run = runWinCmd
+		run = runCmd
 	}
 	detached := m.cfg.StartDetached
 	if detached == nil {
@@ -43,18 +43,6 @@ func (m *osServiceManager) Restart(ctx context.Context, target RestartTarget) er
 	default:
 		return fmt.Errorf("unsupported restart target %q", target)
 	}
-}
-
-func runWinCmd(ctx context.Context, name string, args ...string) error {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
-		}
-		return fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, msg)
-	}
-	return nil
 }
 
 func startDetachedWinCmd(name string, args ...string) error {

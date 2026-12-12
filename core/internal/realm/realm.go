@@ -21,6 +21,7 @@ import (
 
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/fsx"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/vault"
 )
@@ -59,57 +60,11 @@ func realmDir(stateDir string) (string, error) {
 	return filepath.Join(stateDir, Dir), nil
 }
 
-// createExclusive writes data to a new file with mode 0600, failing with os.ErrExist if it exists
-// (the pattern of core/internal/broker/grant.go).
-func createExclusive(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(path)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(path)
-		return err
-	}
-	return f.Close()
-}
+// createExclusive and writeAtomic keep the names the realm files already call; the bodies live in fsx.
+var createExclusive = fsx.CreateExclusive
 
-// writeAtomic replaces path with data: write a temp file in the same dir, sync, rename over the target.
-func writeAtomic(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
-}
+// writeAtomic replaces path with data at mode 0600.
+func writeAtomic(path string, data []byte) error { return fsx.WriteAtomic(path, data, 0o600) }
 
 // readTrim reads a small state file and trims trailing whitespace.
 func readTrim(path string) (string, error) {

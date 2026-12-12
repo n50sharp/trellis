@@ -5,7 +5,6 @@ package supervisor
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 
 	"trellis.dev/core/internal/errs"
@@ -18,7 +17,7 @@ func (m *osServiceManager) Restart(ctx context.Context, target RestartTarget) er
 	}
 	run := m.cfg.Exec
 	if run == nil {
-		run = runSystemctl
+		run = runCmd
 	}
 	switch t {
 	case RestartTargetAux:
@@ -43,16 +42,4 @@ func (m *osServiceManager) systemctlArgs(args ...string) []string {
 		return append([]string{"--user"}, args...)
 	}
 	return args
-}
-
-func runSystemctl(ctx context.Context, name string, args ...string) error {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
-		}
-		return fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, msg)
-	}
-	return nil
 }

@@ -19,6 +19,7 @@ import (
 
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/fsx"
 	"trellis.dev/core/internal/vault"
 )
 
@@ -77,7 +78,7 @@ func LoadOrCreateNodeKey(stateDir string) (*Signer, error) {
 		if _, err := rand.Read(seed); err != nil {
 			return nil, errs.New(errs.EInternal, "broker: generate approval key")
 		}
-		if err := createExclusive(path, []byte(hex.EncodeToString(seed))); err != nil {
+		if err := fsx.CreateExclusive(path, []byte(hex.EncodeToString(seed))); err != nil {
 			if !errors.Is(err, os.ErrExist) {
 				return nil, errs.New(errs.EInternal, fmt.Sprintf("broker: write approval key: %v", err))
 			}
@@ -101,24 +102,6 @@ func trimSpace(b []byte) []byte {
 		b = b[:len(b)-1]
 	}
 	return b
-}
-
-func createExclusive(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(path)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(path)
-		return err
-	}
-	return f.Close()
 }
 
 // Sign fills KeyID, V, Type and Sig on g.
