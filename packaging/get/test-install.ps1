@@ -70,6 +70,26 @@ Check ($kcfg -eq "[budget]`nmax = 3`n`n[pane]`nenabled = true`n`n[fleet]`nenable
 $pcfg = Set-PaneConfig "[fleet]`nenabled = true`n`n[pane]`nenabled = false`n" 'C:\Program Files\Trellis\browser\chrome-headless-shell-win64\chrome-headless-shell.exe' ('cd' * 32)
 Check ($pcfg -eq "[fleet]`nenabled = true`n`n[pane]`nenabled = true`nchromium_path = `"C:\\Program Files\\Trellis\\browser\\chrome-headless-shell-win64\\chrome-headless-shell.exe`"`nchromium_sha256 = `"$('cd' * 32)`"`n") 'Set-PaneConfig writes [pane] and keeps [fleet]'
 
+# 2b. H7: the overlord get folder keeps only the new .deb and the one installed before it (nothing else is touched).
+$gd = Join-Path $tmp 'getdir'; $newFrom = Join-Path $tmp 'newfrom'
+foreach ($d in $gd, $newFrom) { [void][System.IO.Directory]::CreateDirectory($d) }
+foreach ($v in '0.8.0', '0.9.0', '0.10.0', '1.0.0', '1.1.0', '1.1.1') { [System.IO.File]::WriteAllText((Join-Path $gd "trellis_${v}_amd64.deb"), ('x' * 1048576)) }
+foreach ($n in 'install.ps1', 'install.sh', 'SHA256SUMS', 'trellis_1.1.1_arm64.deb', 'notes.txt') { [System.IO.File]::WriteAllText((Join-Path $gd $n), "keep $n") }
+[System.IO.File]::WriteAllText((Join-Path $newFrom 'trellis_1.2.0_amd64.deb'), ('x' * 1048576))
+Copy-Item -LiteralPath (Join-Path $newFrom 'trellis_1.2.0_amd64.deb') -Destination $gd
+$r = Remove-OldGetDebs $gd $newFrom
+$left = @(Get-ChildItem -LiteralPath $gd -File | ForEach-Object { $_.Name } | Sort-Object)
+Check ((($left | Where-Object { $_ -like 'trellis_*_amd64.deb' }) -join ',') -eq 'trellis_1.1.1_amd64.deb,trellis_1.2.0_amd64.deb') "get folder with 5 old debs + current keeps only current and previous ($($left -join ' '))"
+Check ($r.Count -eq 5 -and $r.Bytes -eq 5242880 -and $r.Line -eq 'removed 5 old packages (5 MB)') "removal line says how many and how big ($($r.Line))"
+Check (($left -contains 'install.ps1') -and ($left -contains 'install.sh') -and ($left -contains 'SHA256SUMS') -and ($left -contains 'trellis_1.1.1_arm64.deb') -and ($left -contains 'notes.txt')) 'install scripts, SHA256SUMS, other-arch debs and other files untouched'
+Check ((Get-Content -LiteralPath (Join-Path $gd 'install.ps1') -Raw) -eq 'keep install.ps1') 'install.ps1 in the get folder not modified'
+$r2 = Remove-OldGetDebs $gd $newFrom
+Check ($r2.Count -eq 0 -and $r2.Line -eq $null) 'second run removes nothing and prints nothing'
+$gd2 = Join-Path $tmp 'getdir2'; [void][System.IO.Directory]::CreateDirectory($gd2)
+foreach ($v in '1.2.0', '1.9.0', '1.10.0') { [System.IO.File]::WriteAllText((Join-Path $gd2 "trellis_${v}_amd64.deb"), 'x') }
+$r3 = Remove-OldGetDebs $gd2 $newFrom
+Check ($r3.Count -eq 1 -and (Test-Path -LiteralPath (Join-Path $gd2 'trellis_1.10.0_amd64.deb')) -and (Test-Path -LiteralPath (Join-Path $gd2 'trellis_1.2.0_amd64.deb'))) 'versions compare as numbers (1.10.0 is newer than 1.9.0)'
+
 # 3. The whole script with -WhatIf and -Check: checks every checksum, changes nothing.
 $exe = (Get-Process -Id $PID).Path
 $pd = Join-Path $tmp 'programdata'; $pf = Join-Path $tmp 'programfiles'

@@ -352,6 +352,8 @@ function Install-Trellis {
             if ($LASTEXITCODE -ne 0) { Fail 6 'trellisd role set overlord failed' }
             [void][System.IO.Directory]::CreateDirectory($GetDir)
             Copy-Item -Path (Join-TrellisPath $From '*') -Destination $GetDir -Recurse -Force
+            $pruned = Remove-OldGetDebs $GetDir $From
+            if ($pruned.Line) { Write-Host "trellis install: $($pruned.Line)" }
             # release.sh puts the installer scripts under dist/get/; minions fetch <get_url>/install.ps1 and
             # fleetd.BuildInstallLine hashes <GetDir>/install.sh|install.ps1, so they must sit at the top of the get dir.
             $distGet = Join-TrellisPath $From 'get'
@@ -500,6 +502,34 @@ function Stop-UserTask {
 }
 
 # Migration: a TrellisBoot scheduled task from sprint 7-11 is stopped and unregistered; state and pin are untouched.
+# H7 (R207): the overlord get folder keeps only the new release .deb(s) and the one installed before them.
+# Deletes only trellis_<ver>_amd64.deb files; install scripts, SHA256SUMS, other arches and everything else stay.
+# "New" = the debs under $From; "previous" = the highest version among the other debs in $GetDir (compared as numbers).
+# Returns @{ Count; Bytes; Line } where Line is the one log line ('' -> $null when nothing was removed).
+function Remove-OldGetDebs([string]$GetDir, [string]$From) {
+    $rx = '^trellis_(\d+(?:\.\d+)*)(?:[-+~][A-Za-z0-9.+~-]*)?_amd64\.deb$'
+    $new = @{}
+    foreach ($f in @(Get-ChildItem -LiteralPath $From -File -ErrorAction SilentlyContinue)) { if ($f.Name -match $rx) { $new[$f.Name] = $true } }
+    $old = @()
+    foreach ($f in @(Get-ChildItem -LiteralPath $GetDir -File -ErrorAction SilentlyContinue)) {
+        if ($f.Name -match $rx -and -not $new.ContainsKey($f.Name)) {
+            $nums = @($Matches[1] -split '\.' | ForEach-Object { [long]$_ })
+            $old += [pscustomobject]@{ File = $f; Key = (($nums + @(0, 0, 0, 0, 0, 0))[0..5] | ForEach-Object { '{0:D12}' -f $_ }) -join '.' }
+        }
+    }
+    if ($new.Count -eq 0) { return [pscustomobject]@{ Count = 0; Bytes = 0L; Line = $null } }   # nothing new was copied: keep everything
+    $sorted = @($old | Sort-Object -Property Key -Descending)
+    $count = 0; $bytes = 0L
+    for ($i = 1; $i -lt $sorted.Count; $i++) {
+        $bytes += $sorted[$i].File.Length
+        Remove-Item -LiteralPath $sorted[$i].File.FullName -Force
+        $count++
+    }
+    $line = $null
+    if ($count -gt 0) { $line = "removed $count old packages ($([math]::Round($bytes / 1MB)) MB)" }
+    return [pscustomobject]@{ Count = $count; Bytes = $bytes; Line = $line }
+}
+
 function Remove-OldBootTask {
     if ($Mode -eq 'user') { return }
     if (-not (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue)) { return }
