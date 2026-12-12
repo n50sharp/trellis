@@ -1,0 +1,35 @@
+09:43:15 ===== 09:43:15 Ryzen test run c1d2e4cd88 (trellis): go skills memory fleet mission aux-node canvas agent-runtime tools pane browser-ext
+09:44:11 [c1d2e4cd88] === PKG go
+09:46:41 [c1d2e4cd88] ℹ pass 45
+09:46:42 [c1d2e4cd88] ℹ fail 0
+09:46:42 [c1d2e4cd88] === PKG skills
+09:46:43 [c1d2e4cd88] ℹ pass 177
+09:46:43 [c1d2e4cd88] ℹ fail 0
+09:46:50 [c1d2e4cd88] === PKG memory
+09:46:53 [c1d2e4cd88] ℹ pass 108
+09:46:53 [c1d2e4cd88] ℹ fail 0
+09:47:02 [c1d2e4cd88] === PKG fleet
+09:47:04 [c1d2e4cd88] ℹ pass 114
+09:47:04 [c1d2e4cd88] ℹ fail 0
+09:47:14 [c1d2e4cd88] === PKG mission
+09:48:15 [c1d2e4cd88] ℹ pass 3170
+09:48:15 [c1d2e4cd88] ℹ fail 0
+09:48:24 [c1d2e4cd88] === PKG aux-node
+09:49:39 [c1d2e4cd88] ℹ pass 1053
+09:49:39 [c1d2e4cd88] ℹ fail 0
+09:49:45 [c1d2e4cd88] === PKG canvas
+09:49:48 [c1d2e4cd88] ℹ pass 56
+09:49:48 [c1d2e4cd88] ℹ fail 0
+09:49:57 [c1d2e4cd88] === PKG agent-runtime
+09:50:04 [c1d2e4cd88] ℹ pass 395
+09:50:04 [c1d2e4cd88] ℹ fail 0
+09:50:08 [c1d2e4cd88] === PKG tools
+09:50:11 [c1d2e4cd88] ℹ pass 289
+09:50:11 [c1d2e4cd88] ℹ fail 0
+09:50:19 [c1d2e4cd88] === PKG pane
+09:50:23 [c1d2e4cd88] ℹ pass 339
+09:50:23 [c1d2e4cd88] ℹ fail 0
+09:50:29 [c1d2e4cd88] === PKG browser-ext
+09:50:35 [c1d2e4cd88] ℹ pass 163
+09:50:35 [c1d2e4cd88] ℹ fail 0
+09:50:41 ===== 09:50:41 c1d2e4cd88 done: rc=0
