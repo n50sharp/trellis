@@ -1,0 +1,142 @@
+{
+ "_comment": "Test tiers map (v1.2.0 T8, R209). Reviewed like code. packages.<name>.dirs = the source dirs, .deps = direct @trellis/* dependencies from its package.json (python3 -I scripts/test_tiers.py --check keeps this honest). core = the Go lane (ryzen-test.sh name 'go'). shared = paths both sides read: any change runs every package and go. ignore = paths no package or go test reads (learnings, scripts/*.py, which have their own test_*.py): a change there runs nothing. A path in no lane runs every package (fail safe). See docs/test-tiers.md.",
+ "packages": {
+  "agent-runtime": {
+   "dirs": [
+    "aux/packages/agent-runtime/"
+   ],
+   "deps": [
+    "aux-sdk",
+    "context",
+    "skills",
+    "tools"
+   ]
+  },
+  "aux-node": {
+   "dirs": [
+    "aux/packages/aux-node/"
+   ],
+   "deps": [
+    "aux-sdk",
+    "memory",
+    "skills"
+   ]
+  },
+  "aux-sdk": {
+   "dirs": [
+    "aux/packages/aux-sdk/"
+   ],
+   "deps": []
+  },
+  "browser-ext": {
+   "dirs": [
+    "aux/packages/browser-ext/"
+   ],
+   "deps": []
+  },
+  "canvas": {
+   "dirs": [
+    "aux/packages/canvas/"
+   ],
+   "deps": []
+  },
+  "checkpoints": {
+   "dirs": [
+    "aux/packages/checkpoints/"
+   ],
+   "deps": []
+  },
+  "cli": {
+   "dirs": [
+    "aux/packages/cli/"
+   ],
+   "deps": [
+    "aux-sdk"
+   ]
+  },
+  "context": {
+   "dirs": [
+    "aux/packages/context/"
+   ],
+   "deps": [
+    "aux-sdk"
+   ]
+  },
+  "fleet": {
+   "dirs": [
+    "aux/packages/fleet/"
+   ],
+   "deps": [
+    "aux-sdk"
+   ]
+  },
+  "memory": {
+   "dirs": [
+    "aux/packages/memory/"
+   ],
+   "deps": [
+    "aux-sdk"
+   ]
+  },
+  "mission": {
+   "dirs": [
+    "aux/packages/mission/"
+   ],
+   "deps": [
+    "aux-sdk",
+    "fleet"
+   ]
+  },
+  "pane": {
+   "dirs": [
+    "aux/packages/pane/"
+   ],
+   "deps": []
+  },
+  "scheduler": {
+   "dirs": [
+    "aux/packages/scheduler/"
+   ],
+   "deps": [
+    "aux-sdk"
+   ]
+  },
+  "skills": {
+   "dirs": [
+    "aux/packages/skills/"
+   ],
+   "deps": [
+    "aux-sdk",
+    "tools"
+   ]
+  },
+  "tools": {
+   "dirs": [
+    "aux/packages/tools/"
+   ],
+   "deps": [
+    "aux-sdk"
+   ]
+  }
+ },
+ "core": {
+  "name": "go",
+  "dirs": [
+   "core/"
+  ]
+ },
+ "shared": {
+  "dirs": [
+   "aux/contracts/",
+   "schema/",
+   "policy/",
+   "testdata/"
+  ]
+ },
+ "ignore": [
+  ".trail/",
+  ".sf/",
+  "scripts/v*_cards.py",
+  "docs/test-tiers.md"
+ ]
+}
