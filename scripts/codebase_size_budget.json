@@ -1,0 +1,7 @@
+{
+  "product_lines": 267235,
+  "test_lines": 282235,
+  "total_lines": 647555,
+  "release_mb": 1087.4,
+  "_reason": "v1.2.0 H8 (R207 'Track the size'): first ceilings = the newest measured row, 1.1.2 (product 261,995 / tests 276,701 / total 634,858 / release 1066.1 MB) + 2 %. A version that grows past one without a '| size |' row in CHANGELOG.md naming it fails codebase_size.py. Raise a ceiling only with the owner's OK, and write the new reason here."
+}
