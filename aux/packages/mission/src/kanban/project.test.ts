@@ -115,3 +115,56 @@ test("columnOf maps the E31 states", () => {
   assert.equal(columnOf("running", { openAction: true }), "needs_you");
   assert.equal(columnOf("blocked", { blockFinal: true }), "done");
 });
+
+// v1.2.0 M10 (R206): the projection keeps open missions and ended ones touched in the last 24 h; an older one is read back from the ledger when a page asks.
+const DAY = 24 * 3600 * 1000;
+test("M10: a trimmed ended mission leaves memory; its board and report history read the same after ensure", async () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const old = (s: number) => new Date(now - 3 * DAY + s * 1000).toISOString();
+  const mk = (kind: string, payload: Record<string, unknown>, s: number): KanbanEvent => ({ seq: ++seq, event_id: `e${seq}`, kind, ts: old(s), payload });
+  const report1 = { at: old(10), run: 1, headline: "first run" };
+  const report2 = { at: old(20), run: 2, headline: "second run" };
+  const oldEvents: KanbanEvent[] = [
+    mk("task_assigned", { task_id: "o1", mission_id: "OLD", title: "do o1", assignee: "minion:m1" }, 1),
+    mk("task_claimed", { task_id: "o1", claimed_by: "m1" }, 2),
+    mk("task_result", { task_id: "o1", outcome: "done" }, 3),
+    mk("mission_msg", { mission_id: "OLD", msg_id: "report:OLD", report: report1 }, 10),
+    mk("mission_msg", { mission_id: "OLD", msg_id: "report:OLD:2", report: report2 }, 20),
+    mk("mission_state_change", { mission_id: "OLD", from: "running", to: "done" }, 21),
+  ];
+  const liveEvents: KanbanEvent[] = [{ seq: ++seq, event_id: `e${seq}`, kind: "task_assigned", ts: new Date(now - 1000).toISOString(), payload: { task_id: "l1", mission_id: "LIVE", title: "live", assignee: "minion:m1" } }];
+  let loads = 0;
+  const k = new KanbanProjection({ now: () => now, isOpen: (m) => m === "LIVE", load: async (m) => (loads++, oldEvents.filter((e) => (e.payload as { mission_id?: string }).mission_id === m || (e.payload as { task_id?: string }).task_id === "o1")) });
+  k.rebuild([...oldEvents, ...liveEvents]);
+  const before = k.board("OLD");
+  assert.equal(before.reports?.length, 2);
+  assert.deepEqual(k.missions().sort(), ["LIVE", "OLD"]);
+
+  assert.equal(k.trim(), 1);
+  assert.deepEqual(k.missions(), ["LIVE"], "the old mission's tasks left memory");
+  assert.equal(Object.values(k.board("OLD").columns).flat().length, 0);
+  assert.equal(k.board("OLD").report, undefined, "its reports left memory too");
+
+  await k.ensure("OLD");
+  assert.equal(loads, 1);
+  assert.deepEqual(k.board("OLD"), before, "board, last report and report history read the same again");
+  assert.deepEqual(k.board("LIVE").columns.todo.length + k.board("LIVE").columns.assigned.length, 1);
+});
+
+test("M10: a mission with a new event after it left memory is rebuilt whole by ensure", async () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const old = (s: number) => new Date(now - 3 * DAY + s * 1000).toISOString();
+  const first: KanbanEvent[] = [
+    { seq: ++seq, event_id: `e${seq}`, kind: "task_assigned", ts: old(1), payload: { task_id: "a1", mission_id: "OLD2", title: "a1", assignee: "minion:m1" } },
+    { seq: ++seq, event_id: `e${seq}`, kind: "task_result", ts: old(2), payload: { task_id: "a1", outcome: "done" } },
+  ];
+  const ledger = [...first];
+  const k = new KanbanProjection({ now: () => now, isOpen: () => false, load: async () => [...ledger] });
+  k.rebuild(first);
+  k.trim();
+  const again: KanbanEvent = { seq: ++seq, event_id: `e${seq}`, kind: "task_assigned", ts: new Date(now).toISOString(), payload: { task_id: "a2", mission_id: "OLD2", title: "a2", assignee: "minion:m1" } };
+  ledger.push(again);
+  k.apply(again);
+  await k.ensure("OLD2");
+  assert.deepEqual(Object.values(k.board("OLD2").columns).flat().map((c) => c.task_id).sort(), ["a1", "a2"]);
+});

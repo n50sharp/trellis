@@ -94,9 +94,17 @@ export interface MissionLedgerEvent {
 /** FleetCorePort plus ledger.read: everything the mission services need from the core. */
 export interface MissionsCorePort extends FleetCorePort {
   /** This node's own events from seq from_seq. */
-  ledgerRead(from_seq: number, limit: number): Promise<MissionLedgerEvent[]>;
+  ledgerRead(from_seq: number, limit: number, kinds?: readonly string[]): Promise<MissionLedgerEvent[]>;
   /** Overlord: events replicated from minions, in arrival order from import_seq (core ledger.read filter.imported). */
-  ledgerReadImported?(from_import_seq: number, limit: number): Promise<MissionLedgerEvent[]>;
+  ledgerReadImported?(from_import_seq: number, limit: number, kinds?: readonly string[]): Promise<MissionLedgerEvent[]>;
+}
+
+/** v1.2.0 M10 (R206): the first day of a mission's quiet time that its lines, board and report stay in memory after it ends. */
+const MISSION_KINDS = ["mission_msg", "steer", "follow_up", "task_assigned", "task_claimed", "task_progress", "task_result", "task_blocked", "mission_finding", "approval_requested", "approval_decided", "approval_expired", "mission_goal_judgement", "change_proposed", "change_decided", "pane_opened", "pane_action", "mission_state_change"] as const;
+
+/** `report:<mission>` (run 1) or `report:<mission>:<run>` -> the mission id (M10: the sets of already posted reports are trimmed by mission). */
+export function reportMissionOf(msgId: string): string {
+  return msgId.replace(/^report:/, "").replace(/:\d+$/, "");
 }
 
 /**
@@ -196,6 +204,8 @@ export interface MissionsHandle {
   web?: MissionWebService;
   /** Overlord: reads new ledger events into every projection. */
   poll(): Promise<void>;
+  /** Overlord (M10): the missions whose chat lines and board are in memory right now. */
+  held?(): { chat: string[]; kanban: string[] };
   /** Overlord: one offline-minion pass (degraded tasks, blocked missions). */
   degradedTick(): Promise<void>;
   close(): Promise<void>;
@@ -825,7 +835,70 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const markTakenOver = (task_id: string): void => {
     missionStore.stmt("UPDATE mission_task_states SET final = 1 WHERE task_id = ? AND state = 'blocked'").run(task_id);
   };
-  const projection = new KanbanProjection();
+  // v1.2.0 M10 (R206): the open missions (store state, refreshed before each trim); only they and ended ones touched in the last day stay in memory.
+  let openIds = new Set<string>();
+  const refreshOpen = (): void => {
+    const now = Date.now();
+    openIds = new Set(
+      missions
+        .list({ includeArchived: true })
+        .missions.filter((m) => {
+          const x = m as { state?: string; archived?: boolean | null; updated_at?: string };
+          // open, or ended/archived but changed in the last day (the store's own clock: the ledger events of a replay carry old times)
+          return (!x.archived && x.state !== "done" && x.state !== "failed" && x.state !== "stopped") || now - Date.parse(x.updated_at ?? "") < 24 * 3600 * 1000;
+        })
+        .map((m) => m.mission_id),
+    );
+  };
+  // One mission's events from the ledger (own and replicated), for a page that asks for a mission that left memory: the chat and the board share one scan.
+  type MissionScan = { chat: MissionLedgerEvent[]; kanban: MissionLedgerEvent[] };
+  let lastScan: { mission_id: string; p: Promise<MissionScan> } | null = null;
+  const scanMission = (mission_id: string): Promise<MissionScan> => {
+    if (lastScan?.mission_id === mission_id) return lastScan.p;
+    const p = (async (): Promise<MissionScan> => {
+      const taskIds = new Set(taskStore.list({ mission_id }).map((t) => t.task_id));
+      const out: MissionScan = { chat: [], kanban: [] };
+      const requests = new Set<string>();
+      const decided: MissionLedgerEvent[] = [];
+      const take = (ev: MissionLedgerEvent): void => {
+        const q = (ev.payload ?? {}) as Record<string, unknown>;
+        if (q.mission_id === mission_id && typeof q.task_id === "string") taskIds.add(q.task_id);
+        if (chat.missionOf(ev as never) === mission_id) out.chat.push(ev);
+        const mine = q.mission_id === mission_id || (typeof q.task_id === "string" && taskIds.has(q.task_id));
+        if (ev.kind === "approval_decided" || ev.kind === "approval_expired") decided.push(ev);
+        else if (mine) {
+          out.kanban.push(ev);
+          if (ev.kind === "approval_requested" && typeof q.request_id === "string") requests.add(q.request_id);
+        }
+      };
+      for (let from = 1; ; ) {
+        const batch = await port.ledgerRead(from, READ_BATCH, MISSION_KINDS);
+        for (const ev of batch) (from = Math.max(from, ev.seq + 1), take(ev));
+        if (batch.length < READ_BATCH) break;
+      }
+      if (port.ledgerReadImported) {
+        for (let from = 1; ; ) {
+          const batch = await port.ledgerReadImported(from, READ_BATCH, MISSION_KINDS);
+          for (const ev of batch) {
+            from = Math.max(from, (ev.import_seq ?? 0) + 1);
+            if (!skipImported(ev.kind)) take(ev);
+          }
+          if (batch.length < READ_BATCH) break;
+        }
+      }
+      for (const ev of decided) if (requests.has(String(((ev.payload ?? {}) as Record<string, unknown>).request_id))) out.kanban.push(ev);
+      return out;
+    })();
+    lastScan = { mission_id, p };
+    p.catch(() => {
+      if (lastScan?.p === p) lastScan = null;
+    });
+    setTimeout(() => {
+      if (lastScan?.p === p) lastScan = null;
+    }, 15_000).unref?.();
+    return p;
+  };
+  const projection = new KanbanProjection({ isOpen: (m) => openIds.has(m), load: async (m) => (await scanMission(m)).kanban as never });
   // R111: card window ids Kheira's clean-up dropped stay dropped after a restart (the ledger replay would bring them back).
   const clearedFile = ctx.stateDir ? path.join(ctx.stateDir, "cleared-card-panes.json") : null;
   if (clearedFile) {
@@ -950,6 +1023,9 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     selfName: () => os.hostname() || undefined,
     // R193: GET chat/agents lists the current run's tasks only (15 old runs were 15 Talk to entries)
     currentRun: (mission_id, task_id) => ofCurrentRun(mission_id, task_id),
+    // v1.2.0 M10 (R206): open missions and ended ones touched in the last day stay in memory; an older one is read from the ledger when a page asks
+    isOpen: (m) => openIds.has(m),
+    load: async (m) => (await scanMission(m)).chat as never,
   });
   const judge = new GoalJudge({ missions: missions as never, append });
   // Operations pages (spec 010 T121): machines and approvals, routed before the mission handlers.
@@ -1699,7 +1775,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     rerunRequests = [];
     for (const r of requests) {
       if (rerunHandled.has(r.request_id)) continue;
-      rerunHandled.add(r.request_id);
+      rerunHandled.set(r.request_id, Date.now());
       await append([{ kind: "mission_rerun_done" as LedgerAppendEventInput["kind"], payload: { request_id: r.request_id }, sensitivity: "internal" }]).catch(onError);
       const say = async (mission_id: string | undefined, text: string): Promise<void> => {
         if (mission_id && ctx.stateDir) await postMissionChatLine(ctx.stateDir, mission_id, text).catch(onError);
@@ -1818,7 +1894,38 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   // R112f: per-mission step results, judge outcome and ended-mission deduplication for the single end report.
   const reportedMissions = new Set<string>(); // msg_ids of the reports already in the ledger or posted: `report:<mission>` (run 1), `report:<mission>:<run>`
   const reportIdOf = (mission_id: string, run: number): string => (run > 1 ? `report:${mission_id}:${run}` : `report:${mission_id}`);
-  const lastReports = new Map<string, MissionReport>(); // R122: the latest report of each mission, for the next run's "what improved" line
+  const lastReports = new Map<string, MissionReport>(); // R122: the latest report of each mission, for the next run's "what improved" line (M10: only for held missions)
+  /** M10: the latest report of a mission that left memory, read from the ledger (same as lastReports would have said). */
+  const loadLastReport = async (mission_id: string): Promise<MissionReport | undefined> => {
+    try {
+      let found: MissionReport | undefined;
+      for (const ev of (await scanMission(mission_id)).kanban) {
+        const p = (ev.payload ?? {}) as Record<string, unknown>;
+        if (ev.kind === "mission_msg" && typeof p.msg_id === "string" && p.msg_id.startsWith("report:") && p.report && typeof p.report === "object") found = p.report as MissionReport;
+      }
+      return found;
+    } catch (err) {
+      onError(err);
+      return undefined;
+    }
+  };
+  /**
+   * v1.2.0 M10 (R206): drop what the ledger replay filled for missions that left memory: the per-mission sets and maps of this file. Run only after
+   * the ledger has been read and its candidates handled (gapsRaised / reportedMissions / rerunHandled are read after the whole replay, not during).
+   */
+  const trimMissionSets = (): void => {
+    const held = new Set([...chat.held(), ...projection.heldMissions()]);
+    for (const t of [...gapsRaised]) {
+      const m = taskStore.get(t)?.mission_id;
+      if (!m || !held.has(m)) gapsRaised.delete(t);
+    }
+    for (const id of [...reportedMissions]) if (!held.has(reportMissionOf(id))) reportedMissions.delete(id);
+    for (const m of [...lastReports.keys()]) if (!held.has(m)) lastReports.delete(m);
+    for (const k of [...stepResultsByMission.keys()]) if (!held.has(k.slice(0, k.lastIndexOf("#")))) stepResultsByMission.delete(k);
+    const dayAgo = Date.now() - 24 * 3600 * 1000;
+    for (const [id, at] of [...rerunHandled]) if (at < dayAgo) rerunHandled.delete(id);
+  };
+  let lastMemTrim = 0;
   const stepResultsByMission = new Map<string, Map<string, StepResult[]>>(); // keyed `<mission>#<run>`
   const recordStepResults = (missionId: string, taskId: string, stepResults: StepResult[], persist: boolean): void => {
     if (!missionId || !taskId || stepResults.length === 0) return;
@@ -1843,7 +1950,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   let endedCandidates: Array<{ mission_id: string; state: "done" | "failed" | "stopped"; run: number; reason?: string; at?: string }> = [];
   // R122: "run mission X again" asked by an agent (its tool puts mission_rerun_requested on the ledger); each request is answered once (mission_rerun_done)
   let rerunRequests: Array<{ request_id: string; mission: string; in_mission?: string }> = [];
-  const rerunHandled = new Set<string>();
+  const rerunHandled = new Map<string, number>(); // request_id -> when it was handled (ms); an answer older than a day is forgotten (M10)
 
   const applyEvent = async (ev: MissionLedgerEvent) => {
     {
@@ -1886,7 +1993,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       if (ev.kind === "mission_rerun_requested" && typeof q.request_id === "string" && typeof q.mission === "string") {
         rerunRequests.push({ request_id: q.request_id, mission: q.mission, ...(typeof q.in_mission === "string" ? { in_mission: q.in_mission } : {}) });
       }
-      if (ev.kind === "mission_rerun_done" && typeof q.request_id === "string") rerunHandled.add(q.request_id);
+      if (ev.kind === "mission_rerun_done" && typeof q.request_id === "string") rerunHandled.set(q.request_id, Date.now());
     }
     const res = consumer.apply(ev as never);
     if (res.mission_id && res.changes?.length) {
@@ -1984,6 +2091,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   let importCursor = 0;
   let polling: Promise<void> | null = null;
   const pollOnce = async () => {
+    if (!primed) refreshOpen();
     for (;;) {
       const batch = await port.ledgerRead(cursor + 1, READ_BATCH);
       for (const ev of batch) {
@@ -1992,6 +2100,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         unwireTail.feed(ev as never);
         await applyEvent(ev);
       }
+      if (!primed) (chat.trim(), projection.trim()); // M10: the replay never holds every ended mission at once
       if (batch.length < READ_BATCH) break;
     }
     // After the batch (a replay has seen the mission_capability_gap that followed an old block): one gap per task.
@@ -2022,7 +2131,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         stepResults.length === 0
           ? taskStore.list({ mission_id: c.mission_id }).filter((t) => (taskRun.get(t.task_id) ?? 1) === c.run).map((t) => ({ title: t.title, state: t.state }))
           : [];
-      const previous = c.run > 1 ? lastReports.get(c.mission_id) : undefined;
+      const previous = c.run > 1 ? (lastReports.get(c.mission_id) ?? (await loadLastReport(c.mission_id))) : undefined;
       const outcome =
         c.state === "done"
           ? (lastOutcomeByMission.get(c.mission_id) ?? { met: true, verdict: "Objective met." })
@@ -2048,6 +2157,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         lastReports.set(c.mission_id, report);
         await chat.apply(ev as never);
         projection.apply(ev as never);
+        chat.touch(c.mission_id); // M10: a report posted now keeps its mission in memory for the day, whatever time the ledger stamped on it
+        projection.touch(c.mission_id);
       } catch (err) {
         onError(err);
       }
@@ -2061,10 +2172,19 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
           unwireTail.feed(ev as never);
           if (!skipImported(ev.kind)) await applyEvent(ev);
         }
+        if (!primed) (chat.trim(), projection.trim());
         if (batch.length < READ_BATCH) break;
       }
     }
     await handleRerunRequests();
+    // v1.2.0 M10 (R206): after the first replay and then every ten minutes, only open missions and ended ones touched in the last day stay in memory
+    if (!primed || Date.now() - lastMemTrim >= 10 * 60 * 1000) {
+      lastMemTrim = Date.now();
+      refreshOpen();
+      chat.trim();
+      projection.trim();
+      trimMissionSets();
+    }
     primed = true;
   };
   // D45/D48: a mission left in judging with every goal met (or no goals) ends done. Runs once, after the first read of the
@@ -2184,7 +2304,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), ...(ctx.assistControl ? { control: ctx.assistControl } : {}), config: loadTailConfig(ctx.configDir), onError,
     ...(ctx.configDir ? { configDir: ctx.configDir } : {}), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}),
     ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}), ...(ctx.localDesktop ? { localDesktop: ctx.localDesktop } : {}), ...(ctx.browserTabs ? { browserTabs: ctx.browserTabs } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}),
-    missionFeed: (id) => chat.list(id) }); // spec 015 T211; R165: the mission's lines in Agent Chat
+    missionFeed: (id) => (void chat.ensure(id).catch(onError), chat.list(id)) }); // spec 015 T211; R165: the mission's lines in Agent Chat
   uiAskSkills = unwireUi.askSkills;
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
   const unwireVoice = wireVoiceOverlord({ onError }); // R77: /mission/api/voice/{status,assets}; the socket upgrades in panes.ts
@@ -2223,11 +2343,14 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       if (await unwireTail.http(req, res)) return true;
       if (await unwireVoice.http(req, res)) return true;
       if (await unwireUi.http(req, res)) return true;
+      const km = /^\/mission\/api\/([^/?]+)\/kanban(?:\?|$)/.exec(req.url ?? "");
+      if (km) await projection.ensure(decodeURIComponent(km[1]!)).catch(onError); // M10: a mission that left memory is read from the ledger first
       if (kanban.handle(req, res)) return true;
       if (await handleChatHttp(chat, req, res)) return true;
       return handleJudgeHttp(judge, req, res);
     },
     poll,
+    held: () => ({ chat: chat.held(), kanban: projection.heldMissions() }),
     degradedTick,
     async close() {
       cleanup.stop();
@@ -2279,8 +2402,8 @@ export function socketMissionsCore(core: CoreClient, onError?: (err: unknown) =>
   const base = socketFleetCore(core, onError);
   return {
     ...base,
-    ledgerRead: async (from_seq, limit) => (await core.ledgerRead({ from_seq, limit })).events as MissionLedgerEvent[],
-    ledgerReadImported: async (from_seq, limit) =>
-      (await core.ledgerRead({ from_seq, limit, filter: { imported: true } })).events as MissionLedgerEvent[],
+    ledgerRead: async (from_seq, limit, kinds) => (await core.ledgerRead({ from_seq, limit, ...(kinds ? { filter: { kinds } } : {}) })).events as MissionLedgerEvent[],
+    ledgerReadImported: async (from_seq, limit, kinds) =>
+      (await core.ledgerRead({ from_seq, limit, filter: { imported: true, ...(kinds ? { kinds } : {}) } })).events as MissionLedgerEvent[],
   };
 }

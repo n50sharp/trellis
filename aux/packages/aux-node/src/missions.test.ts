@@ -731,3 +731,49 @@ test("overlord poll: one read per 5 s with no mission running (no missions.list)
     mock.timers.reset();
   }
 });
+
+// v1.2.0 M10 (R206): after the ledger replay the overlord keeps only open missions (and ended ones touched in the last 24 h) in memory;
+// an old mission's chat, board and report are read from the ledger when a page asks, with the same answer.
+test("M10: replay of 40 old ended missions keeps none in memory; their chat, board and report still read from the ledger", async () => {
+  const core = new FakeCore("overlord");
+  const old = (i: number) => new Date(Date.now() - 3 * 24 * 3600_000 + i * 1000).toISOString();
+  let n = 0;
+  const push = (kind: string, payload: Record<string, unknown>) => {
+    const seq = ++n;
+    core.ledger.push({ seq, event_id: `old-${seq}`, kind, ts: old(seq), payload });
+  };
+  for (let i = 0; i < 40; i++) {
+    const m = `old-m${i}`;
+    push("task_assigned", { task_id: `${m}-t1`, mission_id: m, assignee: "minion:n1", state: "ready", title: `step of ${m}` });
+    push("mission_msg", { mission_id: m, msg_id: `c-${m}`, from: "human:owner", text: `hello ${m}`, at: old(n) });
+    push("mission_msg", { mission_id: m, msg_id: `report:${m}`, from: "mission", text: "Report", report: { at: old(n), run: 1, headline: `done ${m}` } });
+    push("mission_state_change", { mission_id: m, from: "running", to: "done" });
+  }
+  const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000 })) as MissionsHandle;
+  const server = http.createServer((req, res) => {
+    void h.http!(req, res).then((done) => {
+      if (!done) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  const get = async (p: string) => {
+    const r = await fetch(`http://127.0.0.1:${port}${p}`, { headers: { "Trellis-Login": "owner" } });
+    return (await r.json()) as unknown;
+  };
+  try {
+    await h.poll();
+    assert.deepEqual(h.held!(), { chat: [], kanban: [] }, "no old ended mission stays in memory after the replay");
+    const chat = (await get("/mission/api/old-m17/chat")) as Array<{ text: string }>;
+    assert.ok(chat.some((m) => m.text.includes("hello old-m17")), "its chat reads from the ledger");
+    const board = (await get("/mission/api/old-m17/kanban")) as { columns: Record<string, Array<{ task_id: string }>>; report?: { headline?: string } };
+    assert.equal(Object.values(board.columns).flat().length, 1, "its board reads from the ledger");
+    assert.equal(board.report?.headline, "done old-m17", "its report reads from the ledger");
+  } finally {
+    server.close();
+    await h.close();
+  }
+});

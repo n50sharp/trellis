@@ -149,7 +149,18 @@ export interface KanbanProjectionOptions {
   now?: () => number;
   /** A minion is offline (its running cards degraded) after this many ms without a heartbeat. */
   heartbeatTimeoutMs?: number;
+  /**
+   * v1.2.0 M10 (R206): whether a mission is still open. With it, `trim()` drops every ended mission not touched in the last `keepMs` (24 h):
+   * its cards, report and report history. Missing: nothing is dropped.
+   */
+  isOpen?: (missionId: string) => boolean;
+  /** v1.2.0 M10: every kanban event of one mission from the ledger (its own and its tasks'), for a mission that left memory; `ensure()` calls it. */
+  load?: (missionId: string) => Promise<KanbanEvent[]>;
+  keepMs?: number;
 }
+
+const KEEP_MS = 24 * 3600 * 1000;
+const HOLD_MS = 10 * 60 * 1000;
 
 export class KanbanProjection {
   private readonly tasks = new Map<string, TaskRow>();
@@ -161,10 +172,19 @@ export class KanbanProjection {
   private readonly reports = new Map<string, MissionReport>();
   private readonly reportHistory = new Map<string, Map<string, MissionReport>>();
   private readonly listeners = new Set<(missionId: string) => void>();
+  /** v1.2.0 M10: mission -> its task ids, when it was last touched (ms), the missions that left memory, and ones a page asked for (hold until ms). */
+  private readonly missionTasks = new Map<string, Set<string>>();
+  private readonly touched = new Map<string, number>();
+  private readonly gone = new Set<string>();
+  private readonly holdUntil = new Map<string, number>();
+  private readonly loading = new Map<string, Promise<void>>();
+  private readonly buffered = new Map<string, KanbanEvent[]>();
+  private readonly o: KanbanProjectionOptions;
   private readonly now: () => number;
   readonly heartbeatTimeoutMs: number;
 
   constructor(opts: KanbanProjectionOptions = {}) {
+    this.o = opts;
     this.now = opts.now ?? Date.now;
     this.heartbeatTimeoutMs = opts.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
   }
@@ -183,6 +203,10 @@ export class KanbanProjection {
     this.endedMissions.clear();
     this.reports.clear();
     this.reportHistory.clear();
+    this.missionTasks.clear();
+    this.touched.clear();
+    this.gone.clear();
+    this.holdUntil.clear();
     const sorted = [...events].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
     for (const ev of sorted) this.apply(ev);
   }
@@ -237,8 +261,84 @@ export class KanbanProjection {
     const p = ev.payload;
     if (p === null || typeof p !== "object" || Array.isArray(p)) return null;
     const changed = this.applyInner(ev, p as P);
-    if (changed) this.emit(changed);
+    if (changed) {
+      const at = ev.ts ? Date.parse(ev.ts) : NaN;
+      this.touched.set(changed, Math.max(this.touched.get(changed) ?? 0, Number.isFinite(at) ? at : this.now()));
+      if (this.loading.has(changed)) (this.buffered.get(changed) ?? this.buffered.set(changed, []).get(changed)!).push(ev);
+      this.emit(changed);
+    }
     return changed;
+  }
+
+  /** v1.2.0 M10: something happens in this mission now: it stays held for the next 24 h. */
+  touch(missionId: string): void {
+    if (this.touched.has(missionId)) this.touched.set(missionId, Math.max(this.touched.get(missionId)!, this.now()));
+  }
+
+  /** v1.2.0 M10: ids of the missions whose cards or reports are in memory. */
+  heldMissions(): string[] {
+    return [...this.touched.keys()];
+  }
+
+  /**
+   * v1.2.0 M10 (R206): drop every ended mission not touched in the last 24 h (and not asked for in the last ten minutes) from memory: its cards, open
+   * actions, report and report history. `ensure()` reads one back from the ledger. Returns how many missions left.
+   */
+  trim(): number {
+    const isOpen = this.o.isOpen;
+    if (!isOpen) return 0;
+    const now = this.now();
+    const keepMs = this.o.keepMs ?? KEEP_MS;
+    const out = new Set<string>();
+    for (const [m, at] of this.touched) if (!isOpen(m) && now - at >= keepMs && now >= (this.holdUntil.get(m) ?? 0)) out.add(m);
+    if (out.size === 0) return 0;
+    const taskIds = new Set<string>();
+    for (const m of out) {
+      for (const id of this.missionTasks.get(m) ?? []) {
+        this.tasks.delete(id);
+        this.openActions.delete(id);
+        taskIds.add(id);
+      }
+      this.missionTasks.delete(m);
+      this.reports.delete(m);
+      this.reportHistory.delete(m);
+      this.endedMissions.delete(m);
+      this.touched.delete(m);
+      this.holdUntil.delete(m);
+      this.gone.add(m);
+    }
+    for (const [req, id] of this.approvalTask) if (taskIds.has(id)) this.approvalTask.delete(req);
+    return out.size;
+  }
+
+  /** v1.2.0 M10: make `board(missionId)` whole again for a mission that left memory: its events are read from the ledger once and kept ten minutes. */
+  async ensure(missionId: string): Promise<void> {
+    if (!this.gone.has(missionId) || !this.o.load) return;
+    let p = this.loading.get(missionId);
+    if (!p) this.loading.set(missionId, (p = this.hydrate(missionId).finally(() => (this.loading.delete(missionId), this.buffered.delete(missionId)))));
+    await p;
+  }
+
+  private async hydrate(missionId: string): Promise<void> {
+    const events = [...(await this.o.load!(missionId))]; // the loader answers in arrival order (own ledger, then replicated), as the live fold saw them
+    for (const id of this.missionTasks.get(missionId) ?? []) (this.tasks.delete(id), this.openActions.delete(id));
+    this.missionTasks.delete(missionId);
+    this.reports.delete(missionId);
+    this.reportHistory.delete(missionId);
+    this.endedMissions.delete(missionId);
+    const fold = (ev: KanbanEvent): void => {
+      const p = ev.payload;
+      if (p === null || typeof p !== "object" || Array.isArray(p)) return;
+      const changed = this.applyInner(ev, p as P);
+      if (!changed) return;
+      const at = ev.ts ? Date.parse(ev.ts) : NaN;
+      this.touched.set(changed, Math.max(this.touched.get(changed) ?? 0, Number.isFinite(at) ? at : this.now()));
+    };
+    for (const ev of events) fold(ev);
+    for (const ev of this.buffered.get(missionId) ?? []) fold(ev); // lines that came in while the ledger was read
+    this.gone.delete(missionId);
+    this.touched.set(missionId, this.touched.get(missionId) ?? this.now());
+    this.holdUntil.set(missionId, this.now() + HOLD_MS);
   }
 
   private applyInner(ev: KanbanEvent, p: P): string | null {
@@ -280,6 +380,9 @@ export class KanbanProjection {
           ...(steps ? { steps } : {}),
           seq: ev.seq ?? this.tasks.size,
         });
+        let ids = this.missionTasks.get(mission_id);
+        if (!ids) this.missionTasks.set(mission_id, (ids = new Set()));
+        ids.add(task_id);
         return mission_id;
       }
       case "task_claimed": {

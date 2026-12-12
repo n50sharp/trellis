@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
 import { Alerts, memoryNotifications } from "./alerts.ts";
 import { MissionChat, handleChatHttp, type ChatTask } from "./api.ts";
+import type { ChatEvent } from "./project.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
 
 function fixture(opt: { main?: boolean; cap?: boolean; done?: boolean } = {}) {
@@ -224,4 +225,85 @@ test("R73 Agent Chat: Deny ends the waiting run, and it never expires on its own
   await f.chat.act("m1", approval.id, "deny", {}, "human:cheng");
   assert.equal(await decision, "deny");
   assert.equal(f.chat.list("m1").find((m) => m.msg_id === approval.id)!.actions[1]!.done, "Denied");
+});
+
+// v1.2.0 M10 (R206): the chat keeps only open missions and ended ones touched in the last 24 h in memory; older ones are read from the ledger when a page asks.
+const DAY = 24 * 3600 * 1000;
+function memFixture(open: Set<string>, ledger: ChatEvent[], nowMs: number) {
+  let loads = 0;
+  const chat = new MissionChat({
+    append: async (evs) => evs.map(() => ({ event_id: "x", seq: 1, hash: "h" })),
+    fleet: { send: async () => {} },
+    tasks: { get: () => null, list: () => [], create: async () => ({ task: { task_id: "n" } }) },
+    approvals: { decide: async () => {} },
+    alerts: new Alerts({ notifications: memoryNotifications(), interests: () => [] }),
+    now: () => new Date(nowMs),
+    isOpen: (m) => open.has(m),
+    load: async (m) => {
+      loads++;
+      return ledger.filter((e) => (e.payload as { mission_id?: string }).mission_id === m);
+    },
+  });
+  return { chat, loads: () => loads };
+}
+const lineAt = (mission: string, n: number, atMs: number): ChatEvent => ({
+  seq: n,
+  event_id: `${mission}-e${n}`,
+  kind: "mission_msg",
+  ts: new Date(atMs).toISOString(),
+  payload: { mission_id: mission, msg_id: `${mission}-m${n}`, from: "human:owner", text: `line ${n} of ${mission}`, at: new Date(atMs).toISOString() },
+});
+
+test("M10: 500 ended missions replayed -> memory holds only the open and last-24h ones; an old chat reads the same lines from the ledger", async () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const open = new Set(["open-1", "open-2"]);
+  const ledger: ChatEvent[] = [];
+  let n = 0;
+  for (let i = 0; i < 500; i++) for (let j = 0; j < 3; j++) ledger.push(lineAt(`old-${i}`, ++n, now - 3 * DAY + n));
+  for (const m of ["open-1", "open-2"]) for (let j = 0; j < 3; j++) ledger.push(lineAt(m, ++n, now - 5 * DAY + n)); // open stays even when quiet for days
+  for (let j = 0; j < 3; j++) ledger.push(lineAt("ended-today", ++n, now - 2 * 3600_000 + n)); // ended, touched 2 h ago
+  const f = memFixture(open, ledger, now);
+  for (const ev of ledger) await f.chat.apply(ev);
+  assert.equal(f.chat.held().length, 503, "before trim: everything is in memory");
+  const before = f.chat.list("old-17");
+  assert.equal(before.length, 3);
+
+  f.chat.trim();
+  assert.deepEqual(f.chat.held().sort(), ["ended-today", "open-1", "open-2"]);
+  assert.equal(f.chat.list("open-1").length, 3);
+
+  await f.chat.ensure("old-17");
+  assert.equal(f.loads(), 1);
+  assert.deepEqual(f.chat.list("old-17"), before, "same lines as before it left memory");
+  await f.chat.ensure("old-17");
+  assert.equal(f.loads(), 1, "a page that asks again does not read the ledger again");
+});
+
+test("M10: an ended mission still held keeps its last 200 lines; asking for it gives every line again; an open mission keeps all", async () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const ledger: ChatEvent[] = [];
+  for (let j = 1; j <= 250; j++) ledger.push(lineAt("ended-today", j, now - 3600_000 + j));
+  for (let j = 1; j <= 250; j++) ledger.push({ ...lineAt("open-1", 1000 + j, now - 3600_000 + j), event_id: `o${j}` });
+  const f = memFixture(new Set(["open-1"]), ledger, now);
+  for (const ev of ledger) await f.chat.apply(ev);
+  const all = f.chat.list("ended-today").map((m) => m.msg_id);
+  f.chat.trim();
+  assert.equal(f.chat.lines("ended-today"), 200);
+  assert.equal(f.chat.lines("open-1"), 250, "an open mission is never cut");
+  await f.chat.ensure("ended-today");
+  assert.deepEqual(f.chat.list("ended-today").map((m) => m.msg_id), all);
+});
+
+test("M10: a new line in a mission that left memory shows after the old ones, once", async () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const ledger = [1, 2, 3].map((j) => lineAt("old-1", j, now - 3 * DAY + j));
+  const f = memFixture(new Set(), ledger, now);
+  for (const ev of ledger) await f.chat.apply(ev);
+  f.chat.trim();
+  assert.deepEqual(f.chat.held(), []);
+  const late = lineAt("old-1", 4, now);
+  ledger.push(late); // the ledger has it (say appends first, then applies)
+  await f.chat.apply(late);
+  await f.chat.ensure("old-1");
+  assert.deepEqual(f.chat.list("old-1").map((m) => m.msg_id), ["old-1-m1", "old-1-m2", "old-1-m3", "old-1-m4"]);
 });

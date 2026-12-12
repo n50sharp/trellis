@@ -96,7 +96,36 @@ export interface MissionChatOptions {
    * ofCurrentRun). GET chat/agents lists only those. Missing: every task of the mission counts.
    */
   currentRun?: (mission_id: string, task_id: string) => boolean;
+  /**
+   * v1.2.0 M10 (R206): whether the mission is still open. With it, `trim()` drops every ended mission not touched in the last `keepMs` (24 h) from
+   * memory (and cuts an ended one that stays to its last `keepLines` (200) events). Missing: nothing is ever dropped (tests, minions).
+   */
+  isOpen?: (mission_id: string) => boolean;
+  /** v1.2.0 M10: every chat event of one mission from the ledger (own and replicated), for a mission that left memory; `ensure()` calls it. */
+  load?: (mission_id: string) => Promise<ChatEvent[]>;
+  keepMs?: number;
+  keepLines?: number;
 }
+
+/** One mission's chat events in memory (v1.2.0 M10). */
+interface ChatRec {
+  events: ChatEvent[];
+  seen: Set<string>;
+  /** Newest event time (ms): an ended mission stays while this is inside keepMs. */
+  lastMs: number;
+  /** The mission left memory earlier: only the events since are here; `ensure()` reads the rest from the ledger. */
+  partial: boolean;
+  /** An ended mission cut to its last lines: `ensure()` reads the rest from the ledger. */
+  capped: boolean;
+  /** A page asked for this mission: it stays until then (ms). */
+  holdUntil: number;
+  /** Events added through `events.push` below (recommendations, pane acts, replicated approvals): their ids leave `compatIndex` with the record. */
+  compat?: Set<string>;
+}
+
+const KEEP_MS = 24 * 3600 * 1000;
+const KEEP_LINES = 200;
+const HOLD_MS = 10 * 60 * 1000;
 
 /** R113m: the owner asks to stop the whole mission ("stop mission", "please stop the mission now"). A bare "stop" is not it: it may mean one step. */
 /**
@@ -141,8 +170,24 @@ function taskMinion(t: ChatTask): string | undefined {
 
 export class MissionChat {
   private readonly o: MissionChatOptions;
-  private readonly events: ChatEvent[] = [];
-  private readonly seen = new Set<string>();
+  /** v1.2.0 M10 (R206): per mission, so an ended mission can leave memory (before: one array and one id set for every mission since the ledger began). */
+  private readonly recs = new Map<string, ChatRec>();
+  /** Missions that left memory (ids only): a new line for one of them starts a partial record that `ensure()` completes from the ledger. */
+  private readonly gone = new Set<string>();
+  private readonly loading = new Map<string, Promise<void>>();
+  /**
+   * wire_trust_overlord.ts keeps recommendations, pane acts and replicated approvals "on the chat's event list" through `events.push` and
+   * `seen.has/add` (the old flat fields). Same two calls, now routed per mission; an event with no mission (a minion's approval, request_id only)
+   * goes to `loose`, which every mission's projection reads and `trim()` ages out.
+   */
+  private readonly loose: ChatEvent[] = [];
+  private readonly compatIndex = new Map<string, string>();
+  private readonly pendingSeen = new Set<string>();
+  readonly events = { push: (ev: ChatEvent): number => (this.keepCompat(ev), 1) };
+  readonly seen = {
+    has: (id: string): boolean => this.compatIndex.has(id) || this.pendingSeen.has(id),
+    add: (id: string): void => void this.pendingSeen.add(id),
+  };
   private readonly now: () => Date;
   private readonly newMsgId: () => string;
   private chain: Promise<unknown> = Promise.resolve();
@@ -157,7 +202,8 @@ export class MissionChat {
     return { task: (id) => this.o.tasks.get(id), ...this.o.alerts.context() };
   }
 
-  private missionOf(ev: ChatEvent): string | null {
+  /** The mission an event belongs to (its mission_id, else its task's mission), null when none. The ledger loader of M10 uses the same rule. */
+  missionOf(ev: ChatEvent): string | null {
     const p = (ev.payload ?? {}) as Record<string, unknown>;
     if (typeof p.mission_id === "string") return p.mission_id;
     if (typeof p.task_id === "string") return this.o.tasks.get(p.task_id)?.mission_id ?? null;
@@ -166,20 +212,132 @@ export class MissionChat {
 
   /** Feed one ledger event (any kind; only chat kinds are kept). Raises its alert row and publishes chat. */
   async apply(ev: ChatEvent): Promise<boolean> {
-    if (!isChatKind(ev.kind) || this.seen.has(ev.event_id)) return false;
+    if (!isChatKind(ev.kind)) return false;
     const mission_id = this.missionOf(ev);
     if (!mission_id) return false;
-    this.seen.add(ev.event_id);
-    this.events.push(ev);
+    if (this.recs.get(mission_id)?.seen.has(ev.event_id)) return false;
+    this.store(mission_id, ev);
     await this.o.alerts.observe(ev, mission_id);
     this.o.publish?.({ event: "chat", mission_id });
     return true;
   }
 
+  private store(mission_id: string, ev: ChatEvent): ChatRec {
+    let rec = this.recs.get(mission_id);
+    if (!rec) this.recs.set(mission_id, (rec = { events: [], seen: new Set(), lastMs: 0, partial: this.gone.has(mission_id), capped: false, holdUntil: 0 }));
+    rec.seen.add(ev.event_id);
+    rec.events.push(ev);
+    rec.lastMs = Math.max(rec.lastMs, this.eventMs(ev));
+    return rec;
+  }
+
+  private keepCompat(ev: ChatEvent): void {
+    this.pendingSeen.delete(ev.event_id);
+    const m = (ev.payload as { mission_id?: unknown } | undefined)?.mission_id;
+    if (typeof m === "string") {
+      const rec = this.store(m, ev);
+      (rec.compat ??= new Set()).add(ev.event_id);
+      this.compatIndex.set(ev.event_id, m);
+    } else {
+      this.loose.push(ev);
+      this.compatIndex.set(ev.event_id, "");
+    }
+  }
+
+  private eventMs(ev: ChatEvent): number {
+    const p = (ev.payload ?? {}) as Record<string, unknown>;
+    const t = Date.parse(ev.ts ?? (typeof p.at === "string" ? p.at : ""));
+    return Number.isFinite(t) ? t : this.now().getTime();
+  }
+
+  private eventsOf(mission_id: string): ChatEvent[] {
+    const own = this.recs.get(mission_id)?.events ?? [];
+    return this.loose.length > 0 ? [...own, ...this.loose] : own;
+  }
+
+  /** v1.2.0 M10: something happens in this mission now (a line posted, a report): it stays held for the next 24 h. */
+  touch(mission_id: string): void {
+    const rec = this.recs.get(mission_id);
+    if (rec) rec.lastMs = Math.max(rec.lastMs, this.now().getTime());
+  }
+
+  /** Mission ids whose chat events are in memory. */
+  held(): string[] {
+    return [...this.recs.keys()];
+  }
+
+  /** How many chat events of the mission are in memory. */
+  lines(mission_id: string): number {
+    return this.recs.get(mission_id)?.events.length ?? 0;
+  }
+
+  /**
+   * v1.2.0 M10 (R206): drop every ended mission not touched in the last 24 h from memory, and cut an ended one that stays to its last 200 events
+   * (open missions are never cut). A dropped mission is read from the ledger again by `ensure()`. Returns how many missions left.
+   */
+  trim(): number {
+    const isOpen = this.o.isOpen;
+    if (!isOpen) return 0;
+    const now = this.now().getTime();
+    const keepMs = this.o.keepMs ?? KEEP_MS;
+    const keepLines = this.o.keepLines ?? KEEP_LINES;
+    let dropped = 0;
+    for (const [m, rec] of this.recs) {
+      if (isOpen(m) || now - rec.lastMs < keepMs || now < rec.holdUntil) {
+        if (!isOpen(m) && now >= rec.holdUntil && rec.events.length > keepLines) {
+          rec.events = rec.events.slice(-keepLines);
+          rec.seen = new Set(rec.events.map((e) => e.event_id));
+          rec.capped = true;
+        }
+        continue;
+      }
+      for (const id of rec.compat ?? []) this.compatIndex.delete(id);
+      this.recs.delete(m);
+      this.gone.add(m);
+      dropped++;
+    }
+    if (this.loose.length > 0) {
+      const keep = this.loose.filter((e) => now - this.eventMs(e) < keepMs);
+      for (const e of this.loose) if (!keep.includes(e)) this.compatIndex.delete(e.event_id);
+      this.loose.splice(0, this.loose.length, ...keep);
+    }
+    return dropped;
+  }
+
+  /**
+   * v1.2.0 M10: make `list(mission_id)` whole again for a mission that left memory (or was cut): its events are read from the ledger once and kept
+   * for ten minutes. A mission that never left memory costs nothing here.
+   */
+  async ensure(mission_id: string): Promise<void> {
+    const rec = this.recs.get(mission_id);
+    if (!(rec ? rec.partial || rec.capped : this.gone.has(mission_id)) || !this.o.load) return;
+    let p = this.loading.get(mission_id);
+    if (!p) this.loading.set(mission_id, (p = this.hydrate(mission_id).finally(() => this.loading.delete(mission_id))));
+    await p;
+  }
+
+  private async hydrate(mission_id: string): Promise<void> {
+    const loaded = await this.o.load!(mission_id);
+    const rec = this.recs.get(mission_id);
+    const byId = new Map<string, ChatEvent>();
+    for (const e of loaded) if (isChatKind(e.kind)) byId.set(e.event_id, e);
+    for (const e of rec?.events ?? []) byId.set(e.event_id, e);
+    const events = [...byId.values()]; // the loader answers in arrival order; projectChat sorts by seq itself
+    this.recs.set(mission_id, {
+      events,
+      seen: new Set(byId.keys()),
+      lastMs: Math.max(rec?.lastMs ?? 0, ...events.map((e) => this.eventMs(e))),
+      partial: false,
+      capped: false,
+      holdUntil: this.now().getTime() + HOLD_MS,
+    });
+    this.gone.delete(mission_id);
+  }
+
   /** GET /mission/api/<id>/chat */
   list(mission_id: string, q: { minion?: string; after?: string } = {}): ChatMessage[] {
     const { after, ...rest } = q;
-    const base = projectChat(this.events, this.context(), { mission_id, ...rest });
+    const base = projectChat(this.eventsOf(mission_id), this.context(), { mission_id, ...rest });
     // R73 Apprentice: a task of this machine waits for the owner's OK; it shows here with Approve / Deny and never times out.
     const last = base.length > 0 ? base[base.length - 1]!.seq : 0;
     const waiting = q.minion ? [] : runApprovals.list(mission_id).map((a, i) => runApprovalMessage(a, last + 1 + i));
@@ -231,7 +389,7 @@ export class MissionChat {
 
   /** R86: every task of the mission with the picture its events give (title, steps, step reached, block line, last note, updated at), oldest task first. */
   machineTasks(mission_id: string): ChatTaskInfo[] {
-    return this.o.tasks.list(mission_id).map((t) => taskPicture(t, this.events));
+    return this.o.tasks.list(mission_id).map((t) => taskPicture(t, this.eventsOf(mission_id)));
   }
 
   /** The task a `to` names: task:<id>, minion:<id> (its running task, else its latest) or main. */
@@ -278,7 +436,7 @@ export class MissionChat {
     const asking = this.o.tasks
       .list(mission_id)
       .filter(live)
-      .map((t) => ({ task: t, pic: taskPicture(t, this.events) }))
+      .map((t) => ({ task: t, pic: taskPicture(t, this.eventsOf(mission_id)) }))
       .filter((x) => isOwnerQuestion(x.pic.last_note))
       .at(-1);
     if (!asking) return undefined;
@@ -393,6 +551,7 @@ export class MissionChat {
   act(mission_id: string, msg_id: string, action: string, body: { note?: string }, by: string): Promise<{ ok: true; msg: ChatMessage }> {
     return this.serial(async () => {
       if (!(CHAT_ACTIONS as readonly string[]).includes(action)) throw fail("E_BAD_REQUEST", `unknown chat action ${action}`);
+      await this.ensure(mission_id);
       const msg = this.list(mission_id).find((m) => m.msg_id === msg_id);
       if (!msg) throw fail("E_NOT_FOUND", `message ${msg_id} not found in mission ${mission_id}`);
       const offered = msg.actions.find((a) => a.action === action);
@@ -405,7 +564,7 @@ export class MissionChat {
         await this.say(mission_id, by, `${action} ${msg_id}`);
         return { ok: true as const, msg: this.list(mission_id).find((m) => m.msg_id === msg_id)! };
       }
-      const key = this.o.alerts.hit(this.eventOf(msg)!, mission_id)?.key;
+      const key = this.o.alerts.hit(this.eventOf(msg, mission_id)!, mission_id)?.key;
       const task = msg.refs.task_id ? this.o.tasks.get(msg.refs.task_id) : null;
       let audit: string;
       switch (action as ChatActionName) {
@@ -443,8 +602,8 @@ export class MissionChat {
     });
   }
 
-  private eventOf(msg: ChatMessage): ChatEvent | undefined {
-    return this.events.find((e) => (e.kind === "mission_msg" ? (e.payload as { msg_id?: string })?.msg_id : `ev:${e.event_id}`) === msg.msg_id);
+  private eventOf(msg: ChatMessage, mission_id: string): ChatEvent | undefined {
+    return this.eventsOf(mission_id).find((e) => (e.kind === "mission_msg" ? (e.payload as { msg_id?: string })?.msg_id : `ev:${e.event_id}`) === msg.msg_id);
   }
 
   private async newTask(mission_id: string, key: string, assignee: string, instruction: string, app?: Record<string, unknown> | null): Promise<string> {
@@ -467,6 +626,7 @@ export class MissionChat {
     const [r] = await this.o.append([ev]);
     if (!r) throw fail("E_INTERNAL", "ledger.append returned no receipt");
     await this.apply({ seq: r.seq, event_id: r.event_id, kind: "mission_msg", ...(r.ts ? { ts: r.ts } : {}), payload });
+    this.touch(mission_id);
     return msg_id;
   }
 
@@ -546,6 +706,7 @@ export async function handleChatHttp(chat: MissionChat, req: http.IncomingMessag
       const after = url.searchParams.get("after");
       if (minion) q.minion = minion;
       if (after) q.after = after;
+      await chat.ensure(mission_id); // v1.2.0 M10: a mission that left memory is read from the ledger first
       json(res, 200, chat.list(mission_id, q));
       return true;
     }
