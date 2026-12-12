@@ -1,4 +1,4 @@
-// C1b: vision_analyze looks at a canvas pane by its pane id; screenshot bytes reach the vision model,
+// vision_analyze looks at a canvas pane by its pane id; screenshot bytes reach the vision model,
 // and the ledger records only the sha256 frame_hash.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

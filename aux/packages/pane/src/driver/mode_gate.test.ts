@@ -1,4 +1,4 @@
-// T157: the driver hook: draft before any CDP call, confirm via the approval branch, allow skips it, BLOCKED stays.
+// The driver hook: draft before any CDP call, confirm via the approval branch, allow skips it, BLOCKED stays.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { PaneController } from "../controller/pane.ts";

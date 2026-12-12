@@ -1,4 +1,4 @@
-// v1.1.0 C9 (docs/78-v110-design.md 6.5): memory_manage through the real registry path (createDefaultRegistry -> runTool, as the
+// memory_manage through the real registry path (createDefaultRegistry -> runTool, as the
 // chat agent's loop runs it): in the `memory` toolset, hidden without the node's bus, refs only, one memory.manage request.
 import assert from "node:assert/strict";
 import os from "node:os";

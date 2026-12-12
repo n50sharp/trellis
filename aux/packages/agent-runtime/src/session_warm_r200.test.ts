@@ -1,4 +1,4 @@
-// R200 F4 (docs/ux/v112/r200-chat-speed.md section 3, card F4): session.warm runs getOrCreateSession
+// session.warm runs getOrCreateSession
 // (rebuilding from the ledger) without a turn so the first message skips the rebuild.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";

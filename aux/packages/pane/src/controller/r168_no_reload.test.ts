@@ -1,4 +1,4 @@
-// R168b: during a mission step a reload of the app's pane (F5, Ctrl+R) is refused with a plain note; the owner's own chat turn and a pane with no mission are not touched.
+// During a mission step a reload of the app's pane (F5, Ctrl+R) is refused with a plain note; the owner's own chat turn and a pane with no mission are not touched.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fakeCore } from "./fake.ts";

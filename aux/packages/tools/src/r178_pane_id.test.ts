@@ -1,4 +1,4 @@
-// R178 (Changi run on Ryzen v1.0.17, 8 Dec 05:21, mission m-01M9964DHRTMYF9JDVVPTCYV5H; Ryzen node.db events): the mission agent's pane calls
+// The mission agent's pane calls
 // failed three ways although its app pane p-01M9965BJK9P7AK4GCHF0RNWKQ was open and named in its prompt:
 //   pane_act {"intent":"Type Changi airport in the map search","kind":"type","ref":"e8",...}  -> Validation failed: pane_id: missing
 //   pane_snapshot {"pane_id":"p_placeholder","full":true}                                     -> E_NOT_FOUND no open pane p_placeholder

@@ -1,4 +1,4 @@
-// v1.1.2 M11b: a workflow candidate is kept after 2 ok uses and retired after 2 failed ones (never while in use; kept skills are never retired by this rule).
+// A workflow candidate is kept after 2 ok uses and retired after 2 failed ones (never while in use; kept skills are never retired by this rule).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decideWorkflowCandidate, WORKFLOW_KEEP_RUNS, WORKFLOW_RETIRE_FAILS } from "./health_review.ts";

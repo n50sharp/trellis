@@ -1,4 +1,4 @@
-// D108i (card t_c4bc2f29): the agent reads page changes, not whole pages; code checks each click.
+// The agent reads page changes, not whole pages; code checks each click.
 // PageViews / trimPageViews units, and the pane tools over a fake page. A fake only at the A10 host edge.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -297,7 +297,7 @@ test("D108i: without pageViews the tools answer as today (guard)", async () => {
   s.done();
 });
 
-// ---------------------------------------------------------------- PageViews
+// ---------------------------------------------------------------- pageViews
 
 test("D108i: PageViews and PAGE_VIEW_CHARS are exported from the package index", () => {
   assert.equal(PAGE_VIEW_CHARS, 12_000);

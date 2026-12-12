@@ -163,7 +163,7 @@ test("R75-3: write_file may write ops/ (a learned op lands in the app-driver ski
   }
 });
 
-// v1.1.0 C3 (docs/78-v110-design.md 1 M5 "Format"): the reader takes both the old top-level Kheira keys and metadata.* (metadata wins).
+// The reader takes both the old top-level Kheira keys and metadata.* (metadata wins).
 test("an old top-level learned: true skill and a new metadata.learned skill both count as learned", async () => {
   const home = tempHome();
   try {
@@ -188,7 +188,7 @@ test("an old top-level learned: true skill and a new metadata.learned skill both
     assert.equal(neu.frontmatter["spoken_name"], "show rain");
     assert.deepEqual((neu.frontmatter["metadata"] as any).read_ops, ["list_layers", "zoom"], "metadata itself is kept as written");
 
-    // an untested new-form learned skill is not offered (R141), exactly like the old form
+    // an untested new-form learned skill is not offered, exactly like the old form
     const untested = parseSkillText("---\nname: n\ndescription: d\nmetadata:\n  learned: true\n---\n\nbody\n");
     assert.equal(untested.frontmatter["learned"], true);
     assert.equal(offeredToAgents({ frontmatter: untested.frontmatter, learnedStatus: "untested" }), false);

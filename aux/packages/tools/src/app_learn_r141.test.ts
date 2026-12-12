@@ -1,4 +1,4 @@
-// R141: app_learn action "delete_all" is how the owner deletes every learned skill from Agent Chat (no page button). It rides the app_learn
+// app_learn action "delete_all" is how the owner deletes every learned skill from Agent Chat (no page button). It rides the app_learn
 // request of the pane socket like checkup (the node reads the "wl1:" hint, asks the owner on a card and writes a backup first) and hands
 // the node's plain answer, with where the backup is, to the agent.
 import assert from "node:assert/strict";

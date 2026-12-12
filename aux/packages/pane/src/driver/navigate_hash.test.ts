@@ -1,4 +1,4 @@
-// D48 (v0.11.1): a hash-only (same-document) navigation never fires Page.loadEventFired, so the navigate action must not wait
+// A hash-only (same-document) navigation never fires Page.loadEventFired, so the navigate action must not wait
 // for it (it timed out after 15 s on the 30 Nov test run). A full navigation still waits.
 import assert from "node:assert/strict";
 import { test } from "node:test";

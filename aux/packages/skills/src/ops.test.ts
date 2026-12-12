@@ -1,4 +1,4 @@
-// Tests for the learned app-op format (R75-1, E16-S20): a valid op loads; a secret, a foreign host, a write and an
+// Tests for the learned app-op format (E16-S20): a valid op loads; a secret, a foreign host, a write and an
 // injection are refused; results are tagged untrusted. Real files in a temp dir, no network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -371,7 +371,7 @@ test("proposeDriverChange refuses a bad op and names the op and the rule", async
   assert.equal(matchOrigin("*.example.test", "https://a.example.test"), true);
 });
 
-// --- uia ops with steps (R75-8) ----------------------------------------------------------------------------------------
+// --- uia ops with steps ----------------------------------------------------------------------------------------
 
 const uiaCtx = { isOwnOrigin: () => false };
 function uiaOp(over: Record<string, unknown> = {}): Record<string, unknown> {

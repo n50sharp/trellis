@@ -1,12 +1,12 @@
-// The one secret-masking module of Kheira (card t_aa1a14ce, v1.1.0 K2: docs/78-v110-design.md, docs/83-combined-chiefengineer.md
-// section 4, docs/80-hermes-v10-reuse-for-kheira.md section 4 K2). Every redaction in aux/ imports from here; the old copies
+// The one secret-masking module of Kheira (docs/78-v110-design.md, docs/83-combined-chiefengineer.md
+// section 4, docs/80-hermes-v10-reuse-for-kheira.md section 4). Every redaction in aux/ imports from here; the old copies
 // (agent-runtime/src/redact.ts, memory/src/redact.ts, mission/src/learn/redact.ts) are one-line re-exports.
 //
 // Rules are the UNION of the three old copies (a trust boundary: no rule lost) plus shapes ported from Hermes Agent v1.0
 // (MIT License, Copyright (c) Nous Research): agent/redact.py (redact_sensitive_text, redact_credential_shapes, the
 // _PREFIX_PATTERNS vendor list, _CLI_SECRET_FLAG_RE, _CLI_LOGIN_P_RE, _NUMERIC_FIELD_RE, _JSON_ANY_KEY_FIELD_RE, _TELEGRAM_RE,
 // _URL_BARE_TOKEN_RE, is_secret_field_name, mask_secret). The stream form (exact_stream.py ExactValueStreamScrubber) was
-// removed in v1.2.0 H2: nothing outside its tests used it. Ported rules only, not the 2,000-line file: Discord,
+// removed: nothing outside its tests used it. Ported rules only, not the 2,000-line file: Discord,
 // Zhipu, Hermes-home, phone and approval-display specifics are left out; Kheira does not meet them.
 //
 // Marker: "[REDACTED]" everywhere (the old copies' marker; callers and stored records already carry it). maskSecret is the
@@ -262,7 +262,7 @@ export function redactForFleet(text: string, extraPatterns: string[] = []): Reda
   return redactCounted(text, { longTokens: true, extraPatterns });
 }
 
-// ---------- detection (mission/src/learn/redact.ts, verbatim; R72: a recording never stores a secret) ----------
+// ---------- detection (mission/src/learn/redact.ts, verbatim: a recording never stores a secret) ----------
 
 const SECRET_WORDS = /\b(pass(word|code|phrase)?|pwd|secret|token|api[\s_-]?key|private[\s_-]?key|otp|2fa|mfa|one[\s_-]?time|verification code|security code|cvv|cvc|card number|credit card|pin)\b/i;
 

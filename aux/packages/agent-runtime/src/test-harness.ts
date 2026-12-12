@@ -144,7 +144,7 @@ export interface FakeCoreAndUpstream {
   setStopped(stopped: boolean): void;
   setEgressError(status: number, body: unknown): void;
   setWebHandler(handler: ((path: string) => { status: number; headers?: Record<string, string>; body: string }) | undefined): void;
-  /** Every core JSON-RPC method call received, in order (T045: assert no approvals.* call). */
+  /** Every core JSON-RPC method call received, in order (to assert no approvals.* call). */
   coreCalls: Array<{ method: string; params: Record<string, unknown> }>;
   /** Handles extra core methods (escalate, escalation.status, blob.get). Throw {code,message} for an error. */
   setRpcHandler(handler: ((method: string, params: Record<string, unknown>) => unknown | Promise<unknown> | typeof RPC_UNHANDLED) | undefined): void;
@@ -635,7 +635,7 @@ export async function startFakeCoreAndUpstream(opts?: {
       }
 
       if (req.method === "policy.decide") {
-        // T078: tools ask policy.decide before running; the fake core permits unless a test's handler answers.
+        // Tools ask policy.decide before running; the fake core permits unless a test's handler answers.
         sendOk(PERMIT_ALL);
         return false;
       }

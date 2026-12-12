@@ -1,4 +1,4 @@
-// pane_* agent tools over a fake A10 host (card T093 item 4).
+// pane_* agent tools over a fake A10 host.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Registry } from "./registry.ts";
@@ -238,7 +238,7 @@ test("R25: pane_act takes a click by text and by x/y, and the description tells 
   t.done();
 });
 
-// D17: pane_open takes canvas and lands in that slot; canvas_show moves an open pane into a slot.
+// pane_open takes canvas and lands in that slot; canvas_show moves an open pane into a slot.
 test("pane_open with canvas passes the slot to the host; canvas_show swaps a slot; a bad slot is refused", async () => {
   const t = setup();
   const r = await t.call("pane_open", { url: "https://shop.example", canvas: "canvas2" });
@@ -275,14 +275,14 @@ test("desktop tools (R75-8b): offered next to the pane tools when the host has a
   rmrf(ws);
 });
 
-// R108: the agent is told what an exploring session refuses, in the tool's own words.
+// The agent is told what an exploring session refuses, in the tool's own words.
 test("R108: pane_act's description says an exploring session only allows looking around and names the refusal code", () => {
   const spec = paneTools(() => undefined as never).find((t) => t.name === "pane_act")!;
   assert.match(spec.description, /app_learn explore/);
   assert.match(spec.description, /E_EXPLORE_REFUSED/);
 });
 
-// D104 (B9): pane_open opens the page as a new tab of the owner's real browser when the add-on is paired (the node decides), and the agent can still ask
+// pane_open opens the page as a new tab of the owner's real browser when the add-on is paired (the node decides), and the agent can still ask
 // for Kheira's own browser with real_browser false; the tool's own words say the page opens as a NEW tab and pane_act navigate moves the current one.
 test("D104: pane_open hands real_browser on only when the agent sets it, and says it opens a new tab; pane_act navigate says it moves the current page", async () => {
   const t = setup();

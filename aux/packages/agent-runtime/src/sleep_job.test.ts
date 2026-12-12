@@ -1,4 +1,4 @@
-// v1.1.1 D3 M9 nightly sleep pass (research/v1.1-memory-skills/05-v1.1.1-design.md D3, decision 4): the background agent's
+// Nightly sleep pass (research/v1.1-memory-skills/05-v1.1.1-design.md D3, decision 4): the background agent's
 // side against a fake aux-node bus at the process edge and a stub model. Background / silent / fleet / secret turns are never
 // sent; chunks of 30 turns, one proposal call each; proposals are validated (from must be a message of the chunk); every
 // change line quotes its source words; bg.stop mid-pass takes back the save whose check did not finish; the job kind and the

@@ -1,4 +1,4 @@
-// v1.1.0 C9 (docs/78-v110-design.md 6.5): skill_health through the real registry path (createDefaultRegistry -> runTool):
+// skill_health through the real registry path (createDefaultRegistry -> runTool):
 // memory toolset, hidden without the node's bus, one skill.health request per call, the node's plain words returned.
 import assert from "node:assert/strict";
 import os from "node:os";

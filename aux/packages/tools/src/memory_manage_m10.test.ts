@@ -1,4 +1,4 @@
-// v1.1.2 M10b (lessons ranked by use): memory_manage action lessons {days?} through the real registry path
+// memory_manage action lessons {days?} through the real registry path
 // (createDefaultRegistry -> runTool): one memory.manage request without ref, optional positive integer days,
 // invalid days rejected before any bus call, and existing forget action preserved.
 import assert from "node:assert/strict";

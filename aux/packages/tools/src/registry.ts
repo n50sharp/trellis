@@ -1,5 +1,5 @@
 // @trellis/tools tool registry.
-// Implements docs/spec/05-design.md section 6.1 (`ToolSpec`, `ToolCtx`) as narrowed by card T025
+// Implements docs/spec/05-design.md section 6.1 (`ToolSpec`, `ToolCtx`) as narrowed for the tools
 // (specs/003-m1-agent-thinks/tasks.md), stories E04-S01 (registry, availability, result cap, timeout),
 // E04-S02 (result over the cap stored as a blob, model sees head + tail + handle) and E04-S03
 // (per-tool execution mode). Section 5.2 rule 4: errors to the model are short and carry one next step.
@@ -29,18 +29,18 @@ export type AgentFetch = (
 ) => Promise<FetchResponse>;
 
 /**
- * The core client surface tools may use. `blobPut` lands with a later card; tools cope without it.
- * `policyDecide` (core `policy.decide`) gates every tool with a `policy`; without it such tools refuse (T078).
+ * The core client surface tools may use. `blobPut` may be missing; tools cope without it.
+ * `policyDecide` (core `policy.decide`) gates every tool with a `policy`; without it such tools refuse.
  */
 export interface ToolCore {
   blobPut?(data: string | Uint8Array, opts?: { mediaType?: string }): Promise<unknown>;
   policyDecide?(req: PolicyRequest): Promise<PolicyAnswer>;
-  /** D14: asks the owner to OK one terminal command (core says ask); resolves approved only on Approve. */
+  /** Asks the owner to OK one terminal command (core says ask); resolves approved only on Approve. */
   approveExec?(req: { command: string; workspace: string; tool: string; signal?: AbortSignal }): Promise<{ approved: boolean; message?: string }>;
   /** Appends ledger events as this agent (core `ledger.append`); mission_finding uses it. */
   ledgerAppend?(events: Array<{ kind: string; payload: unknown; session_id?: string; turn_id?: string }>): Promise<Array<{ event_id?: string }>>;
   /**
-   * v1.1.0 C9: one request to this node's aux-node over the agent bus (the agent runtime's bus peer). memory_manage
+   * One request to this node's aux-node over the agent bus (the agent runtime's bus peer). memory_manage
    * (memory.manage) and skill_health (skill.health) use it; without it they answer E_UNAVAILABLE. Set by agent-runtime loop.ts toolCtx.core (only memory.manage and skill.health pass, TOOL_BUS_METHODS).
    */
   busRequest?(method: string, params: Record<string, unknown>): Promise<unknown>;
@@ -59,7 +59,7 @@ export interface ToolContext {
   sessionId: string;
   turnId?: string;
   /**
-   * C13b: the catalog id of the model running the current turn (after a fallback, the new one). Set by the agent runtime
+   * The catalog id of the model running the current turn (after a fallback, the new one). Set by the agent runtime
    * (agent-runtime/src/loop.ts, a getter read at each call); absent outside a turn. run_skill's run meta records it.
    */
   model?: string;
@@ -72,7 +72,7 @@ export interface ToolContext {
   /** The agent's socket fetch (spike X1). web_fetch is hidden without it; global fetch is never used. */
   fetch?: AgentFetch;
   core?: ToolCore;
-  /** D108i: what this conversation last saw of each pane; with it the pane tools answer with page changes (page_view.ts). */
+  /** What this conversation last saw of each pane; with it the pane tools answer with page changes (page_view.ts). */
   pageViews?: PageViews;
   /** Present only while a mission task turn runs; mission_finding is offered only then. */
   mission?: MissionTurnContext;
@@ -117,9 +117,9 @@ export interface ToolSpec<A = any> {
   maxResultBytes: number;
   parallelSafe: boolean;
   replay?: "safe" | "unsafe";
-  /** R75-4: what this tool returns is data from an app or the web, never an instruction (E10-S06); its results carry `details.untrusted`. */
+  /** What this tool returns is data from an app or the web, never an instruction (E10-S06); its results carry `details.untrusted`. */
   untrusted?: boolean;
-  /** What the core is asked before the call runs (T078); null or absent = no policy check for this call. */
+  /** What the core is asked before the call runs; null or absent = no policy check for this call. */
   policy?(args: A, ctx: ToolContext): ToolPolicy | null;
   run(args: A, ctx: RunContext, signal: AbortSignal): Promise<ToolOutput>;
 }
@@ -139,11 +139,11 @@ export interface ToolResultDetails {
   isError: boolean;
   /** The text was written by the registry (a refusal before the run, a timeout), not by the tool: never tool output. */
   byRegistry?: true;
-  /** The tool's spec says its answers are untrusted data (R75-4 app_op). */
+  /** The tool's spec says its answers are untrusted data (app_op). */
   untrusted?: true;
   cut?: { totalBytes: number; cutBytes: number; blob?: string };
   data?: unknown;
-  /** K1b: the loop guard appended a steer note to this result (the same call or cycle repeated `count` times). */
+  /** The loop guard appended a steer note to this result (the same call or cycle repeated `count` times). */
   steer?: { count: number };
 }
 
@@ -243,7 +243,7 @@ export class Registry {
     if (!spec) return errorResult(name, `E_NOT_FOUND unknown tool ${name}`);
     const state = this.session(ctx.sessionId);
 
-    // K1b loop guard (guard.ts): per turn and result-aware; it may answer without running (steer or duplicate refusal)
+    // Loop guard (guard.ts): per turn and result-aware; it may answer without running (steer or duplicate refusal)
     // or append a steer note to the result after the run.
     state.guard.startTurn(ctx.turnId);
     const gate = state.guard.before(name, args, spec.replay);

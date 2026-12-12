@@ -1,4 +1,4 @@
-// B2 + R25 (card t_855551ba): one ref spelling, stale-ref self-heal, click by text, pointer-only elements, x/y clicks.
+// One ref spelling, stale-ref self-heal, click by text, pointer-only elements, x/y clicks.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 

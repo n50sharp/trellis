@@ -77,7 +77,7 @@ function fnv1a(s: string): number {
 /**
  * Deterministic test embedder: feature hashing of words and character 3-grams of each word, L2-normalised.
  * Spelling variants and shared stems land close together, so it can stand in for a model in tests and until
- * T035 vendors the real one. Not a semantic model.
+ * The real one is vendored separately. Not a semantic model.
  */
 export class HashEmbedder implements Embedder {
   readonly id: string;

@@ -1,4 +1,4 @@
-// v1.1.0 C5 (docs/78-v110-design.md 1 M5 "Life cycle data"): the usage sidecar grows to the Hermes record shape
+// The usage sidecar grows to the Hermes record shape
 // (tools/skill_usage.py), the write origin (tools/skill_provenance.py) stamps created_by at create, and the migration
 // infers created_by for old skills.
 import { test } from "node:test";
@@ -168,7 +168,7 @@ test("the migration infers created_by: starter, learned, fleet, review, agent, e
   assert.equal(inferCreatedBy(sk("who-knows"), {}), "unknown");
 });
 
-// v1.1.2 M11 (research/v1.1-memory-skills/06-v1.1.2-design.md decision 3): a skill the background workflow job drafts from two
+// A skill the background workflow job drafts from two
 // ok runs is created_by workflow and starts as a candidate (kept or retired later by its uses, m11b); the curator never
 // archives it (only agent / review skills are archived) and leaves the candidate state alone.
 test("M11: created_by workflow starts a candidate; the record reads back as written", async () => {

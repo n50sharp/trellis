@@ -18,7 +18,7 @@ export interface SnapshotElementInput {
   frameId?: string;
   role: string;
   name: string;
-  /** Nearest heading above the element, used to re-find a stale ref (R25). */
+  /** Nearest heading above the element, used to re-find a stale ref. */
   heading?: string;
   label?: string;
   inputType?: string;
@@ -121,7 +121,7 @@ const MAX_REMEMBERED_REFS = 2_000;
 
 export class RefStore {
   private byTab = new Map<number, { generation: number; refs: Map<string, BoundRef> }>();
-  // Numbers are tab-wide and never reused, so an old ref never silently names another element (R25).
+  // Numbers are tab-wide and never reused, so an old ref never silently names another element.
   private nextNumber = new Map<number, number>();
   private numberByBackend = new Map<number, Map<number, number>>();
   // Every ref ever bound in a tab: the role, name and heading a stale ref had.
@@ -212,7 +212,7 @@ const NATIVE_INTERACTIVE_TAGS = new Set(["a", "button", "input", "select", "text
 const MAX_POINTER_NODES = 40;
 
 /**
- * Elements a person can click that the accessibility tree does not call interactive (custom div menus, R25), read from a
+ * Elements a person can click that the accessibility tree does not call interactive (custom div menus), read from a
  * DOMSnapshot.captureSnapshot answer taken with computedStyles ["cursor"]: cursor:pointer (outermost only, the cursor is
  * inherited), a click handler (isClickable or an onclick attribute) or a tabindex. They need a visible name; native
  * controls, containers of real controls and elements already in `axBackendIds` are skipped.
@@ -369,7 +369,7 @@ export function renderSnapshot(input: {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Flutter web semantics enabler (CHANGELOG D40, v0.11.0). Same logic as pane/src/driver/flutter.ts (separate
+// Flutter web semantics enabler. Same logic as pane/src/driver/flutter.ts (separate
 // package, no shared import): a Flutter web app (Google Earth) paints its controls on a canvas and exposes names
 // only after its hidden <flt-semantics-placeholder> gets a click it accepts. Tries a synthetic click, then a real
 // pointer click at the placeholder's own box, then focus + Enter, and checks each by polling for <flt-semantics>.

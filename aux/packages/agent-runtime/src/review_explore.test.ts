@@ -1,4 +1,4 @@
-// D110a: an exploring run is reviewed like a turn: a run that tried nothing is trivial, a run that wasted presses always has a reason.
+// An exploring run is reviewed like a turn: a run that tried nothing is trivial, a run that wasted presses always has a reason.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { exploreReviewReason } from "./review.ts";

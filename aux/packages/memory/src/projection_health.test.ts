@@ -1,4 +1,4 @@
-// v1.1.0 C15b (docs/78-v110-design.md 5.3, 6.2, 6.9 'C15'; CHANGELOG R186): a skill_run that leaves a skill worked-then-failed
+// A skill_run that leaves a skill worked-then-failed
 // queues one skill_health bg_job through the projection (projection.ts queueSkillHealth), and only then.
 import { test } from "node:test";
 import assert from "node:assert/strict";

@@ -1,19 +1,19 @@
-// Agent pane tools over the core (architecture A10 "Provides"; spec 008 card T093 item 4; defect card t_5ed8bddd).
+// Agent pane tools over the core (architecture A10 "Provides"; spec 008).
 // The A10 PaneController runs in aux-node, not in this per-agent process. This host implements the @trellis/tools
 // PaneToolHost against the core client: pane.open, pane.snapshot, pane.act, pane.lease, pane.list. The core stamps
 // agent_id from this process's principal and proxies to the node-local aux pane socket; the controller enforces
 // per-agent pane ownership. The agent never holds CDP.
-// R205-D (design research/v1.1-memory-skills/07-r205-one-agent-per-minion.md section 2.3): a tab a mission holds is used only by that
+// A tab a mission holds is used only by that
 // mission's session. The node tells one agent's sessions apart only here, where each call carries its session id.
 
 import { appLearnTools, paneTools, type DesktopActVerbArg, type DesktopLocatorArg, type DesktopToolHost, type DesktopWindowArg, type AppLearnHost, type AppLearnSessionView, type AppLearnStopView, type PaneActView, type PaneLeaseView, type PaneToolHost, type PaneView, type ToolSpec } from "@trellis/tools";
 
-// The one approval-wait constant lives with the pane controller that holds the action (D42).
+// The one approval-wait constant lives with the pane controller that holds the action.
 import { APPROVAL_HOLD_MS } from "../../pane/src/controller/act.ts";
 // The one refusal line for another mission's tab lives with the runner's claim table.
 import { tabRefusal } from "../../mission/src/runner/pane_claims.ts";
 
-// The app_op types are not in the @trellis/tools index (R75-4 left it alone); pane.ts re-exports them.
+// The app_op types are not in the @trellis/tools index; pane.ts re-exports them.
 import type { AppOpCallView, AppOpHost, AppOpInfoView } from "../../tools/src/pane.ts";
 
 type AgentCanvas = "main" | "canvas2";
@@ -35,16 +35,16 @@ export function paneCoreFrom(client: unknown): PaneCore {
 }
 
 // Slightly above the tool timeouts in @trellis/tools pane.ts so the tool, not the transport, reports a timeout.
-// D42: the act call may wait for the owner's OK as long as the machine holds the action (APPROVAL_HOLD_MS, the one constant
+// The act call may wait for the owner's OK as long as the machine holds the action (APPROVAL_HOLD_MS, the one constant
 // for that wait in the pane controller) plus a margin for the round trips, so it never gives up before the machine does.
 const ACT_MARGIN_MS = 30_000;
 const TIMEOUT_MS = { open: 65_000, snapshot: 35_000, act: APPROVAL_HOLD_MS + ACT_MARGIN_MS, lease: 15_000, list: 8_000, canvas: 15_000 } as const;
 
-/** R205-D: throws when the session may not use the pane. */
+/** Throws when the session may not use the pane. */
 type TabGuard = (agentId: string, paneId: string | undefined, sessionId: string | undefined) => Promise<void>;
 
 /**
- * R205-D: asks the node's pane list who holds the tab. A list that cannot be read stops nothing here: the node's own holds still
+ * Asks the node's pane list who holds the tab. A list that cannot be read stops nothing here: the node's own holds still
  * apply to the call.
  */
 function tabGuard(core: PaneCore): TabGuard {
@@ -65,19 +65,19 @@ function tabGuard(core: PaneCore): TabGuard {
 /** PaneToolHost that reaches the A10 controller on this node through the core. */
 export class CorePaneHost implements PaneToolHost {
   private readonly core: PaneCore;
-  /** R75-2: the app_learn tool's host: the same pane socket, the request kind "app_learn" (aux-node panes.ts answers it). */
+  /** The app_learn tool's host: the same pane socket, the request kind "app_learn" (aux-node panes.ts answers it). */
   readonly appLearn: AppLearnHost;
-  /** R75-4: the learned ops (rung 0): app_op, and pane_act kind read. The node's op runner answers; it uses its own egress. */
+  /** The learned ops (rung 0): app_op, and pane_act kind read. The node's op runner answers; it uses its own egress. */
   readonly appOps: AppOpHost;
   /**
-   * R75-8b: the node's Windows desktop (desktop_snapshot, desktop_act). Set by probePaneHost only when the node answers that it has
+   * The node's Windows desktop (desktop_snapshot, desktop_act). Set by probePaneHost only when the node answers that it has
    * one (a Windows node); undefined on a Linux node, so the desktop tools are not offered there.
    */
   desktop?: DesktopToolHost;
 
   private readonly guard: TabGuard | undefined;
 
-  /** claims: R205-D, refuse another mission's tab (one more pane.list per call that names a session); probePaneHost turns it on. */
+  /** claims: refuse another mission's tab (one more pane.list per call that names a session); probePaneHost turns it on. */
   constructor(core: PaneCore, opts: { claims?: boolean } = {}) {
     this.core = core;
     this.guard = opts.claims ? tabGuard(core) : undefined;
@@ -89,16 +89,16 @@ export class CorePaneHost implements PaneToolHost {
     return this.core.call("pane.open", { agent_id: p.agentId, ...(p.canvas ? { canvas: p.canvas } : {}), ...(p.sessionId ? { session_id: p.sessionId } : {}), url: p.url, ...(p.viewport ? { viewport: p.viewport } : {}) }, { timeoutMs: TIMEOUT_MS.open });
   }
 
-  // R180 review (4): pane.snapshot carries no chat session id (the core's fixed pane.snapshot params); a read claims no tab anyway
+  // pane.snapshot carries no chat session id (the core's fixed pane.snapshot params); a read claims no tab anyway
   async snapshot(paneId: string, agentId: string, opts: { full?: boolean; sessionId?: string } = {}): Promise<{ text: string; url: string; note?: string }> {
     if (this.guard) await this.guard(agentId, paneId, opts.sessionId);
     return this.core.call("pane.snapshot", { agent_id: agentId, pane_id: paneId, ...(opts.full ? { full: true } : {}) }, { timeoutMs: TIMEOUT_MS.snapshot });
   }
 
   async act(paneId: string, agentId: string, request: Record<string, unknown>, opts: { intent?: string; signal?: AbortSignal; sessionId?: string } = {}): Promise<PaneActView> {
-    // a picture only (the vision tool, a finding's frame) changes nothing in the tab, as on the node (R180)
+    // a picture only (the vision tool, a finding's frame) changes nothing in the tab, as on the node
     if (this.guard && request["kind"] !== "screenshot") await this.guard(agentId, paneId, opts.sessionId);
-    // R180 review (4): the chat session id rides inside the request (the core forwards it as it is; its pane.act params are fixed), so
+    // The chat session id rides inside the request (the core forwards it as it is; its pane.act params are fixed), so
     // the node holds a tab for this chat session, not for every chat of the agent. aux-node panes.ts takes it out before the act.
     const req = opts.sessionId && request["session_id"] === undefined ? { ...request, session_id: opts.sessionId } : request;
     return this.core.call(
@@ -122,7 +122,7 @@ export class CorePaneHost implements PaneToolHost {
   }
 }
 
-// R108: the explore-an-app shapes, read off the tool's host (the package index exports the host, not each view)
+// The explore-an-app shapes, read off the tool's host (the package index exports the host, not each view)
 type AppLearnWatchRequest = NonNullable<Parameters<AppLearnHost["start"]>[0]["watch"]>;
 type AppLearnWatchView = NonNullable<Awaited<ReturnType<AppLearnHost["start"]>>["watch"]>;
 type AppLearnSaveView = Awaited<ReturnType<NonNullable<AppLearnHost["save"]>>>;
@@ -144,7 +144,7 @@ export class CoreAppLearnHost implements AppLearnHost {
   }
 
   /**
-   * R108: what the tool adds to a plain start / stop (explore, minutes, a skill name, keep) rides in app_name as "wl1:" + JSON: the
+   * What the tool adds to a plain start / stop (explore, minutes, a skill name, keep) rides in app_name as "wl1:" + JSON: the
    * core and the node's pane socket pass only action, pane_id and app_name through. The node (aux-node wire_learn.ts) unpacks it.
    */
   private static hint(h: Record<string, unknown>): string {
@@ -173,7 +173,7 @@ export class CoreAppLearnHost implements AppLearnHost {
 }
 
 /**
- * app_op over the core (R75-4): pane.act with {kind:"app_op", action, app, ...}. The core forwards only its fixed pane.* methods,
+ * app_op over the core: pane.act with {kind:"app_op", action, app, ...}. The core forwards only its fixed pane.* methods,
  * and pane.act is the one that carries a request of any kind (app_learn rides it too), so a `pane.op` method is not needed on the
  * core. The node's op runner does the rest: it runs a signed-in op inside the agent's open pane on the app, sends a public op
  * through its own core egress (the call's `fetch` is a function and stays here), asks the owner when the trust mode says so, and
@@ -210,7 +210,7 @@ export class CoreAppOpHost implements AppOpHost {
 }
 
 /**
- * The desktop tools over the core (R75-8b): pane.act with {kind:"desktop", action}, answered by aux-node's desktop (panes.ts
+ * The desktop tools over the core: pane.act with {kind:"desktop", action}, answered by aux-node's desktop (panes.ts
  * desktopRpc). `status` says whether this node has a Windows desktop; snapshot and act carry the window to look at and the control to
  * act on. The owner's trust mode and approval card run on the node, so an act can wait for the owner (the pane.act timeout).
  */
@@ -261,7 +261,7 @@ export async function probePaneHost(core: PaneCore, agentId: string, opts: { att
     try {
       await core.call("pane.list", { agent_id: agentId }, { timeoutMs: TIMEOUT_MS.list });
       const host = new CorePaneHost(core, { claims: true });
-      // R75-8b: one more question, once: has this node a Windows desktop? Any failure (an older node, a Linux node) means no.
+      // One more question, once: has this node a Windows desktop? Any failure (an older node, a Linux node) means no.
       const desk = new CoreDesktopHost(core);
       if (await desk.available(agentId).catch(() => false)) host.desktop = desk;
       return host;

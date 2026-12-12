@@ -1,4 +1,4 @@
-// R177 (Changi run on Ryzen v1.0.16, 8 Dec 03:39): the agent's "different way" was pane_act {kind: "navigate", url: "http://p11w.placeholder.invalid/",
+// The agent's "different way" was pane_act {kind: "navigate", url: "http://p11w.placeholder.invalid/",
 // intent: "placeholder"}; it ran ("-> ok"), the app's pane showed a DNS error page and the map was lost until a second navigate. A navigate to a
 // placeholder or reserved (.invalid) address is refused with a plain note and never reaches the page; real addresses still go.
 import assert from "node:assert/strict";

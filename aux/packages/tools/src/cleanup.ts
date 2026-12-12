@@ -1,4 +1,4 @@
-// R111 (Kheira v1.0.4): agent tool `cleanup {action: list|clean, ids?, named?}`. The owner asks in chat ("clean up",
+// Agent tool `cleanup {action: list|clean, ids?, named?}`. The owner asks in chat ("clean up",
 // "close everything the missions left open"); the agent lists what is left, says it in plain words, then cleans the ids.
 // Dead references (they point at nothing) need no approval. A live app a mission left open needs the owner's yes through the
 // normal approval (core.approveExec). An app the owner opened or a tab he attached is closed only when he names it.

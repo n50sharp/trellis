@@ -1,4 +1,4 @@
-// D102: the check-up's starter skill text agrees with the tool it explains.
+// The check-up's starter skill text agrees with the tool it explains.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";

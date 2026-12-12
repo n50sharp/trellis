@@ -1,16 +1,16 @@
-// v1.1.2 M10 strategy lessons (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 1 and 6; CHANGELOG R185 plan M10).
+// Strategy lessons (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 1 and 6).
 // One `lesson` job per finished task (memory/src/projection.ts queueLesson: a turn_outcome with steps >= 2 or a mission task
 // end, ok AND failed results; lessonAgent is the one rule):
 // 1. read: that one turn (jobs.ts readTurn, history.turn through aux-node). The job re-checks it with lessonAgent, and never
 //    sends a trivial, background, silent (an ok run whose reply delivered nothing: outcome.ts replyIsUndelivered, as
-//    sleep.ts skipReason) or secret (K2) turn anywhere.
+//    sleep.ts skipReason) or secret turn anywhere.
 // 2. ask: ONE curation-lane call (save_check.ts laneAsk) with the task, its steps (ok or failed), the owner's messages during
 //    it, the final answer and the result. The answer is JSON: at most LESSON_MAX lessons of one sentence each (what worked /
 //    what to avoid), or none; anything else changes nothing (a warning).
 // 3. save: each lesson is remembered for the agent as type lesson (the "Lesson:" mark, as sleep.ts), subject `lesson`,
-//    kind = lessonKind (the goal fingerprint, then 6 hex of the lesson's own text: D1 keeps ONE open value per subject+kind,
+//    kind = lessonKind (the goal fingerprint, then 6 hex of the lesson's own text: the fact store keeps ONE open value per subject+kind,
 //    so a bare goal fingerprint would let a task's second lesson close its first), source = the turn's event id (its user_msg),
-//    then D2's save check (save_check.ts saveCheck): a duplicate merges, a conflict is flagged. As sleep.ts decision 4, a
+//    then the save check (save_check.ts saveCheck): a duplicate merges, a conflict is flagged. As sleep.ts decision 4, a
 //    background pass never closes an item except by such a merge: a "taken back" is flagged for the owner instead.
 // bg.stop stops at once: nothing is asked after the stop, and a save whose check did not finish is taken back.
 // Sources:
@@ -24,7 +24,7 @@
 // - Kheira background/jobs/sleep.ts (the save + check + take-back unit, changeWithFrom, the "Lesson:" mark),
 //   background/save_check.ts (saveCheck, laneAsk, parseDecision's fence strip + strict JSON), aux-sdk/src/fingerprint.ts
 //   (hash12, normaliseErrorText: the goal fingerprint), jobs.ts readTurn / outcomeOf / digestFromEvents (the turn read back).
-// R189: helpers have no token or money cap.
+// Helpers have no token or money cap.
 import type { LedgerEvent } from "@trellis/aux-sdk";
 import { hash12, normaliseErrorText } from "../../../../aux-sdk/src/fingerprint.ts";
 import { redactSensitiveText } from "../../../../aux-sdk/src/redact.ts";
@@ -84,7 +84,7 @@ export function goalFingerprint(goal: string): string {
   return hash12(normaliseErrorText(goal));
 }
 
-/** The lesson's D1 kind: `<goal fingerprint>:<6 hex of the lesson text>` (one open value per lesson, grouped by goal). */
+/** The lesson's fact kind: `<goal fingerprint>:<6 hex of the lesson text>` (one open value per lesson, grouped by goal). */
 export function lessonKind(goal: string, text: string): string {
   return `${goalFingerprint(goal)}:${hash12(normaliseText(text.replace(/^lesson:\s*/i, ""))).slice(0, 6)}`;
 }
@@ -176,7 +176,7 @@ export interface LessonJobOptions {
 export async function runLesson(env: JobEnv, ctx: JobCtx, o: LessonJobOptions = {}): Promise<JobResult> {
   const agent = ctx.job.for_agent;
   const turnId = ctx.job.ref.trim();
-  // K5: no lesson from the background agent's own work
+  // No lesson from the background agent's own work
   if (!agent || agent === "background" || !turnId) return { status: "skipped", changes: [], error: "no lesson for the background agent" };
   if (ctx.signal.aborted) return { status: "failed", changes: [], error: "stopped" };
   const count: LessonCount = { model_calls: 0, saved: 0, merged: 0, known: 0, flagged: 0, stopped: false };
@@ -225,7 +225,7 @@ export async function runLesson(env: JobEnv, ctx: JobCtx, o: LessonJobOptions = 
     }
   };
 
-  /** One lesson: remember (source = the turn's event), then D2's save check through an IO that records every close. */
+  /** One lesson: remember (source = the turn's event), then the save check through an IO that records every close. */
   const saveOne = async (lesson: string): Promise<void> => {
     if (ctx.signal.aborted) throw new Stopped("stopped");
     const text = `Lesson: ${lesson}`;

@@ -1,4 +1,4 @@
-// R84 (v0.11.2): one 'Watch/Learn' button in the browser extension side panel.
+// One 'Watch/Learn' button in the browser extension side panel.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

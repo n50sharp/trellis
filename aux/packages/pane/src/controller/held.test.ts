@@ -1,4 +1,4 @@
-// card D109d: when a pane is not the agent's, the refusal says in plain words who has it (the owner who pressed Take
+// When a pane is not the agent's, the refusal says in plain words who has it (the owner who pressed Take
 // over) or that it is paused and nobody holds it.
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";

@@ -1,27 +1,27 @@
-// v1.1.0 C18 (docs/78-v110-design.md 6.1, 6.2, 6.4): what each background job kind does. The background runtime
+// What each background job kind does. The background runtime
 // (runtime.ts) hands each job here with an abort signal; every write for another agent goes through aux-node bus methods
 // that take `agent` (aux-node memory.ts: memory.remember, notes.write, capsule.append, outcome.update; reads:
 // history.turn, capsule.list), so the background agent never opens another agent's home or ledger.
 // Sources:
 // - Kheira review.ts runReview / buildReviewPrompt (unchanged; the digest is rebuilt from the turn's ledger events, the
 //   tools are the same memory / notes / skills tools the in-agent review used: loop.ts runReviewFor).
-// - Kheira outcome.ts ownerSignalUpdate (C4) for outcome_signal; skills/src/curator.ts runCuratorIfDue (C5) for curator;
-//   SkillStore.recordUse (C5) for usage_fold; SkillStore.migrateFormat (C3) for migrate_skill_format.
+// - Kheira outcome.ts ownerSignalUpdate for outcome_signal; skills/src/curator.ts runCuratorIfDue for curator;
+//   SkillStore.recordUse for usage_fold; SkillStore.migrateFormat for migrate_skill_format.
 // - background/handover_job.ts runHandoverJob (the body of loop.ts handleHandover) for handover.
 // - Hermes agent/background_review.py _DO_NOT_CAPTURE_BLOCK (MIT): what not to save, shortened to plain words.
 // - Hermes agent/curator.py is_paused (a pause switch: here the file `.curator-paused` in the skills folder).
-// - v1.1.0 C9 owner_change: the C14 runHealthRollbackJob shape (in-use answer from aux-node, a soft fail to retry later);
+// - owner_change: the runHealthRollbackJob shape (in-use answer from aux-node, a soft fail to retry later);
 //   aux-node memory.ts ownerChange does the in-use re-check and the write (design 6.4).
-// - v1.1.1 D2 (research/v1.1-memory-skills/05-v1.1.1-design.md D2): the save_check job kind (save_check.ts); the review job's
+// - The save_check job kind (save_check.ts); the review job's
 //   own remember tool runs the same saveCheck on the item it saved (its writes carry by = background, so the projection
 //   queues no save_check job for them).
-// - v1.1.1 D3 (05-v1.1.1-design.md D3): the nightly `sleep` job kind (jobs/sleep.ts); "undo sleep:<run>:<agent>" reverses a
+// - The nightly `sleep` job kind (jobs/sleep.ts); "undo sleep:<run>:<agent>" reverses a
 //   whole pass (the failure_notes undo route).
-// - v1.1.2 M10 (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 1 and 6): the `lesson` job kind (jobs/lessons.ts),
+// - The `lesson` job kind (jobs/lessons.ts),
 //   one per finished task (memory/src/projection.ts queueLesson); it reads its turn with readTurn (exported for it).
-// - v1.1.2 M11 (06-v1.1.2-design.md decisions 3 and 6): the daily `workflow` job kind (jobs/workflow.ts): a candidate skill
+// - The daily `workflow` job kind (jobs/workflow.ts): a candidate skill
 //   from two ok runs with the same steps (bg.next hands it job.input.runs), T1 gate first, created_by workflow.
-// - v1.1.2 M12 (06-v1.1.2-design.md decision 5): the daily `share` job kind (jobs/share.ts): the privacy check of lessons
+// - The daily `share` job kind (jobs/share.ts): the privacy check of lessons
 //   (bg.next hands it job.input = {lessons, private}) and the fleet share mark of kept workflow skills.
 import fs from "node:fs";
 import path from "node:path";
@@ -60,7 +60,7 @@ export interface BgJob {
   attempt: number;
   /** What earlier tries of this job already wrote (a stopped or failed try's changes). */
   earlier_changes?: string[];
-  /** v1.1.2 M11/M12: what only node.db knows, handed out with the job (workflow: {runs}; share: {lessons, private}; aux-node background.ts). */
+  /** What only node.db knows, handed out with the job (workflow: {runs}; share: {lessons, private}; aux-node background.ts). */
   input?: unknown;
 }
 
@@ -154,7 +154,7 @@ export async function readTurn(env: JobEnv, ctx: JobCtx, agent: string, turnId: 
 
 // --- review ---
 
-/** Hermes background_review.py _DO_NOT_CAPTURE_BLOCK, in plain words (one copy, in review.ts; C15 added the skill-failure line). */
+/** Hermes background_review.py _DO_NOT_CAPTURE_BLOCK, in plain words (one copy, in review.ts). */
 export const DO_NOT_SAVE = DO_NOT_CAPTURE;
 
 /** The line a repeated review gets: what its earlier tries already saved (design 6.3 "Resume later"). */
@@ -183,7 +183,7 @@ export function changeLine(tool: string, args: Record<string, unknown>): string 
 }
 
 /**
- * D2: the save check of an item the review just saved (the same saveCheck as the save_check job). Lines are added only when
+ * The save check of an item the review just saved (the same saveCheck as the save_check job). Lines are added only when
  * the check changed something (the "saved fact" line already says the item was added); a check that cannot run (an older
  * aux-node, a failed write) leaves the save as it is: it never fails the review.
  */
@@ -229,7 +229,7 @@ export async function reviewTools(env: JobEnv, ctx: JobCtx, agent: string, sessi
         ctx.touch();
         const line = r.isError === true ? null : changeLine(t.name, args);
         if (line) saved.push(line.slice(0, 200));
-        // D2: the review's own remember goes through the save check too. The registry (tools/src/registry.ts capResult)
+        // The review's own remember goes through the save check too. The registry (tools/src/registry.ts capResult)
         // wraps a tool's own details as {tool, isError, data}: remember's {item_id} is under details.data.
         const itemId = (r.details as { data?: { item_id?: unknown } } | undefined)?.data?.item_id;
         if (t.name === "remember" && r.isError !== true && typeof itemId === "string" && itemId) await checkReviewSave(env, ctx, agent, itemId, saved, ask);
@@ -253,7 +253,7 @@ export function makeReviewJob(o: ReviewJobOptions = {}): JobRunner {
 
 const reviewJob = async (env: JobEnv, ctx: JobCtx, o: ReviewJobOptions): Promise<JobResult> => {
   const agent = ctx.job.for_agent;
-  // K5: no review of the background agent's own work (reviewOf never sets review for it; a job for it is skipped)
+  // No review of the background agent's own work (reviewOf never sets review for it; a job for it is skipped)
   if (!agent || agent === "background") return { status: "skipped", changes: [], error: "no review for the background agent" };
   const turn = await readTurn(env, ctx, agent, ctx.job.ref);
   const outcome = outcomeOf(turn.events);
@@ -327,7 +327,7 @@ export const runHandoverJobKind: JobRunner = async (env, ctx) => {
   return { status: "done", changes: [], ...(res.skipped ? { error: res.skipped } : {}) };
 };
 
-// --- usage_fold (skills_used of a turn -> the usage record, C5) ---
+// --- usage_fold (skills_used of a turn -> the usage record) ---
 
 export const runUsageFoldJob: JobRunner = async (env, ctx) => {
   const agent = ctx.job.for_agent;
@@ -338,7 +338,7 @@ export const runUsageFoldJob: JobRunner = async (env, ctx) => {
   return { status: "done", changes: used.map((s) => `use of ${s}`) };
 };
 
-// --- migrate_skill_format (C3, per skill, only when not in use) ---
+// --- migrate_skill_format (per skill, only when not in use) ---
 
 export const runMigrateSkillFormatJob: JobRunner = async (env, ctx) => {
   const changes: string[] = [];
@@ -359,7 +359,7 @@ export const runMigrateSkillFormatJob: JobRunner = async (env, ctx) => {
   return { status: "done", changes };
 };
 
-// --- owner_change (v1.1.0 C9, design 6.4 / 6.5: a risky change the owner asked for in chat) ---
+// --- owner_change (design 6.4 / 6.5: a risky change the owner asked for in chat) ---
 
 /** What aux-node answers for memory.owner_change (aux-node memory.ts MemoryService.ownerChange). */
 export interface OwnerChangeAnswer {
@@ -375,8 +375,8 @@ export const OWNER_CHANGE_POLL_MS = 1_000;
 /**
  * Runs a queued owner change (bg_job {kind: owner_change, for_agent, ref}). ref: "skill:<name> restore|retire|repair|relearn|
  * rollback" or "undo <job_id>". aux-node checks "in use" right before it writes (design 6.4); a skill in use is asked again
- * every second for up to 30 s, then the job fails softly and the queue tries it at the next idle time (C14's pattern).
- * A rollback is the C14 health_rollback job (learn.health_rollback). Nothing here reaches the chat: the change is listed under
+ * every second for up to 30 s, then the job fails softly and the queue tries it at the next idle time (as the health rollback does).
+ * A rollback is the health_rollback job (learn.health_rollback). Nothing here reaches the chat: the change is listed under
  * "Changes made in the background".
  */
 export const runOwnerChangeJob: JobRunner = async (env, ctx) => {
@@ -385,10 +385,10 @@ export const runOwnerChangeJob: JobRunner = async (env, ctx) => {
   if (!agent || !ref) return { status: "skipped", changes: [], error: "no agent or nothing asked" };
   const rb = /^skill:(\S+) rollback$/.exec(ref);
   if (rb) return runHealthRollbackJob(env, { ...ctx, job: { ...ctx.job, ref: rb[1]! } });
-  // v1.1.0 C15: "undo background change failure_notes:<run>" puts the closed failure notes back (failure_notes.ts)
+  // "undo background change failure_notes:<run>" puts the closed failure notes back (failure_notes.ts)
   const un = FAILURE_NOTES_UNDO_RE.exec(ref);
   if (un) return undoFailureNotes(env, ctx, un[1]!);
-  // v1.1.1 D3: "undo background change sleep:<run>:<agent>" reverses the whole sleep pass (jobs/sleep.ts)
+  // "undo background change sleep:<run>:<agent>" reverses the whole sleep pass (jobs/sleep.ts)
   const us = SLEEP_UNDO_RE.exec(ref);
   if (us) return undoSleep(env, ctx, us[1]!);
   const until = Date.now() + OWNER_CHANGE_WAIT_MS;
@@ -415,23 +415,23 @@ export const JOB_RUNNERS: Readonly<Record<string, JobRunner>> = Object.freeze({
   handover: runHandoverJobKind,
   usage_fold: runUsageFoldJob,
   migrate_skill_format: runMigrateSkillFormatJob,
-  // v1.1.0 C8: the one-time merge of the agents' USER.md copies (aux-node queues it at install)
+  // The one-time merge of the agents' USER.md copies (aux-node queues it at install)
   ...MIGRATE_PROFILE_RUNNERS,
-  // v1.1.0 C14: the rollback of a skill that worked and then failed (inert until listed here)
+  // The rollback of a skill that worked and then failed (inert until listed here)
   ...HEALTH_ROLLBACK_RUNNERS,
-  // v1.1.0 C9: a risky change the owner asked for in chat (memory_manage / skill_health queue it)
+  // A risky change the owner asked for in chat (memory_manage / skill_health queue it)
   owner_change: runOwnerChangeJob,
-  // v1.1.0 C15: the skill health review (one skill, or the daily health_sweep pass) and the duplicate failure-note clean-up
+  // The skill health review (one skill, or the daily health_sweep pass) and the duplicate failure-note clean-up
   ...SKILL_HEALTH_RUNNERS,
   ...FAILURE_NOTES_RUNNERS,
-  // v1.1.1 D2: the save check of a new memory item (add / update / delete / no change; conflicts flagged on both sides)
+  // The save check of a new memory item (add / update / delete / no change; conflicts flagged on both sides)
   ...SAVE_CHECK_RUNNERS,
-  // v1.1.1 D3: the nightly sleep pass (the day's owner turns -> facts and lessons through the save check; stale importance)
+  // The nightly sleep pass (the day's owner turns -> facts and lessons through the save check; stale importance)
   ...SLEEP_RUNNERS,
-  // v1.1.2 M10: up to 2 strategy lessons per finished task, ok and failed (queued by memory/src/projection.ts queueLesson)
+  // Up to 2 strategy lessons per finished task, ok and failed (queued by memory/src/projection.ts queueLesson)
   lesson: runLessonJob,
-  // v1.1.2 M11: the daily workflow pass: two ok runs with the same steps -> one candidate skill (created_by workflow)
+  // The daily workflow pass: two ok runs with the same steps -> one candidate skill (created_by workflow)
   workflow: runWorkflowJob,
-  // v1.1.2 M12: the daily share pass: lessons and kept workflow skills to the fleet, after the privacy check
+  // The daily share pass: lessons and kept workflow skills to the fleet, after the privacy check
   ...SHARE_RUNNERS,
 });

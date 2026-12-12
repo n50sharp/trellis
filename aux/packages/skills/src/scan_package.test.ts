@@ -1,4 +1,4 @@
-// R134 SHARE-3: scanPackage, the port of Hermes tools/skills_guard.py (verdicts, install policy, report).
+// scanPackage, the port of Hermes tools/skills_guard.py (verdicts, install policy, report).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatScanReport, scanPackage, shouldAllowInstall } from "./scan.ts";

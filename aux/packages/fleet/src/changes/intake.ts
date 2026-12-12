@@ -1,4 +1,4 @@
-// Overlord intake of change.propose (spec 011 design decision 3 and scenario 3, T146).
+// Overlord intake of change.propose (spec 011 design decision 3 and scenario 3).
 // Classifies the files (must be T1), re-runs the T1 gate on the overlord against the received files (the files are
 // trusted, not the minion's report), stores the proposal pending and records change_proposed on the ledger.
 import { classifyChange } from "../../../skills/src/risk.ts";

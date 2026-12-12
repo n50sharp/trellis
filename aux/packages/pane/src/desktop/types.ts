@@ -1,4 +1,4 @@
-// Desktop apps through Windows UI Automation (R75-8, v0.11.0; docs/spikes/r75-uia-spike.md, proposal
+// Desktop apps through Windows UI Automation (docs/spikes/r75-uia-spike.md, proposal
 // docs/research/api-anything-proposal.md section 3). Shared types. The UIA layer is the one seam: a real one talks to the
 // user-session helper (helper.ts, uia-helper.ps1), a stub one (fake.ts) serves the offline tests.
 
@@ -110,7 +110,7 @@ export interface UiaStartApp {
   appId: string;
 }
 
-/** R81: what to start. Exactly one of `exe` (a built-in, by bare file name) or `appId` (an installed app). */
+/** What to start. Exactly one of `exe` (a built-in, by bare file name) or `appId` (an installed app). */
 export interface UiaLaunchRequest {
   exe?: string;
   appId?: string;
@@ -118,7 +118,7 @@ export interface UiaLaunchRequest {
   title?: string;
 }
 
-/** R100a: one picture of a window: a JPEG as base64, and its size in pixels. */
+/** One picture of a window: a JPEG as base64, and its size in pixels. */
 export interface UiaShot {
   jpeg: string;
   w: number;
@@ -136,11 +136,11 @@ export interface UiaLayer {
   closeCreated(win: UiaWindow, runtimeId: string): Promise<void>;
   /** The window's process token is elevated; undefined when the helper cannot tell. */
   isElevated?(win: UiaWindow): Promise<boolean | undefined>;
-  /** R81: the Start menu apps, for picking an installed program by name. Absent on a layer that cannot list them. */
+  /** The Start menu apps, for picking an installed program by name. Absent on a layer that cannot list them. */
   apps?(): Promise<UiaStartApp[]>;
-  /** R81: starts an app in the signed-in user's session and returns its new window (uia_no_window when none appeared). */
+  /** Starts an app in the signed-in user's session and returns its new window (uia_no_window when none appeared). */
   launch?(req: UiaLaunchRequest): Promise<UiaWindow>;
-  /** R100a: one JPEG of the window (read only: it never moves, restores or clicks it). Absent on a layer that cannot take pictures. */
+  /** One JPEG of the window (read only: it never moves, restores or clicks it). Absent on a layer that cannot take pictures. */
   capture?(win: UiaWindow, opts?: { maxW?: number; quality?: number }): Promise<UiaShot>;
   /** Starts the event recording (Invoke, Value, Selection, Toggle, ExpandCollapse, TextChanged, Focus, Name). */
   record(win: UiaWindow, onEvent: (e: UiaEvent) => void): Promise<{ stop(): Promise<void> }>;

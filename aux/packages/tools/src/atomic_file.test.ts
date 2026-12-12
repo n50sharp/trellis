@@ -1,4 +1,4 @@
-// R113g: one safe save for every state file. Concurrent saves leave valid JSON; a read in the middle of a save
+// One safe save for every state file. Concurrent saves leave valid JSON; a read in the middle of a save
 // never sees half a file; a writer that dies leaves the old content and no stray temp file.
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -1,4 +1,4 @@
-// R75-8 end to end, offline: watch the owner use an app (UIA events) -> candidate op -> the real save-time gate
+// End to end, offline: watch the owner use an app (UIA events) -> candidate op -> the real save-time gate
 // (@trellis/skills validateAppOp) -> replay with new arguments through the desktop runner on the stub desktop.
 // The cross-package imports are test-only: the packages themselves do not depend on each other.
 import { test } from "node:test";

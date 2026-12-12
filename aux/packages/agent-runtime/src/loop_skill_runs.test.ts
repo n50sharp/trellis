@@ -1,4 +1,4 @@
-// C13b (Kheira v1.1.0, docs/78-v110-design.md 5.1 'Hooks' and 6.1): the live wiring of C13. A real turn that reads a text
+// The live wiring of the skill_run record: a real turn that reads a text
 // skill (skill_view) writes one `skill_run {skill_kind: text, via: turn}` with the turn's model, in the same never-awaited
 // ledger append as its turn_outcome, after turn_end. The ToolContext the runtime hands its tools carries the turn's model
 // (after a fallback, the new one), so run_skill's run meta has it too.

@@ -1,4 +1,4 @@
-// R125: which learned skills fit the app at a URL, and the block that tells the model to try them first.
+// Which learned skills fit the app at a URL, and the block that tells the model to try them first.
 // Real SKILL.md folders in a temp dir, read by loadSkills.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

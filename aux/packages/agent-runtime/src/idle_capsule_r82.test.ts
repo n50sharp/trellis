@@ -1,4 +1,4 @@
-// R82-C1 (v0.11.1; docs/research/v0111-performance-review.md finding 4 and card C1): after a pause of 30 min the
+// After a pause of 30 min the
 // Agent Chat starts on a light context. The summary call runs from an idle timer, never inside the next turn.
 // A fake model counts the input size of every call. The 30 min timer is shortened (idleCapsuleMs) so the real
 // timer path runs; "under 30 min nothing changes" uses the default.

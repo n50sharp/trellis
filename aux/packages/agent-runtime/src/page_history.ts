@@ -1,4 +1,4 @@
-// D108i (CHANGELOG.md row D108i, Kheira v1.0.7; card t_c4bc2f29; architecture A10): older page views in a conversation go to the
+// Older page views in a conversation go to the
 // model as one line each; only a pane's newest full view and the changes after it are sent again. Used before every model call by
 // loop.ts and, for a delegate's child, delegate.ts. The words and the rules are in @trellis/tools page_view.ts; the ledger keeps
 // every view as it was given.

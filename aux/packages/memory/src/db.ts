@@ -71,9 +71,9 @@ CREATE TABLE IF NOT EXISTS embedding_generations (
 `;
 
 /**
- * C4 (v1.1.0 M2, docs/78-v110-design.md section 1 M2): one row per agent turn from the `turn_outcome` ledger events
+ * One row per agent turn from the `turn_outcome` ledger events
  * (projection.ts applyOutcome); an `update: true` event changes owner_signal only. Derived: rebuilt from the ledger.
- * Additive and created with IF NOT EXISTS on every open (openNodeDb), so a node.db made before C4 gets it without a
+ * Additive and created with IF NOT EXISTS on every open (openNodeDb), so a node.db made before this table gets it without a
  * schema_version bump: a bump would make an older build refuse this node.db after a release rollback.
  */
 export const OUTCOMES_SQL = `
@@ -107,7 +107,7 @@ CREATE INDEX IF NOT EXISTS outcomes_session ON outcomes(session_id, seq);
 `;
 
 /**
- * C17 (v1.1.0, docs/78-v110-design.md 6.2): the background job queue, derived from the ledger (projection.ts applyBg):
+ * The background job queue, derived from the ledger (projection.ts applyBg):
  * bg_job records, turn_outcome with review set, cron_run of the system handover / background jobs, and bg_job_run for
  * the state of each try. Rebuilt from the ledger like every derived table; the cursor is the ledger seq. Created with
  * IF NOT EXISTS on every open like OUTCOMES_SQL (no schema_version bump: an older build must still open this node.db).
@@ -136,10 +136,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS bg_jobs_waiting_key ON bg_jobs(dedupe_key) WHE
 `;
 
 /**
- * C12 (v1.1.0 M13, docs/78-v110-design.md 5.1, "node.db migration v4"): skill run history, failure groups and skill health,
+ * Skill run history, failure groups and skill health,
  * derived from the skill_run / skill_health_review / skill_hold_lifted / skill_write ledger events (skill_runs.ts). Like
- * OUTCOMES_SQL and BG_JOBS_SQL it is additive and created with IF NOT EXISTS on every open, with no schema_version bump (C4
- * and C17 took the "v2" and "v3" slots the same way): a bump would make an older build refuse this node.db after a rollback.
+ * OUTCOMES_SQL and BG_JOBS_SQL it is additive and created with IF NOT EXISTS on every open, with no schema_version bump (the
+ * outcomes and job tables took the "v2" and "v3" slots the same way): a bump would make an older build refuse this node.db after a rollback.
  * skill_runs keeps per skill the newest 50 rows plus the last good run, the first bad run and the first run of every fp;
  * older rows only raise their group count in skill_failures (one row per skill and fp). skill_health: one row per skill.
  */
@@ -221,7 +221,7 @@ CREATE TABLE IF NOT EXISTS skill_health (
 `;
 
 /**
- * D1 (v1.1.1 M8, research/v1.1-memory-skills/05-v1.1.1-design.md D1): facts with time. One row per memory item that was
+ * Facts with time. One row per memory item that was
  * remembered with a subject and kind (owner / timezone): the same (agent, subject, kind) has at most one open row, and a new
  * value closes the old one (remember.ts). Shape of Mnemosyne core/triples.py TripleStore (subject, predicate, valid_from,
  * valid_until), without a second store: the value is the memory item. Filled by projection.ts from the memory_write
@@ -241,7 +241,7 @@ CREATE INDEX IF NOT EXISTS memory_facts_key ON memory_facts(agent_id, subject, k
 `;
 
 /**
- * D2 (v1.1.1 M7, research/v1.1-memory-skills/05-v1.1.1-design.md D2): conflicts the save check flagged. One row per pair of
+ * Conflicts the save check flagged. One row per pair of
  * memory items (a < b, so a pair is flagged once), from the ledger event memory_conflict {a, b, why}. Both items stay open;
  * the pair is "open" while both items are (the owner resolves it in chat with memory_manage keep, which closes the other
  * side). Filled by projection.ts, so it is rebuilt from the ledger. Created with IF NOT EXISTS on every open like FACTS_SQL
@@ -262,7 +262,7 @@ CREATE INDEX IF NOT EXISTS memory_conflicts_b ON memory_conflicts(b);
 `;
 
 /**
- * M10 (v1.1.2, research/v1.1-memory-skills/06-v1.1.2-design.md decision 2): per-lesson usage and outcome counts
+ * Per-lesson usage and outcome counts
  * filled by projection.ts from turn_outcome.recall_ids x (result, owner_signal). Rebuilt from the ledger.
  * Created with IF NOT EXISTS on every open (no schema_version bump).
  */
@@ -277,7 +277,7 @@ CREATE TABLE IF NOT EXISTS lesson_use (
 `;
 
 /**
- * v1.1.2 M11 (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3 and 6): workflow skills from successful runs.
+ * Workflow skills from successful runs.
  * `workflow_steps` holds one row per tool call of a turn that has no outcome yet (the normalised step, never the raw args);
  * the turn's first turn_outcome folds them into `workflow_seen` and deletes them. `workflow_seen` keeps one row per step
  * fingerprint of an ok run with >= 3 steps: the first run, how many ok runs, and the second run (the one that makes a
@@ -569,7 +569,7 @@ function loadVectors(db: DatabaseSync, opts: OpenOptions): VectorStatus {
   } catch (err) {
     return { enabled: false, reason: `sqlite-vec failed to load: ${(err as Error).message}` };
   } finally {
-    // X2: lock extension loading right after the load, whatever happened.
+    // Lock extension loading right after the load, whatever happened.
     db.enableLoadExtension(false);
   }
 }

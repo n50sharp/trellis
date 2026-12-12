@@ -1,4 +1,4 @@
-// v1.1.0 C18: sub_agent.ts makeSubAgent (the child Agent build shared by delegate_task and the background agent): every
+// sub_agent.ts makeSubAgent (the child Agent build shared by delegate_task and the background agent): every
 // model call goes through the core egress with maxRetries 0, usage per call carries the lane and the caller's fields, and
 // the abort chain stops the model fetch at once with no usage after the stop.
 // @trellis/agent-runtime runs only src/*.test.ts (flat): this file also brings in the background runtime tests.

@@ -1,4 +1,4 @@
-// R75-4 (v0.11.0): rung 0, a learned op called straight from the agent (docs/research/api-anything-proposal.md 3.5).
+// Rung 0, a learned op called straight from the agent (docs/research/api-anything-proposal.md 3.5).
 // A fixture op returns its extract in ONE call with no clicks; no cookie value is ever seen by aux or the ledger.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -336,7 +336,7 @@ describe("OpRunner", () => {
   });
 });
 
-// ------------------------------------------------------------------------------------------------ R75-5: drift and fallback
+// ------------------------------------------------------------------------------------------------ Drift and fallback
 
 const CHALLENGE_HTML = '<!doctype html><html><head><title>Just a moment...</title></head><body><div id="cf-chl-widget">Checking your browser before accessing the site.</div></body></html>';
 

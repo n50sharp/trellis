@@ -1,6 +1,6 @@
-// M6 memory evaluation runner and diagnostics.
+// Memory evaluation runner and diagnostics.
 // Specification references:
-// - docs/78-v110-design.md section 1 (M6 Memory test set), section 2 (C2), section 6.6
+// - docs/78-v110-design.md section 1 (Memory test set), section 2, section 6.6
 // Reuse:
 // - mnemosyne core/recall_diagnostics.py (RecallDiagnostics: per-tier hit counts and empty-call tracking)
 // - mnemosyne core/recall_provenance.py (append_recall_provenance: query -> returned ids provenance records)
@@ -123,9 +123,9 @@ export async function loadFixtureEvents(jsonlPath = join(DEFAULT_EVALSET_DIR, "f
 
 export interface LoadEvalCasesOptions {
   evalsetDir?: string;
-  /** M10: load only this cases file (e.g. "cases-m10.json"). */
+  /** Load only this cases file (e.g. "cases-m10.json"). */
   only?: string;
-  /** M10: include cases-m10.json in the full list (left out by default so M6 stays 50 cases). */
+  /** Include cases-m10.json in the full list (left out by default so the set stays 50 cases). */
   includeM10?: boolean;
 }
 
@@ -175,7 +175,7 @@ export async function projectFixture(db: NodeDb, events: LedgerEvent[]): Promise
 }
 
 /**
- * Run M6 evaluation cases against NodeDb using BuiltinProvider + ProviderRegistry
+ * Run evaluation cases against NodeDb using BuiltinProvider + ProviderRegistry
  * (matching the bus memory.recall path).
  */
 export async function runEval(db: NodeDb, cases: EvalCase[], opts: EvalOptions = {}): Promise<EvalReport> {
@@ -353,7 +353,7 @@ export async function runEval(db: NodeDb, cases: EvalCase[], opts: EvalOptions =
   };
 }
 
-/** Format the MEMEVAL summary line consumed by C11 report and CI logs. */
+/** Format the MEMEVAL summary line consumed by the report and CI logs. */
 export function formatMemEvalLine(report: EvalReport, modeTag?: string): string {
   const tag = modeTag ? ` mode=${modeTag}` : "";
   return (

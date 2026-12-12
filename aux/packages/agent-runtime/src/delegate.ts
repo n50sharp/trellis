@@ -1,9 +1,9 @@
-// R24 batch C part 2: in-turn sub-agent runner for delegate_task (Hermes tools/delegate_tool.py pattern).
+// In-turn sub-agent runner for delegate_task (Hermes tools/delegate_tool.py pattern).
 // Runs up to 3 child Agents in parallel with fresh context, own model (same as parent turn), a subset of
 // the parent's tools (no nested delegation, no clarify/escalation), the parent's wall, turn and tool-call caps, and
 // ledger events recorded under the parent turn. Stop / abort cancels all running children.
-// v1.1.0 C18: the child Agent build lives in sub_agent.ts makeSubAgent (shared with the background agent).
-// H1 (R189, Cheng 9 Dec: "No need to set token limit for the helpers"): a child has NO token cap, and its tokens do not
+// The child Agent build lives in sub_agent.ts makeSubAgent (shared with the background agent).
+// A child has NO token cap, and its tokens do not
 // count toward the parent turn's input cap (they are still `usage` events with lane "delegate" and part of the turn's
 // reported usage). The wall-time cap, the child turns cap, the tool-call cap and abort stay.
 
@@ -32,18 +32,18 @@ export interface ParentTurnHandle {
   turnId: string;
   sessionId: string;
   startedAt: number;
-  /** R87: the parent turn's effective wall limit (turn.run wall_s, else the profile's caps.wall_s). */
+  /** The parent turn's effective wall limit (turn.run wall_s, else the profile's caps.wall_s). */
   wallS?: number;
   abortController: AbortController;
   /** The parent turn's reported usage: child calls are added here (cost), but see addChildUsage. */
   turnUsage: TurnUsageSummary;
   /**
-   * H1: told about each child call too, so the parent can leave child tokens out of its own input cap. Optional for
+   * Told about each child call too, so the parent can leave child tokens out of its own input cap. Optional for
    * embedders that keep no cap.
    */
   addChildUsage?(u: UsageEventPayload): void;
   childAborts: Set<() => void>;
-  /** R125: the parent turn's step limit (undefined = none), the steps started so far, and counting one more. */
+  /** The parent turn's step limit (undefined = none), the steps started so far, and counting one more. */
   stepLimit(): number | undefined;
   getToolCallsStarted(): number;
   countStep(): Promise<void>;
@@ -96,7 +96,7 @@ async function runOneChild(
   opts: { ctx: RunContext; toolsets?: string[]; signal: AbortSignal },
 ): Promise<DelegateChildResult> {
   const { parentTurn, caps } = deps;
-  // R87: the parent turn's effective wall (turn.run wall_s when given), not the profile's flat cap.
+  // The parent turn's effective wall (turn.run wall_s when given), not the profile's flat cap.
   const wallS = parentTurn.wallS ?? caps?.wall_s;
   const childId = `${parentTurn.turnId}:c${index + 1}:${randomUUID().slice(0, 8)}`;
   const childSessionId = `${parentTurn.sessionId}:delegate:${childId}`;
@@ -174,7 +174,7 @@ async function runOneChild(
       usageExtra: { child_id: childId },
       onUsage: (u) => deps.appendLedger("usage", u, parentTurn.sessionId, parentTurn.turnId),
       onCallUsage: (u) => {
-        // reported with the parent turn (cost); H1: never part of the parent's input cap
+        // reported with the parent turn (cost); never part of the parent's input cap
         addTurnUsage(parentTurn.turnUsage, u);
         parentTurn.addChildUsage?.(u);
       },
@@ -209,7 +209,7 @@ async function runOneChild(
           parentTurn.setCapHit({ reason: "wall_cap", detail: `wall time cap (${wallS}s) reached` });
           return { action: "end" };
         }
-        // H1 (R189): no token cap for a task helper
+        // No token cap for a task helper
         if (turnCtx.toolResults.length > 0 && child!.turnsUsed() >= childMaxTurns) {
           childError = `E_CAP_REACHED child turns cap (${childMaxTurns}) reached`;
           return { action: "end" };

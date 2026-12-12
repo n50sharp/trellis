@@ -1,4 +1,4 @@
-// R162: Windows renames over a file another handle has open fail with EPERM/EACCES/EBUSY for a moment. The shared
+// Windows renames over a file another handle has open fail with EPERM/EACCES/EBUSY for a moment. The shared
 // atomic write must retry, then fall back to an in-place write, and never leave its temp file behind. The fake fs
 // below makes rename fail the way Windows does (this test box is Linux, where the real error cannot happen).
 import assert from "node:assert/strict";

@@ -1,6 +1,6 @@
-// Driver coverage for the T090-review stale-ref fix (card T093, aux/packages/pane/src/driver/actions.ts
+// Driver coverage for the stale-ref fix (aux/packages/pane/src/driver/actions.ts
 // resolveBoxForRef): when the live DOM.getBoxModel errors, times out or carries no model, a ref action never
-// falls back to the snapshot-time box. Lives under controller/ because driver/actions.test.ts is outside T093's owns.
+// falls back to the snapshot-time box. Lives under controller/ beside the controller tests.
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
@@ -89,7 +89,7 @@ describe("PaneDriver live box for a ref (T090 review fix)", () => {
     const fresh = (await driver.snapshot()).refs.find((r) => r.name === "View order")!.ref;
     assert.notEqual(fresh, old, "a new document never reissues an old ref name");
     const start = mock.methods.length;
-    // R25: the old ref is not clicked as it was, it is re-found by role and name on the new document.
+    // The old ref is not clicked as it was, it is re-found by role and name on the new document.
     const healed = await driver.act({ kind: "click", ref: old });
     assert.equal(healed.ok, true);
     if (!healed.ok || healed.kind === "batch") return;

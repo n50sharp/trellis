@@ -261,7 +261,7 @@ export const FLEET_TASK_METHODS = [
 ] as const;
 export type FleetTaskMethod = (typeof FLEET_TASK_METHODS)[number];
 
-/** Method name -> handler, for the aux API server (registered by the node wiring card). */
+/** Method name -> handler, for the aux API server (registered by the node wiring). */
 export function fleetTaskHandlers(api: FleetTasks): Record<FleetTaskMethod, (params: unknown) => Promise<unknown>> {
   return {
     "fleet.tasks.create": async (p) => api.create(p as CreateParams),

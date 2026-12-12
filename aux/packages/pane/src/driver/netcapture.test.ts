@@ -1,4 +1,4 @@
-// R75-2: the Learn API network capture over a real CdpClient (NUL-framed JSON over streams) against a scripted fake
+// The Learn API network capture over a real CdpClient (NUL-framed JSON over streams) against a scripted fake
 // browser: a fixture page that makes 3 JSON calls plus assets, analytics, a cross-site call and a non-JSON answer.
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";

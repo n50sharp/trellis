@@ -1,4 +1,4 @@
-// Automatic retrieval gate (card T034 step 4): skip memory.recall for trivial prompts.
+// Automatic retrieval gate: skip memory.recall for trivial prompts.
 const ACKS = new Set([
   "ok", "okay", "k", "kk", "thanks", "thank you", "thx", "ty", "yes", "no", "yep", "yeah", "nope", "sure",
   "cool", "great", "nice", "got it", "sounds good", "done", "y", "n", "hi", "hello",

@@ -5,13 +5,13 @@ import path from "node:path";
 import test from "node:test";
 import { DEFAULT_RULES_TEXT, applyNamePrefix, ensureRulesFile, loadRules, readAgentName, withBuiltInRules } from "./default_rules.ts";
 
-// R169: the default texts older builds wrote (Ryzen held the first one: rule 4 without "(once only; ...)")
+// The default texts older builds wrote (Ryzen held the first one: rule 4 without "(once only; ...)")
 const RYZEN_OLD_DEFAULT = DEFAULT_RULES_TEXT.split("\n").filter((l) => !l.startsWith("5. ")).join("\n").replace(' (once only; never address the owner by name at the start)', "");
 const R31_OLD_DEFAULT = RYZEN_OLD_DEFAULT.replace(" Never say an action is done unless a step in this turn ran and the fresh screen shows the result.", "");
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "rules-"));
 
-// R161/R160: the default text now has FIVE rules (the fifth: use learned skills), so the old "exactly the four rules" check was changed on purpose.
+// The default text now has FIVE rules (the fifth: use learned skills), so the old "exactly the four rules" check was changed on purpose.
 test("default text has exactly the five rules", () => {
   const nums = DEFAULT_RULES_TEXT.split("\n").filter((l) => /^\d\. /.test(l));
   assert.equal(nums.length, 5);

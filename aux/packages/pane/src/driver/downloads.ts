@@ -1,4 +1,4 @@
-// R108 (Kheira v1.0.1) explore-an-app: while an agent explores an app on its own, the pane's browser refuses every file download.
+// Explore-an-app: while an agent explores an app on its own, the pane's browser refuses every file download.
 // The guard in mission/src/learn/explore.ts can only judge a click by what the snapshot says (name, link address); a button or a
 // link whose address looks like an ordinary page can still answer with a file. So the stop is in the browser itself: the CDP
 // download behavior of that pane's page is set to "deny" for the session and put back when it ends. A blocked download is

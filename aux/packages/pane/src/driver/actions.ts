@@ -95,7 +95,7 @@ const MUTATING_KINDS = new Set<ActionKind>(["click", "type", "key", "scroll", "n
 export interface ClickAction {
   kind: "click";
   ref?: string;
-  /** Visible text of the element to click (R25): exact, then case-insensitive equal, then contains. */
+  /** Visible text of the element to click: exact, then case-insensitive equal, then contains. */
   text?: string;
   x?: number;
   y?: number;
@@ -207,7 +207,7 @@ export interface ActionSuccessResult extends ActionLedgerFields {
   url?: string;
   title?: string;
   navigated?: boolean;
-  /** The ref was stale; the element was found again by role and name (R25). */
+  /** The ref was stale; the element was found again by role and name. */
   healed?: { from: string; to: string };
   /** Page size in CSS px, stated on a screenshot so x/y clicks can be aimed. */
   viewport?: { w: number; h: number };
@@ -477,7 +477,7 @@ export class PaneDriver {
   private readonly getPageStateHook?: PaneDriverOptions["getPageState"];
   private readonly onApproval?: PaneDriverOptions["onApproval"];
   private modeGate?: ModeGate;
-  /** R174: the page read in flight (one for a viewport read, one for a full read); a read asked meanwhile shares it. */
+  /** The page read in flight (one for a viewport read, one for a full read); a read asked meanwhile shares it. */
   private readonly reading = new Map<"view" | "full", Promise<CollectedSnapshot>>();
 
   /** Asks the gate about a made-up act (the operator batch confirmation); null when there is no gate. */
@@ -537,7 +537,7 @@ export class PaneDriver {
   }
 
   /**
-   * R174: reads asked at the same time (the agent's pane_snapshot, the step check's look, a finding's page text) share one page read instead of
+   * Reads asked at the same time (the agent's pane_snapshot, the step check's look, a finding's page text) share one page read instead of
    * queueing on a busy page; each gets it rendered at its own budget. A read with its own abort signal is not shared.
    */
   async snapshot(options: { budget?: "turn" | "postAction" | "snapshot" | "full"; full?: boolean; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<SnapshotResult> {
@@ -591,7 +591,7 @@ export class PaneDriver {
     return this.runSingle(request, options);
   }
 
-  /** R154: the page node a ref is bound to (for a hit test that must know the target by its node, not its text); undefined when the ref is unknown or stale. */
+  /** The page node a ref is bound to (for a hit test that must know the target by its node, not its text); undefined when the ref is unknown or stale. */
   backendNodeOf(ref: string): number | undefined {
     const r = this.refs.resolve(this.getScope(), ref);
     return r.ok ? r.target.backendDOMNodeId : undefined;
@@ -660,7 +660,7 @@ export class PaneDriver {
         return { stale: true };
       } catch (err) {
         // The live box query errored: the node is gone (or the call was cut). Never fall back to the
-        // snapshot-time box, a click could land at old coordinates (T090 review, fixed in T093).
+        // snapshot-time box, a click could land at old coordinates.
         if (err instanceof CdpError && err.code !== "protocol_error") throw err;
         return { stale: true };
       }
@@ -673,7 +673,7 @@ export class PaneDriver {
 
   /**
    * Turns a click-by-text request into a click on a ref, and re-finds a stale ref by its role, name and nearest
-   * heading (R25). Both take a fresh snapshot; the fresh snapshot never clicks anything itself. A heal that is not
+   * heading. Both take a fresh snapshot; the fresh snapshot never clicks anything itself. A heal that is not
    * exactly one match is a stale_ref carrying an excerpt of the fresh snapshot so the agent can pick.
    */
   async resolveTarget(request: BatchStepAction | ScreenshotAction, o: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<ResolvedTarget> {
@@ -1184,7 +1184,7 @@ export class PaneDriver {
               summary: `Navigate failed: ${navRes.errorText}`,
             });
           }
-          // D48: Page.navigate answers without a loaderId for a same-document move (a hash-only change): no new document loads, so
+          // Page.navigate answers without a loaderId for a same-document move (a hash-only change): no new document loads, so
           // Page.loadEventFired never comes and waiting for it only ran into the 15 s timeout.
           const sameDocument = !navRes?.loaderId;
           if (loadPromise && !sameDocument) {

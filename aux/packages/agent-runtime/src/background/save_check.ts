@@ -1,4 +1,4 @@
-// v1.1.1 D2 M7 save check (research/v1.1-memory-skills/05-v1.1.1-design.md D2, decisions 1-2; CHANGELOG R185 plan M7).
+// Save check (research/v1.1-memory-skills/05-v1.1.1-design.md D2, decisions 1-2).
 // After a new memory item is saved, the background agent decides add / update / delete / no change, never in the turn:
 // - rules first: an exact duplicate (same agent, normalised text, an older open item) -> no change, the new copy is closed,
 //   0 model calls; nothing similar (no older open item that recall finds shares enough words: SAVE_CHECK_FLOOR) -> keep,
@@ -9,7 +9,7 @@
 // - update -> the target is superseded (closed, the reason names the new item); delete -> the same, only when the new text
 //   plainly retracts the old ("no longer", "forget"), otherwise it is flagged as a conflict; none -> the new copy is closed;
 //   conflict -> memory.flag_conflict: both items stay open and the owner picks one in chat (memory_manage keep);
-// - subject + kind go into D1's fields (memory.set_fact); every decision is one change line.
+// - subject + kind go into the fact fields (memory.set_fact); every decision is one change line.
 // The background job (save_check, queued by memory/src/projection.ts queueSaveCheck) and the review job's own remember tool
 // (jobs.ts reviewTools) call the same function, saveCheck.
 // Sources:
@@ -19,7 +19,7 @@
 //   -> decisionPrompt, in plain words, plus CONFLICT from the VAOS librarian rule "flag both sides, never delete a side".
 // - Kheira background/jobs/skill_health.ts laneAsk / makeSkillHealthJob (one curation-lane call, usage per job, a stub ask in
 //   tests); failure_notes.ts isMissingMethod (an older aux-node without the method: skipped, not failed).
-// R189: helpers have no token or money cap.
+// Helpers have no token or money cap.
 
 import type { Message } from "@earendil-works/pi-ai";
 import { normaliseText } from "../../../memory/src/text.ts";
@@ -37,14 +37,14 @@ export const SET_FACT_METHOD = "memory.set_fact";
 export const SAVE_CHECK_TOP = 5;
 /**
  * "Nothing similar" floor: the share of the shorter text's words that the stored item has too. The recall score mixes in
- * recency and importance (memory/src/recall.ts), so it cannot say "unrelated"; D4's recall floor is not there yet.
+ * recency and importance (memory/src/recall.ts), so it cannot say "unrelated"; the recall floor is not there yet.
  */
 export const SAVE_CHECK_FLOOR = 0.2;
 export const SAVE_CHECK_ACTIONS = ["add", "update", "delete", "none", "conflict"] as const;
 export type SaveCheckAction = (typeof SAVE_CHECK_ACTIONS)[number];
 /** A plain retraction of an earlier statement (design D2 decision 2: only then may a save "delete"). */
 export const RETRACTION_RE = /\b(no longer|forget|not any ?more|stopped)\b/i;
-/** D1 fact key (memory/src/projection.ts FACT_KEY_RE). */
+/** Fact key (memory/src/projection.ts FACT_KEY_RE). */
 const FACT_KEY_RE = /^[a-z0-9][a-z0-9 _.:-]{0,63}$/;
 
 /** One item as aux-node's memory.save_check_facts gives it. */
@@ -219,7 +219,7 @@ export async function saveCheck(io: SaveCheckIO, agent: string, itemId: string):
   // rule 2: nothing similar -> keep, no model
   const cands = similarAbove(item, facts.similar ?? []);
   if (cands.length === 0) return { action: "add", by: "rules", model_calls: 0, lines: [line(`kept new memory ${quote(item.text)}: nothing similar is stored`)] };
-  // K2: a secret item never goes to a model
+  // A secret item never goes to a model
   if (item.sensitivity === "secret") return { action: "add", by: "rules", model_calls: 0, lines: [line(`kept new memory ${itemRef(item.item_id)}: it is secret, so it is not compared by a model`)] };
 
   // one curation-lane call

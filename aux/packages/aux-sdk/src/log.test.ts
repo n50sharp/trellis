@@ -1,4 +1,4 @@
-// Tests for the structured logger and the log lint (card T103 steps 1-2; PRD E18-S06; design section 4 row
+// Tests for the structured logger and the log lint (PRD E18-S06; design section 4 row
 // log.tail). The lint scans every aux/packages/*/src file for logger calls at INFO and above that carry a
 // user-content field, and fails on any; a planted bad call in a temp fixture proves it finds them.
 

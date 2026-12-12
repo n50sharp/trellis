@@ -1,4 +1,4 @@
-// D14: a terminal command the core answers `ask` waits for the owner: Approve runs it, Deny refuses it.
+// A terminal command the core answers `ask` waits for the owner: Approve runs it, Deny refuses it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { askOwnerToRun, createDefaultRegistry, type OwnerAskNotice, type ToolCore } from "./index.ts";

@@ -1,4 +1,4 @@
-// D102 (Kheira v1.0.4): app_learn action "checkup" is the agent's skill check-up ("check my skills", "tidy my skills"). It rides the
+// app_learn action "checkup" is the agent's skill check-up ("check my skills", "tidy my skills"). It rides the
 // existing app_learn request of the pane socket (the node reads the "wl1:" hint), asks nothing of the owner, and hands the node's
 // plain summary to the agent word for word.
 import assert from "node:assert/strict";

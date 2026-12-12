@@ -1,4 +1,4 @@
-// SKILL.md loader and prompt skill index (card T032 item 1).
+// SKILL.md loader and prompt skill index.
 // Implements docs/spec/03-architecture.md A6 (skills loaded unchanged, name and description in the prompt, bodies
 // on demand), story E02-S02, and schema/v1/aux-api.json `transport.agent_files` (skills in $HOME/skills/<name>/,
 // archive $HOME/skills/.archive/, backups $HOME/skills/.backup/) and `skills.list` result shape.
@@ -6,7 +6,7 @@
 // Loading never writes: the user's files stay byte-identical. A skill without a frontmatter `version` gets its
 // version from the counter file `<skills dir>/.versions.json`, which only the skill tools write.
 //
-// v1.1.0 C3 (docs/78-v110-design.md 1 M5 "Format"): Kheira's own keys (learned, pinned, version, ...) may sit at the top
+// Kheira's own keys (learned, pinned, version, ...) may sit at the top
 // (old form) or under `metadata` (Agent Skills form). parseSkillText reads both through spec.ts liftMetadata, metadata
 // winning, so `frontmatter["learned"]` etc. mean the same for every caller and every Hermes skill loads unchanged.
 
@@ -16,7 +16,7 @@ import { parseYaml, splitFrontmatter, type YamlValue } from "./yaml.ts";
 import { liftMetadata } from "./spec.ts";
 import { readUsage, usageFile } from "./usage.ts";
 
-// The Agent Skills format API (v1.1.0 C3), exported from here because index.ts re-exports this file.
+// The Agent Skills format API, exported from here because index.ts re-exports this file.
 export { DESCRIPTION_MAX, KHEIRA_KEYS, NAME_MAX, SPEC_KEYS, SpecFormError, liftMetadata, specOk, toSpecForm, validateSkill, type SkillProblem } from "./spec.ts";
 
 export interface Skill {
@@ -34,25 +34,25 @@ export interface Skill {
   frontmatter: { [k: string]: YamlValue };
   /** True when the skill comes from the node's shared skills folder (set by SkillStore; listed first in the index). */
   shared?: boolean;
-  /** R141: a learned skill's last test run on this machine (its "Test run:" line); absent for any other skill. */
+  /** A learned skill's last test run on this machine (its "Test run:" line); absent for any other skill. */
   learnedStatus?: LearnedTestStatus;
-  /** v1.1.2 M11: true when this workflow skill is still a candidate (shown with `(new)` in the skill index). */
+  /** True when this workflow skill is still a candidate (shown with `(new)` in the skill index). */
   candidate?: boolean;
 }
 
-/** R141: what the last test run of a learned skill on this machine said. */
+/** What the last test run of a learned skill on this machine said. */
 export type LearnedTestStatus = "working" | "not working yet" | "untested";
 
-/** R141: the "Test run:" line of a learned skill's SKILL.md (written by @trellis/mission learn/skillfile.ts); none = untested. */
+/** The "Test run:" line of a learned skill's SKILL.md (written by @trellis/mission learn/skillfile.ts); none = untested. */
 export function learnedTestStatus(body: string): LearnedTestStatus {
   const said = /^Test run: (working|not working yet)\b/m.exec(body)?.[1];
   return said === "working" || said === "not working yet" ? said : "untested";
 }
 
 /**
- * R141 (Cheng: "a lot of skills that I not sure it working ... without causing confusion to the agents"): a learned skill is offered to
+ * A learned skill is offered to
  * agents (skill index, skills_list, the learned skills of the owner's app) only when its last test run on this machine worked. Untested and
- * not-working ones stay on the Learned skills page, marked, and are tested there. Every other skill (including M11 candidates) is offered.
+ * not-working ones stay on the Learned skills page, marked, and are tested there. Every other skill (including workflow candidates) is offered.
  */
 export function offeredToAgents(s: { frontmatter?: { [k: string]: YamlValue }; learnedStatus?: LearnedTestStatus; candidate?: boolean }): boolean {
   if (s.frontmatter?.["learned"] !== true) return true;
@@ -60,7 +60,7 @@ export function offeredToAgents(s: { frontmatter?: { [k: string]: YamlValue }; l
 }
 
 /**
- * v1.1.2 M11 (06-v1.1.2-design.md decision 4): true when a skill is an unkept workflow candidate (explicit flag / usage sidecar,
+ * True when a skill is an unkept workflow candidate (explicit flag / usage sidecar,
  * or frontmatter `metadata.candidate: true` / `metadata.state: candidate` when loaded without a sidecar).
  */
 export function isCandidateSkill(s: { candidate?: boolean; frontmatter?: { [k: string]: YamlValue } }): boolean {
@@ -89,7 +89,7 @@ export const BACKUP_DIR = ".backup";
 export const PIN_FILE = ".pinned";
 export const VERSIONS_FILE = ".versions.json";
 /**
- * Sub-directories of a skill that `write_file` may write (Hermes and Agent Skills layout). `ops` (R75-3) holds the learned
+ * Sub-directories of a skill that `write_file` may write (Hermes and Agent Skills layout). `ops` holds the learned
  * app ops of an app-driver skill: ops/<op>.json. A file there is not trusted because it was written: loadAppOps (ops.ts)
  * checks every op again when the skill is loaded (own host, no writes, no secrets, injection scan).
  */
@@ -258,7 +258,7 @@ function oneLine(s: string): string {
  * there are no skills.
  */
 export function skillIndex(all: readonly (Pick<Skill, "name" | "description" | "shared"> & Partial<Pick<Skill, "frontmatter" | "learnedStatus" | "candidate">>)[]): string {
-  // R141: a learned skill that is untested or not working is not offered (offeredToAgents)
+  // A learned skill that is untested or not working is not offered (offeredToAgents)
   const skills = all.filter(offeredToAgents);
   if (skills.length === 0) return "";
   // Shared skills (one folder per node) first, then the agent's own; each group sorted by name.

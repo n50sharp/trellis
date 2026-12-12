@@ -46,7 +46,7 @@ export function fakeBrowser(sink: Logged) {
   let held: Record<string, string> | null = null;
   let holdLoad = false; // the page's load event waits for releaseLoad() (a slow page)
   let navError: string | null = null; // net error Page.navigate answers with (e.g. net::ERR_NAME_NOT_RESOLVED)
-  // R75-4: what the page's own fetch answers (Runtime.evaluate of the learned-op expression). The login lives only here.
+  // What the page's own fetch answers (Runtime.evaluate of the learned-op expression). The login lives only here.
   let pageFetch: ((req: { method: string; url: string; headers: Record<string, string>; body?: string }) => PageAnswer) | null = null;
   const gone = new Set<number>();
   const boxless = new Set<number>(); // node still there but DOM.getBoxModel carries no model (display:none)

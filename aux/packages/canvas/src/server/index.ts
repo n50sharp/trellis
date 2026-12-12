@@ -114,7 +114,7 @@ function serveStaticFile(staticDir: string, reqPath: string, req: http.IncomingM
 
   const ext = path.extname(resolvedTarget).toLowerCase();
   const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
-  // R82-C4: ETag/304 and gzip live in mission/src/web/static_send.ts.
+  // ETag/304 and gzip live in mission/src/web/static_send.ts.
   if (!sendStaticFile(req, res, resolvedTarget, contentType)) {
     sendJson(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
   }
@@ -164,7 +164,7 @@ export interface CanvasRoutes {
 
 /**
  * The canvas routes without a listener. startCanvasServer serves them on the overlord socket; a minion's loopback
- * page server mounts the same routes (card t_b1f33ebd), fed by its own core's live frames.
+ * page server mounts the same routes, fed by its own core's live frames.
  */
 export function createCanvasRoutes(options: CanvasServerOptions = {}): CanvasRoutes {
   const staticDir = options.staticDir ?? DEFAULT_STATIC_DIR;
@@ -232,7 +232,7 @@ export function createCanvasRoutes(options: CanvasServerOptions = {}): CanvasRou
   void connectLiveSubscribe();
 
 
-  // D92: a minion's page canvas holds this machine's panes only, so the node part of an address is not a key there: the page may
+  // A minion's page canvas holds this machine's panes only, so the node part of an address is not a key there: the page may
   // say the real node id or 'local' (when the id could not be read for a moment). The node the cache holds the pane under is used for the lookups, and frames are matched to the pane.
   const canonicalNode = (given: string, paneId: string): string => {
     if (!options.singleNode) return given;
@@ -278,7 +278,7 @@ export function createCanvasRoutes(options: CanvasServerOptions = {}): CanvasRou
         const paneId = decodeURIComponent(streamMatch[2]);
         const nodeId = canonicalNode(decodeURIComponent(streamMatch[1]), paneId);
         const profile = parseWatchProfile(parsedUrl.searchParams.get("profile"), defaultProfile);
-        // D66: a pane that was closed answers at once; a browser holds only 6 connections to the site.
+        // A pane that was closed answers at once; a browser holds only 6 connections to the site.
         if (cache.isClosed(nodeId, paneId)) {
           sendJson(res, 404, { error: { code: "E_PANE_CLOSED", message: "This app was closed" } });
           return true;

@@ -1,4 +1,4 @@
-// D40 (v0.11.0): Flutter web pages paint their own buttons; Trellis turns on the semantics tree itself.
+// Flutter web pages paint their own buttons; Trellis turns on the semantics tree itself.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 

@@ -79,7 +79,7 @@ export interface Pane {
 
 export interface ControllerOptions {
   api: CoreApi;
-  /** Overlay items (live loop, T094 publishes them); lease changes come as {item: "lease"}. */
+  /** Overlay items (live loop publishes them); lease changes come as {item: "lease"}. */
   onOverlay?(paneId: string, item: OverlayItem | Record<string, unknown>): void;
   approvalWaitMs?: number;
   /** Owner chat turns (Agent Chat): an action the owner asked for there passes the trust-mode gate. */
@@ -93,7 +93,7 @@ export interface ControllerOptions {
   idleMs?: number;
   /** Proxy auth username; the core tunnel accepts the token as the password (or as the username). */
   proxyUser?: string;
-  /** R75-4: the node's learned ops (rung 0 of the driver ladder); default: the node's (setNodeLearnedOps). */
+  /** The node's learned ops (rung 0 of the driver ladder); default: the node's (setNodeLearnedOps). */
   learnedOps?: LearnedOpsNode;
 }
 
@@ -110,7 +110,7 @@ export class PaneController {
   private canvas: { main?: string; second?: string } = {};
   /** Owner denials per mission task: after one Deny the task's later gated actions are refused without a card. */
   private readonly denials = new OwnerDenials();
-  /** R75-5: which learned ops stopped working, for every pane of this node (the node's own store when it gave one). */
+  /** Which learned ops stopped working, for every pane of this node (the node's own store when it gave one). */
   private readonly ownStale: OpStaleStore = new MemoryOpStaleStore();
   private paneless: OpRunner | undefined;
   private panelessFor: object | null | undefined;
@@ -225,8 +225,8 @@ export class PaneController {
       const slot = params.stamp?.in_canvas;
       if (slot === "main" || slot === "second") this.canvas = { ...this.canvas, [slot]: id };
       await appendEvent(api, ev, "pane_opened", { pane_id: id, agent_id: params.agentId, app: v.origin, source: "cdp" });
-      // Page.navigate answers {errorText} when the address could not be reached (name not resolved, refused...). It used to be
-      // swallowed here with .catch(() => {}), which left a blank white pane and an open that claimed success.
+      // Page.navigate answers {errorText} when the address could not be reached (name not resolved, refused...). Swallowing it would leave
+      // a blank white pane and an open that claimed success.
       let navFailure: string | undefined;
       // Wait for the page to load before the first snapshot (listener armed before navigate so a fast load is not missed).
       const loaded = page.waitForEvent("Page.loadEventFired", { timeoutMs: LOAD_WAIT_MS });
@@ -267,8 +267,7 @@ export class PaneController {
     this.o.onOverlay?.(pane.id, { item: "nav_ok", t_ms: Math.floor(pane.clock()) });
   }
 
-  /** Why a pane's browser went away on its own: "stop" while an emergency stop is in force (the core killed it,
-   * e2e008 S08), otherwise "exited". */
+  /** Why a pane's browser went away on its own: "stop" while an emergency stop is in force (the core killed it), otherwise "exited". */
   private async exitReason(): Promise<string> {
     try {
       const st = await this.o.api.call<{ local?: boolean; fleet?: boolean }>("stop.status", {});
@@ -324,7 +323,7 @@ export class PaneController {
   }
 
   /** Snapshot for the agent; after a hand back it carries the owner's note once (lease table, human to agent). */
-  // R180 review (4): opts.sessionId (the agent's chat session) is read by the one-session-per-tab gate in front of this controller
+  // opts.sessionId (the agent's chat session) is read by the one-session-per-tab gate in front of this controller
   // (mission/src/browserext/scope.ts); the controller itself does not use it
   async snapshot(paneId: string, agentId: string, opts: { full?: boolean; sessionId?: string } = {}): Promise<{ text: string; url: string; note?: string; lease: PaneInfo["lease"] }> {
     const p = this.own(paneId, agentId);
@@ -353,7 +352,7 @@ export class PaneController {
     }
   }
 
-  // ---------------------------------------------------------------------------------------------- R75-4: learned ops
+  // ---------------------------------------------------------------------------------------------- Learned ops
 
   /** The node's ops, with this controller's own stale store when the node gave none (so every pane agrees on what is stale). */
   private opsNode(): LearnedOpsNode {

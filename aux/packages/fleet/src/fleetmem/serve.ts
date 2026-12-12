@@ -1,4 +1,4 @@
-// Overlord memory.pull service (spec 011 design decision 4, T140): answers memory.pull with memory.items.
+// Overlord memory.pull service (spec 011 design decision 4): answers memory.pull with memory.items.
 
 import type { FleetMemoryStore } from "./store.ts";
 
@@ -32,7 +32,7 @@ export async function serveMemoryPull(deps: ServeDeps, delivery: PullDelivery): 
   await sendItems(deps, to, since);
 }
 
-/** Unasked push (T149 rollout): the same memory.items message to each node. */
+/** Unasked push (rollout): the same memory.items message to each node. */
 export async function pushToNodes(deps: ServeDeps, nodes: string[], since: number): Promise<void> {
   for (const node of nodes) await sendItems(deps, node, since);
 }

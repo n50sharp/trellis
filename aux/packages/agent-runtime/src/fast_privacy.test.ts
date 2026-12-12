@@ -1,4 +1,4 @@
-// R76 fast-decision privacy gate tests (card jevcore step 5). Ported from hermes-jev privacy.py (MIT, Steve Darlow).
+// Fast-decision privacy gate tests. Ported from hermes-jev privacy.py (MIT, Steve Darlow).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { gateStrings, isSensitive, luhn, normalize, redact } from "./fast_privacy.ts";

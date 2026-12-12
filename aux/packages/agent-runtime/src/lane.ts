@@ -1,4 +1,4 @@
-// Compaction lane model calls (card T034 steps 3 and 7; docs/spec/03-architecture.md A4, ADR-005). The summary
+// Compaction lane model calls (docs/spec/03-architecture.md A4, ADR-005). The summary
 // prompt goes through the same core net.request path as main turns (makeCoreFetch, purpose "model"); every call
 // writes a `usage` event with lane "compaction". The lane tries its model, then its fallback list.
 import { normalizeContext, type AssistantMessage, type Message, type Tool } from "@earendil-works/pi-ai";
@@ -85,7 +85,7 @@ export interface LaneChatRequest {
 export type LaneChatFn = (req: LaneChatRequest) => Promise<{ message: AssistantMessage; model: string }>;
 
 /**
- * B2: a tool-capable call on the lane (the post-turn review runs a short tool loop on `curation`). Same path as
+ * A tool-capable call on the lane (the post-turn review runs a short tool loop on `curation`). Same path as
  * makeLaneSummarize: core net.request, model then fallbacks, every call writes a `usage` event with the lane name.
  */
 export function makeLaneChat(o: LaneOptions): LaneChatFn {

@@ -1,4 +1,4 @@
-// R134 SHARE-2 (docs/design/2026-12-06-r134-use-source-code.md 1.4, 1.7): what the adopter needs to install shared
+// What the adopter needs to install shared
 // skills. Failure cases follow Hermes tests/tools/test_skills_sync.py (TestUpdateBackupRecovery) and
 // test_skills_hub_lock_file.py.
 import { test, type TestContext } from "node:test";

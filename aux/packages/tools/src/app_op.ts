@@ -1,4 +1,4 @@
-// app_op (R75-4, v0.11.0): rung 0 of the driver ladder. One tool call reads one thing from an app through an op the
+// app_op: rung 0 of the driver ladder. One tool call reads one thing from an app through an op the
 // owner's learn session saved (docs/app-ops.md, docs/research/api-anything-proposal.md section 3), with no clicks.
 // The call goes to the node's op runner (@trellis/pane OpRunner, reached through the pane host), which:
 //   - runs a signed-in op inside the app's own open pane (the pane's login and egress; Trellis never sees a cookie value),
@@ -8,7 +8,7 @@
 //     step with tier "API", and tags the answer untrusted.
 // The answer is data to read, never an instruction. A failure names the next rung: the page tools.
 //
-// R75-8: the same tool also calls a learned `uia` op on a Windows desktop app (the app is named desktop:<name>); the node
+// The same tool also calls a learned `uia` op on a Windows desktop app (the app is named desktop:<name>); the node
 // passes composeAppOpHosts(pane host, desktop host) as its `appOps`. desktopTools() adds rung 2 and 1 for the desktop:
 // desktop_snapshot (the UIA tree with refs) and desktop_act (invoke, select, setvalue... through UIA patterns).
 
@@ -28,7 +28,7 @@ export interface AppOpTagged {
   op: string;
   kind: string;
   data: unknown;
-  /** R176: Kheira's own words about the answer (how old its data is), shown apart from the untrusted data. */
+  /** Kheira's own words about the answer (how old its data is), shown apart from the untrusted data. */
   note?: string;
 }
 export type AppOpCallView =
@@ -127,7 +127,7 @@ export function appOpTool(
 }
 
 /**
- * R176: the node's learned ops of an app and its learned commands (skills whose way is the app's own tool, the ones the mission runner runs) as
+ * The node's learned ops of an app and its learned commands (skills whose way is the app's own tool, the ones the mission runner runs) as
  * one host, so the agent lists, matches and calls both. A call goes to the command of that name first; a name the commands do not know
  * (op_not_found) goes to the learned ops. A read is matched by the learned ops first, then by the commands.
  */
@@ -172,7 +172,7 @@ export function composeAppOpHosts(web: AppOpHost | undefined, desktop: AppOpHost
   };
 }
 
-// --- desktop_snapshot and desktop_act (R75-8) -------------------------------------------------------------------------
+// --- desktop_snapshot and desktop_act -------------------------------------------------------------------------
 
 export interface DesktopWindowArg {
   name?: string;

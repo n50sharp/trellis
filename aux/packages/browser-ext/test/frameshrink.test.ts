@@ -1,6 +1,6 @@
-// D103 (Kheira v1.0.4): a big screencast frame is shrunk in the add-on until it fits the core's limit (480 KiB), so the overlord
+// A big screencast frame is shrunk in the add-on until it fits the core's limit (480 KiB), so the overlord
 // still gets it. Quality goes down step by step from the live quality (60), then the picture is scaled down keeping its aspect.
-// The tab is never asked to draw again (D84): the only CDP calls are the screencast acks.
+// The tab is never asked to draw again: the only CDP calls are the screencast acks.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DebuggerTabDriver, type ScreencastFrame } from "../src/index.ts";

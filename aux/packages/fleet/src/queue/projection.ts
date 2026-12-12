@@ -68,7 +68,7 @@ export interface ApplyResult {
   applied: boolean;
   /** Why the event changed nothing (unknown task, illegal transition, duplicate, not a task kind, seen). */
   reason?: string;
-  /** R203-D: true when a late report hit a run whose task ended blocked "cancelled". */
+  /** True when a late report hit a run whose task ended blocked "cancelled". */
   cancelled?: boolean;
   task_id?: string;
   /** For a create whose idempotency key already exists: the task that holds it. */

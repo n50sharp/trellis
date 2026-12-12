@@ -1,4 +1,4 @@
-// Tests for warning grouping (v1.1.1 D8; R188): reuses failureFingerprint byte for byte.
+// Tests for warning grouping: reuses failureFingerprint byte for byte.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

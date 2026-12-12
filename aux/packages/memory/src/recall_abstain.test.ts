@@ -1,4 +1,4 @@
-// Card D4: recall abstains when nothing relevant is stored.
+// Recall abstains when nothing relevant is stored.
 // Tests for abstention on weak single-word matches via IDF-weighted coverage (min_idf_cov) and min_rel,
 // while keeping strong keyword/two-list, strong vector (>= 0.35), and date-window hits.
 

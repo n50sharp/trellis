@@ -1,4 +1,4 @@
-// v1.1.2 M10b (lessons ranked by use): derived `lesson_use` table from `turn_outcome` events recalling lesson items,
+// Derived `lesson_use` table from `turn_outcome` events recalling lesson items,
 // recall ranking by helped - hurt with hurt-only floor (hurt >= 2, helped = 0 suppressed, kept not deleted),
 // listLessons over a days window (default 7), and MEMEVAL m10 over evalset/cases-m10.json.
 

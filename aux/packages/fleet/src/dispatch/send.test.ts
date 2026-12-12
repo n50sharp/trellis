@@ -155,7 +155,7 @@ test("task.assign carries every field schema/v1 marks required, caps {} by defau
 });
 
 test("a claim that lands while a pass waits for the minion directory is not re-dispatched with a new run", async () => {
-  // e2e009 S3: the pass listed t1 ready, awaited fleet.status; meanwhile t1's claim landed and settled its in-flight
+  // The pass listed t1 ready, awaited fleet.status; meanwhile t1's claim landed and settled its in-flight
   // assign. The pass must not send t1 again (the minion would supersede its run and the overlord refuse the claim).
   const q = new FakeQueue();
   q.add({ task_id: "t1", assignee: "minion:n-b" });

@@ -1,4 +1,4 @@
-// D79: sidepanel normalizes approval `deadline` into `expires_at` via `withApprovalDeadlines`.
+// Sidepanel normalizes approval `deadline` into `expires_at` via `withApprovalDeadlines`.
 import assert from "node:assert/strict";
 import test from "node:test";
 

@@ -1,4 +1,4 @@
-// v1.1.0 C5 (docs/78-v110-design.md 1 M5 "Life cycle hooks" and "Migration", 2 C5): who made each skill.
+// Who made each skill.
 // Ported from Hermes Agent (MIT) tools/skill_provenance.py: the write origin is a context value (Python ContextVar, here
 // node:async_hooks AsyncLocalStorage) set around a piece of work, so a skill created inside it is stamped with that origin
 // without passing it through every call. Hermes has two origins ("foreground" / "background_review"); Kheira has the
@@ -7,9 +7,8 @@
 // `learn` too: see createOrigin), adopt sets `fleet` (adopt.ts), installStarterSkills sets `starter` (aux-node/src/skills_home.ts),
 // and anything else (a normal agent turn) is `agent`.
 //
-// The stamp is made when SkillStore.manage("create") returns. skills.ts is not this card's file, so the hook is installed
-// here on SkillStore.prototype.manage, once per process (see the C5 Trail learning: a card that owns skills.ts should move
-// the three lines into SkillStore.create and delete installCreateHook). The sidecar write is queued, never awaited by the
+// The stamp is made when SkillStore.manage("create") returns. the hook is installed here on SkillStore.prototype.manage, once per process
+// (moving the three lines into SkillStore.create would let installCreateHook go). The sidecar write is queued, never awaited by the
 // tool call, so a create inside a turn is not slower (design 6.1).
 import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
@@ -125,7 +124,7 @@ export function creatorsFromLedger(events: Iterable<LedgerWrite>): Required<Pick
 }
 
 /**
- * created_by for a skill that has none in its sidecar (written before C5), in the design's order: starter manifest ->
+ * created_by for a skill that has none in its sidecar (written before the stamp), in the design's order: starter manifest ->
  * starter, `learned: true` (or an exploring method) -> learn, adopt -> fleet, first ledger write -> review or agent, else
  * unknown (never archived).
  */

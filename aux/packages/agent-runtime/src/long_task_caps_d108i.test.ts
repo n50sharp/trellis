@@ -1,4 +1,4 @@
-// D108i step 3 (R125 review note): caps.turns and caps.input_tokens stretch to 3x for an owner's long task, like
+// caps.turns and caps.input_tokens stretch to 3x for an owner's long task, like
 // caps.tool_calls. Unattended turns (fleet, cron, mission) keep 1x. Real AgentRuntime over the fake sockets.
 
 import assert from "node:assert/strict";

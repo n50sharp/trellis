@@ -1,4 +1,4 @@
-// v1.1.0 J1: the JEV served model id carries a patch part ("jev-1.14.0") and sometimes a provider prefix or a
+// The JEV served model id carries a patch part ("jev-1.14.0") and sometimes a provider prefix or a
 // "-free" tail; the confidence floor is looked up on major.minor (floorFor), so a confident answer is a decision,
 // not an "unknown_model" fallback. A major.minor that is not listed still falls back. Fake fetch only, no network.
 import assert from "node:assert/strict";

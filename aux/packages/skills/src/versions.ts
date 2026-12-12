@@ -1,17 +1,17 @@
-// C14 (Kheira v1.1.0 M13c): the version keep for text skills. docs/78-v110-design.md 5.4 point 3 ("Version keep for text
+// The version keep for text skills. docs/78-v110-design.md 5.4 point 3 ("Version keep for text
 // skills") and point 4 ("Never delete"), 6.4 (safe writes). `skill_write` carries only a diff_ref, so a text skill could not be
 // rolled back from the ledger alone (design 5.0): on every write of a skill (patch, write_file, archive) the bytes it had
 // BEFORE the write are kept under <state>/skill-versions/<skill>/<hash12>/ (outside the skills folder, so sharing and the
 // curator never see it). Kept per skill: the last working one + the KEEP_NEWEST newest. Text skills are never rolled back
-// automatically (their signal is weak); restoreTextVersion is the owner's rollback (asked in chat, C9), never a job's.
+// automatically (their signal is weak); restoreTextVersion is the owner's rollback (asked in chat), never a job's.
 //
 // Ported from Hermes Agent v1.0 (MIT License, Copyright (c) Nous Research) tools/skill_ledger.py:
 // - the content-addressed before-state (`before: [{path, sha256}]` + _store_blob): here one folder per content hash, so the
 //   same bytes are kept once;
 // - rollback_entry: (1) pre-check that every needed file of the version exists before any change ("nothing was changed"),
 //   (2) a safety entry of the CURRENT state first, so the rollback itself is undoable, (3) only then restore.
-// Kheira: aux-sdk atomicWriteFile with its rename retry (R162) for every file written here; aux-sdk fingerprint.ts skillHash
-// (C12, the one hash) for the folder name, so a kept version's name is the skill_hash a run record carries.
+// Kheira: aux-sdk atomicWriteFile with its rename retry for every file written here; aux-sdk fingerprint.ts skillHash
+// (the one hash) for the folder name, so a kept version's name is the skill_hash a run record carries.
 
 import fsp from "node:fs/promises";
 import path from "node:path";

@@ -1,4 +1,4 @@
-// Contrast gate for Ember Dusk theme tokens (docs/spec/05-design.md section 11.1, R29 v0.10.1).
+// Contrast gate for Ember Dusk theme tokens (docs/spec/05-design.md section 11.1).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -91,7 +91,7 @@ test("R67: ember.css defines new tokens, aliases, glass recipe with fallbacks, t
   const css = readFileSync(fileURLToPath(new URL("./ember.css", import.meta.url)), "utf8");
   const vars = parseRootVars(css);
 
-  // R67 section 1 tokens + legacy aliases
+  // Section 1 tokens + legacy aliases
   const requiredVars = [
     "--bg-ink",
     "--surface-1",
@@ -143,7 +143,7 @@ test("R67: ember.css defines new tokens, aliases, glass recipe with fallbacks, t
     assert.ok(vars.has(name), `missing ${name} in ember.css :root`);
   }
 
-  // AA contrast for R67 text tokens on --surface-solid and --accent-ink on --accent/--accent-deep
+  // AA contrast for text tokens on --surface-solid and --accent-ink on --accent/--accent-deep
   const surfaceSolid = vars.get("--surface-solid");
   assert.ok(contrastRatio(vars.get("--text-hi"), surfaceSolid) >= 4.5, "--text-hi on --surface-solid >= 4.5:1");
   assert.ok(contrastRatio(vars.get("--text-dim"), surfaceSolid) >= 4.5, "--text-dim on --surface-solid >= 4.5:1");

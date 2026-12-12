@@ -1,4 +1,4 @@
-// C13 (Kheira v1.1.0 M13b, docs/78-v110-design.md 5.1 'Hooks'): run_skill passes the turn's id and model (and the mission task)
+// run_skill passes the turn's id and model (and the mission task)
 // from the ToolContext with the pane act, so the node's skill_run record says which turn and model ran the skill. A call
 // with none of them (the fast path, which has no turn) sends the name exactly as before.
 import assert from "node:assert/strict";

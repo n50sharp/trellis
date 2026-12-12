@@ -1,4 +1,4 @@
-// T078 step 1: every tool with a policy asks core policy.decide after schema validation and before running
+// Every tool with a policy asks core policy.decide after schema validation and before running
 // (specs/007-m2-join-and-trust/spec.md design decision 14, scenario 12; E10-S01, E10-S05).
 import { test } from "node:test";
 import assert from "node:assert/strict";

@@ -1,4 +1,4 @@
-// The model call behind vision_analyze (card t_5bd8cd61): the agent's own model when its catalog entry accepts images
+// The model call behind vision_analyze: the agent's own model when its catalog entry accepts images
 // (capabilities has "image" or "vision"), else the first catalog model that does (a vision model configured in
 // models.toml). The request goes through `fetchFor(model)`: the agent's core egress fetch for that model's egress
 // profile, which adds the credential; this file never sees a key.

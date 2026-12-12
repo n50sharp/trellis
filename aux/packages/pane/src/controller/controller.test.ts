@@ -1,4 +1,4 @@
-// A10 controller tests (card T093): fake core, driver over recorded fixtures. Event order ledger-before-CDP,
+// A10 controller tests: fake core, driver over recorded fixtures. Event order ledger-before-CDP,
 // approvals approve/deny/expire, consume once, lease transitions, refs invalid after take over, BLOCKED password.
 import assert from "node:assert/strict";
 import { describe, mock, test } from "node:test";
@@ -265,7 +265,7 @@ describe("A10 pane controller", () => {
     await assert.rejects(ctl.snapshot(id, AGENT), { code: "E_FORBIDDEN" });
     const back = await ctl.applyLease(human(id, "hand_back", { note: "order 1042 is fixed", lease_id: r.ok ? r.lease_id : "" }));
     assert.equal(back.ok, true);
-    // R25: the old ref is re-found by role and name instead of failing, and says so.
+    // The old ref is re-found by role and name instead of failing, and says so.
     const healed = await ctl.act(id, AGENT, { kind: "click", ref });
     assert.equal(healed.ok, true, JSON.stringify(healed.error));
     assert.match(healed.summary, /was stale/);
@@ -297,7 +297,7 @@ describe("A10 pane controller", () => {
     // The click followed an order link: the main frame navigates to a new document.
     core.browser.emit("Page.frameNavigated", { frame: { id: "main", url: "https://shop.example/orders/1042" } });
     await new Promise((r) => setTimeout(r, 20));
-    // The new document no longer has the search box (R25: an element that is still there would heal instead).
+    // The new document no longer has the search box (an element that is still there would heal instead).
     core.browser.removeNode(101);
     await ctl.snapshot(id, AGENT);
     const start = core.sink.log.length;
@@ -368,7 +368,7 @@ describe("A10 pane controller", () => {
     const start = core.sink.log.length;
     const blockedHost = await ctl.act(id, AGENT, {
       kind: "navigate",
-      // R177: not a .invalid host any more (a navigate there is refused as a placeholder address before CDP); .test reaches CDP the same way
+      // Not a .invalid host any more (a navigate there is refused as a placeholder address before CDP); .test reaches CDP the same way
       url: "http://blocked.test:8443/secret/path?token=leaked-query",
     });
     assert.equal(blockedHost.ok, true, JSON.stringify(blockedHost));
@@ -449,7 +449,7 @@ describe("lease state machine (architecture A10 lease table, design 10.5)", () =
   });
 
   test("a silent human lease goes to paused, never to agent", async () => {
-    // D85 follow-up: the flaky one ("pane: pass 312 fail 1" twice in the merge checks). It slept real 250/250/600 ms around a 400 ms
+    // The flaky one ("pane: pass 312 fail 1" twice in the merge checks). It slept real 250/250/600 ms around a 400 ms
     // silence timer, so a loaded machine could overshoot the 150 ms slack and see "paused" too early. The timer is now a mock one:
     // the clock moves only when the test says so.
     mock.timers.enable({ apis: ["setTimeout"] });

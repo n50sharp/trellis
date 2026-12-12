@@ -1,11 +1,11 @@
-// The one failure fingerprint of Kheira, and the short content hashes of a skill run (card t_6470d3e5, v1.1.0 C12 / V6:
+// The one failure fingerprint of Kheira, and the short content hashes of a skill run (
 // docs/78-v110-design.md 5.1 and 5.4 point 1). Later warning grouping reuses failureFingerprint byte for byte; never add a
-// second copy of it. Not exported from index.ts (this card does not own it): import "../../aux-sdk/src/fingerprint.ts".
+// second copy of it. Not exported from index.ts (import "../../aux-sdk/src/fingerprint.ts".
 //
 // Ported from Hermes Agent v1.0 (MIT License, Copyright (c) Nous Research): agent/learning_graph.py memory_fingerprint
 // (the content is the identity: sha256 of the stripped text, first 12 hex) -> hash12. The error text normalising and the
 // skill hash strip are Kheira's (the strip is mission/src/learn/skillfile.ts repairedText, line ~180: the Test run,
-// Steps version, Tool way and Direct way lines). Error text is masked with the one K2 module (./redact.ts) first, so a
+// Steps version, Tool way and Direct way lines). Error text is masked with the one redaction module (./redact.ts) first, so a
 // secret never reaches the normalised text or the hash input.
 
 import { createHash } from "node:crypto";
@@ -29,7 +29,7 @@ const ID_RE = /\b(?=[\w-]*\d)[\w-]{6,}\b|\b[0-9a-f]{8,}\b/gi;
 const NUMBER_RE = /\d+(?:[.,]\d+)*/g;
 
 /**
- * Error text as the fingerprint sees it: masked (K2), lowercase; urls, quoted values, ids, times and numbers -> "#";
+ * Error text as the fingerprint sees it: masked, lowercase; urls, quoted values, ids, times and numbers -> "#";
  * runs of "#" joined, spaces collapsed; at most 200 characters. Two failures that differ only in such values are the same.
  */
 export function normaliseErrorText(text: string): string {

@@ -1,4 +1,4 @@
-// R76 (v0.11.2) JEV fast decisions, step 5: the outbound privacy gate. Spec: docs/fast-decisions.md.
+// JEV fast decisions: the outbound privacy gate. Spec: docs/fast-decisions.md.
 //
 // A TypeScript port of is_sensitive() and redact() from hermes-jev (jevkit/privacy.py), MIT licence,
 // Copyright (c) Steve Darlow. The patterns and the reasons in the comments below are his; the licence text is in

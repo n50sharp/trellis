@@ -1,6 +1,6 @@
 // A10 live loop shared types (docs/spec/05-design.md 10.1, 10.4; specs/008-app-control-slice design decision 6).
 // The live loop talks to the core only through these small interfaces, so tests run against a fake core and a
-// fake CDP, and the controller (T093) / serve wiring (T096) plug in the real core API client.
+// fake CDP, and the controller / serve wiring plug in the real core API client.
 
 /** The subset of CdpClient / CdpSession the live loop uses. */
 export interface CdpLike {

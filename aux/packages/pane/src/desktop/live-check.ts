@@ -1,4 +1,4 @@
-// Real run of the desktop source on a Windows machine (R75-8 acceptance: learn + replay one Notepad op, refuse an elevated app).
+// Real run of the desktop source on a Windows machine (acceptance: learn + replay one Notepad op, refuse an elevated app).
 // Not part of the test suite. Run it from an ssh shell (session 0) on a machine where a user is logged in at the console:
 //   node live-check.ts
 // It starts the UIA helper in the owner's session through a one-off /IT task (helper.ts), starts Notepad the same way,
@@ -74,7 +74,7 @@ async function main(): Promise<void> {
   const hub = new UiaHelperHub();
   try {
     // 1. the helper, in the owner's session
-    // D46: the one-use token goes where the named user can read it (not C:\Windows\Temp of a SYSTEM run), same folder as aux.
+    // The one-use token goes where the named user can read it (not C:\Windows\Temp of a SYSTEM run), same folder as aux.
     const tokenDir = path.join(process.env["ProgramData"] || "C:\\ProgramData", "Trellis", "uiatmp");
     const tokenFile = path.join(tokenDir, `trellis-uia-token-${process.pid}`);
     const user = process.env["USERNAME"] ?? "";

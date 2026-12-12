@@ -1,5 +1,5 @@
-// Overlord fleet memory store (spec 011 T135 stub; real body lands in T140).
-/** Stub until T140: throws E_UNAVAILABLE. */
+// Overlord fleet memory store (spec 011 stub).
+/** Stub: throws E_UNAVAILABLE. */
 function unavailable(what: string): never {
   throw Object.assign(new Error(`E_UNAVAILABLE: ${what} (T140)`), { code: "E_UNAVAILABLE" });
 }

@@ -175,7 +175,7 @@ export interface CanvasServerOptions {
   watchIntervalMs?: number;
   /** live.watch until horizon in ms (default 15000). */
   watchTtlMs?: number;
-  /** D66: how long a stream for a pane nobody has heard of waits for a first frame or overlay before it ends with pane_closed (default 600). */
+  /** How long a stream for a pane nobody has heard of waits for a first frame or overlay before it ends with pane_closed (default 600). */
   unknownPaneGraceMs?: number;
   /** Default watch profile when query param omitted (default "full"). */
   defaultProfile?: WatchProfile;
@@ -184,7 +184,7 @@ export interface CanvasServerOptions {
   /** Reconnect delay for live.subscribe on core disconnect in ms (default 500). */
   reconnectDelayMs?: number;
   /**
-   * D92: this canvas carries ONE machine's panes (a minion's own page). The node part of a stream address is then not matched to a
+   * This canvas carries ONE machine's panes (a minion's own page). The node part of a stream address is then not matched to a
    * node name (the page may say the real node id or 'local'); frames are matched to the pane.
    */
   singleNode?: boolean;

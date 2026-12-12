@@ -1,5 +1,5 @@
-// v1.1.0 K1a probe (docs/80-hermes-v10-reuse-for-kheira.md row 13 & section 4 K1; loop guard E04-S04, docs/spec/01-prd.md).
-// Screen-driving calls (pane_act) go through Registry.runTool and LoopGuard; since K1b they are never refused when snapshots change.
+// Probe (docs/80-hermes-v10-reuse-for-kheira.md row 13 & section 4 K1; loop guard E04-S04, docs/spec/01-prd.md).
+// Screen-driving calls (pane_act) go through Registry.runTool and LoopGuard; since the result-aware guard they are never refused when snapshots change.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { GuardNotice } from "./guard.ts";
@@ -59,8 +59,7 @@ function setupChangingScrollPane() {
   };
 }
 
-// K1b (t_de631f11): the K1a probe confirmed the refusal at call 3 (E_CAP_REACHED); the guard is now result-aware and
-// screen drivers are never refused, so the former todo test is a normal test.
+// The guard is result-aware and screen drivers are never refused (a blind guard refused at call 3, E_CAP_REACHED).
 test("K1b: 5 identical pane_act scroll calls with changing snapshots are never refused", async () => {
   const s = setupChangingScrollPane();
   try {

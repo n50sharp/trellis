@@ -1,4 +1,4 @@
-// D67 (Kheira v1.0.1): the node started the browser ON an address; the add-on attaches THAT tab (found by its address)
+// The node started the browser ON an address; the add-on attaches THAT tab (found by its address)
 // instead of opening a second one. Fakes only: a fake chrome (tabs.query, tabs.get) and a fake driver; no live browser.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -77,7 +77,7 @@ test("D67: a browser that cannot list tabs answers a plain error", async () => {
   await assert.rejects(attachExistingTab(chrome, { async attachTab() { return { tab_id: 1, title: "", url: "" }; } }, "https://x.example.com/", { sleep: noSleep }), (e: Error & { code?: string }) => e.code === "E_BAD_REQUEST");
 });
 
-// ---- R107 (Kheira v1.0.1): attach the app window an installed Edge/Chrome app opened after the node started it ----
+// ---- Attach the app window an installed Edge/Chrome app opened after the node started it ----
 import { APP_WINDOW_HOST, attachAppWindow, parseAppWindowRequest } from "./open_tab.ts";
 
 type AppTab = { id: number; url?: string; status?: string };
@@ -108,7 +108,7 @@ const MARK_START = `${MARK}&start=${encodeURIComponent("https://app.example/star
 test("R107: the marker address is read as 'attach the app window opened since 5000'; a normal address is not a marker", () => {
   assert.deepEqual(parseAppWindowRequest(MARK), { since: 5000, appId: "abc", startUrl: null });
   assert.deepEqual(parseAppWindowRequest(MARK_START), { since: 5000, appId: "abc", startUrl: "https://app.example/start" });
-  // D72: a start address that is not http(s) is ignored
+  // A start address that is not http(s) is ignored
   assert.equal(parseAppWindowRequest(`https://${APP_WINDOW_HOST}/attach?since=5000&start=${encodeURIComponent("file:///etc/passwd")}`)!.startUrl, null);
   assert.equal(parseAppWindowRequest("https://example.com/"), null);
   assert.equal(parseAppWindowRequest("not a url"), null);

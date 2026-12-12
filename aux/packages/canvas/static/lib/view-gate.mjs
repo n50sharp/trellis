@@ -1,4 +1,4 @@
-// D66 (v0.11.7): budget guard. A canvas that nobody can see (tab in the background, or its card minimized so the iframe
+// Budget guard. A canvas that nobody can see (tab in the background, or its card minimized so the iframe
 // is display:none and 0x0) must not hold one of the browser's 6 connections to the site with a never-ending stream.
 
 /** True when this canvas can be seen: page visible and the frame has a size. */

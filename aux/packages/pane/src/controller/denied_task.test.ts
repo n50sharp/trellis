@@ -1,4 +1,4 @@
-// Card t_e199a150: ONE Deny in Agent Chat is the owner's answer for that task. The real chain: PaneController -> PaneActor
+// ONE Deny in Agent Chat is the owner's answer for that task. The real chain: PaneController -> PaneActor
 // -> driver -> trust gate (operator confirm) -> approval card (onApprovalNotice) -> LocalDecisions.
 import assert from "node:assert/strict";
 import { test } from "node:test";

@@ -1,4 +1,4 @@
-// Curated prompt memory (card T032 item 3; story E02-S01, docs/spec/01-prd.md): $HOME/notes/MEMORY.md (agent
+// Curated prompt memory (story E02-S01, docs/spec/01-prd.md): $HOME/notes/MEMORY.md (agent
 // notes) and $HOME/notes/USER.md (owner profile), schema/v1/aux-api.json `transport.agent_files` and profile
 // `notes {memory_chars (default 6600), user_chars (default 4125)}`.
 //
@@ -7,7 +7,7 @@
 // `memory_write` {item_id "notes:<file>", op update, scope node, sensitivity internal, text = the new file} to the
 // ledger before the file changes (docs/spec/05-design.md `memory_write`). `snapshot(sessionId)` is frozen per
 // session so the prompt prefix stays cache-stable; writes show up in the next session's snapshot.
-// v1.1.0 C8 (docs/78-v110-design.md 1 M4 "Profile hooks"): `userWrite` sends `file: "user"` ops to the machine's one owner
+// `userWrite` sends `file: "user"` ops to the machine's one owner
 // profile (aux-node bus owner.profile runs this same apply() on <state>/owner/USER.md); `dir` lets aux-node point Notes at that
 // folder; `entryKey` is the exact-duplicate key of the merge (Hermes agent/learning_graph.py memory_fingerprint, MIT: sha256 of
 // the stripped text, 12 hex; plus the BOM and CRLF folding of tools/memory_tool_store.py _read_raw_checked / utf-8-sig).
@@ -23,9 +23,9 @@ import { atomicWrite, charCount, type AppendFn } from "./common.ts";
 
 export type NotesFile = "memory" | "user";
 export const NOTES_FILES: Record<NotesFile, string> = { memory: "MEMORY.md", user: "USER.md" };
-// R182: x3 (was 2200 / 1375).
+// (Was 2200 / 1375.)
 export const DEFAULT_BUDGETS = { memory_chars: 6600, user_chars: 4125 } as const;
-/** R182: a stored budget of exactly the old default is raised to the new default; any other value is the owner's. */
+/** A stored budget of exactly the old default is raised to the new default; any other value is the owner's. */
 const OLD_BUDGETS = { memory_chars: 2200, user_chars: 1375 } as const;
 export const ENTRY_SEP = "\n§\n";
 
@@ -39,16 +39,16 @@ export interface NotesOptions {
   scan?(text: string): ScanResult;
   /** Ledger event ids the write derives from (for example the turn's user message); default none. */
   sourceEventIds?(ctx: RunContext | undefined): string[];
-  /** C8: the notes folder; default `<home>/notes` (aux-node passes `<state>/owner` for the machine's owner profile). */
+  /** The notes folder; default `<home>/notes` (aux-node passes `<state>/owner` for the machine's owner profile). */
   dir?: string;
   /**
-   * C8: where `file: "user"` ops go (the machine's one owner profile, bus owner.profile). The answer is the op's result;
+   * Where `file: "user"` ops go (the machine's one owner profile, bus owner.profile). The answer is the op's result;
    * null = the machine profile is not merged yet, so the op runs on this agent's own USER.md as before. Errors are the op's errors.
    */
   userWrite?: UserWriteFn;
 }
 
-/** C8: the op sent to the owner profile (the file is always "user"). */
+/** The op sent to the owner profile (the file is always "user"). */
 export interface UserWriteArgs {
   action: "add" | "replace" | "remove";
   text?: string;
@@ -89,12 +89,12 @@ export function joinEntries(entries: readonly string[]): string {
   return entries.join(ENTRY_SEP);
 }
 
-/** C8: one entry's text for comparing: no BOM, LF line ends, no trailing blanks on a line, no outer blanks. */
+/** One entry's text for comparing: no BOM, LF line ends, no trailing blanks on a line, no outer blanks. */
 export function normEntry(entry: string): string {
   return entry.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").trim();
 }
 
-/** C8: the exact-duplicate key of an entry (Hermes memory_fingerprint: sha256 of the normalised text, 12 hex). */
+/** The exact-duplicate key of an entry (Hermes memory_fingerprint: sha256 of the normalised text, 12 hex). */
 export function entryKey(entry: string): string {
   return createHash("sha256").update(normEntry(entry), "utf8").digest("hex").slice(0, 12);
 }
@@ -163,7 +163,7 @@ export class Notes {
   async apply(a: NotesArgs, ctx?: RunContext): Promise<NotesApplyResult> {
     if (a.file !== "memory" && a.file !== "user") throw new ToolError("E_BAD_REQUEST", "file must be memory or user");
     if (a.file === "user" && this.opts.userWrite) {
-      // C8: the owner profile is one file per machine; aux-node runs this same op there (scan, budget, ledger)
+      // The owner profile is one file per machine; aux-node runs this same op there (scan, budget, ledger)
       const args: UserWriteArgs = { action: a.action };
       if (a.text !== undefined) args.text = a.text;
       if (a.old_text !== undefined) args.old_text = a.old_text;

@@ -1,4 +1,4 @@
-// C4 (Kheira v1.1.0, M2, docs/78-v110-design.md sections 1 M2, 2 C4, 6.1): the outcome record of every turn.
+// The outcome record of every turn.
 // Pure functions first (result mapping, usage sum, owner signal, review gate, skills_used), then the real runtime with a
 // fake core/upstream: one turn_outcome per turn, appended after turn_end and never before it.
 import assert from "node:assert/strict";
@@ -319,7 +319,7 @@ describe("C4 turn_outcome in the real runtime", () => {
   });
 });
 
-// C13 (docs/78-v110-design.md 5.1 'Hooks'): a text skill (SKILL.md read with skill_view or /skill) used in a turn leaves one
+// A text skill (SKILL.md read with skill_view or /skill) used in a turn leaves one
 // skill_run {skill_kind: text, via: turn} per skill. A weak signal: worked = done and no correction; failed = failed or a correction.
 describe("C13 text skill runs", () => {
   const used = (stopReason: TurnStopReason) =>

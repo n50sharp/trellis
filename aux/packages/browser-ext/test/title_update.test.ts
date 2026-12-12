@@ -1,4 +1,4 @@
-// D104 (Kheira v1.0.4, B8): a tab attached while its title was still its address gets its real title a moment later. The add-on
+// A tab attached while its title was still its address gets its real title a moment later. The add-on
 // kept the new title for itself and never told the node, so the node named the app after the address. Now every title or address
 // change of an attached tab is reported to the node (the same tab_attached message, which the node reads as an update).
 import test from "node:test";

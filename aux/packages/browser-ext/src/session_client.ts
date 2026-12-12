@@ -22,7 +22,7 @@ import {
   type SnapshotRequestMsg,
 } from "./protocol.ts";
 
-/** D67: the node asks the add-on to attach the tab the browser was started on (found by its address); answered with attach_tab_result. */
+/** The node asks the add-on to attach the tab the browser was started on (found by its address); answered with attach_tab_result. */
 export interface AttachTabMsg {
   type: "attach_tab";
   req_id: string;
@@ -47,7 +47,7 @@ export async function pairWithNode(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ticket }),
     });
-  // An old http address for a non-loopback node upgrades to https when https answers (R35/R36); otherwise stay on http.
+  // An old http address for a non-loopback node upgrades to https when https answers; otherwise stay on http.
   let res: Response;
   let usedOrigin = origin;
   if (origin.startsWith("http:") && !isLoopbackHost(origin)) {
@@ -91,17 +91,17 @@ export interface BrowserSessionClientOptions {
   sessionToken: string;
   extVersion: string;
   getAttachedTabs: () => AttachedTabInfo[];
-  /** D105: the socket is open and hello and the attached tabs have been sent (every connect, also after a node restart): start the tabs' live pictures again. */
+  /** The socket is open and hello and the attached tabs have been sent (every connect, also after a node restart): start the tabs' live pictures again. */
   onConnected?: () => void;
   onSnapshot: (req: SnapshotRequestMsg) => Promise<unknown>;
   onAct: (req: ActRequestMsg) => Promise<unknown>;
-  /** D36: a one-off picture at a given quality for the overlord; an extension without it answers E_BAD_REQUEST. */
+  /** A one-off picture at a given quality for the overlord; an extension without it answers E_BAD_REQUEST. */
   onShot?: (req: ShotRequestMsg) => Promise<{ jpeg_b64: string; w: number; h: number }>;
-  /** R99a: opens the address in a normal tab of this browser and attaches it; an extension without it answers E_BAD_REQUEST. */
+  /** Opens the address in a normal tab of this browser and attaches it; an extension without it answers E_BAD_REQUEST. */
   onOpenTab?: (req: OpenTabMsg) => Promise<AttachedTabInfo>;
-  /** D72: the node lets go of a tab it was handed by mistake; no answer. */
+  /** The node lets go of a tab it was handed by mistake; no answer. */
   onDetachTab?: (req: DetachTabMsg) => Promise<void>;
-  /** D67: attaches the already-open tab whose address is asked for (no new tab); an extension without it answers E_BAD_REQUEST. */
+  /** Attaches the already-open tab whose address is asked for (no new tab); an extension without it answers E_BAD_REQUEST. */
   onAttachTab?: (req: AttachTabMsg) => Promise<AttachedTabInfo>;
   onLearnApiStart?: (req: LearnApiStartMsg) => Promise<void>;
   onLearnApiStop?: (req: LearnApiStopMsg) => Promise<ExtApiCaptureSummary>;
@@ -163,7 +163,7 @@ export class BrowserSessionClient {
   }
 
   /**
-   * D64: the owner unpairs: the node is told to forget this pairing (it keeps one for 7 days otherwise), then the socket closes
+   * The owner unpairs: the node is told to forget this pairing (it keeps one for 7 days otherwise), then the socket closes
    * for good. With no connection it just disconnects; the node then forgets the pairing 7 days after the last connection.
    */
   unpair(): void {
@@ -314,7 +314,7 @@ export class BrowserSessionClient {
         });
       }
     } else if (msg.type === "detach_tab") {
-      // D72: best effort; an extension without onDetachTab just ignores it (the node has already dropped the pane)
+      // Best effort; an extension without onDetachTab just ignores it (the node has already dropped the pane)
       try {
         await this.opts.onDetachTab?.(msg);
       } catch {

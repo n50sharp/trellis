@@ -1,4 +1,4 @@
-// D89 (Kheira v1.0.4): the side panel "Learn on this tab" -> Watch/Learn against a fake node that answers like the v1.0.3
+// The side panel "Learn on this tab" -> Watch/Learn against a fake node that answers like an older
 // node routes (mission/src/browserext/http.ts learn/*, wired by aux-node/src/wire_learn.ts): one approval, start, record,
 // stop, save. Also the refusals: each one must reach the owner as a plain reason.
 import assert from "node:assert/strict";
@@ -63,7 +63,7 @@ function fakeNode(o: FakeOpts = {}) {
         if (req.method === "POST" && url.pathname === "/mission/api/browser/learn/watch/start") {
           if (!apprentice) return fail(403, "E_NEEDS_APPRENTICE", "Learning needs Apprentice mode. Switch this machine to Apprentice, then try again.");
           if (rec) return fail(409, "E_CONFLICT", "already watching you on this tab; stop that one first");
-          // ONE approval for the watch and the data capture together (R106)
+          // ONE approval for the watch and the data capture together
           void new Promise<"approve" | "deny">((resolve) => pending.push({ id: `ap-${++seq}`, what: "Watch your steps and record this app's data calls on Inbox, effibit01, for up to 10 minutes.", resolve })).then((d) => {
             if (d !== "approve") return fail(403, "E_DENIED", "the owner did not approve watching and learning this tab; nothing was recorded");
             const t = new Date().toISOString();

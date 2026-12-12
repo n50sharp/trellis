@@ -1,4 +1,4 @@
-// Tests for T1 gate runner and candidateHash (card T138).
+// Tests for T1 gate runner and candidateHash.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";

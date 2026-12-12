@@ -1,4 +1,4 @@
-// R180 part B review (card t_4275cac2, item 4): CorePaneHost.act carries the chat session id inside the request to the core.
+// CorePaneHost.act carries the chat session id inside the request to the core.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

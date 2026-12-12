@@ -1,5 +1,5 @@
-// Overlord change intake and decision (spec 011 T135 stub; real body lands in T146).
-/** Stub until T146: throws E_UNAVAILABLE. */
+// Overlord change intake and decision (spec 011 stub).
+/** Stub: throws E_UNAVAILABLE. */
 function unavailable(what: string): never {
   throw Object.assign(new Error(`E_UNAVAILABLE: ${what} (T146)`), { code: "E_UNAVAILABLE" });
 }

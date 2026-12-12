@@ -1,15 +1,15 @@
-// run_skill (D41, v0.11.0): one tool call runs a skill the owner taught by watching ("show cloud layer") in a pane, instead of
+// run_skill: one tool call runs a skill the owner taught by watching ("show cloud layer") in a pane, instead of
 // reading the skill and replaying its steps one by one with pane_act. The call goes through pane.act (request kind
 // run_skill), so the node's pane controller does the work: each step finds its target again by role and name in a fresh
 // look at the page, and every step passes the same trust mode, approvals, domain checks and ledger as a pane_act step.
 // Offered only while this agent can see at least one learned skill (frontmatter `learned: true` in the shared skills folder).
-// v1.1.0 C3b: `learned` is read in both front-matter forms (top level, or under `metadata` in the Agent Skills form, metadata
-// wins) through the C3 reader liftMetadata. v1.1.0 R1: liftMetadata and the YAML parser live in @trellis/aux-sdk and are imported
+// `learned` is read in both front-matter forms (top level, or under `metadata` in the Agent Skills form, metadata
+// wins) through the reader liftMetadata. liftMetadata and the YAML parser live in @trellis/aux-sdk and are imported
 // by package name (@trellis/skills depends on this package, so tools cannot depend on it; a relative "../../skills/src/..."
 // import broke the installed bundle, where each package is copied into another's node_modules).
-// v1.1.0 C13 (docs/78-v110-design.md 5.1 'Hooks'): the call passes the turn's id and model (and the mission task) from the ToolContext
+// The call passes the turn's id and model (and the mission task) from the ToolContext
 // with the pane act, so the node's `skill_run` record of the run says which turn and model ran it (aux-node wire_learn.ts
-// decodeSkillCall). They ride the act's name after RUN_META_SEP, the way R112b's inputs do (pane act.ts hands the runner only the name).
+// decodeSkillCall). They ride the act's name after RUN_META_SEP, the way inputs do (pane act.ts hands the runner only the name).
 
 import fs from "node:fs";
 import os from "node:os";
@@ -57,12 +57,12 @@ function stepLine(s: PaneStepView): string {
   return `step ${s.step} ${s.kind}: ${s.summary}${extra ? ` (${extra})` : ""}${s.error ? `\nerror ${s.error.code}: ${s.error.message}` : ""}`;
 }
 
-/** R112b: delimiter used when forwarding inputs through pane.act's name field. */
+/** Delimiter used when forwarding inputs through pane.act's name field. */
 const SKILL_INPUTS_SEP = "\u001f";
-/** C13: delimiter of the run's meta (after the inputs). JSON.stringify escapes it, so it never appears inside the inputs part. */
+/** Delimiter of the run's meta (after the inputs). JSON.stringify escapes it, so it never appears inside the inputs part. */
 export const RUN_META_SEP = "\u001e";
 
-/** C13: who runs the skill, for its run record. Never an input value. */
+/** Who runs the skill, for its run record. Never an input value. */
 export interface RunMetaWire {
   agent_id: string;
   turn_id?: string;
@@ -72,10 +72,8 @@ export interface RunMetaWire {
 }
 
 /**
- * C13: the run's meta from the ToolContext: the turn, the turn's model (when the runtime gives it) and the mission task. Undefined
+ * The run's meta from the ToolContext: the turn, the turn's model (when the runtime gives it) and the mission task. Undefined
  * without any of them (the fast path runs this tool outside a turn): the name then goes out exactly as before.
- * FOLLOW-UP (C13 review, files this card does not own): ToolContext (registry.ts) has no `model` field and the toolCtx built in
- * agent-runtime/src/loop.ts sets none, so in a live turn `model` is absent until both add it; this read picks it up unchanged then.
  */
 export function runMetaOf(ctx: ToolContext): RunMetaWire | undefined {
   const model = (ctx as { model?: unknown }).model;
@@ -122,13 +120,13 @@ export function runSkillTool(
       const inputs = cleanInputs(a.inputs);
       const meta = runMetaOf(ctx);
       const wireName = `${inputs ? `${name}${SKILL_INPUTS_SEP}${JSON.stringify(inputs)}` : name}${meta ? `${RUN_META_SEP}${JSON.stringify(meta)}` : ""}`;
-      // C13: with meta the pane's step line is told the skill in plain words (it would otherwise show the name as sent)
+      // With meta the pane's step line is told the skill in plain words (it would otherwise show the name as sent)
       const intent = a.intent ?? (meta ? `skill: ${name}`.slice(0, 120) : undefined);
       const r: PaneActView = await need(ctx)
         .act(a.pane_id, ctx.agentId, { kind: "run_skill", name: wireName, ...(inputs ? { inputs } : {}) }, { ...(intent ? { intent } : {}), signal })
         .catch(err);
       const lines = [r.summary, ...(r.steps ?? []).map(stepLine), ...(r.error && !(r.steps ?? []).some((s) => s.error?.code === r.error!.code) ? [`error ${r.error.code}: ${r.error.message}`] : [])];
-      // D108i: the page after a skill run goes in as what changed since the agent's last read
+      // The page after a skill run goes in as what changed since the agent's last read
       if (r.snapshot) lines.push("", ctx.pageViews ? ctx.pageViews.read(a.pane_id, { text: r.snapshot.text, url: r.snapshot.url, title: r.snapshot.title }).text : r.snapshot.text);
       return { text: lines.join("\n"), isError: !r.ok, details: { ok: r.ok, step: r.step, ...(r.error ? { error: r.error } : {}) } };
     },

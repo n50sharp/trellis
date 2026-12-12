@@ -1,4 +1,4 @@
-// R87 (v0.11.2, Testrun 7): with no image-reading model the agent was told "no model" and still looked about 35 times.
+// With no image-reading model the agent was told "no model" and still looked about 35 times.
 // The first vision answer in a turn is clear and final, the 2nd and 3rd are short with no model call, the loop counts
 // them, and after the 3rd any further vision call is blocked (the gate the caps use) so the turn moves on or ends.
 // A machine WITH a vision model is unchanged. Real runtime and fake core/upstream.

@@ -1,5 +1,5 @@
-// R75-4 (v0.11.0): rung 0 of the driver ladder, a learned op called straight from the agent (CHANGELOG R75,
-// docs/research/api-anything-proposal.md section 3.5 and card R75-4; op file format docs/app-ops.md, R75-1).
+// Rung 0 of the driver ladder, a learned op called straight from the agent (CHANGELOG,
+// docs/research/api-anything-proposal.md section 3.5; op file format docs/app-ops.md).
 //
 //  * pane-profile op: the op's `fetch` runs INSIDE the app's own open pane through CDP Runtime.evaluate. The request
 //    carries the pane's own login and goes out through the pane's existing egress tunnel, so it is audited there and
@@ -13,7 +13,7 @@
 //    asks the owner (Apprentice: every run), draft is not run.
 //  * Open by default: no allow-list of hosts beyond "the op's own host is the pane's site".
 //
-// Drift and fallback (R75-5, proposal 3.6): a call whose checks fail, whose extract is missing, whose answer is no longer
+// Drift and fallback (proposal 3.6): a call whose checks fail, whose extract is missing, whose answer is no longer
 // JSON or whose address now answers 4xx says the site CHANGED, so the op is marked stale (OpStaleStore) and the agent drops
 // to the page tools: the step reads "API <op> (failed) -> page" and the answer says to re-learn it in Apprentice. There is
 // no silent self-heal. A login that ended (401 / sign-in redirect), a 429, a challenge page, a 403, a 5xx or a network error
@@ -93,7 +93,7 @@ export class OpCallError extends Error {
   }
 }
 
-// ---------------------------------------------------------------------------------------------- drift (R75-5)
+// ---------------------------------------------------------------------------------------------- drift
 
 /** Failures where the agent should look at the page instead (the op did not work this time). */
 const FALLBACK_CODES = new Set<OpErrorCode>(["login_expired", "rate_limited", "op_challenged", "op_check_failed", "op_extract_missing", "op_http_error", "op_not_json", "op_fetch_failed", "op_too_large", "op_wrong_page", "op_no_pane", "op_no_egress", "op_stale"]);
@@ -689,9 +689,9 @@ export interface OpStep {
   args_sha256: string;
   result_sha256?: string;
   rule?: string;
-  /** R75-5: the call showed the site changed; the op is stale until re-learned. */
+  /** The call showed the site changed; the op is stale until re-learned. */
   stale?: boolean;
-  /** R75-5: the agent drops to the page tools ("API (failed) -> page"). */
+  /** The agent drops to the page tools ("API (failed) -> page"). */
   fallback?: "page";
   /** The pane_action of this call in the ledger (set by the controller's recorder). */
   event_id?: string;
@@ -732,7 +732,7 @@ export interface OpInfo {
   description: string;
   auth: OpLike["auth"];
   params: Record<string, { type?: string; description?: string; required?: boolean; default?: string | number | boolean; enum?: (string | number)[] }>;
-  /** R75-5: set when the op stopped working (see OpStaleMark); the description says so too. */
+  /** Set when the op stopped working (see OpStaleMark); the description says so too. */
   stale?: { at: string; code: string; reason: string };
 }
 
@@ -880,7 +880,7 @@ export class OpRunner {
       return { ok: false, code, message: msg, step: s, ...(cls.stale ? { stale: true } : {}), ...(cls.fallback ? { fallback: "page" as const } : {}) };
     };
 
-    // R75-5: an op that stopped working is not called again: no request, no approval card, no pacing, until it is re-learned
+    // An op that stopped working is not called again: no request, no approval card, no pacing, until it is re-learned
     const mark = this.staleMark(r.app, op);
     if (mark) return fail("op_stale", `${op.name} stopped working on ${mark.at.slice(0, 10)} (${mark.code}: ${mark.reason}). Use the page tools (pane_snapshot, pane_act) for this read.`);
 

@@ -1,4 +1,4 @@
-// v1.1.1 D3 M9 nightly sleep pass (research/v1.1-memory-skills/05-v1.1.1-design.md D3, decision 4): the queue side.
+// Nightly sleep pass (research/v1.1-memory-skills/05-v1.1.1-design.md D3, decision 4): the queue side.
 // The daily cron run of system:background:daily queues one `sleep` job per agent that spoke in the last 24 h (never the
 // background agent), next to curator / health_sweep / failure_notes; sleep is handed out after everything else (after the
 // day's reviews, save checks and the 03:00 handover). Rebuild from the ledger gives the same rows (ADR-004).
@@ -32,10 +32,10 @@ test("D3: the daily run queues one sleep job per agent that spoke (never backgro
   // the machine-wide daily kinds stay as they were
   const machine = db.db.prepare("SELECT kind FROM bg_jobs WHERE for_agent IS NULL ORDER BY kind").all().map((r) => (r as { kind: string }).kind);
   assert.deepEqual(machine, ["curator", "failure_notes", "health_sweep", "share", "workflow"]); // v1.1.2 M11: workflow is machine-wide; M12: share too
-  // hand-out order: review first, ..., the sleep jobs after the handover and the curator; M11's workflow job after sleep
+  // hand-out order: review first, ..., the sleep jobs after the handover and the curator; the workflow job after sleep
   const ready = bgReadyJobs(db, "2030-01-01T00:00:00.000Z", 50).map((j) => j.kind);
   assert.equal(ready[0], "review");
-  // v1.1.2 M12: share is handed out after workflow, and only once no workflow job waits (a skill kept today is shared today)
+  // Share is handed out after workflow, and only once no workflow job waits (a skill kept today is shared today)
   assert.deepEqual(ready.slice(-3), ["sleep", "sleep", "workflow"]);
   assert.ok(!ready.includes("share"), "share waits for the workflow job");
   db.db.prepare("UPDATE bg_jobs SET state = 'done' WHERE kind = 'workflow'").run();

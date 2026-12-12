@@ -1,9 +1,9 @@
-// Small YAML-subset parser for SKILL.md frontmatter (card T032 item 1; architecture A6, story E02-S02).
+// Small YAML-subset parser for SKILL.md frontmatter (architecture A6, story E02-S02).
 // Supported: `key: value` maps, plain / "double" / 'single' quoted scalars, `>` and `|` block scalars with
 // `-` / `+` chomping, `- item` block lists (scalars or maps), flow lists `[a, "b"]` and flow maps `{a: b}`,
 // `# comments`, true/false/null and plain numbers. Anything else is kept as a plain string, never fatal unless the
 // structure itself is broken (then `YamlError`). This is not a general YAML implementation.
-// v1.1.0 R1: moved here from skills/src/yaml.ts (which re-exports it) so @trellis/tools can import it by package name.
+// It lives here (skills/src/yaml.ts re-exports it) so @trellis/tools can import it by package name.
 
 export type YamlValue = string | number | boolean | null | YamlValue[] | { [k: string]: YamlValue };
 

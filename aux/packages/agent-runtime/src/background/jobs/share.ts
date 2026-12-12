@@ -1,4 +1,4 @@
-// v1.1.2 M12 fleet sharing (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5; CHANGELOG R185 plan M12).
+// Fleet sharing (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5).
 // The daily `share` job (memory/src/projection.ts DAILY_KINDS, handed out last: BG_KIND_LAST) runs the privacy check
 // (memory/src/propose.ts shareCheck) on what this machine may give to the fleet:
 // - lessons: bg.next hands the job job.input = {lessons, private} (aux-node background.ts, from projection.ts shareInput: the
@@ -8,7 +8,7 @@
 //   with item_id, from_node, revision), and a lesson that fails stays node scope (memory_share_checked).
 // - kept workflow skills (usage created_by workflow, state active; a candidate never travels): a skill that passes gets
 //   `fleet_share: <hash>` under metadata (skill_manage patch, only when the skill is not in use); one that fails loses it. The
-//   R134 share (mission plan/skills_sync.ts createSkillShare scan) sends only a kept workflow skill whose mark equals the hash
+//   The skill share (mission plan/skills_sync.ts createSkillShare scan) sends only a kept workflow skill whose mark equals the hash
 //   of its text, with its source machine (made_on) and version (content_sha): no second path.
 // bg.stop stops at once: nothing is written after the stop.
 // Sources: Kheira background/jobs/workflow.ts (job shape, job.input from bg.next, clearCandidateFlag's patch of SKILL.md,

@@ -1,4 +1,4 @@
-// R75-8: uia op replay, snapshot and elevated refusal, over the stub UIA layer (no Windows needed).
+// Uia op replay, snapshot and elevated refusal, over the stub UIA layer (no Windows needed).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FakeUia, FakeWindowState, fakeCalculator, fakeNotepad } from "./fake.ts";

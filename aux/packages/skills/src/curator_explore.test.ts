@@ -1,4 +1,4 @@
-// D110a: an exploring method (explore-<app>, frontmatter explore_method: true) is a skill the agent keeps itself: the curator never merges two of
+// An exploring method (explore-<app>, frontmatter explore_method: true) is a skill the agent keeps itself: the curator never merges two of
 // them as duplicates (they start with the same words), never flags them stale, and the usage sidecar counts patches (Hermes skill_usage patch_count).
 import { test } from "node:test";
 import assert from "node:assert/strict";

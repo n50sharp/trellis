@@ -1,4 +1,4 @@
-// Card t_340f7b05: the owner's Approve / Deny made on this node (a minion's own Agent Chat page) ends the wait of the
+// The owner's Approve / Deny made on this node (a minion's own Agent Chat page) ends the wait of the
 // action at once, with no core decision (the aux principal may not call approvals.decide). The fake core here has no
 // approvals.decide at all and never decides the escalation: only the local decision can release the action.
 import assert from "node:assert/strict";

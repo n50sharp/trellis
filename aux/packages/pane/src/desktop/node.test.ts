@@ -1,4 +1,4 @@
-// R75-8b: the node's desktop pieces: the package export, one runner and one driver over one layer, the lazy helper layer.
+// The node's desktop pieces: the package export, one runner and one driver over one layer, the lazy helper layer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FakeUia, fakeCalculator } from "./fake.ts";
@@ -53,7 +53,7 @@ test("helperLayer starts the helper once, on first use, and again after a failed
   assert.equal(helperMode({ USERNAME: "SERVER$" }), undefined);
 });
 
-// D46 (v0.11.1): a SYSTEM aux must not leave the one-use token in C:\Windows\Temp, where the signed-in user cannot read it.
+// A SYSTEM aux must not leave the one-use token in C:\Windows\Temp, where the signed-in user cannot read it.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -122,7 +122,7 @@ test("a failed helper start is logged once, with the reason and without the toke
   assert.match(logged[0]!, /desktop/i);
 });
 
-// R81 (v0.11.2): a Windows node can start an app by name; any other node has no launch.
+// A Windows node can start an app by name; any other node has no launch.
 import { fakeNotepad } from "./fake.ts";
 
 test("a Windows node desktop starts an app through the layer; the driver then finds its window", async () => {
@@ -149,7 +149,7 @@ test("@trellis/pane/desktop exports the launch helpers", async () => {
   for (const k of ["launchDesktopApp", "resolveDesktopApp"]) assert.equal(typeof (m as Record<string, unknown>)[k], "function", k);
 });
 
-// R100a (v0.11.5): the windows Open app started are panes of the node, with a picture.
+// The windows Open app started are panes of the node, with a picture.
 import { FAKE_JPEG_B64 } from "./fake.ts";
 import { UiaError } from "./types.ts";
 

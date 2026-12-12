@@ -1,4 +1,4 @@
-// v1.1.0 C18 (docs/78-v110-design.md 6.0-6.4, 6.9 C18): review, curator and handover leave the agent loop and run in the
+// Review, curator and handover leave the agent loop and run in the
 // background agent. Real runtime loop, real lane calls through a fake core + fake model upstream (test-harness.ts); the
 // aux-node side of the bus is a fake at the process edge (bg.next / bg.done / history.turn / memory.remember / ...).
 // Run through the bridge import in src/sub_agent.test.ts (the package runs only src/*.test.ts).
@@ -184,7 +184,7 @@ describe("C18: review and curator leave the agent loop", () => {
     assert.ok(existsSync(newSkill));
     const written = noDates(readFileSync(newSkill, "utf8"));
     assert.ok(written.includes("name: ship-it") && written.includes("1. test\n2. tag"), "the skill the review job wrote");
-    // R189: no day limit: usage per call with lane curation and job_id, and the budget is never asked
+    // No day limit: usage per call with lane curation and job_id, and the budget is never asked
     assert.equal(bg.usage.length, 2);
     assert.ok(bg.usage.every((u) => u.lane === "curation" && u.job_id === "review:t1"));
     assert.ok(!h.fake.coreCalls.slice(coreCallsBefore).some((c) => /budget/.test(c.method)), "a background job never asks a budget");

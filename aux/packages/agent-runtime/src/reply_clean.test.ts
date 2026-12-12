@@ -1,4 +1,4 @@
-// D44 (v0.11.1): the cleaner for a model's final reply.
+// The cleaner for a model's final reply.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cleanReply } from "./reply_clean.ts";

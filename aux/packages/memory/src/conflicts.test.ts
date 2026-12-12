@@ -1,4 +1,4 @@
-// v1.1.1 D2 M7 save check (research/v1.1-memory-skills/05-v1.1.1-design.md D2): the node.db side. A memory_write op add not
+// Save check (research/v1.1-memory-skills/05-v1.1.1-design.md D2): the node.db side. A memory_write op add not
 // written by the background agent queues one save_check job per item (job_id per item: once ever); the ledger event
 // memory_conflict {a, b, why} becomes one memory_conflicts row per pair; a pair is open while both items are; a rebuild from the
 // ledger gives the same rows (ADR-004, no schema_version bump).

@@ -1,4 +1,4 @@
-// R125 (CHANGELOG.md row R125): the words of carry_on.ts, i.e. which of a turn's text is the owner's ask and what is a go-ahead.
+// The words of carry_on.ts, i.e. which of a turn's text is the owner's ask and what is a go-ahead.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

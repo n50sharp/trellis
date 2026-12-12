@@ -1,4 +1,4 @@
-// R75-8: the desktop op runner and the snapshot/act driver, with the trust gate and approvals, over the stub layer.
+// The desktop op runner and the snapshot/act driver, with the trust gate and approvals, over the stub layer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FakeUia, FakeWindowState, fakeCalculator, fakeNotepad } from "./fake.ts";

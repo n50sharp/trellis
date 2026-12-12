@@ -1,4 +1,4 @@
-// App driver skills (spec 011 sprint 12, E16-S07, T141).
+// App driver skills (spec 011 sprint 12, E16-S07).
 // Keyed by app origin, loaded for a task's app, proposable as a T1 change.
 // Specification: specs/011-mission-changes-code/spec.md (Design decision 5, Scenario 5),
 // docs/spec/01-prd.md E16-S07, E16-S20.
@@ -7,7 +7,7 @@
 import { parseSkillText, SKILL_FILE, type Skill, type YamlValue } from "./loader.ts";
 import { loadAppOps, opFilePath, OPS_DIR, validateAppOp, serializeAppOp, type AppOp, type OpProblem } from "./ops.ts";
 
-// Learned ops (R75-1, docs/app-ops.md): the format and the save-time refusals live in ops.ts.
+// Learned ops (docs/app-ops.md): the format and the save-time refusals live in ops.ts.
 export * from "./ops.ts";
 
 export type AppKind = "web" | "desktop";

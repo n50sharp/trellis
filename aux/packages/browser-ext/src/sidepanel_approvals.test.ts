@@ -1,4 +1,4 @@
-// D76 + R109 (Kheira v1.0.3): the add-on's side panel chat answers approvals of its own chat (Approve / Deny, decided through
+// The add-on's side panel chat answers approvals of its own chat (Approve / Deny, decided through
 // the node's own approval route with the add-on's session token) and shows the same "Thinking…" line as Agent Chat on the pages.
 import assert from "node:assert/strict";
 import fs from "node:fs";

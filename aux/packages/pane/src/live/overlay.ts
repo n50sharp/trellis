@@ -16,7 +16,7 @@ export interface OverlayAction {
   t_ms?: number;
   actor: string; // "agent" | "human:<login>"
   kind: "click" | "type" | "key" | "scroll" | "navigate" | "select" | "page_tool" | "wait" | "screenshot";
-  /** "API": a learned op called straight from the agent (R75-4, rung 0 of the driver ladder). */
+  /** "API": a learned op called straight from the agent (rung 0 of the driver ladder). */
   tier: "page_tool" | "ax" | "raw" | "vision" | "API";
   point?: { x: number; y: number };
   box?: { x: number; y: number; w: number; h: number };

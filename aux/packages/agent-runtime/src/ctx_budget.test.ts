@@ -1,4 +1,4 @@
-// Card t_f786764d (v0.10.2 A1b; docs/harness-vs-hermes.md gap 2 + Addendum): B = 70% of the model's real window,
+// B = 70% of the model's real window,
 // a check before EVERY model call (mid-turn compaction), B recomputed on fallback, per-turn input cap scaling, and
 // the context meter numbers. A live 1M-token request through the core egress is checked at release, not here.
 
@@ -183,7 +183,7 @@ describe("A1b: context budget at 70% of the model's real window", () => {
         usage: { input_tokens: 22_000, output_tokens: 10 },
       });
     }
-    // D108i: 22k, 44k, then 66k: over 3 x 21,000 only on the 3rd call.
+    // 22k, 44k, then 66k: over 3 x 21,000 only on the 3rd call.
     const res = await h.run("t1");
     assert.equal(res.stop_reason, "token_cap");
     const guard = h.auxBus.notifications.find((n) => n.method === "event" && n.params.type === "guard_notice" && JSON.stringify(n.params).includes("input_tokens cap"));

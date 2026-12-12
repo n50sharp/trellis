@@ -1,4 +1,4 @@
-// Serial live.publish (specs/008-app-control-slice tasks T094; T088 review note): the core assigns seq before it
+// Serial live.publish (specs/008-app-control-slice): the core assigns seq before it
 // enqueues, so two concurrent calls for the same (pane_id, kind) can arrive out of order and the receiver drops
 // the older one. SerialPublisher runs calls ONE AT A TIME per (pane_id, kind), each awaiting the previous.
 
@@ -22,7 +22,7 @@ export class SerialPublisher {
   private readonly core: LiveCore;
   private readonly now: () => number;
   private readonly tails = new Map<string, Promise<unknown>>();
-  /** Sees every message right before it goes to the core: a minion's own page shows its panes without a core round trip (card t_c814f8a1). */
+  /** Sees every message right before it goes to the core: a minion's own page shows its panes without a core round trip. */
   tap: ((header: LivePublishHeader, body: Uint8Array) => void) | null = null;
 
   constructor(core: LiveCore, now: () => number = Date.now) {

@@ -1,4 +1,4 @@
-// R125: isWaitCall says which tool calls are only waiting (they do not count as steps of a turn).
+// isWaitCall says which tool calls are only waiting (they do not count as steps of a turn).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isWaitCall } from "./pane.ts";

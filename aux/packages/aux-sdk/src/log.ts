@@ -1,4 +1,4 @@
-// Structured aux logs (card T103 steps 1-2).
+// Structured aux logs.
 // Specification references:
 // - docs/spec/01-prd.md E18-S06: structured logs with no user content at INFO and above; the log lint test finds
 //   no message bodies at INFO+; the full error chain is logged for network errors.

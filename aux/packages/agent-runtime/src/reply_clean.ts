@@ -1,4 +1,4 @@
-// D44 (v0.11.1): a model's final reply must be plain words for the owner. Some models (DeepSeek and others) leak their own
+// A model's final reply must be plain words for the owner. Some models (DeepSeek and others) leak their own
 // tool-call markup or control tokens into the text, or say the same answer twice. cleanReply removes that and nothing else:
 // a clean answer comes back exactly as it went in (apart from trimming).
 

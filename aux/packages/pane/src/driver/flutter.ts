@@ -1,4 +1,4 @@
-// Flutter web (CanvasKit) semantics enabler (CHANGELOG D40, v0.11.0).
+// Flutter web (CanvasKit) semantics enabler.
 //
 // A Flutter web app (Google Earth, ...) paints every control on a canvas. Its accessibility tree stays empty until
 // the page's hidden <flt-semantics-placeholder> ("Enable accessibility") receives a click it accepts. Flutter

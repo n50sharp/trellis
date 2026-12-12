@@ -1,4 +1,4 @@
-// D73 (Kheira v1.0.2): a turn that runs inside an exploring session Kheira started (the explore mark at the start of its text)
+// A turn that runs inside an exploring session Kheira started (the explore mark at the start of its text)
 // runs by TIME, not by steps: no tool_calls cap, no skill_manage (findings go to Learned skills with app_learn save), and a hard
 // stop at the session's limit. Other turns keep the profile caps unchanged. Real runtime, fake core and upstream.
 import assert from "node:assert/strict";
@@ -80,7 +80,7 @@ describe("D73: a turn inside an exploring session runs by time, not by steps", (
   });
 
   test("without the mark the profile's tool_calls cap (2) still ends the turn", async () => {
-    // R125: this is an owner chat turn, so it may use 3x the cap (6 steps) before it stops.
+    // This is an owner chat turn, so it may use 3x the cap (6 steps) before it stops.
     const res = await readTurn("read it a few times", 8);
     assert.equal(res.stop_reason, "tool_cap");
     assert.equal(res.ran, 6);

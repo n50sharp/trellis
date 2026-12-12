@@ -1,4 +1,4 @@
-// D64 + D67 (Kheira v1.0.1) on the add-on side of the session: a dropped connection is retried with backoff using the
+// The add-on side of the session: a dropped connection is retried with backoff using the
 // session the add-on already holds (never a new pairing), attach_tab is answered, unpair tells the node to forget it.
 import assert from "node:assert/strict";
 import { test } from "node:test";

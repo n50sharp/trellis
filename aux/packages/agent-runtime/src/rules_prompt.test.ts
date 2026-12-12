@@ -1,4 +1,4 @@
-// R31: the default rules are in the system prompt of every agent kind (frozen prefix, right after the persona).
+// The default rules are in the system prompt of every agent kind (frozen prefix, right after the persona).
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -79,10 +79,10 @@ for (const [kind, persona, role] of [
     assert.ok(r < sys.indexOf(`Role: ${role}`), "rules come before the role line");
     assert.match(sys, /Start every reply with your name: \\"Ada: \\"/);
     assert.ok(!sys.includes("{{name}}"));
-    // R160: the standing rule to use learned skills is in the prompt of every agent kind
+    // The standing rule to use learned skills is in the prompt of every agent kind
     assert.match(sys, /5\. Use learned skills: before you work a page or app step/);
     assert.match(sys, /Always say in the chat which skill you used, or that none fit\./);
-    // R169: the built-in never-fabricate rule is in the prompt of every agent kind, once
+    // The built-in never-fabricate rule is in the prompt of every agent kind, once
     assert.match(sys, /Never fabricate \(built in, always on\)/);
     assert.equal(sys.split("Never fabricate").length - 1, 1);
   });

@@ -1,5 +1,5 @@
-// B2 (card t_e2ac88e6): skill usage counts and the curator (stale flag, exact-duplicate merge, front matter repair).
-// v1.1.0 C5: the life cycle active -> stale -> archived in the sidecar, and who made each skill (created_by).
+// Skill usage counts and the curator (stale flag, exact-duplicate merge, front matter repair).
+// The life cycle active -> stale -> archived in the sidecar, and who made each skill (created_by).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

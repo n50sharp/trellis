@@ -1,5 +1,5 @@
 // Process entry point for trellis-agent (`node main.ts`).
-// v1.1.0 C18: the review and the skills curator are jobs of the background agent (background/main.ts), not of this process,
+// The review and the skills curator are jobs of the background agent (background/main.ts), not of this process,
 // so nothing of that work slows a reply.
 // Spec: schema/v1/aux-api.json transport.agent_bus & bus.hello, specs/003-m1-agent-thinks/plan.md.
 // Reads only TRELLIS_AGENT, TRELLIS_CORE_SOCKET, TRELLIS_WORKSPACE, and optional TRELLIS_LAUNCH_ID;
@@ -49,7 +49,7 @@ async function run(): Promise<void> {
     ...(paneHost ? { paneHost } : {}),
   });
 
-  // v1.2.0 M7: one 'mem' line now and every 5 minutes (rss, heap, sessions in memory, evictions)
+  // One 'mem' line now and every 5 minutes (rss, heap, sessions in memory, evictions)
   runtime.startMemLog();
 
   const shutdown = async () => {

@@ -1,4 +1,4 @@
-// Checkpoints in the tool path (card T045 step 4; story E04-S05 wiring; spec 005 scenario 5; plan 005 decision 8;
+// Checkpoints in the tool path (story E04-S05 wiring; spec 005 scenario 5; plan 005 decision 8;
 // aux/packages/checkpoints/README.md "Hook for the tool path"). The file mutating tools are decorated so that
 // `beforeWrite({turn_id, paths})` runs after path resolution and before the write. The model never sees a
 // checkpoint tool, id or message: a failed snapshot blocks the write with a plain write error.

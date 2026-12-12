@@ -38,12 +38,12 @@ function flag(v: unknown): string | true | undefined {
 }
 
 /**
- * R174: the longest a finding waits for its evidence (ms). A page read of a busy map took 30 to 60 s, so two findings with page text ran into
+ * The longest a finding waits for its evidence (ms). A page read of a busy map took 30 to 60 s, so two findings with page text ran into
  * the tool's limit and the agent sent them again. Past this the finding is recorded without that evidence: a finding never holds the step.
  */
 export const EVIDENCE_CAP_MS = 4_000;
 
-/** R174: what the agent is told when evidence was left out, so it does not send the finding again. */
+/** What the agent is told when evidence was left out, so it does not send the finding again. */
 const NO_RESEND = "The finding is recorded: do not send it again.";
 
 /** `value` or undefined when the cap comes first; a late answer (or its error) is dropped. */
@@ -91,7 +91,7 @@ export function missionTools(host?: (ctx: ToolContext) => PaneToolHost | undefin
         if (!ctx.core.blobPut) throw new ToolError("E_UNAVAILABLE", "evidence needs blob storage on this node");
         const blobPut = ctx.core.blobPut;
         const paneId = m.pane_id;
-        // R174: all evidence together, within one short cap; what is not there in time is left out (a busy page never holds the finding)
+        // All evidence together, within one short cap; what is not there in time is left out (a busy page never holds the finding)
         const capture = async (kind: (typeof EVIDENCE_KINDS)[number]): Promise<string | undefined> => {
           if (kind === "page_text") {
             const snap = await h.snapshot(paneId, ctx.agentId);

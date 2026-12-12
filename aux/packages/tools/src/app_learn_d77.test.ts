@@ -1,4 +1,4 @@
-// D77: an agent start that gets Kheira's already running exploring session back is told not to start another one.
+// An agent start that gets Kheira's already running exploring session back is told not to start another one.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { appLearnTools, type AppLearnHost, type AppLearnSessionView } from "./app_learn.ts";

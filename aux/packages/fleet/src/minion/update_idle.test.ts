@@ -1,4 +1,4 @@
-// D11 (v1.1.1): an update waits until the machine is idle (no chat turn, no mission step, no background job), at most
+// An update waits until the machine is idle (no chat turn, no mission step, no background job), at most
 // 30 minutes, then says plainly what still runs; an offer with now skips the wait.
 import { test } from "node:test";
 import assert from "node:assert/strict";

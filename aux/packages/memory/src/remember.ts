@@ -6,7 +6,7 @@
 //   source_event_ids[]}
 // - docs/spec/01-prd.md E03-S03 (a superseding fact closes the old one, never deletes; every item links to a
 //   ledger event), E03-S01 (no committed item lost after kill -9)
-// - research/v1.1-memory-skills/05-v1.1.1-design.md D1 (M8 facts with time): optional subject + kind; a new open value of
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D1 (facts with time): optional subject + kind; a new open value of
 //   the same (agent, subject, kind) closes the open one (history kept, one memory_write op close as for supersedes).
 // Reuse: mnemosyne core/triples.py TripleStore.add (end the current triple of the same subject + predicate, then add the
 //   new one with valid_from) -> remember's fact path; shape only, the value stays a memory item (no second store).
@@ -36,7 +36,7 @@ export interface RememberInput {
   source_event_ids: string[];
   valid_from?: string;
   valid_to?: string;
-  /** D1: what the fact is about (owner), with kind (timezone). Both or neither; short lowercase words. */
+  /** What the fact is about (owner), with kind (timezone). Both or neither; short lowercase words. */
   subject?: string;
   kind?: string;
 }
@@ -50,9 +50,9 @@ export interface RememberResult {
 }
 
 export type ScanResult = { ok: true } | { ok: false; reason: string };
-/** Injection and exfiltration scan (T033 plugs the T032 scanner). */
+/** Injection and exfiltration scan (the node plugs in the scanner). */
 export type ScanFn = (text: string) => ScanResult | Promise<ScanResult>;
-/** Ledger append (T033 passes CoreClient.ledgerAppend). */
+/** Ledger append (the node passes CoreClient.ledgerAppend). */
 export type AppendFn = (events: LedgerAppendEventInput[]) => Promise<LedgerAppendReceipt[]>;
 
 export interface RememberDeps {

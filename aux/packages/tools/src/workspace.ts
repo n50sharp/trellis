@@ -1,4 +1,4 @@
-// Workspace containment for file tools (story E05 boundary, E04-S02 "inside its workspace"; card T025 item 2).
+// Workspace containment for file tools (story E05 boundary, E04-S02 "inside its workspace").
 // The friendly first line: a path outside the workspace is refused before any file is touched. The OS sandbox
 // (agent OS user, ACLs) still backs this up.
 //

@@ -1,4 +1,4 @@
-// v1.1.2 M10 strategy lessons (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 1 and 6): the queue side.
+// Strategy lessons (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 1 and 6): the queue side.
 // Every finished task queues one `lesson` job (a turn_outcome with steps >= 2, or a mission task end), for ok AND failed
 // results; a trivial, background, stopped or asked turn and the late owner_signal update queue nothing. bg_jobs only (no new
 // table); rebuild from the ledger gives the same rows (ADR-004).

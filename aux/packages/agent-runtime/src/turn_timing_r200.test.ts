@@ -1,4 +1,4 @@
-// R200 F1: AgentRuntime turn.run result and turn_end event timing tests.
+// AgentRuntime turn.run result and turn_end event timing tests.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -118,7 +118,7 @@ test("R200 F1: turn.run returns timing and turn_end bus event includes data.timi
   assertValidTiming(eventData?.timing, "turn_end event data");
 });
 
-// R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, card F2): the learned-skills note of the owner's pane has a 300 ms limit; a pane
+// The learned-skills note of the owner's pane has a 300 ms limit; a pane
 // list that hangs leaves the note out and the turn goes on.
 test("R200 F2: a slow pane list does not hold the turn: ownerAppSkillsNote gives up after 300 ms", async (t) => {
   delete process.env.TRELLIS_SHARED_SKILLS_DIR;

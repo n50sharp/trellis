@@ -1,4 +1,4 @@
-// R87 (v0.11.2): turn.run takes an optional wall_s. A mission task sizes it to its steps (about 10 min per step), so a
+// turn.run takes an optional wall_s. A mission task sizes it to its steps (about 10 min per step), so a
 // 5-step task is no longer stopped at the agent's flat 600 s. Without wall_s the profile's caps.wall_s still applies,
 // and a delegated child follows the parent turn's effective wall, not the profile's.
 // Real runtime and fake core/upstream; Date.now is moved forward (a fake clock) so no test waits ten minutes.

@@ -1,4 +1,4 @@
-// R87 (v0.11.2, Testrun 7): with no image-reading model the first vision answer in a turn is clear and final, later
+// With no image-reading model the first vision answer in a turn is clear and final, later
 // ones in the same turn are short and make no backend call (no screenshot, no analyze). A machine WITH a model is unchanged.
 import { test } from "node:test";
 import assert from "node:assert/strict";

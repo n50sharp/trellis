@@ -1,4 +1,4 @@
-// R76 (v0.11.2) JEV fast decisions (card jevcore; docs/fast-decisions.md). Owner's words (CHANGELOG R76): "once there
+// JEV fast decisions (docs/fast-decisions.md). Owner's words (CHANGELOG): "once there
 // is already a skill in doing some tasks, JEV model can help to select and execute it without much delay".
 //
 // JEV (TypeSafe "jev-latest", an outside cloud service) answers typed questions only: a choice among options with
@@ -27,7 +27,7 @@ export type FastProvider = "typesafe" | "openrouter" | "zen";
 
 export interface FastSettings {
   mode: FastMode;
-  /** "reduced": a later card may let JEV read reduced page text; "off" (default) means names and owner's words only. */
+  /** "reduced": a later change may let JEV read reduced page text; "off" (default) means names and owner's words only. */
   readings: "off" | "reduced";
   provider: FastProvider;
   daily_cap_usd: number;
@@ -59,7 +59,7 @@ export const FAST_FLOORS: Readonly<Record<string, number>> = Object.freeze({
 const SERVED_JEV = /^jev-(\d+)\.(\d+)(?:\.\d+)?(?:-free)?$/;
 
 /**
- * v1.1.0 J1: the floor for a SERVED model id. api.typesafe.ai reports "jev-1.14.0" (patch part), Zen "jev-1.13-free",
+ * The floor for a SERVED model id. api.typesafe.ai reports "jev-1.14.0" (patch part), Zen "jev-1.13-free",
  * the catalog "typesafe/..." or "~typesafe/...": drop the provider prefix, then look up "jev-<major>.<minor>".
  * Ported from Hermes plugins/hermes-jev/jevkit/policy.py version_of()/drifted(): versions compare on the parts both
  * name, so jev-1.13-free matches jev-1.13.0. A major.minor that is not listed answers undefined (caller falls back).

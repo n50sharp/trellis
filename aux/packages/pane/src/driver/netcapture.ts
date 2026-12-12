@@ -1,4 +1,4 @@
-// Network capture for the Learn API session (R75-2, docs/research/api-anything-proposal.md sections 3.2 and 3.3).
+// Network capture for the Learn API session (docs/research/api-anything-proposal.md sections 3.2 and 3.3).
 // While (and only while) a learn session is on, this listens on the pane's EXISTING CDP session (the A10 pipe: no second
 // browser, no cookie import) for Network.requestWillBeSent / responseReceived / loadingFinished and keeps the page's own
 // data calls: same-site XHR / fetch / GraphQL with a JSON answer. Assets, analytics, cross-site calls and non-JSON answers
@@ -23,7 +23,7 @@ export interface NetSession {
 }
 
 /**
- * R115 (fix of the R114 review): every request Kheira's own app reading (seed_probe.ts seedFetchExpression) makes in the page carries this
+ * Every request Kheira's own app reading (seed_probe.ts seedFetchExpression) makes in the page carries this
  * header, so the capture can tell it from the app's own traffic and never keeps it as a data call or an op candidate.
  */
 export const SEED_PROBE_HEADER = "x-kheira-seed-read";
@@ -43,7 +43,7 @@ export interface CapturedCall {
   path: string;
   resource: "xhr" | "fetch";
   graphql?: { operation?: string; query_kind?: "query" | "mutation" | "subscription" | "unknown" };
-  /** A call that changes something (not GET / HEAD, and not a GraphQL query). Seen, never saved as an op in R75. */
+  /** A call that changes something (not GET / HEAD, and not a GraphQL query). Seen, never saved as an op. */
   write: boolean;
   status: number;
   mime: string;
@@ -71,7 +71,7 @@ export interface NetCaptureOptions {
   maxBodyBytes?: number;
   /** Called for every kept call (already masked). Never throws into the capture. */
   onCall?: (c: CapturedCall) => void;
-  /** R117: optional per-host approval for public outside GET/HEAD JSON feeds during exploring. */
+  /** Optional per-host approval for public outside GET/HEAD JSON feeds during exploring. */
   approveHost?: (info: { host: string; origin: string; url: string; method: string }) => Promise<boolean> | boolean;
 }
 
@@ -280,7 +280,7 @@ function shrinkJsonValue(v: unknown, maxItems: number, maxStr: number, maxDepth:
   return v;
 }
 
-/** R117: trims a large JSON answer to valid JSON keeping a sample and the full field list, falling back to raw byte cut only if needed. */
+/** Trims a large JSON answer to valid JSON keeping a sample and the full field list, falling back to raw byte cut only if needed. */
 export function trimJsonBody(maskedText: string, maxBytes: number): { text: string; cut: boolean } {
   if (Buffer.byteLength(maskedText, "utf8") <= maxBytes) return { text: maskedText, cut: false };
   const stripped = stripXssi(maskedText).trimStart();
@@ -446,7 +446,7 @@ export class NetCapture {
     const method = str(req["method"]) || "GET";
     if (!id || !url) return;
     if (p["redirectResponse"]) this.pending.delete(id); // the first leg of a redirect is not the call
-    // R115: Kheira's own seed read is not the app's traffic: not kept, not counted
+    // Kheira's own seed read is not the app's traffic: not kept, not counted
     if (Object.keys(obj(req["headers"])).some((h) => h.toLowerCase() === SEED_PROBE_HEADER)) return;
     this.seen++;
     const type = str(p["type"]);

@@ -1,5 +1,5 @@
-// @trellis/fleet: overlord A9 work queue and dispatch, minion A8 task intake (E31).
-// Wave-0 skeleton (specs/009-missions/tasks.md O9d); filled by T099 (queue/), T100 (minion/) and T101 (dispatch/).
+// @trellis/fleet: overlord A9 work queue and dispatch, minion A8 task intake.
+// Wave-0 skeleton (specs/009-missions/tasks.md); filled by queue/, minion/ and dispatch/.
 // Wire contract: docs/spec/05-design.md section 4 (task.* kinds) and 3.5 (fleet.db tasks); aux API fleet.tasks.*.
 
 export * as queue from "./queue/index.ts";
@@ -19,7 +19,7 @@ export const TASK_KINDS = [
 
 export type TaskKind = (typeof TASK_KINDS)[number];
 
-// spec 011 stubs (T140, T145, T146)
+// spec 011 stubs
 export * as fleetmem from "./fleetmem/index.ts";
 export * as changes from "./changes/index.ts";
 export * from "./minion/change.ts";

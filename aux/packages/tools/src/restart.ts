@@ -1,4 +1,4 @@
-// R34 (v0.10.5): agent tool `trellis_restart {target: aux|all, node?}`.
+// Agent tool `trellis_restart {target: aux|all, node?}`.
 // Asks the owner's OK like a terminal command (it stops running work), then invokes core node.restart.
 
 import { obj, opt, oneOf, str } from "@earendil-works/pi-schema";

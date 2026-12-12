@@ -1,4 +1,4 @@
-// Memory and history tools over the agent bus (card T034 step 5; schema/v1/aux-api.json bus memory.recall,
+// Memory and history tools over the agent bus (schema/v1/aux-api.json bus memory.recall,
 // memory.remember, history.search, history.grep, history.expand; stories E02-S01, E08-S04). Toolsets `memory`
 // and `history`. Results reach the model fenced as untrusted (untrusted.ts, applied by the loop at ingest).
 import { obj, opt, str, num, arr, oneOf } from "@earendil-works/pi-schema";
@@ -26,15 +26,15 @@ export interface RecallHitWire {
   valid_from?: string;
   valid_to?: string;
   source_event_ids?: string[];
-  /** C6 (design 1 M3): item, capsule (a past episode) or event. */
+  /** Item, capsule (a past episode) or event. */
   source?: string;
-  /** C6: item importance 0..1. */
+  /** Item importance 0..1. */
   importance?: number;
-  /** C6: item confidence 0..1, only when the item has one. */
+  /** Item confidence 0..1, only when the item has one. */
   confidence?: number;
 }
 
-/** C6: "sure" shown with a hit: confidence, or importance when confidence is not set. */
+/** "sure" shown with a hit: confidence, or importance when confidence is not set. */
 export function sureOf(h: { confidence?: number; importance?: number }): number | undefined {
   const v = typeof h.confidence === "number" ? h.confidence : h.importance;
   return typeof v === "number" && Number.isFinite(v) ? Number(v.toFixed(2)) : undefined;

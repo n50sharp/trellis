@@ -2,14 +2,14 @@
 
 import { type AttachedTabInfo, ExtError, normalizeNodeOrigin } from "./protocol.ts";
 
-/** D76: the approval of a chat message (the node's assist/approvals.ts ChatApproval, the fields the panel reads). */
+/** The approval of a chat message (the node's assist/approvals.ts ChatApproval, the fields the panel reads). */
 export interface ChatApprovalInfo {
   request_id: string;
   state: string;
   summary?: string;
   label?: string;
   late?: boolean;
-  /** R113k: closed by Stop (state "cancelled"). */
+  /** Closed by Stop (state "cancelled"). */
   stopped?: boolean;
   decided_by?: string;
   decided_at?: string;
@@ -21,21 +21,21 @@ export interface AssistChatMessage {
   role: "owner" | "agent";
   text: string;
   at: string;
-  /** D76: set on an approval the agent waits on; the chat draws Approve and Deny inside it. */
+  /** Set on an approval the agent waits on; the chat draws Approve and Deny inside it. */
   approval?: ChatApprovalInfo;
-  /** R123: a /btw question or its answer: drawn as a side note. */
+  /** A /btw question or its answer: drawn as a side note. */
   side?: boolean;
-  /** R124: what the agent did to give this answer, step by step; the panel folds it into one "N steps" line. */
+  /** What the agent did to give this answer, step by step; the panel folds it into one "N steps" line. */
   steps?: ChatStepLine[];
-  /** R165: a line of the selected mission's own chat (a step starts, an action and its outcome, a result). */
+  /** A line of the selected mission's own chat (a step starts, an action and its outcome, a result). */
   mission_line?: boolean;
-  /** R181: the owner's question waits on the node for the answer before it (drawn "waiting"). */
+  /** The owner's question waits on the node for the answer before it (drawn "waiting"). */
   queued?: boolean;
-  /** R181: the owner's question never reached the agent (why, in plain words: "too many waiting"). */
+  /** The owner's question never reached the agent (why, in plain words: "too many waiting"). */
   notSent?: string;
 }
 
-/** R124: one plain line of what the agent is doing (the node's assist/steps.ts ChatStep). */
+/** One plain line of what the agent is doing (the node's assist/steps.ts ChatStep). */
 export interface ChatStepLine {
   kind?: string;
   text: string;
@@ -53,7 +53,7 @@ export interface AssistReply {
   say: string;
   patch: Record<string, unknown> | null;
   mission?: AssistMission | null;
-  /** R124: the steps the agent took for this answer. */
+  /** The steps the agent took for this answer. */
   steps?: ChatStepLine[];
 }
 
@@ -138,7 +138,7 @@ export async function startNewAssistChat(
 }
 
 /**
- * R163: New chat for the side panel. Whatever the node answers, the panel gets a fresh session id (kept in the add-on's storage, sent
+ * New chat for the side panel. Whatever the node answers, the panel gets a fresh session id (kept in the add-on's storage, sent
  * with every message and every history read), so the old chat's messages cannot come back. When the node could not save its side of
  * New chat (on Windows the sessions file hit EPERM and the node answered 500) the id is made here and `saved` is false; the raw
  * error is not passed on. `supported: false` means the node has no New chat at all (the panel hides the button).
@@ -228,7 +228,7 @@ export async function pollAssistMission(
     { nodeOrigin: opts.nodeOrigin, sessionToken: opts.sessionToken },
     fetchImpl,
   );
-  // D76/R109: the same read tells the chat which approvals wait and whether the agent works
+  // The same read tells the chat which approvals wait and whether the agent works
   const view = { messages: v.messages, working: v.working, ...(v.live ? { live: true } : {}), ...(v.session_id ? { session_id: v.session_id } : {}), ...(v.steps ? { steps: v.steps } : {}) };
   const changed = (v.mission?.id ?? "") !== (opts.currentMission?.id ?? "");
   if (!changed) return { mission: v.mission, changed: false, view };
@@ -248,7 +248,7 @@ export async function pollAssistMission(
   return { mission: v.mission, changed: true, messages: v.messages, view };
 }
 
-// ---- R123 (Kheira v1.0.7): chat commands /new, /stop, /steer and /btw ----
+// ---- Chat commands /new, /stop, /steer and /btw ----
 
 export type ChatCommandName = "new" | "stop" | "steer" | "btw" | "verbose";
 
@@ -270,7 +270,7 @@ export function parseChatCommand(text: string): { name: ChatCommandName; arg: st
   return { name: name as ChatCommandName, arg: (m[2] ?? "").trim() };
 }
 
-// ---- R124 (Kheira v1.0.7): verbose. One short line per step the agent takes; on by default; remembered per mission ----
+// ---- Verbose. One short line per step the agent takes; on by default; remembered per mission ----
 
 function verboseStorageKey(missionId?: string | null): string {
   return `trellis.assist.verbose:browser:${missionId || "_"}`;
@@ -374,7 +374,7 @@ export async function sendAssistMessage(
   return data;
 }
 
-// ---- D76 + R109 (Kheira v1.0.3): approvals and the Thinking line in the side panel chat ----
+// ---- Approvals and the Thinking line in the side panel chat ----
 
 /** The same two-digit clock the Kheira pages use ("Approved by you at 10:05"). */
 function clockOf(at: string | undefined): string {
@@ -388,7 +388,7 @@ function whoWords(by: string | undefined): string {
   return !v || v === "owner" || v === "me" ? "you" : v.replace(/^human:/, "");
 }
 
-/** R113k: an approval waits at most 15 minutes. Open = still waiting and its end time (expires_at) has not passed. */
+/** An approval waits at most 15 minutes. Open = still waiting and its end time (expires_at) has not passed. */
 export function approvalIsOpen(a: ChatApprovalInfo | undefined, nowMs: number): boolean {
   if (!a || a.state !== "pending") return false;
   if (a.expires_at) {
@@ -398,7 +398,7 @@ export function approvalIsOpen(a: ChatApprovalInfo | undefined, nowMs: number): 
   return true;
 }
 
-/** R113k: "14 minutes", "1 minute", "less than a minute": what is left, in plain words. */
+/** "14 minutes", "1 minute", "less than a minute": what is left, in plain words. */
 function leftWords(ms: number): string {
   if (ms < 60_000) return "less than a minute";
   const min = Math.ceil(ms / 60_000);
@@ -420,21 +420,21 @@ export function approvalNote(a: ChatApprovalInfo, nowMs: number): string {
   return "";
 }
 
-/** R113k: how long an approval may be open before the side panel slows its poll, and the slowest it then polls. */
+/** How long an approval may be open before the side panel slows its poll, and the slowest it then polls. */
 export const CHAT_POLL_FAST_MS = 1500;
-/** R165: how often the panel asks while the selected mission's lines keep coming. */
+/** How often the panel asks while the selected mission's lines keep coming. */
 export const CHAT_POLL_LIVE_MS = 3000;
 export const CHAT_POLL_SLOW_AFTER_MS = 60_000;
 export const CHAT_POLL_SLOW_MS = 5000;
 
 /**
- * R113k: how often the side panel asks the node for the chat right now; 0 = not at all. Fast (1.5 s) while the agent works or an
+ * How often the side panel asks the node for the chat right now; 0 = not at all. Fast (1.5 s) while the agent works or an
  * approval is open, but at most every 5 s once an approval has been open for more than a minute. An approval that ended (answered,
  * ran out of time, stopped) keeps nothing polling.
  */
 export function chatPollDelayMs(messages: AssistChatMessage[], o: { waiting: boolean; remoteWorking: boolean; nowMs: number; live?: boolean }): number {
   const open = messages.filter((m) => approvalIsOpen(m.approval, o.nowMs));
-  // R165: the node says the selected mission is still talking: its new lines show within a few seconds
+  // The node says the selected mission is still talking: its new lines show within a few seconds
   if (!o.waiting && !o.remoteWorking && open.length === 0) return o.live ? CHAT_POLL_LIVE_MS : 0;
   const longOpen = open.some((m) => o.nowMs - Date.parse(m.at) > CHAT_POLL_SLOW_AFTER_MS);
   return longOpen ? CHAT_POLL_SLOW_MS : CHAT_POLL_FAST_MS;
@@ -446,17 +446,17 @@ export interface ChatItem {
   role: "owner" | "agent" | "thinking";
   text: string;
   note?: string;
-  /** R123: a /btw side note. */
+  /** A /btw side note. */
   side?: boolean;
-  /** R181: the small mark under an owner's question: "waiting" or "not sent: too many waiting". */
+  /** The small mark under an owner's question: "waiting" or "not sent: too many waiting". */
   tag?: string;
   /** Present only on a pending approval: the buttons to draw. */
   approval?: { request_id: string; busy: boolean; actions: Array<{ decision: "approve" | "deny"; label: string }> };
-  /** R124: the folded "N steps" line of a finished answer (its lines show when the owner opens it). */
+  /** The folded "N steps" line of a finished answer (its lines show when the owner opens it). */
   steps?: { count: number; label: string; lines: Array<{ text: string; kind: string; failed: boolean }>; open: boolean };
 }
 
-/** R124: the lines of a live or finished step list, text only. */
+/** The lines of a live or finished step list, text only. */
 function stepLines(steps: ChatStepLine[]): Array<{ text: string; kind: string; failed: boolean }> {
   return steps.map((st) => ({ text: String(st?.text ?? ""), kind: String(st?.kind ?? "action"), failed: st?.ok === false }));
 }
@@ -488,7 +488,7 @@ export function buildChatItems(
         };
       }
     }
-    // R124: a finished answer carries its steps folded into one "N steps" line (nothing extra when verbose is off)
+    // A finished answer carries its steps folded into one "N steps" line (nothing extra when verbose is off)
     if (opts.verbose !== false && m.role === "agent" && !m.approval && Array.isArray(m.steps) && m.steps.length > 0) {
       const n = m.steps.length;
       const open = opts.openFolds?.has(m.msg_id) ?? false;
@@ -498,7 +498,7 @@ export function buildChatItems(
   });
   if (opts.thinking) {
     items.push({ key: "thinking", role: "thinking", text: "Thinking…" });
-    // R124: the live lines sit right under the Thinking line
+    // The live lines sit right under the Thinking line
     if (opts.verbose !== false && opts.liveSteps && opts.liveSteps.length > 0) {
       items.push({ key: "steps-live", role: "thinking", text: "", steps: { count: opts.liveSteps.length, label: "", lines: stepLines(opts.liveSteps), open: true } });
     }
@@ -534,7 +534,7 @@ export function applyApprovalDecision(
 /**
  * Takes the approval messages of a poll into the chat (new ones added, known ones updated: an answer given on a Kheira page
  * shows here too). The first answer wins: a poll that still reads the old pending row never brings the buttons back.
- * R165: the lines of the selected mission's own chat (`mission_line`) are taken too, once each, unless New chat hid them (`cut`).
+ * The lines of the selected mission's own chat (`mission_line`) are taken too, once each, unless New chat hid them (`cut`).
  * Other lines of the poll are not taken: the add-on adds its own messages and the agent's reply itself.
  * Answers whether the chat changed and whether the node says the agent is working on something this panel does not wait on.
  */
@@ -569,13 +569,13 @@ export function mergeAssistPoll(
   return { messages: next, changed, working: data.working === true && !waiting };
 }
 
-/** By time; R181: a question still waiting for its turn stays below everything already answered or running. */
+/** By time; a question still waiting for its turn stays below everything already answered or running. */
 export function sortChat(messages: AssistChatMessage[]): AssistChatMessage[] {
   return messages.sort((x, y) => (x.queued ? 1 : 0) - (y.queued ? 1 : 0) || String(x.at ?? "").localeCompare(String(y.at ?? "")));
 }
 
 /**
- * R181 review fix (t_92c8d907 #1, #3): the owner's questions of this panel whose answer has not come yet, oldest first. The owner may
+ * The owner's questions of this panel whose answer has not come yet, oldest first. The owner may
  * send while an answer runs: the node queues the question (mission/src/assist/turn_queue.ts) and answers it after the ones before it.
  * Until then its line is drawn "waiting"; its answer goes right under it (before the next question); a full waiting list (409
  * E_CONFLICT) marks it "not sent". The same rules as the Kheira pages' panel (mission/static/assist-panel.mjs).
@@ -640,7 +640,7 @@ export function createOpenQuestions(): OpenQuestions {
 }
 
 /**
- * D101: one poll of the node taken into the side panel's chat. When the node names a chat session that differs from the one this
+ * One poll of the node taken into the side panel's chat. When the node names a chat session that differs from the one this
  * panel last saw (New chat pressed on the Kheira page or in another window), the panel starts empty too and then takes the
  * approvals that still wait. A node that names none (the overlord) never empties the chat.
  */
@@ -651,14 +651,14 @@ export function applyChatPoll(
 ): { messages: AssistChatMessage[]; changed: boolean; working: boolean; seen: string | null; steps: ChatStepLine[]; cut: string } {
   const sid = typeof view.session_id === "string" && view.session_id ? view.session_id : null;
   const cleared = sid !== null && state.seen !== null && state.seen !== sid && state.messages.length > 0;
-  // R165: a chat that starts over hides the mission lines it showed
+  // A chat that starts over hides the mission lines it showed
   const cut = cleared ? newestMissionLine(state.messages, state.cut ?? "") : state.cut ?? "";
   const r = mergeAssistPoll(cleared ? [] : state.messages, view, waiting, cut);
-  // R124: the live step lines of the poll (the node sends them only while the agent works)
+  // The live step lines of the poll (the node sends them only while the agent works)
   return { messages: r.messages, changed: r.changed || cleared, working: r.working, seen: sid ?? state.seen, steps: Array.isArray(view.steps) ? view.steps : [], cut };
 }
 
-/** R165: the time of the newest mission line in a chat (or `from`): New chat hides every mission line up to it. */
+/** The time of the newest mission line in a chat (or `from`): New chat hides every mission line up to it. */
 export function newestMissionLine(messages: readonly AssistChatMessage[], from = ""): string {
   let cut = from;
   for (const m of messages) if (m.mission_line && String(m.at ?? "") > cut) cut = String(m.at);
@@ -666,7 +666,7 @@ export function newestMissionLine(messages: readonly AssistChatMessage[], from =
 }
 
 /**
- * D76: Approve / Deny of an approval message, decided through the node's own approval route with the add-on's session token.
+ * Approve / Deny of an approval message, decided through the node's own approval route with the add-on's session token.
  * The first answer wins: when a Kheira page answered first the node refuses (409) and says so.
  */
 export async function decideChatApproval(
@@ -734,7 +734,7 @@ export function formatLearnTimer(startedAtIso: string, endsAtIso?: string, capMs
   return `${fmtMmSs(Math.min(elapsed, cap))} / ${fmtMmSs(cap)}`;
 }
 
-/** D89: the reason the owner reads when the node did not do what Watch/Learn asked: plain words, never a code or a status number. */
+/** The reason the owner reads when the node did not do what Watch/Learn asked: plain words, never a code or a status number. */
 export function plainLearnFailure(status: number, code: string, message: string): string {
   const m = message.trim();
   if (status === 401 || code === "E_UNAUTHENTICATED") return "The add-on is not signed in to this node any more. Open the add-on's connection and pair it again, then try Watch/Learn.";
@@ -772,7 +772,7 @@ const STATUS_WAIT_MS = 5000;
 const STATUS_WAIT_STEP_MS = 150;
 
 /**
- * The node's Watch/Learn status for a tab. D89: the panel looks once, 150 ms after the click, and keeps polling only when that look
+ * The node's Watch/Learn status for a tab. The panel looks once, 150 ms after the click, and keeps polling only when that look
  * showed an approval or a session. On a slow node (a tailnet) the start request has not arrived yet at 150 ms, the look is empty,
  * the panel never looks again and the approval card never shows. So while a Watch/Learn start is waiting for this tab, an empty
  * look waits (up to 5 s) for the approval card to appear before it answers.
@@ -826,7 +826,7 @@ export async function stopLearnRec(
   );
 }
 
-// R110b: Watch/Learn stops after 15 minutes (the node sends cap_ms; this is the fallback)
+// Watch/Learn stops after 15 minutes (the node sends cap_ms; this is the fallback)
 export const WATCH_LEARN_CAP_MS = 15 * 60 * 1000;
 
 function errMessage(reason: unknown): string {

@@ -5,27 +5,27 @@
 //   memory_write), 3.4 (node.db tables, projection_cursor)
 // - schema/v1/aux-api.json transport.aux_state (deleting node.db and restarting rebuilds the same content)
 // - docs/spec/01-prd.md E03-S03 (items carry scope, sensitivity, validity, source event ids)
-// - docs/78-v110-design.md section 1 M2 (C4): turn_outcome events -> the derived `outcomes` table (applyOutcome)
-// - docs/78-v110-design.md 6.2 (C17): the background job queue `bg_jobs` (applyBg): bg_job, turn_outcome with review,
+// - docs/78-v110-design.md section 1 M2: turn_outcome events -> the derived `outcomes` table (applyOutcome)
+// - docs/78-v110-design.md 6.2: the background job queue `bg_jobs` (applyBg): bg_job, turn_outcome with review,
 //   cron_run of the system handover / background jobs, bg_job_run (Hermes agent/review_idle_queue.py: one slot per
 //   session, newest wins, the original enqueue time kept)
-// - docs/78-v110-design.md 5.1-5.4 (C12, M13): skill_run / skill_health_review / skill_hold_lifted / skill_write ->
+// - docs/78-v110-design.md 5.1-5.4: skill_run / skill_health_review / skill_hold_lifted / skill_write ->
 //   skill_runs, skill_failures, skill_health (skill_runs.ts applySkillEvent)
-// - docs/78-v110-design.md 5.3, 6.2 and 6.9 'C15' (v1.1.0 C15b): a skill_run that leaves a skill worked-then-failed
+// - docs/78-v110-design.md 5.3, 6.2 and 6.9: a skill_run that leaves a skill worked-then-failed
 //   (skill_health state broken_after_working) queues one `skill_health` job for that skill (queueSkillHealth; dedupe_key
-//   per skill, Hermes review_idle_queue.py "one slot per key, newest wins"); the background agent reviews it (CHANGELOG R186).
-// - research/v1.1-memory-skills/05-v1.1.1-design.md D2 (v1.1.1 M7 save check, decisions 1-2): a memory_write op add not
+//   per skill, Hermes review_idle_queue.py "one slot per key, newest wins"); the background agent reviews it (CHANGELOG).
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D2 (save check, decisions 1-2): a memory_write op add not
 //   written by the background agent queues one `save_check` job for that item (queueSaveCheck, job_id per item: once ever);
 //   the ledger event memory_conflict {a, b, why} -> the derived table memory_conflicts (applyConflict); both items stay open.
-// - research/v1.1-memory-skills/05-v1.1.1-design.md D3 (v1.1.1 M9 sleep pass, decision 4): the daily run queues one `sleep`
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D3 (sleep pass, decision 4): the daily run queues one `sleep`
 //   job per agent that spoke in the 24 h before it (DAILY_KINDS / DAILY_AGENT_KINDS, the handover's activeAgents); sleep is
 //   handed out after every other kind (BG_KIND_LAST). No new table: bg_jobs only.
-// - research/v1.1-memory-skills/06-v1.1.2-design.md decisions 1 and 6 (v1.1.2 M10 strategy lessons): every finished task
+// - research/v1.1-memory-skills/06-v1.1.2-design.md decisions 1 and 6 (strategy lessons): every finished task
 //   (a turn_outcome with steps >= 2, or a mission task end), ok AND failed, queues one `lesson` job (queueLesson, job_id per
 //   turn: once ever; lessonAgent is the one rule, the job re-checks its turn with it). No new table: bg_jobs only.
-// - research/v1.1-memory-skills/06-v1.1.2-design.md decision 2 (v1.1.2 M10 lesson ranking): `lesson_use` derived table
+// - research/v1.1-memory-skills/06-v1.1.2-design.md decision 2 (lesson ranking): `lesson_use` derived table
 //   filled in applyOutcome from turn_outcome.recall_ids x (result, owner_signal) for lesson items.
-// - research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3 and 6 (v1.1.2 M11 workflow skills): each tool_call of an
+// - research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3 and 6 (workflow skills): each tool_call of an
 //   agent turn adds its normalised step to `workflow_steps` (workflowStep: the tool name + its key args, never raw values);
 //   the turn's first turn_outcome folds an ok run (result done) with >= 3 steps into `workflow_seen` by step fingerprint
 //   (foldWorkflow); the daily run queues one machine-wide `workflow` job per run, handed out after sleep (BG_KIND_LAST), and
@@ -34,7 +34,7 @@
 //   its name plus its sorted args) -> workflowStep keeps the sorted arg names and only the key values; Kheira aux-sdk
 //   fingerprint.ts hash12 / normaliseErrorText (masked, ids / numbers / quotes -> #) for the values and the fingerprint.
 
-// - research/v1.1-memory-skills/06-v1.1.2-design.md decision 5 (v1.1.2 M12 fleet sharing): the daily machine-wide `share`
+// - research/v1.1-memory-skills/06-v1.1.2-design.md decision 5 (fleet sharing): the daily machine-wide `share`
 //   job (DAILY_KINDS, handed out last: BG_KIND_LAST) gets shareInput (the lessons not yet shared at their revision, and the
 //   private terms of the node-scope facts). `fleet_share` (one row per lesson: shared at a revision / kept on this machine
 //   by the check / kept here by the owner) is filled from memory_proposed, memory_share_checked and a memory_write with
@@ -50,7 +50,7 @@ import { FLEET_BY, privateTerms, SHARE_CHECKED_KIND, SHARE_JOB, type PrivateFact
 export type ChunkSource = "event" | "capsule" | "item" | "skill";
 export type Origin = "human" | "automation";
 
-/** Ledger read function: events with seq >= fromSeq, at most limit (T033 wraps CoreClient.ledgerRead). */
+/** Ledger read function: events with seq >= fromSeq, at most limit (the node wraps CoreClient.ledgerRead). */
 export type ReadFn = (fromSeq: number, limit: number) => Promise<LedgerEvent[] | { events: LedgerEvent[] }>;
 
 /** Decides a session's origin from one of its events; undefined = no opinion. */
@@ -241,7 +241,7 @@ interface ItemRow {
 const SCOPES = new Set(["node", "project", "fleet"]);
 const SENS = new Set(["public", "internal", "secret"]);
 
-/** D1 subject / kind of a fact: short lowercase words (owner, timezone); anything else is not a fact key. */
+/** Subject / kind of a fact: short lowercase words (owner, timezone); anything else is not a fact key. */
 export const FACT_KEY_RE = /^[a-z0-9][a-z0-9 _.:-]{0,63}$/;
 
 /** The fact key of a value as remember writes it (trimmed, lowercase, single spaces); null when it is not a valid key. */
@@ -252,7 +252,7 @@ export function factKey(v: unknown): string | null {
 }
 
 /**
- * D1: memory_facts row of an item remembered with subject + kind (the memory_write payload carries both). An update
+ * memory_facts row of an item remembered with subject + kind (the memory_write payload carries both). An update
  * without them keeps the item's fact and moves its validity with the item.
  */
 function applyFact(
@@ -280,7 +280,7 @@ function applyMemoryWrite(db: NodeDb, ev: LedgerEvent, agent: string | null): vo
   const op = str(p.op);
   if (itemId === null || op === null) return;
   const old = db.stmt("SELECT * FROM memory_items WHERE item_id = ?").get(itemId) as ItemRow | undefined;
-  // v1.1.2 M12: a fleet lesson a minion adopts (by fleet, fleet_version): one fleet version is adopted once
+  // A fleet lesson a minion adopts (by fleet, fleet_version): one fleet version is adopted once
   const fleetVersion = str(p.by) === FLEET_BY ? num(p.fleet_version) : null;
   if (fleetVersion !== null && old !== undefined && ((old as { fleet_version?: number | null }).fleet_version ?? -1) >= fleetVersion) return;
   const eventIds = old === undefined ? [] : (JSON.parse(old.event_ids) as string[]);
@@ -364,11 +364,11 @@ function count(v: unknown): number {
   return n === null || n < 0 ? 0 : Math.round(n);
 }
 
-/** SQL condition identifying a lesson item in memory_items (M10 subject 'lesson', or D3/M10 'Lesson:' mark). */
+/** SQL condition identifying a lesson item in memory_items (subject 'lesson', or the 'Lesson:' mark). */
 export const LESSON_ITEM_SQL =
   "(EXISTS (SELECT 1 FROM memory_facts f WHERE f.item_id = m.item_id AND f.subject = 'lesson') OR lower(ltrim(m.text)) LIKE 'lesson:%')";
 
-/** M10 decision 2: helped when turn is ok (done) and not corrected; hurt when failed/capped or corrected. */
+/** Lesson decision 2: helped when turn is ok (done) and not corrected; hurt when failed/capped or corrected. */
 function lessonOutcomeDelta(result: string, signal: string): { helped: number; hurt: number } {
   if (signal === "correction") return { helped: 0, hurt: 1 };
   if (result === "done") return { helped: 1, hurt: 0 };
@@ -391,7 +391,7 @@ function recalledLessonIds(db: NodeDb, recallIds: readonly string[]): string[] {
   return out;
 }
 
-/** M10: increment lesson_use counters for a turn_outcome's recalled lesson items. */
+/** Increment lesson_use counters for a turn_outcome's recalled lesson items. */
 function recordLessonUse(db: NodeDb, recallIds: readonly string[], result: string, signal: string, ts: string): void {
   const ids = recalledLessonIds(db, recallIds);
   if (ids.length === 0) return;
@@ -407,7 +407,7 @@ function recordLessonUse(db: NodeDb, recallIds: readonly string[], result: strin
   for (const id of ids) upsert.run(id, helped, hurt, ts);
 }
 
-/** M10: adjust helped/hurt on an existing turn when a late owner_signal update arrives. */
+/** Adjust helped/hurt on an existing turn when a late owner_signal update arrives. */
 function adjustLessonUse(db: NodeDb, recallIds: readonly string[], dHelped: number, dHurt: number): void {
   if (dHelped === 0 && dHurt === 0) return;
   const ids = recalledLessonIds(db, recallIds);
@@ -430,7 +430,7 @@ export interface ListedLesson {
   source_event_ids: string[];
 }
 
-/** M10: open lessons within the last `days` days (default 7), ordered by helped - hurt DESC, newest first. */
+/** Open lessons within the last `days` days (default 7), ordered by helped - hurt DESC, newest first. */
 export function listLessons(
   db: NodeDb,
   o: { agent_id?: string; days?: number; now?: number; limit?: number } = {},
@@ -485,9 +485,9 @@ export function listLessons(
 }
 
 /**
- * C4: one `outcomes` row per turn_id. The first record writes every field; an `update: true` record (the late
- * owner_signal, card C18) changes owner_signal only, or makes the row from its own fields when no first record exists.
- * M10: updates `lesson_use` from turn_outcome.recall_ids x (result, owner_signal).
+ * One `outcomes` row per turn_id. The first record writes every field; an `update: true` record (the late
+ * owner_signal) changes owner_signal only, or makes the row from its own fields when no first record exists.
+ * Updates `lesson_use` from turn_outcome.recall_ids x (result, owner_signal).
  */
 function applyOutcome(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   const p = payloadOf(ev);
@@ -560,7 +560,7 @@ function applyOutcome(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   }
 }
 
-// --- C17 (v1.1.0, docs/78-v110-design.md 6.2): the background job queue ---
+// --- The background job queue ---
 
 /** The agent that runs background jobs; its own turns never make jobs. */
 export const BG_AGENT = "background";
@@ -571,15 +571,15 @@ const HANDOVER_JOBS: Record<string, { level: "day" | "week"; windowMs: number }>
   "system:handover:week": { level: "week", windowMs: 7 * 24 * 3_600_000 },
 };
 /**
- * v1.1.1 D3: `sleep` (the nightly memory pass) is queued per agent that spoke in the 24 h before the run (DAILY_AGENT_KINDS).
- * v1.1.2 M11: `workflow` (candidate skills from two ok runs with the same steps) once per machine and run.
- * v1.1.2 M12: `share` (lessons and kept workflow skills to the fleet, after the privacy check) once per machine and day.
+ * `sleep` (the nightly memory pass) is queued per agent that spoke in the 24 h before the run (DAILY_AGENT_KINDS).
+ * `workflow` (candidate skills from two ok runs with the same steps) once per machine and run.
+ * `share` (lessons and kept workflow skills to the fleet, after the privacy check) once per machine and day.
  */
 export const DAILY_KINDS = ["curator", "health_sweep", "failure_notes", "sleep", "workflow", "share"] as const;
 /** Daily kinds made once per agent that spoke (the handover's activeAgents), not once per machine. */
 const DAILY_AGENT_KINDS: ReadonlySet<string> = new Set(["sleep"]);
 /**
- * M11: daily kinds whose job covers its own run's window (workflowCandidates: since the job before it), so a newer run never
+ * Daily kinds whose job covers its own run's window (workflowCandidates: since the job before it), so a newer run never
  * replaces a waiting one (dedupe_key = job_id) and nothing between two runs is lost.
  */
 const DAILY_RUN_KINDS: ReadonlySet<string> = new Set(["workflow"]);
@@ -591,7 +591,7 @@ export const BG_MAX_FAILURES = 3;
 /** Order of hand-out: owner requests first, then reviews, outcome signals, skill health, then the rest (oldest first inside a kind). */
 export const BG_KIND_ORDER: readonly string[] = Object.freeze(["owner_change", "review", "outcome_signal", "skill_health"]);
 /**
- * v1.1.1 D3: kinds handed out after all the rest: the sleep pass reads the whole day, so it waits for the day's reviews, save
+ * Kinds handed out after all the rest: the sleep pass reads the whole day, so it waits for the day's reviews, save
  * checks, the 03:00 handover and the curator.
  */
 export const BG_KIND_LAST: readonly string[] = Object.freeze(["sleep", "workflow", SHARE_JOB]);
@@ -703,9 +703,9 @@ function applyBgRun(db: NodeDb, ev: LedgerEvent, p: Record<string, unknown>): vo
 }
 
 /**
- * C17: the bg_jobs rows an event makes or changes. Jobs come from records written anyway: a turn_outcome with review set
+ * The bg_jobs rows an event makes or changes. Jobs come from records written anyway: a turn_outcome with review set
  * (one review job per session, the newest turn wins), a cron_run of the handover jobs (one handover job per agent that
- * spoke in the period), a cron_run of system:background:daily (curator, health_sweep, failure_notes; D3: one sleep job per
+ * spoke in the period), a cron_run of system:background:daily (curator, health_sweep, failure_notes; one sleep job per
  * agent that spoke in the 24 h before it), the first cron_job
  * of system:background:daily (the one-time install jobs). Only an owner_change asked for in chat writes a bg_job record.
  */
@@ -772,7 +772,7 @@ function applyBg(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
 export const SKILL_HEALTH_JOB = "skill_health";
 
 /**
- * C15b: after a skill_run, a skill that worked and now fails (C12 state broken_after_working) and whose first bad run has no
+ * After a skill_run, a skill that worked and now fails (state broken_after_working) and whose first bad run has no
  * review yet gets one waiting `skill_health` job. job_id names the first bad run, so later failures of the same streak add
  * nothing (enqueueBg keeps the first, whatever its state); dedupe_key is per skill, so a new streak replaces a waiting job of
  * an older one. never_worked skills are left to the daily health_sweep (nothing worked, nothing broke).
@@ -795,7 +795,7 @@ function queueSkillHealth(db: NodeDb, ev: LedgerEvent): void {
   });
 }
 
-// --- D2 (v1.1.1 M7): the save check of a new memory item, and the conflicts it flags ---
+// --- The save check of a new memory item, and the conflicts it flags ---
 
 /** The background check of one new memory item (agent-runtime background/save_check.ts reads ref = the item id). */
 export const SAVE_CHECK_JOB = "save_check";
@@ -803,7 +803,7 @@ export const SAVE_CHECK_JOB = "save_check";
 export const MEMORY_CONFLICT_KIND = "memory_conflict";
 
 /**
- * D2 decision 1: after a memory_write op add (a turn's `remember`, an owner edit or restore), one waiting `save_check` job
+ * Save-check decision 1: after a memory_write op add (a turn's `remember`, an owner edit or restore), one waiting `save_check` job
  * decides add / update / delete / no change in the background, never in the turn. Writes of the background agent (agent
  * background, or payload.by = background: the review job, which checks its own saves in place) make no job, so the check
  * never feeds itself. job_id names the item, so one item is checked once (enqueueBg keeps the first, whatever its state).
@@ -822,7 +822,7 @@ function queueSaveCheck(db: NodeDb, ev: LedgerEvent, agent: string | null): void
   });
 }
 
-// --- v1.1.2 M10 (06-v1.1.2-design.md decision 1): one strategy-lesson job per finished task ---
+// --- One strategy-lesson job per finished task ---
 
 /** The background lesson job of one finished task (agent-runtime background/jobs/lessons.ts reads ref = the turn id). */
 export const LESSON_JOB = "lesson";
@@ -832,9 +832,9 @@ export const LESSON_MIN_STEPS = 2;
 export const LESSON_RESULTS: ReadonlySet<string> = new Set(["done", "failed", "capped"]);
 
 /**
- * M10: the agent a turn_outcome payload asks a lesson for, or null. A finished task is a first record (not the late
+ * The agent a turn_outcome payload asks a lesson for, or null. A finished task is a first record (not the late
  * owner_signal update) of a turn that ended ok or failed, with steps >= LESSON_MIN_STEPS or a mission task id; never the
- * background agent's own turn (K5). The silent scheduled run and the secret turn are caught by the job, which sees the reply.
+ * background agent's own turn. The silent scheduled run and the secret turn are caught by the job, which sees the reply.
  */
 export function lessonAgent(p: Record<string, unknown>, agent: string | null): string | null {
   if (p.update === true || str(p.turn_id) === null) return null;
@@ -845,7 +845,7 @@ export function lessonAgent(p: Record<string, unknown>, agent: string | null): s
   return who;
 }
 
-/** M10: one waiting `lesson` job per finished task; job_id and dedupe_key name the turn, so a newer task never replaces it. */
+/** One waiting `lesson` job per finished task; job_id and dedupe_key name the turn, so a newer task never replaces it. */
 function queueLesson(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   const p = payloadOf(ev);
   const who = lessonAgent(p, agent);
@@ -854,7 +854,7 @@ function queueLesson(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   enqueueBg(db, ev, { job_id: `${LESSON_JOB}:${turnId}`, kind: LESSON_JOB, for_agent: who, ref: turnId, dedupe_key: `${LESSON_JOB}:${turnId}`, not_before: null });
 }
 
-// --- v1.1.2 M12 (06-v1.1.2-design.md decision 5): what the share job gets, and what was shared ---
+// --- What the share job gets, and what was shared ---
 
 /** Most lessons one share job looks at (the rest wait for the next day). */
 export const SHARE_MAX_LESSONS = 50;
@@ -865,7 +865,7 @@ const FLEET_SHARE_SQL =
 const fleetShareReady = new WeakSet<object>();
 
 /**
- * M12: the derived `fleet_share` table (IF NOT EXISTS, no schema_version bump). It is not in db.ts DERIVED_TABLES, so a
+ * The derived `fleet_share` table (IF NOT EXISTS, no schema_version bump). It is not in db.ts DERIVED_TABLES, so a
  * rebuild keeps it; the replay of the same ledger writes the same rows again (upserts by item_id, latest event wins).
  */
 export function ensureFleetShare(db: NodeDb): void {
@@ -895,7 +895,7 @@ function markFleetShare(db: NodeDb, itemId: string, state: FleetShareRow["state"
   ).run(itemId, state, revision, extra.from_node ?? null, extra.proposal_id ?? null, extra.reason ?? null, ev.ts);
 }
 
-/** M12: memory_proposed of a shared lesson (item_id + revision) and memory_share_checked (kept on this machine). */
+/** memory_proposed of a shared lesson (item_id + revision) and memory_share_checked (kept on this machine). */
 function applyShareEvent(db: NodeDb, ev: LedgerEvent): void {
   const p = payloadOf(ev);
   const itemId = str(p.item_id);
@@ -941,7 +941,7 @@ export interface ShareInput {
 }
 
 /**
- * M12: the open lessons written here (not adopted from the fleet, not secret, not kept here by the owner) that were never
+ * The open lessons written here (not adopted from the fleet, not secret, not kept here by the owner) that were never
  * shared or checked at their revision, oldest first; and the private terms of this machine's node-scope facts.
  */
 export function shareInput(db: NodeDb, limit = SHARE_MAX_LESSONS): ShareInput {
@@ -964,7 +964,7 @@ export function shareInput(db: NodeDb, limit = SHARE_MAX_LESSONS): ShareInput {
   return { lessons: lessons.map((l) => ({ ...l, revision: Number(l.revision) })), private: privateTerms(facts) };
 }
 
-// --- v1.1.2 M11 (06-v1.1.2-design.md decisions 3 and 6): step fingerprints of ok runs -> workflow skill candidates ---
+// --- Step fingerprints of ok runs -> workflow skill candidates ---
 
 /** The daily background job that drafts candidate skills (agent-runtime background/jobs/workflow.ts). */
 export const WORKFLOW_JOB = "workflow";
@@ -1014,7 +1014,7 @@ function workflowKey(turnId: string | null, sessionId: string | null): string | 
   return turnId ?? (sessionId !== null ? `session:${sessionId}` : null);
 }
 
-/** M11: a tool call of an agent turn (never the background agent's) adds its step to the turn's buffer. */
+/** A tool call of an agent turn (never the background agent's) adds its step to the turn's buffer. */
 function recordWorkflowStep(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   const key = workflowKey(str(ev.turn_id), str(ev.session_id));
   const tool = str(payloadOf(ev).tool);
@@ -1023,7 +1023,7 @@ function recordWorkflowStep(db: NodeDb, ev: LedgerEvent, agent: string | null): 
 }
 
 /**
- * M11: the turn's first turn_outcome empties its step buffer; an ok run (result done) of an agent with >= WORKFLOW_MIN_STEPS
+ * The turn's first turn_outcome empties its step buffer; an ok run (result done) of an agent with >= WORKFLOW_MIN_STEPS
  * steps counts one ok run for its fingerprint. The run that makes ok_runs 2 is recorded as the second run (a candidate).
  * A failed, capped, stopped or asked run counts nothing (only successful runs make a workflow skill).
  */
@@ -1062,7 +1062,7 @@ export interface WorkflowCandidate {
 }
 
 /**
- * M11: what one `workflow` job gets (aux-node background.ts hands it out as job.input.runs): the fingerprints whose second ok
+ * What one `workflow` job gets (aux-node background.ts hands it out as job.input.runs): the fingerprints whose second ok
  * run came after the workflow job before it (at most WORKFLOW_LOOKBACK_MS back; the first job looks back one day) and no
  * later than this job was queued, oldest first, at most WORKFLOW_MAX_PER_RUN. Deterministic: a rebuild gives the same list.
  */
@@ -1098,7 +1098,7 @@ export function workflowCandidates(db: NodeDb, jobId: string): WorkflowCandidate
   });
 }
 
-/** D2: one memory_conflicts row per pair (stored a < b, so the same pair flagged twice is one row). */
+/** One memory_conflicts row per pair (stored a < b, so the same pair flagged twice is one row). */
 function applyConflict(db: NodeDb, ev: LedgerEvent, agent: string | null): void {
   const p = payloadOf(ev);
   const a = str(p.a);
@@ -1125,7 +1125,7 @@ export interface ConflictRow {
 }
 
 /**
- * D2: the flagged pairs (of one agent, or all), newest first. open_only (default true) keeps the pairs whose two items are
+ * The flagged pairs (of one agent, or all), newest first. open_only (default true) keeps the pairs whose two items are
  * both still open at nowIso: closing either side (memory_manage keep, forget) resolves the pair without a second event.
  */
 export function memoryConflicts(db: NodeDb, o: { agent?: string; nowIso: string; open_only?: boolean; item?: string; limit?: number }): ConflictRow[] {
@@ -1153,7 +1153,7 @@ export function memoryConflicts(db: NodeDb, o: { agent?: string; nowIso: string;
   return o.open_only === false ? out : out.filter((r) => r.a_open && r.b_open);
 }
 
-/** D2: for each item, the items it is in an open conflict with (the Memory page's conflict_with, read-only). */
+/** For each item, the items it is in an open conflict with (the Memory page's conflict_with, read-only). */
 export function conflictWith(db: NodeDb, nowIso: string, agent?: string): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const c of memoryConflicts(db, { nowIso, ...(agent !== undefined ? { agent } : {}), limit: 1000 })) {
@@ -1170,7 +1170,7 @@ const BG_ORDER_SQL =
   ` ELSE ${BG_KIND_ORDER.length} END`;
 
 /**
- * v1.1.2 M12: the share job is ready only when no workflow job waits or runs: a skill the day's workflow job keeps is shared
+ * The share job is ready only when no workflow job waits or runs: a skill the day's workflow job keeps is shared
  * the same day, and a workflow job waiting for its retry holds the share job back (it gives up after its third try).
  */
 const SHARE_AFTER_WORKFLOW_SQL =
@@ -1212,13 +1212,13 @@ export function bgLastDone(db: NodeDb): Map<string, string> {
   return new Map(rows.map((r) => [r.kind, r.at]));
 }
 
-/** v1.1.1 D3: when the first job of `kind` was queued (null: never). The heartbeat's seed for a kind made only on busy days. */
+/** When the first job of `kind` was queued (null: never). The heartbeat's seed for a kind made only on busy days. */
 export function bgFirstQueued(db: NodeDb, kind: string): string | null {
   const r = db.stmt("SELECT MIN(created_at) AS at FROM bg_jobs WHERE kind = ?").get(kind) as { at: string | null } | undefined;
   return r?.at ?? null;
 }
 
-/** v1.1.1 D3: the last done run of `kind` for one agent (the sleep pass reads the turns since then). */
+/** The last done run of `kind` for one agent (the sleep pass reads the turns since then). */
 export function bgLastDoneFor(db: NodeDb, kind: string, agent: string): string | null {
   const r = db.stmt("SELECT MAX(updated_at) AS at FROM bg_jobs WHERE kind = ? AND for_agent = ? AND state = 'done'").get(kind, agent) as { at: string | null } | undefined;
   return r?.at ?? null;

@@ -1,4 +1,4 @@
-// R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, card F2): SkillStore.list() reads the skills from disk once and keeps them
+// SkillStore.list() reads the skills from disk once and keeps them
 // until the skills folder or a SKILL.md changes (the agent asks for the list on every turn).
 import { test } from "node:test";
 import assert from "node:assert/strict";

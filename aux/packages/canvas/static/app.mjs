@@ -613,7 +613,7 @@ function showNavError(next) {
 }
 showNavError(navErrorOf(null, embedOpts.navError));
 
-// D66: a pane that was closed shows "This app was closed", is not retried, and the page around us drops the slot.
+// A pane that was closed shows "This app was closed", is not retried, and the page around us drops the slot.
 const closedNote = mountClosedNote(document, el.canvasStage);
 let closedKey = "";
 function showClosed(nodeId, paneId) {
@@ -741,7 +741,7 @@ async function openPaneStream(nodeId, paneId) {
     // Non-fatal; live stream will populate steps
   }
 
-  // D66: not on screen -> hold no connection; the view gate opens the stream when it is seen
+  // Not on screen -> hold no connection; the view gate opens the stream when it is seen
   if (!isViewable(window, document)) {
     viewGate.check();
     return;
@@ -790,7 +790,7 @@ async function openPaneStream(nodeId, paneId) {
   }
 }
 
-// D66 budget guard: a canvas nobody can see (background tab, minimized card) lets go of its connection and takes it back when seen.
+// Budget guard: a canvas nobody can see (background tab, minimized card) lets go of its connection and takes it back when seen.
 const viewGate = createViewGate(window, document, {
   pause() {
     if (state.streamAbort) {
@@ -929,7 +929,7 @@ async function sendApprovalDecision(decision) {
 
 let lastInputRefusalAt = 0;
 
-// R72 "Watch me": while the Operation page records a skill (it posts {type: "trellis-learn", session}), the owner's input is
+// "Watch me": while the Operation page records a skill (it posts {type: "trellis-learn", session}), the owner's input is
 // shown to the learn service first (the element under a click is read before the click lands), then delivered as usual.
 const learnTap = createLearnTap({
   fetch: (...a) => fetch(...a),

@@ -1,4 +1,4 @@
-// v1.1.1 D1 (research/v1.1-memory-skills/05-v1.1.1-design.md D1): memory_manage action history {subject, kind?} through the real
+// memory_manage action history {subject, kind?} through the real
 // registry path (createDefaultRegistry -> runTool): one memory.manage request with the subject and kind; no ref needed.
 import assert from "node:assert/strict";
 import os from "node:os";

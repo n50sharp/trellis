@@ -1,4 +1,4 @@
-// Skill tools, toolset "skills" (card T032 item 2): skills_list, skill_view, skill_manage, and `/skill-name`.
+// Skill tools, toolset "skills": skills_list, skill_view, skill_manage, and `/skill-name`.
 // Implements docs/spec/03-architecture.md A6, stories E02-S02 (body on demand, `/skill-name` as a user message)
 // and E02-S03 (create, patch, write_file, archive; pinned skills never archived; archive, never delete; backup
 // before a change to more than one file; every write a ledger event first), docs/spec/05-design.md `skill_write`
@@ -9,11 +9,11 @@
 // throws before any file changes), back up when more than one file in the skill changes, then write each file
 // atomically (temp + rename).
 //
-// R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, F2): list() keeps its answer until a skills folder or a SKILL.md changes (the agent
+// List() keeps its answer until a skills folder or a SKILL.md changes (the agent
 // lists the skills on every turn). The change stamp is ported from Hermes agent utils/files.py (MIT): file_signature and
 // racy_content_digest, and agent/prompt_builder.py _build_skills_manifest.
 //
-// v1.1.0 C3 (docs/78-v110-design.md 1 M5 "Format"): the version bump also finds metadata.version, `migrateFormat` moves a
+// The version bump also finds metadata.version, `migrateFormat` moves a
 // skill's front matter into the Agent Skills form, and `specForm` makes `create` write that form.
 
 import fs from "node:fs";
@@ -80,29 +80,29 @@ export interface SkillsOptions {
   now?(): Date;
   scan?(text: string): ScanResult;
   /**
-   * v1.1.0 C3: `create` writes the Agent Skills form (Kheira keys under `metadata`, spec.ts toSpecForm). On by default since
-   * v1.1.0 C3b (every reader of the old top-level lines reads both forms now); `false` keeps the text as given.
+   * `create` writes the Agent Skills form (Kheira keys under `metadata`, spec.ts toSpecForm). On by default since
+   * (every reader of the old top-level lines reads both forms now); `false` keeps the text as given.
    */
   specForm?: boolean;
   /**
-   * v1.1.0 C14 (docs/78-v110-design.md 5.4 point 3): keep each skill's before-bytes on every write (versions.ts, under
+   * Keep each skill's before-bytes on every write (versions.ts, under
    * <state>/skill-versions, outside the skills folder). Absent = no version keep.
    */
   versions?: VersionKeep;
   /**
-   * R200 F2: a file changed less than this many ms ago is "racily clean" (its timestamp may not have ticked yet): list() then also
+   * A file changed less than this many ms ago is "racily clean" (its timestamp may not have ticked yet): list() then also
    * compares its bytes. Default 2000 (Hermes RACY_MTIME_WINDOW_NS); 0 trusts the timestamps alone (tests).
    */
   racyWindowMs?: number;
 }
 
-/** R200 F2: Hermes utils/files.py RACY_MTIME_WINDOW_NS, in ms. */
+/** Hermes utils/files.py RACY_MTIME_WINDOW_NS, in ms. */
 const RACY_WINDOW_MS = 2000;
-/** R200 F2: how deep a skills folder holds skills (loader.ts MAX_DEPTH: `<dir>/<name>/SKILL.md` or one category level deeper). */
+/** How deep a skills folder holds skills (loader.ts MAX_DEPTH: `<dir>/<name>/SKILL.md` or one category level deeper). */
 const STAMP_DEPTH = 2;
 
 /**
- * R200 F2: the change key of one path, as Hermes file_signature: mtime, size, inode and ctime (an atomic replace changes the inode, and
+ * The change key of one path, as Hermes file_signature: mtime, size, inode and ctime (an atomic replace changes the inode, and
  * ctime cannot be set back). While the newer of mtime and ctime is inside the racy window a file also gives a digest of its bytes
  * (Hermes racy_content_digest: two same-size writes in one timestamp tick share all four); a folder gives its entry names.
  */
@@ -116,7 +116,7 @@ async function pathKey(p: string, racyMs: number, file: boolean): Promise<string
 }
 
 /**
- * R200 F2: the change stamp of a skills folder, walked as loader.ts loadSkills walks it: every entry name, each folder-level file
+ * The change stamp of a skills folder, walked as loader.ts loadSkills walks it: every entry name, each folder-level file
  * (pins, version counter), and per skill its folder and SKILL.md keys. Deeper files of a skill are not looked at (a change there shows
  * after the next write through the store or of its SKILL.md).
  */
@@ -169,7 +169,7 @@ export interface ManageResult {
 const VERSION_VALUE = `version:([ \\t]*)(["']?)([^\\r\\n"'#]*?)\\2([ \\t]*(?:#[^\\r\\n]*)?)$`;
 
 /**
- * The `version:` line of front-matter YAML (v1.1.0 C3): the one directly under a block `metadata:` (Agent Skills form; a
+ * The `version:` line of front-matter YAML: the one directly under a block `metadata:` (Agent Skills form; a
  * deeper one, such as metadata.hermes.version, is not it), else the top-level one (old form). Metadata wins, as in the reader.
  * `index` is its offset in `yaml`.
  */
@@ -258,7 +258,7 @@ export class SkillStore {
   /** Shared skills folder, or undefined. Listed first; `create` writes here. */
   readonly sharedDir: string | undefined;
   private readonly opts: SkillsOptions;
-  /** R200 F2: the last list() answer and the folders' stamp it was read under. */
+  /** The last list() answer and the folders' stamp it was read under. */
   private listed: { stamp: string; skills: Skill[] } | undefined;
 
   constructor(opts: SkillsOptions) {
@@ -303,7 +303,7 @@ export class SkillStore {
   }
 
   /**
-   * Skills offered to the model (profile `enabled` applies). R200 F2: read from disk only when a skills folder changed since the
+   * Skills offered to the model (profile `enabled` applies). Read from disk only when a skills folder changed since the
    * last answer (the stamp is taken before the read, so a change during the read shows at the next list).
    */
   async list(): Promise<Skill[]> {
@@ -445,7 +445,7 @@ export class SkillStore {
     const diff_ref = await this.ref(diff);
     await this.opts.append([{ kind: "skill_write", payload: { skill: s.name, op, diff_ref, version }, sensitivity: "internal" }]);
     this.listed = undefined; // R200 F2: a write through the store is listed at once (whatever its timestamps say)
-    // C14: the bytes the skill had before this write are kept (best effort: a failed keep never blocks the owner's write)
+    // The bytes the skill had before this write are kept (best effort: a failed keep never blocks the owner's write)
     if (this.opts.versions && op !== "create" && s.path) {
       const dir = s.path;
       const rels = changes.map((c) => path.relative(dir, c.abs)).filter((r) => r && !r.startsWith(".."));
@@ -482,7 +482,7 @@ export class SkillStore {
     } catch (err) {
       if (err instanceof ToolError) throw err;
     }
-    // v1.1.0 C3/C3b: the Agent Skills form unless switched off (an inline `metadata: {...}` is written as given)
+    // The Agent Skills form unless switched off (an inline `metadata: {...}` is written as given)
     let content = a.content;
     if (this.opts.specForm !== false) {
       try {
@@ -549,11 +549,11 @@ export class SkillStore {
   }
 
   /**
-   * v1.1.0 C3 front-matter migration of one skill (docs/78-v110-design.md 1 M5 "Migration"): the Kheira keys at the top of
+   * Front-matter migration of one skill (docs/78-v110-design.md 1 M5 "Migration"): the Kheira keys at the top of
    * SKILL.md move under `metadata` (spec.ts toSpecForm). One `skill_write` event (op patch, the version unchanged), then a
-   * backup of the skill folder, then the atomic write. The body, so the R141 "Test run:" status and the learned skill's
+   * backup of the skill folder, then the atomic write. The body, so the "Test run:" status and the learned skill's
    * content_sha, stays byte-identical. Null (no event, no write) when the skill is already in the new form. Run only by the
-   * background job when the skill is not in use (card C18), never inside a turn. Throws E_BAD_REQUEST when the front matter
+   * background job when the skill is not in use, never inside a turn. Throws E_BAD_REQUEST when the front matter
    * cannot be moved safely (the file is left as it is).
    */
   async migrateFormat(name: string): Promise<(ManageResult & { moved: string[] }) | null> {
@@ -602,7 +602,7 @@ export class SkillStore {
     return { text: `wrote ${a.name}/${rel} (${Buffer.byteLength(a.content, "utf8")} bytes, version ${v.version})${r.backup ? `; backup at ${r.backup}` : ""}`, skill: s.name, op: "write_file", version: v.version, path: s.path, ...r };
   }
 
-  /** C14 (versions.ts RestoreStore): the folder of an active skill, or undefined. */
+  /** The folder of an active skill, or undefined. */
   async folderOf(name: string): Promise<string | undefined> {
     try {
       return (await this.find(name, true)).path;
@@ -612,7 +612,7 @@ export class SkillStore {
   }
 
   /**
-   * C14: the owner's rollback of a text skill (versions.ts restoreTextVersion, which keeps the current state first): writes
+   * The owner's rollback of a text skill (versions.ts restoreTextVersion, which keeps the current state first): writes
    * these files back as one `skill_write {op: "rollback"}` (ledger first), each atomically. Scanned like any write; the name in
    * SKILL.md must stay; a pinned skill stays pinned. Never deletes a file or a folder.
    */

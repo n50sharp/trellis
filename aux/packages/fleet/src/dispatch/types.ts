@@ -5,11 +5,11 @@
 // - docs/spec/05-design.md section 3.5 tasks / task_runs columns (failures, block_reason, lease_expires)
 // - specs/009-missions/spec.md design decision 4 (assignee `minion:<id>` or `capability:<c>`)
 //
-// Dispatch never talks to a socket or to SQLite itself: the queue (T099 FleetTasks), the core `fleet.send`
-// call and the online-minion directory are injected ports, so the node wiring card adapts them and tests use
-// fakes. The shapes below are the structural subset of the T099 queue API that dispatch reads.
+// Dispatch never talks to a socket or to SQLite itself: the queue (FleetTasks), the core `fleet.send`
+// call and the online-minion directory are injected ports, so the node wiring adapts them and tests use
+// fakes. The shapes below are the structural subset of the queue API that dispatch reads.
 
-/** Queue task row (subset of the T099 `Task`). `app` is the task's app record; never a fixed app. */
+/** Queue task row (subset of the queue `Task`). `app` is the task's app record; never a fixed app. */
 export interface DispatchTask {
   task_id: string;
   title: string;
@@ -28,7 +28,7 @@ export interface DispatchTask {
   created_seq: number;
 }
 
-/** Queue run row (subset of the T099 `TaskRun`). */
+/** Queue run row (subset of the queue `TaskRun`). */
 export interface DispatchRun {
   run_id: string;
   task_id: string;
@@ -37,10 +37,10 @@ export interface DispatchRun {
   lease_expires: string | null;
 }
 
-/** Ledger task kinds the queue records (T099 `TaskEventKind`). */
+/** Ledger task kinds the queue records (`TaskEventKind`). */
 export type QueueKind = "task_assigned" | "task_claimed" | "task_progress" | "task_result" | "task_blocked";
 
-/** The T099 `FleetTasks` fits this: reads from its store, writes ledger-first through record(). */
+/** The `FleetTasks` queue fits this: reads from its store, writes ledger-first through record(). */
 export interface DispatchQueue {
   store: {
     list(filter?: { state?: string | string[]; limit?: number }): DispatchTask[];
@@ -51,7 +51,7 @@ export interface DispatchQueue {
   record(kind: QueueKind, payload: Record<string, unknown>): Promise<unknown>;
 }
 
-/** Port to core `fleet.send {kind, to, payload}` (K8 signs it, origin aux). Rejects when the core refuses. */
+/** Port to core `fleet.send {kind, to, payload}` (the core signs it, origin aux). Rejects when the core refuses. */
 export interface FleetSendPort {
   send(msg: { kind: string; to: string; payload: Record<string, unknown> }): Promise<unknown>;
 }

@@ -1,4 +1,4 @@
-// Agent pane tools host over the core (defect card t_5ed8bddd): a real CoreClient against an in-process fake core
+// Agent pane tools host over the core: a real CoreClient against an in-process fake core
 // socket that answers pane.* the way core/internal/api/pane_tools.go does.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { CoreClient } from "@trellis/aux-sdk";
 import { Registry, paneTools, type ToolContext } from "@trellis/tools";
-// R75-8b: the desktop tools are offered only when the node says it has a Windows desktop.
+// The desktop tools are offered only when the node says it has a Windows desktop.
 
 import { agentAppLearnTools, agentPaneTools, CorePaneHost, paneCoreFrom, probePaneHost } from "./pane-host.ts";
 
@@ -65,7 +65,7 @@ function text(r: { content: Array<{ type: string; text?: string }> }): string {
   return r.content.map((c) => (c.type === "text" ? (c.text ?? "") : "")).join("");
 }
 
-/** The pane.act calls of the agent's tools: the one-time desktop probe (R75-8b) is left out. */
+/** The pane.act calls of the agent's tools: the one-time desktop probe is left out. */
 const actCalls = (core: { calls: Array<{ method: string; params: Record<string, unknown> }> }) =>
   core.calls.filter((x) => x.method === "pane.act" && (x.params.request as { kind?: string } | undefined)?.kind !== "desktop");
 
@@ -171,7 +171,7 @@ test("a missing controller answers E_UNAVAILABLE (tools' own behaviour)", async 
   assert.match(text(r), /E_UNAVAILABLE|no pane controller/);
 });
 
-// R75-2: the agent can call app_learn. It rides pane.act as {kind:"app_learn"} (the node's learn service answers; Apprentice only).
+// The agent can call app_learn. It rides pane.act as {kind:"app_learn"} (the node's learn service answers; Apprentice only).
 test("app_learn is offered with the core-backed host and reaches the node as pane.act {kind: app_learn}; a refusal keeps its code and words", async () => {
   let apprentice = false;
   const core = await fakeCore((method, params) => {
@@ -213,7 +213,7 @@ test("app_learn is offered with the core-backed host and reaches the node as pan
   }
 });
 
-// R108 (Kheira v1.0.1) explore-an-app: the full Watch/Learn rides the same pane.act {kind:"app_learn"} request (the core forwards only
+// Explore-an-app: the full Watch/Learn rides the same pane.act {kind:"app_learn"} request (the core forwards only
 // what the node's pane socket already takes: action, pane_id, app_name), with what the tool adds packed into app_name as "wl1:" + JSON.
 test("R108: app_learn explore / save / stop-with-a-name reach the node as the same app_learn request, the extras packed in app_name (wl1:)", async () => {
   const sess = { id: "la-1", pane_id: "p1", app: { name: "Shop", origin: "http://shop.test" }, state: "learning", started_at: "2026-12-03T10:00:00Z", ends_at: "2026-12-03T10:10:00Z", seen: 0, calls: 0, writes: 0 };
@@ -261,7 +261,7 @@ test("R108: app_learn explore / save / stop-with-a-name reach the node as the sa
   }
 });
 
-// ---------------------------------------------------------------------------------------------------------------- R75-4 app_op
+// ---------------------------------------------------------------------------------------------------------------- app_op
 
 test("app_op is visible on a node with panes (it was hidden) and every call is a pane.act {kind:\"app_op\"} carrying the agent id, never a function", async () => {
   const view = { ok: true, tagged: { trust: "untrusted", source: "app-op", op: "list_orders", kind: "http", data: ["1001", "1002"] }, step: { tier: "API", via: "pane", ms: 12, event_id: "ev-5" } };
@@ -330,7 +330,7 @@ test("app_op failure reaches the agent with the code, the stale note and the nex
   }
 });
 
-// ---------------------------------------------------------------------------------------------------- R75-8b desktop tools
+// ---------------------------------------------------------------------------------------------------- desktop tools
 
 test("a node with a Windows desktop: desktop_snapshot and desktop_act are offered and reach it as pane.act {kind:\"desktop\"}", async () => {
   const core = await fakeCore((method, params) => {
@@ -388,7 +388,7 @@ test("a node without a Windows desktop (Linux, or an older node): the desktop to
   }
 });
 
-// ---------------------------------------------------------------------------------------------------- R205-D one session per tab
+// ---------------------------------------------------------------------------------------------------- one session per tab
 
 const REFUSAL = "That tab belongs to mission Arrivals count. Say it in that mission's chat.";
 const MISSION_TAB = { ...PANE, session: { kind: "mission", id: "m1", label: "Arrivals count" } };

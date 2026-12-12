@@ -1,4 +1,4 @@
-// Loop guard (story E04-S04, docs/spec/01-prd.md; card T025 item 4; v1.1.0 K1b, docs/80-hermes-v10-reuse-for-kheira.md
+// Loop guard (story E04-S04, docs/spec/01-prd.md; docs/80-hermes-v10-reuse-for-kheira.md
 // row 13 and section 4 K1).
 //
 // Ported from Hermes Agent v1.0 agent/tool_guardrails.py (MIT, Nous Research): ToolCallGuardrailController

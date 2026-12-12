@@ -1,6 +1,6 @@
-// C4 (Kheira v1.1.0, M2, docs/78-v110-design.md section 1 M2 "Projection"): the derived `outcomes` table of node.db.
+// The derived `outcomes` table of node.db.
 // One row per turn_id from the turn_outcome ledger events; a later `update: true` event changes owner_signal only;
-// rebuild from the ledger gives the same rows (ADR-004); an existing node.db made before C4 gets the table on open.
+// rebuild from the ledger gives the same rows (ADR-004); an existing node.db made before this table gets it on open.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DERIVED_TABLES } from "./db.ts";
@@ -37,7 +37,7 @@ function seed(ledger: FakeLedger): void {
   ledger.push({ kind: "turn_outcome", payload: outcome("t-1") });
   ledger.userMsg("no, the other folder");
   ledger.push({ kind: "turn_outcome", payload: outcome("t-2", { result: "capped", mission_id: "m-1", task_id: "k-1", review: undefined, skills_used: [] }) });
-  // the late owner signal for t-1 (written by the background job, C18)
+  // the late owner signal for t-1 (written by the background job)
   ledger.push({ kind: "turn_outcome", payload: { ...outcome("t-1", { owner_signal: "correction", goal: "changed?", review: undefined }), update: true } });
   // an update for a turn with no first record still lands (the row is made from it)
   ledger.push({ kind: "turn_outcome", agent_id: "a2", payload: { ...outcome("t-3", { owner_signal: "thanks", agent_id: undefined }), update: true } });

@@ -1,4 +1,4 @@
-// R76 JEV fast-decision module tests (card jevcore). Fake fetch only: no network, real JSON, real files.
+// JEV fast-decision module tests. Fake fetch only: no network, real JSON, real files.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,4 +1,4 @@
-// Browser-compatible CDP Network capture for Learn API on attached tabs (R79).
+// Browser-compatible CDP Network capture for Learn API on attached tabs.
 // Noise filter and secret masking match aux/packages/pane/src/driver/netcapture.ts without Node-only imports.
 
 import type { ExtApiCall, ExtApiCaptureSummary } from "./protocol.ts";

@@ -1,4 +1,4 @@
-// Card D4: when memory.recall returns no hits, the turn injects nothing and makes only one model call.
+// When memory.recall returns no hits, the turn injects nothing and makes only one model call.
 
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

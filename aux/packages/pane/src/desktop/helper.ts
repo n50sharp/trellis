@@ -1,4 +1,4 @@
-// The real UIA layer (R75-8): a client for the user-session helper (helper/uia-helper.ps1) and the code that starts it.
+// The real UIA layer: a client for the user-session helper (helper/uia-helper.ps1) and the code that starts it.
 //
 // Why a helper: TrellisAux and trellisd run as SYSTEM in session 0, which has an empty desktop (spike section 2: 0 top-level
 // windows over ssh). UI Automation only sees the desktop of the process that calls it, so the calls are made by a small
@@ -151,19 +151,19 @@ export class UiaHelperClient implements UiaLayer {
   async closeCreated(win: UiaWindow, runtimeId: string): Promise<void> {
     await this.request("closeCreated", { handle: win.handle, runtimeId }, 30_000);
   }
-  /** R81: the Start menu apps. A one-item answer arrives as the item itself (PowerShell unrolls arrays), so both shapes are read. */
+  /** The Start menu apps. A one-item answer arrives as the item itself (PowerShell unrolls arrays), so both shapes are read. */
   async apps(): Promise<UiaStartApp[]> {
     const r = await this.request<UiaStartApp[] | UiaStartApp | null>("apps", {}, 30_000);
     const list = Array.isArray(r) ? r : r ? [r] : [];
     return list.filter((a) => a && a.name && a.appId).map((a) => ({ name: String(a.name), appId: String(a.appId) }));
   }
-  /** R81: starts an app in the owner's session and waits (the helper waits up to 15 s) for its new window. */
+  /** Starts an app in the owner's session and waits (the helper waits up to 15 s) for its new window. */
   async launch(req: UiaLaunchRequest & { args?: string[] }): Promise<UiaWindow> {
-    // R98: for a command line `exe` is a full program path and `args` its arguments (the helper tells it from a built-in by the path)
+    // For a command line `exe` is a full program path and `args` its arguments (the helper tells it from a built-in by the path)
     const w = await this.request<UiaWindow>("launch", { ...(req.exe ? { exe: req.exe } : {}), ...(req.args ? { args: req.args.map(String) } : {}), ...(req.appId ? { appId: req.appId } : {}), ...(req.title ? { title: req.title } : {}) }, 40_000);
     return { ...w, pid: Number(w.pid), handle: String(w.handle) };
   }
-  /** R100a: one JPEG of the window. A helper started before this op existed answers "unknown method capture". */
+  /** One JPEG of the window. A helper started before this op existed answers "unknown method capture". */
   async capture(win: UiaWindow, opts: { maxW?: number; quality?: number } = {}): Promise<UiaShot> {
     let r: { jpeg?: unknown; w?: unknown; h?: unknown } | null;
     try {

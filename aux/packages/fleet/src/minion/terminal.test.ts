@@ -1,4 +1,4 @@
-// T201: terminal handler on a minion (fake core, fake port).
+// Terminal handler on a minion (fake core, fake port).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

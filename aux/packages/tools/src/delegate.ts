@@ -1,4 +1,4 @@
-// R24 batch C part 2: delegate_task tool (Hermes tools/delegate_tool.py pattern).
+// delegate_task tool (Hermes tools/delegate_tool.py pattern).
 // Starts up to 3 helper sub-agents in parallel (own model, fresh context, subset of tools, goal + context)
 // and returns only a short summary per child. Children cannot delegate further (depth 1).
 

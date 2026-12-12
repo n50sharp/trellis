@@ -1,4 +1,4 @@
-// D41 (v0.11.0): (1) run_skill: a learned skill by name in one act; (2) an approval that is not answered in time keeps the
+// (1) run_skill: a learned skill by name in one act; (2) an approval that is not answered in time keeps the
 // action waiting (it no longer gives up when the core request runs out) and the owner's Stop ends it; (4) the owner's own
 // replay is ledgered as pane_action. The real chain: PaneController -> PaneActor -> driver -> trust gate -> LocalDecisions.
 import assert from "node:assert/strict";
@@ -55,7 +55,7 @@ test("D41: an approval answered after the core request ran out still lets the wa
   // the chat card never turned into a "gave up" ending: pending (twice: the wait, then the rolling wait), then approved
   assert.deepEqual(notices.map((n) => n.state), ["pending", "pending", "approved"]);
   assert.ok(notices[1]!.wait_ms > 0);
-  // the rolling-wait card says plainly that the fleet page's Approve is too late now (backlog D42), the first card does not
+  // the rolling-wait card says plainly that the fleet page's Approve is too late now, the first card does not
   assert.ok(notices[1]!.summary.endsWith(HELD_NOTE), notices[1]!.summary);
   assert.ok(!notices[0]!.summary.includes("too late"), notices[0]!.summary);
   assert.ok(/too late to approve on the fleet page/.test(HELD_NOTE) && /own page/.test(HELD_NOTE) && /try again/.test(HELD_NOTE));
@@ -114,7 +114,7 @@ test("D41: with no decision at all the action gives up when the hold runs out (a
   assert.equal(out.error?.code, "approval_timeout");
   assert.ok(took >= 450, `waited the whole hold (${took} ms)`);
   assert.equal(notices.at(-1)!.state, "timeout");
-  // R113k: the agent is told in plain words that the approval ran out of time (not a "no"); the click was not done
+  // The agent is told in plain words that the approval ran out of time (not a "no"); the click was not done
   assert.match(out.error?.message ?? "", /ran out of time/);
   assert.match(out.error?.message ?? "", /not a no/);
 });

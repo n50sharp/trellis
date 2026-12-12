@@ -1,4 +1,4 @@
-// R125 (CHANGELOG.md row R125, Kheira v1.0.7; E20 turn caps): a long task does not stop at the step limit. An owner chat turn
+// A long task does not stop at the step limit. An owner chat turn
 // that reaches caps.tool_calls says one plain line, carries on to CARRY_ON_TIMES the limit, and only then asks "keep going?".
 // This file holds the words; the counting is in loop.ts takeStep.
 

@@ -1,4 +1,4 @@
-// R124 (Kheira v1.0.7): the add-on side panel's step lines: live under Thinking, folded into "N steps", /verbose on|off.
+// The add-on side panel's step lines: live under Thinking, folded into "N steps", /verbose on|off.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {

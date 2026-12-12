@@ -1,8 +1,8 @@
-// Injection and exfiltration scanner for memory, notes and skill writes (card T032 item 4).
+// Injection and exfiltration scanner for memory, notes and skill writes.
 // Implements the scan part of story E10-S06 and the "writes scanned for injection and exfiltration patterns;
 // refused with reason" criterion of E02-S01 (docs/spec/01-prd.md). Deterministic regular expressions only, so
 // a refusal always names the rule that fired. The measured test set is skills/src/testdata/injection-cases.json.
-// v1.1.0 R1: moved here from skills/src/scan.ts (which re-exports it) so @trellis/tools can import it by package name.
+// It lives here (skills/src/scan.ts re-exports it) so @trellis/tools can import it by package name.
 //
 // Callers refuse with E_POLICY_FORBID and the returned reason (skill_manage, notes, and aux memory.remember).
 
@@ -132,7 +132,7 @@ export function scanText(text: string): ScanResult {
   return { ok: true };
 }
 
-// ---- a whole skill package (R134 SHARE-3, docs/design/2026-12-06-r134-use-source-code.md 1.7) --------------------------
+// ---- a whole skill package (docs/design/2026-12-06-r134-use-source-code.md 1.7) --------------------------
 // Ported from Hermes Agent (MIT, Nous Research) tools/skills_guard.py, translated: Finding, ScanResult, INSTALL_POLICY,
 // _determine_verdict, _build_summary, should_allow_install, format_scan_report, the structural checks of
 // _check_structure and the threat patterns of the groups that fit a text+JSON skill. The injection and exfiltration

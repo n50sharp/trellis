@@ -1,4 +1,4 @@
-// Agent Skills format for SKILL.md (v1.1.0 card C3; docs/78-v110-design.md section 1 M5 "Format", section 2 C3).
+// Agent Skills format for SKILL.md (docs/78-v110-design.md section 1 M5 "Format").
 //
 // Sources (reuse first):
 // - Hermes Agent tools/skill_manager_tool.py (MIT, Nous Research): _validate_name / _check_identifier (MAX_NAME_LENGTH 64,
@@ -11,10 +11,10 @@
 // Kheira's own keys (learned, pinned, version, ...) belong under `metadata`. The reader (loader.ts parseSkillText) takes both
 // forms through liftMetadata, metadata winning, so every old skill and every Hermes skill loads unchanged. toSpecForm is the
 // one-off migration of a SKILL.md into the new form: it moves those keys line by line, so the body and every other line stay
-// byte-identical (the R141 "Test run:" status and the learned skill's content_sha live in the body).
+// byte-identical (the "Test run:" status and the learned skill's content_sha live in the body).
 
 import path from "node:path";
-// v1.1.0 R1: liftMetadata, KHEIRA_KEYS and the map check live in @trellis/aux-sdk (skill_meta.ts) so @trellis/tools can import
+// liftMetadata, KHEIRA_KEYS and the map check live in @trellis/aux-sdk (skill_meta.ts) so @trellis/tools can import
 // them by package name; re-exported here so every importer of this file and of @trellis/skills is unchanged.
 import { isYamlMap as isMap, KHEIRA_KEYS, liftMetadata, type FrontMatter } from "@trellis/aux-sdk";
 import { parseYaml, splitFrontmatter } from "./yaml.ts";

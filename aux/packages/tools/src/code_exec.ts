@@ -1,7 +1,7 @@
-// R24 batch C part 2: execute_code tool (Hermes tools/code_execution_tool.py pattern).
+// execute_code tool (Hermes tools/code_execution_tool.py pattern).
 // Runs a short Python or JavaScript program in the agent's workspace sandbox with time and output limits.
 // The script may call the agent's other tools over a per-run local HTTP JSON-RPC bridge, so multi-step
-// tool chains do not cost one model turn per step. Runs under the same terminal-style owner OK (D14:
+// tool chains do not cost one model turn per step. Runs under the same terminal-style owner OK (
 // policy action exec.run) unless the owner switched that off.
 
 import { randomBytes } from "node:crypto";

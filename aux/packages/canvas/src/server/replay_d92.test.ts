@@ -1,4 +1,4 @@
-// D92 (Kheira v1.0.4): a page that opens the stream of a pane later gets the latest frame at once, and on a canvas that carries
+// A page that opens the stream of a pane later gets the latest frame at once, and on a canvas that carries
 // only one machine's panes (a minion page) the node part of the address does not have to match a node name.
 import assert from "node:assert/strict";
 import http from "node:http";

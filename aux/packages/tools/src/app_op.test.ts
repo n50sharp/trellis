@@ -1,4 +1,4 @@
-// app_op (R75-4): rung 0 from the agent's side, over a fake node host. The engine itself is tested in
+// app_op: rung 0 from the agent's side, over a fake node host. The engine itself is tested in
 // @trellis/pane driver/op_call.test.ts; here: one call, no clicks, untrusted tag, fetch handed over for public ops.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -117,7 +117,7 @@ test("pane_act kind read with no matching op says to use the page; a named op sk
   const bare = await s.call("pane_act", { pane_id: "p-1", kind: "read" });
   assert.match(text(bare), /E_BAD_REQUEST kind read needs text/);
   const ghost = await s.call("pane_act", { pane_id: "p-9", kind: "read", text: "item" });
-  // R178: a pane id that is not open reads the agent's only open pane, and says so (it was E_NOT_FOUND no open pane p-9)
+  // A pane id that is not open reads the agent's only open pane, and says so (it was E_NOT_FOUND no open pane p-9)
   assert.match(text(ghost), /pane "p-9" is not open: used pane p-1, your only open pane/);
   assert.ok(!s.log.some((l) => l.m === "act"));
   s.done();
@@ -140,7 +140,7 @@ test("an op failure inside pane_act read is a failed step with the next rung", a
   s.done();
 });
 
-// --- desktop (R75-8): uia ops through the same tool, and desktop_snapshot / desktop_act ----------------------------------
+// --- desktop: uia ops through the same tool, and desktop_snapshot / desktop_act ----------------------------------
 
 import { appOpTool, composeAppOpHosts, desktopTools, formatOpFailure, type DesktopToolHost } from "./app_op.ts";
 
@@ -249,7 +249,7 @@ test("the desktop tools are hidden on a node without a desktop host", async () =
   rmrf(ws);
 });
 
-// R100a (v0.11.5): the agent is told it can look at a desktop window's picture.
+// The agent is told it can look at a desktop window's picture.
 test("desktop_snapshot's description says a window Open app started is a pane and can be looked at with vision_analyze", () => {
   const specs = desktopTools(() => undefined, { toolset: "pane", policy: undefined, parallelSafe: false });
   const snap = specs.find((t) => t.name === "desktop_snapshot")!;

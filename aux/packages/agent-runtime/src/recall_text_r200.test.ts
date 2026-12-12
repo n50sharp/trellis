@@ -1,4 +1,4 @@
-// R200 F3 (docs/ux/v112/r200-chat-speed.md section 3, card F3): recall runs on the owner's own words (turn.run recall_text),
+// Recall runs on the owner's own words (turn.run recall_text),
 // never on the wrapped chat prompt; it starts beside the user_msg ledger write and is limited to 800 ms.
 // Harness copied from turn_timing_r200.test.ts / recall_abstain.test.ts.
 import assert from "node:assert/strict";

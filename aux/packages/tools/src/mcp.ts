@@ -1,4 +1,4 @@
-// MCP client (card t_5bd8cd61, R24 batch C part 1; K4 safety rules from Hermes v1.0 tools/mcp/{policy,handlers,schema}.py).
+// MCP client.
 // The owner lists MCP servers in <config>/mcp.toml; the agent runtime connects (stdio child process, or http / sse url),
 // lists their tools and offers them as `mcp__<server>__<tool>`. Calls go through the registry like every built-in tool:
 // validation, loop guard, policy (net.request on host `mcp.<server>`), timeout, result cap, ledger events from the loop.

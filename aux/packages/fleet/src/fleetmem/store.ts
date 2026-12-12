@@ -1,4 +1,4 @@
-// Overlord fleet memory store: versioned items in fleet.db (spec 011 design decision 4, T140).
+// Overlord fleet memory store: versioned items in fleet.db (spec 011 design decision 4).
 // Specification references:
 // - docs/spec/05-design.md section 3.5 (fleet_memory table), docs/spec/03-architecture.md 6.6 and A9
 // - specs/011-mission-changes-code/tasks.md 'Contracts' (memory.items item shape)

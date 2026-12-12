@@ -1,4 +1,4 @@
-// Warning grouping for Kheira's own warn and error log records (v1.1.1 D8; R188).
+// Warning grouping for Kheira's own warn and error log records.
 // Reuses failureFingerprint and normaliseErrorText from ./fingerprint.ts byte for byte; never add a second normaliser.
 
 import { failureFingerprint } from "./fingerprint.ts";
@@ -66,7 +66,7 @@ export function extractWarningKey(rec: LogRecord): WarningKey {
   };
 }
 
-/** Computes the D8 warning fingerprint using the shared C12 failureFingerprint. */
+/** Computes the warning fingerprint using the shared failureFingerprint. */
 export function warningFingerprint(rec: LogRecord): string {
   const key = extractWarningKey(rec);
   return failureFingerprint({

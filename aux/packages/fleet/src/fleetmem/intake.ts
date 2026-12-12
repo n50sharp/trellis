@@ -1,4 +1,4 @@
-// Overlord intake of memory.propose (spec 011 design decision 4 and scenario 1, T140).
+// Overlord intake of memory.propose (spec 011 design decision 4 and scenario 1).
 // A proposal is accepted or rejected with a reason by rule; there is no owner approval for a lesson.
 // Records memory_proposed (unless the minion's replicated) and memory_decided on the ledger.
 
@@ -12,7 +12,7 @@ export interface IntakeDelivery {
 export interface IntakeDeps {
   store: FleetMemoryStore;
   append: (events: { kind: string; payload: Record<string, unknown>; sensitivity?: string }[]) => Promise<unknown>;
-  /** Redaction check (T139 redactForFleet): returns text with secrets masked. Default: a built-in pattern check. */
+  /** Redaction check (redactForFleet): returns text with secrets masked. Default: a built-in pattern check. */
   redact?: (text: string) => string;
   /** True when the minion's memory_proposed already replicated to this ledger. */
   replicated?: (proposal_id: string) => boolean;

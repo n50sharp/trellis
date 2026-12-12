@@ -1,4 +1,4 @@
-// v1.1.0 C3b: hasLearnedSkills reads `learned` in both front-matter forms (top level, or under metadata in the Agent
+// hasLearnedSkills reads `learned` in both front-matter forms (top level, or under metadata in the Agent
 // Skills form; metadata wins, the same as skills/src/spec.ts liftMetadata).
 import assert from "node:assert/strict";
 import fs from "node:fs";

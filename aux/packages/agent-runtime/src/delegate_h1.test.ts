@@ -1,4 +1,4 @@
-// v1.1.0 C18 H1 (R189, Cheng 9 Dec: "No need to set token limit for the helpers"): a task helper (delegate_task child)
+// A task helper (delegate_task child)
 // has no token cap, and its tokens do not count toward the parent turn's input cap. They are still recorded as `usage`
 // events with lane "delegate" and are part of the turn's reported usage. The wall, turn and tool-call caps stay
 // (delegate.test.ts covers the tool-call cap).

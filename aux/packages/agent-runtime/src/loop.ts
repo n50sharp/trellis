@@ -85,12 +85,12 @@ export interface AgentRuntimeOptions {
   profile: AgentProfile;
   catalog: CatalogModel[];
   retryBackoffsMs?: readonly number[];
-  /** R82-C1: idle time after a turn before the session capsule is made. Default 30 min (SESSION_IDLE_MS); tests shorten it. */
+  /** Idle time after a turn before the session capsule is made. Default 30 min (SESSION_IDLE_MS); tests shorten it. */
   idleCapsuleMs?: number;
-  /** v1.2.0 M7: sessions kept in memory at once (default MAX_SESSIONS_IN_MEMORY); the oldest idle one beyond it is evicted. */
+  /** Sessions kept in memory at once (default MAX_SESSIONS_IN_MEMORY); the oldest idle one beyond it is evicted. */
   maxSessionsInMemory?: number;
   /**
-   * R181: how long after the wall time cap a turn may still take to wind down (the cap aborts its model and tool calls). Past it the
+   * How long after the wall time cap a turn may still take to wind down (the cap aborts its model and tool calls). Past it the
    * turn ends anyway, even when a call has not returned. Default WALL_GRACE_MS; tests shorten it.
    */
   wallGraceMs?: number;
@@ -100,41 +100,41 @@ export interface AgentRuntimeOptions {
   checkpointHook?: (sessionId: string) => BeforeWriteHook;
   /** A10 pane controller on this node (pane-host.ts, via the core); set only when the node has panes. */
   paneHost?: PaneToolHost;
-  /** R31: aux state dir holding rules.md and welcome.json (default: TRELLIS_AUX_STATE, else the per-OS default). */
+  /** Aux state dir holding rules.md and welcome.json (default: TRELLIS_AUX_STATE, else the per-OS default). */
   stateDir?: string;
 }
 
 /**
- * R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, F2): the most the learned-skills note of the owner's pane may hold a chat turn
+ * The most the learned-skills note of the owner's pane may hold a chat turn
  * before the model call (ms). A slower pane list leaves the note out, as a failed one does.
  */
 const OWNER_SKILLS_NOTE_MS = 300;
 
 /**
- * v1.2.0 M7 (R206): at most this many sessions stay in memory. A session is its whole transcript, and it used to stay until the
- * process exited. The one beyond the limit that was used longest ago and is idle is stopped like at shutdown (its ledger is
+ * At most this many sessions stay in memory. A session is its whole transcript, so the
+ * one beyond the limit that was used longest ago and is idle is stopped like at shutdown (its ledger is
  * already saved: every message is appended as it happens); its next turn rebuilds it from the ledger, as after a restart.
  */
 export const MAX_SESSIONS_IN_MEMORY = 8;
 
-/** v1.2.0 M7: one 'mem' line at start and then every 5 minutes. */
+/** One 'mem' line at start and then every 5 minutes. */
 export const MEM_LINE_MS = 5 * 60_000;
 
-/** R181: how long a turn may take to wind down after its wall time cap before it is ended anyway (default of wallGraceMs). */
+/** How long a turn may take to wind down after its wall time cap before it is ended anyway (default of wallGraceMs). */
 export const WALL_GRACE_MS = 30_000;
 
 /** The persona, then the owner's rules (R31: inside the frozen prefix, read once per session), then the role. */
 export function buildSystemPrompt(profile: AgentProfile, rules = ""): string {
   const parts: string[] = [];
   if (profile.persona) parts.push(profile.persona);
-  // R31: the owner's default rules sit right after the persona, inside the frozen prefix (read once per session).
+  // The owner's default rules sit right after the persona, inside the frozen prefix (read once per session).
   if (rules) parts.push(rules);
   if (profile.role) parts.push(`Role: ${profile.role}`);
   return parts.length > 0 ? parts.join("\n\n") : "You are a helpful Kheira agent.";
 }
 
 /**
- * C8: one `notes` file-user op sent to the machine's owner profile (bus owner.profile). null = write this agent's own copy:
+ * One `notes` file-user op sent to the machine's owner profile (bus owner.profile). null = write this agent's own copy:
  * the profile is not merged yet ({local: true}, the migrate_profile job has not run) or this node's aux-node has no such
  * method (an older aux-node). Any other error is the op's refusal, with its code (ToolError), as the local op would give.
  */
@@ -232,7 +232,7 @@ export class AgentRuntime {
     }
     this.defaultModel = initialModel;
 
-    // C8 (docs/78-v110-design.md 1 M4 "Profile hooks"): `notes` file user goes to the machine's one owner profile (one
+    // `notes` file user goes to the machine's one owner profile (one
     // owner.profile bus call, aux-node runs the same Notes op on <state>/owner/USER.md). createAgentFiles hands its options to
     // `new Notes` unchanged, so userWrite reaches Notes through them.
     const filesOpts: Parameters<typeof createAgentFiles>[0] & Pick<NotesOptions, "userWrite"> = {
@@ -315,7 +315,7 @@ export class AgentRuntime {
       this.registry.register(tool);
     }
 
-    // R24 C1: vision_analyze (agent's own model if it takes images, else a vision model from models.toml; every call
+    // vision_analyze (agent's own model if it takes images, else a vision model from models.toml; every call
     // through the core egress) and the MCP servers of mcp.toml (mcp__<server>__<tool>; a dead server is skipped).
     const paneHost = opts.paneHost;
     const visionBackend = createModelVisionBackend({
@@ -370,7 +370,7 @@ export class AgentRuntime {
   }
 
   /**
-   * Working budget B for a model (v0.10.2 A1b): 70% of (its real window minus a reply reserve), under the profile's
+   * Working budget B for a model: 70% of (its real window minus a reply reserve), under the profile's
    * budget_cap (none by default). Compaction triggers at B.
    */
   budgetOf(model: CatalogModel): number {
@@ -442,7 +442,7 @@ export class AgentRuntime {
     if (this.memTimer) clearInterval(this.memTimer);
     this.pendingSessions.clear();
     if (this.pendingOutcomes.size > 0) {
-      // C4: let the outcome records in flight land, but never hold a shutdown for long on a stuck core
+      // Let the outcome records in flight land, but never hold a shutdown for long on a stuck core
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([
         Promise.allSettled([...this.pendingOutcomes]),
@@ -466,7 +466,7 @@ export class AgentRuntime {
     return { sessions_in_memory: this.sessions.size, evictions: this.evictions };
   }
 
-  /** v1.2.0 M7: one 'mem' info line (same shape in trellisd, aux-node and agent-runtime; numbers only, no owner text). */
+  /** One 'mem' info line (same shape in trellisd, aux-node and agent-runtime; numbers only, no owner text). */
   logMem(): void {
     const mb = (n: number): number => Math.round((n / 1_048_576) * 10) / 10;
     const m = process.memoryUsage();
@@ -492,7 +492,7 @@ export class AgentRuntime {
     );
   }
 
-  /** v1.2.0 M7: the 'mem' line once now and then every intervalMs (default 5 min); stops in close(). */
+  /** The 'mem' line once now and then every intervalMs (default 5 min); stops in close(). */
   startMemLog(intervalMs: number = MEM_LINE_MS): void {
     if (this.memTimer || this.closed) return;
     this.logMem();
@@ -555,7 +555,7 @@ export class AgentRuntime {
     return receipt;
   }
 
-  /** R200 F4: rebuilds and caches the session from the ledger without running a turn. */
+  /** Rebuilds and caches the session from the ledger without running a turn. */
   async warmSession(params: { session_id?: string }): Promise<{ ok: boolean }> {
     if (!params?.session_id || typeof params.session_id !== "string") {
       throw new CoreError({ code: "E_BAD_REQUEST", message: "session.warm requires session_id" });
@@ -592,7 +592,7 @@ export class AgentRuntime {
       turnId: params.turn_id,
       sessionId: params.session_id,
       startedAt: Date.now(),
-      // R87: a turn.run wall_s (a mission task sizes it to its steps) wins over the profile's flat caps.wall_s.
+      // A turn.run wall_s (a mission task sizes it to its steps) wins over the profile's flat caps.wall_s.
       wallS: typeof params.wall_s === "number" && Number.isFinite(params.wall_s) ? params.wall_s : this.profile.caps?.wall_s,
       ...(explore ? { explore } : {}),
       abortController: new AbortController(),
@@ -672,9 +672,9 @@ export class AgentRuntime {
         const activeSkills = await this.skills.list();
         await refreshSkillIndex(this, session, activeSkills);
 
-        // R125: name the learned skills of the app on the owner's pane, so a fitting one is run before hand work.
+        // Name the learned skills of the app on the owner's pane, so a fitting one is run before hand work.
         if (turn.ownerChat) {
-          // R200 F2: within OWNER_SKILLS_NOTE_MS (ownerAppSkillsNote never throws; a late note is dropped)
+          // Within OWNER_SKILLS_NOTE_MS (ownerAppSkillsNote never throws; a late note is dropped)
           let noteTimer: NodeJS.Timeout | undefined;
           const note = await Promise.race([
             this.ownerAppSkillsNote(activeSkills),
@@ -683,7 +683,7 @@ export class AgentRuntime {
           if (note) this.compiler.addContext(session.ctxState, note);
         }
 
-        // T078: text from another agent or node is data: fenced, never a slash command, never trusted provenance.
+        // Text from another agent or node is data: fenced, never a slash command, never trusted provenance.
         const fromFleet = params.trigger === FLEET_TRIGGER;
         const slash = fromFleet ? undefined : await slashSkill(params.text, activeSkills);
         if (slash) {
@@ -692,9 +692,9 @@ export class AgentRuntime {
         }
         const promptText = withFollowUps(session, fromFleet ? fenceFleetText(params.text) : slash ? slash.text : params.text);
 
-        // R200 F3 (docs/ux/v112/r200-chat-speed.md section 3, F3): recall looks at the owner's own words (recall_text), not
+        // Recall looks at the owner's own words (recall_text), not
         // the rules a chat wraps around them, runs while user_msg is written, and is dropped after RECALL_LIMIT_MS.
-        // C6 (design 1 M3, 6.1): the recall plan is rules only (recall_query.ts): a follow-up also searches with the
+        // The recall plan is rules only (recall_query.ts): a follow-up also searches with the
         // previous user text head, past episodes (capsules) are allowed and capped, a date in the prompt boosts that
         // day. No model call in the turn for recall.
         const recallText = recallTextOf(params);
@@ -776,7 +776,7 @@ export class AgentRuntime {
       keepLateSteers(this, session);
       session.lastTurnEndedAt = Date.now();
       if (hardStopped && this.sessions.get(session.sessionId) === session) {
-        // R181: the old agent may still hold the hung call (pi Agent runs one prompt at a time): the next turn gets a fresh one
+        // The old agent may still hold the hung call (pi Agent runs one prompt at a time): the next turn gets a fresh one
         this.sessions.delete(session.sessionId);
         if (session.followUps.length > 0) this.carriedFollowUps.set(session.sessionId, session.followUps.splice(0));
       }
@@ -794,7 +794,7 @@ export class AgentRuntime {
   }
 
   /**
-   * R125: the learned skills of the app(s) on the owner's pane: the panes shown in a canvas, else the ones the owner opened
+   * The learned skills of the app(s) on the owner's pane: the panes shown in a canvas, else the ones the owner opened
    * or attached. "" without panes, without a matching skill, or when the pane list cannot be read (the turn goes on).
    */
   private async ownerAppSkillsNote(skills: Skill[]): Promise<string> {
@@ -819,10 +819,10 @@ export class AgentRuntime {
   }
 
   /**
-   * C4 (docs/78-v110-design.md 1 M2, 6.1): one `turn_outcome` per turn, built from what the turn already holds (outcome.ts,
+   * One `turn_outcome` per turn, built from what the turn already holds (outcome.ts,
    * pure) and appended on a later tick, after turn_end was sent. The reply never waits for it; a failed append is only logged.
-   * The late owner_signal is not done here: it is a background job (card C18) using outcome.ts ownerSignalUpdate.
-   * C13b: the turn's text skill runs (design 5.1 'Hooks') ride the same append, with the model the turn ended on.
+   * The late owner_signal is not done here: it is a background job using outcome.ts ownerSignalUpdate.
+   * The turn's text skill runs (design 5.1 'Hooks') ride the same append, with the model the turn ended on.
    */
   private recordOutcome(turn: ActiveTurnState, stopReason: TurnStopReason): void {
     const usage = this.turnUsageCalls.get(turn.turnId) ?? [];
@@ -849,7 +849,7 @@ export class AgentRuntime {
           reviewEnabled: this.resolved.learning.review,
           minToolCalls: this.resolved.learning.min_tool_calls,
         });
-        // C13b: one skill_run {skill_kind: text, via: turn} per text skill the turn used, in the same append (outcome.ts textSkillRuns)
+        // One skill_run {skill_kind: text, via: turn} per text skill the turn used, in the same append (outcome.ts textSkillRuns)
         const runs = textSkillRuns(payload, { model: turn.effectiveModel.id });
         return this.core.ledgerAppend([{ kind: "turn_outcome", ...row, payload }, ...runs.map((r) => ({ kind: "skill_run" as const, ...row, payload: r }))]);
       })
@@ -878,7 +878,7 @@ export class AgentRuntime {
     };
   }
 
-  /** R82-C1: one aux line per turn: where the time went (ms). pre = before the first model call. */
+  /** One aux line per turn: where the time went (ms). pre = before the first model call. */
   private logTurnTiming(turn: ActiveTurnState, t: TurnTiming): void {
     console.error(JSON.stringify({ level: "info", msg: "turn timing", agent: this.agentId, session: turn.sessionId, turn: turn.turnId, ...this.buildTurnTiming(t) }));
   }

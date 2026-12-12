@@ -1,4 +1,4 @@
-// R75-8: the Electron-as-CDP launch path: the plan (what is refused and why) and the pipe, with a fake app on the other end.
+// The Electron-as-CDP launch path: the plan (what is refused and why) and the pipe, with a fake app on the other end.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";

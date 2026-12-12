@@ -1,6 +1,6 @@
-// v1.1.0 C15 (Kheira M13d): the `failure_notes` background job. docs/78-v110-design.md 5.4 point 5 (clean duplicate failure
-// notes), 6.1 (background only: nothing in a turn), 6.4 (risky changes listed afterwards with undo words) and 6.9 'C15'.
-// Owner's words (CHANGELOG R186): "Cleaning multiple failure is important."
+// The `failure_notes` background job. docs/78-v110-design.md 5.4 point 5 (clean duplicate failure
+// notes), 6.1 (background only: nothing in a turn), 6.4 (risky changes listed afterwards with undo words) and 6.9.
+// Owner's words (CHANGELOG): "Cleaning multiple failure is important."
 //
 // Memory items and MEMORY.md / USER.md entries that name a skill and a failure are grouped per skill and agent
 // (skills/src/health_review.ts groupFailureNotes / planFailureNoteCleanup): the newest stays, rewritten to
@@ -8,15 +8,15 @@
 // Every write goes through aux-node bus methods that act for the agent the note belongs to (the background agent never
 // opens another agent's home):
 //   items   memory.edit (a supersede: the old item closes, the pointer is a new item) and memory.forget (one close event);
-//   notes   memory.manage forget / edit with the note's ref (the C9 fingerprint delete: the entry is found again by its
+//   notes   memory.manage forget / edit with the note's ref (the fingerprint delete: the entry is found again by its
 //           text fingerprint at write time) for MEMORY.md; owner.profile replace / remove for USER.md (the one owner profile
-//           of C8: a notes.write into the agent's home copy is undone by the next mirror pass; notes.write only before the
+//           of the owner profile: a notes.write into the agent's home copy is undone by the next mirror pass; notes.write only before the
 //           profile is merged, userNoteWrite).
 // Undo: what each write took away is kept in the background agent's own home (<home>/background/undo/<job>.json, aux-sdk
-// atomicWriteJson with its retry, R162) and "undo background change <job>" in chat (memory_manage undo -> an owner_change job,
+// atomicWriteJson with its retry) and "undo background change <job>" in chat (memory_manage undo -> an owner_change job,
 // jobs.ts runOwnerChangeJob) puts it back: items by memory.manage restore (a new remember of the old text), notes re-added.
-// Reuse: Hermes agent/learning_graph.py memory_fingerprint (C9 noteRef), Hermes agent/curator.py run report (one plain line
-// per change), Kheira aux-node memory.ts forget / edit / manage / notesWrite (C9, C18), jobs.ts runOwnerChangeJob's soft fail.
+// Reuse: Hermes agent/learning_graph.py memory_fingerprint (noteRef), Hermes agent/curator.py run report (one plain line
+// per change), Kheira aux-node memory.ts forget / edit / manage / notesWrite, jobs.ts runOwnerChangeJob's soft fail.
 // Needs from aux-node (not owned here; see .sf/result.json): bus `memory.agents` (background only) -> {agents: string[]},
 // for the daily job, which names no agent. Without it the job is skipped with a plain line; a job naming an agent runs.
 import fs from "node:fs";
@@ -126,7 +126,7 @@ export interface FailureNotesCount {
 }
 
 /**
- * One USER.md op for `agent`. USER.md is the machine's one owner profile (C8): an agent's home copy is only a mirror that
+ * One USER.md op for `agent`. USER.md is the machine's one owner profile: an agent's home copy is only a mirror that
  * aux-node owner_profile.ts mirrorOwnerProfile writes back over, so a notes.write there would be undone on the next mirror
  * pass. The op goes to bus owner.profile (the background agent may name another agent, as loop.ts ownerProfileWrite does);
  * only when the profile is not merged yet ({local: true}) or aux-node has no owner.profile is the agent's own copy written.
@@ -172,7 +172,7 @@ async function apply(env: JobEnv, ctx: JobCtx, op: CleanOp): Promise<UndoOp | nu
   return op.op === "close" ? { t: "note_removed", agent: e.agent, file, text: e.text } : { t: "note_rewritten", agent: e.agent, file, text: e.text, pointer };
 }
 
-/** A skill works again: the newest judged run worked and it is not on hold (bus skill.health status, the C12 row). */
+/** A skill works again: the newest judged run worked and it is not on hold (bus skill.health status, the projection row). */
 async function worksAgain(env: JobEnv, ctx: JobCtx, skill: string): Promise<boolean> {
   try {
     const r = await env.bus.request<{ health?: Record<string, unknown> }>("skill.health", { action: "status", skill });

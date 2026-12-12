@@ -1,4 +1,4 @@
-// B2 (card t_e2ac88e6) item 4: choose the node's embedder. "minilm" = the real all-MiniLM-L6-v2 model (meaning-based
+// Choose the node's embedder. "minilm" = the real all-MiniLM-L6-v2 model (meaning-based
 // search); when it cannot load (no model file, onnxruntime missing, corrupt file) fall back to the feature-hash
 // embedder and log a warning, so memory search keeps working. "hash" = test-only feature hashing, "off" = none.
 import { HashEmbedder, type Embedder, type EmbedLogFn } from "./embed.ts";

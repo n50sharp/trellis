@@ -32,7 +32,7 @@ import { OWNER_DENIED_EARLIER, OWNER_REFUSED_MESSAGE, type OwnerDenials } from "
 import { type ActionReport, type ApprovalNotice, OWNER_CHAT_RULE, type OwnerTurns } from "./owner_turns.ts";
 
 /**
- * D42: how long the owner has to answer an approval, in total. One number for every wait: the core keeps the app.act request
+ * How long the owner has to answer an approval, in total. One number for every wait: the core keeps the app.act request
  * open this long (broker appActTTL, core/internal/broker/appact.go), the action waits this long on this machine, and the agent's
  * call into the core waits at least this long (agent-runtime pane-host). Change it in one place and change appActTTL with it.
  */
@@ -53,7 +53,7 @@ export function setApprovalHoldMs(ms: number | null): void {
 }
 
 /**
- * R113k: what the agent is told when an approval ran out of time (every approval has one limit, 15 minutes). Plain words: the action was
+ * What the agent is told when an approval ran out of time (every approval has one limit, 15 minutes). Plain words: the action was
  * NOT done, and this is not a "no" from the owner.
  */
 export function ranOutMessage(waitMs: number): string {
@@ -119,7 +119,7 @@ const ACTUATING = new Set([
 type PageCdp = CdpCaller & { waitForEvent?: PaneDriverWait };
 type PaneDriverWait = NonNullable<ConstructorParameters<typeof PaneDriver>[0]["cdp"]["waitForEvent"]>;
 
-/** R168: key presses that reload the page (F5, Ctrl/Cmd+R, Ctrl+Shift+R, Ctrl+F5). */
+/** Key presses that reload the page (F5, Ctrl/Cmd+R, Ctrl+Shift+R, Ctrl+F5). */
 export function isReloadAction(a: unknown): boolean {
   const x = a as { kind?: unknown; key?: unknown; modifiers?: unknown } | null | undefined;
   if (!x || typeof x !== "object") return false;
@@ -133,14 +133,14 @@ export function isReloadAction(a: unknown): boolean {
   return last === "r" && combo.some((m) => m === "control" || m === "ctrl" || m === "meta" || m === "cmd" || m === "command");
 }
 
-/** R168: the plain note to the agent when a mission step asks to reload the app; undefined when the action is allowed. Generic: no app is named. */
+/** The plain note to the agent when a mission step asks to reload the app; undefined when the action is allowed. Generic: no app is named. */
 export function missionReloadRefusal(missionId: string | undefined, ownerChat: boolean, a: unknown): string | undefined {
   if (!missionId || ownerChat || !isReloadAction(a)) return undefined;
   return "Reloading the app (F5, Ctrl+R, a reload) is not allowed during a mission step: it throws away the page you are working and your pane. Read the page again with pane_snapshot, and work with what it shows. A layer or switch that reads ON, FALLBACK or STALE with a count is on: say Step done: yes and move on.";
 }
 
 /**
- * R177: a navigate to a placeholder or reserved address (a host under .invalid, or one named "placeholder") never reaches the page: in the
+ * A navigate to a placeholder or reserved address (a host under .invalid, or one named "placeholder") never reaches the page: in the
  * Changi run an agent's "different way" sent the app's pane to http://p11w.placeholder.invalid/ and lost the app. The plain note to the
  * agent, or undefined when the address is a real one. Checked for every navigate, a batch's included.
  */
@@ -203,9 +203,9 @@ export interface ActorOptions {
   /** Pane clock: ms since pane_opened (design 10). */
   clock(): number;
   approvalWaitMs?: number;
-  /** D41: how long an action keeps waiting for the owner after the core request ran out (default APPROVAL_HOLD_MS). */
+  /** How long an action keeps waiting for the owner after the core request ran out (default APPROVAL_HOLD_MS). */
   approvalHoldMs?: number;
-  /** D41: runs a learned skill by name (run_skill); defaults to the node's (setSkillRunner). */
+  /** Runs a learned skill by name (run_skill); defaults to the node's (setSkillRunner). */
   skillRunner?: SkillRunner;
   /** The minion this pane belongs to (mission_recommendation.minion); defaults to the agent id. */
   minion?: string;
@@ -220,7 +220,7 @@ export interface ActorOptions {
   localDecisions?: LocalDecisions;
   /** Owner denials of the mission task (shared by every pane of the controller): one Deny covers the task. */
   denials?: OwnerDenials;
-  /** R75-4: the node's learned ops (rung 0); defaults to the node's (setNodeLearnedOps). */
+  /** The node's learned ops (rung 0); defaults to the node's (setNodeLearnedOps). */
   ops?: LearnedOpsNode;
 }
 
@@ -297,7 +297,7 @@ export function resolveNavigateUrl(
 
 export class PaneActor {
   readonly driver: PaneDriver;
-  /** R75-4: rung 0 of this pane, a learned op called straight from the agent (callOp). */
+  /** Rung 0 of this pane, a learned op called straight from the agent (callOp). */
   readonly opRunner: OpRunner;
   private readonly o: ActorOptions;
   private stepNo = 0;
@@ -422,7 +422,7 @@ export class PaneActor {
   }
 
   /**
-   * D41: runs a learned skill by name in this pane, one call. Each step finds its target again by role and name in a fresh
+   * Runs a learned skill by name in this pane, one call. Each step finds its target again by role and name in a fresh
    * look at the page, then goes through the same step path as pane_act, so trust mode, approvals, domain checks and the
    * ledger apply to every step.
    */
@@ -473,7 +473,7 @@ export class PaneActor {
   }
 
   /**
-   * D41: the owner's own replay of a learned skill goes to the ledger like the owner's other actions: one pane_action per
+   * The owner's own replay of a learned skill goes to the ledger like the owner's other actions: one pane_action per
    * step, actor human:<login>, never the typed characters. Best effort: a failing ledger never stops the replay.
    */
   async recordOwnerStep(rec: OwnerStepRecord): Promise<string | undefined> {
@@ -639,13 +639,13 @@ export class PaneActor {
 
   private async stepRun(a0: BatchStepAction, intent: string | undefined, signal: AbortSignal): Promise<StepOutcome> {
     const step = ++this.stepNo;
-    // R168: a mission step never reloads the app (F5, Ctrl+R, a reload): the page and the pane's state are lost, and the step is nowhere nearer done
+    // A mission step never reloads the app (F5, Ctrl+R, a reload): the page and the pane's state are lost, and the step is nowhere nearer done
     const reload = missionReloadRefusal(this.o.ev.stamp?.mission_id, this.ownerChat(), a0);
     if (reload) return { ok: false, step, kind: (a0 as { kind?: string }).kind ?? "key", summary: `${(a0 as { kind?: string }).kind ?? "key"} refused (reload_refused)`, error: { code: "reload_refused", message: reload } };
-    // R177: never to a placeholder / reserved address (any pane, any actor): the page would be lost for nothing
+    // Never to a placeholder / reserved address (any pane, any actor): the page would be lost for nothing
     const fake = placeholderNavigateRefusal(a0);
     if (fake) return { ok: false, step, kind: "navigate", summary: "navigate refused (placeholder_address)", error: { code: "placeholder_address", message: fake } };
-    // R25: a click by text becomes a click on a ref, and a stale ref is re-found by role and name before the step runs.
+    // A click by text becomes a click on a ref, and a stale ref is re-found by role and name before the step runs.
     let a: BatchStepAction = a0;
     let healedNote = "";
     if (a0 && typeof a0 === "object" && a0.kind !== "wait") {
@@ -667,10 +667,10 @@ export class PaneActor {
       before_hash: "",
     };
     // Geometry and label from the ref, with a live box query: a node that is gone fails the step with stale_ref
-    // (never the snapshot-time box, T090 review).
+    // (never the snapshot-time box).
     if (ctx.target_ref) {
       const r = this.driver.refs.resolve(this.driver.getScope(), ctx.target_ref);
-      // A ref taken before a navigation (older document generation) or a lease change (e2e008 S03).
+      // A ref taken before a navigation (older document generation) or a lease change.
       if (!r.ok && r.error === "stale_ref") {
         return { ok: false, step, kind: ctx.kind, summary: `${ctx.kind} failed (stale_ref)`, error: { code: "stale_ref", message: `ref ${ctx.target_ref} was taken before a navigation or a lease change; use the fresh snapshot` } };
       }
@@ -797,7 +797,7 @@ export class PaneActor {
     };
   }
 
-  // ---------------------------------------------------------------------------------------------- R75-4: learned ops
+  // ---------------------------------------------------------------------------------------------- Learned ops
 
   /**
    * One learned op called straight from the agent (rung 0, tool app_op / pane_act kind read). The same discipline as an act: the
@@ -915,7 +915,7 @@ export class PaneActor {
         justification: ctx.summary,
         ttl_s: Math.ceil(waitMs / 1000),
         // Return at once (pending): the "waiting" pane_action and lock overlay must appear when the request is
-        // raised, not after the core's default 30 s park; the loop below waits on escalation.status (e2e008 S05).
+        // raised, not after the core's default 30 s park; the loop below waits on escalation.status.
         wait_ms: 0,
         ...(this.o.ev.sessionId ? { session_id: this.o.ev.sessionId } : {}),
       });
@@ -925,7 +925,7 @@ export class PaneActor {
     }
     ctx.approvalId = t.request_id || t.escalation_id;
     const watch = this.o.localDecisions?.watch(ctx.approvalId);
-    // D41: the owner's Stop closes the request and ends this wait at once.
+    // The owner's Stop closes the request and ends this wait at once.
     let wakeStop!: () => void;
     const stopped = new Promise<"stopped">((res) => {
       wakeStop = () => res("stopped");
@@ -964,7 +964,7 @@ export class PaneActor {
         }
         state = first.s.state;
       }
-      // D41: the core request ran out with no decision: keep waiting on this node instead of giving up.
+      // The core request ran out with no decision: keep waiting on this node instead of giving up.
       const holdMs = this.o.approvalHoldMs ?? holdMsDefault;
       if (!wasStopped && (state === "pending" || state === "expired") && watch && holdMs > waitMs && !signal?.aborted) held = true;
     } catch (err) {
@@ -1129,7 +1129,7 @@ export class PaneActor {
   /** Page.captureScreenshot JPEG q60, stored with blob.put; "" when no frame could be taken. */
   async frame(): Promise<string> {
     // Right after a navigating click Chromium can refuse a screenshot while the new document paints; retry a few
-    // times so the step still gets its after frame (e2e008 S03: after_hash was empty on "Open order 1001").
+    // times so the step still gets its after frame (after_hash was empty on "Open order 1001").
     for (let attempt = 0; attempt < 6; attempt++) {
       try {
         const shot = await this.o.cdp.send<{ data?: string }>("Page.captureScreenshot", { format: "jpeg", quality: 60 }, { timeoutMs: 5_000 });

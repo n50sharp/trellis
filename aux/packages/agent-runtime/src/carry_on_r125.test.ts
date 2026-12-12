@@ -1,4 +1,4 @@
-// R125: an owner chat turn carries on past caps.tool_calls (progress line, hard stop at 3x, waits are not steps),
+// An owner chat turn carries on past caps.tool_calls (progress line, hard stop at 3x, waits are not steps),
 // and learned skills of the owner's open app are offered first. Real AgentRuntime over the fake core/upstream sockets.
 
 import assert from "node:assert/strict";

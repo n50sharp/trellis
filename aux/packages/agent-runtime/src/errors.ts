@@ -1,6 +1,6 @@
-// Provider & core error classifier for @trellis/agent-runtime (E20-S01, v1.1.0 E1).
+// Provider & core error classifier for @trellis/agent-runtime (E20-S01).
 // Spec: docs/spec/05-design.md section 5.1 (E_PROVIDER class), schema/v1/errors.json, docs/spikes/X1-pi-socket.md section 4.
-// T046 (spec 005 plan decisions 6 and 7; E20-S02, E20-S05): E_CAP_REACHED from the core budget gate is a budget stop
+// E_CAP_REACHED from the core budget gate is a budget stop
 // (never retried), E_RATE_LIMITED or a 401/403 carrying the core's cooldown hint is a credential rotation (the core
 // picks the next pooled credential, the runtime never sees a key), and an overloaded provider is marked for fallback.
 // Ported from Hermes Agent v1.0 (MIT License, Copyright (c) Nous Research):
@@ -425,7 +425,7 @@ export function classifyProviderError(msg: AssistantMessage, opts: ClassifyOptio
     };
   }
 
-  // 2c. (R190) Nous 402 plan/usage-window limit (kept apart from prepaid credits) -> abort
+  // 2c. Nous 402 plan/usage-window limit (kept apart from prepaid credits) -> abort
   if (
     status === 402 &&
     (errorCode === "usage_window_and_credits_exhausted" ||

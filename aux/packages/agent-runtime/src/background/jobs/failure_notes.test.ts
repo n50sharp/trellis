@@ -1,4 +1,4 @@
-// v1.1.0 C15 (docs/78-v110-design.md 5.4 point 5, 6.4, 6.9 'C15'): the failure_notes background job against a small in-memory fake of
+// The failure_notes background job against a small in-memory fake of
 // aux-node's memory bus methods (items, MEMORY.md / USER.md notes, skills). It is run by skills/src/health_review.test.ts, which
 // imports it (agent-runtime runs only the flat src/*.test.ts).
 import assert from "node:assert/strict";
@@ -27,7 +27,7 @@ interface FakeItem {
 
 /**
  * An in-memory aux-node for one agent: memory.agents, memory.manage (list / forget / edit / restore), memory.forget, memory.edit,
- * notes.write, owner.profile, skill.health. `profile` models C8's one owner profile: "merged" (default) = notes.user is the
+ * notes.write, owner.profile, skill.health. `profile` models the one owner profile: "merged" (default) = notes.user is the
  * machine profile; owner.profile edits it and a notes.write file=user only lands in the agent's home mirror, which the next
  * mirror pass writes over (so it is lost); "local" = owner.profile answers {local: true} (not merged yet) and notes.write
  * file=user is the real copy; "none" = an older aux-node without owner.profile.

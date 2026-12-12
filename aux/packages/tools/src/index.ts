@@ -1,6 +1,6 @@
 // @trellis/tools: tool registry, built-in tools, workspace containment and loop guard.
 // Specification: docs/spec/05-design.md section 6.1 (`ToolSpec`), docs/spec/01-prd.md stories E04-S01, E04-S02,
-// E04-S04; card T025 in specs/003-m1-agent-thinks/tasks.md.
+// E04-S04; specs/003-m1-agent-thinks/tasks.md.
 
 import { Registry, type ToolSpec } from "./registry.ts";
 import { fileTools } from "./files.ts";
@@ -42,11 +42,11 @@ export function builtinTools(): ToolSpec[] {
 export function createDefaultRegistry(): Registry {
   const r = new Registry();
   for (const t of builtinTools()) r.register(t);
-  // R111: `cleanup` is in the 'cleanup' toolset only (agents opt in), not a built-in; without a core service it answers E_UNAVAILABLE.
+  // `cleanup` is in the 'cleanup' toolset only (agents opt in), not a built-in; without a core service it answers E_UNAVAILABLE.
   for (const t of cleanupTools) r.register(t);
-  // R122: `mission_rerun` is in the 'missions' toolset only (agents opt in); it asks the overlord through the ledger.
+  // `mission_rerun` is in the 'missions' toolset only (agents opt in); it asks the overlord through the ledger.
   for (const t of missionRerunTools) r.register(t);
-  // v1.1.0 C9: `memory_manage` and `skill_health` are in the 'memory' toolset (the chat agent's, next to recall / remember);
+  // `memory_manage` and `skill_health` are in the 'memory' toolset (the chat agent's, next to recall / remember);
   // they reach aux-node through ToolCore.busRequest (set by agent-runtime loop.ts) and answer E_UNAVAILABLE without it. Registered here, like the two above, because
   // builtinTools() is the fixed list of the tool-only built-ins (index.test.ts).
   for (const t of [...memoryManageTools, ...skillHealthTools]) r.register(t);

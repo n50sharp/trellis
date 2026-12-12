@@ -1,12 +1,12 @@
-// B2 (card t_e2ac88e6) item 2: skill usage tracking. A small json beside each skills folder
+// Skill usage tracking. A small json beside each skills folder
 // (`<skills dir>.usage.json`, so `<state>/skills.usage.json` for the shared folder). Best effort: a failed write never breaks a turn.
-// v1.1.0 C5 (docs/78-v110-design.md 1 M5 "Life cycle data", 2 C5): each record grows to the Hermes record shape, ported from
+// Each record grows to the Hermes record shape, ported from
 // Hermes Agent (MIT) tools/skill_usage.py `_empty_record` / `bump_use` / `bump_patch` / `record_created` / `set_state`:
 // use_count, view_count, patch_count, last_used_at, created_at, created_by, state (active|stale|archived), state_at, pinned,
-// plus first_seen_at (Hermes: when the curator first anchored the skill's clock). The B2 names (count, last_used, patches,
+// plus first_seen_at (Hermes: when the curator first anchored the skill's clock). The alias names (count, last_used, patches,
 // last_patched, agent_created) are still written next to them, so skills.ts skills_list, aux-node wire_learn and an older
 // node that reads this file keep working.
-// v1.1.2 M11 (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3 and 4): `workflow` is who made a skill the
+// `workflow` is who made a skill the
 // background workflow job drafted from two ok runs with the same steps; such a skill starts in the state `candidate` (kept
 // after 2 ok uses, retired after 2 failed ones: m11b). The curator archives only agent / review skills and moves only active
 // <-> stale, so it leaves a candidate alone; a use never makes a candidate active.
@@ -15,10 +15,10 @@ import fsp from "node:fs/promises";
 import { atomicWriteFileSync } from "@trellis/tools";
 import { atomicWrite } from "./common.ts";
 
-/** Who made a skill (design 1 M5; v1.1.2 M11 adds `workflow`). Only `agent` and `review` are ever archived by the curator. */
+/** Who made a skill (design 1 M5; `workflow` is one too). Only `agent` and `review` are ever archived by the curator. */
 export type CreatedBy = "owner" | "agent" | "review" | "learn" | "fleet" | "starter" | "workflow" | "unknown";
 export const CREATED_BY: readonly CreatedBy[] = ["owner", "agent", "review", "learn", "fleet", "starter", "workflow", "unknown"];
-/** v1.1.2 M11: `candidate` is a workflow skill not yet kept. */
+/** `candidate` is a workflow skill not yet kept. */
 export type SkillState = "active" | "stale" | "archived" | "candidate";
 export const SKILL_STATES: readonly SkillState[] = ["active", "stale", "archived", "candidate"];
 
@@ -31,19 +31,19 @@ export interface SkillUse {
   last_used_at: string | null;
   last_patched_at?: string;
   created_at?: string;
-  /** Absent on a record written before C5, until the curator's migration fills it. */
+  /** Absent on a record written before the stamp, until the curator's migration fills it. */
   created_by?: CreatedBy;
   state: SkillState;
   state_at?: string;
   pinned: boolean;
   /** When the curator first saw the skill without a creation record: the archive clock starts here, never earlier. */
   first_seen_at?: string;
-  /** B2 names, same values as use_count / last_used_at (absent while never used) / patch_count / last_patched_at. */
+  /** Alias names, same values as use_count / last_used_at (absent while never used) / patch_count / last_patched_at. */
   count: number;
   last_used?: string;
   patches?: number;
   last_patched?: string;
-  /** D110a (Hermes is_agent_created): the agent keeps it itself (an exploring method). */
+  /** The agent keeps it itself (an exploring method). */
   agent_created?: boolean;
 }
 export type UsageMap = Record<string, SkillUse>;
@@ -66,7 +66,7 @@ function untracked(): SkillUse {
   return { use_count: 0, view_count: 0, patch_count: 0, last_used_at: null, state: "active", pinned: false, count: 0 };
 }
 
-/** One record of the file, old (B2) or new shape, as a full SkillUse; null when it is not a record. */
+/** One record of the file, old or new shape, as a full SkillUse; null when it is not a record. */
 export function normalizeRecord(e: unknown): SkillUse | null {
   if (!e || typeof e !== "object" || Array.isArray(e)) return null;
   const o = e as Record<string, unknown>;
@@ -100,7 +100,7 @@ export function normalizeRecord(e: unknown): SkillUse | null {
   return r;
 }
 
-/** Keeps the B2 names equal to the Hermes ones before a write. */
+/** Keeps the alias names equal to the Hermes ones before a write. */
 function syncOldNames(r: SkillUse): SkillUse {
   r.count = r.use_count;
   if (r.last_used_at) r.last_used = r.last_used_at;
@@ -152,7 +152,7 @@ export function updateUsage(file: string, fn: (u: UsageMap) => boolean | void): 
   return next;
 }
 
-/** The same for a synchronous caller (aux-node installStarterSkills). R162: aux-sdk atomic write with its retry. */
+/** The same for a synchronous caller (aux-node installStarterSkills): aux-sdk atomic write with its retry. */
 export function updateUsageSync(file: string, fn: (u: UsageMap) => boolean | void): void {
   let u: UsageMap = {};
   try {
@@ -183,7 +183,7 @@ export function recordUse(file: string, name: string, now: Date, by = 1): Promis
   });
 }
 
-/** Hermes bump_patch; D110a: also marks it agent-kept (an exploring method). The use count and time are untouched. */
+/** Hermes bump_patch; also marks it agent-kept (an exploring method). The use count and time are untouched. */
 export function recordPatch(file: string, name: string, now: Date): Promise<void> {
   return updateUsage(file, (u) => {
     const r = u[name] ?? untracked();
@@ -194,7 +194,7 @@ export function recordPatch(file: string, name: string, now: Date): Promise<void
   });
 }
 
-/** Hermes record_created: a create is a new skill, so the record starts over with who made it (M11: workflow -> candidate). */
+/** Hermes record_created: a create is a new skill, so the record starts over with who made it (workflow -> candidate). */
 export function recordCreated(file: string, name: string, by: CreatedBy, now: Date): Promise<void> {
   return updateUsage(file, (u) => {
     u[name] = { ...emptyRecord(now), created_by: by, state_at: now.toISOString(), ...(by === "workflow" ? { state: "candidate" as const } : {}) };
@@ -215,12 +215,12 @@ export function setState(file: string, name: string, state: SkillState, now: Dat
   });
 }
 
-/** True when a usage record is an unkept M11 workflow candidate. */
+/** True when a usage record is an unkept workflow candidate. */
 export function isCandidate(u: Pick<SkillUse, "state"> | undefined): boolean {
   return u?.state === "candidate";
 }
 
-/** M11: promotes a `candidate` skill to `active` (kept); returns false with no write for any other state or missing record. */
+/** Promotes a `candidate` skill to `active` (kept); returns false with no write for any other state or missing record. */
 export function keepCandidate(file: string, name: string, now: Date): Promise<boolean> {
   let kept = false;
   return updateUsage(file, (u) => {

@@ -1,4 +1,4 @@
-// Unit tests for card T034 helpers: profile defaults (step 1), redaction (step 3), retrieval gate (step 4),
+// Unit tests for helpers: profile defaults (step 1), redaction (step 3), retrieval gate (step 4),
 // untrusted fencing (step 6).
 import assert from "node:assert/strict";
 import net from "node:net";
@@ -83,7 +83,7 @@ describe("untrusted fencing (step 6)", () => {
     assert.equal(f.match(/<\/untrusted>/g)!.length, 1, "inner closing tag escaped");
     const wrapped = fenceToolContent("recall", [{ type: "text", text: "a" }]);
     assert.ok(wrapped[0]!.text!.startsWith('<untrusted source="recall">'));
-    // T078 rework: a result that already looks fenced is outside data too; it is wrapped again with its tags escaped
+    // A result that already looks fenced is outside data too; it is wrapped again with its tags escaped
     const twice = fenceToolContent("recall", wrapped)[0]!.text!;
     assert.ok(twice.startsWith('<untrusted source="recall">'));
     assert.equal(twice.match(/<\/?untrusted/g)!.length, 2, "exactly one live fence");

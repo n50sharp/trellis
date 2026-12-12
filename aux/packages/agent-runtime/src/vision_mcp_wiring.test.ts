@@ -1,4 +1,4 @@
-// R24 C1 rework: a real AgentRuntime offers vision_analyze and the mcp__<server>__<tool> tools to the model.
+// A real AgentRuntime offers vision_analyze and the mcp__<server>__<tool> tools to the model.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -62,7 +62,7 @@ test("a real agent is offered vision_analyze and the MCP server's tools", async 
   }
 });
 
-// D16: assist-like profile with "vision" and no "web" still gets ToolContext.fetch (purpose "tool")
+// Assist-like profile with "vision" and no "web" still gets ToolContext.fetch (purpose "tool")
 // so vision_analyze can fetch an https image through core egress without exposing web_fetch/web_search.
 const PNG_1X1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
@@ -163,7 +163,7 @@ test("D25: AgentRuntime vision_analyze without an image-capable model answers on
     const tr = toolResultTurn?.messages?.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).find((b) => b.type === "tool_result");
     assert.ok(tr, "expected tool_result in follow-up turn");
     assert.notEqual(tr.is_error, true);
-    // R87: the first answer in a turn is the clear, final one.
+    // The first answer in a turn is the clear, final one.
     assert.equal(String(tr.content), NO_VISION_FIRST_MESSAGE);
   } finally {
     await runtime.close();

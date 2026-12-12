@@ -1,4 +1,4 @@
-// D14 (card t_b5825333, v0.10.5): the one gate the prototype keeps. An agent's terminal command (policy action
+// The one gate the prototype keeps. An agent's terminal command (policy action
 // exec.run) that the core answers `ask` waits for the owner: this raises a core approval-only escalation (op app.act,
 // confirm) the Agent Chat shows with Approve / Deny, waits for the decision and returns it. The command runs only on
 // approve; deny, timeout or expiry refuse it. Same wire as the pane's approval (pane/src/controller/act.ts approve()).
@@ -120,7 +120,7 @@ export async function askOwnerToRun(deps: OwnerAskDeps, req: OwnerAskRequest): P
     try {
       await deps.call("escalation.consume", { escalation_id: t.escalation_id, digest }, 15_000);
     } catch (err) {
-      // Review fix: the agent principal may not call escalation.consume (core: PermAux only), and an owner decision made
+      // The agent principal may not call escalation.consume (core: PermAux only), and an owner decision made
       // in the overlord chat reaches us only as state=approved. This escalation was raised here for this one command and
       // only this wait reads it, so an approved state is single-use already; a refused consume is not a refusal.
       const code = (err as { code?: string } | null)?.code;

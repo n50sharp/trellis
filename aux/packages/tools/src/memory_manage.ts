@@ -1,15 +1,15 @@
-// v1.1.0 C9 (docs/78-v110-design.md 6.5 "Agent tools", 6.1 M1 row): memory_manage, the chat agent's way to change what it
+// memory_manage, the chat agent's way to change what it
 // remembers when the owner asks ("forget item 3f2a", "change item 3f2a to ...", "restore skill x", "undo background change 7").
 // Toolset `memory`. One bus request (memory.manage) to this node's aux-node memory service (aux-node/src/memory.ts manage):
 //   list            the refs and texts (items, notes, skills)
-//   lessons         M10 (v1.1.2, research/v1.1-memory-skills/06-v1.1.2-design.md decision 2): learned lessons with
+//   lessons         (research/v1.1-memory-skills/06-v1.1.2-design.md decision 2): learned lessons with
 //                   used / helped / hurt counts for the last {days} days (default 7 for "what did you learn this week?")
-//   history         D1 (v1.1.1 M8, research/v1.1-memory-skills/05-v1.1.1-design.md D1): the values of one fact over time,
+//   history         (research/v1.1-memory-skills/05-v1.1.1-design.md D1): the values of one fact over time,
 //                   {subject, kind?} such as owner timezone, each with the dates it was true
 //   forget / edit   an item: one supersede write in the turn; a note entry: one notes op, found by its fingerprint
-//   conflicts       D2 (v1.1.1 M7, research/v1.1-memory-skills/05-v1.1.1-design.md D2): the pairs the background save check
+//   conflicts       (research/v1.1-memory-skills/05-v1.1.1-design.md D2): the pairs the background save check
 //                   flagged as disagreeing (both still used), with what to say to settle one
-//   keep            D2: keep <item ref> settles its conflicts: the other side is closed (the ledger keeps it), never deleted
+//   keep            keep <item ref> settles its conflicts: the other side is closed (the ledger keeps it), never deleted
 //   restore / undo  an item comes back as a new item; a skill restore or retire, and the undo of a background change, are
 //                   queued for the background agent and done when the skill is not in use (the answer says so)
 // Refs only from `list` or the Memory page: no free-text match, so a guess cannot change the wrong thing.
@@ -68,7 +68,7 @@ export const memoryManage: ToolSpec<MemoryManageArgs> = {
     days: opt(int({ minimum: 1, maximum: 365, description: "lessons only: how many days back to list (default 7)" })),
   }),
   toolset: "memory",
-  // offered like `cleanup` (R111): without the node's bus (ToolCore.busRequest) a call answers E_UNAVAILABLE in plain words
+  // offered like `cleanup`: without the node's bus (ToolCore.busRequest) a call answers E_UNAVAILABLE in plain words
   available: () => true,
   timeoutMs: 20_000,
   maxResultBytes: 24_000,

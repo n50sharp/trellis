@@ -1,4 +1,4 @@
-// Card t_67ea0d28: a browser extension tab is a pane in the canvas like any other: its frames and nav item list it with
+// A browser extension tab is a pane in the canvas like any other: its frames and nav item list it with
 // its title, pane_closed removes it, and the canvas server hands WebSocket upgrades to the mounted handler.
 import assert from "node:assert/strict";
 import http from "node:http";

@@ -1,4 +1,4 @@
-// R205-A (Cheng 11 Dec: "In the minion there should only be a single session and single agent ... each mission is a separate session"):
+// Owner request ("In the minion there should only be a single session and single agent ... each mission is a separate session"):
 // the A8 TaskRunner gives every task of one mission the same session, mission:<mission_id>; other tasks keep a fresh session each.
 // Two missions run at once on one machine; two tasks of ONE mission still run one after the other (one agent turn at a time in a session).
 // Real TaskRunner; a fake sender and agents port at the edge.

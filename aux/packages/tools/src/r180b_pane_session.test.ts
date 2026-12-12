@@ -1,4 +1,4 @@
-// R180 part B review (card t_4275cac2, item 4): pane_act and pane_snapshot hand the agent's chat session id to the pane host.
+// pane_act and pane_snapshot hand the agent's chat session id to the pane host.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Registry } from "./registry.ts";

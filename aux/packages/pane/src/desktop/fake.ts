@@ -40,7 +40,7 @@ export const FAKE_JPEG_B64 =
 
 export class FakeWindowState {
   win: UiaWindow;
-  /** R100a: a minimised window cannot be pictured (the real helper says so and does not restore it). */
+  /** A minimised window cannot be pictured (the real helper says so and does not restore it). */
   minimised = false;
   nodes: FakeNode[] = [];
   elevated = false;
@@ -69,7 +69,7 @@ export class FakeUia implements UiaLayer {
   readonly wins: FakeWindowState[] = [];
   /** Every call, in order: `snapshot`, `act invoke num7Button`, ... */
   readonly calls: string[] = [];
-  /** D67: every launch request the layer received (program path and arguments included). */
+  /** Every launch request the layer received (program path and arguments included). */
   readonly launches: Array<UiaLaunchRequest & { args?: string[] }> = [];
   /** Throw `uia_stale` from the next N acts (a control that vanished mid-walk). */
   staleActs = 0;
@@ -78,9 +78,9 @@ export class FakeUia implements UiaLayer {
   /** true: the helper reports the token; undefined: it cannot tell. */
   tokenKnown = true;
 
-  /** R81: the Start menu list `apps()` answers. */
+  /** The Start menu list `apps()` answers. */
   startApps: UiaStartApp[] = [];
-  /** R81: what a launch opens, by built-in file name (lower case, `notepad.exe`) or by AppID; the window appears on launch. A launch with no entry opens nothing. */
+  /** What a launch opens, by built-in file name (lower case, `notepad.exe`) or by AppID; the window appears on launch. A launch with no entry opens nothing. */
   launchable: Record<string, () => FakeWindowState> = {};
 
   addWindow(w: FakeWindowState): FakeWindowState {
@@ -180,7 +180,7 @@ export class FakeUia implements UiaLayer {
     return { ...w.win };
   }
 
-  /** R100a: the picture the helper takes; `shotSize` is the window's size, scaled down to `maxW` like the real helper does. */
+  /** The picture the helper takes; `shotSize` is the window's size, scaled down to `maxW` like the real helper does. */
   shotSize = { w: 1600, h: 900 };
   async capture(win: UiaWindow, opts: { maxW?: number; quality?: number } = {}): Promise<UiaShot> {
     this.calls.push(`capture ${win.handle} maxW=${opts.maxW ?? ""} q=${opts.quality ?? ""}`);

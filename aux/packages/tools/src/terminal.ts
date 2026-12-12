@@ -1,4 +1,4 @@
-// Terminal tools, toolset "terminal" (story E04-S02; card T025 item 3): `shell` runs one command in the platform
+// Terminal tools, toolset "terminal" (story E04-S02): `shell` runs one command in the platform
 // shell with the workspace as cwd; `process` starts background commands, polls their output and kills them,
 // tracked per session. Timeouts and kills take the whole process tree (proc.ts).
 

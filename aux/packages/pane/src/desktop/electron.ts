@@ -1,4 +1,4 @@
-// Electron-as-CDP launch path (R75-8; spike section 6). An unpackaged Electron app started by Trellis with
+// Electron-as-CDP launch path (spike section 6). An unpackaged Electron app started by Trellis with
 // --remote-debugging-pipe is a CDP pane: the whole web ladder (snapshot, learn, in-page ops) works on it. Measured on
 // effibit01: Obsidian, VS Code and Antigravity pass, Discord passes slowly (about 11 s); packaged (MSIX) apps and WebView2
 // hosts (Claude Desktop, Outlook, Teams, WhatsApp) cannot be launched this way and go to UI Automation instead.

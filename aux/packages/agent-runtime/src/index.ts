@@ -67,7 +67,7 @@ export type {
   TurnUsageSummary,
 } from "./types.ts";
 
-// R76 (v0.11.2) JEV fast decisions (docs/fast-decisions.md).
+// JEV fast decisions (docs/fast-decisions.md).
 export {
   createFastDecider,
   createFastSettingsReader,

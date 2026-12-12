@@ -1,4 +1,4 @@
-// v1.1.2 M12 fleet sharing (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5): the background agent's side of the
+// Fleet sharing (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5): the background agent's side of the
 // daily `share` job against a fake aux-node bus at the process edge and a real skills folder in a temp dir. bg.next hands the
 // job {lessons, private} (memory/src/projection.ts shareInput); the job counts the lessons that pass the privacy check
 // (memory/src/propose.ts shareCheck) and marks kept workflow skills that pass with `fleet_share: <hash>` (only when the skill

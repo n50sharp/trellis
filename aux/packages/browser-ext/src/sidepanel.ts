@@ -130,18 +130,18 @@ let currentState: BgState = {
 };
 let activeTab: AttachedTabInfo | null = null;
 let chatMessages: AssistChatMessage[] = [];
-/** D101: the node's chat session as the last poll or New chat told us (a change = New chat pressed elsewhere: start empty too). */
+/** The node's chat session as the last poll or New chat told us (a change = New chat pressed elsewhere: start empty too). */
 let seenChatSession: string | null = null;
-/** R109: a message of this panel is being answered (the "Thinking…" line shows until the answer lands). */
+/** A message of this panel is being answered (the "Thinking…" line shows until the answer lands). */
 let waiting = false;
-// R181 review fix (t_92c8d907 #1): the questions sent here whose answer has not come yet; the owner may send while one runs
+// The questions sent here whose answer has not come yet; the owner may send while one runs
 const openQuestions = createOpenQuestions();
-/** R109: the node says the agent works on something this panel does not wait on (an approval asked, a second window). */
+/** The node says the agent works on something this panel does not wait on (an approval asked, a second window). */
 let remoteWorking = false;
-/** R124: the step lines of the running turn (from the poll), and which folded "N steps" lines the owner opened. */
+/** The step lines of the running turn (from the poll), and which folded "N steps" lines the owner opened. */
 let liveSteps: ChatStepLine[] = [];
 const openFolds = new Set<string>();
-/** D76: approvals this panel is sending an answer for (their buttons are off meanwhile). */
+/** Approvals this panel is sending an answer for (their buttons are off meanwhile). */
 const deciding = new Set<string>();
 let historyLoadedFor = "";
 let learnStatus: ExtLearnStatus | null = null;
@@ -257,7 +257,7 @@ async function refreshLearnStatus(): Promise<void> {
   }
 }
 
-/** D79: the node sends an approval's timeout as `deadline` (epoch ms or ISO string), while sidepanel_api's `approvalNote` reads `expires_at`. */
+/** The node sends an approval's timeout as `deadline` (epoch ms or ISO string), while sidepanel_api's `approvalNote` reads `expires_at`. */
 export function withApprovalDeadlines(messages: AssistChatMessage[]): AssistChatMessage[] {
   return messages.map((m) => {
     const a = m.approval as (AssistChatMessage["approval"] & { deadline?: string | number }) | undefined;
@@ -285,7 +285,7 @@ function isNearBottom(node: { scrollHeight: number; clientHeight: number; scroll
   return sh - ch - st <= 24;
 }
 
-/** R124: the chat lines to draw now, with the steps when verbose is on. */
+/** The chat lines to draw now, with the steps when verbose is on. */
 function chatItems(): ChatItem[] {
   const verbose = getVerbose(extStorage, currentMission?.id ?? null);
   syncVerboseBtn(verbose);
@@ -298,7 +298,7 @@ function syncVerboseBtn(on: boolean): void {
   verboseBtn.setAttribute?.("aria-pressed", on ? "true" : "false");
 }
 
-/** R124: the step lines, text only. */
+/** The step lines, text only. */
 function stepList(lines: NonNullable<ChatItem["steps"]>["lines"]): HTMLUListElement {
   const ul = el("ul", "assist-steps");
   ul.setAttribute("aria-label", "What the agent is doing");
@@ -367,7 +367,7 @@ export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): vo
   }
 }
 
-/** D76: Approve / Deny of an approval message, decided through the node's own approval route with the add-on's session token. */
+/** Approve / Deny of an approval message, decided through the node's own approval route with the add-on's session token. */
 async function decideApprovalInChat(requestId: string, decision: "approve" | "deny"): Promise<void> {
   if (!currentState.nodeOrigin || !currentState.sessionToken || deciding.has(requestId)) return;
   deciding.add(requestId);
@@ -425,7 +425,7 @@ async function pollChat(): Promise<void> {
 }
 
 // While the agent works or an approval waits, ask the node every 1.5 s so Approve / Deny show up before the answer arrives.
-// R113k: an approval open longer than a minute is asked about at most every 5 s; an ended one keeps nothing polling.
+// An approval open longer than a minute is asked about at most every 5 s; an ended one keeps nothing polling.
 let lastChatPollAt = 0;
 setInterval(() => {
   const now = Date.now();
@@ -572,7 +572,7 @@ async function startNewChat(): Promise<void> {
   chatGeneration += 1; // D101 review: a reply still on its way from before New chat is dropped
   openQuestions.reset();
   if (currentState.nodeOrigin) {
-    // R163: the panel always gets a fresh session (a node that could not save New chat, e.g. Windows EPERM, no longer leaves the
+    // The panel always gets a fresh session (a node that could not save New chat, e.g. Windows EPERM, must not leave the
     // old messages on screen with a raw error); startNewChatSession keeps the id in storage for every later read and send
     const res = await startNewChatSession({
       nodeOrigin: currentState.nodeOrigin,
@@ -602,14 +602,14 @@ verboseBtn?.addEventListener("click", () => {
   renderChat();
 });
 
-/** R123: /stop, /steer and /btw (and /new): their own requests, so they work while the agent is busy and never wait for its turn. */
+/** /stop, /steer and /btw (and /new): their own requests, so they work while the agent is busy and never wait for its turn. */
 async function runChatCommandInPanel(cmd: { name: "new" | "stop" | "steer" | "btw" | "verbose"; arg: string }): Promise<void> {
   closeSlash();
   chatError.textContent = "";
   chatInput.value = "";
   if (cmd.name === "new") return startNewChat();
   if (cmd.name === "verbose") {
-    // R124: a local setting, never sent to the node
+    // A local setting, never sent to the node
     const answer = verboseAnswer(cmd.arg, getVerbose(extStorage, currentMission?.id ?? null));
     if (answer.next !== undefined) setVerbose(extStorage, currentMission?.id ?? null, answer.next);
     chatMessages.push({ msg_id: `cmd-${Date.now()}`, role: "agent", text: answer.say, at: new Date().toISOString() });
@@ -752,7 +752,7 @@ chatForm.addEventListener("submit", async (e) => {
   }
   chatError.textContent = "";
   chatInput.value = "";
-  // R181 review fix (t_92c8d907 #1): Send stays on while an answer runs; this question is sent at once and drawn "waiting" when an
+  // Send stays on while an answer runs; this question is sent at once and drawn "waiting" when an
   // earlier one is still being answered (the node queues it and answers in order)
   const question = openQuestions.ask(chatMessages, text);
   waiting = true; // R109: "Thinking…" until the answer lands
@@ -777,7 +777,7 @@ chatForm.addEventListener("submit", async (e) => {
       renderMission();
     }
     if (gen !== chatGeneration) return; // D101 review: New chat was pressed while this turn ran
-    // R124: the answer keeps its steps (the node's full list, else the last lines this panel saw)
+    // The answer keeps its steps (the node's full list, else the last lines this panel saw)
     const steps = reply.steps?.length ? reply.steps : liveSteps;
     // each answer goes right under its own question, also when later questions were sent meanwhile
     openQuestions.answer(chatMessages, question, {

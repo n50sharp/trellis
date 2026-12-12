@@ -1,6 +1,6 @@
-// Planning and interaction tools (story E04-S02; card T025 item 3): `todo` [planning] keeps a session todo list
+// Planning and interaction tools (story E04-S02): `todo` [planning] keeps a session todo list
 // in memory; `clarify` [interaction] returns a marker result that ends the turn with a question for the user
-// (the runtime, card T026, turns it into a user prompt).
+// (the runtime, turns it into a user prompt).
 
 import { obj, str, arr, opt, oneOf } from "@earendil-works/pi-schema";
 import { ToolError, type TodoItem, type ToolSpec } from "./registry.ts";

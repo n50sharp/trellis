@@ -1,11 +1,11 @@
-// B2 (card t_e2ac88e6, v0.10.2): the post-turn review, like Hermes agent/background_review.py. After a non-trivial turn
+// The post-turn review, like Hermes agent/background_review.py. After a non-trivial turn
 // ends, ONE background call on the `curation` lane reads a short digest of the turn and may save durable facts
 // (remember), owner preferences (notes) and a reusable workflow (skill_manage create/patch, shared skills folder).
 // It runs after the owner has the answer, one at a time per agent (a second turn ending while one runs is skipped),
 // never blocks the turn result, and a profile `[learning] review = false` turns it off. Writes go through the same
 // tools as a normal turn, so each one is ledgered first (memory_write, skill_write, notes); the model calls are
 // `usage` events with lane "curation". No allow-list and no approval gate: everything is recorded, nothing asked.
-// v1.1.0 C5 (docs/78-v110-design.md 1 M5 "Life cycle hooks"): every tool call of the review runs with the write origin
+// Every tool call of the review runs with the write origin
 // `review` (skills/src/provenance.ts, Hermes tools/skill_provenance.py BACKGROUND_REVIEW), so a skill it creates is
 // recorded `created_by: review`, one of the two kinds the curator may put away when unused.
 import type { AssistantMessage, Message, Tool, ToolCall } from "@earendil-works/pi-ai";
@@ -52,7 +52,7 @@ export function reviewReason(d: TurnDigest, minToolCalls = REVIEW_MIN_TOOL_CALLS
 }
 
 /**
- * D110a: the same gate for an exploring RUN as for a turn (a trivial one is not reviewed). `tried` = items pressed or called, `wasted` = presses that
+ * The same gate for an exploring RUN as for a turn (a trivial one is not reviewed). `tried` = items pressed or called, `wasted` = presses that
  * got nothing. The review of a run is mission/src/learn/explore_skill.ts reviewMethod: it patches the app's explore-<app> skill through skill_manage.
  */
 export interface ExploreRunDigest {
@@ -71,7 +71,7 @@ export function exploreReviewReason(d: ExploreRunDigest): string | null {
   return `${d.tried} item${d.tried === 1 ? "" : "s"} tried`;
 }
 
-/** v1.1.0 C15 (design 5.4 point 5, at the source): skill failures belong to the skill health watch, not to memory. */
+/** Skill failures belong to the skill health watch, not to memory. */
 export const SKILL_FAILURES_LINE = "Skill failures are recorded by the skill health watch; do not save them as memories.";
 
 /**

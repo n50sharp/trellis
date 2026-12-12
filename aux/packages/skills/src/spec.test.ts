@@ -1,4 +1,4 @@
-// v1.1.0 C3 (docs/78-v110-design.md 1 M5 "Format", 2 C3): validateSkill, the front-matter migration (toSpecForm,
+// validateSkill, the front-matter migration (toSpecForm,
 // SkillStore.migrateFormat) and the metadata.version bump. MEMEVAL m5_spec_ok over the starter skills.
 import { test } from "node:test";
 import assert from "node:assert/strict";

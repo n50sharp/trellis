@@ -1,4 +1,4 @@
-// v1.1.0 R1 (install blocker): the YAML parser, the text scanner and liftMetadata moved from @trellis/skills into
+// The YAML parser, the text scanner and liftMetadata moved from @trellis/skills into
 // @trellis/aux-sdk so @trellis/tools can import them by package name (tools cannot import skills: skills depends on tools).
 // skills/src/yaml.ts, scan.ts and spec.ts only re-export them: one source. This test checks the re-exports are the very
 // same functions as the aux-sdk ones, and that the fingerprint helpers memory and skills now import come from the index.

@@ -33,7 +33,7 @@ import {
   UuidV7Generator,
 } from "./index.ts";
 import type { ErrorCode } from "./index.ts";
-// The one secret-masking module (card t_aa1a14ce): aux-sdk runs only this file, so its tests load from here.
+// The one secret-masking module: aux-sdk runs only this file, so its tests load from here.
 import "./redact.test.ts";
 import "./fingerprint.test.ts";
 import "./warn_groups.test.ts";

@@ -896,7 +896,7 @@ test("an overlord-local pane streams to its own canvas like a minion pane", asyn
   }
 });
 
-// ---- D66 (v0.11.7): a stream for a pane that is gone must not hold a browser connection ----
+// ---- A stream for a pane that is gone must not hold a browser connection ----
 test("D66: a stream for a pane nobody has heard of ends within 1 s with pane_closed (it does not hang)", async () => {
   const dir = makeTempDir();
   const core = await startFakeCore(path.join(dir, "core.sock"));

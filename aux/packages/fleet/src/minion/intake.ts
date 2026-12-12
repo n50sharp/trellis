@@ -7,14 +7,14 @@
 // - Redelivery is idempotent on (task_id, run_id). A new run_id for a held task_id is a reclaim (flow 6.2, E31-S02):
 //   the stale run is stopped without reporting and the new run is claimed.
 // - body is the task text or a task object (mission task); an object becomes JSON turn text unless a hook rewrites it.
-// - A known task is claimed at once (task.claim with lease_expires), then queued in its lane (R205-A below); at most one
+// - A known task is claimed at once (task.claim with lease_expires), then queued in its lane (see below); at most one
 //   task runs per lane, the rest wait locally in arrival order.
 // - The turn runs through the existing agents API (turn.run, trigger "fleet" so the body is fenced as untrusted);
 //   the lease is renewed every lease/3 while it runs, also across a cut link (orphan mode).
 // - end → task.result(result_ref); cancelled → task.blocked "cancelled"; any other stop_reason → task.blocked
 //   with that reason. task.cancel stops a running turn or drops a queued task, reporting blocked "cancelled".
-// - onTask(hook) lets a wrapper (T107 mission tasks) see every task before its turn and adjust the turn text.
-// - R205-A (v1.1.2; research/v1.1-memory-skills/07-r205-one-agent-per-minion.md 2.1): every task of ONE mission runs in that mission's
+// - onTask(hook) lets a wrapper (mission tasks) see every task before its turn and adjust the turn text.
+// - One session per mission (research/v1.1-memory-skills/07-r205-one-agent-per-minion.md 2.1): every task of ONE mission runs in that mission's
 //   session, mission:<mission_id> (TaskRunner.missionSessionId), so every run of the mission on this machine talks to the same agent
 //   session; other tasks keep a fresh session each (sessionFor option overrides both). Tasks queue per lane: a mission task in the lane
 //   of its agent and session (two missions run at once, two tasks of one mission one after the other), any other task in its agent's lane
@@ -30,7 +30,7 @@ import { generateUuidV7, missionSessionId } from "@trellis/aux-sdk";
 export interface TaskHookResult {
   /** Replaces the turn text (default: the task body). */
   text?: string;
-  /** R87: this turn's wall-time limit in seconds; passed to the agent as turn.run wall_s. */
+  /** This turn's wall-time limit in seconds; passed to the agent as turn.run wall_s. */
   wall_s?: number;
   /** Block the task instead of running it (e.g. a wrapper finds its app missing). */
   block?: string;
@@ -50,7 +50,7 @@ const globalHooks: TaskHook[] = [];
 
 /**
  * Process-wide runner hook: every TaskRunner calls it (before its own hooks) with each task before the turn.
- * T107 wraps mission tasks (task.mission_id) here without editing this file. Returns an unregister function.
+ * The mission wrapper wraps mission tasks (task.mission_id) here without editing this file. Returns an unregister function.
  */
 export function onTask(hook: TaskHook): () => void {
   globalHooks.push(hook);
@@ -68,7 +68,7 @@ export interface TaskRunnerOptions {
   /** Agent for a task that names none. Without it such a task is refused as unknown_agent. */
   defaultAgent?: string;
   /**
-   * R205-A: the agent session a task runs in. Undefined (or no option): a mission task uses mission:<mission_id>, any other task a fresh
+   * The agent session a task runs in. Undefined (or no option): a mission task uses mission:<mission_id>, any other task a fresh
    * uuid. Steer and cancel follow the session chosen here.
    */
   sessionFor?: (task: Readonly<TaskAssign>) => string | undefined;
@@ -85,7 +85,7 @@ interface Entry {
   task: TaskAssign;
   agent: string;
   session_id: string;
-  /** R205-A: the queue this task waits in and runs from (one task at a time per lane). */
+  /** The queue this task waits in and runs from (one task at a time per lane). */
   lane: string;
   state: TaskState;
   abort: AbortController;
@@ -114,18 +114,18 @@ function isAssign(p: unknown): p is TaskAssign {
   );
 }
 
-/** Default turn text: a text body as is, a task object as JSON (a hook such as T107's may rewrite it). */
+/** Default turn text: a text body as is, a task object as JSON (a hook such as the mission wrapper's may rewrite it). */
 export function turnText(body: TaskAssign["body"]): string {
   return typeof body === "string" ? body : JSON.stringify(body);
 }
 
-/** R205-A: a task's mission, or undefined for a task that is not a mission's. */
+/** A task's mission, or undefined for a task that is not a mission's. */
 function missionOf(task: Readonly<TaskAssign>): string | undefined {
   return typeof task.mission_id === "string" && task.mission_id !== "" ? task.mission_id : undefined;
 }
 
 export class TaskRunner {
-  /** R205-A: the one agent session of a mission on this machine (the mission runner's MissionSession uses the same id). */
+  /** The one agent session of a mission on this machine (the mission runner's MissionSession uses the same id). */
   static missionSessionId(mission_id: string): string {
     return missionSessionId(mission_id);
   }
@@ -140,7 +140,7 @@ export class TaskRunner {
   readonly #onError: (err: unknown) => void;
   readonly #hooks: TaskHook[] = [];
   readonly #tasks = new Map<string, Entry>();
-  /** Waiting task ids per lane (R205-A: an agent, or an agent's mission session). */
+  /** Waiting task ids per lane (an agent, or an agent's mission session). */
   readonly #queues = new Map<string, string[]>();
   /** Lanes with a task running. */
   readonly #busy = new Set<string>();
@@ -240,7 +240,7 @@ export class TaskRunner {
       task,
       agent,
       session_id,
-      // R205-A: a mission's tasks share its session, so they share a lane (one turn at a time in a session); other missions run beside it
+      // A mission's tasks share its session, so they share a lane (one turn at a time in a session); other missions run beside it
       lane: missionOf(task) !== undefined ? `${agent}\0${session_id}` : agent,
       state: "queued",
       abort: new AbortController(),
@@ -280,7 +280,7 @@ export class TaskRunner {
     return true;
   }
 
-  /** T176 update drain: stop starting queued tasks (running ones finish). */
+  /** Update drain: stop starting queued tasks (running ones finish). */
   pause(): void {
     this.#paused = true;
   }
@@ -337,7 +337,7 @@ export class TaskRunner {
     }
   }
 
-  /** R205-A: the session a task runs in: the sessionFor option, else mission:<mission_id> for a mission task, else a fresh uuid. */
+  /** The session a task runs in: the sessionFor option, else mission:<mission_id> for a mission task, else a fresh uuid. */
   #sessionOf(task: Readonly<TaskAssign>): string {
     let chosen: string | undefined;
     try {

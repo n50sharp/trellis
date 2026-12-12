@@ -1,4 +1,4 @@
-// Tests for the one secret-masking module (card t_aa1a14ce, v1.1.0 K2; docs/78-v110-design.md, docs/80 section 4 K2).
+// Tests for the one secret-masking module.
 // Part 1 replays the three old copies' tests (agent-runtime helpers.test.ts "redaction (step 3)", memory redact.test.ts,
 // mission learn.test.ts secretText) against this module. Part 2 is the ported Hermes cases (agent/redact.py).
 // Imported from index.test.ts (aux-sdk runs only that file).

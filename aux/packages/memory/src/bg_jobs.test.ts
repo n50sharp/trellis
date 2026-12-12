@@ -1,4 +1,4 @@
-// C17 (Kheira v1.1.0, docs/78-v110-design.md 6.2 "The queue"): the derived bg_jobs table of node.db.
+// The derived bg_jobs table of node.db.
 // Jobs come from records written anyway (turn_outcome with review, cron_run of the handover / background system jobs,
 // the first cron_job of system:background:daily); bg_job only for an owner_change; bg_job_run moves each job's state.
 // Rebuild from the ledger gives the same rows (ADR-004).

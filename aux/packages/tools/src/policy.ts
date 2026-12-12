@@ -1,4 +1,4 @@
-// Tool-call policy gate (card T078 step 1; specs/007-m2-join-and-trust/spec.md design decision 14; stories E10-S01,
+// Tool-call policy gate (specs/007-m2-join-and-trust/spec.md design decision 14; stories E10-S01,
 // E10-S05). Before a tool runs, the registry asks the core's `policy.decide` (docs/spec/05-design.md section 2.2)
 // with the action a tool's `policy` function names: file tools as fs.read / fs.write, shell and process as
 // exec.run with argv, web_fetch as net.request with the host. permit runs the tool; forbid is E_POLICY_FORBID
@@ -93,7 +93,7 @@ export async function decideToolCall(tool: string, p: ToolPolicy, ctx: ToolConte
         ? `E_HARDLINE ${what} is on the hard line${ids} and can never run. Do not retry it; stop and ask the owner.`
         : `E_POLICY_FORBID ${what} is forbidden by policy${ids}. Do not retry it; choose another approach or ask the owner.`;
     case "ask": {
-      // D14: a terminal command waits for the owner's OK (Approve / Deny in the chat); nothing else asks here.
+      // A terminal command waits for the owner's OK (Approve / Deny in the chat); nothing else asks here.
       const approve = ctx.core?.approveExec;
       if (p.action === "exec.run" && typeof approve === "function") {
         let r: { approved: boolean; message?: string };

@@ -1,15 +1,15 @@
-// R81 (v0.11.2): start a desktop app by its name (Cheng 30 Nov: "how do you open notepad in effibit01 using trellis where open
+// Start a desktop app by its name (Cheng 30 Nov: "how do you open notepad in effibit01 using trellis where open
 // apps only accept web addresses"). The app is started by the user-session helper (helper/uia-helper.ps1, `launch`), never by
 // aux itself: aux runs as SYSTEM in session 0, whose desktop is empty, so only a process the helper starts shows on the
 // owner's screen. This file decides WHAT may be started from a plain name; the helper does the starting and finds the window.
 //
-// Rules (card t_33ae67d9): a plain name only (no path, no quotes); a few built-ins by file name; otherwise an installed app
+// Rules: a plain name only (no path, no quotes); a few built-ins by file name; otherwise an installed app
 // from the Start menu list (exact name, else one unique "starts with", else one unique "contains"); shells and system tools
 // are always refused; never an argument list, never run-as-administrator (the helper's own rules too).
 
 import { UiaError, type UiaLaunchRequest, type UiaLayer, type UiaStartApp, type UiaWindow } from "./types.ts";
 
-// Cheng 1 Dec (v0.11.3): raised from 60 to 120, then to 300 (hot-patched on all three machines 1 Dec), for Open app on the overlord and minion pages.
+// Long enough for Open app on the overlord and minion pages.
 export const MAX_APP_NAME = 300;
 /** Letters, digits, spaces and . - _ + & only: no slash, backslash, colon or quote. */
 const PLAIN_NAME = /^[\p{L}\p{N} .\-_+&]+$/u;
@@ -45,17 +45,17 @@ function appIdLeaf(appId: string): string {
   return norm(appId.slice(Math.max(appId.lastIndexOf("\\"), appId.lastIndexOf("/")) + 1));
 }
 
-/** What the helper is sent: a built-in file name or an AppID as before, or (R98) `exe` = a full program path with `args`. */
+/** What the helper is sent: a built-in file name or an AppID as before, or `exe` = a full program path with `args`. */
 export type DesktopLaunchRequest = UiaLaunchRequest & { args?: string[] };
 
-/** R98: a full path, `C:\dir\app.exe` (a drive letter, or a \\server\share path). */
+/** A full path, `C:\dir\app.exe` (a drive letter, or a \\server\share path). */
 const ABS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/ ]+[\\/][^\\/ ]+[\\/])/;
 const BAD_PATH_CHARS = /[<>|*?"\u0000-\u001f]/;
 
 export interface DesktopLaunchTarget {
   /** What the owner is told was started. */
   label: string;
-  /** R98: a full program path (a command line), and its arguments. */
+  /** A full program path (a command line), and its arguments. */
   path?: string;
   args?: string[];
   /** A built-in, by bare file name. */
@@ -107,7 +107,7 @@ function splitCommandLine(line: string): string[] | undefined {
   return out;
 }
 
-/** R98: a command line is a quoted path, or a drive-letter / share path. Anything else is a plain name. */
+/** A command line is a quoted path, or a drive-letter / share path. Anything else is a plain name. */
 const isCommandLine = (s: string): boolean => s.startsWith('"') || ABS_PATH.test(s);
 
 function classifyCommandLine(line: string): Classified {
@@ -198,11 +198,11 @@ export function launchRequest(t: DesktopLaunchTarget): DesktopLaunchRequest {
   return { ...(t.exe ? { exe: t.exe } : { appId: t.appId! }), title: t.title };
 }
 
-/** D67: the longest total of extra arguments (a browser's start address); a command line itself stays within MAX_APP_NAME. */
+/** The longest total of extra arguments (a browser's start address); a command line itself stays within MAX_APP_NAME. */
 const MAX_EXTRA_ARGS_CHARS = 8000;
 
 /**
- * D67: extra arguments (the address a browser starts on) go only to a program line (a full .exe path): a plain name or a Start
+ * Extra arguments (the address a browser starts on) go only to a program line (a full .exe path): a plain name or a Start
  * menu app is started as it is. Arguments carry no control characters and are at most MAX_EXTRA_ARGS_CHARS in all.
  */
 function checkExtraArgs(c: Classified, args: string[] | undefined): string[] {

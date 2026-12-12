@@ -1,4 +1,4 @@
-// D108i (card t_c4bc2f29): the model gets one full page view, then changes; older views become one line.
+// The model gets one full page view, then changes; older views become one line.
 // Real AgentRuntime over the fake core/upstream sockets, with a fake page behind the pane host.
 
 import assert from "node:assert/strict";

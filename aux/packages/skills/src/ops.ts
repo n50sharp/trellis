@@ -1,4 +1,4 @@
-// Learned app ops: the file format and the save-time refusals (R75-1, PRD E16-S20; design
+// Learned app ops: the file format and the save-time refusals (PRD E16-S20; design
 // docs/research/api-anything-proposal.md section 3.4). An op is one JSON file, ops/<name>.json, inside an
 // app-driver skill. Three kinds: `http` (a read request replayed in the app's own pane), `uia` (a Windows UI
 // Automation read) and `cli` (a command template that always goes through the terminal tool).
@@ -11,14 +11,14 @@
 // proposeDriverChange) and again when a skill directory is loaded, so a hand-edited file gets the same checks:
 //   E_OP_FORMAT     the shape is wrong
 //   E_OP_WRITE      a write: a method other than GET/HEAD (a GraphQL query is a read), a mutation, a UI action, a shell.
-//                   A uia op (R75-8) may drive a window with UI Automation patterns (invoke, select, expand, toggle, focus) and
+//                   A uia op may drive a window with UI Automation patterns (invoke, select, expand, toggle, focus) and
 //                   read; it may set a value only inside a scratch tab or window it opens itself (uia.scratch), never mouse or
 //                   keyboard input, never a control named like Save, Delete or Send
 //   E_OP_HOST       the request host is not the app's own https host
 //   E_OP_SECRET     a live credential value (the 20 secret formats of E19-S04); the value is never echoed
 //   E_OP_INJECTION  the op text trips the injection scan (scan.ts, E10-S06)
 // Cookie, Authorization and CSRF headers are removed (the pane profile supplies them). Results of a call are always
-// tagged untrusted (tagOpResult). Replay (R75-4) lives elsewhere; this file never touches the network.
+// tagged untrusted (tagOpResult). Replay lives elsewhere; this file never touches the network.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -98,7 +98,7 @@ export interface OpUia {
   /** Older, read-only form. Element path from the window down; the last element is read. */
   path?: { controlType?: string; name?: string; automationId?: string; className?: string }[];
   read?: "Name" | "Value" | "Text";
-  /** Form with steps (R75-8): the window to work in, and the steps to run in it. */
+  /** Form with steps: the window to work in, and the steps to run in it. */
   window?: OpUiaWindow;
   steps?: OpUiaStep[];
   /** Milliseconds between steps; XAML apps take an Invoke asynchronously, 350 is the proven default. */
@@ -122,7 +122,7 @@ export interface AppOp {
   name: string;
   description: string;
   version?: string;
-  /** Always true: an op never writes (R75 keeps changes on the screen path). */
+  /** Always true: an op never writes (changes stay on the screen path). */
   readOnly: true;
   auth: OpAuth;
   params: Record<string, OpParam>;

@@ -1,4 +1,4 @@
-// Replay of a `uia` op (R75-8; format: aux/packages/skills/src/ops.ts, spike docs/spikes/r75-uia-spike.md sections 5 and 8).
+// Replay of a `uia` op (format: aux/packages/skills/src/ops.ts, spike docs/spikes/r75-uia-spike.md sections 5 and 8).
 // The pacing, the read-back check and the one heal are written here for UI Automation: every step settles (default 350 ms,
 // the value the spike proved on Calculator), a read verb can carry an `expect`, and a control that is not found, or goes
 // stale, is looked for once more in a fresh snapshot (exact name, then a containing name) before the op is called stale.

@@ -1,4 +1,4 @@
-// Tests for @trellis/agent-runtime sprint 4 features (card T034 steps 2-7).
+// Tests for @trellis/agent-runtime sprint 4 features.
 // Covers: step 2 stable prefix across 30 turns + mid-session note/skill handling;
 // step 3 compaction on compaction lane, usage.lane, fallback capsule, compress retry, 60-turn session;
 // step 4 automatic retrieval with trivial skip and unavailable guard_notice;

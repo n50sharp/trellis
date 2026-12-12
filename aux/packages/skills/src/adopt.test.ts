@@ -1,4 +1,4 @@
-// Tests for fleet skill adopter (card T147, spec 011 wave 12.2).
+// Tests for fleet skill adopter (spec 011 wave 12.2).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fsp from "node:fs/promises";

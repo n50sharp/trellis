@@ -1,4 +1,4 @@
-// v1.1.0 C9 (docs/78-v110-design.md 6.5 "Agent tools"): the live wiring of memory_manage and skill_health. A real
+// The live wiring of memory_manage and skill_health. A real
 // AgentRuntime turn (fake core + fake model upstream, real bus peers) calls both tools; each reaches the node over the
 // agent bus through the ToolCore.busRequest loop.ts sets (memory.manage / skill.health), and the node's answer is the
 // tool result the model reads next. Only those two methods pass that door (TOOL_BUS_METHODS).

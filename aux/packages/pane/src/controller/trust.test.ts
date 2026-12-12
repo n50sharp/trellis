@@ -1,4 +1,4 @@
-// T157: the mode decision table (spec 012 design decision 3).
+// The mode decision table (spec 012 design decision 3).
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { ActInfo } from "../driver/actions.ts";

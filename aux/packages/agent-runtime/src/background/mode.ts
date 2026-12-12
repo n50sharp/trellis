@@ -1,4 +1,4 @@
-// v1.1.0 C18 (docs/78-v110-design.md 6.0, 6.1): the post-turn review and the daily skills curator run only in the
+// The post-turn review and the daily skills curator run only in the
 // background agent (background/main.ts); a chat agent only appends its turn_outcome (whose `review` field is the hand-off).
 import os from "node:os";
 

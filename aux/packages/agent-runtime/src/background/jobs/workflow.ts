@@ -1,4 +1,4 @@
-// v1.1.2 M11 workflow skills (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3, 4 and 6; CHANGELOG R185 plan M11).
+// Workflow skills (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3, 4 and 6).
 // The daily `workflow` job (memory/src/projection.ts DAILY_KINDS, handed out after `sleep`):
 // - Reviews existing `candidate` workflow skills: `skill.health` counts `skill_run` events (`decideWorkflowCandidate` in
 //   skills/src/health_review.ts). 2 ok runs -> kept (`keepCandidate`, removes `candidate: true` from SKILL.md so `(new)`
@@ -9,7 +9,7 @@
 //      step fingerprints (tool names + normalised key args, projection.ts workflowStep) whose SECOND ok run came since the
 //      workflow job before. No input -> nothing to do, no model call.
 //   2. read: both runs by turn id (jobs.ts readTurn, history.turn through aux-node, each from its own agent). A run that reads
-//      back not ok, the background agent's own run, or a secret turn (K2) is never sent to a model.
+//      back not ok, the background agent's own run, or a secret turn is never sent to a model.
 //   3. ask: ONE curation-lane call (save_check.ts laneAsk) with both runs: the owner's request, the tool steps with their
 //      arguments (masked, aux-sdk redact), the final answer. The answer is JSON: a skill name, a one-line description, when to
 //      use it and the steps in plain words, or {"skill": null}; anything else changes nothing (a warning).
@@ -23,10 +23,10 @@
 // - Kheira background/jobs/lessons.ts (the one-call job shape: Stopped, laneAsk, the strict JSON parse with a fence strip,
 //   onCount for tests), jobs.ts readTurn / outcomeOf / digestFromEvents / OWNER_CHANGE_METHOD, skills/src/gate.ts runT1Gate,
 //   skills/src/provenance.ts withWriteOrigin (Hermes tools/skill_provenance.py, MIT), skills/src/health_review.ts.
-// - Agent Skills format (C3: name + description, Kheira keys under `metadata`), as aux-sdk skill_meta.ts reads it.
+// - Agent Skills format (name + description, Kheira keys under `metadata`), as aux-sdk skill_meta.ts reads it.
 // - Hermes Agent v1.0 (MIT) agent/tool_guardrails.py ToolCallSignature (name + canonical args) -> the step fingerprint, in
 //   memory/src/projection.ts workflowStep (one copy; this file only reads it from the job input).
-// R189: helpers have no token or money cap. Watch out: core's gate.run is an aux-only call (core api.go PermAux), so the
+// Helpers have no token or money cap. Watch out: core's gate.run is an aux-only call (core api.go PermAux), so the
 // background agent runs the T1 checks with a local gate port (lint defaults: SKILL_NAME_RE, 64 KB, scan); see localGatePort.
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -291,7 +291,7 @@ export async function runWorkflow(env: JobEnv, ctx: JobCtx, o: WorkflowJobOption
 
   let failure: string | undefined;
   try {
-    // M11 decision 4: evaluate existing candidate skills before drafting new ones
+    // Decision 4: evaluate existing candidate skills before drafting new ones
     const listed = await env.skills.list();
     const usage = await env.skills.usage();
     for (const s of listed) {

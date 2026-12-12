@@ -1,4 +1,4 @@
-// Tests for T046 (specs/005-m1-agent-works-unattended/tasks.md; plan decisions 5, 6, 7; stories E20-S02, E20-S05,
+// Tests (specs/005-m1-agent-works-unattended/tasks.md; plan decisions 5, 6, 7; stories E20-S02, E20-S05,
 // E06-S05; spec 005 scenarios 4, 6, 7): fallback chain from the profile, credential rotation on the core's cooldown
 // hint, budget stop and fail-fast, budget warning once per period, cron run mode and per-job model restore.
 

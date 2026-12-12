@@ -1,4 +1,4 @@
-// Process helpers for the terminal tools (story E04-S02; card T025 item 3 `shell`, `process`).
+// Process helpers for the terminal tools (story E04-S02; `shell`, `process`).
 // The platform shell is `/bin/sh -c` on Linux and `cmd.exe /d /s /c` on Windows. A process tree is killed with a
 // negative pid (the child leads its own process group, spawned detached) on Linux and `taskkill /t /f /pid` on
 // Windows. Completion is awaited on 'close', not 'exit', so all output is in.

@@ -1,4 +1,4 @@
-// R205-A: the mission session id the TaskRunner and the mission runner share.
+// The mission session id the TaskRunner and the mission runner share.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { missionSessionId } from "./index.ts";

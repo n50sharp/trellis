@@ -1,4 +1,4 @@
-// The owner's decision made on this node itself (a minion's own Agent Chat page, 127.0.0.1), card t_340f7b05.
+// The owner's decision made on this node itself (a minion's own Agent Chat page, 127.0.0.1).
 // The aux principal cannot call the core's approvals.decide (PermAdmin only: core/internal/api/api.go), and a minion
 // has no /canvas/ route, so the page's Approve / Deny reaches the waiting action here: the pane controller (act.ts
 // approve()) watches each approval it waits on and ends the wait the moment the owner decides. The overlord's page

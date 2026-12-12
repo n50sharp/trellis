@@ -1,5 +1,5 @@
-// C14 (Kheira v1.1.0 M13c): the `health_rollback` background job. docs/78-v110-design.md 5.4 point 3, 6.2 (job kinds), 6.4
-// (risky changes only when not in use, in the background agent's own labelled pane, listed afterwards) and 6.9 'C14'.
+// The `health_rollback` background job. docs/78-v110-design.md 5.4 point 3, 6.2 (job kinds), 6.4
+// (risky changes only when not in use, in the background agent's own labelled pane, listed afterwards) and 6.9.
 // The background agent never opens a pane or a skill file of its own: it asks aux-node (bus `skill.in_use`, then
 // `learn.health_rollback {skill}`), where mission/src/learn/rollback.ts rollbackSkill runs against the learn service, the
 // panes and the ledger. A skill in use, or one that changed while it was tested, makes the job fail softly so the queue tries

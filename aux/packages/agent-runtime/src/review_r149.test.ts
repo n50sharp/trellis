@@ -1,4 +1,4 @@
-// Review repro (card t_5778eaf0): R149 stripAgentName over-strip probes, kept as regressions. Each RV- test asserts the behaviour a reader expects.
+// Review repro: stripAgentName over-strip probes, kept as regressions. Each RV- test asserts the behaviour a reader expects.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { applyNamePrefix } from "./default_rules.ts";

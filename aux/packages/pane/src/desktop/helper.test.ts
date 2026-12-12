@@ -1,4 +1,4 @@
-// R75-8: the helper client, hub and launcher, against a Node stand-in for the PowerShell helper (real loopback sockets).
+// The helper client, hub and launcher, against a Node stand-in for the PowerShell helper (real loopback sockets).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import net from "node:net";
@@ -140,7 +140,7 @@ test("a helper that never connects fails plainly and the task is removed", async
   await hub.close();
 });
 
-// R81 (v0.11.2): start an app by name through the helper. Request shapes over the socket, and the fixed helper script's rules.
+// Start an app by name through the helper. Request shapes over the socket, and the fixed helper script's rules.
 import fs from "node:fs";
 
 test("apps and launch: the request shapes, the answers read back, and a no-window error keeps its code", async () => {
@@ -161,7 +161,7 @@ test("apps and launch: the request shapes, the answers read back, and a no-windo
   assert.deepEqual([w.handle, w.pid, w.title], ["77", 812, "Untitled - Notepad"], "pid is a number, handle text");
   await c.launch({ appId: "com.squirrel.slack.slack", title: "Slack" });
   await assert.rejects(c.launch({ exe: "calc.exe", title: "Calculator" }), (e: UiaError) => e.code === "uia_no_window" && /no window appeared in 15 s/.test(e.message));
-  // R98: a command line sends the full exe path and its arguments, and nothing else
+  // A command line sends the full exe path and its arguments, and nothing else
   await c.launch({ exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge_proxy.exe", args: ["--app-id=abc", "--app-url=http://127.0.0.1:42003/"] } as never);
   assert.deepEqual(seen.map((x) => x.m), ["apps", "launch", "launch", "launch", "launch"]);
   assert.deepEqual(seen[4]!.p, { exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge_proxy.exe", args: ["--app-id=abc", "--app-url=http://127.0.0.1:42003/"] });
@@ -190,7 +190,7 @@ test("a launch never asks for run-as, and only a command line (R98) gets an argu
   const end = ps.indexOf("\nfunction ", start + 10);
   const body = ps.slice(start, end > 0 ? end : undefined);
   assert.doesNotMatch(body, /RunAs/i, "never elevated");
-  // R98: arguments only for a full program path; a built-in or an installed app is still started with none
+  // Arguments only for a full program path; a built-in or an installed app is still started with none
   assert.equal((body.match(/-ArgumentList/g) ?? []).length, 1, "one place passes arguments: the command line branch");
   const cmdBranch = body.slice(body.indexOf("R98"), body.indexOf("} elseif ($exe)"));
   assert.match(cmdBranch, /-ArgumentList/);
@@ -206,7 +206,7 @@ test("a launch never asks for run-as, and only a command line (R98) gets an argu
   assert.match(ps, /'launch'\s*\{[^}]*LaunchApp/);
 });
 
-// R100a (v0.11.5): the read-only `capture` op, a JPEG of one window.
+// The read-only `capture` op, a JPEG of one window.
 import { spawnSync } from "node:child_process";
 import { FAKE_JPEG_B64 } from "./fake.ts";
 
@@ -244,7 +244,7 @@ test("capture in the fixed helper script: PrintWindow with flag 2, no screen-cop
   const body = ps.slice(start, end > 0 ? end : undefined);
   assert.match(body, /PrintWindow\(\$h, \$dc, 2\)/, "PW_RENDERFULLCONTENT");
   assert.match(body, /if \(-not \$ok\) \{ UiaErr 'uia_failed' 'this window cannot be pictured' \}/, "PrintWindow returned 0: an error, never a copy of the screen");
-  // D62: no screen-copy path anywhere in the helper (it captured other windows of the owner)
+  // No screen-copy path anywhere in the helper (it captured other windows of the owner)
   assert.doesNotMatch(ps, /CopyFromScreen|BitBlt|GetDC\(|GetWindowDC|Graphics\]::FromHwnd|PrintScreen/i, "the helper has no way to copy pixels from the screen");
   assert.match(body, /\[Math\]::Min\(\$w, \$maxW\)/, "never scaled up");
   assert.match(body, /image\/jpeg/);

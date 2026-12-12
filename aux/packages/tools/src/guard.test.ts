@@ -1,4 +1,4 @@
-// Loop guard tests (story E04-S04; v1.1.0 K1b, docs/80-hermes-v10-reuse-for-kheira.md row 13 and section 4 K1).
+// Loop guard tests (story E04-S04; docs/80-hermes-v10-reuse-for-kheira.md row 13 and section 4 K1).
 // The guard is per turn and result-aware (ported from Hermes agent/tool_guardrails.py), see guard.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";

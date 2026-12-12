@@ -1,7 +1,7 @@
-// R75-4 wiring (v0.11.0): the node side of a learned op call. The A10 PaneController builds one OpRunner per pane (PaneActor)
+// The node side of a learned op call. The A10 PaneController builds one OpRunner per pane (PaneActor)
 // and one pane-less runner for the public (`auth: none`) ops of an agent that has no pane on the app. This file holds what they
 // share: the node's source of ops (the app-driver skills' read_ops), the stale marks, the egress fetch, and the ledger event
-// writers. Design: docs/research/api-anything-proposal.md section 3, card R75-4 / R75-5; engine: ../driver/op_call.ts.
+// writers. Design: docs/research/api-anything-proposal.md section 3; engine: ../driver/op_call.ts.
 
 import { createHash } from "node:crypto";
 import { type OpFetch, type OpLike, type OpPacer, type OpStaleStore, type OpStep } from "../driver/op_call.ts";

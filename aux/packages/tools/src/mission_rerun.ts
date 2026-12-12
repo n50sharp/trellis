@@ -1,7 +1,7 @@
-// R122 (Kheira v1.0.6): agent tool `mission_rerun {mission}`. The owner says "run mission X again" or "set up mission X again" in chat;
+// Agent tool `mission_rerun {mission}`. The owner says "run mission X again" or "set up mission X again" in chat;
 // the agent calls this with the mission's name or id. It asks the overlord (a ledger event, the same way mission_finding reaches it:
 // no new wiring on the node) to set the ended mission up again: the SAME mission goes back to draft, keeps its objective, apps and
-// earlier reports, is planned again with the skills learned last time, and the owner approves the new plan once (R112c).
+// earlier reports, is planned again with the skills learned last time, and the owner approves the new plan once.
 // The overlord answers in the mission's chat; this tool only says the ask went out, in plain words.
 
 import { obj, str } from "@earendil-works/pi-schema";

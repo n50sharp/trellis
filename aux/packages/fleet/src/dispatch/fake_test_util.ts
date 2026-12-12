@@ -1,4 +1,4 @@
-// Test helpers for dispatch: an in-memory queue that follows the T099 projection transitions dispatch relies on
+// Test helpers for dispatch: an in-memory queue that follows the queue projection transitions dispatch relies on
 // (ready -> claimed -> running -> done|review|returned; open -> blocked with failures; returned|blocked -> ready),
 // and a recording fleet.send port. Not exported from the package.
 

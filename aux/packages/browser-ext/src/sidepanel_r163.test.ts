@@ -1,4 +1,4 @@
-// R163 (Kheira v1.0.12, Windows): New chat in the add-on side panel left the old messages. The node could not save its sessions file
+// New chat in the add-on side panel left the old messages. The node could not save its sessions file
 // (EPERM), answered 500, and the panel showed the error and kept the old chat. Now New chat always gives the panel a fresh session id
 // (kept in storage), and the next history load and message use it, so the old messages are not read again.
 import assert from "node:assert/strict";

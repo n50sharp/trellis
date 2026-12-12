@@ -1,4 +1,4 @@
-// D101 (Kheira v1.0.4): New chat in the add-on's side panel starts empty and old messages never come back, and a New chat
+// New chat in the add-on's side panel starts empty and old messages never come back, and a New chat
 // pressed on the minion page empties the add-on's chat on its next poll. Against a real HTTP node that answers like the
 // minion page (one log, GET names the chat session, New chat clears it and starts another, an old answered approval is dropped).
 import assert from "node:assert/strict";

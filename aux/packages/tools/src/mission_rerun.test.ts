@@ -1,4 +1,4 @@
-// R122 (Kheira v1.0.6): the agent tool `mission_rerun` asks the overlord, through one ledger event, to set an ended mission up again.
+// The agent tool `mission_rerun` asks the overlord, through one ledger event, to set an ended mission up again.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Registry } from "./registry.ts";

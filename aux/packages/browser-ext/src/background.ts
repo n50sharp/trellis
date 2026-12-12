@@ -18,7 +18,7 @@ declare const chrome: ChromeApiLike & {
       ): void;
     };
     sendMessage(msg: unknown): Promise<void>;
-    /** D67: the browser just started (the service worker is woken for it, so the add-on says hello at once). */
+    /** The browser just started (the service worker is woken for it, so the add-on says hello at once). */
     onStartup?: { addListener(fn: () => void): void };
     onInstalled?: { addListener(fn: () => void): void };
   };
@@ -48,7 +48,7 @@ let session: BrowserSessionClient | null = null;
 let status: SessionStatus = "disconnected";
 let statusDetail = "";
 
-// R107: when each tab was created, registered at the top so the browser wakes the worker for a tab opened while it slept
+// When each tab was created, registered at the top so the browser wakes the worker for a tab opened while it slept
 const tabClock = createTabClock(chrome);
 
 const driver = new DebuggerTabDriver({
@@ -60,7 +60,7 @@ const driver = new DebuggerTabDriver({
     session?.send({ type: "tab_attached", tab });
     broadcastState();
   },
-  // D104: the node reads a tab_attached for a tab it already knows as "this tab's title or address changed"
+  // The node reads a tab_attached for a tab it already knows as "this tab's title or address changed"
   onTabUpdated: (tab) => {
     session?.send({ type: "tab_attached", tab });
     broadcastState();
@@ -102,12 +102,12 @@ function startSession(cfg: StoredSession): void {
     sessionToken: cfg.sessionToken,
     extVersion,
     getAttachedTabs: (): AttachedTabInfo[] => driver.getAttachedTabs(),
-    // D105: a node that just restarted starts with no picture of any tab: the screencasts are started again
+    // A node that just restarted starts with no picture of any tab: the screencasts are started again
     onConnected: () => void driver.resumeLive(),
     onSnapshot: (req) => driver.snapshot(req.tab_id, req.budget),
     onAct: (req) => driver.act(req.tab_id, req.action),
     onShot: (req) => driver.shot(req.tab_id, req.quality),
-    // R107: the node's marker address means "attach the app window opened just now" (an installed Edge/Chrome app), never a new tab
+    // The node's marker address means "attach the app window opened just now" (an installed Edge/Chrome app), never a new tab
     onOpenTab: (req) => (parseAppWindowRequest(req.url) ? attachAppWindow(chrome, driver, req.url, { createdAt: tabClock.createdAt }) : openRealTab(chrome, driver, req.url)),
     onAttachTab: (req) => (parseAppWindowRequest(req.url) ? attachAppWindow(chrome, driver, req.url, { createdAt: tabClock.createdAt }) : attachExistingTab(chrome, driver, req.url)),
     onDetachTab: (req) => driver.detachTab(req.tab_id, "node_released"),
@@ -125,9 +125,9 @@ function startSession(cfg: StoredSession): void {
 }
 
 /**
- * D64: the saved pairing is used as it is: the node decides when a pairing has ended (the owner unpaired, or 7 days with no
+ * The saved pairing is used as it is: the node decides when a pairing has ended (the owner unpaired, or 7 days with no
  * connection), so the add-on never throws it away by its own clock and keeps retrying with the saved session after a node restart
- * or update. D67: runs the moment the service worker starts (also on browser start), so a just-started browser says hello at once.
+ * or update. Runs the moment the service worker starts (also on browser start), so a just-started browser says hello at once.
  */
 async function restoreSession(): Promise<void> {
   if (session && status !== "disconnected" && status !== "error") return;
@@ -167,7 +167,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       case "disconnect": {
-        // D64: the owner unpairs: tell the node to forget the pairing too (it would keep it for 7 days)
+        // The owner unpairs: tell the node to forget the pairing too (it would keep it for 7 days)
         if (session) session.unpair();
         session = null;
         stored = null;

@@ -1,9 +1,9 @@
-// Skill health watch, part 1 (card t_6470d3e5, v1.1.0 C12 / M13a): the skill run history, identical failures grouped,
+// Skill health watch, part 1: the skill run history, identical failures grouped,
 // and the health state of each skill, derived from the ledger (ADR-004: rebuildable, the ledger stays append-only).
 // Specification references:
 // - docs/78-v110-design.md 5.1 (skill_run payload, the skill_runs / skill_failures / skill_health tables)
 // - docs/78-v110-design.md 5.2 (healthOf states, whatChanged lines), 5.4 point 1 (fp groups) and point 2 (hold facts)
-// - CHANGELOG R186 (Cheng 9 Dec: "monitor and review why certain skill work but failed to work later. Cleaning multiple
+// - CHANGELOG (owner: "monitor and review why certain skill work but failed to work later. Cleaning multiple
 //   failure is important.")
 //
 // Reuse (named per the owner's rule):
@@ -24,7 +24,7 @@ import type { NodeDb } from "./db.ts";
 export const RUNS_KEPT = 50;
 /** Two judged failures in a row flag a skill that worked (plan_journal.ts DROP_AFTER, explore_skill.ts GAVE_UP_AFTER). */
 export const DROP_AFTER = 2;
-/** A hold lifts by itself after this long (explore_skill.ts REOPEN_AFTER_MS); C14 writes skill_hold_lifted {reason: expired}. */
+/** A hold lifts by itself after this long (explore_skill.ts REOPEN_AFTER_MS); the hold-lift job writes skill_hold_lifted {reason: expired}. */
 export const REOPEN_AFTER_MS = 7 * 24 * 3_600_000;
 
 /** Ledger kinds this projection reads. */
@@ -132,7 +132,7 @@ export interface Health {
   state: HealthState;
   /** Working, but the newest judged run failed (one failure): shown, never flagged. */
   wobbly: boolean;
-  /** broken_after_working or never_worked: the review (C15) looks at it. */
+  /** broken_after_working or never_worked: the review looks at it. */
   flagged: boolean;
   good_runs: number;
   good_test_runs: number;
@@ -424,7 +424,7 @@ export function whatChangedFor(db: NodeDb, skill: string, writesBetween: readonl
 }
 
 /**
- * Design 5.4 point 2, the fact C14's guard reads: held = the 2 newest judged runs failed with the same fp and nothing changed
+ * Design 5.4 point 2, the fact the guard reads: held = the 2 newest judged runs failed with the same fp and nothing changed
  * between them (same skill_hash, same app_version), newer than the last skill_hold_lifted. Learned skills only (a text skill's
  * signal is weak, it is never held). The newer of the two gives held_since.
  */
@@ -521,7 +521,7 @@ function applyWrite(db: NodeDb, ev: LedgerEvent, p: Record<string, unknown>): vo
   refreshHealth(db, skill, ev.ts);
 }
 
-/** C12: the skill health rows one event makes or changes (projection.ts applyEvent). */
+/** The skill health rows one event makes or changes (projection.ts applyEvent). */
 export function applySkillEvent(db: NodeDb, ev: LedgerEvent): void {
   const p = payloadOf(ev);
   if (ev.kind === "skill_run") applyRun(db, ev, p);

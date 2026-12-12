@@ -1,5 +1,5 @@
-// R181 (Kheira v1.0.20) review fix (t_92c8d907 #1, #3): the add-on side panel's chat lets the owner send while an answer runs, like the
-// Kheira pages' panel (assist-panel.mjs). Owner, 8 Dec: "the agent can go into a loop and stuck when i asked a few questions in a row".
+// The add-on side panel's chat lets the owner send while an answer runs, like the
+// Kheira pages' panel (assist-panel.mjs). Reason: the agent could loop and get stuck when the owner asked a few questions in a row.
 // Each question is sent at once and drawn "waiting" while an earlier one is answered (the node queues it); each answer goes under its
 // own question; a full waiting list (409 E_CONFLICT) marks the line "not sent: too many waiting". sidepanel.ts (browser-only glue)
 // drives the same calls.

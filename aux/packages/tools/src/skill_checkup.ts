@@ -1,4 +1,4 @@
-// D102 (Kheira v1.0.4): the starter skill text for the skill check-up ("check my skills", "tidy my skills"). It is the SKILL.md that
+// The starter skill text for the skill check-up ("check my skills", "tidy my skills"). It is the SKILL.md that
 // belongs in skills/starter/check-my-skills/SKILL.md (starter skills are copied to every node once, skills_home.ts installStarterSkills);
 // it lives here, next to the tool it explains (app_learn action "checkup"), so the words and the tool cannot drift apart: the test
 // checks that every word the skill promises is one the tool's own description keeps.

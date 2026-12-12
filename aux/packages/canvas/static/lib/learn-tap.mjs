@@ -1,4 +1,4 @@
-// "Watch me" tap (R72). While the owner records a skill (the Operation page told this canvas the session id), every batch of
+// "Watch me" tap. While the owner records a skill (the Operation page told this canvas the session id), every batch of
 // the owner's input is shown to the learn service BEFORE it is delivered to the app, so the element under a click is looked
 // up on the page as the owner saw it. Never blocks input for long: a failing or slow recorder only shows a note.
 

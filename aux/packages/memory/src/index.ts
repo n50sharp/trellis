@@ -5,7 +5,7 @@
 // - docs/spec/01-prd.md E03-S01, E03-S02, E03-S03, E02-S09
 // - schema/v1/aux-api.json bus memory.recall, memory.remember, history.search|grep|expand; methods memory.list;
 //   transport aux_state
-// Wiring into trellis-aux is T033; this package is a library tested in-package with fakes.
+// Wiring into trellis-aux is elsewhere; this package is a library tested in-package with fakes.
 
 export const PACKAGE = "@trellis/memory";
 
@@ -111,7 +111,7 @@ export type {
 
 export { estimateTokens, normaliseText } from "./text.ts";
 
-// spec 011 stubs (T139)
+// spec 011 stubs
 export * from "./redact.ts";
 export * from "./propose.ts";
 export * from "./pull.ts";

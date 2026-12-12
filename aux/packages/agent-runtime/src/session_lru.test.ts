@@ -1,4 +1,4 @@
-// v1.2.0 M7 (R206 "reduce the overall memory requirement"): an agent runtime keeps at most 8 sessions in memory.
+// An agent runtime keeps at most 8 sessions in memory.
 // The oldest idle one is evicted by the same path as a clean stop (its ledger is already saved), and its next turn
 // rebuilds it from the ledger the way a process restart does. Also the 'mem' line (proc, rss_mb, heap_mb, sys_mb,
 // cpu_pct, agent, sessions_in_memory, evictions).

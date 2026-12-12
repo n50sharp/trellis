@@ -7,7 +7,7 @@
 //   (`minion:<id>` as named; `capability:<c>` = any capable minion)
 //
 // Simple capability match only (E31-S02): the first online minion advertising c in hello.agents[].capabilities
-// with the fewest running tasks, ties by node id. Load scoring and explanations are E31-S04 (R2), not here.
+// with the fewest running tasks, ties by node id. Load scoring and explanations are E31-S04, not here.
 // A task stays `ready` until the minion's task.claim lands (consume.ts); an assign not claimed within
 // assignTimeoutMs is sent again with a fresh run_id.
 

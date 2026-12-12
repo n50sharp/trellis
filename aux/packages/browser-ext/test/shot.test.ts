@@ -1,4 +1,4 @@
-// D36: the extension answers a one-off "shot" request at the quality the node asks for, and leaves the live screencast alone.
+// The extension answers a one-off "shot" request at the quality the node asks for, and leaves the live screencast alone.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BrowserSessionClient, DebuggerTabDriver } from "../src/index.ts";
@@ -28,7 +28,7 @@ function rig() {
   return { chrome, commands, frame };
 }
 
-// D84: the overlord's picture must never touch the page (Page.captureScreenshot with clip.scale made the tab redraw at a
+// The overlord's picture must never touch the page (Page.captureScreenshot with clip.scale made the tab redraw at a
 // scaled size, so both canvases flipped). shot() recompresses the last screencast frame inside the add-on.
 test("driver.shot (D84): no Page.captureScreenshot and no layout call; uses the last screencast frame, recompressed at the asked quality; size stays the tab's size", async () => {
   const r = rig();

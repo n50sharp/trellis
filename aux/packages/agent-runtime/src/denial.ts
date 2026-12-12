@@ -1,4 +1,4 @@
-// Denial circuit breaker (card T078 step 2; specs/007-m2-join-and-trust/spec.md design decision 14, scenario 12;
+// Denial circuit breaker (specs/007-m2-join-and-trust/spec.md design decision 14, scenario 12;
 // story E10-S05). agent-runtime counts consecutive tool results that are a policy denial: E_POLICY_FORBID,
 // E_POLICY_ASK, E_HARDLINE, or an escalation ticket that was denied or refused. Any other result resets the count.
 // On the Nth in a row (profile `context.denial_breaker`, default 3) the runtime appends

@@ -1,4 +1,4 @@
-// T157: ledgered observations, drafted recommendations, the operator batch confirmation (spec 012).
+// Ledgered observations, drafted recommendations, the operator batch confirmation (spec 012).
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { PaneController } from "./pane.ts";

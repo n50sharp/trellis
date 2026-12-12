@@ -1,4 +1,4 @@
-// File tools, toolset "files" (story E04-S02; card T025 item 3): read_file, write_file, edit_file, list_dir,
+// File tools, toolset "files" (story E04-S02): read_file, write_file, edit_file, list_dir,
 // search_files. Every path goes through resolveInWorkspace first (workspace.ts); nothing outside is touched.
 
 import { fsPolicy, RISK } from "./policy.ts";

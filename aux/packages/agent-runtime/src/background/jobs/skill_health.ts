@@ -1,17 +1,17 @@
-// v1.1.0 C15 (Kheira M13d): the `skill_health` background job (and the daily `health_sweep`, the same pass over every skill
+// The `skill_health` background job (and the daily `health_sweep`, the same pass over every skill
 // that waits for a review). docs/78-v110-design.md 5.3 (rules first; else exactly one curation-lane call with JSON
 // {cause <= 200, action, why}, validated; anything else = "needs attention, cause unclear"; at most 5 reviews per idle pass),
-// 6.1-6.3 (background only, stop at once) and 6.9 'C15'. Owner's words (CHANGELOG R186): "monitor and review why certain skill
+// 6.1-6.3 (background only, stop at once) and 6.9. Owner's words (CHANGELOG): "monitor and review why certain skill
 // work but failed to work later".
 //
 // The job asks aux-node for the review facts of the skills whose first bad run has no review yet (bus skill.health_facts:
-// the C12 projection's skill_health row, whatChanged(G, B), the failure groups, steps and machines), decides with
+// the projection's skill_health row, whatChanged(G, B), the failure groups, steps and machines), decides with
 // skills/src/health_review.ts reviewSkillHealth, and hands each result to aux-node as one skill_health_review event (bus
-// skill.health_review; the projection copies it into skill_health.cause / action). V8: the review input also gets up to 5
+// skill.health_review; the projection copies it into skill_health.cause / action). the review input also gets up to 5
 // notes or items that name the skill (memory.manage list of every agent, read once per pass). The review never changes a
 // skill itself; the owner acts in chat (skill_health tool) and the line says the words to use.
 // Stop at once: bg.stop aborts ctx.signal (a turn started: the owner is active); no review or model call starts after it.
-// R189: no token or money cap; the one call is a `usage` event with lane curation and the job id (runtime.ts).
+// No token or money cap; the one call is a `usage` event with lane curation and the job id (runtime.ts).
 // Reuse: Kheira review.ts (curation lane via lane.ts makeLaneChat, assistantText), jobs.ts runReviewJob (usage per lane),
 // Hermes agent/curator.py (rules first, a plain run report).
 // Needs from aux-node (not owned here; see .sf/result.json): bus `skill.health_facts {skill?, limit}` -> {facts:
@@ -35,7 +35,7 @@ import { agentsFor, isMissingMethod, memoryOf } from "./failure_notes.ts";
 export const SKILL_HEALTH_FACTS_METHOD = "skill.health_facts";
 export const SKILL_HEALTH_REVIEW_METHOD = "skill.health_review";
 
-/** What the owner says in chat to act on a suggestion (the C9 skill_health tool; the page is read-only). */
+/** What the owner says in chat to act on a suggestion (the skill_health tool; the page is read-only). */
 const SAY: Record<string, string> = {
   rollback: "roll back skill",
   repair: "repair skill",
@@ -83,7 +83,7 @@ export function makeSkillHealthJob(o: SkillHealthJobOptions = {}): JobRunner {
     }
     const todo = facts.slice(0, MAX_REVIEWS_PER_PASS);
     if (todo.length === 0) return { status: "done", changes: [] };
-    // V8: the notes and items that name each skill, read once per pass (a failed read only leaves them out)
+    // The notes and items that name each skill, read once per pass (a failed read only leaves them out)
     const entries: MemoryEntry[] = [];
     try {
       for (const agent of (await agentsFor(env, ctx)) ?? []) entries.push(...(await memoryOf(env, ctx, agent)).entries);

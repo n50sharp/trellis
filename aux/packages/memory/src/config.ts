@@ -1,4 +1,4 @@
-// Design 8 [memory] config parsing. (The runtime embedder wiring was removed in v1.2.0 H2: no product code called it.)
+// Design 8 [memory] config parsing.
 // Specification references:
 // - docs/spec/05-design.md §8 (aux.toml [memory] embedder, model id, dimension, quantisation)
 // - docs/spec/01-prd.md E03-S02 (model change triggers background re-embed, newest complete generation used)

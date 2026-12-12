@@ -1,5 +1,5 @@
-// R176 (Kheira; CHANGELOG R176): the node's learned ops and the app's learned commands as ONE app_op host (withAppCommands), so the agent lists,
-// matches and calls both (Ryzen v1.0.16 run 1: "has no learned ops" while the app had 14 commands). Fakes for both hosts; the real app_op tool.
+// The node's learned ops and the app's learned commands as ONE app_op host (withAppCommands), so the agent lists,
+// matches and calls both (once: "has no learned ops" while the app had 14 commands). Fakes for both hosts; the real app_op tool.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { appOpTool, withAppCommands, type AppOpHost, type AppOpInfoView } from "./app_op.ts";

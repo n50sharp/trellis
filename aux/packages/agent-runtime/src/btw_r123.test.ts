@@ -1,5 +1,5 @@
-// R123 (chat commands /steer and /btw at the runtime): turn.steer reaches the running turn; turn.btw is a side answer.
-// (harness copied from r123.test.ts) Card t_80b47a4a (e2e009 S5 prerequisites): mission_finding on a mission task turn (turn.run `mission`, ids from the node,
+// turn.steer reaches the running turn; turn.btw is a side answer.
+// (harness copied from r123.test.ts) mission_finding on a mission task turn (turn.run `mission`, ids from the node,
 // not the model) and turn.steer (owner text reaches the next model call of the running turn; with no turn running it is
 // a follow_up for the next turn). Real runtime, fake core and scripted upstream at the process edge.
 import { afterEach, describe, test } from "node:test";

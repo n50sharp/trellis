@@ -1,4 +1,4 @@
-// X2: a network capture that was started and never stopped (Kheira timed out and got no handle) must not block the next start
+// A network capture that was started and never stopped (Kheira timed out and got no handle) must not block the next start
 // on that tab. Fake chrome taken from test/learn_ext.test.ts (makeFakeChrome), plus hold(): keep one CDP command unanswered.
 import test from "node:test";
 import assert from "node:assert/strict";

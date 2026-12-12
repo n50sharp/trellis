@@ -83,7 +83,7 @@ export type EventKind =
   | "skill_hold_lifted"
   | (string & {});
 
-// --- C4 (v1.1.0 M2, docs/78-v110-design.md section 1 M2): the outcome record of one agent turn ---
+// --- The outcome record of one agent turn ---
 
 /** How a turn ended, from its TurnStopReason (agent-runtime/src/outcome.ts resultOf). */
 export type TurnOutcomeResult = "done" | "failed" | "stopped" | "capped" | "asked";
@@ -124,7 +124,7 @@ export interface TurnOutcomePayload {
   update?: boolean;
 }
 
-// --- C17 (v1.1.0, docs/78-v110-design.md 6.2): the background job queue ---
+// --- The background job queue ---
 
 /** Job kinds of the background agent (design 6.2). */
 export type BgJobKind =
@@ -172,13 +172,13 @@ export interface BgJobRunPayload {
   error?: string;
 }
 
-// --- C12 (v1.1.0 M13, docs/78-v110-design.md 5.1-5.4): skill run record and skill health ---
+// --- Skill run record and skill health ---
 
 export type SkillRunVia = "agent" | "owner" | "test" | "checkup" | "mission" | "fast_route" | "share_test" | "turn";
-/** needs_agent counts as failed; needs_input, untested and already_past count as neither good nor bad; held = refused (C14). */
+/** needs_agent counts as failed; needs_input, untested and already_past count as neither good nor bad; held = refused. */
 export type SkillRunResult = "worked" | "failed" | "needs_input" | "needs_agent" | "untested" | "already_past" | "held";
 
-/** Payload of ledger kind `skill_run`: one run of a skill. Written after the run, never awaited by its result (C13). */
+/** Payload of ledger kind `skill_run`: one run of a skill. Written after the run, never awaited by its result. */
 export interface SkillRunPayload {
   run_id: string;
   /** ISO time of the run; the event ts when absent. */
@@ -217,7 +217,7 @@ export interface SkillRunPayload {
 
 export type SkillHealthAction = "repair" | "rollback" | "relearn" | "retire" | "wait" | "needs_attention";
 
-/** Payload of ledger kind `skill_health_review` (C15): the background review of one first bad run. */
+/** Payload of ledger kind `skill_health_review`: the background review of one first bad run. */
 export interface SkillHealthReviewPayload {
   skill: string;
   first_bad_run: string;
@@ -230,7 +230,7 @@ export interface SkillHealthReviewPayload {
 
 export type SkillHoldLiftReason = "owner_try_again" | "expired" | "skill_changed" | "test_worked" | "app_changed";
 
-/** Payload of ledger kind `skill_hold_lifted` (C14): a same-failure hold lifted for a reason the runs do not show. */
+/** Payload of ledger kind `skill_hold_lifted`: a same-failure hold lifted for a reason the runs do not show. */
 export interface SkillHoldLiftedPayload {
   skill: string;
   fp?: string;

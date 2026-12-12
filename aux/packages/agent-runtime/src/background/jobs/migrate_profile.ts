@@ -1,4 +1,4 @@
-// v1.1.0 C8 (docs/78-v110-design.md 1 M4 "Profile migration", 6.1 row M4 C8, 6.2 job kinds, 6.9 'C8'): the one-time
+// The one-time
 // `migrate_profile` background job (aux-node queues it at install, memory/src/projection.ts INSTALL_KINDS). The background agent
 // never reads another agent's home (sandbox rule, 6.2): it asks aux-node (bus `owner.migrate`), where
 // aux-node/src/owner_profile.ts mergeUserCopies backs up every USER.md, takes the union, drops exact duplicates, keeps

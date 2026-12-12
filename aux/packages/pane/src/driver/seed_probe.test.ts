@@ -1,4 +1,4 @@
-// R114: the page side of the feature seed list. The expressions are run for real (node:vm) against a small fake page: they must name the
+// The page side of the feature seed list. The expressions are run for real (node:vm) against a small fake page: they must name the
 // address keys, saved-state names, scripts, routes and page functions, and never invoke a getter, change the page or return a value.
 import assert from "node:assert/strict";
 import vm from "node:vm";

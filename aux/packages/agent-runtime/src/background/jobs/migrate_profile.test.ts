@@ -1,4 +1,4 @@
-// v1.1.0 C8 (docs/78-v110-design.md 1 M4 "Profile migration", 6.1 table row M4 C8, 6.9 'C8'): the migrate_profile background
+// The migrate_profile background
 // job asks aux-node (bus owner.migrate) to merge the agents' USER.md copies; it never reads another agent's home itself. An agent
 // in a turn makes it fail softly (tried again at the next idle time); a merge already done is done with no change.
 // Run from agent-runtime/src/prefix_stable.test.ts (agent-runtime runs src/*.test.ts only).

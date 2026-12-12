@@ -1,6 +1,6 @@
-// C6 (M3a) better recall, rules only in the turn: docs/78-v110-design.md section 1 M3 points 1-3, 6.1 and 6.9 "C6".
-// Unit tests for recall_query.ts and the M3 MEMEVAL run over the C2 fixture (before = raw query, items only, the
-// C2 baseline path; after = the C6 plan: [raw, expanded] queries, items + capsules, capsule cap, date boost).
+// Better recall, rules only in the turn: docs/78-v110-design.md section 1 M3 points 1-3, 6.1 and 6.9.
+// Unit tests for recall_query.ts and the MEMEVAL run over the baseline fixture (before = raw query, items only, the
+// baseline path; after = the recall plan: [raw, expanded] queries, items + capsules, capsule cap, date boost).
 
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -159,9 +159,9 @@ test("planRecall: raw query always first; follow-up adds the expansion; capsules
   assert.equal("queries" in params3, false, "a single query is sent as query only");
 });
 
-// ---- M3 MEMEVAL over the C2 fixture ------------------------------------------------------------------------------
+// ---- MEMEVAL over the baseline fixture ------------------------------------------------------------------------------
 
-/** Extra M3 rule cases (kept here: a cases-*.json file in evalset/ would change the 50-case set eval.test.ts pins). */
+/** Extra rule cases (kept here: a cases-*.json file in evalset/ would change the 50-case set eval.test.ts pins). */
 const M3_EXTRA: EvalCase[] = [
   { id: "m3-tp-lastweek", ability: "temporal", ask: "What did we do last week?", agent_id: "overlord", expect_refs: ["cap-day-3", "cap-day-4"], expect_absent_refs: [] },
   { id: "m3-tp-tuesday", ability: "temporal", ask: "What happened on Tuesday?", agent_id: "overlord", expect_refs: ["cap-day-5"], expect_absent_refs: [] },
@@ -227,9 +227,9 @@ test("MEMEVAL m3: follow-up and temporal recall@5 above the C2 path, no ability 
     const b: Array<Array<{ ref: string; tokens: number }>> = [];
     const a: Array<Array<{ ref: string; tokens: number }>> = [];
     for (const agent of agents) {
-      // before: the C2 baseline path (eval.ts runEval): the raw prompt, items only
+      // before: the baseline path (eval.ts runEval): the raw prompt, items only
       b.push(await registry.recall({ text: c.ask, k: 5, max_tokens: 3000, now: NOW }, { agent_id: agent }));
-      // after: the C6 plan, sent the way loop.ts sends it and aux-node memory.ts passes it on
+      // after: the recall plan, sent the way loop.ts sends it and aux-node memory.ts passes it on
       const plan = planRecall(c.ask, { ...(c.prev_turn ? { prevUserText: c.prev_turn } : {}), now: NOW });
       const p = recallParams(plan, { k: 5, max_tokens: 3000 });
       a.push(

@@ -1,4 +1,4 @@
-// v1.0.15 canvas (Cheng 7 Dec: "it not showing what the agents is doing on the canvas at all"): the agent drove the owner's
+// Canvas ("it not showing what the agents is doing on the canvas at all"): the agent drove the owner's
 // God's Eye View tab while the owner watched the Kheira Operate page in the same browser. Chrome does not paint a background
 // tab (requestAnimationFrame stops, Page.startScreencast sends no frames), so the canvas kept one old picture for the whole run.
 // While an agent works on an attached tab the add-on keeps that tab painting with CDP focus emulation (Chrome renders it as if

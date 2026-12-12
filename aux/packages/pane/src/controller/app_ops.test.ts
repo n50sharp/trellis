@@ -1,4 +1,4 @@
-// R75-4 wiring + R75-5 drift (v0.11.0), through the real PaneController, PaneActor and OpRunner with the fake core and fake browser:
+// Wiring + drift, through the real PaneController, PaneActor and OpRunner with the fake core and fake browser:
 // an agent's learned-op call on a fixture pane returns the op's extract in ONE call (no clicks), raises the Apprentice card when the
 // gate says confirm, records the timeline step with tier "API", and when the fixture changes shape the op goes stale and the call
 // falls back to the page's snapshot (rung 2) with the "API (failed) -> page" step.

@@ -32,7 +32,7 @@ export interface TaskCancel {
 export type TaskEventKind = "task.claim" | "task.progress" | "task.result" | "task.blocked";
 
 /**
- * Port to the core fleet channel: wraps core `fleet.send {kind, payload}` (K8 signs it with origin aux).
+ * Port to the core fleet channel: wraps core `fleet.send {kind, payload}` (the core signs it with origin aux).
  * A rejected promise means the link is down or the core refused; the runner keeps working (orphan mode).
  */
 export interface FleetSender {
@@ -46,7 +46,7 @@ export interface TurnRequest {
   text: string;
   model?: string;
   skills?: string[];
-  /** R87: this turn's wall-time limit in seconds (aux.v1 turn.run wall_s). Absent: the agent's own default applies. */
+  /** This turn's wall-time limit in seconds (aux.v1 turn.run wall_s). Absent: the agent's own default applies. */
   wall_s?: number;
   /** Always "fleet": the agent runtime fences fleet-delivered text as untrusted. */
   trigger: string;

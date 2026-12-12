@@ -45,14 +45,14 @@ export interface SnapshotElementInput {
   name: string;
   label?: string;
   tagName?: string;
-  /** Nearest heading above the element in document order (R25: re-finds a stale ref). */
+  /** Nearest heading above the element in document order (re-finds a stale ref). */
   heading?: string;
   inputType?: string;
   type?: string;
   autocomplete?: string;
   placeholder?: string;
   formAction?: string;
-  /** Where a link goes: absolute http(s) only (see linkTarget). R108: lets the exploring guard see a link leave the site or point at a file. */
+  /** Where a link goes: absolute http(s) only (see linkTarget). Lets the exploring guard see a link leave the site or point at a file. */
   href?: string;
   buttonText?: string;
   disabled?: boolean;
@@ -121,7 +121,7 @@ export interface RawSnapshotData {
   frameText?: string;
   element_count?: number;
   truncated?: boolean;
-  /** R174: elements listed without a position because the page did not answer in time. */
+  /** Elements listed without a position because the page did not answer in time. */
   unplaced?: number;
 }
 
@@ -135,7 +135,7 @@ export interface SnapshotResult {
   element_count: number;
   viewport: { w: number; h: number };
   scope: RefScope;
-  /** R174: the page was busy and some elements are listed without a position (a partial read, taken in time). */
+  /** The page was busy and some elements are listed without a position (a partial read, taken in time). */
   partial?: boolean;
 }
 
@@ -147,7 +147,7 @@ const REF_FORMAT_RE = /^e[1-9]\d*$/;
 const MAX_REMEMBERED_REFS_PER_PANE = 2_000;
 
 /**
- * One spelling for refs (B2): "e29", "@e29" and "[e29]" (also "[@e29]") all name the same element.
+ * One spelling for refs: "e29", "@e29" and "[e29]" (also "[@e29]") all name the same element.
  * Returns the canonical `e<N>` form, or the trimmed input when it is not a ref (the caller rejects it).
  */
 export function normalizeRef(raw: unknown): string {
@@ -230,11 +230,11 @@ export class RefStore {
   private readonly maxRefsPerDocument: number;
   private readonly maxDocuments: number;
   private readonly documents = new Map<string, StoredDoc>();
-  // ref -> document generation it was minted in (e2e008 S03: a ref from an older document is stale_ref).
+  // ref -> document generation it was minted in (a ref from an older document is stale_ref).
   private readonly issuedByPane = new Map<string, Map<string, number>>();
   // Ref numbers are pane-wide and never reused, so a new document never reissues an old ref name.
   private readonly nextByPane = new Map<string, number>();
-  // Every ref ever bound in a pane keeps its role, name and heading so a stale ref can be re-found (R25).
+  // Every ref ever bound in a pane keeps its role, name and heading so a stale ref can be re-found.
   private readonly boundByPane = new Map<string, Map<string, BoundRef>>();
 
   constructor(options: { maxRefsPerDocument?: number; maxDocuments?: number } = {}) {
@@ -497,7 +497,7 @@ function excerptText(
 }
 
 /**
- * R108: a link's target as the exploring guard needs it: the absolute http(s) address, trimmed, with secrets in the query
+ * A link's target as the exploring guard needs it: the absolute http(s) address, trimmed, with secrets in the query
  * removed. Anything else (javascript:, mailto:, an address with a password in it, or a relative one with no page to resolve
  * against) is dropped, so a ref either carries a real address or none.
  */
@@ -595,7 +595,7 @@ export function renderSnapshot(
       ? `… ${omitted} more element${omitted === 1 ? "" : "s"} — ${full ? "scroll to reveal more" : "scroll or take snapshot with full=true"}`
       : "";
   const unplaced = Math.max(0, Math.floor(Number(raw.unplaced ?? 0)) || 0);
-  // R174: a busy page (a map drawing thousands of items) answered too slowly to place every element: say so, plainly, once
+  // A busy page (a map drawing thousands of items) answered too slowly to place every element: say so, plainly, once
   const busy = unplaced > 0 ? `(the page was busy: ${unplaced} of ${elementCount} element${elementCount === 1 ? "" : "s"} could not be placed in time and are listed without checking they are on screen)` : "";
   const elementBlock = shown.length
     ? [...(busy ? [busy] : []), ...shown, ...(hint ? [hint] : [])].join("\n")
@@ -799,7 +799,7 @@ interface DomSnapshotDocument {
 }
 
 /**
- * Elements a person can click but the accessibility tree does not call interactive (custom div menus, R25):
+ * Elements a person can click but the accessibility tree does not call interactive (custom div menus):
  * cursor:pointer (outermost only, the cursor is inherited), a click handler (DOMSnapshot isClickable or an
  * onclick attribute) or a tabindex. Needs a visible name; skips native controls and containers of AX controls.
  * Best effort: a browser without DOMSnapshot gives none.
@@ -819,7 +819,7 @@ interface DomSnapshotResult {
   strings?: string[];
 }
 
-/** R174: the elements under a <canvas> (the drawn map's own fallback content): never controls the agent can name or click. */
+/** The elements under a <canvas> (the drawn map's own fallback content): never controls the agent can name or click. */
 function underCanvas(parent: number[], tagOf: (i: number) => string): Set<number> {
   const out = new Set<number>();
   for (let i = 0; i < parent.length; i += 1) {
@@ -856,7 +856,7 @@ export function pointerNodesOf(res: DomSnapshotResult | null | undefined, axBack
       return out;
     };
     const tagOf = (i: number): string => str(nodes.nodeName?.[i]).toLowerCase();
-    // R174: a map drawn on a canvas is pictures, not controls: nothing inside a <canvas> is listed
+    // A map drawn on a canvas is pictures, not controls: nothing inside a <canvas> is listed
     const canvased = underCanvas(parent, tagOf);
     // Ancestors of real AX controls: a wrapper around a button is not a second control.
     const holdsControl = new Set<number>();
@@ -896,7 +896,7 @@ export function pointerNodesOf(res: DomSnapshotResult | null | undefined, axBack
   return out;
 }
 
-/** R174: each element's tag and attributes from the one DOMSnapshot answer, so the read asks no DOM.describeNode per element. */
+/** Each element's tag and attributes from the one DOMSnapshot answer, so the read asks no DOM.describeNode per element. */
 function elementFacts(res: DomSnapshotResult | null | undefined): Map<number, { tag: string; attrs: Record<string, string> }> {
   const out = new Map<number, { tag: string; attrs: Record<string, string> }>();
   const strings = Array.isArray(res?.strings) ? res!.strings! : [];
@@ -921,12 +921,12 @@ function elementFacts(res: DomSnapshotResult | null | undefined): Map<number, { 
 }
 
 /**
- * R174: the longest one page read spends placing its elements (ms, from the start of the read). On a busy page (a map drawing 11.6K aircraft)
+ * The longest one page read spends placing its elements (ms, from the start of the read). On a busy page (a map drawing 11.6K aircraft)
  * each DOM answer waits for the page's next frame; past this the elements not yet placed are listed without a position and the read says so.
  * Kept under the step check's 4 s cap (mission runner CHECK_CAP_MS) so that check reads the same page the agent does.
  */
 export const SNAPSHOT_DEADLINE_MS = 2_500;
-/** R174: element look-ups (DOM.getBoxModel, and DOM.describeNode when the DOM snapshot has no facts) in flight at once. */
+/** Element look-ups (DOM.getBoxModel, and DOM.describeNode when the DOM snapshot has no facts) in flight at once. */
 export const SNAPSHOT_LOOKUPS_IN_FLIGHT = 8;
 
 export interface CaptureSnapshotOptions {
@@ -940,11 +940,11 @@ export interface CaptureSnapshotOptions {
   title?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
-  /** R174: time for placing the elements (default SNAPSHOT_DEADLINE_MS); the read then returns what it has. */
+  /** Time for placing the elements (default SNAPSHOT_DEADLINE_MS); the read then returns what it has. */
   deadlineMs?: number;
 }
 
-/** R174: what one read of the page collected, before refs are minted and the text is rendered (two callers may share it). */
+/** What one read of the page collected, before refs are minted and the text is rendered (two callers may share it). */
 export interface CollectedSnapshot {
   url: string;
   title: string;
@@ -976,7 +976,7 @@ export async function collectSnapshot(options: Omit<CaptureSnapshotOptions, "ref
   // a look-up never outlives the read's deadline (nor its own time limit)
   const boundedOpts = () => ({ timeoutMs: Math.max(1, Math.min(timeoutMs ?? Number.MAX_SAFE_INTEGER, left())), ...(signal ? { signal } : {}) });
 
-  // D40: a Flutter web app paints its own buttons; turn its semantics tree on first so they show up here with names.
+  // A Flutter web app paints its own buttons; turn its semantics tree on first so they show up here with names.
   await ensureFlutterSemantics((method, params) => cdp.send(method, params ?? {}, callOpts), cdp);
 
   const [axRes, metricsRes, frameTreeRes, domSnap] = await Promise.all([
@@ -992,7 +992,7 @@ export async function collectSnapshot(options: Omit<CaptureSnapshotOptions, "ref
     cdp
       .send<{ frameTree?: { frame?: { id?: string; url?: string; name?: string } } }>("Page.getFrameTree", {}, callOpts)
       .catch(() => null),
-    // R174: asked with the tree, not after it: pointer-only elements (R25) and every element's tag and attributes come from this one answer
+    // Asked with the tree, not after it: pointer-only elements and every element's tag and attributes come from this one answer
     cdp.send<DomSnapshotResult>("DOMSnapshot.captureSnapshot", { computedStyles: ["cursor"] }, boundedOpts()).catch(() => null),
   ]);
 
@@ -1024,7 +1024,7 @@ export async function collectSnapshot(options: Omit<CaptureSnapshotOptions, "ref
   const facts = elementFacts(domSnap);
   const all = [...axNodes, ...pointerNodes];
 
-  // R174: every element's box, up to SNAPSHOT_LOOKUPS_IN_FLIGHT at a time (one by one, each answer waited for a frame of a busy page), until the deadline
+  // Every element's box, up to SNAPSHOT_LOOKUPS_IN_FLIGHT at a time (one by one, each answer waited for a frame of a busy page), until the deadline
   type Looked = { box?: Box; noBox?: true; late?: true; desc?: { nodeName?: string; attributes?: string[] } | null };
   const looked = new Map<number, Looked>();
   const ids = [...new Set(all.filter((n) => !n.ignored && isInteractiveAxNode(n) && typeof n.backendDOMNodeId === "number" && n.backendDOMNodeId > 0).map((n) => n.backendDOMNodeId!))];
@@ -1090,7 +1090,7 @@ export async function collectSnapshot(options: Omit<CaptureSnapshotOptions, "ref
       const got = looked.get(backendNodeId);
       desc = got?.desc;
       if (!got || got.late) {
-        // R174: the page did not answer in time: listed without a position, never dropped
+        // The page did not answer in time: listed without a position, never dropped
         placedInTime = false;
       } else if (got.noBox) {
         // Node has no layout box (hidden/detached): skip in viewport-only mode.
@@ -1213,7 +1213,7 @@ export function renderCollected(
 /**
  * Captures an accessibility snapshot over CDP (`Accessibility.getFullAXTree` + `DOM.getBoxModel`),
  * filters interactive elements to the viewport by default, binds stable `e<N>` refs, and returns
- * a budget-bounded, untrusted-fenced snapshot. R174: bounded in time (see collectSnapshot).
+ * a budget-bounded, untrusted-fenced snapshot. Bounded in time (see collectSnapshot).
  */
 export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<SnapshotResult> {
   const collected = await collectSnapshot(options);

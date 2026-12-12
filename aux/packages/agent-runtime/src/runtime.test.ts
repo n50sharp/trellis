@@ -1,4 +1,4 @@
-// Tests for @trellis/agent-runtime (T026: specs/003-m1-agent-thinks/tasks.md).
+// Tests for @trellis/agent-runtime (specs/003-m1-agent-thinks/tasks.md).
 // Covers: streaming text deltas, file write+read tool turn, parallel tool calls in call order,
 // loop guard (3 identical calls -> guard_notice), ledger-first ordering, restart session rebuild from ledger.read,
 // 429 retry + backoff, 401 rotate_credential hint, fallback on 404, compress on overflow, core error pass-through,
@@ -542,7 +542,7 @@ describe("@trellis/agent-runtime", () => {
     const h = await createHarness({ caps: { turns: 1, tool_calls: 10, input_tokens: 1_000_000, wall_s: 60 } });
     cleanups.push(h.cleanup);
 
-    // D108i: an owner chat turn may use 3x caps.turns = 1, so the 3rd model call is the last.
+    // An owner chat turn may use 3x caps.turns = 1, so the 3rd model call is the last.
     for (let i = 1; i <= 3; i++) {
       h.fake.enqueueStep({
         type: "anthropic_tool_calls",
@@ -572,7 +572,7 @@ describe("@trellis/agent-runtime", () => {
     {
       const h = await createHarness({ caps: { turns: 10, tool_calls: 1, input_tokens: 1_000_000, wall_s: 60 } });
       cleanups.push(h.cleanup);
-      // R125: an owner chat turn may use 3x caps.tool_calls; the 4th call is the one that is blocked.
+      // An owner chat turn may use 3x caps.tool_calls; the 4th call is the one that is blocked.
       h.fake.enqueueStep({
         type: "anthropic_tool_calls",
         calls: [
@@ -596,7 +596,7 @@ describe("@trellis/agent-runtime", () => {
     {
       const h = await createHarness({ caps: { turns: 10, tool_calls: 10, input_tokens: 50, wall_s: 60 } });
       cleanups.push(h.cleanup);
-      // D108i: an owner chat turn may use 3x caps.input_tokens = 150; 60, 120, then 180 on the 3rd call.
+      // An owner chat turn may use 3x caps.input_tokens = 150; 60, 120, then 180 on the 3rd call.
       for (let i = 1; i <= 4; i++) {
         h.fake.enqueueStep({
           type: "anthropic_tool_calls",

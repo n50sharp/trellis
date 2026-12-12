@@ -1,4 +1,4 @@
-// Registers the MCP servers of the owner's mcp.toml on an agent's tool registry (card t_5bd8cd61; K4 OSV preflight
+// Registers the MCP servers of the owner's mcp.toml on an agent's tool registry (OSV preflight
 // ported from Hermes v1.0 tools/mcp/transport.py _query_osv, _osv_classify_entry). The node puts the servers
 // (secrets already resolved) in the bus.hello profile as `mcp_servers`; the agent runtime connects after construction,
 // so a slow or dead server never delays the first turn, and registers each tool as it appears. The registry lists tools

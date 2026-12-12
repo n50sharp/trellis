@@ -1,6 +1,6 @@
-// v1.1.2 M10 strategy lessons (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 1 and 6): the background agent's
+// Strategy lessons (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 1 and 6): the background agent's
 // side against a fake aux-node bus at the process edge and a stub model. The job reads its one turn (history.turn), makes ONE
-// curation call, saves at most 2 one-sentence lessons through D2's save check (type lesson, subject lesson, kind = the goal
+// curation call, saves at most 2 one-sentence lessons through the save check (type lesson, subject lesson, kind = the goal
 // fingerprint, from = the turn's event id), changes nothing on a junk answer, merges a duplicate, never reads a trivial turn and
 // stops at once on bg.stop. The queue side (which turns make a job) is memory/src/lesson_jobs.test.ts.
 import assert from "node:assert/strict";
@@ -80,7 +80,7 @@ interface Item {
   kind?: string;
 }
 
-/** aux-node at the process edge: history.turn per turn id, memory.remember with D1's supersede, save_check_facts with exact twins. */
+/** aux-node at the process edge: history.turn per turn id, memory.remember with supersede, save_check_facts with exact twins. */
 function fakeBus(tasks: Task[]) {
   const calls: Call[] = [];
   const turns = new Map(tasks.map((t) => [t.turn, turnEvents(t)]));

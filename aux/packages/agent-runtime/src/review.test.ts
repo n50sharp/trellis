@@ -1,4 +1,4 @@
-// B2 (card t_e2ac88e6): the post-turn review. Fake model, real skill tools.
+// The post-turn review. Fake model, real skill tools.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

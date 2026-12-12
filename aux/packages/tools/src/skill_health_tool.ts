@@ -1,8 +1,8 @@
-// v1.1.0 C9 (docs/78-v110-design.md 6.5 "Agent tools", 5.5 and 6.9 'C14'/'C16'): skill_health, the chat agent's way to act on
+// skill_health, the chat agent's way to act on
 // a skill's health when the owner asks ("why does x fail", "try x again", "roll x back", "retire x"). Toolset `memory`.
 // One bus request (skill.health) to this node's aux-node (aux-node/src/memory.ts skillHealth):
-//   status      the run record (C12 skill_health row): state, runs that worked, hold, cause
-//   try_again   one skill_hold_lifted event, in the turn (C14: the same-failure hold is lifted once)
+//   status      the run record (skill_health row): state, runs that worked, hold, cause
+//   try_again   one skill_hold_lifted event, in the turn (the same-failure hold is lifted once)
 //   rollback / repair / relearn / retire
 //               queued as one owner_change job for the background agent, done when the skill is not in use
 // Reuse: none from Hermes or pi fits as code (Hermes tools/skill_usage.py and skill_provenance.py keep usage and provenance but
@@ -31,7 +31,7 @@ export const skillHealth: ToolSpec<SkillHealthArgs> = {
     skill: str({ description: "The skill's name, exactly as listed" }),
   }),
   toolset: "memory",
-  // offered like `cleanup` (R111): without the node's bus (ToolCore.busRequest) a call answers E_UNAVAILABLE in plain words
+  // offered like `cleanup`: without the node's bus (ToolCore.busRequest) a call answers E_UNAVAILABLE in plain words
   available: () => true,
   timeoutMs: 20_000,
   maxResultBytes: 16_000,

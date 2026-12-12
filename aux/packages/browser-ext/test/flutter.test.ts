@@ -1,4 +1,4 @@
-// D40 (v0.11.0): a Flutter web tab paints its own buttons; the extension turns on the app's semantics tree itself
+// A Flutter web tab paints its own buttons; the extension turns on the app's semantics tree itself
 // so the snapshot lists them with names (and the "3D" control can be clicked by ref).
 import test from "node:test";
 import assert from "node:assert/strict";

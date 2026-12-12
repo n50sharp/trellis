@@ -1,4 +1,4 @@
-// v1.1.1 D2 (research/v1.1-memory-skills/05-v1.1.1-design.md D2, decision 2): the owner settles a flagged conflict in chat.
+// The owner settles a flagged conflict in chat.
 // memory_manage action conflicts (no ref) and keep <item ref> through the real registry path (createDefaultRegistry ->
 // runTool): one memory.manage request each; keep refuses anything but an item ref before any request.
 import assert from "node:assert/strict";

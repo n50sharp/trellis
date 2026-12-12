@@ -1,4 +1,4 @@
-// v1.1.0 C15 (docs/78-v110-design.md 5.3, 5.4 point 5): the skill health review rules, the one model call and the failure-note
+// The skill health review rules, the one model call and the failure-note
 // clean-up plan, all pure. The two background-job tests of agent-runtime (skill_health, failure_notes) are imported below: the
 // agent-runtime package runs only the flat `src/*.test.ts`, so a test in src/background/jobs/ is not found by itself. This is
 // the same pattern as mission's rollback.test.ts importing health_rollback.test.ts. (Bare imports inside those files resolve

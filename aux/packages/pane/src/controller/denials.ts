@@ -1,5 +1,5 @@
-// Owner denials remembered per mission task (card t_e199a150). ONE Deny in Agent Chat is the owner's answer for that
-// action; the agent used to ask again and again (10 cards in 150 s live). The scope is the task id, the stamp every pane of
+// Owner denials remembered per mission task. ONE Deny in Agent Chat is the owner's answer for that
+// action; the agent must not ask again and again. The scope is the task id, the stamp every pane of
 // the task carries, including a pane the agent opened itself (pane.ts open inherits it).
 
 export const OWNER_DENIED_EARLIER = "owner_denied_earlier";

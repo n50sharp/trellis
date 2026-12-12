@@ -6,14 +6,14 @@
 //   E08-S04 (history search/expand/grep without a model call, grouped by capsule, automation below human)
 // - schema/v1/aux-api.json bus memory.recall, history.search, history.grep, history.expand; methods memory.list
 // - docs/spikes/X2-sqlite.md (bm25 is negative: ORDER BY ASC)
-// - docs/78-v110-design.md section 1 M3 points 1-3 (C6): several queries fused by RRF (the raw query is never lost),
+// - docs/78-v110-design.md section 1 M3 points 1-3: several queries fused by RRF (the raw query is never lost),
 //   past episodes (capsules) capped in the top k and boosted by a date window, confidence and importance on hits.
-// - research/v1.1-memory-skills/05-v1.1.1-design.md D1 (M8): as_of, "what was true on <date>": items with
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D1: as_of, "what was true on <date>": items with
 //   valid_from <= t AND (valid_to IS NULL OR valid_to > t), closed items included for that query.
 // - research/v1.1-memory-skills/05-v1.1.1-design.md D4: relevance floor min_rel on r / maxRrf and IDF-weighted
 //   matched-term coverage (min_idf_cov) unless vector score >= 0.35 or date window matched.
-// - research/v1.1-memory-skills/06-v1.1.2-design.md decision 2 (v1.1.2 M10): recall orders lessons by helped - hurt;
-//   hurt >= 2 with helped 0 falls under the D4 floor (kept, not deleted).
+// - research/v1.1-memory-skills/06-v1.1.2-design.md decision 2: recall orders lessons by helped - hurt;
+//   hurt >= 2 with helped 0 falls under the relevance floor (kept, not deleted).
 // Reuse: mnemosyne core/triples.py TripleStore.query(as_of) validity test (valid_from <= t, valid_until null or > t)
 //   -> recallFilter; shape only, over memory_items.
 
@@ -38,7 +38,7 @@ export const RECALL_WEIGHTS = {
   rrf_k: 60,
   /**
    * Per-list RRF weight (contribution = weight / (rrf_k + rank)). Equal for now; spike M1 found BM25 + vectors
-   * below vectors alone on paraphrases and better only on exact identifiers, so T035 tunes these with the model.
+   * below vectors alone on paraphrases and better only on exact identifiers, so these are tuned with the model.
    */
   list_weight: { porter: 1, trigram: 1, vector: 1 } as Record<"porter" | "trigram" | "vector", number>,
   half_life_days: 30,
@@ -49,19 +49,19 @@ export const RECALL_WEIGHTS = {
   scope_boost: { node: 1, project: 0.7, fleet: 0.4 } as Record<Scope, number>,
   /** Importance of event and capsule chunks (items carry their own). */
   default_importance: 0.5,
-  /** C6: added to a capsule whose day falls in the query's date_hint window. */
+  /** Added to a capsule whose day falls in the query's date_hint window. */
   date_boost: 0.3,
-  /** C6: with max_capsules set, a capsule outside the date window needs this many distinct query words. */
+  /** With max_capsules set, a capsule outside the date window needs this many distinct query words. */
   capsule_min_terms: 2,
-  /** C6: at most this many queries per recall (raw + expansions). */
+  /** At most this many queries per recall (raw + expansions). */
   max_queries: 4,
-  /** D4: minimum normalised fused RRF score (r / maxRrf) for a single-list, weak-vector, non-date hit. */
+  /** Minimum normalised fused RRF score (r / maxRrf) for a single-list, weak-vector, non-date hit. */
   min_rel: 0.30,
-  /** D4: minimum IDF-weighted share of query content terms matched by a hit (0..1); below this, abstain unless strong vector or date window. */
+  /** Minimum IDF-weighted share of query content terms matched by a hit (0..1); below this, abstain unless strong vector or date window. */
   min_idf_cov: 0.30,
-  /** D4: a vector hit with cosine similarity at least this strong is kept even below min_rel / min_idf_cov. */
+  /** A vector hit with cosine similarity at least this strong is kept even below min_rel / min_idf_cov. */
   min_vec_strong: 0.35,
-  /** M10: a lesson with hurt >= this and helped === 0 falls under the D4 floor (kept in memory_items, not recalled). */
+  /** A lesson with hurt >= this and helped === 0 falls under the relevance floor (kept in memory_items, not recalled). */
   lesson_hurt_floor: 2,
 } as const;
 
@@ -74,7 +74,7 @@ export interface RecallQuery {
   until?: string;
   include_closed?: boolean;
   /**
-   * D1: what was true at this time (ISO date YYYY-MM-DD = the end of that UTC day, or a full ISO time). Items valid then,
+   * What was true at this time (ISO date YYYY-MM-DD = the end of that UTC day, or a full ISO time). Items valid then,
    * closed ones included; include_closed is ignored.
    */
   as_of?: string;
@@ -86,17 +86,17 @@ export interface RecallQuery {
   /** Clock for recency and validity (ms since epoch); tests pin it. */
   now?: number;
   /**
-   * C6: more queries fused with `text` by RRF (for example [raw, previous user text + raw] on a follow-up).
+   * More queries fused with `text` by RRF (for example [raw, previous user text + raw] on a follow-up).
    * `text` always counts; duplicates are dropped.
    */
   queries?: string[];
-  /** C6: at most this many capsules in the top k; a capsule then needs the date window or enough query words. */
+  /** At most this many capsules in the top k; a capsule then needs the date window or enough query words. */
   max_capsules?: number;
-  /** C6: day window (YYYY-MM-DD, inclusive) the prompt points at: capsules of those days are found and boosted. */
+  /** Day window (YYYY-MM-DD, inclusive) the prompt points at: capsules of those days are found and boosted. */
   date_hint?: { from: string; to: string };
   /**
-   * D4 abstain floor (min_rel / min_idf_cov), on by default. false keeps weak hits too: only for candidate searches that
-   * judge every hit themselves (D2 save check: memory.save_check_facts), never for an answer.
+   * Abstain floor (min_rel / min_idf_cov), on by default. false keeps weak hits too: only for candidate searches that
+   * judge every hit themselves (save check: memory.save_check_facts), never for an answer.
    */
   abstain?: boolean;
 }
@@ -116,9 +116,9 @@ export interface RecallHit {
   /** "fleet" for items curated by the overlord (scope fleet). */
   from?: "fleet";
   tokens: number;
-  /** C6: the item's importance (0..1); events and capsules carry the default. */
+  /** The item's importance (0..1); events and capsules carry the default. */
   importance?: number;
-  /** C6: the item's confidence (0..1), only when the item has one. */
+  /** The item's confidence (0..1), only when the item has one. */
   confidence?: number;
 }
 
@@ -185,7 +185,7 @@ interface Filter {
 
 const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** D1: the instant an as_of value points at: a day means the end of that UTC day. E_BAD_REQUEST when it is no date. */
+/** The instant an as_of value points at: a day means the end of that UTC day. E_BAD_REQUEST when it is no date. */
 export function asOfInstant(v: string): string {
   const day = typeof v === "string" && ISO_DAY_RE.test(v);
   const t = typeof v === "string" ? Date.parse(day ? `${v}T23:59:59.999Z` : v) : NaN;
@@ -234,7 +234,7 @@ function recallFilter(q: RecallQuery, agent: string, nowIso: string): Filter {
 
 
 function ftsList(db: NodeDb, table: "fts_chunks" | "fts_chunks_tri", match: string, filter: Filter, n: number): string[] {
-  // Fast path: BM25 top 4n from the FTS table alone (materialised, X2), then the visibility filter. Only when
+  // Fast path: BM25 top 4n from the FTS table alone (materialised), then the visibility filter. Only when
   // the filter leaves fewer than n of a full window does the slow path score and filter every match.
   const window = n * 4;
   const fast =
@@ -321,7 +321,7 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
   const k = intIn(q.k, 5, 1, 200);
   const W = RECALL_WEIGHTS;
   const filter = recallFilter(q, agent, nowIso);
-  // D1: "what was true on <date>" ranks by age at that date, not today.
+  // "what was true on <date>" ranks by age at that date, not today.
   const recencyNow = q.as_of !== undefined ? Date.parse(asOfInstant(q.as_of)) : now;
   const texts = queryTexts(q);
   const dateWin = dateWindow(q.date_hint);
@@ -503,7 +503,7 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
   const byScoreRef = (a: { hit: RecallHit }, b: { hit: RecallHit }) =>
     b.hit.score - a.hit.score || (a.hit.ref < b.hit.ref ? -1 : a.hit.ref > b.hit.ref ? 1 : 0);
   hits.sort(byScoreRef);
-  // M10: order lessons strictly by helped - hurt (slot-preserving so non-lesson ranking is unchanged and sort stays transitive).
+  // Order lessons strictly by helped - hurt (slot-preserving so non-lesson ranking is unchanged and sort stays transitive).
   const lessonSlots: number[] = [];
   const lessonEntries: typeof hits = [];
   hits.forEach((entry, i) => {
@@ -616,7 +616,7 @@ function sharedTerms(query: Set<string>, text: string): number {
 }
 
 /**
- * D4: IDF-weighted share of query content terms (stopwords removed) present in a hit's text.
+ * IDF-weighted share of query content terms (stopwords removed) present in a hit's text.
  * Returns 1 when a query has no content terms; takes the max coverage across query expansions.
  */
 function makeIdfCoverage(db: NodeDb, texts: readonly string[]): (hitText: string) => number {
@@ -670,11 +670,11 @@ export interface ListQuery {
   include_closed?: boolean;
   limit?: number;
   now?: number;
-  /** C9 (design 1 M1 "Where it comes from"): add each item's agent, close reason and the head of its first source event. */
+  /** Add each item's agent, close reason and the head of its first source event. */
   include_source?: boolean;
 }
 
-/** C9: the head of an item's first source event (the owner's message or a tool result), from node.db's indexed events. */
+/** The head of an item's first source event (the owner's message or a tool result), from node.db's indexed events. */
 export interface ItemSource {
   event_id: string;
   kind?: string;
@@ -702,7 +702,7 @@ export interface ListedItem {
   source?: ItemSource;
 }
 
-/** C9: the head of the first source event that node.db still indexes (chunks of source 'event'; ledger_events for kind/ts). */
+/** The head of the first source event that node.db still indexes (chunks of source 'event'; ledger_events for kind/ts). */
 export function sourceHeadOf(db: NodeDb, eventIds: readonly string[]): ItemSource | undefined {
   const chunk = db.stmt("SELECT text, kind, ts FROM chunks WHERE source = 'event' AND source_id = ? ORDER BY part ASC LIMIT 1");
   const ev = db.stmt("SELECT kind, ts FROM ledger_events WHERE event_id = ?");

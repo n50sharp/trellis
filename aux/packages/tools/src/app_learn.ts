@@ -1,9 +1,9 @@
-// app_learn: the agent's tool for "learn this app's API" (R75-2, docs/research/api-anything-proposal.md section 3.1 / 3.3).
-// start / stop / status of a Learn API session on one of the agent's panes. Apprentice mode only (R73): the node refuses
+// app_learn: the agent's tool for "learn this app's API" (docs/research/api-anything-proposal.md section 3.1 / 3.3).
+// start / stop / status of a Learn API session on one of the agent's panes. Apprentice mode only: the node refuses
 // outside it with E_NEEDS_APPRENTICE and the answer the agent gives the owner. `start` raises ONE approval card for the
 // owner (on a minion, approved on that minion) and returns when the owner decided. The agent never sees the captured calls
 // here, only their count and addresses; the raw masked capture is kept by the node for 7 days.
-// R108 (Kheira v1.0.1, explore-an-app): the same tool also starts a FULL Watch/Learn (steps and data calls together, still ONE approval)
+// The same tool also starts a FULL Watch/Learn (steps and data calls together, still ONE approval)
 // on the agent's own pane, where the agent's own clicks and typing are recorded as steps like the owner's; `explore` marks it as a
 // safe exploring session (the node refuses anything but looking around: no saving, sending, deleting, passwords, leaving the site,
 // downloads; a hard time limit, default 10 minutes, at most 15, stops and saves it). `save` keeps one path as a named skill and goes
@@ -23,17 +23,17 @@ export interface AppLearnSessionView {
   seen: number;
   calls: number;
   writes: number;
-  /** D77: the node answered with a session that was already running (Kheira started exploring for the owner's chat), not a new one. */
+  /** The node answered with a session that was already running (Kheira started exploring for the owner's chat), not a new one. */
   already_running?: boolean;
 }
 
-/** R108: a skill a Watch/Learn session saved (it shows in Watch/Learn's Learned skills list). */
+/** A skill a Watch/Learn session saved (it shows in Watch/Learn's Learned skills list). */
 export interface AppLearnSavedSkill {
   id?: string;
   title: string;
   name: string;
   steps: number;
-  /** D96: how the skill's one test run went, in the owner's words ("working", "not working yet: ...", "untested: may change data") */
+  /** How the skill's one test run went, in the owner's words ("working", "not working yet: ...", "untested: may change data") */
   test_words?: string;
 }
 
@@ -68,14 +68,14 @@ export interface AppLearnStopView {
   capture: { ref: string; sha256: string; expires_at: string } | null;
   warning?: string;
   message: string;
-  /** R108: what a full Watch/Learn session saved and refused. */
+  /** What a full Watch/Learn session saved and refused. */
   watch?: { saved: AppLearnSavedSkill[]; steps: number; explore: boolean; refused: number };
 }
 
 /** What the tool needs from the node (implemented over the core by the agent runtime; errors carry `code`). */
 export interface AppLearnHost {
   start(p: { agentId: string; pane_id: string; app_name?: string; watch?: AppLearnWatchRequest; signal?: AbortSignal }): Promise<AppLearnSessionView & { watch?: AppLearnWatchView }>;
-  /** R108: save the steps so far as a skill with this name and keep going. */
+  /** Save the steps so far as a skill with this name and keep going. */
   save?(p: { agentId: string; pane_id?: string; skill_name: string }): Promise<AppLearnSaveView>;
   stop(p: { agentId: string; pane_id?: string; skill_name?: string; save?: boolean }): Promise<AppLearnStopView>;
   status(p: { agentId: string; pane_id?: string }): Promise<{ learning: boolean; sessions: Array<AppLearnSessionView & { watch?: AppLearnWatchView }>; finished?: { reason?: string; message?: string; saved?: AppLearnSavedSkill[] } }>;
@@ -131,7 +131,7 @@ export function appLearnTools(host: (ctx: ToolContext) => AppLearnHost | undefin
     async run(a, ctx, signal) {
       const h = need(ctx);
       if (a.action === "checkup") {
-        // D102: the check-up rides the app_learn request of the pane socket like the explore options do (the hint travels in app_name)
+        // The check-up rides the app_learn request of the pane socket like the explore options do (the hint travels in app_name)
         const hint = { checkup: true, ...(a.app_name ? { app: a.app_name } : {}), ...(a.merge === false ? { merge: false } : {}) };
         const r = (await h.start({ agentId: ctx.agentId, pane_id: "*", app_name: `wl1:${JSON.stringify(hint)}`, signal }).catch(err)) as unknown as { summary?: unknown };
         const summary = typeof r?.summary === "string" ? r.summary.trim() : "";
@@ -139,7 +139,7 @@ export function appLearnTools(host: (ctx: ToolContext) => AppLearnHost | undefin
         return { text: `${summary}\nTell the owner this summary in plain words, with every skill name and reason. Delete nothing unless the owner says yes in chat.`, details: { checkup: r } };
       }
       if (a.action === "delete_all") {
-        // R141: rides the app_learn request like checkup; the node asks the owner on a card, writes the backup, then deletes
+        // Rides the app_learn request like checkup; the node asks the owner on a card, writes the backup, then deletes
         const hint = { delete_all: true, scope: a.scope ?? "all" };
         const r = (await h.start({ agentId: ctx.agentId, pane_id: "*", app_name: `wl1:${JSON.stringify(hint)}`, signal }).catch(err)) as unknown as { message?: unknown; deleted?: unknown; backup?: unknown };
         const words = typeof r?.message === "string" ? r.message.trim() : "";
@@ -147,7 +147,7 @@ export function appLearnTools(host: (ctx: ToolContext) => AppLearnHost | undefin
         return { text: `${words}\nTell the owner this in plain words, with where the backup is.`, details: { delete_all: r } };
       }
       if (a.action === "seed_list") {
-        // R114: the feature seed list (read from the app's own files before exploring), shown by the agent on the owner's ask, on any chat path
+        // The feature seed list (read from the app's own files before exploring), shown by the agent on the owner's ask, on any chat path
         const hint = { seed_list: true, ...(a.app_name ? { app: a.app_name } : {}) };
         const r = (await h.start({ agentId: ctx.agentId, pane_id: a.pane_id ?? "*", app_name: `wl1:${JSON.stringify(hint)}`, signal }).catch(err)) as unknown as { text?: unknown };
         const words = typeof r?.text === "string" ? r.text.trim() : "";
@@ -167,7 +167,7 @@ export function appLearnTools(host: (ctx: ToolContext) => AppLearnHost | undefin
         const watch: AppLearnWatchRequest | undefined = full ? { explore: a.explore === true, ...(a.minutes !== undefined ? { minutes: a.minutes } : {}), ...(a.skill_name ? { skill_name: a.skill_name } : {}) } : undefined;
         const s = await h.start({ agentId: ctx.agentId, pane_id: a.pane_id, ...(a.app_name ? { app_name: a.app_name } : {}), ...(watch ? { watch } : {}), signal }).catch(err);
         if (s.already_running) {
-          // D77: Kheira started exploring for the owner's chat (one approval); no second card was raised
+          // Kheira started exploring for the owner's chat (one approval); no second card was raised
           const until = s.watch?.ends_at ?? s.ends_at;
           return {
             text: `Kheira already started the exploring session on ${line(s.app.name, 60)} (pane ${s.pane_id}, session ${s.id}) with the owner's one approval, and it runs until ${until}. Do not start another one: work on that pane, call app_learn save with a plain skill_name after each useful path, and app_learn stop when you have mapped the app.`,
@@ -210,7 +210,7 @@ export function appLearnTools(host: (ctx: ToolContext) => AppLearnHost | undefin
         };
       }
       const r = await h.stop({ agentId: ctx.agentId, ...(a.pane_id ? { pane_id: a.pane_id } : {}), ...(a.skill_name ? { skill_name: a.skill_name } : {}), ...(a.save === false ? { save: false } : {}) }).catch(err);
-      // D93: an answer without the data-call fields (a short one from the node) is still a good stop, never an internal error
+      // An answer without the data-call fields (a short one from the node) is still a good stop, never an internal error
       const endpoints = Array.isArray(r.endpoints) ? r.endpoints : [];
       const lines = endpoints.slice(0, MAX_ENDPOINT_LINES).map((e) => `${e.method} ${line(e.host, 80)}${line(e.path, 100)} x${e.count}${e.write ? " (changes something: seen, not saved)" : ""}${e.step !== undefined ? ` after step ${e.step}` : ""}`);
       const more = endpoints.length > MAX_ENDPOINT_LINES ? [`… and ${endpoints.length - MAX_ENDPOINT_LINES} more addresses`] : [];

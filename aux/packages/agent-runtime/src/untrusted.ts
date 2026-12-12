@@ -1,8 +1,8 @@
-// Untrusted tagging (E10-S06; card T034 step 6): tool results from web tools and from recall/history tools reach
+// Untrusted tagging (E10-S06): tool results from web tools and from recall/history tools reach
 // the model inside one fence. The ledger keeps the raw result; only the model's view is wrapped.
-// Provenance (card T045 step 1, E10-S06 rest): the same wrapper registers each fenced result in the session's
+// Provenance (E10-S06 rest): the same wrapper registers each fenced result in the session's
 // ProvenanceTable; the escalate tool sends every untrusted source still in the context window as provenance.
-// Card T078 step 3 (specs/007-m2-join-and-trust/spec.md design decision 14, scenario 13): shell and process output
+// Shell output (specs/007-m2-join-and-trust/spec.md design decision 14, scenario 13): shell and process output
 // and any text from another agent or node (a turn with trigger "fleet") join the fence. Sources that reach the
 // model fenced: web, recall, history, retrieval (context/src/view.ts), shell, process, fleet. Output of trusted
 // tools (todo, write_file and other workspace tools) is not fenced.

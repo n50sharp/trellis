@@ -1,4 +1,4 @@
-// Tests for @trellis/agent-runtime sprint 5 (card T045): escalate tool and approval wait, provenance and the
+// Tests for @trellis/agent-runtime sprint 5: escalate tool and approval wait, provenance and the
 // untrusted rule at the approval boundary, checkpoints in the tool path. Fake bus peer, fake core, scripted upstream.
 
 import assert from "node:assert/strict";
@@ -290,7 +290,7 @@ describe("@trellis/agent-runtime sprint 5 (T045) units", () => {
         },
       };
       const r = checkpointedRegistry(createDefaultRegistry(), () => hook);
-      // T078: file tools ask policy.decide first; this core permits.
+      // File tools ask policy.decide first; this core permits.
       const core = { policyDecide: async () => ({ decision: "permit" as const }) };
       const ctx = { agentId: "a", sessionId: "s", turnId: "t-1", workspace: ws, toolCallId: "tc", core };
       await r.runTool("write_file", { path: "a.txt", content: "new" }, ctx);

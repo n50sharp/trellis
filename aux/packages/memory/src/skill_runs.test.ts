@@ -1,6 +1,6 @@
-// C12 (Kheira v1.1.0 M13a, docs/78-v110-design.md 5.1, 5.2, 5.4): skill run record -> skill_runs, skill_failures and
+// Skill run record -> skill_runs, skill_failures and
 // skill_health in node.db; healthOf and whatChanged; the 6-skill fixture (evalset/skill_runs_fixture.jsonl). Prints
-// MEMEVAL m13_groups=... m13_flag_tp=.../3 m13_flag_fp=... m13_changed_ok=.../3 for the C11 report.
+// MEMEVAL m13_groups=... m13_flag_tp=.../3 m13_flag_fp=... m13_changed_ok=.../3 for the report.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -35,7 +35,7 @@ function seedFixture(ledger: FakeLedger): void {
   for (const e of EVENTS) ledger.push({ kind: e.kind!, ts: e.ts, payload: e.payload, principal: "aux" });
 }
 
-/** skill_write events of a skill as whatChanged takes them (C15 reads them from the ledger the same way). */
+/** skill_write events of a skill as whatChanged takes them (the health review reads them from the ledger the same way). */
 function writesOf(ledger: FakeLedger, skill: string): SkillWrite[] {
   return ledger.events
     .filter((e) => e.kind === "skill_write" && (e.payload as Record<string, unknown>).skill === skill)
@@ -68,7 +68,7 @@ function snapshot(db: NodeDb): Record<string, unknown[]> {
 
 test("C12 skill_run, skill_health_review and skill_hold_lifted land in the ledger and in the projection", async (t) => {
   const { db, ledger } = await fixture(t, { vectors: false });
-  // the same append aux uses (core ledger.append); C13 writes skill_run this way after the run, never awaited
+  // the same append aux uses (core ledger.append); the runtime writes skill_run this way after the run, never awaited
   await ledger.append([
     { kind: "skill_run", sensitivity: "internal", payload: failRun("s1", 1) },
     { kind: "skill_run", sensitivity: "internal", payload: failRun("s1", 2) },
@@ -256,7 +256,7 @@ test("C12 the projection rebuilds skill_runs, skill_failures and skill_health fr
   await new Projector({ db: again.db, read: ledger.read }).sync();
   assert.deepEqual(snapshot(again.db), before);
 
-  // MEMEVAL for the C11 report: groups of the 30 identical failures, flags on the 6-skill fixture, whatChanged hits
+  // MEMEVAL for the report: groups of the 30 identical failures, flags on the 6-skill fixture, whatChanged hits
   const groups = skillFailures(db, "weather.app:radar").length;
   const broken = EXPECT.filter((e) => e.state === "broken_after_working");
   const notFlagged = EXPECT.filter((e) => e.state === "working");

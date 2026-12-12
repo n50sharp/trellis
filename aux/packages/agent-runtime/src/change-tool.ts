@@ -1,4 +1,4 @@
-// change_propose for agent turns (spec 011 design decisions 3 and 6, scenario 4; e2e009 scenario 6 change half).
+// change_propose for agent turns (spec 011 design decisions 3 and 6, scenario 4; scenario 6 change half).
 // The agent writes a skill with skill_manage, then calls change_propose: this tool reads the candidate's files from the
 // agent's own skills directory and sends them over the agent bus as `change.propose`; aux-node runs the gate, records
 // change_proposed and sends change.propose to the overlord (gate.run, gate.report and fleet.send are aux-only calls).

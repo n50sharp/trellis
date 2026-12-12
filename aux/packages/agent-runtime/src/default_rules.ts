@@ -1,4 +1,4 @@
-// R31 (v0.10.4) + R47 (v0.10.6) + R160: Cheng's default rules (four, and since R160 a fifth: use learned skills), in every Trellis agent's system prompt (right after the persona,
+// Cheng's default rules (four, plus a fifth: use learned skills), in every Trellis agent's system prompt (right after the persona,
 // inside the frozen prefix). The owner's copy lives in <aux state>/rules.md; {{name}} is the agent's own name from
 // the Welcome page (<state>/welcome.json, field "name"). Rule 4 is also enforced in code for chat replies (applyNamePrefix).
 import fs from "node:fs";
@@ -8,7 +8,7 @@ export const DEFAULT_AGENT_NAME = "Kheira";
 export const NAME_TOKEN = "{{name}}";
 export const RULES_FILE = "rules.md";
 
-/** The four rules R31/R47 wrote to rules.md. A rules.md that still holds exactly this text was never edited: R160 upgrades it to the five rules. */
+/** The four rules written to rules.md. A rules.md that still holds exactly this text was never edited: it is upgraded to the five rules. */
 const FOUR_RULES_TEXT = `Rules for every reply:
 1. Least attention, most value: do the work, check it, and report only the result.
 2. Evidence before answers: only say what was actually checked in this turn. If something isn't verified, say so. Never call a job done without checking the result. Never say an action is done unless a step in this turn ran and the fresh screen shows the result.
@@ -16,7 +16,7 @@ const FOUR_RULES_TEXT = `Rules for every reply:
 4. Start every reply with your name: "${NAME_TOKEN}: " (once only; never address the owner by name at the start).
 `;
 
-// R169: every earlier default text of rules.md (git history of this file: R31 a348f0fa, D12 89b956d4). A rules.md that equals one of them was never edited by the owner (Ryzen's held the D12 text, so the R160 exact-match upgrade never applied).
+// Every earlier default text of rules.md (the git history of this file has them). A rules.md that equals one of them was never edited by the owner, so the exact-match upgrade applies to it.
 const OLDER_FOUR_RULES_TEXTS: readonly string[] = [
   `Rules for every reply:
 1. Least attention, most value: do the work, check it, and report only the result.
@@ -32,13 +32,12 @@ const OLDER_FOUR_RULES_TEXTS: readonly string[] = [
 `,
 ];
 
-// R160 (Cheng 7 Dec: "The agent did not using the skill learn at all, confirmed by asking the agent. Need to add in standing rules to use
-// skill."): rule 5 is in every agent's system prompt (overlord, the mission agent, every minion agent), next to the four rules.
+// Rule 5 is in every agent's system prompt (overlord, the mission agent, every minion agent), next to the four rules.
 export const SKILL_RULE = `5. Use learned skills: before you work a page or app step, check the learned skills of that app (the skill list or skill tool you have) and use a working skill that fits the step. If none fits, do the step yourself. Always say in the chat which skill you used, or that none fit.`;
 
 export const DEFAULT_RULES_TEXT = `${FOUR_RULES_TEXT}${SKILL_RULE}\n`;
 
-// R169 (Cheng 7 Dec: "The rule of not fabricate a job not done as the rule seem to be missing in the agent."): built in, always on. Added in
+// Built in, always on. Added in
 // code after the owner's rules.md whatever its text (edited, emptied, or delivered in the profile), so it cannot be edited out.
 export const NEVER_FABRICATE_RULE = `Never fabricate (built in, always on): never say a step, action, search or mission is done, found, tracked, confirmed or working unless a tool result or the fresh page in this turn shows it. Never invent machines, aircraft, numbers, data or progress. If you did not do it or could not check it, say plainly "not done" or "not verified" and what you checked. About a mission, answer only from that mission's own record and live lines; never from other missions or machines it does not use.`;
 
@@ -92,7 +91,7 @@ export function ensureRulesFile(stateDir?: string): string {
     fs.writeFileSync(file, DEFAULT_RULES_TEXT, { flag: "wx", mode: 0o644 });
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-    // R160/R169: a file that still holds an earlier default text (any version) was never edited: it gets the current rules (an edited file is never touched)
+    // A file that still holds an earlier default text (any version) was never edited: it gets the current rules (an edited file is never touched)
     try {
       const cur = fs.readFileSync(file, "utf8");
       if (cur !== DEFAULT_RULES_TEXT && isUneditedDefault(cur)) fs.writeFileSync(file, DEFAULT_RULES_TEXT, { mode: 0o644 });
@@ -116,9 +115,9 @@ export function loadRules(stateDir?: string): string {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") return renderRules(withBuiltInRules(DEFAULT_RULES_TEXT), readAgentName(stateDir));
   }
-  // R160/R169: an unedited file from any earlier default is read as the current default (the node's ensureRulesFile also rewrites it)
+  // An unedited file from any earlier default is read as the current default (the node's ensureRulesFile also rewrites it)
   if (isUneditedDefault(text)) text = DEFAULT_RULES_TEXT;
-  // R169: the built-in rules follow whatever the file says
+  // The built-in rules follow whatever the file says
   return renderRules(withBuiltInRules(text), readAgentName(stateDir));
 }
 
@@ -147,7 +146,7 @@ function normalizeOwnerNames(extra?: string | readonly string[]): string[] {
 }
 
 /**
- * R149: drops the agent's own name at the start of a reply, as the model writes it. Case does not matter, and the model may write the
+ * Drops the agent's own name at the start of a reply, as the model writes it. Case does not matter, and the model may write the
  * SAVED name with a doubled run cut down to fewer letters: Ryzen's Welcome name was "Ooverlord" while the model wrote "overlord:", so
  * an exact match left BOTH ("Ooverlord: overlord: OK"). One direction only: a leading "<token>:" is the name when the saved name,
  * with some of its doubled runs shortened, can produce it ("Ooverlord" -> "overlord"). A real word that merely has MORE doubles

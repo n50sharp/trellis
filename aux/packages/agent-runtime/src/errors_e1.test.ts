@@ -1,5 +1,5 @@
-// Tests for E1 provider error classifier cases (context overflow codes, byte-cap 400s,
-// 403 rate-limit reset windows, Cloudflare/HTML error pages, and R190 Nous 402/401 handling).
+// Tests for provider error classifier cases (context overflow codes, byte-cap 400s,
+// 403 rate-limit reset windows, Cloudflare/HTML error pages, and Nous 402/401 handling).
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";

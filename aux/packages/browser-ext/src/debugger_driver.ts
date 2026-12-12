@@ -31,7 +31,7 @@ import {
 
 const CDP_VERSION = "1.3";
 const FRAME_MIN_INTERVAL_MS = 500; // max 2 fps
-/** v1.0.15: how long an attached tab is kept painting after the agent's last read or act on it (2 min). */
+/** How long an attached tab is kept painting after the agent's last read or act on it (2 min). */
 const KEEP_LIVE_MS = 120_000;
 const STALE_NODE_RE =
   /could not find node|no node with given id|node with given id|node is detached|does not belong to the document|no node found for given backend id|could not find object/i;
@@ -153,7 +153,7 @@ export interface ChromeDebuggerLike {
 
 export interface ChromeTabsLike {
   get(tabId: number): Promise<{ id?: number; title?: string; url?: string; status?: string }>;
-  /** R99a: opens a normal tab in the owner's browser (optional so older fakes still fit). */
+  /** Opens a normal tab in the owner's browser (optional so older fakes still fit). */
   create?(props: { url: string; active?: boolean }): Promise<{ id?: number; title?: string; url?: string; status?: string }>;
   onRemoved?: { addListener(fn: (tabId: number) => void): void };
   onUpdated?: { addListener(fn: (tabId: number, changeInfo: { title?: string; url?: string }) => void): void };
@@ -176,36 +176,36 @@ export interface DriverOptions {
   now?: () => number;
   onFrame?: (frame: ScreencastFrame) => void;
   onTabAttached?: (tab: AttachedTabInfo) => void;
-  /** D104: an attached tab's page title or address changed (the title often arrives after the tab was attached). */
+  /** An attached tab's page title or address changed (the title often arrives after the tab was attached). */
   onTabUpdated?: (tab: AttachedTabInfo) => void;
   onTabDetached?: (tabId: number, reason?: string) => void;
   onLearnApiCall?: (tabId: number, call: ExtApiCall) => void;
   onLearnRecEvent?: (tabId: number, event: ExtRecEvent) => void;
-  /** D84: re-encode a screencast frame (base64 JPEG) at `quality` (1-100) within `maxChars`; default uses OffscreenCanvas. */
+  /** Re-encode a screencast frame (base64 JPEG) at `quality` (1-100) within `maxChars`; default uses OffscreenCanvas. */
   recompress?: (jpegB64: string, quality: number, maxChars: number, opts?: RecompressOptions) => Promise<string>;
-  /** D84: how long shot() waits for the first screencast frame of a tab (ms; default 3000). */
+  /** How long shot() waits for the first screencast frame of a tab (ms; default 3000). */
   shotWaitMs?: number;
-  /** R127: how long one re-encode may take before it is given up (ms; default 4000): a stalled one held every later picture back. */
+  /** How long one re-encode may take before it is given up (ms; default 4000): a stalled one held every later picture back. */
   recompressTimeoutMs?: number;
-  /** R127: a tab whose screencast said nothing for this long has its screencast restarted when a picture is asked (ms; default 8000). */
+  /** A tab whose screencast said nothing for this long has its screencast restarted when a picture is asked (ms; default 8000). */
   staleFrameMs?: number;
   /**
-   * v1.0.15: while an agent reads or acts on a tab it is kept painting (CDP focus emulation), so the canvas shows the agent's work
+   * While an agent reads or acts on a tab it is kept painting (CDP focus emulation), so the canvas shows the agent's work
    * even when the tab is in the background; it is let go this long after the agent's last read or act (ms; default 120000).
    */
   keepLiveMs?: number;
-  /** v1.0.15 test seam: the timer that lets a kept-live tab go (default setTimeout / clearTimeout). */
+  /** Test seam: the timer that lets a kept-live tab go (default setTimeout / clearTimeout). */
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (id: unknown) => void;
 }
 
-/** D103: how a picture is lowered: `step` points of quality at a time down to `floor`, then the size shrinks (default: 15 down to 5, and from 10 on). */
+/** How a picture is lowered: `step` points of quality at a time down to `floor`, then the size shrinks (default: 15 down to 5, and from 10 on). */
 export interface RecompressOptions {
   step?: number;
   floor?: number;
 }
 
-/** D103: the core takes 512 KiB per publish; a live frame is kept under 480 KiB (as base64 characters) before it leaves the add-on. */
+/** The core takes 512 KiB per publish; a live frame is kept under 480 KiB (as base64 characters) before it leaves the add-on. */
 const FRAME_MAX_CHARS = Math.ceil((480 * 1024) / 3) * 4;
 const FRAME_START_QUALITY = 60; // the live screencast's own quality
 const FRAME_SHRINK: RecompressOptions = { step: 10, floor: 20 };
@@ -227,7 +227,7 @@ function bytesToB64(bytes: Uint8Array): string {
 }
 
 /**
- * D84: re-encode one screencast frame in the add-on (OffscreenCanvas) so the tab is never asked to draw again.
+ * Re-encode one screencast frame in the add-on (OffscreenCanvas) so the tab is never asked to draw again.
  * Keeps the frame's own size; only if the JPEG is still over the limit at the lowest quality does it shrink the picture.
  */
 export async function recompressJpeg(jpegB64: string, quality: number, maxChars: number, opts: RecompressOptions = {}): Promise<string> {
@@ -297,14 +297,14 @@ export class DebuggerTabDriver {
   private shotWaitMs: number;
   private recompressTimeoutMs: number;
   private staleFrameMs: number;
-  /** R127: when each tab's screencast last sent a frame, and when shot() last restarted it. */
+  /** When each tab's screencast last sent a frame, and when shot() last restarted it. */
   private lastSeenAt = new Map<number, number>();
   private revivedAt = new Map<number, number>();
   private netCaptures = new Map<number, ExtNetCapture>();
   private replacedCaptures = new WeakSet<ExtNetCapture>();
   private watchMeTabs = new Map<number, { scriptId?: string }>();
   private refStore = new RefStore();
-  /** v1.0.15: tabs kept painting for the agent, with the timer that lets each go. */
+  /** Tabs kept painting for the agent, with the timer that lets each go. */
   private keptLive = new Map<number, unknown>();
   private keepLiveMs: number;
   private setTimer: (fn: () => void, ms: number) => unknown;
@@ -376,7 +376,7 @@ export class DebuggerTabDriver {
         this.refStore.nextGeneration(tabId);
         changed = true;
       }
-      // D104: tell the node, or it keeps naming the app after the address the tab had when it was attached
+      // Tell the node, or it keeps naming the app after the address the tab had when it was attached
       if (changed) this.onTabUpdated?.({ ...cur });
     });
   }
@@ -428,10 +428,10 @@ export class DebuggerTabDriver {
   }
 
   /**
-   * D105: the add-on is connected to a node again (the node restarted, or the link came back): every attached tab's live picture starts
+   * The add-on is connected to a node again (the node restarted, or the link came back): every attached tab's live picture starts
    * again. The screencast is stopped and started (Chrome paints a fresh frame for a new screencast, even for a page that did not change),
    * and what could hold the first picture back is forgotten: the 500 ms gap since the last picture and a shrink that never ended.
-   * The tab itself is not touched (D84): no reload, no redraw of its own size, no new attach. A tab that cannot restart is left as it is.
+   * The tab itself is not touched: no reload, no redraw of its own size, no new attach. A tab that cannot restart is left as it is.
    */
   async resumeLive(): Promise<void> {
     for (const tabId of Array.from(this.attached.keys())) {
@@ -485,7 +485,7 @@ export class DebuggerTabDriver {
 
   async startNetCapture(tabId: number, origin: string): Promise<void> {
     const info = this.assertAttached(tabId);
-    // v1.1.2 X2: Kheira itself refuses a second learn on one pane (apilearn.ts E_CONFLICT), so a capture still here is an orphan
+    // Kheira itself refuses a second learn on one pane (apilearn.ts E_CONFLICT), so a capture still here is an orphan
     // from a start Kheira gave up on. Drop it, send none of its calls, start fresh. Network stays on for the new one.
     const orphan = this.netCaptures.get(tabId);
     if (orphan) {
@@ -561,7 +561,7 @@ export class DebuggerTabDriver {
   }
 
   /**
-   * v1.0.15 (Cheng 7 Dec: "it not showing what the agents is doing on the canvas at all"): Chrome does not paint a tab that is not
+   * Chrome does not paint a tab that is not
    * in front (requestAnimationFrame stops and Page.startScreencast sends nothing), and the owner watches the Kheira page in the same
    * browser, so the agent's clicks on an attached tab never reached the canvas (and a WebGL app like God's Eye View did not even draw
    * its map). While an agent reads or acts on a tab, focus emulation makes Chrome render it as if it were in front; it is let go
@@ -586,7 +586,7 @@ export class DebuggerTabDriver {
   }
 
   /**
-   * D36/D84: one picture of the tab at `quality` for the overlord (the live screencast stays at its own quality).
+   * One picture of the tab at `quality` for the overlord (the live screencast stays at its own quality).
    * It never touches the page: Page.captureScreenshot with clip.scale made Chrome redraw the real tab at a scaled size
    * (the canvases flipped between 1252x846 and 1184x800). Instead the last screencast frame is re-encoded here, at the
    * tab's own size and within 100k characters. With no frame yet it waits for the next one (max 3 s).
@@ -595,7 +595,7 @@ export class DebuggerTabDriver {
     if (!this.attached.has(tabId)) throw new ExtError("detached", `Tab ${tabId} is not attached`);
     const q = Math.min(100, Math.max(1, Math.round(Number(quality) || 12)));
     let frame = this.lastFrames.get(tabId);
-    // R127: the screencast went quiet (Chrome stopped sending frames, a shrink that never ended held them back): it is restarted now,
+    // The screencast went quiet (Chrome stopped sending frames, a shrink that never ended held them back): it is restarted now,
     // at most once per staleFrameMs, and the fresh frame Chrome paints for a new screencast is waited for. Before, nothing but the
     // add-on reconnecting restarted it, so every picture the node asked for was the same old one while the tab kept changing.
     const t = this.now();
@@ -624,7 +624,7 @@ export class DebuggerTabDriver {
     return { jpeg_b64: out, w: frame.w, h: frame.h };
   }
 
-  /** R127: a re-encode with a time limit: one that stalls (the service worker's canvas) is given up, never holding the pictures back. */
+  /** A re-encode with a time limit: one that stalls (the service worker's canvas) is given up, never holding the pictures back. */
   private squeeze(data: string, quality: number, maxChars: number, opts?: RecompressOptions): Promise<string> {
     return new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("the picture took too long to re-encode")), this.recompressTimeoutMs);
@@ -693,8 +693,8 @@ export class DebuggerTabDriver {
     const h = typeof meta.deviceHeight === "number" ? meta.deviceHeight : 0;
     let out = data;
     if (data.length > FRAME_MAX_CHARS) {
-      // D103: a big or busy screen (a 3D globe) gives pictures up to 1.5 MB, over what the core takes; shrink it here (lower quality
-      // step by step, then smaller, same aspect) so the overlord still gets it. Never touches the tab (D84): only the frame is re-encoded.
+      // A big or busy screen (a 3D globe) gives pictures up to 1.5 MB, over what the core takes; shrink it here (lower quality
+      // step by step, then smaller, same aspect) so the overlord still gets it. Never touches the tab: only the frame is re-encoded.
       if (this.shrinking.has(tabId)) {
         await ackPromise;
         return; // the last big frame of this tab is still being shrunk: this one is skipped like one inside the 500 ms gap
@@ -744,7 +744,7 @@ export class DebuggerTabDriver {
     const tabInfo = this.assertAttached(tabId);
     await this.keepLive(tabId);
 
-    // D40: a Flutter web app paints its own buttons; turn its semantics tree on first so they appear with names.
+    // A Flutter web app paints its own buttons; turn its semantics tree on first so they appear with names.
     await ensureFlutterSemantics((method, params) => this.send(tabId, method, params as Record<string, unknown> | undefined), tabInfo);
 
     const axRes = await this.send(tabId, "Accessibility.getFullAXTree");
@@ -810,7 +810,7 @@ export class DebuggerTabDriver {
       });
     }
 
-    // Custom menus: cursor:pointer, click handlers or tabindex on elements the accessibility tree calls generic (R25).
+    // Custom menus: cursor:pointer, click handlers or tabindex on elements the accessibility tree calls generic.
     const axIds = new Set(elements.flatMap((e) => (typeof e.backendDOMNodeId === "number" ? [e.backendDOMNodeId] : [])));
     const domSnap = await this.send(tabId, "DOMSnapshot.captureSnapshot", { computedStyles: ["cursor"] }).catch((err) => {
       if ((err as { code?: string })?.code === "detached") throw err;
@@ -834,7 +834,7 @@ export class DebuggerTabDriver {
   }
 
   /**
-   * Finds the element an act names (R25): a ref in any spelling, or the visible text of the element. A stale ref
+   * Finds the element an act names: a ref in any spelling, or the visible text of the element. A stale ref
    * (unknown now, or its node is gone) is re-found by role, name and nearest heading in a fresh snapshot when exactly one
    * element matches; otherwise stale_ref carries an excerpt of that snapshot so the agent can pick.
    */
@@ -955,7 +955,7 @@ export class DebuggerTabDriver {
     switch (kind) {
       case "click": {
         if (action.ref === undefined && !(typeof action.text === "string" && action.text.trim()) && typeof action.x === "number" && typeof action.y === "number") {
-          // A point in CSS pixels, for menus drawn on a canvas (R25). A sensitive field under the point is refused.
+          // A point in CSS pixels, for menus drawn on a canvas. A sensitive field under the point is refused.
           const { x, y } = action;
           if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) throw new ExtError("E_BAD_REQUEST", "x and y must be non-negative numbers in CSS pixels");
           await this.assertNotSensitiveAtPoint(tabId, x, y);

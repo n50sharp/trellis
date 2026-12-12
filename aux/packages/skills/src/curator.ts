@@ -1,17 +1,17 @@
-// B2 (card t_e2ac88e6) item 3: the skills curator (a simple version of Hermes agent/curator.py). Once a day at
+// The skills curator (a simple version of Hermes agent/curator.py). Once a day at
 // idle it (1) fixes broken front matter, (2) merges exact duplicate skills (same body): the keeper stays, the
 // other is archived through skill_manage archive, never deleted. Every change to a skill folder goes through the
 // store, so each one is a ledger `skill_write` first.
-// v1.1.0 C5 (docs/78-v110-design.md 1 M5 "Life cycle hooks" + "Migration", 2 C5, 6.9 C5): step 3 is the life cycle
+// Step 3 is the life cycle
 // active -> stale -> archived, ported from Hermes Agent (MIT) agent/curator.py apply_automatic_transitions:
 //   - unused for N days (default 30) -> stale; unused for M days (default 90) -> archived (skill_manage archive into .archive);
 //   - used again -> active; never used and younger than N days -> untouched;
 //   - only created_by agent or review is ever archived; pinned, owner, starter, fleet, learn and unknown never are;
 //     pinned and exploring methods are never touched at all.
 // The state lives in the usage sidecar (usage.ts), so SKILL.md is no longer patched for stale (an old `stale: true` line
-// is taken out once). Before the transitions, the migration fills created_by for skills made before C5 (provenance.ts
+// is taken out once). Before the transitions, the migration fills created_by for skills made before the provenance stamp (provenance.ts
 // inferCreatedBy) and anchors their archive clock at first sight (Hermes first_seen_at), so an old skill is never put
-// away the first time the curator sees it. Card C18 calls this from the background agent; here it stays a plain function.
+// away the first time the curator sees it. The background agent calls this; here it stays a plain function.
 import { createHash } from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -154,7 +154,7 @@ export async function runCurator(store: SkillStore, opts: CuratorOptions = {}): 
     }
   };
 
-  // 2. migration: who made each skill written before C5 (one sidecar write per folder), and the pinned mirror
+  // 2. migration: who made each skill written before the provenance stamp (one sidecar write per folder), and the pinned mirror
   const hints: CreatedByHints = { ...opts.hints, starter: new Set([...(opts.hints?.starter ?? []), ...(await starterNames(store.roots()))]) };
   const byRoot = new Map<string, Skill[]>();
   for (const s of skills) byRoot.set(store.rootOf(s), [...(byRoot.get(store.rootOf(s)) ?? []), s]);
@@ -208,7 +208,7 @@ export async function runCurator(store: SkillStore, opts: CuratorOptions = {}): 
   // 3. exact duplicates (same body): keep one, archive the others
   const groups = new Map<string, Skill[]>();
   for (const s of skills) {
-    // D110a: an exploring method (explore-<app>) is never merged away: two apps start with the same words, and each one is patched on its own
+    // An exploring method (explore-<app>) is never merged away: two apps start with the same words, and each one is patched on its own
     if (s.frontmatter["explore_method"] === true) continue;
     let body = "";
     try {
@@ -247,7 +247,7 @@ export async function runCurator(store: SkillStore, opts: CuratorOptions = {}): 
   const staleCut = now.getTime() - staleDays * DAY_MS;
   const archiveCut = now.getTime() - archiveDays * DAY_MS;
   for (const s of skills) {
-    // pinned: never touched; D110a: an exploring method is kept up by exploring, not by use
+    // pinned: never touched; an exploring method is kept up by exploring, not by use
     if (s.pinned || s.frontmatter["explore_method"] === true) continue;
     const u = usage[s.name];
     const file = usageFile(store.rootOf(s));

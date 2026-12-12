@@ -175,13 +175,13 @@ test("model backend: no image-capable model and upstream errors give short error
   const bad = createModelVisionBackend({ catalog: () => [claude], agentModel: () => claude, fetchFor: () => async () => ({ status: 429, text: async () => "slow down" }) });
   await assert.rejects(() => bad.analyze({ image: { mediaType: "image/png", base64: "" }, question: "q", agentId: "a" }), /HTTP 429: slow down/);
 
-  // D25: vision_analyze tool answers one plain line when no image-capable model is configured.
+  // vision_analyze tool answers one plain line when no image-capable model is configured.
   const t = setup(none);
   try {
     fs.writeFileSync(path.join(t.ws, "s.png"), PNG);
     const res = await t.call({ image: "s.png", question: "q" });
     assert.notEqual(res.isError, true);
-    // R87: the first answer in a turn is the clear, final one (later ones in the same turn are short).
+    // The first answer in a turn is the clear, final one (later ones in the same turn are short).
     assert.equal(text(res), NO_VISION_FIRST_MESSAGE);
   } finally {
     t.done();
@@ -254,7 +254,7 @@ test("D16: vision_analyze fetches an https image via ctx.fetch with no approval,
   }
 });
 
-// R100a (v0.11.5): a window Open app started on the Windows desktop is a pane the agent can look at.
+// A window Open app started on the Windows desktop is a pane the agent can look at.
 test("vision_analyze: a desktop:<id> pane takes its picture through the backend; the answer is tagged untrusted app content; a closed window is a plain error", async () => {
   const shots: string[] = [];
   const seen: VisionImage[] = [];

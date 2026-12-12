@@ -1,22 +1,22 @@
 // Rule-based recall planning for automatic recall in a turn (no model call).
 // Specification references:
-// - docs/78-v110-design.md section 1 M3 points 1-3 (follow-up queries, past episodes), 6.1 and 6.9 "C6"
-//   (9 Dec: the model rewrite is dropped; rules only in the turn; everything else is background work)
+// - docs/78-v110-design.md section 1 M3 points 1-3 (follow-up queries, past episodes), 6.1 and 6.9
+//   (the model rewrite is dropped; rules only in the turn; everything else is background work)
 // Reuse (ported, translated to TypeScript):
 // - mnemosyne core/query_intent.py classify_intent + INTENT_PATTERNS (regex intent classes, score 0.3 + 0.15/match)
 //   -> classifyIntent; Kheira adds episode phrases ("what did we decide", "which day").
 // - mnemosyne core/temporal_parser.py parse_nl_date / extract_temporal / _resolve_relative_day (ISO, US/EU and
 //   named-month dates, today/yesterday, this/last/next <weekday>, bare weekday, this/last/next week|month|year,
 //   "N units ago", recently) -> extractTemporal, which also turns the date into a [from, to] day window.
-// - D1 (v1.1.1 M8, research/v1.1-memory-skills/05-v1.1.1-design.md D1): "what was true on <date>" -> as_of on
+// - "what was true on <date>" -> as_of on
 //   memory.recall (extractAsOf: "on <date>", "back on <date>", "as of <date>", "what was ... in <month>", "back in
 //   <month>"); the date forms are parseNlDate's plus "5 Dec". Rules only, no model.
 // - Hermes plugins/memory/query_rewrite.py is NOT used: it is a model call, and the turn makes none for recall.
 
-/** R200 F3 (docs/ux/v112/r200-chat-speed.md section 3, F3): automatic recall may take this long; a slower one is skipped. */
+/** Automatic recall may take this long; a slower one is skipped. */
 export const RECALL_LIMIT_MS = 800;
 
-/** R200 F3: what recall looks at: the owner's own words when the caller sent them (turn.run recall_text), else the whole text. */
+/** What recall looks at: the owner's own words when the caller sent them (turn.run recall_text), else the whole text. */
 export function recallTextOf(params: { text: string; recall_text?: unknown }): string {
   const own = typeof params.recall_text === "string" ? params.recall_text.trim() : "";
   return own !== "" ? own : params.text;
@@ -293,7 +293,7 @@ export function extractTemporal(text: string, now: number = Date.now()): Tempora
   return out;
 }
 
-// ---- D1: "what was true on <date>" -> as_of ------------------------------------------------------------------------
+// ---- "what was true on <date>" -> as_of ------------------------------------------------------------------------
 
 const MONTH_WORDS = "january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec";
 const WEEKDAY_WORDS = "monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun";
@@ -312,7 +312,7 @@ function pastDay(year: string | undefined, month: number, day: number, ref: numb
 }
 
 /**
- * D1: the day a prompt asks "what was true on" (YYYY-MM-DD), or null. "on 5 Dec", "back on December 2nd", "as of
+ * The day a prompt asks "what was true on" (YYYY-MM-DD), or null. "on 5 Dec", "back on December 2nd", "as of
  * 2026-12-05", "on Monday"; "what was my timezone in November" / "back in November" give the last day of that month.
  * Never after today. Null for an episode question (what happened / what did we decide).
  */
@@ -359,7 +359,7 @@ export interface RecallPlan {
   max_capsules: number;
   /** Day window a temporal prompt points at; capsules from it are found and boosted. */
   date_hint?: { from: string; to: string };
-  /** D1: "what was true on <date>": recall the items valid then (closed ones included). */
+  /** "what was true on <date>": recall the items valid then (closed ones included). */
   as_of?: string;
 }
 

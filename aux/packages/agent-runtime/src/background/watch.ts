@@ -1,8 +1,8 @@
-// v1.1.0 C18 V4 (docs/78-v110-design.md 6.2 "Failures", 6.3): the background job watchdog. Pure: no IO.
+// The background job watchdog. Pure: no IO.
 // Source: VAOS mission-control apps/factory-control/watchdog.py evaluate(card, now, cfg, exit_code, alive) and
 // Watcher.trigger (block with a reason, kill the worker, keep the work). Translated: a job instead of a card, no exit
 // code (the job runs in this process), "worker_died" becomes process_lost (aux-node, the only one who can record the
-// try, is gone). Spend is never a trigger (R189: no token or money limit for the helpers).
+// try, is gone). Spend is never a trigger (no token or money limit for the helpers).
 
 export type WatchTrigger = "wall_clock" | "stalled" | "process_lost";
 

@@ -1,4 +1,4 @@
-// Overlord change record: the change_proposals table in fleet.db (spec 011 design decision 3, T146).
+// Overlord change record: the change_proposals table in fleet.db (spec 011 design decision 3).
 // Specification references: specs/011-mission-changes-code/tasks.md 'Contracts' (change.propose payload),
 // docs/spec/03-architecture.md 6.4 (T1 artifacts: approved, recorded in fleet memory, adopted by pull).
 import { DatabaseSync } from "node:sqlite";

@@ -1,8 +1,8 @@
-// v1.1.1 D2 M7 save check (research/v1.1-memory-skills/05-v1.1.1-design.md D2, decisions 1-2): the background agent's side,
+// Save check (research/v1.1-memory-skills/05-v1.1.1-design.md D2, decisions 1-2): the background agent's side,
 // against a fake aux-node bus at the process edge and a stub model. Rules first (exact duplicate, nothing similar: 0 model
 // calls), else one call whose JSON answer is validated (Mnemosyne validate_conflict_pair): a junk answer changes nothing.
 // update / delete (only on a plain retraction) supersede the target, conflict flags both sides, none closes the new copy;
-// subject + kind go into D1's fields. The job kind is registered in JOB_RUNNERS; the review job's remember uses the same check.
+// subject + kind go into the fact fields. The job kind is registered in JOB_RUNNERS; the review job's remember uses the same check.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

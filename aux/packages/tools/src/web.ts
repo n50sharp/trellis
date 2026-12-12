@@ -1,4 +1,4 @@
-// Web tool, toolset "web" (story E04-S02; card T025 item 3): web_fetch GETs a URL through `ctx.fetch` only, the
+// Web tool, toolset "web" (story E04-S02): web_fetch GETs a URL through `ctx.fetch` only, the
 // agent's socket fetch from spike X1 that goes through the core egress proxy. The global fetch is never used;
 // without ctx.fetch the tool is hidden. HTML is reduced to text.
 

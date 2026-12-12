@@ -1,4 +1,4 @@
-// R35/R36: the extension talks https to every Tailscale address; an old http address upgrades when https answers.
+// The extension talks https to every Tailscale address; an old http address upgrades when https answers.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { normalizeNodeOrigin, pairWithNode } from "../src/index.ts";

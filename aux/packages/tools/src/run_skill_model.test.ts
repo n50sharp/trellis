@@ -1,4 +1,4 @@
-// C13b (Kheira v1.1.0, docs/78-v110-design.md 5.1 'Hooks'): ToolContext has a typed `model` (the turn's model, set by the
+// ToolContext has a typed `model` (the turn's model, set by the
 // agent runtime), and an agent's run_skill sends it in the run meta. Driven the way the runtime drives it: Registry.toAgentTools
 // with one ToolContext for the session whose model is read when each call runs (a fallback mid-turn changes it).
 import assert from "node:assert/strict";

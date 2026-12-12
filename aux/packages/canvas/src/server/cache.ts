@@ -53,7 +53,7 @@ interface PaneRecord {
   cssH?: number;
   lastTMs?: number;
   lastSeq?: number;
-  /** D92: the newest frame (header and picture), replayed to a page that opens the stream later. */
+  /** The newest frame (header and picture), replayed to a page that opens the stream later. */
   lastFrame?: LiveMessage;
   updatedAt: string;
   stepsByEventId: Map<string, PaneActionStep>;
@@ -69,7 +69,7 @@ export class PaneOverlayCache {
   readonly #maxSteps: number;
   readonly #panes = new Map<string, PaneRecord>();
   readonly #nodeNames = new Map<string, string>();
-  /** Panes that said pane_closed (D66): a stream for one of these ends at once instead of waiting for frames that never come. */
+  /** Panes that said pane_closed: a stream for one of these ends at once instead of waiting for frames that never come. */
   readonly #closedPanes = new Set<string>();
 
   constructor(options: { maxStepsPerPane?: number } = {}) {
@@ -249,12 +249,12 @@ export class PaneOverlayCache {
     return this.#closedPanes.has(this.#key(nodeId, paneId));
   }
 
-  /** D92: the newest frame seen for this pane, or undefined (none yet, or the pane closed). */
+  /** The newest frame seen for this pane, or undefined (none yet, or the pane closed). */
   lastFrame(nodeId: string, paneId: string): LiveMessage | undefined {
     return this.#panes.get(this.#key(nodeId, paneId))?.lastFrame;
   }
 
-  /** D92: the node that has this pane (listed first, else closed), or undefined. For a canvas that carries one machine's panes. */
+  /** The node that has this pane (listed first, else closed), or undefined. For a canvas that carries one machine's panes. */
   nodeOfPane(paneId: string): string | undefined {
     for (const rec of this.#panes.values()) if (rec.paneId === paneId) return rec.nodeId;
     for (const key of this.#closedPanes) {

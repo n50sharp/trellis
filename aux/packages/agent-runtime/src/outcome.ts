@@ -1,4 +1,4 @@
-// C4 (Kheira v1.1.0, M2): the outcome record of every turn. docs/78-v110-design.md section 1 M2, section 2 C4, 6.1 and 6.9.
+// The outcome record of every turn. docs/78-v110-design.md section 1 M2, section 2, 6.1 and 6.9.
 // loop.ts finalizeTurn builds one `turn_outcome` from data the turn already holds and appends it AFTER turn_end is sent,
 // never awaited by the reply. Everything here is a pure function (microseconds): no model call, no ledger read.
 //
@@ -7,15 +7,15 @@
 //   reason) and looksLikeCorrection (the late owner_signal).
 // - kheira agent-runtime/src/usage.ts: UsageEventPayload / addTurnUsage field names (input, output, cache_read,
 //   cache_write, cost): sumUsage adds the same `usage` events the ledger holds for this turn, every lane.
-// - kheira aux-sdk/src/redact.ts (K2): the one masking module, for `goal`.
+// - kheira aux-sdk/src/redact.ts: the one masking module, for `goal`.
 // - Hermes Agent v1.0 (MIT License, Copyright (c) Nous Research) agent/memory_cron_retention.py cron_reply_is_undelivered
 //   and gateway/response_filters.py is_autonomous_silence_response (loose rule): a scheduled run whose reply is empty, a
 //   placeholder or a [SILENT] marker delivered nothing, so it never feeds memory (review unset). Hermes agent/review_signals.py
 //   gave the counter naming (tool iterations, user turns); its nudge intervals do not apply (Kheira reviews per turn).
 //
-// C13 (docs/78-v110-design.md 5.1 'Hooks'): textSkillRuns turns the skills_used of a turn into one `skill_run {skill_kind: text,
+// textSkillRuns turns the skills_used of a turn into one `skill_run {skill_kind: text,
 // via: turn}` per skill (Hermes tools/skill_usage.py bump_use: one record per use, best effort). The failure fingerprint is the
-// one of aux-sdk/src/fingerprint.ts (C12); never a second copy.
+// one of aux-sdk/src/fingerprint.ts; never a second copy.
 import { redactSensitiveText } from "../../aux-sdk/src/redact.ts";
 import { failureFingerprint } from "../../aux-sdk/src/fingerprint.ts";
 import type { OwnerSignal, SkillRunPayload, SkillRunResult, TurnOutcomePayload, TurnOutcomeResult } from "../../aux-sdk/src/types.ts";
@@ -53,7 +53,7 @@ export interface UsageSum {
   cache_read: number;
   cache_write: number;
   cost_usd: number;
-  /** M3's cache-hit number: cache_read / (tokens_in + cache_read); 0 when nothing was read. */
+  /** The cache-hit number: cache_read / (tokens_in + cache_read); 0 when nothing was read. */
   cache_hit: number;
 }
 
@@ -127,7 +127,7 @@ export function ownerSignalOf(nextUserText: string): OwnerSignal {
 }
 
 /**
- * The late owner_signal (run by the background job of card C18, never inside a turn): the second `turn_outcome` for the
+ * The late owner_signal (run by the background job never inside a turn): the second `turn_outcome` for the
  * same turn_id with `update: true`, or null when the next message says nothing about it or the turn already has a signal.
  * The update carries the first record's numbers (the projection only takes its owner_signal) and no `review`, so it never
  * asks for a second review.
@@ -214,13 +214,11 @@ export interface TextRunContext {
 }
 
 /**
- * C13: the text skill runs of a turn (SKILL.md read with skill_view or /skill): one `skill_run {skill_kind: text, via: turn}` per skill
+ * The text skill runs of a turn (SKILL.md read with skill_view or /skill): one `skill_run {skill_kind: text, via: turn}` per skill
  * in skills_used. A weak signal (design 5.1, 5.4): worked = done and no owner correction; failed = failed, or the owner's correction
  * (the late update); a stopped, asked or capped turn says nothing either way (untested). It never holds or rolls back a text skill by
  * itself. Pure. The run ids come from the turn and the skill, so the same record twice (a ledger rebuild) is one run; the owner's
  * correction is a run of its own ("<turn>:<skill>:correction"). The late update with no correction (thanks) writes nothing new.
- * FOLLOW-UP (C13 review, a file this card does not own): nothing calls this on the live path yet. loop.ts recordOutcome must append
- * `...textSkillRuns(payload, { model }).map((p) => ({ kind: "skill_run", ... payload: p }))` in the same ledgerAppend as turn_outcome.
  */
 export function textSkillRuns(o: TurnOutcomePayload, ctx: TextRunContext = {}): SkillRunPayload[] {
   const skills = o.skills_used ?? [];

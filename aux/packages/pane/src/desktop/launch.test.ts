@@ -1,4 +1,4 @@
-// R81 (v0.11.2): start a desktop app by name. Name rules, the refused list, built-ins, Start-menu matching, and a launch through
+// Start a desktop app by name. Name rules, the refused list, built-ins, Start-menu matching, and a launch through
 // the fake layer whose new window the driver's snapshot then finds.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -137,7 +137,7 @@ test("launchDesktopApp refuses before touching the layer, and says so plainly wh
   await assert.rejects(launchDesktopApp(old, "notepad"), (e: UiaError) => e.code === "uia_not_supported" && /cannot start apps/.test(e.message));
 });
 
-// R98 (v0.11.4): a full command line (program path + arguments) is the second accepted form.
+// A full command line (program path + arguments) is the second accepted form.
 const EDGE = '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge_proxy.exe"  --profile-directory=Default --app-id=cagcpofgmfbfdehfkafpopabcdiepcok --app-url=http://127.0.0.1:42003/ --app-launch-source=4';
 const EDGE_EXE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge_proxy.exe";
 
@@ -189,7 +189,7 @@ test("R98: launchDesktopApp starts a command line with no Start menu list and th
   assert.equal(uia.calls.length, 1, "the refused line never reached the layer");
 });
 
-// ---- D67 (Kheira v1.0.1): extra arguments for a program line (a browser started ON an address) ----
+// ---- Extra arguments for a program line (a browser started ON an address) ----
 const BROWSER_EXE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
 
 test("D67: launchDesktopApp adds extra arguments after the program line's own; a long address is fine (it is an argument, not the name)", async () => {

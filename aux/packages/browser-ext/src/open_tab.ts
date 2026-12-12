@@ -1,4 +1,4 @@
-// R99a (v0.11.4): the node asks this extension to open an address in a normal tab of the owner's real browser and attach
+// The node asks this extension to open an address in a normal tab of the owner's real browser and attach
 // it (the owner's profile, already signed in, so Google sign-in does not refuse it). Only http and https are opened
 // (validateNavUrl, the same rule as the navigate action).
 
@@ -47,7 +47,7 @@ export async function openRealTab(
   return driver.attachTab(tabId);
 }
 
-// ---- D67 (Kheira v1.0.1): attach the tab the browser was started on ----
+// ---- Attach the tab the browser was started on ----
 
 export const ATTACH_LOOK_TIMEOUT_MS = 6_000;
 
@@ -81,7 +81,7 @@ const siteOf = (raw: string | undefined): string => {
 const newest = (tabs: TabRow[]): TabRow | undefined => tabs.filter((t) => typeof t.id === "number").sort((a, b) => (b.id as number) - (a.id as number))[0];
 
 /**
- * D67: the node started the browser ON `rawUrl`, so the tab is already there: finds it by its address (exact address first, the
+ * The node started the browser ON `rawUrl`, so the tab is already there: finds it by its address (exact address first, the
  * tab's pending address while it loads; the newest if several), waits for it to load, and attaches it exactly as the owner's own
  * "attach" does. Creates no tab. If the exact address never shows (the page redirected), the newest tab of the same site is used
  * once the looks run out; none at all answers E_NOT_FOUND so the node can open it the old way.
@@ -126,10 +126,10 @@ export async function attachExistingTab(
   return driver.attachTab(tabId);
 }
 
-// ---- R107 (Kheira v1.0.1): attach the app window an installed Edge/Chrome app opened ----
+// ---- Attach the app window an installed Edge/Chrome app opened ----
 
 /**
- * R107: the node cannot name the tab of an installed app (`msedge --app-id=<id>` has no address), so it asks with a marker
+ * The node cannot name the tab of an installed app (`msedge --app-id=<id>` has no address), so it asks with a marker
  * address on this reserved host (the node has its own copy of the name: aux-node/mission openapp/auto.ts APP_WINDOW_HOST). It reaches the
  * add-on as an open_tab or attach_tab request; the add-on never opens a tab for it, it attaches the app window opened since `since`.
  */
@@ -165,7 +165,7 @@ export interface AttachAppWindowOptions extends AttachExistingTabOptions {
   createdAt?: (tabId: number) => number | undefined;
 }
 
-/** D72: the same site (scheme, host, port) as the app's start address. */
+/** The same site (scheme, host, port) as the app's start address. */
 const sameSite = (a: string | undefined, b: string): boolean => {
   try {
     return !!a && new URL(a).origin === new URL(b).origin;
@@ -179,7 +179,7 @@ const sameSite = (a: string | undefined, b: string): boolean => {
  * "app", some browsers say "popup"), exactly as the owner's own "attach" does. Looks again while the window may still be
  * showing. Creates no tab.
  *
- * D72: an app window of ANOTHER app is never attached. The browser's tab list names no app id, so the window is told by the
+ * An app window of ANOTHER app is never attached. The browser's tab list names no app id, so the window is told by the
  * app's start address when the node sent one (`start` in the marker): only windows on that site count, and when none is new
  * the app was already open and its own window (same site) is the one meant. Without a start address the window cannot be told
  * apart, so only exactly one new window counts; two new windows, or none new (it could be any app's), answer E_NOT_FOUND and

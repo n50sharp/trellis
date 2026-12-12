@@ -1,4 +1,4 @@
-// R114 (Kheira v1.0.6): the page side of the feature seed list (mission/src/learn/seed.ts). Two read-only expressions run in the app's OWN
+// The page side of the feature seed list (mission/src/learn/seed.ts). Two read-only expressions run in the app's OWN
 // page through CDP Runtime.evaluate (the page's own sign-in applies, nothing leaves the machine):
 //   - seedFactsExpression: names only (address keys, saved-state names, script addresses, routes of network calls, page-made objects with
 //     functions). It never reads a value, never runs a getter, never changes the page.
@@ -164,11 +164,11 @@ export function cdpSeedProbe(session: SeedSession, origin: string, o: { maxBytes
   };
 }
 
-/** R116: the only POST bodies a tool call sends: the handshake and one tools/call (the tool list question is the seed pass's own). */
+/** The only POST bodies a tool call sends: the handshake and one tools/call (the tool list question is the seed pass's own). */
 const TOOL_BODY = /"method"\s*:\s*"(initialize|notifications\/initialized|tools\/call)"/;
 
 /**
- * R116: a same-site fetcher for the app's own tools, over the pane's CDP session. Unlike the seed probe it sends NO sign-in (credentials "omit"),
+ * A same-site fetcher for the app's own tools, over the pane's CDP session. Unlike the seed probe it sends NO sign-in (credentials "omit"),
  * so a tool that needs the owner's login answers 401 and is left alone. Only GET, the MCP handshake and `tools/call` are sent; the answer is cut
  * at a size and the call times out. Structurally typed like cdpSeedProbe.
  */

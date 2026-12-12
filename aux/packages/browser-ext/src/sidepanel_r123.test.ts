@@ -1,4 +1,4 @@
-// R123 (Kheira v1.0.7): chat commands in the side panel's API layer (sidepanel.ts itself needs a browser: chrome.* and a real DOM at load).
+// Chat commands in the side panel's API layer (sidepanel.ts itself needs a browser: chrome.* and a real DOM at load).
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";

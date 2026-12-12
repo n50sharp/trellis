@@ -1,4 +1,4 @@
-// D66 (v0.11.7): a pane that was closed (a detached browser tab, a closed app) is not retried and not waited for.
+// A pane that was closed (a detached browser tab, a closed app) is not retried and not waited for.
 // The canvas server answers its stream at once: HTTP 404 {error:{code:"E_PANE_CLOSED"}}, or an overlay item
 // {item:"pane_closed"} that ends the stream. Either way the iframe shows "This app was closed" and tells the page around it.
 

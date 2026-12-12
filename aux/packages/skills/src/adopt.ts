@@ -1,12 +1,12 @@
-// Fleet skill adopter (spec 011 T147; docs/spec/03-architecture.md section 6.4 self-change & fleet rollout;
+// Fleet skill adopter (spec 011; docs/spec/03-architecture.md section 6.4 self-change & fleet rollout;
 // docs/spec/01-prd.md E14-S02, E14-S07; specs/011-mission-changes-code/spec.md design decision 4 & scenario 4).
 // Adopts approved skill items from fleet memory into the local skills directory through the skill write path.
-// R134 SHARE-2 (docs/design/2026-12-06-r134-use-source-code.md 1.2): skills shared by the realm install through here
+// Skills shared by the realm install through here
 // too (there is no second install path). Taken from Hermes Agent (MIT):
 //   tools/skills_hub_install.py hub_install_lock: one install at a time per skills folder.
 //   tools/skills_sync.py _replace_skill_dir / _recover_orphan_backup: keep a backup of the folder being replaced, put
 //     it back when a write fails, and restore one a crash left behind before looking at what is installed.
-// v1.1.0 C5: a create records `created_by: fleet` in the usage sidecar (Hermes tools/skill_usage.py record_installed).
+// A create records `created_by: fleet` in the usage sidecar (Hermes tools/skill_usage.py record_installed).
 
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -241,7 +241,7 @@ async function checkGate(
 }
 
 /**
- * Creates the skill adopter handler for fleet memory items of kind "skill" (card T147).
+ * Creates the skill adopter handler for fleet memory items of kind "skill".
  * If the skill does not exist, it is created.
  * If it exists with different content and a lower version, it is patched.
  * Every write appends a skill_write event first (actor fleet:adopt, proposal id in reason), then writes atomically.
@@ -462,7 +462,7 @@ export function createSkillAdopter(deps: SkillAdopterDeps): SkillAdopterHandler 
         );
       }
 
-      // v1.1.0 C5: a skill new to this folder is recorded as made by the fleet (never archived by the curator)
+      // A skill new to this folder is recorded as made by the fleet (never archived by the curator)
       if (op === "create") await recordCreated(usageFile(skillsDir), name, "fleet", deps.now?.() ?? new Date()).catch(() => {});
 
       adopted.push(name);

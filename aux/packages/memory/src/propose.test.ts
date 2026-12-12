@@ -58,7 +58,7 @@ test("secret items are not proposed", async (t) => {
   void db; void ledger;
 });
 
-// ---- v1.1.2 M12 fleet sharing (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5) ----------------------------
+// ---- fleet sharing (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5) ----------------------------
 
 const OWNER_FACT = "The owner's name is Cheng Ngom";
 const CLEAN = "Lesson: run the tests before a deploy";

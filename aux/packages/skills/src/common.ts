@@ -1,4 +1,4 @@
-// Shared helpers for the skill and notes tools (card T032): ledger append seam, atomic writes, containment,
+// Shared helpers for the skill and notes tools: ledger append seam, atomic writes, containment,
 // filesystem-safe timestamps.
 
 import fsp from "node:fs/promises";
@@ -13,7 +13,7 @@ export interface AppendEvent {
 }
 
 /**
- * Appends events to the core ledger and resolves once they are durable. T034 binds it to the agent's core
+ * Appends events to the core ledger and resolves once they are durable. The runtime binds it to the agent's core
  * client; tests pass a fake. A rejection means the write did not happen: the tools change no file.
  */
 export type AppendFn = (events: AppendEvent[]) => Promise<unknown>;

@@ -1,4 +1,4 @@
-// Agent control from Agent Chat (card t_62ed9b76; owner Cheng, 26 Nov: the agent reads the apps and controls them by
+// Agent control from Agent Chat (owner Cheng, 26 Nov: the agent reads the apps and controls them by
 // the UI). An action the owner asked for in Agent Chat is the owner's own confirmation: while the chat turn that the
 // owner's message started is running, the trust-mode gate lets that agent's pane actions through (audit rule
 // "owner_chat_request"). Any other action that needs approval is shown in the chat with Approve / Deny buttons

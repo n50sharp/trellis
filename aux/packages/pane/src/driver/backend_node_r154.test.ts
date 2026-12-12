@@ -1,4 +1,4 @@
-// R154: PaneDriver.backendNodeOf gives the page node a ref is bound to (the hit test finds the click target by node, never by its text).
+// PaneDriver.backendNodeOf gives the page node a ref is bound to (the hit test finds the click target by node, never by its text).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

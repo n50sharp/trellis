@@ -1,4 +1,4 @@
-// R165 (Cheng 7 Dec: "why can't i see the interaction of what the Kheira trying to do, the verbose is zero ... nothing on the chat").
+// Owner request ("why can't i see the interaction of what the Kheira trying to do, the verbose is zero ... nothing on the chat").
 // The add-on's side panel on the node's selected mission: the lines of the mission (step starts, "ran the skill ...", "ran the app
 // command ...", "confirmed") that the node sends with the history are shown (before, the poll took only approval cards), a line that
 // comes later shows on the next poll, the panel asks again every few seconds while the node says `live`, and New chat hides the lines

@@ -1,4 +1,4 @@
-// C14 (docs/78-v110-design.md 6.2, 6.4, 6.9 'C14'): the health_rollback background job asks aux-node (bus), never opens a pane
+// The health_rollback background job asks aux-node (bus), never opens a pane
 // or a skill file itself; a skill in use or a rollback that must wait fails softly (tried again at the next idle time); nothing
 // reaches the chat. Only node builtins and the job itself are imported, so mission/src/learn/rollback.test.ts can run it too.
 import assert from "node:assert/strict";

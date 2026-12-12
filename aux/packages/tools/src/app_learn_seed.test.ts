@@ -1,4 +1,4 @@
-// R114: the agent shows the owner the feature seed list through app_learn action seed_list (a tool, not a chat regex). The tool asks the
+// The agent shows the owner the feature seed list through app_learn action seed_list (a tool, not a chat regex). The tool asks the
 // node over the same wl1: hint the check-up uses and gives the node's plain words back, with a line telling the agent to pass them on.
 import assert from "node:assert/strict";
 import { test } from "node:test";

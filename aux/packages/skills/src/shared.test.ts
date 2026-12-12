@@ -1,4 +1,4 @@
-// B1 (card t_824855c4): shared skills folder listed first and written by skill_manage; guidance in the index.
+// Shared skills folder listed first and written by skill_manage; guidance in the index.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

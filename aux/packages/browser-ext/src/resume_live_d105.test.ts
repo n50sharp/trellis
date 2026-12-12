@@ -1,4 +1,4 @@
-// D105 (Kheira v1.0.6): when the add-on comes back to a node (a node restart), every attached tab's live picture is started again:
+// When the add-on comes back to a node (a node restart), every attached tab's live picture is started again:
 // the screencast is restarted (Chrome then paints a fresh frame at once), the 500 ms gap and a stuck shrink are forgotten, so the
 // first picture for the fresh node is not held back.
 import assert from "node:assert/strict";

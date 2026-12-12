@@ -1,4 +1,4 @@
-// D93: the agent's app_learn stop answers ok even when the node's answer is the short one of a Kheira explore (no endpoints, no session).
+// The agent's app_learn stop answers ok even when the node's answer is the short one of a Kheira explore (no endpoints, no session).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { appLearnTools, type AppLearnHost } from "./app_learn.ts";

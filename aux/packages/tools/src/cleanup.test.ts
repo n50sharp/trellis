@@ -1,4 +1,4 @@
-// R111 (Kheira v1.0.4): the agent tool `cleanup`: list what the missions left, then clean the given ids.
+// The agent tool `cleanup`: list what the missions left, then clean the given ids.
 // Dead references need no approval; a live app needs the owner's yes through the normal approval; an app the owner opened
 // or a tab he attached is closed only when he names it. The routes behind it are tested in the mission package.
 

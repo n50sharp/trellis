@@ -1,4 +1,4 @@
-// Tests for the one failure fingerprint and the skill run hashes (card t_6470d3e5, v1.1.0 C12 / V6).
+// Tests for the one failure fingerprint and the skill run hashes.
 // docs/78-v110-design.md 5.1 (skill_hash, page_sig, inputs_hash) and 5.4 point 1 (fp). Imported from src/index.test.ts.
 
 import assert from "node:assert/strict";

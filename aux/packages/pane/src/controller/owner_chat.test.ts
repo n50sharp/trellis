@@ -1,4 +1,4 @@
-// Agent control from Agent Chat (card t_62ed9b76): an action the owner asked for in Agent Chat passes the trust-mode
+// Agent control from Agent Chat: an action the owner asked for in Agent Chat passes the trust-mode
 // gate in every mode and is audited as owner_chat_request; any other approval is announced (pending / decided /
 // timeout) so the chat can show Approve / Deny; the chat gets a report of what the agent did.
 import assert from "node:assert/strict";

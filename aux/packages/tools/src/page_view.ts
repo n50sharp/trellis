@@ -1,4 +1,4 @@
-// D108i (CHANGELOG.md row D108i, Kheira v1.0.7; card t_c4bc2f29; architecture A10 pane.snapshot): the agent reads page changes,
+// The agent reads page changes,
 // not whole pages. PageViews remembers what the agent last saw of each pane: the first read is the page view (capped), every later
 // read is only what changed, or "no change". trimPageViews puts the older views kept in the conversation in one line each, so
 // only the newest full view and the changes after it are sent again on every model call. Code, not the model, does both.

@@ -1,12 +1,12 @@
-// v1.1.1 D3 M9 nightly sleep pass (research/v1.1-memory-skills/05-v1.1.1-design.md D3 and decision 4; CHANGELOG R185 plan
-// M9). One `sleep` job per agent that spoke (memory/src/projection.ts DAILY_KINDS), handed out after every other kind:
+// Nightly sleep pass (research/v1.1-memory-skills/05-v1.1.1-design.md D3 and decision 4).
+// One `sleep` job per agent that spoke (memory/src/projection.ts DAILY_KINDS), handed out after every other kind:
 // 1. read: the agent's owner turns since its last sleep pass (bus memory.sleep_input). Never a turn of the background agent
-//    (aux-node returns none), never a silent scheduled run (its reply delivered nothing: outcome.ts replyIsUndelivered,
-//    K5), never another agent's delivery (a user_msg with a trigger), never a secret turn (K2). Those are not sent anywhere.
+//    (aux-node returns none), never a silent scheduled run (its reply delivered nothing: outcome.ts replyIsUndelivered),
+//    never another agent's delivery (a user_msg with a trigger), never a secret turn. Those are not sent anywhere.
 // 2. propose: in chunks of SLEEP_CHUNK turns, ONE curation-lane call per chunk returns JSON facts and lessons, each naming
 //    the message it comes from; the answer is validated (an id that is not in the chunk, a bad shape: dropped).
-// 3. save: each item is remembered for the agent (source = that message) and goes through D2's save check (save_check.ts
-//    saveCheck, the same function as the save_check job). Near duplicates merge by supersede (same subject + kind: D1's
+// 3. save: each item is remembered for the agent (source = that message) and goes through the save check (save_check.ts
+//    saveCheck, the same function as the save_check job). Near duplicates merge by supersede (same subject + kind: the
 //    automatic supersede; the save check says update or none), the closed text stays in the ledger and on the Memory page.
 //    Decision 4: the pass never closes an item except by such a merge, so a save-check "delete" (a retraction) is flagged
 //    for the owner instead (memory.flag_conflict, both kept).
@@ -23,7 +23,7 @@
 // - Letta sleep-time agents (idea only: memory work runs in a separate agent while nobody waits).
 // - Kheira background/save_check.ts (saveCheck, laneAsk, parseDecision's fence-strip + strict JSON) and
 //   background/jobs/failure_notes.ts (undo file in the background agent's home via atomicWriteJson, undo route, isMissingMethod).
-// R189: helpers have no token or money cap.
+// Helpers have no token or money cap.
 import fs from "node:fs";
 import { atomicWriteJson } from "@trellis/aux-sdk";
 import { redactSensitiveText } from "../../../../aux-sdk/src/redact.ts";
@@ -120,7 +120,7 @@ export function skipReason(t: SleepTurn): string | null {
   return null;
 }
 
-/** The owner's words of a turn as the change line and the prompt quote them: masked (K2), spaces folded. */
+/** The owner's words of a turn as the change line and the prompt quote them: masked, spaces folded. */
 export function ownerWords(t: Pick<SleepTurn, "text">): string {
   return redactSensitiveText(t.text).replace(/\s+/g, " ").trim();
 }
@@ -234,7 +234,7 @@ export interface SleepJobOptions {
 export async function runSleep(env: JobEnv, ctx: JobCtx, o: SleepJobOptions = {}): Promise<JobResult> {
   const agent = ctx.job.for_agent;
   const jobId = ctx.job.job_id;
-  // K5: no pass over the background agent's own work
+  // No pass over the background agent's own work
   if (!agent || agent === "background") return { status: "skipped", changes: [], error: "no sleep pass for the background agent" };
   if (ctx.signal.aborted) return { status: "failed", changes: [], error: "stopped" };
   const bus = async <R>(method: string, params: Record<string, unknown>): Promise<R> => {
@@ -281,7 +281,7 @@ export async function runSleep(env: JobEnv, ctx: JobCtx, o: SleepJobOptions = {}
     }
   };
 
-  /** One proposal: remember (source = its message), then D2's save check through an IO that records every close. */
+  /** One proposal: remember (source = its message), then the save check through an IO that records every close. */
   const saveOne = async (p: SleepProposal, turn: SleepTurn): Promise<void> => {
     if (ctx.signal.aborted) throw new Stopped("stopped");
     const unit: SleepUndoOp[] = [];

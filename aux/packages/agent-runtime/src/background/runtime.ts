@@ -1,10 +1,10 @@
-// v1.1.0 C18 (docs/78-v110-design.md 6.2, 6.3): the background agent's job loop. One job at a time: bg.next (aux-node
+// The background agent's job loop. One job at a time: bg.next (aux-node
 // hands one out only while the machine is idle) -> run it (jobs.ts) -> bg.done. bg.stop from aux-node (a turn, a
 // mission step, an exploring pass started) aborts the job at once (model fetch and tool calls), the try is recorded as
 // stopped (attempt unchanged) with what it already wrote, and the job waits for the next idle window. The watchdog
 // (watch.ts) stops a job that runs too long, stalls or loses aux-node: it aborts the model fetch, kills the job's child
 // processes and records the try as failed with the trigger (aux-node's retry ladder: 1 h, 6 h, then gave_up).
-// R189: no day budget and no token cap; every model call is a `usage` event with lane and job_id.
+// No day budget and no token cap; every model call is a `usage` event with lane and job_id.
 // Sources: Kheira delegate.ts runOneChild abort chain (sub_agent.ts chainAbort) and its delegate_start / delegate_end
 // pair (here bg_job_run, written by aux-node); VAOS mission-control watchdog.py Watcher.trigger (abort, kill, record).
 import type { LaneUsage } from "../sub_agent.ts";

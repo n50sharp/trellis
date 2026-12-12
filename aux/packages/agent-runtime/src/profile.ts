@@ -1,5 +1,5 @@
 // Sprint-4 profile keys from bus.hello with the contract defaults (schema/v1/aux-api.json bus.hello profile;
-// docs/spec/05-design.md section 8 defaults; card T034 step 1). Missing file or key -> the default; a lane
+// docs/spec/05-design.md section 8 defaults). Missing file or key -> the default; a lane
 // without a model uses the agent model.
 import type { AgentProfile } from "./types.ts";
 
@@ -17,20 +17,20 @@ export interface ResolvedProfile {
     tail_floor: number;
     retrieval: { k: number; max_tokens: number };
     tool_result_blob_tokens: number;
-    /** T078: consecutive policy denials that end the turn (E10-S05). */
+    /** Consecutive policy denials that end the turn (E10-S05). */
     denial_breaker: number;
   };
   lanes: { compaction: LaneConfig; curation: LaneConfig; search: LaneConfig };
   toolsets: string[];
-  /** B2: post-turn review (default on), the tool-call count that makes a turn worth reviewing, the daily skills curator (default on). */
+  /** Post-turn review (default on), the tool-call count that makes a turn worth reviewing, the daily skills curator (default on). */
   learning: { review: boolean; min_tool_calls: number; curator: boolean };
 }
 
 export const PROFILE_DEFAULTS = {
-  // R182: x3 (was 2200 / 1375). A stored value that is exactly the old default is raised to the new one on load.
+  // (Was 2200 / 1375.) A stored value that is exactly the old default is raised to the new one on load.
   notes: { memory_chars: 6600, user_chars: 4125 },
   context: {
-    // v0.10.2: 70% of the model's real window, no cap (a profile can still set a lower budget_cap)
+    // 70% of the model's real window, no cap (a profile can still set a lower budget_cap)
     budget_ratio: 0.7,
     budget_cap: 1_000_000_000,
     tail_floor: 20_000,
@@ -72,7 +72,7 @@ export function effectiveToolsets(toolsets: readonly string[] | undefined): stri
   return out;
 }
 
-/** R182: a notes budget stored as exactly the old default is raised to the new default; any other value is the owner's. */
+/** A notes budget stored as exactly the old default is raised to the new default; any other value is the owner's. */
 function raiseOldNotesDefault(v: number, old: number, next: number): number {
   return v === old ? next : v;
 }
@@ -116,14 +116,14 @@ export function resolveProfile(p: AgentProfile): ResolvedProfile {
   };
 }
 
-/** v1.1.0 C18 (docs/78-v110-design.md 6.2): the only toolsets of the background agent. */
+/** The only toolsets of the background agent. */
 export const BACKGROUND_TOOLSETS = ["memory", "notes", "skills"] as const;
 
 /**
- * v1.1.0 C18: the background agent's profile, whatever agents/background.toml says: no chat, no persona, its own
+ * The background agent's profile, whatever agents/background.toml says: no chat, no persona, its own
  * `[learning] review = false, curator = false` (it never reviews its own work or runs the in-agent curator; it RUNS the
  * curator as a job), toolsets memory, notes and skills only, the curation lane for its model jobs. No day budget and no
- * token cap (R189).
+ * token cap.
  */
 export function resolveBackgroundProfile(p: AgentProfile): ResolvedProfile {
   const r = resolveProfile(p);

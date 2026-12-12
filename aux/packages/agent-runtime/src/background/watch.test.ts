@@ -1,4 +1,4 @@
-// v1.1.0 C18 V4: the background job watchdog (watch.ts evaluate), a port of VAOS watchdog.py evaluate. Run through the
+// The background job watchdog (watch.ts evaluate), a port of VAOS watchdog.py evaluate. Run through the
 // bridge import in src/sub_agent.test.ts (the package runs only src/*.test.ts).
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";

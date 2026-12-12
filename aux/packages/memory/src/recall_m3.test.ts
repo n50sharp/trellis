@@ -1,5 +1,5 @@
-// C6 (M3a): multi-query RRF fusion, past episodes (capsules) with a cap and a date boost, confidence/importance on
-// hits. docs/78-v110-design.md section 1 M3 points 1-3 (9 Dec: rules only, no model in the turn).
+// Multi-query RRF fusion, past episodes (capsules) with a cap and a date boost, confidence/importance on
+// hits. docs/78-v110-design.md section 1 M3 points 1-3 (rules only, no model in the turn).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FIXTURE_NOW, loadFixtureEvents, projectFixture } from "./eval.ts";

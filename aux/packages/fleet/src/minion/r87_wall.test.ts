@@ -1,4 +1,4 @@
-// R87 (v0.11.2): the turn's wall-time limit travels with the turn request. A task hook may name wall_s (seconds); the
+// The turn's wall-time limit travels with the turn request. A task hook may name wall_s (seconds); the
 // runner hands it to the agents port as TurnRequest.wall_s. A task whose hook names none sends no wall_s, so the agent's
 // own default applies.
 import { test } from "node:test";

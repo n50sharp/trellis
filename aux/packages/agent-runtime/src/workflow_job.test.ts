@@ -1,4 +1,4 @@
-// v1.1.2 M11 workflow skills (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3 and 6): the background agent's
+// Workflow skills (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3 and 6): the background agent's
 // side against a fake aux-node bus at the process edge, a stub model and a real skills folder in a temp dir. bg.next hands the
 // daily `workflow` job the fingerprints whose second ok run came since the job before (memory/src/projection.ts
 // workflowCandidates; the queue side is memory/src/workflow_seen.test.ts). For each, the job reads both runs (history.turn),

@@ -1,5 +1,5 @@
 // @trellis/fleet dispatch: A9 overlord dispatch (E31-S02). See send.ts, consume.ts and reclaim.ts for the
-// specification references. The node wiring card registers it: queue = T099 FleetTasks, fleet = core fleet.send,
+// specification references. The node wiring registers it: queue = FleetTasks, fleet = core fleet.send,
 // minions = fleet.status nodes joined with the last hello per node, events = minion m.<id>.evt.task.*.
 
 export * from "./types.ts";

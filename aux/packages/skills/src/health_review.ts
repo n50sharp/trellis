@@ -1,8 +1,8 @@
-// v1.1.0 C15 (Kheira M13d): the skill health review and the duplicate failure-note clean-up, as pure functions. The background
+// The skill health review and the duplicate failure-note clean-up, as pure functions. The background
 // agent's job kinds `skill_health` and `failure_notes` (agent-runtime/src/background/jobs/skill_health.ts, failure_notes.ts) run
 // them; aux-node only hands out facts and applies writes. Specification: docs/78-v110-design.md 5.3 (rules first, one cheap
-// call), 5.4 point 5 (clean duplicate failure notes), 5.7 'C15', 6.1-6.3 (background only) and 6.9 'C15'.
-// Owner's words (CHANGELOG R186, Cheng 9 Dec): "Need something to monitor and review why certain skill work but failed to work
+// call), 5.4 point 5 (clean duplicate failure notes), 5.7, 6.1-6.3 (background only) and 6.9.
+// Owner's words (CHANGELOG): "Need something to monitor and review why certain skill work but failed to work
 // later. Cleaning multiple failure is important."
 //
 // Reuse (named per the owner's rule):
@@ -13,10 +13,10 @@
 //   failures are not memories" -> failure notes point to Skill health instead of piling up (agent-runtime review.ts carries
 //   the do-not-capture line).
 // - Hermes agent/learning_graph.py memory_fingerprint (content is the identity) -> the note fingerprint used to close a note
-//   (mission/src/memory/refs.ts noteRef, the C9 fingerprint delete); aux-sdk fingerprint.ts normaliseErrorText for the
+//   (mission/src/memory/refs.ts noteRef, the fingerprint delete); aux-sdk fingerprint.ts normaliseErrorText for the
 //   failure words.
 // - VAOS trail_gate relevant_lessons (the notes that name the thing under review) -> notesNaming: up to 5 notes or items
-//   that name the skill go into the review input (V8).
+//   that name the skill go into the review input.
 // - Kheira agent-runtime/src/review.ts (one curation-lane call, usage counted per lane) and memory/src/skill_runs.ts
 //   whatChanged (the change lines the rules read; this file never computes them a second time).
 
@@ -26,7 +26,7 @@ export const MAX_REVIEWS_PER_PASS = 5;
 export const NEVER_WORKED_RETIRE_MS = 30 * 24 * 3_600_000;
 /** The cause is at most this long (design 5.3). */
 export const CAUSE_MAX = 200;
-/** Notes or items naming the skill that go into the review input (V8). */
+/** Notes or items naming the skill that go into the review input. */
 export const NOTES_IN_REVIEW = 5;
 
 export type HealthReviewAction = "repair" | "rollback" | "relearn" | "retire" | "wait" | "needs_attention";
@@ -51,7 +51,7 @@ export interface FailureGroupFact {
 
 /**
  * What the review of one skill reads: the skill_health row, G and B, the whatChanged lines and the failure groups, as aux-node
- * builds them from the C12 projection (bus skill.health_facts). Everything optional is "unknown": a rule needs its fact known.
+ * builds them from the projection (bus skill.health_facts). Everything optional is "unknown": a rule needs its fact known.
  */
 export interface SkillReviewFacts {
   skill: string;
@@ -75,7 +75,7 @@ export interface SkillReviewFacts {
   /** Machines with a failed run since B, and machines with a good run since B (fleet skill_share_test included). */
   machines_failing?: string[];
   machines_working?: string[];
-  /** A repair was saved since the first bad run (D97). */
+  /** A repair was saved since the first bad run. */
   repaired?: boolean;
   failures?: FailureGroupFact[];
   good_error?: string | null;
@@ -153,7 +153,7 @@ export const HEALTH_REVIEW_SYSTEM = [
   "repair = a step's target moved; rollback = an edit broke it and an older version exists; relearn = the app changed a lot; retire = it never worked; wait = the app or machine is the problem, not the skill.",
 ].join("\n");
 
-/** The review input (design 5.3): skill head, what changed, the top 3 failure groups with counts, G and B error text, V8 notes. */
+/** The review input (design 5.3): skill head, what changed, the top 3 failure groups with counts, G and B error text, failure notes. */
 export function buildHealthReviewPrompt(f: SkillReviewFacts, notes: readonly string[] = []): string {
   const groups = (f.failures ?? []).slice(0, 3).map((g) => {
     const step = g.failed_step !== null && g.failed_step !== undefined ? ` at step ${g.failed_step}${g.failed_step_text ? ` "${clip(g.failed_step_text, 60)}"` : ""}` : "";
@@ -276,7 +276,7 @@ export interface SkillNames {
   aliases: string[];
 }
 
-/** Up to `max` entries that name the skill (V8 review input; VAOS trail_gate relevant_lessons), newest first. */
+/** Up to `max` entries that name the skill (review input; VAOS trail_gate relevant_lessons), newest first. */
 export function notesNaming(entries: readonly MemoryEntry[], s: SkillNames, max = NOTES_IN_REVIEW): string[] {
   return newestFirst(entries.filter((e) => namesSkill(e.text, s.aliases))).slice(0, max).map((e) => e.text);
 }
@@ -335,7 +335,7 @@ export function planFailureNoteCleanup(groups: ReadonlyMap<string, readonly Memo
   return ops;
 }
 
-// ---------- workflow candidate lifecycle (v1.1.2 M11, 06-v1.1.2-design.md decision 4) ----------
+// ---------- workflow candidate lifecycle (06-v1.1.2-design.md decision 4) ----------
 
 /** A candidate workflow skill is kept after this many ok runs (`worked`). */
 export const WORKFLOW_KEEP_RUNS = 2;
@@ -370,7 +370,7 @@ export interface WorkflowCandidateDecision {
 }
 
 /**
- * Pure M11 decision for one workflow candidate:
+ * Pure decision for one workflow candidate:
  * - Only `state === "candidate"` is evaluated (a kept `active` skill is never retired by this rule).
  * - 2 ok runs -> `keep`; 2 failed runs first -> `retire` (or `wait` when `in_use === true`); else `wait`.
  * - Unjudged runs (`untested`, `held`, `needs_input`, `already_past`) are ignored.

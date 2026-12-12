@@ -1,4 +1,4 @@
-// Escalation tools (card T045 steps 1-3; stories E05-S06 agent side, E10-S06; spec 005 scenarios 1 and 3; plan 005
+// Escalation tools (stories E05-S06 agent side, E10-S06; spec 005 scenarios 1 and 3; plan 005
 // decision 9; docs/spec/05-design.md section 2.2 escalate / escalation.status). Toolset `escalation`.
 //
 // - `escalate` asks the core broker for one privileged op. The model supplies op, typed args and a justification;
@@ -21,7 +21,7 @@ export const OUTPUT_CAP_BYTES = 8 * 1024;
 /** Core limit on provenance entries (core/internal/broker/ops.go MaxProvenance). */
 export const MAX_PROVENANCE = 64;
 
-/** Added to a pending escalation in an unattended (cron) run (T046). */
+/** Added to a pending escalation in an unattended (cron) run. */
 export const PARKED_NOTE =
   "This run is unattended: the request is parked for the owner and nobody will wait for it. " +
   "Do not wait or poll; finish what you can without it and say that the request is pending.";
@@ -52,7 +52,7 @@ export interface EscalateDeps {
   core: BrokerCore;
   /** Provenance for the session's current context window, built by the runtime (never by the model). */
   provenance(sessionId: string): ProvenanceEntry[];
-  /** True while the session runs unattended (cron): requests are parked, never waited on (T046). */
+  /** True while the session runs unattended (cron): requests are parked, never waited on. */
   unattended?(sessionId: string): boolean;
   /** Reads a core blob by ref. Defaults to core `blob.get`. */
   readBlob?(ref: string): Promise<string | Uint8Array>;

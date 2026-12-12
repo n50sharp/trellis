@@ -1,4 +1,4 @@
-// R125 (CHANGELOG.md row R125, Kheira v1.0.7; learned skills of D41 / D96): the learned skills of the app on the owner's pane,
+// The learned skills of the app on the owner's pane,
 // with their test status, and the words that tell the model to try them (run_skill) before it works by hand. The skill files
 // are written by @trellis/mission learn/skillfile.ts: `learned: true`, `spoken_name`, `app_origins`, a "Test run:" line.
 // Matching is by origin only: no app name or address appears in code.
@@ -42,7 +42,7 @@ async function statusOf(skill: Skill): Promise<LearnedStatus> {
 }
 
 /**
- * The learned skills whose app_origins match the origin of `url` (http or https). R141: only the WORKING ones (their last test run on this
+ * The learned skills whose app_origins match the origin of `url` (http or https). Only the WORKING ones (their last test run on this
  * machine passed): an untested or not-working skill is not named to the agent, so it cannot be tried before hand work and confuse it.
  */
 export async function learnedSkillsFor(skills: readonly Skill[], url: string): Promise<LearnedSkillRow[]> {

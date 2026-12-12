@@ -1,4 +1,4 @@
-// T1 gate checks: skill lint, skill test cases, prompt snapshot test (card T138).
+// T1 gate checks: skill lint, skill test cases, prompt snapshot test.
 // Implements docs/spec/03-architecture.md K11 (gate runner), docs/spec/05-design.md rows gate.run / gate.report,
 // and specs/011-mission-changes-code/spec.md design decision 3, scenario 3 and scenario 4.
 

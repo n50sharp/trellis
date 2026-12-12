@@ -1,7 +1,7 @@
-// D1 (v1.1.1 M8, research/v1.1-memory-skills/05-v1.1.1-design.md D1): facts with time. remember with subject + kind closes the
+// Facts with time. remember with subject + kind closes the
 // open value of the same (agent, subject, kind); recall as_of answers "what was true on <date>"; memory_facts is rebuilt from
-// the ledger. Prints MEMEVAL m8_asof_ok=<n>/<n> over the 6 M8 cases (3 "true on <date>", 3 knowledge update).
-// The M8 cases live here, not in evalset/cases-m8.json: eval.ts loadEvalCases reads every evalset/cases-*.json and
+// the ledger. Prints MEMEVAL m8_asof_ok=<n>/<n> over the 6 cases (3 "true on <date>", 3 knowledge update).
+// The cases live here, not in evalset/cases-m8.json: eval.ts loadEvalCases reads every evalset/cases-*.json and
 // eval.test.ts pins that set at exactly 50 cases (the same reason recall_query.test.ts keeps its M3_EXTRA inline).
 
 import { test } from "node:test";
@@ -143,7 +143,7 @@ test("D1: memory_facts is created on open of a node.db made before it (no schema
 
 interface M8Case { id: string; ability: "true_on_date" | "knowledge_update"; ask: string; as_of?: string; expect: string; absent: string }
 
-/** The M8 evalset: facts said on two days each; the ask is what the agent's recall_query rules send (as_of from the words). */
+/** The evalset: facts said on two days each; the ask is what the agent's recall_query rules send (as_of from the words). */
 const M8_FACTS: Array<{ ref: string; day: string; subject: string; kind: string; text: string }> = [
   { ref: "tz-old", day: "2026-12-02", subject: "owner", kind: "timezone", text: "The owner timezone is Europe/Paris (UTC+1)." },
   { ref: "tz-new", day: "2026-12-09", subject: "owner", kind: "timezone", text: "The owner timezone is Asia/Bangkok (UTC+7) now." },

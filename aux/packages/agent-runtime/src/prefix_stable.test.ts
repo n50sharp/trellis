@@ -1,9 +1,9 @@
-// C7 (Kheira v1.1.0, M3, docs/78-v110-design.md section 1 M3 point 4 and section 2 C7):
+// Prefix stability (docs/78-v110-design.md section 1 M3 point 4):
 // Guard test in the real AgentRuntime:
 // 1. Same prompt prefix over 5 turns with different recalls, a notes edit, and a skill create.
-// 2. cache_hit is present in turn_outcome (C4).
+// 2. cache_hit is present in turn_outcome.
 // 3. A forced change prints the first piece that differs (tools / system / user) via prefix_divergence.ts.
-// C8 (docs/78-v110-design.md 2 C8): 4. a profile edit (`notes user add` = one owner.profile bus call) keeps the prefix hash.
+// 4. a profile edit (`notes user add` = one owner.profile bus call) keeps the prefix hash.
 // Also runs the migrate_profile job tests (agent-runtime runs src/*.test.ts only; the job test lives in background/jobs/).
 import "./background/jobs/migrate_profile.test.ts";
 import assert from "node:assert/strict";

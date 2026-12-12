@@ -137,13 +137,13 @@ export class ViewerRegistry {
     watchIntervalMs: number;
     watchTtlMs: number;
     onError?: (err: Error) => void;
-    /** D66: true once the pane is known (a frame or overlay for it was seen). Needed with unknownPaneGraceMs. */
+    /** True once the pane is known (a frame or overlay for it was seen). Needed with unknownPaneGraceMs. */
     knownPane?: () => boolean;
-    /** D66: a pane nobody has heard of gets this long to show a frame or overlay, then the stream ends with pane_closed. */
+    /** A pane nobody has heard of gets this long to show a frame or overlay, then the stream ends with pane_closed. */
     unknownPaneGraceMs?: number;
-    /** D92: the newest frame of the pane, sent to this stream as soon as it is open (a page that comes after the last frame). */
+    /** The newest frame of the pane, sent to this stream as soon as it is open (a page that comes after the last frame). */
     latestFrame?: () => LiveMessage | undefined;
-    /** D92: a canvas of one machine (a minion page): frames are matched to the pane, whatever node name the address used. */
+    /** A canvas of one machine (a minion page): frames are matched to the pane, whatever node name the address used. */
     anyNode?: boolean;
   }): ViewerSession {
     const { nodeId, paneId, profile, req, res, core, watchIntervalMs, watchTtlMs, onError, knownPane, unknownPaneGraceMs, latestFrame, anyNode } = opts;
@@ -225,7 +225,7 @@ export class ViewerRegistry {
             body_len: 0,
             overlay: msg.jsonBody,
           });
-          // The app was closed: tell the viewer, then end the stream so it does not hold a connection (D66).
+          // The app was closed: tell the viewer, then end the stream so it does not hold a connection.
           if (closedNow) close();
           return;
         }

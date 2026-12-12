@@ -1,4 +1,4 @@
-// C7 (Kheira v1.1.0, M3, docs/78-v110-design.md section 1 M3 point 4 and section 2 C7):
+// Prefix divergence (docs/78-v110-design.md section 1 M3 point 4):
 // Where a provider request stopped extending the previous one: a closed name for the first piece that changed.
 //
 // Reused, not invented:

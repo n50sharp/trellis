@@ -1,4 +1,4 @@
-// Card t_2b450745 (e2e008 S06): a pane tool whose host throws a coded error (the A10 controller's E_FORBIDDEN while
+// A pane tool whose host throws a coded error (the A10 controller's E_FORBIDDEN while
 // the owner holds the lease) must reach the model as a tool_result carrying the code and the message, not empty.
 // Real runtime, real tool registry, fake core and scripted upstream at the process edge.
 import { afterEach, test } from "node:test";
@@ -107,7 +107,7 @@ async function heldActText(viaCore: boolean): Promise<{ text: string | undefined
   }
   let req = 1;
   if (viaCore) {
-    // e2e008 S06: an earlier turn clicked the same ref while the agent held the pane.
+    // An earlier turn clicked the same ref while the agent held the pane.
     fake.enqueueStep({ type: "anthropic_tool_calls", calls: [{ id: "tc-focus", name: "pane_act", input: { pane_id: "p-1", kind: "click", ref: "e1", intent: "Focus search" } }] });
     fake.enqueueStep({ type: "anthropic_text", chunks: ["focused"] });
     await auxBus.call("turn.run", { session_id: "s-1", turn_id: "t-0", text: "focus the search box" });

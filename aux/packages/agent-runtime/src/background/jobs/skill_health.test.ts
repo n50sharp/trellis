@@ -1,4 +1,4 @@
-// v1.1.0 C15 (docs/78-v110-design.md 5.3, 6.3, 6.9 'C15'): the skill_health background job, through a fake aux-node bus. It is run by
+// The skill_health background job, through a fake aux-node bus. It is run by
 // skills/src/health_review.test.ts, which imports it (agent-runtime runs only the flat src/*.test.ts).
 import assert from "node:assert/strict";
 import fs from "node:fs";

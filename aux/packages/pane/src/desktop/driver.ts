@@ -1,4 +1,4 @@
-// The desktop source of the app-driver ladder (R75-8): learned `uia` ops (rung 0, DesktopOpRunner) and the UIA tree
+// The desktop source of the app-driver ladder: learned `uia` ops (rung 0, DesktopOpRunner) and the UIA tree
 // snapshot with refs plus act through UIA patterns (rungs 2 and 1, DesktopDriver). Both sit on a UiaLayer, run the node's
 // trust-mode gate (the same ActInfo the pane tools use: Apprentice asks for every run, Operator and Supervisor allow a
 // read), refuse an elevated app with a plain reason, and record one timeline step with hashes and counts only.

@@ -5,7 +5,7 @@
 //   task_id, run_id, lease_expires, result_ref, block_reason) and section 3.5 task_runs
 // - docs/spec/05-design.md error rule 1 (no silent drops: an unexplained block parks as `unknown_error`)
 //
-// Every change goes through the T099 queue's record() (ledger first, then the projection). The sender is the
+// Every change goes through the queue's record() (ledger first, then the projection). The sender is the
 // core-verified node id of the envelope, never a field of the payload: a claim is recorded as claimed_by = sender,
 // and progress/result/blocked are refused unless the sender holds the open run.
 
@@ -25,7 +25,7 @@ export interface ConsumeOptions {
   dispatcher?: Pick<Dispatcher, "settle">;
   /** Notes lease renewals carried by task.progress for reclaim.ts (DispatchLoop.leases). */
   leases?: LeaseBook;
-  /** Outcome recorded for a task.result that names none (the T100 runner sends result_ref only). Default review. */
+  /** Outcome recorded for a task.result that names none (the minion runner sends result_ref only). Default review. */
   defaultOutcome?: "review" | "done";
 }
 
@@ -35,7 +35,7 @@ export interface ConsumeResult {
   task_id?: string;
   /** Why nothing changed (bad payload, not the run holder, queue refused the transition). */
   reason?: string;
-  /** R203-D: true when a late report hit a run whose task ended blocked "cancelled". */
+  /** True when a late report hit a run whose task ended blocked "cancelled". */
   cancelled?: boolean;
 }
 

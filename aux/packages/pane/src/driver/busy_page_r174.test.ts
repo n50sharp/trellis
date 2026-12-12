@@ -1,4 +1,4 @@
-// R174 (Changi run 3, 8 Dec): on God's Eye View with 11.6K aircraft drawn, every page read took 30 to 60 s. The page had 43 controls; the read
+// On God's Eye View with 11.6K aircraft drawn, every page read took 30 to 60 s. The page had 43 controls; the read
 // asked the browser two questions per control, one after the other (DOM.getBoxModel then DOM.describeNode), and each answer waited for the
 // busy page's next frame. These tests give every DOM answer a delay, like that page, and check the read stays bounded.
 import assert from "node:assert/strict";

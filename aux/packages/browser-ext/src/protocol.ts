@@ -62,7 +62,7 @@ export interface ActRequestMsg {
   action: BrowserAction;
 }
 
-/** D36: a one-off picture of the tab at the given JPEG quality (the overlord picture; the live screencast is not touched). */
+/** A one-off picture of the tab at the given JPEG quality (the overlord picture; the live screencast is not touched). */
 export interface ShotRequestMsg {
   type: "shot";
   req_id: string;
@@ -70,7 +70,7 @@ export interface ShotRequestMsg {
   quality: number;
 }
 
-/** R79: Learn API capture on an attached tab (CDP Network.*). */
+/** Learn API capture on an attached tab (CDP Network.*). */
 export interface ExtApiCall {
   n: number;
   t: number;
@@ -110,7 +110,7 @@ export interface LearnApiStopMsg {
   tab_id: number;
 }
 
-/** R79: Watch me page listener events on an attached tab. */
+/** Watch me page listener events on an attached tab. */
 export interface ExtRecTarget {
   role: string;
   name: string;
@@ -137,14 +137,14 @@ export interface LearnRecStopMsg {
   tab_id: number;
 }
 
-/** R99a: open this address in a normal tab of the owner's real browser and attach it (answered with open_tab_result). */
+/** Open this address in a normal tab of the owner's real browser and attach it (answered with open_tab_result). */
 export interface OpenTabMsg {
   type: "open_tab";
   req_id: string;
   url: string;
 }
 
-/** D72: the node let go of a tab it was handed by mistake (an app window that is not the started app's): detach it, no answer needed. */
+/** The node let go of a tab it was handed by mistake (an app window that is not the started app's): detach it, no answer needed. */
 export interface DetachTabMsg {
   type: "detach_tab";
   tab_id: number;
@@ -162,7 +162,7 @@ export type NodeToExtMsg =
   | DetachTabMsg;
 
 export type ExtToNodeMsg =
-  /** caps: what this extension answers beyond snapshot/act ("shot" = D36 one-off picture on request, "learn" = R79, "open_tab" = R99a open and attach a tab on request). An older one sends none. */
+  /** caps: what this extension answers beyond snapshot/act ("shot" = a one-off picture on request, "learn" = Watch/Learn, "open_tab" = open and attach a tab on request). An older one sends none. */
   | { type: "hello"; ext_version: string; browser: string; caps?: string[] }
   | { type: "tab_attached"; tab: AttachedTabInfo }
   | { type: "tab_detached"; tab_id: number }
@@ -186,7 +186,7 @@ export function normalizeNodeOrigin(raw: string): string {
   let trimmed = raw.trim();
   if (!trimmed) throw new ExtError("E_BAD_REQUEST", "Node address is required");
   if (!trimmed.includes("://")) {
-    // Loopback is local-only so it stays http; every other (Tailscale) address is https (R35/R36).
+    // Loopback is local-only so it stays http; every other (Tailscale) address is https.
     trimmed = `${isLoopbackHost(trimmed) ? "http" : "https"}://${trimmed}`;
   }
   let parsed: URL;

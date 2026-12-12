@@ -1,4 +1,4 @@
-// C14 (docs/78-v110-design.md 5.4 points 3-4): a text skill keeps its before-bytes on every write, outside the skills folder
+// A text skill keeps its before-bytes on every write, outside the skills folder
 // (<state>/skill-versions/<skill>/<hash12>/), the last working one + the 4 newest; the owner's restore follows Hermes
 // skill_ledger.py rollback_entry (check first, keep the current state first, then restore); nothing deletes a skill folder.
 import assert from "node:assert/strict";

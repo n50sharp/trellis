@@ -1,4 +1,4 @@
-// v1.1.2 M11 workflow skills (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3 and 6): the queue side.
+// Workflow skills (research/v1.1-memory-skills/06-v1.1.2-design.md decisions 3 and 6): the queue side.
 // Every ok turn (or mission task) with >= 3 tool steps folds its step fingerprint (tool names + normalised key args) into the
 // derived table workflow_seen(fingerprint, first_turn, ok_runs); the second ok run of a fingerprint is a candidate for the
 // daily `workflow` job (queued by the system:background:daily run, handed out after `sleep`). One run, a failed run, a run

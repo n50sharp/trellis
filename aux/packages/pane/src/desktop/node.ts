@@ -1,4 +1,4 @@
-// The node's desktop (R75-8b, v0.11.0): what aux-node needs to serve `desktop:<app>` ops and the desktop_snapshot /
+// The node's desktop: what aux-node needs to serve `desktop:<app>` ops and the desktop_snapshot /
 // desktop_act tools from one place. The UIA layer is the user-session helper (helper.ts) started lazily on first use, so a
 // node that never gets a desktop call never starts anything; on a node that is not Windows there is no desktop at all
 // (`desktopSupported()`), and the agent is not offered the tools. docs/app-ops.md "Desktop apps".
@@ -19,7 +19,7 @@ export function desktopSupported(platform: string = process.platform): boolean {
   return platform === "win32";
 }
 
-/** R100a: the Open app window as a pane of this node: what the pane list and the canvas show for it. */
+/** The Open app window as a pane of this node: what the pane list and the canvas show for it. */
 export interface DesktopPaneRow {
   /** `desktop:<window handle>`, the id Open app answered. */
   pane_id: string;
@@ -38,18 +38,18 @@ export interface NodeDesktop {
   runner: DesktopOpRunner;
   driver: DesktopDriver;
   /**
-   * R81: starts a desktop app by plain name (notepad, calc, an installed program) in the signed-in user's session and returns
+   * Starts a desktop app by plain name (notepad, calc, an installed program) in the signed-in user's session and returns
    * its new window. Absent on a node that is not Windows (desktopSupported() is false). Throws a UiaError with a plain message.
    */
   launch?(name: string, opts?: { args?: string[] }): Promise<{ app: string; window: UiaWindow }>;
   /**
-   * R100a: the windows Open app started and that are still open (one look at the desktop; a window the owner closed drops out here).
+   * The windows Open app started and that are still open (one look at the desktop; a window the owner closed drops out here).
    * On a node with no desktop session the last known rows are kept (not seeing a window is not the same as it being gone).
    */
   panes(): Promise<DesktopPaneRow[]>;
-  /** R100a: the same rows as of the last look, at once (a sync pane list needs this); a stale list starts a new look in the background. */
+  /** The same rows as of the last look, at once (a sync pane list needs this); a stale list starts a new look in the background. */
   known(): DesktopPaneRow[];
-  /** R100a: one JPEG of a window Open app started, as base64. Only those windows: never an arbitrary window of the owner. */
+  /** One JPEG of a window Open app started, as base64. Only those windows: never an arbitrary window of the owner. */
   shot(paneId: string, opts?: { maxW?: number; quality?: number }): Promise<UiaShot>;
   /** Refreshes the node's learned ops (its skills folder), called before an op list or call. */
   refresh?(): Promise<void>;
@@ -59,7 +59,7 @@ export interface NodeDesktop {
 export interface NodeDesktopOptions extends DesktopOpRunnerDeps {
   /** Default: process.platform. A node where desktopSupported(platform) is false gets no `launch`. */
   platform?: string;
-  /** R100a: the clock for opened_at and for how old the known() rows may get (tests). */
+  /** The clock for opened_at and for how old the known() rows may get (tests). */
   now?: () => number;
   refresh?: () => Promise<void>;
   close?: () => Promise<void>;
@@ -68,7 +68,7 @@ export interface NodeDesktopOptions extends DesktopOpRunnerDeps {
 /** One runner and one driver over the same layer, gate, approval and recorder. */
 export function createNodeDesktop(o: NodeDesktopOptions): NodeDesktop {
   const { refresh, close, platform, now = Date.now, ...deps } = o;
-  // R100a: the windows Open app started (pane id -> window and what the pane list says about it)
+  // The windows Open app started (pane id -> window and what the pane list says about it)
   const opened = new Map<string, { window: UiaWindow; row: DesktopPaneRow }>();
   let lastLook = 0;
   let looking: Promise<void> | undefined;
@@ -100,7 +100,7 @@ export function createNodeDesktop(o: NodeDesktopOptions): NodeDesktop {
         const layer = await deps.layer();
         if (!layer) throw new UiaError("uia_unavailable", "this node has no Windows desktop session to start an app in (the UI Automation helper is not running in the owner's session)");
         const r = await launchDesktopApp(layer, name, opts);
-        // R100a: keep the window as a pane. The query is the one Open app answers (a frame host's title finds the window, not its process).
+        // Keep the window as a pane. The query is the one Open app answers (a frame host's title finds the window, not its process).
         const typed = name.trim().toLowerCase();
         const w = r.window;
         const title = w.title && w.title.trim() ? w.title : r.app;
@@ -164,7 +164,7 @@ export interface HelperLayerOptions {
   start?: (o: Parameters<typeof startHelper>[0]) => Promise<StartedHelper>;
   exec?: HelperExec;
   timeoutMs?: number;
-  /** D46: where a failed helper start is told (once, with the reason, never the token). Default: console.error. */
+  /** Where a failed helper start is told (once, with the reason, never the token). Default: console.error. */
   onError?: (message: string) => void;
 }
 
@@ -246,7 +246,7 @@ export function helperLayer(o: HelperLayerOptions = {}): { layer(): Promise<UiaL
               await fs.promises.writeFile(f, token, { mode: 0o600 }); // the helper reads it once and deletes it
               return f;
             }
-            // D46: a SYSTEM aux's temp folder (C:\Windows\Temp) is not readable by the signed-in user the helper runs as, so the
+            // A SYSTEM aux's temp folder (C:\Windows\Temp) is not readable by the signed-in user the helper runs as, so the
             // one-use token goes to the folder the live workaround already uses, and that user is granted read on the file.
             const dir = path.join((o.env ?? process.env).ProgramData || "C:\\ProgramData", "Trellis", "uiatmp");
             await fs.promises.mkdir(dir, { recursive: true });

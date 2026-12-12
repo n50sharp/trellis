@@ -1,6 +1,6 @@
-// Runtime tests for C2 (v0.10.5): delegate_task and execute_code through AgentRuntime.
+// Runtime tests for delegate_task and execute_code through AgentRuntime.
 // Covers: 2 fake children in parallel + summaries + ledger under parent turn, depth limit (depth 1),
-// Stop (turn.cancel) cancels running children, shared parent budget caps, and execute_code with D14 owner OK.
+// Stop (turn.cancel) cancels running children, shared parent budget caps, and execute_code with owner OK.
 
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -215,7 +215,7 @@ describe("C2 runtime: delegate_task and execute_code", () => {
   });
 
   test("delegate_task shares parent budget caps (tool_calls cap)", async () => {
-    // R125: an owner chat turn may use 3x caps.tool_calls=2. Parent calls delegate_task (1), child runs 5 reads (6),
+    // An owner chat turn may use 3x caps.tool_calls=2. Parent calls delegate_task (1), child runs 5 reads (6),
     // then child's 6th read (7th call of the turn) is blocked.
     const h = await createHarness({ caps: { turns: 10, tool_calls: 2, input_tokens: 1_000_000, wall_s: 60 } });
     cleanups.push(() => h.cleanup());

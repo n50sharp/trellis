@@ -1,4 +1,4 @@
-// Tests for notes.ts (card T032 item 3; story E02-S01): budget refusal, frozen snapshot, ledger first, scan.
+// Tests for notes.ts (story E02-S01): budget refusal, frozen snapshot, ledger first, scan.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -163,7 +163,7 @@ test("writes are scanned: injection refused with E_POLICY_FORBID and the reason;
   }
 });
 
-// v1.1.0 C8 (docs/78-v110-design.md 1 M4 "Profile hooks"): one owner profile per machine. userWrite sends `file: "user"` ops to
+// One owner profile per machine. userWrite sends `file: "user"` ops to
 // aux-node (bus owner.profile) and nothing is written locally; null from userWrite = the machine profile is not merged yet, so the
 // agent keeps its own copy. `dir` points Notes at a folder that is not <home>/notes (aux-node's <state>/owner).
 test("C8: userWrite takes file user ops; nothing written locally; memory ops stay local", async () => {

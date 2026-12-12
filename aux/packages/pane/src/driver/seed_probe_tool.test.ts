@@ -1,4 +1,4 @@
-// R116: cdpToolFetch sends only the tool handshake and tools/call, to its own origin, with no sign-in. A FAKE page; no real app.
+// cdpToolFetch sends only the tool handshake and tools/call, to its own origin, with no sign-in. A FAKE page; no real app.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cdpToolFetch, seedFetchExpression } from "./seed_probe.ts";

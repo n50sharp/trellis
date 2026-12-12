@@ -1,4 +1,4 @@
-// R99a (v0.11.4): the node asks the extension to open a normal tab in the owner's real browser and attach it.
+// The node asks the extension to open a normal tab in the owner's real browser and attach it.
 // Fakes only: a fake chrome (tabs.create, tabs.get, debugger) and a fake WebSocket; no live browser.
 import assert from "node:assert/strict";
 import { test } from "node:test";

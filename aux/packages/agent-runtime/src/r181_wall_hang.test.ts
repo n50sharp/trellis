@@ -1,5 +1,5 @@
-// R181 (Kheira v1.0.20): the wall time cap always ends a turn, and one reply's identical look-only calls run once.
-// On v1.0.18 a turn of effibit01's minion chat hung 12.5 min on stalled calls and its 600 s cap never ended it; every message
+// The wall time cap always ends a turn, and one reply's identical look-only calls run once.
+// A turn of a minion chat once hung 12.5 min on stalled calls and its 600 s cap never ended it; every message
 // the owner sent meanwhile was refused ("turn already running"). Now wall_s + a short grace finishes the turn (cap notice +
 // turn_end) even when a call has not returned, and the session's next turn runs. Real runtime, fake core/upstream.
 import assert from "node:assert/strict";

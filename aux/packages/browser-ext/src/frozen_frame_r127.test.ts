@@ -1,4 +1,4 @@
-// R127 (Kheira v1.0.9 effibit01, 6 Dec 2026): the overlord's picture of an attached tab froze: every ask returned the same JPEG while
+// The overlord's picture of an attached tab froze: every ask returned the same JPEG while
 // the tab kept changing. The add-on's picture work had no way back: a screencast that went quiet was restarted only when the add-on
 // reconnected, and a re-encode that stalled held every later picture back. Now a picture asked of a quiet tab restarts its screencast
 // (at most once per staleFrameMs) and waits for the fresh frame, and a re-encode is given up after recompressTimeoutMs.

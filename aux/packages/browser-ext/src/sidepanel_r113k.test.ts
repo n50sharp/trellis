@@ -1,4 +1,4 @@
-// R113k (Kheira v1.0.7): the side panel shows the same 15 minute countdown and end as Agent Chat, and slows its poll for an old approval.
+// The side panel shows the same 15 minute countdown and end as Agent Chat, and slows its poll for an old approval.
 import assert from "node:assert/strict";
 import test from "node:test";
 

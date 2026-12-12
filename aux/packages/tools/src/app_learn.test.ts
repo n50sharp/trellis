@@ -1,4 +1,4 @@
-// app_learn tool over a fake learn host (R75-2): start asks, stop ends, refused outside Apprentice, hidden without a host.
+// app_learn tool over a fake learn host: start asks, stop ends, refused outside Apprentice, hidden without a host.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { appLearnTools, type AppLearnHost, type AppLearnSessionView } from "./app_learn.ts";
@@ -127,7 +127,7 @@ test("app_learn is exported from the package index so a node can register it", a
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
-// R108 (Kheira v1.0.1) explore-an-app: the agent starts a full Watch/Learn (steps + data calls, one approval) on its own pane,
+// Explore-an-app: the agent starts a full Watch/Learn (steps + data calls, one approval) on its own pane,
 // saves a skill per path by name, and stops; the node (not the tool) guards what an exploring agent may do.
 
 function watchHost() {

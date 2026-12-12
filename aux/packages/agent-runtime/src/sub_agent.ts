@@ -1,11 +1,11 @@
-// v1.1.0 C18 (docs/78-v110-design.md 6.2 "Reuse"): the child Agent build of delegate.ts runOneChild, factored out so the
+// The child Agent build of delegate.ts runOneChild, factored out so the
 // task helpers (delegate_task) and the background agent share it: core-fetch streamFn (every model call through the core
 // egress, maxRetries 0: the caller decides about retries), a tool subset with the abort chain on every tool call, usage
 // counted per call and per lane (each call one `usage` ledger write, awaited before run() returns) and one abort for the
 // whole chain (parent turn, caller signal, own controller).
-// R189 (Cheng 9 Dec: "No need to set token limit for the helpers"): nothing here counts tokens against a limit. Callers
+// Nothing here counts tokens against a limit. Callers
 // keep their wall-time, turn, tool-call caps and the abort; they decide in finishTurn / beforeToolCall.
-// Source: Kheira agent-runtime/src/delegate.ts runOneChild (R24 batch C), itself the Hermes delegate_tool pattern.
+// Source: Kheira agent-runtime/src/delegate.ts runOneChild, itself the Hermes delegate_tool pattern.
 import { Agent, type AgentEvent, type AgentOptions, type AgentTool } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, TextContent } from "@earendil-works/pi-ai";
 import { stream as anthropicStream } from "@earendil-works/pi-ai/api/anthropic-messages";

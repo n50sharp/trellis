@@ -1,6 +1,6 @@
-// M6 reply-time and CPU benchmark (docs/78-v110-design.md section 6.6).
+// Reply-time and CPU benchmark (docs/78-v110-design.md section 6.6).
 // Runs 30 scripted turns through the real AgentRuntime with a stub model (fixed answer, 0 ms),
-// real recall over the C2 fixture node.db, and a fake bus.
+// real recall over the baseline fixture node.db, and a fake bus.
 
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -199,14 +199,14 @@ test("reply_bench: 30 scripted turns print MEMEVAL reply_pre/total/cpu and stay 
   }
 
   const first = await measure(1);
-  // The C11 report reads this line; it is always the first round's honest measurement.
+  // The report reads this line; it is always the first round's honest measurement.
   console.log(
     `MEMEVAL reply_pre_p50=${first.reply_pre_p50.toFixed(1)} reply_pre_p95=${first.reply_pre_p95.toFixed(1)} reply_total_p95=${first.reply_total_p95.toFixed(1)} turn_cpu_ms=${first.turn_cpu_ms.toFixed(2)}`,
   );
 
-  // floors.json holds the strict ceilings (baseline + max(5%, 20 ms)); they are judged by the C11 report,
+  // floors.json holds the strict ceilings (baseline + max(5%, 20 ms)); they are judged by the report,
   // not here. On a shared test machine a p95 over 30 turns is the second-slowest turn, so one scheduler
-  // stall moves it past the strict ceiling (Ryzen, 9 Dec: reply_pre_p95 41 and 46 > 31 with an 11 ms
+  // stall moves it past the strict ceiling (seen: reply_pre_p95 41 and 46 > 31 with an 11 ms
   // baseline). The unit test only catches a clear regression: UNIT_SLACK x the strict ceiling, and a
   // breach must show in a second round too (load spikes rarely hit both; a real regression does).
   const floors = await loadFloors();

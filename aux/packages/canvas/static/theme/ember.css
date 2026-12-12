@@ -1,9 +1,9 @@
-/* Trellis ember theme + pyramid backdrop (R67 v0.10.14; R102 v1.0.3).
+/* Trellis ember theme + pyramid backdrop.
    Source of truth: docs/spec/05-design.md section 11 (tokens 11.1, backdrop rules 11.2) and R67/R102.
    Every Trellis page and side panel links this file first: <link rel="stylesheet" href="theme/ember.css">
    Chosen backdrop: pyramid picture, assets/startup.jpg under a light overlay (alpha <= 0.45). */
 :root {
-  /* ---- R67 ember deep scale ---- */
+  /* ---- ember deep scale ---- */
   --bg-ink: #1c120d;
   --surface-1: rgba(46, 29, 20, 0.60);
   --surface-2: rgba(58, 37, 26, 0.88);
@@ -50,7 +50,7 @@
   --t-fast: 160ms;
   --t-med: 220ms;
 
-  /* ---- R198-B2 / R199 floating shell tokens ---- */
+  /* ---- floating shell tokens ---- */
   --float-bg-idle: 0.78;
   --float-bg-active: 0.94;
   --float-w: 360px;
@@ -118,7 +118,7 @@ body > * {
   z-index: 1;
 }
 
-/* ---- R67 section 3: type scale (serif titles, sans UI) ---- */
+/* ---- Type scale (serif titles, sans UI) ---- */
 h1,
 h2,
 h3,
@@ -158,7 +158,7 @@ h2 {
   letter-spacing: 0.02em;
 }
 
-/* ---- R67 section 2: frosted ember glass recipe ---- */
+/* ---- Frosted ember glass recipe ---- */
 .card,
 .panel,
 .glass,
@@ -195,7 +195,7 @@ h2 {
   }
 }
 
-/* ---- R67 section 4: shared buttons (md 40px, sm 32px) ---- */
+/* ---- Shared buttons (md 40px, sm 32px) ---- */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -328,7 +328,7 @@ h2 {
   }
 }
 
-/* D35: dark themed scrollbars across all scrollable surfaces */
+/* Dark themed scrollbars across all scrollable surfaces */
 * {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 226, 196, 0.24) rgba(12, 6, 3, 0.35);
@@ -357,7 +357,7 @@ h2 {
   background-clip: padding-box;
 }
 
-/* D35: outer #assist-panel provides the frosted card; #assist-slot inside it stays unblurred */
+/* Outer #assist-panel provides the frosted card; #assist-slot inside it stays unblurred */
 #assist-panel > .assist-slot {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

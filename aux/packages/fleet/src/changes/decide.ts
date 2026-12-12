@@ -1,4 +1,4 @@
-// Owner decision on a stored change (spec 011 design decision 3 and scenarios 3 and 5, T146).
+// Owner decision on a stored change (spec 011 design decision 3 and scenarios 3 and 5).
 // approve: state approved, change_decided on the ledger, one fleet_memory skill item (every minion adopts by pull).
 // reject: state rejected with the note, nothing recorded in memory. The approval record IS the change_decided event.
 import type { FleetMemoryStore, FleetMemoryItem } from "../fleetmem/store.ts";
@@ -21,7 +21,7 @@ export interface DecideInput {
 export interface DecideResult {
   proposal_id: string;
   state: "approved" | "rejected";
-  /** Fleet memory version of the recorded skill item (approve only), for the rollout (T149). */
+  /** Fleet memory version of the recorded skill item (approve only), for the rollout. */
   version?: number;
   item?: FleetMemoryItem;
 }
@@ -80,7 +80,7 @@ export interface ChangesService {
   list: ChangeStore["list"];
 }
 
-/** The changes service the overlord wiring uses (and later cards: gap handler T148, rollout T149). */
+/** The changes service the overlord wiring uses (and the gap handler and rollout). */
 export function createChanges(deps: Omit<IntakeDeps, "store"> & { memory: FleetMemoryStore; store?: ChangeStore }): ChangesService {
   const store = deps.store ?? new ChangeStore(deps.memory.db);
   const d = { ...deps, store };

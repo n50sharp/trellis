@@ -1,4 +1,4 @@
-// v1.1.0 C18 (docs/78-v110-design.md 6.1 "Day/week handover", 6.2 "Reuse"): the day / week handover capsule, moved
+// The day / week handover capsule, moved
 // out of loop.ts handleHandover so the background agent makes it for each agent (03:00 job -> one `handover` job per
 // agent). The agent's own `context.handover` bus method (loop.ts) calls the same function, so both make the same capsule.
 // Source: Kheira agent-runtime/src/loop.ts handleHandover body and capsuleFromEvent (unchanged logic), @trellis/context

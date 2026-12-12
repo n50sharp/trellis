@@ -5,7 +5,7 @@ import type { Model } from "@earendil-works/pi-ai";
 import type { McpServerConfig } from "@trellis/tools";
 
 /**
- * D73 (Kheira v1.0.2): the line Kheira puts at the start of every turn it runs for an exploring session ("explore this app for 10
+ * The line Kheira puts at the start of every turn it runs for an exploring session ("explore this app for 10
  * minutes" in Agent Chat). The runtime is its own process, so this line is how a turn learns it runs inside a safe exploring session
  * that Kheira already started: the profile's tool_calls cap is lifted (the session's time limit rules instead), the agent's own
  * skill_manage is refused (findings are saved with app_learn save, into Learned skills), and every tool call after the session's
@@ -37,7 +37,7 @@ export interface AgentCaps {
 
 export interface AgentProfile {
   persona?: string;
-  /** R31: the default rules, name filled in, read by the aux node (the agent user cannot read <state>). "" = no rules. */
+  /** The default rules, name filled in, read by the aux node (the agent user cannot read <state>). "" = no rules. */
   rules?: string;
   role?: string;
   model: string;
@@ -55,9 +55,9 @@ export interface AgentProfile {
     tool_result_blob_tokens?: number;
   };
   lanes?: Partial<Record<"compaction" | "curation" | "search", { model?: string; fallback?: string[] }>>;
-  /** B2 (v0.10.2): agents learn by themselves. review = one background review after a non-trivial turn; curator = daily skills tidy-up. */
+  /** Agents learn by themselves. review = one background review after a non-trivial turn; curator = daily skills tidy-up. */
   learning?: { review?: boolean; min_tool_calls?: number; curator?: boolean };
-  /** R24 C1: the servers of <config>/mcp.toml, secrets resolved by the node. The agent connects and offers their tools as mcp__<server>__<tool>. */
+  /** The servers of <config>/mcp.toml, secrets resolved by the node. The agent connects and offers their tools as mcp__<server>__<tool>. */
   mcp_servers?: McpServerConfig[];
 }
 
@@ -99,11 +99,11 @@ export interface TurnRunParams {
   text: string;
   model?: string;
   skills?: string[];
-  /** T046: "cron" runs the turn unattended (no clarify, escalations parked, final text in the result). */
+  /** "cron" runs the turn unattended (no clarify, escalations parked, final text in the result). */
   trigger?: string;
   /** The mission task this turn works on (mission_finding reports for it). Set by the node, never the model. */
   mission?: { mission_id: string; task_id: string; pane_id?: string };
-  /** R87: wall-time limit for this turn in seconds; replaces the agent's own caps.wall_s. Plain chat turns send none. */
+  /** Wall-time limit for this turn in seconds; replaces the agent's own caps.wall_s. Plain chat turns send none. */
   wall_s?: number;
 }
 
@@ -114,7 +114,7 @@ export interface TurnSteerParams {
   by?: string;
 }
 
-/** R123 `turn.btw`: a short side question answered with the chat so far as context; it never joins the session's history. */
+/** `turn.btw`: a short side question answered with the chat so far as context; it never joins the session's history. */
 export interface TurnBtwParams {
   session_id: string;
   text: string;

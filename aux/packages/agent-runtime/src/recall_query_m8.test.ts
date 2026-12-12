@@ -1,4 +1,4 @@
-// v1.1.1 D1 (research/v1.1-memory-skills/05-v1.1.1-design.md D1, M8): the turn's recall rules (no model) turn "what was true on
+// The turn's recall rules (no model) turn "what was true on
 // <date>" into as_of on memory.recall: "on <date>", "back on <date>", "as of <date>", "what was ... in <month>", "back in
 // <month>". Episode questions (what happened / what did we decide / what was audited) keep date_hint only. End to end: the
 // plan's params through the builtin provider find the value that was true then.

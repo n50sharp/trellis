@@ -1,7 +1,7 @@
-// v1.1.0 C18 (docs/78-v110-design.md 6.2, 6.3, 6.7): process entry of the background agent ("Background work · <machine>"),
+// Process entry of the background agent ("Background work · <machine>"),
 // the same agent-runtime package started in background mode by aux-node (background.ts BACKGROUND_ENTRYPOINT, core
 // proc.launch with caps.cpu_pct). No chat input, no recall injection, no persona: it lowers its own CPU priority, says
-// bus.hello like any agent (so it is listed, R180: no hidden session), then loops bg.next -> job -> bg.done until aux-node
+// bus.hello like any agent (so it is listed: no hidden session), then loops bg.next -> job -> bg.done until aux-node
 // stops it (15 min with nothing to do) or the bus closes. Any other bus request is refused with a plain line.
 // Reads only TRELLIS_AGENT, TRELLIS_CORE_SOCKET, TRELLIS_WORKSPACE and TRELLIS_LAUNCH_ID, like main.ts.
 import os from "node:os";

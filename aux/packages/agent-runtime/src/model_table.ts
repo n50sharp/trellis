@@ -1,4 +1,4 @@
-// Card t_f786764d (v0.10.2 A1b; docs/harness-vs-hermes.md gap 2 + Addendum): the built-in table of known model
+// The built-in table of known model
 // windows and max outputs, and the 70% rules built on it. Seeded from Hermes agent/model_metadata.py
 // DEFAULT_CONTEXT_LENGTHS (longest key wins, substring match on the lowercased id). Pure data and functions with no
 // imports, so aux-node and mission import it by relative path.
@@ -13,7 +13,7 @@ export const DEFAULT_WINDOW = 128_000;
 export const DEFAULT_MAX_OUTPUT = 8_192;
 /** Model calls per turn assumed for the per-turn cap when the profile sets no `caps.turns`. */
 export const DEFAULT_MAX_CALLS_PER_TURN = 25;
-/** The per-turn input cap the setup wrote before v0.10.2: an old preset, replaced by the scaled value. */
+/** The per-turn input cap the setup wrote before the scaled caps: an old preset, replaced by the scaled value. */
 export const LEGACY_TURN_INPUT_CAP = 2_000_000;
 /** Windows the old Welcome presets wrote by hand; a models.toml value equal to one of these is an old preset. */
 export const LEGACY_PRESET_WINDOWS: readonly number[] = [128_000, 200_000];
@@ -110,7 +110,7 @@ export function resolveMaxOutput(i: { id: string; explicit?: number; live?: numb
 }
 
 /**
- * D7 (v0.10.4): a models.toml context_window smaller than the known value (live /v1/models or built-in table) is
+ * A models.toml context_window smaller than the known value (live /v1/models or built-in table) is
  * treated as an old setup value and raised, unless the entry has `pinned = true` (owner's explicit choice).
  * Never lowers an owner's larger value.
  */
@@ -168,7 +168,7 @@ function compareSigs(a: ModelSig, b: ModelSig): 0 | 1 | 2 {
 }
 
 /**
- * D7 (v0.10.4): match a stale model id against a provider's live list loosely (case, spacing, version punctuation,
+ * Match a stale model id against a provider's live list loosely (case, spacing, version punctuation,
  * e.g. "Deepseek v4.1 flash" -> "deepseek/deepseek-v4-flash-0731"). Returns undefined when already listed, when nothing
  * matches, or when the match would be ambiguous. Never crosses model families or major versions.
  */

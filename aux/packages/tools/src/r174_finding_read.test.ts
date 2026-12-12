@@ -1,4 +1,4 @@
-// R174 (Changi run 3, 8 Dec): two findings with page_text evidence timed out at 15 s each ("E_TIMEOUT mission_finding timed out after 15s")
+// Two findings with page_text evidence timed out at 15 s each ("E_TIMEOUT mission_finding timed out after 15s")
 // because the evidence waited on a page read of a busy map; and the agent's pane_act {kind: "x"} (it meant a page read) failed validation.
 import assert from "node:assert/strict";
 import { test } from "node:test";

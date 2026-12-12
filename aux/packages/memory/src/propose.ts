@@ -2,7 +2,7 @@
 // Order: node item (scope fleet), memory_proposed appended to the ledger, then memory.propose sent. Never a
 // direct fleet write: the overlord decides.
 //
-// v1.1.2 M12 fleet sharing (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5; CHANGELOG R185 plan M12):
+// Fleet sharing (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5):
 // - shareCheck: the privacy check before any fleet write. Only a lesson or a kept workflow skill; aux-sdk redact finds
 //   nothing; no path or account; no term of a node-scope owner fact (owner, people, paths, accounts: privateTerms). Anything
 //   else stays node scope.
@@ -42,11 +42,11 @@ export interface ProposeInput {
   session_id?: string;
   sensitivity?: "public" | "internal" | "secret";
   source_event_ids: string[];
-  /** M12: an existing lesson shared as it is (no copy is made). */
+  /** An existing lesson shared as it is (no copy is made). */
   item_id?: string;
-  /** M12: the machine the lesson comes from. */
+  /** The machine the lesson comes from. */
   from_node?: string;
-  /** M12: the lesson's version on that machine (a newer one is proposed again). */
+  /** The lesson's version on that machine (a newer one is proposed again). */
   revision?: number;
 }
 
@@ -86,7 +86,7 @@ export async function proposeFleetMemory(deps: ProposeDeps, input: ProposeInput)
   return { proposal_id, item_id: itemId };
 }
 
-// --- v1.1.2 M12: who sends proposals to the overlord on this node ---
+// --- Who sends proposals to the overlord on this node ---
 
 let proposer: FleetSend | null = null;
 /** The minion wiring hands in fleet.send (null when it goes). */
@@ -96,7 +96,7 @@ export function setFleetProposer(fn: FleetSend | null): void {
 /** fleet.send for memory.propose on this node, or null when the node has no fleet link. */
 export const fleetProposer = (): FleetSend | null => proposer;
 
-// --- v1.1.2 M12: the privacy check ---
+// --- The privacy check ---
 
 /** The daily background job that shares lessons and kept workflow skills (agent-runtime background/jobs/share.ts). */
 export const SHARE_JOB = "share";
@@ -166,7 +166,7 @@ function mentions(lower: string, term: string): boolean {
 }
 
 /**
- * M12: may this item go to the fleet? Only a lesson or a kept workflow skill, not secret; the aux-sdk redact finds nothing;
+ * May this item go to the fleet? Only a lesson or a kept workflow skill, not secret; the aux-sdk redact finds nothing;
  * no path or account; no term of a node-scope owner fact. The reason is plain words and never quotes the private term.
  */
 export function shareCheck(item: ShareItem, o: { privateTerms?: readonly string[]; redact?: (text: string) => string } = {}): ShareVerdict {
@@ -184,7 +184,7 @@ export function shareCheck(item: ShareItem, o: { privateTerms?: readonly string[
   return { ok: true };
 }
 
-// --- v1.1.2 M12: a minion adopts a fleet lesson; the owner keeps one here ---
+// --- A minion adopts a fleet lesson; the owner keeps one here ---
 
 const factKind = (itemId: string): string => `fleet:${itemId.toLowerCase().replace(/[^a-z0-9_.:-]/g, "-")}`.slice(0, 64);
 
@@ -233,7 +233,7 @@ export function keepHereEvent(itemId: string, agentId?: string | null): LedgerAp
   } as LedgerAppendEventInput;
 }
 
-// --- v1.1.2 M12: the share mark of a kept workflow skill ---
+// --- The share mark of a kept workflow skill ---
 
 const MARK_LINE_RE = /^[ \t]+fleet_share:[^\r\n]*\r?\n/m;
 

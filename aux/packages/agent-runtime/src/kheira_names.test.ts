@@ -1,4 +1,4 @@
-// R104b (Kheira v0.1.0): an agent without a Welcome name calls itself Kheira; its fallback prompt says Kheira.
+// An agent without a Welcome name calls itself Kheira; its fallback prompt says Kheira.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { mkdtempSync, rmSync } from "node:fs";

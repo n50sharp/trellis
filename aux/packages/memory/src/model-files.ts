@@ -1,5 +1,5 @@
-// Model file resolution and SHA-256 verification for local embedding models. The one-time download was removed in v1.2.0 H2:
-// scripts/fetch-model.sh reads modelManifest below and does the download at release build.
+// Model file resolution and SHA-256 verification for local embedding models. The download is done at release build
+// by scripts/fetch-model.sh, which reads modelManifest below.
 // Specification references:
 // - docs/spikes/M1-embedding.md §4, §6 (all-MiniLM-L6-v2 Apache-2.0, 384d, int8 ONNX)
 // - docs/spec/01-prd.md E03-S02 (offline local model, checksum verified, licence recorded)
@@ -122,7 +122,7 @@ export function findExistingModelDir(opts: ResolveModelDirOptions = {}, spec: Mo
   if (opts.modelDir?.trim()) candidates.push(opts.modelDir.trim());
   if (process.env.TRELLIS_EMBED_MODEL_DIR?.trim()) candidates.push(process.env.TRELLIS_EMBED_MODEL_DIR.trim());
   candidates.push(path.join(resolvePlatformStateDir(opts.stateDir), "models", ...spec.repo.split("/")));
-  // B2: the release bundle ships the model at <bundle>/models/<repo>; this module sits at <bundle>/packages/memory/src
+  // The release bundle ships the model at <bundle>/models/<repo>; this module sits at <bundle>/packages/memory/src
   // or <bundle>/node_modules/@trellis/memory/src, so look in every ancestor directory's models/ folder.
   let anc = path.dirname(fileURLToPath(import.meta.url));
   for (let i = 0; i < 7; i++) {
@@ -233,7 +233,7 @@ export function verifyModelFiles(modelDir: string, spec: ModelSpec = MINILM_SPEC
 }
 
 /**
- * D10 (v0.10.4): one line per pinned file, `relPath<TAB>size<TAB>sha256<TAB>url`, read by scripts/fetch-model.sh so the
+ * One line per pinned file, `relPath<TAB>size<TAB>sha256<TAB>url`, read by scripts/fetch-model.sh so the
  * release build fetches and verifies the exact files this module pins (one place for URLs and checksums).
  */
 export function modelManifest(spec: ModelSpec = MINILM_SPEC, baseUrl = "https://huggingface.co"): string[] {

@@ -1,9 +1,9 @@
-// R113g (Kheira v1.0.7): the one safe save for every state file. Write a temp file in the same folder, flush it to
+// The one safe save for every state file. Write a temp file in the same folder, flush it to
 // disk, then rename it over the target, so a reader sees the old file or the new file and never half of one, and a
 // crash or a second save at the same moment cannot tear it. Every temp name is random, so two saves in the same
 // millisecond (or the same process) never share one.
 //
-// R162 (Kheira v1.0.13): on Windows a rename over a file that another handle has open (a reader in this process,
+// On Windows a rename over a file that another handle has open (a reader in this process,
 // the antivirus, the search indexer) fails for a moment with EPERM / EACCES / EBUSY. The owner saw
 // "EPERM: operation not permitted, rename '...assist.json.<pid>.<ms>.<rand>.tmp' -> '...assist.json'" in chat. So the
 // rename is retried with a short growing pause (like graceful-fs: up to 10 tries over about a second); if it still

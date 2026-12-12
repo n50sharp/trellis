@@ -1,4 +1,4 @@
-// T176 minion updater: drain, apply, report, core restart resume.
+// Minion updater: drain, apply, report, core restart resume.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -1,4 +1,4 @@
-// @trellis/pane/desktop (R75-8, wired in R75-8b): the Windows desktop source of the app-driver ladder.
+// @trellis/pane/desktop: the Windows desktop source of the app-driver ladder.
 export { DESKTOP_APP_PREFIX, DesktopDriver, DesktopOpRunner, isDesktopApp, type DesktopDeps, type DesktopOpInfo, type DesktopOpResult, type DesktopOpRunnerDeps, type DesktopSnapshotResult, type DesktopStep } from "./driver.ts";
 export { UiaHelperHub, UiaHelperClient, startHelper, type HelperExec, type StartedHelper } from "./helper.ts";
 export { createNodeDesktop, desktopSupported, helperLayer, helperMode, type DesktopPaneRow, type HelperLayerOptions, type NodeDesktop, type NodeDesktopOptions } from "./node.ts";

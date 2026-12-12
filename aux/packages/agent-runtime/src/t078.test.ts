@@ -1,4 +1,4 @@
-// Card T078 (specs/007-m2-join-and-trust/spec.md design decision 14; scenarios 12 and 13; E10-S01, E10-S05,
+// Tests (specs/007-m2-join-and-trust/spec.md design decision 14; scenarios 12 and 13; E10-S01, E10-S05,
 // E10-S06): policy.decide on every tool call through the real runtime, the 3-denial circuit breaker, and the
 // untrusted fence on shell, process and fleet text. Fake core and scripted upstream at the process edge.
 import { afterEach, describe, test } from "node:test";

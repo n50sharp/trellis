@@ -4,12 +4,12 @@
 // - docs/spec/05-design.md section 2.2 (core.v1 methods: hello, healthPing, ledgerAppend, ledgerRead, ledgerHead, ledgerVerify, policyDecide, policyStatus)
 // - docs/spec/05-design.md section 5.1 & 5.2 (Shared error enum from schema/v1/errors.json, retry with same request_id)
 // - docs/spec/05-design.md section 6.1 (Aux TypeScript interfaces and CoreClient)
-// - docs/spec/03-architecture.md section 4.3 & 5.1 K7 (Core API boundary)
+// - docs/spec/03-architecture.md section 4.3 & 5.1 (Core API boundary)
 // - docs/spec/01-prd.md stories E15-S05, E07-S01, E07-S02, E08-S01, E08-S04, E10-S01, E10-S03, E22-S03
 
 export const SDK_VERSION = "0.0.0";
 
-// R162: the one atomic state-file write (temp + rename, retried on Windows EPERM/EACCES/EBUSY, in-place fallback).
+// The one atomic state-file write (temp + rename, retried on Windows EPERM/EACCES/EBUSY, in-place fallback).
 export {
   atomicWriteFile,
   atomicWriteFileSync,
@@ -73,7 +73,7 @@ export type {
   JsonRpcRequestHandler,
 } from "./jsonrpc.ts";
 
-// v1.1.0 R1: exported so memory, skills and tools import them by package name. A relative import into another package
+// Exported so memory, skills and tools import them by package name. A relative import into another package
 // ("../../aux-sdk/src/...") works in the repo but breaks in the installed bundle (~/trellis-demo/check-linked-imports.sh).
 export {
   failureFingerprint,
@@ -90,7 +90,7 @@ export type { FailureKey } from "./fingerprint.ts";
 export { REDACTED, redactForFleet, redactSecrets, redactSensitiveText } from "./redact.ts";
 export type { Redacted } from "./redact.ts";
 
-// v1.1.0 R1: moved here from @trellis/skills (skills re-exports them unchanged) so @trellis/tools can use them without a
+// These live here (@trellis/skills re-exports them unchanged) so @trellis/tools can use them without a
 // tools -> skills -> tools cycle.
 export { parseYaml, splitFrontmatter, YamlError } from "./yaml.ts";
 export type { SplitFile, YamlValue } from "./yaml.ts";

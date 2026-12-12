@@ -1,4 +1,4 @@
-// D42 (v0.11.1): the agent's pane.act call waits at least as long as the machine holds an action for the owner's OK
+// The agent's pane.act call waits at least as long as the machine holds an action for the owner's OK
 // (APPROVAL_HOLD_MS, 15 min), plus a margin, so the call does not give up while the owner is still deciding.
 import assert from "node:assert/strict";
 import { test } from "node:test";

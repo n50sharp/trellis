@@ -1,5 +1,5 @@
 // @trellis/pane: App Canvas pane contracts (specs/008-app-control-slice O8f; docs/spec/05-design.md section 10.9,
-// with the wire shapes of 10.5 and 10.6). Types and constants only; the CDP driver is card T090, the A10
+// with the wire shapes of 10.5 and 10.6). Types and constants only; the CDP driver is in driver/, the A10
 // controller and live loop are wave 2.
 
 /** Watch profile of a frame or a viewer demand (design 10.4). */

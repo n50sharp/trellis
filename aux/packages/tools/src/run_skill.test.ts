@@ -1,4 +1,4 @@
-// run_skill (D41): one tool call runs a learned skill by name; offered only where a learned skill exists.
+// run_skill: one tool call runs a learned skill by name; offered only where a learned skill exists.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
