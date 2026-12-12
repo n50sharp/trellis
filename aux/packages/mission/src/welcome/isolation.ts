@@ -4,8 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { atomicWriteFileSync } from "../../../tools/src/atomic_file.ts";
-import { CoreError } from "@trellis/aux-sdk";
+import { atomicWriteFileSync, CoreError } from "@trellis/aux-sdk";
 
 export type IsolationState = "on" | "off" | "unavailable";
 export type IsolationChoice = "auto" | "on" | "off";
@@ -53,10 +52,6 @@ function readConfigured(filePath: string): IsolationChoice {
   return "auto";
 }
 
-function atomicWrite(file: string, text: string): void {
-  atomicWriteFileSync(file, text, { mode: 0o600 });
-}
-
 export function createIsolationController(deps: IsolationControllerDeps): IsolationController {
   const filePath = deps.filePath ?? defaultIsolationFile();
 
@@ -84,7 +79,7 @@ export function createIsolationController(deps: IsolationControllerDeps): Isolat
         message: "the admin helper is not installed (install it once with admin to turn this on)",
       });
     }
-    atomicWrite(filePath, `${choice}\n`);
+    atomicWriteFileSync(filePath, `${choice}\n`, { mode: 0o600 });
     const reason =
       choice === "off"
         ? "isolation switched off by the owner"

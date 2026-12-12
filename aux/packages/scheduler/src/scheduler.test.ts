@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import type { LedgerAppendEventInput, LedgerAppendReceipt, LedgerEvent } from "@trellis/aux-sdk";
+import { generateUuidV7 } from "@trellis/aux-sdk";
 import { DEFAULT_GRACE_S, DEFAULT_OVERLAP_POLICY, Scheduler, type CronJob } from "./scheduler.ts";
-import { generateUuidV7 } from "./uuidv7.ts";
 
 class FakeClock {
   ms: number;
@@ -429,5 +430,49 @@ test("overlap policy skip (default) skips while running; manual trigger works", 
   assert.equal(rManualOk.trigger, "manual");
   assert.equal(rManualOk.output_ref, "sha256:manual");
   assert.equal(s.getJob("j-overlap")?.next_run_at, "2026-11-21T10:03:00.000Z");
+  await s.stop();
+});
+
+test("uses @trellis/aux-sdk generateUuidV7 for RFC 9562 UUIDv7 with Date.now() prefix and removes local uuidv7.ts", async () => {
+  assert.equal(
+    fs.existsSync(new URL("./uuidv7.ts", import.meta.url)),
+    false,
+    "local ./uuidv7.ts must be deleted in favor of @trellis/aux-sdk",
+  );
+
+  const uuidV7Re = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const parseV7Ms = (uuid: string): number => Number.parseInt(uuid.slice(0, 8) + uuid.slice(9, 13), 16);
+
+  const beforeSdkMs = Date.now();
+  const sdkUuid = generateUuidV7();
+  const afterSdkMs = Date.now();
+
+  assert.equal(sdkUuid.length, 36);
+  assert.match(sdkUuid, uuidV7Re);
+  const sdkTsMs = parseV7Ms(sdkUuid);
+  assert.ok(
+    sdkTsMs >= beforeSdkMs && sdkTsMs <= afterSdkMs,
+    `expected sdkUuid timestamp ${sdkTsMs} in [${beforeSdkMs}, ${afterSdkMs}]`,
+  );
+
+  const ledger = new RecordingLedger();
+  const s = new Scheduler({
+    ledger: ledger.append,
+    dispatch: async () => ({ ok: true }),
+  });
+  await s.upsertJob({ job_id: "j-uuidv7", agent_id: "a1", spec: "every 5m" });
+
+  const beforeRunMs = Date.now();
+  const run = await s.trigger("j-uuidv7");
+  const afterRunMs = Date.now();
+
+  assert.equal(run.run_id.length, 36);
+  assert.match(run.run_id, uuidV7Re);
+  const runTsMs = parseV7Ms(run.run_id);
+  assert.ok(
+    runTsMs >= beforeRunMs && runTsMs <= afterRunMs,
+    `expected run_id timestamp ${runTsMs} in [${beforeRunMs}, ${afterRunMs}]`,
+  );
+
   await s.stop();
 });

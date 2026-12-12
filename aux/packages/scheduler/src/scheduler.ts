@@ -4,9 +4,8 @@
 // - specs/005-m1-agent-works-unattended/plan.md Design Decision 5 (cron lives in aux, grace 10m default)
 // - schema/v1/events.json kinds cron_job and cron_run
 
-import type { LedgerAppendEventInput, LedgerAppendReceipt } from "@trellis/aux-sdk";
+import { generateUuidV7, type LedgerAppendEventInput, type LedgerAppendReceipt } from "@trellis/aux-sdk";
 import { next, parseSchedule, type ParsedSchedule } from "./schedule.ts";
-import { generateUuidV7 } from "./uuidv7.ts";
 
 export const DEFAULT_GRACE_S = 600;
 export const DEFAULT_OVERLAP_POLICY: OverlapPolicy = "skip";

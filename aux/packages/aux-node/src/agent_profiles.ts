@@ -112,10 +112,6 @@ function readText(file: string): string | null {
   }
 }
 
-function writeAtomic(file: string, text: string): void {
-  atomicWriteFileSync(file, text);
-}
-
 /**
  * D12: the assist profile keeps only the chat's tools. files and terminal are removed whenever found (the older setup
  * and upgradeOldToolsets gave it all defaults), and `toolsets_locked = true` keeps upgradeOldToolsets from adding them back.
@@ -422,7 +418,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
         if (hit) { mapped = { provider: p, model: hit }; break; }
       }
       if (!mapped) continue;
-      writeAtomic(full, rewriteModelLine(text, mapped.model.id));
+      atomicWriteFileSync(full, rewriteModelLine(text, mapped.model.id));
       if (!changed.includes(name)) changed.push(name);
       auditEntries.push({
         kind: "model_name_mapped",
@@ -432,7 +428,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
         const cloned = cloneModelSection(modelsText, curModel, mapped.model.id, mapped.model);
         if (cloned !== null) {
           modelsText = cloned;
-          writeAtomic(modelsFile, modelsText);
+          atomicWriteFileSync(modelsFile, modelsText);
           if (!changed.includes("models")) changed.push("models");
         }
       }
@@ -457,7 +453,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
       next = noLegacy;
     }
     if (next !== text) {
-      writeAtomic(path.join(dir, `${name}.toml`), next);
+      atomicWriteFileSync(path.join(dir, `${name}.toml`), next);
       if (!changed.includes(name)) changed.push(name);
     }
   };
@@ -467,7 +463,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
     const file = path.join(dir, `${name}.toml`);
     const text = readText(file);
     if (text === null) {
-      writeAtomic(file, lines.join("\n") + "\n");
+      atomicWriteFileSync(file, lines.join("\n") + "\n");
       if (!changed.includes(name)) changed.push(name);
     } else migrate(name, text);
   };
@@ -479,7 +475,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
   if (planText !== null && model) {
     const synced = /^\s*model\s*=.*$/m.test(planText) ? planText.replace(/^\s*model\s*=.*$/m, `model = ${JSON.stringify(model)}`) : planText.replace(/^(role\s*=.*)$/m, `$1\nmodel = ${JSON.stringify(model)}`);
     if (synced !== planText) {
-      writeAtomic(planFile, synced);
+      atomicWriteFileSync(planFile, synced);
       if (!changed.includes(PLANNER_PROFILE)) changed.push(PLANNER_PROFILE);
     }
   }
@@ -491,8 +487,8 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
   if (modelsText !== null) {
     const up = upgradeModelsText(modelsText, { liveFor });
     if (up.notes.length > 0) {
-      writeAtomic(`${modelsFile}.bak-${new Date().toISOString().replace(/[:.]/g, "-")}`, modelsText);
-      writeAtomic(modelsFile, up.text);
+      atomicWriteFileSync(`${modelsFile}.bak-${new Date().toISOString().replace(/[:.]/g, "-")}`, modelsText);
+      atomicWriteFileSync(modelsFile, up.text);
       modelsText = up.text;
       if (!changed.includes("models")) changed.push("models");
       for (const note of up.notes) auditEntries.push({ kind: "model_table_upgrade", note });
@@ -514,7 +510,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
       const win = tomlWin > 0 ? tomlWin : resolveWindow({ id: agentModel, live: liveWin });
       const upCaps = upgradeAgentCapsInputTokens(text, win);
       if (upCaps.note) {
-        writeAtomic(full, upCaps.text);
+        atomicWriteFileSync(full, upCaps.text);
         if (!changed.includes(name)) changed.push(name);
         auditEntries.push({ kind: "model_table_upgrade", note: `agents/${name}.toml: ${upCaps.note}` });
       }
@@ -548,7 +544,7 @@ export function ensureBackgroundProfile(configDir: string, opts: { machine?: str
   if (existing !== null) {
     const next = /^\s*label\s*=.*$/m.test(existing) ? existing.replace(/^\s*label\s*=.*$/m, label) : existing.replace(/^(role\s*=.*)$/m, `$1\n${label}`);
     if (next === existing) return false;
-    writeAtomic(file, next);
+    atomicWriteFileSync(file, next);
     return true;
   }
   const modelOf = (text: string | null): string => (text ? (/^\s*model\s*=\s*"([^"]*)"/m.exec(text)?.[1] ?? "") : "");
@@ -560,7 +556,7 @@ export function ensureBackgroundProfile(configDir: string, opts: { machine?: str
     }
   }
   fs.mkdirSync(dir, { recursive: true });
-  writeAtomic(
+  atomicWriteFileSync(
     file,
     [
       `persona = ${JSON.stringify(BACKGROUND_PERSONA)}`,

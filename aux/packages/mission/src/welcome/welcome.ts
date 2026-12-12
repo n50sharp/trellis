@@ -3,8 +3,7 @@
 // The key is NOT handled here (it goes to the core). Nothing secret is ever returned.
 import fs from "node:fs";
 import path from "node:path";
-import { CoreError } from "@trellis/aux-sdk";
-import { atomicWriteFileSync } from "../../../tools/src/atomic_file.ts";
+import { atomicWriteFileSync, CoreError } from "@trellis/aux-sdk";
 import { matchStaleModel } from "../../../agent-runtime/src/model_table.ts";
 import { ensureOverlordAgentProfiles } from "../../../aux-node/src/agent_profiles.ts";
 import { loadAgentProfile, parseTomlSubset, rewriteAgentModel } from "../../../aux-node/src/config.ts";
@@ -74,10 +73,6 @@ interface Saved {
 
 function bad(message: string): CoreError {
   return new CoreError({ code: "E_BAD_REQUEST", message });
-}
-
-function atomicWrite(file: string, text: string): void {
-  atomicWriteFileSync(file, text);
 }
 
 /** Replace (or append) the [model.<id>] section, keeping every other line. */
@@ -192,7 +187,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
         `cost_cache_read = ${cost.cache_read}\n` +
         `cost_cache_write = ${cost.cache_write}\n` +
         `capabilities = ["text", "tools"]\n`;
-      atomicWrite(modelsFile, upsertModelSection(raw, model, section));
+      atomicWriteFileSync(modelsFile, upsertModelSection(raw, model, section));
       for (const a of agents) {
         try {
           rewriteAgentModel(deps.configDir, a, model);
@@ -203,7 +198,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     }
     const prev = readSaved();
     const saved: Saved = { name, provider: preset.id, model, by: input.by ?? "", at: now().toISOString(), setup_complete: prev?.setup_complete === true, completed_at: prev?.completed_at ?? "", role };
-    if (stateFile) atomicWrite(stateFile, JSON.stringify(saved) + "\n");
+    if (stateFile) atomicWriteFileSync(stateFile, JSON.stringify(saved) + "\n");
     return view(saved);
   };
 
@@ -212,7 +207,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     if (!s) throw new CoreError({ code: "E_CONFLICT", message: "welcome is not saved yet" });
     if (s.setup_complete === true) return view(s);
     const next: Saved = { ...s, setup_complete: true, completed_at: now().toISOString(), role };
-    if (stateFile) atomicWrite(stateFile, JSON.stringify(next) + "\n");
+    if (stateFile) atomicWriteFileSync(stateFile, JSON.stringify(next) + "\n");
     return view(next);
   };
 
@@ -238,7 +233,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     if (saved && saved.provider === provider && saved.model && !models.some((m) => m.id === saved.model)) {
       const hit = matchStaleModel(saved.model, models);
       if (hit && stateFile) {
-        atomicWrite(stateFile, JSON.stringify({ ...saved, model: hit.id }) + "\n");
+        atomicWriteFileSync(stateFile, JSON.stringify({ ...saved, model: hit.id }) + "\n");
       }
     }
   };

@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { LedgerAppendEventInput, LedgerAppendReceipt, LedgerEvent } from "@trellis/aux-sdk";
 import { Scheduler } from "./scheduler.ts";
 import { registerProjection, type NodeDbLike } from "./projection.ts";
-import { generateUuidV7 } from "./uuidv7.ts";
+import { generateUuidV7 } from "@trellis/aux-sdk";
 
 class FakeLedger {
   readonly events: LedgerEvent[] = [];
