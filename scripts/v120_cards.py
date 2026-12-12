@@ -1052,6 +1052,133 @@ CARDS += [
 ]
 
 
+TESTDOC = D + "research/v1.2/04-testing.md"
+
+
+def TTC(**c):
+    """Testing cards (R209). Same body rules as the rest; the numbers they must beat are in 04-testing.md."""
+    c.setdefault("brief", (
+        "Kheira v1.2.0 lighter, systematic testing (Cheng 12 Dec R209: 'It spike the load in Ryzen which is already a powerful "
+        "machine. Also there should be amore systematic testing, not everything need to go through a full tests every time'). "
+        "Measured today on Ryzen: one full suite 446 s at 100 % of all 24 cores and 6.3 GB peak RAM; the fixed pack/scp/unpack/"
+        "install step is 56 s of it; go (151 s) + aux-node (81 s) + mission (70 s) are 80 % of the rest. Find code with Trail first. "
+        "Tests first. No product behaviour change. No deploy."))
+    return c
+
+
+CARDS += [
+ # ------------------------------------------------------------------ waves 12-15: R209 lighter, systematic testing
+ TTC(key="t7", who="t3-claude", pts=4, wave=12, after=[],
+  title="v1.2.0 T7 test runner into the repo + per-package seconds and peak CPU/RAM on one testrun line",
+  owns=["scripts/ryzen-test.sh", "scripts/ryzen_test_lib.py", "scripts/test_ryzen_test_lib.py",
+        "scripts/test_load_sampler.ps1", "docs/test-runner.md", LEARN],
+  accept="python3 -I scripts/test_ryzen_test_lib.py && bash scripts/ryzen-test.sh . skills && echo accept-ok",
+  steps=["Why: R209. The runner that decides how every card is accepted lives outside this repo "
+         "(/home/ngom/trellis-demo/ryzen-test.sh) and records nothing, so the per-package cost of a run had to be rebuilt by hand "
+         "this morning (" + TESTDOC + " sections 1-2): full suite 446 s, go 151 s, aux-node 81 s, mission 70 s, fixed overhead 56 s, "
+         "host CPU 100 % of 24 cores, 6.3 GB peak RAM. " + TR("trail ask 'ryzen test runner package loop'",
+         "trail ask 'codebase_size.py cli argparse'"),
+         "Copy the runner into this repo as scripts/ryzen-test.sh unchanged in behaviour (same package loop, same stallguard, same "
+         "log lines) and move the pure parts into scripts/ryzen_test_lib.py (no I/O in it): parse_args, the ordered plan "
+         "(prep, packages, teardown), parse_live (output lines -> per-package start, end, pass, fail), overhead_seconds, "
+         "format_testrun. The shell script keeps the ssh, tar, scp and loop code and calls the library for the plan and the summary.",
+         "Measure: a 1 s host sampler (scripts/test_load_sampler.ps1, the same one used for " + TESTDOC + ", launched once per run "
+         "and stopped after it) gives peak CPU % and minimum free MB; the runner writes ONE 'testrun' line to "
+         "/home/ngom/trellis-demo/ryzen-tests-live.log next to the run's other lines: sha, total_s, overhead_s, tests_s, "
+         "peak_cpu, min_free_mb, and per package name:seconds. No behaviour change to any test.",
+         "The harness copy /home/ngom/trellis-demo/ryzen-test.sh becomes a 3-line wrapper (exec this repo's script with the same "
+         "arguments) so the old command keeps working for every card; that file is outside this repo, so print the exact wrapper "
+         "in the handoff and run it once to prove it reaches the new script. " + TESTS1ST],
+  test="scripts/test_ryzen_test_lib.py: parse_live on the captured output of run c1d2e4cd88 (fixture kept under scripts/fixtures/) "
+       "returns the 12 package rows with go 151 s and aux-node 81 s (+-3 s), overhead_seconds is 56 s, and the testrun line it "
+       "formats parses back to the same numbers; a package with no summary line is an error, never 0 s",
+  out="what any test asserts; the tier map (t8), the warm tree (t10), concurrency caps (t9)."),
+ TTC(key="t10", who="t3-claude", pts=4, wave=13, after=["t7"],
+  title="v1.2.0 T10 test runner: warm tree, changed files only, no pnpm install when the lockfile is unchanged",
+  owns=["scripts/ryzen-test.sh", "scripts/ryzen_test_lib.py", "scripts/test_ryzen_test_lib.py", LEARN],
+  accept="python3 -I scripts/test_ryzen_test_lib.py && bash scripts/ryzen-test.sh . skills && "
+         "bash scripts/ryzen-test.sh . skills && echo accept-ok",
+  steps=["Why: R209. Every run pays 56 s and a ~54 MB transfer before the first test, even when it runs one 10-second package "
+         "(" + TESTDOC + " section 1, item E2): git archive of the whole tree, gzip, scp, untar, pnpm install. " +
+         TR("trail ask 'ryzen test runner prep scp tar'"),
+         "Keep one warm tree per branch on Ryzen: ~/kheira-ci/warm/<branch>/ with a .sent-commit file. When .sent-commit exists and "
+         "is an ancestor of the commit under test, send only `git diff --name-only <sent>..HEAD` plus the deleted paths "
+         "(git diff --diff-filter=D) as one tar over the same ssh channel, untar over the warm tree, and write the new commit. Send "
+         "the full archive only when there is no warm tree or the branch diverged (force-push, rebase).",
+         "Skip pnpm install when `git diff --name-only <sent>..HEAD -- aux/pnpm-lock.yaml aux/vendor` is empty (the store is already "
+         "resolved for that lockfile); otherwise run it as today. Never rm -rf the warm tree at the end. A run must be "
+         "byte-identical to a full unpack: after the changed-files path, `git -C <warm> status --porcelain` plus the tar list is "
+         "empty, and print that.",
+         "Measure: the testrun line's overhead_s (and the bytes sent, add sent_kb) on three consecutive runs: the first full, the "
+         "next two warm. Target <= 10 s overhead. " + TESTS1ST],
+  test="scripts/test_ryzen_test_lib.py: warm_plan(sent, head, changed_files, deleted_files) returns send=changed+deleted and "
+       "full=False when sent is an ancestor, full=True when sent is not an ancestor or missing; install_needed() is False for a diff "
+       "that touches no lockfile and vendor, True for anything else",
+  out="the tier map (t8); concurrency (t9); the package loop itself."),
+ TTC(key="t8", who="t3-agy", pts=3, wave=13, after=["t7"],
+  title="v1.2.0 T8 affected set: a card's accept and the merge check run owned + dependent packages only",
+  owns=["scripts/test_tiers.py", "scripts/test_tiers.json", "scripts/test_test_tiers.py", "docs/test-tiers.md", LEARN],
+  accept="python3 -I scripts/test_test_tiers.py && /home/ngom/.local/bin/kheira-accept --filter @trellis/tools test && echo accept-ok",
+  steps=["Why: R209. The merge check runs a fixed 10-package set whatever the merged cards touched (341 s measured, " + TESTDOC +
+         " section 1), and a card's accept is a hand-written list of packages, so cards drift. " + TR("trail ask 'kheira-accept filter'"),
+         "scripts/test_tiers.json is data reviewed like code: for every workspace package its source dirs and its direct dependencies, "
+         "plus the core lane (core/**) and the shared lane (aux/contracts/**, fixtures both sides read). Build it from "
+         "`pnpm -r ls --depth -1 --json` plus each package.json dependencies, by hand, and let the test below keep it honest.",
+         "scripts/test_tiers.py (standard library only): affected(paths) -> the packages whose dirs contain a path, plus their "
+         "reverse dependencies transitively; an unknown path returns EVERY package (fail safe, never a silent skip); --changed-from "
+         "<sha> uses git diff to build the path list; --check compares the map with the real package.json files and exits 2 on a "
+         "dependency that is not in the map. Print the kheira-accept arguments, one per line.",
+         "Wiring: kheira-accept gains --affected (a 3-line hunk that runs the helper from the worktree; that file is outside this "
+         "repo, so the handoff prints the hunk and the orchestrator applies it), and the merge check changes its fixed package list "
+         "to `$(python3 scripts/test_tiers.py --changed-from <merge-base>)`. A card body keeps naming the packages it owns; --affected "
+         "adds the dependents on top.",
+         "Measure: the same merge run twice on one commit, all packages vs affected (" + TESTDOC + " section 4): same pass/fail, the "
+         "testrun line shows the smaller set and the seconds saved; put both lines in the handoff. " + TESTS1ST],
+  test="scripts/test_test_tiers.py: an aux-node-only change maps to aux-node + its dependents and never to mission or go; an aux-sdk "
+       "change maps to every package that depends on it; an unknown path maps to all packages; a package.json dependency missing "
+       "from the map makes --check exit 2",
+  out="the runner's package loop (t7/t10/t9/t11); any product file."),
+ TTC(key="t9", who="t3-agy", pts=3, wave=14, after=["t10"],
+  title="v1.2.0 T9 load cap on Ryzen: 4-way test concurrency, go test -p 4, one run at a time, wait for idle",
+  owns=["scripts/ryzen-test.sh", "scripts/ryzen_test_lib.py", "scripts/test_ryzen_test_lib.py", LEARN],
+  accept="python3 -I scripts/test_ryzen_test_lib.py && bash scripts/ryzen-test.sh . skills && echo accept-ok",
+  steps=["Why: R209. One run takes all 24 cores (peak 100 %, mean 78 %) and 6.3 GB, so the box is unusable for anything else while "
+         "it runs, and the log shows two runs overlapping on 12 Dec 01:16-01:30 (" + TESTDOC + " section 2, item E3). " +
+         TR("trail ask 'ryzen test runner pnpm test node --test concurrency'"),
+         "Cap: node --test --test-concurrency=4 (Node 26 flag; per package via the PNPM script, use NODE_OPTIONS where the package "
+         "script cannot take it), go test -p 4, and `nice -n 10` on the whole remote command. One run at a time: flock on "
+         "~/kheira-ci/.testrun.lock held for the whole run; a second caller waits and says so on the live log instead of running.",
+         "Wait for idle: before starting, read the host load (the sampler's first sample or Get-CimInstance LoadPercentage) and sleep "
+         "in 30 s steps until it is under 25 % for two samples, at most 10 min, then run anyway and say so. Never block a card "
+         "forever.",
+         "Measure: the testrun line gains peak_cpu and min_free_mb (already there after t7); target peak_cpu <= 50 %, min_free within "
+         "3 GB of idle, and one extra run started during a run waits. A slower total (446 s -> ~600 s) is the point: the box stays "
+         "usable. " + TESTS1ST],
+  test="scripts/test_ryzen_test_lib.py: cap_args() puts --test-concurrency=4 and -p 4 into the commands; the lock is taken before "
+       "the first package and released after teardown (fake lock file); idle_wait() returns after the first two samples under the "
+       "threshold and gives up after the deadline instead of blocking",
+  out="the package list; the tier map (t8); the go step's content (t11)."),
+ TTC(key="t11", who="t3-claude", pts=3, wave=15, after=["t9"],
+  title="v1.2.0 T11 go step split: gofmt + vet linux always, windows vet and go test only when core changed",
+  owns=["scripts/ryzen-test.sh", "scripts/ryzen_test_lib.py", "scripts/test_ryzen_test_lib.py", LEARN],
+  accept=ACC(go=True, py="scripts/test_ryzen_test_lib.py"),
+  steps=["Why: R209. The go step is 151 s of the 446 s run (34 %) and runs gofmt on the whole tree, vet for linux AND windows, and "
+         "the whole core test suite, for every card, including a card that only touched an aux package (" + TESTDOC + " section 1, "
+         "item E4). " + TR("trail ask 'go vet GOOS windows tags go-tags.sh'", "trail ask 'codebase_size.py core gofmt'"),
+         "Split into two steps the runner can choose from: `go-fast` = gofmt on the changed files only (git diff --name-only ../core) "
+         "plus `go vet -tags \"$(bash scripts/go-tags.sh)\" ./...` on linux (~20 s), and `go` = today's full step. The runner picks "
+         "`go` when the changed paths touch core/** or scripts/go-tags.sh, `go-fast` for an aux-only or docs-only change, and always "
+         "`go` in the release gate (all packages requested).",
+         "Keep the `go` name meaning the full step so every existing card and the release gate behave exactly as today; the new name "
+         "is the fast one. The build tags stay from scripts/go-tags.sh (never hard-code ts_omit_peerapiserver).",
+         "Measure: the testrun line's per-package seconds for a card that touches only aux/ (go-fast ~20 s) vs one that touches core/ "
+         "(full ~151 s); paste both lines. " + TESTS1ST],
+  test="scripts/test_ryzen_test_lib.py: go_step(changed_paths) returns 'go' for core/**, 'go-fast' for aux-only and for docs-only, "
+       "and 'go' when the caller asked for all packages; go-fast's command list has no GOOS=windows and no go test",
+  out="core code; scripts/go-tags.sh itself; the package loop."),
+]
+
+
 def _autolink():
     """n-cards: an earlier-wave card that owns a file this card owns must be merged first. auto=True cards get every such card
     in `after` (sweeps); other n-cards get a link only when no listed `after` already reaches it. Same-wave overlaps stay an
@@ -1086,7 +1213,9 @@ BRIEF = ("Kheira v1.2.0 (Cheng 11 Dec R206 'reduce the overall memory requiremen
 NEW = {"mem_meter.go", "mem_meter_test.go", "idem_stats_test.go", "mem_meter.ts", "mem_meter.test.ts", "limits_test.go",
        "frontdoor_timeouts_test.go", "session_lru.test.ts", "nodeexe_linux.go", "nodeexe_windows.go", "deps_test.go",
        "static_unbridged.static.test.ts", "idem_mem_test.go", "memlimit.go", "memlimit_test.go", "service_mem_test.go",
-       "ops_mem_test.go", "agents.test.ts", "codebase_size_budget.json", "test_codebase_size.py"}
+       "ops_mem_test.go", "agents.test.ts", "codebase_size_budget.json", "test_codebase_size.py",
+       "ryzen-test.sh", "ryzen_test_lib.py", "test_ryzen_test_lib.py", "test_load_sampler.ps1", "test-runner.md",
+       "test_tiers.py", "test_tiers.json", "test_test_tiers.py", "test-tiers.md"}
 MAX_BODY = 6500
 
 
@@ -1141,7 +1270,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 14), k
+        assert c["wave"] in range(1, 17), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
