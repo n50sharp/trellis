@@ -341,18 +341,32 @@ export function wireTrustOverlord(deps: TrustOverlordDeps): TrustOverlordHandle 
       log: (m) => onError(new Error(m)),
     });
   }
+  // v1.2.0 M5a: core caps one ledger read at 500, so a single big read never found the head and the whole old ledger replayed at 500 a poll.
+  // The head is one ledger.head call; without it (or for the replicated ledger, which has no head call) page forward once, feeding nothing.
+  const pageToEnd = async (read: (from: number, limit: number) => Promise<Ev[]>, seqOf: (e: Ev) => number): Promise<number> => {
+    let top = 0;
+    for (;;) {
+      const page = await read(top + 1, 500);
+      const before = top;
+      for (const e of page) top = Math.max(top, seqOf(e));
+      if (page.length < 500 || top === before) return top;
+    }
+  };
+  const ledgerHead = async (): Promise<number> => {
+    try {
+      const h = (await port.call("ledger.head", {})) as { seq?: unknown } | null;
+      if (h && typeof h.seq === "number" && Number.isFinite(h.seq) && h.seq >= 0) return h.seq;
+    } catch {
+      /* no head call: page forward */
+    }
+    return pageToEnd((f, l) => port.ledgerRead!(f, l), (e) => e.seq);
+  };
   let cursor = -1;
   let importCursor = -1;
   let busy: Promise<void> | null = null;
   const tick = async () => {
-    if (cursor < 0 && port.ledgerRead) {
-      const all = await port.ledgerRead(1, 100000);
-      cursor = all.reduce((m, e) => Math.max(m, e.seq), 0);
-    }
-    if (importCursor < 0 && port.ledgerReadImported) {
-      const all = await port.ledgerReadImported(1, 100000);
-      importCursor = all.reduce((m, e) => Math.max(m, e.import_seq ?? 0), 0);
-    }
+    if (cursor < 0 && port.ledgerRead) cursor = await ledgerHead();
+    if (importCursor < 0 && port.ledgerReadImported) importCursor = await pageToEnd((f, l) => port.ledgerReadImported!(f, l), (e) => e.import_seq ?? 0);
     if (port.ledgerRead) for (const ev of await port.ledgerRead(cursor + 1, 500)) (cursor = Math.max(cursor, ev.seq), feed(ev));
     if (port.ledgerReadImported) for (const ev of await port.ledgerReadImported(importCursor + 1, 500)) (importCursor = Math.max(importCursor, ev.import_seq ?? 0), feed(ev));
   };

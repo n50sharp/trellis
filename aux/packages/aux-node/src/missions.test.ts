@@ -4,12 +4,13 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { readAssistChatsSync } from "../../mission/src/assist/assist.ts";
 
 import type { FleetDelivery } from "./fleet.ts";
 import { loadMissionsConfig, originAllowed, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
 import { FleetTasks, TaskStore } from "../../fleet/src/queue/index.ts";
+import { Missions } from "../../mission/src/index.ts";
 
 function tmp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "t115-"));
@@ -685,5 +686,48 @@ test("D70: planning a mission with an app does not create tasks or open panes un
     assert.match(taskPayload.body ?? "", /https:\/\/app\.test/);
   } finally {
     await h.close();
+  }
+});
+
+// v1.2.0 M5a: the overlord's own poll is 5 s while no mission runs and 1 s while one runs (or a rerun was asked); the offline pass and its mission list only run then.
+async function drain(): Promise<void> {
+  for (let i = 0; i < 40; i++) await new Promise<void>((r) => setImmediate(r));
+}
+
+test("overlord poll: one read per 5 s with no mission running (no missions.list), 1 s once a mission starts", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const listSpy = mock.method(Missions.prototype, "list");
+  const core = new FakeCore("overlord");
+  let reads = 0;
+  const read = core.ledgerRead.bind(core);
+  core.ledgerRead = async (from: number, limit: number) => (reads++, read(from, limit));
+  const h = (await startMissions({ core: null, missionsCore: core, stateDir: tmp(), configDir: tmp() })) as MissionsHandle;
+  const window = async (ms: number) => {
+    const r0 = reads;
+    const l0 = listSpy.mock.callCount();
+    for (let t = 0; t < ms; t += 1000) {
+      mock.timers.tick(1000);
+      await drain();
+    }
+    return { reads: reads - r0, lists: listSpy.mock.callCount() - l0 };
+  };
+  try {
+    await window(1000); // the first poll, one second after the start
+    const idle = await window(10_000);
+    assert.equal(idle.reads, 2, "two polls in ten idle seconds");
+    assert.equal(idle.lists, 0, "no missions.list while nothing runs");
+    // a mission goes to running: the next poll (<= 5 s) sees it and the poll speeds up to 1 s
+    await core.ledgerAppend([
+      { kind: "mission_created", payload: { mission_id: "mA", text: "t", objective: "o", success_criteria: ["c"], scope: "", apps: [], constraints: [], interests: [], state: "draft" } },
+      { kind: "mission_state_change", payload: { mission_id: "mA", from: "draft", to: "planned", by: "overlord" } },
+      { kind: "mission_state_change", payload: { mission_id: "mA", from: "planned", to: "running", by: "overlord" } },
+    ]);
+    await window(5000);
+    const busy = await window(5000);
+    assert.equal(busy.reads, 5, "five polls in five seconds while a mission runs");
+  } finally {
+    await h.close();
+    listSpy.mock.restore();
+    mock.timers.reset();
   }
 });

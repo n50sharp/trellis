@@ -295,3 +295,46 @@ test("a mode set for a step on the main machine goes to this node's own pane gat
     await h.close();
   }
 });
+
+// v1.2.0 M5a: the start finds the end of the ledger in one call (or pages once, never feeding the correlator): no replay of old events at 500 a poll.
+function bigLedgerPort(total: number, withHead: boolean) {
+  const reads: number[] = [];
+  const events: Ev[] = Array.from({ length: total }, (_, i) => ({ seq: i + 1, event_id: `e${i + 1}`, kind: "mission_recommendation", ts: "", payload: { mission_id: "old", rec_id: `r${i + 1}` } }));
+  const port = {
+    async call(m: string) {
+      if (withHead && m === "ledger.head") return { seq: events.length, hash: "h" };
+      return {};
+    },
+    subscribe: () => () => {},
+    async ledgerRead(from: number, limit: number) {
+      reads.push(from);
+      return events.filter((e) => e.seq >= from).slice(0, Math.min(limit, 500)); // core caps one read at 500
+    },
+  };
+  return { port, events, reads };
+}
+
+for (const withHead of [true, false]) {
+  test(`trust starts at the head of a 60,000-event ledger (${withHead ? "one ledger.head call" : "paged once"}): no old event is fed, the first new one is`, async () => {
+    const { port, events, reads } = bigLedgerPort(60_000, withHead);
+    const router: { trust?: any } = {};
+    const w = wireTrustOverlord({
+      port: port as never, append: async () => ({}), router, missions: { store: { get: () => null, tasks: () => [], minionModes: () => [] }, record: async () => ({}) },
+      tasks: {}, chat: {}, config: { default_mode: "operator", default_sops: [] }, onError: () => {}, pollMs: 10,
+    });
+    try {
+      for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 20));
+      assert.equal(router.trust.mode.counts("old").open_recommendations, 0, "no old event reached the trust service");
+      assert.ok(reads.includes(60_001), "the poll reads from just after the head");
+      events.push({ seq: 60_001, event_id: "new", kind: "mission_recommendation", ts: "", payload: { mission_id: "new", rec_id: "r-new" } });
+      for (let i = 0; i < 50 && router.trust.mode.counts("new").open_recommendations === 0; i++) await new Promise((r) => setTimeout(r, 20));
+      assert.equal(router.trust.mode.counts("new").open_recommendations, 1, "the first new event reaches the trust service");
+      assert.equal(router.trust.mode.counts("old").open_recommendations, 0);
+      // the head costs one call with ledger.head, else at most one pass of 500-event pages (120), never the old range again
+      const oldReads = reads.filter((f) => f <= 60_000).length;
+      assert.equal(oldReads, withHead ? 0 : 120, `old-range reads: ${oldReads}`);
+    } finally {
+      await w();
+    }
+  });
+}

@@ -202,6 +202,11 @@ export interface MissionsHandle {
 }
 
 export const DEFAULT_POLL_MS = 1_000;
+/** v1.2.0 M5a: the overlord's poll while no mission runs (and no rerun was asked). */
+export const IDLE_POLL_MS = 5_000;
+/** How long the poll stays at the fast rate after a mission or rerun event (a mission's first task claim may come a moment later). */
+const HOT_MS = 30_000;
+const HOT_KINDS = new Set(["mission_created", "mission_state_change", "mission_rerun_requested"]);
 const READ_BATCH = 500;
 
 /** `http(s)://host[:port]` of a URL, or null. */
@@ -716,7 +721,34 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   if (!config.mission.enabled) {
     return { role: "overlord", handlers: {}, poll: async () => {}, degradedTick: async () => {}, close: async () => {} };
   }
-  const append = (events: LedgerAppendEventInput[]) => port.ledgerAppend(events);
+  // v1.2.0 M5a: poll at pollMs (1 s) while a mission runs or a rerun is asked, else every IDLE_POLL_MS. Our own mission writes wake the poll at once.
+  const fastMs = ctx.pollMs ?? DEFAULT_POLL_MS;
+  const idleMs = Math.max(fastMs, IDLE_POLL_MS);
+  let hotUntil = 0;
+  let primed = false; // the first read replays old events: those say nothing about what runs now
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+  let pollDelay = 0;
+  let pollClosed = false;
+  let pollLoop: () => void = () => {};
+  const schedulePoll = (ms: number) => {
+    if (pollClosed) return;
+    if (pollTimer) clearTimeout(pollTimer);
+    pollDelay = ms;
+    pollTimer = setTimeout(() => pollLoop(), ms);
+    pollTimer.unref?.();
+  };
+  const noteHot = (kind: string) => {
+    if (!primed || !HOT_KINDS.has(kind)) return;
+    hotUntil = Date.now() + HOT_MS;
+  };
+  const append = async (events: LedgerAppendEventInput[]) => {
+    const r = await port.ledgerAppend(events);
+    if (primed && events.some((e) => HOT_KINDS.has(e.kind))) {
+      for (const e of events) noteHot(e.kind);
+      if (pollTimer && pollDelay > fastMs) schedulePoll(fastMs);
+    }
+    return r;
+  };
   // Steps assigned to the main machine run on the overlord's own TaskRunner (fleet.ts); with an app host (a pane
   // controller) they run through the same T107 mission runner as a minion's: the app opens in a pane, the agent gets
   // the pane, approvals and findings of the mission.
@@ -1956,6 +1988,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       const batch = await port.ledgerRead(cursor + 1, READ_BATCH);
       for (const ev of batch) {
         cursor = Math.max(cursor, ev.seq);
+        noteHot(ev.kind);
         unwireTail.feed(ev as never);
         await applyEvent(ev);
       }
@@ -2024,6 +2057,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         const batch = await port.ledgerReadImported(importCursor + 1, READ_BATCH);
         for (const ev of batch) {
           importCursor = Math.max(importCursor, ev.import_seq ?? 0);
+          noteHot(ev.kind);
           unwireTail.feed(ev as never);
           if (!skipImported(ev.kind)) await applyEvent(ev);
         }
@@ -2031,6 +2065,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       }
     }
     await handleRerunRequests();
+    primed = true;
   };
   // D45/D48: a mission left in judging with every goal met (or no goals) ends done. Runs once, after the first read of the
   // ledger has filled the judgement book; later judgements end themselves in judgeMission.
@@ -2154,8 +2189,21 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
   const unwireVoice = wireVoiceOverlord({ onError }); // R77: /mission/api/voice/{status,assets}; the socket upgrades in panes.ts
 
-  const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);
-  timer.unref?.();
+  // A machine's task of a mission runs, or a mission is blocked for an offline machine: the offline pass and the fast poll are needed.
+  const missionRuns = (): boolean => offlineBlocked.size > 0 || taskStore.list({ state: "running" }).some((t) => t.mission_id);
+  pollLoop = () => {
+    pollTimer = null;
+    void (async () => {
+      try {
+        await poll();
+        if (missionRuns()) await degradedTick();
+      } catch (err) {
+        onError(err);
+      }
+      schedulePoll(missionRuns() || Date.now() < hotUntil ? fastMs : idleMs);
+    })();
+  };
+  schedulePoll(fastMs);
 
   return {
     role: "overlord",
@@ -2186,7 +2234,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       unsubCleanupOut();
       remote.dispose();
       local?.stop();
-      clearInterval(timer);
+      pollClosed = true;
+      if (pollTimer) clearTimeout(pollTimer);
       unsub();
       await polling;
       await changes();
