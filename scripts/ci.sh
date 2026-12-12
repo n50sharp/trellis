@@ -73,6 +73,7 @@ echo "${priv_out}"
 
 CORE_SIZE_USE_EXISTING_BIN=1 bash "${ROOT}/scripts/core_size.sh"
 python3 "${ROOT}/scripts/api_compat.py"
+# Includes test_mask_parity.py (v1.2.0 N8): the pane and browser-ext secret-masking tables must stay equal.
 python3 -m unittest discover -s "${ROOT}/scripts" -p "test_*.py"
 
 (
