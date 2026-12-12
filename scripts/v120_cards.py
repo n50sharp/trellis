@@ -606,6 +606,24 @@ CARDS += [
          "it in the handoff (owner decision). ci.sh runs the test.", TESTS1ST],
   test="test_mask_parity.py passes on main and fails when one regex in one copy is edited (prove with a temp copy in the test)",
   out="one shared driver core for pane and browser-ext (v1.3)."),
+ TNC(key="n8b", who="t3-claude", pts=2, wave=6, after=["n8"],
+  title="v1.2.0 N8b add-on secret masking catches every key name the pane does (pwd, credential, accesskey ...)",
+  owns=[f"{P}/browser-ext/src/sensitive.ts", f"{P}/browser-ext/src/sensitive_parity.test.ts", "scripts/test_mask_parity.py", LEARN],
+  accept=ACC("browser-ext", py="scripts/test_mask_parity.py"),
+  steps=["Why: item N8 follow-up (found by card n8; orchestrator decision 12 Dec, safer side): the add-on's redactSensitiveText (browser-ext/src/"
+         "sensitive.ts) redacts a key only when its name CONTAINS password/passwd/secret/token/apikey/api_key, while the pane's "
+         "copy (pane/src/driver/sensitive.ts) also redacts names ending in pwd, credential, accesskey and its other suffixes, and "
+         "masks secret-looking text (SECRET_TEXT_RE). So a field such as dbPwd or awsAccessKey is masked on the canvas but not in "
+         "the add-on. " + TR("trail skeleton aux/packages/browser-ext/src/sensitive.ts",
+                             "trail skeleton aux/packages/pane/src/driver/sensitive.ts"),
+         "Make the add-on redact the UNION of both rules: every key the pane redacts and every key the add-on redacts today "
+         "(keep tokenCount-style names redacted as today; do not narrow anything). Add SECRET_TEXT_RE masking. Placeholder text "
+         "may stay [REDACTED]. Do not touch the pane copy.",
+         "scripts/test_mask_parity.py: drop the cases this closes from EXPECTED_DIFFERENT so the parity test now pins them equal; "
+         "keep the remaining owner-decision cases (keys.ts aliases, targetDescriptor) as they are.", TESTS1ST],
+  test="sensitive_parity.test.ts: dbPwd, awsAccessKey, userCredential and a secret-looking value are redacted by the add-on "
+       "(each fails before); test_mask_parity.py passes with the shorter EXPECTED_DIFFERENT list",
+  out="one shared driver core for pane and browser-ext (v1.3); keys.ts alias differences."),
  TNC(key="n10", who="t3-agy", pts=2, wave=5, after=["m7"],
   title="v1.2.0 N10 agent-runtime: delete the in-agent review/curator path every real process switches off",
   owns=[AR + "loop.ts", AR + "main.ts", AR + "background/mode.ts", AR + "learning.test.ts", AR + "background/runtime.test.ts", LEARN],
