@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { MISSION_STATIC_DIR } from "../../mission/src/index.ts";
 import { dedupePanesById } from "../../mission/src/canvasstate/index.ts";
-import { CURRENT_EXT_VERSION } from "../../mission/src/browserext/service.ts";
+import { CURRENT_EXT_VERSION, type ExtPaneView } from "../../mission/src/browserext/service.ts";
 import { agentPaneHere } from "./pane_canvas.ts";
 import { createMinionUi, type MinionUiDeps, type MinionUi } from "../../mission/src/minionui/index.ts";
 import { handleChatApprovalHttp, type ChatApprovals } from "../../mission/src/assist/index.ts";
@@ -288,6 +288,17 @@ function safeOrigin(url: unknown): string {
   }
 }
 
+/** What a failed open or close answers: a bad request is 400, a thing this machine cannot do is 501, anything else 502. */
+function errorStatus(code: string): number {
+  return code === "E_BAD_REQUEST" ? 400 : code === "E_NOT_SUPPORTED" ? 501 : 502;
+}
+
+function sendOpError(res: http.ServerResponse, err: unknown): void {
+  const o = err as { code?: unknown; message?: unknown; paneId?: unknown };
+  const code = typeof o?.code === "string" ? o.code : "E_OPEN_FAILED";
+  sendJson(res, errorStatus(code), { error: { code, message: typeof o?.message === "string" ? o.message : String(err), ...(typeof o?.paneId === "string" ? { pane_id: o.paneId } : {}) } });
+}
+
 export async function startMinionPages(opts: MinionPagesOptions): Promise<MinionPagesHandle> {
   const log = opts.log ?? createLogger();
   const voice = opts.voice ?? createVoiceServer({ ...(opts.onError ? { onError: opts.onError } : {}) });
@@ -412,32 +423,33 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     return true;
   };
 
-  const canvasRoute = async (req: http.IncomingMessage, res: http.ServerResponse, method: string, pathname: string): Promise<boolean> => {
-    const host = opts.panesHost!;
-    const node = async (): Promise<string> => (await opts.nodeId?.().catch(() => "")) || "local";
-    const fail = (err: unknown): void => {
-      const o = err as { code?: unknown; message?: unknown; paneId?: unknown };
-      const code = typeof o?.code === "string" ? o.code : "E_OPEN_FAILED";
-      sendJson(res, code === "E_BAD_REQUEST" ? 400 : code === "E_NOT_SUPPORTED" ? 501 : 502, { error: { code, message: typeof o?.message === "string" ? o.message : String(err), ...(typeof o?.paneId === "string" ? { pane_id: o.paneId } : {}) } });
-    };
-    if (pathname === "/mission/api/minion/panes" && method === "GET") {
-      const nodeId = await node();
-      const localPanes = host.list().map((p) => ({ ...p, node_id: nodeId }));
-      const extPanes = (opts.browserExt?.list?.() ?? []).map((p) => ({ ...p, node_id: nodeId }));
-      sendJson(res, 200, { node_id: nodeId, ...minionPaneExtras(), panes: dedupePanesById([...extPanes, ...localPanes]) });
+  // The pane host counts only together with the canvas box (the page's own panes need both).
+  const host = opts.panesHost && opts.canvas ? opts.panesHost : undefined;
+  const thisNode = async (): Promise<string> => (await opts.nodeId?.().catch(() => "")) || "local";
+
+  /** One route table for the minion API: [method, path, handler]; a handler answers and returns true, or returns false to let the request go on. */
+  type RouteHandler = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>;
+  const apiRoutes: Array<[string, string, RouteHandler]> = [
+    ["GET", "/mission/api/minion/panes", async (_req, res) => {
+      if (!host && !opts.browserExt) return false;
+      const nodeId = await thisNode();
+      const withNode = <T extends object>(rows: readonly T[]) => rows.map((p) => ({ ...p, node_id: nodeId }));
+      const panes = dedupePanesById([...withNode(opts.browserExt?.list?.() ?? []), ...withNode(host?.list() ?? [])]);
+      sendJson(res, 200, { node_id: nodeId, ...minionPaneExtras(), panes });
       return true;
-    }
-    if (pathname === "/mission/api/minion/open-app" && method === "POST") {
+    }],
+    ["POST", "/mission/api/minion/open-app", async (req, res) => {
       const body = await readJson(req);
       if (!body) return plain(res, 400, "E_BAD_REQUEST", "bad request body"), true;
       try {
         return await handleMinionOpenApp(body, res, host);
       } catch (err) {
-        fail(err);
+        sendOpError(res, err);
+        return true;
       }
-      return true;
-    }
-    if (pathname === "/mission/api/minion/close-app" && method === "POST") {
+    }],
+    ["POST", "/mission/api/minion/close-app", async (req, res) => {
+      if (!host) return false;
       const body = await readJson(req);
       if (!body || typeof body.pane_id !== "string") return plain(res, 400, "E_BAD_REQUEST", "pane_id is required"), true;
       try {
@@ -446,10 +458,15 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
         log.info("pane closed", { pane_id: body.pane_id, source: "kheira", closed_by: "api", origin: safeOrigin(existing?.url) });
         sendJson(res, 200, { pane_id: body.pane_id });
       } catch (err) {
-        fail(err);
+        sendOpError(res, err);
       }
       return true;
-    }
+    }],
+  ];
+
+  /** The canvas (page, frames, lease, input) of this machine's own panes; only with a pane host and the canvas box. */
+  const canvasRoute = async (req: http.IncomingMessage, res: http.ServerResponse, method: string, pathname: string): Promise<boolean> => {
+    if (!host || !opts.canvas) return false;
     if (pathname !== "/canvas" && !pathname.startsWith("/canvas/")) return false;
     const sub = pathname.slice("/canvas".length);
     if (method === "POST") {
@@ -472,22 +489,20 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     if (method !== "GET" && method !== "HEAD") return false;
     if (sub === "/api/panes") {
       // The local controller is the source of truth: a pane shows here even before its first frame reached the cache.
-      const nodeId = await node();
-      const known = new Map(opts.canvas!.cache.listPanes().map((p) => [p.pane_id, p]));
+      const nodeId = await thisNode();
+      const known = new Map(opts.canvas.cache.listPanes().map((p) => [p.pane_id, p]));
+      const row = (r: MinionPaneRow | ExtPaneView, extra: object): Record<string, unknown> & { pane_id: string; source?: unknown } => ({
+        ...(known.get(r.pane_id) ?? { step: 0, pending_approval: null, updated_at: r.opened_at || new Date().toISOString() }),
+        node_id: nodeId, node_name: "This machine", pane_id: r.pane_id, ...extra, lease: r.lease, title: r.title, origin: r.url,
+      });
       const panes = dedupePanesById([
-        ...(opts.browserExt?.list?.() ?? []).map((r) => {
-          const c = known.get(r.pane_id);
-          return { ...(c ?? { step: 0, pending_approval: null, updated_at: r.opened_at || new Date().toISOString() }), node_id: nodeId, node_name: "This machine", pane_id: r.pane_id, source: r.source, lease: r.lease, title: r.title, origin: r.url } as Record<string, unknown> & { pane_id: string; source?: unknown };
-        }),
-        ...host.list().map((r) => {
-          const c = known.get(r.pane_id);
-          return { ...(c ?? { step: 0, pending_approval: null, updated_at: r.opened_at || new Date().toISOString() }), node_id: nodeId, node_name: "This machine", pane_id: r.pane_id, lease: r.lease, title: r.title, origin: r.url } as Record<string, unknown> & { pane_id: string; source?: unknown };
-        }),
+        ...(opts.browserExt?.list?.() ?? []).map((r) => row(r, { source: r.source })),
+        ...host.list().map((r) => row(r, {})),
       ]);
       sendJson(res, 200, { login: "owner", panes });
       return true;
     }
-    return opts.canvas!.handle(req, res);
+    return opts.canvas.handle(req, res);
   };
 
   const route = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
@@ -509,24 +524,9 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       return sendJson(res, 200, info);
     }
     if (opts.browserExt && (await opts.browserExt.handle(req, res))) return;
-    if (opts.panesHost && opts.canvas && (await canvasRoute(req, res, method, pathname))) return;
-    if (pathname === "/mission/api/minion/open-app" && method === "POST") {
-      const body = await readJson(req);
-      if (!body) return plain(res, 400, "E_BAD_REQUEST", "bad request body");
-      try {
-        if (await handleMinionOpenApp(body, res)) return;
-      } catch (err) {
-        const o = err as { code?: unknown; message?: unknown };
-        const code = typeof o?.code === "string" ? o.code : "E_OPEN_FAILED";
-        sendJson(res, code === "E_BAD_REQUEST" ? 400 : code === "E_NOT_SUPPORTED" ? 501 : 502, { error: { code, message: typeof o?.message === "string" ? o.message : String(err) } });
-        return;
-      }
-    }
-    if (pathname === "/mission/api/minion/panes" && method === "GET" && opts.browserExt) {
-      const nodeId = (await opts.nodeId?.().catch(() => "")) || "local";
-      const extPanes = (opts.browserExt.list?.() ?? []).map((p) => ({ ...p, node_id: nodeId }));
-      return sendJson(res, 200, { node_id: nodeId, ...minionPaneExtras(), panes: extPanes });
-    }
+    const apiRoute = apiRoutes.find(([m, p]) => m === method && p === pathname);
+    if (apiRoute && (await apiRoute[2](req, res))) return;
+    if (await canvasRoute(req, res, method, pathname)) return;
     // D41: "Watch me" on the minion page: record, list, replay and rename the owner's learned skills of THIS machine's panes.
     // Host and Origin were checked above, like for every route here.
     if (pathname === "/mission/api/learn" || pathname.startsWith("/mission/api/learn/")) {
@@ -550,18 +550,14 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       stopState = { at: new Date().toISOString(), by: opts.login?.() || "owner", closed };
       return closed;
     };
-    let stoppedByUs = false;
     const stopsHere = pathname === "/ops/stop" && method === "POST" && Boolean(opts.stopAll || opts.approvals);
-    if (stopsHere) {
-      res.once("finish", () => {
-        if (res.statusCode >= 200 && res.statusCode < 300 && !stoppedByUs) stopNow();
-      });
-    }
     if (opts.approvals && (await handleChatApprovalHttp(opts.approvals, req, res))) return;
-    if (opts.restart && (await opts.restart(req, res))) return;
+    if (opts.restart && (await opts.restart(req, res))) {
+      if (stopsHere && res.statusCode >= 200 && res.statusCode < 300) stopNow();
+      return;
+    }
     if (stopsHere) {
       // D42: nothing else answered POST /ops/stop: answer it here, so the owner's Stop on this machine really closes the approvals.
-      stoppedByUs = true;
       const closed = stopNow();
       return sendJson(res, 200, { ...stopAnswer(), closed });
     }

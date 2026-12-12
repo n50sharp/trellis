@@ -863,3 +863,243 @@ test("R198-E: the served operate.html has no Terminal panel and no minion-termin
   const fresh = await up();
   assert.equal((await fresh.get("/mission/static/operate.html")).status, 302);
 });
+
+// ---- v1.2.0 N14: one handler per route. These cases were written against the code that had two copies of open-app and panes. ----
+
+type Json = unknown;
+const PIN_LEASE = { state: "agent", holder: "x" };
+const pinLocal = { pane_id: "loc-1", title: "Local", url: "https://l.example/", opened_by: "owner", opened_at: "2026-01-01T00:00:00.000Z", lease: PIN_LEASE };
+const pinExt = { pane_id: "ext-1", app: "chrome", title: "Ext", url: "https://e.example/", source: "browser_ext", opened_by: "owner", opened_at: "2026-01-02T00:00:00.000Z", in_canvas: "none", lease: { state: "agent", holder: "ext" } };
+
+function pinHost(): NonNullable<Parameters<typeof startMinionPages>[0]["panesHost"]> {
+  return {
+    list: () => [pinLocal as never],
+    open: async (input) => {
+      if (input.url?.includes("boom")) throw Object.assign(new Error("host broke"), { paneId: "p9" });
+      if (input.url?.includes("bad")) throw Object.assign(new Error("not a page"), { code: "E_BAD_REQUEST" });
+      return { pane_id: "loc-2", url: input.url, title: input.title ?? "Opened" };
+    },
+    close: async () => {},
+    lease: async () => ({ ok: true }),
+    input: async () => ({ ok: true, events: 0 }),
+  };
+}
+const pinCanvas = (): NonNullable<Parameters<typeof startMinionPages>[0]["canvas"]> =>
+  ({ cache: { listPanes: () => [] }, handle: async (_req: unknown, res: http.ServerResponse) => (res.writeHead(200).end("canvas"), true), close() {} }) as never;
+const pinBrowserExt = (): NonNullable<Parameters<typeof startMinionPages>[0]["browserExt"]> => ({ handle: async () => false, upgrade: () => false, list: () => [pinExt as never] });
+
+async function pinSetup(kind: "canvas" | "ext" | "both" | "none" | "host-only" | "host-ext") {
+  const withHost = kind === "canvas" || kind === "both" || kind === "host-only" || kind === "host-ext";
+  const h = await startMinionPages({
+    stateDir: tmp(),
+    port: 0,
+    join: async () => ({ state: "joined" }),
+    login: () => "sam",
+    nodeId: async () => "n1",
+    machineName: () => "box",
+    ...(withHost ? { panesHost: pinHost() } : {}),
+    ...(kind === "canvas" || kind === "both" ? { canvas: pinCanvas() } : {}),
+    ...(kind === "ext" || kind === "both" || kind === "host-ext" ? { browserExt: pinBrowserExt() } : {}),
+    openTab: async (url) => {
+      if (url.includes("nosupport")) throw Object.assign(new Error("not here"), { code: "E_NOT_SUPPORTED" });
+      if (url.includes("broken")) throw new Error("tab failed");
+      return { pane_id: "t-1", url, title: "Tab" };
+    },
+  });
+  open.push(h);
+  return h;
+}
+
+/** status and JSON (or text) of one request, as the old code answered it */
+async function pinCall(h: MinionPagesHandle, method: string, p: string, body?: unknown): Promise<{ status: number; body: Json }> {
+  const r = await fetch(`http://127.0.0.1:${h.port}${p}`, { method, redirect: "manual", ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
+  const text = await r.text();
+  try {
+    return { status: r.status, body: JSON.parse(text) };
+  } catch {
+    return { status: r.status, body: text };
+  }
+}
+
+const OPEN = "/mission/api/minion/open-app";
+const PANES = "/mission/api/minion/panes";
+const noAgentPane = (r: { status: number; body: Json }): { status: number; body: Json } => {
+  const b = r.body as Record<string, unknown> | null;
+  if (b && typeof b === "object") {
+    delete b.agent_pane; // where the agent works depends on the test process
+    delete b.ext_current; // the add-on version moves with every release
+  }
+  return r;
+};
+const realTab = { pane_id: "t-1", url: "https://a.example/", title: "Tab", node_id: "n1", source: "browser_ext", opened_by: "sam", opened_in: "real_browser" };
+const ownTab = { pane_id: "loc-2", url: "https://a.example/", title: "Opened", node_id: "n1", source: "owner_open_app", opened_by: "owner", opened_in: "trellis_browser" };
+const notFound = { status: 404, body: { error: { code: "E_NOT_FOUND", message: "not found" } } };
+const noMethod = { status: 405, body: { error: { code: "E_BAD_REQUEST", message: "method not allowed" } } };
+
+test("N14: GET panes and POST open-app answer the same in each setup (panes host + canvas, add-on only, both, none, host without canvas)", async () => {
+  const bad = { status: 400, body: { error: { code: "E_BAD_REQUEST", message: "bad request body" } } };
+  const run = async (kind: Parameters<typeof pinSetup>[0]) => {
+    const h = await pinSetup(kind);
+    const open = (b: unknown) => pinCall(h, "POST", OPEN, b);
+    const badUrl = await open({ url: "ftp://x.example/", real_browser: true });
+    return {
+      panes: noAgentPane(await pinCall(h, "GET", PANES)),
+      realBrowser: await open({ url: "https://a.example/", real_browser: true }),
+      ownBrowser: await open({ url: "https://a.example/" }),
+      badAddress: { status: badUrl.status, code: (badUrl.body as { error: { code: string } }).error.code },
+      notSupported: await open({ url: "https://nosupport.example/", real_browser: true }),
+      tabFailed: await open({ url: "https://broken.example/", real_browser: true }),
+      hostBad: await open({ url: "https://bad.example/" }),
+      hostFailed: await open({ url: "https://boom.example/" }),
+      noBody: await pinCall(h, "POST", OPEN, [1]),
+      closeApp: await pinCall(h, "POST", "/mission/api/minion/close-app", { pane_id: "loc-1" }),
+      bad,
+    };
+  };
+  const localRow = { ...pinLocal, node_id: "n1" };
+  const extRow = { ...pinExt, node_id: "n1" };
+  const hostErr = (code: string, message: string, extra: object = {}) => ({ status: code === "E_BAD_REQUEST" ? 400 : code === "E_NOT_SUPPORTED" ? 501 : 502, body: { error: { code, message, ...extra } } });
+  const withHost = {
+    ownBrowser: { status: 200, body: ownTab },
+    hostBad: hostErr("E_BAD_REQUEST", "not a page"),
+    hostFailed: hostErr("E_OPEN_FAILED", "host broke", { pane_id: "p9" }),
+    closeApp: { status: 200, body: { pane_id: "loc-1" } },
+  };
+  const noHost = {
+    ownBrowser: notFound, // no pane host: the request is not ours, and the page server answers it like any other unknown route
+    hostBad: notFound,
+    hostFailed: notFound,
+    closeApp: notFound,
+  };
+  const common = {
+    realBrowser: { status: 200, body: realTab },
+    badAddress: { status: 400, code: "E_BAD_REQUEST" },
+    notSupported: hostErr("E_NOT_SUPPORTED", "not here"),
+    tabFailed: hostErr("E_OPEN_FAILED", "tab failed"),
+    noBody: bad,
+    bad,
+  };
+  assert.deepEqual(await run("canvas"), { ...common, ...withHost, panes: { status: 200, body: { node_id: "n1", node_name: "box", panes: [localRow] } } });
+  assert.deepEqual(await run("both"), { ...common, ...withHost, panes: { status: 200, body: { node_id: "n1", node_name: "box", panes: [extRow, localRow] } } });
+  assert.deepEqual(await run("ext"), { ...common, ...noHost, panes: { status: 200, body: { node_id: "n1", node_name: "box", panes: [extRow] } } });
+  // a pane host without the canvas box is not used: only the add-on's panes are listed, and open-app has no host
+  assert.deepEqual(await run("host-ext"), { ...common, ...noHost, panes: { status: 200, body: { node_id: "n1", node_name: "box", panes: [extRow] } } });
+  assert.deepEqual(await run("host-only"), { ...common, ...noHost, panes: notFound });
+  assert.deepEqual(await run("none"), { ...common, ...noHost, panes: notFound });
+});
+
+test("N14: GET /canvas/api/panes lists the add-on's panes before this machine's own, with the same row fields", async () => {
+  const row = { step: 0, pending_approval: null, node_id: "n1", node_name: "This machine" };
+  const expectBoth = {
+    login: "owner",
+    panes: [
+      { ...row, updated_at: pinExt.opened_at, pane_id: "ext-1", source: "browser_ext", lease: pinExt.lease, title: "Ext", origin: "https://e.example/" },
+      { ...row, updated_at: pinLocal.opened_at, pane_id: "loc-1", lease: PIN_LEASE, title: "Local", origin: "https://l.example/" },
+    ],
+  };
+  assert.deepEqual(await pinCall(await pinSetup("both"), "GET", "/canvas/api/panes"), { status: 200, body: expectBoth });
+  assert.deepEqual(await pinCall(await pinSetup("canvas"), "GET", "/canvas/api/panes"), { status: 200, body: { login: "owner", panes: [expectBoth.panes[1]] } });
+});
+
+async function stopSetup(restart: ((req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>) | undefined, withStop: "stopAll" | "approvals" | "none") {
+  const counts = { stopAll: 0 };
+  const h = await startMinionPages({
+    stateDir: tmp(),
+    port: 0,
+    join: async () => ({ state: "joined" }),
+    login: () => "sam",
+    ...(restart ? { restart } : {}),
+    ...(withStop === "stopAll" ? { stopAll: () => (counts.stopAll++, 3) } : {}),
+    ...(withStop === "approvals" ? { approvals: createChatApprovals({ decide: async () => true }) } : {}),
+  });
+  open.push(h);
+  return { h, counts };
+}
+const answerWith = (status: number) => async (req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> => {
+  if (new URL(req.url ?? "/", "http://x").pathname !== "/ops/stop" || req.method !== "POST") return false;
+  res.writeHead(status, { "Content-Type": "application/json" });
+  res.end("{}");
+  return true;
+};
+
+test("N14: POST /ops/stop: the hook answers first and its 2xx counts; otherwise this server answers; a failed or absent stop source stops nothing", async () => {
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  const state = async (h: MinionPagesHandle) => {
+    const s = (await pinCall(h, "GET", "/ops/stop")).body as { stopped: boolean; closed?: number; by?: string };
+    return { stopped: s.stopped, closed: s.closed, by: s.by };
+  };
+  // nothing else answers: this server does, with the closed count
+  let { h, counts } = await stopSetup(undefined, "stopAll");
+  let r = await pinCall(h, "POST", "/ops/stop", {});
+  assert.equal(r.status, 200);
+  assert.deepEqual({ ...(r.body as object), at: "t" }, { stopped: true, local: true, scope: "machine", at: "t", by: "sam", closed: 3 });
+  assert.equal(counts.stopAll, 1, "stopped once");
+  assert.deepEqual(await state(h), { stopped: true, closed: 3, by: "sam" });
+  // the hook declines: this server answers, once
+  ({ h, counts } = await stopSetup(async () => false, "stopAll"));
+  assert.equal((await pinCall(h, "POST", "/ops/stop", {})).status, 200);
+  await settle();
+  assert.equal(counts.stopAll, 1);
+  // the hook answers 2xx (any 2xx): its answer goes out as is, the stop happens once
+  ({ h, counts } = await stopSetup(answerWith(204), "stopAll"));
+  assert.equal((await pinCall(h, "POST", "/ops/stop", {})).status, 204);
+  await settle();
+  assert.equal(counts.stopAll, 1);
+  assert.deepEqual(await state(h), { stopped: true, closed: 3, by: "sam" });
+  // the hook answers with an error: nothing stops, nothing is recorded
+  ({ h, counts } = await stopSetup(answerWith(500), "stopAll"));
+  assert.equal((await pinCall(h, "POST", "/ops/stop", {})).status, 500);
+  await settle();
+  assert.equal(counts.stopAll, 0);
+  assert.deepEqual(await state(h), { stopped: false, closed: undefined, by: undefined });
+  // no stop source (neither stopAll nor approvals): the hook's 2xx stops nothing; with no hook either, POST is not ours
+  ({ h, counts } = await stopSetup(answerWith(200), "none"));
+  assert.equal((await pinCall(h, "POST", "/ops/stop", {})).status, 200);
+  await settle();
+  assert.equal((await state(h)).stopped, false);
+  ({ h } = await stopSetup(undefined, "none"));
+  assert.deepEqual(await pinCall(h, "POST", "/ops/stop", {}), noMethod);
+  // the hook leaves GET and DELETE to this server; DELETE clears the stop
+  ({ h } = await stopSetup(answerWith(200), "approvals"));
+  await pinCall(h, "POST", "/ops/stop", {});
+  await settle();
+  assert.equal((await state(h)).stopped, true);
+  assert.equal((await pinCall(h, "DELETE", "/ops/stop")).status, 200);
+  assert.equal((await state(h)).stopped, false);
+});
+
+/** The names the minion page needs, found the way a browser finds them: scripts and styles of the page, what each module imports, the stylesheet it loads next to itself. */
+function pagesNeededBy(startPage: string, dir: string): string[] {
+  const wanted = new Set<string>();
+  const html = fs.readFileSync(path.join(dir, startPage), "utf8");
+  for (const m of html.matchAll(/(?:src|href)="\.\/([^"#?]+)"/g)) wanted.add(m[1]!);
+  const queue = [...wanted].filter((f) => f.endsWith(".mjs"));
+  const seen = new Set<string>();
+  while (queue.length) {
+    const f = queue.pop()!;
+    if (seen.has(f)) continue;
+    seen.add(f);
+    let src: string;
+    try {
+      src = fs.readFileSync(path.join(dir, f), "utf8");
+    } catch {
+      continue; // not in the shared static dir (the minion bar comes from minionui)
+    }
+    src = src.replace(/^\s*(\/\/|\/\*|\*).*$/gm, ""); // an import named in a comment is not an import
+    for (const m of src.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']\.\/([^"']+\.mjs)["']/g)) (wanted.add(m[1]!), queue.push(m[1]!));
+    for (const m of src.matchAll(/new URL\(\s*["']\.\/([^"']+\.(?:css|mjs))["']\s*,\s*import\.meta\.url/g)) wanted.add(m[1]!);
+    for (const m of src.matchAll(/ensureCss\(\s*doc\s*,\s*["']([^"']+\.css)["']/g)) wanted.add(m[1]!);
+  }
+  return [...wanted].filter((n) => !n.startsWith("theme/")).sort(); // the theme folder is served by its own route
+}
+
+test("N14: every file minion-operate.html loads, imports or ensureCss-es is in MINION_STATIC_NAMES (a forgotten file would be a 404 on the page)", () => {
+  const dir = MISSION_STATIC_DIR;
+  const needed = pagesNeededBy("minion-operate.html", dir);
+  for (const known of ["minion-operate.mjs", "stop.mjs", "chat.css", "mode.css", "chat-cards.mjs"]) assert.ok(needed.includes(known), `the walk finds ${known}`);
+  const listed = new Set(MINION_STATIC_NAMES);
+  assert.deepEqual(needed.filter((n) => !listed.has(n)), [], "listed in PAGES of minion_pages.ts");
+  // the check has teeth: with one entry taken out of the list, it names that file
+  const without = new Set(MINION_STATIC_NAMES.filter((n) => n !== "chat.css"));
+  assert.deepEqual(needed.filter((n) => !without.has(n)), ["chat.css"]);
+});
