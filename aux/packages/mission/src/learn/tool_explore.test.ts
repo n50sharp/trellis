@@ -1,4 +1,4 @@
-// R116: exploring saves a seed item's own tool as the skill's first way. A FAKE surface (nothing here names a real app).
+// Exploring saves a seed item's own tool as the skill's first way. A FAKE surface (nothing here names a real app).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FeatureList, type ExploreView } from "./explore.ts";

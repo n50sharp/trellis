@@ -1,5 +1,5 @@
-// R111 (Kheira v1.0.4): the leftovers finder and the clean-up service for one machine, and the overlord's view over all machines.
-// Rules (CHANGELOG R111, R68): dead references (they point at nothing) are cleared by Kheira itself; a live app a finished mission
+// The leftovers finder and the clean-up service for one machine, and the overlord's view over all machines.
+// Rules: dead references (they point at nothing) are cleared by Kheira itself; a live app a finished mission
 // left open is closed only on the owner's yes; an app the owner opened or a tab he attached only when he names it. No page button:
 // the agent tool `cleanup` (tools/src/cleanup.ts) calls these through the routes in web/routes.ts.
 

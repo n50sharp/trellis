@@ -1,4 +1,4 @@
-// A9 mission projection: missions and mission_tasks rebuilt from ledger events (T102).
+// A9 mission projection: missions and mission_tasks rebuilt from ledger events.
 // Specification references:
 // - specs/009-missions/spec.md design decision 1 (the mission state machine lives in overlord aux, driven by ledger
 //   events, rebuilt by replay), decision 2 (an app is a record; a task's app is an origin or a record it carries)
@@ -284,7 +284,7 @@ export class MissionProjection {
     this.store.setState(mission_id, to, at);
   }
 
-  /** D29: edit a draft or planned mission's setup; a planned mission goes back to draft (its plan stays in the ledger). */
+  /** Edit a draft or planned mission's setup; a planned mission goes back to draft (its plan stays in the ledger). */
   private update(mission_id: string, p: P, at: string): void {
     const m = this.store.get(mission_id);
     if (!m) throw new Reject(`mission ${mission_id} not found`);
@@ -329,7 +329,7 @@ export class MissionProjection {
     this.store.setArchived(mission_id, true, str(p, "by") ?? null, at);
   }
 
-  /** R71: a real Delete. A running mission must be stopped (archived) first; the ledger marker stays for the audit record. */
+  /** A real Delete. A running mission must be stopped (archived) first; the ledger marker stays for the audit record. */
   private remove(mission_id: string): void {
     const m = this.store.get(mission_id);
     if (!m) throw new Reject(`mission ${mission_id} not found`);

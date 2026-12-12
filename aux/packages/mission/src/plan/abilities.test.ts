@@ -1,4 +1,4 @@
-// R112b review fix (in R112d): the planner's app card is fed. The overlord asks each online machine for its learned skills of the mission's
+// The planner's app card is fed. The overlord asks each online machine for its learned skills of the mission's
 // apps (name, inputs, goal, test status), keeps the working ones, and hands them to the planning prompt; a plan for an app with a working
 // "Go to [place]" skill then gets a way_hint naming it with its input. Fakes at the edge only (fleet.status, the ask).
 import { test } from "node:test";

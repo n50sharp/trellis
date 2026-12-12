@@ -1,4 +1,4 @@
-// R122 (Kheira v1.0.6): the report of a rerun adds one plain line on what improved since the last run (steps done by a skill before and
+// The report of a rerun adds one plain line on what improved since the last run (steps done by a skill before and
 // now, time taken, new skills saved), and both runs' reports stay on the mission's board.
 import assert from "node:assert/strict";
 import { test } from "node:test";

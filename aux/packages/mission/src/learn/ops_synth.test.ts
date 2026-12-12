@@ -1,4 +1,4 @@
-// R75-3 synthesis: captured calls -> candidate ops. Offline fixtures only (no network, no browser).
+// synthesis: captured calls -> candidate ops. Offline fixtures only (no network, no browser).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { synthesizeOps, isValueSegment, humanize, type SynthCall } from "./ops_synth.ts";

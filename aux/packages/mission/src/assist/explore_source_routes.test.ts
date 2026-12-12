@@ -1,4 +1,4 @@
-// R135 (Ryzen v1.0.10, 6 Dec): the owner typed "explore God eye view app", "use exploring skill again to explore the god eye view" and
+// The owner typed "explore God eye view app", "use exploring skill again to explore the god eye view" and
 // "use source code D:\pinokio\api\gods-eye-view.git" in Agent Chat with the picker on its default entry (the chat helper, "overlord
 // (NGOM-RYZEN5800X)", no `to`). Those words were only caught in code on the machine-agent route (to: machine:<node>), so the helper's model
 // answered them itself: no approval card, no "Exploring ... is finished" closing, no source reader. Every Talk-to route of this machine
@@ -159,7 +159,7 @@ test("Mission agent, closed mission: a take_work reply is not sent on", async ()
   assert.doesNotMatch(out.say, /takes no new work/);
 });
 
-// R138: with "No mission" picked on the Operate page (no mission_id at all) the in-code paths still run, on the app the owner looks at
+// With "No mission" picked on the Operate page (no mission_id at all) the in-code paths still run, on the app the owner looks at
 test("no mission selected: explore uses the canvas pane the owner looks at, and use-source-code reaches the reader", async () => {
   const t = build({ open: true });
   const ctx = { main_canvas: { node_id: "n-local", pane_id: "x-568211419-013b2e" } };

@@ -1,5 +1,3 @@
-// v1.1.1 D18 (R193, Cheng 10 Dec verbatim: "the agent chat should have overlord, the mission chats (one for each mission that not yet
-// achieve or deleted), the other machine agents chat."; 10 Dec bug: "15 Talk-to entries per old run, every step line labelled Chat agent").
 // GET /mission/api/assist/talk answers `talk`: Overlord, one entry per open mission (named by the mission), one per other machine (named
 // by the machine); no ids in a name. missionLinesOf names each step line '<machine> · run <n>'. MissionChat.agents lists the current run only.
 import assert from "node:assert/strict";

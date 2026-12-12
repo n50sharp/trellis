@@ -1,4 +1,4 @@
-// R198-A1 (card t_0111f6f1): the fixed grammar of destructive chat words and the confirm card that acts only on the red button.
+// The fixed grammar of destructive chat words and the confirm card that acts only on the red button.
 // docs/ux/v112/r198-spec.md section 3 card A; docs/design/2026-12-11-r198-chat-words.md.
 import { test } from "node:test";
 import assert from "node:assert/strict";

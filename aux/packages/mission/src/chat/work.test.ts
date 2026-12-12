@@ -1,4 +1,4 @@
-// Card t_05039a98 (R50): ChatWork with a fake clock: one check at a time, post only when met (and not repeated), until, parseUntil.
+// ChatWork with a fake clock: one check at a time, post only when met (and not repeated), until, parseUntil.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChatWork, parseUntil, type WorkJob } from "./work.ts";
@@ -48,7 +48,7 @@ test("two jobs due together are checked one after the other, an unreadable answe
   assert.equal(r.saved().filter((j) => j.state === "stopped").length, 1);
 });
 
-// D39: a long status line from the machine agent reaches the chat whole
+// A long status line from the machine agent reaches the chat whole
 test("a watch alert with a long answer (over 2,000 characters) is posted whole", async () => {
   const long = `above 8 on nous:deepseek/deepseek-v4-pro ${"and so on ".repeat(300)}END`;
   const r = rig([JSON.stringify({ met: true, status: long })]);

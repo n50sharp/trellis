@@ -1,4 +1,4 @@
-// Fast path slot filling for learned R75 ops and R72 skills (R76, CHANGELOG R76).
+// Fast path slot filling for learned ops and skills.
 // Pure module: never imports agent-runtime, never calls JEV directly, and never invents a slot value.
 // Every filled value comes strictly from the owner's message, the op's own enum, the op's last 5
 // successful runs, or the machine/app names on screen.
@@ -238,7 +238,7 @@ function candidatesForSlot(slot: string, param: SlotParam, candidates: SlotCandi
 
 /**
  * Fills each required slot of a learned op via one `decide` call over that slot's candidates plus 'missing'.
- * Learned R72 skills with no slots return `{}` without calling `decide`.
+ * Learned skills with no slots return `{}` without calling `decide`.
  * Never returns a value outside the candidate list.
  */
 export async function fillSlots(

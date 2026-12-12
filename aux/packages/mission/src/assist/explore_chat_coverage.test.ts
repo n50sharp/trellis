@@ -1,4 +1,4 @@
-// R121: exploreClosing and createExploreChat include the coverage report (covered, failed with why, not reached).
+// exploreClosing and createExploreChat include the coverage report (covered, failed with why, not reached).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createExploreChat, exploreClosing, type ExploreSessionPort, type SkillTestRun } from "./explore_chat.ts";

@@ -1,4 +1,4 @@
-// Minion side of the owner "Open app..." action (card t_da4bf081): opens a browser pane on the node's own A10 controller
+// Minion side of the owner "Open app..." action: opens a browser pane on the node's own A10 controller
 // (the same PaneController.open the mission tasks use through paneAppHost) and answers the overlord.
 // Carrier: fleet kind terminal.run with payload {request_id, open_app|close_app}; the answer is terminal.out with
 // payload {request_id, open_app_result}. Errors keep the controller's own message so a Windows defect reads plainly.
@@ -8,12 +8,12 @@ import { browserAppLine, browserMode } from "./auto.ts";
 import { openBrowserApp, type AttachApp } from "./browser_app.ts";
 
 export interface OpenAppPanes {
-  /** trellisOnly (D65): an explicit Trellis-browser open; a node controller wrapped with the add-on's tabs must not turn it into a real tab. */
+  /** trellisOnly: an explicit Trellis-browser open; a node controller wrapped with the add-on's tabs must not turn it into a real tab. */
   open(p: { agentId: string; sessionId?: string; url: string; stamp?: Record<string, string>; trellisOnly?: boolean }): Promise<{ pane: { pane_id: string; title?: string; source?: string } }>;
   close(paneId: string, reason: string): Promise<void>;
 }
 
-/** R81: what the minion needs of the node's Windows desktop (pane's NodeDesktop.launch); absent on a node that is not Windows. */
+/** What the minion needs of the node's Windows desktop (pane's NodeDesktop.launch); absent on a node that is not Windows. */
 export interface OpenAppDesktop {
   launch?(name: string): Promise<{ app: string; window: { handle: string; title: string; pid: number; process: string } }>;
 }
@@ -39,7 +39,7 @@ export interface DesktopOpened {
 const coded = (code: string, message: string): Error => Object.assign(new Error(message), { code });
 
 /**
- * R81: starts a desktop app by plain name on this machine (the signed-in user's session, through the helper). Shared by the
+ * Starts a desktop app by plain name on this machine (the signed-in user's session, through the helper). Shared by the
  * fleet minion, the main machine's in-process path and the minion page. A machine with no desktop (Linux, macOS) says so in
  * plain words; any other failure keeps the helper's own code and message.
  */
@@ -65,19 +65,19 @@ export async function startDesktopApp(desktop: OpenAppDesktop | null | undefined
 
 export interface OpenAppMinionDeps {
   panes: () => OpenAppPanes | null | undefined;
-  /** R81: this node's desktop (Windows only); a getter because it starts with the pane service. */
+  /** This node's desktop (Windows only); a getter because it starts with the pane service. */
   desktop?: () => OpenAppDesktop | null | undefined;
-  /** R99b: opens a web address in this machine's real browser via BrowserExtService.openTab. */
+  /** Opens a web address in this machine's real browser via BrowserExtService.openTab. */
   openTab?: (url: string, opts?: { waitMs?: number }) => Promise<{ pane_id: string; url?: string; title?: string; source?: string; opened_by?: string }>;
-  /** R107: attaches the add-on to the app window that opened after a browser app (--app-id) was started (default: the node's browser extension wiring). */
+  /** Attaches the add-on to the app window that opened after a browser app (--app-id) was started (default: the node's browser extension wiring). */
   attachApp?: AttachApp;
-  /** D72: lets go of a pane attached to the wrong app window (default: the node's browser extension wiring). */
+  /** Lets go of a pane attached to the wrong app window (default: the node's browser extension wiring). */
   releasePane?: (paneId: string) => Promise<unknown>;
-  /** R101a: true when this machine's browser add-on was paired (default: the node's browser extension wiring). */
+  /** true when this machine's browser add-on was paired (default: the node's browser extension wiring). */
   isPaired?: () => boolean;
-  /** R101a rework: test hook, the cut-off for the whole auto attempt (default AUTO_OPEN_TAB_TOTAL_MS). */
+  /** Test hook, the cut-off for the whole auto attempt (default AUTO_OPEN_TAB_TOTAL_MS). */
   autoTotalMs?: number;
-  /** R101a: this machine's name for the notes the owner reads (default: the host name). */
+  /** This machine's name for the notes the owner reads (default: the host name). */
   machine?: () => string;
   agent: () => Promise<string | undefined>;
   send: (kind: string, payload: Record<string, unknown>) => Promise<unknown>;
@@ -121,17 +121,17 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
       const fail = (code: string, message: string): Promise<unknown> => reply({ error: { code, message } });
       try {
         const open0 = obj(p.open_app);
-        // R101a: a program line that starts a known browser with one web address is that web address (the overlord already sends it as url)
+        // A program line that starts a known browser with one web address is that web address (the overlord already sends it as url)
         const appLine = open0 && open0.desktop_app !== undefined ? browserAppLine(open0.desktop_app) : null;
         const lineUrl = appLine?.url ?? null;
-        // R107: an installed browser app (--app-id, no address) always opens in the real browser with the add-on, whatever the box says
+        // An installed browser app (--app-id, no address) always opens in the real browser with the add-on, whatever the box says
         if (open0 && appLine && lineUrl === null) {
           const line = String(open0.desktop_app);
           const ext = () => import("../../../aux-node/src/browser_ext.ts").then((m) => m.nodeBrowserExt()).catch(() => null);
           return void (await reply(await openBrowserApp({
             start: () => startDesktopApp(d.desktop?.(), line).then((r) => ({ ...r })),
             appId: appLine.appId,
-            // D72: the app's start address, when the request carries one (a second way to tell its window)
+            // The app's start address, when the request carries one (a second way to tell its window)
             startUrl: typeof open0.url === "string" && /^https?:\/\//i.test(open0.url.trim()) ? open0.url.trim() : null,
             detach: d.releasePane ?? (async (paneId) => (await ext())?.releasePane(paneId)),
             paired: async () => (d.isPaired ? d.isPaired() : ((await ext())?.paired() ?? false)),
@@ -140,13 +140,13 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
             ...(typeof open0.by === "string" ? { by: open0.by } : {}),
           })));
         }
-        // R81: a desktop app has no address and needs no browser pane controller
+        // A desktop app has no address and needs no browser pane controller
         if (open0 && open0.desktop_app !== undefined && lineUrl === null) {
           return void (await reply({ ...(await startDesktopApp(d.desktop?.(), open0.desktop_app)) }));
         }
-        // R99b / R103: real_browser true = the owner's real browser via BrowserExtService.openTab (needs no CDP pane controller, no
+        // real_browser true = the owner's real browser via BrowserExtService.openTab (needs no CDP pane controller, no
         // fallback); false or absent = Trellis's own browser (no note).
-        // R107: a browser line with an address (--app=URL or a bare address) is a browser app: always the real browser here
+        // a browser line with an address (--app=URL or a bare address) is a browser app: always the real browser here
         if (open0 && (browserMode(open0.real_browser) === "real" || lineUrl !== null)) {
           const v = validateAppUrl(lineUrl ?? open0.url);
           if (!v.ok) return void (await fail("E_BAD_REQUEST", v.message));
@@ -186,7 +186,7 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
           if (typeof open.mission_id === "string") stamp.mission_id = open.mission_id;
           if (typeof open.by === "string") stamp.opened_by = open.by;
           if (open.canvas === "main" || open.canvas === "second") stamp.in_canvas = open.canvas;
-          // D65: this path is always Trellis's own browser (unticked box, or default), so say so explicitly
+          // This path is always Trellis's own browser (unticked box, or default), so say so explicitly
           const hasExt = d.isPaired ? true : await import("../../../aux-node/src/browser_ext.ts").then((m) => m.nodeBrowserExt() !== null).catch(() => false);
           const opened = await panes.open({ agentId, url: v.value.url, stamp, trellisOnly: true });
           // opened_in says what really happened: a controller that still handed back an add-on tab (x-... / browser_ext) is the real browser

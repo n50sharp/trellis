@@ -1,4 +1,4 @@
-// R113g: the minion's flow bar (src/minionui/flow-nav.mjs, served under the shared URL by aux-node/src/minion_pages.ts)
+// The minion's flow bar (src/minionui/flow-nav.mjs, served under the shared URL by aux-node/src/minion_pages.ts)
 // and the shared bar (static/flow-nav.mjs) must agree for a minion: same steps, same links, same done / current / todo
 // marks. Until minion_pages.ts stops swapping the file, this keeps the two from drifting apart.
 import assert from "node:assert/strict";

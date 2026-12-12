@@ -1,4 +1,4 @@
-// R134 SRC-1: Safe read-only repo folder intake (no git, no spawn, no symlinks out, deny list, caps).
+// Safe read-only repo folder intake (no git, no spawn, no symlinks out, deny list, caps).
 // Design: docs/design/2026-12-06-r134-use-source-code.md (section 3.2, card 5 of section 7).
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { basename, extname, join, posix, relative, sep } from "node:path";

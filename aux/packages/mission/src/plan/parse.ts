@@ -1,9 +1,9 @@
-// T104 step 1: the overlord aux tool `mission.plan {mission_id}` (specs/009-missions/spec.md design decision 4,
-// scenario 1; plan.md D2). It returns the parsed mission fields and the online minions with their capabilities and
+// The overlord aux tool `mission.plan {mission_id}` (specs/009-missions/spec.md design decision 4,
+// scenario 1; plan.md). It returns the parsed mission fields and the online minions with their capabilities and
 // pane apps (from core fleet.status), the context the overlord planning turn (turn.ts) plans against.
 // Apps are records (decision 2): nothing here names a specific app.
 //
-// The mission store (T102, store/api.ts `Missions`) and the E31 queue (`FleetTasks`) are injected through the small
+// The mission store (store/api.ts `Missions`) and the task queue (`FleetTasks`) are injected through the small
 // structural ports below, so this module depends on neither implementation.
 
 import { ownerChangesOf } from "./owner_change.ts";
@@ -14,7 +14,7 @@ export type AppRecord =
   | string
   | { app_id: string; source: "web" | "desktop"; name?: string; origin?: string; command?: string };
 
-/** The mission row as the T102 store returns it (fields this module reads). */
+/** The mission row as the store returns it (fields this module reads). */
 export interface MissionRecord {
   mission_id: string;
   text?: string;
@@ -23,7 +23,7 @@ export interface MissionRecord {
   scope?: string | null;
   sub_objectives?: string[];
   roles?: { name: string; does: string }[];
-  /** R113m: the machines the owner picked (name or node id). */
+  /** The machines the owner picked (name or node id). */
   machines?: string[];
   apps: AppRecord[];
   time_window?: { from?: string; to?: string; tz?: string } | null;
@@ -33,7 +33,7 @@ export interface MissionRecord {
   plan_revision: number;
 }
 
-/** A planned step row (T102 mission_tasks). */
+/** A planned step row (mission_tasks). */
 export interface MissionStepRow {
   step_no: number;
   task_id: string | null;
@@ -50,12 +50,12 @@ export interface MissionStepRow {
   way_hint?: "direct" | "agent" | { skill: string; inputs: Record<string, string> };
 }
 
-/** What plan/ needs from the T102 mission store (`Missions` fits). */
+/** What plan/ needs from the mission store (`Missions` fits). */
 export interface MissionsPort {
   get(p: { mission_id: string }): { mission: MissionRecord; tasks: MissionStepRow[] };
   transition(p: { mission_id: string; to: string; reason?: string; by?: string }): Promise<unknown>;
   record(kind: "mission_planned" | "mission_updated", payload: Record<string, unknown>): Promise<unknown>;
-  /** D28: says a line in the mission's Agent Chat history (the real store has it; a test double may not). */
+  /** Says a line in the mission's Agent Chat history (the real store has it; a test double may not). */
   say?(mission_id: string, text: string): Promise<unknown>;
 }
 
@@ -65,14 +65,14 @@ export type FleetStatusFn = () => Promise<unknown>;
 export interface MinionInfo {
   node_id: string;
   name?: string;
-  /** R144: every other name the machine goes by (registry name, host name, the Windows host name), so the owner's word for it matches. */
+  /** Every other name the machine goes by (registry name, host name, the Windows host name), so the owner's word for it matches. */
   aliases?: string[];
   capabilities: string[];
   pane_apps: string[];
 }
 
 /**
- * R112a: what one app can do on one machine, so the planner learns app abilities from the app's own working skills
+ * What one app can do on one machine, so the planner learns app abilities from the app's own working skills
  * and feature list (never from a name in the planner). `inputs` are the skill's blanks, e.g. ["place"] for "Go to [place]".
  */
 export interface AppAbilities {
@@ -85,7 +85,7 @@ export interface AppAbilities {
 }
 
 /**
- * One skill of an app on a machine, as the planner reads it. R140: everything the planner needs to choose it: what it does (goal, the
+ * One skill of an app on a machine, as the planner reads it: everything the planner needs to choose it: what it does (goal, the
  * app's own words), its inputs with an example value, how it works (the app's command / an address change / clicks on the page) and what a
  * command answers. Only skills whose test run passed on that machine are given (abilities.ts).
  */
@@ -94,13 +94,13 @@ export interface AppSkill {
   inputs: string[];
   goal: string;
   command?: AppCommand;
-  /** R140: how a run does it: the app's own command, an address change (the view moves), or clicks on the page. */
+  /** How a run does it: the app's own command, an address change (the view moves), or clicks on the page. */
   way?: "command" | "address" | "clicks";
-  /** R140: an example value per input, as the skill was learned with ("place": "Changi"). */
+  /** An example value per input, as the skill was learned with ("place": "Changi"). */
   examples?: Record<string, string>;
 }
 
-/** D109c: a skill that is the app's own command (its tool): what it takes and what it answers. */
+/** A skill that is the app's own command (its tool): what it takes and what it answers. */
 export interface AppCommand {
   tool: string;
   /** Dotted argument names, for example "area.lat". */
@@ -115,7 +115,7 @@ export interface AppCommand {
 
 /** The mission.plan tool result. */
 export interface PlanContext {
-  /** R122: the run number of a rerun (2 and up); absent for the first run. */
+  /** The run number of a rerun (2 and up); absent for the first run. */
   run?: number;
   mission: {
     mission_id: string;
@@ -128,7 +128,7 @@ export interface PlanContext {
     interests: string[];
     sub_objectives?: string[];
     roles?: Array<{ name: string; does: string }>;
-    /** R113m: the machines the owner picked (name or node id); absent or empty: the planner chooses. */
+    /** The machines the owner picked (name or node id); absent or empty: the planner chooses. */
     machines?: string[];
     state: string;
     plan_revision: number;
@@ -136,15 +136,15 @@ export interface PlanContext {
   /** The app_origin values a step may use: web origins and desktop app ids. */
   allowed_apps: string[];
   minions: MinionInfo[];
-  /** R112a: per app (on the target machine), its working skills and feature list. Empty when none is known. */
+  /** Per app (on the target machine), its working skills and feature list. Empty when none is known. */
   app_abilities?: AppAbilities[];
-  /** v1.0.11: the owner watches the app while it runs (absent: the mission's words decide, turn.ts watchedMission). */
+  /** The owner watches the app while it runs (absent: the mission's words decide, turn.ts watchedMission). */
   watched?: boolean;
-  /** R158: what earlier missions taught the planner about these apps (learn/plan_journal.ts), per app. */
+  /** What earlier missions taught the planner about these apps (learn/plan_journal.ts), per app. */
   planner_lessons?: AppLessons[];
-  /** R170: what the owner changed in the plan (their Change words, in order), read from the mission's text; the top instruction of the plan. */
+  /** What the owner changed in the plan (their Change words, in order), read from the mission's text; the top instruction of the plan. */
   owner_changes?: string[];
-  /** R171 (R170's chat part): what the owner told the agent in Agent Chat with this mission selected (instructions, oldest first); said with the changes. */
+  /** What the owner told the agent in Agent Chat with this mission selected (instructions, oldest first); said with the changes. */
   owner_notes?: string[];
 }
 
@@ -235,15 +235,15 @@ export function onlineMinions(status: unknown): MinionInfo[] {
 export interface PlanToolDeps {
   missions: MissionsPort;
   fleetStatus: FleetStatusFn;
-  /** R112a: the working skills and feature list of the mission's apps on the online machines (optional; planning works without). */
+  /** The working skills and feature list of the mission's apps on the online machines (optional; planning works without). */
   appAbilities?: (p: { apps: AppRecord[]; minions: MinionInfo[]; mission_id?: string }) => Promise<AppAbilities[]> | AppAbilities[];
-  /** R122: which run of the mission this is (1 = the first; each set-up-again adds one). Plans a rerun with the last run's skills, and keys its tasks apart. */
+  /** Which run of the mission this is (1 = the first; each set-up-again adds one). Plans a rerun with the last run's skills, and keys its tasks apart. */
   runOf?(mission_id: string): number;
-  /** R158: the planner's own lessons for the mission's apps (the overlord's planner journal); planning works without. */
+  /** The planner's own lessons for the mission's apps (the overlord's planner journal); planning works without. */
   plannerLessons?(apps: string[]): AppLessons[];
-  /** R171: the owner's Agent Chat instructions for this mission (owner_change.ts ownerChatNotes); planning works without. */
+  /** The owner's Agent Chat instructions for this mission (owner_change.ts ownerChatNotes); planning works without. */
   ownerNotes?(mission_id: string): string[];
-  /** R171: keeps the owner's changes and chat instructions as owner lessons of the mission's apps (the planner journal); optional. */
+  /** Keeps the owner's changes and chat instructions as owner lessons of the mission's apps (the planner journal); optional. */
   rememberOwner?(apps: string[], said: { changes: string[]; notes: string[] }): unknown;
 }
 
@@ -292,9 +292,9 @@ export async function missionPlan(deps: PlanToolDeps, params: { mission_id: stri
     app_abilities,
     ...((deps.runOf?.(id) ?? 1) > 1 ? { run: deps.runOf!(id) } : {}),
     ...(planner_lessons.length > 0 ? { planner_lessons } : {}),
-    // R170: the Change words live in the mission's text; the planner reads the objective, which is a separate field
+    // The Change words live in the mission's text; the planner reads the objective, which is a separate field
     ...(ownerChangesOf(m.text).length > 0 ? { owner_changes: ownerChangesOf(m.text) } : {}),
-    // R171: the owner's Agent Chat words for this mission reach the planner with the changes
+    // The owner's Agent Chat words for this mission reach the planner with the changes
     ...(owner_notes.length > 0 ? { owner_notes } : {}),
   };
 }

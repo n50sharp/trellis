@@ -1,4 +1,4 @@
-// D108e (Kheira v1.0.7): exploring never leaves the app changed for the owner. Some presses change how the WHOLE app looks or reads: a language
+// Exploring never leaves the app changed for the owner. Some presses change how the WHOLE app looks or reads: a language
 // or region choice, layout and docking, a theme, units, a panel's size. The Ryzen run of 5 Dec (15 min) pressed "Deutsch DE": the app switched
 // to German, kept that after a reload, and no English button name could be found again in the 24 test runs.
 // This file says which controls those are and how a press of one is put back; objective.ts presses each kind at most once, puts it back at once
@@ -63,7 +63,7 @@ export function appWideKind(f: { name: string; group?: string }): AppWideKind | 
 }
 
 /**
- * D108g: is this app chrome (how the app looks, reads or is reached) rather than something the app does? Language, layout, docking, panel size,
+ * Is this app chrome (how the app looks, reads or is reached) rather than something the app does? Language, layout, docking, panel size,
  * theme and units (appWideKind), and attribution, help, about, sign-in or keys, share links. Exploring tries what the app does first and chrome
  * last, so a short run spends its time on the real features. A control behind a chrome panel (its path starts there) is chrome too.
  */
@@ -80,11 +80,11 @@ const CHROME_NAME = [
   /^(?:my\s+)?account(?: settings)?$|^about\b/i,
   /\blanguages?\b/i,
 ];
-/** D108g: a button that puts a first-visit card away ("SKIP · ESC", "Don't show this again", "Not now"). */
+/** A button that puts a first-visit card away ("SKIP · ESC", "Don't show this again", "Not now"). */
 export const isPopupDismiss = (name: string): boolean => /^\s*(?:skip\b|don[’']?t show|not now\b|maybe later\b|got it\b|dismiss\b)/i.test(name);
 
 /**
- * D108g: a button that makes or removes something ("NEW SCENE", "+ CAPTURE SHOT", "DEL"). An app may ask for a name or a yes in a browser box,
+ * A button that makes or removes something ("NEW SCENE", "+ CAPTURE SHOT", "DEL"). An app may ask for a name or a yes in a browser box,
  * which freezes the page until a person answers it, so exploring tries these after everything else: a freeze then costs nothing.
  */
 export const mayRaiseBox = (name: string): boolean => /^\s*\+?\s*(?:new\s|create\b|capture\b|update\b|del\b)/i.test(name) && switchBase(name.trim()) === null;

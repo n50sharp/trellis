@@ -1,7 +1,7 @@
-// mission.create and the mission state machine on the overlord aux (A9, T102; E36-S01).
+// mission.create and the mission state machine on the overlord aux (A9).
 // Specification references:
 // - specs/009-missions/spec.md scenario 1 and design decisions 1, 2 and 8 (mission record in fleet.db, ledger
-//   mission_created; text and structured fields stored as given; the planner (T104) parses)
+//   mission_created; text and structured fields stored as given; the planner parses)
 // - schema/v1/events.json mission_created, mission_planned, mission_state_change
 // - docs/spec/05-design.md section 3.5 (missions, mission_tasks), section 2.2 (ledger.append)
 //
@@ -42,7 +42,7 @@ export interface MissionFields {
   interests?: string[];
   sub_objectives?: string[];
   roles?: MissionRole[];
-  /** R113m: the machines the owner picked (name or node id); the plan keeps every step on them. */
+  /** The machines the owner picked (name or node id); the plan keeps every step on them. */
   machines?: string[];
   /** Mission setup systems; mapped to apps and appended to `apps`. */
   systems?: string[];
@@ -60,7 +60,7 @@ export interface CreateParams {
   sops?: string[];
 }
 
-/** Sets the first mission_mode_set right after mission_created (trust/modes.ts `init`, wired by T164). */
+/** Sets the first mission_mode_set right after mission_created (trust/modes.ts `init`). */
 export type ModeInit = (mission_id: string, p: { mode?: CreateParams["mode"]; sops?: string[]; by?: string }) => Promise<unknown>;
 
 export interface UpdateParams {
@@ -101,7 +101,7 @@ export function ulid(now = Date.now()): string {
 
 export const MISSION_NAME_MAX = 80;
 
-/** R113m: the picked machines are plain names or ids: trimmed, blanks and repeats dropped (a list of anything else is left for the projection to refuse). */
+/** The picked machines are plain names or ids: trimmed, blanks and repeats dropped (a list of anything else is left for the projection to refuse). */
 function cleanMachines(payload: Record<string, unknown>): void {
   const m = payload.machines;
   if (!Array.isArray(m) || !m.every((x) => typeof x === "string")) return;
@@ -195,7 +195,7 @@ export class Missions {
   }
 
   /**
-   * D29: save edits to a draft or planned mission's setup (appends mission_updated). Only what is given changes.
+   * Save edits to a draft or planned mission's setup (appends mission_updated). Only what is given changes.
    * `fields.systems` replaces the mission's apps (an owner who removed a system expects it gone); a planned mission
    * whose setup changed goes back to draft so it can be planned again. Anything else is refused: nothing appended.
    */
@@ -229,7 +229,7 @@ export class Missions {
   }
 
   /**
-   * D28: say something in the mission's Agent Chat history, from the overlord (appends a plain mission_msg; the chat
+   * Say something in the mission's Agent Chat history, from the overlord (appends a plain mission_msg; the chat
    * projection reads it from the ledger like any other). Used when planning could not finish.
    */
   say(mission_id: string, text: string): Promise<void> {
@@ -249,7 +249,7 @@ export class Missions {
       if (!m) throw new CoreError({ code: "E_NOT_FOUND", message: `mission ${id} not found` });
       if (m.archived) return { mission: m };
       const by = typeof p.by === "string" && p.by !== "" ? p.by : "overlord";
-      // R71: a mission stuck in judging cannot finish once archived (the store refuses moves of an archived mission), so it
+      // A mission stuck in judging cannot finish once archived (the store refuses moves of an archived mission), so it
       // is closed as failed first, like a running one is.
       if (m.state === "judging") {
         await this.recordLocked("mission_state_change", { mission_id: id, from: "judging", to: "failed", reason: `archived by ${by}`, by });
@@ -262,7 +262,7 @@ export class Missions {
   }
 
   /**
-   * R71: a real Delete. Appends mission_deleted {mission_id, by, at, name?} (the audit ledger stays append-only and keeps this
+   * A real Delete. Appends mission_deleted {mission_id, by, at, name?} (the audit ledger stays append-only and keeps this
    * marker) and drops the mission, its plan steps and modes from the store, so no list shows it again. A running mission
    * is refused (archive stops it); an unknown one is E_NOT_FOUND.
    */
@@ -276,7 +276,7 @@ export class Missions {
     });
   }
 
-  /** R71: "Delete all archived": every archived mission that is not running is deleted, one mission_deleted marker each. */
+  /** "Delete all archived": every archived mission that is not running is deleted, one mission_deleted marker each. */
   deleteArchived(params: { by?: string } = {}): Promise<{ deleted: number; mission_ids: string[] }> {
     const p = obj(params);
     const by = typeof p.by === "string" && p.by !== "" ? p.by : "overlord";
@@ -337,7 +337,7 @@ export class Missions {
   }
 
   /**
-   * R122: set an ended mission (done, or failed/stopped) up again. It goes back to draft (appends mission_state_change {from, to: draft}),
+   * Set an ended mission (done, or failed/stopped) up again. It goes back to draft (appends mission_state_change {from, to: draft}),
    * keeping its text, objective, apps and plan history, so the planner can plan it again and the owner can approve a new run. The
    * same mission: no copy is made. Anything not ended, or archived, is refused (E_CONFLICT) and nothing is appended.
    */
@@ -414,7 +414,7 @@ export class Missions {
   }
 }
 
-/** The aux API method this card provides (wave-0 contract); mission.plan / plan_edit / start come with T104. */
+/** The aux API method this module provides (wave-0 contract); mission.plan / plan_edit / start come with the planner. */
 export const MISSION_STORE_METHODS = ["mission.create"] as const;
 export type MissionStoreMethod = (typeof MISSION_STORE_METHODS)[number];
 

@@ -1,13 +1,13 @@
-// R134 SRC-2 (Kheira v1.0.8): code facts become the SAME skills exploring saves, each tested once on the live app.
+// Code facts become the SAME skills exploring saves, each tested once on the live app.
 // Design: docs/design/2026-12-06-r134-use-source-code.md (sections 3.4, 3.5, 4; card 6 of section 7).
-//   app command -> a tool skill (D108h shape); a change command is saved untested, asks before every run, never called here
-//   address key -> the app's address vocabulary (R118) and, with a known value, a direct-way skill
+//   app command -> a tool skill (shape); a change command is saved untested, asks before every run, never called here
+//   address key -> the app's address vocabulary and, with a known value, a direct-way skill
 //   GET route   -> a read op candidate through the ops review (LearnOpsService -> verifyAll -> propose)
 // Two steps: draftSourceSkills() tests and writes nothing; saveSourceSkills() saves what the owner kept.
-// New code here is the fact -> skill mapping only. Reused: tool_way.tryTool/guessToolArgs (D108h; the round loop is a port of
+// New code here is the fact -> skill mapping only. Reused: tool_way.tryTool/guessToolArgs (the round loop is a port of
 // aux-node/src/wire_learn.ts wireExploreReach, which this package cannot import), seed.parseToolList/seedObjectiveName,
-// replay.replaySkill (applyDirect + address check), objective.sameObjective/dataFields (R115), skillfile, share_pack uid,
-// repair.keptStepsPath/keptStepsText (D97: the old version is kept first), pi-schema through schema_fit.ts.
+// replay.replaySkill (applyDirect + address check), objective.sameObjective/dataFields, skillfile, share_pack uid,
+// repair.keptStepsPath/keptStepsText (the old version is kept first), pi-schema through schema_fit.ts.
 // From Hermes Agent (MIT) tools/skills_sync.py _update_existing_skill: an unchanged source writes nothing.
 
 import { isSecretOrUnstable, packDirectWay } from "../direct.ts";
@@ -31,7 +31,7 @@ export interface SourceMakeInput {
   /** The address the app's pane is on now (where address skills start). */
   startUrl: string;
   facts: SourceFacts;
-  /** What the running app offers (seed.collectSeed): its command list is the live check (E2). */
+  /** What the running app offers (seed.collectSeed): its command list is the live check. */
   seed?: SeedList;
   machine: string;
 }
@@ -134,7 +134,7 @@ const directKeys = (d: LearnedSkillData): string => (d.direct ? [d.direct, ...(d
 /** What makes two tool ways the same command: not the values (an id read from another answer differs from run to run). */
 const toolShape = (w: ToolWay | undefined): string => (w ? JSON.stringify([w.via, w.endpoint, w.steps.map((s) => [s.tool, s.kind, Object.keys(s.args ?? {}).sort()])]) : "");
 
-/** One skill per objective (R115): the skill this row is another way of, each taken once. */
+/** One skill per objective: the skill this row is another way of, each taken once. */
 function matchExisting(row: SourceRow, mine: Existing[], taken: Set<string>): Existing | undefined {
   const free = mine.filter((s) => !taken.has(s.id));
   const byObjective = free.find((s) => sameObjective(objectiveOf(row.data), objectiveOf(s.data)));
@@ -293,7 +293,7 @@ async function commandRows(input: SourceMakeInput, deps: SourceMakeDeps, at: str
   }
   const itemOf = (c: Command): Pick<SeedItem, "name" | "kind" | "tool"> => ({ name: c.name, kind: c.kind, tool: { via: "mcp", endpoint: c.live?.tool?.endpoint ?? endpoint, name: c.fact.name, params: c.params } });
 
-  // D108h: reads are tried in rounds, so what one answers (an id) fills the same-named input of another. A change is never called.
+  // Reads are tried in rounds, so what one answers (an id) fills the same-named input of another. A change is never called.
   const mem: ToolMemory = new Map();
   const tried = new Map<Command, ToolTried & { ms: number }>();
   const callable = commands.filter((c) => c.live);

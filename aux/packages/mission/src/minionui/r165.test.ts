@@ -1,4 +1,3 @@
-// R165 (Cheng 7 Dec: "why can't i see the interaction of what the Kheira trying to do, the verbose is zero ... nothing on the chat"):
 // the minion's own page. What this machine's runner says about its task (step starts, "ran the skill ...", "ran the app command ...",
 // "confirmed") is listed by GET /mission/api/assist (the minion page's Agent Chat and the add-on's side panel on this node), and a
 // line that arrives later shows on the next poll. The work recorder (chat/task_context.ts) keeps the timed lines.

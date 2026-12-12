@@ -1,4 +1,4 @@
-// v1.1.2 R203-B: the overlord sends mission_name in every task body (fanout, takeWork + clean-up, continueBlocked)
+// The overlord sends mission_name in every task body (fanout, takeWork + clean-up, continueBlocked)
 // and omits it when the plain name is only the mission id.
 import assert from "node:assert/strict";
 import { test } from "node:test";

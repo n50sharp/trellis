@@ -1,4 +1,4 @@
-// R123 (Kheira v1.0.7): the live-agent side of /stop, /steer and /btw. The page servers (aux-node) hand their AuxTurns here; this turns it
+// The live-agent side of /stop, /steer and /btw. The page servers (aux-node) hand their AuxTurns here; this turns it
 // into the AssistControl that createAssist wants (overlord) and the control port the minion chat command wants (minionui/command.ts).
 import type { AssistControl } from "./assist.ts";
 

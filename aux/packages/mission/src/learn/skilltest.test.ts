@@ -1,4 +1,4 @@
-// D96 (Kheira v1.0.4): every saved skill gets ONE test run: working (goal met), not working yet (plain reason) or untested (unsafe).
+// Every saved skill gets ONE test run: working (goal met), not working yet (plain reason) or untested (unsafe).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildSkillText, deriveGoal, LearnService, skillId, type RecInputEvent } from "./index.ts";
@@ -213,7 +213,7 @@ test("a run that is stopped (aborted signal) is not working, a tiny limit leaves
   const b = await recordCloudLayer();
   const slow = new LearnService({ panes: b.pane, store: b.store, settleMs: 20, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) });
   const t2 = await slow.verify(b.id, "p1", { limitMs: 1 });
-  // R151: time used up before the first step ran says nothing about the skill: untested, never "not working yet"
+  // Time used up before the first step ran says nothing about the skill: untested, never "not working yet"
   assert.equal(t2.status, "untested");
   assert.match(t2.reason ?? "", /time was up/);
   const c = await a.svc.verify("learned-nope", "p1").then(() => "ok", (e: Error) => e.message);

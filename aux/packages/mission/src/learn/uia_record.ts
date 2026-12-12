@@ -1,4 +1,4 @@
-// Watch me on the desktop (R72 on Windows apps, R75-8; spike docs/spikes/r75-uia-spike.md section 4 and 8). The owner uses a
+// Watch me on the desktop (on Windows apps, spike docs/spikes/r75-uia-spike.md section 4 and 8). The owner uses a
 // Windows app; the UI Automation helper raises events (Invoke, Value, Selection, Toggle, ExpandCollapse, TextChanged, Focus,
 // and a lot of Name changes). This recorder turns them into steps, and synthesizeUiaOp turns steps into a `uia` op for the
 // app-driver skill (the op format and its save-time refusals are in @trellis/skills ops.ts, injected here as `validate`).
@@ -11,7 +11,7 @@
 //   * several events share one millisecond, so order inside a burst is not reliable: arrival order is kept, never sorted;
 //   * steps are keyed by AutomationId first; a name is kept only when there is no id, and never for the owner's own content
 //     (a TabItem or ListItem name is a file name or a document title);
-//   * a password field's value is never kept, not even in memory, and text that looks like a secret is dropped like in R72.
+//   * a password field's value is never kept, not even in memory, and text that looks like a secret is dropped like in the Watch me recorder.
 // Slot detection is by value: what the owner typed (or the digits they pressed) is matched against the sample values the
 // owner or the agent names ("the number I added"), like the Watch me typed-value matching in the proposal (section 3.3).
 // Written for this card: no API-Anything code is used here (its code is about HTTP capture and op JSON, not UIA).

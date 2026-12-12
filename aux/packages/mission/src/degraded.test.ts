@@ -1,4 +1,4 @@
-// T114 degraded table: a minion that misses 3 heartbeats (E18-S02) shows its running tasks degraded and the
+// Degraded table: a minion that misses 3 heartbeats shows its running tasks degraded and the
 // mission blocked (orphan mode, no re-plan, spec 009 "Not in this slice"); back online the mission runs again.
 import { test } from "node:test";
 import assert from "node:assert/strict";

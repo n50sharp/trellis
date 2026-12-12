@@ -1,4 +1,4 @@
-// Browser extension node side (card t_67ea0d28): ticket single use + 30 s expiry, pair -> session, a fake extension
+// Browser extension node side: ticket single use + 30 s expiry, pair -> session, a fake extension
 // attaches a tab -> the pane is listed -> act reaches the fake extension -> result + audit row, detach removes the pane,
 // a frame reaches the canvas hook. Real http server, real WebSocket (the global client), no network beyond loopback.
 import assert from "node:assert/strict";
@@ -325,7 +325,7 @@ test("detach removes the pane; a closed browser removes them all; its saved pair
     x.ws.close();
     await x.until(() => r.svc.list().length === 0);
     assert.ok(r.events.some((e) => e.type === "detached" && e.pane_id === b!.pane_id));
-    // R99a: the pairing outlives the socket: the same saved token opens a new session (no ticket again), with no tabs yet
+    // The pairing outlives the socket: the same saved token opens a new session (no ticket again), with no tabs yet
     const ws2 = new WebSocket(`ws://${r.base}/mission/api/browser/session`, [`trellis-ext.${x.session.session_token}`]);
     assert.ok(await new Promise<boolean>((res) => { ws2.onopen = () => res(true); ws2.onerror = () => res(false); }));
     assert.equal(r.svc.list().length, 0);
@@ -489,7 +489,7 @@ test("R101a: isPaired is false until a ticket is spent, true while the pairing l
   }
 });
 
-// ---- D67 (Kheira v1.0.1): Kheira starts the browser ON the address and attaches that tab (no empty page, no second tab) ----
+// ---- Kheira starts the browser ON the address and attaches that tab (no empty page, no second tab) ----
 class SockStub implements WsConn {
   closed = false;
   sent: Array<Record<string, any>> = [];
@@ -623,7 +623,7 @@ test("D67: with the add-on already connected nothing is launched and the tab is 
   svc.close();
 });
 
-// ---- D64 (Kheira v1.0.1): the pairing survives a Kheira restart or update; it ends only on unpair or after 7 days with no connection ----
+// ---- the pairing survives a Kheira restart or update; it ends only on unpair or after 7 days with no connection ----
 const DAY = 24 * 60 * 60 * 1000;
 function pairedSvc(file: string, clock: { t: number }, extra: { onError?: (e: unknown) => void } = {}) {
   return new BrowserExtService({ nodeId: "ryzen", now: () => clock.t, requestTimeoutMs: 2000, store: createFilePairingStore(file), ...extra });
@@ -818,7 +818,7 @@ test("D64: with no store (default) nothing is written and a restart forgets the 
   c.close();
 });
 
-// ---- D63 (Kheira v1.0.3): an out-of-date add-on that does not answer is told to update, not "did not answer" ----
+// ---- an out-of-date add-on that does not answer is told to update, not "did not answer" ----
 test("D63: an old add-on (no open_tab, or an older version) that does not answer is told: the add-on is out of date, update it", async () => {
   const r = await rig({ requestTimeoutMs: 60 });
   try {

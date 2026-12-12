@@ -1,11 +1,11 @@
 // Assist: the overlord agent answers the owner on the setup pages and proposes a form patch the page applies on
-// click (spec 015 design decision 4 and scenario 2; tasks.md 'HTTP shapes' and 'Assist patches' = T197).
+// click (spec 015 design decision 4 and scenario 2; tasks.md 'HTTP shapes' and 'Assist patches').
 // The service never writes a mission, a team or a setting: it validates the patch and returns it.
-// R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, card F2): answer() runs its lookups side by side, each within LOOKUP_MS.
-// R200 F4 (docs/ux/v112/r200-chat-speed.md section 3, card F4): history() and newChatInfo() warm the agent session in the background at most once per session.
-// R200 F6 (docs/ux/v112/r200-chat-speed.md section 3, card F6): when the overlord-assist profile holds the fixed rules in its system prompt, a turn sends only what changed.
-// R200 F8 (same doc, card F8): on operate/browser a reply with no JSON but plain words is the answer (no pane action, no second model call).
-// R200 F9 (same doc, card F9): one small file per chat session under <aux state>/assist-chats/ (Hermes' one-file-per-session
+// answer() runs its lookups side by side, each within LOOKUP_MS.
+// history() and newChatInfo() warm the agent session in the background at most once per session.
+// when the overlord-assist profile holds the fixed rules in its system prompt, a turn sends only what changed.
+// on operate/browser a reply with no JSON but plain words is the answer (no pane action, no second model call).
+// one small file per chat session under <aux state>/assist-chats/ (Hermes' one-file-per-session
 // layout, session_rescue.py) instead of one assist.json read and rewritten whole twice per turn; the old file is moved in once.
 import { DEFAULT_AGENT_NAME, applyNamePrefix, readAgentName } from "../../../agent-runtime/src/default_rules.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -33,10 +33,10 @@ import { belongsToMissionLine, cannotSeeTabLine, missionAbout, missionWordOf } f
 
 export type AssistScreen = "mission" | "team" | "operate" | "browser";
 
-/** R203-C (card t_58243b48): the pages that show one mission's chat; New chat on one resets all three. The Team page keeps its own. */
+/** The pages that show one mission's chat; New chat on one resets all three. The Team page keeps its own. */
 export const MISSION_PAGES: readonly AssistScreen[] = ["mission", "operate", "browser"];
 
-/** R203-C: set inside Assist.readOnly(). Not an argument of history(): the node wraps history() (wire_ui_overlord.ts) and passes on three. */
+/** Set inside Assist.readOnly(). Not an argument of history(): the node wraps history() (wire_ui_overlord.ts) and passes on three. */
 const readingOnly = new AsyncLocalStorage<boolean>();
 
 export interface AssistMessage {
@@ -45,16 +45,16 @@ export interface AssistMessage {
   text: string;
   patch?: Record<string, unknown> | null;
   at: string;
-  /** R123: a /btw question or its answer: drawn as a side note, never part of the agent's own conversation. */
+  /** A /btw question or its answer: drawn as a side note, never part of the agent's own conversation. */
   side?: boolean;
-  /** R124: what the agent did to give this reply, step by step (steps.ts); the page folds it into one "N steps" line. */
+  /** What the agent did to give this reply, step by step (steps.ts); the page folds it into one "N steps" line. */
   steps?: ChatStep[];
 }
 
 /** The turn runner: one prompt in, the agent's final text out. The agent has the pane toolset (profile overlord-assist). */
 export type AssistRunTurn = (prompt: string, opts: { session_id: string; profile: string; recall_text?: string }) => Promise<string>;
 
-/** R49/R55: one agent the owner can talk to in Agent Chat besides the helper: a machine's own agent, or the mission agent. */
+/** One agent the owner can talk to in Agent Chat besides the helper: a machine's own agent, or the mission agent. */
 export interface TalkTarget {
   /** What POST assist `to` carries: "machine:<node>" or "mission". */
   to: string;
@@ -64,26 +64,25 @@ export interface TalkTarget {
   node?: string;
   online?: boolean;
   recommended?: boolean;
-  /** R57: the friendly machine name for the picker, thread and mentions (never a raw n_... node id). */
+  /** The friendly machine name for the picker, thread and mentions (never a raw n_... node id). */
   label?: string;
-  /** R57: what the machine is doing now ("running ...", "idle"), when known. */
+  /** What the machine is doing now ("running ...", "idle"), when known. */
   job?: string;
-  /** R89: the agent profile name that answers on this target, when known. */
+  /** The agent profile name that answers on this target, when known. */
   agent_name?: string;
-  /** R89: the friendly machine name for this target (including the overlord for "mission"). */
+  /** The friendly machine name for this target (including the overlord for "mission"). */
   machine_name?: string;
 }
 
 /**
- * v1.1.1 D18 (R193, Cheng 10 Dec: "the agent chat should have overlord, the mission chats (one for each mission that not yet achieve or
- * deleted), the other machine agents chat."): one entry of Agent Chat's Talk to list (GET /mission/api/assist/talk `talk`). Exactly three
- * kinds. `name` is what the owner reads and never holds an id; the routing fields are never shown. Card D20 answers the same shape on a minion.
+ * One entry of Agent Chat's Talk to list (GET /mission/api/assist/talk `talk`). Exactly three
+ * kinds. `name` is what the owner reads and never holds an id; the routing fields are never shown. The minion page answers the same shape.
  */
 export interface TalkEntry {
   kind: "overlord" | "mission" | "machine";
   /** "Overlord", the mission's plain name, or the machine's name (e.g. "effibit01"). */
   name: string;
-  /** mission: the mission whose chat this is (a message there goes to that mission, D14). */
+  /** mission: the mission whose chat this is (a message there goes to that mission). */
   mission_id?: string;
   /** mission: its state now (running, blocked, failed, ...). */
   state?: string;
@@ -98,12 +97,12 @@ export interface TalkEntry {
 export const OVERLORD_TALK_NAME = "Overlord";
 export const UNNAMED_MISSION = "Unnamed mission";
 
-/** R193: a mission that gets a chat entry: not achieved (done) and not archived or deleted (a deleted one is no longer listed at all). */
+/** A mission that gets a chat entry: not achieved (done) and not archived or deleted (a deleted one is no longer listed at all). */
 export function isOpenMission(m: { state?: string; archived?: boolean | null }): boolean {
   return m.state !== "done" && !m.archived;
 }
 
-/** R57: a node key such as n_zdccf6cctgfx3lto5fz4dih5q is never shown to the owner as a name. */
+/** A node key such as n_zdccf6cctgfx3lto5fz4dih5q is never shown to the owner as a name. */
 export const RAW_NODE_ID = /^n_[a-z0-9]{8,}$/i;
 export const UNNAMED_MACHINE = "Machine (unnamed)";
 export function friendlyMachineName(name: string | undefined, node?: string): string {
@@ -117,17 +116,17 @@ export interface TalkMachine {
   node: string;
   /** Plain machine name (default: the node id). */
   name?: string;
-  /** The machine's host name, when known (D32: "effibit01" matches the member "effibit01 (Windows)" too). */
+  /** The machine's host name, when known ("effibit01" matches the member "effibit01 (Windows)" too). */
   host?: string;
   online: boolean;
   job?: string;
-  /** R89: the agent profile name that answers on this machine, when known. */
+  /** The agent profile name that answers on this machine, when known. */
   agent_name?: string;
 }
 
 const plainName = (v: string): string => v.replace(/\s*[([][^)\]]*[)\]]\s*$/, "").trim().toLowerCase();
 
-/** D32 (R48): the machine the owner meant: the node id, the member name, the name without its bracket part, or the host name, case-insensitive. */
+/** The machine the owner meant: the node id, the member name, the name without its bracket part, or the host name, case-insensitive. */
 export function findMachine<T extends TalkMachine>(machines: readonly T[], wanted: string): T | undefined {
   const w = wanted.trim().toLowerCase();
   if (!w) return undefined;
@@ -136,13 +135,13 @@ export function findMachine<T extends TalkMachine>(machines: readonly T[], wante
   return machines.find((m) => keys(m).includes(w)) ?? machines.find((m) => keys(m).includes(wp));
 }
 
-/** R200 F9: the chat history, one chat session at a time: a turn reads and writes only its own chat. */
+/** The chat history, one chat session at a time: a turn reads and writes only its own chat. */
 export interface AssistStore {
   readChat(sessionId: string): Promise<AssistMessage[]>;
   writeChat(sessionId: string, messages: AssistMessage[]): Promise<void>;
 }
 
-/** R123: the live agent behind a chat's commands. `session_id` is the agent runtime session of the chat (`sid`, or `sid~rN` after a roll). */
+/** The live agent behind a chat's commands. `session_id` is the agent runtime session of the chat (`sid`, or `sid~rN` after a roll). */
 export interface AssistControl {
   /** turn.cancel: ends the running turn; resolves whether one was running. */
   cancel?(session_id: string): Promise<boolean>;
@@ -152,108 +151,108 @@ export interface AssistControl {
   btw?(session_id: string, question: string): Promise<string>;
 }
 
-/** R200 F4: warms the agent runtime session for `sessionId` before the first message. */
+/** Warms the agent runtime session for `sessionId` before the first message. */
 export type WarmSessionFn = (sessionId: string) => Promise<void> | void;
 
 export interface AssistDeps {
   runTurn?: AssistRunTurn;
-  /** R123: /stop, /steer and /btw reach the live agent through this; without it /steer waits for the next turn and /btw runs as a turn of its own session. */
+  /** /stop, /steer and /btw reach the live agent through this; without it /steer waits for the next turn and /btw runs as a turn of its own session. */
   control?: AssistControl;
-  /** The aux state folder: the chat files live in <stateDir>/assist-chats/ (R200 F9) when no store is injected. */
+  /** The aux state folder: the chat files live in <stateDir>/assist-chats/ when no store is injected. */
   stateDir?: string;
   store?: AssistStore;
-  /** R162: where a failed save is logged (default console.error). */
+  /** Where a failed save is logged (default console.error). */
   log?: (line: string) => void;
-  /** R162: pause before the one more try after a failed save, in ms (default 300). */
+  /** Pause before the one more try after a failed save, in ms (default 300). */
   saveRetryMs?: number;
   now?: () => Date;
   /** Operate screen: a snapshot of the running mission (fields, plan steps, last 10 chat messages, machines online). */
   context?: (mission_id: string) => Promise<unknown>;
   /**
-   * Card t_9ecd4077: does one pane action the agent asked for in its answer ({"pane_act": {...}}) on the machine
+   * Does one pane action the agent asked for in its answer ({"pane_act": {...}}) on the machine
    * `node` names (a minion shown in the canvas, or the main machine). The agent drives the main machine's own panes
    * with its pane tools directly; this is the route to a minion's pane. Returns the text the owner is told.
    */
   paneAct?: (op: PaneOp, from: { mission_id?: string }) => Promise<string>;
   /**
-   * Card t_67ea0d28: the tabs the owner attached from his own Chrome (browser extension), each a pane on a node.
+   * The tabs the owner attached from his own Chrome (browser extension), each a pane on a node.
    * The operate and browser screens list them, so "click X in my tab" acts on one through paneAct.
    */
   browserTabs?: () => Promise<BrowserTab[]> | BrowserTab[];
-  /** D100 (Kheira v1.0.4): connected browser add-on version status so chat names an out-of-date add-on plainly. */
+  /** Connected browser add-on version status so chat names an out-of-date add-on plainly. */
   browserStatus?: () => Promise<ExtStatusSummary | null | undefined> | ExtStatusSummary | null | undefined;
-  /** R31 rule 4: the agent's own name (Welcome page). Default: the name in <stateDir>/welcome.json, else "Trellis". "" = no prefix (tests of other behaviour). */
+  /** Rule 4: the agent's own name (Welcome page). Default: the name in <stateDir>/welcome.json, else "Trellis". "" = no prefix (tests of other behaviour). */
   agentName?: () => string;
-  /** R49: the machines the owner can talk to (main machine included), with whether each is online now. */
+  /** The machines the owner can talk to (main machine included), with whether each is online now. */
   machines?: () => Promise<TalkMachine[]> | TalkMachine[];
-  /** R49: one real agent turn on a machine (the fleet agent_turn route). `session_id` keeps that chat's context there. Throws when it does not answer. */
+  /** One real agent turn on a machine (the fleet agent_turn route). `session_id` keeps that chat's context there. Throws when it does not answer. */
   machineTurn?: (node: string, text: string, session_id: string) => Promise<string>;
   /**
-   * D73 (Kheira v1.0.2): "explore this app" for the machine whose agent is on THIS node (the main machine). Kheira starts the safe
+   * "explore this app" for the machine whose agent is on THIS node (the main machine). Kheira starts the safe
    * exploring session and runs the agent turns itself (explore_chat.ts); it gives the plain line to show the owner, or null when the
    * message is not an explore request (or the machine is not this one) and the ordinary turn goes on. `canvas` lists the apps the
    * owner is looking at, the main canvas pane first. Another machine gets the same request through machineTurn, with the app in a hint line.
    */
   exploreChat?: (i: { node: string; text: string; session_id: string; canvas: Array<{ node: string; pane_id: string }> }) => Promise<string | null>;
   /**
-   * R135: the node id of THIS node's own machine in `machines` (the overlord's: core.hello / fleet.status node_id, e.g. "n-local").
+   * The node id of THIS node's own machine in `machines` (the overlord's: core.hello / fleet.status node_id, e.g. "n-local").
    * An explore or "use source code" request sent to the chat helper (no `to`) or the Mission agent goes to that machine's in-code path
    * (exploreChat / machineTurn's source reader), like a message to the machine agent. Without it only the canvas can name the machine.
    */
   mainNode?: () => Promise<string | undefined> | string | undefined;
-  /** R55: the mission's own context for the mission agent: objective, sub objectives, apps, plan steps with machines, task states, recent findings. */
+  /** The mission's own context for the mission agent: objective, sub objectives, apps, plan steps with machines, task states, recent findings. */
   missionBrief?: (mission_id: string) => Promise<string> | string;
-  /** R86: each machine's task state for the mission (Trellis records). Every Chat agent turn for a mission starts with a short block made from it. */
+  /** Each machine's task state for the mission (Trellis records). Every Chat agent turn for a mission starts with a short block made from it. */
   machineTasks?: (mission_id: string) => Promise<ChatTaskInfo[]> | ChatTaskInfo[];
-  /** R50: chat instructions become mission work (tasks on a machine, watch jobs). Absent: agents only reply. */
+  /** Chat instructions become mission work (tasks on a machine, watch jobs). Absent: agents only reply. */
   work?: AssistWork;
   /**
-   * R155: a bare "Stop" typed in a mission's chat (to a machine, to the Mission agent, or in the helper's own chat) ends the mission itself and the
+   * A bare "Stop" typed in a mission's chat (to a machine, to the Mission agent, or in the helper's own chat) ends the mission itself and the
    * answer is the returned line. Null when the mission is neither running nor blocked: the Stop is then answered as before. Before, the machine's
    * model answered "Stopped - nothing was changed on screen" and the mission kept running until it was archived.
    */
   stopMission?: (mission_id: string, by: string) => Promise<string | null>;
-  /** R54: aux config dir (agents/*.toml) for reading the real configured model. */
+  /** Aux config dir (agents/*.toml) for reading the real configured model. */
   configDir?: string;
-  /** R54: override for the configured model id (default: read from configDir/agents/*.toml or stateDir/welcome.json). */
+  /** Override for the configured model id (default: read from configDir/agents/*.toml or stateDir/welcome.json). */
   model?: () => string | null | undefined;
-  /** R54: override for the machine name shown in the New chat confirmation (default: os.hostname()). */
+  /** Override for the machine name shown in the New chat confirmation (default: os.hostname()). */
   machineName?: () => string;
-  /** D12 #8: a chat session whose estimated size passes this size (characters / 4) rolls to a fresh runtime session carrying a short summary (default 100000). */
+  /** A chat session whose estimated size passes this size (characters / 4) rolls to a fresh runtime session carrying a short summary (default 100000). */
   rollAt?: number;
   /** Fallback when the runtime session is unavailable: paste up to 6 recent turns into the prompt. */
   sessionFallback?: boolean;
   /**
-   * v1.1.1 D14 (R194, design decision 8): the owner's words in a mission's chat that answer the step waiting for Retry / Skip / Stop
+   * The owner's words in a mission's chat that answer the step waiting for Retry / Skip / Stop
    * (mission_words.ts) go to that run's task the chat steer way (missions.ts missionAct -> MissionChat.answerWaiting). Answers the plain line
    * ("Retrying step 4 on effibit01."), or null when no step of the mission waits: the words then go on as an ordinary message.
    */
   missionAct?: (mission_id: string, words: string, by: string) => Promise<string | null>;
-  /** D14: the mission's plain name: the helper's replies in a mission's chat are named by the mission, never by the Overlord's name. */
+  /** The mission's plain name: the helper's replies in a mission's chat are named by the mission, never by the Overlord's name. */
   missionName?: (mission_id: string) => Promise<string | undefined> | string | undefined;
   /**
-   * D14: the machine the mission's current run works on (the current task's claimer, else its assignee: missions.ts nodeOfTask). The helper of a
+   * The machine the mission's current run works on (the current task's claimer, else its assignee: missions.ts nodeOfTask). The helper of a
    * mission's chat reads only that machine's tab and acts on no other machine's pane. Null: no run works anywhere now (no limit then).
    */
   missionMachine?: (mission_id: string) => Promise<{ node: string; name: string } | null | undefined> | { node: string; name: string } | null | undefined;
-  /** R200 F2: the most each lookup before the model call may take, in ms (default 500). */
+  /** The most each lookup before the model call may take, in ms (default 500). */
   lookupMs?: number;
-  /** R200 F2: how long the machines list and the browser add-on status are reused, in ms (default 10000; 0 = read every turn). */
+  /** How long the machines list and the browser add-on status are reused, in ms (default 10000; 0 = read every turn). */
   lookupCacheMs?: number;
-  /** D14: the missions with a running or blocked run (waiting: a step waits for Retry / Skip / Stop): the Overlord chat never talks for them. */
+  /** The missions with a running or blocked run (waiting: a step waits for Retry / Skip / Stop): the Overlord chat never talks for them. */
   liveMissions?: () => Promise<Array<{ mission_id: string; name: string; waiting?: boolean }>> | Array<{ mission_id: string; name: string; waiting?: boolean }>;
   /**
-   * v1.1.1 D18 (R193): the missions that get a Talk to entry (isOpenMission: not achieved, not archived or deleted), each with its plain name.
-   * Only the overlord wires it; without it GET assist/talk carries no `talk` list (a minion's page keeps its own picker until card D20).
+   * The missions that get a Talk to entry (isOpenMission: not achieved, not archived or deleted), each with its plain name.
+   * Only the overlord wires it; without it GET assist/talk carries no `talk` list (a minion's page keeps its own picker until it moves to `talk`).
    */
   openMissions?: () => Promise<Array<{ mission_id: string; name: string; state?: string; waiting?: boolean }>> | Array<{ mission_id: string; name: string; state?: string; waiting?: boolean }>;
-  /** R193: whether `node` is this node's own machine (its agent is the Overlord entry, never an "other machine"). Default: mainNode. */
+  /** Whether `node` is this node's own machine (its agent is the Overlord entry, never an "other machine"). Default: mainNode. */
   isOwnMachine?: (node: string) => Promise<boolean> | boolean;
-  /** R200 F4: warm the runtime session in the background on history GET and New chat (default: host registered by overlordRunTurn). */
+  /** Warm the runtime session in the background on history GET and New chat (default: host registered by overlordRunTurn). */
   warmSession?: WarmSessionFn;
 }
 
-/** R50: what an agent asks for with take_work (the mission_take_work tool). */
+/** What an agent asks for with take_work (the mission_take_work tool). */
 export interface WorkRequest {
   instruction: string;
   steps?: string[];
@@ -261,7 +260,7 @@ export interface WorkRequest {
   report_when?: string;
 }
 
-/** D38/D39: how a handed-over task ended: the machine agent's full answer (never cut). */
+/** How a handed-over task ended: the machine agent's full answer (never cut). */
 export interface WorkDone {
   text: string;
   outcome: "done" | "blocked" | "timeout";
@@ -275,31 +274,31 @@ export interface AssistWork {
   /** A plain status of the watch jobs; "" when there are none. */
   status(mission_id: string, node?: string): string;
   /**
-   * R135: does the mission still take new work (not done, failed, judging or archived)? A closed mission selected on the page offers no
+   * Does the mission still take new work (not done, failed, judging or archived)? A closed mission selected on the page offers no
    * hand-off / take_work, so a plain owner request is never turned into a refused job. Missing: every mission counts as open.
    */
   open?(mission_id: string): Promise<boolean> | boolean;
   /**
-   * v1.1.1 D12: the plain words while a run of the mission is still running ("Run 15 of <mission> is still running; stop it first or wait."),
+   * The plain words while a run of the mission is still running ("Run 15 of <mission> is still running; stop it first or wait."),
    * else null. The helper then hands nothing out. Missing: never busy.
    */
   busy?(mission_id: string): Promise<string | null> | string | null;
   /**
-   * D12: a request for a (new) run of the mission: the run is planned and its plan card waits for the owner's approval in the mission's chat,
-   * never a direct assign. Returns what was done, in plain words. Missing: the helper hands the steps over as before (tests of D38/D48).
+   * A request for a (new) run of the mission: the run is planned and its plan card waits for the owner's approval in the mission's chat,
+   * never a direct assign. Returns what was done, in plain words. Missing: the helper hands the steps over as before.
    */
   planRun?(mission_id: string, by?: string): Promise<string>;
 }
 
 const STOP_RE = /^\s*(please\s+)?(stop|cancel|end|quit)(\s+(the\s+)?(watch|watching|monitoring|checking|job|work|mission|it|this|everything|all))?[\s.!]*$/i;
 /**
- * R155 (review F5): the words that end a whole mission (irreversible): a bare Stop, "stop it", or "stop/end/cancel/abort the mission" (the same words as
+ * The words that end a whole mission (irreversible): a bare Stop, "stop it", or "stop/end/cancel/abort the mission" (the same words as
  * chat/api.ts BARE_STOP_RE and STOP_MISSION_RE). STOP_RE above is for watch jobs and takes "cancel", "end", "quit", "stop watching"...; those never end a mission.
  */
 const ENDS_MISSION_RE = /^\s*(?:(?:stop|stop it)|(?:please\s+)?(?:stop|end|cancel|abort)\s+(?:the\s+|this\s+|my\s+)?(?:whole\s+)?mission(?:\s+now)?)\s*[.!]*\s*$/i;
 const STATUS_RE = /^\s*(what('s| is) the )?(status|how('s| is) it going|any news|any update)[?\s.!]*$/i;
 
-/** R50: the part of a machine agent's prompt that lets it accept a chat instruction as mission work. */
+/** The part of a machine agent's prompt that lets it accept a chat instruction as mission work. */
 export function workPreamble(): string {
   return [
     "If the owner gives you a job to carry on as mission work (\"your mission is ...\", steps, or \"monitor ... and tell me when ...\"), accept it with the tool mission_take_work. Do that by replying with ONLY this JSON:",
@@ -351,9 +350,9 @@ export interface AssistAnswer {
   msg_id: string;
   say: string;
   patch: Record<string, unknown> | null;
-  /** The pane action taken for this answer, with its outcome (card t_9ecd4077). */
+  /** The pane action taken for this answer, with its outcome. */
   acted?: { op: PaneOp; ok: boolean; result: string };
-  /** R124: what the agent did for this answer, step by step (steps.ts). */
+  /** What the agent did for this answer, step by step (steps.ts). */
   steps?: ChatStep[];
 }
 
@@ -365,7 +364,7 @@ export interface NewChatResult {
   message: AssistMessage;
 }
 
-/** R200 F5: the helper's reply while it is written. `say` is the whole text so far; it is left out when nothing changed since `since`. */
+/** The helper's reply while it is written. `say` is the whole text so far; it is left out when nothing changed since `since`. */
 export interface PartialReply {
   active: boolean;
   seq: number;
@@ -376,36 +375,36 @@ export interface PartialReply {
 export interface Assist {
   ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; mission_implicit?: boolean; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[]; to?: string }): Promise<AssistAnswer>;
   history(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<AssistMessage[]>;
-  /** R200 F5: the reply being written in this chat (GET /mission/api/assist/partial); `since` is the last `seq` the page got. */
+  /** The reply being written in this chat (GET /mission/api/assist/partial); `since` is the last `seq` the page got. */
   partial?(screen: AssistScreen, missionId?: string, sessionId?: string, since?: number): Promise<PartialReply>;
-  /** D24: true while an agent turn for this chat is running (the owner's message is already in the history). */
+  /** true while an agent turn for this chat is running (the owner's message is already in the history). */
   working?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<boolean>;
-  /** R124: the step lines of the turn running now for this chat (steps.ts); GET assist carries them while `working`. */
+  /** The step lines of the turn running now for this chat (steps.ts); GET assist carries them while `working`. */
   steps?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<ChatStep[]>;
-  /** R49/R55: who the owner can talk to besides the helper (online machines' agents, the mission agent). */
+  /** Who the owner can talk to besides the helper (online machines' agents, the mission agent). */
   talkTargets?(missionId?: string): Promise<TalkTarget[]>;
-  /** R57: the machines that are down right now (shown dimmed in the picker, never selectable). */
+  /** The machines that are down right now (shown dimmed in the picker, never selectable). */
   offlineTargets?(): Promise<TalkTarget[]>;
-  /** v1.1.1 D18 (R193): the Talk to list: Overlord, one entry per open mission, one per other machine (present when deps.openMissions is). */
+  /** The Talk to list: Overlord, one entry per open mission, one per other machine (present when deps.openMissions is). */
   talkList?(): Promise<TalkEntry[]>;
-  /** R89: the overlord's own machine name and agent profile name, when known. */
+  /** The overlord's own machine name and agent profile name, when known. */
   overlordInfo?(): { machine_name: string; agent_name?: string };
-  /** R50: a line from an agent into the chat history of `session_id` (a watch alert). */
+  /** A line from an agent into the chat history of `session_id` (a watch alert). */
   postAgent?(session_id: string, text: string): Promise<void>;
-  /** R123: /stop, /steer and /btw of Agent Chat. They never wait behind the running turn. */
+  /** /stop, /steer and /btw of Agent Chat. They never wait behind the running turn. */
   command?(input: { screen: AssistScreen; command: Exclude<ChatCommandName, "new">; text: string; mission_id?: string; session_id?: string; by?: string }): Promise<ChatCommandResult & { msg_id: string }>;
   newChat(screen: AssistScreen, missionId?: string): Promise<string>;
   newChatInfo?(screen: AssistScreen, missionId?: string): Promise<NewChatResult>;
-  /** R203-C: history() calls made inside `read` warm no agent session (a page reading the mission's other pages). */
+  /** history() calls made inside `read` warm no agent session (a page reading the mission's other pages). */
   readOnly?<T>(read: () => Promise<T>): Promise<T>;
-  /** R203-C: is `sessionId` one of this mission's page chats, open now or closed by New chat? Such a page shows the shared history. */
+  /** Is `sessionId` one of this mission's page chats, open now or closed by New chat? Such a page shows the shared history. */
   sharedSession?(missionId: string, sessionId: string): Promise<boolean>;
-  /** R200 F4: optional hook for custom Assist implementations to warm a session on GET / New chat. */
+  /** Optional hook for custom Assist implementations to warm a session on GET / New chat. */
   warm?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<void> | void;
   currentSessionId(screen: AssistScreen, missionId?: string): Promise<string>;
 }
 
-/** R162: saving assist.json failed twice (the real error is already logged); the owner is told one plain line instead. */
+/** Saving assist.json failed twice (the real error is already logged); the owner is told one plain line instead. */
 export class SaveFailed extends Error {
   causeError: unknown;
   constructor(causeError: unknown) {
@@ -425,20 +424,20 @@ export class AssistError extends Error {
 
 export const NO_MODEL = "set up a model on the Welcome page first";
 const KEEP = 100;
-/** D12 #8: the size (estimated: characters / 4) at which a chat session rolls to a fresh one. */
+/** The size (estimated: characters / 4) at which a chat session rolls to a fresh one. */
 const ROLL_AT = 100_000;
 const HISTORY_TURNS = 6;
 const PAGE_CHARS = 6000;
 const PAGE_READ_MS = 20_000;
-/** R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, F2): the most a lookup before the model call may take; a slower one is left out. */
+/** The most a lookup before the model call may take; a slower one is left out. */
 const LOOKUP_MS = 500;
-/** R200 F2: how long the machines list and the browser add-on status are reused between turns. */
+/** How long the machines list and the browser add-on status are reused between turns. */
 const LOOKUP_CACHE_MS = 10_000;
-/** R200 F2: the mission's machine when its lookup was too slow: the turn reads no tab and acts on no pane (D14 / R194: never another machine's). */
+/** The mission's machine when its lookup was too slow: the turn reads no tab and acts on no pane (never another machine's). */
 const MACHINE_NOT_KNOWN = { node: "", name: "this mission's machine" } as const;
 
 /**
- * R200 F2: `load` once per `ttlMs` (callers within that time share one answer, even a pending one); a failed answer is not kept.
+ * `load` once per `ttlMs` (callers within that time share one answer, even a pending one); a failed answer is not kept.
  * `forget()` drops the kept answer. `clock` is in ms (default performance.now; tests move it by hand).
  */
 export function shortCache<T>(load: () => Promise<T> | T, ttlMs: number, clock: () => number = () => performance.now()): (() => Promise<T>) & { forget(): void } {
@@ -460,7 +459,7 @@ export function shortCache<T>(load: () => Promise<T> | T, ttlMs: number, clock: 
   });
 }
 
-/** D14: two node names of one machine: equal, or both this node's own ("overlord" is how the main machine's own panes are named). */
+/** Two node names of one machine: equal, or both this node's own ("overlord" is how the main machine's own panes are named). */
 function sameNode(a: string | undefined, b: string | undefined, own: string): boolean {
   if (!a || !b) return false;
   if (a === b) return true;
@@ -487,10 +486,10 @@ const SHAPE: Record<AssistScreen, string> = {
   browser: "null",
 };
 
-// R200 F6: PANE_HELP and HANDOFF_HELP moved to aux-node/src/agent_profiles.ts (one copy: the profile's system prompt and this message).
+// PANE_HELP and HANDOFF_HELP moved to aux-node/src/agent_profiles.ts (one copy: the profile's system prompt and this message).
 export { HANDOFF_HELP };
 
-/** The machines whose agent the text names: "@name", "ask <name> agent", "<name> agent" (D32 names: node, member name, host name). */
+/** The machines whose agent the text names: "@name", "ask <name> agent", "<name> agent" (names: node, member name, host name). */
 export function namedMachines<T extends TalkMachine>(text: string, machines: readonly T[]): T[] {
   const out: T[] = [];
   const add = (w: string) => {
@@ -502,7 +501,7 @@ export function namedMachines<T extends TalkMachine>(text: string, machines: rea
 }
 
 export interface PromptExtras {
-  /** v1.1.1 D14 (R194): which machine's tab this mission's chat may read and act on, and whether it was read in this turn. */
+  /** Which machine's tab this mission's chat may read and act on, and whether it was read in this turn. */
   tabRule?: string;
   /** The selected mission's brief (objective, steps, task states): what the helper runs from. */
   brief?: string;
@@ -510,11 +509,11 @@ export interface PromptExtras {
   machines?: string[];
   /** Machines the mission or the owner names: hand these steps over. */
   named?: string[];
-  /** R86: the machines block (formatMachinesBlock); the prompt starts with it. */
+  /** The machines block (formatMachinesBlock); the prompt starts with it. */
   machinesBlock?: string;
-  /** D100: plain one-line notice when the connected browser add-on's version differs from Kheira's. */
+  /** Plain one-line notice when the connected browser add-on's version differs from Kheira's. */
   extUpdateNotice?: string;
-  /** R200 F6: the overlord-assist system prompt holds PLAIN_REPLY, PANE_HELP and HANDOFF_HELP: the message leaves them out. */
+  /** The overlord-assist system prompt holds PLAIN_REPLY, PANE_HELP and HANDOFF_HELP: the message leaves them out. */
   rulesInSystem?: boolean;
 }
 
@@ -586,7 +585,7 @@ function balancedEnd(s: string, start: number): number {
   return -1;
 }
 
-/** D12: the FIRST balanced JSON object with a string "say"; whatever the model wrote after it (an echoed prompt, stray text) is ignored. */
+/** The FIRST balanced JSON object with a string "say"; whatever the model wrote after it (an echoed prompt, stray text) is ignored. */
 function extractJson(text: string): unknown {
   const fence = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
   const body = fence ? fence[1]! : text;
@@ -659,7 +658,7 @@ export function validatePaneOp(raw: unknown): PaneOp | undefined {
 
 /** Most pane actions one chat request may chain (snapshot, click, snapshot, ...): bounds time and cost. */
 export const MAX_PANE_STEPS = 6;
-/** D38: most machine hand-offs one chat request may chain (a mission's steps). */
+/** Most machine hand-offs one chat request may chain (a mission's steps). */
 export const MAX_HANDOFFS = 8;
 /** A refusal is not retried by the loop: the owner is told. */
 const REFUSED = /denied|refused|forbidden|E_FORBIDDEN|not allowed/i;
@@ -687,7 +686,7 @@ function followUpPrompt(prompt: string, done: Array<{ op: PaneOp; ok: boolean; r
   ].join("\n");
 }
 
-/** D38/D39: the first prompt plus what each machine agent answered, in full; the helper goes on with the next step or tells the owner. */
+/** The first prompt plus what each machine agent answered, in full; the helper goes on with the next step or tells the owner. */
 function handoffPrompt(prompt: string, handed: Array<{ label: string; ok: boolean; result: string }>): string {
   return [
     prompt,
@@ -714,7 +713,7 @@ function parseReply(screen: AssistScreen, text: string): { say: string; patch: R
 }
 
 /**
- * R200 F8: on operate/browser a reply with no JSON at all, only words, is the answer itself (a say, no patch, no pane action):
+ * On operate/browser a reply with no JSON at all, only words, is the answer itself (a say, no patch, no pane action):
  * asking the model again cost a second full call (~2 s) for words the owner could read already. A reply that started JSON and
  * broke ("{" in it) still gets the one retry, and so does every other screen (its form patch needs the JSON).
  */
@@ -725,7 +724,7 @@ function plainWordsReply(screen: AssistScreen, text: string): { say: string; pat
   return { say: words, patch: null };
 }
 
-/** D12: the retry asks again in the full answer shape (pane_act allowed) and never quotes the unreadable text back. */
+/** The retry asks again in the full answer shape (pane_act allowed) and never quotes the unreadable text back. */
 function retryPrompt(ownerText: string): string {
   return [
     "Your last answer could not be read.",
@@ -735,15 +734,15 @@ function retryPrompt(ownerText: string): string {
   ].join("\n");
 }
 
-// R162: options for every assist state write (retry pauses, fake fs in tests); empty in production.
+// Options for every assist state write (retry pauses, fake fs in tests); empty in production.
 let assistWriteOpts: AtomicWriteOptions = {};
 /** Test hook: make the assist state writes use a fake fs / zero retry pauses. Pass {} to put the real ones back. */
 export function setAssistWriteOptionsForTest(o: AtomicWriteOptions): void {
   assistWriteOpts = o;
 }
 
-// R200 F9: every chat session is its own file, <aux state>/assist-chats/chat-<id>.json = {"session_id", "messages"}, written whole
-// with the shared atomic write (temp + rename, R162 retry on Windows EPERM/EACCES/EBUSY, in-place fallback). Before, one assist.json
+// Every chat session is its own file, <aux state>/assist-chats/chat-<id>.json = {"session_id", "messages"}, written whole
+// with the shared atomic write (temp + rename, retry on Windows EPERM/EACCES/EBUSY, in-place fallback). Before, one assist.json
 // held every chat (409 KB on Ryzen) and was read and rewritten whole twice per turn.
 export const ASSIST_CHATS_DIR = "assist-chats";
 const LEGACY_HISTORY = "assist.json";
@@ -756,7 +755,7 @@ function chatFileName(sid: string): string {
   return `chat-${short}.json`;
 }
 
-/** R200 F9: the file that holds one chat session's messages. */
+/** The file that holds one chat session's messages. */
 export function assistChatFile(stateDir: string, sid: string): string {
   return path.join(stateDir, ASSIST_CHATS_DIR, chatFileName(sid));
 }
@@ -796,7 +795,7 @@ const historyObject = (v: unknown): Record<string, AssistMessage[]> => (v && typ
 const legacyMoves = new Map<string, Promise<void>>();
 
 /**
- * R200 F9: an assist.json left by an older version is moved into the chat files, then kept as assist.json.bak (assist.json.<ms>.bak
+ * An assist.json left by an older version is moved into the chat files, then kept as assist.json.bak (assist.json.<ms>.bak
  * when a .bak is there already). Each chat is merged by message id, so a move cut short and done again never doubles a message,
  * and nothing in the old file is lost (it stays whole in the .bak). Costs one stat per read or write once the file is gone.
  */
@@ -838,7 +837,7 @@ export async function moveLegacyAssistHistory(stateDir: string, log: (line: stri
 }
 
 /**
- * R200 F9: every chat session's messages, for readers of the whole history (the planner's owner notes, R171). Reads the chat files
+ * Every chat session's messages, for readers of the whole history (the planner's owner notes). Reads the chat files
  * and an assist.json no one has moved yet (merged the same way); never writes. Sync: the planner's ownerNotes hook is sync.
  */
 export function readAssistChatsSync(stateDir: string): Record<string, AssistMessage[]> {
@@ -878,7 +877,7 @@ function fileStore(dir: string, log?: (line: string) => void): AssistStore {
       await moveLegacyAssistHistory(dir, log);
       await fs.mkdir(path.join(dir, ASSIST_CHATS_DIR), { recursive: true });
       // the whole (small) chat file is replaced: a read that lands mid-write never sees half a file (it would read as an empty
-      // chat and the next write would wipe it); R162: the shared write retries the rename on Windows EPERM/EACCES/EBUSY.
+      // chat and the next write would wipe it); the shared write retries the rename on Windows EPERM/EACCES/EBUSY.
       await atomicWriteJson(assistChatFile(dir, sid), { session_id: sid, messages }, assistWriteOpts);
     },
   };
@@ -914,8 +913,8 @@ export function sessionId(screen: AssistScreen, missionId?: string, explicitSess
   return `assist-${screen}${missionId ? `-${missionId}` : ""}`;
 }
 
-/** R55: the mission agent's prompt: the mission's own context, then the owner's words. It reads the mission through this brief
- * (D27: no terminal or code tools on the overlord for that) and may hand work to a machine's agent with `tell_machine`. */
+/** The mission agent's prompt: the mission's own context, then the owner's words. It reads the mission through this brief
+ * (no terminal or code tools on the overlord for that) and may hand work to a machine's agent with `tell_machine`. */
 export function missionAgentPrompt(brief: string, ownerText: string, work = false, machinesBlock = ""): string {
   return [
     ...(machinesBlock ? [machinesBlock, ""] : []),
@@ -954,7 +953,7 @@ function serialWrites<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * D32/D28: a line from the mission's agent into the mission's chat history (the session the setup page and the operate
+ * A line from the mission's agent into the mission's chat history (the session the setup page and the operate
  * page show, shared by every screen). Posted once: skipped when the newest message of that chat already says it.
  */
 export async function postMissionChatLine(stateDir: string, missionId: string, text: string, now: () => Date = () => new Date()): Promise<boolean> {
@@ -967,7 +966,7 @@ export async function postMissionChatLine(stateDir: string, missionId: string, t
     }
     const key = sessionId("mission", missionId);
     const sid = sessions[key] || key;
-    // R200 F9: only that chat's own file is read and replaced (the same store the chat itself uses)
+    // Only that chat's own file is read and replaced (the same store the chat itself uses)
     const store = fileStore(stateDir);
     const list = await store.readChat(sid);
     if (list.length && list[list.length - 1]!.text === text) return false;
@@ -977,7 +976,7 @@ export async function postMissionChatLine(stateDir: string, missionId: string, t
   });
 }
 
-/** R200 F1: per-turn timing from overlordRunTurn + agent-runtime, handed to assist.ts to log in trellis-aux.log. */
+/** per-turn timing from overlordRunTurn + agent-runtime, handed to assist.ts to log in trellis-aux.log. */
 export interface TurnTimingReport {
   agent_list_ms?: number;
   first_event_ms?: number;
@@ -1008,7 +1007,7 @@ function takeTurnTiming(sessionId: string): TurnTimingReport | undefined {
 }
 
 /**
- * R200 F3 (docs/ux/v112/r200-chat-speed.md section 3, F3): the owner's own words while a session's turn runs, so wire_turns.ts
+ * The owner's own words while a session's turn runs, so wire_turns.ts
  * can send them as chat.send recall_text. A side channel like recordTurnTiming above: the turn runners between here and there
  * (wire_ui_overlord.ts, the local machine's fleet route) pass only the prompt and the session on.
  */
@@ -1029,7 +1028,7 @@ export function recallTextFor(sessionId: string): string | undefined {
 }
 
 /**
- * R200 F5 (docs/ux/v112/r200-chat-speed.md section 3, F5): the agent's events while the helper's model call runs, by runtime
+ * The agent's events while the helper's model call runs, by runtime
  * session. wire_turns.ts hands them over; the same side channel as recallTextFor above.
  */
 export interface ReplyEvent {
@@ -1080,7 +1079,7 @@ function readString(s: string, from: number): { text: string; end: number; close
 }
 
 /**
- * R200 F5: reads a reply that is still being written. `say` is the top-level "say" string as far as it has come; `acts` is true
+ * Reads a reply that is still being written. `say` is the top-level "say" string as far as it has come; `acts` is true
  * once a top-level pane_act / take_work object has started (that reply is a step, not an answer).
  */
 export function readPartialReply(raw: string): { say: string; acts: boolean } {
@@ -1114,7 +1113,7 @@ export function readPartialReply(raw: string): { say: string; acts: boolean } {
 
 let registeredWarmSession: WarmSessionFn | null = null;
 
-/** R200 F4 (pattern from browserext/service.ts registerBrowserStatusSupplier): registers the node's session-warm host without changing wire_ui_overlord.ts. */
+/** Registers the node's session-warm host without changing wire_ui_overlord.ts. */
 export function registerWarmSession(fn: WarmSessionFn | null): void {
   registeredWarmSession = fn;
 }
@@ -1122,7 +1121,7 @@ export function registerWarmSession(fn: WarmSessionFn | null): void {
 export function createAssist(deps: AssistDeps): Assist {
   const store = deps.store ?? (deps.stateDir ? fileStore(deps.stateDir, deps.log) : null);
   const now = deps.now ?? (() => new Date());
-  // R200 F2: the machines list and the add-on status shown in the helper's prompt are reused for 10 s (hand-offs read machines fresh)
+  // The machines list and the add-on status shown in the helper's prompt are reused for 10 s (hand-offs read machines fresh)
   const lookupMs = deps.lookupMs ?? LOOKUP_MS;
   const cacheMs = deps.lookupCacheMs ?? LOOKUP_CACHE_MS;
   const machinesForPrompt = deps.machines ? shortCache(() => deps.machines!(), cacheMs) : undefined;
@@ -1131,27 +1130,27 @@ export function createAssist(deps: AssistDeps): Assist {
   let activeSessions: Record<string, string> = {};
   const sessionsFile = deps.stateDir ? path.join(deps.stateDir, "assist-sessions.json") : null;
   const inflight = new Map<string, number>();
-  // R123: /stop bumps a chat's epoch; an ask that started before it stops at its next step instead of carrying on with the work
+  // /stop bumps a chat's epoch; an ask that started before it stops at its next step instead of carrying on with the work
   const stopEpoch = new Map<string, number>();
-  // R123: /steer text kept for the next turn of a chat (no live agent port, or nothing running)
+  // /steer text kept for the next turn of a chat (no live agent port, or nothing running)
   const pendingSteers = new Map<string, PendingSteers>();
-  // v1.0.12 (card t_f0c00ad9): the exploring requests running per chat, so a bare "stop" typed in that chat ends them (explore_chat_stop.ts)
+  // The exploring requests running per chat, so a bare "stop" typed in that chat ends them (explore_chat_stop.ts)
   const exploreStops = createChatExploreStops();
-  // R181: the owner's messages of one chat are answered one at a time, in the order they came (turn_queue.ts, Hermes' busy queue):
+  // The owner's messages of one chat are answered one at a time, in the order they came (turn_queue.ts, Hermes' busy queue):
   // a message sent while the agent still answers waits for its turn instead of reaching the agent's busy session ("turn already
   // running", HTTP 500 before). Its line goes into the history when its turn starts, so every answer sits under its own question.
   const chatQueue = createChatQueue();
-  // R200 F5: the helper's reply while it is written, per chat. An entry is there only while its words may be shown: Stop, a reply
+  // The helper's reply while it is written, per chat. An entry is there only while its words may be shown: Stop, a reply
   // that turns out to be a step, and the finished answer all remove it.
   const partials = new Map<string, { msg_id: string; say: string; seq: number }>();
   let partialSeq = 0; // one counter for all chats and turns, so a page's `since` never hides a later reply
   const serial = serialWrites;
-  // R200 F9: one chat at a time (its own file), never every chat; the list returned is the caller's to change
+  // One chat at a time (its own file), never every chat; the list returned is the caller's to change
   const load = async (sid: string): Promise<AssistMessage[]> => (store ? store.readChat(sid) : [...(mem[sid] ?? [])]);
-  // R162: a failed save (Windows EPERM while something else holds assist.json) is logged and tried once more; the owner never
+  // A failed save (Windows EPERM while something else holds assist.json) is logged and tried once more; the owner never
   // sees the raw error as the agent's answer. After the second failure SaveFailed is thrown: ask() turns it into one plain line.
   const log = deps.log ?? ((line: string) => console.error(line));
-  // R200 F4: each runtime session is warmed at most once, in the background; failures are logged only.
+  // Each runtime session is warmed at most once, in the background; failures are logged only.
   const warmedSessions = new Set<string>();
   const markWarmed = (rtSessionId: string): void => {
     if (!rtSessionId) return;
@@ -1234,7 +1233,7 @@ export function createAssist(deps: AssistDeps): Assist {
     await fs.mkdir(deps.stateDir!, { recursive: true });
     await atomicWriteJson(usageFile, d, assistWriteOpts);
   };
-  // R203-C: the sessions map also holds "closed:<session id>" -> the page key whose New chat closed it
+  // The sessions map also holds "closed:<session id>" -> the page key whose New chat closed it
   const currentSessionId = async (screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<string> => {
     const clean = explicitSessionId?.trim().slice(0, 128);
     const map = await loadSessions();
@@ -1258,14 +1257,14 @@ export function createAssist(deps: AssistDeps): Assist {
       const next = `${key}-${suffix}`;
       const map = await loadSessions();
       if (missionId && MISSION_PAGES.includes(screen)) {
-        // R203-C: one mission, one chat: New chat on any of its pages starts a new one on all three
+        // One mission, one chat: New chat on any of its pages starts a new one on all three
         for (const page of MISSION_PAGES) {
           const pageKey = sessionId(page, missionId);
           map[`closed:${map[pageKey] || pageKey}`] = pageKey;
           map[pageKey] = `${pageKey}-${suffix}`;
         }
       } else map[key] = next;
-      // R163: if the sessions map cannot be saved even after the shared retry, the new session id still goes to the chat window,
+      // If the sessions map cannot be saved even after the shared retry, the new session id still goes to the chat window,
       // which sends it with every message and every history read; the old session's messages stay hidden either way.
       try {
         await saveSessions(map);
@@ -1310,10 +1309,10 @@ export function createAssist(deps: AssistDeps): Assist {
       machines_block_ms: 0,
       browser_status_ms: 0,
       run_turn_ms: 0,
-      // R200 F2: wall time of the side-by-side lookups, and from the request to the first model call
+      // Wall time of the side-by-side lookups, and from the request to the first model call
       lookups_ms: 0,
       pre_model_ms: 0,
-      // R200 F6: the size of the turn's message and whether the rules rode in the system prompt (1) or in the message (0)
+      // The size of the turn's message and whether the rules rode in the system prompt (1) or in the message (0)
       prompt_chars: 0,
       rules_in_system: 0,
     };
@@ -1326,7 +1325,7 @@ export function createAssist(deps: AssistDeps): Assist {
         timing[key] += Math.max(0, Math.round(performance.now() - t0));
       }
     };
-    // R200 F2: a lookup before the model call: `failed` when it throws, `late` (default `failed`) when it takes longer than lookupMs
+    // A lookup before the model call: `failed` when it throws, `late` (default `failed`) when it takes longer than lookupMs
     const lookup = <T,>(key: TimingKey, fn: () => Promise<T> | T, failed: T, late: T = failed): Promise<T> =>
       timed(key, async () => {
         try {
@@ -1339,9 +1338,9 @@ export function createAssist(deps: AssistDeps): Assist {
     let modelCalled = false;
     let timingPath: "answer" | "answer_to" | "coded" | "stop" = "answer";
     let agentTiming: TurnTimingReport | undefined;
-    // R135: "explore this app" and "use source code <folder>" are Kheira's in-code paths (D73, R134 SRC-3) whichever Talk-to entry the
+    // "explore this app" and "use source code <folder>" are Kheira's in-code paths (SRC-3) whichever Talk-to entry the
     // owner picked: the chat helper (the default, no `to`) and the Mission agent hand them to the machine route below. Before this only
-    // `to: machine:<node>` caught them, and on Ryzen (6 Dec, v1.0.10) the helper's model answered them itself.
+    // `to: machine:<node>` caught them, and on Ryzen the helper's model answered them itself.
     let sid = "";
     let toMachine = askedMachine;
     let inCode = "";
@@ -1362,13 +1361,13 @@ export function createAssist(deps: AssistDeps): Assist {
       toMachine = askedMachine || inCode;
       sid = await timed("current_session_id_ms", () => currentSessionId(screen, input.mission_id, input.session_id));
       epoch0 = stopEpoch.get(sid) ?? 0;
-      // v1.0.12 (card t_f0c00ad9): a bare "stop" typed while this chat's exploring runs ends the exploring session (its agent turn is
+      // A bare "stop" typed while this chat's exploring runs ends the exploring session (its agent turn is
       // cancelled by explore_chat.ts) and gets ONE plain line; any other message, or "stop" with nothing exploring, goes on as before
       if (isExploreStop(text) && exploreStops.running(sid)) {
         timingPath = "stop";
         return await stopChatExploring();
       }
-      // v1.1.1 D14 (R194): words that answer a mission's waiting step, and the Overlord chat's words about a mission, are answered in code at
+      // Words that answer a mission's waiting step, and the Overlord chat's words about a mission, are answered in code at
       // once (never by a model, never behind a long answer)
       const coded = await timed("coded_answer_ms", () => codedAnswer());
       if (coded) {
@@ -1376,12 +1375,12 @@ export function createAssist(deps: AssistDeps): Assist {
         return coded;
       }
       if (!toMachine && !deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
-      // R181: one waiting line per agent the chat talks to (the helper, a machine's agent, the mission agent): their turns run in
+      // One waiting line per agent the chat talks to (the helper, a machine's agent, the mission agent): their turns run in
       // different agent sessions, so a message to the helper never waits behind a machine's long exploring
       const queueKey = toMachine ? `${sid}|machine:${toMachine}` : input.to === "mission" ? `${sid}|mission` : sid;
       const stopWord = STOP_RE.test(text) || ENDS_MISSION_RE.test(text) || isExploreStop(text);
-      // R181: a stop typed while the helper is answering never waits behind the answer: it stops the running turn at once (as /stop
-      // does), drops the messages still waiting and, when it ends the selected mission (R155), ends that too. A stop to a busy machine or
+      // A stop typed while the helper is answering never waits behind the answer: it stops the running turn at once (as /stop
+      // does), drops the messages still waiting and, when it ends the selected mission, ends that too. A stop to a busy machine or
       // mission agent drops what waits for it and goes the ordinary way at once, as before.
       if (stopWord && chatQueue.busy(queueKey)) {
         if (queueKey === sid) {
@@ -1390,20 +1389,20 @@ export function createAssist(deps: AssistDeps): Assist {
         }
         chatQueue.drop(queueKey);
       }
-      // R135: mission work (take_work, hand-offs) only while the selected mission still takes it; a closed one is plain chat
+      // Mission work (take_work, hand-offs) only while the selected mission still takes it; a closed one is plain chat
       workOpen = !!(deps.work && input.mission_id) && (await timed("work_open_ms", () => Promise.resolve(deps.work!.open ? deps.work!.open(input.mission_id!) : true).catch(() => true))) !== false;
-      // D48: a machine gets ONE hand-off per request (all its steps in one task); only a clean-up step may follow it.
-      // D24: the owner's line goes into the shared history when its turn starts (R181: at once when nothing else is being answered,
+      // A machine gets ONE hand-off per request (all its steps in one task); only a clean-up step may follow it.
+      // the owner's line goes into the shared history when its turn starts (at once when nothing else is being answered,
       // else after the answer before it), before the agent turn runs, so other screens' polls show it within seconds; `working` tells
       // them the agent is answering. The agent's reply is added when it lands.
       try {
-        // R181 review fix (t_92c8d907 #2): a message that waits for a machine's or the Mission agent's long run (an exploring can take
+        // A message that waits for a machine's or the Mission agent's long run (an exploring can take
         // 15-30 min) says so in the chat at once; a message waiting for the helper's answer is shown "waiting" by the panel
         const forWhat = queueKey === sid ? "" : toMachine ? `${toMachine}'s agent finishes your earlier request` : "the Mission agent finishes your earlier request";
         const onWait = forWhat ? () => void postAgent(sid, waitingLine(text, forWhat)).catch(() => undefined) : undefined;
         return stopWord && chatQueue.busy(queueKey) ? await runNow() : await chatQueue.run(queueKey, runNow, onWait ? { onWait } : undefined);
       } catch (e) {
-        // R181: a stop came while this message waited: it never reached the agent and never went into the history
+        // A stop came while this message waited: it never reached the agent and never went into the history
         if (e instanceof ChatDropped) return { msg_id, say: NOT_SENT_STOPPED, patch: null };
         throw e;
       }
@@ -1436,7 +1435,7 @@ export function createAssist(deps: AssistDeps): Assist {
         if (e instanceof SaveFailed) return false;
         throw e;
       });
-      // R162: the owner's line could not be saved (logged by save): one plain line, never the raw error
+      // The owner's line could not be saved (logged by save): one plain line, never the raw error
       if (!savedOwner) return { msg_id, say: SAVE_FAILED_LINE, patch: null };
       inflight.set(sid, (inflight.get(sid) ?? 0) + 1);
       try {
@@ -1456,7 +1455,7 @@ export function createAssist(deps: AssistDeps): Assist {
         else inflight.set(sid, n);
       }
     }
-    // R200 F5: takes the agent's events of one model call and keeps the say of its JSON reply readable while it grows. A new
+    // Takes the agent's events of one model call and keeps the say of its JSON reply readable while it grows. A new
     // assistant message starts the text again and a tool call drops it: words said before a tool are not the answer (Hermes
     // gateway/stream_consumer.py starts a new segment at the same boundary).
     function replySink(): (ev: ReplyEvent) => void {
@@ -1485,11 +1484,11 @@ export function createAssist(deps: AssistDeps): Assist {
         }
       };
     }
-    // D14: the mission's chat (a mission chosen on this page), else the Overlord chat
+    // The mission's chat (a mission chosen on this page), else the Overlord chat
     function missionChat(): string | undefined {
       return input.mission_id && !input.mission_implicit ? input.mission_id : undefined;
     }
-    // D14b (R194): every pane action says which chat asked for it, so an approval it waits on shows in that chat
+    // Every pane action says which chat asked for it, so an approval it waits on shows in that chat
     function paneAct(op: PaneOp): Promise<string> {
       return deps.paneAct!(op, { mission_id: missionChat() });
     }
@@ -1498,9 +1497,9 @@ export function createAssist(deps: AssistDeps): Assist {
       if (!id || !deps.missionName) return "";
       return String((await Promise.resolve(deps.missionName(id)).catch(() => undefined)) ?? "").trim();
     }
-    // v1.1.1 D14: (1) in a mission's chat, "retry" / "try again" / "skip" while its run waits on Retry / Skip / Stop answer that question
+    // (1) in a mission's chat, "retry" / "try again" / "skip" while its run waits on Retry / Skip / Stop answer that question
     // through the mission chat's steer path; (2) in the Overlord chat, words about a live mission get "That belongs to <mission>'s chat"
-    // and are never forwarded. The Stop words keep their own way (R155: endMissionOnStop / stopWhileBusy). Words said to a machine's agent
+    // and are never forwarded. The Stop words keep their own way (endMissionOnStop / stopWhileBusy). Words said to a machine's agent
     // (Talk to) go to that agent, as in the mission chat's post().
     async function codedAnswer(): Promise<AssistAnswer | null> {
       if (STOP_RE.test(text) || ENDS_MISSION_RE.test(text)) return null;
@@ -1533,8 +1532,8 @@ export function createAssist(deps: AssistDeps): Assist {
         return { msg_id: id, say: line, patch: null };
       });
     }
-    // R181: the owner said stop while this chat answers: the waiting messages are dropped, the mission ends when the stop is about it
-    // (R155), and the running turn is stopped like /stop (one owner line with the owner's own words, one answer)
+    // The owner said stop while this chat answers: the waiting messages are dropped, the mission ends when the stop is about it
+    // and the running turn is stopped like /stop (one owner line with the owner's own words, one answer)
     async function stopWhileBusy(): Promise<AssistAnswer> {
       const dropped = chatQueue.dropChat(sid); // every agent of this chat, like /stop
       const ended = (await endMissionOnStop()) ?? "";
@@ -1570,7 +1569,7 @@ export function createAssist(deps: AssistDeps): Assist {
         return { msg_id, say, patch: null };
       });
     }
-    // R135: the machine whose in-code path takes an explore / "use source code" request sent to the helper or the Mission agent ("" = none:
+    // The machine whose in-code path takes an explore / "use source code" request sent to the helper or the Mission agent ("" = none:
     // the turn goes on as before). Explore: the machine of the app the owner looks at (main canvas, else a canvas pane of this machine, else
     // the first canvas pane), else this machine. Source: this machine (the folder is on it). Only an online machine of `machines` counts.
     async function inCodeMachine(): Promise<string> {
@@ -1588,8 +1587,8 @@ export function createAssist(deps: AssistDeps): Assist {
       }
       return "";
     }
-    // R49 + R55: the owner talks to a machine's own agent, or to the mission agent, instead of the helper. Same shared
-    // history (D24); the reply starts with the replying agent's name only (R47).
+    // The owner talks to a machine's own agent, or to the mission agent, instead of the helper. Same shared
+    // history; the reply starts with the replying agent's name only.
     async function answerTo(): Promise<AssistAnswer> {
       let say: string;
       let name = "Kheira";
@@ -1599,7 +1598,7 @@ export function createAssist(deps: AssistDeps): Assist {
       if (toMachine) {
         const m = findMachine(await Promise.resolve(deps.machines?.() ?? []).catch(() => []), toMachine);
         const label = m ? friendlyMachineName(m.name, m.node) : friendlyMachineName(toMachine, toMachine);
-        // R135: a request the helper or the Mission agent handed over keeps the name the owner talked to
+        // A request the helper or the Mission agent handed over keeps the name the owner talked to
         name = inCode ? (deps.agentName ? deps.agentName() : deps.stateDir ? readAgentName(deps.stateDir) : DEFAULT_AGENT_NAME) || DEFAULT_AGENT_NAME : label;
         if (!m) { say = `${toMachine} is not a machine of this fleet`; plain = true; }
         else if (!m.online) { say = `${label} is offline`; plain = true; }
@@ -1611,10 +1610,10 @@ export function createAssist(deps: AssistDeps): Assist {
           say = deps.work.status(input.mission_id, m.node);
         } else {
           try {
-            // D73: "explore this app" is run by Kheira in code: a machine of this node (the main machine) through exploreChat, another machine
+            // "explore this app" is run by Kheira in code: a machine of this node (the main machine) through exploreChat, another machine
             // through its own node, which gets the app the owner looks at in a hint line
             const asksExplore = !!matchExplore(text);
-            // R135: explore and "use source code" are Kheira's in-code paths: the machine gets the owner's bare words (no work note, no
+            // Explore and "use source code" are Kheira's in-code paths: the machine gets the owner's bare words (no work note, no
             // take_work), whatever mission is selected and whatever state it is in
             const withWork = workOpen && !asksExplore && !matchSource(text);
             const looking: Array<{ node: string; pane_id: string }> = [];
@@ -1623,7 +1622,7 @@ export function createAssist(deps: AssistDeps): Assist {
               if (main?.node_id && main.pane_id) looking.push({ node: main.node_id, pane_id: main.pane_id });
               for (const c of input.canvas ?? []) if (!looking.some((l) => l.node === c.node && l.pane_id === c.pane_id)) looking.push({ node: c.node, pane_id: c.pane_id });
             }
-            // v1.0.12 (card t_f0c00ad9): the exploring run is known to this chat, so a bare "stop" typed while it runs ends it
+            // The exploring run is known to this chat, so a bare "stop" typed while it runs ends it
             const run = asksExplore ? exploreStops.begin(sid, `chat:${sid}:${m.node}`) : null;
             let raw = "";
             try {
@@ -1685,7 +1684,7 @@ export function createAssist(deps: AssistDeps): Assist {
           else if (!m.online) result = `${m.name || m.node} is offline`;
           else if (!deps.machineTurn) result = "machines cannot be reached right now";
           else {
-            // D39: the machine agent's answer comes back whole (it used to be cut to one 200-character line); the owner sees it in the chat as that agent's message
+            // The machine agent's answer comes back whole (it used to be cut to one 200-character line); the owner sees it in the chat as that agent's message
             result = await deps.machineTurn(m.node, parsed.tell.text, `mission:${input.mission_id}:${m.node}`).catch((e) => `no answer: ${(e as Error)?.message ?? e}`);
             if (result.trim()) await postAgent(sid, applyNamePrefix(result.trim(), friendlyMachineName(m.name, m.node), input.by));
           }
@@ -1704,10 +1703,10 @@ export function createAssist(deps: AssistDeps): Assist {
       });
       }
     }
-    // R50: the agent took the instruction as mission work: a task on that machine under the selected mission (and a watch job).
+    // The agent took the instruction as mission work: a task on that machine under the selected mission (and a watch job).
     async function acceptWork(node: string, label: string, request: WorkRequest, agentSay: string): Promise<string> {
       try {
-        // v1.1.1 D12: as handOff: nothing while a run still runs (takeWork refuses it too), and a mission's steps become a plan card
+        // As handOff: nothing while a run still runs (takeWork refuses it too), and a mission's steps become a plan card
         const busy = await Promise.resolve(deps.work!.busy?.(input.mission_id!) ?? null).catch(() => null);
         if (busy) return busy;
         if (deps.work!.planRun && request.steps?.length) return (planAsked ??= await deps.work!.planRun(input.mission_id!, input.by));
@@ -1722,7 +1721,7 @@ export function createAssist(deps: AssistDeps): Assist {
         return `I could not start that job: ${(err as Error)?.message ?? err}`;
       }
     }
-    // D38/D39: a machine's steps handed to its agent as ONE task; waits for its answer and posts it in full into this chat.
+    // A machine's steps handed to its agent as ONE task; waits for its answer and posts it in full into this chat.
     async function handOff(w: { machine: string; request: WorkRequest }): Promise<{ label: string; ok: boolean; result: string }> {
       const machines = await Promise.resolve(deps.machines?.() ?? []).catch(() => []);
       const m = findMachine(machines, w.machine);
@@ -1733,7 +1732,7 @@ export function createAssist(deps: AssistDeps): Assist {
         return { label, ok: false, result: `${label} already has ALL of its steps in one task; its answer is above. Do not hand it another step (only a clean-up step may still follow).` };
       }
       try {
-        // v1.1.1 D12 (10 Dec: a new 8-step run went to effibit01 while run 15 ran): one run per mission. While it runs nothing is handed out
+        // One run per mission. While it runs nothing is handed out
         // and the owner reads why in this chat; a mission's steps are never handed out: they become a plan card the owner approves.
         const busy = await Promise.resolve(deps.work!.busy?.(input.mission_id!) ?? null).catch(() => null);
         if (busy) {
@@ -1758,7 +1757,7 @@ export function createAssist(deps: AssistDeps): Assist {
         return { label, ok: false, result: `I could not hand that to ${label}: ${(err as Error)?.message ?? err}` };
       }
     }
-    // R155: a bare Stop in a mission's chat ends the mission (the plain line to say), or null: nothing to end, the Stop goes on to the agent
+    // A bare Stop in a mission's chat ends the mission (the plain line to say), or null: nothing to end, the Stop goes on to the agent
     async function endMissionOnStop(): Promise<string | null> {
       if (!deps.stopMission || !input.mission_id || !ENDS_MISSION_RE.test(text)) return null;
       if (input.mission_implicit) return null; // the mission is the Operate page's selection filled in on another screen: not what this chat is about
@@ -1769,7 +1768,7 @@ export function createAssist(deps: AssistDeps): Assist {
         return (err as Error)?.message || "I could not stop the mission.";
       }
     }
-    // R86: the machines block of the selected mission, fresh for every turn; a feed that fails or a mission with no tasks gives none.
+    // The machines block of the selected mission, fresh for every turn; a feed that fails or a mission with no tasks gives none.
     async function machinesBlockFor(mission_id: string): Promise<string> {
       if (!deps.machineTasks) return "";
       try {
@@ -1791,7 +1790,7 @@ export function createAssist(deps: AssistDeps): Assist {
     // The page the owner is looking at, read fresh for every operate turn: "what is on the screen" is answered from it
     // (not from the chat memory) and a click has its refs at once. A pane that does not answer leaves the prompt without it.
     const main = screen === "operate" ? normalizeCanvasContext(input.context).main_canvas : null;
-    // v1.1.1 D14 (R194, bug 10 Dec: the helper read the Overlord's own God's Eye View tab instead of effibit01's attached tab): in a
+    // In a
     // mission's chat the helper reads only the tab of the machine the mission's current run works on, and acts on no other machine's pane
     const mid = missionChat();
     const pageScreen = screen === "operate" || screen === "browser";
@@ -1807,7 +1806,7 @@ export function createAssist(deps: AssistDeps): Assist {
         }
       });
     };
-    // R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, F2): the lookups before the model call run side by side, each within lookupMs;
+    // The lookups before the model call run side by side, each within lookupMs;
     // a slow one is left out of the prompt like a failed one, and the mission ones run only in a mission's chat. The chat history and the
     // session sizes are this node's own files: read side by side too, never cut short (a missing size would restart the agent session).
     // Outside a mission's chat no machine limits the page, so the main canvas is read beside them (in one it waits for the mission's machine).
@@ -1822,7 +1821,7 @@ export function createAssist(deps: AssistDeps): Assist {
       pageScreen && deps.browserTabs ? lookup<BrowserTab[]>("browser_tabs_ms", () => deps.browserTabs!(), []) : ([] as BrowserTab[]),
       timed("load_usage_ms", () => loadUsage()),
       // The selected mission's objective and steps reach the helper (the operate snapshot used to be empty), and the machines
-      // whose agent it may hand a step to (D38).
+      // whose agent it may hand a step to.
       pageScreen && input.mission_id && deps.missionBrief ? lookup("mission_brief_ms", async () => String(await deps.missionBrief!(input.mission_id!)), "") : "",
       workOpen && pageScreen && machinesForPrompt ? lookup<TalkMachine[]>("machines_ms", () => machinesForPrompt(), []) : ([] as TalkMachine[]),
       pageScreen && input.mission_id ? lookup("machines_block_ms", () => machinesBlockFor(input.mission_id!), "") : "",
@@ -1854,14 +1853,14 @@ export function createAssist(deps: AssistDeps): Assist {
       pageText = await readPane(tab.node, tab.pane_id);
       readOn = pageText !== undefined ? { node: tab.node, pane_id: tab.pane_id } : undefined;
     }
-    // D14: never a step or app state without a read in this turn: the helper is told which tab it read, or that it cannot see one
+    // Never a step or app state without a read in this turn: the helper is told which tab it read, or that it cannot see one
     const cannotSee = machine && pageText === undefined ? cannotSeeTabLine(machine.name) : "";
     const tabRule = !machine
       ? ""
       : cannotSee
         ? `This is the chat of a mission whose run works on ${machine.name}${machine.node ? ` (node ${machine.node})` : ""}. You cannot see ${machine.name}'s tab right now: never say what an app shows or which step is done on screen, and act on no pane. Say: "${cannotSee}"`
         : `This is the chat of a mission whose run works on ${machine.name} (node ${machine.node}). The page read above is ${machine.name}'s tab (pane ${readOn?.pane_id ?? ""}). Read and act only on ${machine.name}'s panes (node ${machine.node}); never on another machine's.`;
-    // D12 #8: a session that has grown past rollAt continues in a fresh runtime session; the chat log the owner sees stays under `sid`.
+    // A session that has grown past rollAt continues in a fresh runtime session; the chat log the owner sees stays under `sid`.
     const u = usage[sid] ?? { size: 0, run: 0 };
     let rolled = false;
     if (u.size >= (deps.rollAt ?? ROLL_AT)) {
@@ -1872,7 +1871,7 @@ export function createAssist(deps: AssistDeps): Assist {
     const carried = rolled || u.run > 0 ? (history ?? (await timed("load_save_ms", () => load(sid)))).filter((m) => !m.msg_id.startsWith("ap-") && !m.side && m.msg_id !== `${msg_id}o`) : undefined;
     const memory = deps.sessionFallback ? earlier : rolled ? carried : undefined;
     const extUpdateNotice = extUpdateMessage(bStatus, true) ?? "";
-    // R200 F6: the rules ride in the system prompt only when the profile the turn runs on holds them (else the message keeps them)
+    // The rules ride in the system prompt only when the profile the turn runs on holds them (else the message keeps them)
     const rulesDir = deps.configDir?.trim() || assistRulesConfigDir();
     const rulesInSystem = !!rulesDir && assistRulesInProfile(rulesDir);
     const extras: PromptExtras = {
@@ -1883,16 +1882,16 @@ export function createAssist(deps: AssistDeps): Assist {
       ...(tabRule ? { tabRule } : {}),
       ...(rulesInSystem ? { rulesInSystem } : {}),
     };
-    // R123: guidance given with /steer while nothing could carry it to the agent goes in front of this turn's prompt
+    // Guidance given with /steer while nothing could carry it to the agent goes in front of this turn's prompt
     const kept = pendingSteers.get(sid)?.take() ?? "";
-    // D14: the main canvas on another machine is not this mission's: the prompt does not name it (the model would describe it)
+    // The main canvas on another machine is not this mission's: the prompt does not name it (the model would describe it)
     const shownContext = machine && main && !onMachine(main.node_id) ? { ...(input.context as Record<string, unknown>), main_canvas: null } : input.context;
     const plainPrompt = kept + assistPrompt(screen, text, input.form, snapshot, canvasShown, shownContext, memory, undefined, tabs, extras);
     const prompt = pageText ? kept + assistPrompt(screen, text, input.form, snapshot, canvasShown, shownContext, memory, pageText, tabs, extras) : plainPrompt;
     timing.prompt_chars = prompt.length;
     timing.rules_in_system = rulesInSystem ? 1 : 0;
     const opts = { session_id: u.run > 0 ? `${sid}~r${u.run}` : sid, profile: "overlord-assist" };
-    // R200 F5: a turn that may end in a step (the owner asks for one, or names a machine, and there is a pane or a machine for
+    // A turn that may end in a step (the owner asks for one, or names a machine, and there is a pane or a machine for
     // it) shows no words before it is over. Only the helper's own answer streams, never the follow-ups of a pane or hand-off step.
     const canStep = (!!deps.paneAct && !!(main || canvasShown?.length || tabs.length)) || fleet.length > 0;
     if (!(canStep && (asksForAction(text) || namedMachines(text, fleet).length > 0))) partials.set(sid, (live = { msg_id, say: "", seq: 0 }));
@@ -1919,7 +1918,7 @@ export function createAssist(deps: AssistDeps): Assist {
       parsed = second ?? { say: raw, patch: null };
     }
     if (parsed.pane || parsed.work) endPartial();
-    // D38/D39: a step that names a machine's agent is handed over (a task on that machine under the mission); the helper
+    // A step that names a machine's agent is handed over (a task on that machine under the mission); the helper
     // WAITS for the machine agent's answer, which is posted to the chat in full as that agent's own message.
     const handed: Array<{ label: string; ok: boolean; result: string }> = [];
     while (parsed.work && workOpen && handed.length < MAX_HANDOFFS) {
@@ -1944,7 +1943,7 @@ export function createAssist(deps: AssistDeps): Assist {
         const op = parsed.pane!;
         let step: { op: PaneOp; ok: boolean; result: string };
         if (machine && (!onMachine(op.node) || cannotSee)) {
-          // D14: a mission's chat acts only on its machine's tab (and only on one it could read in this turn)
+          // A mission's chat acts only on its machine's tab (and only on one it could read in this turn)
           step = { op, ok: false, result: cannotSee ? `refused: ${cannotSee}` : `refused: that pane is on ${op.node}, not on ${machine.name}, the machine of this mission.` };
         } else {
           try {
@@ -1964,7 +1963,7 @@ export function createAssist(deps: AssistDeps): Assist {
         parsed = { ...next, say: next.say.trim() === "" ? parsed.say : next.say };
         if (!next.pane) break;
       }
-      // D12 #2: the claim rests on the screen as it is now: one fresh snapshot of the target pane after the steps
+      // The claim rests on the screen as it is now: one fresh snapshot of the target pane after the steps
       // (unless the last step already was one), handed to the agent for its final say and shown as "Checked: ...".
       const last = done[done.length - 1]!;
       const acts = done.some((d) => d.ok && d.op.kind !== "snapshot");
@@ -1991,7 +1990,7 @@ export function createAssist(deps: AssistDeps): Assist {
     }
     usage[sid] = u;
     await saveUsage(usage).catch(() => undefined);
-    // D12 #1: the reply is checked against what really ran in this turn (pane surfaces only).
+    // The reply is checked against what really ran in this turn (pane surfaces only).
     // A step handed to a machine's agent really ran (on that machine, its answer is in the chat): no "no action was run" note then.
     const note = (screen === "operate" || screen === "browser") && !(handed.some((h) => h.ok) && done.length === 0) ? evidenceNote(text, parsed.say, done.map((d) => ({ ok: d.ok, kind: d.op.kind }))) : "";
     if (done.length) {
@@ -2004,10 +2003,10 @@ export function createAssist(deps: AssistDeps): Assist {
     }
     if (checked) parsed = { ...parsed, say: `${parsed.say}\n${checked}` };
     if (note) parsed = { ...parsed, say: `${parsed.say}\n\n${note}` };
-    // D14: no read of the mission machine's tab in this turn: the owner reads that plainly (whatever the model said)
+    // No read of the mission machine's tab in this turn: the owner reads that plainly (whatever the model said)
     if (cannotSee && !parsed.say.toLowerCase().includes(cannotSee.toLowerCase().replace(/\.$/, ""))) parsed = { ...parsed, say: `${parsed.say}\n\n${cannotSee}`.trim() };
-    // R31 + R47 rule 4 in code: the text shown to the owner starts with "<Name>: " once, with no leading owner address.
-    // D14 (R194): in a mission's chat the reply is named by the mission, never by the Overlord's own name
+    // The text shown to the owner starts with "<Name>: " once, with no leading owner address.
+    // in a mission's chat the reply is named by the mission, never by the Overlord's own name
     const agentName = (await missionLabel()) || (deps.agentName ? deps.agentName() : deps.stateDir ? readAgentName(deps.stateDir) : DEFAULT_AGENT_NAME);
     if (agentName) parsed = { ...parsed, say: applyNamePrefix(parsed.say, agentName, input.by) };
     return timed("load_save_ms", () =>
@@ -2022,7 +2021,7 @@ export function createAssist(deps: AssistDeps): Assist {
     }
   }
 
-  // R57: the picker's job line: the machine's own, else what its watch job under this mission is doing
+  // The picker's job line: the machine's own, else what its watch job under this mission is doing
   function jobLine(m: TalkMachine, missionId?: string): string {
     if (m.job) return m.job;
     let st = "";
@@ -2061,7 +2060,7 @@ export function createAssist(deps: AssistDeps): Assist {
     return out;
   }
 
-  // v1.1.1 D18 (R193): Overlord; one entry per open mission (old runs are no entries: the mission is one chat); one per other machine,
+  // Overlord; one entry per open mission (old runs are no entries: the mission is one chat); one per other machine,
   // online or not. Names only (a mission with no plain name, a machine with only a node key, are named so in plain words).
   async function talkList(): Promise<TalkEntry[]> {
     const out: TalkEntry[] = [{ kind: "overlord", name: OVERLORD_TALK_NAME }];
@@ -2109,7 +2108,7 @@ export function createAssist(deps: AssistDeps): Assist {
   }
 
   async function working(screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<boolean> {
-    // R181: a message waiting for its turn waits behind one that runs, which `inflight` counts
+    // A message waiting for its turn waits behind one that runs, which `inflight` counts
     return inflight.has(await currentSessionId(screen, missionId, explicitSessionId));
   }
 
@@ -2119,13 +2118,13 @@ export function createAssist(deps: AssistDeps): Assist {
       list.push({ msg_id: `am_${randomUUID().slice(0, 8)}`, role: "agent", text, patch: null, at: now().toISOString() });
       await saveKeep(session_id, list);
     });
-  /** R123: the runtime session a chat's agent turns run in now (a chat that rolled over continues in `sid~rN`). */
+  /** The runtime session a chat's agent turns run in now (a chat that rolled over continues in `sid~rN`). */
   const runtimeSession = async (sid: string): Promise<string> => {
     const u = (await loadUsage())[sid];
     return u && u.run > 0 ? `${sid}~r${u.run}` : sid;
   };
 
-  // R181: `typed` is the owner's own words when a bare "stop" typed in the chat runs as /stop; `extra` goes after the answer.
+  // `typed` is the owner's own words when a bare "stop" typed in the chat runs as /stop; `extra` goes after the answer.
   async function command(input: { screen: AssistScreen; command: Exclude<ChatCommandName, "new">; text: string; mission_id?: string; session_id?: string; by?: string; typed?: string; extra?: string }): Promise<ChatCommandResult & { msg_id: string }> {
     const { screen } = input;
     if (!["mission", "team", "operate", "browser"].includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen must be mission, team, operate or browser");
@@ -2141,8 +2140,8 @@ export function createAssist(deps: AssistDeps): Assist {
       stopEpoch.set(sid, (stopEpoch.get(sid) ?? 0) + 1);
       partials.delete(sid); // R200 F5: the words being written go at once, not when the cancelled turn ends
     }
-    // R181: /stop also drops the messages still waiting for their turn in this chat (a typed stop dropped them already); review fix
-    // (t_92c8d907 #4): for every agent the chat talks to (the helper, a machine's agent, the Mission agent), not the helper's only
+    // /stop also drops the messages still waiting for their turn in this chat (a typed stop dropped them already)
+    // for every agent the chat talks to (the helper, a machine's agent, the Mission agent), not the helper's only
     const dropped = input.command === "stop" ? chatQueue.dropChat(sid) : 0;
     const extra = `${input.extra ?? ""}${droppedLine(dropped)}`;
     const result0 = await runChatCommand(

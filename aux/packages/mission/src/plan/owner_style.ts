@@ -1,11 +1,11 @@
-// R171 (Cheng 8 Dec 2026, verbatim): "As i said it mostly the plan that cased the problem. It tell the agent to do the wrong things."
+// "As i said it mostly the plan that cased the problem. It tell the agent to do the wrong things."
 // The owner's own Changi plan is four plain on-screen goals ("Open <app>. Wait for the loading to complete" / "Zoom to <place>" / "Type
 // show live flights over Singapore" / "select any of the aircraft around Singapore and track it"). Tonight's plans instead:
 //   - added a part of a step from a skill name the objective never asked for ("... and bring up its data layers panel", hinted with that skill);
 //   - hinted a skill that types into a box WITHOUT submitting on the place step (the map never moved);
 //   - used a background data command ("Aircraft in area") as the way to pick and select the aircraft (nothing on the owner's screen).
 // Here: the planner's rules for that (said in the prompt) and the checks on its answer (run after it is read, again after the repair turn's
-// kept skills). A skill or command the owner named (an owner change or chat word, R170) is never taken away here. Nothing here names an app.
+// kept skills). A skill or command the owner named (an owner change or chat word) is never taken away here. Nothing here names an app.
 
 import { COMMAND_PREFIX, PLACE_RADIUS_KM, isIdentityKey, showCommandName } from "./command_step.ts";
 import { knownPlaceIn } from "../runner/known_places.ts";
@@ -13,7 +13,7 @@ import { kindsIn } from "../runner/kinds.ts";
 import { namedByOwner } from "./owner_change.ts";
 import { appFor, type AppSkill, type PlanContext } from "./parse.ts";
 
-/** R171: how the planner writes steps and hints, in the owner's words; always said. */
+/** How the planner writes steps and hints, in the owner's words; always said. */
 export function ownerStyleLines(): string[] {
   return [
     "The owner's planning rules (they win over the skills list and your lessons):",
@@ -22,8 +22,7 @@ export function ownerStyleLines(): string[] {
     '  - Do not narrow what the owner asked: "any" means any one; add no conditions the owner did not say (airborne, climbing, lowest, nearest).',
     "  - What the owner watches happens on the app's screen. Show, zoom, put in view, turn on and select steps use the app's visible ways: its search box (type the words, then press Enter in the same step), or its own command that moves the view.",
     "  - A command that only reads data is never the way to find, pick or select something on its own, nor to show it: alone it answers in the background and nothing changes on the screen. An app with no such read and show commands has its find, pick and select steps done on the app's screen (look at the live map, click one, read its name from the app's own panel), with no way_hint.",
-    // R179 (owner, 8 Dec 07:25: \"For picking use context which will produce the live flights callsign name, just choose one and select or track
-    // that callsign\"); R176 before it: the fresh command + show-on-screen path, now the first way for every find/pick/select step that has it
+    // The owner's rule: the fresh command + show-on-screen path is the first way for every find/pick/select step that has it
     "  - The owner's rule for find, pick and select steps (it comes first): when the app has a read command that lists the live things around a place (their callsigns, names or ids) and its own show command (one that flies to, shows, selects or centres on something), the step names that read command with the place's inputs. The runner chooses one name from current data, shows it on the screen with the show command and posts its name; a later follow or track step names the app's track or info command for that same thing (its id comes from the pick). No clicking on map pixels and no typing into the app's ask box to pick. Data that is not current is looked at once more and never used without saying how old it is. This is also the way when the app draws its items only on a map or canvas.",
     "  - way_hint only when that skill's own goal does exactly this step's goal. A skill that only types or fills a box without submitting never goes on a place, search or show step. A skill whose test did not pass is never named.",
     "  - When unsure, leave way_hint out: the agent sees the app's working skills when it works the step and chooses one itself.",
@@ -68,7 +67,7 @@ const SHOW_STEP = /\b(?:zoom|in view|into view|show|display|turn (?:\w+ ){0,4}on
 const SELECT_STEP = /\b(?:select|highlight|click)\b/i;
 /** A step that picks one thing out of many. */
 const PICK_STEP = /\b(?:find|identify|pick|choose|settle on|spot)\b/i;
-/** R173: a step about the thing already chosen ("that aircraft", "the selected one"): reading its details or track, not choosing. */
+/** A step about the thing already chosen ("that aircraft", "the selected one"): reading its details or track, not choosing. */
 const CHOSEN = /\b(?:that|this|the same)\s+(?:same\s+)?(?:\w+\s+)?(?:aircraft|plane|flight|ship|vessel|vehicle|one|item|thing|target)\b|\bthe\s+(?:selected|chosen|highlighted|picked|tracked|followed)\b|\bthe\s+\w+\s+(?:already\s+)?(?:chosen|selected|picked)\b/i;
 /** A part of a step about waiting for the app or its loading is never an invented part. */
 const WAITING = /\b(?:wait|load)/i;
@@ -78,7 +77,7 @@ function appSkills(step: StepLike, ctx: PlanContext): AppSkill[] {
   return (ctx.app_abilities ?? []).filter((a) => a.app === step.app_origin || appFor([step.app_origin], a.app) !== undefined).flatMap((a) => a.skills);
 }
 
-/** Everything the owner said: the changes (R170) and the Agent Chat instructions (R171). */
+/** Everything the owner said: the changes and the Agent Chat instructions. */
 function ownerWords(ctx: PlanContext): string[] {
   return [...(ctx.owner_changes ?? []), ...(ctx.owner_notes ?? [])];
 }
@@ -94,7 +93,7 @@ function reword<T extends StepLike>(step: T, instruction: string): T {
 }
 
 /**
- * R171 rule 1: a step the planner hinted with a page skill whose name the objective never asks for got a part made from that skill
+ * Rule 1: a step the planner hinted with a page skill whose name the objective never asks for got a part made from that skill
  * ("Open <app> and bring up its data layers panel so the map is ready", hinted "Open the app's data layers panel ..."). That part and the
  * hint go: the part shares two or more words with the skill's name and almost none with the objective or the owner's words. The step's
  * first part stays, and a part about waiting for the app to load is never taken out.
@@ -121,7 +120,7 @@ function trimInvented<T extends StepLike>(step: T, ctx: PlanContext, allowed: Se
 }
 
 /**
- * R171 rules 2 and 3 on one step's hint: a skill that types without submitting never goes on a place, search, show or type step; a command
+ * Rules 2 and 3 on one step's hint: a skill that types without submitting never goes on a place, search, show or type step; a command
  * that only reads data is never the way to show (zoom, put in view, turn on) or to select on the screen; a once step that picks something
  * with such a command also shows the pick on the app's screen. A watch reading the chosen thing (its track) keeps its command.
  */
@@ -143,11 +142,11 @@ function fixHint<T extends StepLike>(step: T, ctx: PlanContext): T {
   }
   const command = skills.find((k) => k.command && k.name === bare);
   if (!command?.command?.reads_only || VIEW_WORDS.test(`${command.name} ${command.goal}`) || step.kind === "watch") return step;
-  // R173: a find / pick / select / show step is done on the screen (the data may be hours old; Changi run 3 picked QFA2 from a 5-hour-old answer)
+  // A find / pick / select / show step is done on the screen (the data may be hours old; Changi run 3 picked QFA2 from a 5-hour-old answer)
   if (CHOSEN.test(step.instruction)) return step;
-  // R176: except a find / pick / select step of an app that has its own show command: the runner uses the read only when its data is current, shows
-  // the pick on the screen with that command (R165) and posts its name. An app that draws its things only on a map canvas has no other way (Ryzen
-  // v1.0.16 run 1: no page text for any aircraft, no image model). A step that only shows still uses the app's visible ways.
+  // Except a find / pick / select step of an app that has its own show command: the runner uses the read only when its data is current, shows
+  // the pick on the screen with that command and posts its name. An app that draws its things only on a map canvas has no other way (Ryzen
+  // no page text for any aircraft, no image model). A step that only shows still uses the app's visible ways.
   const showable = skills.some((k) => k.command?.reads_only && k.name !== command.name && showCommandName(k.name));
   if (showable && (PICK_STEP.test(step.instruction) || SELECT_STEP.test(step.instruction))) return step;
   if (PICK_STEP.test(step.instruction) || SELECT_STEP.test(step.instruction) || SHOW_STEP.test(step.instruction)) {
@@ -158,7 +157,7 @@ function fixHint<T extends StepLike>(step: T, ctx: PlanContext): T {
   return step;
 }
 
-/** R171: the hint checks alone (after the repair turn's kept skills, which may bring a hint back), then R179's owner pick rule. */
+/** The hint checks alone (after the repair turn's kept skills, which may bring a hint back), then the owner pick rule. */
 export function ownerStyleHints<T extends StepLike>(steps: T[], ctx: PlanContext): T[] {
   return ownerPickWay(
     steps.map((s) => fixHint(s, ctx)),
@@ -166,9 +165,9 @@ export function ownerStyleHints<T extends StepLike>(steps: T[], ctx: PlanContext
   );
 }
 
-// ---- R179: the owner's pick rule ---------------------------------------------------------------------------------------------------
+// ---- the owner's pick rule ---------------------------------------------------------------------------------------------------
 
-/** R175/R179: a watch that follows the thing an earlier step chose ("Follow that same aircraft", "keep tracking it"). */
+/** A watch that follows the thing an earlier step chose ("Follow that same aircraft", "keep tracking it"). */
 const FOLLOWS = /\b(?:that|the|this) same\b|\b(?:follow|track|watch|keep)\w*\s+(?:it|that|this|the (?:chosen|selected|picked|same))\b/i;
 const leafOf = (input: string): string => input.slice(input.lastIndexOf(".") + 1);
 const isLat = (i: string): boolean => /^(?:lat|latitude)$/i.test(leafOf(i));
@@ -218,11 +217,10 @@ function trackCommandFor(words_: string, kinds: Set<string>, skills: AppSkill[])
 }
 
 /**
- * R179 (owner, 8 Dec 07:25, verbatim: "For picking use context which will produce the live flights callsign name, just choose one and select or
- * track that callsign"): a find / pick / select once step with no way of its own, on an app that has a read command listing the live things of
+ * The owner's rule: a find / pick / select once step with no way of its own, on an app that has a read command listing the live things of
  * that kind around a place AND its own show command, runs that read command with the plan's place (the runner chooses one name from current
- * data, shows it with the show command, posts it; old data is never used, R173). A later watch that follows "that same" thing, with no way of
- * its own, reads it with the app's track or info command (its id is filled from the pick). Changi run v1.0.18 step 4 went to the agent, which
+ * data, shows it with the show command, posts it; old data is never used). A later watch that follows "that same" thing, with no way of
+ * its own, reads it with the app's track or info command (its id is filled from the pick). Changi run step 4 went to the agent, which
  * clicked map pixels and typed into the app's ask box, and was refused three times. A step a skill or the owner already named keeps it.
  */
 function ownerPickWay<T extends StepLike>(steps: T[], ctx: PlanContext): T[] {
@@ -267,7 +265,7 @@ function ownerPickWay<T extends StepLike>(steps: T[], ctx: PlanContext): T[] {
   });
 }
 
-/** R171: every check on a read plan: invented parts out, then the hint checks. The step count and order never change here. */
+/** Every check on a read plan: invented parts out, then the hint checks. The step count and order never change here. */
 export function ownerStyleSteps<T extends StepLike>(steps: T[], ctx: PlanContext): T[] {
   const m = ctx.mission;
   const allowed = words([m.objective, ...(m.sub_objectives ?? []), ...m.success_criteria, ...m.constraints, ...ownerWords(ctx)].join(" "));

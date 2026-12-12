@@ -1,9 +1,9 @@
-// Minion side of the setup flow (card T218; shared contract of Sprint 16, spec 015 flow).
+// Minion side of the setup flow (shared contract of Sprint 16, spec 015 flow).
 // A minion keeps ONE local setup record (<state>/welcome.json, the file the Welcome step already writes, same
 // atomic tmp+rename), answers GET /mission/api/flow and POST /mission/api/flow/{finish,reset} in the contract's shape
 // with role "minion", and serves the join page, the assigned-task list and the Agent Chat of the minion page.
 // Steps on a minion: welcome -> join -> operate. Secrets never go in the record (the AI key stays in the vault).
-// R205-C (research/v1.1-memory-skills/07-r205-one-agent-per-minion.md sections 2.4 and 3): a mission's chat on this page is a view of
+// a mission's chat on this page is a view of
 // that mission's agent session in the ledger (missionSessionReader and missionLines below), so it is kept across restarts.
 import type { ChatStep } from "../assist/steps.ts";
 import { minionCanvas } from "../canvasstate/minion.ts";
@@ -80,11 +80,11 @@ export interface ChatMessage {
   role: "owner" | "agent";
   text: string;
   at: string;
-  /** R80: an approval message (assist/approvals.ts ChatApproval): the page draws Approve / Deny inside it. */
+  /** An approval message (assist/approvals.ts ChatApproval): the page draws Approve / Deny inside it. */
   approval?: object;
-  /** R123: a /btw side note (the question or its answer); the page draws it apart from the running task. */
+  /** A /btw side note (the question or its answer); the page draws it apart from the running task. */
   side?: boolean;
-  /** R124: what the agent did to give this reply, step by step; the page folds it into one "N steps" line. */
+  /** What the agent did to give this reply, step by step; the page folds it into one "N steps" line. */
   steps?: ChatStep[];
 }
 
@@ -94,15 +94,15 @@ export interface MinionChat {
   ask(text: string): Promise<string>;
   /** New chat: forget the shown history and start a fresh agent session; returns the new session id. */
   reset?(): string;
-  /** D101: the id of the chat session now shown (it changes with New chat); the poll tells every window, so each starts empty too. */
+  /** The id of the chat session now shown (it changes with New chat); the poll tells every window, so each starts empty too. */
   session?(): string;
-  /** R109: true while the agent answers something this page does not wait on itself (shown as "Thinking…" in the chat). */
+  /** true while the agent answers something this page does not wait on itself (shown as "Thinking…" in the chat). */
   working?(): boolean;
-  /** R124: the step lines of the turn running now (assist/steps.ts); GET assist carries them while `working`. */
+  /** The step lines of the turn running now (assist/steps.ts); GET assist carries them while `working`. */
   steps?(): ChatStep[];
-  /** R123: /stop, /steer and /btw. Never waits behind the running turn; the line it returns is already in `history()`. */
+  /** /stop, /steer and /btw. Never waits behind the running turn; the line it returns is already in `history()`. */
   command?(name: "stop" | "steer" | "btw", text: string, by: string): Promise<ChatCommandResult & { msg_id?: string }>;
-  // R181: `ask` of a message sent while the agent still answers waits for its turn (one at a time, in order); it is never refused.
+  // `ask` of a message sent while the agent still answers waits for its turn (one at a time, in order); it is never refused.
 }
 
 export interface MinionUiDeps {
@@ -110,42 +110,42 @@ export interface MinionUiDeps {
   configDir?: string;
   /** Join state from the minion's fleet state (core fleet.status). */
   join: () => Promise<JoinInfo>;
-  /** R191: Nous state + owner-facing line from the minion's fleet.status. */
+  /** Nous state + owner-facing line from the minion's fleet.status. */
   nous?: () => Promise<MinionNousInfo | null | undefined>;
   tasks?: () => Promise<MinionTask[]>;
-  /** R83: one audit row (e.g. minion_tasks_cleared {count}). Default: a line in <stateDir>/minion-audit.jsonl (the core ledger's kind list is closed). */
+  /** One audit row (e.g. minion_tasks_cleared {count}). Default: a line in <stateDir>/minion-audit.jsonl (the core ledger's kind list is closed). */
   audit?: (kind: string, payload: Record<string, unknown>) => void | Promise<void>;
   chat?: MinionChat | null;
   login?: () => string;
   now?: () => Date;
   welcome?: Welcome;
   agents?: string[];
-  /** D5: the node's context meter behind GET /mission/api/context; default: the node's own (nodeContextMeter). */
+  /** The node's context meter behind GET /mission/api/context; default: the node's own (nodeContextMeter). */
   contextMeter?: ContextMeterPort;
-  /** D6: the live model list of a provider (models_catalog.ts); absent -> /mission/api/welcome/models answers 404. */
+  /** The live model list of a provider (models_catalog.ts); absent -> /mission/api/welcome/models answers 404. */
   models?: {
     list(provider: string, opts?: { refresh?: boolean }): Promise<unknown>;
     info?(provider: string, model: string): { context_window?: number; max_output?: number } | undefined;
   };
-  /** R30: store/rotate a provider key in the core vault & upsert its egress profile. */
-  /** R38: this machine's agent tool calls for the Terminal panel (GET /mission/api/terminal/calls, POST .../calls/<id>/decide). */
+  /** store/rotate a provider key in the core vault & upsert its egress profile. */
+  /** This machine's agent tool calls for the Terminal panel (GET /mission/api/terminal/calls, POST .../calls/<id>/decide). */
   toolFeed?: ToolFeed;
   providerSetup?: {
     get(provider?: string): Promise<{ provider: string; base_url?: string; key_set: boolean }>;
     post(body: Record<string, unknown>): Promise<{ ok: boolean; key_set: boolean }>;
   };
-  /** R33 card 5: node isolation status & switch persistence. */
+  /** node isolation status & switch persistence. */
   isolation?: IsolationController;
-  /** D52d: where terminal.mjs/css, context-meter.mjs and minion-operate.html are read from; default: the package's static/ dir. */
+  /** Where terminal.mjs/css, context-meter.mjs and minion-operate.html are read from; default: the package's static/ dir. */
   staticDir?: string;
-  /** R73: the Apprentice approvals of this node and the mode it last learnt; default: the node's own (trust/run_approvals.ts). */
+  /** The Apprentice approvals of this node and the mode it last learnt; default: the node's own (trust/run_approvals.ts). */
   runApprovals?: RunApprovals;
-  /** R77: this machine's voice route (status and browser files here; the socket upgrade is minion_pages.ts); default: a new one on the node's voice pack folder. */
+  /** This machine's voice route (status and browser files here; the socket upgrade is minion_pages.ts); default: a new one on the node's voice pack folder. */
   voice?: VoiceServer;
-  /** R165: the lines this machine's runner sent for its tasks (chat/task_context.ts WorkRecorder.lines); Agent Chat of this page and the add-on's side panel list them. */
+  /** The lines this machine's runner sent for its tasks (chat/task_context.ts WorkRecorder.lines); Agent Chat of this page and the add-on's side panel list them. */
   workLines?: () => ReadonlyArray<{ id: string; at: string; text: string; mission_id?: string }>;
   /**
-   * v1.1.1 D20 (R196): a chat per mission on this page. `missionWork` is this machine's tasks with their mission (chat/task_context.ts
+   * A chat per mission on this page. `missionWork` is this machine's tasks with their mission (chat/task_context.ts
    * WorkTask; machineWork merged with the task list), `missionFeed` the overlord's orders + the runner's lines + outcomes, each with its
    * mission (WorkRecorder.feed), `steer` this machine's runner steer (minion_agents.ts steerLocal). Without `missionWork` the page has no
    * mission chats (one chat, as before).
@@ -153,11 +153,11 @@ export interface MinionUiDeps {
   missionWork?: () => readonly WorkTask[] | Promise<readonly WorkTask[]>;
   missionFeed?: () => ReadonlyArray<WorkLine>;
   steer?: (p: { task_id: string; text: string; by: string }) => Promise<unknown>;
-  /** R205-C: this node's ledger. A mission chat is read from it, and the words typed on this page are kept in it. */
+  /** This node's ledger. A mission chat is read from it, and the words typed on this page are kept in it. */
   missionLedger?: MissionLedger;
 }
 
-// ---- R205-C: what a mission chat is made of ----
+// ---- what a mission chat is made of ----
 
 export interface LedgerRow {
   seq?: number;
@@ -356,7 +356,7 @@ function missionLines(rows: readonly SessionRow[], steps: readonly StepRow[], fe
   return [...out, ...stepLines.filter((l) => !kept.has(l.msg_id))];
 }
 
-/** R196: the Talk to entry of this machine's own chat on a minion page (kind "overlord" of D18's shape: the chat with no mission). */
+/** The Talk to entry of this machine's own chat on a minion page (kind "overlord": the chat with no mission). */
 export const MACHINE_CHAT_NAME = "This machine";
 /** The same words as assist.ts UNNAMED_MISSION (not imported: assist.ts is the overlord's whole chat module). */
 const UNNAMED_MISSION = "Unnamed mission";
@@ -409,7 +409,7 @@ async function readBody(req: http.IncomingMessage): Promise<Record<string, unkno
   throw err("E_BAD_REQUEST", "JSON body must be an object");
 }
 
-// R38: the minion page shows the Terminal panel (this machine's agent tool calls). minion_pages.ts, minion-operate.html and
+// The minion page shows the Terminal panel (this machine's agent tool calls). minion_pages.ts, minion-operate.html and
 // minion-operate.mjs are not this card's files, so the UI module serves terminal.mjs/css, a mount shim, and the page
 // itself with the panel slot and the shim injected (same trick as the context meter module below).
 const STATIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../static");
@@ -431,9 +431,9 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
   const staticDir = deps.staticDir ?? STATIC_DIR;
   const voice = deps.voice ?? createVoiceServer();
   const now = deps.now ?? (() => new Date());
-  /** R109: messages of this page being answered right now (GET /mission/api/assist says `working` while it is above 0). */
+  /** Messages of this page being answered right now (GET /mission/api/assist says `working` while it is above 0). */
   let asking = 0;
-  // D101: New chat. Approvals asked before it are not part of the new chat: an answered one never comes back, one still waiting stays.
+  // New chat. Approvals asked before it are not part of the new chat: an answered one never comes back, one still waiting stays.
   let chatSince = "";
   let chatSession = "minion-page";
   const login = deps.login ?? (() => {
@@ -453,7 +453,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     ...(deps.agents ? { agents: deps.agents } : {}),
   });
 
-  // R83: "Clear finished" on the task list. Kept in this node's own state: a "cleared before" time and the ids of the tasks that
+  // "Clear finished" on the task list. Kept in this node's own state: a "cleared before" time and the ids of the tasks that
   // were still running or waiting at that moment (they show even when they finish later). The ledger is never touched.
   const clearedFile = path.join(deps.stateDir, "minion-tasks-cleared.json");
   const FINISHED: ReadonlySet<string> = new Set(["done", "blocked"]);
@@ -473,7 +473,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     const c = readCleared();
     return c.before === 0 ? all : all.filter((t) => !isHidden(t, c));
   };
-  // ---- R196: the missions this machine got work for, and each one's chat ----
+  // ---- the missions this machine got work for, and each one's chat ----
   const readMission = deps.missionLedger ? missionSessionReader(deps.missionLedger) : undefined;
   // New chat in a mission chat only hides what is there: the time per mission, kept in this node's state. The session goes on.
   const hiddenFile = path.join(deps.stateDir, "minion-mission-chats.json");
@@ -504,7 +504,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     const t = at ? Date.parse(at) : NaN;
     return Number.isFinite(t) && now().getTime() - t < 150_000;
   };
-  /** GET /mission/api/assist?mission_id=: that mission's session (R205-C), its step lines and its approvals, nothing else. */
+  /** GET /mission/api/assist?mission_id=: that mission's session, its step lines and its approvals, nothing else. */
   const missionChat = async (mission: string): Promise<Record<string, unknown>> => {
     const cut = hiddenBefore(mission);
     const kept = readMission ? await readMission(mission) : { rows: [], steps: [] };
@@ -521,7 +521,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
   };
   /**
    * POST /mission/api/assist with mission_id: the words go to that mission's agent here (this machine's runner steer): through its
-   * running task, else (R205-B) its latest one, and the agent answers in the mission's chat. A mission this machine never had: 404.
+   * running task, else its latest one, and the agent answers in the mission's chat. A mission this machine never had: 404.
    */
   const steerMission = async (mission: string, text: string): Promise<{ msg_id: string; say: string; patch: null }> => {
     const mine = (await missionWork()).filter((t) => t.mission_id === mission);
@@ -650,8 +650,8 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> => {
     const p = new URL(req.url ?? "/", "http://x").pathname;
     const m = req.method ?? "GET";
-    // D5: the meter line's module, served here because the page whitelist of minion_pages.ts is not this card's file
-    // D52d: this and the files below go through the shared sender (ETag + 304, gzip, Cache-Control: no-cache), not no-store.
+    // The meter line's module, served here because the page whitelist of minion_pages.ts is not this card's file
+    // this and the files below go through the shared sender (ETag + 304, gzip, Cache-Control: no-cache), not no-store.
     if ((p === "/mission/static/context-meter.mjs" || p === "/mission/context-meter.mjs") && (m === "GET" || m === "HEAD")) {
       if (!sendStaticFile(req, res, path.join(staticDir, "context-meter.mjs"), "text/javascript; charset=utf-8")) json(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
       return true;
@@ -668,7 +668,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       if (!sent) json(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
       return true;
     }
-    // R77: GET /mission/api/voice/status and /mission/api/voice/assets/<name> (the page's Host and Origin were checked by minion_pages.ts)
+    // GET /mission/api/voice/status and /mission/api/voice/assets/<name> (the page's Host and Origin were checked by minion_pages.ts)
     if (p === "/mission/api/voice/status" || p.startsWith("/mission/api/voice/assets/")) return voice.http(req, res);
     if (!p.startsWith("/mission/api/") && p !== "/ops/setup/provider") return false;
     try {
@@ -726,7 +726,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         } else if (m !== "GET") throw err("E_BAD_REQUEST", "method not allowed");
         return json(res, 200, minionCanvas.get()), true;
       }
-      // R73: the mode is chosen on the overlord; this page only SHOWS it (read-only, no POST), plus the Apprentice approvals.
+      // The mode is chosen on the overlord; this page only SHOWS it (read-only, no POST), plus the Apprentice approvals.
       if (p === "/mission/api/minion/mode" && m === "GET") {
         const cur = (deps.runApprovals ?? nodeRunApprovals).currentMode();
         const rules = cur ? MODE_RULES[cur.mode as Mode] : undefined;
@@ -747,11 +747,11 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       if (p === "/mission/api/minion/tasks" && m === "GET") {
         return json(res, 200, { tasks: await visibleTasks() }), true;
       }
-      // R196: the open missions this machine got work for (each has its own chat on this page)
+      // The open missions this machine got work for (each has its own chat on this page)
       if (p === "/mission/api/minion/missions" && m === "GET") {
         return json(res, 200, { missions: await openMissions() }), true;
       }
-      // R196: Talk to in D18's shape: this machine's own chat (kind overlord: the chat with no mission), then one entry per open mission
+      // Talk to in the shape: this machine's own chat (kind overlord: the chat with no mission), then one entry per open mission
       if (p === "/mission/api/assist/talk" && m === "GET") {
         const talk: TalkEntry[] = [
           { kind: "overlord", name: MACHINE_CHAT_NAME },
@@ -789,25 +789,25 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         if (!deps.toolFeed) throw err("E_NOT_FOUND", "no tool-call feed on this node");
         return json(res, 200, await deps.toolFeed.decide(decodeURIComponent(callDecide[1]!), (await readBody(req)).decision as "approve" | "deny")), true;
       }
-      // R80: the Apprentice run approvals and the Learn API approval are Agent Chat messages (Approve / Deny inside), not a panel.
+      // The Apprentice run approvals and the Learn API approval are Agent Chat messages (Approve / Deny inside), not a panel.
       // Ones the chat history already lists (it merges the node's ChatApprovals) are not listed twice.
       if (p === "/mission/api/assist" && m === "GET") {
         const asked = new URL(req.url ?? "/", "http://x").searchParams.get("mission_id")?.trim() ?? "";
         if (asked) return json(res, 200, await missionChat(asked)), true;
-        // R194 + R196: a mission that has its own chat here keeps its lines and approvals there, never in this machine's own chat
+        // A mission that has its own chat here keeps its lines and approvals there, never in this machine's own chat
         const own = deps.missionWork ? new Set((await openMissions()).map((x) => x.mission_id)) : new Set<string>();
         const notMission = (x: ChatMessage): boolean => !x.approval || own.size === 0 || !own.has(approvalMission(x) ?? "");
-        // D101: an approval from before New chat shows only while it still waits; the history and the run approvals alike
+        // An approval from before New chat shows only while it still waits; the history and the run approvals alike
         const current = (x: ChatMessage): boolean => !x.approval || (x.approval as { state?: string }).state === "pending" || x.at >= chatSince;
         const have = (deps.chat?.history() ?? []).filter((x) => current(x) && notMission(x));
         const seen = new Set(have.map((x) => x.msg_id));
         const runs = (deps.runApprovals ?? nodeRunApprovals).list().filter((r) => !own.has(r.mission_id)).map(runApprovalMessage).filter((x) => !seen.has(x.msg_id) && current(x));
-        // R109: `working` makes the shared Agent Chat panel draw its "Thinking…" line (a message of this page, or of another window, is being answered)
+        // `working` makes the shared Agent Chat panel draw its "Thinking…" line (a message of this page, or of another window, is being answered)
         const working = asking > 0 || deps.chat?.working?.() === true;
         const session_id = deps.chat?.session?.() ?? chatSession;
-        // R124: the live step lines ride on this poll (no route of their own)
+        // The live step lines ride on this poll (no route of their own)
         const liveSteps = working ? deps.chat?.steps?.() ?? [] : [];
-        // R165: what the runner says about this machine's tasks (a step starts, the skill or command it ran, what came of it), as chat lines;
+        // What the runner says about this machine's tasks (a step starts, the skill or command it ran, what came of it), as chat lines;
         // after New chat only the lines from then on, and "live" while the newest is recent so the panel asks again soon
         const taskLines = (deps.workLines?.() ?? []).filter((l) => l.at > chatSince && !seen.has(`agent:${l.id}`) && !(l.mission_id && own.has(l.mission_id)));
         const lineMsgs = taskLines.map((l) => ({ msg_id: `agent:${l.id}`, role: "agent" as const, text: l.text, patch: null, at: l.at, mission_line: true }));
@@ -816,7 +816,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         const all0 = runs.length === 0 && lineMsgs.length === 0 ? have : [...have, ...runs, ...lineMsgs].sort((a, b) => a.at.localeCompare(b.at));
         return json(res, 200, { messages: all0, ...(live ? { live: true } : {}), session_id, ...(working ? { working: true } : {}), ...(liveSteps.length ? { steps: liveSteps } : {}) }), true;
       }
-      // R80: Approve / Deny of a run approval message (a page without agent control; with it, minion_pages answers this route first).
+      // Approve / Deny of a run approval message (a page without agent control; with it, minion_pages answers this route first).
       if (p === "/mission/api/assist/approval" && m === "POST") {
         const b = await readBody(req);
         const id = typeof b.request_id === "string" ? b.request_id : "";
@@ -829,7 +829,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         return json(res, 200, { request_id: id, state: done.state, ...(done.decided_by ? { decided_by: done.decided_by } : {}), ...(done.decided_at ? { decided_at: done.decided_at } : {}) }), true;
       }
       if (p === "/mission/api/assist/new" && m === "POST") {
-        // R196: New chat in a mission chat starts that chat empty; R205-C: it only hides the older lines, the mission's session goes on
+        // New chat in a mission chat starts that chat empty; it only hides the older lines, the mission's session goes on
         const nb = await readBody(req);
         const nm = typeof nb.mission_id === "string" ? nb.mission_id.trim() : "";
         if (nm) {
@@ -842,7 +842,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         chatSince = now().toISOString();
         return json(res, 200, { session_id: chatSession }), true;
       }
-      // R123: /stop, /steer and /btw of Agent Chat (the page and the add-on's side panel). Their own request, answered at once.
+      // /stop, /steer and /btw of Agent Chat (the page and the add-on's side panel). Their own request, answered at once.
       if (p === "/mission/api/assist/command" && m === "POST") {
         const b = await readBody(req);
         const name = b.command;
@@ -860,7 +860,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         const body = await readBody(req);
         const text = String(body.text ?? "").trim();
         if (!text) throw err("E_BAD_REQUEST", "text is required");
-        // R196: words typed in a mission chat steer that mission's running task on this machine (never this machine's own agent chat)
+        // Words typed in a mission chat steer that mission's running task on this machine (never this machine's own agent chat)
         const toMission = typeof body.mission_id === "string" ? body.mission_id.trim() : "";
         if (toMission && deps.missionWork) return json(res, 200, await steerMission(toMission, text)), true;
         if (!deps.chat) throw err("E_UNAVAILABLE", "No agent is running on this machine yet.");
@@ -871,7 +871,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         } finally {
           asking--;
         }
-        // D85: return the history row's msg_id so the panel's poll matches the POST reply instead of adding it twice.
+        // Return the history row's msg_id so the panel's poll matches the POST reply instead of adding it twice.
         const hist = deps.chat.history();
         let msgId = `m-${Date.now()}`;
         let steps: ChatStep[] = [];

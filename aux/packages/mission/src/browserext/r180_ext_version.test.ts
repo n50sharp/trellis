@@ -1,4 +1,4 @@
-// R180 item 4 (Kheira v1.0.20; CHANGELOG R180): the owner's Ryzen add-on was still 1.0.14 (no keep-painting fix), so the attached tab
+// The owner's Ryzen add-on was still 1.0.14 (no keep-painting fix), so the attached tab
 // froze at its start view and nothing on the canvas said why. The add-on says its version in its hello; now every attached tab carries
 // the version (and browser) of the add-on it came through, so the canvas showing that tab can say the add-on is older than Kheira, and
 // the page-wide status names the OLDEST connected add-on (a second, up-to-date add-on no longer hides the old one).

@@ -1,4 +1,4 @@
-// v1.0.12 (card t_f0c00ad9): typing a bare "stop" in Agent Chat ends a running exploring session (the overlord's chat, assist.ts, and a
+// Typing a bare "stop" in Agent Chat ends a running exploring session (the overlord's chat, assist.ts, and a
 // minion's own page chat, aux-node wire_ui_minion.ts). Before, only /stop (a cancelled turn) and Watch/Learn's Stop reached
 // learn/explore_stop.ts stopExploring, and a typed "stop" went to the agent as an ordinary message while the exploring went on.
 // Design taken from Hermes gateway/session_controls.py _typed_voice_stop (+ session_busy_controls.py correct): a bare stop phrase typed

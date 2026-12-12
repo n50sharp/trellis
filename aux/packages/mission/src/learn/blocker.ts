@@ -1,4 +1,4 @@
-// R154 (reworked after the Chief Engineer's review): a dialog or an app's own first-run screen can sit over the control a skill
+// A dialog or an app's own first-run screen can sit over the control a skill
 // wants to click, so the click is swallowed (the pane says ok, nothing changes). The ONLY signal that counts is the pane's own
 // hit test: `port.covering` says the element on top at the target's point is not the target and sits inside an overlay (a dialog,
 // an aria-modal box, a fixed layer over the page). Page words ("Welcome", "Stories") never count.

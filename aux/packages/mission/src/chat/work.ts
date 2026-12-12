@@ -1,6 +1,6 @@
-// Card t_05039a98 (R50): the owner gives a machine agent a job in Agent Chat; this keeps the jobs that watch.
+// The owner gives a machine agent a job in Agent Chat; this keeps the jobs that watch.
 // A watch job re-checks every N minutes (default 5), ONE check at a time across all jobs, through the machine's own
-// agent (the R49 agent_turn route, so its normal tools and approvals apply). It posts into the SAME chat only when the
+// agent (the agent_turn route, so its normal tools and approvals apply). It posts into the SAME chat only when the
 // condition is met, and as a finding of the mission (so the mission agent's brief shows it). It stops when the owner
 // says stop, the mission ends, or `until` is reached. The jobs live in a JSON file in the aux state dir, so an aux
 // restart picks them up again (load() reschedules from each job's next_at).
@@ -34,19 +34,19 @@ export interface WorkJob {
   since_alert: number;
   last_status?: string;
   last_check_at?: number;
-  /** R76: the check plan written once when the job was added (a learned read op and a rule in code); absent = every tick is an agent turn. */
+  /** The check plan written once when the job was added (a learned read op and a rule in code); absent = every tick is an agent turn. */
   plan?: CheckPlan;
-  /** R76: the plan was asked for (or could not be); it is never asked for twice. */
+  /** The plan was asked for (or could not be); it is never asked for twice. */
   plan_tried?: boolean;
-  /** R76: failed quick reads in a row; the third drops the plan. */
+  /** Failed quick reads in a row; the third drops the plan. */
   plan_fails?: number;
-  /** R76: checks in a row the threshold has held. */
+  /** Checks in a row the threshold has held. */
   plan_streak?: number;
-  /** R76: a plain reason there is no plan (shown to whoever reads the job). */
+  /** A plain reason there is no plan (shown to whoever reads the job). */
   plan_note?: string;
 }
 
-/** R76: the settings of the fast path, as fast.json says (the caller's reader; re-read at every use). */
+/** The settings of the fast path, as fast.json says (the caller's reader; re-read at every use). */
 export interface QuickSettings {
   mode: "off" | "shadow" | "on";
   readings: "off" | "reduced";
@@ -56,7 +56,7 @@ export interface QuickSettings {
 export type QuickRead = { ok: true; data: unknown; stale?: boolean } | { ok: false; reason: string };
 
 /**
- * R76: what the quick check needs of the machine and of JEV. It replaces a DECISION only: a read still goes through the same
+ * What the quick check needs of the machine and of JEV. It replaces a DECISION only: a read still goes through the same
  * tool, principal, trust mode and approvals as the agent's own (the wiring calls the machine's op runner).
  */
 export interface QuickPort {
@@ -67,7 +67,7 @@ export interface QuickPort {
   knownOp(job: WorkJob, read: PlanRead): Promise<boolean>;
   /** Runs the learned read op and returns its answer. Never throws (a throw counts as a failed read). */
   read(job: WorkJob, read: PlanRead): Promise<QuickRead>;
-  /** The decider's yesno (R76 jevcore): only the reduced reading is ever in `state`. */
+  /** The decider's yesno (jevcore): only the reduced reading is ever in `state`. */
   yesno(q: { question: string; state: Record<string, unknown>; ids: { mission_id: string; task_id: string; job_id: string } }): Promise<{ p: number } | { fallback: string }>;
   /** One fast_decision audit event (ids, numbers, no words). */
   audit(payload: Record<string, unknown>): void | Promise<void>;
@@ -112,7 +112,7 @@ export interface ChatWorkDeps {
   /** Cancels the job's task on its machine. */
   cancelTask?: (job: WorkJob) => Promise<void>;
   onError?: (err: unknown) => void;
-  /** R76: the fast path (absent = every tick is an agent turn, as before). */
+  /** The fast path (absent = every tick is an agent turn, as before). */
   quick?: QuickPort;
 }
 
@@ -220,7 +220,7 @@ export class ChatWork {
     await this.#d.cancelTask?.(j).catch((e) => this.#d.onError?.(e));
   }
 
-  /** R113g (F9): saves chain on one promise, so two saves at once never write the file at the same time; each writes the jobs as they are when its turn comes. */
+  /** Saves chain on one promise, so two saves at once never write the file at the same time; each writes the jobs as they are when its turn comes. */
   #saving: Promise<void> = Promise.resolve();
   #save(): Promise<void> {
     const run = this.#saving.then(() => this.#d.store.write(this.#jobs));
@@ -254,7 +254,7 @@ export class ChatWork {
     this.#learning.add(p);
   }
 
-  /** R76 step 3: ONE extra agent turn that names the job's read op, field and rule as JSON (or none); checked strictly. */
+  /** ONE extra agent turn that names the job's read op, field and rule as JSON (or none); checked strictly. */
   async #learn(j: WorkJob): Promise<void> {
     const q = this.#d.quick;
     if (!q || j.plan_tried || j.state !== "watching") return;
@@ -294,7 +294,7 @@ export class ChatWork {
     return null;
   }
 
-  /** R76 step 4: the plan's verdict for this tick without a model; null = this tick is an agent turn. */
+  /** The plan's verdict for this tick without a model; null = this tick is an agent turn. */
   async #quickCheck(j: WorkJob, plan: CheckPlan, st: QuickSettings): Promise<{ met: boolean; status: string } | null> {
     const q = this.#d.quick!;
     const rule = plan.rule;
@@ -363,7 +363,7 @@ export class ChatWork {
     j.last_check_at = now;
     const st: QuickSettings = this.#d.quick ? (() => { try { return this.#d.quick!.settings(); } catch { return { mode: "off", readings: "off" } as QuickSettings; } })() : { mode: "off", readings: "off" };
     if (st.mode !== "off" && !j.plan_tried && !j.plan) await this.#learn(j); // a job made while the fast path was off
-    // R76: with a plan (and the fast path on or shadowing) the tick starts with the quick read and the rule in code
+    // With a plan (and the fast path on or shadowing) the tick starts with the quick read and the rule in code
     const quick = st.mode !== "off" && j.plan ? await this.#quickCheck(j, j.plan, st) : null;
     let r: { met: boolean; status: string } | null = null;
     if (quick && st.mode === "on") r = quick;

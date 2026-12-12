@@ -1,4 +1,4 @@
-// D73 (Kheira v1.0.2): Kheira starts the safe exploring session itself, by time, saved to Learned skills.
+// Kheira starts the safe exploring session itself, by time, saved to Learned skills.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canvasHint, chooseExplorePane, createExploreChat, exploreClosing, matchExplore, splitCanvasHint, type ExplorePaneRow, type ExploreSessionPort } from "./explore_chat.ts";
@@ -159,7 +159,7 @@ test("hard stop at the limit: a turn still running is cancelled and the session 
       fire = fn;
       return () => undefined;
     },
-    // v1.0.12 (item 5): Kheira waits for the cancelled turn to END before her own pass; a real cancel ends it, so the fake does too
+    // Kheira waits for the cancelled turn to END before her own pass; a real cancel ends it, so the fake does too
     // (a fake that never ends the turn would wait on the settle timer, which this fake clock never fires)
     cancel: async (sid) => {
       log.push(`cancel:${sid}`);

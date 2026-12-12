@@ -1,4 +1,4 @@
-// R134 sharing fields in a learned SKILL.md (docs/design/2026-12-06-r134-use-source-code.md 1.3, 1.4).
+// Sharing fields in a learned SKILL.md (docs/design/2026-12-06-r134-use-source-code.md 1.3, 1.4).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildSkillText, parseSkillText, renamePatches, sharePatches, skillJson } from "./skillfile.ts";

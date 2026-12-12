@@ -1,4 +1,4 @@
-// R114 (Kheira v1.0.6) the feature seed list: before exploring an app, READ its shipped files and build a list of candidate abilities.
+// The feature seed list: before exploring an app, READ its shipped files and build a list of candidate abilities.
 // Why (docs 67-68, item 1): exploring only finds what has a button. Hidden abilities (an agent tool list, an address key, a script-only
 // action) have none, and one read of the app's own files names most of an app's feature list.
 // What it reads, all read-only, all on the app's OWN site (never another origin), bounded in size, count and time:
@@ -24,7 +24,7 @@ export interface SeedEvidence {
   text: string;
 }
 
-/** R116: how to reach a seed item through the app's own tool channel (an MCP tool, or a documented API read). Names and example values only. */
+/** How to reach a seed item through the app's own tool channel (an MCP tool, or a documented API read). Names and example values only. */
 export interface SeedTool {
   via: "mcp" | "api";
   /** The path on the app's own site (the MCP endpoint, or the API path itself). */
@@ -35,7 +35,7 @@ export interface SeedTool {
   params: SeedParam[];
 }
 
-/** D108h: one input of a tool. Names, types and example values only (never a sign-in value): enough to pick a safe value for a look-up. */
+/** One input of a tool. Names, types and example values only (never a sign-in value): enough to pick a safe value for a look-up. */
 export interface SeedParam {
   name: string;
   required: boolean;
@@ -57,7 +57,7 @@ export interface SeedItem {
   /** read = looks at things; change = alters data or settings (needs the owner's approval before it is ever done). */
   kind: SeedKind;
   evidence: SeedEvidence[];
-  /** R116: the app's own tool that does it, when the app has one on its own site. */
+  /** The app's own tool that does it, when the app has one on its own site. */
   tool?: SeedTool;
 }
 
@@ -66,7 +66,7 @@ export interface SeedList {
   origin: string;
   taken_at: string;
   items: SeedItem[];
-  /** R121: coverage from the latest explore run for this app. */
+  /** Coverage from the latest explore run for this app. */
   coverage?: SeedCoverageItem[];
   /** Plain-words notes about what was left out or cut (size, time, other sites, private names). */
   notes: string[];
@@ -166,11 +166,11 @@ export interface ToolEntry {
   description: string;
   readOnly?: boolean;
   destructive?: boolean;
-  /** R116: the inputs the tool lists (names, required, an example from its own description). */
+  /** The inputs the tool lists (names, required, an example from its own description). */
   params?: SeedTool["params"];
 }
 
-/** The inputs of a tool from its JSON schema: names, required, an example only when the schema itself gives one, and what a safe look-up value can be built from (D108h). Names that look private are dropped with their value. */
+/** The inputs of a tool from its JSON schema: names, required, an example only when the schema itself gives one, and what a safe look-up value can be built from. Names that look private are dropped with their value. */
 function schemaParams(schema: unknown, depth = 0): SeedTool["params"] {
   const rec = asRecord(schema);
   const props = asRecord(rec?.["properties"]);
@@ -267,7 +267,7 @@ export interface ApiEntry {
   method: string;
   path: string;
   summary: string;
-  /** R116: the query inputs the document lists (names, required). */
+  /** The query inputs the document lists (names, required). */
   params?: SeedTool["params"];
 }
 
@@ -530,7 +530,7 @@ export async function collectSeed(probe: SeedProbe, opts: SeedOptions = {}): Pro
     toolLists++;
     for (const e of entries) {
       const name = e.summary !== "" ? e.summary : `${e.method} ${e.path}`;
-      // R116: only a GET with no path variable and no required input can be called on its own; every other entry is a candidate to look at only
+      // Only a GET with no path variable and no required input can be called on its own; every other entry is a candidate to look at only
       const callable = e.method === "GET" && !e.path.includes("{") && !(e.params ?? []).some((x) => x.required);
       col.add(name, e.method === "GET" ? "read" : "change", { source: "api", text: `${e.method} ${e.path}` }, true, callable ? { via: "api", endpoint: e.path, name: e.path, params: e.params ?? [] } : undefined);
     }

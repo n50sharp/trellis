@@ -1,6 +1,6 @@
-// Review t99bb8177 re-check of v1.0.14 (ChiefEngineer). Each test asserts the CORRECT behaviour, so it fails while a bug is there.
+// Review re-check. Each test asserts the CORRECT behaviour, so it fails while a bug is there.
 // (1) no new false refusal of a real success: a turn-on step whose switch says [on] / ON with a side note holding a negation word;
-// (2) the before-page after the owner's Retry; (3) R161: a literal identity value given under another identity key is kept.
+// (2) the before-page after the owner's Retry; (3) a literal identity value given under another identity key is kept.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { minion } from "@trellis/fleet";

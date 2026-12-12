@@ -1,4 +1,4 @@
-// R112d (Kheira v1.0.4): a minion runs each once step the best way (the way_hint skill, then the direct way, then the machine's
+// A minion runs each once step the best way (the way_hint skill, then the direct way, then the machine's
 // agent on the page) and confirms the step's done-when from page structure. A step still unconfirmed after the agent's try pauses
 // the task and asks the owner ONE plain question (Retry / Skip / Stop); nothing else runs meanwhile.
 // Real mission runner on the real TaskRunner; a fake host, sender, agent and step port at the edge.

@@ -1,9 +1,9 @@
-// R87 (v0.11.2): a mission blocked by a cap or an error can Continue (same machine, from its step) or be stopped.
+// A mission blocked by a cap or an error can Continue (same machine, from its step) or be stopped.
 // Pure helpers plus the one dispatch call:
 //   - blockOf():          what the mission view says about a blocked mission: kind approval | cap | error, the plain r87msg line,
 //                         the task, the machine, the step it stopped on and how many steps it has.
 //   - continueBlocked():  re-dispatches the blocked task to the SAME machine through the path that dispatched it (fanout.ts / work.ts:
-//                         one E31 task, TasksPort.create) with the same body plus resume_from_step; the runner (runner/run.ts
+//                         one task, TasksPort.create) with the same body plus resume_from_step; the runner (runner/run.ts
 //                         turnTextFor) tells the agent "Steps 1..N-1 are done; continue from step N" and keeps the clean-up step last.
 //   - continueText() / stopReason(): the words of the audit rows (a mission_state_change reason).
 
@@ -12,7 +12,7 @@ import { missionWallSeconds } from "../runner/run.ts";
 import type { TasksPort } from "./fanout.ts";
 import { missionNameField } from "./work.ts";
 
-// R155: "question" = a step waits for the owner's Retry / Skip / Stop in the chat (the task is still running on its machine)
+// "question" = a step waits for the owner's Retry / Skip / Stop in the chat (the task is still running on its machine)
 export type BlockKind = "approval" | "cap" | "error" | "question";
 
 /** What a blocked mission shows (GET of a mission carries it as `block`). */
@@ -44,7 +44,7 @@ export interface BlockedTask {
 const CAP_KINDS: readonly string[] = ["wall_cap", "turn_cap", "tool_cap", "token_cap"];
 /** The block reasons that wait for the owner in Agent Chat (a capability the machine lacks is approved there). */
 const APPROVAL_REASONS: readonly string[] = ["capability_gap"];
-/** R155: the plain line of a mission whose step waits for the owner's Retry / Skip / Stop. */
+/** The plain line of a mission whose step waits for the owner's Retry / Skip / Stop. */
 export const questionText = (step: number, steps: number): string => `Waiting for you: step ${step} of ${steps} could not be confirmed. Reply Retry (try it again), Skip (go on to the next step) or Stop (end the mission) in Agent Chat.`;
 
 export const APPROVAL_BLOCK_TEXT = "Waiting for you: approve or deny it in Agent Chat.";
@@ -59,7 +59,7 @@ export interface BlockInput {
   reason?: string;
   /** The tasks of the mission that stopped (blocked and not final), newest last. */
   blocked: BlockedTask[];
-  /** A task of the mission waits for an owner approval (R73 run approvals, or a chat approval on one of its machines). */
+  /** A task of the mission waits for an owner approval (run approvals, or a chat approval on one of its machines). */
   approval?: { task_id?: string; node?: string; text?: string };
 }
 

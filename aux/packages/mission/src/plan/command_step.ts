@@ -1,12 +1,12 @@
-// D109c (Kheira v1.0.8; CHANGELOG D109c, docs/spec/05-design.md step fields of R112a): a mission step done with the app's own command
+// A mission step done with the app's own command
 // instead of clicks on the page. A command is a learned skill whose first way is the app's own tool (learn/tool_way.ts). Nothing here
 // names an app.
 //   - commandOf / commandHint   way_hint "command:<name>" and the step inputs it carries
 //   - commandArgs               the call's arguments: the plan's inputs, "@field" taken from the earlier command's answer, never an
 //                               identifier left over from exploring; a place name gets its numbers as a second form
 //   - createCommandWay          direct (once step) and watch (one reading per check) over a ToolClient
-//   - viewAddress               v1.0.11: the app's own address an answer names for showing it (a view link); direct opens it in the
-//                               pane, so the owner SEES the answer. R165: in every pane (not only an attached tab or a showing step);
+//   - viewAddress               the app's own address an answer names for showing it (a view link); direct opens it in the
+//                               pane, so the owner SEES the answer: in every pane (not only an attached tab or a showing step);
 //                               an answer with no link is shown with the app's own show command (a learned read command, fed from the
 //                               answer), else the line says it ran in the background
 // Reused: Kheira learn/tool_way.ts runToolWay (reads run free, a change asks first) and rememberValues (what one answer says fills the
@@ -27,7 +27,7 @@ export interface StepCommand {
 }
 
 /**
- * R143: a way_hint as the plan means it. The planner often writes a skill as a JSON *string* ("way_hint":"{\"skill\":\"Go to a place\",
+ * A way_hint as the plan means it. The planner often writes a skill as a JSON *string* ("way_hint":"{\"skill\":\"Go to a place\",
  * \"inputs\":{...}}"), sometimes escaped twice; that string is read as the object it holds. "Agent" / " direct " read as the words.
  * Anything else is returned as it is (and refused by whoever checks it).
  */
@@ -87,12 +87,12 @@ const ID_KEY = /^(id|icao24|hex|mmsi)$|_id$|[a-z]Id$/;
 /** An argument that names one particular thing: its learned value belongs to whatever was there while exploring, so it is never reused. */
 const IDENTITY_KEY = /^(callsign|registration|tail|tail_number|norad.*)$/i;
 const identity = (k: string): boolean => ID_KEY.test(k) || IDENTITY_KEY.test(k);
-/** R176: an input that names one particular thing (an id, a callsign): its learned value is never offered as a default. */
+/** An input that names one particular thing (an id, a callsign): its learned value is never offered as a default. */
 export const isIdentityKey = identity;
 /** A value the planner left as a blank ("<from step 1>", "{place}"), never a JSON object like {"lat":1.36}. */
 const BLANK = /^\s*$|^<.*>$|^\{[^:"]+\}$|\bfrom step\b/i;
 /**
- * Review t99bb8177 (R161): a command hint that can only run on an earlier command's answer: an input written "@field", or an identity
+ * A command hint that can only run on an earlier command's answer: an input written "@field", or an identity
  * input (icao24, id, callsign...) the hint leaves blank or that the skill takes and the hint does not give (commandArgs then asks memory).
  * `taken`: the inputs the skill's command takes, when known.
  */
@@ -143,11 +143,11 @@ export interface CommandArgs {
   fallback?: Obj;
   /** Identifiers nothing gave a value for: the call is not made. */
   missing: string[];
-  /** R179: arguments the command does not take, left out of the call (dotted: \"area.lat2\"). */
+  /** Arguments the command does not take, left out of the call (dotted: \"area.lat2\"). */
   dropped?: string[];
 }
 
-/** R179: the place words an object argument may carry even when the command was learned with only some of them (a place by name or numbers). */
+/** The place words an object argument may carry even when the command was learned with only some of them (a place by name or numbers). */
 const PLACE_KEYS = ["place", "bbox", "lat", "lon", "radius_km"];
 
 export function commandArgs(learned: Obj, inputs: Record<string, string>, mem: ToolMemory): CommandArgs {
@@ -196,7 +196,7 @@ export function commandArgs(learned: Obj, inputs: Record<string, string>, mem: T
     const old = learned[k];
     args[k] = isObj(v) && isObj(old) && !LOCATORS.some((l) => l in v) ? { ...old, ...v } : v;
   }
-  // R179: an argument the command does not take (not in the shape it was learned with, the inputs app_op lists) is dropped and named, never
+  // An argument the command does not take (not in the shape it was learned with, the inputs app_op lists) is dropped and named, never
   // sent: the app refused the whole call (\"arguments.area has unknown property lat2\"). The place words stay (a place by name or numbers).
   const dropped: string[] = [];
   if (Object.keys(learned).length > 0) {
@@ -327,7 +327,7 @@ function summaryOf(data: unknown, answer: string): string {
   return (s ?? plain).slice(0, 160);
 }
 
-/** R166: the time a record says its data is from: the newest of its time fields (ISO text or epoch). */
+/** The time a record says its data is from: the newest of its time fields (ISO text or epoch). */
 const ROW_TIME = /^(time|timestamp|ts|observed_at|as_of|updated_at|fetched_at|last_seen|last_contact|seen_at|position_time)$/i;
 function rowStamp(row: Obj): number | undefined {
   let best: number | undefined;
@@ -339,7 +339,7 @@ function rowStamp(row: Obj): number | undefined {
   return best;
 }
 
-/** R166: the time the whole answer says its data is from (observed_at, as_of, fetched_at, updated_at, or a top-level time). */
+/** The time the whole answer says its data is from (observed_at, as_of, fetched_at, updated_at, or a top-level time). */
 function answerStamp(data: unknown): number | undefined {
   const layers = isObj(data) ? [data, ...(isObj(data["data"]) ? [data["data"] as Obj] : [])] : [];
   for (const o of layers) {
@@ -350,7 +350,7 @@ function answerStamp(data: unknown): number | undefined {
 }
 
 /**
- * R176: how old an answer's data is, for an agent that ran the command itself (app_op): the newest and oldest time its records (or, with no
+ * How old an answer's data is, for an agent that ran the command itself (app_op): the newest and oldest time its records (or, with no
  * records, the answer) carry, and how many records there are with a time. Undefined times: the answer says none.
  */
 export function answerAge(data: unknown): { newest?: number; oldest?: number; stamped: number; rows: number } {
@@ -362,7 +362,7 @@ export function answerAge(data: unknown): { newest?: number; oldest?: number; st
   return { newest: Math.max(...times), oldest: Math.min(...times), stamped: times.length, rows: rows.length };
 }
 
-/** R166: how a pick or a read treats the age of data: `limitS` seconds at `now`; `proven`: only a record with a time that is fresh counts; `avoid`: a thing never taken. */
+/** How a pick or a read treats the age of data: `limitS` seconds at `now`; `proven`: only a record with a time that is fresh counts; `avoid`: a thing never taken. */
 interface Fresh {
   now: number;
   limitS: number;
@@ -371,7 +371,7 @@ interface Fresh {
 }
 
 interface Seen {
-  /** R166: the time the data is from (the record's, else the answer's); absent when the answer says none. */
+  /** The time the data is from (the record's, else the answer's); absent when the answer says none. */
   at?: number;
   target?: string;
   detail: string;
@@ -388,7 +388,7 @@ function see(data: unknown, answer: string, pick: string | undefined, target: st
   const stampOf = (r: Obj): number | undefined => rowStamp(r) ?? whole;
   if (rows && named.length > 0) {
     const same = target && !fresh?.avoid ? named.find((r) => isNamed(r, target)) : undefined;
-    // R166: a fresh pick is preferred over an old one (a record with no time at all is not called old, unless only proven fresh counts)
+    // A fresh pick is preferred over an old one (a record with no time at all is not called old, unless only proven fresh counts)
     let pool = named;
     if (!same && fresh) {
       const live = named.filter((r) => (fresh.proven ? stampOf(r) !== undefined : true) && !isOld(stampOf(r), fresh.now, fresh.limitS) && !(fresh.avoid && isNamed(r, fresh.avoid)));
@@ -425,14 +425,14 @@ export interface CommandTool {
 export interface CommandPorts {
   /** The command skill of the pane's app by skill name or tool name; undefined when there is none. */
   find(pane_id: string, name: string): Promise<CommandTool | undefined>;
-  /** v1.0.11: open one of the app's own addresses in the pane (the view an answer links to). Absent: answers are never shown. */
+  /** Open one of the app's own addresses in the pane (the view an answer links to). Absent: answers are never shown. */
   show?(pane_id: string, url: string): Promise<void>;
-  /** R166: the clock data is judged by (tests move it). Default: Date.now. */
+  /** The clock data is judged by (tests move it). Default: Date.now. */
   now?: () => number;
-  /** R166: data whose own time is older than this many seconds is not live (default 300). */
+  /** Data whose own time is older than this many seconds is not live (default 300). */
   staleAfterS?: number;
   /**
-   * R165: the app's own show command (a learned command whose name says it shows, flies to, zooms to or centres on something; "Show in gods
+   * The app's own show command (a learned command whose name says it shows, flies to, zooms to or centres on something; "Show in gods
    * eye view"), other than `not` (the command just run). Undefined when the app has none. Only a read is ever run for a view.
    */
   showTool?(pane_id: string, not: string): Promise<CommandTool | undefined>;
@@ -444,7 +444,7 @@ export interface CommandWay {
   /** One check of a watch step with a command: a read, never a change. */
   watch(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
   /**
-   * R166: the data a watch reads went old or froze: the find command of the step before is run again (a read, never a change) and a FRESH
+   * The data a watch reads went old or froze: the find command of the step before is run again (a read, never a change) and a FRESH
    * pick other than `target` is returned, and remembered so the watch reads it from then on. Undefined when there is no earlier find
    * command on this pane, or nothing fresh (a record with a time inside the limit) is listed.
    */
@@ -453,12 +453,12 @@ export interface CommandWay {
 
 type Asked = { status: "done"; data: unknown; text: string; title: string; origin?: string } | { status: "failed" | "needs_input"; message: string };
 
-/** R165: a learned command's name that says it puts something on the app's screen. */
+/** A learned command's name that says it puts something on the app's screen. */
 const SHOW_COMMAND = /\b(show\w*|display\w*|fly(?:\s+to)?|go\s+to|zoom\w*|cent(?:er|re)\w*|focus\w*|locate|pan\s+to)\b/i;
 export const showCommandName = (name: string): boolean => SHOW_COMMAND.test(name);
 
 /**
- * R165: the inputs that make the show command's call from an answer's values: each argument (or field of an object argument) the answer
+ * The inputs that make the show command's call from an answer's values: each argument (or field of an object argument) the answer
  * has a value under (lat, lon, ...) is taken from the answer; the rest keeps what the command was learned with. Empty: the answer holds
  * nothing the command takes, so nothing is shown by guessing.
  */
@@ -473,7 +473,7 @@ export function showInputs(args: Record<string, unknown>, mem: ToolMemory): Reco
 }
 
 /**
- * v1.0.11: the address on the app's own origin that an answer gives for showing it, and that carries a view (a #fragment or ?query):
+ * The address on the app's own origin that an answer gives for showing it, and that carries a view (a #fragment or ?query):
  * a link field inside a `view` record first, then any `url`/`link`/`href` field, then an address in the answer's text. Undefined when
  * the answer names none (most data answers) or only another site's.
  */
@@ -518,14 +518,14 @@ export function viewAddress(data: unknown, text: string, origin: string | undefi
   return undefined;
 }
 
-/** R184: a step that picks, selects or chooses one thing (its words say so), not a step that only lists or reads a list. */
+/** A step that picks, selects or chooses one thing (its words say so), not a step that only lists or reads a list. */
 const PICK_STEP = /\b(?:select|pick|choose|identify|spot)\w*\b/i;
 export function picksOne(step: Partial<Pick<StepSpec, "instruction" | "goal" | "done_when">>): boolean {
   return PICK_STEP.test([step.instruction, step.goal, step.done_when].filter((x): x is string => typeof x === "string").join(" "));
 }
 
 /**
- * R184: an answer's view link that names the picked row (one of its names: callsign, registration, name, icao24, mmsi, id; at least 3
+ * An answer's view link that names the picked row (one of its names: callsign, registration, name, icao24, mmsi, id; at least 3
  * characters, with a letter or at least 6 long, as a whole value in the address: \"sel=76d101\"), so opening it shows the pick and not only the area around it.
  */
 export function viewNamesRow(url: string, row: Obj): boolean {
@@ -540,7 +540,7 @@ export function viewNamesRow(url: string, row: Obj): boolean {
 }
 
 /**
- * R179: the address that changes ONLY the view of the app already open at `current`: on the same page (origin, path and query) the new
+ * The address that changes ONLY the view of the app already open at `current`: on the same page (origin, path and query) the new
  * link's hash settings are laid over the current ones and every setting the link does not name is kept (God's Eye View keeps its layers in
  * the hash, \"&l=f&lo=f.e.1_k.o.n\"; the show link \"#v=2&lat=..&lon=..\" has none, and opening it as given switched Live Flights off). The
  * result differs from `current` only in its hash, so opening it is a same-document move (no reload). Another page, or a hash that is not
@@ -572,7 +572,7 @@ export function viewOnlyAddress(current: string | undefined, next: string): stri
   return `${cur.origin}${cur.pathname}${cur.search}#${hash}`;
 }
 
-/** v1.0.11: where an answer's data came from and when, when it says so ("source OpenSky, at 08:56:12Z"); words only from the answer. */
+/** Where an answer's data came from and when, when it says so ("source OpenSky, at 08:56:12Z"); words only from the answer. */
 function originNote(data: unknown): string {
   const layers = isObj(data) ? [data, ...(isObj(data["data"]) ? [data["data"] as Obj] : [])] : [];
   const field = (re: RegExp): string | undefined => {
@@ -615,14 +615,14 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
   }
 
   /**
-   * R165: puts the answer on the app's screen and says how, in words for the chat line (starts with "; "). `shown` is true only when the
-   * thing was really put on the screen: for a pick (`row`, R184) that is the app's show command run for the picked row and working, or a view
+   * Puts the answer on the app's screen and says how, in words for the chat line (starts with "; "). `shown` is true only when the
+   * thing was really put on the screen: for a pick (`row`) that is the app's show command run for the picked row and working, or a view
    * link of the answer that names the picked row (its id or callsign) opened; the answer's own AREA view is never proof of the pick.
    */
   async function showAnswer(pane: string, cmd: StepCommand, a: Extract<Asked, { status: "done" }>, mem: ToolMemory, row?: Obj, target?: string): Promise<{ how: string; shown: boolean }> {
     const failed = (err: unknown, by?: string): string => `; could not show it on the app screen (${by ? `"${by}": ` : ""}${(err instanceof Error ? err.message : String(err)).slice(0, 60)})`;
     const view = ports.show ? viewAddress(a.data, a.text, a.origin) : undefined;
-    // R184: for a pick the answer's view opens first only when it names the picked row (a selection link); an area camera waits until the show
+    // For a pick the answer's view opens first only when it names the picked row (a selection link); an area camera waits until the show
     // command was tried
     if (view && (!row || viewNamesRow(view, row))) {
       try {
@@ -641,8 +641,8 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
         if (missing.length === 0) {
           const r = await runToolWay({ ...tool.way, steps: [{ ...one, args }] }, { client: tool.client });
           if (r.status === "done") {
-            // R179: the show command's own answer is a view link (\"Show in gods eye view\" hands back http://<app>/#v=2&lat=..): it is opened in the
-            // pane, or the map never moves (R178 fixed this for the agent's call; the runner's way only ran the command)
+            // The show command's own answer is a view link (\"Show in gods eye view\" hands back http://<app>/#v=2&lat=..): it is opened in the
+            // pane, or the map never moves (fixed this for the agent's call; the runner's way only ran the command)
             const link = ports.show ? viewAddress(r.data, r.text ?? "", tool.client.origin) : undefined;
             if (link) {
               try {
@@ -657,7 +657,7 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
         }
       }
     }
-    // R184: a pick the show command could not put on the screen: the answer's area view still opens for the owner, but it is not the pick
+    // A pick the show command could not put on the screen: the answer's area view still opens for the owner, but it is not the pick
     if (view && row) {
       try {
         await ports.show!(pane, view);
@@ -679,7 +679,7 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
       const fresh = (): Fresh => ({ now: clock(), limitS });
       let seen = see(a.data, a.text, cmd.inputs["pick"], undefined, m.label, fresh());
       if (!seen.found) return { status: "failed", message: `"${a.title}" answered but ${seen.detail}` };
-      // R166: the pick is old data (the Ryzen run picked QFA2 from data an hour old): look once more for a fresher answer, then say so plainly
+      // The pick is old data (the Ryzen run picked QFA2 from data an hour old): look once more for a fresher answer, then say so plainly
       if (isOld(seen.at, clock(), limitS)) {
         const again = await call(pane_id, cmd, false);
         if (again.status === "done") {
@@ -691,7 +691,7 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
         }
       }
       const oldWords = seen.at !== undefined && isOld(seen.at, clock(), limitS) ? ageWords(seen.at, clock()) : undefined;
-      // R173: still old after the second look: the step is NOT done by this answer. Its pick is not remembered (no later step follows it), not posted,
+      // Still old after the second look: the step is NOT done by this answer. Its pick is not remembered (no later step follows it), not posted,
       // not shown; the agent is handed the step and picks from the live screen (Changi run 3 picked QFA2 from a 5-hour-old answer).
       if (oldWords) {
         return { status: "needs_agent", stale: oldWords, message: `"${a.title}": data not current, from ${oldWords}; not used, done on the app's screen` };
@@ -702,22 +702,22 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
         m.label = seen.target!;
         m.find = cmd;
       } else rememberValues(a.data, m.mem);
-      // v1.0.11: how many the answer listed and where/when its data is from, so a step's chat line carries the count, source and time
+      // How many the answer listed and where/when its data is from, so a step's chat line carries the count, source and time
       const listed = seen.row ? (rowsOf(a.data)?.length ?? 0) : 0;
       const notes = [listed > 1 ? `1 of ${listed}` : "", originNote(a.data)].filter(Boolean).join("; ");
       let line = `"${a.title}" answered: ${seen.target ? `${seen.target} ` : ""}${seen.detail}${notes ? ` (${notes})` : ""}`;
-      // v1.0.11: open the view the answer links to, so the owner sees it. R165: in every pane, not only an attached tab or a showing step;
+      // Open the view the answer links to, so the owner sees it: in every pane, not only an attached tab or a showing step;
       // an answer with no view address is shown with the app's own show command when it has one; otherwise the line says it ran in the background.
       const pick = seen.row && picksOne(step) ? seen.row : undefined;
       const shown = show !== false ? await showAnswer(pane_id, cmd, a, m.mem, pick, seen.target) : { how: "", shown: false };
       line += shown.how;
-      // R179 (owner, 8 Dec 07:25): a pick is done by the app's current data naming it AND its show/select call working.
-      // R184 (retro review t_b5a40ce0): only a show that really put the PICKED row on the screen confirms it; a show that failed, an area view,
+      // A pick is done by the app's current data naming it AND its show/select call working.
+      // only a show that really put the PICKED row on the screen confirms it; a show that failed, an area view,
       // or "ran in the background, nothing shown" leaves the step not confirmed (the line says why; the pick stays remembered for the follow
       // step, and the runner goes its normal not-confirmed way: the agent, one more try, the owner's question)
-      // (`picked` kept without `confirmed`: a map that merely sits over the place is never taken as this step's proof, R175)
+      // (`picked` kept without `confirmed`: a map that merely sits over the place is never taken as this step's proof)
       if (pick && !shown.shown) return { status: "done", message: line, ...(seen.target ? { picked: seen.target } : {}) };
-      // R176: a pick out of a current list, shown by the app's show command, is the step's evidence (a canvas-only map shows no text for it);
+      // A pick out of a current list, shown by the app's show command, is the step's evidence (a canvas-only map shows no text for it);
       // a step that only lists or reads (no pick words) is done by the answer itself
       return { status: "done", message: line, confirmed: line, ...(seen.row && seen.target ? { picked: seen.target } : {}) };
     },

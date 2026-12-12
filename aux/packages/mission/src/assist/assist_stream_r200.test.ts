@@ -1,4 +1,4 @@
-// R200 F5a (docs/ux/v112/r200-chat-speed.md section 3, card t_6f369b9f): the chat reply is streamed while the model writes it.
+// See docs/ux/v112/r200-chat-speed.md section 3. The chat reply is streamed while the model writes it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as assistMod from "./assist.ts";

@@ -1,4 +1,4 @@
-// R87 (v0.11.2): Continue re-dispatches a blocked task to the same machine from its step; an approval block is refused.
+// Continue re-dispatches a blocked task to the same machine from its step; an approval block is refused.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { minion } from "@trellis/fleet";
@@ -119,7 +119,7 @@ test("the audit words", () => {
   assert.equal(stopReason("alice", WALL_LINE), `stopped by alice: ${WALL_LINE}`);
 });
 
-/** R197: the continued task is stamped Operator, which asks ONCE on the machine at the start of the run: the owner approves it here. */
+/** The continued task is stamped Operator, which asks ONCE on the machine at the start of the run: the owner approves it here. */
 function approveStarts(): () => void {
   const go = (): void => {
     for (const r of runApprovals.pending()) if (r.kind === "start") runApprovals.decide(r.id, "approve", "cheng");

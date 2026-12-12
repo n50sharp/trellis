@@ -1,4 +1,4 @@
-// spec 011 T135: every wave-0 stub is exported under its contract name (kept green after the real cards land).
+// Every wave-0 stub is exported under its contract name (kept green after the real cards land).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as skills from "../../skills/src/index.ts";

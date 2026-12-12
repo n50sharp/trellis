@@ -1,11 +1,11 @@
-// C14 (Kheira v1.1.0 M13c): roll a learned skill back only when the old version passes. docs/78-v110-design.md 5.4 point 3,
-// 5.7 C14, 6.4 (risky changes: only when not in use, safe writes, listed afterwards) and 6.9 'C14' (the health_rollback job
+// Roll a learned skill back only when the old version passes. docs/78-v110-design.md 5.4 point 3,
+// 5.7, 6.4 (risky changes: only when not in use, safe writes, listed afterwards) and 6.9 (the health_rollback job
 // of the background agent; agent-runtime/src/background/jobs/health_rollback.ts asks aux-node, which runs rollbackSkill here).
-// Owner's words (CHANGELOG R186, Cheng 9 Dec): "Need something to monitor and review why certain skill work but failed to work
+// Owner's words: "Need something to monitor and review why certain skill work but failed to work
 // later. Cleaning multiple failure is important."
 //
 // For a learned skill that is broken after working and whose skill text changed since its last good run G:
-//   candidate = the kept steps of G's steps version (references/steps-v<k>.json, D97 repair keeps them);
+//   candidate = the kept steps of G's steps version (references/steps-v<k>.json, the repair keeps them);
 //   only when the skill is not in use, only a safe skill (unsafeReason empty for the current AND the old steps), only in a pane
 //   labelled "Background work · <machine>" that already shows the app (never opens an app, never an owner tab);
 //   service.verify(id, pane, {data: candidate}) test-runs the old steps without writing anything;
@@ -18,8 +18,8 @@
 // - Hermes Agent v1.0 (MIT License, Copyright (c) Nous Research) tools/skill_ledger.py rollback_entry: check everything the
 //   restore needs BEFORE any change (here: the kept steps file reads and parses, the pane is there, the old steps pass), and
 //   keep the current state first (rollbackTo writes steps-v<n>.json before SKILL.md), so the rollback itself is undoable.
-// - Kheira service.ts saveRepair (the write order), verify + pane_turn.ts inPaneTurn (one test per pane, R151), repair.ts
-//   keptStepsPath / keptStepsText, aux-sdk fingerprint.ts skillHash, memory/src/skill_runs.ts (C12) skill_health facts.
+// - Kheira service.ts saveRepair (the write order), verify + pane_turn.ts inPaneTurn (one test per pane), repair.ts
+//   keptStepsPath / keptStepsText, aux-sdk fingerprint.ts skillHash, memory/src/skill_runs.ts skill_health facts.
 
 import type { SkillHealthReviewPayload } from "../../../aux-sdk/src/types.ts";
 import { keptStepsPath } from "./repair.ts";

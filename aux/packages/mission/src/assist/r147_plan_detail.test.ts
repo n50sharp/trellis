@@ -1,9 +1,8 @@
-// R147 (Cheng: "i want to know the steps from the planning in details and the skills to use to execute the plan.") and R148(b) ("the plan
-// when approved should remain the chat and not disappear"): the plan card in Agent Chat lists every step in full and, once approved, stays a
+// The plan card in Agent Chat lists every step in full and, once approved, stays a
 // full message marked "Approved at hh:mm" (not one collapsed line, not pushed out by later approvals); the mission chat gets the same plan
 // when it starts. Real chat approvals, real planner parse, real fan-out over a real Missions store (SQLite in a temp dir) and its chat projection.
-// R161 (Cheng 7 Dec: "The planner output should be straight forward ...") changed this file on purpose: the card and the mission chat show ONE
-// short line per step ("Step 2: ... (skill: ...)"), no longer the R147 blocks (machine, skill with inputs, goal, done when, repeats). The R147
+// The card and the mission chat show ONE
+// short line per step ("Step 2: ... (skill: ...)"), no longer the blocks (machine, skill with inputs, goal, done when, repeats). The full
 // blocks are still built, now only on an explicit ask (formatPlanDetail(..., { full: true })), so assertFullPlan stays, run on that. The three
 // tests below that read the card / the chat check the short text (assertShortPlan).
 import { test } from "node:test";
@@ -32,7 +31,7 @@ function clock(start = "2026-12-07T00:15:00.000Z") {
   return () => new Date((t += 1000));
 }
 
-/** R161: the Changi plan as the owner reads it by default: a head line and one short line per step, the skill named only where one is used. */
+/** The Changi plan as the owner reads it by default: a head line and one short line per step, the skill named only where one is used. */
 function assertShortPlan(text: string): void {
   const lines = text.split("\n").filter((l) => /^(Plan for|Step \d+:)/.test(l));
   assert.deepEqual(lines, [
@@ -45,7 +44,7 @@ function assertShortPlan(text: string): void {
   assert.doesNotMatch(text, /Machine:|Done when|Goal:|Repeats:|No skill|No tested skill|way_hint|"skill"|\{|minion:|n_eff|gev\.example/, "plain words: no blocks, JSON, ids or addresses");
 }
 
-/** Every R147 detail of the Changi plan, as the owner reads it when the detail is asked for (full: true). */
+/** Every detail of the Changi plan, as the owner reads it when the detail is asked for (full: true). */
 function assertFullPlan(text: string): void {
   assert.match(text, /Plan for Changi departure \(4 steps\):/);
   assert.match(text, /1\. Put Singapore Changi Airport in view\n   Machine: effibit01, in https:\/\/gev\.example\.test\n   Skill: "Search and fly to a place" with place: Singapore Changi Airport\.\n   Goal: the map shows Changi\n   Done when: the place readout shows Singapore Changi Airport/);

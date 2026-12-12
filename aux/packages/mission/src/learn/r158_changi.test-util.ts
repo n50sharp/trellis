@@ -1,4 +1,4 @@
-// R158 test fixtures: the Changi runs of 7 Dec on "God's Eye View" (http://127.0.0.1:42003), the step words, ways and page lines as the
+// Test fixtures: the Changi runs of 7 Dec on "God's Eye View" (http://127.0.0.1:42003), the step words, ways and page lines as the
 // runs had them. Shared by the r158_* tests of @trellis/mission and aux-node/src/missions_r158_planner.test.ts. Not a test file itself.
 import type { StepTry } from "./plan_journal.ts";
 

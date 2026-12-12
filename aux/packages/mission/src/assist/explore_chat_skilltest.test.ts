@@ -1,4 +1,4 @@
-// D96 (Kheira v1.0.4): the closing message of an explore chat lists each saved skill with its test result, and says in one plain line
+// The closing message of an explore chat lists each saved skill with its test result, and says in one plain line
 // how the test runs went. The tests run AFTER finish, in the time left; the sweep keeps 20% of the time left for them.
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -33,7 +33,7 @@ function rig(o: { sweep?: boolean; verify?: "ok" | "throw" | "none"; saved?: Arr
     session.sweep = async (_id, limitMs) => {
       log.push("sweep");
       calls.sweep = limitMs;
-      // D108d: a pass that ran out of time ends the rounds (a pass with time left starts another round)
+      // A pass that ran out of time ends the rounds (a pass with time left starts another round)
       return { saved: [], skipped: [], timeUp: true } as never;
     };
   }

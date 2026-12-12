@@ -1,4 +1,4 @@
-// R99a (v0.11.4): BrowserExtService.openTab. A paired session with the open_tab capability is asked to open the address and
+// BrowserExtService.openTab. A paired session with the open_tab capability is asked to open the address and
 // the new pane comes back; with none connected the machine's real browser is started and the service waits for the
 // extension to connect; plain messages when it never does or when it is too old. Fake sockets, no live browser.
 import assert from "node:assert/strict";

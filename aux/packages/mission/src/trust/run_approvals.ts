@@ -1,13 +1,13 @@
-// Run approvals of Apprentice mode (R73, Cheng 30 Nov): "every run needs the owner's approval". A task of an Apprentice
+// Run approvals of Apprentice mode: "every run needs the owner's approval". A task of an Apprentice
 // mission waits HERE, on the machine that will carry it out, until the owner decides:
-// R80 (v0.11.1): a request is an Agent Chat message with Approve / Deny inside, on the minion page and on the overlord alike
+// a request is an Agent Chat message with Approve / Deny inside, on the minion page and on the overlord alike
 // (assist/approvals.ts lists `list()` as chat messages and decides `run:<n>` ids; the minion page has no panel of its own).
 // GET/POST /mission/api/minion/run-approvals stay as a plain list/decide API. Learn API and Watch me sessions use the same
 // path (task ids `learn-api:` / `learn-rec:` make the message kind "learn_api").
 // A request never times out (Cheng: never only a "Timed out" line): it ends when the owner decides or the task is
 // cancelled. The Operator and Supervisor modes never create one (see modeRules in modes.ts).
 // Prototype rule: open by default; this is the only approval step Apprentice adds, and it is the one Cheng asked for.
-// R197 (v1.1.1 D16, Cheng 10 Dec): two kinds of ask, both per RUN (never cached per mission; runner/run.ts asks them):
+// two kinds of ask, both per RUN (never cached per mission; runner/run.ts asks them):
 //   - "start": Operator's one approval at the start of a run (and Apprentice's for a task with no planned steps): Approve / Deny.
 //   - "step":  Apprentice's ask before EVERY planned step: Approve / Change / Skip / Stop. Change ("edit") carries the owner's new step
 //              text (edited_text), which the runner runs instead and records as edited_by owner. Stop is "deny".
@@ -15,7 +15,7 @@
 export type RunDecision = "approve" | "deny" | "edit" | "skip";
 export type RunApprovalState = "pending" | "approved" | "denied" | "cancelled" | "changed" | "skipped";
 export type RunAskKind = "start" | "step";
-/** R197: the answers a step ask takes (Stop = deny); a start ask takes approve / deny only. */
+/** The answers a step ask takes (Stop = deny); a start ask takes approve / deny only. */
 export const STEP_CHOICES: readonly RunDecision[] = ["approve", "edit", "skip", "deny"];
 export const START_CHOICES: readonly RunDecision[] = ["approve", "deny"];
 
@@ -28,23 +28,23 @@ export interface RunApproval {
   minion: string;
   /** The step in plain words. */
   what: string;
-  /** R197: "step" (Apprentice, before one planned step) or "start" (once, before the run). Absent on rows of other askers (Learn API). */
+  /** "step" (Apprentice, before one planned step) or "start" (once, before the run). Absent on rows of other askers (Learn API). */
   kind?: RunAskKind;
-  /** R197: the answers this ask takes. */
+  /** The answers this ask takes. */
   choices: RunDecision[];
-  /** R197: the mode the ask was made under ("advisor" / "operator"). */
+  /** The mode the ask was made under ("advisor" / "operator"). */
   mode?: string;
-  /** R197 step ask: which step (1-based) of how many, and its text as planned. */
+  /** Step ask: which step (1-based) of how many, and its text as planned. */
   step?: number;
   steps?: number;
   step_text?: string;
-  /** R197: the owner's changed step text (state "changed"); the runner runs it and records it edited_by owner. */
+  /** The owner's changed step text (state "changed"); the runner runs it and records it edited_by owner. */
   edited_text?: string;
   state: RunApprovalState;
   requested_at: string;
   decided_at?: string;
   decided_by?: string;
-  /** R203-D: why a cancelled ask ended (from task.cancel / stopTask). */
+  /** Why a cancelled ask ended (from task.cancel / stopTask). */
   reason?: string;
 }
 

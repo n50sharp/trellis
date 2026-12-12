@@ -1,12 +1,11 @@
-// R115 (Kheira v1.0.6) objective-first exploring (docs 67-68, items 2 and 7) & v1.1.2 X3 (docs/e2e-effibit01/2026-12-11/explore-causes.md section 2, fix 2)
-// & v1.1.2 X4 (same doc, fix 3: an item a saved WORKING skill covers is listed in `rechecks`, re-checked by its own test after the pass). Exploring used to save "open panel X" skills and call a skill
-// working when the panel opened. Now it works down the feature seed list (R114, seed.ts) and then the visible features, and for each one:
+// Objective-first exploring (docs 67-68, items 2 and 7; docs/e2e-effibit01/2026-12-11/explore-causes.md section 2: an item a saved WORKING skill covers is listed in `rechecks`, re-checked by its own test after the pass). Exploring used to save "open panel X" skills and call a skill
+// working when the panel opened. Now it works down the feature seed list (seed.ts) and then the visible features, and for each one:
 //   1. writes the objective in plain words (refusing vague names such as "Look around" and bare panel names),
 //   2. tries to reach it, best way first: a read-only tool (when the session has one) > the address > clicks,
 //   3. works out a DONE-CHECK from what changed (an address value, a label or text that appeared, a switch state, or data a read returned),
 //      and keeps the skill only when there is one: a press that changes nothing the page can show is "tried, nothing to confirm",
 //   4. saves ONE skill per objective, or updates the skill of the same objective (same app, same words or same check) instead of adding.
-// The D96 test run (service.verify -> replay.ts) confirms the done-check on the page, so "working" means the objective was reached.
+// The test run (service.verify -> replay.ts) confirms the done-check on the page, so "working" means the objective was reached.
 // Generic by rule: nothing here names an app. Wiring: aux-node/src/wire_learn.ts (explore sweep); the check lives in LearnGoal (types.ts).
 
 import { classifyNotReached, looksSelectionDependent, sortCoverageMostUsefulFirst, type SeedCoverageItem } from "./coverage.ts";
@@ -197,12 +196,12 @@ export function deriveCheck(before: CheckView, after: CheckView, f: Pick<Feature
   const changed = [...b.keys()].filter((k) => a.get(k) !== b.get(k) && !isDriftingKey(k));
   const pick = hintKey !== undefined ? changed.find((k) => k.toLowerCase() === hintKey.toLowerCase()) : undefined;
   const key = pick ?? changed[0];
-  // R119: a value that is the picked item's own (its name or id) is not kept: the check must hold for any item
+  // A value that is the picked item's own (its name or id) is not kept: the check must hold for any item
   if (key !== undefined) return item !== undefined && norm(b.get(key)!).includes(norm(item)) ? { kind: "address", key } : { kind: "address", key, value: b.get(key)! };
   const ra = routeOf(before.url);
   const rb = routeOf(after.url);
   if (ra !== rb && rb !== "") return { kind: "address", key: "", value: rb };
-  // D108: a control whose name carries its state ("Layer: OFF" -> "Layer: ON") has changed when that state flips
+  // A control whose name carries its state ("Layer: OFF" -> "Layer: ON") has changed when that state flips
   const base0 = switchBase(f.name);
   if (base0 !== null) {
     const start = switchLabels(f.name)!.start;
@@ -277,7 +276,7 @@ function overlap(item: SeedItem, f: Feature): number {
 
 // ---- the run -----------------------------------------------------------------------------------------------------------------------
 
-/** D108j: what the owner is told when the saved settings could not be put back. */
+/** What the owner is told when the saved settings could not be put back. */
 export const SAVED_STATE_NOT_PUT_BACK: SweepSkip = { name: "the app's saved settings", why: "I could not put them back exactly as they were before exploring, so panels or layers may be as I left them; please check the app" };
 
 /** What an objective run needs of the app: the sweep's look / act, a save that takes the goal, and (optionally) a read-only tool call and a way to drop steps. */
@@ -287,20 +286,20 @@ export interface ObjectiveSurface extends Omit<SweepSurface, "save"> {
   /** Forgets the steps recorded since the last skill (a press that led nowhere must not leak into the next skill). */
   drop?(): Promise<void>;
   /**
-   * R116: tries the app's own tool the seed item names. A READ tool is called once (read-only, same site, no sign-in); a CHANGE tool is never called,
+   * Tries the app's own tool the seed item names. A READ tool is called once (read-only, same site, no sign-in); a CHANGE tool is never called,
    * it only comes back as a way to save (a run asks the owner first). `why` says in plain words why there is no way. Undefined: this session has no
    * way to reach the app's tools.
    */
   tool?(item: SeedItem): Promise<{ way?: ToolWay; data?: unknown; why?: string } | undefined>;
   /** A read-only call of the tool or API the seed item names; undefined when this session cannot make one. Never called for an item that changes data. */
   read?(item: SeedItem): Promise<{ data?: unknown } | undefined>;
-  /** R118: receives address vocabulary entries learned when pressing a control changed the address. */
+  /** Receives address vocabulary entries learned when pressing a control changed the address. */
   onVocab?(entries: AddressVocabEntry[]): void;
-  /** D108j: the site's saved state, copied before anything is pressed and put back when the pass ends. Absent: this session cannot reach it. */
+  /** The site's saved state, copied before anything is pressed and put back when the pass ends. Absent: this session cannot reach it. */
   savedState?: SiteStateKeeper;
 }
 
-/** D108: a skill the app already has, and how its test run went. A feature or ability a WORKING skill covers is skipped. */
+/** A skill the app already has, and how its test run went. A feature or ability a WORKING skill covers is skipped. */
 export interface KnownSkill {
   /** The spoken name of the skill. */
   name: string;
@@ -327,52 +326,52 @@ export interface ObjectiveOptions {
   surface: ObjectiveSurface;
   limitMs: number;
   now: () => number;
-  /** D108: the skills the app already has with their test status (the pass works first on what has no working skill). */
+  /** The skills the app already has with their test status (the pass works first on what has no working skill). */
   known?: readonly KnownSkill[];
-  /** D108: waits this long (ms); default a real timer. */
+  /** Waits this long (ms); default a real timer. */
   sleep?: (ms: number) => Promise<void>;
-  /** D108: the pause between the two looks that say the page is ready (default 1000 ms; 0 in tests). */
+  /** The pause between the two looks that say the page is ready (default 1000 ms; 0 in tests). */
   readyGapMs?: number;
-  /** D108: the longest wait for a page to be ready after a fresh load (default 15000 ms). */
+  /** The longest wait for a page to be ready after a fresh load (default 15000 ms). */
   readyMaxMs?: number;
-  /** D110a: what the app's exploring skill says to do with each item (order, ways left to try, items to leave alone). Absent: every item, every way. */
+  /** What the app's exploring skill says to do with each item (order, ways left to try, items to leave alone). Absent: every item, every way. */
   plan?: ExplorePlan;
-  /** X5: called once per exploring try (no page text, no typed value, no URL path or query). */
+  /** Called once per exploring try (no page text, no typed value, no URL path or query). */
   onTry?: (t: ExploreTry) => void;
 }
 
 export interface ObjectiveResult extends SweepResult {
   /** Objectives whose saved skill was updated instead of a new one added. */
   updated: string[];
-  /** R116: the objectives saved with the app's own tool as their first way (new or updated), each with how it runs, in plain words. */
+  /** The objectives saved with the app's own tool as their first way (new or updated), each with how it runs, in plain words. */
   viaTool: Array<{ name: string; words: string }>;
-  /** D108: what was left alone because a working skill already covers it (the feature, and the skill's name). */
+  /** What was left alone because a working skill already covers it (the feature, and the skill's name). */
   alreadyCovered: Array<{ name: string; skill: string }>;
-  /** D108e: presses that change the whole app (language, layout, theme, units, panel size): tried once per kind, and whether each was put back. */
+  /** Presses that change the whole app (language, layout, theme, units, panel size): tried once per kind, and whether each was put back. */
   appWide: Array<{ kind: AppWideKind; name: string; restored: boolean }>;
-  /** D108e: the presses that could not be put back (the app may still be changed). Exploring stops at the first. */
+  /** The presses that could not be put back (the app may still be changed). Exploring stops at the first. */
   appChanged: string[];
-  /** D108e: names the start view showed at the start that it does not show at the end. */
+  /** Names the start view showed at the start that it does not show at the end. */
   startViewMissing: string[];
-  /** D108g: how many features were really pressed (a press that was made, saved or not), and how many were still waiting when the time ran out. */
+  /** How many features were really pressed (a press that was made, saved or not), and how many were still waiting when the time ran out. */
   tried: number;
   untried: number;
-  /** D110a: per item what this run did (the way used, the outcome, presses spent): what the exploring journal records. */
+  /** Per item what this run did (the way used, the outcome, presses spent): what the exploring journal records. */
   trail: ItemTrail[];
   /**
-   * v1.1.2 X4: the items (with the exploring skill's plan) that a saved WORKING skill covers: nothing was pressed for them; the wiring runs each
+   * The items (with the exploring skill's plan) that a saved WORKING skill covers: nothing was pressed for them; the wiring runs each
    * skill's own saved test after the pass (mergeRechecks puts the results in the trail). They are also in alreadyCovered, as before.
    */
   rechecks: Array<{ name: string; kind: "ability" | "feature"; skill: string }>;
 }
 
 const key1 = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
-/** D108e: why a press of a whole-app control was not kept as a skill: repeats the first of its kind, no way back known, the choice in use, tried and put back, or could not be put back. */
+/** Why a press of a whole-app control was not kept as a skill: repeats the first of its kind, no way back known, the choice in use, tried and put back, or could not be put back. */
 type AppWideSkip = { kind: AppWideKind; how: "repeat" | "noway" | "current" | "tried" | "failed" | "other"; first?: string };
 const findOn = (view: ExploreView, f: Feature): boolean => view.refs.some((r) => sameControl(r.name, f.name) && (r.role === "link") === (f.role === "link"));
-/** D108: the control as the page names it now (a switch that carries its state in its name may be in the other state than when it was first seen). */
+/** The control as the page names it now (a switch that carries its state in its name may be in the other state than when it was first seen). */
 const controlOn = (view: ExploreView, f: Feature): ExploreView["refs"][number] | undefined => view.refs.find((r) => sameControl(r.name, f.name) && (r.role === "link") === (f.role === "link"));
-/** D108g: how many controls of one panel are tried before the next panel gets its turn. */
+/** How many controls of one panel are tried before the next panel gets its turn. */
 const PANEL_TURN = 6;
 const realSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -387,7 +386,7 @@ const lookSignature = (v: ExploreView): string =>
 const calmSignature = (v: ExploreView): string => lookSignature(v).replace(/\d+/g, "#");
 
 /**
- * D108g: the short wait after a press made inside a page that is already loaded: two looks `readyGapMs` apart (1 s) that show the same controls
+ * The short wait after a press made inside a page that is already loaded: two looks `readyGapMs` apart (1 s) that show the same controls
  * (live numbers aside), at most 3 s. A fresh load still uses pageReady.
  */
 function pageCalm(o: Pick<ObjectiveOptions, "surface" | "sleep" | "readyGapMs">): () => Promise<ExploreView> {
@@ -406,7 +405,7 @@ function pageCalm(o: Pick<ObjectiveOptions, "surface" | "sleep" | "readyGapMs">)
 }
 
 /**
- * D108: looks at the page until it is ready: the controls Kheira can see (names, roles, states) are the same in two looks at least `readyGapMs`
+ * Looks at the page until it is ready: the controls Kheira can see (names, roles, states) are the same in two looks at least `readyGapMs`
  * apart (1 s), at most `readyMaxMs` (15 s) in all. A page that keeps changing (a live clock, a map that never settles) is waited on once for the
  * full time; later waits on it are short (3 s), so a busy page does not make every press cost 15 s. Gives the last look it took.
  */
@@ -453,9 +452,9 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
       pushCov({ name: item.name, ...(skillName ? { skillName } : {}), kind: item.kind, status: "failed", why: rawWhy });
     }
   };
-  // D110a: what the exploring skill's plan says; the way last tried and the presses spent on the item in hand
+  // What the exploring skill's plan says; the way last tried and the presses spent on the item in hand
   const plan = o.plan;
-  // R152: the journal's "covered" is checked against the skills saved NOW; a plan built without them gets the ones this pass was given
+  // The journal's "covered" is checked against the skills saved NOW; a plan built without them gets the ones this pass was given
   if (plan && o.known && !plan.ctx.known) plan.ctx.known = new Map(o.known.map((k) => [itemKey(k.name), k.status]));
   const cur: { p0: number; way?: Way; earlier: Array<{ way: Way; why: string }>; available: Way[]; text?: string; control?: string } = { p0: 0, earlier: [], available: [] };
   const covOutcome = (c: SeedCoverageItem): ItemTrail["outcome"] =>
@@ -486,18 +485,18 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   };
   const featureTrail: ItemTrail[] = [];
   let timeUp = false;
-  // D108e: a press that changed the whole app and could not be put back ends exploring (what comes next would look for names that are gone)
+  // A press that changed the whole app and could not be put back ends exploring (what comes next would look for names that are gone)
   let stopped = false;
-  // D108g: presses really made (counted when the click is sent), so a score can say how many features were tried
+  // Presses really made (counted when the click is sent), so a score can say how many features were tried
   let tried = 0;
   const over = (): boolean => {
     if (stopped) return true;
     if (o.now() - t0 >= o.limitMs) timeUp = true;
     return timeUp;
   };
-  // D108j: before the first press (a session that already took its copy keeps that one)
+  // Before the first press (a session that already took its copy keeps that one)
   await s.savedState?.keep();
-  // D108e: the names the start view shows now, to be checked again at the end
+  // The names the start view shows now, to be checked again at the end
   const startPage = o.features.pending().find((f) => (f.path ?? []).length === 0)?.url;
   const startNames = startPage === undefined ? [] : o.features.pending().filter((f) => (f.path ?? []).length === 0 && f.url === startPage);
   const appWide: Array<{ kind: AppWideKind; name: string; restored: boolean }> = [];
@@ -518,11 +517,11 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     }
   };
 
-  // D108: waiting for a page to be ready and replaying the presses that reveal a control (shared with the item-card pass)
+  // Waiting for a page to be ready and replaying the presses that reveal a control (shared with the item-card pass)
   const ready = pageReady(o);
   const calm = pageCalm(o);
   const alreadyCovered: Array<{ name: string; skill: string }> = [];
-  // v1.1.2 X4: what a working skill covers is re-checked after the pass (only with the exploring skill's plan: it records the re-checks)
+  // What a working skill covers is re-checked after the pass (only with the exploring skill's plan: it records the re-checks)
   const rechecks: ObjectiveResult["rechecks"] = [];
   const working = (objective: string, f?: Feature, seedCovered?: string): string | undefined => {
     const k = (o.known ?? []).filter((x) => x.status === "working");
@@ -536,11 +535,11 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     return hit?.name;
   };
 
-  // D108g: an app may write its state (layers, open panels, the view) into the address as it is used. A feature on the same document as the
+  // An app may write its state (layers, open panels, the view) into the address as it is used. A feature on the same document as the
   // start view is loaded, and its skill test-run, from the start view's own address; a "#/page" route is a page of its own and is kept.
   const documentOf = (u: string): string => u.split("#")[0]!.split("?")[0]!;
   const home = (url: string): string => (startPage !== undefined && documentOf(url) === documentOf(startPage) && !/#[/!]/.test(url) ? startPage : url);
-  // D108g: no full reload before each press. After a press what it opened is closed again and the start view is checked (settle); the app is
+  // No full reload before each press. After a press what it opened is closed again and the start view is checked (settle); the app is
   // loaded again only when that check fails. `atStartOn` is the page address the app is known to be back on its start view on.
   let atStartOn: string | undefined;
   const sameAddress = (a: string, b: string): boolean => a.split("#")[0] === b.split("#")[0];
@@ -569,12 +568,12 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   };
   const CLOSER = /\b(?:close|collapse|hide|dismiss|minimi[sz]e|cancel|done|back)\b|^[x\u00d7\u2715\u2716]$/i;
   /**
-   * D108g: after a press, puts the app back on its start view without loading it again: Escape, the app's own close or collapse button (one the
+   * After a press, puts the app back on its start view without loading it again: Escape, the app's own close or collapse button (one the
    * press itself brought up), the same toggle again (a switch, the control that opened it, the panel it was in). Each step is followed by a look at
    * the start view; the first that brings it back ends it. Leaves `atStartOn` unset when none does, so the next feature loads the app fresh.
    */
   /**
-   * D108g: presses a name-state switch back to the state it had (`own` is its name before the press). A layer that is still starting shows
+   * Presses a name-state switch back to the state it had (`own` is its name before the press). A layer that is still starting shows
    * neither ON nor OFF ("Rail: ENABLING"): up to 8 more looks, then one press whatever it says.
    */
   const switchBack = async (own: string, first: ExploreView): Promise<ExploreView> => {
@@ -637,7 +636,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
         }
         return false;
       };
-      // D108g: a layer left on stays on after a load too (the app remembers it) and slows every later look: switch it back before closing
+      // A layer left on stays on after a load too (the app remembers it) and slows every later look: switch it back before closing
       if (switchBase(own) !== null) v = await switchBack(own, v);
       if (switchBase(own) !== null && atStart(v, f.url, opened)) {
         atStartOn = f.url;
@@ -656,14 +655,14 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   };
 
   /**
-   * Every objective starts on the start view of the page its control was first seen on, with the presses that revealed it replayed (D108). The
+   * Every objective starts on the start view of the page its control was first seen on, with the presses that revealed it replayed. The
    * app is loaded fresh when it is not known to be back on that view (the first time, or after a press that could not be closed again). The
    * panel path is pressed only when the control is not on screen: pressing the opener of a panel that is already open would close it.
    */
-  // D108g: how many controls in a row each panel path did not show after it was opened
+  // How many controls in a row each panel path did not show after it was opened
   const misses = new Map<string, number>();
   const pathOf = (f: Feature): string => (f.path ?? []).join("\n");
-  // D108g: panel paths that did not open on a freshly loaded app: the other controls behind them are not worth another load each
+  // Panel paths that did not open on a freshly loaded app: the other controls behind them are not worth another load each
   const deadPaths = new Map<string, string>();
   const fresh = async (f: Feature): Promise<{ view: ExploreView } | { skip: string }> => {
     const path = f.path ?? [];
@@ -720,7 +719,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   };
 
   /**
-   * D108e: a control that changes how the whole app looks or reads is tried ONCE per kind, and put back at once: the choice the page shows as
+   * A control that changes how the whole app looks or reads is tried ONCE per kind, and put back at once: the choice the page shows as
    * in use is pressed again (or the switch is pressed a second time). A control that cannot be put back is not pressed. No skill is kept: a
    * test run of it would change the whole app again. What was tried is told in the closing message.
    */
@@ -793,7 +792,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     tried++;
     let pressed = await s.act({ kind: "click", text: at.name });
     if (!pressed.ok) {
-      // D108g: a popup may be covering the app. Escape closes it and does nothing when the skill is run without one; then one more try.
+      // A popup may be covering the app. Escape closes it and does nothing when the skill is run without one; then one more try.
       if ((await s.act({ kind: "key", key: "Escape" }).catch(() => ({ ok: false }))).ok) {
         await calm().catch(() => undefined);
         pressed = await s.act({ kind: "click", text: at.name });
@@ -803,10 +802,10 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
       await settle(f, view, undefined, at.name);
       return { skip: pressed.summary?.trim() || "it could not be pressed" };
     }
-    // D108g: what a layer switch inside a panel brings up belongs to the panel: replaying the switch would turn its layer on for nothing
+    // What a layer switch inside a panel brings up belongs to the panel: replaying the switch would turn its layer on for nothing
     o.features.pressed(switchBase(at.name) !== null && (f.path ?? []).length > 0 ? f.path![f.path!.length - 1]! : at.name, view.url);
     let after = await s.look().catch(() => undefined);
-    // D108g: a layer switch whose name carries its state (X: OFF) may flip a moment later, once its feed has loaded (Satellites, Military Flights,
+    // A layer switch whose name carries its state (X: OFF) may flip a moment later, once its feed has loaded (Satellites, Military Flights,
     // Transit were saved as "changed nothing" for it): look again for up to 3 s before saying that nothing changed
     if (after && switchBase(at.name) !== null && !deriveCheck(before, after, target, hintKey)) {
       const gap = Math.max(0, o.readyGapMs ?? 1000);
@@ -843,22 +842,22 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   // 1. the seed list: one objective per candidate ability
   const pending = (): Feature[] => o.features.pending();
   const seedItems = o.seed?.items ?? [];
-  // D108: the abilities with no working skill come first (the last coverage report says which failed or were not reached); one a working skill
+  // The abilities with no working skill come first (the last coverage report says which failed or were not reached); one a working skill
   // already covers is listed as covered by it and left alone
   const lastCoverage = new Map((o.seed?.coverage ?? []).map((c) => [c.name, c]));
   const rank = (i: SeedItem): number => {
     const c = lastCoverage.get(i.name);
     return c === undefined ? 0 : c.status === "failed" ? 1 : c.status === "not_reached" ? 2 : 3;
   };
-  // D108g: what the app does comes before app chrome (language, layout, help, attribution, sign-in, share links); then D108's order; then the list's own
+  // What the app does comes before app chrome (language, layout, help, attribution, sign-in, share links); then the order; then the list's own
   const chromeRank = (i: SeedItem): number => (isChrome({ name: i.name }) ? 1 : 0);
   const ordered = seedItems.map((item, idx) => ({ item, idx })).sort((a, b) => (plan?.priorityOf(a.item.name, "ability") ?? 2) - (plan?.priorityOf(b.item.name, "ability") ?? 2) || chromeRank(a.item) - chromeRank(b.item) || rank(a.item) - rank(b.item) || a.idx - b.idx).map((x) => x.item);
-  /** D110a: an item reached through the app's own command or data needs no press: the control that names it is done too (the pass over the features would press it for nothing). */
+  /** An item reached through the app's own command or data needs no press: the control that names it is done too (the pass over the features would press it for nothing). */
   const doneControl = (item: SeedItem): void => {
     const ctl = pending().map((f) => ({ f, n: overlap(item, f) })).filter((x) => x.n > 0).sort((x, y) => y.n - x.n)[0]?.f;
     if (ctl) o.features.markDone(ctl);
   };
-  /** D110a: the ways this seed item has here (the plan picks among them). */
+  /** The ways this seed item has here (the plan picks among them). */
   const waysOf = (i: SeedItem): Way[] => [...(i.tool && s.tool ? (["tool"] as Way[]) : []), ...(i.kind === "read" && has(i, "tool", "api") && s.read ? (["read"] as Way[]) : []), ...(addressKeyOf(i) ? (["address"] as Way[]) : []), "click"];
   for (const item of ordered) {
     if (o.onTry) itemT0 = o.now();
@@ -877,7 +876,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     const name = obj.name;
     const last = lastCoverage.get(item.name);
     const has1 = working(name, undefined, last?.status === "covered" ? last.skillName : undefined);
-    // D110a: the exploring skill's journal: an item it says is done, given up or not to be touched is left alone (no press, no call)
+    // The exploring skill's journal: an item it says is done, given up or not to be touched is left alone (no press, no call)
     const dp = plan?.decide({ name: item.name, kind: "ability", ways: cur.available, ...(cur.text ? { text: cur.text } : {}) });
     if (dp?.action === "skip") {
       const was = plan!.journal.items[dp.key];
@@ -891,7 +890,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
       else pushCov({ ...base, status: "failed" });
       continue;
     }
-    // v1.1.2 X4: covered by a saved skill that works: nothing is pressed now; its own test runs again after the pass (a re-check is a try)
+    // Covered by a saved skill that works: nothing is pressed now; its own test runs again after the pass (a re-check is a try)
     if (dp?.action === "recheck" || (plan && has1)) {
       const skill = dp?.action === "recheck" && dp.recheck ? dp.recheck : (has1 ?? dp?.recheck ?? "");
       alreadyCovered.push({ name: item.name, skill });
@@ -924,7 +923,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     let toolNote = "";
     let toolWhy = "";
     try {
-      // R116: the app's own tool is the first way (tool > address > clicks). A read is tried once; a change is saved untested and asks at a run.
+      // The app's own tool is the first way (tool > address > clicks). A read is tried once; a change is saved untested and asks at a run.
       if (item.tool && s.tool) {
         const t = allow.has("tool") ? await s.tool(item).catch(() => undefined) : undefined;
         if (allow.has("tool")) cur.way = "tool";
@@ -986,7 +985,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
         }
         cur.earlier.push({ way: "read", why: "it gave no data" });
       }
-      // then the screen: a visible control that names it (D110a: by its address key, or by pressing, as far as the plan allows)
+      // Then the screen: a visible control that names it (by its address key, or by pressing, as far as the plan allows)
       const hint = allow.has("address") ? addressKeyOf(item) : undefined;
       if (!allow.has("click") && hint === undefined) {
         const why = toolWhy || "every way I have for it was already tried";
@@ -995,7 +994,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
         continue;
       }
       cur.way = hint !== undefined ? "address" : "click";
-      // D108g: never chrome from here: the pass over the visible features presses it last
+      // Never chrome from here: the pass over the visible features presses it last
       const match = pending()
         .filter((f) => !isChrome(f) && !mayRaiseBox(f.name))
         .map((f) => ({ f, n: overlap(item, f) }))
@@ -1080,10 +1079,10 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   };
 
   // 2. the visible features no seed item named: first the ones with no working skill; a feature a working skill covers is left alone
-  // D108e: choices that repeat the first of their kind, or that could not be put back and so were not pressed, are told once per kind
+  // choices that repeat the first of their kind, or that could not be put back and so were not pressed, are told once per kind
   const grouped = new Map<string, { kind: AppWideKind; how: "repeat" | "noway"; first?: string; names: string[] }>();
   for (;;) {
-    // D108g: what the app does first, app chrome last; the third and later entry of a series waits until the other features are done. The
+    // What the app does first, app chrome last; the third and later entry of a series waits until the other features are done. The
     // panels take turns (a few controls each), so a panel with thirty switches does not use up the time before the other panels get any.
     // What is two panels deep waits until every first panel is done. Within a turn: layers and switches, then what is nearest the start view,
     // then the order the app's seed list names them, then found order. A panel that did not show two of its controls in a row waits too.
@@ -1107,7 +1106,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
         emitTry({ item: fkey(f), ...(way ? { way } : {}), outcome, presses, ms: Math.max(0, o.now() - featT0) });
       }
     };
-    // D110a: the exploring skill's journal: a feature it says is done, given up or not to be touched is left alone
+    // The exploring skill's journal: a feature it says is done, given up or not to be touched is left alone
     const dp = plan?.decide({ name: fkey(f), kind: "feature", ways: ["click"], text: f.name });
     if (dp?.action === "skip") {
       const was = plan!.journal.items[dp.key];
@@ -1165,7 +1164,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     else skipped.push({ name: `the ${APP_WIDE_WORDS[g.kind].many} (${list})`, why: "they change how the whole app looks or reads and I could not tell how to put it back, so I did not press them" });
   }
 
-  // 3. R119: past a selection: the buttons that only show on a selected item's card, reached by picking an item from the app's own lists
+  // 3. past a selection: the buttons that only show on a selected item's card, reached by picking an item from the app's own lists
   const beforeCards = cardSavedStart();
   await exploreItemCards(o, ready, { over, save, skipped, onTimeUp: (n) => skipped.push({ name: n, why: "the time was up" }) });
   const cardSaved = [...saved, ...updated].slice(beforeCards);
@@ -1185,10 +1184,10 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
     }
   }
 
-  // D108j: every saved setting the presses changed (open panels, switched layers) is put back before the start view is checked
+  // Every saved setting the presses changed (open panels, switched layers) is put back before the start view is checked
   if (s.savedState && !(await s.savedState.putBack())) skipped.push({ ...SAVED_STATE_NOT_PUT_BACK });
 
-  // D108e: the start view must still show the names it showed at the start (a press may have changed the app for good)
+  // The start view must still show the names it showed at the start (a press may have changed the app for good)
   const startViewMissing: string[] = [];
   if (startNames.length > 0 && startPage !== undefined) {
     try {
@@ -1210,7 +1209,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   const coveredLine = alreadyCovered.length === 0 ? "" : ` Already covered by a working skill, so I left ${alreadyCovered.length === 1 ? "it" : "them"} alone: ${alreadyCovered.slice(0, 8).map((a) => `${a.name} (by ${a.skill})`).join("; ")}${alreadyCovered.length > 8 ? `; and ${alreadyCovered.length - 8} more` : ""}.`;
   const appLine = appWide.length === 0 ? "" : ` I tried ${appWide.length === 1 ? "one choice" : `${appWide.length} choices`} that change how the whole app looks or reads, once per kind, and ${appWide.every((a) => a.restored) ? `put ${appWide.length === 1 ? "it" : "them"} back` : "put back what I could"}: ${appWide.map((a) => `${APP_WIDE_WORDS[a.kind].choice} (${a.name})`).join("; ")}. I kept no skill for ${appWide.length === 1 ? "it" : "them"}, because a test run would change the app again.`;
   const changedLine = appChanged.length === 0 ? "" : ` I could not put ${appChanged.join(", ")} back, so the app may still look or read differently: please check it. I stopped exploring there.`;
-  // D110a: what this run did, per item, for the exploring journal (seed items from their coverage rows, features as they were pressed)
+  // What this run did, per item, for the exploring journal (seed items from their coverage rows, features as they were pressed)
   const seedTrail: ItemTrail[] = coverage.map((c): ItemTrail => ({
     name: c.name,
     kind: "ability",
@@ -1240,7 +1239,7 @@ interface ItemPassCtx {
 }
 
 /**
- * R119 (docs 68, item 6): for each list of items the app showed (search results, "items in view"): pick an item by its name, look at the
+ * For each list of items the app showed (search results, "items in view"): pick an item by its name, look at the
  * card it opens, and explore the card's new buttons the way a plain feature is explored (press, find what the page shows, save one skill).
  * The skill starts on the list's page, picks the item by name and presses the button, and has an [item] blank: a run picks the item it is
  * given. A card shows the same buttons for every item, so one item's card is enough: the next item is tried only when a card shows nothing new.

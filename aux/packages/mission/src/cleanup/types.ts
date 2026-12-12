@@ -1,6 +1,6 @@
-// R111 (Kheira v1.0.4): types for the leftovers finder and the clean-up service.
+// Types for the leftovers finder and the clean-up service.
 // A "leftover" is something Kheira still lists that points at nothing (a dead reference: cleared by Kheira itself, no
-// approval) or a live app a finished mission opened (never closed automatically, R68: only on the owner's yes).
+// approval) or a live app a finished mission opened (never closed automatically, only on the owner's yes).
 
 export type LeftoverKind =
   | "card_pane"

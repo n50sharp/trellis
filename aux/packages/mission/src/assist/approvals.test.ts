@@ -1,4 +1,4 @@
-// Approvals in Agent Chat (card t_62ed9b76): the messages, Approve / Deny, timeout text and the HTTP route.
+// Approvals in Agent Chat: the messages, Approve / Deny, timeout text and the HTTP route.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";

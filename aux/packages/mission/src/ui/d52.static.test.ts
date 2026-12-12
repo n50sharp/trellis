@@ -12,12 +12,12 @@ test("D52(b+c): operate.html and operate.css satisfy non-overlapping topbar and 
   const html = fs.readFileSync(path.join(STATIC_DIR, "operate.html"), "utf8");
   const css = fs.readFileSync(path.join(STATIC_DIR, "operate.css"), "utf8");
 
-  // D52(b): menu-drawer-btn exists in operate-menu for narrow screens
+  // menu-drawer-btn exists in operate-menu for narrow screens
   assert.match(html, /id="menu-drawer-btn"/);
   assert.match(css, /\.topbar-brand\s*\{[^}]*flex:\s*0\s+0\s+auto/);
   assert.match(css, /#drawer-toggle-btn\s*\{\s*display:\s*none/s);
 
-  // D52(c): #stale-panes-main is outside .panel-header
+  // #stale-panes-main is outside .panel-header
   assert.match(html, /id="stale-panes-main"/);
   assert.match(css, /\.stale-panes\s*\{/);
 });

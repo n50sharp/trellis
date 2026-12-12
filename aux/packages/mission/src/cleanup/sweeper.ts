@@ -1,5 +1,5 @@
-// R111 (Kheira v1.0.4): runs the automatic clearing of dead references on start and every 10 minutes (cheap: it only reads
-// the node's own lists). Never closes a live app (R68).
+// Runs the automatic clearing of dead references on start and every 10 minutes (cheap: it only reads
+// the node's own lists). Never closes a live app.
 
 import type { ClearedItem } from "./types.ts";
 

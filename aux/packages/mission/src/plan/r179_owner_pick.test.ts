@@ -1,5 +1,4 @@
-// R179 (owner, 8 Dec 07:25, verbatim: "For picking use context which will produce the live flights callsign name, just choose one and select or
-// track that callsign"). Changi run on Ryzen v1.0.18 (mission m-01M99BJF6N6YAW0K079TM9BJ2J, planner journal): step 4 "Watch the live map, pick
+// Step 4 "Watch the live map, pick
 // any one aircraft that is leaving Changi ..." had way {kind: "agent"}: the agent clicked a map pixel and typed into the app's ask box, and the
 // step was refused three times. Now the plan's find/pick/select step runs the app's read command that lists the live aircraft (the runner picks
 // one current callsign, shows it with the app's show command, posts it) and the follow step reads that same aircraft with the app's track command.
@@ -37,7 +36,7 @@ const status = async () => ({ nodes: [{ node_id: "n_loc", name: "n-local", state
 const ctxOf = (skills: AbilitySkill[]): Promise<PlanContext> =>
   missionPlan({ missions: missions(), fleetStatus: status, log: () => {}, appAbilities: collectAppAbilities(async () => ({ skills })) } as never, { mission_id: "m-1" });
 const on = { assignee: "minion:n_loc", app_origin: APP, criterion_refs: [1] };
-/** The approved plan of the v1.0.18 run (planner journal), as the planner answered it: no way on any step. */
+/** The approved plan of the run (planner journal), as the planner answered it: no way on any step. */
 const RUN_STEPS = [
   { ...on, instruction: "Open God's Eye View on NGOM-RYZEN5800X, clear its first-run welcome screen and say in the chat that the map is ready" },
   { ...on, instruction: "Put Singapore Changi Airport in view on the map and read back in the chat that the view is over the airport" },

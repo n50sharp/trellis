@@ -1,4 +1,4 @@
-// R76 (card jevact): the fast path settings routes. Real http server, in-memory settings.
+// The fast path settings routes. Real http server, in-memory settings.
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";

@@ -1,11 +1,11 @@
-// Learn API, step 3 (R75-3, proposal 3.3 step 5): replay each candidate op ONCE to see that it works. It happens inside the
+// Learn API, step 3 (proposal 3.3 step 5): replay each candidate op ONCE to see that it works. It happens inside the
 // same Apprentice approval that started the learn session (no second card), and it only ever runs in the app's OWN open pane.
-// The replay is R75-4's own `callOp` (pane/src/driver/op_call.ts): the request is a fetch() made by the page itself over the
+// The replay is own `callOp` (pane/src/driver/op_call.ts): the request is a fetch() made by the page itself over the
 // pane's existing CDP session (Runtime.evaluate), so the page's own cookies and its egress tunnel are used and Trellis never
 // reads or sends a cookie value (proposal 3.5). One code path for the check and for the agent's later calls: what verified
 // is what will run. No browser of its own, no cookie import, no registry.
 //
-// Pacing is R75-4's OpPacer (about 1 s +-30% per host; the idea is from API-Anything's pacing, MIT, commit 5787947, see
+// Pacing is the OpPacer (about 1 s +-30% per host; the idea is from API-Anything's pacing, MIT, commit 5787947, see
 // THIRD_PARTY_NOTICES.md). A 429 stops the rest ("the app asked us to slow down"); a challenge page is never solved.
 
 import { callOp, OpPacer, type OpCallResult, type OpFetch, type OpLike, type OpSend } from "../../../pane/src/driver/op_call.ts";
@@ -79,7 +79,7 @@ export interface VerifyAllOptions {
   paceMs?: number;
   now?: () => number;
   signal?: AbortSignal;
-  /** R117: egress fetch for public (auth: "none") ops. */
+  /** Egress fetch for public (auth: "none") ops. */
   egressFetch?: OpFetch;
 }
 

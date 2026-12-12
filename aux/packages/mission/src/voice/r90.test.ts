@@ -1,8 +1,8 @@
-// R90 (v0.11.2): the voice pack no longer carries the Kokoro speaking model; the node listens only (speech-to-text).
-// Spoken replies use the browser voice (R77 decision). Real folder, real http server, real WebSocket, a fake worker for
+// The voice pack no longer carries the Kokoro speaking model; the node listens only (speech-to-text).
+// Spoken replies use the browser voice (decision). Real folder, real http server, real WebSocket, a fake worker for
 // the engine. No model, no network beyond loopback.
 // Specification references:
-// - CHANGELOG.md R90 (owner: "yes drop"; pack ~440 MB -> ~257 MB unpacked)
+// - the owner's decision ("yes drop"; pack ~440 MB -> ~257 MB unpacked)
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";

@@ -1,50 +1,50 @@
-// T107 minion mission runner (E36-S03; specs/009-missions/spec.md design decisions 2, 3, 9 and 10, scenarios 3
+// Minion mission runner (specs/009-missions/spec.md design decisions 2, 3, 9 and 10, scenarios 3
 // and 4; spec 008 design decisions 1 and 7: apps are driven only through the A10 controller and the pane tools).
-// It plugs into the existing A8 TaskRunner (T100) without editing it:
+// It plugs into the existing A8 TaskRunner without editing it:
 //   - hook       (TaskRunner.onTask): a task with mission_id opens the app its record names — `web`: a pane on the
-//                origin (refused before launch when the node policy does not allow it); `desktop`: the E16-S08
+//                origin (refused before launch when the node policy does not allow it); `desktop`: the
 //                virtual desktop running the launch command (same viewer). The turn text carries the instruction,
 //                the mission objective and interests, and any steer note kept while the task was not running.
 //   - agents()   wraps the AgentsPort: a mission turn runs through MissionAgentPort with the pane_* and
 //                mission_finding tools; each agent step becomes a task.progress line (<= 200 chars) and steers
-//                land after the current tool batch as the E28 `steer` event.
+//                land after the current tool batch as the `steer` event.
 //   - storeResult(): the end of a mission turn stores a summary JSON blob as result_ref.
 //   - sender()   wraps the FleetSender: task.* events of mission tasks carry mission_id; task.blocked carries the
 //                detail (capability_gap need in plain words).
-//   - steer()    the owner's words for a task (O2M `task.steer` {task_id, text, by}, or this machine's page). R205-B (design
+//   - steer()    the owner's words for a task (O2M `task.steer` {task_id, text, by}, or this machine's page). Design
 //                research/v1.1-memory-skills/07-r205-one-agent-per-minion.md section 2.2), in order: (1) coded answers, no agent (Stop,
 //                the words for this task's waiting approval card, Retry / Skip / "step N worked" / "go to step N"); (2) a turn of the
 //                mission's session runs: the words go into it; (3) otherwise a talk turn in the mission's session, answered in the
 //                mission's chat. A step that waits for the owner stays waiting. The next step does not start while a talk turn runs.
 //   - stampPaneAction(): pane_action payloads appended for a mission canvas carry mission_id and task_id.
-//   - stuck step (D109b): a once step not confirmed gets ONE more agent turn, told what was tried, what the page showed and the
+//   - stuck step: a once step not confirmed gets ONE more agent turn, told what was tried, what the page showed and the
 //     advice posted since the step began, to do it a different way; only then the owner is asked. A later try that says it did
 //     the step, on a page showing its place, goes on "with doubt". Steps that save, send, delete, buy or upload get neither.
 //     (Wording and the hard cap after Hermes agent/tool_guardrails.py "choose a different approach", MIT, Nous Research.)
-//   - one task per machine (v0.11.1 D48): the owner's steps for this machine are ONE task (body.steps, in order; a clean-up step
+//   - one task per machine: the owner's steps for this machine are ONE task (body.steps, in order; a clean-up step
 //                last = body.cleanup_last, run after the steps end). ONE pane per app serves every step (#panes); endMission() closes them.
-//   - modes      (R197, v1.1.1 D16): ONE gate from the mission's mode (the newest this node learnt, else the mode stamped on the task):
+//   - modes:     ONE gate from the mission's mode (the newest this node learnt, else the mode stamped on the task):
 //                Apprentice asks Approve / Change / Skip / Stop on this machine before EVERY planned step (#askStep; a task with no
 //                planned steps asks once at its start); Change runs the owner's text, recorded edited_by owner. Operator asks ONCE here
 //                at the start of the run; a failed step still asks Retry / Skip / Stop. Supervisor never asks here: a failed step gets
 //                its one extra try, then the run stops with a report line (no waiting question). Asks are per run, never cached per
-//                mission (D48's cache let run 15's successor run unasked); chat-work tasks pass the same gate; a mode change applies
+//                mission (cache let run 15's successor run unasked); chat-work tasks pass the same gate; a mode change applies
 //                from the next step.
-//   - R205-A     (v1.1.2; research/v1.1-memory-skills/07-r205-one-agent-per-minion.md 2.1): ONE session per mission on this machine
+//   - ONE session per mission on this machine
 //                (mission:<mission_id>, mission_session.ts; the TaskRunner runs every task of the mission in it). #runSteps sends the brief
 //                once per run (objective, mode, the WHOLE step list with done-when, app and pane, fixed rules): it rides the run's first
 //                agent step turn, so it costs no model call of its own. Each step turn says "Now do step N of M" with the plan status
 //                (done / now / next / skipped / changed, <= 15 lines); runner notes (a step's check, the owner's decision) ride the next
 //                turn. One turn at a time per mission session (MissionSession.step).
-//   - clean-up   (R68): a task whose body says cleanup (the owner wrote a clean-up step) opens no app and runs no agent turn:
+//   - clean-up:  a task whose body says cleanup (the owner wrote a clean-up step) opens no app and runs no agent turn:
 //                it closes every app this mission opened on this machine (AppHost.closeMission) and ends done. Nothing else
 //                closes a mission's apps (a task's end does not), so an owner-opened app or attached tab always stays.
-//   - R205-D     (design 2.3, pane_claims.ts): the mission claims every pane it opens, and its desktop app, which cannot be split.
+//   - the mission claims every pane it opens, and its desktop app, which cannot be split.
 //                Another mission needing that app waits: one chat line, a look every 10 s, after 2 min the owner is asked (Apprentice,
 //                Operator) or the task stops with a report line (Supervisor). A web app never waits: its second mission opens its own tab
-//                (R180). Claims end with the mission, a stop here or its clean-up step.
-// Failures (agent crash, app crash, an expired approval, a capability gap) end in task.blocked (the canvas stays open,
-// R68); nothing is retried here (the T101 breaker decides).
+//                . Claims end with the mission, a stop here or its clean-up step.
+// Failures (agent crash, app crash, an expired approval, a capability gap) end in task.blocked (the canvas stays open);
+// nothing is retried here (the breaker decides).
 
 import type { minion } from "@trellis/fleet";
 import { CANVAS_APP_RULE } from "./canvas_rule.ts";
@@ -65,10 +65,10 @@ import { runApprovalMessage } from "../assist/approvals.ts";
 import { ChatDropped } from "../assist/turn_queue.ts";
 import { APP_ASK_AFTER_MS, APP_RECHECK_MS, appWaitLine, claimKeyOf, PaneClaims, type ClaimOwner } from "./pane_claims.ts";
 
-/** Tools a mission agent gets (registry names): the five pane tools plus mission_finding (T108). */
+/** Tools a mission agent gets (registry names): the five pane tools plus mission_finding. */
 export const MISSION_TOOLS = ["pane_open", "pane_snapshot", "pane_act", "pane_lease", "pane_list", "mission_finding"] as const;
 
-/** R113l: a step on a desktop app also gets these two tools (they take the window the app host handed over). */
+/** A step on a desktop app also gets these two tools (they take the window the app host handed over). */
 export const DESKTOP_TOOLS = ["desktop_snapshot", "desktop_act"] as const;
 
 export const BLOCK_ORIGIN_NOT_ALLOWED = "origin_not_allowed";
@@ -76,18 +76,18 @@ export const BLOCK_APP_UNAVAILABLE = "app_unavailable";
 export const BLOCK_APP_CRASH = "app_crash";
 export const BLOCK_AGENT_CRASH = "agent_crash";
 export const BLOCK_CAPABILITY_GAP = "capability_gap";
-/** R73: the owner said no to a run in Apprentice mode (on this machine's page, or in Agent Chat on the overlord). */
+/** The owner said no to a run in Apprentice mode (on this machine's page, or in Agent Chat on the overlord). */
 export const BLOCK_OWNER_DENIED = "owner_denied";
-/** R112d: a once step could not be confirmed after the agent's try, and the owner did not answer in time: the task ends blocked on that step (Continue works). */
+/** A once step could not be confirmed after the agent's try, and the owner did not answer in time: the task ends blocked on that step (Continue works). */
 export const BLOCK_STEP_UNCONFIRMED = "step_unconfirmed";
-/** R112d: the owner answered Stop to the paused step's question. */
+/** The owner answered Stop to the paused step's question. */
 export const BLOCK_OWNER_STOPPED = "owner_stopped";
 export const NOT_RUNNING_NOTE = "not running, note kept";
-/** R112d: how long a paused step waits for the owner's Retry / Skip / Stop before the task ends blocked (default 30 minutes). */
+/** How long a paused step waits for the owner's Retry / Skip / Stop before the task ends blocked (default 30 minutes). */
 export const DEFAULT_PAUSE_WAIT_MS = 30 * 60_000;
-/** R183: how long the runner waits after a plan step ends (confirmed, skipped or answered) before the next step starts (ms; default 3 s). */
+/** How long the runner waits after a plan step ends (confirmed, skipped or answered) before the next step starts (ms; default 3 s). */
 export const DEFAULT_STEP_PAUSE_MS = 3000;
-/** D39: the longest answer text carried in task.result (generous: a full machine answer, not a clip). */
+/** The longest answer text carried in task.result (generous: a full machine answer, not a clip). */
 const ANSWER_CAP = 60_000;
 
 /** The plain answer inside a stored result: a mission turn stores a summary JSON ({summary}), a plain task stores the text. */
@@ -110,92 +110,92 @@ export interface MissionRunnerOptions {
   /** Raw fleet sender, used for steer answers on tasks this runner does not run. */
   sender: minion.FleetSender;
   onError?: (err: unknown) => void;
-  /** T148: called once when a mission task ends blocked with capability_gap (the gap handler's onTaskBlocked). */
+  /** Called once when a mission task ends blocked with capability_gap (the gap handler's onTaskBlocked). */
   onGap?: (ev: { task_id: string; mission_id: string; need: string; run_id?: string; minion?: string }) => unknown;
   /** This minion's node id (task.assign carries none); names the minion that hit a gap. */
   node?: string;
-  /** R68: how long a clean-up step waits for the mission's other tasks on this machine to end (default 10 minutes). */
+  /** How long a clean-up step waits for the mission's other tasks on this machine to end (default 10 minutes). */
   cleanupWaitMs?: number;
-  /** R87: the agent's own turn time limit in seconds (its toml caps.wall_s); a mission task never gets less. Default 600. */
+  /** The agent's own turn time limit in seconds (its toml caps.wall_s); a mission task never gets less. Default 600. */
   agentWallS?: number;
-  /** R112d: how a planned once step is run and confirmed (skill, direct way, page look). Absent: the task runs as one agent turn as before. */
+  /** How a planned once step is run and confirmed (skill, direct way, page look). Absent: the task runs as one agent turn as before. */
   steps?: StepPort;
-  /** R112d: how long a paused step waits for the owner's answer (ms; default 30 minutes). */
+  /** How long a paused step waits for the owner's answer (ms; default 30 minutes). */
   pauseWaitMs?: number;
   /**
-   * v1.1.1 D19 (R195): a step the check did not confirm keeps its live recording (StepPort.learnBegin) until the owner answers the paused
+   * A step the check did not confirm keeps its live recording (StepPort.learnBegin) until the owner answers the paused
    * question: "step 4 worked" ends it confirmed (the skill is kept and marked working), any other answer ends it not confirmed. Absent:
    * the recording ends not confirmed at once, before the question (as before; the node wiring, aux-node missions.ts, sets it).
    */
   holdLearnForOwner?: boolean;
-  /** R112e: the clock a watch step runs by (tests move it by hand). Default: Date.now and a real timer. */
+  /** The clock a watch step runs by (tests move it by hand). Default: Date.now and a real timer. */
   watchClock?: { now(): number; sleep(ms: number): Promise<void> };
-  /** R166: data a watch reads whose own time is older than this many seconds is not live (default 300 = 5 minutes). */
+  /** Data a watch reads whose own time is older than this many seconds is not live (default 300 = 5 minutes). */
   staleAfterS?: number;
-  /** R159: the longest the check after an action may take (ms; default 4 s): one page read and the smarter check, together. */
+  /** The longest the check after an action may take (ms; default 4 s): one page read and the smarter check, together. */
   checkCapMs?: number;
-  /** R159: how the check's cap waits (tests move a clock by hand). Default: a real timer. */
+  /** How the check's cap waits (tests move a clock by hand). Default: a real timer. */
   checkSleep?: (ms: number) => Promise<void>;
   /**
-   * R136: a step of this mission starts its turn here (awaited before the first agent turn, page check or pane action). The node moves the
+   * A step of this mission starts its turn here (awaited before the first agent turn, page check or pane action). The node moves the
    * owner's attached tabs to this mission now (wire_services.ts bindBrowserTabMission stepStarted), not on its next 3 s sync: in those
    * seconds the tab still carried the previous mission and the step's agent met it hidden / E_FORBIDDEN. A failure here never stops the step.
    */
   onStepStart?: (mission: { id: string; name: string }) => Promise<void> | void;
   /**
-   * R180: a step of this mission starts on its pane (called right after onStepStart, before the first agent turn). The node puts that pane
+   * A step of this mission starts on its pane (called right after onStepStart, before the first agent turn). The node puts that pane
    * on the mission's Main canvas (aux-node pane_canvas.ts emitPaneUse). Every chat line of the run also carries `acting_pane` (the pane the
    * step's agent last acted on, see notePaneUse), so the main machine follows a step on another machine too. A failure never stops the step.
    */
   onPaneUse?: (e: { mission_id: string; pane_id: string }) => void;
   /**
-   * v1.0.11 Changi: a planned step's agent turn that does nothing (no tool step) for this long is stopped and said in the chat, and the
-   * step goes on as a try that was not confirmed (ms; default 150 s). The v1.0.10 run sat 10 silent minutes on one step.
+   * A planned step's agent turn that does nothing (no tool step) for this long is stopped and said in the chat, and the
+   * step goes on as a try that was not confirmed (ms; default 150 s). The run sat 10 silent minutes on one step.
    */
   stepIdleMs?: number;
-  /** v1.0.11 Changi: while a planned step's agent turn works, one chat line this often says what it is doing (ms; default 60 s). */
+  /** While a planned step's agent turn works, one chat line this often says what it is doing (ms; default 60 s). */
   stepHeartbeatMs?: number;
-  /** R183: the pause after each plan step before the next one starts (ms; default 3000; 0 = none). Not after the last step; the owner's Stop ends it at once. */
+  /** The pause after each plan step before the next one starts (ms; default 3000; 0 = none). Not after the last step; the owner's Stop ends it at once. */
   stepPauseMs?: number;
-  /** R205-E: warms a mission session on task arrival (default: agent.warmSession when present). */
+  /** Warms a mission session on task arrival (default: agent.warmSession when present). */
   warmSession?: (agent: string, session_id: string) => Promise<void>;
-  /** R205-E: reads latest context usage {used, window, compactions?} for a mission session segment at brief() time. */
+  /** Reads latest context usage {used, window, compactions?} for a mission session segment at brief() time. */
   contextUsage?: (session_id: string, mission_id: string) => { used?: number; window?: number; compactions?: number } | null | undefined | Promise<{ used?: number; window?: number; compactions?: number } | null | undefined>;
-  /** R205-E: reads compaction count for a mission session segment at brief() time. */
+  /** Reads compaction count for a mission session segment at brief() time. */
   compactions?: (session_id: string, mission_id: string) => number | Promise<number>;
-  /** R205-D: how often a mission waiting for another mission's app looks again (ms; default 10 s). */
+  /** How often a mission waiting for another mission's app looks again (ms; default 10 s). */
   appRecheckMs?: number;
-  /** R205-D: how long it waits before the owner is asked, or in Supervisor the task stops (ms; default 2 minutes). */
+  /** How long it waits before the owner is asked, or in Supervisor the task stops (ms; default 2 minutes). */
   appAskAfterMs?: number;
 }
 
-/** v1.0.11 Changi: the stop reason of a step's agent turn the runner cut off for doing nothing (never sent: the step goes on unconfirmed). */
+/** The stop reason of a step's agent turn the runner cut off for doing nothing (never sent: the step goes on unconfirmed). */
 export const STEP_IDLE = "step_idle";
 export const DEFAULT_STEP_IDLE_MS = 150_000;
 export const DEFAULT_STEP_HEARTBEAT_MS = 60_000;
 
-/** R112e: the longest one watch check's agent reading may take (seconds), so a check never runs long past its time. */
+/** The longest one watch check's agent reading may take (seconds), so a check never runs long past its time. */
 const WATCH_READ_WALL_S = 60;
-/** R112e rework: the last check read by the agent gets this fixed reading time and ENDS at for_min: it starts this many seconds before it, and every earlier read ends before that. */
+/** The last check read by the agent gets this fixed reading time and ENDS at for_min: it starts this many seconds before it, and every earlier read ends before that. */
 const WATCH_FINAL_READ_S = 45;
 
-/** R87: a mission task gets about 10 minutes per step. */
+/** A mission task gets about 10 minutes per step. */
 export const MISSION_WALL_PER_STEP_S = 600;
-/** R87: ...and at most 60 minutes. */
+/** ...and at most 60 minutes. */
 export const MISSION_WALL_MAX_S = 3600;
-/** R87: the agent's usual turn time limit (caps.wall_s 600) when the node does not say. */
+/** The agent's usual turn time limit (caps.wall_s 600) when the node does not say. */
 export const DEFAULT_AGENT_WALL_S = 600;
 
-/** R87: how many of the owner's steps a task body holds, not counting the clean-up step this machine does itself. */
+/** How many of the owner's steps a task body holds, not counting the clean-up step this machine does itself. */
 export function missionStepCount(body: Record<string, unknown>): number {
   const all = strList(body["steps"]);
   const n = body["cleanup_last"] === true ? Math.max(0, all.length - 1) : all.length;
-  // R87 Continue: the steps before resume_from_step are done, so the fresh time budget is for the steps left.
+  // Continue: the steps before resume_from_step are done, so the fresh time budget is for the steps left.
   return n === 0 ? 0 : Math.max(1, n - (missionResumeStep(body) - 1));
 }
 
 /**
- * R87 Continue: the 1-based step a re-dispatched task starts from (body.resume_from_step). 1 when the body says none, or a number
+ * Continue: the 1-based step a re-dispatched task starts from (body.resume_from_step). 1 when the body says none, or a number
  * that does not fit the task's own steps (never past the last owner step: the clean-up step stays last).
  */
 export function missionResumeStep(body: Record<string, unknown>): number {
@@ -207,7 +207,7 @@ export function missionResumeStep(body: Record<string, unknown>): number {
 }
 
 /**
- * R87: the turn time limit (seconds) for a mission task of `steps` steps: about 10 minutes per step, never less than the
+ * The turn time limit (seconds) for a mission task of `steps` steps: about 10 minutes per step, never less than the
  * agent's own limit, at most 60 minutes. A task with no steps list (steps 0) returns undefined: the agent keeps its default.
  */
 export function missionWallSeconds(steps: number, agentWallS: number = DEFAULT_AGENT_WALL_S): number | undefined {
@@ -221,107 +221,107 @@ interface Run {
   mission_id: string;
   app: RunnerApp;
   pane_id: string;
-  /** R113l: the desktop window the host gave this step (desktop_snapshot / desktop_act take it as `window`). */
+  /** The desktop window the host gave this step (desktop_snapshot / desktop_act take it as `window`). */
   window_query?: { name: string; process?: string };
-  /** R113l: the pane is a tab the owner attached in their own browser: the step works in it and nothing here closes it. */
+  /** The pane is a tab the owner attached in their own browser: the step works in it and nothing here closes it. */
   attached?: boolean;
   running: boolean;
   steps: number;
   steers: Steer[];
   detail?: string;
-  /** R87: the highest "Step N:" the agent's progress notes named this run (none seen: step 1). */
+  /** The highest "Step N:" the agent's progress notes named this run (none seen: step 1). */
   stepNow?: number;
-  /** R87: set with a cap line in `detail`: the step the task stopped on and the owner's step count (sent as numbers on task.blocked). */
+  /** Set with a cap line in `detail`: the step the task stopped on and the owner's step count (sent as numbers on task.blocked). */
   capStep?: { step: number; steps: number };
-  /** R50: a watch job from Agent Chat: the first look is progress, not the end (the mission keeps running while the watch lives). */
+  /** A watch job from Agent Chat: the first look is progress, not the end (the mission keeps running while the watch lives). */
   watch?: boolean;
-  /** R68: the owner's clean-up step: closes the mission's apps on this machine, opens nothing, runs no agent turn. */
+  /** The owner's clean-up step: closes the mission's apps on this machine, opens nothing, runs no agent turn. */
   cleanup?: boolean;
-  /** D48: the machine's one ordered task ends with the owner's clean-up step: the apps this mission opened here close when the steps end. */
+  /** The machine's one ordered task ends with the owner's clean-up step: the apps this mission opened here close when the steps end. */
   cleanupLast?: boolean;
-  /** R180: the pane this run's agent last acted on (its own pane when the step starts); carried on its chat lines as acting_pane. */
+  /** The pane this run's agent last acted on (its own pane when the step starts); carried on its chat lines as acting_pane. */
   acting?: string;
   /** The agent and session of the running turn (set by #runMission): owner steers go straight to it. */
   agent?: string;
   session_id?: string;
-  /** R112d: set while a step waits for the owner's Retry / Skip / Stop (the task is paused; nothing else runs). */
+  /** Set while a step waits for the owner's Retry / Skip / Stop (the task is paused; nothing else runs). */
   asking?: { step: number; answer(r: OwnerReply, named?: number): void };
-  /** R195: the step the owner's last answer named ("go to step 5"), read by #runSteps after the pause. */
+  /** The step the owner's last answer named ("go to step 5"), read by #runSteps after the pause. */
   named?: number;
-  /** R112d: what each planned once step ended with (way used, confirmed or not, short page evidence), kept for the report. */
+  /** What each planned once step ended with (way used, confirmed or not, short page evidence), kept for the report. */
   stepResults?: StepResult[];
-  /** D109b: what was steered to this task, and when: advice for a stuck step's next try. */
+  /** What was steered to this task, and when: advice for a stuck step's next try. */
   heard?: Array<{ at: number; text: string }>;
-  /** D109b: a step of this run went on with doubt (R159: or on the agent's word): from then a bare "Stop" ends the task. */
+  /** A step of this run went on with doubt (or on the agent's word): from then a bare "Stop" ends the task. */
   doubted?: boolean;
-  /** R159: the places the plan's steps name with coordinates, for a step that moves the map to one of them. */
+  /** The places the plan's steps name with coordinates, for a step that moves the map to one of them. */
   places?: PlaceAt[];
-  /** Review t99bb8177: the page the last readable check saw, and the one the current step started from (for a map move with no known coordinates). */
+  /** The page the last readable check saw, and the one the current step started from (for a map move with no known coordinates). */
   lastSeen?: string[];
   stepStartPage?: string[] | undefined;
-  /** R175: what the agent typed during the try being checked (from its action lines); an echo of it on the page is never evidence. */
+  /** What the agent typed during the try being checked (from its action lines); an echo of it on the page is never evidence. */
   typedNow?: string[];
-  /** D109b: the owner said that Stop. */
+  /** The owner said that Stop. */
   stopAsked?: boolean;
-  /** R180: the run's agent turn came back (its work here is over): it no longer keeps the mission's tab hold live. */
+  /** The run's agent turn came back (its work here is over): it no longer keeps the mission's tab hold live. */
   turnDone?: boolean;
-  /** R146: set while a planned step's agent turn runs: ends the wait on it at once (the owner's Stop, archive). */
+  /** Set while a planned step's agent turn runs: ends the wait on it at once (the owner's Stop, archive). */
   cutTurn?: () => void;
-  /** v1.0.12 review: set while a skill replay or the app's direct way runs: the owner's Stop ends the wait on it at once (no agent turn to cancel). */
+  /** Set while a skill replay or the app's direct way runs: the owner's Stop ends the wait on it at once (no agent turn to cancel). */
   cutWay?: () => void;
-  /** R112e: set while a watch step runs: the owner's Stop ends the watch at once (steer), whatever the watch is waiting on. */
+  /** Set while a watch step runs: the owner's Stop ends the watch at once (steer), whatever the watch is waiting on. */
   watching?: { stop(): void };
-  /** v1.0.11: the planned steps' count, and when (runner clock) the step being worked was posted as begun: a cap line says that step's real minutes. */
+  /** The planned steps' count, and when (runner clock) the step being worked was posted as begun: a cap line says that step's real minutes. */
   stepTotal?: number;
   stepSince?: number;
-  /** R205-A: the run's planned steps (an owner's Change replaces one in place) and the step it started from, for the plan status block. */
+  /** The run's planned steps (an owner's Change replaces one in place) and the step it started from, for the plan status block. */
   specs?: StepSpec[];
   resumeFrom?: number;
-  /** R205-B: the model the task's turns run on: the owner's talk turn uses the same one. */
+  /** The model the task's turns run on: the owner's talk turn uses the same one. */
   model?: string;
 }
 
 type Body = Record<string, unknown>;
 
-/** D109b: what the last try at a stuck step ended with, told to the next one. */
+/** What the last try at a stuck step ended with, told to the next one. */
 interface LastTry {
   tried: StepWay[];
   evidence: string;
   said?: string;
 }
 
-/** D109b: one try at a step: its result, the agent's own last words and the page as checked. */
+/** One try at a step: its result, the agent's own last words and the page as checked. */
 interface Tried {
   result: StepResult;
   said?: string;
   page: string[];
-  /** R195: the live recording of this try, held open for the owner's word (holdLearnForOwner); ended by #runSteps (#endHeld). */
+  /** The live recording of this try, held open for the owner's word (holdLearnForOwner); ended by #runSteps (#endHeld). */
   held?: string;
 }
 
-/** R173: the command watch's reading says no earlier answer gave it the thing to follow (command_step.ts commandArgs). */
+/** The command watch's reading says no earlier answer gave it the thing to follow (command_step.ts commandArgs). */
 const NO_PICK_RE = /no earlier answer gave it/i;
 
-/** R148: what came of a skill or app command, in plain words ("done: <what it saw or said>", "failed: <why>"). */
+/** What came of a skill or app command, in plain words ("done: <what it saw or said>", "failed: <why>"). */
 function skillOutcome(res: StepSkillResult): string {
   const said = plainText(res.status === "done" ? (res.confirmed ?? res.message) : res.message, 160);
   const word = res.status === "done" ? "done" : res.status === "failed" ? "failed" : res.status === "needs_input" ? "needs an input" : "left to the agent";
   return said ? `${word}: ${said}` : word;
 }
 
-/** D109b: a whole message that only says stop (never a sentence that merely holds the word). */
-/** v1.0.12 review: what #untilStop gives back when the owner's Stop came first. */
+/** A whole message that only says stop (never a sentence that merely holds the word). */
+/** What #untilStop gives back when the owner's Stop came first. */
 const CUT: unique symbol = Symbol("cut");
 const BARE_STOP_RE = /^\s*(stop|stop the mission|stop it|end the mission)\s*[.!]*\s*$/i;
-/** D109b: the newest advice lines given to a try, and the longest one of them. */
+/** The newest advice lines given to a try, and the longest one of them. */
 const ADVICE_MAX = 6;
 const ADVICE_CHARS = 600;
-/** R205-B: the words that skip or change the step an Apprentice ask waits on (approve / deny words are R202's approvalWordOf). */
+/** The words that skip or change the step an Apprentice ask waits on (approve / deny words are approvalWordOf). */
 const SKIP_ASK_RE = /^\s*(?:please\s+)?skip(?:\s+(?:it|this step|this|the step|step\s+(\d+)))?(?:\s+please)?\s*[.!]*\s*$/i;
 const CHANGE_ASK_RE = /^\s*(?:please\s+)?change(?:\s+(?:it|this step|this|the step|step\s+(\d+)))?(?:\s+to\b|\s*:)\s*(\S[\s\S]*)$/i;
-/** R205-B: the longest answer line (the minion page's work recorder keeps 600 characters of a line). */
+/** The longest answer line (the minion page's work recorder keeps 600 characters of a line). */
 const TALK_LINE_MAX = 600;
-/** R205-B: how many ended tasks the owner can still talk to on this machine. */
+/** How many ended tasks the owner can still talk to on this machine. */
 const PAST_KEPT = 50;
 
 function chatBodyOf(task: TaskAssign): Body {
@@ -375,14 +375,14 @@ function webOrigin(origin: string): string | undefined {
 
 const NO_APP: RunnerApp = { app_id: "", source: "web", origin: "" };
 
-/** D48: the key of an app for pane reuse: the web origin, or the desktop launch command. */
+/** The key of an app for pane reuse: the web origin, or the desktop launch command. */
 export function appKeyOf(app: RunnerApp): string {
   return app.source === "web" ? app.origin : `desktop:${app.command}`;
 }
 
 const SENSITIVE_STEP_RE = /\b(save|saving|send|sending|delete|deleting|buy|buying|purchase|purchasing|upload|uploading)\b/i;
 
-/** R112c: true when any step in the task saves, sends, deletes, buys or uploads (still asks even after plan approval). */
+/** true when any step in the task saves, sends, deletes, buys or uploads (still asks even after plan approval). */
 export function taskNeedsStepApproval(body: Body): boolean {
   const texts: string[] = [];
   const steps = strList(body["steps"]);
@@ -399,19 +399,19 @@ export function taskNeedsStepApproval(body: Body): boolean {
   return texts.some((t) => SENSITIVE_STEP_RE.test(t));
 }
 
-/** R113l: the tools for one turn of this run: the pane tools, plus the two desktop tools when the step's app is a desktop app. */
+/** The tools for one turn of this run: the pane tools, plus the two desktop tools when the step's app is a desktop app. */
 function missionToolsFor(run: Run): string[] {
   return run.app.source === "desktop" ? [...MISSION_TOOLS, ...DESKTOP_TOOLS] : [...MISSION_TOOLS];
 }
 
-/** R113l: where the step's app is, in the words the agent is told. */
+/** Where the step's app is, in the words the agent is told. */
 function whereOf(run: Run): string {
   if (run.app.source === "web") return run.attached ? `web app at ${run.app.origin}, in the tab the owner attached in their own browser` : `web app at ${run.app.origin}`;
   const w = run.window_query;
   return w ? `desktop app (${run.app.command}), its window "${w.name}"${w.process ? ` of ${w.process}` : ""}` : `desktop app (${run.app.command}) on the virtual desktop`;
 }
 
-/** R113l: the extra rules for a desktop window and for the owner's attached tab. */
+/** The extra rules for a desktop window and for the owner's attached tab. */
 function appRuleLines(run: Run): string[] {
   const out: string[] = [];
   if (run.app.source === "desktop" && run.window_query) {
@@ -436,15 +436,15 @@ export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Ar
     lines.push(`This mission already has these apps open on this machine: ${others.map((p) => `${p.app} (pane ${p.pane_id})`).join("; ")}. Use that pane for the app (pane_snapshot, pane_act); never open the same app a second time with pane_open.`);
   }
   lines.push(`Instruction: ${str(body["instruction"]) ?? str(body["text"]) ?? ""}`);
-  // D48: the machine's steps are ONE task, in the owner's order; a clean-up step last is done by this machine when the steps end.
+  // The machine's steps are ONE task, in the owner's order; a clean-up step last is done by this machine when the steps end.
   const cleanupLast = body["cleanup_last"] === true;
   const all = strList(body["steps"]);
   const steps = cleanupLast ? all.slice(0, -1) : all;
   if (steps.length > 0) lines.push("Steps:", ...steps.map((s, i) => `${i + 1}. ${s}`));
-  // R87 Continue: this task was started again from the step an earlier run stopped on; the steps before it are done.
+  // Continue: this task was started again from the step an earlier run stopped on; the steps before it are done.
   const from = missionResumeStep(body);
   if (steps.length > 0 && from > 1) lines.push(`Steps 1..${from - 1} are done; continue from step ${from}. Do not repeat the finished steps.`);
-  // R87: the owner sees which step a stopped task was on: the agent starts each progress note with the step number.
+  // The owner sees which step a stopped task was on: the agent starts each progress note with the step number.
   if (steps.length > 0) lines.push(`Start each progress note with "Step N:" for the step you are on (for example "Step 2: filling in the form"), N being the number in the list above.`);
   if (cleanupLast && all.length > 0) lines.push(`The last step ("${all[all.length - 1]}") is done for you when the steps above end: this machine closes the apps this mission opened. Do not close anything yourself, and do not skip or reorder the steps.`);
   else if (steps.length > 1) lines.push("Do the steps in this order, one after the other, in the same app pane.");
@@ -466,7 +466,7 @@ export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Ar
   return lines.join("\n");
 }
 
-/** R205-A: the fixed rules of a mission step, said once per run in the brief (before R205 they were repeated in every step prompt). */
+/** The fixed rules of a mission step, said once per run in the brief (they were once repeated in every step prompt). */
 function fixedRuleLines(): string[] {
   return [
     NO_RELOAD_RULE, LAYER_ON_RULE, SEARCH_BOX_RULE, // R168
@@ -477,13 +477,13 @@ function fixedRuleLines(): string[] {
   ];
 }
 
-/** R205-A: where the step's app is and which pane or window to use (in the brief, and in every later step prompt so compaction never loses it). */
+/** Where the step's app is and which pane or window to use (in the brief, and in every later step prompt so compaction never loses it). */
 function paneLine(run: Run): string {
   return `Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${whereOf(run)}, pane ${run.pane_id}. ${run.window_query ? "Use that window (desktop_snapshot, desktop_act)" : "Use that pane (pane_snapshot, pane_act)"}; never open the same app a second time.`;
 }
 
 /**
- * R205-A: the run's brief, sent once per run in the mission's session (it rides the run's first agent step turn): the mission and its
+ * The run's brief, sent once per run in the mission's session (it rides the run's first agent step turn): the mission and its
  * objective, the mode, the WHOLE step list with each done-when, the app and pane, and the fixed rules.
  */
 function missionBrief(run: Run, body: Body, specs: StepSpec[], mode: Mode | undefined, from = 1): string {
@@ -507,11 +507,11 @@ function missionBrief(run: Run, body: Body, specs: StepSpec[], mode: Mode | unde
   return lines.join("\n");
 }
 
-/** R205-A: the plan status lines' cap (header included). */
+/** The plan status lines' cap (header included). */
 export const PLAN_STATUS_MAX = 15;
 
 /**
- * R205-A: the plan status block re-sent with every step (so the plan survives compaction): one line per step, done / now / next /
+ * The plan status block re-sent with every step (so the plan survives compaction): one line per step, done / now / next /
  * skipped / changed by the owner, at most PLAN_STATUS_MAX lines (a long plan shows the steps around the current one and counts the rest).
  */
 export function planStatusLines(specs: StepSpec[], results: StepResult[], now: number, from = 1): string[] {
@@ -549,8 +549,8 @@ export function planStatusLines(specs: StepSpec[], results: StepResult[], now: n
 }
 
 /**
- * R112d: the turn text for ONE planned step: its goal and done-when (the agent works the page until the page shows it).
- * R205-A: "Now do step N of M" with the plan status block; `preface` (the run's brief when this is its first agent step turn, and the
+ * The turn text for ONE planned step: its goal and done-when (the agent works the page until the page shows it).
+ * "Now do step N of M" with the plan status block; `preface` (the run's brief when this is its first agent step turn, and the
  * runner notes since the last turn) comes first. The fixed rules are in the brief, not repeated here.
  */
 function stepTurnText(run: Run, body: Body, spec: StepSpec, again: string[] = [], skills: string[] = [], plan: { preface?: string[]; status?: string[] } = {}): string {
@@ -573,10 +573,10 @@ function stepTurnText(run: Run, body: Body, spec: StepSpec, again: string[] = []
   return lines.join("\n");
 }
 
-/** R197: a planned step the owner changed before it ran (Apprentice "Change"): its text as planned rides along. */
+/** A planned step the owner changed before it ran (Apprentice "Change"): its text as planned rides along. */
 type EditedSpec = StepSpec & { edited_from?: string };
 
-/** R197: what a step result and its journal entry record of the owner's change (nothing for an unchanged step). */
+/** What a step result and its journal entry record of the owner's change (nothing for an unchanged step). */
 function editOf(spec: StepSpec): { edited_by?: "owner"; edited_from?: string } {
   const from = (spec as EditedSpec).edited_from;
   return from !== undefined ? { edited_by: "owner", edited_from: from } : {};
@@ -591,44 +591,44 @@ export class MissionRunner {
   readonly #bySession = new Map<string, Run>();
   readonly #byTask = new Map<string, Run>();
   readonly #byPane = new Map<string, Run>();
-  /** R154: the mission+pane pairs whose page was already looked at for a dialog (once: a dialog a later step's or task's own work opens is never closed). */
+  /** The mission+pane pairs whose page was already looked at for a dialog (once: a dialog a later step's or task's own work opens is never closed). */
   readonly #uncovered = new Set<string>();
   /** Words for a task this machine has not received yet; given to its first turn. */
   readonly #notes = new Map<string, string[]>();
-  /** R205-B: the tasks that ended here (newest last): the owner can still talk to their mission's agent. */
+  /** The tasks that ended here (newest last): the owner can still talk to their mission's agent. */
   readonly #past = new Map<string, Run>();
-  /** R205-B: per mission, the task the owner last spoke to, and the one whose talk turn runs now. */
+  /** Per mission, the task the owner last spoke to, and the one whose talk turn runs now. */
   readonly #spokenTo = new Map<string, Run>();
   readonly #inTalk = new Map<string, Run>();
   #talks = 0;
   /**
-   * v1.0.12 review (R145/R146a): a task in the hook whose run is not registered yet (waiting for the run approval, opening its app).
+   * A task in the hook whose run is not registered yet (waiting for the run approval, opening its app).
    * The owner's bare Stop then marks it, and the hook blocks it owner_stopped instead of running every step (before, the Stop was kept
    * as a note and ignored).
    */
   readonly #opening = new Map<string, { stop: boolean; run: Run }>();
-  /** v1.0.12 review: the plain detail for a task stopped before its run began (no run holds it any more when task.blocked goes out). */
+  /** The plain detail for a task stopped before its run began (no run holds it any more when task.blocked goes out). */
   readonly #stoppedEarly = new Map<string, string>();
-  /** D39: the final answer text per task, kept from storeResult until task.result goes out (the blob stays on this machine). */
+  /** The final answer text per task, kept from storeResult until task.result goes out (the blob stays on this machine). */
   readonly #answers = new Map<string, string>();
-  /** R68: the agent turns (agent + session) each mission ran on this machine: the panes they opened are the mission's. */
+  /** The agent turns (agent + session) each mission ran on this machine: the panes they opened are the mission's. */
   readonly #sessions = new Map<string, Map<string, { agent: string; session_id: string }>>();
-  /** D48: the panes this runner opened per mission and app (web origin or desktop command): every step of the mission reuses them. */
+  /** The panes this runner opened per mission and app (web origin or desktop command): every step of the mission reuses them. */
   readonly #panes = new Map<string, Map<string, string>>();
-  /** R205-D: which mission each pane belongs to, and which holds each app that cannot be split. */
+  /** Which mission each pane belongs to, and which holds each app that cannot be split. */
   readonly claims = new PaneClaims();
-  /** R113l: what the host said about a pane (a desktop window, an attached tab), kept so a later step that reuses the pane (D48) is told the same. */
+  /** What the host said about a pane (a desktop window, an attached tab), kept so a later step that reuses the pane is told the same. */
   readonly #hints = new Map<string, { window_query?: { name: string; process?: string }; attached?: boolean }>();
-  /** R127: missions this machine was told ended (endMission): a run of theirs left behind (a turn that never came back) no longer scopes tabs. */
+  /** Missions this machine was told ended (endMission): a run of theirs left behind (a turn that never came back) no longer scopes tabs. */
   readonly #ended = new Set<string>();
-  /** R180 review (3): missions the owner stopped here (a step halted: Stop, task.cancel): their tabs are free until a task of theirs runs again. */
+  /** Missions the owner stopped here (a step halted: Stop, task.cancel): their tabs are free until a task of theirs runs again. */
   readonly #stopped = new Set<string>();
   #onError: (err: unknown) => void;
   /** The inner agents port's turn.steer (agents()): a steer reaches the running turn at once, not after the batch. */
   #steerTurn?: (agent: string, session_id: string, text: string, by: string) => Promise<void>;
-  /** R112e review: the inner agents port's cancelTurn (agents()): owner Stop cancels a running watch check's agent turn at once. */
+  /** The inner agents port's cancelTurn (agents()): owner Stop cancels a running watch check's agent turn at once. */
   #cancelTurn?: (agent: string, session_id: string) => Promise<void>;
-  /** R205-A: ONE session per mission on this machine (mission:<mission_id>): one turn at a time, the brief and runner notes ride its next turn. */
+  /** ONE session per mission on this machine (mission:<mission_id>): one turn at a time, the brief and runner notes ride its next turn. */
   readonly #missions: MissionSessions;
 
   constructor(opts: MissionRunnerOptions) {
@@ -646,7 +646,7 @@ export class MissionRunner {
     });
   }
 
-  /** R205-A: the mission's one session on this machine (mission:<mission_id>). */
+  /** The mission's one session on this machine (mission:<mission_id>). */
   missionSession(mission_id: string): MissionSession {
     return this.#missions.of(mission_id);
   }
@@ -660,9 +660,9 @@ export class MissionRunner {
   readonly hook: minion.TaskHook = async (task, ctx) => {
     const mission_id = str(task.mission_id);
     if (!mission_id) return undefined;
-    // R205-B: what the owner's words reach while the task still waits for its run approval or opens its app, and after, if it gets no run
+    // What the owner's words reach while the task still waits for its run approval or opens its app, and after, if it gets no run
     const waiting: Run = { task, mission_id, app: NO_APP, pane_id: "", running: false, steps: 0, steers: [], agent: ctx.agent, session_id: ctx.session_id };
-    // v1.0.12 review: a bare Stop the owner sent before this task reached the machine (kept as a note) stops it here
+    // A bare Stop the owner sent before this task reached the machine (kept as a note) stops it here
     if ((this.#notes.get(task.task_id) ?? []).some((n) => BARE_STOP_RE.test(n))) {
       this.#notes.delete(task.task_id);
       this.#remember(waiting);
@@ -679,7 +679,7 @@ export class MissionRunner {
     }
   };
 
-  /** v1.0.12 review: the owner stopped the task before its run began: it ends blocked owner_stopped, no step runs. */
+  /** The owner stopped the task before its run began: it ends blocked owner_stopped, no step runs. */
   #stopBeforeRun(task: TaskAssign): minion.TaskHookResult {
     this.#stoppedEarly.set(task.task_id, "Stopped by the owner before step 1 started.");
     return { block: BLOCK_OWNER_STOPPED };
@@ -695,7 +695,7 @@ export class MissionRunner {
     const chatWork = body["chat_work"] === true; // R50: work taken from Agent Chat has no planned app; the agent opens what it needs
     const cleanup = body["cleanup"] === true; // R68: a clean-up step opens no app
     const app = cleanup ? NO_APP : (appOf(task, body) ?? (chatWork ? NO_APP : undefined));
-    // R197: the start gate, per RUN (never cached per mission). Operator: ONE ask here before the run (not for an owner's clean-up
+    // The start gate, per RUN (never cached per mission). Operator: ONE ask here before the run (not for an owner's clean-up
     // task, which only closes what the mission opened). Apprentice: the planned steps each ask before they run (#runSteps); a task with
     // no planned steps (one agent turn) asks once here. Supervisor: never. A plan approved on the overlord, or work taken from Agent
     // Chat, does not skip it.
@@ -714,7 +714,7 @@ export class MissionRunner {
       url = webOrigin(app.origin);
       if (!url || !this.#o.allowOrigin(url)) return { block: BLOCK_ORIGIN_NOT_ALLOWED };
     }
-    // R205-D: a desktop app another mission uses: wait for it (a web app never waits: the host gives this mission its own tab, R180)
+    // A desktop app another mission uses: wait for it (a web app never waits: the host gives this mission its own tab)
     const owner: ClaimOwner = { mission_id, name: str(body["mission_name"]) ?? mission_id };
     if (app.source === "desktop") {
       const ended = await this.#waitForApp(task, body, owner, app, opening, ctx.signal);
@@ -723,9 +723,9 @@ export class MissionRunner {
     let pane_id = "";
     try {
       if (app !== NO_APP) {
-        // D48: ONE pane per app per machine per mission: a later step of the mission reuses the pane an earlier one opened.
-        // R180 (3): the pane is chosen once, when the mission first opens the app here (host.open: a free attached tab, else a new one),
-        // and kept for the whole mission: no switch to a tab attached later (R127's switch left the steps on two panes). It is given up
+        // ONE pane per app per machine per mission: a later step of the mission reuses the pane an earlier one opened.
+        // the pane is chosen once, when the mission first opens the app here (host.open: a free attached tab, else a new one),
+        // and kept for the whole mission: no switch to a tab attached later (switch left the steps on two panes). It is given up
         // only when it closed or another live session holds it now (host.hold false: its hold went stale and another session took it).
         const key = appKeyOf(app);
         const known = this.#panes.get(mission_id)?.get(key);
@@ -756,7 +756,7 @@ export class MissionRunner {
       return { block: BLOCK_APP_CRASH };
     }
     if (opening.stop) {
-      // R180: the owner stopped it: the pane it just took is free again (no step of this task will use it)
+      // The owner stopped it: the pane it just took is free again (no step of this task will use it)
       if (pane_id) this.#stopHolds(mission_id);
       return this.#stopBeforeRun(task);
     }
@@ -769,7 +769,7 @@ export class MissionRunner {
     this.#sessions.set(mission_id, mine);
     this.#bySession.set(ctx.session_id, run);
     this.#byTask.set(task.task_id, run);
-    // R127: a task.cancel (the mission was stopped or archived) ends the run whatever it waits on, so the machine's task really ends
+    // A task.cancel (the mission was stopped or archived) ends the run whatever it waits on, so the machine's task really ends
     ctx.signal?.addEventListener("abort", () => {
       const reason = typeof ctx.signal?.reason === "string" && ctx.signal.reason.trim() ? ctx.signal.reason.trim() : undefined;
       this.#halt(run, reason);
@@ -777,7 +777,7 @@ export class MissionRunner {
     if (pane_id) this.#byPane.set(pane_id, run);
     const notes = this.#notes.get(task.task_id) ?? [];
     this.#notes.delete(task.task_id);
-    // R205-B (R204): planned steps do not use turnTextFor's text, so words that came before the task ride the first step turn
+    // Planned steps do not use turnTextFor's text, so words that came before the task ride the first step turn
     if (stepped) for (const n of notes) this.#missions.of(mission_id).note(ownerWords(n, "owner"));
     let openPanes: Array<{ pane_id: string; app: string }> = [];
     try {
@@ -793,7 +793,7 @@ export class MissionRunner {
     return o !== undefined && o.mission_id !== mission_id;
   }
 
-  /** R205-D: the other mission using this app now; a claim whose pane has closed is dropped. */
+  /** The other mission using this app now; a claim whose pane has closed is dropped. */
   #appHolder(key: string, mission_id: string): ClaimOwner | undefined {
     const o = this.claims.appOwner(key);
     if (!o || o.mission_id === mission_id) return undefined;
@@ -805,7 +805,7 @@ export class MissionRunner {
   }
 
   /**
-   * R205-D (design 2.3): waits until no other mission uses the app, then claims it in the same tick, so two waiting missions never both
+   * Waits until no other mission uses the app, then claims it in the same tick, so two waiting missions never both
    * get it. One chat line, a look every appRecheckMs; after appAskAfterMs Supervisor stops with a report line, otherwise the owner is
    * asked (Approve = wait as long again, Deny = stop) while the looking goes on. Returns the block when the task ends here.
    */
@@ -868,7 +868,7 @@ export class MissionRunner {
   }
 
   /**
-   * R197: the mission's mode on this machine NOW: the newest this node learnt (a mission.mode push via wire_trust_minion, or an earlier
+   * The mission's mode on this machine NOW: the newest this node learnt (a mission.mode push via wire_trust_minion, or an earlier
    * task body) wins; the mode stamped on the task at fan-out (plan/fanout.ts, plan/work.ts) is the fallback. Read again before every
    * step, so a mode change applies from the next step.
    */
@@ -878,20 +878,20 @@ export class MissionRunner {
   }
 
   /**
-   * D48 kept for its callers (aux-node missions.ts onMissionMode): R197 caches no approval, and the runner reads the mode before every
+   * Kept for its callers (aux-node missions.ts onMissionMode): no approval is cached, and the runner reads the mode before every
    * step (#modeOf), so a mode change needs nothing here.
    */
   modeChanged(_mission_id: string, _mode: string): void {}
 
   /**
-   * D48: the mission ended (done, failed or archived): close the apps it opened on this machine (the panes its tasks opened and the
+   * The mission ended (done, failed or archived): close the apps it opened on this machine (the panes its tasks opened and the
    * ones its agents opened in its turns) and forget its approval. Owner-opened apps and attached tabs are never in the list.
    * Returns the closed pane ids.
    */
   async endMission(mission_id: string): Promise<string[]> {
     this.#ended.add(mission_id);
     for (const k of [...this.#uncovered]) if (k.startsWith(`${mission_id}:`)) this.#uncovered.delete(k);
-    // R127: a step of the ended mission still running here stops (a turn that never came back held the machine's next tasks)
+    // A step of the ended mission still running here stops (a turn that never came back held the machine's next tasks)
     for (const run of this.#byTask.values()) if (run.mission_id === mission_id) this.#halt(run);
     this.#cutTalk(mission_id); // R205-B: also a talk turn about a task that had already ended
     this.#spokenTo.delete(mission_id);
@@ -908,11 +908,11 @@ export class MissionRunner {
     }
   }
 
-  /** R127: stop a task of this runner now (its mission was stopped or archived): returns false when it is not running here. */
+  /** Stop a task of this runner now (its mission was stopped or archived): returns false when it is not running here. */
   stopTask(task_id: string, reason?: string): boolean {
     const run = this.#byTask.get(task_id);
     if (!run) {
-      // v1.0.12 review: a task still waiting for its run approval or opening its app stops there (no step runs)
+      // A task still waiting for its run approval or opening its app stops there (no step runs)
       const opening = this.#opening.get(task_id);
       if (!opening) return false;
       opening.stop = true;
@@ -923,7 +923,7 @@ export class MissionRunner {
     return true;
   }
 
-  /** R127: ends a run whatever it waits on: the owner's answer to a paused step, a timed watch, the agent's turn; no later step runs. */
+  /** Ends a run whatever it waits on: the owner's answer to a paused step, a timed watch, the agent's turn; no later step runs. */
   #halt(run: Run, reason?: string): void {
     if (run.stopAsked) return;
     run.stopAsked = true;
@@ -939,7 +939,7 @@ export class MissionRunner {
     } catch (err) {
       this.#onError(err);
     }
-    // v1.0.12 review: a skill replay or direct way in flight ends now too; no agent turn runs then, so no cancelTurn is sent for one
+    // A skill replay or direct way in flight ends now too; no agent turn runs then, so no cancelTurn is sent for one
     const replaying = run.cutWay;
     try {
       replaying?.();
@@ -950,7 +950,7 @@ export class MissionRunner {
   }
 
   /**
-   * R73 / R197: the start ask. The task waits here for the owner; the mission's chat is told (task.progress, this mission only: R194)
+   * The start ask. The task waits here for the owner; the mission's chat is told (task.progress, this mission only)
    * and says where to approve. Operator: once per run; Apprentice: a task with no planned steps.
    */
   async #askOwner(task: TaskAssign, mission_id: string, body: Body, mode: Mode): Promise<RunDecision> {
@@ -977,7 +977,7 @@ export class MissionRunner {
   }
 
   /**
-   * R197 Apprentice: the ask before ONE planned step, on this machine: Approve / Change / Skip / Stop. The line in the mission's chat
+   * Apprentice: the ask before ONE planned step, on this machine: Approve / Change / Skip / Stop. The line in the mission's chat
    * starts "Waiting for the owner's approval" (aux-node missions.ts approvalOf reads it). Answers the decision and, for Change, the text.
    */
   async #askStep(run: Run, spec: StepSpec, total: number): Promise<{ decision: RunDecision; text?: string }> {
@@ -1019,7 +1019,7 @@ export class MissionRunner {
       send: async (kind, payload) => {
         const task_id = payload["task_id"];
         const run = typeof task_id === "string" ? this.#byTask.get(task_id) : undefined;
-        // D39: the result blob lives only in THIS machine's core (the overlord's core cannot read it), so the full answer
+        // The result blob lives only in THIS machine's core (the overlord's core cannot read it), so the full answer
         // text rides in the task.result payload itself; the overlord chat shows it from there.
         const answer = typeof task_id === "string" ? this.#answers.get(task_id) : undefined;
         if (typeof task_id === "string" && (kind === "task.result" || kind === "task.blocked")) this.#answers.delete(task_id);
@@ -1030,7 +1030,7 @@ export class MissionRunner {
         const p: Record<string, unknown> = { ...payload, mission_id: run.mission_id };
         // A mission task's result is judged with the mission (goal judgement + owner confirm, scenario 7), not
         // reviewed one by one: it ends done (Done column) unless the turn named another outcome.
-        // R50: a watch job's first look is only progress; the mission stays running until the watch ends (missions.ts endWatchTask).
+        // a watch job's first look is only progress; the mission stays running until the watch ends (missions.ts endWatchTask).
         if (kind === "task.result" && run.watch) {
           const text = typeof p["text"] === "string" ? p["text"] : "First look done; watching.";
           this.#forget(run);
@@ -1041,8 +1041,8 @@ export class MissionRunner {
         if (kind === "task.blocked" && run.detail) p["detail"] = run.detail;
         if (kind === "task.blocked" && run.capStep) Object.assign(p, run.capStep); // R87: step and steps as numbers beside the plain line
         if ((kind === "task.result" || kind === "task.blocked") && run.stepResults && run.stepResults.length > 0) p["step_results"] = run.stepResults;
-        // R68: a task's end closes nothing: the apps stay open until the owner's clean-up step (or the owner) closes them.
-        // R180 review (3): a task's end does not free the mission's tabs: the mission holds its pane until it ends or is stopped (its next task works there)
+        // A task's end closes nothing: the apps stay open until the owner's clean-up step (or the owner) closes them.
+        // a task's end does not free the mission's tabs: the mission holds its pane until it ends or is stopped (its next task works there)
         if (kind === "task.blocked" || kind === "task.result") this.#forget(run);
         const sent = await inner.send(kind, p);
         // After the send: the needs_change block must land after the minion's own capability_gap block.
@@ -1060,23 +1060,23 @@ export class MissionRunner {
   }
 
   /**
-   * R205-B: the owner's words for a task. Coded answers first (no agent); else into the mission session's running turn; else a talk turn
+   * The owner's words for a task. Coded answers first (no agent); else into the mission session's running turn; else a talk turn
    * of the mission's session, answered in the mission's chat. "kept": this machine has not received that task yet.
    */
   async steer(payload: TaskSteer): Promise<"steered" | "kept"> {
     const run = this.#byTask.get(payload.task_id);
-    // D109b: words posted to the task are advice for a stuck step's next try (a bare Retry / Skip / Stop says nothing)
+    // Words posted to the task are advice for a stuck step's next try (a bare Retry / Skip / Stop says nothing)
     if (run && (!replyOf(payload.text) || payload.text.trim().split(/\s+/).length > 3)) (run.heard ??= []).push({ at: Date.now(), text: payload.text });
     const opening = run ? undefined : this.#opening.get(payload.task_id);
     const bareStop = BARE_STOP_RE.test(payload.text);
     if (opening && bareStop) {
-      // v1.0.12 review: the task is still waiting for its run approval or opening its app: it stops there, no step runs
+      // The task is still waiting for its run approval or opening its app: it stops there, no step runs
       opening.stop = true;
       runApprovals.cancelTask(payload.task_id, "stopped by owner");
       return "steered";
     }
     if (run && bareStop) {
-      // R146: the owner's bare Stop ends the run at ANY step, as archive does (stopTask): the question it waits on, its watch or the
+      // The owner's bare Stop ends the run at ANY step, as archive does (stopTask): the question it waits on, its watch or the
       // agent's turn ends and no later step runs. Before, only a doubted step, a watch or a paused question heard it; mid-step it went
       // to the agent as a note (effibit01 Changi run: Stop during step 3's extra try, then steps 4, 5 and 6 still ran).
       this.#halt(run, "stopped by owner");
@@ -1092,11 +1092,11 @@ export class MissionRunner {
     const by = payload.by || "owner";
     if (await this.#answerCard(target, payload.text, by)) return "steered";
     if (run?.asking) {
-      // R112d: the task is paused on an unconfirmed step: the owner's reply is the answer (Retry / Skip / Stop), not words for an agent
+      // The task is paused on an unconfirmed step: the owner's reply is the answer (Retry / Skip / Stop), not words for an agent
       const reply = replyOf(payload.text);
       const named = stepNamedIn(payload.text);
       if (reply === "worked" && named !== undefined && named !== run.asking.step) {
-        // R195: "step 3 worked" while step 4 waits: only the waiting step can be confirmed; one the owner skipped stays not done
+        // "step 3 worked" while step 4 waits: only the waiting step can be confirmed; one the owner skipped stays not done
         const skipped = (run.stepResults ?? []).some((r) => r.step === named && r.skipped);
         await this.#reporter(run)(workedNotWaitingLine({ named, waiting: run.asking.step, ...(run.stepTotal ? { steps: run.stepTotal } : {}), skipped }));
         return "steered";
@@ -1112,7 +1112,7 @@ export class MissionRunner {
       // any other words go to the agent below; the step stays paused
     }
     if (run?.watching && replyOf(payload.text) === "stop") {
-      // R112e: the owner's Stop ends the watch; other words go to the agent below and the watch goes on
+      // The owner's Stop ends the watch; other words go to the agent below and the watch goes on
       run.watching.stop();
       return "steered";
     }
@@ -1159,8 +1159,8 @@ export class MissionRunner {
   }
 
   /**
-   * R205-B: words that answer the approval card this task waits on (only its own: R194), in code. Approve / deny words are R202's, as
-   * on the buttons; a step ask also takes Skip, "change to <new step>" and Stop (R197). False: the words are no answer to a card.
+   * Words that answer the approval card this task waits on (only its own), in code. Approve / deny words are the shared approval words, as
+   * on the buttons; a step ask also takes Skip, "change to <new step>" and Stop. False: the words are no answer to a card.
    */
   async #answerCard(run: Run, text: string, by: string): Promise<boolean> {
     const waiting = runApprovals.pending(run.mission_id).filter((a) => a.task_id === run.task.task_id);
@@ -1196,7 +1196,7 @@ export class MissionRunner {
     return skip ? runApprovals.decide(ask.id, "skip", by) : runApprovals.decide(ask.id, "edit", by, change![2]);
   }
 
-  /** R205-B: a talk turn in the mission's session, after the turn that runs now. Not awaited: the answer comes as a line in the mission's chat. */
+  /** A talk turn in the mission's session, after the turn that runs now. Not awaited: the answer comes as a line in the mission's chat. */
   #talk(run: Run, text: string, by: string): void {
     const session = this.#missions.of(run.mission_id);
     session.agent ??= run.agent;
@@ -1209,7 +1209,7 @@ export class MissionRunner {
   }
 
   /**
-   * R205-B: the owner's turn itself (MissionSession.talk): the mission's pane and tools, the plan as it stands, the owner's words. The
+   * The owner's turn itself (MissionSession.talk): the mission's pane and tools, the plan as it stands, the owner's words. The
    * answer is said in the mission's chat before the session is free again, so it comes before the next step's lines.
    */
   async #talkTurn(session: MissionSession, said: string): Promise<MissionTurnOutcome> {
@@ -1259,7 +1259,7 @@ export class MissionRunner {
     return { stop_reason: out.stop_reason, text: answer };
   }
 
-  /** R205-B: what the talk turn is told: how to answer, the pane, the plan with the steps still to do, what waits, then the owner's words. */
+  /** What the talk turn is told: how to answer, the pane, the plan with the steps still to do, what waits, then the owner's words. */
   #talkText(run: Run, said: string): string {
     const body = chatBodyOf(run.task);
     const lines = [
@@ -1286,7 +1286,7 @@ export class MissionRunner {
     return lines.join("\n");
   }
 
-  /** R205-B: the agent's answer as the mission chat's line, with what still waits for the owner. */
+  /** The agent's answer as the mission chat's line, with what still waits for the owner. */
   #talkReply(run: Run, answer: string): string {
     let say = answer.replace(/```[a-z]*\n?/gi, "").trim() || "I have nothing to add.";
     if (/^step\b/i.test(say)) say = `Answer: ${say}`; // a line that starts "Step N" is read as the runner's own step line
@@ -1302,7 +1302,7 @@ export class MissionRunner {
     return `${clip(say, TALK_LINE_MAX - tail.length)}${tail}`;
   }
 
-  /** R205-B: the owner's Stop (or the mission's end): the running talk turn is cancelled and those waiting are dropped. True if one ran. */
+  /** The owner's Stop (or the mission's end): the running talk turn is cancelled and those waiting are dropped. True if one ran. */
   #cutTalk(mission_id: string): boolean {
     const session = this.#missions.of(mission_id);
     session.dropTalks();
@@ -1319,7 +1319,7 @@ export class MissionRunner {
   }
 
   /**
-   * R205-B: before a step starts: the owner's talk turns end first; after one (or when `pause`, between two steps) the R183 pause.
+   * Before a step starts: the owner's talk turns end first; after one (or when `pause`, between two steps) the pause.
    * False when the owner stopped the run meanwhile.
    */
   async #beforeStep(run: Run, pause: boolean): Promise<boolean> {
@@ -1343,7 +1343,7 @@ export class MissionRunner {
   }
 
   /**
-   * R180: the node saw `agent` act on `pane_id` (pane_act / pane_snapshot / pane_open, whoever opened the pane). The agent's running run
+   * The node saw `agent` act on `pane_id` (pane_act / pane_snapshot / pane_open, whoever opened the pane). The agent's running run
    * remembers it (its next chat lines name it as acting_pane); answers that run's mission, or undefined when the agent runs for none.
    */
   notePaneUse(agent: string, pane_id: string): string | undefined {
@@ -1359,7 +1359,7 @@ export class MissionRunner {
 
   /** The mission a running task of this agent belongs to (undefined when the agent runs for none): scopes attached browser tabs. */
   missionOfAgent(agent: string): string | undefined {
-    // R127: the agent's latest RUNNING run (else its latest run), never the first one kept: an older mission's run that never ended
+    // The agent's latest RUNNING run (else its latest run), never the first one kept: an older mission's run that never ended
     // (its turn did not come back) scoped the agent to that mission, so the owner's attached tab of the new mission was hidden from it
     // and the agent worked in its own hidden pane instead.
     let found: Run | undefined;
@@ -1371,7 +1371,7 @@ export class MissionRunner {
   }
 
   /**
-   * R180 review (3): whether the mission's session is live here. It is the mission, not a turn: true from its first task here until it
+   * Whether the mission's session is live here. It is the mission, not a turn: true from its first task here until it
    * ends (endMission: done, failed, stopped, archived) or the owner stops it here, also between two of its tasks, so the 10-minute stale
    * time never frees a live mission's tab. False once ended or stopped; undefined for a mission this machine does not know.
    */
@@ -1383,19 +1383,19 @@ export class MissionRunner {
     return this.#sessions.has(mission_id) || this.#panes.has(mission_id) ? true : undefined;
   }
 
-  /** A run's turn came back. R180 review (3): the mission keeps its tabs (its next task works in the same pane); only its end or a stop frees them. */
+  /** A run's turn came back: the mission keeps its tabs (its next task works in the same pane); only its end or a stop frees them. */
   #turnEnded(run: Run): void {
     run.turnDone = true;
   }
 
-  /** R180 review (3): the owner stopped the mission's work here: its tabs are free (unless another task of it still works here). */
+  /** The owner stopped the mission's work here: its tabs are free (unless another task of it still works here). */
   #stopHolds(mission_id: string): void {
     if ([...this.#byTask.values()].some((r) => r.mission_id === mission_id && !r.stopAsked && !r.turnDone)) return;
     this.#stopped.add(mission_id);
     this.#release(mission_id);
   }
 
-  /** R180: frees the panes the mission held on this machine (host.release); never throws. */
+  /** Frees the panes the mission held on this machine (host.release); never throws. */
   #release(mission_id: string): void {
     this.claims.releaseMission(mission_id); // R205-D: a mission waiting for one of its apps can have it
     try {
@@ -1439,7 +1439,7 @@ export class MissionRunner {
         this.#onError(err);
       }
     }
-    // R180: the step starts on its pane: the mission's canvas shows it (the owner may pick another until the agent moves to a different pane)
+    // The step starts on its pane: the mission's canvas shows it (the owner may pick another until the agent moves to a different pane)
     if (!run.cleanup && run.pane_id) {
       run.acting = run.pane_id;
       try {
@@ -1460,9 +1460,9 @@ export class MissionRunner {
       step: async (s: AgentStep): Promise<Steer[]> => {
         run.steps++;
         const said = stepFromSummary(s.summary);
-        // R87: highest N seen (an old plan's turn numbers its own steps; a planned run's step is the runner's own: R148)
+        // Highest N seen (an old plan's turn numbers its own steps; a planned run's step is the runner's own)
         if (run.stepTotal === undefined && said !== undefined && said > (run.stepNow ?? 0)) run.stepNow = said;
-        // R148: in a planned step each action the agent takes and its outcome is a chat line ("Step 3 of 7 · clicked ... -> ok: ...");
+        // In a planned step each action the agent takes and its outcome is a chat line ("Step 3 of 7 · clicked ... -> ok: ...");
         // a turn of an old plan (no planned steps) says them as "Action n" when its agent port names the action, else the trace as before
         const planned = run.stepTotal !== undefined && run.stepNow !== undefined && !run.watching;
         await report(planned ? actionLine(`Step ${run.stepNow} of ${run.stepTotal}`, s) : s.action ? actionLine(`Action ${run.steps}`, s) : progressLine(s, run.steps));
@@ -1471,9 +1471,9 @@ export class MissionRunner {
     };
     let out;
     const startedAt = Date.now();
-    // R87: the turn's time limit grows with the owner's step count (a flat 10 minutes stopped a 5-step task on step 2).
+    // The turn's time limit grows with the owner's step count (a flat 10 minutes stopped a 5-step task on step 2).
     const wall_s = missionWallSeconds(missionStepCount(chatBodyOf(run.task)), this.#o.agentWallS);
-    // R112d: a plan's once steps run one by one (skill, direct way, agent on the page), each confirmed against its done-when
+    // A plan's once steps run one by one (skill, direct way, agent on the page), each confirmed against its done-when
     const specs = this.#o.steps && run.pane_id && !run.watch ? specsOf(chatBodyOf(run.task)) : [];
     try {
       out =
@@ -1506,7 +1506,7 @@ export class MissionRunner {
     if (out.stop_reason === "end") {
       let said = out.text ?? "";
       if (run.cleanupLast) {
-        // D48: the owner's clean-up was the last step of this task: it runs now, after the work above ended well.
+        // The owner's clean-up was the last step of this task: it runs now, after the work above ended well.
         let note: string;
         try {
           const closed = await this.#closeApps(run);
@@ -1529,8 +1529,8 @@ export class MissionRunner {
       return { stop_reason: "end", text: summary };
     }
     const reason = out.stop_reason === "error" ? BLOCK_AGENT_CRASH : out.stop_reason;
-    // R87: a cap or an error ends with one plain line (which step, why) instead of just the reason word.
-    // v1.0.11: a planned step's cap says how long THAT step ran (the v1.0.10 run said "after 50 minutes", the whole task's limit, 10 minutes in)
+    // A cap or an error ends with one plain line (which step, why) instead of just the reason word.
+    // a planned step's cap says how long THAT step ran (the run said "after 50 minutes", the whole task's limit, 10 minutes)
     const minutes = specs.length > 0 && run.stepSince !== undefined ? (this.#now() - run.stepSince) / 60_000 : wall_s !== undefined ? wall_s / 60 : (Date.now() - startedAt) / 60_000;
     const line = this.#capLine(run, reason, out.detail, minutes);
     if (line) run.detail = line;
@@ -1555,11 +1555,11 @@ export class MissionRunner {
   }
 
   /**
-   * R112d: runs the task's planned once steps in order. Each step is tried the best way, in this order: the way_hint skill with its
+   * Runs the task's planned once steps in order. Each step is tried the best way, in this order: the way_hint skill with its
    * inputs (replay with its own goal check), the app's direct way (hint "direct"), then the machine's agent on the page with the
    * step's goal and done-when. After each try the done-when is checked from page structure. Confirmed: next step. Not confirmed
    * after the agent's try: the task pauses and the owner gets ONE plain question (Retry / Skip / Stop); nothing else runs meanwhile.
-   * A watch step (R112e) and the steps after it go to the agent as one turn, as before.
+   * A watch step and the steps after it go to the agent as one turn, as before.
    */
   async #runSteps(run: Run, req: minion.TurnRequest, io: TurnIO, specs: StepSpec[]): Promise<MissionTurnOutcome> {
     const port = this.#o.steps!;
@@ -1571,7 +1571,7 @@ export class MissionRunner {
     run.places = placesOf(specs);
     const wall_s = missionWallSeconds(1, this.#o.agentWallS);
     let i = missionResumeStep(body) - 1;
-    // R205-A: the brief (the WHOLE step list) once per run in the mission's session: it rides the run's first agent step turn
+    // The brief (the WHOLE step list) once per run in the mission's session: it rides the run's first agent step turn
     run.specs = specs;
     run.resumeFrom = i + 1;
     const session = this.#missions.of(run.mission_id);
@@ -1580,16 +1580,16 @@ export class MissionRunner {
     run.session_id = session.id;
     const mine = this.#sessions.get(run.mission_id);
     if (mine) mine.set(`${req.agent}\0${session.id}`, { agent: req.agent, session_id: session.id });
-    /** R205-A/R205-E: a runner note (a step's check, the owner's decision) for the session's next turn and rollover digest. */
+    /** A runner note (a step's check, the owner's decision) for the session's next turn and rollover digest. */
     const note = (text: string): void => {
       const clipped = clip(text, 240);
       session.note(clipped);
       session.recordResult(clipped);
     };
-    // D109b: the stuck state of the step being worked: when it began, whether its one extra try is spent, what the last try ended with
+    // The stuck state of the step being worked: when it began, whether its one extra try is spent, what the last try ended with
     let stuck: { step: number; since: number; extraUsed: boolean; last?: LastTry } | undefined;
     const stoppedAt = (spec: StepSpec): MissionTurnOutcome => ({ stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner at step ${spec.n} of ${total}: ${spec.instruction}`, 500) });
-    // R158: each end of a once step (confirmed, with doubt, refused and paused, skipped, stopped, blocked) goes to the overlord's planner journal on its chat line
+    // Each end of a once step (confirmed, with doubt, refused and paused, skipped, stopped, blocked) goes to the overlord's planner journal on its chat line
     const ends = new Map<number, number>();
     const stepTry = (spec: StepSpec, t: Tried, r: StepResult, outcome: "confirmed" | "doubt" | "refused" | "skipped" | "stopped" | "blocked"): Record<string, unknown> => {
       const seq = (ends.get(spec.n) ?? 0) + 1;
@@ -1615,7 +1615,7 @@ export class MissionRunner {
         },
       };
     };
-    // R158b: a step the owner stops ends with a stopped try (neither worked nor failed: what the page showed, for the journal's entry); a step
+    // A step the owner stops ends with a stopped try (neither worked nor failed: what the page showed, for the journal's entry); a step
     // that was not tried yet in this pass (the Stop came before it began) has nothing to tell. A try the Stop cut short has no page of its own.
     const stopped = async (spec: StepSpec, tried?: Tried | { out: MissionTurnOutcome }): Promise<MissionTurnOutcome> => {
       await this.#endHeld(run, port, spec, tried, false);
@@ -1623,12 +1623,12 @@ export class MissionRunner {
       if (tried) await report(clip(`Step ${spec.n} of ${total} stopped by you.`), stepTry(spec, t, t.result, "stopped"));
       return stoppedAt(spec);
     };
-    // R183: set where a step ends and the loop moves on to the next one: the next step starts after the pause
+    // Set where a step ends and the loop moves on to the next one: the next step starts after the pause
     let pauseNext = false;
-    // R197: the steps the owner already answered in this run (a Retry of the same step, or a watch sent back to it, asks no second time)
+    // The steps the owner already answered in this run (a Retry of the same step, or a watch sent back to it, asks no second time)
     const answered = new Set<number>();
     /**
-     * v1.1.1 D19 (R195): "go to step N" while a step waits. Forward: the waiting step (and any between) is left as skipped by the owner; back:
+     * "go to step N" while a step waits. Forward: the waiting step (and any between) is left as skipped by the owner; back:
      * the named step and those after it run again (their old results leave the list). False when the run has no such step.
      */
     const goTo = async (spec: StepSpec, n: number | undefined, tried?: Tried, r?: StepResult): Promise<boolean> => {
@@ -1658,7 +1658,7 @@ export class MissionRunner {
         pauseNext = false;
         if (!(await this.#beforeStep(run, true))) return stopped(spec);
       }
-      // R197 Apprentice: the owner approves EVERY step on this machine before it runs (the mode read now: a change applies from here)
+      // Apprentice: the owner approves EVERY step on this machine before it runs (the mode read now: a change applies from here)
       if (!answered.has(spec.n) && this.#modeOf(run.mission_id, body) === "advisor") {
         run.stepNow = spec.n;
         const a = await this.#askStep(run, spec, total);
@@ -1698,7 +1698,7 @@ export class MissionRunner {
       run.stepSince = this.#now();
       await report(clip(`Step ${spec.n} of ${total}: ${spec.instruction}`));
       if (spec.kind === "watch") {
-        // R175: a watch of "that same X" when nothing was chosen (the step that was to choose it was skipped or not done) does not start:
+        // A watch of "that same X" when nothing was chosen (the step that was to choose it was skipped or not done) does not start:
         // it says so plainly and asks the owner (Retry that earlier step / Skip the watch / Stop)
         const none = nothingChosen(spec, specs.slice(0, i), results);
         if (none) {
@@ -1715,7 +1715,7 @@ export class MissionRunner {
             i = back;
             continue;
           }
-          // R195: "it worked" cannot confirm a watch that never started (nothing was chosen to follow): it goes on as a Skip
+          // "it worked" cannot confirm a watch that never started (nothing was chosen to follow): it goes on as a Skip
           if (answer === "skip" || answer === "retry" || answer === "worked" || answer === "goto") {
             results.push({ step: spec.n, instruction: spec.instruction, way: "none", tried: [], confirmed: false, skipped: true, evidence: clip(`not started: ${none.why}`, 160) });
             await report(clip(`Skipping step ${spec.n} of ${total}: nothing was chosen to follow.`));
@@ -1728,7 +1728,7 @@ export class MissionRunner {
           if (this.#modeOf(run.mission_id, body) !== "supervisor") await report(clip(`Step ${spec.n} of ${total}: no answer, so this task ends here, blocked on this step.`));
           return { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) };
         }
-        // R112e: a timed watch: the runner checks the page every every_s seconds for for_min minutes, one chat line per check
+        // A timed watch: the runner checks the page every every_s seconds for for_min minutes, one chat line per check
         const w = await this.#runWatch(run, req, port, spec, total);
         if ("out" in w) return w.out;
         results.push(w.result);
@@ -1754,7 +1754,7 @@ export class MissionRunner {
         stuck.extraUsed = true;
         stuck.last = lastTryOf(tried);
         await report(clip(`Step ${spec.n} of ${total} is not confirmed yet: trying a different way once.`));
-        // R195: the extra try records nothing of its own (agentOnly): the first try's held recording goes on through it and waits for the
+        // The extra try records nothing of its own (agentOnly): the first try's held recording goes on through it and waits for the
         // owner's word with the question (it then holds what both tries did on the page)
         const extra = await this.#tryStep(run, req, io, port, spec, wall_s, await again(stuck.last), true);
         if (run.stopAsked) {
@@ -1774,7 +1774,7 @@ export class MissionRunner {
         }
       }
       let r = tried.result;
-      // R175: never "with doubt" when the agent's own answer says it could not do it; unrelated buttons are no evidence for it either
+      // Never "with doubt" when the agent's own answer says it could not do it; unrelated buttons are no evidence for it either
       if (!r.confirmed && !careful && stuck.last && saidDone(tried.said) && !saidNotDone(tried.said) && placeShown(spec.done_when, evidencePage(spec.done_when, tried.page, run.typedNow ?? []))) {
         run.doubted = true;
         await this.#endHeld(run, port, spec, tried, false);
@@ -1787,11 +1787,11 @@ export class MissionRunner {
         continue;
       }
       if (r.confirmed) {
-        // R195: confirmed by the extra try: the first try's held recording is not kept (as before: only a try confirmed on its own is learned)
+        // Confirmed by the extra try: the first try's held recording is not kept (as before: only a try confirmed on its own is learned)
         await this.#endHeld(run, port, spec, tried, false);
         results.push(r);
         note(`Step ${spec.n} was checked: confirmed${r.lenient ? " on your word" : ""}: ${r.evidence}`);
-        // R159: accepted on the agent's word (the page did not show it failed): said so in the line, and a bare Stop then ends the task (as after a doubt)
+        // Accepted on the agent's word (the page did not show it failed): said so in the line, and a bare Stop then ends the task (as after a doubt)
         if (r.lenient) run.doubted = true;
         await report(clip(`Step ${spec.n} of ${total} confirmed (${r.way === "none" ? "already so" : r.way}${r.lenient ? ", lenient" : ""}): ${r.evidence}`), stepTry(spec, tried, r, r.lenient ? "doubt" : "confirmed"));
         i++;
@@ -1801,7 +1801,7 @@ export class MissionRunner {
       stuck.last = lastTryOf(tried);
       run.capStep = { step: spec.n, steps: total };
       if (this.#modeOf(run.mission_id, body) === "supervisor") {
-        // R197 Supervisor: no waiting question on this machine: the step had its one extra try (a step that saves, sends, deletes, buys
+        // Supervisor: no waiting question on this machine: the step had its one extra try (a step that saves, sends, deletes, buys
         // or uploads gets none: it may already have happened), so the run stops here and says why in the mission's chat
         const line = clip(`Step ${spec.n} of ${total} could not be confirmed after ${careful ? "one try (it changes something, so it is never repeated)" : "one retry"}, so the run stops here (Supervisor mode: no question is asked). Tried: ${r.tried.join(", ") || "nothing"}. The page shows: ${r.evidence}`, 500);
         await this.#endHeld(run, port, spec, tried, false);
@@ -1811,7 +1811,7 @@ export class MissionRunner {
       const question = pausedQuestion({ step: spec.n, steps: total, instruction: spec.instruction, done_when: spec.done_when, tried: r.tried, evidence: r.evidence });
       const answer = await this.#pause(run, spec.n, question, stepTry(spec, tried, r, "refused"));
       if (answer === "worked") {
-        // v1.1.1 D19 (R195): the owner says the step worked: confirmed by the owner, learned from like a confirmed step (the held recording
+        // The owner says the step worked: confirmed by the owner, learned from like a confirmed step (the held recording
         // becomes a skill and is marked working; a saved skill that did the step is told it worked) and the journal hears a confirmed try
         const learned = await this.#endHeld(run, port, spec, tried, true);
         const skill = r.way === "skill" && spec.way_hint && typeof spec.way_hint === "object" ? spec.way_hint.skill : undefined;
@@ -1841,7 +1841,7 @@ export class MissionRunner {
         continue;
       }
       if (answer === "stop") return stopped(spec, tried);
-      // R158b: nobody answered: the task ends blocked on this step; the journal hears it as blocked (the refusal, counted once)
+      // Nobody answered: the task ends blocked on this step; the journal hears it as blocked (the refusal, counted once)
       await report(clip(`Step ${spec.n} of ${total}: no answer, so this task ends here, blocked on this step.`), stepTry(spec, tried, r, "blocked"));
       return { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) };
     }
@@ -1851,11 +1851,11 @@ export class MissionRunner {
   }
 
   /**
-   * R112e: a timed watch step. Checks on a fixed grid (the start, then every every_s seconds) up to for_min minutes after the start:
+   * A timed watch step. Checks on a fixed grid (the start, then every every_s seconds) up to for_min minutes after the start:
    * at each check the page is read for the target (StepPort.watchRead, else one short agent turn), the same target is kept while the
    * page shows it, a new one that fits the goal is taken when it is lost, and ONE short line is posted in chat (time, target, what
    * changed). A small picture is kept at the start, at each target change and at the end. No check starts after the end time and
-   * no wait goes past it; the owner's Stop ends it at once. A page that cannot be read at two checks in a row pauses and asks (R112d).
+   * no wait goes past it; the owner's Stop ends it at once. A page that cannot be read at two checks in a row pauses and asks.
    */
   async #runWatch(run: Run, req: minion.TurnRequest, port: StepPort, spec: StepSpec, total: number): Promise<{ result: StepResult } | { out: MissionTurnOutcome }> {
     const clock = this.#o.watchClock ?? { now: () => Date.now(), sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) };
@@ -1877,10 +1877,10 @@ export class MissionRunner {
       }
     };
     run.watching = { stop: stopWatch };
-    // D109c: a watch step with an app command is read by that command (watchCommand), not by looking at the page.
+    // A watch step with an app command is read by that command (watchCommand), not by looking at the page.
     const commandRead = spec.command && port.watchCommand ? port.watchCommand.bind(port) : undefined;
     const portRead = (commandRead ?? port.watchRead)?.bind(port);
-    // R173: a command watch whose data is old (and the agent read the live screen instead), or that has no pick to follow, is read from the screen from then on
+    // A command watch whose data is old (and the agent read the live screen instead), or that has no pick to follow, is read from the screen from then on
     let viaScreen = false;
     let nodeRead = portRead;
     const lines: string[] = [];
@@ -1893,7 +1893,7 @@ export class MissionRunner {
     let lastDetail = "";
     let k = 0;
     let ended: WatchResult["ended"] = "time";
-    // R166: data that is old (its own time past the limit) or frozen (identical over FROZEN_AFTER_CHECKS checks) is NOT live: it is told plainly,
+    // Data that is old (its own time past the limit) or frozen (identical over FROZEN_AFTER_CHECKS checks) is NOT live: it is told plainly,
     // never called "following", gets ONE other try per such stretch (a fresh pick, else the agent reads the live page), then asks the owner
     const limitS = this.#o.staleAfterS ?? DEFAULT_STALE_AFTER_S;
     let lastSig: string | undefined;
@@ -1961,7 +1961,7 @@ export class MissionRunner {
         try {
           if (nodeRead) {
             reading = await nodeRead({ pane_id: run.pane_id, step: spec, ...(target ? { target } : {}) });
-            // R173: the command cannot read it because no earlier answer gave it the aircraft (a stale pick was not kept): the agent follows it on screen
+            // The command cannot read it because no earlier answer gave it the aircraft (a stale pick was not kept): the agent follows it on screen
             if (commandRead && !viaScreen && !reading.readable && NO_PICK_RE.test(reading.detail)) {
               viaScreen = true;
               nodeRead = undefined;
@@ -1996,7 +1996,7 @@ export class MissionRunner {
         await report(line);
         let live = reading;
         if (why && !tried) {
-          // R166: another way, ONCE for this stretch of not-live data: a fresh pick (the find command again), else the agent reads the live page
+          // Another way, ONCE for this stretch of not-live data: a fresh pick (the find command again), else the agent reads the live page
           tried = true;
           const was = reading.target;
           const reason = why.kind === "old" ? `its data is from ${why.words}` : `its reading has not changed for ${why.checks} checks`;
@@ -2004,7 +2004,7 @@ export class MissionRunner {
           if (stopped) break;
           if (alt && alt.readable && !judge(alt, 1)) {
             await report(clip(`The data was not current, so I looked another way and now have fresh data${alt.target ? ` on ${alt.target}` : ""}: ${alt.detail}`, 200));
-            // R173: the agent read the live screen because the command's data was old: the command is not read again, the screen is followed
+            // The agent read the live screen because the command's data was old: the command is not read again, the screen is followed
             if (alt.screen && commandRead && !viaScreen) {
               viaScreen = true;
               nodeRead = undefined;
@@ -2113,14 +2113,14 @@ export class MissionRunner {
     const readable = lines.length > 0 && prev !== undefined;
     const targets = targetsOf();
     const watch: WatchResult = { checks: n, lines, pictures, ended, ...(target ? { target } : {}), ...(targets.length > 0 ? { targets } : {}) };
-    // R166: a watch that ends on data that is not live says that, never "following"; it is not a confirmed watch
+    // A watch that ends on data that is not live says that, never "following"; it is not a confirmed watch
     const evidence = notLive ? `the data is not current: ${notLive}` : prev ? `${target ? `following ${target}: ` : "nothing followed: "}${prev.detail}` : lastDetail || "the page could not be read";
     await report(clip(`Watch done after ${n} check${n === 1 ? "" : "s"}${ended === "skipped" ? " (ended early as you said)" : ""}. ${evidence}`));
     return { result: { step: spec.n, instruction: spec.instruction, way: "agent", tried: ["agent"], confirmed: readable && !notLive, evidence: clip(evidence, 160), ...(ended === "skipped" ? { skipped: true } : {}), watch } };
   }
 
   /**
-   * R166: the data a watch reads is not live (old or frozen): ONE other try. First the port's fresh pick (the find command run again, never
+   * The data a watch reads is not live (old or frozen): ONE other try. First the port's fresh pick (the find command run again, never
    * the target that went old); when that gives nothing fresh and the watch is read by a command, the agent reads the live page itself.
    * Never changes anything in the app. Undefined when neither found fresh data.
    */
@@ -2159,7 +2159,7 @@ export class MissionRunner {
     }
   }
 
-  /** R112e: one watch check done by the machine's agent: it looks at the page, keeps the target while it shows, else picks a new one that fits the goal. */
+  /** One watch check done by the machine's agent: it looks at the page, keeps the target while it shows, else picks a new one that fits the goal. */
   async #watchViaAgent(run: Run, req: minion.TurnRequest, spec: StepSpec, target: string | undefined, wall_s: number, notLive?: { target: string | undefined; reason: string }): Promise<WatchReading> {
     const lines = [`Mission ${run.mission_id}, task ${run.task.task_id}.`];
     const where = run.app.source === "web" ? `web app at ${run.app.origin}` : `desktop app (${run.app.command}) on the virtual desktop`;
@@ -2168,7 +2168,7 @@ export class MissionRunner {
     lines.push(`Goal: ${spec.goal}`);
     if (spec.command) lines.push(`The app's command cannot give this now: read where the aircraft is from the app's own panel for the selected aircraft (its position, altitude and the time it shows).`);
     if (notLive) {
-      // R166: the app command's data is not live: the agent reads what the page itself shows now, and says the time it shows
+      // The app command's data is not live: the agent reads what the page itself shows now, and says the time it shows
       lines.push(`The data the app's command gave${notLive.target ? ` for ${notLive.target}` : ""} is not current: ${notLive.reason}. Do not use it. (A layer or feed shown as FALLBACK, a backup feed, is a WORKING state: judge only by the times, never call it failed.) Read the LIVE layer on the page itself (the map or list as it shows now), pick a target that fits the goal and is moving now${notLive.target ? ` (not ${notLive.target})` : ""}, and end \"detail\" with \"at HH:MM:SSZ\", the time the page shows for it, when it shows one.`);
     }
     lines.push(notLive ? `You have no target yet. Look at the page for what fits the goal and select it if the app needs that.` : target ? `The target you follow: ${target}. Look at the page for it. If it is still there, keep it. If it is gone, pick a new one that fits the goal (select it on the page if the app needs that) and say so.` : `You have no target yet. Look at the page for what fits the goal (the thing already selected, else pick one that fits) and select it if the app needs that.`);
@@ -2181,7 +2181,7 @@ export class MissionRunner {
     return readingOf(out.text);
   }
 
-  /** D109b: the advice for a stuck step: the port's recommendation lines and what was steered to the task, since the step began; newest last. */
+  /** The advice for a stuck step: the port's recommendation lines and what was steered to the task, since the step began; newest last. */
   async #adviceFor(run: Run, since_ms: number): Promise<string[]> {
     let posted: string[] = [];
     try {
@@ -2194,8 +2194,8 @@ export class MissionRunner {
   }
 
   /**
-   * R112d: one once step: the ways in order, each followed by the done-when check. Returns the step's result, or the agent's own stop
-   * (a crash or a gap). D109b: `again` tells the agent how the last try went; `agentOnly` is the one extra try (no skill, no direct
+   * One once step: the ways in order, each followed by the done-when check. Returns the step's result, or the agent's own stop
+   * (a crash or a gap). `again` tells the agent how the last try went; `agentOnly` is the one extra try (no skill, no direct
    * way, and not followed for learning: it starts from a half-done page, so a skill saved from it would miss the first actions).
    */
   async #tryStep(run: Run, req: minion.TurnRequest, io: TurnIO, port: StepPort, spec: StepSpec, wall_s: number | undefined, again?: { last: LastTry; advice: string[] }, agentOnly = false): Promise<Tried | { out: MissionTurnOutcome }> {
@@ -2203,7 +2203,7 @@ export class MissionRunner {
     const hint = spec.way_hint;
     const clock = this.#o.watchClock?.now ?? (() => Date.now());
     run.typedNow = [];
-    // R148: one readable chat line of this step (an action and its outcome, or what the step got)
+    // One readable chat line of this step (an action and its outcome, or what the step got)
     const say = (text: string, max = ACTION_MAX): Promise<void> => this.#reporter(run)(clip(`Step ${spec.n} of ${run.stepTotal ?? spec.n} · ${text}`, max));
     const t0 = clock();
     let seen: string[] = [];
@@ -2213,7 +2213,7 @@ export class MissionRunner {
       ...(said ? { said } : {}),
       result: { step: spec.n, instruction: spec.instruction, ...editOf(spec), way, tried: [...tried], confirmed, evidence: clip(evidence, 160), secs: Math.max(0, Math.round((clock() - t0) / 1000)), ...extra },
     });
-    // R159: ONE page read (look and the smarter check together) under a hard cap; a read that fails or runs out of time is "not read", never a refusal.
+    // ONE page read (look and the smarter check together) under a hard cap; a read that fails or runs out of time is "not read", never a refusal.
     // `lenient`: the agent's own "Step done: yes" counts when the page does not show the step failed (lenientVerdict).
     const check = async (res?: StepSkillResult, lenient = false): Promise<{ confirmed: boolean; evidence: string; lenient?: boolean }> => {
       let page: string[] = [];
@@ -2222,9 +2222,9 @@ export class MissionRunner {
       let base = confirmDoneWhen(spec.done_when, page);
       let confirmed = false as boolean;
       const read = async (): Promise<void> => {
-        // R179: the lines that carry the names the agent's answer gives (its pick's callsign, airline) are always read
+        // The lines that carry the names the agent's answer gives (its pick's callsign, airline) are always read
         const looked = await port.look(run.pane_id, pickWords(said));
-        // R175: a button or box that does not name the step's subject, or that repeats what the agent typed, is never evidence; a check that
+        // A button or box that does not name the step's subject, or that repeats what the agent typed, is never evidence; a check that
         // is not confirmed still says what the whole page shows
         const ev = confirmDoneWhen(spec.done_when, evidencePage(spec.done_when, looked, run.typedNow ?? []));
         const b = ev.confirmed ? ev : { confirmed: false, evidence: confirmDoneWhen(spec.done_when, looked).evidence };
@@ -2253,43 +2253,43 @@ export class MissionRunner {
       }
       seen = page;
       if (readable && page.length > 0) run.lastSeen = page;
-      // R175 (never fabricate, enforced in code): the agent's own answer says it could not do the step: not confirmed, whatever the page
+      // The agent's own answer says it could not do the step: not confirmed, whatever the page
       // shows; the normal not-done path follows (one more way, then the owner's question)
       if (said && saidNotDone(said)) {
         const shows = confirmDoneWhen(spec.done_when, page).evidence;
         const no = /step done\s*:[\s*_]*no\b/i.test([...said.matchAll(/step done\s*:[\s*_]*\w+/gi)].at(-1)?.[0] ?? "");
         return { confirmed: false, evidence: no ? shows : clip(`"${notDoneWords(said)}", the agent said; ${shows}`, 160) };
       }
-      // R168: a skill that was to put a place in view is confirmed by the MAP (near the place, or moved since before the step), never by an open
+      // A skill that was to put a place in view is confirmed by the MAP (near the place, or moved since before the step), never by an open
       // dropdown or the skill's own words; not confirmed: the normal extra try / owner question applies
-      // R176: not for an app command's pick out of current data (the map may draw it only on its canvas; the pick is the evidence)
+      // not for an app command's pick out of current data (the map may draw it only on its canvas; the pick is the evidence)
       if (res && !res.picked && isPlaceStep(spec, run.places ?? [])) {
         const ev = readable ? placeEvidence(spec, page, run.places ?? [], run.stepStartPage) : "";
         return ev ? { confirmed: true, evidence: ev } : { confirmed: false, evidence: readable ? "the map did not move to the place" : "the map could not be read in time" };
       }
-      // R158 / R153: the app showed a step like this done this way before (the planner journal's learned state, sent with the plan)
+      // The app showed a step like this done this way before (the planner journal's learned state, sent with the plan)
       if (!confirmed) {
         const learned = learnedShown(spec.done_shows, page);
         if (learned) return { confirmed: true, evidence: `the app shows it done the way it did before: ${learned}` };
       }
       // a skill whose own end state the replay SAW is confirmed by that, even when the step's words name it differently
       if (!confirmed && res?.status === "done" && res.confirmed) return { confirmed: true, evidence: `the skill saw: ${res.confirmed}` };
-      // R127: a step that opens the app is done when the pane shows the app (its title or address), not only when every panel shows
+      // A step that opens the app is done when the pane shows the app (its title or address), not only when every panel shows
       const app = !confirmed && appOpen ? appShownOnPage(page, run.app, spec.done_when) : undefined;
       if (app) return { confirmed: true, evidence: `the app is open: ${app}` };
-      // R159: the agent said it did the step and the page does not show it failed (an explicit OFF, error text, another place): accepted, marked lenient.
-      // Never for a report-only step (R146: its chat answer must carry the data), a step that saves/sends/deletes/buys/uploads, or when the node's own check said no.
+      // The agent said it did the step and the page does not show it failed (an explicit OFF, error text, another place): accepted, marked lenient.
+      // Never for a report-only step (its chat answer must carry the data), a step that saves/sends/deletes/buys/uploads, or when the node's own check said no.
       if (!confirmed && lenient && !vetoed && !chatOnlyStep(spec) && !SENSITIVE_STEP_RE.test(`${spec.instruction} ${spec.goal}`)) {
         const v = lenientVerdict({ step: spec, page, ...(said ? { said } : {}), readable, ...(run.places ? { places: run.places } : {}), ...(run.stepStartPage ? { before: run.stepStartPage } : {}), typed: run.typedNow ?? [] });
         if (v.accept) return { confirmed: true, evidence: v.evidence, lenient: true };
       }
       return { confirmed, evidence: base.evidence };
     };
-    // v1.0.11: a step that posts in the chat AND names the app's command or skill ("run Aircraft in area ... and post the result in chat") runs
+    // A step that posts in the chat AND names the app's command or skill ("run Aircraft in area ... and post the result in chat") runs
     // that way first: the runner posts its answer in the chat itself. Only a step with no app way is left to the agent's reply (95cffa25).
     const chatOnly = chatOnlyStep(spec) && !spec.command && !(hint && typeof hint === "object");
     const appOpen = appOpenStep(spec, run.app.name);
-    // R127: the app is already open in the step's pane (the owner's attached tab): nothing to do, and no agent turn that could wander off
+    // The app is already open in the step's pane (the owner's attached tab): nothing to do, and no agent turn that could wander off
     if (!agentOnly && appOpen) {
       const c = await check();
       if (c.confirmed) return result("none", true, c.evidence);
@@ -2306,7 +2306,7 @@ export class MissionRunner {
         this.#onError(err);
         res = { status: "failed", message: err instanceof Error ? err.message : String(err) };
       }
-      // R148: the skill, its inputs and what came of it, in the chat
+      // The skill, its inputs and what came of it, in the chat
       await say(`ran the skill "${hint.skill}"${inputs ? ` with ${inputs}` : ""} -> ${skillOutcome(res)}`);
       let ok = false;
       let evidence = "";
@@ -2315,7 +2315,7 @@ export class MissionRunner {
         ok = c.confirmed;
         evidence = c.evidence;
       }
-      // R122: the skill's test result is kept when it worked here, and it goes to the skill repair when it did not
+      // The skill's test result is kept when it worked here, and it goes to the skill repair when it did not
       if (port.skillResult) {
         try {
           await port.skillResult({ pane_id: run.pane_id, name: hint.skill, confirmed: ok, message: res.message });
@@ -2325,14 +2325,14 @@ export class MissionRunner {
       }
       if (ok) return result("skill", true, evidence, { skill: hint.skill });
     }
-    // R173: what the agent is told when the step's command answered with data that is not current
+    // What the agent is told when the step's command answered with data that is not current
     const staleTold: string[] = [];
     if (!agentOnly && !chatOnly && hint === "direct" && port.direct) {
       tried.push("direct");
       let res: StepSkillResult;
       try {
-        // v1.0.11: the answer is also SHOWN (a command that answers the app's own view address opens it in the pane).
-        // R165: in every pane, not only the owner's attached tab: a data command that ran in the background changed nothing on the app screen
+        // The answer is also SHOWN (a command that answers the app's own view address opens it in the pane).
+        // in every pane, not only the owner's attached tab: a data command that ran in the background changed nothing on the app screen
         const got = await this.#untilStop(run, port.direct({ pane_id: run.pane_id, step: spec, show: true }));
         if (got === CUT) return result("direct", false, "stopped by the owner during the app's direct way");
         res = got;
@@ -2340,15 +2340,15 @@ export class MissionRunner {
         this.#onError(err);
         res = { status: "failed", message: err instanceof Error ? err.message : String(err) };
       }
-      // R148: the app's command (or its direct way), its inputs and what came of it, in the chat
+      // The app's command (or its direct way), its inputs and what came of it, in the chat
       const cmdInputs = inputsWords(spec.command?.inputs);
       await say(`${spec.command ? `ran the app command "${spec.command.name}"${cmdInputs ? ` with ${cmdInputs}` : ""}` : "used the app's direct way"} -> ${skillOutcome(res)}`);
       if (res.status === "done") {
         const c = await check(res);
         if (c.confirmed) return result("direct", true, c.evidence);
       }
-      // R173: old data never finishes the step; the agent does it, told why (and never given the old pick).
-      // R176: on an app that draws its things only on a map or canvas the screen has nothing to read or click: the agent looks again with the app's
+      // Old data never finishes the step; the agent does it, told why (and never given the old pick).
+      // on an app that draws its things only on a map or canvas the screen has nothing to read or click: the agent looks again with the app's
       // commands, else uses the freshest source it can reach, and always says how old the data it gives is (never a silent stale pick)
       if (res.stale)
         staleTold.push(
@@ -2356,7 +2356,7 @@ export class MissionRunner {
         );
     }
     tried.push("agent");
-    // R154: a dialog or first-run screen over the page is closed before the agent starts (close-only controls), so its first clicks do not land on it;
+    // A dialog or first-run screen over the page is closed before the agent starts (close-only controls), so its first clicks do not land on it;
     // done before learnBegin, so the closing is not kept as a step of the skill. A dialog that stays is told to the agent with the reason.
     const coverTold: string[] = [];
     // Only before the task's FIRST page action: not after this step's skill or direct way worked the pane (it may have opened the dialog the agent now
@@ -2382,7 +2382,7 @@ export class MissionRunner {
         this.#onError(err);
       }
     }
-    // R122: what the agent does on the page is followed, so a step it worked out live can become a skill (only when it is confirmed below)
+    // What the agent does on the page is followed, so a step it worked out live can become a skill (only when it is confirmed below)
     let token: string | undefined;
     if (!agentOnly && port.learnBegin) {
       try {
@@ -2406,7 +2406,7 @@ export class MissionRunner {
     try {
       const told = [...staleTold, ...coverTold, ...(again ? stuckLines({ ...again.last, advice: again.advice }) : [])];
       const skills = await this.#skillLines(run, port);
-      // R205-A: the plan status block, and what rides this turn (the run's brief on its first agent step turn, the runner notes); taken
+      // The plan status block, and what rides this turn (the run's brief on its first agent step turn, the runner notes); taken
       // inside the session's turn so a turn that waits for another one of this mission carries what was noted meanwhile
       const status = planStatusLines(run.specs ?? [spec], run.stepResults ?? [], spec.n, run.resumeFrom ?? 1);
       out = await this.#stepTurn(run, (preface) => this.#turnOf(run, req, stepTurnText(run, chatBodyOf(run.task), spec, told, skills, { preface, status }), wall_s), io, spec);
@@ -2415,7 +2415,7 @@ export class MissionRunner {
       out = { stop_reason: BLOCK_AGENT_CRASH, detail: err instanceof Error ? err.message : String(err) };
     }
     if (out.stop_reason === STEP_IDLE && !out.capability_gap) {
-      // v1.0.11: the turn did nothing and was stopped: a try that is not confirmed (unless the page already shows the step done)
+      // The turn did nothing and was stopped: a try that is not confirmed (unless the page already shows the step done)
       const c = await check();
       await endLearn(false);
       return result("agent", c.confirmed, c.confirmed ? c.evidence : `${out.detail ?? "the agent did nothing"}; the page shows: ${c.evidence}`);
@@ -2425,12 +2425,12 @@ export class MissionRunner {
       return { out };
     }
     said = out.text?.trim();
-    // R148: what the step got (the agent's own answer: counts, flight numbers, positions), as a readable chat line
+    // What the step got (the agent's own answer: counts, flight numbers, positions), as a readable chat line
     const got = plainText(said, RESULT_MAX);
     if (got) await say(`result: ${got}`, RESULT_MAX + 40);
     // a step that only posts in the chat is done when the agent posted it: the app's page can never show the chat
-    // R146: only a step whose whole job is the chat post (chatOnlyStep never takes a page-state step), and not when the agent itself says it did not do it
-    // v1.0.12 review: and only when the answer carries the data the step asks for (a callsign, a count), not "I posted the list"
+    // only a step whose whole job is the chat post (chatOnlyStep never takes a page-state step), and not when the agent itself says it did not do it
+    // and only when the answer carries the data the step asks for (a callsign, a count), not "I posted the list"
     const postedOnly = chatOnlyStep(spec) && !/step done\s*:[\s*_]*no\b/i.test(said ?? "") && !saidNotDone(said) && (said ?? "").replace(/step done\s*:\s*\w+/gi, "").trim().length >= 20;
     const lacking = postedOnly ? missingReportData(spec, said ?? "") : "";
     if (postedOnly && !lacking) {
@@ -2440,7 +2440,7 @@ export class MissionRunner {
     const c = await check(undefined, !lacking);
     const evidence = lacking && !c.confirmed ? `the agent's answer in the chat names no ${lacking}; ${c.evidence}` : c.evidence;
     if (!c.confirmed && this.#o.holdLearnForOwner && token !== undefined && port.learnEnd) {
-      // R195: not confirmed by the check, but the owner may still say it worked: the recording stays open until their answer (#endHeld)
+      // Not confirmed by the check, but the owner may still say it worked: the recording stays open until their answer (#endHeld)
       const held = token;
       token = undefined;
       return { ...result("agent", false, evidence), held };
@@ -2449,7 +2449,7 @@ export class MissionRunner {
     return result("agent", c.confirmed, evidence, { ...(learned ? { learned } : {}), ...(c.lenient ? { lenient: true } : {}) });
   }
 
-  /** R160: the step prompt's lines about the app's working skills (StepPort.appSkills); none when the port cannot say or it fails. */
+  /** The step prompt's lines about the app's working skills (StepPort.appSkills); none when the port cannot say or it fails. */
   async #skillLines(run: Run, port: StepPort): Promise<string[]> {
     if (!port.appSkills) return [];
     try {
@@ -2461,7 +2461,7 @@ export class MissionRunner {
   }
 
   /**
-   * v1.0.12 review (R146a): waits for a skill replay or the app's direct way, or for the owner's Stop (#halt calls run.cutWay), whichever
+   * Waits for a skill replay or the app's direct way, or for the owner's Stop (#halt calls run.cutWay), whichever
    * comes first. A replay cut short goes on in the background; its end (or error) is dropped.
    */
   async #untilStop<T>(run: Run, work: Promise<T>): Promise<T | typeof CUT> {
@@ -2482,7 +2482,7 @@ export class MissionRunner {
   }
 
   /**
-   * R183: the pause between two plan steps (stepPauseMs, default 3 s): the app settles and the agent sees the finished page. The owner's
+   * The pause between two plan steps (stepPauseMs, default 3 s): the app settles and the agent sees the finished page. The owner's
    * Stop (#halt calls run.cutWay) ends it at once. Returns false when the run was stopped meanwhile.
    */
   async #pauseBetweenSteps(run: Run): Promise<boolean> {
@@ -2501,13 +2501,13 @@ export class MissionRunner {
   }
 
   /**
-   * v1.0.11 Changi: one planned step's agent turn, watched. While it works, a chat line every stepHeartbeatMs says how long and what it
+   * One planned step's agent turn, watched. While it works, a chat line every stepHeartbeatMs says how long and what it
    * did last (its own "step N:" notes are traces the chat hides). A turn with no tool step for stepIdleMs is cancelled, said in the chat,
    * and ends as STEP_IDLE: the step goes on as a try that was not confirmed (the extra try, then the owner's question), never a silent
    * wait for the whole step limit. The cut-off does not wait for the cancelled turn to come back.
    */
   async #stepTurn(run: Run, turnOf: (preface: string[]) => Parameters<MissionAgentPort["runTurn"]>[0], io: TurnIO, spec: StepSpec): Promise<MissionTurnOutcome> {
-    // R205-A: one turn at a time in the mission's session; the lock is held until this step's wait ends (also when the idle cut-off or the
+    // One turn at a time in the mission's session; the lock is held until this step's wait ends (also when the idle cut-off or the
     // owner's Stop ends it before the cancelled turn comes back, as before)
     const session = this.#missions.of(run.mission_id);
     return session.step(async () => {
@@ -2527,7 +2527,7 @@ export class MissionRunner {
       step: async (s) => {
         lastAt = Date.now();
         last = s.summary;
-        // R175: what the agent typed (its action line: typed "..." into e69), so an echo of it on the page is not taken as evidence
+        // What the agent typed (its action line: typed "..." into e69), so an echo of it on the page is not taken as evidence
         for (const m of (s.action ?? "").matchAll(/typed "([^"]{4,})"/g)) run.typedNow?.push(m[1]!);
         return io.step(s);
       },
@@ -2552,7 +2552,7 @@ export class MissionRunner {
       beat.unref?.();
       check.unref?.();
       timers.push(beat, check);
-      // R146: the owner's Stop (#halt) ends the step's turn at once; the cancel was sent there
+      // The owner's Stop (#halt) ends the step's turn at once; the cancel was sent there
       cut = () => {
         if (finished) return;
         finished = true;
@@ -2571,7 +2571,7 @@ export class MissionRunner {
     }
   }
 
-  /** v1.1.1 D19 (R195): ends a try's held live recording (holdLearnForOwner): confirmed keeps it as a skill. The saved skill's name, if any. */
+  /** Ends a try's held live recording (holdLearnForOwner): confirmed keeps it as a skill. The saved skill's name, if any. */
   async #endHeld(run: Run, port: StepPort, spec: StepSpec, t: Tried | { out: MissionTurnOutcome } | undefined, confirmed: boolean): Promise<string | undefined> {
     if (!t || !("result" in t) || t.held === undefined || !port.learnEnd) return undefined;
     const token = t.held;
@@ -2584,10 +2584,10 @@ export class MissionRunner {
     }
   }
 
-  /** R112d: the task is paused: ONE chat message with the question, then it waits for the owner's Retry / Skip / Stop (steer), or the wait runs out. */
+  /** The task is paused: ONE chat message with the question, then it waits for the owner's Retry / Skip / Stop (steer), or the wait runs out. */
   async #pause(run: Run, step: number, question: string, extra?: Record<string, unknown>): Promise<OwnerReply | "timeout"> {
     if (this.#modeOf(run.mission_id, chatBodyOf(run.task)) === "supervisor") {
-      // R197 Supervisor: no waiting question on this machine: the run stops on this step and says so (as if nobody answered)
+      // Supervisor: no waiting question on this machine: the run stops on this step and says so (as if nobody answered)
       await this.#reporter(run)(clip(`Step ${step}${run.stepTotal ? ` of ${run.stepTotal}` : ""} needs a decision, so the run stops here (Supervisor mode: no question is asked). ${question.split("\n")[0] ?? ""}`, 500), extra);
       return "timeout";
     }
@@ -2607,7 +2607,7 @@ export class MissionRunner {
     });
   }
 
-  /** R87: the plain line for a task that stopped on a cap or an error, on the step the agent named last; sets run.capStep. */
+  /** The plain line for a task that stopped on a cap or an error, on the step the agent named last; sets run.capStep. */
   #capLine(run: Run, reason: string, detail: string | undefined, minutes: number): string | undefined {
     const body = chatBodyOf(run.task);
     const all = strList(body["steps"]);
@@ -2620,7 +2620,7 @@ export class MissionRunner {
     return line;
   }
 
-  /** R158: `extra` rides on the chat line's payload (step_try: what the ended step tells the overlord's planner journal). */
+  /** `extra` rides on the chat line's payload (step_try: what the ended step tells the overlord's planner journal). */
   #reporter(run: Run): (text: string, extra?: Record<string, unknown>) => Promise<void> {
     return async (text, extra) => {
       try {
@@ -2630,7 +2630,7 @@ export class MissionRunner {
           run_id: run.task.run_id,
           mission_id: run.mission_id,
           text,
-          // R180: the pane the step's agent acts in, so the main machine shows it on the mission's canvas (a step on another machine too)
+          // The pane the step's agent acts in, so the main machine shows it on the mission's canvas (a step on another machine too)
           ...(acting ? { acting_pane: acting } : {}),
           ...(extra ?? {}),
         });
@@ -2640,7 +2640,7 @@ export class MissionRunner {
     };
   }
 
-  /** R68: waits for the mission's other tasks here to end, then closes what this mission opened here (the panes of its tasks and of its agents' turns). Throws when closing fails. */
+  /** Waits for the mission's other tasks here to end, then closes what this mission opened here (the panes of its tasks and of its agents' turns). Throws when closing fails. */
   async #closeApps(run: Run): Promise<string[]> {
     const until = Date.now() + (this.#o.cleanupWaitMs ?? 600_000);
     const busy = (): boolean => [...this.#byTask.values()].some((r) => r !== run && r.mission_id === run.mission_id && !r.cleanup && r.running);
@@ -2653,7 +2653,7 @@ export class MissionRunner {
     return closed;
   }
 
-  /** R68: the clean-up step. Waits for the mission's other tasks here to end, then closes what this mission opened here. */
+  /** The clean-up step. Waits for the mission's other tasks here to end, then closes what this mission opened here. */
   async #cleanup(run: Run): Promise<minion.TurnOutcome> {
     const report = this.#reporter(run);
     let closed: string[] = [];
@@ -2677,7 +2677,7 @@ export class MissionRunner {
     this.#remember(run);
   }
 
-  /** R205-B: keeps a task that ended here, so the owner's words for it still reach its mission's agent. */
+  /** Keeps a task that ended here, so the owner's words for it still reach its mission's agent. */
   #remember(run: Run): void {
     this.#past.delete(run.task.task_id);
     this.#past.set(run.task.task_id, run);

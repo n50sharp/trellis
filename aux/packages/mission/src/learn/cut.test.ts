@@ -1,4 +1,4 @@
-// R108: one exploring session saves several skills, one per useful path (LearnService.cut), and stop can name the last one.
+// One exploring session saves several skills, one per useful path (LearnService.cut), and stop can name the last one.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LearnService, type RecInputEvent } from "./index.ts";
@@ -41,7 +41,7 @@ test("R141: a cut with the name and steps of a skill it already saved is that sk
   await did(50, 35);
   await svc.cut(s.id, "Layers menu");
   await did(50, 35);
-  // before R141 this was E_CONFLICT ("already exists"); now the same objective updates the skill (old steps kept), it is never saved twice
+  // Before this was E_CONFLICT ("already exists"); now the same objective updates the skill (old steps kept), it is never saved twice
   const again = await svc.cut(s.id, "Layers menu");
   assert.equal(again.updated, true);
   await did(50, 35);

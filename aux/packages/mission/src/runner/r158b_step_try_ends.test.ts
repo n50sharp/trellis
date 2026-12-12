@@ -1,4 +1,4 @@
-// R158b in the runner (Reach's findings on the R158 planner journal): a step the owner stops, or whose paused question times out (blocked),
+// In the runner: a step the owner stops, or whose paused question times out (blocked),
 // sends step_try too (stopped / blocked, on its own chat line), and an owner Retry that then confirms the step reaches the journal as
 // refused + confirmed, which the journal balances (worked 1, failed 0). Real mission runner on the real TaskRunner; a fake host, sender, agent
 // and step port at the edge (as r158_step_try.test.ts). The tries are read back through stepTryFrom into a real PlanJournalStore.
@@ -51,7 +51,7 @@ function rig(o: { agent: (req: MissionTurnRequest, io: TurnIO, n: number) => Pro
 }
 
 const SAID = "I switched the Live Flights layer: the data layers panel shows Live Flights: FALLBACK with 69 aircraft. Step done: yes";
-// R159: a FALLBACK page with a count is accepted on the agent's word; these tests need it refused, so the node's own smarter check (final) says only "Live Flights: ON" counts
+// A FALLBACK page with a count is accepted on the agent's word; these tests need it refused, so the node's own smarter check (final) says only "Live Flights: ON" counts
 const ONLY_ON: StepPort["confirm"] = async (_step, p) => p.some((l) => /Live Flights: ON/.test(l));
 const OFF = ['page "God\'s Eye View"', 'heading "Data layers"', ...LIVE_PAGE_69];
 const ON = ['page "God\'s Eye View"', 'heading "Data layers"', 'switch "Live Flights: ON"', 'text "69 aircraft"'];

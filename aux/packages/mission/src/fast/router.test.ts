@@ -1,4 +1,4 @@
-// R76 fast skill router (pure): rungs 0-2, never offering irreversible skills, every doubt means "none".
+// Fast skill router (pure): rungs 0-2, never offering irreversible skills, every doubt means "none".
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRouter, type RouteCandidate, type RouterDeps } from "./router.ts";

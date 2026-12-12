@@ -1,4 +1,4 @@
-// D96 (D95 review): the recorder keeps looking for the address change for up to 1.5 s after a switch click, so an app that changes
+// The recorder keeps looking for the address change for up to 1.5 s after a switch click, so an app that changes
 // its address a moment after the click, and gets the next input right away, still gives the skill its direct way.
 import assert from "node:assert/strict";
 import { test } from "node:test";

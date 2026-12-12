@@ -1,4 +1,4 @@
-// R112b (Kheira v1.0.4): skills get blanks from typed values (Go to [place], Follow flight [callsign]); runs fill them.
+// Skills get blanks from typed values (Go to [place], Follow flight [callsign]); runs fill them.
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
@@ -85,7 +85,7 @@ test("R112b: Follow flight SQ321 becomes Follow flight [callsign] and fills call
 
 test("R112b: existing skills get their blanks the first time they are loaded (no re-record); learn list and planner app card show inputs", async () => {
   const store = new MemStore();
-  // Legacy skill saved before R112b (no `inputs` field in JSON)
+  // Legacy skill (no `inputs` field in JSON)
   const legacy: LearnedSkillData = {
     v: 1,
     app: { name: "World map", origin: "http://maps.test:8080" },
@@ -164,7 +164,7 @@ test("R112b: legacy skill loaded via LearnService persists blanks once, and rena
   assert.equal(afterVerifyParsed.data.test?.status, testResult.status);
   assert.equal(afterVerifyParsed.data.test?.at, testResult.at);
 
-  // d) repairedText (D97 repair) succeeds on a legacy skill loaded via svc.get(id)
+  // d) repairedText succeeds on a legacy skill loaded via svc.get(id)
   const storeRepair = new MemStore();
   await storeRepair.create(id, makeLegacyText());
   const svcRepair = new LearnService({ panes: new FixturePane(LAYOUT_A), store: storeRepair, ...settle });

@@ -1,4 +1,4 @@
-// R134 SRC-3 (Kheira v1.0.8): "use source code <folder>" in Agent Chat. FAKE app, store and folder (nothing names a real app; no network).
+// "use source code <folder>" in Agent Chat. FAKE app, store and folder (nothing names a real app; no network).
 // Tests first: chat words start it only after approval; review card rows; saved skills are shared.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -298,7 +298,7 @@ test("review card: one row per skill in plain words, why-dropped rows, ready tic
     [
       ["Get the forecast", "works", "keep"],
       ["List the cities", "works", "keep"],
-      // R142: what was not tried, or failed, starts as Drop
+      // What was not tried, or failed, starts as Drop
       ["Clear the cache", "unchecked", "drop"],
       ["Look at the radar", "failed", "drop"],
       ["Old look-up", "failed", "drop"],

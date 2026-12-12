@@ -1,5 +1,5 @@
-// C13 (Kheira v1.1.0 M13b, docs/78-v110-design.md 5.1 'Hooks', 5.7 C13, 6.9 'C13'): every place a learned skill runs writes exactly
-// one `skill_run` record through skill_run.ts recordRun: owner run, agent run_skill, fast path, test run, check-up run, the R122
+// See docs/78-v110-design.md 5.1 'Hooks', 5.7, 6.9. Every place a learned skill runs writes exactly
+// one `skill_run` record through skill_run.ts recordRun: owner run, agent run_skill, fast path, test run, check-up run, the
 // mission proof and the share arrival test. Input values never appear in a record; app_version only when an MCP server said it.
 import assert from "node:assert/strict";
 import fs from "node:fs";

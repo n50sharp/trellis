@@ -1,4 +1,4 @@
-// R141: every new skill is test-run right away, one at a time, before the planner or an agent is offered it; one that could change something
+// Every new skill is test-run right away, one at a time, before the planner or an agent is offered it; one that could change something
 // is only marked, never run; nothing runs while the node is busy; a skill whose app is not open waits for a pane of it; near-copies of the
 // tested app are merged into the working one. Real LearnService over an in-memory store and a fixture page.
 import assert from "node:assert/strict";

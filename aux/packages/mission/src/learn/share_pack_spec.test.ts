@@ -1,4 +1,4 @@
-// v1.1.0 C3b: sharing reads the version (and the driver's app_kind) of a skill written in the Agent Skills form, where the
+// Sharing reads the version (and the driver's app_kind) of a skill written in the Agent Skills form, where the
 // Kheira keys sit under `metadata` (skills/src/spec.ts liftMetadata, metadata wins), not only the old top-level lines.
 import test from "node:test";
 import assert from "node:assert/strict";

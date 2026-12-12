@@ -1,4 +1,4 @@
-// D97 (Kheira v1.0.4): when a run returns needs_agent and the agent then reaches the skill's goal another way (its end state shows on
+// When a run returns needs_agent and the agent then reaches the skill's goal another way (its end state shows on
 // the page), the agent's pane actions of that turn become the skill's new steps: version + 1, the old steps kept in the skill's folder,
 // and the next run takes them. No repair without a confirmed goal, and never from actions that save, send, delete or type passwords.
 import assert from "node:assert/strict";

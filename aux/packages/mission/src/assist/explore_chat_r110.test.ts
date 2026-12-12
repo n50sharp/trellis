@@ -1,4 +1,4 @@
-// R110b (Kheira v1.0.4): exploring from chat uses 15 minutes by default and 30 at most (the owner's own "for N minutes" wins inside
+// Exploring from chat uses 15 minutes by default and 30 at most (the owner's own "for N minutes" wins inside
 // that), and when the agent has mapped what it can, Kheira sweeps the feature list (one skill per feature) with the time that is left
 // and puts what it saved and skipped in the last message.
 import assert from "node:assert/strict";

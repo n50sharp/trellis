@@ -1,4 +1,4 @@
-// R140: near-copies of one learned skill (the same objective in other words, saved twice by exploring or by two machines) are found
+// near-copies of one learned skill (the same objective in other words, saved twice by exploring or by two machines) are found
 // here, for the learn service's automatic merge (LearnService.mergeNearCopies) and for the owner's skill check-up (checkup.ts).
 // God's Eye View had "Search and fly to a place" next to "Search for a place and fly to it", "Draw shapes and pins on the globe" next
 // to "... on the map", "Change visual presets and map source" next to "Adjust visual presets and map source (VISUAL)"; the planner
@@ -133,7 +133,7 @@ const objectiveOf = (d: LearnedSkillData): { objective?: string; check?: NonNull
 });
 const toolsOf = (d: LearnedSkillData): string => (d.tool?.steps ?? []).map((s) => s.tool).join("\n");
 
-/** R140: is `b` a near-copy of `a` (the same objective of the same app, in other words)? See the rules at the top. */
+/** Is `b` a near-copy of `a` (the same objective of the same app, in other words)? See the rules at the top. */
 export function nearCopy(a: Sk, b: Sk): boolean {
   if (a.info.id === b.info.id) return false;
   if (originOf(a.data.app.origin) !== originOf(b.data.app.origin) || oppositeEnds(a.data, b.data)) return false;

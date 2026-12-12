@@ -1,4 +1,4 @@
-// R112a (Kheira v1.0.4, CHANGELOG R112): the planner works back from the objective's result into steps, each with
+// The planner works back from the objective's result into steps, each with
 // a goal, a page-checkable done_when, a kind (once | watch, a watch with every_s and for_min) and a way_hint.
 // The app here is a FAKE app card: nothing in the planner names a real app.
 import assert from "node:assert/strict";
@@ -135,7 +135,7 @@ test("the Changi objective plans into 5 ordered steps with goal, done_when, kind
     "m-1",
   );
   assert.equal(out.state, "planned");
-  // R161: step 3 "Find ... and select it" is two actions in one step: merged steps are wanted now, so the plan is taken at once (R140 sent it
+  // Step 3 "Find ... and select it" is two actions in one step: merged steps are wanted now, so the plan is taken at once (it was once sent
   // back once with "step 3 does 2 things (find, select): one action per step")
   assert.equal(prompts.length, 1);
   const steps = (out as { steps: Array<Record<string, unknown>> }).steps;

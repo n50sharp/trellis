@@ -1,4 +1,4 @@
-// D110a (D108h review note): a command that needs longer than the 6 s default (it answered while exploring, then hit the client's 6 s in its
+// A command that needs longer than the 6 s default (it answered while exploring, then hit the client's 6 s in its
 // test run) gets its own timeout, learned from how long it took while exploring (twice, at most 30 s). Pure: a fake fetch that answers late.
 import assert from "node:assert/strict";
 import { test } from "node:test";

@@ -1,4 +1,4 @@
-// R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, card F2): the lookups before the model call run side by side, each with a
+// See docs/ux/v112/r200-chat-speed.md section 3. The lookups before the model call run side by side, each with a
 // 500 ms limit (a slow one is left out of the prompt like a failed one), and machines / browserStatus are cached for 10 s.
 import { test } from "node:test";
 import assert from "node:assert/strict";

@@ -1,4 +1,4 @@
-// D108 (Kheira v1.0.7): approved exploring always explores. The agent's app_learn stop ends only its own free-roam turn, never Kheira's own
+// Approved exploring always explores. The agent's app_learn stop ends only its own free-roam turn, never Kheira's own
 // pass; the explore prompt does not invite stopping because the app was explored before.
 import assert from "node:assert/strict";
 import { test } from "node:test";

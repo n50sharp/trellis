@@ -1,4 +1,4 @@
-// R134 SHARE-2 (docs/design/2026-12-06-r134-use-source-code.md 1.2, 1.7): list / get / install / remove travel on the
+// See docs/design/2026-12-06-r134-use-source-code.md 1.2, 1.7. List / get / install / remove travel on the
 // same terminal.run skills_op -> terminal.out skills_result channel as the planner's card question.
 import assert from "node:assert/strict";
 import { test } from "node:test";

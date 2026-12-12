@@ -1,5 +1,5 @@
-// @trellis/mission: overlord A9 mission store, planner and the /mission/ page (E36).
-// Wave-0 skeleton (specs/009-missions/tasks.md O9d); filled by T102 (store/), T104 (plan/) and T105 (web/, static/).
+// @trellis/mission: overlord mission store, planner and the /mission/ page.
+// Wave-0 skeleton (specs/009-missions/tasks.md O9d); filled by (store/), (plan/) and (web/, static/).
 // Contracts: schema/v1/events.json mission_created, mission_planned, mission_state_change; docs/spec/05-design.md 3.5
 // missions and mission_tasks; aux API mission.create, mission.plan, mission.plan_edit, mission.start.
 
@@ -43,16 +43,16 @@ export {
 } from "./store/api.ts";
 export { createOps, type Ops, type OpsDeps } from "./ops/index.ts";
 
-// spec 011 stubs (T142, T148, T149)
+// Spec 011 stubs
 export * as changes from "./changes/index.ts";
 export * as gap from "./gap/index.ts";
 export * as notify from "./notify/index.ts";
 export { createGapHandler } from "./gap/index.ts";
 export { createRollout } from "./changes/index.ts";
-// spec 012 trust-mode stubs (T156 to T162, T164)
+// Spec 012 trust-mode stubs
 export * from "./trust/index.ts";
 export { createNotifier, createTelegramChannel, parseNotifyConfig } from "./notify/index.ts";
-// spec 013 sprint 14 stubs (T171 to T173, T176, T185); updates.createRollout stays namespaced (changes owns createRollout)
+// Spec 013 sprint 14 stubs; updates.createRollout stays namespaced (changes owns createRollout)
 export * as rules from "./rules/index.ts";
 export * as traces from "./traces/index.ts";
 export * as updates from "./updates/index.ts";
@@ -61,7 +61,7 @@ export { describe, compile, parse, createDrafts, handleRules, diffLines } from "
 export { createSpans, metrics, toOtlpJson, createPusher, handleTraces } from "./traces/index.ts";
 export { handleUpdates } from "./updates/index.ts";
 export { createBackupSchedule, handleBackup } from "./backup/index.ts";
-// spec 015 sprint 15 stubs (T196 to T200)
+// Spec 015 sprint 15 stubs
 export * as welcome from "./welcome/index.ts";
 export * as assist from "./assist/index.ts";
 export * as team from "./team/index.ts";
@@ -70,6 +70,6 @@ export { createWelcome, createFlow, handleWelcome, PROVIDER_PRESETS } from "./we
 export { createAssist, handleAssist } from "./assist/index.ts";
 export { createTeam, handleTeam } from "./team/index.ts";
 export { createTerminalService, handleTerminal } from "./terminal/index.ts";
-// R72 (v0.10.15): learn by watching, Apprentice mode
+// Learn by watching, Apprentice mode
 export * as learn from "./learn/index.ts";
 export { LearnService, handleLearnHttp } from "./learn/index.ts";

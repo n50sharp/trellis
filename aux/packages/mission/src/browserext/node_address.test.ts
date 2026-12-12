@@ -1,4 +1,4 @@
-// R35/R36: the server address handed to the extension is the https MagicDNS address the owner's browser used.
+// The server address handed to the extension is the https MagicDNS address the owner's browser used.
 import test from "node:test";
 import assert from "node:assert/strict";
 import type http from "node:http";

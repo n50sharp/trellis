@@ -1,4 +1,4 @@
-// T213: the real mission web router serves the four flow pages and the flow bar, and forwards /mission by flow state
+// The real mission web router serves the four flow pages and the flow bar, and forwards /mission by flow state
 // (spec 015 design decision 1, scenario 7).
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -41,13 +41,13 @@ test("serves the four pages, the flow bar module and its css with the right type
       assert.equal(r.status, 200, p);
       assert.match(r.headers.get("content-type") ?? "", new RegExp(`^${type}`), p);
     }
-    // R113a: old landing and setup addresses redirect (302) to the current flow page.
+    // Old landing and setup addresses redirect (302) to the current flow page.
     for (const oldPath of ["/mission/", "/mission/index.html", "/mission/static/index.html", "/mission/static/setup.html"]) {
       const r = await fetch(`${url}${oldPath}`, { redirect: "manual" });
       assert.equal(r.status, 302, oldPath);
       assert.equal(r.headers.get("location"), "/mission/static/operate.html", oldPath);
     }
-    // R113a: deleted old-page assets are no longer served.
+    // Deleted old-page assets are no longer served.
     for (const gone of ["mission.mjs", "mission.css", "board.mjs", "plan-steps.mjs", "setup.css"]) {
       const r = await fetch(`${url}/mission/static/${gone}`);
       assert.equal(r.status, 404, gone);

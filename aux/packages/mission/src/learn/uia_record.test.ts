@@ -1,4 +1,4 @@
-// R75-8: the Watch me recorder for desktop apps and op synthesis. Events are the shapes the spike measured on effibit01
+// The Watch me recorder for desktop apps and op synthesis. Events are the shapes the spike measured on effibit01
 // (spikes/r75-uia/samples/*-events*.txt): Calculator = Invoke + Name changes; Notepad = Value per keystroke, selected, focus.
 import { test } from "node:test";
 import assert from "node:assert/strict";

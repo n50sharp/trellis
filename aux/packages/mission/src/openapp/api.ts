@@ -1,5 +1,5 @@
 // POST /mission/api/missions/<id>/open-app {node_id, url, allow?}; POST .../close-app {node_id, pane_id};
-// GET .../open-app?node_id= -> {apps:[{url, host, source}]} (card t_da4bf081). Owner = proxied Trellis-Login.
+// GET .../open-app?node_id= -> {apps:[{url, host, source}]}. Owner = proxied Trellis-Login.
 import type http from "node:http";
 import { OpenAppError, type OpenAppService } from "./service.ts";
 

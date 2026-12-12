@@ -1,4 +1,4 @@
-// R151 (follow-up): the app's saved state is kept before a test run and put back after it (site_state.ts). Two test runs on one pane (the arrival
+// The app's saved state is kept before a test run and put back after it (site_state.ts). Two test runs on one pane (the arrival
 // test, the post-explore pass, the new-skill trials) did keep A, keep B, put back A, put back B: B kept what A had changed and put that back.
 // keep -> run -> put back is one turn on the pane now, and the run inside it (LearnService.verify) does not wait for the turn it is in.
 import assert from "node:assert/strict";

@@ -1,4 +1,4 @@
-// POST/GET /mission/api/selected (card t_88ec307b): the Operation page's mission choice, bound late on the service.
+// POST/GET /mission/api/selected: the Operation page's mission choice, bound late on the service.
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";

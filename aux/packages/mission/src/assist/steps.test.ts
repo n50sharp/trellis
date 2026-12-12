@@ -1,4 +1,4 @@
-// R124: Agent Chat shows what the agent does, step by step. A fake agent turn opens a skill, calls two tools (one fails),
+// Agent Chat shows what the agent does, step by step. A fake agent turn opens a skill, calls two tools (one fails),
 // waits for an approval and gets a steer: the lines come in order, live, fold at the end, and a typed password never shows.
 import assert from "node:assert/strict";
 import http from "node:http";

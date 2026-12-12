@@ -1,4 +1,4 @@
-// v1.0.11 Changi acceptance (mission m-01M95QAPP52DPD32C9XE7SZW7V, Kheira v1.0.10): step 2 "run the Aircraft in area command ... and pick
+// Changi acceptance: step 2 "run the Aircraft in area command ... and pick
 // one ... Post the result in chat" carried way_hint command:Aircraft in area, but its chat words made it a chat-only step, so the command
 // was skipped and an agent turn sat silent for 10 minutes; the cap line then said "after 50 minutes" (the whole task's limit).
 // Real mission runner on the real TaskRunner; a fake host, sender, agent and step port at the edge.

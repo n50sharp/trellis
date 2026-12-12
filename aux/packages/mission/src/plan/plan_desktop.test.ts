@@ -1,4 +1,4 @@
-// R113l (docs/69-mission-apps.md): a plan with a desktop-app step is checked before the run: a machine without desktop support is refused
+// See docs/69-mission-apps.md. A plan with a desktop-app step is checked before the run: a machine without desktop support is refused
 // in plain words, a machine with it is accepted. Fakes at the edge only (fleet.status, the planner's reply).
 import { test } from "node:test";
 import assert from "node:assert/strict";

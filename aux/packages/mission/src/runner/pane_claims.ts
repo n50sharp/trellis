@@ -1,8 +1,7 @@
-// R205-D one session per tab: a pane belongs to one mission, and a second mission needing it waits (CHANGELOG R205; R180, Cheng 8 Dec:
-// "Not more than 1 session should affect a single tab"). Design research/v1.1-memory-skills/07-r205-one-agent-per-minion.md section 2.3.
+// One session per tab: a pane belongs to one mission, and a second mission needing it waits (no more than one session may affect a single tab). Design research/v1.1-memory-skills/07-r205-one-agent-per-minion.md section 2.3.
 // Claim / owner / release shape after Kheira's browserext/holds.ts TabHolds. Two processes use this file:
 //   - the mission runner (run.ts, in aux-node) keeps the table: the panes each mission opened or took here (the owner's attached tab
-//     too, R127), and the desktop apps, which cannot be split;
+//     too), and the desktop apps, which cannot be split;
 //   - the agent's pane host (agent-runtime pane-host.ts, its own process) cannot read that table: it asks the node's pane list, whose
 //     rows name the session holding each tab, and refuses with the same line (tabRefusal).
 import { missionSessionId } from "@trellis/aux-sdk";
@@ -44,7 +43,7 @@ export function appWaitLine(app: string, mission: string): string {
 
 /**
  * The key of an app only one mission can use at a time: a desktop app. A web app has no such key: a second mission opens its own tab
- * of it (R180, Cheng 8 Dec: "the other session need to open a new tab and attach to it").
+ * of it.
  */
 export function claimKeyOf(app: { app_id: string; command: string }): string {
   return `desktop:${app.app_id || app.command}`;

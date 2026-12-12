@@ -1,4 +1,4 @@
-// T107 tests: the mission runner on the real A8 TaskRunner with a fake core sender, a fake A10 and a fake agent.
+// The mission runner on the real A8 TaskRunner with a fake core sender, a fake A10 and a fake agent.
 import { scopePanesToMission } from "../browserext/scope.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -51,7 +51,7 @@ function setup(agentRun: (req: MissionTurnRequest, io: TurnIO, h: Harness) => Pr
       close: async (id) => {
         closed.push(id);
       },
-      // R68: the clean-up step: closes what this mission opened here (a fake pane list stands in for the controller)
+      // The clean-up step: closes what this mission opened here (a fake pane list stands in for the controller)
       closeMission: async (p) => {
         cleanups.push(p);
         const ids = (mine.get(p.mission_id) ?? []).filter((id) => !closed.includes(id));
@@ -388,7 +388,7 @@ test("attached browser tabs: the step agent lists and drives its mission's tab, 
   assert.equal(h.mr.currentMission(), undefined);
 });
 
-// card t_05039a98 (R50): work taken from Agent Chat has no planned app; the agent gets the steps and the watch note and runs without a pane
+// Work taken from Agent Chat has no planned app; the agent gets the steps and the watch note and runs without a pane
 test("chat work task: no app is needed, the agent turn gets the steps, the watch note and the report-when line, and no pane is opened or closed", async () => {
   const h = await setup(async () => ({ stop_reason: "end", text: "load is 1.2" }));
   await h.runner.assign({
@@ -407,7 +407,7 @@ test("chat work task: no app is needed, the agent turn gets the steps, the watch
   assert.match(prompt, /1\. Open the VAOS apps/);
   assert.match(prompt, /2\. Watch the load/);
   assert.match(prompt, /re-checks every 5 minutes/);
-  // D40: canvas-drawn apps are found and checked on a screenshot, never judged by URL/snapshot alone.
+  // canvas-drawn apps are found and checked on a screenshot, never judged by URL/snapshot alone.
   assert.match(prompt, /draws its own controls/);
   assert.match(prompt, /screenshot and find the target on it with vision BEFORE you click/);
   assert.match(prompt, /screenshot AFTER the click/);
@@ -438,7 +438,7 @@ test("a task without an app and without chat_work is still blocked (app_unavaila
   assert.ok(h.sent.some((s) => s.kind === "task.blocked"));
 });
 
-// R69 (v0.10.15): the mission turn's prompt carries the plain-reply rule, in code (not only in a machine's config file)
+// The mission turn's prompt carries the plain-reply rule, in code (not only in a machine's config file)
 test("R69: a mission task's prompt carries the plain-reply rule and the result keeps the agent's whole answer", async () => {
   const long = `Scout runs on nous:deepseek/deepseek-v4-pro. ${"more words ".repeat(300)}END`;
   const h = await setup(async () => ({ stop_reason: "end", text: long }));
@@ -451,8 +451,8 @@ test("R69: a mission task's prompt carries the plain-reply rule and the result k
   assert.ok(h.sent.some((s) => s.kind === "task.result"));
 });
 
-// R73 (Cheng 30 Nov): Apprentice = every task waits for the owner's approval ON THIS machine before it is carried out.
-// R197 (Cheng 10 Dec): Operator = ONE approval on this machine at the start of each run; Supervisor = no approval on a minion.
+// Apprentice = every task waits for the owner's approval ON THIS machine before it is carried out.
+// Operator = ONE approval on this machine at the start of each run; Supervisor = no approval on a minion.
 function modeTask(id: string, mode: string) {
   const t = webTask(id);
   return { ...t, mission_id: `mis-${mode}`, body: JSON.stringify({ ...JSON.parse(t.body), mission_id: `mis-${mode}`, mode }) };
@@ -546,7 +546,7 @@ test("R73 the mode this node learnt later beats the stale mode stamped on a queu
   await h.runner.idle();
 });
 
-// R68 (v0.10.15): Cheng: "when I put a step to clean-up, not automatically". Only the owner's clean-up step closes the apps.
+// Cheng: "when I put a step to clean-up, not automatically". Only the owner's clean-up step closes the apps.
 const cleanupTask = (id: string, mission = "mis-1") =>
   ({ task_id: id, run_id: `run-${id}`, mission_id: mission, body: JSON.stringify({ mission_id: mission, cleanup: true, instruction: "Step 5: clean up" }) }) as never;
 
@@ -582,7 +582,7 @@ test("R68: the clean-up step closes exactly the panes this mission opened (the r
   assert.equal(h.turns.length, turnsBefore, "and runs no agent turn");
   assert.equal(h.cleanups.length, 1);
   assert.equal(h.cleanups[0]!.mission_id, "mis-1");
-  // R205-A: both tasks of the mission ran in its one session (mission:<mission_id>), which names the panes agents opened
+  // Both tasks of the mission ran in its one session (mission:<mission_id>), which names the panes agents opened
   assert.deepEqual(h.cleanups[0]!.sessions, [{ agent: "m1", session_id: "mission:mis-1" }], "the mission's one session names the panes agents opened");
   const last = h.sent.at(-1)!;
   assert.equal(last.kind, "task.result");
@@ -619,7 +619,7 @@ test("R68: the clean-up step runs after the mission's other task here has ended"
   assert.deepEqual(h.closed, ["pane-1"]);
 });
 
-// ---- v0.11.1 D48 + D49 (Cheng 30 Nov, testrun 6): one approval, one pane per app, the steps of a machine as ONE ordered task ----
+// ---- one approval, one pane per app, the steps of a machine as ONE ordered task ----
 const TESTRUN6 = ["Open the console", "Open the Agents page", "Read the #scribe model", "Report to the overlord", "Step 5: clean up"];
 function stepsTask(id: string, steps: string[], extra: Record<string, unknown> = {}, mission = "mis-1") {
   return {
@@ -709,7 +709,7 @@ test("D48: the approval ends when the mission's mode changes, and when the missi
   runApprovals.decide(runApprovals.pending(m)[0]!.id, "approve");
   await h.runner.idle();
   await tick();
-  // the owner switches to Operator and back to Apprentice: the next run asks again (R197: every run asks anyway)
+  // The owner switches to Operator and back to Apprentice: the next run asks again (every run asks anyway)
   runApprovals.setMissionMode(m, "operator");
   h.mr.modeChanged(m, "operator");
   runApprovals.setMissionMode(m, "advisor");

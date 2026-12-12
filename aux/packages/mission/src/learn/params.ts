@@ -1,4 +1,4 @@
-// R112b (Kheira v1.0.4, CHANGELOG R112): skills get blanks automatically from recorded typed values and address
+// Skills get blanks automatically from recorded typed values and address
 // values (never passwords or secrets); runs fill them by name, or fall back to the recorded example and say so.
 
 import { directParams, isSecretOrUnstable } from "./direct.ts";
@@ -90,7 +90,7 @@ function extractUrlParams(rawUrl: string): Array<{ key: string; value: string }>
 }
 
 /**
- * R112b: derives inputs (blanks) from recorded type steps and address values, and puts `[blank]` into the skill's
+ * Derives inputs (blanks) from recorded type steps and address values, and puts `[blank]` into the skill's
  * name (and goal.text when it matched the name). Never turns a password or secret into an input.
  */
 export function applySkillBlanks(data: LearnedSkillData): LearnedSkillData {
@@ -159,7 +159,7 @@ export function applySkillBlanks(data: LearnedSkillData): LearnedSkillData {
   };
 }
 
-/** R119: puts the blanks an objective brings itself (the [item] picked from a list) in front of the blanks found in typed text and addresses. */
+/** Puts the blanks an objective brings itself (the [item] picked from a list) in front of the blanks found in typed text and addresses. */
 export function withObjectiveInputs(data: LearnedSkillData, own: SkillInput[] | undefined): LearnedSkillData {
   if (!own?.length) return data;
   const mine = new Set(own.map((i) => i.name));
@@ -168,7 +168,7 @@ export function withObjectiveInputs(data: LearnedSkillData, own: SkillInput[] | 
 }
 
 /**
- * R119: a click that picks an item by its name clicks the item a run is given: the step's target takes the input's value
+ * A click that picks an item by its name clicks the item a run is given: the step's target takes the input's value
  * (the recorded point is dropped, so a missing item is reported, never clicked at its old spot).
  */
 export function substituteTarget(step: LearnStep, inputs: SkillInput[] | undefined, values: Map<string, string>): LearnStep {
@@ -270,7 +270,7 @@ export function unblankName(name: string, inputs: SkillInput[] | undefined): str
 
 /**
  * Formats learned skills into the planner's app-card skill list (`AppAbilities.skills`).
- * R134 SRC-3 (design section 5): a skill whose first way is an app command (`data.tool`; replay is tool > address > clicks) is listed
+ * a skill whose first way is an app command (`data.tool`; replay is tool > address > clicks) is listed
  * first and its goal ends with "(command)", so a mission step picks "list aircraft in an area" over moving the map. The name is never
  * changed (the planner looks skills up by it). The order inside each group is kept. The array passed in is put in the same order, in
  * place, because a caller pairs the card with its list by position (LearnService.plannerAbilities reads `all[i]!.data.test`).

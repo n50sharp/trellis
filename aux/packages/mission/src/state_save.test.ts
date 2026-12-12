@@ -1,4 +1,4 @@
-// R113g (F8/F9): every JSON state file of the mission package is saved the safe way. Saves at once leave valid JSON
+// Every JSON state file of the mission package is saved the safe way. Saves at once leave valid JSON
 // with no stray temp file, and a read during a save never sees half a file.
 import assert from "node:assert/strict";
 import fs from "node:fs";

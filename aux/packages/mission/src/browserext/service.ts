@@ -1,4 +1,4 @@
-// Browser extension node side (docs/spec/01-prd.md E16-S18; card t_67ea0d28). The owner's own Chrome, with the Trellis
+// Browser extension node side (docs/spec/01-prd.md). The owner's own Chrome, with the Trellis
 // extension, pairs to this node with a single-use 30-second ticket and opens one session (WebSocket). Every tab the
 // owner attaches becomes a pane (pane_id x-<tab_id>-<session>, source browser_ext) the agent reads (snapshot) and
 // drives (act) over that session. Prototype, open mode: no gate beyond the trust mode; typing into a password, payment
@@ -11,20 +11,20 @@ import { TabHolds, type PaneSession } from "./holds.ts";
 import { createLogger, type Logger } from "../../../aux-sdk/src/log.ts";
 
 export const TICKET_TTL_MS = 30_000;
-/** D64: a pairing ends only when the owner unpairs or after this long with no connection (it was 12 hours and lived in memory only). */
+/** A pairing ends only when the owner unpairs or after this long with no connection (it was 12 hours and lived in memory only). */
 export const SESSION_IDLE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** How often a busy session's "last seen" is written to disk (a restart then loses at most this much of it). */
 const PERSIST_EVERY_MS = 60 * 60 * 1000;
 export const REQUEST_TIMEOUT_MS = 30_000;
-/** R99a: how long openTab waits for the extension of a just-started browser to connect. */
+/** How long openTab waits for the extension of a just-started browser to connect. */
 export const OPEN_TAB_WAIT_MS = 45_000;
 export const OPEN_TAB_NOT_CONNECTED = "Started your browser, but the Kheira browser add-on did not connect. Install it and pair it once (Menu > Connect my browser), then try again.";
-/** D67: the browser was started on the address (the page is open) but the add-on never connected, so Kheira cannot use that tab. */
+/** The browser was started on the address (the page is open) but the add-on never connected, so Kheira cannot use that tab. */
 export const OPEN_TAB_ADDRESS_NOT_CONNECTED = "The page is open in your browser, but the Kheira browser add-on did not connect, so Kheira cannot use it yet. Check that the add-on is installed and paired (Menu > Connect my browser), then try again.";
 export const OPEN_TAB_TOO_OLD = "Update the Kheira browser add-on (reload it) to use Open in my real browser.";
-/** D63: what a request to an out-of-date add-on says when it does not answer (instead of "did not answer"). */
+/** What a request to an out-of-date add-on says when it does not answer (instead of "did not answer"). */
 export const EXT_OUT_OF_DATE = "The browser add-on is out of date: update it";
-/** D63: the add-on version this Kheira ships (static/manifest.json of @trellis/browser-ext; a test keeps the two equal). */
+/** The add-on version this Kheira ships (static/manifest.json of @trellis/browser-ext; a test keeps the two equal). */
 export const CURRENT_EXT_VERSION = "1.1.2";
 export const SNAPSHOT_BUDGET = 6000;
 
@@ -36,7 +36,7 @@ export interface ExtStatusSummary {
   download?: string;
 }
 
-/** D100: plain browser name and possessive for update messages. */
+/** Plain browser name and possessive for update messages. */
 export function extBrowserLabel(browser: string | undefined): { name: string; possessive: string } {
   const raw = (browser ?? "").trim();
   if (/\bedge\b/i.test(raw)) return { name: "Edge", possessive: "Edge's" };
@@ -47,17 +47,17 @@ export function extBrowserLabel(browser: string | undefined): { name: string; po
 
 let registeredBrowserStatus: (() => ExtStatusSummary | null | undefined) | null = null;
 
-/** D100: registers the active node's browser-ext status supplier so createAssist reads it without wiring in aux-node. */
+/** Registers the active node's browser-ext status supplier so createAssist reads it without wiring in aux-node. */
 export function registerBrowserStatusSupplier(fn: (() => ExtStatusSummary | null | undefined) | null): void {
   registeredBrowserStatus = fn;
 }
 
-/** D100: reads the registered node browser-ext status supplier, or null when none is registered. */
+/** Reads the registered node browser-ext status supplier, or null when none is registered. */
 export function getRegisteredBrowserStatus(): ExtStatusSummary | null {
   return registeredBrowserStatus ? (registeredBrowserStatus() ?? null) : null;
 }
 
-/** D100: plain one-line notice when a connected add-on's version differs from Kheira's; null when matching or disconnected. */
+/** Plain one-line notice when a connected add-on's version differs from Kheira's; null when matching or disconnected. */
 export function extUpdateMessage(status: ExtStatusSummary | null | undefined, includeUrl = false): string | null {
   if (!status?.connected) return null;
   const ext = (status.ext_version ?? "").trim();
@@ -70,7 +70,7 @@ export function extUpdateMessage(status: ExtStatusSummary | null | undefined, in
   return `${base} (${dl})`;
 }
 
-/** D63: true when `v` is a dotted version older than `current` (a missing or odd version is not compared). */
+/** true when `v` is a dotted version older than `current` (a missing or odd version is not compared). */
 function versionOlder(v: string | undefined, current: string): boolean {
   const a = (v ?? "").trim().replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10));
   if (a.length === 0 || a.some((n) => !Number.isFinite(n))) return false;
@@ -123,12 +123,12 @@ export interface ExtPaneView {
   in_canvas: "main" | "second" | "none";
   lease: { state: "agent"; holder: string };
   next_step: number;
-  /** R180: the version and browser the add-on this tab came through said in its hello (the canvas says when it is older than Kheira). */
+  /** The version and browser the add-on this tab came through said in its hello (the canvas says when it is older than Kheira). */
   ext_version?: string;
   ext_browser?: string;
-  /** R180: the one session (mission, chat session, exploring run) that holds this tab now; absent = free. */
+  /** The one session (mission, chat session, exploring run) that holds this tab now; absent = free. */
   session?: PaneSession;
-  /** R180: that session in plain words (session.label), the name the canvas labels the tab with. */
+  /** That session in plain words (session.label), the name the canvas labels the tab with. */
   session_name?: string;
 }
 
@@ -180,9 +180,9 @@ export interface BrowserExtOptions {
   missionOfAgent?: (agentId: string) => string | undefined;
   ticketTtlMs?: number;
   requestTimeoutMs?: number;
-  /** R113j: how long navigate waits for the tab's address to reach the asked site. */
+  /** How long navigate waits for the tab's address to reach the asked site. */
   navigateWaitMs?: number;
-  /** D64: where pairings are kept so they survive a restart (pairing_store.ts). Absent = memory only, as before. */
+  /** Where pairings are kept so they survive a restart (pairing_store.ts). Absent = memory only, as before. */
   store?: PairingStore;
   now?: () => number;
   /** Records one act like a pane_action (ledger.append); resolves with the event id. */
@@ -217,13 +217,13 @@ interface Session {
   token: string;
   /** SHA-256 of the token: what the store keeps. */
   hash: string;
-  /** D64: when the browser was last connected or active, and the end of the pairing (last seen + 7 days). */
+  /** When the browser was last connected or active, and the end of the pairing (last seen + 7 days). */
   lastSeen: number;
   expiresAt: number;
   ws?: WsConn;
   browser?: string;
   extVersion?: string;
-  /** D36: what the extension said it answers (hello.caps); an older one says nothing. */
+  /** What the extension said it answers (hello.caps); an older one says nothing. */
   caps?: Set<string>;
   tabs: Map<string, ExtTab & { openedAt: string; step: number; sensitive: Set<string>; lastFrame: number; mission?: ExtMission; viewport?: { w: number; h: number } }>;
   pending: Map<string, Pending>;
@@ -233,7 +233,7 @@ interface Session {
 }
 
 const norm = (t: string): string => t.toUpperCase().replace(/[^A-Z0-9]/g, "");
-/** One spelling for refs (B2): "e29", "@e29", "[e29]" and "[@e29]" are the same ref, kept as "e29". */
+/** One spelling for refs: "e29", "@e29", "[e29]" and "[@e29]" are the same ref, kept as "e29". */
 export const normRef = (v: unknown): string => (typeof v === "string" ? v.trim().replace(/^\[\s*/, "").replace(/\s*\]$/, "").replace(/^@\s*/, "").toLowerCase() : "");
 const str = (v: unknown, max = 2048): string => (typeof v === "string" ? v.slice(0, max) : "");
 
@@ -291,7 +291,7 @@ export class BrowserExtService {
   private readonly o: BrowserExtOptions;
   private readonly tickets = new Map<string, number>(); // normalized ticket -> expires at
   private readonly sessions = new Map<string, Session>(); // token -> session
-  /** D64: pairings read from the store whose token has not been presented since this start (hash -> session). */
+  /** Pairings read from the store whose token has not been presented since this start (hash -> session). */
   private readonly dormant = new Map<string, Session>();
   private lastPersist = 0;
   private liveTimer: ReturnType<typeof setInterval> | undefined;
@@ -299,10 +299,10 @@ export class BrowserExtService {
   private canvas: { main: string | null; second: string | null } = { main: null, second: null };
   private now: () => number;
   private learn: BrowserExtLearnHandler | null = null;
-  /** R99a: openTab calls waiting for an extension session with open_tab to say hello. */
+  /** openTab calls waiting for an extension session with open_tab to say hello. */
   private readonly waiters = new Set<() => void>();
   private readonly statusSupplier = (): ExtStatusSummary => this.status();
-  /** R180: which session holds each pane of this node (the attached tabs and Kheira's own panes): one session per tab. */
+  /** Which session holds each pane of this node (the attached tabs and Kheira's own panes): one session per tab. */
   readonly holds: TabHolds;
   private readonly log: Pick<Logger, "info">;
 
@@ -432,7 +432,7 @@ export class BrowserExtService {
     ws.onMessage((text) => {
       if (s.ws === ws) this.onMessage(s, text);
     });
-    // R99a: a closed socket ends the tabs but not the pairing: the extension reconnects with the same saved token (a browser
+    // A closed socket ends the tabs but not the pairing: the extension reconnects with the same saved token (a browser
     // restart, a network blip) until the token's own expiry, so "pair once" holds and Open in my real browser can wait for it.
     ws.onClose(() => {
       if (s.ws === ws) this.endSession(s, "disconnected", true);
@@ -476,7 +476,7 @@ export class BrowserExtService {
     this.touch(s);
     switch (m.type) {
       case "unpair":
-        // D64: the owner unpaired in the add-on: this pairing ends here too
+        // The owner unpaired in the add-on: this pairing ends here too
         this.endSession(s, "unpaired");
         return;
       case "hello":
@@ -640,7 +640,7 @@ export class BrowserExtService {
     const extVersion = s.extVersion;
     const tabs = s.tabs.size;
     if (!resumable) this.sessions.delete(s.token);
-    // D64: a closed connection counts as the last time the browser was seen; a pairing that never connected keeps its old time
+    // A closed connection counts as the last time the browser was seen; a pairing that never connected keeps its old time
     if (resumable && s.ws) this.touch(s, true);
     else if (!resumable) this.persist();
     for (const id of [...s.tabs.keys()]) this.dropTab(s, id, reason);
@@ -681,7 +681,7 @@ export class BrowserExtService {
   }
 
   /**
-   * D64: the owner unpairs: every pairing ends (connected browsers are let go), the store is cleared, and the old session
+   * The owner unpairs: every pairing ends (connected browsers are let go), the store is cleared, and the old session
    * tokens are refused from now on. Returns how many pairings ended.
    */
   unpair(): number {
@@ -718,8 +718,8 @@ export class BrowserExtService {
   /**
    * The owner selected another mission on the Operation page: every attached tab moves to it (or to none). One audit
    * row per moved tab ("tab moved to mission <name>"). Returns how many tabs moved.
-   * R180: a tab another live session holds (another mission, a chat session, an exploring run) is never moved: it stays with that
-   * session until it ends (R136's step start and the timer only move free tabs and the mission's own). `byOwner` (the owner's own pick
+   * a tab another live session holds (another mission, a chat session, an exploring run) is never moved: it stays with that
+   * session until it ends (step start and the timer only move free tabs and the mission's own). `byOwner` (the owner's own pick
    * on the Operation page) moves it anyway and ends that hold: the owner may always.
    */
   async setMission(next: ExtMission | null, opts: { byOwner?: boolean } = {}): Promise<number> {
@@ -784,7 +784,7 @@ export class BrowserExtService {
   }
 
   /**
-   * D72: lets go of a pane that was attached to the wrong window: the browser is asked to detach the tab (no answer awaited) and
+   * Lets go of a pane that was attached to the wrong window: the browser is asked to detach the tab (no answer awaited) and
    * the pane is dropped here at once, so nothing is listed or usable. False when there is no such pane.
    */
   releasePane(paneId: string): boolean {
@@ -814,7 +814,7 @@ export class BrowserExtService {
     for (const s of this.sessions.values()) {
       if (!s.ws) continue;
       connected = true;
-      // R180: with two add-ons connected the OLDEST one is named (a current second add-on hid the Ryzen 1.0.14 one)
+      // With two add-ons connected the OLDEST one is named (a current second add-on hid the Ryzen 1.0.14 one)
       if (s.extVersion && (!ext || versionOlder(s.extVersion, ext))) {
         ext = s.extVersion;
         browser = s.browser || browser;
@@ -830,7 +830,7 @@ export class BrowserExtService {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         s.pending.delete(reqId);
-        // D63: an add-on that is out of date (it said hello without open_tab, or with an older version) is told to update
+        // An add-on that is out of date (it said hello without open_tab, or with an older version) is told to update
         const old = !s.caps?.has("open_tab") || versionOlder(s.extVersion, CURRENT_EXT_VERSION);
         reject(new BrowserExtError("timeout", old ? EXT_OUT_OF_DATE : `the browser did not answer in ${Math.round((this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS) / 1000)} s`));
       }, this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS);
@@ -850,13 +850,13 @@ export class BrowserExtService {
     return f;
   }
 
-  /** D36: true when the browser attached to this pane says it answers a one-off picture request (an older extension does not). */
+  /** true when the browser attached to this pane says it answers a one-off picture request (an older extension does not). */
   canShot(paneId: string): boolean {
     return this.find(paneId)?.s.caps?.has("shot") === true;
   }
 
   /**
-   * D36: one picture of the tab at the given JPEG quality, asked of the extension on demand (the overlord picture:
+   * One picture of the tab at the given JPEG quality, asked of the extension on demand (the overlord picture:
    * the live screencast is a different, bigger frame). Not an act: no ledger row, no lease.
    */
   async shot(paneId: string, quality: number): Promise<{ jpeg: Uint8Array; w: number; h: number }> {
@@ -870,8 +870,8 @@ export class BrowserExtService {
   }
 
   /**
-   * R101a: true when this machine's add-on has been paired and the pairing is still good (a session that has not expired),
-   * whether or not the browser is connected right now. D64: a pairing survives a node restart (it is kept in the store) and ends
+   * true when this machine's add-on has been paired and the pairing is still good (a session that has not expired),
+   * whether or not the browser is connected right now. A pairing survives a node restart (it is kept in the store) and ends
    * only when the owner unpairs or after 7 days with no connection. Open app's auto choice reads this.
    */
   isPaired(): boolean {
@@ -913,7 +913,7 @@ export class BrowserExtService {
     });
   }
 
-  /** R113j: waits until an attached tab's address reaches `askedOrigin` (via tab_attached), or times out / detaches. */
+  /** Waits until an attached tab's address reaches `askedOrigin` (via tab_attached), or times out / detaches. */
   private waitForTabOrigin(
     s: Session,
     tabId: string,
@@ -946,10 +946,10 @@ export class BrowserExtService {
   }
 
   /**
-   * R99a: opens `rawUrl` in a normal tab of the owner's real browser and attaches it; returns the new pane. A connected
+   * Opens `rawUrl` in a normal tab of the owner's real browser and attaches it; returns the new pane. A connected
    * extension with the open_tab capability is asked at once. With none, `launchBrowser(url)` starts the machine's browser and
    * this waits (waitMs, 45 s) for the extension to connect. Only http and https are opened.
-   * D67: a launcher that starts the browser ON the address says so (`started_on_address`): the page is then already open, so
+   * a launcher that starts the browser ON the address says so (`started_on_address`): the page is then already open, so
    * when the extension connects it is asked to attach THAT tab (attach_tab, found by its address) instead of opening a second
    * one; an extension without attach_tab, or one that finds no such tab, gets open_tab as before. If the extension never
    * connects, the page stays open and the answer says the add-on did not connect.
@@ -1012,7 +1012,7 @@ export class BrowserExtService {
     }
   }
 
-  /** R79: starts CDP Network capture on an attached tab for Learn API. */
+  /** Starts CDP Network capture on an attached tab for Learn API. */
   async startNetCapture(
     paneId: string,
     origin: string,
@@ -1029,7 +1029,7 @@ export class BrowserExtService {
     }
   }
 
-  /** R79: stops CDP Network capture on an attached tab; returns null if already detached. */
+  /** Stops CDP Network capture on an attached tab; returns null if already detached. */
   async stopNetCapture(paneId: string): Promise<Record<string, unknown> | null> {
     const f = this.find(paneId);
     if (!f) return null;
@@ -1038,7 +1038,7 @@ export class BrowserExtService {
     return m.result && typeof m.result === "object" ? (m.result as Record<string, unknown>) : null;
   }
 
-  /** R79: starts Watch me page listener on an attached tab. */
+  /** Starts Watch me page listener on an attached tab. */
   async startWatchMe(
     paneId: string,
     onEvent: (event: Record<string, unknown>) => void,
@@ -1054,7 +1054,7 @@ export class BrowserExtService {
     }
   }
 
-  /** R79: stops Watch me page listener on an attached tab. */
+  /** Stops Watch me page listener on an attached tab. */
   async stopWatchMe(paneId: string): Promise<void> {
     const f = this.find(paneId);
     if (!f) return;
@@ -1138,7 +1138,7 @@ export class BrowserExtService {
           snapshot = { text: snap };
           tab.sensitive = sensitiveRefs(snap, o.refs);
         }
-        // R113j: on navigate, an echoed act_result.url without a snapshot is not proof the tab moved; wait for tab_attached to reach the asked site.
+        // On navigate, an echoed act_result.url without a snapshot is not proof the tab moved; wait for tab_attached to reach the asked site.
         if ((kind !== "navigate" || snap) && str(o.url)) tab.url = str(o.url);
         if (str(o.title, 300)) tab.title = str(o.title, 300);
         if (kind === "navigate") {
@@ -1161,7 +1161,7 @@ export class BrowserExtService {
     } catch (e) {
       const be = e as { code?: unknown; message?: unknown };
       const code = typeof be.code === "string" ? be.code : "E_INTERNAL";
-      // D83: a socket error word (EPIPE, ECONNRESET) never reaches the agent or the owner as it is: it says what happened in plain words
+      // A socket error word (EPIPE, ECONNRESET) never reaches the agent or the owner as it is: it says what happened in plain words
       const raw = typeof be.message === "string" ? be.message : String(e);
       let msg = /\b(EPIPE|ECONNRESET|ECONNABORTED|socket hang up)\b/i.test(raw)
         ? "the link to the browser dropped while this ran; the page may or may not have changed, so read it again before the next step"
@@ -1220,7 +1220,7 @@ export class BrowserExtService {
     return view;
   }
 
-  /** R79: late-binds the node's learn wiring so /mission/api/browser/learn/* routes work from the side panel. */
+  /** late-binds the node's learn wiring so /mission/api/browser/learn/* routes work from the side panel. */
   setLearnHandler(h: BrowserExtLearnHandler | null): void {
     this.learn = h;
   }
@@ -1233,7 +1233,7 @@ export class BrowserExtService {
   close(): void {
     if (registeredBrowserStatus === this.statusSupplier) registeredBrowserStatus = null;
     if (this.liveTimer) clearInterval(this.liveTimer);
-    // D64: stopping Kheira (a restart or an update) is not an unpair: the pairings stay in the store
+    // Stopping Kheira (a restart or an update) is not an unpair: the pairings stay in the store
     for (const s of [...this.sessions.values()]) this.endSession(s, "node stopping", true);
     this.tickets.clear();
   }

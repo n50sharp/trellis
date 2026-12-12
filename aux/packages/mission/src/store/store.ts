@@ -1,6 +1,6 @@
-// A9 mission store: the missions and mission_tasks tables of fleet.db (overlord aux, T102).
+// A9 mission store: the missions and mission_tasks tables of fleet.db (overlord aux).
 // Specification references:
-// - specs/009-missions/spec.md design decisions 1 (a mission is data on top of the E31 queue, rebuilt by replay),
+// - specs/009-missions/spec.md design decisions 1 (a mission is data on top of the task queue, rebuilt by replay),
 //   2 (an app is a record: an http(s) origin string or {app_id, source, origin|command}) and 8; scenario 1
 // - docs/spec/05-design.md section 3.5 (missions, mission_tasks rows)
 // - schema/v1/events.json mission_created, mission_planned, mission_state_change
@@ -59,7 +59,7 @@ export interface Mission {
   interests: string[];
   sub_objectives: string[];
   roles: MissionRole[];
-  /** R113m: the machines the owner picked (a machine's name or node id); every step of the plan goes to one of them. Empty: the planner chooses. */
+  /** The machines the owner picked (a machine's name or node id); every step of the plan goes to one of them. Empty: the planner chooses. */
   machines: string[];
   state: MissionState;
   mode: TrustMode | null;
@@ -84,7 +84,7 @@ export type StepWayHint = "direct" | "agent" | { skill: string; inputs: Record<s
 export interface MissionTask {
   mission_id: string;
   step_no: number;
-  /** The E31 task once the step fanned out (mission.start); null while only planned. */
+  /** The task once the step fanned out (mission.start); null while only planned. */
   task_id: string | null;
   assignee: string;
   app_id: string | null;
@@ -486,7 +486,7 @@ export class MissionStore {
     ).run(archived ? 1 : 0, archived ? at : null, archived ? by : null, at, missionId);
   }
 
-  /** R71: remove a mission and everything derived for it (plan steps, modes). The ledger keeps its events and a mission_deleted marker. */
+  /** Remove a mission and everything derived for it (plan steps, modes). The ledger keeps its events and a mission_deleted marker. */
   deleteMission(missionId: string): void {
     this.stmt("DELETE FROM mission_tasks WHERE mission_id = ?").run(missionId);
     this.stmt("DELETE FROM mission_modes WHERE mission_id = ?").run(missionId);

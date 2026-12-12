@@ -1,4 +1,4 @@
-// Reviewer repros for card t_f4f692b4 (R145/R146/R148). Not part of the change.
+// Reviewer repros. Not part of the change.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { minion } from "@trellis/fleet";
@@ -79,7 +79,7 @@ test("REVIEW: R146b step 4 is confirmed by a chat post naming no aircraft while 
   assert.ok(!lines.some((l) => /posted it in the chat/.test(l)), `confirmed with no aircraft named:\n${lines.join("\n")}`);
 });
 
-// F-CLAIMED-WINDOW: R145 now lets the chat send Stop to a CLAIMED task. While the machine is still opening the app (task claimed,
+// F-CLAIMED-WINDOW: the chat now lets the chat send Stop to a CLAIMED task. While the machine is still opening the app (task claimed,
 // no run registered yet: run.ts registers the run only after host.open / the run approval), the Stop is kept as a note and every
 // step then runs anyway.
 test("REVIEW: a bare Stop sent while the claimed task is still opening its app does not stop the run", async () => {

@@ -1,4 +1,4 @@
-// R111 (Kheira v1.0.4), rework: the overlord asks each minion about its own leftovers over the fleet channel it already uses for
+// The overlord asks each minion about its own leftovers over the fleet channel it already uses for
 // pane actions (kind terminal.run with command "cleanup_op"; the minion answers terminal.out with `cleanup_result`). No new fleet
 // kind, no new port. This file has no sockets: the node hands it a `send`.
 //

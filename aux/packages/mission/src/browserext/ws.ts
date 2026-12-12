@@ -1,4 +1,4 @@
-// Minimal RFC 6455 server side for the browser extension session (docs/spec/01-prd.md E16-S18). No dependency:
+// Minimal RFC 6455 server side for the browser extension session (docs/spec/01-prd.md). No dependency:
 // the node only needs text frames (JSON), ping/pong and close. Client frames are masked, server frames are not.
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";

@@ -68,7 +68,7 @@ const FLOW_PAGES: Record<string, string> = {
 };
 
 /** Trust service the mission service may carry (spec 012); the trust routes answer 503 without it. */
-/** R113b: `recommendations` is still set by wire_trust_overlord; the done/dismiss route is gone (its card was never drawn). */
+/** `recommendations` is still set by wire_trust_overlord; the done/dismiss route is gone (its card was never drawn). */
 type TrustService = { mode?: ModeApiDeps; recommendations?: Parameters<typeof handleRecommendation>[0]; audit?: AuditDeps };
 
 /** The node's selected mission (what an attached browser tab joins); bound late on the service by wire_services. */
@@ -77,7 +77,7 @@ export interface MissionSelection {
   select(missionId: string | null): Promise<void> | void;
 }
 
-// Card t_b9f80752 (D5): the meter lives in context_meter.ts; the node has ONE (nodeContextMeter), fed by api.ts.
+// The meter lives in context_meter.ts; the node has ONE (nodeContextMeter), fed by api.ts.
 export { createContextMeter, nodeContextMeter } from "./context_meter.ts";
 export type { ContextMeterPort, ContextUsage } from "./context_meter.ts";
 
@@ -165,7 +165,7 @@ function serveStaticFile(
 
   const ext = path.extname(resolvedTarget).toLowerCase();
   const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
-  // R82-C4: ETag/304 and gzip live in static_send.ts.
+  // ETag/304 and gzip live in static_send.ts.
   if (!sendStaticFile(req, res, resolvedTarget, contentType)) {
     sendError(res, 404, "E_NOT_FOUND", "not found");
   }
@@ -330,7 +330,7 @@ function parseCreateInput(body: Record<string, unknown>): CreateMissionInput {
   if (roles) fields.roles = roles;
   const systems = asStringList(src.systems, "systems");
   if (systems) fields.systems = systems;
-  // R144: the machines the owner picked (R113m pin) reach the store; they were dropped here, so every mission was unpinned
+  // The machines the owner picked (pin) reach the store; they were dropped here, so every mission was unpinned
   const machines = asStringList(src.machines, "machines");
   if (machines && machines.length > 0) fields.machines = machines;
 
@@ -339,7 +339,7 @@ function parseCreateInput(body: Record<string, unknown>): CreateMissionInput {
   return out;
 }
 
-/** D29: the setup page's edits. Unlike create, an empty list or an empty text is a real change (it clears the field). */
+/** The setup page's edits. Unlike create, an empty list or an empty text is a real change (it clears the field). */
 function parseUpdateInput(body: Record<string, unknown>): UpdateMissionInput {
   const out: UpdateMissionInput = {};
   if (body.text !== undefined && body.text !== null) {
@@ -362,7 +362,7 @@ function parseUpdateInput(body: Record<string, unknown>): UpdateMissionInput {
     if (typeof v !== "string") throw new MissionWebError("E_BAD_REQUEST", `${k} must be a string`);
     fields[k] = v.trim();
   }
-  // R144: machines too (an empty list unpins the mission)
+  // Machines too (an empty list unpins the mission)
   for (const k of ["success_criteria", "constraints", "interests", "sub_objectives", "systems", "machines"] as const) {
     const v = asStringList(src[k], k);
     if (v) fields[k] = v;
@@ -451,7 +451,7 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         pathname === "/mission/static/index.html" ||
         pathname === "/mission/static/setup.html";
       if (isLegacyPage && (method === "GET" || method === "HEAD")) {
-        // R113a: old index.html and setup.html are retired; keep saved links redirecting to the current flow page.
+        // Old index.html and setup.html are retired; keep saved links redirecting to the current flow page.
         const location = welcome
           ? FLOW_PAGES[(await welcome.flow.get(welcome.owner(req) ?? "")).step] ?? FLOW_PAGES.welcome
           : FLOW_PAGES.operate;
@@ -460,7 +460,7 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         return true;
       }
 
-      // Card T216: before Finish the Operation page forwards to the step the owner is on; after it, every page is reachable.
+      // Before Finish the Operation page forwards to the step the owner is on; after it, every page is reachable.
       if (welcome && pathname === "/mission/static/operate.html" && (method === "GET" || method === "HEAD")) {
         const flow = await welcome.flow.get(welcome.owner(req) ?? "");
         if (flow.step !== "operate") {
@@ -470,7 +470,7 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         }
       }
 
-      // The mission picked on the Operation page (card t_88ec307b): attached browser tabs join it. The node binds `selection`
+      // The mission picked on the Operation page: attached browser tabs join it. The node binds `selection`
       // late on the service (wire_services), like `welcome`; without it the routes answer 503.
       if (pathname === "/mission/api/selected") {
         const sel = ((options.getService ? options.getService() : currentService) as { selection?: MissionSelection } | undefined)?.selection;
@@ -503,7 +503,7 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
           options.contextMeter ??
           ((options.getService ? options.getService() : currentService) as { contextMeter?: ContextMeterPort } | undefined)?.contextMeter ??
           nodeContextMeter();
-        // D5: the mission in view is optional; the meter is one per node and falls back to the node's latest report
+        // The mission in view is optional; the meter is one per node and falls back to the node's latest report
         const mission = parsedUrl.searchParams.get("mission")?.trim() ?? "";
         const usage = await port.usage(mission);
         if (!usage) {
@@ -514,7 +514,7 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         return true;
       }
 
-      // R111 (Kheira v1.0.4): leftovers for the agent tool `cleanup` (no page button). GET lists them grouped by machine;
+      // Leftovers for the agent tool `cleanup` (no page button). GET lists them grouped by machine;
       // POST /clean clears the given ids (dead references freely; a live app only with `approved`; an app the owner opened
       // or a tab he attached only when its id is also in `named`). Bound late on the service as `cleanup`, like `selection`.
       if (pathname === "/mission/api/leftovers" || pathname === "/mission/api/leftovers/clean") {
@@ -649,7 +649,7 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         return true;
       }
 
-      // R87: a mission blocked by a cap or an error: Continue (same machine, from its step) or stop. Owner login only.
+      // A mission blocked by a cap or an error: Continue (same machine, from its step) or stop. Owner login only.
       const blockMatch = /^\/mission\/api\/([^/]+)\/(continue|stop)$/.exec(pathname);
       if (blockMatch) {
         if (method !== "POST") {
@@ -669,7 +669,7 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         return true;
       }
 
-      // R122: set an ended mission up again (the same mission, a new run). Owner login only.
+      // Set an ended mission up again (the same mission, a new run). Owner login only.
       const rerunMatch = /^\/mission\/api\/([^/]+)\/rerun$/.exec(pathname);
       if (rerunMatch) {
         if (method !== "POST") {

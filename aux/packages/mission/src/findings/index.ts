@@ -1,4 +1,4 @@
-// T108 findings: the minion `mission.finding` tool and the overlord consumer (specs/009-missions/spec.md decisions 1, 3).
+// The minion `mission.finding` tool and the overlord consumer (specs/009-missions/spec.md decisions 1, 3).
 export {
   FINDING_TOOL,
   EVIDENCE_KINDS,

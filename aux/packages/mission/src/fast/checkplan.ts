@@ -1,6 +1,6 @@
-// Card t_72e96490 (R76, v0.11.2; docs/fast-decisions.md): the CHECK PLAN of a watch job. Owner's words (CHANGELOG R76):
+// See docs/fast-decisions.md. The CHECK PLAN of a watch job. Owner's words:
 // "tasks that or monitoring jobs that need to be fast". A watch job (chat/work.ts) is today a full agent turn on every tick.
-// A plan is written ONCE, when the job is added: the machine's agent names one learned READ op (R75 ops are read-only), the
+// A plan is written ONCE, when the job is added: the machine's agent names one learned READ op (ops are read-only), the
 // field in its answer, and a rule. Then a tick is: run the op, take the field, apply the rule IN CODE (a threshold), or ask
 // JEV a typed yes/no about the reduced reading (a "jev" rule, only when fast.json readings = reduced). Any doubt falls back
 // to the agent turn. This file is the pure part: strict parsing, the field path, the rule, the reduced reading, the prompt.

@@ -1,4 +1,4 @@
-// HTTP and WebSocket routes of the browser extension (card t_67ea0d28; contract in the card brief):
+// HTTP and WebSocket routes of the browser extension (contract in the card brief):
 //   POST /mission/api/browser/ticket  -> {ticket, expires_at, ttl_s, node_id, address, download}  (Operation page, Menu -> Connect my browser)
 //   POST /mission/api/browser/pair    {ticket} -> {session_token, node_id, expires_at}            (the extension; never a URL query)
 //   GET  /mission/api/browser/status  -> {connected, tabs}                                        (the Operation page)
@@ -66,7 +66,7 @@ export interface BrowserExtHttp {
   upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): boolean;
   /** Attached browser-extension panes on this node. */
   list?(): ExtPaneView[];
-  /** D100: live browser add-on connection and version status. */
+  /** Live browser add-on connection and version status. */
   status?(): ExtStatusSummary;
 }
 

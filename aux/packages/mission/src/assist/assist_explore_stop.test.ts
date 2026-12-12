@@ -1,4 +1,4 @@
-// v1.0.12 (card t_f0c00ad9): a bare "stop" typed in the overlord's Agent Chat while that chat explores ends the exploring session:
+// A bare "stop" typed in the overlord's Agent Chat while that chat explores ends the exploring session:
 // isExploring is false after, the agent turn is cancelled, and ONE plain line is posted. Without exploring, "stop" goes as before.
 // Covered for this machine's own explore (exploreChat, in process) and another machine's (its node; the stop is sent there).
 import assert from "node:assert/strict";

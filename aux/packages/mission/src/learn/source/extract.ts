@@ -1,4 +1,4 @@
-// R134 SRC-1: Generic plain-code extractors E1-E7 (no model, no spawn, no app names).
+// Generic plain-code extractors E1-E7 (no model, no spawn, no app names).
 // Design: docs/design/2026-12-06-r134-use-source-code.md (section 3.3, card 5 of section 7).
 import {
   redactSourceText,
@@ -631,7 +631,7 @@ export function extractFacts(intake: IntakeResult, opts: ExtractOptions = {}): S
     }
   }
 
-  // R135: repo text that reads like an instruction to an agent is not kept (the command itself stays; only its words go)
+  // Repo text that reads like an instruction to an agent is not kept (the command itself stays; only its words go)
   const tools = [...toolMap.values()].map((t) => {
     const { title, description, ...rest } = t;
     return { ...rest, ...(title && safe(title) ? { title } : {}), ...(description && safe(description) ? { description } : {}) };

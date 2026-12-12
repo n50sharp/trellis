@@ -1,4 +1,4 @@
-// v1.1.0 C3b: saving learned ops onto an app-driver skill written in the Agent Skills form (version, app_origins and
+// Saving learned ops onto an app-driver skill written in the Agent Skills form (version, app_origins and
 // read_ops under `metadata`) bumps its real version, keeps its other addresses and keeps its read ops.
 import assert from "node:assert/strict";
 import { test } from "node:test";

@@ -1,4 +1,4 @@
-// D100 (Kheira v1.0.4): in chat, an out-of-date add-on is named plainly when asked about the add-on or when an add-on action fails; same version shows nothing.
+// In chat, an out-of-date add-on is named plainly when asked about the add-on or when an add-on action fails; same version shows nothing.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

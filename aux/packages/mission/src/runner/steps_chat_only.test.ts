@@ -1,4 +1,4 @@
-// v1.0.8 Changi gate: a step that only posts in the chat is confirmed by the agent's reply, not by the app page.
+// A step that only posts in the chat is confirmed by the agent's reply, not by the app page.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chatOnlyStep } from "./steps.ts";

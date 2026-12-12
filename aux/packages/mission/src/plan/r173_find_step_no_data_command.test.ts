@@ -1,7 +1,7 @@
-// R173 (Kheira; CHANGELOG R173): Changi run 3 (docs/e2e-ryzen/2026-12-08/M1-chat-v115-run3.txt): step 3 "Find an aircraft that is leaving Changi
+// Changi run 3 (docs/e2e-ryzen/2026-12-08/M1-chat-v115-run3.txt): step 3 "Find an aircraft that is leaving Changi
 // Airport and select it on the map so it is highlighted on screen (skill: Aircraft in area)" ran a background data command. A find / select / pick
-// step never gets a read-only data command as its way (R171 kept it with "show it selected"); the data commands stay for reading the details or the
-// track of an aircraft already chosen, and a command the owner named stays (R170). The planner's own checks, real; skill list shaped as on Ryzen.
+// step never gets a read-only data command as its way (kept it with "show it selected"); the data commands stay for reading the details or the
+// track of an aircraft already chosen, and a command the owner named stays. The planner's own checks, real; skill list shaped as on Ryzen.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collectAppAbilities, type AbilitySkill } from "./abilities.ts";

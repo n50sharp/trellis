@@ -16,7 +16,7 @@ export interface WelcomeState {
   base_url: string;
   api: string;
   done: boolean;
-  /** Finish was pressed (card T216); reset clears it. */
+  /** Finish was pressed; reset clears it. */
   setup_complete: boolean;
   role: "overlord" | "minion";
   providers: ProviderPreset[];
@@ -30,7 +30,7 @@ export interface WelcomeDeps {
   /** overlord agent profiles whose model is set on save (missing files are skipped) */
   agents?: string[];
   presets?: ProviderPreset[];
-  /** R27: limits the live model list reported for a model (context_window / max_output), when known; never guessed. */
+  /** Limits the live model list reported for a model (context_window / max_output), when known; never guessed. */
   modelInfo?: (provider: string, model: string) => { context_window?: number; max_output?: number } | undefined;
   /** which node this record belongs to (default overlord) */
   role?: "overlord" | "minion";
@@ -52,7 +52,7 @@ export interface Welcome {
   /** Forgets the welcome record and setup_complete so the next visit starts at Welcome. Models, missions, keys stay. */
   reset(): Promise<WelcomeState>;
   setupComplete(): Promise<boolean>;
-  /** D7: when a live/cached provider list loads, map stale agent profile models and upgrade smaller limits. */
+  /** When a live/cached provider list loads, map stale agent profile models and upgrade smaller limits. */
   reconcileLiveModels?(
     provider: string,
     catalog: { source?: string; models?: Array<{ id: string; label?: string; context_window?: number; max_output?: number }> },
@@ -65,7 +65,7 @@ interface Saved {
   model: string;
   by: string;
   at: string;
-  /** added by T216; files written before it read as not complete */
+  /** Files written before this field existed read as not complete */
   setup_complete?: boolean;
   completed_at?: string;
   role?: "overlord" | "minion";

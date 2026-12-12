@@ -1,4 +1,4 @@
-// D95 + R118 (docs/68-skill-building-method-improvements.md item 5): the app's direct way.
+// See docs/68-skill-building-method-improvements.md item 5. The app's direct way.
 // When a control step changed the page address in 1 to 3 stable parameters (ignoring drifting keys like
 // camera position or time) and the page then showed the goal's end state, the skill keeps that address change.
 // A run applies it first (same pane, same address, only those parameters changed) and falls back to the clicks.

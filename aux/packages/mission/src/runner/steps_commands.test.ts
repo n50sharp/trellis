@@ -1,4 +1,4 @@
-// D109c (Kheira v1.0.8; CHANGELOG D109c): mission steps use the app's own commands. The planner is given the app's command skills, plans
+// Mission steps use the app's own commands. The planner is given the app's command skills, plans
 // find-by-command then watch-by-command, and the runner calls them (reads only; a change command asks first). The app here is a FAKE set of
 // commands; the planner, the plan check, the step specs, the command way and the mission runner are the real ones. No app, no network.
 import { test } from "node:test";
@@ -15,7 +15,7 @@ import type { MissionAgentPort, MissionTurnRequest } from "./types.ts";
 
 const origin = "http://app.test:4173";
 
-/** The fake app: a place-name area fails (the D108h lead), numbers answer; the track grows by one point at every call. */
+/** The fake app: a place-name area fails (the lead), numbers answer; the track grows by one point at every call. */
 function fakeApp() {
   const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
   let points = 0;

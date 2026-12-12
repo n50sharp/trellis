@@ -1,5 +1,5 @@
-// R77 (v0.11.2): the voice route of one node (/mission/api/voice). Real http server, real WebSocket handshake (the global
-// client), FakeVoiceEngine for listening (R90: the node no longer speaks). No model, no network beyond loopback.
+// The voice route of one node (/mission/api/voice). Real http server, real WebSocket handshake (the global
+// client), FakeVoiceEngine for listening (the node no longer speaks). No model, no network beyond loopback.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";

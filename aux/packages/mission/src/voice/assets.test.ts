@@ -1,4 +1,4 @@
-// R77 (v0.11.2): tests for the voice pack pins, folder rules and presence checks. No network; files are tiny fixtures.
+// Tests for the voice pack pins, folder rules and presence checks. No network; files are tiny fixtures.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";

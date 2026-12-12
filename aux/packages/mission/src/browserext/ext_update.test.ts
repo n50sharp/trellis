@@ -1,4 +1,4 @@
-// D100 (Kheira v1.0.4): an out-of-date add-on is named plainly with how to update it.
+// An out-of-date add-on is named plainly with how to update it.
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";

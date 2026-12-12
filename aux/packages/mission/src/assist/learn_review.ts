@@ -1,4 +1,4 @@
-// The Learn API review card in Agent Chat (R75-3). One chat message per review, drawn like the approval messages: the text is
+// The Learn API review card in Agent Chat. One chat message per review, drawn like the approval messages: the text is
 // plain words (PLAIN_REPLY), the buttons are Keep / Drop / Rename on each op and Save at the bottom. The data and the rules live in
 // learn/ops_review.ts (LearnOpsService); this file is the page's way in:
 //   GET  /mission/api/assist/learn-reviews                                    -> { messages: LearnReviewMessage[] }

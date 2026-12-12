@@ -1,6 +1,6 @@
-// C14 (Kheira v1.1.0 M13c, docs/78-v110-design.md 5.4 point 2, 5.7 C14, 6.1): stop retrying the same failure. A real node.db
-// (memory/src/db.ts + the C12 projection skill_runs.ts applySkillEvent) gets every skill_run the learn service writes; the guard
-// reads it once per run (health_guard.ts holdReader). Prints MEMEVAL m13_retries_after_hold=... (the C11 report reads it).
+// See docs/78-v110-design.md 5.4 point 2, 5.7, 6.1. Stop retrying the same failure. A real node.db
+// (memory/src/db.ts + the projection skill_runs.ts applySkillEvent) gets every skill_run the learn service writes; the guard
+// reads it once per run (health_guard.ts holdReader). Prints MEMEVAL m13_retries_after_hold=... (the memory eval report reads it).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -102,7 +102,7 @@ test("C14: the agent asks for a skill 5 times after it fails: 2 runs, then held 
     assert.equal(held.via, "agent");
     assert.equal(held.fp, ran(h.runs)[1]!.fp, "a held run is grouped with the failure it repeats");
     assert.match(answers[2]!, /^This skill failed the same way twice \(.+\)\. Do the goal yourself with pane_act \(your finish repairs the skill\), or tell the owner\.$/);
-    // "your finish repairs the skill": the held run armed the D97 repair on its pane (an agent run first ends any earlier one)
+    // "your finish repairs the skill": the held run armed the repair on its pane (an agent run first ends any earlier one)
     assert.equal(h.svc.repairing("p1")?.skill, ID);
     // the failure group counts the held runs (grouped like failures)
     const g = h.db.stmt("SELECT count FROM skill_failures WHERE skill = ? AND fp = ?").get(ID, held.fp!) as { count: number };

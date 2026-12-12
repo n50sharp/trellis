@@ -1,7 +1,7 @@
-// R112e (Kheira v1.0.4; CHANGELOG R112): a timed watch step on the minion checks the page every every_s seconds for for_min minutes,
+// A timed watch step on the minion checks the page every every_s seconds for for_min minutes,
 // keeps its target while the page still shows it, picks a new one that fits the goal when it is lost and says so, posts ONE short
 // line in Agent Chat at every check, takes a small picture at the start, on each target change and at the end, stops at for_min
-// (or on the owner's Stop) and never later, and pauses with ONE question when the page cannot be read twice in a row (R112d).
+// (or on the owner's Stop) and never later, and pauses with ONE question when the page cannot be read twice in a row.
 // Real mission runner on the real TaskRunner; a fake host, sender, agent, clock and page at the edge (no app, no network, no waiting).
 import { test } from "node:test";
 import assert from "node:assert/strict";

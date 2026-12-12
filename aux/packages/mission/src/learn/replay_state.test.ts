@@ -1,4 +1,4 @@
-// D94 (Kheira v1.0.4): a learned skill looks at the screen first. Fake page with a Data layers panel and a Live flights
+// A learned skill looks at the screen first. Fake page with a Data layers panel and a Live flights
 // switch; the same recorded steps must work whether the panel is open or closed and the switch on or off.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -198,7 +198,7 @@ test("D94: recording a click on a switch that shows its state keeps whether it w
   assert.equal((steps[0] as { target: LearnTarget }).target.on, true);
 });
 
-// ---- D94 addition: the skill keeps its goal and end state; a step that cannot be matched hands over to the agent
+// ---- addition: the skill keeps its goal and end state; a step that cannot be matched hands over to the agent
 
 test("D94: the goal is worked out at record time from the last switch step (label flip)", () => {
   const g = deriveGoal("Turn on live flight", STEPS);

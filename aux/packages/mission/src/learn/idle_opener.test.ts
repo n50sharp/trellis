@@ -1,4 +1,4 @@
-// D108d: dropIdleOpeners drops a skill's leading idle opener(s); no idleOpener mark is ever saved.
+// dropIdleOpeners drops a skill's leading idle opener(s); no idleOpener mark is ever saved.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { dropIdleOpeners } from "./idle_opener.ts";

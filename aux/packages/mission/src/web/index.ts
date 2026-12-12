@@ -1,4 +1,4 @@
-// Public exports for @trellis/mission web routes (spec 009, T105).
+// Public exports for @trellis/mission web routes.
 export {
   createMissionHandler,
   mountMissionRoutes,

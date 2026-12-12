@@ -1,4 +1,4 @@
-// R75-3: verify (one replay each), the review card (works / failed, Keep / Drop / Rename), save as a new version of
+// Verify (one replay each), the review card (works / failed, Keep / Drop / Rename), save as a new version of
 // app-driver-<slug> with ops/ and the Watch-me steps. Offline: a fake page fetch, a real skills folder in a temp dir.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -48,7 +48,7 @@ interface SeenReq {
   body?: string;
 }
 
-/** A page whose fetch() answers by address: the CDP Runtime.evaluate of R75-4's in-page call (op_call.ts), no browser. */
+/** A page whose fetch() answers by address: the CDP Runtime.evaluate of the in-page call (op_call.ts), no browser. */
 function fakePage(answer: (req: SeenReq) => { status: number; body: string }, seen: SeenReq[] = [], methods: string[] = []): PageSession {
   return {
     send: async (method, params = {}) => {

@@ -1,4 +1,4 @@
-// R77 (v0.11.2): verify THIRD_PARTY_NOTICES.md covers every licence in VOICE_FILES and the ported hermes-talk / hermes-jev code.
+// Verify THIRD_PARTY_NOTICES.md covers every licence in VOICE_FILES and the ported hermes-talk / hermes-jev code.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";

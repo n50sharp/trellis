@@ -1,4 +1,4 @@
-// R108 (Kheira v1.0.1) explore-an-app. Two pure helpers for a Watch/Learn session the AGENT runs on one of its panes:
+// explore-an-app. Two pure helpers for a Watch/Learn session the AGENT runs on one of its panes:
 //   - exploreCheck: the safe-actions guard. While a session is marked exploring the agent may only look and move around the
 //     app (navigate inside the app's own site, click links / tabs / menus, open and close dialogs, scroll, type into search
 //     boxes). Anything that saves, sends, buys, deletes, signs out, downloads, types a password or leaves the site is refused
@@ -16,7 +16,7 @@ import { isRiskyByVerbAndObject } from "./risk.ts";
 import type { SeedCoverageItem } from "./coverage.ts";
 import type { PaneView } from "./types.ts";
 
-/** The longest an exploring session runs when the agent does not say: 15 minutes (R110: 10 was too short to cover an app's features). */
+/** The longest an exploring session runs when the agent does not say: 15 minutes (10 was too short to cover an app's features). */
 export const EXPLORE_DEFAULT_MS = 15 * 60_000;
 /** The most it may run, whatever the agent asks for: 30 minutes. */
 export const EXPLORE_MAX_MS = 30 * 60_000;
@@ -32,7 +32,7 @@ export type ExploreView = Omit<PaneView, "refs"> & { refs: Array<PaneView["refs"
 
 export type ExploreVerdict = { ok: true } | { ok: false; reason: string };
 
-/** Buttons named like these save, send, buy, delete or leave: never pressed while exploring (R120: reset/clear judged with object). */
+/** Buttons named like these save, send, buy, delete or leave: never pressed while exploring (reset/clear judged with object). */
 const RISKY_NAME = /\b(save|send|submit|delete|remove|buy|pay|purchase|confirm|publish|checkout|check out|place order|order now|erase|destroy|discard|archive|approve|reject|transfer|apply changes|sign out|log out|logout|unsubscribe|subscribe|reset|resets|clear|clears|merge|deploy|post|create|add to cart|download|export)\b/i;
 const DOWNLOAD_NAME = /\b(download|export)\b/i;
 const FILE_NAME = /\.(zip|gz|tgz|7z|rar|exe|msi|dmg|pkg|deb|rpm|iso|csv|xlsx?|docx?|pptx?|pdf)\s*(\(|$)/i;
@@ -44,7 +44,7 @@ const KINDS = new Set(["click", "type", "key", "scroll", "navigate", "select", "
 const refuse = (reason: string): ExploreVerdict => ({ ok: false, reason });
 
 /**
- * D78: a tab of the owner's own browser (through the add-on) gives the page as text, one line per element: `[e12] link "Name" (flags)`,
+ * A tab of the owner's own browser (through the add-on) gives the page as text, one line per element: `[e12] link "Name" (flags)`,
  * with `Page:`, `URL:` and `Viewport:` lines on top. This reads that text as the same view a Kheira pane gives (no boxes, no link
  * addresses: the add-on's snapshot does not carry them). `fallback` fills what the text lacks (the tab's own address and title).
  */
@@ -101,7 +101,7 @@ function target(view: ExploreView, a: Record<string, unknown>): Ref | undefined 
 }
 
 /**
- * D108: tells the feature list what an act did, BEFORE it runs: a click of a named control (what the page shows next that was not there is
+ * Tells the feature list what an act did, BEFORE it runs: a click of a named control (what the page shows next that was not there is
  * credited to it, as the presses that reveal those controls), or an address load (the page starts over). `view` is the page the act was made on.
  */
 export function noteAct(list: FeatureList, req: unknown, view: ExploreView): void {
@@ -167,13 +167,13 @@ function one(a: Record<string, unknown>, view: ExploreView, appOrigin: string): 
       if (leavesSite(el.href, view, appOrigin)) return refuse(`"${label || "that link"}" leaves the app's site, and exploring stays inside the app`);
       if (DOWNLOAD_HREF.test(el.href)) return refuse(`"${label || "that link"}" is a file download, and exploring does not download files`);
     } else if (el.role === "link" && FILE_NAME.test(label)) {
-      // D78: a tab of the owner's browser has no link addresses to look at, so a link named like a file is judged by its name
+      // A tab of the owner's browser has no link addresses to look at, so a link named like a file is judged by its name
       return refuse(`"${label}" looks like a file download, and exploring does not download files`);
     }
   } else if (typeof a["text"] === "string" && isRiskyByVerbAndObject(a["text"], RISKY_NAME)) {
     return refuse(`"${a["text"]}" could save, send, change or remove something, so exploring does not press it`);
   } else {
-    // R108 review: a ref from an earlier page (or a point/text with nothing under it) cannot be checked, and the pane
+    // A ref from an earlier page (or a point/text with nothing under it) cannot be checked, and the pane
     // driver's stale-ref heal could match it to a different element (for example a Delete button), so it is refused.
     return refuse("I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first");
   }
@@ -202,8 +202,8 @@ export function exploreCheck(req: unknown, ctx: { view: ExploreView; appOrigin: 
 const mid = (b: { x: number; y: number; w: number; h: number }): { x: number; y: number } => ({ x: Math.round(b.x + b.w / 2), y: Math.round(b.y + b.h / 2) });
 
 function hint(r: Ref | undefined, view?: ExploreView): RecTargetHint | undefined {
-  // D97: the on/off state the page showed before the action (a switch with no ON/OFF in its name is still a switch)
-  // D108d: a control the page showed closed (a popover or menu opener) also carries what was on the page before the click
+  // The on/off state the page showed before the action (a switch with no ON/OFF in its name is still a switch)
+  // a control the page showed closed (a popover or menu opener) also carries what was on the page before the click
   const closed = r && view && (r as { expanded?: boolean }).expanded === false;
   return r
     ? {
@@ -277,11 +277,11 @@ export function agentEvents(req: unknown, view: ExploreView): RecInputEvent[] {
   }
 }
 
-// ---- R110: the list of clickable features --------------------------------------------------------------------------------------
+// ---- the list of clickable features --------------------------------------------------------------------------------------
 // The owner's test (4 Dec): "The exploring skill just produce a few skills and stop. There are a lot of clickable features."
 // Exploring keeps a list of the clickable features it finds on every screen it sees (FeatureList.add), and works down it,
 // saving one skill per feature (sweepFeatures), until the list is done or the time is up. Its last message names what it skipped.
-// R110b: it runs for real now. The explore session (aux-node/src/wire_learn.ts) feeds every screen the agent sees to a FeatureList, and
+// it runs for real now. The explore session (aux-node/src/wire_learn.ts) feeds every screen the agent sees to a FeatureList, and
 // when the agent has mapped what it can, Kheira calls sweepFeatures with featureVisitor (the owner's time left) so each feature gets its own
 // saved skill; the chat's last message (assist/explore_chat.ts exploreClosing) lists what was saved and skipped.
 
@@ -298,15 +298,15 @@ export interface Feature {
   /** The page address it was first seen on. */
   url: string;
   /**
-   * D108: the presses (names, in order) that revealed it from the page's start view, for example opening a side panel before its switches
+   * The presses (names, in order) that revealed it from the page's start view, for example opening a side panel before its switches
    * appear. A visit loads the page fresh and replays them before it looks for the feature; the saved skill starts with those steps.
    */
   path?: string[];
-  /** D108: the heading of the group it was listed under on the page (a "Language" list), when the page names one. */
+  /** The heading of the group it was listed under on the page (a "Language" list), when the page names one. */
   group?: string;
 }
 
-/** D108g: the same page: an app that writes its state into the address has not moved. A "#/page" route is a page of its own. */
+/** The same page: an app that writes its state into the address has not moved. A "#/page" route is a page of its own. */
 const samePage = (a: string, b: string): boolean => a === b || (!/#[/!]/.test(a + b) && a.split("#")[0] === b.split("#")[0]);
 
 export class FeatureList {
@@ -314,9 +314,9 @@ export class FeatureList {
   private readonly seen = new Set<string>();
   private readonly done = new Set<string>();
   private readonly lists: ItemList[] = [];
-  /** D108: the press just made on this page, so what the next look shows that was not there before is credited to it (its path) */
+  /** The press just made on this page, so what the next look shows that was not there before is credited to it (its path) */
   private via: { name: string; url: string; path: string[] } | undefined;
-  /** D108: what the last look showed (names and roles), so a look that shows the same page again does not use up the press it follows */
+  /** What the last look showed (names and roles), so a look that shows the same page again does not use up the press it follows */
   private lastSig = "";
   private readonly appOrigin: string;
   constructor(appOrigin: string) {
@@ -324,7 +324,7 @@ export class FeatureList {
   }
 
   /**
-   * D108: a press of `name` worked on the page at `url`: controls the next look shows for the first time were revealed by it, so each keeps
+   * A press of `name` worked on the page at `url`: controls the next look shows for the first time were revealed by it, so each keeps
    * the presses that led there (the pressed control's own path, then its name). A press that moved the page to another address starts over.
    */
   pressed(name: string, url: string): void {
@@ -334,7 +334,7 @@ export class FeatureList {
     this.via = { name: name.replace(/\s+/g, " ").trim(), url, path: known?.path ?? [] };
   }
 
-  /** D108: the page was loaded fresh (or moved by an address): what shows next is the page's start view, with no path. */
+  /** The page was loaded fresh (or moved by an address): what shows next is the page's start view, with no path. */
   loaded(): void {
     this.via = undefined;
   }
@@ -349,7 +349,7 @@ export class FeatureList {
     const via = changed ? this.via : undefined;
     if (changed) this.via = undefined;
     const path = via && samePage(via.url, view.url) && via.name !== "" ? [...via.path, via.name] : [];
-    // R119: the entries of the app's own lists are items to open (itemLists), not features to press one by one
+    // The entries of the app's own lists are items to open (itemLists), not features to press one by one
     const entries = itemRefs(view);
     for (const l of findItemLists(view, this.appOrigin)) if (!this.lists.some((x) => x.heading.toLowerCase() === l.heading.toLowerCase() && x.url === l.url)) this.lists.push(l);
     for (const r of view.refs) {
@@ -357,7 +357,7 @@ export class FeatureList {
       if (entries.has(r.ref)) continue;
       const name = r.name.replace(/\s+/g, " ").trim();
       if (name === "" || name.length > 80 || !FEATURE_ROLES.has(r.role) || r.sensitive) continue;
-      // D108: a switch that carries its state in its name ("Layer: OFF", then "Layer: ON" once pressed) is one feature, not two
+      // A switch that carries its state in its name ("Layer: OFF", then "Layer: ON" once pressed) is one feature, not two
       const key = `${r.role === "link" ? "link" : "ctl"}:${(switchBase(name) ?? name).toLowerCase()}`;
       if (this.seen.has(key)) continue;
       // only what exploring may press is a feature: no save / delete / download, no link that leaves the site
@@ -370,7 +370,7 @@ export class FeatureList {
     return added;
   }
 
-  /** R119: the lists of items (search results, "items in view") seen so far, with the page each was seen on. */
+  /** The lists of items (search results, "items in view") seen so far, with the page each was seen on. */
   itemLists(): readonly ItemList[] {
     return this.lists;
   }
@@ -382,7 +382,7 @@ export class FeatureList {
   pending(): Feature[] {
     return this.items.filter((f) => !this.done.has(f.name.toLowerCase() + "|" + f.role));
   }
-  /** D108g: every feature seen so far, visited or not (the start view of a page is the ones with no path). */
+  /** Every feature seen so far, visited or not (the start view of a page is the ones with no path). */
   all(): readonly Feature[] {
     return this.items;
   }
@@ -400,7 +400,7 @@ export interface SweepResult {
   saved: string[];
   skipped: SweepSkip[];
   timeUp: boolean;
-  /** R121: coverage of each seed ability (covered, failed with why, not reached). */
+  /** Coverage of each seed ability (covered, failed with why, not reached). */
   coverage?: SeedCoverageItem[];
   /** Set (in plain words) when the sweep could not run at all, for example the session had already ended: then nothing was gone through. */
   notRun?: string;
@@ -463,7 +463,7 @@ export function sweepMessage(saved: readonly string[], skipped: readonly SweepSk
   return `${head} ${skippedMessage(skipped, timeUp)} Ask me to explore again to cover them.`;
 }
 
-// ---- R110b: visiting one feature -------------------------------------------------------------------------------------------------
+// ---- visiting one feature -------------------------------------------------------------------------------------------------
 
 /** What a sweep needs of the running app: look at the page, act on it (guarded and recorded by the session), save the steps since the last skill. */
 export interface SweepSurface {
@@ -475,7 +475,7 @@ export interface SweepSurface {
 
 /** The plain name of the skill a feature gets. */
 export function featureSkillName(f: Feature): string {
-  // D108: a control that carries its state in its name ("Live Flights: OFF") is named for what pressing it does
+  // A control that carries its state in its name ("Live Flights: OFF") is named for what pressing it does
   const sw = switchLabels(f.name);
   const base = switchBase(f.name);
   if (sw && base) return `Turn ${base} ${sw.start === "on" ? "off" : "on"}`;
@@ -485,7 +485,7 @@ export function featureSkillName(f: Feature): string {
 }
 
 const key = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
-/** D108: the same control by its words; a switch that carries its state in its name is the same control in either state. */
+/** The same control by its words; a switch that carries its state in its name is the same control in either state. */
 export const sameControl = (a: string, b: string): boolean => key(a) === key(b) || (switchBase(a) !== null && switchBase(b) !== null && key(switchBase(a)!) === key(switchBase(b)!));
 const findOn = (view: ExploreView, f: Feature): boolean => view.refs.some((r) => sameControl(r.name, f.name) && (r.role === "link") === (f.role === "link"));
 

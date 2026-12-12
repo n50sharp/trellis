@@ -1,9 +1,9 @@
-// R77 (v0.11.2): the voice pack: pinned engine, speech models and browser files (size + SHA-256), where they live,
+// The voice pack: pinned engine, speech models and browser files (size + SHA-256), where they live,
 // and whether they are all there. Copies the MiniLM pattern in aux/packages/memory/src/model-files.ts (manifest list +
 // a `manifest` command line mode read by scripts/fetch-voice.sh).
 // Specification references:
-// - CHANGELOG.md R77 (owner: speech in and voice out in Agent Chat, free and CPU-only, English and Chinese)
-// - docs/research/voice-chat-options.md (stack: Silero VAD in the browser, SenseVoiceSmall by sherpa-onnx on the node; R90 dropped the Kokoro speaker)
+// - the owner's decision (speech in and voice out in Agent Chat, free and CPU-only, English and Chinese)
+// - docs/research/voice-chat-options.md (stack: Silero VAD in the browser, SenseVoiceSmall by sherpa-onnx on the node; dropped the Kokoro speaker)
 //
 // No npm dependency: nothing here (or anywhere) imports sherpa-onnx, vad-web or onnxruntime-web by package name and no
 // package.json lists them. They are FILES in the machine's voice folder, loaded from that folder at run time by later cards.
@@ -43,8 +43,8 @@ const GH = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
 export const VOICE_FILES: readonly VoiceFileSpec[] = Object.freeze([
   {
     // sherpa-onnx WebAssembly build for Node. 2.0.3 is the newest version whose Node API has both
-    // SenseVoice offline recognition (sherpa-onnx-asr.js). The pinned file is unchanged since R77, so its other
-    // modules stay in the kept list (R90 dropped only the Kokoro speaking model).
+    // SenseVoice offline recognition (sherpa-onnx-asr.js). The pinned file is unchanged, so its other
+    // modules stay in the kept list (dropped only the Kokoro speaking model).
     group: "engine",
     relPath: "engine/sherpa-onnx-2.0.3",
     url: "https://registry.npmjs.org/sherpa-onnx/-/sherpa-onnx-2.0.3.tgz",
@@ -147,7 +147,7 @@ export interface VoiceStatus {
   available: boolean;
   engine: boolean;
   stt: boolean;
-  /** Always false since R90: the pack has no speaking model; spoken replies use the browser voice. */
+  /** Always false: the pack has no speaking model; spoken replies use the browser voice. */
   tts: boolean;
   web: boolean;
   /** Pinned entries (or kept files inside an archive folder) that are absent or the wrong size. */

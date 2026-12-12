@@ -1,17 +1,16 @@
-// C14 (Kheira v1.1.0 M13c): stop retrying the same failure. docs/78-v110-design.md 5.4 point 2, 5.7 C14, 6.1 (the guard is
-// one indexed read of skill_health inside the run; nothing else runs in the turn) and 6.9 'C14'. Owner's words (CHANGELOG
-// R186, Cheng 9 Dec): "Cleaning multiple failure is important."
+// Stop retrying the same failure. docs/78-v110-design.md 5.4 point 2, 5.7, 6.1 (the guard is
+// one indexed read of skill_health inside the run; nothing else runs in the turn) and 6.9.
 //
 // held = the 2 newest judged runs failed with the same failure fingerprint and nothing changed between them (same skill_hash,
-// same app_version), newer than the last skill_hold_lifted. The projection (memory/src/skill_runs.ts holdOf, C12) keeps that
+// same app_version), newer than the last skill_hold_lifted. The projection (memory/src/skill_runs.ts holdOf) keeps that
 // fact as skill_health.held_since / hold_fp; this guard reads it once per run and checks what changed since:
 // - a held agent / mission / fast_route run does not run: it returns HELD_WORDS and writes one skill_run {result: held};
 // - an owner run is never held (it runs, with OWNER_RETRY_WORDS); test / check-up / arrival test runs are how a hold clears;
 // - the hold lifts on a skill change (hash), a working test (the projection: a good run ends the streak), an app version
-//   change, skill_hold_lifted (Try again from chat, C9) or after REOPEN_AFTER_MS (7 days);
+//   change, skill_hold_lifted (Try again from chat) or after REOPEN_AFTER_MS (7 days);
 // - text skills are never held (their signal is weak, design 5.4: health is shown only).
 //
-// Reuse (owner rule): Kheira REOPEN_AFTER_MS (explore_skill.ts / memory skill_runs.ts: the same 7 days, one rule) and the C12 projection's
+// Reuse (owner rule): Kheira REOPEN_AFTER_MS (explore_skill.ts / memory skill_runs.ts: the same 7 days, one rule) and the projection's
 // holdOf fact (the hold is computed once, in the projection, from the ledger; this file only reads it). Hermes v1.0 has no
 // run guard of this kind (tools/skill_usage.py counts uses, agent/tool_guardrails.py guards tool calls by name, not by a
 // failure fingerprint), so nothing there fits.

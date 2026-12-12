@@ -1,4 +1,4 @@
-// R166 (Kheira v1.0.14; CHANGELOG R166): the Ryzen run of 7 Dec 14:08Z followed QFA2 for ten minutes on data stamped 12:57:37Z (an hour
+// The Ryzen run of 7 Dec 14:08Z followed QFA2 for ten minutes on data stamped 12:57:37Z (an hour
 // and eleven minutes old) and said "no change" at every check. A watch must notice that the data it reads is old (its own timestamp is
 // older than a few minutes, default 5) or frozen (a moving thing whose reading is identical over 3 checks), say so plainly, try another
 // way ONCE (look for a fresh pick, else the agent reads the live page) and never call old data "following".

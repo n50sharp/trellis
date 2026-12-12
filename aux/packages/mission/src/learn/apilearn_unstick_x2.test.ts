@@ -1,4 +1,4 @@
-// X2 pin: a capture that fails to open after the owner's yes says why, leaves nothing running, and the next start works.
+// A capture that fails to open after the owner's yes says why, leaves nothing running, and the next start works.
 // Stub ports taken from src/learn/apilearn.test.ts (rig).
 import assert from "node:assert/strict";
 import { test } from "node:test";

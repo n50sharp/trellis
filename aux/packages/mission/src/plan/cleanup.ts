@@ -1,4 +1,4 @@
-// R68 (v0.10.15): a clean-up step. Cheng: "when I put a step to clean-up, not automatically". Only a step the owner wrote
+// A clean-up step. Cheng: "when I put a step to clean-up, not automatically". Only a step the owner wrote
 // ("Step 5: clean up", "close the apps") closes the apps a mission opened; nothing else ever closes them. This file only
 // recognises such a step from its text; the runner (runner/run.ts) carries it out and fan-out (fanout.ts, work.ts) sends
 // it to every machine.

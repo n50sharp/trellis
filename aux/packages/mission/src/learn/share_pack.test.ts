@@ -1,4 +1,4 @@
-// R134 skill sharing packages (docs/design/2026-12-06-r134-use-source-code.md 1.2-1.4).
+// Skill sharing packages (docs/design/2026-12-06-r134-use-source-code.md 1.2-1.4).
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

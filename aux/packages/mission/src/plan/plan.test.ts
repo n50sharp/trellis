@@ -1,5 +1,5 @@
-// T104 tests: plan from a fake agent reply, repair then blocked, cap hit -> blocked, edit then start creates
-// tasks once (twice = same ids), foreign app_origin refused. Fake mission store, fake E31 queue, fake agent.
+// Plan from a fake agent reply, repair then blocked, cap hit -> blocked, edit then start creates
+// tasks once (twice = same ids), foreign app_origin refused. Fake mission store, fake task queue, fake agent.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -314,7 +314,7 @@ test("R48: post-check does not force-move steps when multiple online machines ar
   assert.equal(missions.rows[1]!.assignee, "minion:n-effi");
 });
 
-// card t_05039a98 (R50): a chat instruction makes ONE task on the named machine; a draft mission moves to running
+// A chat instruction makes ONE task on the named machine; a draft mission moves to running
 test("takeWork: a draft mission gets a one-step plan and moves to running; the task is on the machine and carries steps, watch and report_when", async () => {
   const { takeWork } = await import("./index.ts");
   const missions = fakeMissions();
@@ -339,7 +339,7 @@ test("takeWork: a draft mission gets a one-step plan and moves to running; the t
   await assert.rejects(() => takeWork({ missions, tasks, fleetStatus: status } as never, { mission_id: "m-1", assignee: "minion:n1", instruction: "x" }), /takes no new work/);
 });
 
-// R68 (v0.10.15): a clean-up step the owner wrote; nothing closes the mission's apps without one.
+// A clean-up step the owner wrote; nothing closes the mission's apps without one.
 test("R68: isCleanupStep recognises the owner's clean-up step, not a step that merely mentions closing", async () => {
   const { isCleanupStep } = await import("./index.ts");
   for (const yes of ["Step 5: clean up", "Clean up", "clean-up the apps", "Cleanup: close the apps", "Close the apps", "close all apps you opened", "Close every tab", "Step 5. Close all the tabs", "clean up after the run"]) {
@@ -416,7 +416,7 @@ test("R68: takeWork on a clean-up instruction goes to every online machine with 
   assert.equal("cleanup" in JSON.parse(String((tasks.created[2] as { body: string }).body)), false);
 });
 
-// ---- v0.11.1 D48 (Cheng 30 Nov, testrun 6): a machine's steps are ONE ordered task, clean-up last -------------------
+// ---- a machine's steps are ONE ordered task, clean-up last -------------------
 const TESTRUN6 = ["Open the console", "Open the Agents page", "Read the #scribe model", "Report to the overlord", "Step 5: clean up"];
 function testrun6Rows(assignee = "minion:n1"): MissionStepRow[] {
   return TESTRUN6.map((instruction, i) => ({ step_no: i + 1, task_id: null, assignee, app_origin: APP, instruction }));

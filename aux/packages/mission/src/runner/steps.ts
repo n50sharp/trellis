@@ -1,13 +1,13 @@
-// R112d (Kheira v1.0.4; CHANGELOG R112, docs/spec 03 + 05 step fields from R112a plan/turn.ts): the pieces the mission runner uses to run
+// The pieces the mission runner uses to run
 // a plan's once steps one by one. Nothing here knows an app: a step brings its own goal, done-when and way hint, and every surface
 // (a learned skill, the page look) is an injected port.
 //   - specsOf       the planned steps of a task body (steps_meta), a clean-up step left out
 //   - StepPort      what the runner needs: run a learned skill, look at the page structure, (optionally) the direct way and a smarter check
-//   - confirmDoneWhen  the default check of a done-when against page structure and address (names, states, near numbers; never pixels; D109a)
+//   - confirmDoneWhen  the default check of a done-when against page structure and address (names, states, near numbers; never pixels)
 //   - replyOf       the owner's Retry / Skip / Stop word from a chat reply
 //   - pausedQuestion  the ONE plain question a paused task asks
-//   - D109c: a step whose way_hint is "command:<name>" is a "direct" step that carries `command` (plan/command_step.ts runs it)
-//   - stuckLines / saidDone / placeShown  D109b: the one extra try of a stuck step, and when it goes on "with doubt"
+//   - a step whose way_hint is "command:<name>" is a "direct" step that carries `command` (plan/command_step.ts runs it)
+//   - stuckLines / saidDone / placeShown  the one extra try of a stuck step, and when it goes on "with doubt"
 //     (the wording "choose a different approach" and the hard cap come from Hermes agent/tool_guardrails.py, MIT, Nous Research)
 
 import { commandOf, hintValue, showCommandName, type StepCommand } from "../plan/command_step.ts";
@@ -15,7 +15,7 @@ import { clip } from "./progress.ts";
 
 export type StepWay = "skill" | "direct" | "agent";
 
-/** R158: a learned way the app shows a step done (the planner journal, learn/plan_journal.ts), sent in steps_meta done_shows. */
+/** A learned way the app shows a step done (the planner journal, learn/plan_journal.ts), sent in steps_meta done_shows. */
 export interface LearnedShows {
   /** The done-when it was learned for. */
   want: string;
@@ -38,7 +38,7 @@ export function learnedShowsOf(v: unknown): LearnedShows[] {
   return out.slice(0, 3);
 }
 
-/** One planned step as the task body carries it (R112a PlanStep fields, defaults filled). */
+/** One planned step as the task body carries it (PlanStep fields, defaults filled). */
 export interface StepSpec {
   /** 1-based position among the task's own (non clean-up) steps. */
   n: number;
@@ -49,9 +49,9 @@ export interface StepSpec {
   every_s?: number;
   for_min?: number;
   way_hint?: "direct" | "agent" | { skill: string; inputs: Record<string, string> };
-  /** D109c: the app's own command that does this step (way_hint is then "direct"). */
+  /** The app's own command that does this step (way_hint is then "direct"). */
   command?: StepCommand;
-  /** R158: how the app showed a step like this done before (the planner journal's learned states): the check accepts them too. */
+  /** How the app showed a step like this done before (the planner journal's learned states): the check accepts them too. */
   done_shows?: LearnedShows[];
 }
 
@@ -68,23 +68,23 @@ export interface StepResult {
   evidence: string;
   /** The owner chose Skip for this step. */
   skipped?: boolean;
-  /** D109b: the check never passed, but the try said it did the step and the page shows its place: counted as done, with doubt. */
+  /** The check never passed, but the try said it did the step and the page shows its place: counted as done, with doubt. */
   doubt?: boolean;
-  /** R159: confirmed on the agent's own "Step done: yes" because the page did not show the step failed (shown in the chat line as "agent, lenient"). */
+  /** Confirmed on the agent's own "Step done: yes" because the page did not show the step failed (shown in the chat line as "agent, lenient"). */
   lenient?: boolean;
-  /** R112e: a timed watch step: every check's line and the pictures, kept for the report. */
+  /** A timed watch step: every check's line and the pictures, kept for the report. */
   watch?: WatchResult;
-  /** R122: seconds the step took (all ways tried), for the "what improved" line of the next run's report. */
+  /** Seconds the step took (all ways tried), for the "what improved" line of the next run's report. */
   secs?: number;
-  /** R122: the skill that did the step (way "skill"). */
+  /** The skill that did the step (way "skill"). */
   skill?: string;
-  /** R122: the skill saved from this step the agent worked out live (way "agent", confirmed). */
+  /** The skill saved from this step the agent worked out live (way "agent", confirmed). */
   learned?: string;
-  /** v1.1.1 D19 (R195): the check never passed, but the owner said the step worked: confirmed by the owner (`way` keeps the last way tried). */
+  /** The check never passed, but the owner said the step worked: confirmed by the owner (`way` keeps the last way tried). */
   by_owner?: boolean;
 }
 
-/** R112e: what one check of a watch step read from the page. */
+/** What one check of a watch step read from the page. */
 export interface WatchReading {
   /** False when the page could not be read (blank, still loading, the app gone). Two in a row pause the task and ask the owner. */
   readable: boolean;
@@ -92,13 +92,13 @@ export interface WatchReading {
   target?: string;
   /** Plain words: what the page shows about the target (position, altitude, state...). */
   detail: string;
-  /** R166: the time the data itself is from (ms since the epoch), when the answer says so. Absent: the runner reads a time out of `detail`, else the data is taken as live. */
+  /** The time the data itself is from (ms since the epoch), when the answer says so. Absent: the runner reads a time out of `detail`, else the data is taken as live. */
   at_ms?: number;
-  /** R173: this reading came from the agent looking at the screen (not the app command): the rest of the watch is read that way. */
+  /** This reading came from the agent looking at the screen (not the app command): the rest of the watch is read that way. */
   screen?: boolean;
 }
 
-/** R112f: one target followed during a watch step, with from/to times and what changed. */
+/** One target followed during a watch step, with from/to times and what changed. */
 export interface WatchTargetSpan {
   target: string;
   from_s: number;
@@ -106,7 +106,7 @@ export interface WatchTargetSpan {
   summary: string;
 }
 
-/** R112e: what a finished watch step keeps for the report. */
+/** What a finished watch step keeps for the report. */
 export interface WatchResult {
   checks: number;
   /** The one line posted in chat at every check, in order. */
@@ -117,7 +117,7 @@ export interface WatchResult {
   ended: "time" | "skipped" | "stopped";
   /** The target being followed at the end (none when nothing fit). */
   target?: string;
-  /** R112f: targets followed with from/to times (seconds from watch start) and what changed. */
+  /** Targets followed with from/to times (seconds from watch start) and what changed. */
   targets?: WatchTargetSpan[];
 }
 
@@ -126,90 +126,90 @@ export interface StepSkillCall {
   name: string;
   inputs: Record<string, string>;
   signal?: AbortSignal;
-  /** R168: the step puts a place in view / searches: a typed box is cleared first and Enter follows the typing (owner rule). */
+  /** The step puts a place in view / searches: a typed box is cleared first and Enter follows the typing (owner rule). */
   search?: boolean;
 }
 /** A learned skill's replay result, narrowed (mission/src/learn ReplayResult). */
 export interface StepSkillResult {
   status: "done" | "failed" | "needs_input" | "needs_agent";
   message: string;
-  /** The end state the run saw on the page (D94), when the skill has one. */
+  /** The end state the run saw on the page, when the skill has one. */
   confirmed?: string;
   /** The page's elements when a step could not be matched. */
   page?: string[];
-  /** R173: the app command answered with data that is not current ("12:32Z, over 5 hours old"): the step is not done by it, the agent does it on screen. */
+  /** The app command answered with data that is not current ("12:32Z, over 5 hours old"): the step is not done by it, the agent does it on screen. */
   stale?: string;
   /**
-   * R176: the app command picked this one thing (its name) out of a list whose data is current. The pick is the step's evidence even when the
-   * step's words mention the map: a canvas-only map shows no text for it, and the R168 place check is for a step that moves the map.
+   * The app command picked this one thing (its name) out of a list whose data is current. The pick is the step's evidence even when the
+   * step's words mention the map: a canvas-only map shows no text for it, and the place check is for a step that moves the map.
    */
   picked?: string;
 }
 
 export interface StepPort {
-  /** Runs the learned skill by name with its inputs on the pane (replay with its own goal check, D94 to D97; its direct way is part of it). */
+  /** Runs the learned skill by name with its inputs on the pane (replay with its own goal check, its direct way is part of it). */
   runSkill?(p: StepSkillCall): Promise<StepSkillResult>;
-  /** The app's direct way for a step whose hint is "direct": an address change, or the step's command (D109c). */
+  /** The app's direct way for a step whose hint is "direct": an address change, or the step's command. */
   direct?(p: { pane_id: string; step: StepSpec; show?: boolean }): Promise<StepSkillResult>;
   /**
-   * R154: the agent is about to work a page step on this pane: a dialog in the middle of the page is closed first, with a control that only closes it
+   * The agent is about to work a page step on this pane: a dialog in the middle of the page is closed first, with a control that only closes it
    * (Close, Skip, Not now; never Next, OK, Save, Confirm). `cleared` is what was pressed; `note` goes to the agent when a dialog stays that could not be
    * closed safely (and says why). Absent: nothing is checked.
    */
   uncover?(p: { pane_id: string; step: StepSpec }): Promise<{ cleared: string[]; note?: string }>;
   /** The page structure now: one line per named element, e.g. `switch "Live Flights: ON"`. Never pixels. */
-  /** R179: `keep`: words (the names the agent's answer gives) whose page-text lines are always read, however big the page. */
+  /** `keep`: words (the names the agent's answer gives) whose page-text lines are always read, however big the page. */
   look(pane_id: string, keep?: readonly string[]): Promise<string[]>;
   /**
-   * D109b: the recommendation lines posted for this mission (missioner or minion) since `since_ms` (Date.now() time the step began),
+   * The recommendation lines posted for this mission (missioner or minion) since `since_ms` (Date.now() time the step began),
    * given to the extra try and to the owner's Retry. Absent: only the words steered to the task are given.
    */
   advice?(p: { mission_id: string; task_id: string; since_ms: number }): Promise<string[]>;
   /** A smarter done-when check than the words check (default: confirmDoneWhen). */
   confirm?(step: StepSpec, page: string[]): boolean | Promise<boolean>;
   /**
-   * R112e: one check of a watch step. Reads the page for `target` (the one being followed; none at the first check or after it was lost),
+   * One check of a watch step. Reads the page for `target` (the one being followed; none at the first check or after it was lost),
    * keeps it while the page still shows it, and otherwise picks a new one that fits the step's goal. Absent: the machine's agent does the
    * reading, one short turn per check.
    */
   watchRead?(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
-  /** R112e: a small picture of the page now (a stored reference), kept for the report. Absent: no pictures. */
+  /** A small picture of the page now (a stored reference), kept for the report. Absent: no pictures. */
   snap?(pane_id: string): Promise<string | undefined>;
   /**
-   * R122: the agent is about to work a step out live on the pane: start following what it does, so the step can become a skill.
+   * The agent is about to work a step out live on the pane: start following what it does, so the step can become a skill.
    * Returns a token for learnEnd, or undefined when nothing is followed (no learning here, the pane is already followed, a skill is being repaired).
    */
   learnBegin?(p: { pane_id: string; step: StepSpec }): Promise<string | undefined>;
   /**
-   * R122: the agent's try is over and the done-when was checked. confirmed: what it did is saved as a skill for the app (blanks from the typed
+   * The agent's try is over and the done-when was checked. confirmed: what it did is saved as a skill for the app (blanks from the typed
    * values) and the skill's name comes back; not confirmed: nothing is saved. Always called once for a token learnBegin gave.
    */
   learnEnd?(p: { pane_id: string; token: string; step: StepSpec; confirmed: boolean }): Promise<{ skill?: string } | undefined>;
-  /** R122: a step tried a learned skill: confirmed keeps its test result (it works), not confirmed hands it to the skill repair. */
+  /** A step tried a learned skill: confirmed keeps its test result (it works), not confirmed hands it to the skill repair. */
   skillResult?(p: { pane_id: string; name: string; confirmed: boolean; message: string }): Promise<void>;
   /**
-   * R160: the app's learned skills that WORK on this machine (name, what it does, its blanks; the app's own commands too). They are listed in
+   * The app's learned skills that WORK on this machine (name, what it does, its blanks; the app's own commands too). They are listed in
    * the step prompt the agent gets, so it uses one that fits before working the page itself. `app` is the app's origin (web) or id (desktop).
    * Absent or empty: the prompt says nothing about skills.
    */
   appSkills?(p: { app: string }): Promise<Array<{ name: string; goal?: string; inputs?: string[]; command?: boolean }>>;
   /**
-   * D109c: one check of a watch step that has a `command`: the command is read again and its answer is the reading. Kept apart from
+   * One check of a watch step that has a `command`: the command is read again and its answer is the reading. Kept apart from
    * watchRead on purpose: a port with watchRead reads EVERY watch, and only command steps can be read this way.
    */
   watchCommand?(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
   /**
-   * R166: the data a watch reads went old or froze: look once more for a FRESH target (the find command run again), other than `target`.
+   * The data a watch reads went old or froze: look once more for a FRESH target (the find command run again), other than `target`.
    * Undefined when nothing fresher is found or there is no way to look. Never changes anything in the app.
    */
   watchRefresh?(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading | undefined>;
 }
 
-/** R160: at most this many of the app's skills go into a step prompt (the card lists them best first). */
+/** At most this many of the app's skills go into a step prompt (the card lists them best first). */
 export const SKILLS_IN_PROMPT = 12;
 
 /**
- * R160 (Cheng 7 Dec: "The agent did not using the skill learn at all ... Need to add in standing rules to use skill."): the lines of a step
+ * The lines of a step
  * prompt that list the app's working skills and tell the agent what to do with them: use one that fits, else do the step itself, and always
  * say which. No lines when the app has no working skill (nothing to use, nothing to say).
  */
@@ -217,7 +217,7 @@ export function skillPromptLines(skills: Array<{ name: string; goal?: string; in
   const named = (skills ?? []).filter((k) => typeof k.name === "string" && k.name.trim() !== "");
   const list = named.slice(0, SKILLS_IN_PROMPT);
   if (list.length === 0) return [];
-  // R176: the app's show command is always listed (it is how a pick gets on the screen of a canvas-only map), even past the cap
+  // The app's show command is always listed (it is how a pick gets on the screen of a canvas-only map), even past the cap
   const showCmd = named.find((k) => k.command && showCommandName(k.name));
   if (showCmd && !list.includes(showCmd)) list.push(showCmd);
   const row = (k: (typeof list)[number]): string => {
@@ -225,7 +225,7 @@ export function skillPromptLines(skills: Array<{ name: string; goal?: string; in
     const blanks = (k.inputs ?? []).filter((i) => typeof i === "string" && i.trim() !== "").slice(0, 6);
     return `  - "${k.name.trim()}"${k.command ? " (app command)" : ""}${blanks.length ? ` [needs: ${blanks.join(", ")}]` : ""}${goal ? `: ${goal}` : ""}`;
   };
-  // R176: the agent is told HOW to run an app command (run 1 on Ryzen: it could not, and fell back to another site's data), and, when the app
+  // The agent is told HOW to run an app command (run 1 on Ryzen: it could not, and fell back to another site's data), and, when the app
   // has its own show command, how to pick on an app that draws its things only on a map or canvas (no page text to read or click)
   const commands = list.filter((k) => k.command);
   const show = commands.find((k) => showCommandName(k.name));
@@ -234,7 +234,7 @@ export function skillPromptLines(skills: Array<{ name: string; goal?: string; in
         'Run an (app command) with app_op: app is this app\'s address, op is the command\'s name, args are its inputs (e.g. {"area": {"lat": 1.36, "lon": 103.99, "radius_km": 30}}); app_op with no op lists the commands and their inputs. A command that only reads runs without asking; one that changes something asks the owner first. Its answer says how old its data is.',
         ...(show
           ? [
-              // R179 (owner, 8 Dec 07:25): the pick comes from the app's own live data, for every find/pick/select step, not only a canvas-only map
+              // The pick comes from the app's own live data, for every find/pick/select step, not only a canvas-only map
               `To find, pick or select one thing (the owner's way, first): run the app's read command that lists the live things around the place, choose ONE name from its current answer (a callsign, name or id), show it on the screen with "${show.name.trim()}" (its lat and lon from the answer), and post its name and details from the answer with how old the data is; to follow or track it later, use the app's track or info command with its id. Do not click map pixels or type into the app's ask box to pick. This is also the way when the app draws the things only on a map or canvas. If the data is not current, run the command once more; if it is still old, use the freshest source you can reach and say plainly how old it is. Never give an old pick as current.`,
             ]
           : []),
@@ -255,7 +255,7 @@ export function clockText(sec: number): string {
 }
 
 /**
- * R112e: the ONE short line a watch posts in chat at a check: the time, the target and what changed. `prev` is the last readable check
+ * The ONE short line a watch posts in chat at a check: the time, the target and what changed. `prev` is the last readable check
  * (its target and detail); the line is plain words and never starts with "Step N:" (the chat hides those as traces).
  */
 export function checkLine(p: { n: number; at_s: number; of_s: number; reading: WatchReading; prev?: { target?: string; detail: string } }): string {
@@ -272,11 +272,11 @@ export function checkLine(p: { n: number; at_s: number; of_s: number; reading: W
   return clip(`${head}${body}`, 200);
 }
 
-/** R166: why a check's data is not taken as live: old (its own time is past the limit) or frozen (the same reading over several checks). */
+/** Why a check's data is not taken as live: old (its own time is past the limit) or frozen (the same reading over several checks). */
 export type NotLive = { kind: "old"; words: string } | { kind: "frozen"; checks: number; words?: string };
 
 /**
- * R166: the ONE line a watch posts at a check whose data is not current. It says so plainly and never says "following" or "no change":
+ * The ONE line a watch posts at a check whose data is not current. It says so plainly and never says "following" or "no change":
  * `Check 1 (0:00 of 10:00): QFA2: the data is from 12:57Z, over an hour old, so this is not current (position -0.2130, 105.8257, altitude 8534 m).`
  */
 export function notLiveLine(p: { n: number; at_s: number; of_s: number; reading: WatchReading; why: NotLive }): string {
@@ -292,7 +292,7 @@ export function notLiveLine(p: { n: number; at_s: number; of_s: number; reading:
   return clip(`${head}${who}${body}`, 200);
 }
 
-/** R166: the ONE plain question when a watch could only get data that is not live, after trying another way. */
+/** The ONE plain question when a watch could only get data that is not live, after trying another way. */
 export function watchStaleQuestion(p: { step: number; steps: number; instruction: string; at_s: number; detail: string }): string {
   return (
     `I stopped watching at ${clockText(p.at_s)} in step ${p.step} of ${p.steps}: "${clip(p.instruction, 100)}". The data I can read is not current (${clip(p.detail, 120)}) and I tried another way. ` +
@@ -300,7 +300,7 @@ export function watchStaleQuestion(p: { step: number; steps: number; instruction
   );
 }
 
-/** R112e: the ONE plain question when a watch could not read the page at two checks in a row. */
+/** The ONE plain question when a watch could not read the page at two checks in a row. */
 export function watchPausedQuestion(p: { step: number; steps: number; instruction: string; at_s: number; detail: string }): string {
   return (
     `I stopped watching at ${clockText(p.at_s)} in step ${p.step} of ${p.steps}: "${clip(p.instruction, 100)}". I could not read the page at the last two checks (${clip(p.detail, 100)}). ` +
@@ -309,7 +309,7 @@ export function watchPausedQuestion(p: { step: number; steps: number; instructio
 }
 
 /**
- * R175: the ONE plain question when a watch of "that same X" has nothing to follow (the step that was to choose it was skipped or not
+ * The ONE plain question when a watch of "that same X" has nothing to follow (the step that was to choose it was skipped or not
  * done): it did not start. Retry goes back to that earlier step; without one, only Skip or Stop.
  */
 export function nothingChosenQuestion(p: { step: number; steps: number; instruction: string; why: string; chooser?: number }): string {
@@ -319,7 +319,7 @@ export function nothingChosenQuestion(p: { step: number; steps: number; instruct
   return `I did not start step ${p.step} of ${p.steps}: "${clip(p.instruction, 100)}". Nothing was chosen to follow: ${p.why}. Nothing else is running. ${replies}`;
 }
 
-/** R112e: the JSON a machine's agent answers a watch check with: the first {...} in its text, read into a WatchReading (unreadable when it says none). */
+/** The JSON a machine's agent answers a watch check with: the first {...} in its text, read into a WatchReading (unreadable when it says none). */
 export function readingOf(text: string | undefined): WatchReading {
   const t = text ?? "";
   for (let from = t.indexOf("{"); from >= 0; from = t.indexOf("{", from + 1)) {
@@ -342,7 +342,7 @@ function str(v: unknown): string | undefined {
 }
 
 function wayOf(v0: unknown): StepSpec["way_hint"] | undefined {
-  // R143: a skill the planner wrote as a JSON string is the skill it holds
+  // A skill the planner wrote as a JSON string is the skill it holds
   const v = hintValue(v0);
   if (v === "direct" || v === "agent") return v;
   if (v && typeof v === "object") {
@@ -394,7 +394,7 @@ const STOP = new Set(
     "says say said show shows shown showing displays display displayed appear appears visible one any each there their into onto being been now").split(" "),
 );
 
-/** D109a: a number a done-when asks for, or one the page shows. */
+/** A number a done-when asks for, or one the page shows. */
 interface Num {
   raw: string;
   value: number;
@@ -474,7 +474,7 @@ function digitsOf(raw: string): { neg: boolean; whole: number; digits: string } 
 }
 
 /**
- * D109a: a position matches within 0.1 (the same place to one decimal). Any other number matches one of the same size whose first three
+ * A position matches within 0.1 (the same place to one decimal). Any other number matches one of the same size whose first three
  * digits agree (35000 and 35,012); one or two digits must agree in full (12 is not 13).
  */
 function numberShown(want: Words["numbers"][number], page: Num[]): boolean {
@@ -505,7 +505,7 @@ function onPage(word: string, text: string, lines: string): boolean {
 
 /**
  * The default check of a step's done-when against the page structure (the named elements and their states, and its address as an
- * `address "..."` line). A step is confirmed by what it achieved (D109a): quoted phrases, ON/OFF and ids must show as written; a
+ * `address "..."` line). A step is confirmed by what it achieved: quoted phrases, ON/OFF and ids must show as written; a
  * number only near enough (numberShown). When every name shows, a differing number does not block, and when a matching latitude and
  * longitude prove the place, a missing name does not either; the evidence says which. Plain words are checked loosely, and a smarter
  * check can replace all of it (StepPort.confirm). `evidence` is a short line of what the page showed.
@@ -545,18 +545,18 @@ export function confirmDoneWhen(doneWhen: string, page: string[]): { confirmed: 
   return result(ok, [...wanted, ...present]);
 }
 
-/** D109b: how a step's agent turn is asked to say whether it did the step (read by saidDone). */
+/** How a step's agent turn is asked to say whether it did the step (read by saidDone). */
 export const STEP_DONE_ASK = `End your answer with one line on its own: "Step done: yes" if you did what this step asks and saw it on the page, else "Step done: no".`;
 
-/** D109b: true only when the try's last "Step done:" line says yes. No such line is no success signal. */
+/** true only when the try's last "Step done:" line says yes. No such line is no success signal. */
 /**
- * v1.0.8 Changi gate: a step whose whole job is to post something in the chat (the result, a summary, a report to the owner).
+ * A step whose whole job is to post something in the chat (the result, a summary, a report to the owner).
  * Nothing on the app's page can show it, so it is confirmed by the agent's own reply, not by reading the page (the Changi
  * run's step 7 "Post the result in the chat..." waited and retried for minutes and the mission never ended).
  */
 export function chatOnlyStep(spec: Pick<StepSpec, "instruction" | "goal" | "done_when" | "kind">): boolean {
   if (spec.kind !== "once") return false;
-  // R146: a step that also changes or names the page's state is never chat-only: its chat line is not its proof
+  // A step that also changes or names the page's state is never chat-only: its chat line is not its proof
   if (pageStateStep(spec)) return false;
   const t = `${spec.instruction} ${spec.goal} ${spec.done_when}`;
   return /\b(post|write|give|send|share|report|say|tell|summari[sz]e)\w*\b[^.]{0,80}\b(in|into|to) (the |this )?(mission )?chat\b/i.test(t)
@@ -564,7 +564,7 @@ export function chatOnlyStep(spec: Pick<StepSpec, "instruction" | "goal" | "done
 }
 
 /**
- * R146 / v1.0.12 review: a verb that CHANGES the app's page, said as an order: at the start of a clause (the instruction's start, after
+ * A verb that CHANGES the app's page, said as an order: at the start of a clause (the instruction's start, after
  * . ; : , or after and/then/to/so/first/also/please), in its plain form, and followed by what it acts on (the/a/its/one/this, a Name,
  * a number) or by its particle (on/off/in/out/to/for). So "switch the Live Flights layer ON", "and open its details panel", "Move the
  * map view to ..." are page changes, while "the number of aircraft visible", "the selected aircraft's flight number", "open questions",
@@ -578,25 +578,25 @@ const PAGE_ACT_RE = new RegExp(
     `(?:(?:on|off|in|out|to|into|for|up|down|onto)\\b|(?:the|a|an|its|their|one|this|that|each|every|any|some)\\s|[A-Z0-9])`,
 );
 /**
- * R146: a done-when that says the page is in a state ("the Live Flights layer is ON", "the details panel is open", "the map shows
+ * A done-when that says the page is in a state ("the Live Flights layer is ON", "the details panel is open", "the map shows
  * Changi"): a predicate, not an adjective ("a chat line lists the enabled layers" names no page state), and not about the chat.
  */
 const PAGE_STATE_RE =
   /\b(?:(?:is|are|be|stays?|becomes?|reads?|turned|switched|set|now)\s+(?:on|off|open|opened|selected|highlighted|visible|displayed|enabled|disabled|checked|expanded|shown|cent(?:red|ered)|zoomed|in view|on screen)|(?:map|page|view|panel|card|layer|switch|screen|globe|app)\s+(?:shows?|reads?|displays?))\b(?![^.]{0,40}\b(?:in|into|on|to)\s+(?:the\s+|this\s+)?(?:mission\s+)?chat\b)/i;
 
 /**
- * R146: a step whose instruction changes the app's page by its verb ("switch the Live Flights layer ON", "select one aircraft ... and
+ * A step whose instruction changes the app's page by its verb ("switch the Live Flights layer ON", "select one aircraft ... and
  * open its details panel", "Move the map view to ...") or whose done-when says the page is in a state ("the Live Flights layer is
  * ON"). It is confirmed by reading the page (or the skill's own result), never by a chat post alone: the effibit01 Changi run
  * confirmed "switch the Live Flights layer ON and post a chat line ..." because the agent posted it, while the next checks read the
- * layer OFF. v1.0.12 review: told by the verb and the done-when's predicate, not by any page word anywhere in the step (a report step
+ * layer OFF. told by the verb and the done-when's predicate, not by any page word anywhere in the step (a report step
  * about "the selected aircraft's flight number" or "open questions" stays a report step).
  */
 export function pageStateStep(spec: Pick<StepSpec, "instruction" | "goal" | "done_when">): boolean {
   return PAGE_ACT_RE.test(spec.instruction) || PAGE_STATE_RE.test(spec.done_when ?? "");
 }
 
-/** v1.0.12 review (R146b step 4): the data a report step asks for, each with what its answer must hold to carry it. */
+/** The data a report step asks for, each with what its answer must hold to carry it. */
 const ASKED_DATA: Array<{ asks: RegExp; carries: RegExp }> = [
   // a callsign, flight number or registration has a digit (SQ321, 3K685, 9V-SKA); "none found" is an answer too
   { asks: /\b(?:call\s*signs?|flight\s+(?:numbers?|no\.?)|registrations?|tail\s+numbers?)\b/i, carries: /\d|\b(?:none|zero|nothing)\b|\bno\s+(?:\w+\s+){0,2}(?:aircraft|flights?|departures?|arrivals?|callsigns?|results?|data)\b/i },
@@ -605,7 +605,7 @@ const ASKED_DATA: Array<{ asks: RegExp; carries: RegExp }> = [
 ];
 
 /**
- * v1.0.12 review (R146b): a report step that asks for data ("record each one's callsign ... and post the list plus the count",
+ * A report step that asks for data ("record each one's callsign ... and post the list plus the count",
  * "post the selected aircraft's flight number") is confirmed by the agent's chat answer only when that answer carries the data: the
  * effibit01 run confirmed step 4 "the agent posted it in the chat" with a reply naming no aircraft and no count while Live Flights was
  * OFF. A step that asks for no data (a summary, "say the feed was limited") is carried by any answer. Returns what is missing, or "".
@@ -621,7 +621,7 @@ export function missingReportData(spec: Pick<StepSpec, "instruction" | "done_whe
 const plainWords = (s: string): string => s.toLowerCase().replace(/[\u2018\u2019']/g, " ").replace(/[^a-z0-9.:]+/g, " ").replace(/\s+/g, " ").trim();
 
 /**
- * R127: a once step whose job is to have the app itself open ("open God's Eye View at the attached app address", "open the attached
+ * A once step whose job is to have the app itself open ("open God's Eye View at the attached app address", "open the attached
  * app"), not something inside it ("open the AI chat panel in God's Eye View"): what follows the verb, up to "at"/"in"/a comma, is the
  * app's name or the app/site/page itself.
  */
@@ -642,7 +642,7 @@ export function appOpenStep(spec: Pick<StepSpec, "instruction" | "kind">, appNam
 }
 
 /**
- * R127: the page line that shows the step's app is open in the pane: a page title naming the app (or a title the done-when names), or
+ * The page line that shows the step's app is open in the pane: a page title naming the app (or a title the done-when names), or
  * an address on the app's origin. Undefined when the pane shows something else.
  */
 export function appShownOnPage(page: string[], app: { name?: string; origin?: string }, doneWhen = ""): string | undefined {
@@ -678,7 +678,7 @@ export function saidDone(text: string | undefined): boolean {
 }
 
 /**
- * D109b: the page shows the place or panel the step is about: more than half of the done-when's names, quoted phrases, ids and
+ * The page shows the place or panel the step is about: more than half of the done-when's names, quoted phrases, ids and
  * positions show on it. The page's title and address lines do not count for words (a title names the app, an address repeats what
  * was typed). Never true when a wanted ON/OFF state is missing or contradicted, or when the page is at another position.
  */
@@ -706,7 +706,7 @@ export function waysText(tried: StepWay[]): string {
   return [...new Set(tried)].map((w) => (w === "skill" ? "a saved skill" : w === "direct" ? "the app's direct way" : "working on the page myself")).join(", then ");
 }
 
-/** D109b: what a later try at a stuck step is told: what was tried, what the page showed, what was said, and to do it another way. */
+/** What a later try at a stuck step is told: what was tried, what the page showed, what was said, and to do it another way. */
 export function stuckLines(p: { tried: StepWay[]; evidence: string; said?: string; advice: string[] }): string[] {
   const out = [
     "An earlier try at this step was not confirmed. Do it a DIFFERENT way: do not repeat what was just tried.",
@@ -724,26 +724,26 @@ export function stuckLines(p: { tried: StepWay[]; evidence: string; said?: strin
 }
 
 /**
- * The owner's answer to a waiting step. v1.1.1 D19 (R195) adds "worked" (the owner says the step, or the whole mission, is done: the step is
+ * The owner's answer to a waiting step. It also has "worked" (the owner says the step, or the whole mission, is done: the step is
  * confirmed by the owner) and "goto" ("go to step 5": the run moves to the step named, stepNamedIn).
  */
 export type OwnerReply = "retry" | "skip" | "stop" | "worked" | "goto";
 
-/** R195: "go to step 5", "jump back to step 2". */
+/** "go to step 5", "jump back to step 2". */
 const GO_TO_STEP_RE = /\b(?:go|jump|move|skip)\s+(?:back\s+|on\s+|ahead\s+)?to\s+step\s+(\d+)\b/i;
-/** R195: "step 4 worked", "step 4 is done", "step 4 works", "step 4 did work". */
+/** "step 4 worked", "step 4 is done", "step 4 works", "step 4 did work". */
 const STEP_WORKED_RE = /\bstep\s+(\d+)\s+(?:worked|works|did\s+work|is\s+done|is\s+ok(?:ay)?|was\s+done)\b/i;
-/** R195: the whole mission: "the mission is done", "mission successful", "it worked". */
+/** The whole mission: "the mission is done", "mission successful", "it worked". */
 export const MISSION_DONE_RE = /\bmission\s+(?:is\s+|was\s+)?(?:done|successful|a\s+success|complete|completed|achieved|accomplished)\b|\bmission\s+success\b|^\W*it\s+(?:worked|works)\b/i;
 
-/** R195: the step number the owner's words name ("step 4 worked", "go to step 5"), or undefined. */
+/** The step number the owner's words name ("step 4 worked", "go to step 5"), or undefined. */
 export function stepNamedIn(text: string): number | undefined {
   const m = GO_TO_STEP_RE.exec(text) ?? STEP_WORKED_RE.exec(text);
   return m ? Number(m[1]) : undefined;
 }
 
 /**
- * The owner's word in a chat reply: Retry (try again), Skip (next step), Stop (end the mission), and R195's "it worked" (worked: the step
+ * The owner's word in a chat reply: Retry (try again), Skip (next step), Stop (end the mission), and "it worked" (worked: the step
  * that waits is done; the mission's own done words count for that step too) and "go to step N" (goto); undefined when it says none.
  * Words that deny ("did not work") are never a "worked".
  */
@@ -763,7 +763,7 @@ export function replyOf(text: string): OwnerReply | undefined {
  */
 export const OWNER_ANSWERS = "Reply Retry (try this step again), Skip (go on to the next step) or Stop (end the mission).";
 
-/** R195: the line said when the owner says a step worked that is not the step that waits (one they skipped stays not done). */
+/** The line said when the owner says a step worked that is not the step that waits (one they skipped stays not done). */
 export function workedNotWaitingLine(p: { named: number; waiting: number; steps?: number; skipped: boolean }): string {
   const waits = `step ${p.waiting}${p.steps ? ` of ${p.steps}` : ""}`;
   const head = p.skipped ? `Step ${p.named} stays not done: you said Skip for it. Now ${waits} waits.` : `Only ${waits} waits now, not step ${p.named}.`;
@@ -775,7 +775,7 @@ export function pausedQuestion(p: { step: number; steps: number; instruction: st
   const ways = waysText(p.tried);
   return (
     `I stopped at step ${p.step} of ${p.steps}: "${clip(p.instruction, 100)}". I tried ${ways || "the step"} but cannot confirm that ${clip(p.done_when, 100)}. ` +
-    // R195: the owner can also say the step did work (it is then confirmed by the owner and learned from)
+    // The owner can also say the step did work (it is then confirmed by the owner and learned from)
     `The page shows: ${p.evidence}. Nothing else is running. ${OWNER_ANSWERS} If it did work, say "step ${p.step} worked".`
   );
 }

@@ -1,4 +1,4 @@
-// R111 (Kheira v1.0.4): GET /mission/api/leftovers and POST /mission/api/leftovers/clean (the routes the agent tool calls),
+// GET /mission/api/leftovers and POST /mission/api/leftovers/clean (the routes the agent tool calls),
 // and the owner's rule that there is NO page button for it (new design principle: the agent does the work).
 
 import assert from "node:assert/strict";

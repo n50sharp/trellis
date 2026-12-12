@@ -1,5 +1,4 @@
-// v1.1.1 D19 (R195, Cheng 10 Dec: "I should be able to say the mission is successful thru the chat agent and not always saying cannot
-// confirm mission objectives which will not learn"). Design 05-v1.1.1-design.md D19, the runner side: while a step waits for the owner,
+// Design 05-v1.1.1-design.md, the runner side: while a step waits for the owner,
 // "step 4 worked" confirms it (way: the owner), the step's live recording is ended confirmed (the skill is kept, wire_learn marks it
 // working) and the planner journal hears a confirmed try; a step the owner skipped stays not done whatever is said later; "go to step 5"
 // moves the run. The words: assist/mission_words.ts missionWordOf (shared with the chat) and runner/steps.ts replyOf.

@@ -1,4 +1,4 @@
-// CHANGELOG R194 leftovers (Cheng 10 Dec: "do not have cross talk. Approval will go to the mission chat only"):
+// Approval goes to the mission chat only, no cross talk:
 //  1. "stop" in the Overlord chat closes only approvals of no mission, never a mission's;
 //  2. the chat helper's own pane approval stays in the chat that asked, even while a mission runs on that machine;
 //  3. in a mission's chat, words sent with Talk to -> a machine reach that machine's agent, not the mission's waiting step.
@@ -211,7 +211,7 @@ test("R194b: in a mission's chat, 'skip' / 'try again' sent to a machine reach t
   for (const text of ["skip", "try again"]) await ask(text, "machine:n-eff");
   assert.deepEqual(acts, [], "words said to a machine never answer the mission's waiting step");
   assert.deepEqual(told, [["n-eff", "skip"], ["n-eff", "try again"]]);
-  // with no `to` the words still answer the waiting step (R194 D14)
+  // With no `to` the words still answer the waiting step
   await ask("skip");
   assert.deepEqual(acts, ["skip"]);
   assert.equal(told.length, 2);

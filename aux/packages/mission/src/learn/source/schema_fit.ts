@@ -1,4 +1,4 @@
-// R134 SRC-2 (R135): an app command's inputSchema (from the code, so often odd or half parsed) made usable, then checked by pi-schema.
+// An app command's inputSchema (from the code, so often odd or half parsed) made usable, then checked by pi-schema.
 // Design: docs/design/2026-12-06-r134-use-source-code.md (section 3.4: "inputs from the schema").
 // The clean-up is a port of Hermes Agent (MIT, Nous Research) tools/mcp_tool_schema.py _normalize_mcp_input_schema with
 // tools/schema_sanitizer.py strip_nullable_unions: definitions -> $defs, nullable unions collapsed, missing type/properties

@@ -1,6 +1,6 @@
-// v1.1.2 X4 (docs/e2e-effibit01/2026-12-11/explore-causes.md fix 3): after the tests, the saved skills that cover items are re-checked and the closing
+// See docs/e2e-effibit01/2026-12-11/explore-causes.md fix 3. After the tests, the saved skills that cover items are re-checked and the closing
 // message counts the tries (triesLine).
-// D73 (Kheira v1.0.2): exploring from Agent Chat. When the owner's message to a machine's agent asks to explore an app, KHEIRA
+// exploring from Agent Chat. When the owner's message to a machine's agent asks to explore an app, KHEIRA
 // (this file, in code) starts the safe exploring session, and only then runs the agent turn, so every pane action of that turn
 // goes through the exploring guard (mission/src/learn/explore.ts) from its first click. Before this the agent was only told to
 // call app_learn start; in the live test of 3 Dec it never did, and the safety rested on the model.
@@ -19,7 +19,7 @@ import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, skippedMessage, type SweepResult } 
 import { onExploreStop } from "../learn/explore_stop.ts";
 import { chatSessionKey, heldElsewhereText, nodeHolds, type TabHolds } from "../browserext/holds.ts";
 
-/** The minutes asked for; default 15, at most 30 (R110b: the same limits as every explore path, learn/explore.ts exploreLimitMs). */
+/** The minutes asked for; default 15, at most 30 (the same limits as every explore path, learn/explore.ts exploreLimitMs). */
 export const EXPLORE_CHAT_DEFAULT_MINUTES = EXPLORE_DEFAULT_MS / 60_000;
 export const EXPLORE_CHAT_MAX_MINUTES = EXPLORE_MAX_MS / 60_000;
 
@@ -33,9 +33,9 @@ const QUESTION_START = /^\s*(what|why|how|does|do|is|are|can you tell|could you 
 /** "stop exploring", "do not explore this": not a request to start one. */
 const NOT_NOW = /^\s*(stop|cancel|end|quit|abort|don'?t|do not|never|no longer|please stop|please don'?t)\b|\b(stop|cancel|quit) (the )?(exploring|explore)\b|\bnot (to )?explor/i;
 const MINUTES = /(\d+(?:\.\d+)?)\s*(?:-\s*)?min(?:ute)?s?\b/i;
-/** D110a: "explore again from scratch": the exploring journal of the app is cleared first (the ways that proved themselves stay). */
+/** "explore again from scratch": the exploring journal of the app is cleared first (the ways that proved themselves stay). */
 const FROM_SCRATCH = /\b(from scratch|start over|from the (very )?beginning|forget (what|everything) (you|i) (learned|explored))\b/i;
-/** R134 SRC-3: "use source code <folder>" is its own chat request (assist/source_chat.ts); exploring never claims it. */
+/** "use source code <folder>" is its own chat request (assist/source_chat.ts); exploring never claims it. */
 export const SOURCE_ASK = /\b(?:use|read|load)\s+(?:the\s+|its\s+|this\s+|my\s+|our\s+)?source[\s-]?code\b/i;
 
 /** Does this chat message ask to explore an app? The minutes come back clamped to 1..30 (15 when none are given). */
@@ -50,14 +50,14 @@ export function matchExplore(text: unknown): { minutes: number; fromScratch?: bo
   return { minutes, ...(FROM_SCRATCH.test(t) ? { fromScratch: true } : {}) };
 }
 
-// ---- D93: an address in the owner's words -----------------------------------------------------------------------------------
+// ---- an address in the owner's words -----------------------------------------------------------------------------------
 
 const TLDS = "com|org|net|io|dev|app|edu|gov|co|ai|me|info|local|lan|test|example";
 const URL_FULL_RE = /\bhttps?:\/\/[^\s<>"'`)\]]+/i;
 const URL_BARE_RE = new RegExp(`(?<![\\w@./-])((?:www\\.)?(?:[a-z0-9][a-z0-9-]*\\.)+(?:${TLDS})(?::\\d{1,5})?(?:/[^\\s<>"'\`)\\]]*)?)(?![\\w-])`, "i");
 
 /**
- * D93: the address the owner asked to explore ("explore https://example.com for 2 minutes", "explore www.example.com"), or undefined when
+ * The address the owner asked to explore ("explore https://example.com for 2 minutes", "explore www.example.com"), or undefined when
  * the sentence names none. A bare name like example.org gets https://. Trailing sentence punctuation is not part of the address.
  */
 export function extractExploreUrl(text: string): string | undefined {
@@ -94,7 +94,7 @@ export interface ExplorePaneRow {
   owner_opened: boolean;
   /** Shown in an Operation canvas right now. */
   in_canvas?: boolean;
-  /** D78: a tab of the owner's own browser, attached through the Kheira add-on (not a Kheira app pane). */
+  /** A tab of the owner's own browser, attached through the Kheira add-on (not a Kheira app pane). */
   via_addon?: boolean;
 }
 
@@ -121,7 +121,7 @@ function namedIn(ask: string, r: ExplorePaneRow): boolean {
   return want.every((w) => have.has(w));
 }
 
-// v1.0.12 (card t_13f3b8df item 2): the owner's words say where: "in Kheira's own pane (not my attached browser tab)" or "in my tab".
+// The owner's words say where: "in Kheira's own pane (not my attached browser tab)" or "in my tab".
 const NOT_TAB_RE = /\b(?:not|never|don'?t use|do not use)\s+(?:in\s+|on\s+|through\s+)?(?:my|the)\s+(?:own\s+)?(?:attached\s+)?(?:browser\s+|edge\s+|chrome\s+|firefox\s+)?tab\b/i;
 const KHEIRA_PANE_RE = /\bkheira[\u2019']?s?\b[^.!?]{0,60}?\bpane\b|\b(?:own|app|kheira)\s+pane\b/i;
 const MY_TAB_RE = /\b(?:my|the attached)\s+(?:own\s+)?(?:attached\s+)?(?:browser\s+|edge\s+|chrome\s+|firefox\s+)?tab\b|\bin my (?:own )?browser\b/i;
@@ -151,7 +151,7 @@ function sameApp(a: ExplorePaneRow, b: ExplorePaneRow): boolean {
 
 /**
  * The app to explore, or the plain chat line to answer with when there is no single one.
- * v1.0.12: Kheira's own pane comes first. An attached browser tab that shows the same app as a Kheira pane is dropped (exploring
+ * Kheira's own pane comes first. An attached browser tab that shows the same app as a Kheira pane is dropped (exploring
  * in the owner's own tab clicked in it and, on Ryzen, the tab was dead), unless the owner's words ask for "my tab"; words that say
  * "Kheira's pane" / "not my tab" keep only Kheira panes. Then, in this order: the one app the owner's words name; the tab the owner
  * attached in the browser add-on (`addonPane`, when the add-on chat asked); the canvas app (`canvasPane`); the only app the owner
@@ -195,9 +195,9 @@ export interface ExploreStarted {
   /** ISO time the session ends by itself (its hard limit). */
   ends_at: string;
   minutes: number;
-  /** R114: one short line of the candidate abilities read from the app's own files (before exploring began); empty or missing when none were found. */
+  /** One short line of the candidate abilities read from the app's own files (before exploring began); empty or missing when none were found. */
   seed?: string;
-  /** D110a: the app's exploring method (the body of its explore-<app> skill, plain steps), read before exploring; the agent follows it. Missing on a first run. */
+  /** The app's exploring method (the body of its explore-<app> skill, plain steps), read before exploring; the agent follows it. Missing on a first run. */
   method?: string;
 }
 
@@ -209,7 +209,7 @@ export interface ExploreSkillInfo {
   steps: number;
 }
 
-/** D96: how one saved skill's test run went. status "untested" = never run (unsafe, or the time was up). */
+/** How one saved skill's test run went. status "untested" = never run (unsafe, or the time was up). */
 export interface SkillTestRun {
   title: string;
   status: "working" | "not_working" | "untested";
@@ -222,7 +222,7 @@ export interface ExploreEnded {
   saved: ExploreSkillInfo[];
   steps: number;
   refused: number;
-  /** R117: kept read operations and ops review info for the closing message. */
+  /** Kept read operations and ops review info for the closing message. */
   ops?: {
     kept: Array<{ name: string; title: string; control?: string }>;
     review_id?: string;
@@ -243,44 +243,44 @@ export interface ExploreSessionPort {
    */
   start(p: { pane_id: string; minutes: number; signal?: AbortSignal; agent?: string; /** D110a: "explore again from scratch": clear the app's exploring journal first */ from_scratch?: boolean }): Promise<ExploreStarted>;
   /**
-   * D93: opens an address in a NEW app pane, as the owner's Open app does, and gives the pane to explore. "explore <url>" explores that
+   * Opens an address in a NEW app pane, as the owner's Open app does, and gives the pane to explore. "explore <url>" explores that
    * page, never the tab the owner attached. A port without it cannot explore an address.
    */
   open?(url: string, agent?: string): Promise<ExplorePaneRow>;
   /** Is it still running, and how many steps it has recorded so far. */
   status(session_id: string): { active: boolean; steps: number };
   /**
-   * R110b: goes through the clickable features the session saw (menus, panels, toggles, tabs), one saved skill per feature, until the
+   * Goes through the clickable features the session saw (menus, panels, toggles, tabs), one saved skill per feature, until the
    * list is done or `limitMs` is used up. Kheira calls it when the agent has mapped what it can. Never throws for one feature.
    */
   sweep?(session_id: string, limitMs: number, pass?: number): Promise<SweepResult>;
   /**
-   * D108d: lets the agent look around again after it said stop (the session stays open; only its own "I am done" is cleared), so the time
+   * Lets the agent look around again after it said stop (the session stays open; only its own "I am done" is cleared), so the time
    * the owner gave can still be used. A port without it simply runs the agent's next turn as it is.
    */
   resume?(session_id: string): void;
   /**
    * Ends it when it still runs (saving what was recorded as a skill named after the app) and says what it saved.
-   * v1.0.12: `{ save: false }` is the owner's Stop: it ends the session and saves nothing more.
+   * `{ save: false }` is the owner's Stop: it ends the session and saves nothing more.
    */
   finish(session_id: string, o?: { save?: boolean }): Promise<ExploreEnded>;
   /**
-   * D96: after finish, gives every skill the session saved ONE test run in the same pane, from the skill's start (unsafe ones are never
+   * After finish, gives every skill the session saved ONE test run in the same pane, from the skill's start (unsafe ones are never
    * run), and answers how each went. It stops when `limitMs` is used up; the skills it did not reach stay untested. Never throws for one skill.
    */
   verify?(session_id: string, limitMs: number): Promise<SkillTestRun[]>;
   /**
-   * R114: the feature seed list (what Kheira read in the app's own files before exploring) in plain words. The agent reaches it through
+   * The feature seed list (what Kheira read in the app's own files before exploring) in plain words. The agent reaches it through
    * the app_learn tool (action seed_list), so it works on every chat path; no chat regex. `ask` may name the app. Always answers in words.
    */
   seedList?(ask: string): Promise<string> | string;
   /**
-   * D110a: after the test runs, records the run in the app's explore-<app> skill (its journal), reviews it and patches the method (version up,
+   * After the test runs, records the run in the app's explore-<app> skill (its journal), reviews it and patches the method (version up,
    * ledger entry), and says what it did for the closing line. Never throws; undefined when this machine keeps no exploring skill.
    */
   review?(session_id: string, tests: readonly SkillTestRun[]): Promise<Continued | undefined>;
   /**
-   * v1.1.2 X4: after the new skills' tests, re-checks the saved skills that cover items of this run (each one's own saved test, same test path,
+   * After the new skills' tests, re-checks the saved skills that cover items of this run (each one's own saved test, same test path,
    * same pane), in `limitMs` (the time left of the same run). A skill whose test would change data is never re-run. Never throws for one skill.
    */
   recheck?(session_id: string, limitMs: number): Promise<RecheckRun[]>;
@@ -297,9 +297,9 @@ export interface ExplorePromptInput {
   minutes_left: number;
   /** What the owner wrote (the hint line removed). */
   ask: string;
-  /** R114: the candidate abilities read from the app's own files (first prompt only). */
+  /** The candidate abilities read from the app's own files (first prompt only). */
   seed?: string;
-  /** D110a: the app's exploring method (first prompt only). */
+  /** The app's exploring method (first prompt only). */
   method?: string;
 }
 
@@ -320,26 +320,26 @@ export interface ExploreChatDeps {
   maxTurns?: number;
   /** After this many turns in a row that ended by themselves with no new step, the agent is done (default 3). */
   stallTurns?: number;
-  /** D108d: the most rounds (agent looks, then Kheira's pass) in one session (default 6). */
+  /** The most rounds (agent looks, then Kheira's pass) in one session (default 6). */
   maxRounds?: number;
-  /** D108d: a new round starts only when at least this much time is left (default 45 s). */
+  /** A new round starts only when at least this much time is left (default 45 s). */
   minRoundMs?: number;
-  /** v1.0.12: how long Kheira waits for the agent's turn to end after its time is up, before her own pass would use the same pane (default 30 s). */
+  /** How long Kheira waits for the agent's turn to end after its time is up, before her own pass would use the same pane (default 30 s). */
   settleMs?: number;
-  /** R180: the node's pane holds (one session per tab; default: the node's, holds.ts nodeHolds). */
+  /** The node's pane holds (one session per tab; default: the node's, holds.ts nodeHolds). */
   holds?: TabHolds | null;
 }
 
-/** v1.0.12: the one line the owner gets after a Stop. */
+/** The one line the owner gets after a Stop. */
 export const stoppedLine = (app: string): string => `Stopped exploring ${app} as you asked: nothing more was pressed, tested or saved.`;
 
-/** v1.0.12: a turn that ended because the owner stopped it (/stop, the chat's Stop): thrown as E_CANCELLED or an abort. */
+/** A turn that ended because the owner stopped it (/stop, the chat's Stop): thrown as E_CANCELLED or an abort. */
 const isCancelled = (e: unknown): boolean => {
   const x = e as { code?: unknown; name?: unknown } | null;
   return x?.code === "E_CANCELLED" || x?.name === "AbortError";
 };
 
-/** D96: the share of the time left after the agent's half that the feature sweep may use; the rest is kept for the skills' test runs. */
+/** The share of the time left after the agent's half that the feature sweep may use; the rest is kept for the skills' test runs. */
 export const TEST_RESERVE_SHARE = 0.8;
 
 const BUILT_IN_SKILL =
@@ -356,7 +356,7 @@ export function explorePrompt(i: ExplorePromptInput, skill = BUILT_IN_SKILL): st
     return `${mark}\n${head}\n\nKeep exploring, ${i.minutes_left} minute${i.minutes_left === 1 ? "" : "s"} left. Go on from where you stopped: areas you have not seen yet first. When you have nothing new to find in this session, call app_learn stop.`;
   }
   const seed = i.seed?.trim() ? `\n\n${i.seed.trim()}` : "";
-  // D110a: this app's own exploring method comes first: it is patched after every run, so it knows what worked here and what to skip
+  // This app's own exploring method comes first: it is patched after every run, so it knows what worked here and what to skip
   const method = i.method?.trim() ? `\n\nYour exploring method for this app (read it first and follow it; it is updated after every run):\n${i.method.trim()}` : "";
   return `${mark}\n${head}${seed}${method}\n\nHow to explore (the explore-an-app skill):\n${skill.trim()}\n\nThe owner asked: ${i.ask}`;
 }
@@ -372,7 +372,7 @@ const skillLine = (s: ExploreSkillInfo, tests?: readonly SkillTestRun[]): string
   return `"${s.title}" (${s.steps} step${s.steps === 1 ? "" : "s"}${t ? `, ${t.words}` : ""})`;
 };
 
-/** D96: one plain line on how the test runs went ("" when none ran or there is nothing to say). */
+/** One plain line on how the test runs went ("" when none ran or there is nothing to say). */
 export function testsMessage(tests: readonly SkillTestRun[]): string {
   if (tests.length === 0) return "";
   const n = (st: SkillTestRun["status"]): number => tests.filter((t) => t.status === st).length;
@@ -384,7 +384,7 @@ export function testsMessage(tests: readonly SkillTestRun[]): string {
 /** The plain closing message: what was saved, by name. */
 export type SweepSummary = Pick<SweepResult, "skipped" | "timeUp"> & Partial<SweepResult> & { updated?: readonly string[]; alreadyCovered?: ReadonlyArray<{ name: string; skill: string }>; viaTool?: ReadonlyArray<{ name: string; words: string }> };
 
-/** D108d: "I used 3 of the 8 minutes you gave me." (rounded to whole minutes; under half a minute is said as such). */
+/** "I used 3 of the 8 minutes you gave me." (rounded to whole minutes; under half a minute is said as such). */
 export function usedMessage(usedMs: number, givenMinutes: number): string {
   const given = `${givenMinutes} minute${givenMinutes === 1 ? "" : "s"}`;
   const m = Math.round(Math.max(0, usedMs) / 60_000);
@@ -394,7 +394,7 @@ export function usedMessage(usedMs: number, givenMinutes: number): string {
 
 export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: SweepSummary, tests?: readonly SkillTestRun[], used?: { ms: number; minutes: number }, continued?: Continued, rechecks?: readonly RecheckRun[]): string {
   const lines: string[] = [];
-  // v1.1.2 X4: an item whose saved skill was due a re-check is counted in the tries line, not listed as "left alone"
+  // An item whose saved skill was due a re-check is counted in the tries line, not listed as "left alone"
   const rechecked = continued?.tries && rechecks ? new Set(rechecks.map((r) => r.name)) : undefined;
   if (rechecked && sweep?.alreadyCovered) sweep = { ...sweep, alreadyCovered: sweep.alreadyCovered.filter((a) => !rechecked.has(a.name)) };
   const said = agentSaid.trim();
@@ -407,13 +407,13 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
   if (sweep?.notRun) {
     lines.push(`I did not go through the clickable features: ${sweep.notRun}. Ask me to explore again to cover them.`);
   } else if (sweep) {
-    // R110b: the feature sweep's last words: what it did not cover, by name and why (or that it covered every feature it found)
+    // The feature sweep's last words: what it did not cover, by name and why (or that it covered every feature it found)
     const left = skippedMessage(sweep.skipped, sweep.timeUp);
-    // R115: an objective the app already had a skill for is updated, not added again
+    // An objective the app already had a skill for is updated, not added again
     if (sweep.updated && sweep.updated.length > 0) lines.push(`I updated ${sweep.updated.length === 1 ? "one skill I already had" : `${sweep.updated.length} skills I already had`} (same objective, so no copy): ${sweep.updated.join(", ")}.`);
-    // D108: what a working skill already covers is left alone, and said
+    // What a working skill already covers is left alone, and said
     if (sweep.alreadyCovered && sweep.alreadyCovered.length > 0) lines.push(`Already covered by a working skill, so I left ${sweep.alreadyCovered.length === 1 ? "it" : "them"} alone: ${sweep.alreadyCovered.slice(0, 8).map((a) => `${a.name} (by ${a.skill})`).join("; ")}${sweep.alreadyCovered.length > 8 ? `; and ${sweep.alreadyCovered.length - 8} more` : ""}.`);
-    // R116: which skills reach the app through its own tools (not clicks), and that a change always asks first
+    // Which skills reach the app through its own tools (not clicks), and that a change always asks first
     if (sweep.viaTool && sweep.viaTool.length > 0) {
       const asks = sweep.viaTool.filter((v) => /changes something|asks the owner/.test(v.words)).length;
       lines.push(`${sweep.viaTool.length === 1 ? "One skill uses" : `${sweep.viaTool.length} skills use`} the app's own tools instead of clicks: ${sweep.viaTool.map((v) => v.name).join(", ")}. Skills that only look run without asking${asks > 0 ? `; ${asks === 1 ? "one that changes" : `${asks} that change`} something will ask you first, every time` : ""}.`);
@@ -428,7 +428,7 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
   if (end.ops) {
     if (end.ops.kept.length > 0) {
       const n = end.ops.kept.length;
-      // R117 review 2: the ops review is already saved at this point, so do not offer it; say what the save itself said
+      // The ops review is already saved at this point, so do not offer it; say what the save itself said
       const said = end.ops.savedMessage ? ` ${end.ops.savedMessage.replace(/\s*$/, "").replace(/([^.!?])$/, "$1.")}` : "";
       lines.push(`I also kept ${n === 1 ? "one read operation" : `${n} read operations`} (${end.ops.kept.map((o) => o.title).join(", ")}) for plans and watches.${said}`);
     } else if (end.ops.saveFailed) {
@@ -439,15 +439,15 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
   }
   if (failed) lines.push(`The agent stopped with a problem (${failed.slice(0, 200)}), so I ended the exploring there.`);
   if (end.refused > 0) lines.push(`I refused ${end.refused} action${end.refused === 1 ? "" : "s"} that were not safe while exploring.`);
-  // D110a: what was continued from the last run, and what the exploring method learned
+  // What was continued from the last run, and what the exploring method learned
   if (continued) lines.push(continuedLine(continued, app));
-  // v1.1.2 X4: how many tries the run made (re-checks of saved skills included); new skills are reported above, not required
+  // How many tries the run made (re-checks of saved skills included); new skills are reported above, not required
   if (continued?.tries) lines.push(triesLine(continued.tries, (rechecks ?? []).filter((r) => r.result === "unsafe").map((r) => r.skill)));
   if (used) lines.push(usedMessage(used.ms, used.minutes));
   return lines.join("\n\n");
 }
 
-/** D108d: the passes of one session in one result (what each pass saved, updated, left alone or skipped); the coverage keeps the first answer per name. */
+/** The passes of one session in one result (what each pass saved, updated, left alone or skipped); the coverage keeps the first answer per name. */
 export function mergeSweeps(a: SweepSummary | undefined, b: SweepSummary): SweepSummary {
   if (!a) return b;
   const cov = [...(a.coverage ?? [])];
@@ -481,7 +481,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     if (!want) {
       return null;
     }
-    // D93: an address in the owner's words is the app to explore: it is opened in a new pane first. Only a sentence without an address
+    // An address in the owner's words is the app to explore: it is opened in a new pane first. Only a sentence without an address
     // or an app name falls back to the attached tab / the canvas app.
     const url = extractExploreUrl(ask);
     let picked: { pane: ExplorePaneRow } | { say: string };
@@ -498,7 +498,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     }
     if ("say" in picked) return picked.say;
     let pane: ExplorePaneRow = picked.pane;
-    // R180 (5): exploring is a session of its own: a tab another live session holds (a mission, a chat) is not explored; its own tab of
+    // Exploring is a session of its own: a tab another live session holds (a mission, a chat) is not explored; its own tab of
     // the app is opened instead (session.open), and held by this exploring run until it ends
     const holds = deps.holds !== undefined ? deps.holds : nodeHolds();
     let release = (): void => {};
@@ -545,7 +545,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
       if (code === "E_DENIED") return `You did not approve exploring ${name}, so I did not start, and nothing was recorded.`;
       return `I could not start exploring ${name}: ${(e as Error)?.message ?? String(e)}`;
     }
-    // v1.0.12 (card t_13f3b8df item 4): the owner's stop (Watch/Learn's Stop, /stop, "stop" in chat, the caller's signal) ends the WHOLE
+    // The owner's stop (Watch/Learn's Stop, /stop, "stop" in chat, the caller's signal) ends the WHOLE
     // session: no more turns, no feature pass, no test runs, no review, nothing more saved, and one plain line. Before, it ended the
     // agent turn only, and finish -> verify (test runs that click) -> review still ran and "finished ... saved" arrived after the stop.
     const halt = new AbortController();
@@ -583,13 +583,13 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     let reserveMs = 0;
     const hasSweep = typeof deps.session.sweep === "function";
     const maxRounds = hasSweep ? Math.max(1, deps.maxRounds ?? 6) : 1;
-    /** v1.0.12 (item 5): the agent's turn did not end after its time was up: Kheira's own pass and the test runs never use the same pane then */
+    /** The agent's turn did not end after its time was up: Kheira's own pass and the test runs never use the same pane then */
     let turnBusy = false;
-    // D108d: rounds. Each round is the agent looking around (until it says stop, stalls, or its share of the time is used) and then Kheira's
+    // rounds. Each round is the agent looking around (until it says stop, stalls, or its share of the time is used) and then Kheira's
     // pass over the features seen. When the agent ended early and the pass has gone through everything, the time the owner gave is still
     // there: another round starts, until it is used, a round finds nothing new, or the rounds are used up.
     for (let round = 1; round <= maxRounds; round++) {
-      // R110b: the agent maps the app in the first half of the time (more when it stops sooner); the rest goes to the feature sweep, which
+      // The agent maps the app in the first half of the time (more when it stops sooner); the rest goes to the feature sweep, which
       // saves one skill per clickable feature it saw. A port without a sweep gives the agent all of the time, as before.
       const roomEnd = until - reserveMs;
       const agentUntil = hasSweep ? Math.min(roomEnd, now() + Math.floor((roomEnd - now()) / 2)) : until;
@@ -620,7 +620,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
             break;
           }
           if (got === "limit") {
-            // v1.0.12 (card t_13f3b8df item 5): the turn is cancelled AND has ended before Kheira's pass touches the pane: two hands on one
+            // The turn is cancelled AND has ended before Kheira's pass touches the pane: two hands on one
             // page clicked over each other (the sweep started while the agent turn still clicked). A turn that does not end in time
             // leaves the pane to the agent: no pass and no test runs this session.
             await Promise.resolve(deps.cancel?.(i.session_id)).catch(() => undefined);
@@ -663,10 +663,10 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
         break;
       }
       if (failed || !hasSweep) break;
-      // R110b: the agent has mapped what it can (or its half of the time is up): Kheira sweeps the features it saw, one skill each, in the time left
+      // The agent has mapped what it can (or its half of the time is up): Kheira sweeps the features it saw, one skill each, in the time left
       try {
         if (round === 1) {
-          // D96: the sweep gets most of the time left; the last part is kept for the one test run of each saved skill
+          // The sweep gets most of the time left; the last part is kept for the one test run of each saved skill
           const all = Math.max(0, until - now());
           reserveMs = deps.session.verify ? all - Math.floor(all * TEST_RESERVE_SHARE) : 0;
         }
@@ -685,7 +685,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     if (halt.signal.aborted) return ownerStop();
     // Kheira ends it when the agent did not, and saves what was recorded as a Learned skill named after the app
     const end = await deps.session.finish(s.session_id);
-    // D96: each saved skill gets one test run in the time that is left (sweep first, then tests; the rest stay untested)
+    // Each saved skill gets one test run in the time that is left (sweep first, then tests; the rest stay untested)
     let tests: SkillTestRun[] | undefined;
     if (deps.session.verify && end.saved.length > 0 && !turnBusy && !halt.signal.aborted) {
       const t = await Promise.race([Promise.resolve(deps.session.verify(s.session_id, Math.max(0, until - now()))).catch(() => undefined), stopSignal]);
@@ -693,7 +693,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
       tests = t;
     }
     if (halt.signal.aborted) return stoppedLine(s.app);
-    // v1.1.2 X4: then the saved skills that cover this run's items are re-checked (their own tests), in what is left of the same time
+    // Then the saved skills that cover this run's items are re-checked (their own tests), in what is left of the same time
     let rechecks: RecheckRun[] | undefined;
     if (deps.session.recheck && !turnBusy) {
       const r = await Promise.race([Promise.resolve(deps.session.recheck(s.session_id, Math.max(0, until - now()))).catch(() => undefined), stopSignal]);
@@ -701,7 +701,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
       rechecks = r;
     }
     if (halt.signal.aborted) return stoppedLine(s.app);
-    // D110a: the run goes into the app's exploring skill (journal + reviewed method) and the closing line says what was continued
+    // The run goes into the app's exploring skill (journal + reviewed method) and the closing line says what was continued
     const continued = await Promise.resolve(deps.session.review?.(s.session_id, tests ?? [])).catch(() => undefined);
     const closing = exploreClosing(s.app, end, said, failed, sweep, tests, { ms: now() - startedAt, minutes: s.minutes }, continued, rechecks);
     return sweepFailed ? `${closing}\n\nI could not go through the list of clickable features (${sweepFailed.slice(0, 200)}), so some features may not have their own skill.` : closing;

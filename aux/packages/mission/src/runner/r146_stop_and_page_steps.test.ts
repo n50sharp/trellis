@@ -1,4 +1,4 @@
-// R146 (Kheira v1.0.11, effibit01, mission m-01M967THKPASYBYD3T34S525BF): (a) the owner's "Stop" in the mission chat during step 3's
+// (a) the owner's "Stop" in the mission chat during step 3's
 // extra try was accepted, yet steps 4, 5 and 6 still ran; (b) "Step 3 of 7 confirmed (agent): the agent posted it in the chat" for
 // "switch the Live Flights layer ON", while the next checks read "Live Flights layer is OFF". The step words below are the real plan's.
 // Real mission runner on the real TaskRunner; a fake host, sender, agent and step port at the edge.

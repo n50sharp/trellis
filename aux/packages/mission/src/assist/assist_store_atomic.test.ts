@@ -1,4 +1,4 @@
-// A chat's file (R200 F9: <state>/assist-chats/chat-<id>.json, was assist.json) is replaced whole (temp file + rename), so a read
+// A chat's file (<state>/assist-chats/chat-<id>.json, was assist.json) is replaced whole (temp file + rename), so a read
 // during a write never sees a half-written file.
 import assert from "node:assert/strict";
 import fs from "node:fs";

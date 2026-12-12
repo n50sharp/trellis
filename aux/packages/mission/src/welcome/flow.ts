@@ -1,4 +1,4 @@
-// Where the owner is in the flow (spec 015, GET /mission/api/flow; card T216 adds setup_complete, role, join).
+// Where the owner is in the flow (spec 015, GET /mission/api/flow; it adds setup_complete, role, join).
 // Overlord: welcome -> mission -> team -> operate. Minion: welcome -> join -> operate.
 // "operate" is only ever the step once setup_complete is true; a machine going offline or a mission finishing
 // never sends the owner back into setup.

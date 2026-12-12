@@ -1,4 +1,4 @@
-// Review repro for card t_f4f692b4 (independent reviewer). Probes around R146 (chatOnlyStep / Stop timing) and R148.
+// Review repro (independent reviewer). Probes around chatOnlyStep and Stop timing.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { minion } from "@trellis/fleet";

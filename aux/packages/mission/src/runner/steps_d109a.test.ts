@@ -1,4 +1,4 @@
-// D109a (Kheira v1.0.8): a step is confirmed by its outcome on the page, not by exact text the planner made up.
+// A step is confirmed by its outcome on the page, not by exact text the planner made up.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

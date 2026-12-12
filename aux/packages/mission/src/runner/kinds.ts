@@ -1,4 +1,4 @@
-// R178 / R179: kinds of things a map app shows, so words that name the same kind differently meet ("live aircraft" and the row "Live
+// Kinds of things a map app shows, so words that name the same kind differently meet ("live aircraft" and the row "Live
 // Flights: ON"; a pick step about an aircraft and the app's command "Aircraft in area"). A leaf module (no imports): the step check
 // (step_check.ts) and the planner's owner rules (plan/owner_style.ts) both read it. Words, never app names.
 
@@ -23,7 +23,7 @@ export const kindOf = (w: string): string => {
   return g >= 0 ? `#${g}` : one;
 };
 
-/** R179: the kinds of things a text names (only the known kinds: "#0" for "aircraft" / "flights" / "planes"). */
+/** The kinds of things a text names (only the known kinds: "#0" for "aircraft" / "flights" / "planes"). */
 export function kindsIn(text: string): Set<string> {
   return new Set(
     text

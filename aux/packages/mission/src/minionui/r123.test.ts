@@ -1,4 +1,4 @@
-// R123: /stop, /steer and /btw on the minion page: POST /mission/api/assist/command reaches chat.command while a chat.ask is
+// /stop, /steer and /btw on the minion page: POST /mission/api/assist/command reaches chat.command while a chat.ask is
 // still blocked (commands never wait behind the running turn); /stop also closes the page's pending run approvals.
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -1,4 +1,4 @@
-// R151: the test runs of skills on ONE pane go one after another. The pane takes one act at a time (pane.act answers "another pane.act is
+// The test runs of skills on ONE pane go one after another. The pane takes one act at a time (pane.act answers "another pane.act is
 // running on this pane" to a second one), and several callers test skills of the same pane: the chat's pass after exploring, the new-skill
 // trials, the check-up, the arrival test. Run at the same time, they collided and the collision was stored as "not working yet"; and the
 // app's saved state they keep before and put back after a run (site_state.ts) was swapped around each other's run.
@@ -50,7 +50,7 @@ export function aroundOnPane<T>(paneId: string, keeper: AroundKeeper, hold: () =
 }
 
 /**
- * F4 (review): a turn is not held for ever. `run` gets a signal that aborts when `ms` is up; the turn then ends with `onExpiry()` and a later
+ * A turn is not held for ever. `run` gets a signal that aborts when `ms` is up; the turn then ends with `onExpiry()` and a later
  * answer of `run` is dropped (it settles nothing, so it cannot overwrite a newer result). `run` stops its own work when it sees the signal.
  */
 export function withinBound<T>(ms: number, run: (gone: AbortSignal) => Promise<T>, onExpiry: () => T): Promise<T> {

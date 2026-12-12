@@ -1,4 +1,4 @@
-// Every wave-0 trust contract name is exported (spec 012 T155); real cards replace the stubs, the names stay.
+// Every wave-0 trust contract name is exported; real cards replace the stubs, the names stay.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as mission from "../index.ts";

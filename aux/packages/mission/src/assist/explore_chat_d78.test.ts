@@ -1,4 +1,4 @@
-// D78 (Kheira v1.0.3): the owner's own sentences start exploring, the app the owner sees is chosen (add-on tab, name, canvas),
+// The owner's own sentences start exploring, the app the owner sees is chosen (add-on tab, name, canvas),
 // and the chat's agent is the one the session guards.
 import assert from "node:assert/strict";
 import test from "node:test";

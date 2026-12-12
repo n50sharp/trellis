@@ -1,4 +1,4 @@
-// R178: the Changi run on Ryzen v1.0.17, 8 Dec 05:21 (docs/e2e-ryzen/2026-12-08/M1-chat-v117-run1.txt, mission m-01M9964DHRTMYF9JDVVPTCYV5H).
+// The Changi run on Ryzen, 8 Dec 05:21 (docs/e2e-ryzen/2026-12-08/M1-chat-v117-run1.txt, mission m-01M9964DHRTMYF9JDVVPTCYV5H).
 // Step 3 "Turn the live aircraft layer on so aircraft flying around Changi show on the map" (planner done-when "live aircraft are showing on
 // the map around the airport.") was refused three times: "I tried working on the page myself but cannot confirm that live aircraft are showing
 // on the map around the airport.. The page shows: button "Back to live at the starting view"; button "Live Flights: ON"; button "Live Vessels:
@@ -49,7 +49,7 @@ test("R178: the agent's three step-3 answers are not 'could not' ('should be sho
     assert.equal(saidNotDone(said), false, said.slice(0, 80));
     assert.equal(saidNotDone(said.replace(/\n\nStep done: yes$/, "")), false, `without its Step done line: ${said.slice(0, 80)}`);
   }
-  // R175 kept: an answer that says it could not is still not done
+  // kept: an answer that says it could not is still not done
   assert.equal(saidNotDone("I could not turn the live aircraft layer on: the Live Flights button did nothing.\n\nStep done: yes"), true);
 });
 
@@ -64,7 +64,7 @@ test("R178: the layer's own row ('Live Flights: ON' / 'FALLBACK') confirms 'live
     assert.match(v.evidence, new RegExp(`Live Flights: ${state}`));
     assert.ok(!/Live Vessels/.test(v.evidence), v.evidence);
   }
-  // R175's subject filter never drops the layer's state control on a layer step
+  // The subject filter never drops the layer's state control on a layer step
   assert.ok(evidencePage(STEP3.done_when, PAGE_ON).includes('button "Live Flights: ON"'));
   // with or without a count, the dotted form too
   for (const row of ['button "Live Flights: 11.6K · ON · OpenSky Network · just now"', 'button "Live Flights · 11.6K · ON · OpenSky Network"', 'button "Live Flights: 14.4K — STALE · OpenSky Network"', 'switch "Live Flights" [on]']) {

@@ -1,4 +1,4 @@
-// T109 kanban HTTP API and SSE (E36-S04).
+// Kanban HTTP API and SSE.
 // Specification references:
 // - specs/009-missions/tasks.md sprint 10 wave 0: GET /mission/api/<id>/kanban, GET /mission/api/kanban?minion=<id>,
 //   SSE /mission/api/stream (events kanban and chat carrying the mission id)
@@ -6,7 +6,7 @@
 //   canvas server under /mission/api/*, proxied by the :4443 front door)
 //
 // createKanbanHandler() answers only its own three paths and returns false for everything else, so it sits in front of
-// the T105 mission handler (mountKanbanRoutes does that on an http.Server, the same way mountMissionRoutes does).
+// the mission handler (mountKanbanRoutes does that on an http.Server, the same way mountMissionRoutes does).
 
 import type http from "node:http";
 

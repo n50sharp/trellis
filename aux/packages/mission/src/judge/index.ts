@@ -1,4 +1,4 @@
-// T112: goal judgement (spec 009 scenario 7): the overlord judgement turn and the owner's confirm / override.
+// Goal judgement (spec 009 scenario 7): the overlord judgement turn and the owner's confirm / override.
 export {
   allGoalsMet,
   finishByItself,

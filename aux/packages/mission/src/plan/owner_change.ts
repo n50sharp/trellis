@@ -1,4 +1,4 @@
-// R170 (Cheng 8 Dec 2026, Test M2: "I cannot modify the plan. It revert back to the old one."): the owner's Change on a plan is the top
+// The owner's Change on a plan is the top
 // instruction of the next plan. The Change handler appends "Owner change: <words>" to the mission's text, but the planner reads the mission's
 // OBJECTIVE (a separate field), so the change never reached it, and the lessons, the learned-skill hints and the repair turn's kept skills
 // then brought the old step back. Here: the changes are read from the text, said first in the planning prompt, and after the plan is read
@@ -59,7 +59,7 @@ interface StepLike {
 }
 
 /**
- * Where the plan prompt says the owner's changes (before everything else the planner reads). R171: the owner's Agent Chat instructions for
+ * Where the plan prompt says the owner's changes (before everything else the planner reads). The owner's Agent Chat instructions for
  * the mission ("zoom to singapore", "type enter after that") are said in the same top block: they are how the owner wants it done.
  */
 export function ownerChangeLines(changes: readonly string[] | undefined, notes?: readonly string[]): string[] {
@@ -90,7 +90,7 @@ const NOTES_KEPT = 8;
 const NOTE_CHARS = 400;
 
 /**
- * R171 (R170: "owner messages typed in Agent Chat with a mission selected before approval count as plan changes"): the owner's
+ * The owner's
  * instructions in the Agent Chat sessions of one mission (assist.json: "assist-<screen>-<mission id>", and a new chat of it with an
  * 8-letter suffix), oldest first, each once, the newest few. Questions, chat commands (/stop), side notes (/btw) and one-word lines are not
  * instructions. Nothing here names an app.

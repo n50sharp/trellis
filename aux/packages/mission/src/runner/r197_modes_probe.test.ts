@@ -1,6 +1,6 @@
-// R197 probe (v1.1.1 D15, docs/spec/05-design.md): records what Apprentice (advisor), Operator and Supervisor do today
+// Probe (docs/spec/05-design.md): records what Apprentice (advisor), Operator and Supervisor do today
 // on the real MissionRunner + TaskRunner with a stub pane and a 3-step plan, for both a plan-card task and a chat-work task.
-// D16 (R197) built the wanted behaviour: the probe now records it, and D15's todo tests are normal tests
+// built the wanted behaviour: the probe now records it, and the todo tests are normal tests
 // (the end-to-end proof is r197_modes.test.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -196,7 +196,7 @@ async function probeMode(mode: Mode): Promise<{
     chatTracker.stop();
   }
 
-  // R197: an Apprentice step ask takes Change (RunDecision "edit") with the owner's new step text
+  // An Apprentice step ask takes Change (RunDecision "edit") with the owner's new step text
   const editSupported: "yes" | "no" = mode === "advisor" && STEP_CHOICES.includes("edit") ? "yes" : "no";
   const asksOn: "overlord" | "minion" | "none" = planAsks > 0 ? "minion" : "none";
 
@@ -269,7 +269,7 @@ test("R197 probe: Supervisor does not pause with Retry / Skip / Stop on an uncon
   assert.equal(end?.payload["block_reason"], "step_unconfirmed");
 });
 
-// D15's wanted behaviour (todo until D16), now normal tests:
+// The wanted behaviour (todo until), now normal tests:
 test("R197 wanted (Apprentice): asks on the working machine before every step of a 3-step plan and allows changing the step before it runs", async () => {
   const rig = makeProbeRig();
   const mission = "m-want-adv";

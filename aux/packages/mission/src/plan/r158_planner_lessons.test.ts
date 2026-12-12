@@ -1,9 +1,8 @@
-// R158 (2): the next plan for the same app and goal uses the way that worked and words done_when the way the app shows it. The planner's
+// The next plan for the same app and goal uses the way that worked and words done_when the way the app shows it. The planner's
 // lessons come from a real PlanJournalStore fed with the Changi runs of 7 Dec (learn/r158_changi.test-util.ts): run 1 put the map on Changi
 // with the app command "Show in gods eye view"; run 3 typed into the search box and was refused three times because the app never writes
 // "Changi Airport". The prompt, planQuality and the one repair turn are the real ones; the planner's answers come from a fake runTurn.
-// R161 (Cheng 7 Dec: "The planning outputs are too restrictive ... I only want the planning to give a more general guideline") changed (2) on
-// purpose: the lessons are GUIDANCE in the prompt only. planQuality no longer sends a plan back for using a way that failed, for not using the
+// (2): the lessons are GUIDANCE in the prompt only. planQuality no longer sends a plan back for using a way that failed, for not using the
 // way that worked, or for done_when words the app does not show: the agent works the step out (the journal still learns from how steps go).
 // Also (3) fan-out: a started step carries the app's learned "shows done" lines (steps_meta done_shows), and the runner reads them back.
 import assert from "node:assert/strict";

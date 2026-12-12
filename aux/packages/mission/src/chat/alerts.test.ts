@@ -1,4 +1,4 @@
-// T110 step 2 tests: alert rule, dedupe and mute (spec 009 decision 8, scenario 5).
+// Alert rule, dedupe and mute (spec 009 decision 8, scenario 5).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

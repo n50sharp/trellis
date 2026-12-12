@@ -1,19 +1,19 @@
-// T112 step 2: the owner confirms or overrides the goal judgement (E36-S06).
+// The owner confirms or overrides the goal judgement.
 // Specification references:
 // - specs/009-missions/spec.md scenario 7 (mission_goal_confirmed / mission_goal_overridden, actor human:<login>;
 //   the mission ends done, or failed when a criterion is judged unmet and not overridden), design decisions 3 and
 //   10 (`done` requires the goal judgement; `failed` is a deliberate end state)
-// - specs/009-missions/tasks.md T112: POST /mission/api/<id>/confirm and /override {criterion?, verdict, note}
+// - specs/009-missions/tasks.md: POST /mission/api/<id>/confirm and /override {criterion?, verdict, note}
 //
 // The book is a replayable projection of the three judgement kinds: the latest judgement per mission with the
-// owner's overrides applied. v0.11.1 (D45/D48, Cheng 30 Nov): a mission with no goals, or whose goals are all met,
+// owner's overrides applied. a mission with no goals, or whose goals are all met,
 // ends done by itself (actor overlord; turn.ts finishByItself, GoalJudge.finishByItself). It waits for the owner only
 // when a goal is unmet or unclear:
 // - confirm appends mission_goal_confirmed and moves judging -> done when every row is met (or there are none), else -> failed;
 // - override {criterion, verdict} flips one row (the mission stays judging until confirm);
 // - override {verdict} without a criterion sets every row and ends the mission like confirm.
 // - GET /mission/api/<id>/judgement shows the rows, the outcome and whether the owner has to act.
-// v1.1.1 D19 (R195, Cheng 10 Dec: "I should be able to say the mission is successful thru the chat agent"): ownerConfirm is the override
+// ownerConfirm is the override
 // {verdict: met} the owner gives in the mission's chat ("the mission is done"): one mission_goal_confirmed {verdict: met, way: owner} sets
 // every row met and ends the mission done, also before the judge's turn has answered (the owner's own judgement is written first).
 
@@ -61,7 +61,7 @@ export class JudgementBook {
     }
     const j = this.cur.get(mission_id);
     if (!j || p.judgement_id !== j.judgement_id) return false;
-    // R195: the owner's word in the chat confirms with a verdict: it sets every row like an override without a criterion
+    // The owner's word in the chat confirms with a verdict: it sets every row like an override without a criterion
     if (ev.kind === "mission_goal_overridden" || (ev.kind === "mission_goal_confirmed" && VERDICTS.includes(p.verdict as Verdict))) {
       const verdict = p.verdict as Verdict;
       for (const r of j.rows) if (p.criterion === undefined || r.criterion === p.criterion) r.verdict = verdict;
@@ -133,7 +133,7 @@ export class GoalJudge {
   }
 
   /**
-   * D45/D48: ends a judging mission by itself when its latest judgement has no rows or every row met (no owner needed).
+   * Ends a judging mission by itself when its latest judgement has no rows or every row met (no owner needed).
    * "done" it ended; "waiting" a goal is unmet or unclear; "none" nothing open (not judging, no judgement, or already ended).
    */
   finishByItself(mission_id: string): Promise<"done" | "waiting" | "none"> {
@@ -175,7 +175,7 @@ export class GoalJudge {
   }
 
   /**
-   * v1.1.1 D19 (R195): the owner says the mission is done in its chat: every goal is met by the owner's word (actor human:<login>). A judging
+   * The owner says the mission is done in its chat: every goal is met by the owner's word (actor human:<login>). A judging
    * mission whose judge has not answered yet gets the owner's own judgement first (its goals, each met), so the end needs no model turn.
    * Appends mission_goal_confirmed {verdict: met, way: owner, outcome: done} and moves judging -> done ("goal confirmed by the owner").
    */

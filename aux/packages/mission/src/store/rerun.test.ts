@@ -1,4 +1,4 @@
-// R122 (Kheira v1.0.6; CHANGELOG R122): an ended mission (done or stopped) can be set up again. It keeps its text, objective and apps,
+// An ended mission (done or stopped) can be set up again. It keeps its text, objective and apps,
 // goes back to draft as the SAME mission (no copy), and can be planned again; anything not ended is refused.
 import { test } from "node:test";
 import assert from "node:assert/strict";

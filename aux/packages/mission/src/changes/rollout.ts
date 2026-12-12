@@ -1,4 +1,4 @@
-// T149: mission change rollout (spec 011 design decision 6, scenarios 5 and 6).
+// Mission change rollout (spec 011 design decision 6, scenarios 5 and 6).
 // Approved: push the new fleet-memory items to the mission's minions, then, once a minion has reported the version
 // (task.progress, or memory.pull since >= version, or 60 s), re-issue the blocked needs_change task as a fresh task
 // and close the waiting one with a final task_blocked {final: true, reissued_as}.

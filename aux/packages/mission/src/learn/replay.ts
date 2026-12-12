@@ -1,13 +1,13 @@
-// Replays a learned skill (R72): every target is found again by role and name first, then by name alone, then by its
-// text. D86: a target that had a name and is gone from the page stops the replay with "Step N: <label> not found" and
+// Replays a learned skill: every target is found again by role and name first, then by name alone, then by its
+// text. A target that had a name and is gone from the page stops the replay with "Step N: <label> not found" and
 // clicks nothing; where it was (scaled to the viewport) is used only for a target that never had a name. Typed secrets are not in the skill, so a replay that
 // reaches one stops and says so (needs_input) instead of guessing.
-// D94: a replay looks at the screen before each click. An opener (a click that only revealed the next target) is skipped
+// a replay looks at the screen before each click. An opener (a click that only revealed the next target) is skipped
 // when that target is already there, and its closer too; a switch (name "X: OFF" -> "X: ON", or an on/off state) that already
 // shows its end state is done without a click, and after a click the end state must show. A failure says what the screen showed.
-// D95: a skill with a direct way (one address parameter its switch changed) applies it first: same pane, current address with only
+// a skill with a direct way (one address parameter its switch changed) applies it first: same pane, current address with only
 // that parameter changed, then the end state must show on the page within 5 s; if not, the address is put back and the steps run.
-// R154: a dialog or an app's first-run screen over a target swallows the click (the pane says ok, nothing changes). The pane's own hit test says
+// a dialog or an app's first-run screen over a target swallows the click (the pane says ok, nothing changes). The pane's own hit test says
 // what covers the target (never page words); a control that only closes it (Close, Skip, Not now, Got it) is pressed first and the step's line says
 // so; anything that commits (Next, OK, Start ...) is never pressed: the run is handed over plainly and nothing is clicked under the cover.
 // A skill that exploring saved as onboarding whose first control is gone is "already past this", not a failure; any other missing control hands over.
@@ -58,7 +58,7 @@ export function findTarget(t: LearnTarget, view: PaneView): Found {
     const part = pick(view.refs.filter((r) => norm(r.name).includes(want) || (norm(r.name) !== "" && want.includes(norm(r.name)))));
     if (part) return { via: "text", ref: part };
   }
-  // D86: a named button that is gone is NOT clicked at its old spot (that clicked something else and reported done)
+  // A named button that is gone is NOT clicked at its old spot (that clicked something else and reported done)
   if (want !== "") return { via: "none" };
   const p = scaled(t, view);
   return { via: "coords", x: p.x, y: p.y };
@@ -72,7 +72,7 @@ function refState(r: PaneRef | undefined): boolean | undefined {
   return undefined;
 }
 
-/** D94: does the screen already show the end state of the switch? */
+/** Does the screen already show the end state of the switch? */
 export function showsEnd(plan: SwitchPlan, t: LearnTarget, view: PaneView): boolean {
   if (plan.endLabel !== "") {
     const want = norm(plan.endLabel);
@@ -85,7 +85,7 @@ export function showsEnd(plan: SwitchPlan, t: LearnTarget, view: PaneView): bool
   return false;
 }
 
-/** D94: what the page shows now, as role and name of its named elements (the page structure, never a picture). */
+/** What the page shows now, as role and name of its named elements (the page structure, never a picture). */
 export function pageList(view: PaneView, max = 15): string[] {
   const seen: string[] = [];
   for (const x of view.refs) {
@@ -101,7 +101,7 @@ export function pageList(view: PaneView, max = 15): string[] {
 const label0 = (t: LearnTarget): string => t.name.trim();
 const isClick = (s: LearnStep | undefined): s is Extract<LearnStep, { kind: "click" | "select" }> => !!s && (s.kind === "click" || s.kind === "select");
 
-/** D94: the later step that closes the opener at i again (same name and role), or -1 when the recording has none. */
+/** The later step that closes the opener at i again (same name and role), or -1 when the recording has none. */
 function openerCloser(steps: LearnStep[], i: number): number {
   const a = steps[i];
   const b = steps[i + 1];
@@ -115,7 +115,7 @@ function openerCloser(steps: LearnStep[], i: number): number {
 }
 
 /**
- * D94: is step i an opener whose next target is already on screen, so the click is skipped? With a closing click later in
+ * Is step i an opener whose next target is already on screen, so the click is skipped? With a closing click later in
  * the recording any next target counts. Without one (a skill recorded without the closing click) only a switch counts as the
  * next target: skipping any plain click on a guess would drop real clicks like "Save".
  */
@@ -178,7 +178,7 @@ function sameLocation(a: string, b: string): boolean {
 export interface ReplayOptions {
   as: ReplayAs;
   /**
-   * R168 (owner rule: "for step 2, you need to follow with an enter and not just type the location"): the step puts a place in view or searches.
+   * The step puts a place in view or searches.
    * Every typed box is cleared first (never typed on top of old text) and the last typing of the skill is followed by Enter, unless the skill
    * presses Enter itself right after.
    */
@@ -187,16 +187,16 @@ export interface ReplayOptions {
   settleMs?: number;
   sleep?: (ms: number) => Promise<void>;
   signal?: AbortSignal;
-  /** D95: how long the end state may take to show after the address change (ms; default 5000) */
+  /** How long the end state may take to show after the address change (ms; default 5000) */
   directWaitMs?: number;
-  /** R115: how long a done-check (not a switch) may take to show after the last step (ms; default 2000). */
+  /** How long a done-check (not a switch) may take to show after the last step (ms; default 2000). */
   checkWaitMs?: number;
-  /** R115: asks the app's read-only tool for the data of a data done-check. Without it a data check cannot be confirmed. */
+  /** Asks the app's read-only tool for the data of a data done-check. Without it a data check cannot be confirmed. */
   readData?: (check: Extract<NonNullable<NonNullable<LearnedSkillData["goal"]>["check"]>, { kind: "data" }>) => Promise<unknown>;
-  /** R112b: values for the skill's inputs by name; missing inputs use the recorded example and say so. */
+  /** Values for the skill's inputs by name; missing inputs use the recorded example and say so. */
   inputs?: Record<string, string>;
   /**
-   * R116: the app's own tools (the skill's first way). `client` reaches them (same site, no sign-in); `approve` asks the owner before a change
+   * The app's own tools (the skill's first way). `client` reaches them (same site, no sign-in); `approve` asks the owner before a change
    * step (without it a change is never called). A skill with a tool way and no `tools` here runs its address and clicks as before.
    */
   tools?: { client: ToolClient; approve?: (ask: ToolApproval) => Promise<boolean> };
@@ -236,20 +236,20 @@ export async function replaySkill(
   const results: ReplayStepResult[] = [];
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const settle = o.settleMs ?? 250;
-  // D94: the goal the skill kept (old skills: worked out now), and the end state this run saw on the page
+  // The goal the skill kept (old skills: worked out now), and the end state this run saw on the page
   const goal = skill.data.goal ?? deriveGoal(skill.data.name, skill.data.steps);
-  // R112b: resolve inputs by name; missing inputs fall back to the recorded example and say so
+  // Resolve inputs by name; missing inputs fall back to the recorded example and say so
   const { values: inputValues, usedExamples } = resolveSkillInputs(skill.data.inputs, o.inputs);
   const exampleNote =
     usedExamples.length > 0
       ? " " + usedExamples.map((u) => `Used example "${u.example}" for [${u.name}] (not given).`).join(" ")
       : "";
   let confirmed: string | undefined;
-  /** R154: what was pressed to put a covering screen away, in order; said in the run's message */
+  /** What was pressed to put a covering screen away, in order; said in the run's message */
   const cleared: string[] = [];
   const clearOn = !skill.data.onboarding;
   const clearNote = (): string => (cleared.length > 0 ? ` Before the clicks I put away a screen that covered the page: pressed ${cleared.map((c) => `"${c}"`).join(", then ")}.` : "");
-  /** D94: a switch that was clicked but whose end state was never seen (its panel closed); looked at once more at the end */
+  /** A switch that was clicked but whose end state was never seen (its panel closed); looked at once more at the end */
   let pendingEnd: { plan: SwitchPlan; t: LearnTarget; want: string } | undefined;
   const done = (status: ReplayResult["status"], message: string, extra: Partial<ReplayResult> = {}): ReplayResult => ({
     skill: skill.id,
@@ -263,7 +263,7 @@ export async function replaySkill(
     ...(cleared.length > 0 ? { cleared: [...cleared] } : {}),
     ...extra,
   });
-  /** D94: a step cannot be matched: do not just fail, hand the goal to the agent with what the page shows instead. */
+  /** A step cannot be matched: do not just fail, hand the goal to the agent with what the page shows instead. */
   const handOver = (i: number, step: LearnStep, label: string, said: string, view: PaneView | undefined, via: string, error: string): ReplayResult => {
     const page = view ? pageList(view) : [];
     results.push({ index: i, kind: step.kind, ok: false, via, error });
@@ -271,7 +271,7 @@ export async function replaySkill(
     const end = goal.end ? ` End state to confirm: "${goal.end.label}" shows on the page.` : "";
     return done(
       "needs_agent",
-      // the hand-over tail talks to the agent; the owner's own Replay shows plain words only (D94 review)
+      // The hand-over tail talks to the agent; the owner's own Replay shows plain words only
       o.as === "owner"
         ? `Step ${i + 1}: ${said} ${shows} The skill wanted: ${goal.text}. Ask the agent in chat to finish it, or teach the skill again.`
         : `Step ${i + 1}: ${said} ${shows} Goal: ${goal.text}.${end} Finish the goal yourself: look with pane_snapshot, act with pane_act, then tell the owner whether the end state is confirmed. When the end state shows, I keep the steps you take as this skill's new steps (the old ones are kept too), so do only what the goal needs.`,
@@ -283,7 +283,7 @@ export async function replaySkill(
     return done(status, `Step ${i + 1} (${step.kind}) did not run: ${error}`);
   };
 
-  // R116: the app's own tool first (tool > address > clicks). A read runs without asking; a change asks the owner first and, when not approved,
+  // The app's own tool first (tool > address > clicks). A read runs without asking; a change asks the owner first and, when not approved,
   // stops here: the address and the clicks are never used to do the same change around the owner's "no".
   const toolWay = skill.data.tool;
   if (toolWay && toolWay.steps.length > 0 && !o.signal?.aborted) {
@@ -336,7 +336,7 @@ export async function replaySkill(
   }
 
   const steps = skill.data.steps;
-  // D95 + R118: the direct way first (1 to 3 address parameters; never a recorded data call)
+  // The direct way first (1 to 3 address parameters; never a recorded data call)
   const rawWay = skill.data.direct;
   const way = rawWay ? substituteDirect(rawWay, skill.data.inputs, inputValues) : undefined;
   const gi = way && goal.end ? goalStepIndex(steps) : -1;
@@ -397,7 +397,7 @@ export async function replaySkill(
     }
   }
   let clickedBefore = false;
-  /** D94: openers skipped because their next target was already on screen -> the index of the closer to skip too */
+  /** Openers skipped because their next target was already on screen -> the index of the closer to skip too */
   const skipClose = new Set<number>();
   const look = async (i: number, step: LearnStep): Promise<PaneView | ReplayResult> => {
     try {
@@ -409,7 +409,7 @@ export async function replaySkill(
   const isResult = (x: PaneView | ReplayResult): x is ReplayResult => "steps" in x;
   const pointOf = (f: Found): { x: number; y: number } | undefined =>
     f.ref ? (f.ref.point ?? (f.ref.box ? { x: f.ref.box.x + f.ref.box.w / 2, y: f.ref.box.y + f.ref.box.h / 2 } : undefined)) : f.x !== undefined && f.y !== undefined ? { x: f.x, y: f.y } : undefined;
-  /** R154: a cover over the target of step i is put away with a control that only closes it; a result when it cannot (nothing is pressed under it), else the new view when it pressed something */
+  /** A cover over the target of step i is put away with a control that only closes it; a result when it cannot (nothing is pressed under it), else the new view when it pressed something */
   const uncover = async (i: number, step: LearnStep, t: LearnTarget, view: PaneView, found: Found | undefined, clicked: boolean): Promise<ReplayResult | { view: PaneView } | undefined> => {
     if (!port.covering || !found) return undefined;
     const c = pointOf(found);
@@ -490,7 +490,7 @@ export async function replaySkill(
       }
       if (found.via === "none") {
         const label = t.name.trim();
-        // R154: a recording of an app's first-run screens whose first control is gone: the app is already past it, so there is nothing to do
+        // A recording of an app's first-run screens whose first control is gone: the app is already past it, so there is nothing to do
         if (skill.data.onboarding && !results.some((x) => x.ok)) {
           results.push({ index: i, kind: step.kind, ok: true, via: "", note: `already past this: ${label} is not on the page` });
           return done("done", `Nothing to do, already past this: ${label} is not on the page, so the app is already past this first-run screen.`, { already_past: true });
@@ -498,7 +498,7 @@ export async function replaySkill(
         return handOver(i, step, label, `${label} not found on the page, so I stopped here and clicked nothing.`, view, "none", `${label} not found`);
       }
     }
-    // R154: what covers the target is put away first (the pane's hit test says; a port without one never assumes a cover)
+    // What covers the target is put away first (the pane's hit test says; a port without one never assumes a cover)
     if (t && clearOn && port.covering && (step.kind === "click" || step.kind === "select" || step.kind === "type") && found) {
       const u = await uncover(i, step, t, lastView ?? { url: "", title: "", viewport: { w: 0, h: 0 }, refs: [] }, found, false);
       if (u && "steps" in u) return u;
@@ -522,7 +522,7 @@ export async function replaySkill(
     const r = await port.exec(paneId, action, o.as, { skill: skill.id, title: skill.title, step: i, steps: steps.length });
     if (!r.ok) return fail(i, step, found?.via ?? "", r.error);
     if (submitted) await sleep(Math.max(settle, 1000)); // R168: the map needs a moment to fly to the place
-    // R154: a click that changed nothing while the pane's hit test finds a cover over the target did not take: close the cover and click again, or say so (never "done")
+    // A click that changed nothing while the pane's hit test finds a cover over the target did not take: close the cover and click again, or say so (never "done")
     // (looked at after the run's first click and after any click that followed a clearing: a screen that was not up at the first look can still arrive)
     const watch = !plan && t && clearOn && port.covering && (step.kind === "click" || step.kind === "select") && (cleared.length > 0 || !clickedBefore);
     clickedBefore = true;
@@ -552,7 +552,7 @@ export async function replaySkill(
       }
     }
     if (plan && t) {
-      // D94: after the click the end state must show
+      // After the click the end state must show
       let ok = false;
       let moved = false;
       let seen: PaneView | undefined;
@@ -595,7 +595,7 @@ export async function replaySkill(
       // the pane is gone: it stays unconfirmed
     }
   }
-  // R115: the done-check of an objective found by exploring (an address value, a label or text, data a read returns) is looked at the same way
+  // The done-check of an objective found by exploring (an address value, a label or text, data a read returns) is looked at the same way
   let unseenCheck = "";
   if (goal.check && !goal.end && !confirmed && !o.signal?.aborted) {
     const check = goal.check;

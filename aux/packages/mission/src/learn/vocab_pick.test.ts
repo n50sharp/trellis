@@ -1,4 +1,4 @@
-// R118 review: an ask about an app with no learned address settings never gets another app's settings.
+// An ask about an app with no learned address settings never gets another app's settings.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pickVocab } from "./vocab.ts";

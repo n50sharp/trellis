@@ -1,4 +1,4 @@
-// R172 (Ryzen v1.0.15 Changi run, 8 Dec): the planner wrote step 2's way_hint as the skill "Go to a place" (echoing the owner's "use Go to
+// The planner wrote step 2's way_hint as the skill "Go to a place" (echoing the owner's "use Go to
 // Singapore Changi Airport"), the app has no such skill, and the whole plan was refused. An unknown skill or command name drops the hint
 // (the agent picks from the app's working skills at run time); real structure errors are still refused.
 import { test } from "node:test";

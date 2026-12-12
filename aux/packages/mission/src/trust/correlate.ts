@@ -1,10 +1,10 @@
-// Advisor correlation turn over the recent events of a mission's minions (spec 012 design decision 6, scenario 2; PRD E37-S02).
+// Advisor correlation turn over the recent events of a mission's minions (spec 012 design decision 6, scenario 2; PRD).
 import { randomUUID } from "node:crypto";
 
 export interface CorrelatorDeps {
   runTurn: (prompt: string) => Promise<string>;
   recent: (mission_id: string) => Promise<unknown[]> | unknown[];
-  /** Mission objective and interests for the prompt (optional dep; wired by T164). */
+  /** Mission objective and interests for the prompt (optional dep). */
   mission?: (mission_id: string) => Promise<{ objective?: string; interests?: string[] } | undefined> | { objective?: string; interests?: string[] } | undefined;
   modeOf: (mission_id: string, minion?: string) => string;
   append: (events: Array<{ kind: string; payload: Record<string, unknown> }>) => Promise<unknown>;

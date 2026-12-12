@@ -1,4 +1,4 @@
-// R82-C3: terminal panel fetches only new calls (?after= & lite=1); full result on demand (GET /mission/api/terminal/calls/<id>).
+// Terminal panel fetches only new calls (?after= & lite=1); full result on demand (GET /mission/api/terminal/calls/<id>).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";

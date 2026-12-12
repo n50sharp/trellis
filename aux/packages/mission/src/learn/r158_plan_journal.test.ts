@@ -1,4 +1,4 @@
-// R158 (CHANGELOG R158): the planner journal. A refused step with page evidence becomes a lesson in plain words; a try counts once;
+// The planner journal. A refused step with page evidence becomes a lesson in plain words; a try counts once;
 // the owner's Skip (or "This was done") makes the app's own way of showing a step done a learned state the check accepts; a way that
 // worked and then fails twice in a row is dropped; what a runner's chat line carries is read back; the owner's lesson routes on a real
 // 127.0.0.1 server. Fixtures are the Changi runs of 7 Dec (r158_changi.test-util.ts). Real files in temp dirs.
@@ -424,7 +424,7 @@ test("R158: GET / delete / accept / clear the planner's lessons over HTTP (real 
   assert.equal(gone.body.error.code, "E_NOT_FOUND");
 });
 
-// ---- v1.1.0 C15 (docs/78-v110-design.md 5.4 point 5): the dropped list holds one entry per lesson ----
+// ---- the dropped list holds one entry per lesson ----
 
 test("C15: a way learned, dropped, learned and dropped again leaves one dropped entry for that lesson (the newest)", () => {
   const refused = (mission_id: string) =>

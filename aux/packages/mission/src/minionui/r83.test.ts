@@ -1,4 +1,4 @@
-// R83 (v0.11.2): "Clear finished" on the minion task list. POST /mission/api/minion/tasks/clear hides every finished task
+// "Clear finished" on the minion task list. POST /mission/api/minion/tasks/clear hides every finished task
 // assigned before now (done or blocked: failed / cancelled come back as blocked); running and waiting ones stay. The hidden
 // set is a "cleared before" time in the node's own state; nothing in the ledger changes, one audit row is written.
 import assert from "node:assert/strict";

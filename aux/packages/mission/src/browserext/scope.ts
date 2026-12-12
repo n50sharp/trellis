@@ -1,11 +1,11 @@
-// Mission scope of attached browser tabs (card t_88ec307b). A tab the owner attached belongs to the mission selected on
+// Mission scope of attached browser tabs. A tab the owner attached belongs to the mission selected on
 // the Operation page; a mission's agent lists, reads and drives the tabs of its own mission and none of another's.
 // An agent that runs for no mission (the chat assistant, as before) still sees every tab.
-// R180 (5): with `holds`, every pane (attached tab or Kheira pane) is held by ONE session: the agent's mission, its exploring run or
+// with `holds`, every pane (attached tab or Kheira pane) is held by ONE session: the agent's mission, its exploring run or
 // its chat session. A session reading or acting in a pane another live session holds is refused with a plain note, and its own tab of
 // the same app is opened (the agent's pane_open path: a new tab in the owner's browser through the add-on while it is paired, else a
 // Kheira pane) and held for it. Its pane_list leaves out panes another session holds; every row carries `session` (its holder).
-// R180 review (t_4275cac2): a read (pane_snapshot) never opens a tab and never claims one: of another session's tab it is refused,
+// a read (pane_snapshot) never opens a tab and never claims one: of another session's tab it is refused,
 // naming the session's own tab of the app when it already has one; its own tab opens only when it then acts (item 2). A chat session
 // is the agent's chat session id when the act names one (request.session_id -> opts.sessionId), so two chats of one agent are two
 // sessions (item 4).
@@ -24,7 +24,7 @@ export interface MissionScopeOptions {
   missionOfAgent: (agentId: string) => string | undefined;
   /** Id shaped like an attached tab pane (x-<tab>-<session>). */
   isExtId: (paneId: string) => boolean;
-  /** R180: the node's pane holds (one session per tab); absent = no holds (as before). */
+  /** The node's pane holds (one session per tab); absent = no holds (as before). */
   holds?: TabHolds;
 }
 
@@ -66,24 +66,24 @@ export function scopePanesToMission<T extends object>(base: T, o: MissionScopeOp
       return decorate(rows);
     },
     async snapshot(paneId, agentId, opts) {
-      // R180 review (2): a read changes nothing in the tab: another session's tab is refused, but no tab is opened for it and it claims none
+      // A read changes nothing in the tab: another session's tab is refused, but no tab is opened for it and it claims none
       await gate(paneId, agentId, "read", opts?.sessionId);
       return b.snapshot!(paneId, agentId, opts);
     },
     async act(paneId, agentId, request, opts) {
-      // R180: a picture only (the vision tool, a finding's frame) changes nothing in the tab: it is neither refused nor a claim
+      // A picture only (the vision tool, a finding's frame) changes nothing in the tab: it is neither refused nor a claim
       await gate(paneId, agentId, (request as { kind?: unknown } | undefined)?.kind === "screenshot" ? "look" : "act", opts?.sessionId);
       return b.act!(paneId, agentId, request, opts);
     },
   };
-  /** R180: the session's own pane of the same app (its mission's tab, the tab it got before), if it has one. */
+  /** The session's own pane of the same app (its mission's tab, the tab it got before), if it has one. */
   function ownOf(p: PaneLike | undefined, me: PaneSession, all: PaneLike[]): { pane_id: string } | null {
     const url = webUrl(p?.url) || webUrl(p?.app);
     if (!url) return null;
     const mine = all.find((x) => x.pane_id !== p?.pane_id && heldBy(x.pane_id, me) && originOf(webUrl(x.url) || webUrl(x.app)) === originOf(url));
     return mine ? { pane_id: mine.pane_id } : null;
   }
-  /** R180: opens the session's own tab of the pane's app (the agent's pane_open path) and holds it for the session. */
+  /** Opens the session's own tab of the pane's app (the agent's pane_open path) and holds it for the session. */
   async function openOwn(p: PaneLike | undefined, agentId: string, me: PaneSession, all: PaneLike[]): Promise<{ pane: { pane_id: string } | null; failed?: string }> {
     const url = webUrl(p?.url) || webUrl(p?.app);
     if (!url) return { pane: null, failed: "the app's address is not known here" };
@@ -113,13 +113,13 @@ export function scopePanesToMission<T extends object>(base: T, o: MissionScopeOp
     if (holds && who && mode !== "look") {
       const holder = holds.holderOf(paneId);
       if (holder && !isMine(holder, who, agentId, chatSessionId)) {
-        // R180 review (2): a refused read opens no tab: it names the session's own tab when it has one; the own tab opens on its first act
+        // A refused read opens no tab: it names the session's own tab when it has one; the own tab opens on its first act
         const got = mode === "act" ? await openOwn(p, agentId, who, rows) : { pane: ownOf(p, who, rows) };
         throw Object.assign(new Error(heldElsewhereText(paneId, holder, got.pane, "failed" in got ? got.failed : undefined)), { code: "E_FORBIDDEN", held_by: holder, ...(got.pane ? { own_pane_id: got.pane.pane_id } : {}) });
       }
     }
     if (o.isExtId(paneId) && mission !== undefined && p && p.mission_id !== mission && !heldBy(paneId, who)) throw forbidden();
-    // R180: an action in a pane that is free or already this session's makes it this session's (one session per tab); a read claims nothing
+    // An action in a pane that is free or already this session's makes it this session's (one session per tab); a read claims nothing
     if (holds && who && p && mode === "act") holds.claim(paneId, who);
   }
   return new Proxy(base as object, {

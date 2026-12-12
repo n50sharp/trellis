@@ -1,5 +1,5 @@
-// Notifier and Telegram channel (spec 011 T135 stub; real body lands in T142).
-/** Stub until T142: throws E_UNAVAILABLE. */
+// Notifier and Telegram channel (spec 011 stub; real body lands).
+/** Stub: throws E_UNAVAILABLE. */
 function unavailable(what: string): never {
   throw Object.assign(new Error(`E_UNAVAILABLE: ${what} (T142)`), { code: "E_UNAVAILABLE" });
 }

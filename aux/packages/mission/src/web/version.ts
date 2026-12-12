@@ -1,4 +1,4 @@
-// Release version resolution for GET /mission/api/version (R26; docs/spec/05-design.md 2.2, 9).
+// Release version resolution for GET /mission/api/version (docs/spec/05-design.md 2.2, 9).
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

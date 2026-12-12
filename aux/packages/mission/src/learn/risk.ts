@@ -1,4 +1,4 @@
-// R120 (Kheira v1.0.6): judge risky button/skill names by verb + object rather than a bare verb match.
+// Judge risky button/skill names by verb + object rather than a bare verb match.
 // View/camera/filter/zoom/layer resets and clears are safe; account/data/file/order/payment/message actions and unknown objects stay refused.
 
 const SAFE_RESET_CLEAR_OBJECT = /\b(views?|cameras?|filters?|zooms?|layers?)\b/i;

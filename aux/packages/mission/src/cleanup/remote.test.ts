@@ -1,4 +1,4 @@
-// R111 rework: the overlord asks each minion about its own leftovers over the fleet channel (terminal.run cleanup_op ->
+// The overlord asks each minion about its own leftovers over the fleet channel (terminal.run cleanup_op ->
 // terminal.out cleanup_result). A minion's live app of a FINISHED mission is found and closes only after the owner's yes; an app of a
 // blocked/judging mission is not listed; the owner's own tabs close only when named; a minion that does not answer is reported, never judged.
 

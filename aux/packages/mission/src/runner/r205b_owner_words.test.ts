@@ -1,5 +1,5 @@
-// R205-B (v1.1.2; research/v1.1-memory-skills/07-r205-one-agent-per-minion.md section 2.2; R204: the owner's help mid-mission must reach
-// the agent that has the plan): the owner's words typed in mission M's chat go through MissionRunner.steer({task_id, text, by}):
+// Design research/v1.1-memory-skills/07-r205-one-agent-per-minion.md section 2.2: the owner's help mid-mission must reach
+// the agent that has the plan. The owner's words typed in mission M's chat go through MissionRunner.steer({task_id, text, by}):
 // coded answers first (Stop, approve / deny words, Skip, Change, Retry), then into the running turn of the mission's session, else a
 // TALK TURN of that session whose answer is a line in the mission's chat. Rig from steps.test.ts rig() and r205a_one_session.test.ts:
 // real mission runner on the real A8 TaskRunner; a fake host, sender, agent and step port at the edge.

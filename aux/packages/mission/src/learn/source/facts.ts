@@ -1,4 +1,4 @@
-// R134 SRC-1: Shared types and redaction helper for reading an app's code folder safely.
+// Shared types and redaction helper for reading an app's code folder safely.
 // Design: docs/design/2026-12-06-r134-use-source-code.md (sections 3.1-3.3, card 5 of section 7).
 import { secretText } from "../../../../aux-sdk/src/redact.ts";
 

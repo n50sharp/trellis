@@ -1,6 +1,6 @@
-// REVIEW t_99bb8177 (ChiefEngineer, clean-context review of R154): repro cases for the cover clearing in replay.ts / blocker.ts.
+// Repro cases for the cover clearing in replay.ts / blocker.ts.
 // Each test states the SAFE behaviour; a failure here is the finding.
-// R154 rework: copied from the reviewer's worktree as regression tests; the fakes now answer the pane's hit test (`covering`) the way a real pane would
+// copied from the reviewer's worktree as regression tests; the fakes now answer the pane's hit test (`covering`) the way a real pane would
 // (not covered for a news/profile/stopwatch page; the alertdialog for the editor), and the page words no longer ride in PaneView.
 import assert from "node:assert/strict";
 import { test } from "node:test";

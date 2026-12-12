@@ -1,4 +1,4 @@
-// REVIEW repro (t_de76af60): the R148(b) trim keeps decided plans and evicts the first non-plan item, even a brand-new PENDING approval.
+// Review repro: the trim keeps decided plans and evicts the first non-plan item, even a brand-new PENDING approval.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createChatApprovals } from "./approvals.ts";

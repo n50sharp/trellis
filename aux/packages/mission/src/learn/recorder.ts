@@ -1,4 +1,4 @@
-// Records what the owner does by hand in an app on the canvas (R72). The canvas page sends each batch of the owner's
+// Records what the owner does by hand in an app on the canvas. The canvas page sends each batch of the owner's
 // input events (the same events the pane forwards: down/up, wheel, key_down, text) BEFORE the pane receives them; a click
 // is matched against a fresh snapshot of the pane, so the element under the pointer is the one the owner meant.
 // Kept steps: click (role, name, point), type (text; never for a secret field), key, scroll, select, navigate.
@@ -15,18 +15,18 @@ export interface RecTargetHint {
   name?: string;
   sensitive?: boolean;
   box?: Box;
-  /** D94: the on/off state the page shows for a switch (aria-checked / aria-pressed) */
+  /** The on/off state the page shows for a switch (aria-checked / aria-pressed) */
   checked?: boolean | "mixed";
   pressed?: boolean;
-  /** D108d: the page showed the control closed (aria-expanded false), and the role|name of everything on the page before the click */
+  /** The page showed the control closed (aria-expanded false), and the role|name of everything on the page before the click */
   expanded?: boolean;
   seen?: string[];
 }
 
-/** D108d: how a control is told apart from the others on a page (role and name, lower case). */
+/** How a control is told apart from the others on a page (role and name, lower case). */
 export const controlKey = (role: string | undefined, name: string | undefined): string => `${(role ?? "").toLowerCase()}|${(name ?? "").trim().toLowerCase()}`;
 
-/** The pane's input event shape (pane/src/index.ts InputEvent), structurally, plus optional page-listener hints (R79). */
+/** The pane's input event shape (pane/src/index.ts InputEvent), structurally, plus optional page-listener hints. */
 export type RecInputEvent =
   | { type: "move"; x: number; y: number }
   | { type: "down" | "up" | "tap"; x: number; y: number; button?: "left" | "middle" | "right"; clicks?: number; mods?: number; target?: RecTargetHint; vw?: number; vh?: number; url?: string }
@@ -75,14 +75,14 @@ export interface RecorderState {
   last: string;
 }
 
-/** D96: how long after a switch click the recorder keeps looking for the address change (ms), how often, and the most looks. */
+/** How long after a switch click the recorder keeps looking for the address change (ms), how often, and the most looks. */
 export const DIRECT_LOOK_WINDOW_MS = 1500;
 const DIRECT_LOOK_EVERY_MS = 300;
 const DIRECT_LOOK_MAX = 6;
 
 export class Recorder {
   readonly steps: LearnStep[] = [];
-  /** Epoch ms each kept step was recorded at (parallel to steps); the Learn API session links captured calls to steps by it (R75-2). */
+  /** Epoch ms each kept step was recorded at (parallel to steps); the Learn API session links captured calls to steps by it. */
   readonly times: number[] = [];
   startUrl = "";
   private lastUrl = "";
@@ -93,12 +93,12 @@ export class Recorder {
   /** What the previous step could have done to the address: a click or an Enter leads to a new page by itself. */
   private mayNavigate = false;
   dropped = 0;
-  /** D95 + R118: the direct way (1 to 3 address parameters) of a control step whose end state showed afterwards, by step index. */
+  /** The direct way (1 to 3 address parameters) of a control step whose end state showed afterwards, by step index. */
   readonly direct = new Map<number, DirectWay>();
-  /** R118: address vocabulary entries learned from control steps, by step index. */
+  /** Address vocabulary entries learned from control steps, by step index. */
   readonly vocab = new Map<number, AddressVocabEntry[]>();
-  /** D95 + R118: a control step just recorded: the address before it, looked at again when the next input arrives (the pane has not yet received that one). */
-  /** D108d: the last click that opened a popover (the page showed it closed): its step index and what the page held before it */
+  /** A control step just recorded: the address before it, looked at again when the next input arrives (the pane has not yet received that one). */
+  /** The last click that opened a popover (the page showed it closed): its step index and what the page held before it */
   private opener: { index: number; seen: Set<string> } | undefined;
   private pending: { index: number; before: string; plan: SwitchPlan | null; target: LearnTarget; at: number } | undefined;
 
@@ -166,14 +166,14 @@ export class Recorder {
   }
 
   /**
-   * D95: did the switch step change the address in one spot while the page then showed the end state? Then that address change is
+   * Did the switch step change the address in one spot while the page then showed the end state? Then that address change is
    * the skill's direct way. Looks at the page structure only (the end state by role, name and on/off state, never pixels).
    */
   private async checkPending(_final = false): Promise<void> {
     const p = this.pending;
     if (!p) return;
     this.pending = undefined;
-    // D96 (D95 review): an app may change its address a moment after the click, and the next input can come right away. So the
+    // An app may change its address a moment after the click, and the next input can come right away. So the
     // looking goes on for up to DIRECT_LOOK_WINDOW_MS after the click (a few short looks) before deciding there is no direct way.
     // A look count caps it as well, so a frozen clock cannot spin.
     const maxLooks = p.plan ? DIRECT_LOOK_MAX : 1;
@@ -275,7 +275,7 @@ export class Recorder {
       ...(typeof hit?.pressed === "boolean" ? { on: hit.pressed } : typeof hit?.checked === "boolean" ? { on: hit.checked } : {}),
     };
     const secret = hit ? secretField(hit) : false;
-    // D95 + R118: remember the address before a control click to see after the click whether the address moved
+    // Remember the address before a control click to see after the click whether the address moved
     let before: string | undefined = seenUrl;
     const plan = !secret && target.name ? switchPlan(target) : null;
     if (plan && !before) {
@@ -289,7 +289,7 @@ export class Recorder {
     this.mayNavigate = true;
     const button = ev.button && ev.button !== "left" ? ev.button : undefined;
     const had = this.steps.length;
-    // D108d: the step right after a popover opener that was already on the page before the opener was clicked: the opener led nowhere
+    // The step right after a popover opener that was already on the page before the opener was clicked: the opener led nowhere
     const op = this.opener;
     this.opener = undefined;
     if (op && had === op.index + 1 && target.name && op.seen.has(controlKey(target.role, target.name))) {

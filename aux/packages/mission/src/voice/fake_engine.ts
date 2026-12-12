@@ -1,5 +1,5 @@
-// R77 (v0.11.2): a stand-in VoiceEngine for other cards' tests. No model, no worker, no files: speech-to-text gives a
-// fixed text for a given audio length. (R90: no text-to-speech; the node is listen-only.)
+// A stand-in VoiceEngine for other cards' tests. No model, no worker, no files: speech-to-text gives a
+// fixed text for a given audio length. (no text-to-speech; the node is listen-only.)
 import type { SttResult, VoiceEngine } from "./engine.ts";
 
 export interface FakeVoiceOptions {

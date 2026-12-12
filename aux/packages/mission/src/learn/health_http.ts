@@ -1,4 +1,4 @@
-// v1.1.0 C16 (docs/78-v110-design.md 5.2, 5.4, 5.5, 6.5, 6.9 'C16'): Skill health read-only HTTP API.
+// See docs/78-v110-design.md 5.2, 5.4, 5.5, 6.5, 6.9. Skill health read-only HTTP API.
 // Mounted where the learn routes are (overlord wire_services -> handleLearnHttp, minion minion_pages -> nodeLearnHttp / nodeSkillHealthHttp):
 //   GET /mission/api/skills/health           { skills: SkillHealthSummary[], chat_hint }
 //   GET /mission/api/skills/health/<skill>   { skill, runs, groups, what_changed, review, chat_words }

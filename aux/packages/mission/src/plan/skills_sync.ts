@@ -1,4 +1,4 @@
-// R134 SHARE-2 (docs/design/2026-12-06-r134-use-source-code.md 1.2, 1.6, 1.7, card 2 of section 7): one machine learns,
+// See docs/design/2026-12-06-r134-use-source-code.md 1.2, 1.6, 1.7. One machine learns,
 // every machine gets it. createSkillShare is one machine's side (list / get / install / remove over its skills folder);
 // createSkillSync is the overlord's side (poll, keep the realm copy, install everywhere, tombstones). No sockets: the
 // wires hand in the ports (skills_remote.ts for another machine).
@@ -13,7 +13,7 @@
 //   tools/skills_hub_install.py hub_install_lock: one change at a time on a machine, and one tick at a time.
 // The package, its hash and its checks are share_pack.ts; the files are written by skills/src/adopt.ts.
 //
-// v1.1.2 M12 (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5): a kept workflow skill travels the same way, as a
+// A kept workflow skill travels the same way, as a
 // package of kind "workflow" (one SKILL.md, no app, so it never waits for one): packed only when its SKILL.md holds the share
 // mark the daily share job wrote after the privacy check and the mark still equals the hash of its text (memory propose.ts
 // sharedSkillOk: a later edit is never shared unchecked), with its source machine (made_on) and version (content_sha,
@@ -43,7 +43,7 @@ const DRIVER_PREFIX = "app-driver-";
 const UID = /^[0-9a-f]{32}$/;
 const SHA = /^[0-9a-f]{64}$/;
 
-// ---- v1.1.2 M12: kept workflow skills -----------------------------------------------------------------------------
+// ---- kept workflow skills -----------------------------------------------------------------------------
 
 export const WORKFLOW_KIND = "workflow";
 const WORKFLOW_MAX_BYTES = 64 * 1024;
@@ -165,7 +165,7 @@ interface ShareState {
   /** App key by name -> the origin it was last seen at here. */
   apps: Record<string, string>;
   /**
-   * R140: skills merged into another one here (the learn service's near-copy merge): no version of them is installed here again, from
+   * Skills merged into another one here (the learn service's near-copy merge): no version of them is installed here again, from
    * any machine (a hidden entry alone lets a newer version back in). Hermes curator's absorbed_into.
    */
   merged?: Record<string, { skill: string; into: string; at: string }>;
@@ -199,7 +199,7 @@ export interface SkillShare extends SharePort {
   /** The owner deleted this skill: "here" only (the default of a folder that disappears), or on "all" machines. */
   forget(skill: string, scope: ShareScope): Promise<void>;
   /**
-   * R140: the skill folder `skill` was merged into `into` here (a near-copy): it is removed on every machine (as forget "all") and no
+   * The skill folder `skill` was merged into `into` here (a near-copy): it is removed on every machine (as forget "all") and no
    * version of it is ever installed here again, even one saved later on another machine. Call list() before the folder goes.
    */
   merged(skill: string, into: string): Promise<void>;
@@ -212,7 +212,7 @@ export function setNodeSkillShare(share: SkillShare | null): void {
   nodeShare = share;
 }
 let nodeSync: SkillSync | null = null;
-/** R141: the overlord's realm sync (delete all learned skills, every machine); null on a minion. */
+/** The overlord's realm sync (delete all learned skills, every machine); null on a minion. */
 export const nodeSkillSync = (): SkillSync | null => nodeSync;
 export function setNodeSkillSync(sync: SkillSync | null): void {
   nodeSync = sync;
@@ -281,7 +281,7 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
     return { pkg, origin, ...(status ? { status } : {}), savedAt };
   }
 
-  /** M12: a kept workflow skill folder as a package, or null when it does not travel. */
+  /** A kept workflow skill folder as a package, or null when it does not travel. */
   async function packWorkflow(folder: string): Promise<{ pkg: SharePackage; origin: string; savedAt: Date } | null> {
     const file = path.join(d.skillsDir(), folder, "SKILL.md");
     const md = await fs.readFile(file, "utf8").catch(() => "");
@@ -297,7 +297,7 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
     const root = d.skillsDir();
     if (!(await isDir(root))) return { locals, unshared };
     for (const p of panes()) s.apps[appKey(p.name)] = p.origin;
-    // M12: every other folder is looked at only for a kept workflow skill with a valid share mark
+    // Every other folder is looked at only for a kept workflow skill with a valid share mark
     const folders = (await fs.readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort();
     for (const folder of folders) {
       if (!(await there(path.join(root, folder, "SKILL.md")))) continue;
@@ -374,7 +374,7 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
 
   /** The install rules for one checked package. Changes `s`. */
   async function place(s: ShareState, pkg: SharePackage, history: string[], locals: Local[]): Promise<ShareAnswer> {
-    // R140: a copy merged into another skill here never comes back, whatever version another machine has
+    // A copy merged into another skill here never comes back, whatever version another machine has
     const into = s.merged?.[pkg.uid];
     if (into && !locals.some((l) => l.entry.uid === pkg.uid)) {
       delete s.waiting[pkg.uid];
@@ -442,7 +442,7 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
     return { state: "installed", skill: folder };
   }
 
-  /** M12: a workflow skill needs no app: installed under its own name (a same-named skill of this machine is kept). */
+  /** A workflow skill needs no app: installed under its own name (a same-named skill of this machine is kept). */
   async function placeWorkflow(s: ShareState, pkg: SharePackage, history: string[], have: Local | undefined, old: Installed | undefined): Promise<ShareAnswer> {
     const folder = have?.entry.skill ?? pkg.skill;
     if (!have && (await there(path.join(d.skillsDir(), folder)))) return { state: "kept", skill: folder, reason: "a skill of this machine already has this name" };
@@ -654,7 +654,7 @@ export interface SkillSync {
   /** One full pass: pull what is new, remove what was removed, install what is missing. */
   tick(): Promise<void>;
   /**
-   * R141 (delete all learned skills, every machine): every skill the realm holds is marked deleted now, so the next pass removes it from
+   * Every skill the realm holds is marked deleted now, so the next pass removes it from
    * every machine (as a tombstone does; a machine that learned it again later keeps that newer one). Returns how many were marked.
    */
   forgetAll(): Promise<number>;

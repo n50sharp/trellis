@@ -1,4 +1,4 @@
-// D95 (Kheira v1.0.4): a learned skill uses the app's direct way (an address setting) first; clicks are the fallback.
+// A learned skill uses the app's direct way (an address setting) first; clicks are the fallback.
 // Fake app: its Live Flights switch also changes a hash parameter (flights=1) and the app reads that parameter back.
 import assert from "node:assert/strict";
 import { test } from "node:test";

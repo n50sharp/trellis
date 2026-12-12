@@ -1,10 +1,10 @@
-// SKILL.md of a learned skill (R72): frontmatter the skills store and driversForApp already read (name, description,
+// SKILL.md of a learned skill: frontmatter the skills store and driversForApp already read (name, description,
 // version, app_origins, app_kind), plus `learned: true`, the app name and the spoken name, and a body with the steps in
 // words (for an agent that reads the skill) and as JSON (for a replay). Typed secrets are never in the file.
-// Matches the driver skill shape in @trellis/skills driver.ts (E16-S07, E16-S20).
-// v1.1.0 C3 (docs/78-v110-design.md 1 M5 "Format"): the readers here take both the old top-level keys and the Agent Skills
+// Matches the driver skill shape in @trellis/skills driver.ts.
+// the readers here take both the old top-level keys and the Agent Skills
 // form (learned, read_ops, ... under `metadata`; metadata wins, skills/src/spec.ts liftMetadata); buildSkillText writes the
-// new form by default since v1.1.0 C3b (`form: "legacy"` writes the old top-level lines).
+// new form by default (`form: "legacy"` writes the old top-level lines).
 
 import { directWords } from "./direct.ts";
 import { checkWords } from "./objective.ts";
@@ -82,7 +82,7 @@ const descPrefix = (data: Pick<LearnedSkillData, "made_by">): string =>
 
 /**
  * `id` keeps the folder name a skill already has (a renamed or shared skill is not named after its spoken name). The Agent
- * Skills form (v1.1.0 C3; the default since C3b): the same text with the Kheira keys under `metadata`, the body byte-identical.
+ * Skills form (the default): the same text with the Kheira keys under `metadata`, the body byte-identical.
  * `form: "legacy"` writes the old top-level lines.
  */
 export function buildSkillText(data: LearnedSkillData, opts: { version?: string; id?: string; form?: "legacy" | "spec" } = {}): string {
@@ -140,18 +140,18 @@ function goalLines(g: NonNullable<LearnedSkillData["goal"]>): string[] {
   return [
     `Goal: ${g.text}`,
     ...(g.end ? [`End state to confirm: "${g.end.label}" shows on the page (read the page by role and name with pane_snapshot).`] : []),
-    // R115: the done-check of an objective found by exploring (not a switch): the test run and any agent check it the same way
+    // The done-check of an objective found by exploring (not a switch): the test run and any agent check it the same way
     ...(g.check && !g.end ? [`Done when: ${checkWords(g.check)} (read the page by role and name with pane_snapshot).`] : []),
     "If a step cannot be matched, the run stops with needs_agent: finish the goal yourself with pane_snapshot and pane_act, then say whether the end state is confirmed.",
   ];
 }
 
-/** R116: the line that says the skill uses the app's own tool first, and which steps look and which change. */
+/** The line that says the skill uses the app's own tool first, and which steps look and which change. */
 export function toolLine(way: NonNullable<LearnedSkillData["tool"]>): string {
   return `Tool way: ${toolWords(way)}. A run does this first (same site only, no sign-in sent); a step that changes something asks the owner before it is called.${way.steps.length > 0 ? ` Steps: ${way.steps.map((s) => `${s.tool} [${s.kind}]`).join(", ")}.` : ""}`;
 }
 
-/** D97: the line that says the steps were repaired by the agent (version 2 and up), and where the replaced version is kept. */
+/** The line that says the steps were repaired by the agent (version 2 and up), and where the replaced version is kept. */
 function versionLine(d: LearnedSkillData): string | undefined {
   const v = d.steps_version;
   if (!v || v < 2) return undefined;
@@ -161,7 +161,7 @@ function versionLine(d: LearnedSkillData): string | undefined {
 const stepList = (d: LearnedSkillData): string => (d.steps.length === 0 && d.tool ? d.tool.steps.map((s, i) => `${i + 1}. ${toolStepWords(s)}`).join("\n") : d.steps.map((s, i) => `${i + 1}. ${stepWords(s)}`).join("\n")) || "(no steps)";
 
 /**
- * D97: the skill file after a repair: the machine steps and the step list replaced, the end state line and the version and test run
+ * The skill file after a repair: the machine steps and the step list replaced, the end state line and the version and test run
  * lines brought up to date, the old direct way (an address change that no longer reached the goal) taken out. Throws when the file does
  * not hold the machine steps of `from` (it changed meanwhile), so the caller leaves the skill as it is.
  */
@@ -176,19 +176,19 @@ export function repairedText(text: string, from: LearnedSkillData, to: LearnedSk
   if (from.goal?.end && to.goal?.end && from.goal.end.label !== to.goal.end.label) {
     t = once(t, `End state to confirm: "${from.goal.end.label}" shows`, `End state to confirm: "${to.goal.end.label}" shows`) ?? t;
   }
-  // R115: the goal lines follow the new goal (an updated objective has a new done-check)
+  // The goal lines follow the new goal (an updated objective has a new done-check)
   if (from.goal && to.goal && goalLines(from.goal).join("\n") !== goalLines(to.goal).join("\n")) t = once(t, goalLines(from.goal).join("\n"), goalLines(to.goal).join("\n")) ?? t;
   t = t.replace(/^Tool way: .*\n\n/m, "").replace(/^Direct way: .*\n\n/m, "").replace(/^Steps version: .*\n\n/m, "").replace(/^Test run: .*\n\n/m, "");
   const lines = [to.tool ? toolLine(to.tool) : undefined, versionLine(to), to.test ? testLine(to.test) : undefined].filter((x): x is string => !!x).map((x) => `${x}\n\n`).join("");
   return once(t, "## Steps\n", `${lines}## Steps\n`) ?? t;
 }
 
-/** D102: the line that says what else the skill is called (the names of the duplicates merged into it). */
+/** The line that says what else the skill is called (the names of the duplicates merged into it). */
 function aliasLine(a: string[]): string {
   return `Also called: ${a.join("; ")}.`;
 }
 
-/** D102: the exact pieces to patch to give a skill its other names (JSON block and the "Also called" line). */
+/** The exact pieces to patch to give a skill its other names (JSON block and the "Also called" line). */
 export function aliasPatches(data: LearnedSkillData, aliases: string[]): Array<{ from: string; to: string }> {
   const next: LearnedSkillData = { ...data, aliases };
   return [
@@ -197,7 +197,7 @@ export function aliasPatches(data: LearnedSkillData, aliases: string[]): Array<{
   ];
 }
 
-/** D102: the exact pieces to patch to file a skill under another app name (the title, the app name line, the description and the JSON). */
+/** The exact pieces to patch to file a skill under another app name (the title, the app name line, the description and the JSON). */
 export function refilePatches(data: LearnedSkillData, appName: string): Array<{ from: string; to: string }> {
   const next: LearnedSkillData = { ...data, app: { ...data.app, name: appName } };
   const oldTitle = titleOf(data.app, data.name);
@@ -210,12 +210,12 @@ export function refilePatches(data: LearnedSkillData, appName: string): Array<{ 
   ];
 }
 
-/** D96: the line of the skill file that says how its test run went and what an agent may do with it. */
+/** The line of the skill file that says how its test run went and what an agent may do with it. */
 function testLine(t: SkillTest): string {
   return `Test run: ${testWords(t)}. ${testAdvice(t)}`;
 }
 
-/** D96: the exact pieces to patch to record a test result (the machine steps, and the Test run line). */
+/** The exact pieces to patch to record a test result (the machine steps, and the Test run line). */
 export function testPatches(data: LearnedSkillData, test: SkillTest): Array<{ from: string; to: string }> {
   const next: LearnedSkillData = { ...data, test };
   return [
@@ -228,7 +228,7 @@ function skillIdOf(d: LearnedSkillData): string {
   return skillId(d.app, d.name);
 }
 
-/** v1.1.0 C3: the front matter read the way the skills loader reads it (metadata wins); null when it is not readable YAML. */
+/** The front matter read the way the skills loader reads it (metadata wins); null when it is not readable YAML. */
 function frontOf(fm: string): { [k: string]: unknown } | null {
   try {
     return liftMetadata(parseYaml(fm));
@@ -295,7 +295,7 @@ export function skillJson(text: string): string | null {
 
 export const MADE_BY: readonly MadeBy[] = ["explore", "watch", "learn_api", "source", "repair"];
 
-/** R134: the sharing fields of a skill that are well formed (a bad or hand-edited value is left out, never passed on). */
+/** The sharing fields of a skill that are well formed (a bad or hand-edited value is left out, never passed on). */
 export function shareFields(d: Record<string, unknown> | LearnedSkillData): SkillShareFields {
   const { uid, content_sha, made_on, made_by } = d as Record<string, unknown>;
   return {
@@ -306,7 +306,7 @@ export function shareFields(d: Record<string, unknown> | LearnedSkillData): Skil
   };
 }
 
-/** R134: the exact piece to patch to stamp an existing skill with its sharing fields. */
+/** The exact piece to patch to stamp an existing skill with its sharing fields. */
 export function sharePatches(data: LearnedSkillData, fields: SkillShareFields): Array<{ from: string; to: string }> {
   return [{ from: JSON.stringify(data), to: JSON.stringify({ ...data, ...fields }) }];
 }
@@ -324,7 +324,7 @@ export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: 
     return null;
   }
   if (!data || data.v !== 1 || !Array.isArray(data.steps) || !data.app || typeof data.name !== "string") return null;
-  // R112b: existing skills saved before blanks existed get their blanks the first time they are loaded (no re-record)
+  // Existing skills saved before blanks existed get their blanks the first time they are loaded (no re-record)
   if (data.inputs === undefined) data = applySkillBlanks(data);
   const info: LearnedSkillInfo = {
     id: s.id,
@@ -344,7 +344,7 @@ export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: 
   return { info, data };
 }
 
-/** R112b: patches to persist derived blanks onto a pre-R112b skill's SKILL.md on first load, so disk matches loaded data. */
+/** Patches to persist derived blanks onto an older skill's SKILL.md on first load, so disk matches loaded data. */
 export function legacyBlankPatches(s: StoredSkill): Array<{ from: string; to: string }> {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(s.text);
   if (!m || !isLearned(m[1]!)) return [];
@@ -386,7 +386,7 @@ export function legacyBlankPatches(s: StoredSkill): Array<{ from: string; to: st
 
 /** The two exact pieces to patch to rename a learned skill (the store patches one unique string at a time). */
 export function renamePatches(data: LearnedSkillData, nextName: string): Array<{ from: string; to: string }> {
-  // D94: the goal's words follow the spoken name
+  // The goal's words follow the spoken name
   const next: LearnedSkillData = { ...data, name: nextName, ...(data.goal ? { goal: { ...data.goal, text: nextName } } : {}) };
   const oldTitle = titleOf(data.app, data.name);
   const newTitle = titleOf(data.app, nextName);

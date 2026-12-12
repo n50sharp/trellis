@@ -1,4 +1,4 @@
-// R152 (Cheng, Ryzen 7 Dec: stage 1 deleted every learned skill, stage 3 exploring still said "Already covered by a working skill, so I left them
+// Exploring used to say "Already covered by a working skill, so I left them
 // alone: Get earthquakes (by an earlier run) ... and 12 more"): the exploring skill's journal remembers an item as covered, and the plan trusted it
 // without asking whether the skill that covers it still exists and works. A fresh start never learned those features again.
 // Now "covered" is checked when it is used against the skills saved NOW (so it holds on a minion whose skills the realm removed with no delete
@@ -111,7 +111,7 @@ test("R152: a covered item counts only while a saved WORKING skill still covers 
   assert.match(gone.reopened ?? "", /no longer saved/);
   // another skill of the app is saved, not this one: still not covered
   assert.equal(planOf(j, new Map([[itemKey("Show launches"), "working" as const]])).decide(askOf("Earthquakes")).action, "try");
-  // the skill is saved and works: nothing is pressed; v1.1.2 X4: its own test is run again after the pass (a re-check), no longer just skipped
+  // The skill is saved and works: nothing is pressed; its own test is run again after the pass (a re-check), no longer just skipped
   const ok = planOf(j, new Map([[key, "working" as const]])).decide(askOf("Earthquakes"));
   assert.equal(ok.action, "recheck");
   assert.equal(ok.recheck, "Get earthquakes");
@@ -138,7 +138,7 @@ test("R152: after every skill is deleted, a feature the journal said was covered
   assert.ok(saved.every((e) => e.last === "covered" && e.skill), "run 1 covered both and named the skill");
   const working: KnownSkill[] = saved.map((e) => ({ name: e.skill as string, status: "working" as const }));
 
-  // run 2, skills still saved and working: nothing is pressed, both are listed as covered (and, v1.1.2 X4, due a re-check of their skill)
+  // Run 2, skills still saved and working: nothing is pressed, both are listed as covered (and, due a re-check of their skill)
   const r2 = await oneRun(skills, T0 + 86_400_000, working);
   assert.deepEqual(r2.app.presses, []);
   assert.deepEqual(r2.res.rechecks.map((r) => r.skill).sort(), working.map((w) => w.name).sort());

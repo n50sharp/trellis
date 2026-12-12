@@ -1,9 +1,9 @@
-// R176 (Kheira; CHANGELOG R176): Changi run on Ryzen v1.0.16 (docs/e2e-ryzen/2026-12-08/M1-chat-v116-run1.txt): step 4 "Watch the map, pick any
-// aircraft that is leaving Changi, select it so its details are shown, and tell the chat its flight number" had no way (R173 took the data command
+// Changi run on Ryzen (docs/e2e-ryzen/2026-12-08/M1-chat-v116-run1.txt): step 4 "Watch the map, pick any
+// aircraft that is leaving Changi, select it so its details are shown, and tell the chat its flight number" had no way (the data-command rule took the data command
 // off every find/pick step and sent the agent to pick on screen). God's Eye View draws its aircraft only on its map canvas and the machine has no
-// image model, so nothing could be picked on screen. R173 keeps "no stale pick" but no longer forbids the fresh path: a find/pick/select step keeps
-// the app's read command when the app also has its own show command (R165: the runner shows the pick on screen with it and posts its name); a step
-// that only shows, and an app with no show command, are as R173 left them. The planner's own checks, real; skill list shaped as on Ryzen.
+// image model, so nothing could be picked on screen. The planner keeps "no stale pick" but no longer forbids the fresh path: a find/pick/select step keeps
+// the app's read command when the app also has its own show command (the runner shows the pick on screen with it and posts its name); a step
+// that only shows, and an app with no show command, are as left them. The planner's own checks, real; skill list shaped as on Ryzen.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collectAppAbilities, type AbilitySkill } from "./abilities.ts";

@@ -1,4 +1,4 @@
-// v1.0.14: guards around the review t99bb8177 R161 fix: a command that reads an earlier answer is kept while an earlier step runs a command.
+// Guards: a command that reads an earlier answer is kept while an earlier step runs a command.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readsEarlierAnswer } from "./command_step.ts";

@@ -1,4 +1,4 @@
-// T110 step 3 tests: chat post/steer and each action against a fake queue, fake approvals and a fake fleet.send.
+// Chat post/steer and each action against a fake queue, fake approvals and a fake fleet.send.
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -201,7 +201,7 @@ test("D21: agents lists main-machine and minion tasks in review and done state t
   ]);
 });
 
-// R73: a task of Apprentice mode waiting for the owner on THIS machine shows in the mission chat with Approve / Deny, and never as a bare "timed out" line.
+// A task of Apprentice mode waiting for the owner on THIS machine shows in the mission chat with Approve / Deny, and never as a bare "timed out" line.
 test("R73 Agent Chat shows a waiting Apprentice run with Approve / Deny, and Approve lets it go", async () => {
   const f = fixture({ main: true });
   const { approval, decision } = runApprovals.request({ mission_id: "m1", task_id: "t3", minion: "overlord", what: "open the cloud layer" });
@@ -227,7 +227,7 @@ test("R73 Agent Chat: Deny ends the waiting run, and it never expires on its own
   assert.equal(f.chat.list("m1").find((m) => m.msg_id === approval.id)!.actions[1]!.done, "Denied");
 });
 
-// v1.2.0 M10 (R206): the chat keeps only open missions and ended ones touched in the last 24 h in memory; older ones are read from the ledger when a page asks.
+// The chat keeps only open missions and ended ones touched in the last 24 h in memory; older ones are read from the ledger when a page asks.
 const DAY = 24 * 3600 * 1000;
 function memFixture(open: Set<string>, ledger: ChatEvent[], nowMs: number) {
   let loads = 0;

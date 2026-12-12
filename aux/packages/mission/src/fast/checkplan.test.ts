@@ -1,4 +1,4 @@
-// Card t_72e96490 (R76): the check plan of a watch job: strict parsing, the field path, the rule in code, the reduced reading.
+// The check plan of a watch job: strict parsing, the field path, the rule in code, the reduced reading.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyThreshold, extractValue, parsePlan, planPrompt, reduceReading, thresholdStatus, type CheckPlan } from "./checkplan.ts";

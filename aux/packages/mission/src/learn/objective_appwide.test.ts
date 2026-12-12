@@ -1,7 +1,7 @@
-// D108e (Kheira v1.0.7): exploring never leaves the app changed (language, layout, theme, units, panel size): it puts the setting back.
+// Exploring never leaves the app changed (language, layout, theme, units, panel size): it puts the setting back.
 // A fake app (no real app is named) whose language list renames EVERY button and keeps the choice after a reload, like the Ryzen run on 5 Dec
 // where one press of "Deutsch DE" made every English button name unfindable for the 24 test runs.
-// The chain under test is the real one: exploreObjectives -> the recorder (agentEvents) -> LearnService.cut -> the D96 test run.
+// The chain under test is the real one: exploreObjectives -> the recorder (agentEvents) -> LearnService.cut -> the test run.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentEvents, FeatureList, type ExploreView } from "./explore.ts";

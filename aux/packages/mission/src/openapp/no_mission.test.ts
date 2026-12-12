@@ -1,4 +1,4 @@
-// R138: with "No mission" picked on the Operate page, Open app posts to /mission/api/missions/_none/open-app (NO_MISSION_ID). The pane opens
+// With "No mission" picked on the Operate page, Open app posts to /mission/api/missions/_none/open-app (NO_MISSION_ID). The pane opens
 // on the chosen machine's canvas tied to no mission: no 404 for an unknown mission, the owner's allow box decides, and neither the machine's
 // message nor the pane_opened row carries a mission_id. Over a real http server with handleOpenApp, like service.test.ts.
 import assert from "node:assert/strict";

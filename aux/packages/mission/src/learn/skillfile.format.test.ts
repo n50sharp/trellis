@@ -1,5 +1,5 @@
-// v1.1.0 C3 (docs/78-v110-design.md 1 M5 "Format"): a learned SKILL.md in the Agent Skills form (Kheira keys under
-// metadata) reads the same as the old top-level form, and buildSkillText writes the new form (by default since C3b).
+// See docs/78-v110-design.md 1 "Format". A learned SKILL.md in the Agent Skills form (Kheira keys under
+// metadata) reads the same as the old top-level form, and buildSkillText writes the new form (by default).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildSkillText, legacyBlankPatches, parseSkillText, renamePatches, testPatches } from "./skillfile.ts";

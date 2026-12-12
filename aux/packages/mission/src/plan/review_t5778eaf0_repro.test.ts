@@ -1,4 +1,4 @@
-// REVIEW REPRO (card t_5778eaf0, ChiefEngineer, commit 4f8bfd09) turned into the fix's tests: probes of the v1.0.12 inputMisfit check
+// Review repro turned into the fix's tests: probes of the inputMisfit check
 // (plan/turn.ts). The reviewer's "FINDING" tests asserted the problem; here each asserts the fixed behaviour (they failed before the fix).
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -79,7 +79,7 @@ test("MAJOR 2: a skill learned by watching (no command) never refuses text becau
 test("MAJOR 2b: a command's number input is still checked (R161: the hint is dropped when it fails); a digits-only text example with a leading zero is not a number", async () => {
   const ctx = await ctxOf();
   const run = (skill: string, inputs: Record<string, string>) => parsePlanReply(reply(step(skill, inputs)), ctx);
-  // R161: a misfit input drops the hint instead of refusing the plan
+  // A misfit input drops the hint instead of refusing the plan
   const many = run("command:Recent aircraft", { limit: "many" });
   assert.ok(many.ok && many.steps[0]!.way_hint === undefined);
   assert.ok(run("command:Recent aircraft", { limit: "10" }).ok);
@@ -100,7 +100,7 @@ test("OK: no false refusal for dotted keys, place+lat+lon, @field, blanks, {plac
   }
   const s = parsePlanReply(JSON.stringify({ steps: [{ ...step("x", {}), way_hint: JSON.stringify({ skill: "command:Aircraft in area", inputs: { area: JSON.stringify(AREA) } }) }] }), ctx);
   assert.ok(s.ok, s.ok ? "" : s.error);
-  // a JS-style object (unquoted keys): the runner cannot parse it, so (R161) the hint is dropped and the agent works the step out
+  // A JS-style object (unquoted keys): the runner cannot parse it, so the hint is dropped and the agent works the step out
   const js = parsePlanReply(reply(step("command:Aircraft in area", { area: "{lat: 1.36, lon: 103.99}" })), ctx);
   assert.ok(js.ok && js.steps[0]!.way_hint === undefined);
   assert.equal(typeof commandArgs({ area: { lat: 1 } }, { area: "{lat: 1.36, lon: 103.99}" }, new Map()).args["area"], "string");

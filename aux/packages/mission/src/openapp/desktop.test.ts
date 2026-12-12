@@ -1,4 +1,4 @@
-// R81 (v0.11.2, card t_99a31a42): Open app starts a Windows desktop app by name. A desktop_app request has no address and no
+// Open app starts a Windows desktop app by name. A desktop_app request has no address and no
 // allow step (the owner's click is the approval), needs the machine online, sends the desktop open_app payload and writes ONE
 // pane_opened row with the desktop fields. A machine that is not Windows answers in plain words. Close app refuses desktop panes.
 import assert from "node:assert/strict";

@@ -1,4 +1,4 @@
-// D108j (Kheira v1.0.7): after exploring, what the site saved in the browser (local storage, session storage, its cookies) is exactly what it
+// After exploring, what the site saved in the browser (local storage, session storage, its cookies) is exactly what it
 // was before. A fake app (no real app is named) saves its panel and layer state as it is clicked, and again from memory when the page is left.
 // The page scripts are really run (node:vm); the chain under test is exploreObjectives -> savedState (site_state.ts).
 import assert from "node:assert/strict";

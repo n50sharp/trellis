@@ -1,14 +1,14 @@
-// R176 (Kheira v1.0.17; CHANGELOG R176): the app's learned commands for the AGENT (tool app_op, pane_act kind read), the same commands the
-// runner runs (D109c command_step.ts). Before, the agent side answered only from the app-driver read_ops of the skills folder, so on Ryzen
+// The app's learned commands for the AGENT (tool app_op, pane_act kind read), the same commands the
+// runner runs (command_step.ts). Before, the agent side answered only from the app-driver read_ops of the skills folder, so on Ryzen
 // "God's Eye View" (14 commands made from its source code) the agent got "has no learned ops" while the runner ran "Aircraft in area".
 //   - the app key is the runner's: the app's origin (a trailing slash, path or #view ignored) or the app's name (case and punctuation ignored)
 //   - list: each single-step command with its inputs and whether it only reads (runs without asking) or changes something (the owner is asked)
 //   - match: a plain-words read picks a READ command by its name's words (never one that changes something)
 //   - call: the agent's args (nested or dotted) through commandArgs (an id is never taken from what exploring saw), runToolWay (a change asks
 //     through `approve`; without it a change is never called), from the agent's pane on the app (`client`)
-//   - the answer carries a note on how old its data is (R166 times): current, or NOT current with what to do; never a silent stale pick
-//   - R178: a show command ("Show in gods eye view") opens the view its answer links to in the agent's pane (`show`), as the runner's R165
-//     direct way does; the answer says so (Ryzen v1.0.17: it "only handed back a target address and didn't actually move the map")
+//   - the answer carries a note on how old its data is (times): current, or NOT current with what to do; never a silent stale pick
+//   - a show command ("Show in gods eye view") opens the view its answer links to in the agent's pane (`show`), as the runner's
+//     direct way does; the answer says so (on Ryzen it "only handed back a target address and didn't actually move the map")
 // Nothing here names an app.
 
 import type { AppOpCallView, AppOpHost, AppOpInfoView } from "../../../tools/src/app_op.ts";
@@ -39,7 +39,7 @@ export interface CommandOpsPorts {
   approve?(ask: ToolApproval & { skill: CommandSkillView; agentId: string }): Promise<boolean>;
   now?(): number;
   /**
-   * R178: opens `url` (the app's own view address a show command answered) in the pane the call ran from (`paneId`, else the agent's pane on
+   * Opens `url` (the app's own view address a show command answered) in the pane the call ran from (`paneId`, else the agent's pane on
    * the app, as `client`); the pane used. Absent: a show command's answer is only handed back.
    */
   show?(p: { origin: string; agentId: string; paneId?: string; url: string }): Promise<string | undefined>;
@@ -116,7 +116,7 @@ function inputsOf(args: Obj): Record<string, string> {
   return out;
 }
 
-/** R176: what the agent is told about the age of an answer (R166 times); "" when the answer says no time at all. */
+/** What the agent is told about the age of an answer (times); "" when the answer says no time at all. */
 export function ageNote(data: unknown, now: number, limitS: number): string {
   const a = answerAge(data);
   if (a.newest === undefined) return "the answer gives no time for its data: if you use it, say that its age is unknown.";
@@ -140,7 +140,7 @@ export function commandOps(ports: CommandOpsPorts): AppOpHost & { handles(app: s
     const want = squash(op);
     return list.find((s) => squash(s.name) === want) ?? list.find((s) => namesOf(s).some((n) => squash(n) === want));
   };
-  /** R178: opens a show command's view link in the pane; the words for the answer's note, "" when it is not a show command or has no view link. */
+  /** Opens a show command's view link in the pane; the words for the answer's note, "" when it is not a show command or has no view link. */
   const showView = async (s: CommandSkillView, kind: string, data: unknown, text: string, agentId: string, paneId: string | undefined): Promise<string> => {
     if (!ports.show || kind !== "read" || !showCommandName(s.name)) return "";
     const url = viewAddress(data, text, s.app.origin);
@@ -202,9 +202,9 @@ export function commandOps(ports: CommandOpsPorts): AppOpHost & { handles(app: s
       if (r.status === "failed" && fallback) r = await run(fallback);
       if (r.status === "declined") return { ok: false, code: "op_declined", message: r.message, step: { tier: "API" } };
       if (r.status !== "done") return { ok: false, code: "op_failed", message: r.message, step: { tier: "API" } };
-      // R178: a show command's view link is opened in the pane, so the map really moves (the runner's R165 direct way does the same)
+      // A show command's view link is opened in the pane, so the map really moves (the runner's direct way does the same)
       const shown = await showView(s, step.kind, r.data, r.text ?? "", req.agentId, req.paneId && req.paneId !== "*" ? req.paneId : undefined);
-      // R179: arguments the command does not take were left out of the call (the app refused "area.lat2"), and the answer says which
+      // Arguments the command does not take were left out of the call (the app refused "area.lat2"), and the answer says which
       const left = dropped && dropped.length > 0 ? `Left out ${dropped.join(", ")}: "${s.name}" does not take ${dropped.length === 1 ? "it" : "them"} (its inputs: ${commandInputNames(step.args).join(", ") || "none"}).` : "";
       const note = [left, shown, shown ? "" : ageNote(r.data, ports.now?.() ?? Date.now(), limitS)].filter(Boolean).join(" ");
       return { ok: true, tagged: { trust: "untrusted", source: "app-op", op: s.name, kind: step.kind, data: r.data ?? r.text, ...(note ? { note } : {}) }, step: { tier: "API", via: "command" } };

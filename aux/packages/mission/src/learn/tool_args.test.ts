@@ -1,4 +1,4 @@
-// D108h: choosing a safe value for each input of a tool, from the app's own words and earlier answers (nothing here names a real app).
+// Choosing a safe value for each input of a tool, from the app's own words and earlier answers (nothing here names a real app).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseToolList, hintFrom, type SeedItem } from "./seed.ts";

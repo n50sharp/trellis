@@ -1,4 +1,4 @@
-// T156: GET and POST /mission/api/<id>/mode, GET /mission/api/sops.
+// GET and POST /mission/api/<id>/mode, GET /mission/api/sops.
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";

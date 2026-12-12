@@ -1,4 +1,4 @@
-// R119 (Kheira v1.0.6, docs 68 item 6) explore past a selection. Many buttons (follow, details) only show on a selected item's card, so
+// Explore past a selection (Kheira docs 68 item 6). Many buttons (follow, details) only show on a selected item's card, so
 // exploring has to open cards. Three pure helpers, all generic (nothing names an app):
 //   - findItemLists: the app's own lists of things to pick from ("Items in view", "Search results", "Nearby"): a heading that says it is a
 //     list, over two or more named entries. These entries are not features to press one by one ("Use Alpha"); they are items to open.

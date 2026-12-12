@@ -1,4 +1,4 @@
-// R76 (v0.11.2) fast-decision report (docs/fast-decisions.md): summarizes watch-job check cost (agent turn vs fast check),
+// fast-decision report (docs/fast-decisions.md): summarizes watch-job check cost (agent turn vs fast check),
 // fast_decision counts/latency/cost, shadow agreement per skill and per jev model version, and PASS/FAIL for switching on.
 import fs from "node:fs";
 import path from "node:path";

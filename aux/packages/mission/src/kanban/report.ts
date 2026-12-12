@@ -1,4 +1,4 @@
-// R112f (Kheira v1.0.4; CHANGELOG R112): plain-words mission end report for Agent Chat and the mission's board card.
+// plain-words mission end report for Agent Chat and the mission's board card.
 import { clockText, type StepResult, type WatchResult } from "../runner/steps.ts";
 
 export interface ReportPicture {
@@ -24,11 +24,11 @@ export interface ReportStep {
   confirmed: boolean;
   skipped?: boolean;
   evidence: string;
-  /** R122: seconds the step took. */
+  /** Seconds the step took. */
   secs?: number;
-  /** R122: the skill that did the step. */
+  /** The skill that did the step. */
   skill?: string;
-  /** R122: the skill saved from this step (worked out live, confirmed). */
+  /** The skill saved from this step (worked out live, confirmed). */
   learned?: string;
   targets?: ReportTarget[];
   pictures?: ReportPicture[];
@@ -44,11 +44,11 @@ export interface MissionReport {
   pictures: ReportPicture[];
   text: string;
   at: string;
-  /** R122: which run this report is (2 and up for a rerun; absent for the first). */
+  /** Which run this report is (2 and up for a rerun; absent for the first). */
   run?: number;
-  /** R122: seconds all timed steps took together. */
+  /** Seconds all timed steps took together. */
   secs?: number;
-  /** R122: a rerun's one plain line on what improved since the last run. */
+  /** A rerun's one plain line on what improved since the last run. */
   improved?: string;
 }
 
@@ -61,9 +61,9 @@ export interface BuildReportInput {
   stepResults?: StepResult[];
   fallbackSteps?: Array<{ title: string; state: string; detail?: string }>;
   at?: string;
-  /** R122: the run number of a rerun (2 and up). */
+  /** The run number of a rerun (2 and up). */
   run?: number;
-  /** R122: the last run's report, to say what improved. */
+  /** The last run's report, to say what improved. */
   previous?: Pick<MissionReport, "steps" | "secs">;
 }
 
@@ -74,7 +74,7 @@ export function clockOfSecs(sec: number): string {
 const byASkill = (steps: ReportStep[]): number => steps.filter((s) => s.way === "skill" && s.confirmed && !s.skipped).length;
 const timed = (steps: ReportStep[]): number => steps.reduce((n, s) => n + (typeof s.secs === "number" ? s.secs : 0), 0);
 
-/** R122: one plain line on what improved since the last run: steps done by a skill, the time taken, the skills saved. */
+/** One plain line on what improved since the last run: steps done by a skill, the time taken, the skills saved. */
 function improvedLine(prev: Pick<MissionReport, "steps" | "secs">, steps: ReportStep[], secs: number | undefined): string {
   const parts: string[] = [`${byASkill(steps)} of ${steps.length} steps ran by a skill (before: ${byASkill(prev.steps)} of ${prev.steps.length}).`];
   if (secs !== undefined && prev.secs !== undefined && secs > 0 && prev.secs > 0) {

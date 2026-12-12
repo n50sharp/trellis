@@ -1,4 +1,4 @@
-// R76 (v0.11.2) fast path settings routes (card jevact; docs/fast-decisions.md). Owner's words (CHANGELOG R76): JEV "can help to select
+// Fast path settings routes (card jevact; docs/fast-decisions.md). Owner's words: JEV "can help to select
 // and execute it without much delay". These routes are how the owner turns the fast path off, to watch-only (shadow) or on.
 //
 //   GET  /mission/api/fast/settings -> {mode, readings, daily_cap_usd, agreement:{cases, agrees, model}, today:{decisions, avg_ms, cost_usd, fell_back}}

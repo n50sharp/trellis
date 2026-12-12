@@ -1,4 +1,4 @@
-// R87 (v0.11.2): a task that stops on a cap ends task.blocked with one plain line in detail, plus step and steps as numbers.
+// A task that stops on a cap ends task.blocked with one plain line in detail, plus step and steps as numbers.
 // Real mission runner on the real TaskRunner; a fake host, sender and agent at the edge.
 import { test } from "node:test";
 import assert from "node:assert/strict";

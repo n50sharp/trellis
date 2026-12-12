@@ -1,4 +1,4 @@
-// T108: mission.finding tool (evidence as blob refs only) and the overlord findings consumer (mission state driven
+// mission.finding tool (evidence as blob refs only) and the overlord findings consumer (mission state driven
 // by task_* events, findings table, idempotent replay). Real SQLite in a temp dir, fake core at the process edge.
 import { test } from "node:test";
 import assert from "node:assert/strict";

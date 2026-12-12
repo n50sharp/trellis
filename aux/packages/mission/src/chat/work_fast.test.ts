@@ -1,4 +1,4 @@
-// Card t_72e96490 (R76): watch jobs with a check plan. A fake clock, a fake machine and a fake quick port: a tick with a plan
+// Watch jobs with a check plan. A fake clock, a fake machine and a fake quick port: a tick with a plan
 // needs no model call (mode on); every doubt falls back to today's agent turn; shadow acts on the agent turn only.
 import assert from "node:assert/strict";
 import { test } from "node:test";

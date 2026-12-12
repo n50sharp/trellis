@@ -1,4 +1,4 @@
-// D64 (Kheira v1.0.1): the browser add-on's pairing is kept on this machine so a Kheira restart or update does not unpair it.
+// The browser add-on's pairing is kept on this machine so a Kheira restart or update does not unpair it.
 // A file in the node's existing state folder holds, per pairing, a short session id, a SHA-256 of the session secret (never the
 // secret itself) and when the browser was last seen. The file is written whole (temp file, then rename) and is readable by the
 // owner account only (mode 0600; on Windows the state folder's own access rules apply, as for the node's other state files).

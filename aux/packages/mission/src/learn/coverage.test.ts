@@ -1,4 +1,4 @@
-// R121: exploring ends with a coverage report (covered, failed with why, not reached).
+// Exploring ends with a coverage report (covered, failed with why, not reached).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyTestRunsToCoverage, formatCoverageReport } from "./coverage.ts";

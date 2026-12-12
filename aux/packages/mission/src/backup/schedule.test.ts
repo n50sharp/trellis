@@ -1,4 +1,4 @@
-// T185: tests for backup/schedule.ts and backup/api.ts.
+// Tests for backup/schedule.ts and backup/api.ts.
 import assert from "node:assert/strict";
 import http from "node:http";
 import { afterEach, test } from "node:test";

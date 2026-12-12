@@ -1,10 +1,10 @@
-// T110 step 1: the mission chat as a read-side projection of ledger events (E36-S05).
+// The mission chat as a read-side projection of ledger events.
 // Specification references:
 // - specs/009-missions/spec.md design decision 6 (one conversation per mission, a projection of existing kinds,
 //   typed messages with action buttons, no separate alert or approval panel), decision 8 (alerts are notification
 //   rows shown as chat messages), scenario 5
 // - specs/009-missions/tasks.md O10a chat API shape: msg = {msg_id, mission_id, from, type, refs, text, actions}
-// - docs/spec/05-design.md 3.2 rows steer/follow_up (E28), approval_* (E29), task_* (E31)
+// - docs/spec/05-design.md 3.2 rows steer/follow_up, approval_*, task_*
 //
 // Nothing here is stored: projectChat() rebuilds the conversation from events, oldest first, every time. The only
 // outside state it reads is the context (task -> mission/minion, mission interests, alert rows), all rebuildable.
@@ -78,7 +78,7 @@ export interface ChatEvent {
   payload?: unknown;
 }
 
-/** What the projection knows about an E31 task. */
+/** What the projection knows about a task. */
 export interface ChatTaskInfo {
   task_id: string;
   mission_id: string | null;
@@ -88,7 +88,7 @@ export interface ChatTaskInfo {
   minion?: string;
   state?: string;
   instruction?: string;
-  // R86: the per-machine picture the overlord's Chat agent answers from. Filled from the task record and the task events (machineStates).
+  // The per-machine picture the overlord's Chat agent answers from. Filled from the task record and the task events (machineStates).
   /** The task title ("effibit01: <what>"). */
   title?: string;
   /** The owner's steps for the machine, in order. */
@@ -99,7 +99,7 @@ export interface ChatTaskInfo {
   step?: number;
   /** Why it stopped (wall_cap, turn_cap, ..., or a capability gap's reason). */
   block_reason?: string;
-  /** R87's plain line for a cap or an error ("Ran out of time on step 2 of 5 (...) after 50 minutes"). */
+  /** The plain line for a cap or an error ("Ran out of time on step 2 of 5 (...) after 50 minutes"). */
   block_detail?: string;
   /** The newest progress note (or the answer, once done). */
   last_note?: string;
@@ -209,7 +209,7 @@ const REQUEST_MAX = 140;
 const FENCE = /```[\s\S]*?(```|$)/g;
 
 /**
- * A runner step trace ("step 2: ... (pane_act)"), pane-fenced text, or the kept-note line: not for Agent Chat. R148: the readable
+ * A runner step trace ("step 2: ... (pane_act)"), pane-fenced text, or the kept-note line: not for Agent Chat. The readable
  * action lines of a step ("Step 3 of 7 · clicked \"Live Flights\" -> ok: ...", "Action 4 · ...") and its result line are not traces:
  * they ARE the step's verbose story in the chat.
  */
@@ -218,7 +218,7 @@ function isTraceLine(text: string): boolean {
   return /^step \d+:/i.test(t) || t.includes("```") || t === "not running, note kept";
 }
 
-/** R148: the longest progress line the chat shows; a pane's untrusted wrapper never shows. */
+/** The longest progress line the chat shows; a pane's untrusted wrapper never shows. */
 const PROGRESS_LINE_MAX = 600;
 function readableLine(text: string): string {
   const t = text.replace(/<\/?untrusted[^>]*>/gi, " ").replace(/[ \t]+/g, " ").trim();
@@ -291,7 +291,7 @@ function toMessage(ev: ChatEvent, ctx: ChatContext): ChatMessage | null {
       return { ...base, from: s(p, "by") ?? "overlord", ...(to ? { to } : {}), type: "instruction", refs, text: s(p, "text") ?? "" };
     }
     case "task_assigned": {
-      // R78/D45/D48: one short request line, not the whole instruction text.
+      // One short request line, not the whole instruction text.
       const to = t?.assignee;
       const text = requestLine(p, t, task_id);
       return { ...base, from: "overlord", ...(to ? { to } : {}), type: "instruction", refs, text };
@@ -374,7 +374,7 @@ function count(v: unknown): number | undefined {
 }
 
 /**
- * R86: one task as the overlord's agents see it: the task record plus what its events say (title and steps from
+ * One task as the overlord's agents see it: the task record plus what its events say (title and steps from
  * task_assigned, the step reached and the last note from task_progress, the plain block line from task_blocked).
  * Pure; events of other tasks are ignored. A field the record already has is kept.
  */
@@ -448,7 +448,7 @@ function forMinion(m: ChatMessage, minion: string, ctx: ChatContext): boolean {
 }
 
 /**
- * Trust-mode hook (spec 012; T164 fills it): called with every event of the projection, before the chat-kind
+ * Trust-mode hook (spec 012; the trust-mode wiring fills it): called with every event of the projection, before the chat-kind
  * mapping, and may push messages onto `out` or replace entries already there. Default: none.
  */
 export type TrustProjector = (ev: ChatEvent, out: ChatMessage[], ctx: ChatContext, opts: ProjectOptions) => void;
@@ -464,7 +464,7 @@ export function projectChat(events: Iterable<ChatEvent>, ctx: ChatContext, opts:
   const raised = new Set<string>();
   const approvals = new Map<string, ChatMessage>();
   const muted = ctx.muted?.(opts.mission_id) ?? false;
-  // R168: while a mission step is running (a "Step n of m" line was posted and the task has not ended), a minion's suggestion card is dropped and a
+  // While a mission step is running (a "Step n of m" line was posted and the task has not ended), a minion's suggestion card is dropped and a
   // finding is held; the held findings are posted when the task ends (result or blocked).
   const stepping = new Set<string>();
   const held: Array<{ ev: ChatEvent; m: ChatMessage }> = [];

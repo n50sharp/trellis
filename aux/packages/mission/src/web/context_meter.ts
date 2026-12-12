@@ -1,4 +1,4 @@
-// Card t_b9f80752 (v0.10.4 D5): ONE context meter per node. The agent runtime reports {agent, session_id, mission_id?,
+// ONE context meter per node. The agent runtime reports {agent, session_id, mission_id?,
 // used, budget, window, model} after every model call (bus event `context_usage`, relayed by aux-node api.ts); the
 // meter keeps the latest report per mission, per session and per agent, plus the latest overall. The overlord routes
 // (mission/web/routes.ts) and the minion page server (minionui/ui.ts) read it through GET /mission/api/context.
@@ -30,11 +30,11 @@ export interface ContextMeter extends ContextMeterPort {
   report(r: ContextReport): void;
   /** Feeds a `context_usage` or `compaction` bus event (api.ts dispatchBusEvent); anything else or malformed numbers are ignored. */
   feed(ev: { agent?: string; session_id?: string; type?: string; data?: Record<string, unknown> }): boolean;
-  /** R205-E: exact latest usage for `sessionId` (no node-wide fallback, null when unknown). */
+  /** Exact latest usage for `sessionId` (no node-wide fallback, null when unknown). */
   sessionUsage(sessionId: string): ContextUsage | null;
-  /** R205-E: compaction count observed on the bus for `sessionId`. */
+  /** Compaction count observed on the bus for `sessionId`. */
   compactions(sessionId: string): number;
-  /** R205-E: records one compaction for `sessionId`. */
+  /** Records one compaction for `sessionId`. */
   recordCompaction(sessionId: string): void;
   /** Before the first call: the node asks its runtime for the default model's budget and window (used 0). */
   setDefault(fn: (() => Promise<ContextUsage | null>) | null): void;

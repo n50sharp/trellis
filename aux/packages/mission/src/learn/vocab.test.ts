@@ -1,4 +1,4 @@
-// R118 (Kheira v1.0.6): address vocabulary: learn which keys an app uses, what each value means,
+// Address vocabulary: learn which keys an app uses, what each value means,
 // allow 2-3 keys to change together, ignore drifting keys, and store the vocabulary with the app
 // so a plan can set a value never shown in exploring (e.g. a layer letter seen in the seed list).
 import assert from "node:assert/strict";

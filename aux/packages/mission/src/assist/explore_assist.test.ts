@@ -1,4 +1,4 @@
-// D73: Agent Chat to a machine's agent: an "explore this app" message goes to Kheira's explore path (this node's machine), or to the
+// Agent Chat to a machine's agent: an "explore this app" message goes to Kheira's explore path (this node's machine), or to the
 // minion with the app the owner looks at in a hint line; any other message is the ordinary turn.
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";

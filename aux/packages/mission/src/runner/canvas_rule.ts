@@ -1,4 +1,4 @@
-// D40 (v0.11.0): apps that paint their own controls (Google Earth and other Flutter/canvas apps) show no names in a
+// Apps that paint their own controls (Google Earth and other Flutter/canvas apps) show no names in a
 // snapshot, so a click on them must be found and checked by eye. One wording, used by the mission runner turn text
 // and by the Operate assistant's pane rules.
 

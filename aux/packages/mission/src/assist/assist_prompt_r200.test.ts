@@ -1,4 +1,4 @@
-// R200 F6 (docs/ux/v112/r200-chat-speed.md section 3, card F6): the chat helper's fixed rules (PLAIN_REPLY, PANE_HELP,
+// See docs/ux/v112/r200-chat-speed.md section 3. The chat helper's fixed rules (PLAIN_REPLY, PANE_HELP,
 // HANDOFF_HELP) sit once in the overlord-assist system prompt; each plain chat turn sends only what changed. A profile
 // without the rules (old install, owner's multi-line persona) keeps the old full message, so the helper never loses them.
 import assert from "node:assert/strict";

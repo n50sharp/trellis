@@ -1,4 +1,4 @@
-// Review t99bb8177 (R159): the lenient step check must not accept a step whose page plainly says it failed.
+// The lenient step check must not accept a step whose page plainly says it failed.
 // Each test asserts the SAFE behaviour (refuse), so it fails while the bug is there. Pure lenientVerdict calls; production StepPort has no
 // `confirm` (aux-node wire_learn.ts), so lenientVerdict is what decides every agent-done step on the normal path.
 import assert from "node:assert/strict";

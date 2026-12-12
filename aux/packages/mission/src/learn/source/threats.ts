@@ -1,4 +1,4 @@
-// R134 SRC-2 (R135): prompt-injection / promptware patterns over repo text (README headings and lists, tool titles and descriptions)
+// prompt-injection / promptware patterns over repo text (README headings and lists, tool titles and descriptions)
 // before a fact is kept. Design: docs/design/2026-12-06-r134-use-source-code.md (section 3.5: repo text is untrusted data).
 // Ported from Hermes Agent tools/threat_patterns.py (MIT, Nous Research): the "all" and "context" scope patterns of _PATTERNS,
 // FORGET_RULES_RE + mask_negated_forget, INVISIBLE_CHARS and scan_for_threats(scope="context"). Not ported: the "strict" scope

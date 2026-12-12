@@ -1,5 +1,5 @@
-// R86 (v0.11.2): the short, fresh note of a machine's mission work that an Agent Chat turn carries in front of the owner's message.
-// Specification: CHANGELOG row R86 (Testrun 7); chat/task_context.ts. Real data shapes, no network.
+// The short, fresh note of a machine's mission work that an Agent Chat turn carries in front of the owner's message.
+// Specification: chat/task_context.ts. Real data shapes, no network.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildTaskContext, createFindingsFeed, createWorkRecorder, TASK_CONTEXT_HEAD, withTaskContext, type WorkTask } from "./task_context.ts";
@@ -117,7 +117,7 @@ test("findings feed reads mission_finding events from a cursor, fresh each time"
   assert.deepEqual(await broken("t1"), [], "a ledger that cannot be read gives no findings, never an error");
 });
 
-// R204 repro, shipped unchanged from docs/e2e-effibit01/2026-12-11/r204-step-help.md ("Repro: failing unit test").
+// Repro, shipped unchanged from docs/e2e-effibit01/2026-12-11/r204-step-help.md ("Repro: failing unit test").
 const steps = [
   "Open God's Eye View on Effibit01 and wait for the globe",
   "Go to Singapore and switch the live flights layer on",

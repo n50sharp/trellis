@@ -1,31 +1,31 @@
-// Approvals in Agent Chat (card t_62ed9b76). An action that needs the owner's approval (a mission step in Operator
+// Approvals in Agent Chat. An action that needs the owner's approval (a mission step in Operator
 // mode, an irreversible click) shows up as a chat message with Approve / Deny buttons instead of waiting where no
 // screen offers it. The pane controller announces each approval it waits on (pending) and how it ended; Approve or
 // Deny is decided by the page: the overlord's canvas route (/canvas/approvals/<id>, human:<login>, forwarded to the
 // minion's broker for a minion pane) or, on a minion's own page, the pane controller's local decision. Never the core's
 // approvals.decide over the aux socket: that principal is refused (admin only). The decision releases the waiting action at once.
-// R73 (v0.10.15): a request never ends as a "Timed out" line. When the pane controller gives up waiting (timeout, expired) the
+// a request never ends as a "Timed out" line. When the pane controller gives up waiting (timeout, expired) the
 // message stays open with Approve / Deny (`late`): the owner's answer is still recorded and passed to onLate, so the agent can be
 // told to retry. It closes when the owner answers, or when the run is stopped (cancel / cancelAll).
-// R80 (v0.11.1): EVERY approval of the node is one of these messages, nothing sits over the page. Besides the pane and terminal
+// EVERY approval of the node is one of these messages, nothing sits over the page. Besides the pane and terminal
 // requests above, the node's Apprentice run approvals and Learn API approvals (trust/run_approvals.ts) are listed here with
 // kind "run" / "learn_api" and decided here (request ids `run:<n>`). Each message carries state, decided_by, decided_at and
 // expires_at, so the page can say who answered and when, or that it ran out of time.
-// R113k (v1.0.7, Cheng 5 Dec: "approval should run out after 15 mins"): EVERY approval (pane, terminal, run, explore, Watch/Learn,
+// EVERY approval (pane, terminal, run, explore, Watch/Learn,
 // plan) has ONE limit of 15 minutes (APPROVAL_LIMIT_MS). When it runs out the card ends as "expired" and says "ran out of time", the
 // waiting action is refused (a run / Learn approval is cancelled so its task hears "no"; the pane controller does the same for its
-// own wait), and it is never reopened (R73's "late" reopening is gone). Stop (chat word "stop", the page's Stop, POST cancel) closes
+// own wait), and it is never reopened ("late" reopening is gone). Stop (chat word "stop", the page's Stop, POST cancel) closes
 // every open approval of the chat, run and Learn ones too, as "cancelled" with stopped: true ("Stopped: ...").
 import type http from "node:http";
 
 import { clockWords, formatPlanDetail } from "../plan/plan_words.ts";
 import { runApprovals as nodeRunApprovals, type RunApproval, type RunApprovals } from "../trust/run_approvals.ts";
 
-/** R113k: how long ANY approval waits for the owner, in total. The pane controller (APPROVAL_HOLD_MS) and the run approvals use the same 15 minutes. */
+/** How long ANY approval waits for the owner, in total. The pane controller (APPROVAL_HOLD_MS) and the run approvals use the same 15 minutes. */
 export const APPROVAL_LIMIT_MS = 15 * 60_000;
 
 export type ChatApprovalState = "pending" | "approved" | "denied" | "changed" | "skipped" | "expired" | "timeout" | "cancelled";
-/** R197: "change" (with the new text as the note) and "skip" also answer an Apprentice step ask (trust/run_approvals.ts kind "step"). */
+/** "change" (with the new text as the note) and "skip" also answer an Apprentice step ask (trust/run_approvals.ts kind "step"). */
 export type ChatApprovalDecision = "approve" | "deny" | "change" | "skip" | "cancel";
 
 export interface PlanApprovalStep {
@@ -40,7 +40,7 @@ export interface PlanApprovalStep {
   kind?: "once" | "watch";
   every_s?: number;
   for_min?: number;
-  /** R140: how the step is done: a skill or the app's command ("command:<name>") with its inputs, "direct" or "agent". */
+  /** How the step is done: a skill or the app's command ("command:<name>") with its inputs, "direct" or "agent". */
   way_hint?: "direct" | "agent" | { skill: string; inputs?: Record<string, string> } | null;
 }
 
@@ -49,9 +49,9 @@ export interface PlanApprovalInput {
   revision: number;
   title?: string;
   steps: PlanApprovalStep[];
-  /** R140: machine names by node id, so a step says "on effibit01", not the node id. */
+  /** Machine names by node id, so a step says "on effibit01", not the node id. */
   machines?: Record<string, string>;
-  /** R170: what the owner changed (their Change words): the card starts with them as "Changed as you asked". */
+  /** What the owner changed (their Change words): the card starts with them as "Changed as you asked". */
   changes?: string[];
 }
 
@@ -90,21 +90,21 @@ export interface ChatApproval {
   deadline: number;
   /** The minion the approval waits on (absent: this node). The panel sends it with the canvas decision. */
   node?: string;
-  /** Old (R73): the agent stopped waiting and the request stayed open. R113k never sets it; kept so older messages still read. */
+  /** Old: the agent stopped waiting and the request stayed open. Never set now; kept so older messages still read. */
   late?: boolean;
-  /** R113k: closed by Stop (state "cancelled"); the text says "Stopped". */
+  /** Closed by Stop (state "cancelled"); the text says "Stopped". */
   stopped?: boolean;
-  /** R80: who answered (the owner's login) and when (ISO time); set once the owner decided. */
+  /** Who answered (the owner's login) and when (ISO time); set once the owner decided. */
   decided_by?: string;
   decided_at?: string;
-  /** R80 / R113k: ISO time the request runs out of time (every kind has one). */
+  /** ISO time the request runs out of time (every kind has one). */
   expires_at?: string;
-  /** R112c: mission and plan revision for a plan approval message. */
+  /** Mission and plan revision for a plan approval message. */
   mission_id?: string;
   revision?: number;
-  /** R197: the answers the card offers (absent: Approve / Deny). An Apprentice step ask: approve, change, skip, deny (= Stop). */
+  /** The answers the card offers (absent: Approve / Deny). An Apprentice step ask: approve, change, skip, deny (= Stop). */
   choices?: Array<"approve" | "change" | "skip" | "deny">;
-  /** R197: the step an Apprentice step ask is for, and the owner's changed text once answered with Change. */
+  /** The step an Apprentice step ask is for, and the owner's changed text once answered with Change. */
   step?: number;
   edited_text?: string;
 }
@@ -135,13 +135,13 @@ export interface ChatApprovals {
   messages(): ChatApprovalMessage[];
   /** Approve or deny a pending approval: asks the core, answers the new state. */
   decide(requestId: string, decision: ChatApprovalDecision, by?: string, note?: string): Promise<{ request_id: string; state: ChatApprovalState; decided_by?: string; decided_at?: string }>;
-  /** R112c: post the mission's plan as one plain approval message with Approve / Change / Cancel. */
+  /** Post the mission's plan as one plain approval message with Approve / Change / Cancel. */
   postPlan(p: PlanApprovalInput): ChatApprovalMessage;
-  /** R112c: wire the handler that runs on Approve / Change / Cancel for a plan approval. */
+  /** Wire the handler that runs on Approve / Change / Cancel for a plan approval. */
   setPlanHandler(fn: PlanDecisionHandler): void;
-  /** A waiting action on this node asks to hear the owner's decision made here (terminal OK, D14); absent when the node has none. */
+  /** A waiting action on this node asks to hear the owner's decision made here (terminal OK); absent when the node has none. */
   watch?(requestId: string): { done: Promise<"approve" | "deny">; stop(): void };
-  /** R111b: the requests still waiting for the owner, with what each waits on (the clean-up finder checks that it still exists). */
+  /** The requests still waiting for the owner, with what each waits on (the clean-up finder checks that it still exists). */
   open?(): Array<{ request_id: string; pane_id?: string; node?: string; mission_id?: string }>;
   /** Closes one open request because the run was stopped; false when it is not open. */
   cancel(requestId: string): boolean;
@@ -150,26 +150,26 @@ export interface ChatApprovals {
 }
 
 export interface ChatApprovalsDeps {
-  /** R80: the node's run approvals listed (and decided) here as messages. Default: the node's own; null = none. */
+  /** The node's run approvals listed (and decided) here as messages. Default: the node's own; null = none. */
   runApprovals?: RunApprovals | null;
   /** Records the owner's decision where the waiting action can see it (a minion page: the pane controller, LocalDecisions). */
   decide: (requestId: string, decision: "approve" | "deny") => Promise<unknown>;
   watch?: (requestId: string) => { done: Promise<"approve" | "deny">; stop(): void };
-  /** Old (R73): the owner answered a request the agent had stopped waiting for. R113k never calls it: a request that ran out of time is closed. */
+  /** Old: the owner answered a request the agent had stopped waiting for. Never called now: a request that ran out of time is closed. */
   onLate?: (a: ChatApproval, decision: "approve" | "deny") => void | Promise<void>;
-  /** R112c: called when the owner clicks Approve / Change / Cancel on a plan approval message. */
+  /** Called when the owner clicks Approve / Change / Cancel on a plan approval message. */
   onPlanDecision?: PlanDecisionHandler;
   now?: () => Date;
   max?: number;
-  /** R113k: the one limit (default APPROVAL_LIMIT_MS). */
+  /** The one limit (default APPROVAL_LIMIT_MS). */
   limitMs?: number;
-  /** R113k: a timer (default setTimeout, unref'd); answers the way to stop it. A test passes a fake clock's. */
+  /** A timer (default setTimeout, unref'd); answers the way to stop it. A test passes a fake clock's. */
   timer?: (fn: () => void, ms: number) => () => void;
 }
 
 /**
- * R112c / R140 / R147 / R161: the plan the owner approves: a head line, then ONE plain line per step ("Step 2: Zoom to ... (skill: ...)",
- * the skill named only when a learned skill will be used): plan/plan_words.ts, shared with the mission chat line on start. The R147
+ * The plan the owner approves: a head line, then ONE plain line per step ("Step 2: Zoom to ... (skill: ...)",
+ * the skill named only when a learned skill will be used): plan/plan_words.ts, shared with the mission chat line on start. The full
  * blocks (machine, inputs, done when) are not in the card.
  */
 export function formatPlanSummary(p: PlanApprovalInput): string {
@@ -191,14 +191,14 @@ export function approvalText(a: ChatApproval): string {
   // the summary often ends with its own full stop; the lines below add one, so drop it here ("Stop any time.." seen on effibit01)
   const what = words(a).replace(/\s*\.+\s*$/, "");
   if (a.kind === "plan") {
-    // R170: the card may start with "Changed as you asked: ..."; the title is still the plan's own head line
+    // The card may start with "Changed as you asked: ..."; the title is still the plan's own head line
     const lines = what.split("\n");
     const title = lines.find((l) => l.startsWith("Plan for ")) || lines[0] || what;
     switch (a.state) {
       case "pending":
         return `${what}\n\nApprove to run, Change to revise, or Cancel to stop.`;
       case "approved": {
-        // R148(b) (Cheng: "the plan when approved should remain the chat and not disappear"): the approved plan keeps every step
+        // The approved plan keeps every step
         const at = clockWords(a.decided_at);
         return `Approved${at ? ` at ${at}` : ""}. Running now.\n\n${what}`;
       }
@@ -231,7 +231,7 @@ export function approvalText(a: ChatApproval): string {
     case "cancelled":
       // Stop (stopped: true) and an owner Cancel read the same; agent_control.test.ts pins "Cancelled". The panels' note line says "Stopped."
       return `Cancelled: the run was stopped, so I did not run: ${what}.`;
-    // R113k: every approval ends here when nobody answered in time; the action was refused, never done
+    // Every approval ends here when nobody answered in time; the action was refused, never done
     case "timeout":
     case "expired":
       return `Ran out of time: ${what}. Nobody answered, so I did not do it.`;
@@ -249,11 +249,11 @@ export function runApprovalKind(taskId: string): "run" | "learn_api" {
   return /^learn-(api|rec):/.test(taskId) ? "learn_api" : "run";
 }
 
-/** R113k: run / Learn rows that ran out of time or were closed by Stop (the row itself says only "cancelled"; keyed by the row, so ids that restart never mix). */
+/** Run / Learn rows that ran out of time or were closed by Stop (the row itself says only "cancelled"; keyed by the row, so ids that restart never mix). */
 const ranOutRows = new WeakSet<RunApproval>();
 const stoppedRows = new WeakSet<RunApproval>();
 
-/** R113k: true when this run / Learn approval ended because nobody answered in 15 minutes. The waiting task got "deny"; say "ran out of time" to the agent. */
+/** true when this run / Learn approval ended because nobody answered in 15 minutes. The waiting task got "deny"; say "ran out of time" to the agent. */
 export function runApprovalRanOut(r: RunApproval | undefined): boolean {
   return !!r && ranOutRows.has(r);
 }
@@ -291,7 +291,7 @@ const realTimer = (fn: () => void, ms: number): (() => void) => {
 const limitedRuns = new WeakMap<RunApprovals, () => void>();
 
 /**
- * R113k: gives every run / explore / Watch / Learn approval of `runs` the one limit. When it is reached the row is closed (its waiting
+ * Gives every run / explore / Watch / Learn approval of `runs` the one limit. When it is reached the row is closed (its waiting
  * task hears "deny" at once) and runApprovalRanOut(row) is true, so the card says "ran out of time". Armed once per RunApprovals.
  * Answers a sweep that closes the rows already past the limit (the chat calls it on every read, so a stopped timer never leaves one open).
  */
@@ -338,9 +338,9 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
   const max = deps.max ?? 50;
   const limit = deps.limitMs ?? APPROVAL_LIMIT_MS;
   const items = new Map<string, { at: string; a: ChatApproval; pane_id?: string }>();
-  // R113k: the run / Learn rows get the one limit too (closed by a timer, and again by every read below)
+  // The run / Learn rows get the one limit too (closed by a timer, and again by every read below)
   const sweepRuns = runs ? limitRunApprovals(runs, { now, limitMs: limit, ...(deps.timer ? { timer: deps.timer } : {}) }) : () => {};
-  // R113k: a pane / terminal / plan request still pending after the limit is closed here, so a lost controller never leaves it open
+  // A pane / terminal / plan request still pending after the limit is closed here, so a lost controller never leaves it open
   const sweep = (): void => {
     sweepRuns();
     const t = now().getTime();
@@ -350,8 +350,8 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       if (Number.isFinite(at) && t - at >= limit) e.a = { ...e.a, state: "expired" };
     }
   };
-  // R148(b): past the limit the oldest message goes, but a plan (the owner's record of what was approved) only when nothing else is left.
-  // v1.0.12 review F2: a PENDING approval never goes (the owner must still see its Approve / Deny card; it closes by itself at the time
+  // Past the limit the oldest message goes, but a plan (the owner's record of what was approved) only when nothing else is left.
+  // a PENDING approval never goes (the owner must still see its Approve / Deny card; it closes by itself at the time
   // limit and can go then): the oldest closed run / learn / pane card first, then the oldest closed plan. When every card is still
   // pending the list may stay over the limit until they close. (Same idea as Hermes tools/approval.py _denial_tally: idle entries go
   // first, the live ones stay.)
@@ -377,7 +377,7 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       // The agent gave up waiting (timeout, expired): the request stays open for the owner. A decision already given stays.
       const gaveUp = n.state === "timeout" || n.state === "expired";
       const closed = cur && cur.a.state !== "pending";
-      // R113k: the wait ran out: the card ends as "expired" (ran out of time) and stays ended; nothing reopens it
+      // The wait ran out: the card ends as "expired" (ran out of time) and stays ended; nothing reopens it
       if (cur && cur.a.state === "expired") return;
       const a: ChatApproval = {
         request_id: n.request_id,
@@ -443,7 +443,7 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
         e.a = { ...e.a, state: "cancelled", stopped: true };
         n++;
       }
-      // R113k: Stop closes the run, explore and Watch / Learn approvals of the chat too (their tasks hear "no")
+      // Stop closes the run, explore and Watch / Learn approvals of the chat too (their tasks hear "no")
       for (const r of runs?.pending() ?? []) {
         if (items.has(r.id)) continue;
         stoppedRows.add(r);
@@ -487,7 +487,7 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       const e = items.get(requestId);
       const run = !e && runs ? runs.get(requestId) : undefined;
       if (run && runs) {
-        // R197: an Apprentice step ask also takes Change (the note is the new step text) and Skip; any other ask Approve / Deny
+        // An Apprentice step ask also takes Change (the note is the new step text) and Skip; any other ask Approve / Deny
         const stepAsk = run.kind === "step";
         if (!stepAsk && decision !== "approve" && decision !== "deny") throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve or deny");
         if (stepAsk && decision === "cancel") throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve, change, skip or deny");

@@ -1,4 +1,4 @@
-// Update rollout, node by node (spec 013 design decision 6, scenario 5; PRD E25-S01 and E25-S03; tasks.md Contracts
+// Update rollout, node by node (spec 013 design decision 6, scenario 5; tasks.md Contracts
 // update.offer / update_offered / update_result). Release dirs are scripts/release.sh output: VERSION, <os>-<arch>/
 // trellisd[.exe] (+ .sig.json) and aux-<os>-<arch>.tar (+ .sig.json). The overlord aux offers a signed release to one
 // node at a time (the overlord itself last), then waits for that node's replicated update_result.

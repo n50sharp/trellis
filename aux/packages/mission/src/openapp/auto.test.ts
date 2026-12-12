@@ -1,4 +1,4 @@
-// R101a: the shared auto-choice helpers (three-way real_browser, plain notes, browser command lines).
+// The shared auto-choice helpers (three-way real_browser, plain notes, browser command lines).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { browserLineUrl, browserMode, noAnswerNote, notSetUpNote } from "./auto.ts";
@@ -39,7 +39,7 @@ test("other programs, lines with no address, several addresses and local files s
   assert.equal(browserLineUrl(42), null);
 });
 
-// ---- R107 (Kheira v1.0.1): a browser line with --app-id, --app=URL or an address is a browser app ----
+// ---- a browser line with --app-id, --app=URL or an address is a browser app ----
 import { appWindowMarker, browserAppLine } from "./auto.ts";
 
 test("R107: msedge --profile-directory=Default --app-id=abc is a browser app with that id and no address", () => {

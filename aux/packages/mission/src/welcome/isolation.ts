@@ -1,4 +1,4 @@
-// R33 card 5 (docs/spec/notes/r33-user-level-services.md): node isolation state & config persistence.
+// node isolation state & config persistence.
 // Reads the resolved state from core.hello, writes the owner's choice to the user Trellis config file
 // (<UserConfigDir>/trellis/isolation, read by trellisd serve --isolation default), and records it in the ledger.
 import fs from "node:fs";

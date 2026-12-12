@@ -1,13 +1,12 @@
-// R147 (Cheng 7 Dec: "i want to know the steps from the planning in details and the skills to use to execute the plan."): a mission's plan
+// A mission's plan
 // in the owner's words, every step in full: its number and words, the machine (by name) and app, the skill or app command it uses with
 // every input (or plainly that no skill is used, and why), what "done" means, and for a watch how often and how long. No JSON, no ids.
 // Used by the plan approval card in Agent Chat (assist/approvals.ts) and the mission chat line once the plan starts (plan/fanout.ts).
 // Nothing here names an app.
 //
-// R161 (Cheng 7 Dec: "The planner output should be straight forward and let the agents work on it ... Step 1: Open ... Wait for the
-// loading to complete. Step 2: Zoom to ... Step 3: Type ... Step 4: select any of the aircraft ... and track it."): what the owner reads
+// What the owner reads
 // by default is SHORT: one plain line per step ("Step 2: Zoom to Singapore Changi Airport (skill: Show in gods eye view)"), the skill
-// named in brackets only when a learned skill will be used. The R147 blocks (machine, skill/command inputs, goal, done when, timing) are
+// named in brackets only when a learned skill will be used. The blocks (machine, skill/command inputs, goal, done when, timing) are
 // still built here (planStepLines / formatPlanDetail({ full: true }) / planStepDetail), but nothing owner-facing asks for them by default.
 
 import { isCleanupStep } from "./cleanup.ts";
@@ -52,7 +51,7 @@ export function appWords(s: PlanWordsStep): string {
   return s.app_origin || s.app_id || "";
 }
 
-/** The step's way as an object, a skill written as a JSON string read too (R143). */
+/** The step's way as an object, a skill written as a JSON string read too. */
 function hintOf(s: PlanWordsStep): { skill: string; inputs: Record<string, string> } | "direct" | "agent" | undefined {
   let h: unknown = s.way_hint;
   if (typeof h === "string" && h.trim().startsWith("{")) {
@@ -84,7 +83,7 @@ function inputWords(key: string, value: string): string {
   return `${name}: ${v}`;
 }
 
-/** R147: the line that says how the step is done: the skill or app command with every input, or that no skill is used and why. */
+/** The line that says how the step is done: the skill or app command with every input, or that no skill is used and why. */
 export function wayLine(s: PlanWordsStep): string {
   if (isCleanupStep(s.instruction)) return "No skill: the clean-up closes the apps this mission opened by itself.";
   const h = hintOf(s);
@@ -105,11 +104,11 @@ export function wayLine(s: PlanWordsStep): string {
   return `No skill: the agent works the page itself, because no tested skill of this app does this step yet${may ? ` (it may use ${may})` : ""}.`;
 }
 
-/** R147: one step's detail in plain words (the parts the chat card and the mission page's plan both show). */
+/** One step's detail in plain words (the parts the chat card and the mission page's plan both show). */
 export interface PlanStepDetail {
   step_no: number;
   instruction: string;
-  /** R161: the short line the owner reads by default ("Step 2: Zoom to ... (skill: ...)"); the fields below are for an explicit expand. */
+  /** The short line the owner reads by default ("Step 2: Zoom to ... (skill: ...)"); the fields below are for an explicit expand. */
   line: string;
   /** The skill or app command with every input, or "No skill: ..." and why (wayLine). */
   way: string;
@@ -120,7 +119,7 @@ export interface PlanStepDetail {
   repeats?: string;
 }
 
-/** R147: a step's detail, the same words planStepLines writes (also on the mission page's plan, kanban/project.ts). */
+/** A step's detail, the same words planStepLines writes (also on the mission page's plan, kanban/project.ts). */
 export function planStepDetail(s: PlanWordsStep, n: number): PlanStepDetail {
   const instruction = s.instruction.trim();
   const goal = s.goal?.trim();
@@ -135,7 +134,7 @@ export function planStepDetail(s: PlanWordsStep, n: number): PlanStepDetail {
   };
 }
 
-/** R147: one step in full, as lines: "1. <words>", then the machine and app, the skill or app command, done when, and a watch's timing. */
+/** One step in full, as lines: "1. <words>", then the machine and app, the skill or app command, done when, and a watch's timing. */
 export function planStepLines(s: PlanWordsStep, n: number, names?: Record<string, string>): string[] {
   const app = appWords(s);
   const d = planStepDetail(s, n);
@@ -146,7 +145,7 @@ export function planStepLines(s: PlanWordsStep, n: number, names?: Record<string
   return lines;
 }
 
-/** R161: the name of the learned skill or app command a step will use, "" when it uses none (the agent works the page itself). */
+/** The name of the learned skill or app command a step will use, "" when it uses none (the agent works the page itself). */
 export function stepSkillName(s: PlanWordsStep): string {
   if (isCleanupStep(s.instruction)) return "";
   const h = hintOf(s);
@@ -161,7 +160,7 @@ const OLD_MARKS = /\s*\bno tested skill yet\b\.?|\s*\bmay use\s*:[^.]*\.?/gi;
 const HAS_TIME = /\b(?:min(?:ute)?s?|hours?|hrs?|seconds?|secs?)\b/i;
 
 /**
- * R161: one step as the owner says it: "Step 2: Zoom to Singapore Changi Airport (skill: Show in gods eye view)". The skill (or app
+ * One step as the owner says it: "Step 2: Zoom to Singapore Changi Airport (skill: Show in gods eye view)". The skill (or app
  * command) is named only when one will be used; a watch says how long when its words do not.
  */
 export function planStepLine(s: PlanWordsStep, n: number): string {
@@ -173,8 +172,8 @@ export function planStepLine(s: PlanWordsStep, n: number): string {
 }
 
 /**
- * R161: the whole plan as the owner reads it: a head line (with the "use a skill if available" policy), then one short line per step.
- * `full: true` is the R147 form (every step in full, a blank line between steps); nothing asks for it by default.
+ * The whole plan as the owner reads it: a head line (with the "use a skill if available" policy), then one short line per step.
+ * `full: true` is the form (every step in full, a blank line between steps); nothing asks for it by default.
  */
 export function formatPlanDetail(
   p: { title?: string; mission_id: string; steps: PlanWordsStep[]; machines?: Record<string, string> },

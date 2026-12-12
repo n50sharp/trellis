@@ -1,5 +1,5 @@
 // Spans projection from the replicated ledger (specs/013-fleet-safety-tail/spec.md design decision 4,
-// scenario 3; docs/spec/01-prd.md E18-S01, E18-S07; schema/v1/events.json).
+// scenario 3; docs/spec/01-prd.md; schema/v1/events.json).
 import crypto from "node:crypto";
 
 /** Pinned OpenTelemetry GenAI semantic convention version implemented by this module. */

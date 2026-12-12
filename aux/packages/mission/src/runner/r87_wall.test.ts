@@ -1,4 +1,4 @@
-// R87 (v0.11.2): a mission task's turn time limit grows with its step count: about 10 minutes per step, never less than
+// A mission task's turn time limit grows with its step count: about 10 minutes per step, never less than
 // the agent's own limit, at most 60 minutes. A task with no steps list sends none (the agent keeps its default).
 // Real mission runner on the real TaskRunner; a fake host, sender and agent at the edge.
 import { test } from "node:test";

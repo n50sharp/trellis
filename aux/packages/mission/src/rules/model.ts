@@ -47,7 +47,7 @@ function describePathAction(action: "fs.read" | "fs.write" | "fs.delete"): strin
   return "delete";
 }
 
-/** One plain sentence for a rule row (spec 013 E10-S02). */
+/** One plain sentence for a rule row. */
 export function describe(row: RuleRow): string {
   const subj = describeSubject(row.who, row.effect);
   const risk = row.risk_max !== undefined ? ` at risk <= ${row.risk_max}` : "";

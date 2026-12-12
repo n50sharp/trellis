@@ -1,4 +1,4 @@
-// T125: GET /mission/api/machines tests (online, offline, quarantined, with and without a task, overlord first then host).
+// GET /mission/api/machines tests (online, offline, quarantined, with and without a task, overlord first then host).
 
 import assert from "node:assert/strict";
 import http from "node:http";

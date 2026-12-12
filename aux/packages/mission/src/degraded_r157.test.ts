@@ -1,4 +1,4 @@
-// R157 (Changi run on Ryzen, 7 Dec 2026): a mission pinned to Ryzen only was shown "blocked: A machine is offline" every few seconds because a machine
+// A mission pinned to Ryzen only was shown "blocked: A machine is offline" every few seconds because a machine
 // the mission does not use (the Linux test minion) was offline. Only the machines a mission's steps use may block it.
 import { test } from "node:test";
 import assert from "node:assert/strict";

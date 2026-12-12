@@ -1,4 +1,4 @@
-// R158 (4): "delete all learned skills" (R141 learn/delete_all.ts) does not delete the planner's lessons: they live in
+// "delete all learned skills" (learn/delete_all.ts) does not delete the planner's lessons: they live in
 // <stateDir>/planner, outside the skills folder. Only the owner's exact words ("delete all planner lessons") clear them. The real
 // delete-all path: a real LearnService on the node's real skills store (aux-node wire_learn.ts learnStorePort, SkillStore in a temp
 // state dir) with the node's real backup; a real PlanJournalStore in the same state dir.

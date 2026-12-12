@@ -1,5 +1,5 @@
-// R202 (Cheng 11 Dec): "approve" / "approved" / "yes" typed or said in a mission's chat while that mission's approval card waits answers
-// that card, like the Approve button (R193 / R194); it never starts a new agent turn. Fails on main today (proof for the bug).
+// "approve" / "approved" / "yes" typed or said in a mission's chat while that mission's approval card waits answers
+// that card, like the Approve button; it never starts a new agent turn. Fails on main today (proof for the bug).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -44,7 +44,7 @@ for (const words of ["approved", "Approve", "yes", "Approve the mission."]) {
   });
 }
 
-// ---- R202 beyond the doc's proof: the word list, the reply, and which card (R194: this chat's only) ----
+// ---- beyond the doc's proof: the word list, the reply, and which card (this chat's only) ----
 import type { TestContext } from "node:test";
 import * as missionWords from "./mission_words.ts";
 import { createRunApprovals, type RunApprovals } from "../trust/run_approvals.ts";

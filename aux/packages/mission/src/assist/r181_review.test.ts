@@ -1,4 +1,4 @@
-// R181 (Kheira v1.0.20) review fixes (t_92c8d907 #2, #4) on the overlord's Agent Chat:
+// Overlord Agent Chat review fixes:
 // - /stop drops the messages waiting for a machine's agent or the Mission agent too, not only the helper's (same as a typed stop);
 // - a message that waits for a machine's long run (an exploring takes 15-30 min) says so in the chat at once, never only "Thinking...".
 import assert from "node:assert/strict";

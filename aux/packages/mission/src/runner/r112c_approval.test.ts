@@ -1,5 +1,5 @@
-// R112c: Approve starts the mission; a saving/sending/deleting/buying/uploading step still asks.
-// R197 (Cheng 10 Dec): in Apprentice the plan card no longer skips the working machine's approval: look-and-click steps ask too.
+// Approve starts the mission; a saving/sending/deleting/buying/uploading step still asks.
+// in Apprentice the plan card no longer skips the working machine's approval: look-and-click steps ask too.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMissionRunner } from "./run.ts";

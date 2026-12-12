@@ -1,4 +1,4 @@
-// GET /mission/api/<id>/audit (spec 012 HTTP shapes, Audit categories; E37-S05, E22-S01, E22-S02).
+// GET /mission/api/<id>/audit (spec 012 HTTP shapes, Audit categories).
 // Read side over the overlord ledger (minion events arrive there as imported events with their own node_id and hash).
 import type http from "node:http";
 
@@ -90,7 +90,7 @@ function classify(e: Ev, wanted: AuditCategory | undefined): AuditCategory | und
   return cat && fits(cat) ? cat : undefined;
 }
 
-/** D45/D48: plain words for the goal check rows (who and when are the actor and time columns). */
+/** Plain words for the goal check rows (who and when are the actor and time columns). */
 function goalSummary(e: Ev): string | undefined {
   const p = e.payload ?? {};
   if (e.kind === "mission_goal_confirmed") {

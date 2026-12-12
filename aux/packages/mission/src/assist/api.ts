@@ -1,12 +1,12 @@
-// Routes POST and GET /mission/api/assist (spec 015, tasks.md 'HTTP shapes'; T197).
+// Routes POST and GET /mission/api/assist (spec 015, tasks.md 'HTTP shapes').
 // Accepts (req, res, deps) and the card's (deps, req, res) order.
-// R198-A1 (card t_0111f6f1, r198-spec.md section 3 card A): destructive chat words (chat_actions.ts) are matched in POST /assist BEFORE
+// destructive chat words (chat_actions.ts) are matched in POST /assist BEFORE
 // the model and answered with a confirm card; only POST /mission/api/assist/action (the card's red button) acts.
-// R202 (docs/e2e-effibit01/2026-12-11/r202-approve-by-words.md section 5): "approve" / "yes" / "deny" typed or said while one approval
+// "approve" / "yes" / "deny" typed or said while one approval
 // waits in that chat presses its button, before the model; no agent turn. A destructive-words card above stays click-only.
-// R203-C (CHANGELOG.md R203, card t_58243b48): a mission has one chat history on the Mission page, the Operate page and the side panel.
+// a mission has one chat history on the Mission page, the Operate page and the side panel.
 // GET merges the three pages' stored chats (each page still writes to its own) unless it names a session of its own; only the asked
-// page's agent session is warmed (R200). New chat on any of the three resets all of them. A GET must name its screen.
+// page's agent session is warmed. New chat on any of the three resets all of them. A GET must name its screen.
 import { randomUUID } from "node:crypto";
 import type http from "node:http";
 import { AssistError, MISSION_PAGES, type Assist, type AssistScreen, type CanvasPane } from "./assist.ts";
@@ -21,26 +21,26 @@ export interface AssistApiDeps {
   owner: (req: http.IncomingMessage) => string | null;
   /** Approve / Deny buttons of Agent Chat (POST /mission/api/assist/approval). */
   approvals?: ChatApprovals;
-  /** The mission selected on the Operation page (card t_88ec307b): the browser side panel chats in its context. */
+  /** The mission selected on the Operation page: the browser side panel chats in its context. */
   selectedMission?: () => { id: string; name: string } | null | undefined;
   /**
-   * R165: the mission's own chat lines (GET /mission/api/<id>/chat). Agent Chat of the Operate page with that mission, and the add-on's
+   * The mission's own chat lines (GET /mission/api/<id>/chat). Agent Chat of the Operate page with that mission, and the add-on's
    * side panel on the selected mission, list them with the history, so the owner sees each step, action and result there.
    */
   missionFeed?: (mission_id: string) => readonly MissionFeedLine[] | Promise<readonly MissionFeedLine[]>;
   /**
-   * v1.1.1 D14 (R194): the chat an approval belongs to when the approval itself does not say: a pane approval on the machine a mission's
+   * The chat an approval belongs to when the approval itself does not say: a pane approval on the machine a mission's
    * current run works on (missions.ts missionOnNode) is that mission's, unless the helper asked for it: then the chat that asked
    * (createHelperAsks; OVERLORD_CHAT for the Overlord chat). Plan approvals carry their mission; run approvals are looked up by their request.
    */
   missionOfApproval?: (a: ChatApproval) => string | undefined;
   /**
-   * v1.1.1 D18 (R193): how the node names a mission's lines: '<machine> · run <n>' from the line's sender and its task's run
+   * How the node names a mission's lines: '<machine> · run <n>' from the line's sender and its task's run
    * (missions.ts missionLineNames). Missing: the lines carry no name (the panel then names them by the mission).
    */
   missionLineNames?: (mission_id: string) => MissionLineNames | undefined;
   /**
-   * R198-A1: the destructive words' confirm cards (chat_actions.ts). Missing: one store per chat engine (deps.assist), acting through the
+   * The destructive words' confirm cards (chat_actions.ts). Missing: one store per chat engine (deps.assist), acting through the
    * host the node set with setChatActionHost; with none, the words get a plain line and still never reach the model.
    */
   chatActions?: ChatActions;
@@ -59,7 +59,7 @@ function actionsOf(deps: AssistApiDeps): ChatActions {
   return a;
 }
 
-/** R202: the owner's words and the answer to them, kept per chat and listed with its history (like chat_actions.ts's own lines). */
+/** The owner's words and the answer to them, kept per chat and listed with its history (like chat_actions.ts's own lines). */
 type WordLine = { msg_id: string; role: "owner" | "agent"; text: string; at: string; patch?: null };
 const WORD_LINES_KEPT = 100;
 const wordChats = new WeakMap<object, Map<string, WordLine[]>>(); // per chat engine, as defaultActions
@@ -79,7 +79,7 @@ function keepWordLines(deps: AssistApiDeps, chat: string, text: string, say: str
   return msg_id;
 }
 
-/** R202: the short name of a card: a plan's own "Plan for ..." line (as approvals.ts approvalText), else the first line of what it asks. */
+/** The short name of a card: a plan's own "Plan for ..." line (as approvals.ts approvalText), else the first line of what it asks. */
 function cardLine(a: ChatApproval): string {
   const lines = (a.summary || a.label || a.kind || "an action").split("\n").map((l) => l.trim()).filter(Boolean);
   const line = (a.kind === "plan" ? lines.find((l) => l.startsWith("Plan for ")) : undefined) ?? lines[0] ?? "an action";
@@ -87,7 +87,7 @@ function cardLine(a: ChatApproval): string {
 }
 
 /**
- * R202: answers the owner's words with the one approval that waits among `shown` (the cards of the chat they were typed in, R194).
+ * Answers the owner's words with the one approval that waits among `shown` (the cards of the chat they were typed).
  * Returns the line to say back, or undefined when the words are no approval word or nothing waits (they then go on as any message).
  * With two or more waiting, or a step number that is not the waiting one's, nothing is decided.
  */
@@ -110,11 +110,11 @@ export async function answerByWords(approvals: Pick<ChatApprovals, "decide">, sh
   return `${word === "approve" ? "Approved" : "Denied"}: ${cardLine(a)}.`;
 }
 
-/** R194: the "chat" of an approval asked for in the Overlord chat, which has no mission id. */
+/** The "chat" of an approval asked for in the Overlord chat, which has no mission id. */
 export const OVERLORD_CHAT = "";
 
 /**
- * v1.1.1 D14b (R194): remembers which chat asked for each of the chat helper's own pane approvals. A pane notice names only its pane and
+ * Remembers which chat asked for each of the chat helper's own pane approvals. A pane notice names only its pane and
  * machine, so an approval first announced while the helper's action runs on that pane is the helper's, not that of a mission whose run
  * works on the same machine. No node and "overlord" both mean this machine.
  */
@@ -153,7 +153,7 @@ export interface ApprovalScope {
 }
 
 /**
- * v1.1.1 D14 (R194, Cheng 10 Dec: "Approval will go to the mission chat only and not appearing current overlord and mission chat"): the mission
+ * The mission
  * each approval message belongs to (undefined: no mission's, e.g. the helper's own pane action). Plan approvals say it; a run approval
  * (Apprentice, Retry/Skip/Stop) is found by its request id; any other by missionOfApproval.
  */
@@ -169,7 +169,7 @@ function approvalMissions(deps: ApprovalScope, list: readonly ChatApprovalMessag
 }
 
 /**
- * R194: the approvals one chat shows: a mission's chat only its own mission's, the Overlord chat none of any mission's. One of OVERLORD_CHAT
+ * The approvals one chat shows: a mission's chat only its own mission's, the Overlord chat none of any mission's. One of OVERLORD_CHAT
  * shows only there. Ones nobody is known to own show everywhere, so none is ever hidden.
  */
 export function approvalsForChat(deps: ApprovalScope, mission_id: string | undefined): ChatApprovalMessage[] {
@@ -182,7 +182,7 @@ export function approvalsForChat(deps: ApprovalScope, mission_id: string | undef
   });
 }
 
-/** R202: only the approvals known to be this mission's (the minion page's mission chat lists no others). */
+/** Only the approvals known to be this mission's (the minion page's mission chat lists no others). */
 export function approvalsOfMission(deps: ApprovalScope, mission_id: string): ChatApprovalMessage[] {
   if (!deps.approvals) return [];
   const list = deps.approvals.messages();
@@ -191,7 +191,7 @@ export function approvalsOfMission(deps: ApprovalScope, mission_id: string): Cha
 }
 
 /**
- * R194: "stop" typed in a chat closes the open approvals that chat shows (R113k): never another mission's, and from the Overlord chat none
+ * "stop" typed in a chat closes the open approvals that chat shows: never another mission's, and from the Overlord chat none
  * of any mission's. With no mission's approval waiting, the Overlord chat's stop closes everything (cancelAll also ends waits no chat lists).
  */
 function cancelForChat(deps: AssistApiDeps, mission_id: string | undefined): void {
@@ -225,7 +225,7 @@ function canvasOf(raw: unknown[]): CanvasPane[] {
 
 const SCREENS: readonly string[] = [...MISSION_PAGES, "team"];
 
-// R203-C: confirm-card lines from before a mission's New chat. chat_actions.ts has no clear, so GET leaves them out.
+// confirm-card lines from before a mission's New chat. chat_actions.ts has no clear, so GET leaves them out.
 const closedLines = new WeakMap<object, Set<string>>(); // per chat engine, as defaultActions
 function closedLinesOf(deps: AssistApiDeps): Set<string> {
   let s = closedLines.get(deps.assist);
@@ -233,7 +233,7 @@ function closedLinesOf(deps: AssistApiDeps): Set<string> {
   return s;
 }
 
-/** R203-C: the lines of several chats as one: each msg_id once, oldest first. */
+/** The lines of several chats as one: each msg_id once, oldest first. */
 function oneHistory<T extends { msg_id: string; at: string }>(lists: readonly T[][]): T[] {
   const byId = new Map(lists.flat().map((m) => [m.msg_id, m]));
   return [...byId.values()].sort((x, y) => String(x.at).localeCompare(String(y.at)));
@@ -242,7 +242,7 @@ function oneHistory<T extends { msg_id: string; at: string }>(lists: readonly T[
 /** "stop", "please stop it", "cancel everything": the chat words that stop the work (assist.ts STOP_RE decides what else they mean). */
 const STOP_WORD = /^\s*(please\s+)?(stop|cancel|end|quit|abort)(\s+(the\s+)?(watch|watching|monitoring|checking|job|work|mission|it|this|that|everything|all|now))?[\s.!]*$/i;
 
-// R181: E_CONFLICT (the chat's waiting list is full, or the agent was still answering) is a 409 with plain words, never a 500
+// E_CONFLICT (the chat's waiting list is full, or the agent was still answering) is a 409 with plain words, never a 500
 const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_CONFLICT: 409, E_UNAVAILABLE: 503 };
 
 function send(res: http.ServerResponse, status: number, body: unknown): void {
@@ -278,7 +278,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       send(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "login required" } });
       return true;
     }
-    // D52a: record the signed-in login (without the "human:" actor prefix) so the message reads "Approved by <login> at HH:MM".
+    // Record the signed-in login (without the "human:" actor prefix) so the message reads "Approved by <login> at HH:MM".
     const login = who.replace(/^human:/, "");
     return handleChatApprovalHttp(deps.approvals, req, res, () => login);
   }
@@ -290,7 +290,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const screen = b.screen as AssistScreen;
       const mission = screen === "browser" && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       const missionId = typeof b.mission_id === "string" ? b.mission_id : mission?.id;
-      // R202: New chat starts without the old approve / deny lines; R203-C: of all three pages when it is a mission's chat
+      // New chat starts without the old approve / deny lines; of all three pages when it is a mission's chat
       const shared = !!missionId && MISSION_PAGES.includes(screen);
       for (const page of shared ? MISSION_PAGES : [screen]) {
         const key = chatKey(page, missionId);
@@ -312,7 +312,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     }
     return true;
   }
-  // R198-A1: the red button (or Keep) of a destructive-words card. Never the model; a typed "yes" never comes here.
+  // The red button (or Keep) of a destructive-words card. Never the model; a typed "yes" never comes here.
   if (url.pathname === "/mission/api/assist/action" && req.method === "POST") {
     try {
       const by = deps.owner(req);
@@ -331,7 +331,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     }
     return true;
   }
-  // R123: /stop, /steer and /btw typed in Agent Chat. Their own request: never queued behind the running turn.
+  // /stop, /steer and /btw typed in Agent Chat. Their own request: never queued behind the running turn.
   if (url.pathname === "/mission/api/assist/command" && req.method === "POST") {
     try {
       const by = deps.owner(req);
@@ -363,8 +363,8 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     try {
       if (!deps.owner(req)) throw new AssistError("E_UNAUTHENTICATED", "login required");
       const mission = url.searchParams.get("mission_id") || undefined;
-      // v1.1.1 D18 (R193): `talk` is the Talk to list (Overlord, open missions, other machines: TalkEntry, one shape for the overlord and,
-      // with D20, the minion page). targets / offline / overlord stay for a page that has not moved to `talk` yet.
+      // `talk` is the Talk to list (Overlord, open missions, other machines: TalkEntry, one shape for the overlord and
+      // the minion page). targets / offline / overlord stay for a page that has not moved to `talk` yet.
       const talk = deps.assist.talkList ? await deps.assist.talkList() : undefined;
       send(res, 200, {
         ...(talk ? { talk } : {}),
@@ -378,7 +378,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     }
     return true;
   }
-  // R200 F5 (docs/ux/v112/r200-chat-speed.md section 3, F5): the reply as it is written; the page asks every 250 ms while it waits.
+  // The reply as it is written; the page asks every 250 ms while it waits.
   // `since` is the last `seq` it got: `say` (the whole text so far) comes only when there is something newer.
   if (url.pathname === "/mission/api/assist/partial" && req.method === "GET") {
     try {
@@ -404,13 +404,13 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     if (!by) throw new AssistError("E_UNAUTHENTICATED", "login required");
     if (req.method === "GET") {
       const screen = url.searchParams.get("screen") as AssistScreen;
-      // R203-C: without a screen the history key would be "assist-null-<mission>", a chat nobody writes to
+      // Without a screen the history key would be "assist-null-<mission>", a chat nobody writes to
       if (!SCREENS.includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen is required");
       const asked = url.searchParams.get("mission_id") || undefined;
       const sid = url.searchParams.get("session_id")?.trim() || undefined;
       // The side panel (screen browser) works in the selected mission's context and history.
       const mission = screen === "browser" && !asked ? deps.selectedMission?.() ?? null : null;
-      // R203-C: one mission, one history on every page. After New chat a page names its session: still the shared chat. Any other
+      // One mission, one history on every page. After New chat a page names its session: still the shared chat. Any other
       // named session is shown alone.
       const chatMission = asked ?? mission?.id;
       const merged = !!chatMission && MISSION_PAGES.includes(screen) && (!sid || (await deps.assist.sharedSession?.(chatMission, sid)) === true);
@@ -418,16 +418,16 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const histories = await Promise.all(
         pages.map((page) => {
           const read = () => deps.assist.history(page, chatMission, merged ? undefined : sid);
-          // R200: a chat GET warms one agent session, the asked page's
+          // A chat GET warms one agent session, the asked page's
           return page !== screen && deps.assist.readOnly ? deps.assist.readOnly(read) : read();
         }),
       );
       const messages = merged ? oneHistory(histories) : histories[0]!;
       void Promise.resolve(deps.assist.warm?.(screen, asked ?? mission?.id, sid)).catch(() => undefined);
       // Approvals the agent waits on are chat messages too (Approve / Deny); oldest first among the history.
-      // R194 (v1.1.1 D14): a mission's approvals only in that mission's chat; the Overlord chat shows none of any mission's
-      // R198-A1: the destructive-words lines of this chat (its own only, R194) sit among the history by time
-      // R202: so do the owner's approve / deny words and what was said back
+      // a mission's approvals only in that mission's chat; the Overlord chat shows none of any mission's
+      // the destructive-words lines of this chat (its own only) sit among the history by time
+      // so do the owner's approve / deny words and what was said back
       const actionLines = pages.flatMap((page) => {
         const key = chatKey(page, chatMission);
         return [...actionsOf(deps).messages(key).filter((line) => !closedLinesOf(deps).has(line.msg_id)), ...(wordChatsOf(deps).get(key) ?? [])];
@@ -435,7 +435,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const withApprovals0 = deps.approvals || actionLines.length
         ? [...messages, ...(deps.approvals ? approvalsForChat(deps, asked ?? mission?.id) : []), ...(actionLines as typeof messages)].sort((x, y) => String(x.at).localeCompare(String(y.at)))
         : messages;
-      // R165: the mission's step lines (what it clicked, typed, ran, and what came of it) are part of this chat while the mission is shown
+      // The mission's step lines (what it clicked, typed, ran, and what came of it) are part of this chat while the mission is shown
       const shownMission = screen === "operate" || screen === "browser" ? asked ?? mission?.id : undefined;
       let live = false;
       let withApprovals = withApprovals0;
@@ -453,16 +453,16 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
         }
       }
       const working = deps.assist.working ? await deps.assist.working(screen, asked ?? mission?.id, sid) : false;
-      // R124: the live step lines of the turn that runs now ride on this poll (no route of their own)
+      // The live step lines of the turn that runs now ride on this poll (no route of their own)
       const steps = working && deps.assist.steps ? await deps.assist.steps(screen, asked ?? mission?.id, sid) : [];
       send(res, 200, { messages: withApprovals, ...(working ? { working: true } : {}), ...(live ? { live: true } : {}), ...(steps.length ? { steps } : {}), ...(screen === "browser" ? { mission: mission ?? null } : {}) });
     } else {
       const b = await readBody(req);
-      // R50: a message to a machine's agent works in the selected mission too (a job given there is that mission's work)
+      // A message to a machine's agent works in the selected mission too (a job given there is that mission's work)
       const mission = (b.screen === "browser" || (typeof b.to === "string" && b.to)) && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
-      // R113k: the owner says "stop" in the chat: every open approval of this chat closes as stopped, run and Learn ones too
+      // The owner says "stop" in the chat: every open approval of this chat closes as stopped, run and Learn ones too
       if (deps.approvals && typeof b.text === "string" && STOP_WORD.test(b.text)) cancelForChat(deps, typedIn(b, mission));
-      // R202: "approve" / "yes" / "deny", typed or said, answers the one card that waits in this chat; no agent turn
+      // "approve" / "yes" / "deny", typed or said, answers the one card that waits in this chat; no agent turn
       if (deps.approvals && typeof b.text === "string" && approvalWordOf(b.text)) {
         const chat = typedIn(b, mission);
         const say = await answerByWords(deps.approvals, approvalsForChat(deps, chat), b.text, by.replace(/^human:/, ""));
@@ -472,7 +472,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
           return true;
         }
       }
-      // R198-A1: destructive words are answered here, before the model (so they work while it is down): a confirm card or one plain line
+      // Destructive words are answered here, before the model (so they work while it is down): a confirm card or one plain line
       if (typeof b.text === "string") {
         const acted = await actionsOf(deps).handle({ text: b.text, chat: chatKey(b.screen, typedIn(b, mission)), by: by.replace(/^human:/, "") });
         if (acted) {
@@ -487,7 +487,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
         form: b.form,
         ...(b.context !== undefined ? { context: b.context } : {}),
         ...(typeof b.mission_id === "string" ? { mission_id: b.mission_id } : mission ? { mission_id: mission.id } : {}),
-        // R155 (review F6): the mission came from the node's Operate selection, not from this page (Team, mission setup): a Stop here is never about it
+        // The mission came from the node's Operate selection, not from this page (Team, mission setup): a Stop here is never about it
         ...(mission && typeof b.mission_id !== "string" && b.screen !== "browser" && b.screen !== "operate" ? { mission_implicit: true } : {}),
         ...(typeof b.session_id === "string" && b.session_id.trim() ? { session_id: b.session_id.trim() } : {}),
         ...(Array.isArray(b.canvas) ? { canvas: canvasOf(b.canvas) } : {}),

@@ -1,9 +1,9 @@
-// R176 (Kheira; CHANGELOG R176): Changi run on Ryzen v1.0.16 (docs/e2e-ryzen/2026-12-08/M1-chat-v116-run1.txt): the find/pick step went to the
+// Changi run on Ryzen (docs/e2e-ryzen/2026-12-08/M1-chat-v116-run1.txt): the find/pick step went to the
 // agent with "pick on screen", but God's Eye View draws its aircraft only on the map canvas (no page text) and the machine has no image model; the
 // agent could not call the app's commands either, and ended on web_fetch of OpenSky and a click on a screen point. Now:
 //   - a find/pick step with the app's read command whose answer is current is done by it: the pick is shown on screen with the app's own show
-//     command (R165, its lat/lon from the answer) and its callsign posted;
-//   - an answer still old after one more look (R166/R173) is never a silent pick: the agent is told the age, to look once more with the app's
+//     command (its lat/lon from the answer) and its callsign posted;
+//   - an answer still old after one more look is never a silent pick: the agent is told the age, to look once more with the app's
 //     commands (app_op) or use the freshest source, and to say plainly how old the data it uses is;
 //   - the step prompt tells the agent how to run the app's commands (app_op; reads without asking) and to show a pick with the show command.
 // Real mission runner, real command way; a fake app (its commands) and a fake agent at the edge.

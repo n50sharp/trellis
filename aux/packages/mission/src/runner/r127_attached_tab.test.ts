@@ -1,4 +1,4 @@
-// R127 (Kheira v1.0.9 effibit01 Changi run, 6 Dec 2026): a mission step on the machine where the owner attached the app's tab acts IN
+// A mission step on the machine where the owner attached the app's tab acts IN
 // that tab. (1) An older mission's run that never came back no longer scopes the agent to that mission (the attached tab of the new
 // mission was hidden from it, so it worked in its own hidden pane). (3) A step that opens the app is done when the pane shows the app.
 // Real mission runner on the real TaskRunner; host, agent, sender and step port are fakes at the edge.
@@ -99,7 +99,7 @@ test("a mission the overlord said ended no longer scopes the agent, even while i
   await r.idle();
 });
 
-// R180 (3) replaced this R127 rule: the pane is chosen once at the mission's start and kept (the canvas shows it, so it is not hidden);
+// Later rule: the pane is chosen once at the mission's start and kept (the canvas shows it, so it is not hidden);
 // a tab attached later is not switched to. A new mission that starts after the tab is attached uses the tab (r180_one_pane.test.ts).
 test("R180: a later step keeps the pane the mission chose at its start, even when the owner attached a tab meanwhile", async () => {
   let attached: string | undefined;

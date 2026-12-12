@@ -1,6 +1,6 @@
-// R44 item 4: the minion page has one canvas. Which pane it shows is kept here, on the machine, so every screen open on
+// The minion page has one canvas. Which pane it shows is kept here, on the machine, so every screen open on
 // the minion page follows it (the page polls GET /mission/api/minion/canvas). In memory: a restart of the node goes back to the newest pane.
-// R180 part A (Cheng 8 Dec, "Never; your pick stays until you change it"): with no owner pick the canvas follows the pane this
+// With no owner pick the canvas follows the pane this
 // machine's agent acts in (agentUses). The owner's pick (setMain, the page's POST) then stays until the owner changes it; picking
 // the agent's own pane (or "No pane") makes the canvas follow the agent again.
 export interface MinionCanvas {
@@ -8,9 +8,9 @@ export interface MinionCanvas {
   get(): { main?: string; owner_pick?: true };
   /** The owner's pick (the minion page's picker / Open app / close). */
   setMain(key: string): void;
-  /** R180: this machine's agent acted on pane `key` (`<node>\0<pane>` or `\0<pane>`): shown unless the owner's pick holds. */
+  /** This machine's agent acted on pane `key` (`<node>\0<pane>` or `\0<pane>`): shown unless the owner's pick holds. */
   agentUses(key: string): void;
-  /** R111b: forgets the chosen pane (the page goes back to the newest one) and the owner's pick. */
+  /** Forgets the chosen pane (the page goes back to the newest one) and the owner's pick. */
   clear(): void;
 }
 

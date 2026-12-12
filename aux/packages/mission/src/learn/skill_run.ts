@@ -1,15 +1,15 @@
-// C13 (Kheira v1.1.0 M13b): the one run record of a learned skill. docs/78-v110-design.md 5.1 (payload and 'Hooks'), 5.7 C13 and
-// 6.9 'C13': every place a learned skill runs (service.ts replay: owner, agent run_skill, fast path, mission; verify: test, check-up;
-// the R122 mission proof; the share arrival test in aux-node wire_learn.ts) writes exactly one `skill_run` through recordRun. The
+// The one run record of a learned skill. docs/78-v110-design.md 5.1 (payload and 'Hooks'), 5.7 and
+// 6.9: every place a learned skill runs (service.ts replay: owner, agent run_skill, fast path, mission; verify: test, check-up;
+// the mission proof; the share arrival test in aux-node wire_learn.ts) writes exactly one `skill_run` through recordRun. The
 // in-run cost is building one small object and one append that is never awaited by the run's result.
 //
 // Reused, not invented:
 // - Hermes Agent v1.0 (MIT License, Copyright (c) Nous Research) tools/skill_usage.py bump_use / _mutate_and_emit: one write per
 //   use, best effort; a failed write is dropped and never breaks the turn (here: never throws, never awaited, a rejected promise
 //   is caught).
-// - kheira aux-sdk/src/fingerprint.ts (C12): failureFingerprint, skillHash, pageSig, inputsHash. Never a second copy.
+// - kheira aux-sdk/src/fingerprint.ts: failureFingerprint, skillHash, pageSig, inputsHash. Never a second copy.
 // - kheira aux-sdk/src/redact.ts (K2): the one masking module for the error text (mission/src/learn/redact.ts re-exports it).
-// - kheira ReplayResult.page / failed_step (D94) and skilltest.ts's hand-over strip for the error text.
+// - kheira ReplayResult.page / failed_step and skilltest.ts's hand-over strip for the error text.
 
 import { randomUUID } from "node:crypto";
 import { failureFingerprint, inputsHash, pageSig, skillHash } from "../../../aux-sdk/src/fingerprint.ts";
@@ -88,7 +88,7 @@ function clean(text: string, inputs: Readonly<Record<string, string>> | undefine
   return redactSensitiveText(t.replace(/\s+/g, " ").trim()).slice(0, max);
 }
 
-/** D94 page list entries are `role "name"`: back to role and name for the page signature. */
+/** Page list entries are `role "name"`: back to role and name for the page signature. */
 function pageElements(page: readonly string[]): Array<{ role: string; name: string }> {
   return page.map((p) => {
     const m = /^(\S+) "([\s\S]*)"$/.exec(p);

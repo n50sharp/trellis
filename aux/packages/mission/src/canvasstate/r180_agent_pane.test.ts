@@ -1,4 +1,4 @@
-// R180 items 1, 2, 4 (Kheira v1.0.20; CHANGELOG R180): one canvas beside the chat shows the pane the agent acts in. The main machine
+// One canvas beside the chat shows the pane the agent acts in. The main machine
 // keeps, per mission, the pane its agent last acted on (agent_pane): a new one becomes the main slot; the owner's own pick then holds
 // until the agent acts on a different pane. The view names the agent's pane (picker label "agent is here") and Kheira's add-on version
 // (the canvas tells the owner when the tab's add-on is older).

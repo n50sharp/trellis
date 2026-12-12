@@ -1,4 +1,4 @@
-// Learn API, step 2 (R75-3, docs/research/api-anything-proposal.md section 3.3 steps 5 and 6): turn the calls a Learn API
+// Learn API, step 2 (docs/research/api-anything-proposal.md section 3.3 steps 5 and 6): turn the calls a Learn API
 // session captured into CANDIDATE OPS. Pure and offline: calls in, candidate op files out. It never touches the network
 // (the one check replay is ops_verify.ts) and never keeps a write.
 //
@@ -6,7 +6,7 @@
 //      only in id-like segments (/flights/UA123, /flights/DL88) are one endpoint with a path slot.
 //   2. Find the slots (the arguments): a request part (path segment, query parameter, JSON body field) is a slot when
 //      (a) its value differs between the repeated calls (repeat-diff), or
-//      (b) its value is something the owner typed during "Watch me" (R72 steps). Cache busters and timestamps are dropped.
+//      (b) its value is something the owner typed during "Watch me" (steps). Cache busters and timestamps are dropped.
 //   3. Name it in plain words: "Get flight status (flight number)", "Search flights (search text)".
 //   4. Write the op in the ops/<op>.json format (skills/src/ops.ts) and run it through validateAppOp, so a candidate that
 //      would be refused on save (foreign host, secret, injection text) is listed as refused here, not offered.
@@ -16,7 +16,7 @@
 // learnOperation (src/learn.ts, MIT, commit 5787947; see THIRD_PARTY_NOTICES.md). The code here is written for Trellis's
 // own capture shape; it runs on the pane's captured calls and has no browser, cookie import or registry of its own.
 //
-// Response path syntax used in `response.extract` and `checks` is R75-4's (pane/src/driver/op_call.ts extractPath): a small
+// Response path syntax used in `response.extract` and `checks` is the one in (pane/src/driver/op_call.ts extractPath): a small
 // JSONPath, `$.data.items[*].name`. Checks are {status: 200} and {path: "$.data.items", exists: true}.
 
 import { createHash } from "node:crypto";
@@ -56,7 +56,7 @@ export interface SynthInput {
   steps?: SynthStep[];
   /** Blob reference of the raw capture (provenance only). */
   capture_ref?: string;
-  /** R117: approved public outside feed origins (e.g. https://feed.example.test) permitted alongside the app's own origin. */
+  /** Approved public outside feed origins (e.g. https://feed.example.test) permitted alongside the app's own origin. */
   approvedOrigins?: string[];
 }
 
@@ -81,7 +81,7 @@ export interface OpCandidate {
   op: Record<string, unknown>;
   /** The Watch-me step the first call followed, when there was one. */
   step?: number;
-  /** R117: plain name of the control (e.g. layer switch) that turned this read on. */
+  /** Plain name of the control (e.g. layer switch) that turned this read on. */
   control?: string;
 }
 

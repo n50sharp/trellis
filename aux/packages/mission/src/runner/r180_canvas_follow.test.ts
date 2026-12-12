@@ -1,4 +1,4 @@
-// R180 item 1 (Kheira v1.0.20; CHANGELOG R180): the v1.0.19 Changi run on Ryzen acted 81 times in the owner's Ryzen Chrome tab while
+// The Changi run on Ryzen acted 81 times in the owner's Ryzen Chrome tab while
 // the canvas beside the chat showed an old saved choice. Now the runner says which pane a step works on: onPaneUse when the step
 // starts on its pane, and every chat line of the run carries acting_pane (the pane the step's agent last acted on), so the main
 // machine can put that pane on the mission's canvas even when the step ran on another machine.

@@ -1,7 +1,7 @@
-// R77 (v0.11.2): the voice route of ONE node: the /mission/api/voice WebSocket (speech to text only since R90) and the
+// The voice route of ONE node: the /mission/api/voice WebSocket (speech to text only) and the
 // two HTTP routes next to it (status, the browser files of the voice pack). Speech stays on the node whose page the owner
 // opened; only text crosses the fleet. Specification references:
-// - CHANGELOG.md R77 (owner: speech in and voice out in Agent Chat, conversational, free and CPU-only)
+// - the owner's decision (speech in and voice out in Agent Chat, conversational, free and CPU-only)
 // - protocol.ts (the frames), assets.ts (the voice pack folder), engine.ts (SenseVoice behind VoiceEngine)
 //
 // The node that serves the page mounts this once: the overlord canvas server (aux-node/src/wire_voice.ts) with an
@@ -121,7 +121,7 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
 
   const status = (): { available: boolean; stt: boolean; tts: boolean; langs: VoiceLang[]; reason?: string } => {
     const s = packStatus(dir);
-    // s.tts is false on every real pack since R90 (listen-only); it is passed through so a test pack can say otherwise.
+    // s.tts is false on every real pack (listen-only); it is passed through so a test pack can say otherwise.
     const base = { available: s.available, stt: s.engine && s.stt, tts: s.engine && s.tts, langs: [...VOICE_LANGS] };
     return s.available ? base : { ...base, reason: `voice pack not installed on ${machine()}` };
   };
@@ -207,7 +207,7 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
         return;
       }
       case "say":
-        // R90: spoken replies use the browser voice; say it plainly and keep the socket open for listening.
+        // Spoken replies use the browser voice; say it plainly and keep the socket open for listening.
         return fail(c, "E_UNAVAILABLE", f.id);
     }
   };

@@ -1,4 +1,4 @@
-// T197: assist service with a scripted runTurn.
+// Assist service with a scripted runTurn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -6,7 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { PLAIN_REPLY, withPlainRule } from "../chat/plain_reply.ts";
 import { assistPrompt, createAssist as createAssistReal, findMachine, missionAgentPrompt, namedMachines, postMissionChatLine, workPreamble, MAX_PANE_STEPS, NO_MODEL } from "./assist.ts";
-// the older tests are about other things: no name prefix there (R31 has its own test at the end)
+// The older tests are about other things: no name prefix there (has its own test at the end)
 const createAssist = (d: Parameters<typeof createAssistReal>[0]) => createAssistReal({ agentName: () => "", ...d });
 
 function scripted(replies: string[]) {
@@ -84,7 +84,7 @@ test("source never mentions secrets", () => {
   assert.doesNotMatch(src, /\bapi[_ -]?key\b|token|secret/i); // "key" is the pane_act key press, not a credential
 });
 
-// card t_9ecd4077: the assist agent can read and drive apps
+// The assist agent can read and drive apps
 test("prompt tells the agent about its pane tools and lists the canvas panes", async () => {
   const s = scripted(['{"say":"ok","patch":null}']);
   await createAssist({ runTurn: s.runTurn }).ask({ screen: "operate", text: "what is on screen?", canvas: [{ node: "n_min", pane_id: "p1", app: "mc", url: "https://mc.test/" }] });
@@ -93,7 +93,7 @@ test("prompt tells the agent about its pane tools and lists the canvas panes", a
   assert.match(s.prompts[0]!, /node n_min pane p1 app mc https:\/\/mc\.test\//);
 });
 
-// D40: apps that paint their own controls (Google Earth / Flutter) are found and checked on a screenshot.
+// Apps that paint their own controls (Google Earth / Flutter) are found and checked on a screenshot.
 test("D40: the pane rules say to find a canvas control on a screenshot before the click and check one after it", async () => {
   const s = scripted(['{"say":"ok","patch":null}']);
   await createAssist({ runTurn: s.runTurn }).ask({ screen: "operate", text: "click 3D", canvas: [{ node: "n_min", pane_id: "p1", app: "earth", url: "https://earth.google.com/web/" }] });
@@ -262,7 +262,7 @@ test("a pane that cannot be read leaves the prompt without page text; follow-up 
   assert.doesNotMatch(s2.prompts[1]!, /OLDPAGE/);
 });
 
-// Card t_67ea0d28: the owner's attached browser tabs are in the prompt of the browser screen and the operate screen.
+// The owner's attached browser tabs are in the prompt of the browser screen and the operate screen.
 const TABS = [
   { node: "overlord", pane_id: "x-1-aaaaaa", title: "Docs", url: "https://docs.example.com/d" },
   { node: "overlord", pane_id: "x-2-aaaaaa", title: "Inbox", url: "https://mail.example.com/inbox" },
@@ -302,7 +302,7 @@ test("newChat persists across reload (stateDir), resets the mission's three page
   await a1.ask({ screen: "operate", text: "q2", mission_id: "m1" });
   assert.equal(s1.opts[1]!.session_id, nextSid);
 
-  // Reload from disk: R203-C, New chat on one mission page moved mission, operate and browser of m1; m2 and Team keep their sessions
+  // Reload from disk: New chat on one mission page moved mission, operate and browser of m1; m2 and Team keep their sessions
   const a2 = createAssist({ runTurn: s1.runTurn, stateDir: dir, now });
   assert.equal(await a2.currentSessionId("operate", "m1"), nextSid);
   const hist = await a2.history("operate", "m1");
@@ -375,7 +375,6 @@ test("R47: assist strips leading owner address and repeated agent prefix", async
   assert.equal((await a.ask({ screen: "team", text: "5" })).say, "Overlord: Normal reply.");
 });
 
-// ---- D12 (v0.10.4, card t_90fcca31) ----
 const PANE = { node: "overlord", pane_id: "x-1-aaaaaa" };
 const act = (kind: string, extra: Record<string, unknown> = {}) => ({ ...PANE, kind, ...extra });
 const ok = (op: { kind: string }) => (op.kind === "snapshot" ? "<untrusted>\nTitle: God's Eye View\nhttps://gev.example.com/map\n[e46] button Live Vessels: OFF\n</untrusted>" : "step 1 click: ok");
@@ -574,7 +573,7 @@ test("R57: a machine's job line comes from the mission's work status, not a made
   assert.deepEqual(seen.map((x) => x[0]), ["m-1", "m-1"]);
 });
 
-// --- v0.10.15: D38 (hand a named machine's step to its agent), D39 (the answer comes back whole), R69 (plain replies), operate context ---
+// --- a named machine's step handed to its agent, the answer coming back whole, plain replies, operate context ---
 const BRIEF = [
   "Mission: testrun 4 (draft)",
   "Objective: Step 1: ask effibit01 agent to open Mission Control. Step 2: agents page. Step 3: get Scout's model. Step 4: reply to overlord.",
@@ -618,7 +617,7 @@ test("D38: a mission step that names effibit01 is handed to that agent with take
   assert.match(s.prompts[1]!, /effibit01 \(Windows\): answered/);
   assert.match(r.say, /Step 1 is done/);
   assert.doesNotMatch(r.say, /no action was run/i, "the step really ran on effibit01: no evidence note says otherwise");
-  // D39: the machine agent's answer is in the chat, whole, as its own message, before the helper's line
+  // The machine agent's answer is in the chat, whole, as its own message, before the helper's line
   const hist = await a.history("operate", "m1");
   const msg = hist.find((m) => m.role === "agent" && /^effibit01 \(Windows\): /.test(m.text));
   assert.ok(msg, "the machine agent's message is in the chat");

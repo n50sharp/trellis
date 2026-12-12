@@ -1,4 +1,4 @@
-// R82-C4 (v0.11.1): tests for the shared page-file sender (ETag, 304, gzip). docs/research/v0111-performance-review.md finding 8.
+// Tests for the shared page-file sender (ETag, 304, gzip). docs/research/v0111-performance-review.md finding 8.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";

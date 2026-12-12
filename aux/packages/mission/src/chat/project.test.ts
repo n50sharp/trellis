@@ -1,4 +1,4 @@
-// T110 step 1 tests: one chat message per listed kind (spec 009 decision 6).
+// One chat message per listed kind (spec 009 decision 6).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

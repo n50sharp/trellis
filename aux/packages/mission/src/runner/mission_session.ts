@@ -1,19 +1,18 @@
-// R205-A (v1.1.2; research/v1.1-memory-skills/07-r205-one-agent-per-minion.md section 2.1): ONE session, ONE agent per mission on a
-// machine. Cheng 11 Dec: "In the minion there should only be a single session and single agent. The step runner and the user shared the
-// same agent." refined: "each mission is a separate session with separate canvas and agent".
+// ONE session, ONE agent per mission on a
+// machine: the step runner and the owner share that one agent.
 //
 // - The id is fixed, mission:<mission_id> (aux-sdk missionSessionId, the same id the A8 TaskRunner gives every task of the mission), so
 //   every run of the mission on this machine, and later the owner's words for it (r205b), reach the same agent session.
-// - ONE turn at a time per session: step() runs through the R181 chat queue (assist/turn_queue.ts createChatQueue, keyed by the
+// - ONE turn at a time per session: step() runs through the chat queue (assist/turn_queue.ts createChatQueue, keyed by the
 //   session id). The runner takes it for each step turn; the owner's talk turn (r205b) takes it between steps.
 // - brief() and note() keep text for the NEXT turn of the session (preface()): the run's brief (the whole step list, the app and pane,
 //   the fixed rules) rides the run's first agent step turn instead of costing a model call of its own; runner notes (a step's check,
 //   the owner's decision) ride the next turn the same way. Nothing here calls the model by itself.
 // - steer(): a turn runs -> into it (the agents port's turn.steer); none runs -> kept for the next turn. cancel(): drops what waits and
 //   cancels the running turn.
-// - R205-B (design section 2.2): talk() is the owner's own turn when no turn runs. talks() lets the runner wait for it before its next
+// - talk() is the owner's own turn when no turn runs. talks() lets the runner wait for it before its next
 //   step; dropTalks() (the owner's Stop) leaves the talks still waiting unrun.
-// - R205-E (design section 2.5): warm() warms the active segment via session.warm on arrival (reusing assist/assist.ts warmedSessions /
+// - warm() warms the active segment via session.warm on arrival (reusing assist/assist.ts warmedSessions /
 //   triggerWarm per-segment dedup and non-blocking error logging). At brief(), used/window > 0.6 or >= 3 compactions rolls over to
 //   mission:<id>:<n+1> seeded with the brief and a <= 40-line digest of recorded results and owner decisions. end(id) refuses more turns.
 
@@ -22,11 +21,11 @@ import { createChatQueue, type ChatQueue } from "../assist/turn_queue.ts";
 
 /** The most runner notes kept for the next turn (the newest win): the plan status block in each step prompt holds the rest. */
 export const MAX_NOTES = 10;
-/** R205-E (design 2.5): roll over to segment mission:<id>:<n+1> when used/window exceeds 0.6 at a run's brief. */
+/** Roll over to segment mission:<id>:<n+1> when used/window exceeds 0.6 at a run's brief. */
 export const ROLLOVER_USAGE_RATIO = 0.6;
-/** R205-E (design 2.5): roll over to segment mission:<id>:<n+1> when a segment reaches 3 compactions. */
+/** Roll over to segment mission:<id>:<n+1> when a segment reaches 3 compactions. */
 export const ROLLOVER_COMPACTIONS = 3;
-/** R205-E (design 2.5): maximum lines in the results digest seeding a rolled-over segment. */
+/** Maximum lines in the results digest seeding a rolled-over segment. */
 export const RESULTS_DIGEST_MAX_LINES = 40;
 
 export interface ContextUsageSnapshot {
@@ -42,13 +41,13 @@ export interface MissionSessionDeps {
   steerTurn?: (agent: string, session_id: string, text: string, by: string) => Promise<void>;
   /** The agents port's turn cancel. */
   cancelTurn?: (agent: string, session_id: string) => Promise<void>;
-  /** R205-B: runs an owner talk turn in the session (the runner gives it the mission's pane and tools, and says the answer in its chat). */
+  /** Runs an owner talk turn in the session (the runner gives it the mission's pane and tools, and says the answer in its chat). */
   talkTurn?: (session: MissionSession, text: string) => Promise<{ stop_reason: string; text?: string; detail?: string }>;
-  /** R205-E: warms a session segment (session.warm) on task arrival. */
+  /** Warms a session segment (session.warm) on task arrival. */
   warmSession?: (agent: string, session_id: string) => Promise<void>;
-  /** R205-E: reads latest context usage (and optional compactions) for a session segment at brief() time. */
+  /** Reads latest context usage (and optional compactions) for a session segment at brief() time. */
   contextUsage?: (session_id: string, mission_id: string) => ContextUsageSnapshot | null | undefined | Promise<ContextUsageSnapshot | null | undefined>;
-  /** R205-E: reads compaction count for a session segment at brief() time. */
+  /** Reads compaction count for a session segment at brief() time. */
   compactions?: (session_id: string, mission_id: string) => number | Promise<number>;
   onError?: (err: unknown) => void;
 }
@@ -57,23 +56,23 @@ export interface MissionSession {
   /** mission:<mission_id> (after rollover: mission:<mission_id>:<seg>) */
   readonly id: string;
   readonly mission_id: string;
-  /** R205-E: current 1-based segment index (1 = mission:<id>, 2 = mission:<id>:2, ...). */
+  /** Current 1-based segment index (1 = mission:<id>, 2 = mission:<id>:2, ...). */
   readonly segment: number;
-  /** R205-E: all segment session ids opened for this mission so far, in order. */
+  /** All segment session ids opened for this mission so far, in order. */
   segments(): string[];
   /** The agent the mission's runs use on this machine (set by the runner when a run starts). */
   agent: string | undefined;
-  /** R205-E: true after end(mission_id) closed this session instance. */
+  /** true after end(mission_id) closed this session instance. */
   ended(): boolean;
-  /** R205-E: warms the active segment via session.warm at most once per segment; never throws. */
+  /** Warms the active segment via session.warm at most once per segment; never throws. */
   warm(agent?: string): Promise<boolean>;
-  /** R205-E: updates tracked usage / compactions for the current segment. */
+  /** Updates tracked usage / compactions for the current segment. */
   recordUsage(usage: ContextUsageSnapshot): void;
-  /** R205-E: increments tracked compactions for the current segment. */
+  /** Increments tracked compactions for the current segment. */
   recordCompaction(count?: number): void;
-  /** R205-E: records one step result or owner decision for the rollover digest. */
+  /** Records one step result or owner decision for the rollover digest. */
   recordResult(line: string): void;
-  /** R205-E: formats recorded results/decisions into <= maxLines (default 40) lines. */
+  /** Formats recorded results/decisions into <= maxLines (default 40) lines. */
   resultsDigest(maxLines?: number): string[];
   /**
    * The run's brief: rides the session's next turn (one per run; a newer brief replaces one not sent yet). A function is called when the
@@ -86,11 +85,11 @@ export interface MissionSession {
   preface(): string[];
   /** Runs one turn of this session: never two at once (a second waits for the first). */
   step<T>(fn: () => Promise<T>): Promise<T>;
-  /** R205-B: the owner's turn (after the turn that runs now, if any); answers the agent's reply ("" for a talk a Stop dropped). */
+  /** The owner's turn (after the turn that runs now, if any); answers the agent's reply ("" for a talk a Stop dropped). */
   talk(text: string, by: string): Promise<string>;
-  /** R205-B: settles when every talk turn asked so far has ended; undefined when none runs or waits. */
+  /** Settles when every talk turn asked so far has ended; undefined when none runs or waits. */
   talks(): Promise<void> | undefined;
-  /** R205-B: the talk turns still waiting are not run (the owner's Stop). */
+  /** The talk turns still waiting are not run (the owner's Stop). */
   dropTalks(): void;
   /** Owner words: into the running turn ("steered"), else kept for the next turn ("queued"). */
   steer(text: string, by: string): Promise<"steered" | "queued">;
@@ -104,7 +103,7 @@ export interface MissionSessions {
   of(mission_id: string): MissionSession;
   /** The mission ended here: its session object is closed to more turns and forgotten (the ledger keeps its history). */
   end(mission_id: string): void;
-  /** R205-E: true while the mission is ended (until a new session is opened via of() on rerun). */
+  /** true while the mission is ended (until a new session is opened via of() on rerun). */
   isEnded(mission_id: string): boolean;
 }
 

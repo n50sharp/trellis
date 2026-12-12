@@ -1,4 +1,4 @@
-// D110a: exploring is a skill that improves itself after every run and continues where it stopped. A small fake app (no real app is named):
+// Exploring is a skill that improves itself after every run and continues where it stopped. A small fake app (no real app is named):
 //   Weather  works by pressing its button          (A: covered in run 1)
 //   Traffic  its button changes nothing; the app's own command works but run 1 has no command client   (B: failed by click)
 //   Alerts   its button works, but the time is up in run 1                                              (C: not reached)
@@ -363,7 +363,7 @@ void os;
 void path;
 void reviewMethod;
 
-// ---- v1.1.0 C15 (docs/78-v110-design.md 5.4 point 5): identical failed attempts fold into one with a count ----
+// ---- identical failed attempts fold into one with a count ----
 
 test("C15: three identical explore failures (why differs only by a number) fold into one attempt with n = 3 and the item is given up", () => {
   let j = { v: 1 as const, app: "x", runs: 0, updated_at: "", items: {} } as Parameters<typeof recordRun>[0];

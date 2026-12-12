@@ -143,7 +143,7 @@ test("R99b: open_app with real_browser true calls openTab (without needing panes
   assert.deepEqual(sent[1]!.payload.open_app_result, { error: { code: "E_UNAVAILABLE", message: "No desktop browser on this machine" } });
 });
 
-// ---- R101a (D62, v0.11.5): auto choice on a machine: real browser when its add-on is paired, else Kheira's own browser + note ----
+// ---- auto choice on a machine: real browser when its add-on is paired, else Kheira's own browser + note ----
 function autoMinion(o: { paired?: boolean; tab?: "ok" | "fail" }) {
   const sent: Array<{ kind: string; payload: any }> = [];
   const tabs: string[] = [];
@@ -205,7 +205,7 @@ test("R103: real_browser false is Kheira's own browser even when paired (no note
   assert.equal(f.opened.length, 0);
 });
 
-// ---- D65 (v0.11.6): the Trellis-browser open carries an explicit marker so a wrapped node controller does not turn it into a real tab ----
+// ---- the Trellis-browser open carries an explicit marker so a wrapped node controller does not turn it into a real tab ----
 test("D65: real_browser false and absent real_browser both ask the pane controller for Kheira's own browser explicitly (trellisOnly)", async () => {
   const r = autoMinion({ paired: true });
   await r.m.handle({ request_id: "d1", open_app: { url: "https://example.org/", by: "alice", real_browser: false } });
@@ -231,7 +231,7 @@ test("D65: if the controller still hands back a real-browser tab, the answer say
   assert.equal(sent[0]!.payload.open_app_result.opened_in, "real_browser");
 });
 
-// R100a (v0.11.5): the window Open app starts is kept by the node's desktop as a pane, and the answer's pane id is its id.
+// The window Open app starts is kept by the node's desktop as a pane, and the answer's pane id is its id.
 import { FakeUia, fakeNotepad } from "../../../pane/src/desktop/fake.ts";
 import { createNodeDesktop } from "../../../pane/src/desktop/index.ts";
 import { startDesktopApp } from "./minion.ts";
@@ -278,7 +278,7 @@ test("R103: real_browser true keeps the full wait on openTab (absent real_browse
   assert.equal(waits[0], undefined, "the owner insisted on the real browser: the default (long) wait");
 });
 
-// ---- R107 (Kheira v1.0.1): a browser app on a minion always opens in the real browser with the add-on ----
+// ---- a browser app on a minion always opens in the real browser with the add-on ----
 const EDGE_APP = '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" --profile-directory=Default --app-id=abc';
 
 function appRig(o: { paired: boolean; attach?: (a: { since: number; appId?: string; startUrl?: string; waitMs?: number }) => Promise<any> }) {

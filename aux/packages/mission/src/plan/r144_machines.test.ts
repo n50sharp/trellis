@@ -1,4 +1,4 @@
-// R144 (7 Dec, v1.0.11 live): the machines the owner picks never reached the store (the web create/update parse dropped `machines`), and a
+// The machines the owner picks never reached the store (the web create/update parse dropped `machines`), and a
 // machine named in the text only counted by its full registry name ("trellis-m-effibit01"), so "Run it on effibit01" did not; the repair turn
 // then moved every step to Ryzen. The machines here are shaped like Ryzen's fleet.status (registry name trellis-m-<host>, the overlord row's
 // host:<Windows host name> capability); the HTTP routes, the real Missions store, the planner loop and the machine rules are the real ones.

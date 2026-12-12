@@ -1,4 +1,4 @@
-// R145 (Ryzen v1.0.11, mission m-01M966Y9DYFVBVE8RGV06FW520): the chat "Stop" to minion:n-local was refused with E_CONFLICT
+// The chat "Stop" to minion:n-local was refused with E_CONFLICT
 // "minion:n-local has no running task ... (its task ... is claimed)". A claimed task is on its machine already: it takes the words.
 import assert from "node:assert/strict";
 import { test } from "node:test";

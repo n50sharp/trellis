@@ -1,4 +1,4 @@
-// D108d: rounds (agent looks, Kheira's pass) until the time the owner gave is used; mergeSweeps; usedMessage.
+// Rounds (agent looks, Kheira's pass) until the time the owner gave is used; mergeSweeps; usedMessage.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createExploreChat, mergeSweeps, usedMessage, type ExploreSessionPort } from "./explore_chat.ts";

@@ -1,11 +1,11 @@
 // RX review (7 Dec): exploring from chat (explore_chat.ts).
-//  B1: with a Kheira pane AND an attached add-on tab both titled "God's Eye View", the owner's words cannot pick one and the
+//  with a Kheira pane AND an attached add-on tab both titled "God's Eye View", the owner's words cannot pick one and the
 //      attached tab wins even when the owner says "in Kheira's own pane (not my attached browser tab)" (effibit01 pass #6).
-//  B2: after the owner's /stop ends the agent turn (E_CANCELLED), the chat still runs finish -> verify (test runs that click
+//  after the owner's /stop ends the agent turn (E_CANCELLED), the chat still runs finish -> verify (test runs that click
 //      in the owner's tab) -> review (effibit01 18:43:01Z /stop, closing with test runs at 18:44:26Z).
-//  B3: when the agent's half of the time is up and no `cancel` is wired (wire_ui_overlord.ts:668, wire_ui_minion.ts:573 pass
+//  when the agent's half of the time is up and no `cancel` is wired (wire_ui_overlord.ts:668, wire_ui_minion.ts:573 pass
 //      none), Kheira's feature sweep starts on the pane while the agent turn is still running on the same pane.
-// Card t_13f3b8df (v1.0.12) made these pass; B3 is split in two below (see there), and B2b/B2c add the Watch/Learn Stop and /stop's "cancelled".
+// These pass now; B3 is split in two below (see there), and B2b/B2c add the Watch/Learn Stop and /stop's "cancelled".
 import assert from "node:assert/strict";
 import test from "node:test";
 import { stopExploring } from "../learn/explore_stop.ts";

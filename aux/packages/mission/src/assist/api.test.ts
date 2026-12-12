@@ -1,4 +1,4 @@
-// T197: assist routes over a real http server.
+// Assist routes over a real http server.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -127,7 +127,7 @@ test("POST and GET pass explicit session_id for New chat isolation", async () =>
   } finally { srv.close(); }
 });
 
-// ---- R198-A1 (card t_0111f6f1): destructive chat words show a confirm card before the model; only the red button acts ----
+// ---- destructive chat words show a confirm card before the model; only the red button acts ----
 
 async function serveActions(host: import("./chat_actions.ts").ChatActionHost | null, runTurn?: Parameters<typeof createAssist>[0]["runTurn"]) {
   const { createChatActions } = await import("./chat_actions.ts");
@@ -285,7 +285,7 @@ test("R200 F4: GET /mission/api/assist and POST /mission/api/assist/new warm the
   }
 });
 
-// ---- R200 F5a (card t_6f369b9f): GET /mission/api/assist/partial gives the reply while it is written ----
+// ---- GET /mission/api/assist/partial gives the reply while it is written ----
 test("R200 F5a: GET assist/partial streams the reply of its own chat only", async () => {
   const mod = (await import("./assist.ts")) as unknown as { replyPieceSinkFor(sid: string): ((ev: { type: string; data: Record<string, unknown> }) => void) | undefined };
   let started!: (sid: string) => void;

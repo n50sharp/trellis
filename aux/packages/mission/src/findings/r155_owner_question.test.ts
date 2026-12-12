@@ -1,4 +1,4 @@
-// R155 (Changi run on effibit01, 7 Dec 2026): a step the machine could not confirm paused and asked the owner Retry / Skip / Stop in the chat,
+// A step the machine could not confirm paused and asked the owner Retry / Skip / Stop in the chat,
 // but the mission stayed "running" (the task is still running on the machine, so nothing moved it). A step that waits for the owner's answer
 // must show the mission as blocked, with a block that says what to reply; the next line from the machine (the owner answered) takes it back to running.
 import { test } from "node:test";

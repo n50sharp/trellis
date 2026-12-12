@@ -1,4 +1,4 @@
-// D110a: exploring from the chat continues where the last run stopped: "from scratch" clears the journal, the app's exploring method is in the
+// Exploring from the chat continues where the last run stopped: "from scratch" clears the journal, the app's exploring method is in the
 // first prompt, the run is reviewed after the test runs, and the closing message says what was continued.
 import assert from "node:assert/strict";
 import { test } from "node:test";

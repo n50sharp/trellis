@@ -1,4 +1,4 @@
-// Review repro for card t_f4f692b4: does the owner's bare "Stop" reach a running task when the chat post carries no `to`
+// Review repro: does the owner's bare "Stop" reach a running task when the chat post carries no `to`
 // (mission/static/chat.mjs sends { text } alone when the Talk-to picker is empty)?
 import assert from "node:assert/strict";
 import { test } from "node:test";

@@ -1,4 +1,4 @@
-// R114: the owner sees the feature seed list in chat on request, and the agent's first prompt carries a short line of it.
+// The owner sees the feature seed list in chat on request, and the agent's first prompt carries a short line of it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createExploreChat, explorePrompt, matchExplore, type ExploreSessionPort } from "./explore_chat.ts";

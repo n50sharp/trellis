@@ -1,4 +1,4 @@
-// R154 in the runner: before the agent works a page step on a pane, a dialog over the page is closed with a close-only control (the port's `uncover`),
+// In the runner: before the agent works a page step on a pane, a dialog over the page is closed with a close-only control (the port's `uncover`),
 // the chat line says what was pressed, a dialog that stays is told to the agent with the reason, it is looked at once per task and pane, and a failing
 // check never stops the step. Same rig as r158_step_try (real mission runner on the real TaskRunner; fake host, sender, agent and step port).
 import assert from "node:assert/strict";

@@ -1,4 +1,4 @@
-// D72 (Kheira v1.0.3): an installed Edge/Chrome app attaches its own window, never the newest other app window.
+// An installed Edge/Chrome app attaches its own window, never the newest other app window.
 // The add-on answers with a real pane (pane_id, url, title, source, opened_by); it reports no app id, so the window is told by the
 // app's start address (same site). Fakes only.
 import assert from "node:assert/strict";
@@ -142,7 +142,7 @@ test("D90: installed app window still not reported after 20 s -> stops waiting w
   assert.equal(out.note, appWindowNotIdentified("build-box"));
 });
 
-// D90 review: an attach that starts just before the cut-off must not run past it (the add-on's own look/load wait is told only the time left).
+// An attach that starts just before the cut-off must not run past it (the add-on's own look/load wait is told only the time left).
 function timedRig(o: { attachWaitMs: number; totalMs?: number; attach: (a: { waitMs?: number }, clock: { t: number }) => Promise<AttachedApp> }) {
   const clock = { t: 1_000 };
   const waits: number[] = [];

@@ -1,4 +1,4 @@
-// R121 (Kheira v1.0.6): coverage report for exploring (docs/68-skill-building-method-improvements.md, item 9).
+// Coverage report for exploring (docs/68-skill-building-method-improvements.md, item 9).
 // Lists each seed ability as: covered by a working skill, tried and failed (with the reason), or not reached
 // (time ran out / refused by the guard / needs a selection / needs a key), in plain words, one line each, most useful first.
 
@@ -24,7 +24,7 @@ export interface SeedCoverageItem {
   untested?: boolean;
   /** How it was covered (tool, read op, or screen control). */
   via?: "tool" | "read" | "screen";
-  /** D110a: what this run did for the item (kept for the exploring journal): the way last tried, presses spent, ways that failed before it, and why it was left alone. */
+  /** What this run did for the item (kept for the exploring journal): the way last tried, presses spent, ways that failed before it, and why it was left alone. */
   way?: Way;
   presses?: number;
   earlier?: Array<{ way: Way; why: string }>;
@@ -91,7 +91,7 @@ export function sortCoverageMostUsefulFirst(coverage: readonly SeedCoverageItem[
     .map((x) => x.item);
 }
 
-/** Updates coverage with D96 test-run results: a saved skill whose test run failed becomes "failed" with its reason. */
+/** Updates coverage with test-run results: a saved skill whose test run failed becomes "failed" with its reason. */
 export function applyTestRunsToCoverage(
   coverage: readonly SeedCoverageItem[],
   tests: readonly SkillTestRun[],
@@ -116,7 +116,7 @@ export function applyTestRunsToCoverage(
     if (c.status !== "covered") return c;
     const t = findTest(c);
     if (!t) return c;
-    // R121 review: "covered" means a working skill; a skill whose test run never happened says so
+    // "covered" means a working skill; a skill whose test run never happened says so
     if (t.status === "untested") return { ...c, untested: true, why: t.words.replace(/^untested:?\s*/i, "").trim() || "it has not had its test run yet" };
     if (t.status !== "not_working") return c;
     const reason = t.words.replace(/^not working yet:?\s*/i, "").trim() || "its test run did not reach its goal";

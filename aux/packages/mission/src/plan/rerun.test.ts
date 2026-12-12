@@ -1,5 +1,5 @@
-// R122 (Kheira v1.0.6; CHANGELOG R122): an ended mission set up again is planned again, preferring the skills the last run saved
-// (R112 order: skill, the app's direct way, agent on the page), and its rerun starts NEW tasks (its own run), never the first run's.
+// An ended mission set up again is planned again, preferring the skills the last run saved
+// (order: skill, the app's direct way, agent on the page), and its rerun starts NEW tasks (its own run), never the first run's.
 // The app and the skills here are FAKE: nothing in the planner names a real app.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -75,7 +75,7 @@ test("the rerun is planned again with the skills the first run saved, and starts
   assert.deepEqual(first.steps.map((s) => s.task_id), ["t-1"]);
   assert.equal(tasks.created[0]!.idempotency_key, "m-1/1");
 
-  // the run ended, the step became a skill, the mission is set up again (R122)
+  // The run ended, the step became a skill, the mission is set up again
   saved.push({ app: APP, node_id: "n1", skills: [{ name: "Show ships", inputs: [], goal: "The Ships switch says ON" }], features: [] });
   missions.m.state = "draft";
   run = 2;

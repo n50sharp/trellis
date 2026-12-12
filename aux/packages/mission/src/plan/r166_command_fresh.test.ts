@@ -1,4 +1,4 @@
-// R166 (Kheira v1.0.14; CHANGELOG R166): the command way reads the time of the data an app command answers with. A pick among the
+// The command way reads the time of the data an app command answers with. A pick among the
 // listed things prefers a fresh one over an old one and says so when all it has is old; a watch reading carries the data's own time
 // (at_ms) so the runner can tell old data from live; refresh() re-runs the find command for a fresh pick when the followed one went old.
 // The app is a FAKE set of commands (no network); the command way and the plan step specs are the real ones.

@@ -1,4 +1,4 @@
-// R166 (Kheira v1.0.14; CHANGELOG R166): is the data a command or a page answered with LIVE? Nothing here names an app.
+// Is the data a command or a page answered with LIVE? Nothing here names an app.
 //   - stampMs         a value read as a time: an ISO text, epoch seconds or milliseconds (a number or numeric text)
 //   - stampInText     the time a sentence names: an ISO time, or "at HH:MM:SSZ" (today's, or yesterday's when that is still ahead)
 //   - ageWords        "12:57Z, over an hour old": what the owner is told about old data

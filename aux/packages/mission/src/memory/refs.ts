@@ -1,4 +1,4 @@
-// v1.1.0 C9 (docs/78-v110-design.md 1 M1 "Each row carries a stable id", 6.5): the refs the owner reads on the Memory page
+// See docs/78-v110-design.md 1 "Each row carries a stable id", 6.5. The refs the owner reads on the Memory page
 // and says in chat, and the chat tools take (never a free-text match):
 //   item:<item_id>                       a memory item
 //   note:<agent>:<file>:<index>:<fp>     one notes entry; fp = the first 12 hex of the sha256 of the entry text
@@ -8,7 +8,7 @@
 // (the text is the identity, the index only the position) and agent/learning_mutations.py _parse_memory_id /
 // _resolve_fingerprint / _locate_memory (a list that shifted under the owner still resolves to the entry they named; a ref
 // whose text is gone is stale, never "the entry now at that index"). The fingerprint itself is skills/src/notes.ts entryKey
-// (C8 already ported memory_fingerprint there: one copy).
+// (already ported memory_fingerprint there: one copy).
 
 import { entryKey, parseEntries } from "../../../skills/src/notes.ts";
 

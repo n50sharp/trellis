@@ -1,4 +1,4 @@
-// R151 / F4 (Chief Engineer review, probe RV-151d): a pane's turn is bounded. A run's limit is only looked at between steps, so an act that never
+// A pane's turn is bounded. A run's limit is only looked at between steps, so an act that never
 // answers held the turn, and every later test run on that pane, for the life of the process. The turn ends at the limit + a grace; a late
 // answer of the abandoned run changes nothing.
 import assert from "node:assert/strict";

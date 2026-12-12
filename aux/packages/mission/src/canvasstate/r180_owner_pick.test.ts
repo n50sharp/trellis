@@ -1,4 +1,4 @@
-// R180 part A (Cheng 8 Dec: "Never; your pick stays until you change it"): the owner's pick of the Main canvas pane holds across a new
+// The owner's pick of the Main canvas pane holds across a new
 // step and across the agent moving to another pane. Picking the agent's own pane, "No pane" (""), clearing the slot or closing the picked
 // pane makes the canvas follow the agent again. The same rule for the minion page's one canvas. A canvas-state.json from an older Kheira
 // (no owner_pick, a stale `second` slot) loads and follows the agent.

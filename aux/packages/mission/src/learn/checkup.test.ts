@@ -1,4 +1,4 @@
-// D102 (Kheira v1.0.4): the skill check-up the agent runs when the owner asks ("check my skills", "tidy my skills"): skills filed under a
+// The skill check-up the agent runs when the owner asks ("check my skills", "tidy my skills"): skills filed under a
 // bare address are refiled under the app's name, duplicates are merged (the kept one is the working one; the other's name stays as an
 // alias), every safe old skill gets one test run and a status, unsafe ones are never run, and one plain summary says all of it.
 // Fake skills, a fake page, an in-memory store: no app is named in the code under test.
@@ -169,7 +169,7 @@ test("the test pass stops when its time is up and says which skills were not rea
   assert.match(r.summary, /ran out of time/i);
 });
 
-// C14 (docs/78-v110-design.md 5.4 point 2): a held skill (it failed the same way twice) is still test-run by the check-up, because
+// A held skill (it failed the same way twice) is still test-run by the check-up, because
 // that is how a hold clears, but at most once a day with the same skill text.
 test("C14: the check-up test-runs a held skill at most once a day with the same hash", async () => {
   const store = new MemStore();

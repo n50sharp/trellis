@@ -1,6 +1,6 @@
-// R180 (3): the pane is chosen once, when the mission first opens its app on the machine, and kept for the whole mission: no switch to a
-// tab attached later (R127's switch put a mission's steps on two panes, one of them hidden). Step text and the agent's default pane name
-// that one pane. R180 (5) + review: the mission's hold on its pane lasts until the mission ends or is stopped (a task's result or failure frees nothing).
+// The pane is chosen once, when the mission first opens its app on the machine, and kept for the whole mission: no switch to a
+// tab attached later (switch put a mission's steps on two panes, one of them hidden). Step text and the agent's default pane name
+// that one pane. The mission's hold on its pane lasts until the mission ends or is stopped (a task's result or failure frees nothing).
 // Real mission runner on the real TaskRunner; host, agent and sender are fakes at the edge.
 import { test } from "node:test";
 import assert from "node:assert/strict";

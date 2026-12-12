@@ -1,4 +1,4 @@
-// T108 step 2: the overlord findings consumer (A9, E36-S03).
+// The overlord findings consumer (A9).
 // Specification references:
 // - specs/009-missions/spec.md design decision 1 (the mission state machine lives in overlord aux, driven by ledger
 //   events, rebuilt by replay), decision 3 (mission_finding, evidence by `sha256:` ref), decision 5 (the board is a
@@ -10,10 +10,10 @@
 // mission_finding land here. A task event of a mission task moves the mission:
 //   first claimed/running task           -> running   (from planned)
 //   any task blocked (not final)         -> blocked
-//   a step waits for the owner's Retry/Skip/Stop -> blocked (R155: the task's progress line is the question; its next line takes it back)
+//   a step waits for the owner's Retry/Skip/Stop -> blocked (the task's progress line is the question; its next line takes it back)
 //   no task blocked and work under way   -> running   (from blocked, e.g. after a re-issue)
 //   every task done/accepted/blocked-final -> judging
-// v1.1.1 D12 (10 Dec): when a new run is set up (an ended mission goes back to draft) every open row of the older runs is closed
+// when a new run is set up (an ended mission goes back to draft) every open row of the older runs is closed
 // (final, block_reason superseded) so an old question can never become the current one, be answered or be stopped in its place.
 // The derived state is written straight to the projection (no extra ledger event), so a replay of the same events
 // rebuilds the same rows; events already seen are skipped, so applying twice changes nothing.
@@ -26,20 +26,20 @@ export const FINDINGS_PROJECTION = "fleet.mission_findings";
 export const FINDINGS_EVENT_KINDS = ["mission_finding", "task_assigned", "task_claimed", "task_progress", "task_result", "task_blocked"] as const;
 
 /**
- * R155: block_reason of a task that waits for the owner's Retry / Skip / Stop (kept in the task state, never sent as a task_blocked event).
+ * block_reason of a task that waits for the owner's Retry / Skip / Stop (kept in the task state, never sent as a task_blocked event).
  * The row holds `owner_question@<run_id>`: the machine renews its lease by sending task.claim again (a task_claimed event of the same run), which
  * must not clear the question; a claim of another run (the task was started again) does.
  */
 export const OWNER_QUESTION = "owner_question";
 export const isOwnerQuestionReason = (r: string | null | undefined): boolean => typeof r === "string" && (r === OWNER_QUESTION || r.startsWith(`${OWNER_QUESTION}@`));
-/** R155: the closing words of the runner's question to the owner (runner/steps.ts pausedQuestion, watchPausedQuestion, and its "I did not understand that" reprompt). */
+/** The closing words of the runner's question to the owner (runner/steps.ts pausedQuestion, watchPausedQuestion, and its "I did not understand that" reprompt). */
 const OWNER_QUESTION_RE = /Reply Retry \([^)]*\), Skip \([^)]*\) or Stop \(end the mission\)\./;
 export const isOwnerQuestion = (text: unknown): boolean => typeof text === "string" && OWNER_QUESTION_RE.test(text);
 
-/** D12: block_reason of a task row closed because a newer run of its mission was set up. */
+/** block_reason of a task row closed because a newer run of its mission was set up. */
 export const SUPERSEDED = "superseded";
 
-/** D12: orders two times as times (a "+08:00" time and a "Z" time), not as text; a time that does not parse sorts as text, last. */
+/** Orders two times as times (a "+08:00" time and a "Z" time), not as text; a time that does not parse sorts as text, last. */
 export function byTime(a: string, b: string): number {
   const x = Date.parse(a);
   const y = Date.parse(b);
@@ -109,7 +109,7 @@ export interface ConsumeResult {
 }
 
 export interface ConsumerOptions {
-  /** Whether a task_blocked payload is final (the E31 failure breaker gave up). Default: `final === true`. */
+  /** Whether a task_blocked payload is final (the failure breaker gave up). Default: `final === true`. */
   isFinalBlock?: (payload: Record<string, unknown>) => boolean;
 }
 
@@ -207,7 +207,7 @@ export class FindingsConsumer {
   }
 
   /**
-   * D12: an ended mission set up again (done|failed -> draft, Missions.rerun) starts a new run: every row of it that is not final yet
+   * An ended mission set up again (done|failed -> draft, Missions.rerun) starts a new run: every row of it that is not final yet
    * belongs to an older run and is closed. Idempotent and replay-safe (rows that come later in the ledger are the new run's).
    */
   private supersede(ev: MissionEvent): void {
@@ -287,7 +287,7 @@ export class FindingsConsumer {
         break;
       case "task_claimed": {
         state = "claimed";
-        // R155: a lease renewal of the run that asked is not an answer: the task still waits for the owner
+        // A lease renewal of the run that asked is not an answer: the task still waits for the owner
         const now = this.store.stmt("SELECT state, block_reason FROM mission_task_states WHERE task_id = ?").get(taskId) as Row | undefined;
         const run = typeof p.run_id === "string" ? p.run_id : "";
         if (now && now.state === "blocked" && run !== "" && now.block_reason === `${OWNER_QUESTION}@${run}`) state = null;
@@ -306,7 +306,7 @@ export class FindingsConsumer {
         final = this.isFinalBlock(p);
         break;
     }
-    // D12: a late line from a task of an older run never opens its closed row again
+    // A late line from a task of an older run never opens its closed row again
     const closed = this.store.stmt("SELECT 1 FROM mission_task_states WHERE task_id = ? AND final = 1 AND block_reason = ?").get(taskId, SUPERSEDED) !== undefined;
     if (closed) return { applied: true, mission_id, event_id: ev.event_id, changes: [] };
     if (state !== null) {
@@ -326,7 +326,7 @@ export class FindingsConsumer {
     const m = this.store.get(missionId)!;
     const all = this.taskStates(missionId);
     const tracked = new Set(all.map((r) => r.task_id));
-    // D12: an older run's closed rows do not move the current run
+    // An older run's closed rows do not move the current run
     const rows = all.filter((r) => !(r.final && r.block_reason === SUPERSEDED));
     const planned = this.store.tasks(missionId).filter((t) => t.task_id !== null && !tracked.has(t.task_id)).length;
     const total = rows.length + planned;

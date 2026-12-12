@@ -1,4 +1,4 @@
-// R87 (v0.11.2): capText gives the owner one plain line when a task stops on a cap or an error.
+// capText gives the owner one plain line when a task stops on a cap or an error.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { capText, CAP_REASONS, stepFromSummary } from "./cap_text.ts";

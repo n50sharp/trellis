@@ -1,4 +1,4 @@
-// R174 (Changi run 3, 8 Dec): step 2 "turn on Live Flights" took 9 min 20 s: the agent added its own waits ("Give the feed time to connect",
+// Step 2 "turn on Live Flights" took 9 min 20 s: the agent added its own waits ("Give the feed time to connect",
 // "Let the flight feed settle"), retried findings that timed out, and the chat line of a malformed call read only
 // 'did x on the page -> failed: Validation failed for tool "pane_act":'. God's Eye View's layer row is a button ("Live Flights: ON").
 import { test } from "node:test";

@@ -1,7 +1,6 @@
-// R161 (Cheng 7 Dec: "The planning outputs are too restrictive ... I only want the planning to give a more general guideline so that agent can
-// work it out.") changed this file on purpose: inputs that do not fit the skill, or are missing, no longer refuse or send back the plan. The
+// Inputs that do not fit the skill, or are missing, no longer refuse or send back the plan. The
 // plan is read as a guideline: the misfit way_hint is dropped (the agent works the step out), nothing is refused, no repair turn is spent.
-// v1.0.12 (Changi demo): a step's way_hint inputs must fit what the chosen skill declares. The planner once gave area "Changi" (a plain
+// a step's way_hint inputs must fit what the chosen skill declares. The planner once gave area "Changi" (a plain
 // name) to "Aircraft in area", whose tool wants area as {lat, lon, radius_km}: the app refused it at run time and the step failed. The check
 // is in the plan's own refusal (parseStepExtras), so the repair turn sends it back to the planner. The skill card is a FAKE map app's;
 // the parser, planner loop and failure words are the real ones.

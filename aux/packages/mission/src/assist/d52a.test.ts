@@ -1,4 +1,4 @@
-// D52a (v0.11.2): an approval decided from Agent Chat records the owner's login (not "you" / empty).
+// An approval decided from Agent Chat records the owner's login (not "you" / empty).
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";

@@ -1,4 +1,4 @@
-// v1.1.0 C16 (docs/78-v110-design.md 5.2, 5.4, 5.7, 6.5): Skill health read API (GET only, no POST/write routes,
+// See docs/78-v110-design.md 5.2, 5.4, 5.7, 6.5. Skill health read API (GET only, no POST/write routes,
 // K2 redaction on sensitive text, 405 with Allow: GET and read-only chat words on any write attempt, 503 when view missing,
 // 404 on unknown skill, and handleLearnHttp routing). Real http server.
 import assert from "node:assert/strict";

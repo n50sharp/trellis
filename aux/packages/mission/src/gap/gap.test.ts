@@ -1,4 +1,4 @@
-// T148 tests: one mission_capability_gap event, one build task, task needs_change; dedupe; planning gap.
+// One mission_capability_gap event, one build task, task needs_change; dedupe; planning gap.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createGapHandler } from "./index.ts";

@@ -1,4 +1,4 @@
-// R122: POST /mission/api/<id>/rerun sets an ended mission up again (owner login only). The same mission comes back; a mission that is
+// POST /mission/api/<id>/rerun sets an ended mission up again (owner login only). The same mission comes back; a mission that is
 // not ended answers 409; no service method answers 503; a visitor with no login answers 401.
 import assert from "node:assert/strict";
 import http from "node:http";

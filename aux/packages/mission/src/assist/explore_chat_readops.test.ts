@@ -1,4 +1,4 @@
-// R117 review 2: the explore closing message about kept read operations matches what really happened to the save.
+// The explore closing message about kept read operations matches what really happened to the save.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { exploreClosing } from "./explore_chat.ts";

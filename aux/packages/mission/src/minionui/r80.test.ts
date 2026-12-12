@@ -1,4 +1,4 @@
-// R80 (v0.11.1): the minion page's Agent Chat history carries the Apprentice run approval and the Learn API approval,
+// The minion page's Agent Chat history carries the Apprentice run approval and the Learn API approval,
 // and the owner decides them from the chat message (no separate panel).
 import assert from "node:assert/strict";
 import fs from "node:fs";

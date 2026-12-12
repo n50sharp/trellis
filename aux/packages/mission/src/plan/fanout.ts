@@ -1,10 +1,10 @@
-// T104 step 3: edit the plan and fan it out (specs/009-missions/spec.md design decisions 1 and 4, scenarios 1
-// and 2; plan.md D2). `mission_planned` holds the plan; while the mission is `planned` the owner may replace its
+// Edit the plan and fan it out (specs/009-missions/spec.md design decisions 1 and 4, scenarios 1
+// and 2; plan.md). `mission_planned` holds the plan; while the mission is `planned` the owner may replace its
 // steps (mission.plan_edit, a new mission_planned revision, same checks as the planner's reply). mission.start
-// creates one E31 task per MACHINE (v0.11.1 D48: idempotency key `<mission_id>/<first step_no>`, body carries mission_id,
+// creates one task per MACHINE (idempotency key `<mission_id>/<first step_no>`, body carries mission_id,
 // app_origin and instruction, plus the ordered `steps` when a machine has several), records the step -> task links as a final plan revision and moves the mission to `running`.
-// No approval step beyond pressing start. Starting again returns the same task ids (the E31 key dedupes).
-// R68: a clean-up step the owner wrote is created last and for every machine (body.cleanup = true).
+// No approval step beyond pressing start. Starting again returns the same task ids (the key dedupes).
+// a clean-up step the owner wrote is created last and for every machine (body.cleanup = true).
 
 import { isCleanupStep } from "./cleanup.ts";
 import { appFor, missionPlan, onlineMinions, type AppRecord, type MissionStepRow, type PlanToolDeps } from "./parse.ts";
@@ -13,7 +13,7 @@ import { parsePlanReply, type PlanStep } from "./turn.ts";
 import { missionNameField } from "./work.ts";
 import type { LearnedShows } from "../runner/steps.ts";
 
-/** The E31 queue create call (`FleetTasks.create` from @trellis/fleet/queue fits). */
+/** The task queue create call (`FleetTasks.create` from @trellis/fleet/queue fits). */
 export interface TasksPort {
   create(p: {
     idempotency_key: string;
@@ -34,7 +34,7 @@ export interface ModesPort {
 export interface FanoutDeps extends PlanToolDeps {
   tasks: TasksPort;
   modes?: ModesPort;
-  /** R158: how the app showed a step like this done before (the overlord's planner journal); sent as steps_meta done_shows. */
+  /** How the app showed a step like this done before (the overlord's planner journal); sent as steps_meta done_shows. */
   learnedShows?(app: string, step: { instruction: string; goal?: string; done_when?: string }): LearnedShows[];
 }
 
@@ -47,7 +47,7 @@ export interface PlanEditParams {
 export interface StartParams {
   mission_id: string;
   by?: string;
-  /** R112c: true when started by approving the plan in Agent Chat (covers look-and-click steps). */
+  /** true when started by approving the plan in Agent Chat (covers look-and-click steps). */
   plan_approved?: boolean;
 }
 
@@ -57,9 +57,9 @@ export interface StartedStep {
   created: boolean;
 }
 
-/** The idempotency key of a mission step's E31 task. */
+/** The idempotency key of a mission step's task. */
 export function stepKey(mission_id: string, step_no: number, run = 1): string {
-  // R122: a rerun is a new run with its own tasks, so its keys differ from the first run's (run 1 keeps the old key)
+  // A rerun is a new run with its own tasks, so its keys differ from the first run's (run 1 keeps the old key)
   return run > 1 ? `${mission_id}/r${run}/${step_no}` : `${mission_id}/${step_no}`;
 }
 
@@ -102,7 +102,7 @@ async function cleanupMachines(deps: FanoutDeps, groups: Map<string, MissionStep
 }
 
 /**
- * R147 / R148(b) / R161: once the plan starts, the mission chat keeps the whole plan as a normal message (the same short lines as the
+ * Once the plan starts, the mission chat keeps the whole plan as a normal message (the same short lines as the
  * approval card: one plain line per step), marked with the time it was approved, so it stays after the approval card in Agent Chat closes.
  * Machines are named as fleet.status names them. A chat that cannot be written never stops the start.
  */
@@ -125,10 +125,10 @@ async function sayPlan(deps: FanoutDeps, mission: { mission_id: string; name?: s
 }
 
 /**
- * mission.start: ONE E31 task per machine (v0.11.1 D48, Cheng 30 Nov on testrun 6). A machine runs its tasks in arrival order and
+ * mission.start: ONE task per machine. A machine runs its tasks in arrival order and
  * a model may reorder them, so the owner's steps for one machine are one task: body.steps holds them in step order and a clean-up
  * step goes last (body.cleanup_last: the machine closes what this mission opened when the steps end). The step -> task links all
- * point at that task. A machine that only gets a clean-up (R68) gets a task of its own, created after the work tasks.
+ * point at that task. A machine that only gets a clean-up gets a task of its own, created after the work tasks.
  */
 export async function missionStart(deps: FanoutDeps, params: StartParams): Promise<{ state: string; steps: StartedStep[] }> {
   const mission_id = params.mission_id;
@@ -162,7 +162,7 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
     ...(r.way_hint !== undefined ? { way_hint: r.way_hint } : {}),
     ...showsOf(r),
   });
-  // R158: a learned state for the step (none when the journal is not there or cannot be read: the step check works as before)
+  // A learned state for the step (none when the journal is not there or cannot be read: the step check works as before)
   const showsOf = (r: MissionStepRow): { done_shows?: LearnedShows[] } => {
     if (!deps.learnedShows || isCleanupStep(r.instruction)) return {};
     try {
@@ -217,7 +217,7 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
     }
     for (const r of list) taskOf.set(r.step_no, { task_id: res.task.task_id, created: res.created });
   }
-  // R68: a clean-up step the owner wrote also goes to the other machines of the plan (a capability: step may land anywhere, so then
+  // A clean-up step the owner wrote also goes to the other machines of the plan (a capability: step may land anywhere, so then
   // every online machine); each closes only the apps THIS mission opened there. Created after every work task: queues are in order.
   const cleanupRow = ordered.find((r) => isCleanupStep(r.instruction));
   if (cleanupRow) {

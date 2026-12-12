@@ -1,8 +1,8 @@
-// Learn service (R72): the "Watch me" sessions and the owner's learned skills (list, rename, delete, replay, run by name).
+// Learn service: the "Watch me" sessions and the owner's learned skills (list, rename, delete, replay, run by name).
 // Skills live in the existing skills store (LearnStorePort), tied to the app's origin like any app driver skill.
-// C13 (docs/78-v110-design.md 5.1 'Hooks'): replay, verify and the R122 mission proof (markTest with a run) each write one
+// replay, verify and the mission proof (markTest with a run) each write one
 // `skill_run` through skill_run.ts recordRun, after the run and never awaited by its result.
-// C14 (docs/78-v110-design.md 5.4 points 2-3, 6.1, 6.4, 6.9 'C14'): before an agent / mission / fast_route run, the guard
+// before an agent / mission / fast_route run, the guard
 // health_guard.ts mayRun (one indexed read of skill_health) holds a skill that failed the same way twice with nothing changed;
 // verify(id, pane, {data}) test-runs other steps without writing anything (the rollback check), and rollbackTo writes the old
 // steps as version n+1 in saveRepair's order (the current steps kept first).
@@ -58,18 +58,18 @@ export interface LearnSession {
   secrets: number;
 }
 
-/** R116: how a run reaches the app's own tools, and asks the owner before a change. */
+/** How a run reaches the app's own tools, and asks the owner before a change. */
 export interface LearnToolsPort {
   /** The client for the app's own site as seen from this pane (no sign-in sent), or undefined when none can be made. */
   client(origin: string, paneId: string): ToolClient | undefined;
   /** Asks the owner before a change step (true = approved). Without it a change is never called. */
   approve?(ask: ToolApproval & { skill: string; title: string; app: string }): Promise<boolean>;
-  /** C13: the version the app's MCP server said of itself (serverInfo.version), when one answered here; never guessed. */
+  /** The version the app's MCP server said of itself (serverInfo.version), when one answered here; never guessed. */
   appVersion?(origin: string): string | undefined;
 }
 
 /**
- * C13: who ran a skill, for its run record. `via` defaults to owner / agent from the replay's `as`. `defer` (the mission runner):
+ * Who ran a skill, for its run record. `via` defaults to owner / agent from the replay's `as`. `defer` (the mission runner):
  * the record waits for the step's proof (markTest with a run), so one mission run writes one record with the step's judgement.
  */
 export interface RunMeta {
@@ -90,52 +90,52 @@ export interface LearnServiceDeps {
   /** Pause between replay steps (ms). */
   settleMs?: number;
   sleep?: (ms: number) => Promise<void>;
-  /** F4 (review): how long after a test run's limit its pane turn is given up when an act never answers (ms, default 20 s). */
+  /** How long after a test run's limit its pane turn is given up when an act never answers (ms, default 20 s). */
   turnGraceMs?: number;
   /** Ledger note for a saved, renamed, deleted or replayed skill (best effort). */
   audit?: (what: string, detail: Record<string, unknown>) => void;
-  /** R118: per-app address vocabulary store (keys and value meanings). */
+  /** per-app address vocabulary store (keys and value meanings). */
   vocab?: VocabStore;
   /**
-   * R140: this machine's skill sharing (plan/skills_sync.ts SkillShare), told when a copy is merged away so the copy is removed on every
+   * This machine's skill sharing (plan/skills_sync.ts SkillShare), told when a copy is merged away so the copy is removed on every
    * machine and never comes back from one (null or absent: the node shares nothing). Looked up at each merge.
    */
   share?: () => MergeShare | null | undefined;
   /**
-   * R141: writes a backup of these learned skills (whole folders) before "delete all" archives them; returns where. Without it delete all
+   * Writes a backup of these learned skills (whole folders) before "delete all" archives them; returns where. Without it delete all
    * refuses: nothing is deleted without a backup first.
    */
   backup?: (ids: string[]) => Promise<string>;
   /**
-   * R152: told after "delete all" with the apps whose skills were really deleted (not the ones that stayed), so the node forgets what it
+   * Told after "delete all" with the apps whose skills were really deleted (not the ones that stayed), so the node forgets what it
    * remembers as covered by them (the exploring skill's journal, the last coverage report). Best effort: a failure here never undoes a delete.
    */
   afterDeleteAll?: (apps: LearnedApp[]) => Promise<void> | void;
-  /** R141: a skill was saved or its steps replaced: the node test-runs it right away (mission/src/learn/trials.ts). */
+  /** A skill was saved or its steps replaced: the node test-runs it right away (mission/src/learn/trials.ts). */
   onSaved?: (id: string) => void;
-  /** C13: gets one `skill_run` record per run of a skill (best effort, never awaited; a throw is dropped). */
+  /** Gets one `skill_run` record per run of a skill (best effort, never awaited; a throw is dropped). */
   run?: (p: SkillRunPayload) => unknown;
-  /** C13: this machine's name and Kheira's version for the run record (only when known). */
+  /** This machine's name and Kheira's version for the run record (only when known). */
   machine?: () => string | undefined;
   kheiraVersion?: string;
   /**
-   * C14: the one indexed read of a skill's hold (health_guard.ts holdReader over node.db skill_health). Absent = nothing is
+   * The one indexed read of a skill's hold (health_guard.ts holdReader over node.db skill_health). Absent = nothing is
    * ever held. A lifted hold (7 days, skill or app changed) is written as one `skill_hold_lifted` through `audit`.
    */
   health?: HoldRead;
 }
 
-/** R140: what the learn service needs of skill sharing when it merges a copy away. */
+/** What the learn service needs of skill sharing when it merges a copy away. */
 export interface MergeShare {
   /** Records each folder's identity and versions (read before the copy is archived). */
   list(): Promise<unknown>;
-  /** R141: the owner deleted this skill: on "all" machines or "here" only. */
+  /** The owner deleted this skill: on "all" machines or "here" only. */
   forget(skill: string, scope: "all" | "here"): Promise<void>;
   /** The copy `skill` was merged into `into`: removed on every machine, and no version of it is installed here again. */
   merged(skill: string, into: string): Promise<void>;
 }
 
-/** R140: one near-copy merged into the skill that stays. */
+/** One near-copy merged into the skill that stays. */
 export interface MergedCopy {
   kept: string;
   dropped: string;
@@ -145,10 +145,10 @@ export interface MergedCopy {
 interface Live {
   info: LearnSession;
   rec: Recorder;
-  /** R108: how many recorded steps earlier skills (cut) already took, and the page the next one starts on. */
+  /** How many recorded steps earlier skills (cut) already took, and the page the next one starts on. */
   cutAt: number;
   cutUrl: string | undefined;
-  /** D104: no name was given, so the app's name follows the page's title as it is when a skill is saved (a late title renames it) */
+  /** No name was given, so the app's name follows the page's title as it is when a skill is saved (a late title renames it) */
   autoName: boolean;
 }
 
@@ -171,13 +171,13 @@ const BUSY_WAIT_MS = 1500;
 export const PANE_BUSY_REASON = "the pane was busy with something else, so I could not test it yet";
 /** The reason of a test run whose pane never answered an act: the run was given up (the skill is not blamed; it is tried again when the open apps change). */
 export const PANE_NO_ANSWER = "the pane did not answer";
-/** F4 (review): a pane's turn ends this long after the run's time limit even when an act never answers (ms), and the cap of a run with no limit. */
+/** A pane's turn ends this long after the run's time limit even when an act never answers (ms), and the cap of a run with no limit. */
 export const TURN_GRACE_MS = 20_000;
 const TURN_NO_LIMIT_MS = 60_000;
-/** C13: a test that ended with one of these reasons ran nothing of the skill: it writes no run record. */
+/** A test that ended with one of these reasons ran nothing of the skill: it writes no run record. */
 const NOT_RUN: ReadonlySet<string> = new Set([PANE_BUSY_REASON, PANE_NO_ANSWER, "the time was up before the test could start"]);
 
-/** D97: a skill run that handed over to the agent, on one pane: what the agent does next is recorded as the candidate new steps. */
+/** A skill run that handed over to the agent, on one pane: what the agent does next is recorded as the candidate new steps. */
 interface RepairTurn {
   skill: string;
   title: string;
@@ -194,18 +194,18 @@ export class LearnService {
   private readonly deps: LearnServiceDeps;
   private seq = 0;
   private tools: LearnToolsPort | undefined;
-  /** C13: the SKILL.md text of each skill as last read (skill_hash of its run record). */
+  /** The SKILL.md text of each skill as last read (skill_hash of its run record). */
   private readonly texts = new Map<string, string>();
-  /** C13: a mission replay whose record waits for the step's proof, per pane (the next replay on the pane replaces it). */
+  /** A mission replay whose record waits for the step's proof, per pane (the next replay on the pane replaces it). */
   private readonly deferred = new Map<string, { skill: string; res: RunRes; ctx: RunCtx; held?: true }>();
-  /** C14: holds already written as lifted (skill + held_since), so a lift is written once, not on every run. */
+  /** Holds already written as lifted (skill + held_since), so a lift is written once, not on every run. */
   private readonly lifted = new Set<string>();
 
   constructor(deps: LearnServiceDeps) {
     this.deps = deps;
   }
 
-  /** R116: the node gives the service its way to reach an app's own tools once the panes and the approvals exist. */
+  /** The node gives the service its way to reach an app's own tools once the panes and the approvals exist. */
   setTools(t: LearnToolsPort | undefined): void {
     this.tools = t;
   }
@@ -232,7 +232,7 @@ export class LearnService {
       if (l.info.state === "recording" && l.info.pane_id === paneId) throw new LearnError("E_CONFLICT", `already watching you in this app (${l.info.name}); stop that one first`);
     }
     const given = typeof p.app_name === "string" ? p.app_name.replace(/\s+/g, " ").trim().slice(0, 60) : "";
-    // D104: a "name" that is only an address is not a name: the page's own title (or the site's name) is used instead
+    // A "name" that is only an address is not a name: the page's own title (or the site's name) is used instead
     const custom = looksLikeAddress(given) ? "" : given;
     const learned: LearnedApp = { name: custom || app.name || originOf(app.origin), origin: originOf(app.origin) };
     const id = this.deps.newId?.() ?? `lr-${this.now().getTime().toString(36)}-${(++this.seq).toString(36)}`;
@@ -247,11 +247,11 @@ export class LearnService {
     return { ...info };
   }
 
-  /** The steps of the Watch-me recording running on a pane, with the time each was recorded (R75-2 links captured calls by it). */
+  /** The steps of the Watch-me recording running on a pane, with the time each was recorded (links captured calls by it). */
   stepTimeline(paneId: string): Array<{ index: number; kind: string; at: number; text?: string; words: string }> {
     for (const l of this.live.values()) {
       if (l.info.state !== "recording" || l.info.pane_id !== paneId) continue;
-      // R75-3: the typed text (never a secret one) finds an op's arguments; the words are saved with the learned ops
+      // The typed text (never a secret one) finds an op's arguments; the words are saved with the learned ops
       return l.rec.steps.map((s, index) => ({
         index,
         kind: s.kind,
@@ -269,7 +269,7 @@ export class LearnService {
     return l;
   }
 
-  /** D102: is a Watch/Learn recording running on this pane (the owner's, or an agent's)? The check-up leaves such a pane alone. */
+  /** Is a Watch/Learn recording running on this pane (the owner's, or an agent's)? The check-up leaves such a pane alone. */
   recordingOn(paneId: string): boolean {
     for (const l of this.live.values()) if (l.info.pane_id === paneId && l.info.state === "recording") return true;
     return false;
@@ -292,18 +292,18 @@ export class LearnService {
 
   /** Saves one skill from the steps recorded and not yet taken, keeps the recording running for the next. */
   private async saveSteps(l: Live, stepsIn: LearnStep[], nameRaw: unknown, objective?: ObjectiveGoal): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated?: boolean }> {
-    // D108d: a skill never starts with a click that only opened a popover or menu its next step did not use
+    // A skill never starts with a click that only opened a popover or menu its next step did not use
     const { steps, lead } = dropIdleOpeners(stepsIn);
     const name = cleanName(nameRaw);
-    // D104 (B8): a title that arrived after the watch began names the app now, so the skill is filed under it
+    // A title that arrived after the watch began names the app now, so the skill is filed under it
     if (l.autoName) {
       const now = this.deps.panes.app(l.info.pane_id);
       if (now && now.name && originOf(now.origin) === l.info.app.origin) l.info.app = { ...l.info.app, name: now.name };
     }
     const derived = deriveGoal(name, steps);
-    // R115: an exploring objective keeps its plain words and (unless the goal is a switch end state) its done-check
+    // An exploring objective keeps its plain words and (unless the goal is a switch end state) its done-check
     const goal: LearnGoal = objective ? { ...derived, objective: objective.objective, ...(objective.check && !derived.end ? { check: objective.check } : {}) } : derived;
-    // D95 + R118: the direct way (1 to 3 address parameters) of the control step(s) in this skill, when the recording saw them work
+    // The direct way (1 to 3 address parameters) of the control step(s) in this skill, when the recording saw them work
     const gi = goalStepIndex(steps);
     const cutDirects: DirectWay[] = [];
     for (let idx = 0; idx < steps.length; idx++) {
@@ -322,17 +322,17 @@ export class LearnService {
       }
       if (entries.length > 0) this.deps.vocab.merge(l.info.app.origin, l.info.app.name, entries);
     }
-    // R112b: extract inputs (blanks) from typed values and address values; update the skill title with [blank]
+    // Extract inputs (blanks) from typed values and address values; update the skill title with [blank]
     const data = withObjectiveInputs(applySkillBlanks({ v: 1, app: l.info.app, name, start_url: objective?.start ?? l.cutUrl ?? l.rec.startUrl, steps, goal, ...(direct ? { direct } : {}), ...(objective?.tool ? { tool: objective.tool } : {}) }), objective?.inputs);
     const everything = await this.all();
-    // R115 (docs 68, item 7): the same objective in the same app is updated, never saved twice
+    // The same objective in the same app is updated, never saved twice
     if (objective) {
       const mine = { objective: objective.objective, ...(goal.check ? { check: goal.check } : {}) };
-      // R140: a name merged into a skill (its alias) is that skill's objective too: exploring finding it again updates the merged skill
+      // A name merged into a skill (its alias) is that skill's objective too: exploring finding it again updates the merged skill
       const dup = everything.find((s) => s.info.app.origin === data.app.origin && (sameObjective(mine, { objective: s.data.goal?.objective ?? s.data.name, ...(s.data.goal?.check ? { check: s.data.goal.check } : {}) }) || (s.data.aliases ?? []).some((a) => sameObjective(mine, { objective: a }))));
       if (dup) return this.updateObjective(dup, data, l.rec.startUrl);
     }
-    // R141: a near-copy of a skill of this app (the same objective in other words) is never a second skill: a WORKING one stays as it is
+    // A near-copy of a skill of this app (the same objective in other words) is never a second skill: a WORKING one stays as it is
     // (the new name becomes another name of it), any other is updated with these steps (kept older steps, test cleared: tested again)
     const candidate = { info: { id: "", title: titleOf(data.app, data.name), name: data.name, app: data.app, steps: steps.length }, data };
     const near = everything.find((s) => nearCopy(candidate, s));
@@ -365,7 +365,7 @@ export class LearnService {
     };
   }
 
-  /** R141: a new recording is a near-copy of this working skill: it stays as it is and answers to the new name too. */
+  /** A new recording is a near-copy of this working skill: it stays as it is and answers to the new name too. */
   private async keepWorking(near: { info: LearnedSkillInfo; data: LearnedSkillData }, name: string): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated: boolean }> {
     const names = [near.data.name, ...(near.data.aliases ?? [])].map(norm);
     if (!names.includes(norm(name))) {
@@ -379,14 +379,14 @@ export class LearnService {
   }
 
   /**
-   * R108: save the steps recorded since the last save as a skill with this name and keep recording (an exploring agent saves one
+   * Save the steps recorded since the last save as a skill with this name and keep recording (an exploring agent saves one
    * skill per useful path it finds). The next skill starts on the page the app is on now.
    */
   async cut(id: string, name: unknown, objective?: ObjectiveGoal): Promise<{ session: LearnSession; skill: LearnedSkillInfo; updated?: boolean }> {
     const l = this.session(id);
     if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is already ${l.info.state}`);
     const all = await l.rec.finish();
-    // R116: a skill whose first way is the app's own tool needs no recorded step
+    // A skill whose first way is the app's own tool needs no recorded step
     const fresh = objective?.tool ? [] : all.slice(l.cutAt);
     if (fresh.length === 0 && !objective?.tool) throw new LearnError("E_BAD_REQUEST", "nothing new was recorded since the last saved skill: do the path in the app, then save it");
     const { skill, updated } = await this.saveSteps(l, fresh, name, objective);
@@ -403,7 +403,7 @@ export class LearnService {
     }
   }
 
-  /** R115: forgets the steps recorded since the last saved skill (a press that led nowhere must not become the start of the next skill). */
+  /** Forgets the steps recorded since the last saved skill (a press that led nowhere must not become the start of the next skill). */
   async drop(id: string): Promise<void> {
     const l = this.session(id);
     if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is already ${l.info.state}`);
@@ -411,8 +411,8 @@ export class LearnService {
   }
 
   /**
-   * R115: the exploring pass found an objective this app already has a skill for: its steps, goal and done-check are replaced by the new
-   * ones, the old steps are kept (references/steps-v<n>.json, D97), the version goes up and the test result is cleared (a new test run follows).
+   * The exploring pass found an objective this app already has a skill for: its steps, goal and done-check are replaced by the new
+   * ones, the old steps are kept (references/steps-v<n>.json), the version goes up and the test result is cleared (a new test run follows).
    */
   private async updateObjective(dup: { info: LearnedSkillInfo; data: LearnedSkillData }, fresh: LearnedSkillData, startUrl: string): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated: boolean }> {
     const write = this.deps.store.writeFile;
@@ -431,7 +431,7 @@ export class LearnService {
     return { skill: { ...dup.info, steps: next.steps.length, ...(next.inputs?.length ? { inputs: next.inputs } : {}) }, data: next, updated: true };
   }
 
-  /** Stop and save as a skill tied to the app's origin (or discard). `name` (R108) names the last skill; steps earlier cuts took are not saved twice. */
+  /** Stop and save as a skill tied to the app's origin (or discard). `name` names the last skill; steps earlier cuts took are not saved twice. */
   async stop(id: string, save = true, name?: unknown): Promise<{ session: LearnSession; skill?: LearnedSkillInfo }> {
     const l = this.session(id);
     if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is already ${l.info.state}`);
@@ -459,7 +459,7 @@ export class LearnService {
     for (const s of await this.deps.store.list()) {
       const p = parseSkillText(s);
       if (!p) continue;
-      // R112b: persist derived blanks once on load so SKILL.md on disk matches loaded data for rename/verify/repair patches
+      // Persist derived blanks once on load so SKILL.md on disk matches loaded data for rename/verify/repair patches
       const patches = legacyBlankPatches(s);
       if (patches.length > 0) {
         try {
@@ -478,22 +478,22 @@ export class LearnService {
     return (await this.all()).map((s) => s.info);
   }
 
-  /** D102: every learned skill with its data (the check-up reads what each skill holds). */
+  /** Every learned skill with its data (the check-up reads what each skill holds). */
   async listWithData(): Promise<Array<{ info: LearnedSkillInfo; data: LearnedSkillData }>> {
     return this.all();
   }
 
-  /** R112b: skill list formatted for the planner's app card (`AppAbilities.skills`), including each skill's inputs. */
+  /** Skill list formatted for the planner's app card (`AppAbilities.skills`), including each skill's inputs. */
   async abilities(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string }>> {
-    // R141: only skills whose last test run here worked are offered
+    // Only skills whose last test run here worked are offered
     return plannerSkillCard((await this.all()).filter((s) => s.data.test?.status === "working"), appOrigin);
   }
 
-  /** R112d: the skill list for the planner with each skill's test status (working / not_working / untested): the planner is told only working ones. */
+  /** The skill list for the planner with each skill's test status (working / not_working / untested): the planner is told only working ones. */
   async skillCard(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string; status: "working" | "not_working" | "untested"; way: "command" | "address" | "clicks"; examples?: Record<string, string> }>> {
     const all = (await this.all()).filter((s) => !appOrigin || s.info.app.origin === appOrigin);
     const card = plannerSkillCard(all);
-    // R140: how each skill works and an example per input, so the planner can choose the exact skill for a step
+    // How each skill works and an example per input, so the planner can choose the exact skill for a step
     return card.map((c, i) => {
       const s = all[i]!;
       const way = (s.data.tool?.steps.length ?? 0) > 0 ? ("command" as const) : s.data.direct ? ("address" as const) : ("clicks" as const);
@@ -502,7 +502,7 @@ export class LearnService {
     });
   }
 
-  /** R118: the address vocabulary stored for one app (or every app). */
+  /** The address vocabulary stored for one app (or every app). */
   addressVocab(appOrigin?: string): AppAddressVocab[] {
     if (!this.deps.vocab) return [];
     if (appOrigin) {
@@ -513,16 +513,16 @@ export class LearnService {
   }
 
   /**
-   * R112d: the page structure of the pane now, one line per named element (`switch "Live Flights: ON" [on]`), never pixels. A mission step's
+   * The page structure of the pane now, one line per named element (`switch "Live Flights: ON" [on]`), never pixels. A mission step's
    * done-when is checked against these lines. Password-like fields are left out.
    */
   async look(paneId: string, keep: readonly string[] = []): Promise<string[]> {
     const v = await this.deps.panes.view(paneId, { refs: true });
     const lines: string[] = [];
     if (v.title) lines.push(`page "${v.title.slice(0, 80)}"`);
-    // D109a: the page address counts as page text for a step's done-when (the map position lives in it: lat=..&lon=..).
+    // The page address counts as page text for a step's done-when (the map position lives in it: lat=..&lon=..).
     if (v.url) lines.push(`address "${v.url.slice(0, 300)}"`);
-    // R177: a map's position readout is page text, not a named element ("NORMAL METRO SECTOR 1.35N 104.00E", "01°21'51\"N 103°59'29\"E"):
+    // A map's position readout is page text, not a named element ("NORMAL METRO SECTOR 1.35N 104.00E", "01°21'51\"N 103°59'29\"E"):
     // without it the step check never saw that a search had moved the map to the place
     const readouts = readoutLines(v.text);
     for (const t of readouts) lines.push(`text "${t}"`);
@@ -534,8 +534,8 @@ export class LearnService {
       lines.push(`${r.role} "${r.name.replace(/\s+/g, " ").slice(0, 80)}"${on}`);
       if (lines.length >= 120) break;
     }
-    // R179: the page's short plain-text lines (a details card, a panel: "## SIA934", "Singapore Airlines · Airliner"), not only its controls:
-    // Changi run v1.0.18 step 4 was refused three times while the app's own card named the aircraft the agent had selected
+    // The page's short plain-text lines (a details card, a panel: "## SIA934", "Singapore Airlines · Airliner"), not only its controls:
+    // Changi run step 4 was refused three times while the app's own card named the aircraft the agent had selected
     lines.push(...panelLines(v.text, names, new Set(readouts), keep));
     return lines;
   }
@@ -558,7 +558,7 @@ export class LearnService {
   }
 
   /**
-   * D102: files a skill under another app name (the check-up does this for a skill saved under a bare address). Only the name the owner
+   * Files a skill under another app name (the check-up does this for a skill saved under a bare address). Only the name the owner
    * sees changes: the skill's id, steps and test result stay. Refuses a name that is another bare address.
    */
   async refile(id: string, appNameRaw: unknown): Promise<LearnedSkillInfo> {
@@ -571,17 +571,17 @@ export class LearnService {
   }
 
   /**
-   * D102: folds a duplicate into the skill that stays: the stayer also answers to the duplicate's name (and the names it had), and the
+   * Folds a duplicate into the skill that stays: the stayer also answers to the duplicate's name (and the names it had), and the
    * duplicate leaves the active list. It is archived, not deleted: the archive keeps it (the owner can bring it back).
    */
   async merge(keepId: string, dropId: string): Promise<{ kept: LearnedSkillInfo; alias: string }> {
     if (keepId === dropId) throw new LearnError("E_BAD_REQUEST", "a skill cannot be merged into itself");
     const keep = await this.get(keepId);
     const drop = await this.get(dropId);
-    // R140: sharing learns the copy's identity while its folder is still there (the same order as Delete: list, archive, then tell)
+    // Sharing learns the copy's identity while its folder is still there (the same order as Delete: list, archive, then tell)
     const share = this.deps.share?.() ?? null;
     await share?.list().catch(() => undefined);
-    // R140: the kept skill keeps what the copy was (its steps, goal and test result) next to its own older steps (local only, not shared)
+    // The kept skill keeps what the copy was (its steps, goal and test result) next to its own older steps (local only, not shared)
     const write = this.deps.store.writeFile;
     const history = { merged_at: this.now().toISOString(), skill: dropId, name: drop.data.name, ...(JSON.parse(keptStepsText(drop.data)) as object) };
     if (write) await write.call(this.deps.store, keepId, `references/merged-${dropId.slice(0, 80)}.json`, `${JSON.stringify(history, null, 1)}\n`).catch(() => undefined);
@@ -590,14 +590,14 @@ export class LearnService {
     const aliases = [...(keep.data.aliases ?? []), ...names];
     if (names.length > 0) for (const p of aliasPatches(keep.data, aliases)) await this.deps.store.patch(keepId, p.from, p.to);
     await this.deps.store.archive(dropId);
-    // R140: the copy is gone on every machine and never comes back from one (skills_sync.ts merged); best effort, like Delete's
+    // The copy is gone on every machine and never comes back from one (skills_sync.ts merged); best effort, like Delete's
     await share?.merged(dropId, keepId).catch(() => undefined);
     this.deps.audit?.("learn_merged", { kept: keepId, dropped: dropId, aliases: names });
     return { kept: { ...keep.info, ...(aliases.length ? { aliases } : {}) }, alias: drop.data.name };
   }
 
   /**
-   * R140: merges the near-copies of each app (the same objective in other words, near_copy.ts nearCopy) into the one that stays (the working
+   * Merges the near-copies of each app (the same objective in other words, near_copy.ts nearCopy) into the one that stays (the working
    * one, then untested, then not working yet; then the one with an end state and more repairs). The copy's name stays as an alias, its
    * steps are kept in the kept skill's folder, the copy goes to the archive, and sharing removes it from every machine. `app` limits it to
    * one app's origin. Never throws for a copy that cannot be merged (it stays as it is).
@@ -620,7 +620,7 @@ export class LearnService {
   }
 
   /**
-   * R141 (Cheng: "delete all the skills and try to build a new set that work"): every learned skill of this machine is backed up (deps.backup,
+   * Every learned skill of this machine is backed up (deps.backup,
    * whole folders) and only then archived (nothing is erased: the archive keeps them too). Sharing is told for each, on `scope` ("all": the
    * realm removes them from every machine and an older copy never comes back). Refuses without a backup, or while a recording runs.
    */
@@ -645,7 +645,7 @@ export class LearnService {
       await share?.forget(id, scope).catch(() => undefined);
     }
     this.repairs.clear();
-    // R152: what the node remembers as covered by these skills goes with them (never for a skill that stayed: it still covers)
+    // What the node remembers as covered by these skills goes with them (never for a skill that stayed: it still covers)
     const apps = new Map<string, LearnedApp>();
     for (const s of every) if (deleted.includes(s.info.id) && !kept.some((k) => k.skill === s.info.id)) apps.set(s.info.app.origin, s.info.app);
     if (apps.size > 0) {
@@ -659,7 +659,7 @@ export class LearnService {
     return { deleted, kept, backup };
   }
 
-  /** R140: is any Watch/Learn or exploring recording running on this node (the background tidy waits for it to end)? */
+  /** Is any Watch/Learn or exploring recording running on this node (the background tidy waits for it to end)? */
   recording(): boolean {
     for (const l of this.live.values()) if (l.info.state === "recording") return true;
     return false;
@@ -688,7 +688,7 @@ export class LearnService {
           norm(unblankName(s.info.name, s.info.inputs)) === q ||
           norm(titleOf(s.info.app, unblankName(s.info.name, s.info.inputs))) === q,
       );
-      // D102: a name merged into this skill by the check-up still finds it
+      // A name merged into this skill by the check-up still finds it
       if (hit.length === 0) hit.push(...pool.filter((s) => (s.data.aliases ?? []).some((a) => norm(a) === q)));
       if (hit.length === 1) return hit[0]!;
       if (hit.length > 1) throw new LearnError("E_CONFLICT", `more than one app has "${query}": say "<app>: ${query}" (${hit.map((h) => h.info.title).join("; ")})`);
@@ -698,7 +698,7 @@ export class LearnService {
     throw new LearnError("E_NOT_FOUND", near.length > 1 ? `which one: ${near.map((n) => n.info.title).join("; ")}` : `no learned skill called "${query}"`);
   }
 
-  /** C13: the run record's context of one run of this skill (who, where, which version); recordRun builds the rest. */
+  /** The run record's context of one run of this skill (who, where, which version); recordRun builds the rest. */
   private runCtx(s: { info: LearnedSkillInfo; data: LearnedSkillData }, via: SkillRunVia, meta: RunMeta | undefined, t0: number, inputs?: Record<string, string>): RunCtx {
     let machine: string | undefined;
     try {
@@ -736,7 +736,7 @@ export class LearnService {
   /** `port` runs the steps instead of the service's own pane port (an agent's run_skill goes through the pane actor that holds the lease). */
   async replay(query: string, paneId: string, as: ReplayAs = "owner", signal?: AbortSignal, port?: LearnPanePort, inputs?: Record<string, string>, opts: { search?: boolean; run?: RunMeta } = {}): Promise<ReplayResult> {
     if (!paneId) throw new LearnError("E_BAD_REQUEST", "pane_id is required");
-    // D97: a new run of the agent on this pane ends an earlier hand-over
+    // A new run of the agent on this pane ends an earlier hand-over
     if (as === "agent") this.repairs.delete(paneId);
     const app = this.deps.panes.app(paneId);
     if (!app) throw new LearnError("E_NOT_FOUND", "that pane is not open here");
@@ -745,12 +745,12 @@ export class LearnService {
       throw new LearnError("E_BAD_REQUEST", `"${s.info.title}" belongs to ${s.info.app.origin}; this pane shows ${originOf(app.origin)}`);
     }
     const via: SkillRunVia = opts.run?.via ?? (as === "owner" ? "owner" : "agent");
-    // C14: a skill that failed the same way twice with nothing changed is not run again by an agent, a mission or the fast path.
+    // A skill that failed the same way twice with nothing changed is not run again by an agent, a mission or the fast path.
     // The guard comes before the run's start time, so a lift it writes is older than the run it lets through.
     const verdict = this.guard(s, via, opts.run, inputs);
     const t0 = this.now().getTime();
     if (!verdict.run) return this.heldRun(s, paneId, as, via, opts.run, t0, inputs, verdict);
-    // C13: one record per run, written after it and never awaited; a mission run's record waits for the step's proof
+    // One record per run, written after it and never awaited; a mission run's record waits for the step's proof
     const noteRun = (r: RunRes): void => {
       if (!this.deps.run) return;
       try {
@@ -771,20 +771,20 @@ export class LearnService {
     }
     noteRun({ replay: res });
     this.deps.audit?.("learn_replayed", { skill: s.info.id, as, status: res.status });
-    // D97: the agent finishes what the run could not: its next pane actions are the candidate new steps (only for a skill with an end state to confirm)
+    // The agent finishes what the run could not: its next pane actions are the candidate new steps (only for a skill with an end state to confirm)
     if (as === "agent" && res.status === "needs_agent" && res.failed_step && goalStepIndex(s.data.steps) >= 0) await this.armRepair(paneId, s.info, res.failed_step.index);
-    // D96: a skill whose test run did not work (or never ran) says so, so the agent tells the owner and does not trust it blindly
+    // A skill whose test run did not work (or never ran) says so, so the agent tells the owner and does not trust it blindly
     const t = s.data.test;
     if (t && t.status !== "working" && as === "agent") {
       const note = t.status === "not_working" ? `Note: this skill's test run did not work yet (${t.reason ?? "no reason kept"}): tell the owner you used a skill that is not working yet, and check the result yourself.` : `Note: this skill was never test-run${t.reason ? ` (${t.reason})` : ""}: tell the owner, and check the result yourself.`;
       return { ...res, message: `${res.message} ${note}` };
     }
-    // C14: an owner run of a held skill runs, and says so
+    // An owner run of a held skill runs, and says so
     if (verdict.note) return { ...res, message: `${verdict.note} ${res.message}` };
     return res;
   }
 
-  /** C14: the hold check of one run (health_guard.ts mayRun on the one indexed read); a lifted hold is written once. */
+  /** The hold check of one run (health_guard.ts mayRun on the one indexed read); a lifted hold is written once. */
   private guard(s: { info: LearnedSkillInfo; data: LearnedSkillData }, via: SkillRunVia, meta: RunMeta | undefined, inputs?: Record<string, string>): GuardVerdict {
     if (!this.deps.health) return { run: true };
     let v: GuardVerdict;
@@ -817,7 +817,7 @@ export class LearnService {
     return v;
   }
 
-  /** C14: a held run: nothing runs; one `skill_run {result: held}` grouped with the failure it repeats, and the plain line. */
+  /** A held run: nothing runs; one `skill_run {result: held}` grouped with the failure it repeats, and the plain line. */
   private async heldRun(s: { info: LearnedSkillInfo; data: LearnedSkillData }, paneId: string, as: ReplayAs, via: SkillRunVia, meta: RunMeta | undefined, t0: number, inputs: Record<string, string> | undefined, v: Extract<GuardVerdict, { run: false }>): Promise<ReplayResult> {
     const res: ReplayResult & { held: true } = { skill: s.info.id, title: s.info.title, status: "failed", steps: [], message: v.message, held: true };
     if (this.deps.run) {
@@ -836,20 +836,20 @@ export class LearnService {
         // a run record never breaks a run
       }
     }
-    // D97: "your finish repairs the skill": what the agent now does on this pane becomes the new steps when the end state shows
+    // "your finish repairs the skill": what the agent now does on this pane becomes the new steps when the end state shows
     // (nothing of the skill ran, so the agent's actions are the whole new way; only for a skill with an end state to confirm)
     if (as === "agent" && goalStepIndex(s.data.steps) >= 0) await this.armRepair(paneId, s.info, 0);
     return res;
   }
 
-  /** C14: skill_hash of the skill text as last read (get / list fill it), or undefined. */
+  /** skill_hash of the skill text as last read (get / list fill it), or undefined. */
   textHash(id: string): string | undefined {
     const t = this.texts.get(id);
     return t === undefined ? undefined : skillHash(t, "learned");
   }
 
   /**
-   * C14: the hold that stands for an agent run of this skill now (the check-up's once-a-day rule), or undefined. Uses the skill
+   * The hold that stands for an agent run of this skill now (the check-up's once-a-day rule), or undefined. Uses the skill
    * text as last read (listWithData / get fill it). Never throws.
    */
   heldFor(id: string): HeldInfo | undefined {
@@ -886,7 +886,7 @@ export class LearnService {
     }
   }
 
-  /** D97: the skill whose hand-over the agent is finishing on this pane, or undefined (none, or the repair window is over). */
+  /** The skill whose hand-over the agent is finishing on this pane, or undefined (none, or the repair window is over). */
   repairing(paneId: string): { skill: string; title: string } | undefined {
     const t = this.repairs.get(paneId);
     if (!t) return undefined;
@@ -897,13 +897,13 @@ export class LearnService {
     return { skill: t.skill, title: t.title };
   }
 
-  /** D97: the hand-over on this pane is over (the pane closed, or the node stopped). Nothing is changed. */
+  /** The hand-over on this pane is over (the pane closed, or the node stopped). Nothing is changed. */
   stopRepair(paneId: string): void {
     this.repairs.delete(paneId);
   }
 
   /**
-   * D97: the agent did something on a pane (its pane action, as the recorder's input events) after a run handed the goal over to it.
+   * The agent did something on a pane (its pane action, as the recorder's input events) after a run handed the goal over to it.
    * The action is recorded; when the page now shows the goal's end state (page structure, never a picture), the steps of this turn
    * become the skill's new steps: version + 1, the old steps kept in the skill's folder, "not working yet" becomes "working". Returns
    * the one plain line for the owner when it did, else undefined. Nothing is changed for a goal that is not confirmed, for actions that
@@ -964,7 +964,7 @@ export class LearnService {
   }
 
   /**
-   * C14 (design 5.4 point 3): writes an older version's steps as version n+1, in saveRepair's order: the current steps are kept
+   * Writes an older version's steps as version n+1, in saveRepair's order: the current steps are kept
    * first as references/steps-v<n>.json, then SKILL.md is patched. `expectHash` (the skill_hash the caller tested against):
    * when the skill changed in between, nothing is written (design 6.4, no lost update). Returns the before/after hashes and the
    * new version, or undefined when nothing was written (no way to keep the old steps, the skill changed or is gone).
@@ -1003,20 +1003,20 @@ export class LearnService {
   }
 
   /**
-   * D96: the one test run of a saved skill, in the same pane, from the skill's start address (a fresh start, not wherever the pane is).
+   * The one test run of a saved skill, in the same pane, from the skill's start address (a fresh start, not wherever the pane is).
    * A skill that could change data (its words or what its steps touch) or types into a password field is never run: "untested: may
    * change data". Otherwise the skill is replayed once and marked "working" only when its goal was met (its end state was seen on the
    * page), else "not working yet" with the plain reason. The result is written into the skill's file. Never throws for a failed run.
    * `port` runs the steps instead of the service's own pane port; `limitMs` stops the run between steps when the time is used up.
-   * `handOver` (the check-up, D102): a run that stops on a step the page no longer has hands the goal to the agent like a skill run does,
-   * so the agent's own finish of the goal on that pane repairs the skill through `repairAct` (D97). Only the last such run on a pane stays armed.
-   * `stay` (R142): the start page is not loaded first: a command-only test run through the owner's attached tab leaves the page as it is.
-   * C13: a test that really ran writes one `skill_run` (via `o.via`, else check-up for a hand-over run, else test); one that ran
+   * `handOver` (the check-up): a run that stops on a step the page no longer has hands the goal to the agent like a skill run does,
+   * so the agent's own finish of the goal on that pane repairs the skill through `repairAct`. Only the last such run on a pane stays armed.
+   * `stay`: the start page is not loaded first: a command-only test run through the owner's attached tab leaves the page as it is.
+   * a test that really ran writes one `skill_run` (via `o.via`, else check-up for a hand-over run, else test); one that ran
    * nothing (may change data, app not open, pane busy or not answering) writes none.
    */
   async verify(id: string, paneId: string, o: { port?: LearnPanePort; limitMs?: number; signal?: AbortSignal; handOver?: boolean; stay?: boolean; via?: "test" | "checkup" | "share_test"; data?: LearnedSkillData } = {}): Promise<SkillTest> {
     const cur = await this.get(id);
-    // C14: `data` = run these steps instead of the file's (the rollback check): nothing is written, no record, no hand-over
+    // `data` = run these steps instead of the file's (the rollback check): nothing is written, no record, no hand-over
     const dry = o.data !== undefined;
     const s = dry ? { info: cur.info, data: o.data! } : cur;
     if (dry) o = { ...o, handOver: false };
@@ -1034,8 +1034,8 @@ export class LearnService {
       } else {
         const port = o.port ?? this.deps.panes;
         const nap = this.deps.sleep ?? ((ms: number) => new Promise<void>((r2) => setTimeout(r2, ms)));
-        // R151: one test run at a time on a pane; the time limit starts when this run's turn does, not while it waits for the one before
-        // F4 (review): a turn is bounded too. The run's limit is checked between steps only, so an act that never answers would hold the pane's turn
+        // One test run at a time on a pane; the time limit starts when this run's turn does, not while it waits for the one before
+        // a turn is bounded too. The run's limit is checked between steps only, so an act that never answers would hold the pane's turn
         // (and every later test run on it) for the life of the process: the turn ends at the limit + a grace, the run is told to stop (`gone`),
         // and whatever it answers later is dropped (it is not stored, it arms no repair).
         const bound = (o.limitMs ?? TURN_NO_LIMIT_MS) + (this.deps.turnGraceMs ?? TURN_GRACE_MS);
@@ -1069,7 +1069,7 @@ export class LearnService {
       // a busy pane that did not free up in time stays busy: never "the time was up" for a run that was refused
       if (n > 1 && left !== undefined && left <= 0) return { status: "untested", reason: PANE_BUSY_REASON, at };
       let out: SkillTest;
-      // D102: a check-up run that cannot finish may hand the goal to the agent (D97): a new run on this pane ends an earlier hand-over
+      // A check-up run that cannot finish may hand the goal to the agent: a new run on this pane ends an earlier hand-over
       if (o.handOver) this.repairs.delete(paneId);
       const timer = left !== undefined ? AbortSignal.timeout(Math.max(1, left)) : undefined;
       const signal = AbortSignal.any([gone, ...(o.signal ? [o.signal] : []), ...(timer ? [timer] : [])]);
@@ -1079,7 +1079,7 @@ export class LearnService {
           const r = await port.exec(paneId, { kind: "navigate", url: s.data.start_url }, "agent", { skill: s.info.id, title: s.info.title, step: -1, steps: s.data.steps.length });
           if (!r.ok) throw new Error(`could not open the start page: ${r.error}`);
           await nap(this.deps.settleMs ?? 250);
-          // D108g: and the page is ready before the first step: an app still starting shows its buttons but does not act on a click yet
+          // And the page is ready before the first step: an app still starting shows its buttons but does not act on a click yet
           const look = async () => (await port.view(paneId, { refs: true })) as unknown as ExploreView;
           const ready = pageReady({ surface: { look, act: async () => ({ ok: true }), save: async () => "" }, now: () => this.now().getTime(), ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}), ...(this.deps.settleMs === 0 ? { readyGapMs: 0 } : {}) });
           const shown = await ready().catch(() => undefined);
@@ -1098,9 +1098,9 @@ export class LearnService {
         });
         if (!gone.aborted) ran.res = res;
         out = outcomeOfReplay(res, s.data, at);
-        // R151: the time was used up before the first step could run: that says nothing about the skill (it is not "not working yet")
+        // The time was used up before the first step could run: that says nothing about the skill (it is not "not working yet")
         if (res.status === "failed" && res.steps.length === 0 && timer?.aborted && !o.signal?.aborted && /^Stopped before step 1$/.test(res.message)) out = { status: "untested", reason: "the time was up before the test could start", at };
-        // D102: the agent finishes what the check-up run could not (D97 rules: only a skill with an end state to confirm; nothing that saves, sends or deletes)
+        // The agent finishes what the check-up run could not (rules: only a skill with an end state to confirm; nothing that saves, sends or deletes)
         if (!gone.aborted && o.handOver && res.status === "needs_agent" && res.failed_step && goalStepIndex(s.data.steps) >= 0) await this.armRepair(paneId, s.info, res.failed_step.index);
       } catch (e) {
         out = { status: "not_working", reason: `the test run stopped: ${(e as Error).message}`.slice(0, 300), at };
@@ -1114,10 +1114,10 @@ export class LearnService {
   }
 
   /**
-   * R122: keep a test result that a mission run proved: the skill ran in a mission step and the step's done-when was confirmed (working), or
-   * it ran and did not get there (not working yet; the repair of D97 can turn it back to working). Written into the skill's file like
+   * Keep a test result that a mission run proved: the skill ran in a mission step and the step's done-when was confirmed (working), or
+   * it ran and did not get there (not working yet; the repair can turn it back to working). Written into the skill's file like
    * verify() does, without a test run of its own. Never throws; a skill that is gone changes nothing.
-   * C13: with `run` (the mission proof) it writes the one `skill_run` of that mission run: the replay on `run.pane_id` that waited for
+   * with `run` (the mission proof) it writes the one `skill_run` of that mission run: the replay on `run.pane_id` that waited for
    * this proof (its failed step and page) with the step's judgement, or, for a skill just saved from a confirmed live step, a run of
    * its own. Without `run` (a result kept for another reason) it writes none.
    */
@@ -1130,7 +1130,7 @@ export class LearnService {
         const waiting = run.pane_id !== undefined ? this.deferred.get(run.pane_id) : undefined;
         if (waiting && waiting.skill === id) {
           this.deferred.delete(run.pane_id!);
-          // C14: a held run already wrote its one record
+          // A held run already wrote its one record
           if (!waiting.held) recordRun({ ...waiting.res, test: result }, waiting.ctx);
         } else {
           recordRun({ test: result }, this.runCtx(s, run.via ?? "mission", run, this.now().getTime()));
@@ -1142,7 +1142,7 @@ export class LearnService {
     return result;
   }
 
-  /** D96: the words for a test result, for a message or a list ("working", "not working yet: ...", "untested: ..."). */
+  /** The words for a test result, for a message or a list ("working", "not working yet: ...", "untested: ..."). */
   testWords(t: SkillTest | undefined): string {
     return testWords(t);
   }

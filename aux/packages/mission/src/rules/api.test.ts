@@ -1,4 +1,4 @@
-// T172: tests for /mission/api/rules HTTP routes against a fake core.
+// Tests for /mission/api/rules HTTP routes against a fake core.
 import assert from "node:assert/strict";
 import http from "node:http";
 import { afterEach, test } from "node:test";

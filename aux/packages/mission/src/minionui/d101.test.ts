@@ -1,4 +1,4 @@
-// D101 (Kheira v1.0.4): New chat on the minion page starts really empty; nothing from before it comes back on any poll.
+// New chat on the minion page starts really empty; nothing from before it comes back on any poll.
 // Through the real routes (GET /mission/api/assist, POST /mission/api/assist/new): the old messages, the old answered
 // approvals and a reply that was still being written when New chat was pressed stay gone; an approval still waiting
 // stays visible; the poll names the chat session so another window (the add-on) can start empty too.

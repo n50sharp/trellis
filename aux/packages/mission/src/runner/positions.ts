@@ -1,4 +1,4 @@
-// R177 (Changi run on Ryzen v1.0.16, 8 Dec 03:37): the map positions a page shows, in the common ways a map app writes them, and the
+// The map positions a page shows, in the common ways a map app writes them, and the
 // page-text lines that carry one (a map's position readout). A leaf module (no imports): the step check (step_check.ts) and the learn
 // service's page look (learn/service.ts) both read it.
 //   - positionsOf   lat=..&lon=.. (an address), "lat 1.36 lon 103.99", "1.35N 104.00E", "1.35°N 104.00°E", "1.36° north, 103.99° east",
@@ -44,7 +44,7 @@ export function positionsOf(page: readonly string[]): LatLon[] {
 }
 
 /**
- * R179: the page's short plain-text lines for the step check's look (a details card or a panel: \"## SIA934\", \"Singapore Airlines · Airliner\"),
+ * The page's short plain-text lines for the step check's look (a details card or a panel: \"## SIA934\", \"Singapore Airlines · Airliner\"),
  * as `title "..."` (a heading line) and `panel "..."` rows. Left out: the pane's fence and headers, element lines (\"[e12] button ...\"), a
  * control's own name (`names`, already a row), the position readouts (`readouts`, already rows) and lines with no letter or digit. Lines
  * with one of `keep` (the names the agent's answer gives) come first, then headings, then the rest: at most `max`, each at most 120 characters.
@@ -73,7 +73,7 @@ export function panelLines(text: string | undefined, names: ReadonlySet<string> 
   return [...kept.slice(0, 20), ...heads.slice(0, 20), ...rest].slice(0, max);
 }
 
-/** R177: the lines of a page's text that carry a map position (at most `max`, each cut to 120 characters), for the step check's look. */
+/** The lines of a page's text that carry a map position (at most `max`, each cut to 120 characters), for the step check's look. */
 export function readoutLines(text: string | undefined, max = 4): string[] {
   if (!text) return [];
   const out: string[] = [];

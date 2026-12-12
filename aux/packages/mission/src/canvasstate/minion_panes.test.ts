@@ -1,4 +1,4 @@
-// D34 (v0.10.14): what the owner's page gets for a minion's browser-extension tab: its list row carries when it came up, and
+// What the owner's page gets for a minion's browser-extension tab: its list row carries when it came up, and
 // "no picture yet" is said as waiting (409 E_UNAVAILABLE), never as closed (404).
 import { test } from "node:test";
 import assert from "node:assert/strict";

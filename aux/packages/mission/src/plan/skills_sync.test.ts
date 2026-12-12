@@ -1,4 +1,4 @@
-// R134 SHARE-2 (docs/design/2026-12-06-r134-use-source-code.md 1.2, 1.4, 1.6, 1.7): every machine gets every learned
+// See docs/design/2026-12-06-r134-use-source-code.md 1.2, 1.4, 1.6, 1.7. Every machine gets every learned
 // skill through the overlord. Real temp dirs, the real minion/remote ops over an in-memory channel, the real adopter.
 // The install and delete cases follow Hermes tests/tools/test_skills_sync.py.
 import assert from "node:assert/strict";
@@ -707,7 +707,7 @@ test("sharing switched off: the list says off and nothing is written", async (t)
   assert.equal(md(b), text);
 });
 
-// ---- v1.1.2 M12: kept workflow skills (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5) --------------------
+// ---- kept workflow skills (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5) --------------------
 
 function workflowMd(name: string, body: string[] = ["1. Run the tests", "2. Build the release", "3. Tell the owner it is ready"]): string {
   return ["---", `name: ${name}`, 'description: "Check the build before a release"', "metadata:", "  created_by: workflow", "  version: 2", "---", ...body, ""].join("\n");

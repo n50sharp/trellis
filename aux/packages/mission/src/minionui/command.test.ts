@@ -1,4 +1,4 @@
-// R123 rework: the minion page's chat.command, built from the chat's own log and the agent control port.
+// The minion page's chat.command, built from the chat's own log and the agent control port.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

@@ -1,4 +1,4 @@
-// R205-E: mission session warm on arrival, rollover on context usage > 0.6 or >= 3 compactions,
+// Mission session warm on arrival, rollover on context usage > 0.6 or >= 3 compactions,
 // bounded results digest (<= 40 lines), and ended-session guards.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -190,7 +190,7 @@ test("R205-E: ended session refuses turns, throws on brief, returns false on war
   assert.equal(await m1.warm("a1"), false);
   assert.equal(warmCalls.length, 0, "warmSession not called for ended session");
 
-  // R205-A rerun semantics: sessions.of("m1") returns a fresh, non-ended session.
+  // Rerun semantics: sessions.of("m1") returns a fresh, non-ended session.
   const m1Rerun = sessions.of("m1");
   assert.notEqual(m1Rerun, m1);
   assert.equal(m1Rerun.ended(), false);

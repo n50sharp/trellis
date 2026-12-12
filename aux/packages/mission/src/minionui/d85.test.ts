@@ -1,4 +1,4 @@
-// D85: POST /mission/api/assist returns the history row's msg_id when chat.ask appends to history.
+// POST /mission/api/assist returns the history row's msg_id when chat.ask appends to history.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";

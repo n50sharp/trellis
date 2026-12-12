@@ -1,4 +1,4 @@
-// v1.1.2 X4 (docs/e2e-effibit01/2026-12-11/explore-causes.md fix 3): after the new skills' tests, exploring from the chat re-checks the saved skills
+// See docs/e2e-effibit01/2026-12-11/explore-causes.md fix 3. After the new skills' tests, exploring from the chat re-checks the saved skills
 // that cover items (port.recheck), in what is left of the same time and under the same one approval, and the closing message counts the tries:
 // "I made N tries: X new items, Y re-checks of saved skills (Z still work), W failed; T not reached." New skills are reported, not required.
 import assert from "node:assert/strict";

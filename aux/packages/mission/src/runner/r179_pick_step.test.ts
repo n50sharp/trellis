@@ -1,4 +1,3 @@
-// R179 (Changi run on Ryzen v1.0.18, 8 Dec 06:56, mission m-01M99BJF6N6YAW0K079TM9BJ2J, docs/e2e-ryzen/2026-12-08/M1-chat-v118-run1.txt):
 // step 4 "Watch the live map, pick any one aircraft that is leaving Changi, select it so its details are shown, and post in the chat its
 // callsign and whatever airline and destination the app gives for it" was refused three times (6:08, 7:14, 7:49) with "The page shows: button
 // \"Clear selected data layers\"; button \"Open AI chat\"" while the app's own details card named SIA934 (Ryzen node.db, the agent's
@@ -25,7 +24,7 @@ const SAID_608 =
   "overlord: Aircraft selected on the map — it's flight SIA934, and the app's own details card says Singapore Airlines, flying from Singapore (SIN) to Denpasar-Bali (DPS). The card on screen right now (live feed, refreshed about 12 seconds ago): airliner, cruising level 12,000 ft, 375 kt, heading 172°, 47 km flown of the 1,372‑km route.\n\nStep done: yes";
 const SAID_749 =
   "overlord: Same aircraft still selected and its details are on screen, now further along — flight SIA934, Singapore Airlines, Singapore (SIN) to Denpasar-Bali (DPS).\n\nFresh read just now: 15,400 ft (climbed 4,600 ft in the last two minutes), 65 km of the 1,671‑km route flown, about 2 h 16 min to go, position roughly 0.95°N 104.4°E, data updated 14 seconds ago.\n\nStep done: yes";
-/** 4:45: the agent's own words that it could not show the details (R175: never confirmed). */
+/** 4:45: the agent's own words that it could not show the details (never confirmed). */
 const SAID_445 =
   "overlord: I picked one aircraft leaving Changi — callsign SIA934 — but I could not get the app to show its details panel, so the selection part isn't confirmed; and the app gives no airline and no destination for it.\n\nStep done: no";
 

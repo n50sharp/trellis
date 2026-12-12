@@ -1,4 +1,4 @@
-// R123 (Kheira v1.0.7): MinionChat.command for the minion page's Agent Chat (and the add-on side panel that talks to it).
+// MinionChat.command for the minion page's Agent Chat (and the add-on side panel that talks to it).
 // Same engine as the overlord's chat (assist/commands.ts runChatCommand); this file only connects it to the minion chat's own log and
 // to the agent's control port, so aux-node's createMinionChat needs one line: `command: createMinionChatCommand({...})`.
 import { runChatCommand, type ChatCommandResult, type PendingSteers, type TranscriptLine } from "../assist/commands.ts";
@@ -25,7 +25,7 @@ export interface MinionChatCommandDeps {
 }
 
 /**
- * R181: `typed` is the owner's own words when a bare "stop" typed in the chat runs as /stop (the line shows what was typed);
+ * `typed` is the owner's own words when a bare "stop" typed in the chat runs as /stop (the line shows what was typed);
  * `extra` goes after the command's answer (a stop names the waiting messages it dropped).
  */
 export interface MinionChatCommandOpts {

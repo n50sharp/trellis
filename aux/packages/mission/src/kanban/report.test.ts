@@ -1,4 +1,4 @@
-// R112f: an ended mission gets one plain report in chat and on its board card with steps, ways, targets with times and pictures.
+// An ended mission gets one plain report in chat and on its board card with steps, ways, targets with times and pictures.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

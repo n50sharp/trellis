@@ -1,4 +1,4 @@
-// R200 F4 (docs/ux/v112/r200-chat-speed.md section 3, card F4): assist.ts warms the chat session
+// assist.ts warms the chat session
 // on history load (GET) and New chat, at most once per session, in the background; failures are logged only.
 import { test } from "node:test";
 import assert from "node:assert/strict";

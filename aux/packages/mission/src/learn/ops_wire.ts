@@ -1,7 +1,7 @@
-// Binds the Learn API session (apilearn.ts) to the op synthesis, the one check replay and the review card (R75-3):
+// Binds the Learn API session (apilearn.ts) to the op synthesis, the one check replay and the review card:
 //   a stopped session -> synthesizeOps -> verify once each in the app's own pane (op_call.ts callOp) -> a review in Agent Chat
-//   -> Keep / Drop / Rename + Save -> a new version of app-driver-<slug> through the T1 change path (the `propose` port).
-// The node (aux-node wire_services.ts) supplies the pane's page, the T1 proposal path, the skills folder reader and the ledger.
+//   -> Keep / Drop / Rename + Save -> a new version of app-driver-<slug> through the change path (the `propose` port).
+// The node (aux-node wire_services.ts) supplies the pane's page, the proposal path, the skills folder reader and the ledger.
 // Nothing here opens a browser, imports a cookie or calls a registry; the only network is the page's own fetch.
 
 import type http from "node:http";
@@ -77,7 +77,7 @@ export function bindLearnOps(d: LearnOpsWireDeps): LearnOpsWiring {
     };
     const r = await ops.begin(s);
     const works = r.ops.filter((o) => o.verify.state === "works");
-    // R117 review 2: say "kept" only when the save really went through, and pass its own words (saved / waiting for the owner's OK)
+    // Say "kept" only when the save really went through, and pass its own words (saved / waiting for the owner's OK)
     let savedOk = false;
     let savedMessage: string | undefined;
     if (e.explore && works.length > 0) {

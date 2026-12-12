@@ -1,4 +1,4 @@
-// R116: the closing message of exploring names the skills that use the app's own tools, and says a change asks first every time.
+// The closing message of exploring names the skills that use the app's own tools, and says a change asks first every time.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { exploreClosing } from "./explore_chat.ts";

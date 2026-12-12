@@ -1,4 +1,4 @@
-// R168 (Cheng 7 Dec, v1.0.14 Test M2): (a) a search/place step types into a CLEARED box and presses Enter, and a skill that did is confirmed only when the
+// (a) a search/place step types into a CLEARED box and presses Enter, and a skill that did is confirmed only when the
 // map is near the place; (b) Live Flights ON / FALLBACK / STALE with a count is done, and the step prompt forbids reloads and re-toggles.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -66,7 +66,7 @@ test("R168a: placeEvidence: near, far, and moved-since-before when no coordinate
   assert.match(placeEvidence(step, AT_CHANGI, places), /Changi/);
   assert.equal(placeEvidence(step, DROPDOWN, places), "");
   assert.equal(placeEvidence(step, DROPDOWN, [], DROPDOWN), "", "unmoved");
-  // R177: Changi is a well-known place now (its coordinates come from the step's words); a place with no known coordinates still uses moved-since-before
+  // Changi is a well-known place now (its coordinates come from the step's words); a place with no known coordinates still uses moved-since-before
   assert.match(placeEvidence(step, AT_CHANGI, [], DROPDOWN), /which is Singapore Changi Airport/);
   const unknown = { instruction: "Put Serangoon Gardens in view on the map.", goal: "", done_when: "The map is centred on Serangoon Gardens" };
   assert.match(placeEvidence(unknown, AT_CHANGI, [], DROPDOWN), /the map shows a position/);

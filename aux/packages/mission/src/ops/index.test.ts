@@ -1,4 +1,4 @@
-// T121: the ops router answers its stub routes and leaves every other path to the next handler.
+// The ops router answers its stub routes and leaves every other path to the next handler.
 
 import assert from "node:assert/strict";
 import http from "node:http";

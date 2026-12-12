@@ -1,4 +1,4 @@
-// R116: replaySkill runs the app's own tool first (tool > address > clicks). A FAKE app and a fake pane (nothing here names a real app).
+// replaySkill runs the app's own tool first (tool > address > clicks). A FAKE app and a fake pane (nothing here names a real app).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { replaySkill } from "./replay.ts";

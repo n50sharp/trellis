@@ -1,4 +1,4 @@
-// R116: LearnService saves, tests and runs a skill whose first way is the app's own tool (a FAKE app; nothing here names a real app).
+// LearnService saves, tests and runs a skill whose first way is the app's own tool (a FAKE app; nothing here names a real app).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LearnService, parseSkillText } from "./index.ts";

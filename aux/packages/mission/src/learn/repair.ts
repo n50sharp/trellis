@@ -1,4 +1,4 @@
-// D97 (Kheira v1.0.4): when a run of a learned skill returns needs_agent and the agent then reaches the goal another way, the steps the
+// When a run of a learned skill returns needs_agent and the agent then reaches the goal another way, the steps the
 // agent took become the skill's new steps (version + 1, the old steps kept in the skill's folder). This file holds the pure parts:
 // did the agent reach the goal (read from the page's names and on/off states, never a picture), what the new steps are, and the words.
 // The state of a hand-over (arm, record, repair) lives in service.ts (LearnService.replay / repairAct); the wiring that hands the agent's

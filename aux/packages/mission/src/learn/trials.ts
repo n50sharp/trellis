@@ -1,16 +1,15 @@
-// R141 (CHANGELOG R141, Cheng: "a lot of skills that I not sure it working ... build a new set that work without causing confusion to the
-// agents"): a learned skill is offered to the planner and to agents only once its last test run on this machine worked (skills/src/loader.ts
+// A learned skill is offered to the planner and to agents only once its last test run on this machine worked (skills/src/loader.ts
 // offeredToAgents, plan/abilities.ts). So every skill that was never tried (saved by exploring, use source code or Watch/Learn) gets its one
 // test run RIGHT AWAY, one at a time, before it becomes usable:
 //   - a skill that could change something is never run: it is only marked "untested: may change data (...)" (service.verify with no pane runs
-//     nothing for such a skill: the D96 guard of every test run), so it stays out of the planner's list;
+//     nothing for such a skill: the guard of every test run), so it stays out of the planner's list;
 //   - a safe one is test-run on a Trellis pane where its app is open, with the app's saved state put back afterwards (`around`); read-only
 //     ones first (an app command that only reads, then a skill that only opens an address, then clicks, fewest steps first);
 //   - nothing runs while a mission step runs here, a recording / exploring pass / Learn API session is on (it waits, then goes on);
 //   - a skill whose app is not open waits until a pane of it opens; one whose app did not answer is tried again when the open apps change;
 //   - after a test run the near-copies of that app are merged into the one that works (LearnService.mergeNearCopies, near_copy.ts).
 // Skills that arrived from another machine are tested by the arrival test (aux-node wire_learn.ts createSkillArrival); `skip` leaves them.
-// The test run is the one of the skill check-up and of arrivals (service.verify, D96/D102/R134). Replaces R140's slow background loop.
+// The test run is the one of the skill check-up and of arrivals (service.verify). Replaces the slow background loop.
 
 import { unsafeReason } from "./skilltest.ts";
 import { PANE_NO_ANSWER, type LearnService, type MergedCopy } from "./service.ts";
@@ -121,7 +120,7 @@ export function createSkillTrials(d: SkillTrialsDeps): SkillTrials {
         down.add(s.info.id);
         result = await d.service.markTest(s.info.id, { status: "untested", reason: TRIAL_NOT_ANSWERING });
       }
-      // R151 (F4): a pane that never answered an act is not the skill's fault either: it is tried again when the open apps change
+      // A pane that never answered an act is not the skill's fault either: it is tried again when the open apps change
       if (result.status === "untested" && result.reason === PANE_NO_ANSWER) down.add(s.info.id);
       apps.add(s.info.app.origin);
       out.tested.push({ skill: s.info.id, title: s.info.title, result });

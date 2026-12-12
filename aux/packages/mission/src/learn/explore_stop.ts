@@ -1,4 +1,4 @@
-// v1.0.12 (card t_13f3b8df item 4): one way to stop a running exploring session from anywhere: the owner's Stop in Watch/Learn, the
+// One way to stop a running exploring session from anywhere: the owner's Stop in Watch/Learn, the
 // owner's "/stop" or "stop" in Agent Chat. Before, a stop ended only the data-call capture or the agent turn, and Kheira went on with
 // its feature pass, the test runs (which click) and the review, then posted "finished ... saved".
 // Design taken from Hermes agent/estop.py (engage / is_engaged / paused_reply): one sticky stop that every later phase looks at,

@@ -1,8 +1,8 @@
-// R175 / R177: the Changi run on Ryzen v1.0.16, 8 Dec 03:37 (docs/e2e-ryzen/2026-12-08/M1-chat-v116-run1.txt, mission m-01M9905S6FE92DVF35H7SH8379).
-// R175: step 4's agent answered "I couldn't select an aircraft on the map ... I can't confirm a click landed on one", yet the step was
+// The Changi run on Ryzen, 8 Dec 03:37 (docs/e2e-ryzen/2026-12-08/M1-chat-v116-run1.txt, mission m-01M9905S6FE92DVF35H7SH8379).
+// step 4's agent answered "I couldn't select an aircraft on the map ... I can't confirm a click landed on one", yet the step was
 // "confirmed (agent): button \"Clear selected data layers\"; button \"Open AI chat\"; button \"list aircraft departing Changi airport now ...\""
 // (unrelated buttons, the last one an echo of what the agent itself had typed), and step 5 then watched "that same aircraft" with nothing chosen.
-// R177: step 2 typed "Singapore Changi Airport" + Enter and the map moved to 1.35N 104.00E, but the check refused it: its page read listed only
+// step 2 typed "Singapore Changi Airport" + Enter and the map moved to 1.35N 104.00E, but the check refused it: its page read listed only
 // named elements, never the map's position readout (page text), and the plan carried no coordinates for Changi.
 // The page lines, the agent's words and the plan's step words below are the run's own (Ryzen node.db events and the planner journal).
 import assert from "node:assert/strict";
@@ -109,7 +109,7 @@ async function until(what: string, ok: () => boolean): Promise<void> {
   assert.fail(`never happened: ${what}`);
 }
 
-// ---- R175
+// ---- layer and subject checks
 
 test("R175: the agent's own 'I couldn't select an aircraft' is never confirmed, whatever the page shows: one more way, then the owner's question", async () => {
   for (const ending of ["", "\n\nStep done: no", "\n\nStep done: yes"]) {
@@ -205,7 +205,7 @@ test("R175: nothingChosen: skipped or not-done chooser; a resumed task, a plan w
   assert.equal(nothingChosen({ n: 2, instruction: "Watch the Live Flights count for 5 minutes.", goal: "" }, [s4], [{ step: 4, confirmed: false, skipped: true }]), undefined, "a watch that follows nothing earlier");
 });
 
-// ---- R177
+// ---- known place checks
 
 test("R177: positions in the common readout forms: N/E letters, degree signs, words, degrees-minutes-seconds", () => {
   const near = (got: Array<{ lat: number; lon: number }>, lat: number, lon: number) => got.some((p) => Math.abs(p.lat - lat) < 0.01 && Math.abs(p.lon - lon) < 0.01);
@@ -248,7 +248,7 @@ test("R177: Changi's coordinates are known from the step's words; the first try'
   assert.match(dmsOnly.evidence, /Singapore Changi Airport/);
   // the map somewhere else is refused, by the known coordinates
   assert.match(lenientVerdict({ step: STEP2, page: before, said: STEP2_SAID_1, readable: true }).failure ?? "", /another place than Singapore Changi Airport/);
-  // a skill step's map check (R168) knows Changi too
+  // A skill step's map check knows Changi too
   assert.match(placeEvidence(STEP2, after, []), /which is Singapore Changi Airport/);
   // a step that does something else on the map around Changi is not judged by where the map is
   assert.equal(lenientVerdict({ step: STEP4, page: after, said: "Done. Step done: yes", readable: true, before }).accept, false);

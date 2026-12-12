@@ -1,4 +1,4 @@
-// T112 tests: goal judgement turn from a fake agent reply; owner confirm or override (spec 009 scenario 7).
+// Goal judgement turn from a fake agent reply; owner confirm or override (spec 009 scenario 7).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -214,7 +214,7 @@ test("override of the whole verdict ends the mission; the book replays to the sa
   });
 });
 
-// --- v0.11.1 D45 + D48: missions with no goals or every goal met finish by themselves ---
+// --- missions with no goals or every goal met finish by themselves ---
 
 test("no success goals: the mission ends done by itself, no model turn, no Confirm", async () => {
   await withMission(async ({ api, core, mission_id }) => {

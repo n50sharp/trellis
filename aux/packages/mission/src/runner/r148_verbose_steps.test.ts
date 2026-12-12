@@ -1,4 +1,4 @@
-// R148a (Cheng, 7 Dec 2026): "i still don't see the verbose i wanted from the agent on the step he is taking and the outcome. I need to
+// "i still don't see the verbose i wanted from the agent on the step he is taking and the outcome. I need to
 // see the result in the chat." For every planned step the mission chat shows each action the agent or skill takes, in plain words, with
 // its outcome, and the step's result (the data it got), not only "Step n of m" / "confirmed". Real mission runner on the real TaskRunner,
 // its task.progress lines fed to the real MissionChat projection; fakes only for the host, the agent and the page.

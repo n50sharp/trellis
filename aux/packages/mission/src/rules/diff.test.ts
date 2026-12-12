@@ -1,4 +1,4 @@
-// T172: tests for line diff between rule bundle versions.
+// Tests for line diff between rule bundle versions.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { diffFiles, diffLines } from "./diff.ts";

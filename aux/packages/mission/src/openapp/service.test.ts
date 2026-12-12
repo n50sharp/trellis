@@ -1,4 +1,4 @@
-// Card t_da4bf081: policy (mission-scoped permit only when ticked), audit row, 409 offline, error bodies, over a real http server.
+// Policy (mission-scoped permit only when ticked), audit row, 409 offline, error bodies, over a real http server.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -294,7 +294,7 @@ test("R99b: real_browser on the overlord calls openLocalTab locally (even with a
   } finally { await s.close(); }
 });
 
-// ---- R101a (D62, v0.11.5): auto choice: anything a browser can open goes to the real browser through the add-on ----
+// ---- auto choice: anything a browser can open goes to the real browser through the add-on ----
 function autoRig(o: { paired?: boolean; tab?: "ok" | "fail"; minionAnswer?: MinionAnswer; local?: boolean } = {}) {
   const tabs: string[] = [];
   const local: any[] = [];
@@ -436,7 +436,7 @@ test("R103: a machine with no browser extension service at all answers as before
   assert.equal("opened_in" in r.events[0].payload, false);
 });
 
-// ---- R101a rework: on the main machine the local handler is the real createOpenAppMinion, which reads a missing real_browser as auto ----
+// ---- on the main machine the local handler is the real createOpenAppMinion, which reads a missing real_browser as auto ----
 function realLocalRig(o: { paired: boolean; tab?: "ok" | "fail" }) {
   const tabs: string[] = [];
   const handlerTabs: string[] = [];
@@ -496,7 +496,7 @@ test("R103: absent real_browser on the main machine stays in Kheira's own browse
   assert.equal(out.note, undefined);
 });
 
-// ---- R107 (Kheira v1.0.1): on a minion a browser app always opens in the real browser (so Kheira can reach it) ----
+// ---- on a minion a browser app always opens in the real browser (so Kheira can reach it) ----
 test("R107: an Edge --app=URL line for a minion with the box unticked is sent as real_browser true (a plain address still false)", async () => {
   const r = autoRig({ minionAnswer: { pane_id: "x-3-s1", url: "http://127.0.0.1:42003/", title: "T", source: "browser_ext", opened_in: "real_browser" } as MinionAnswer });
   const edge = (await r.openApp.open({ mission_id: "mis1", node_id: "m1.test", desktop_app: "msedge --app=http://127.0.0.1:42003/", real_browser: false, by: "alice" })) as any;

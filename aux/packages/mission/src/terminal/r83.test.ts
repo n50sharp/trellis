@@ -1,4 +1,4 @@
-// R83 (v0.11.2): the Terminal Clear button remembers the newest call id; the server list already answers ?after=<id>, so a
+// The Terminal Clear button remembers the newest call id; the server list already answers ?after=<id>, so a
 // reload after Clear gets only newer calls. Nothing is deleted: the full list is still there without ?after.
 import assert from "node:assert/strict";
 import { test } from "node:test";

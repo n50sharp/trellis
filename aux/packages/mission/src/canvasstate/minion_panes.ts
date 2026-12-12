@@ -1,4 +1,4 @@
-// R51 (v0.10.9): the owner watches the panes open on each minion from the Operation page. Two read-only questions go to a
+// The owner watches the panes open on each minion from the Operation page. Two read-only questions go to a
 // minion over the existing pane-op fleet path (pane_route.ts, no new fleet kind): "list" (which panes are open) and
 // "screenshot" (one small JPEG of a pane, about every 1-2 s while the view is on screen).
 //   GET /mission/api/minion-panes?node=<id>                  -> {panes:[{pane_id,node_id,title,app,url,source,...}]}
@@ -48,7 +48,7 @@ function plain(err: unknown, node: string): MinionPaneError {
   const msg = err instanceof Error ? err.message : String(err);
   const code = /^(E_[A-Z_]+)/.exec(msg)?.[1] ?? "";
   if (code === "E_NOT_FOUND") return new MinionPaneError("E_NOT_FOUND", 404, "That pane has been closed.");
-  // D34: a tab the owner attached whose first picture has not come yet is not closed and not missing a browser
+  // A tab the owner attached whose first picture has not come yet is not closed and not missing a browser
   if (code === "E_UNAVAILABLE" && /first picture/.test(msg)) return new MinionPaneError("E_UNAVAILABLE", 409, "Waiting for the first picture of this tab.");
   if (code === "E_UNAVAILABLE") return new MinionPaneError("E_UNAVAILABLE", 409, "This machine has no browser to show.");
   return new MinionPaneError("E_OFFLINE", 503, `${node} is offline or not answering.`);
@@ -64,7 +64,7 @@ export async function listMinionPanes(node: string, now: () => number = Date.now
       if (!Array.isArray(rows)) return [];
       return dedupePanesById(rows.flatMap((r) => {
         const row = cleanRow({ ...(r as object), node_id: node });
-        // D34: when the pane came up (cleanRow keeps known fields only), so the page can show the freshest one first
+        // When the pane came up (cleanRow keeps known fields only), so the page can show the freshest one first
         const at = (r as { active_at?: unknown })?.active_at;
         if (row && typeof at === "string" && at) (row as { active_at?: string }).active_at = at.slice(0, 40);
         return row ? [row] : [];

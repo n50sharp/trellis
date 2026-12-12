@@ -1,4 +1,4 @@
-// D97 (D96 review): the owner's Stop on the page (POST /mission/api/learn/<id>/stop) runs the skill's one test run; the Learn API data-call
+// The owner's Stop on the page (POST /mission/api/learn/<id>/stop) runs the skill's one test run; the Learn API data-call
 // capture of that pane is held for the whole test run, so the test replay's own calls are not kept as the app's data calls.
 import assert from "node:assert/strict";
 import http from "node:http";

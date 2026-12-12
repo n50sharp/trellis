@@ -1,4 +1,4 @@
-// D64 (Kheira v1.0.1): the browser add-on's pairing is kept on this machine, so a Kheira restart or update does not unpair it.
+// The browser add-on's pairing is kept on this machine, so a Kheira restart or update does not unpair it.
 // Real files in a temp dir. Only a hash of the session secret is stored, and the file is readable by the owner account only.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";

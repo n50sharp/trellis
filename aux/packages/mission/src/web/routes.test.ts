@@ -1,4 +1,4 @@
-// Tests for /mission/ HTTP routes (spec 009 design decisions 5, 7; scenarios 1, 8; tasks.md T105).
+// Tests for /mission/ HTTP routes (spec 009 design decisions 5, 7; scenarios 1, 8; tasks.md).
 import assert from "node:assert/strict";
 import http from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -243,7 +243,7 @@ test("POST /mission/api/missions creates mission, retired /plan returns 404, POS
 
   const id = created.mission.mission_id;
 
-  // R113a: retired GET/PUT /plan route returns 404
+  // Retired GET/PUT /plan route returns 404
   assert.equal((await fetch(`${baseUrl}/mission/api/${id}/plan`)).status, 404);
   assert.equal(
     (
@@ -314,7 +314,7 @@ test("R113b: the old /mission/api/changes route is gone; unknown /mission/api/* 
   assert.equal((await fetch(`${baseUrl}/mission/api/nope`)).status, 404);
 });
 
-// R70 / R71 (v0.10.15): the Operation page's Start button, real Delete, "Delete all archived", Archive for a judging mission.
+// The Operation page's Start button, real Delete, "Delete all archived", Archive for a judging mission.
 async function withMissionStoreServer(): Promise<{ baseUrl: string; api: Missions; events: MissionEvent[]; cleanup: () => void }> {
   const dir = mkdtempSync(join(tmpdir(), "mission-routes-r70-"));
   const events: MissionEvent[] = [];

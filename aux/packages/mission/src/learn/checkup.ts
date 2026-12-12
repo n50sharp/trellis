@@ -1,15 +1,15 @@
-// D102 (Kheira v1.0.4, docs/spec: owner words in CHANGELOG): the skill check-up the agent runs when the owner asks ("check my skills",
-// "tidy my skills"). Old skills (saved before D94-D97) were never test-run, several were duplicates and some were filed under a bare
+// The skill check-up the agent runs when the owner asks ("check my skills",
+// "tidy my skills"). Old skills (saved) were never test-run, several were duplicates and some were filed under a bare
 // address ("127.0.0.1:42003") instead of the app's name. In this order, for one app or all:
 //   1. refile: a skill whose app name is a bare address is filed under the app's name, when a skill of that address (or an open pane)
 //      knows the name;
-//   2. test: every safe skill gets one test run (service.verify, the D96 rules: a skill that could save, send, delete, buy, upload or
+//   2. test: every safe skill gets one test run (service.verify, the rules: a skill that could save, send, delete, buy, upload or
 //      types a password is never run); a skill that worked in the last day is not run again; an app that is not open is named, so
 //      the agent can ask the owner to open it;
 //   3. merge: duplicates (same app, the same objective in other words, or near-same steps: near_copy.ts nearCopy) become one: the
 //      working one stays and the other's name is kept as an alias; the copy moves to the archive (nothing is deleted).
 // Then ONE plain summary. Nothing here names an app; the pane and the store come through the LearnService.
-// C14 (docs/78-v110-design.md 5.4 point 2): a held skill (it failed the same way twice, health_guard.ts) is still test-run,
+// a held skill (it failed the same way twice, health_guard.ts) is still test-run,
 // because that is how a hold clears, but at most once a day with the same skill text (a changed skill is no longer held).
 
 import { looksLikeAddress } from "./app_name.ts";
@@ -18,7 +18,7 @@ import { unsafeReason } from "./skilltest.ts";
 import { nearCopyGroups, type Sk } from "./near_copy.ts";
 import type { LearnPanePort } from "./types.ts";
 
-// R140: the near-copy rules and the ranking live in near_copy.ts (the learn service's automatic merge uses the same ones)
+// The near-copy rules and the ranking live in near_copy.ts (the learn service's automatic merge uses the same ones)
 export { nameKey, stepsSimilar } from "./near_copy.ts";
 
 /** A pane the agent has open: where a skill of that app can be test-run. */
@@ -62,9 +62,9 @@ export interface CheckupResult {
   needOpen: string[];
   /** skills the time ran out before */
   timeUp: string[];
-  /** D97: "not working yet" skills whose goal the agent can finish by hand now on that pane: the steps are updated when it does */
+  /** "not working yet" skills whose goal the agent can finish by hand now on that pane: the steps are updated when it does */
   handOver: Array<{ title: string; pane_id: string; app: string }>;
-  /** C14: held skills that were already test-run today (not run again until tomorrow or until they change) */
+  /** Held skills that were already test-run today (not run again until tomorrow or until they change) */
   onHold?: string[];
   summary: string;
 }
@@ -140,7 +140,7 @@ export async function checkupSkills(svc: LearnService, o: CheckupOptions): Promi
     }
     const at = s.data.test?.at ? Date.parse(s.data.test.at) : NaN;
     if (s.data.test?.status === "working" && Number.isFinite(at) && started - at < recent && started - at >= 0) continue;
-    // C14: a held skill gets one test run a day (its last test is on the file; the same text, or it would not be held)
+    // A held skill gets one test run a day (its last test is on the file; the same text, or it would not be held)
     if (svc.heldFor(s.info.id) && Number.isFinite(at) && started - at < DAY_MS && started - at >= 0) {
       onHold.push(s.info.title);
       continue;
@@ -179,7 +179,7 @@ export async function checkupSkills(svc: LearnService, o: CheckupOptions): Promi
   const notWorking = final.filter((s) => s.data.test?.status === "not_working").map((s) => ({ title: s.info.title, reason: s.data.test?.reason ?? "no reason kept" }));
   const unsafe = final.filter((s) => unsafeReason(s.data)).map((s) => ({ title: s.info.title, reason: unsafeReason(s.data)! }));
   const left = new Set(final.map((s) => s.info.title));
-  // D97: the run that stopped last on a pane is still handed to the agent; one that was merged away (or is gone) is not
+  // The run that stopped last on a pane is still handed to the agent; one that was merged away (or is gone) is not
   const handOver: CheckupResult["handOver"] = [];
   for (const p of o.panes) {
     const h = svc.repairing(p.pane_id);

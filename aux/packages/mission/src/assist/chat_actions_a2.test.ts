@@ -1,4 +1,4 @@
-// R198-A2 (card t_07b9f6d7; docs/ux/v112/r198-spec.md section 3 card A, second half): the chat words for everything else the
+// See docs/ux/v112/r198-spec.md section 3, second half. The chat words for everything else the
 // buttons did. One case per sentence of the audit's MOVE INTO CHAT rows (r198-button-audit.md, inventory in
 // docs/design/2026-12-11-r198-chat-words.md): each is read by the fixed grammar (no model) into a page action, run by the one
 // dispatcher in static/chat-cards.mjs. An unknown sentence still goes to the model.
@@ -54,7 +54,7 @@ const cases: Array<[row: string, said: string, action: string, args: Record<stri
   // minion Assigned tasks
   ["N20", "show older tasks", "tasks_older", {}],
   ["tasks", "clear finished tasks", "tasks_clear", {}],
-  // R199 full screen
+  // Full screen
   ["R199", "full screen", "full_screen", { on: true }],
   ["R199", "full screen off", "full_screen", { on: false }],
   ["R199", "exit full screen", "full_screen", { on: false }],

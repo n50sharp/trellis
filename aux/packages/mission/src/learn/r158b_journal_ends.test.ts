@@ -1,4 +1,3 @@
-// R158b (Reach's two low findings on the R158 planner journal, card t_99bb8177):
 //  1. a step the owner stops, or whose paused question nobody answers (blocked), is journaled too: "stopped" is neither worked nor failed,
 //     "blocked" is the refusal (done-when words the app did not show) counted once, not again on top of the refused try that asked the question;
 //  2. an owner Retry is balanced like a Skip: the refusal that asked the question is taken back when the same step then succeeds with the same

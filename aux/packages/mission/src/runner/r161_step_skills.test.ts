@@ -1,4 +1,4 @@
-// R160 (Cheng 7 Dec 2026, verbatim): "The agent did not using the skill learn at all, confirmed by asking the agent. Need to add in standing
+// "The agent did not using the skill learn at all, confirmed by asking the agent. Need to add in standing
 // rules to use skill." The step prompt the mission runner sends the agent lists the app's WORKING skills and says: use one that fits, else do
 // the step yourself, and say which. Real mission runner on the real TaskRunner; fakes only for the host, the agent and the page.
 import { test } from "node:test";
@@ -54,7 +54,7 @@ test("R160: the step prompt lists the app's working skills (the port is asked fo
   assert.match(p, /  - "Show in gods eye view" \(app command\) \[needs: area\.place\]: The map shows the given place in view/);
   assert.match(p, /  - "Turn on live flights over the map view": The Live Flights layer switch says ON/);
   assert.match(p, /If a skill fits this step, use it .* If none fits, do the step yourself on the page\. Say in your answer which skill you used, or that none fit\./);
-  // the skills come before the done-when line, inside the step prompt (R205-A: after the brief, whose step list has each step's done-when)
+  // The skills come before the done-when line, inside the step prompt (after the brief, whose step list has each step's done-when)
   assert.ok(p.indexOf("Learned skills of this app") < p.lastIndexOf("Done when:"), p);
   assert.ok(p.indexOf("Learned skills of this app") > p.indexOf("Do ONLY this step now"), p);
   assert.match(p, /Do ONLY this step now: Type show live flights over Singapore and submit/);

@@ -1,7 +1,7 @@
-// v1.1.0 C9 (docs/78-v110-design.md 1 M1, 6.5, 6.9 'C9'): the Memory page's read API, on the overlord (aux-node missions.ts
+// See docs/78-v110-design.md 1, 6.5, 6.9. The Memory page's read API, on the overlord (aux-node missions.ts
 // http() chain, next to handlePlannerHttp) and on every minion (aux-node minion_pages.ts, next to nodeLearnHttp):
 //   GET /mission/api/memory/items?agent=&query=&include_closed=1&limit=   {items:   [{ref, text, source, ...}]}
-//     (v1.1.1 D2: an item in an open conflict also carries conflict_with: [item refs]; read-only, the owner settles it in chat)
+//     (an item in an open conflict also carries conflict_with: [item refs]; read-only, the owner settles it in chat)
 //   GET /mission/api/memory/notes?agent=                                  {notes:   [{ref, text, source, ...}]}
 //   GET /mission/api/memory/skills?agent=                                 {skills:  [{ref, text, source, ...}]}
 //   GET /mission/api/memory/changes?limit=                                {changes: [{ref, text, source, ...}]}
@@ -23,7 +23,7 @@ const ROUTE = /^\/mission\/api\/memory(?:\/([a-z]+))?\/?$/;
 export const MEMORY_LISTS = ["items", "notes", "skills", "changes", "lessons", "workflows"] as const;
 export type MemoryList = (typeof MEMORY_LISTS)[number];
 
-/** The words on the page above the lists (design 1 M1 "What the owner sees", 6.5). */
+/** The words on the page above the lists (design 1 "What the owner sees", 6.5). */
 export const MEMORY_PAGE_LINE = "Deleted memories stop being used. The record of the chat they came from is kept.";
 export const MEMORY_CHAT_HINT = "To change it, tell Kheira: forget item 3f2a / change item 3f2a to ... / restore skill x";
 export const READ_ONLY_WORDS = "This page only shows what Kheira remembers. To change something, tell Kheira in the chat, for example: forget item 3f2a.";
@@ -38,7 +38,7 @@ export interface MemoryRow {
   /** item: open | closed; skill: active | stale | archived; change: done | failed | waiting ... */
   state?: string;
   since?: string;
-  /** v1.1.1 D2: item only: the items it is in an open conflict with (refs). Settled in chat ("keep item:..."), never here. */
+  /** Item only: the items it is in an open conflict with (refs). Settled in chat ("keep item:..."), never here. */
   conflict_with?: string[];
   [k: string]: unknown;
 }

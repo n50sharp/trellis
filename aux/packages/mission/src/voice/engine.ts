@@ -1,8 +1,8 @@
-// R77 (v0.11.2): the voice engine: SenseVoice speech-to-text, run by sherpa-onnx inside a worker thread so the aux
-// event loop never blocks. R90 (v0.11.2): listen-only; the Kokoro speaking model left the pack, spoken replies use the
+// The voice engine: SenseVoice speech-to-text, run by sherpa-onnx inside a worker thread so the aux
+// event loop never blocks. Listen-only: the Kokoro speaking model left the pack, spoken replies use the
 // browser voice.
 // Specification references:
-// - CHANGELOG.md R77 (owner: speech in and voice out in Agent Chat, free and CPU-only, English and Chinese), R90 (drop Kokoro)
+// - CHANGELOG.md (owner: speech in and voice out in Agent Chat, free and CPU-only, English and Chinese; drop Kokoro)
 // - docs/research/voice-chat-options.md (stack: SenseVoiceSmall by sherpa-onnx on the node)
 //
 // Nothing here imports sherpa-onnx by package name. The engine build is a FILE in the machine's voice pack folder

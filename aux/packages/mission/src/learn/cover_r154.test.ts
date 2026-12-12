@@ -1,4 +1,4 @@
-// R154 (Changi run, 7 Dec 16:50) reworked after the Chief Engineer's review (F1-F4): a dialog or first-run screen that really covers a
+// A dialog or first-run screen that really covers a
 // click target (the pane's hit test says so) is closed with a control that only closes it; a commit-type control (Next, OK, Start ...) is
 // never pressed; a cover that asks for a decision is left alone; page words never make a cover; a missing control is a hand-over, not "done".
 import assert from "node:assert/strict";

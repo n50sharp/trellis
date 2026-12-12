@@ -1,4 +1,4 @@
-// T198 (spec 015 decision 6): sub objectives, roles and systems reach the store, the projection and the planner.
+// Sub objectives, roles and systems reach the store, the projection and the planner.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

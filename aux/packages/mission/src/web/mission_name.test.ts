@@ -1,4 +1,4 @@
-// Mission name on create: the HTTP route validates `name`, the store keeps it, old DBs migrate (card t_c0355e38).
+// Mission name on create: the HTTP route validates `name`, the store keeps it, old DBs migrate.
 import assert from "node:assert/strict";
 import http from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";

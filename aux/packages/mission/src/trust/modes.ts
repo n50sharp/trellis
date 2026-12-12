@@ -10,7 +10,7 @@ export type Mode = "advisor" | "operator" | "supervisor";
 export const MODES: readonly Mode[] = ["advisor", "operator", "supervisor"];
 
 /**
- * The three modes as Cheng defined them (R73, 30 Nov). The ledger and config keep the id "advisor"; the owner reads
+ * The three modes as Cheng defined them. The ledger and config keep the id "advisor"; the owner reads
  * "Apprentice". The mode is chosen on the overlord; a minion only SHOWS it (no mode buttons there). There are no
  * per-act confirmations in any mode (the pane gate allows every act, wire_trust_minion.ts): approval is per RUN.
  */
@@ -70,9 +70,9 @@ export type ResolvedSop = { name: string; version: string; allow: SopEntry[] };
 export interface ModesDeps {
   append: (events: Array<{ kind: string; payload: Record<string, unknown> }>) => Promise<unknown>;
   missions: Pick<Missions, "store" | "record">;
-  /** Names to {name, version, allow}; an unknown name throws E_BAD_REQUEST "no SOP skill named <x>" (T164 over T158). */
+  /** Names to {name, version, allow}; an unknown name throws E_BAD_REQUEST "no SOP skill named <x>". */
   resolveSops: (names: string[]) => Promise<ResolvedSop[]> | ResolvedSop[];
-  /** The `mission.mode` fleet command for one minion (T164 sends it). */
+  /** The `mission.mode` fleet command for one minion. */
   push: (minion: string, payload: Record<string, unknown>) => Promise<unknown> | unknown;
   defaults: { default_mode: Mode; default_sops: string[] };
   now: () => Date;
@@ -174,7 +174,7 @@ export function createModes(deps: ModesDeps): Modes {
 
       const prev = scope === "minion" ? store.minionModes(p.mission_id).find((r) => r.minion === p.minion) : undefined;
       const from: Mode | null = scope === "minion" ? (prev?.mode ?? null) : m.mode;
-      // R73: Supervisor is fully automatic with one approval to start: no SOP allow-list is added unless the owner picks one.
+      // Supervisor is fully automatic with one approval to start: no SOP allow-list is added unless the owner picks one.
       const sopNames = p.sops;
       let sops: ResolvedSop[] = [];
       if (to !== null && sopNames && sopNames.length > 0) {

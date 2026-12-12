@@ -1,4 +1,4 @@
-// D70 (Kheira v1.0.1): Loading the Operation page for a planned mission with an app does not open any app or pane;
+// Loading the Operation page for a planned mission with an app does not open any app or pane;
 // only clicking Start posts /mission/api/<id>/start to start the mission.
 import assert from "node:assert/strict";
 import { test } from "node:test";

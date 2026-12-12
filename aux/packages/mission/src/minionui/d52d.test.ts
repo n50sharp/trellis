@@ -1,4 +1,4 @@
-// D52d (v0.11.2, CHANGELOG D52 (d)): the five minion page files that R82-C4 left on no-store with no ETag
+// The five minion page files that were left on no-store with no ETag
 // (operate.html, terminal.mjs, terminal.css, minion-terminal.mjs, context-meter.mjs) go out through the shared
 // cached sender (web/static_send.ts): ETag + 304, gzip for text, Cache-Control: no-cache. Same names and paths.
 import assert from "node:assert/strict";

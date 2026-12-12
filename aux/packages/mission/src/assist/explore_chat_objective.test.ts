@@ -1,4 +1,4 @@
-// R115: the closing message of exploring says which skills were updated (same objective found again) instead of added, next to what was saved and skipped.
+// The closing message of exploring says which skills were updated (same objective found again) instead of added, next to what was saved and skipped.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { exploreClosing } from "./explore_chat.ts";

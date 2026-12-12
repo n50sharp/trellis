@@ -1,4 +1,4 @@
-// R111 rework: the node binding (createNodeCleanup) over a node's real stores: pane list, kanban cards, bus handlers, sweeper.
+// The node binding (createNodeCleanup) over a node's real stores: pane list, kanban cards, bus handlers, sweeper.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { KanbanProjection } from "../kanban/project.ts";

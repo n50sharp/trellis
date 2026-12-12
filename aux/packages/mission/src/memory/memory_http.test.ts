@@ -1,4 +1,4 @@
-// v1.1.0 C9 (docs/78-v110-design.md 1 M1, 6.5): refs (Hermes memory_fingerprint / _resolve_fingerprint), and the Memory
+// See docs/78-v110-design.md 1, 6.5. Refs (Hermes memory_fingerprint / _resolve_fingerprint), and the Memory
 // page's read API: GET only, a ref and a source line per row, text masked with the K2 module, no POST route. Real http server.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";

@@ -1,4 +1,4 @@
-// D109a (Kheira v1.0.8): the planner writes done_when as what the page SHOWS, with no values it made up itself.
+// The planner writes done_when as what the page SHOWS, with no values it made up itself.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

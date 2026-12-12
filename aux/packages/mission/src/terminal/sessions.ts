@@ -1,4 +1,4 @@
-// R38 rework: which mission a session works on. Mission task turns get a generated session id and their ledger
+// Which mission a session works on. Mission task turns get a generated session id and their ledger
 // tool_call events carry no mission id, but the runtime reports context_usage {mission_id} for every model call of the
 // turn (before its tools run), and the node's ONE context meter sees every report. observeMissionSessions() listens
 // on that meter, so the Terminal feed can scope a mission's tool calls without touching the runtime.

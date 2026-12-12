@@ -1,7 +1,7 @@
-// T109 mission kanban: a read-side projection of the replicated ledger (E36-S04).
+// Mission kanban: a read-side projection of the replicated ledger.
 // Specification references:
 // - specs/009-missions/spec.md design decision 5 (the board is a derived projection rebuilt from the ledger, event to
-//   screen within 2 s), decision 6 (columns from E31 task state), decision 9 (pane_action carries mission_id/task_id),
+//   screen within 2 s), decision 6 (columns from task state), decision 9 (pane_action carries mission_id/task_id),
 //   scenario 4 (In progress card with its last progress line; one click opens the minion's app on the canvas)
 // - specs/009-missions/tasks.md sprint 10 wave 0: GET /mission/api/<id>/kanban card shape and column map
 //
@@ -28,7 +28,7 @@ export interface KanbanCard {
   app: string | null;
   state: string;
   block_reason?: string;
-  /** R87: the plain line for a task blocked on a cap or an error ("Ran out of time on step 2 of 5 ..."); absent when there is none. */
+  /** The plain line for a task blocked on a cap or an error ("Ran out of time on step 2 of 5 ..."); absent when there is none. */
   block_detail?: string;
   /** In progress and the minion missed heartbeats. */
   degraded: boolean;
@@ -40,7 +40,7 @@ export interface KanbanCard {
   /** Open chat action (alert or approval) waiting on the owner. */
   msg_id?: string;
   /**
-   * R147 ("the same detail on the mission page's plan"): every plan step this task does, in the owner's words: the step, the skill or
+   * Every plan step this task does, in the owner's words: the step, the skill or
    * app command with its inputs (or "No skill: ..." and why) and what "done" means, the same words as the plan card in Agent Chat
    * (plan/plan_words.ts planStepDetail). Absent when the task carries no step detail.
    */
@@ -62,9 +62,9 @@ export interface KanbanBoard {
   minion?: string;
   columns: Columns;
   minions: MinionStatus[];
-  /** R112f: one plain report kept on the mission's board card once the mission ends. */
+  /** One plain report kept on the mission's board card once the mission ends. */
   report?: MissionReport;
-  /** R122: every run's report, oldest first, when the mission has run more than once (`report` is the latest). */
+  /** Every run's report, oldest first, when the mission has run more than once (`report` is the latest). */
   reports?: MissionReport[];
 }
 
@@ -99,7 +99,7 @@ type P = Record<string, unknown>;
 
 const s = (p: P, k: string): string | undefined => (typeof p[k] === "string" && p[k] !== "" ? (p[k] as string) : undefined);
 
-/** R147: the plan steps of a task, from the steps_meta its task_assigned body carries (plan/fanout.ts), in the owner's words. */
+/** The plan steps of a task, from the steps_meta its task_assigned body carries (plan/fanout.ts), in the owner's words. */
 function stepDetailsOf(p: P): PlanStepDetail[] | undefined {
   let b: unknown = p["body"];
   if (typeof b === "string") {
@@ -150,11 +150,11 @@ export interface KanbanProjectionOptions {
   /** A minion is offline (its running cards degraded) after this many ms without a heartbeat. */
   heartbeatTimeoutMs?: number;
   /**
-   * v1.2.0 M10 (R206): whether a mission is still open. With it, `trim()` drops every ended mission not touched in the last `keepMs` (24 h):
+   * Whether a mission is still open. With it, `trim()` drops every ended mission not touched in the last `keepMs` (24 h):
    * its cards, report and report history. Missing: nothing is dropped.
    */
   isOpen?: (missionId: string) => boolean;
-  /** v1.2.0 M10: every kanban event of one mission from the ledger (its own and its tasks'), for a mission that left memory; `ensure()` calls it. */
+  /** Every kanban event of one mission from the ledger (its own and its tasks'), for a mission that left memory; `ensure()` calls it. */
   load?: (missionId: string) => Promise<KanbanEvent[]>;
   keepMs?: number;
 }
@@ -172,7 +172,7 @@ export class KanbanProjection {
   private readonly reports = new Map<string, MissionReport>();
   private readonly reportHistory = new Map<string, Map<string, MissionReport>>();
   private readonly listeners = new Set<(missionId: string) => void>();
-  /** v1.2.0 M10: mission -> its task ids, when it was last touched (ms), the missions that left memory, and ones a page asked for (hold until ms). */
+  /** Mission -> its task ids, when it was last touched (ms), the missions that left memory, and ones a page asked for (hold until ms). */
   private readonly missionTasks = new Map<string, Set<string>>();
   private readonly touched = new Map<string, number>();
   private readonly gone = new Set<string>();
@@ -230,15 +230,15 @@ export class KanbanProjection {
     return t?.mission_id ?? null;
   }
 
-  /** R111: `<task_id> <pane_id>` pairs Kheira's clean-up dropped (a window that is gone). The node keeps them in a file and reloads them here before replaying the ledger. */
+  /** `<task_id> <pane_id>` pairs Kheira's clean-up dropped (a window that is gone). The node keeps them in a file and reloads them here before replaying the ledger. */
   private readonly clearedPanes = new Set<string>();
 
-  /** R111: every card that still carries a window id, with the machine (node id) the window belongs to; the leftovers finder checks each against that machine's windows. */
+  /** Every card that still carries a window id, with the machine (node id) the window belongs to; the leftovers finder checks each against that machine's windows. */
   paneRefs(): Array<{ task_id: string; mission_id: string; pane_id: string; minion: string | null }> {
     return [...this.tasks.values()].flatMap((t) => (t.pane_id && !this.clearedPanes.has(`${t.task_id} ${t.pane_id}`) ? [{ task_id: t.task_id, mission_id: t.mission_id, pane_id: t.pane_id, minion: this.minionOf(t) }] : []));
   }
 
-  /** R111: drop the card's window id for good (Kheira's clean-up). Returns false when the card has none. */
+  /** Drop the card's window id for good (Kheira's clean-up). Returns false when the card has none. */
   clearPaneRef(task_id: string): boolean {
     const t = this.tasks.get(task_id);
     if (!t?.pane_id || this.clearedPanes.has(`${t.task_id} ${t.pane_id}`)) return false;
@@ -247,7 +247,7 @@ export class KanbanProjection {
     return true;
   }
 
-  /** R111: restore the pairs a previous run cleared (call before replaying the ledger). */
+  /** Restore the pairs a previous run cleared (call before replaying the ledger). */
   restoreClearedPanes(pairs: Iterable<string>): void {
     for (const k of pairs) this.clearedPanes.add(k);
   }
@@ -270,18 +270,18 @@ export class KanbanProjection {
     return changed;
   }
 
-  /** v1.2.0 M10: something happens in this mission now: it stays held for the next 24 h. */
+  /** Something happens in this mission now: it stays held for the next 24 h. */
   touch(missionId: string): void {
     if (this.touched.has(missionId)) this.touched.set(missionId, Math.max(this.touched.get(missionId)!, this.now()));
   }
 
-  /** v1.2.0 M10: ids of the missions whose cards or reports are in memory. */
+  /** Ids of the missions whose cards or reports are in memory. */
   heldMissions(): string[] {
     return [...this.touched.keys()];
   }
 
   /**
-   * v1.2.0 M10 (R206): drop every ended mission not touched in the last 24 h (and not asked for in the last ten minutes) from memory: its cards, open
+   * Drop every ended mission not touched in the last 24 h (and not asked for in the last ten minutes) from memory: its cards, open
    * actions, report and report history. `ensure()` reads one back from the ledger. Returns how many missions left.
    */
   trim(): number {
@@ -311,7 +311,7 @@ export class KanbanProjection {
     return out.size;
   }
 
-  /** v1.2.0 M10: make `board(missionId)` whole again for a mission that left memory: its events are read from the ledger once and kept ten minutes. */
+  /** Make `board(missionId)` whole again for a mission that left memory: its events are read from the ledger once and kept ten minutes. */
   async ensure(missionId: string): Promise<void> {
     if (!this.gone.has(missionId) || !this.o.load) return;
     let p = this.loading.get(missionId);
@@ -456,7 +456,7 @@ export class KanbanProjection {
         if (!mission_id || !msg_id?.startsWith("report:")) return null;
         if (p.report && typeof p.report === "object" && !Array.isArray(p.report)) {
           this.reports.set(mission_id, p.report as MissionReport);
-          // R122: every run's report stays (a rerun posts its own, under its own msg_id)
+          // Every run's report stays (a rerun posts its own, under its own msg_id)
           let h = this.reportHistory.get(mission_id);
           if (!h) this.reportHistory.set(mission_id, (h = new Map()));
           h.set(msg_id, p.report as MissionReport);

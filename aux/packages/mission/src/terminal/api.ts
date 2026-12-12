@@ -1,5 +1,5 @@
 // Routes POST /mission/api/terminal, POST /mission/api/terminal/<id>/decide, GET /mission/api/terminal?after= (spec 015
-// tasks.md 'HTTP shapes'). The owner is the proxied login (Trellis-Login), as trust/api.ts. T200.
+// tasks.md 'HTTP shapes'). The owner is the proxied login (Trellis-Login), as trust/api.ts.
 import type http from "node:http";
 import type { TerminalService } from "./service.ts";
 import type { ToolFeed } from "./toolfeed.ts";
@@ -8,7 +8,7 @@ export interface TerminalApiDeps {
   terminal: TerminalService;
   /** the signed-in owner login of the proxied request, or null */
   owner?: (req: http.IncomingMessage) => string | null;
-  /** R38: the agents' tool calls of this machine (GET /mission/api/terminal/calls, POST .../calls/<id>/decide). */
+  /** The agents' tool calls of this machine (GET /mission/api/terminal/calls, POST .../calls/<id>/decide). */
   feed?: ToolFeed;
 }
 

@@ -1,6 +1,6 @@
 // Routes GET /mission/api/flow, POST /mission/api/flow/finish, POST /mission/api/flow/reset, GET and PUT /mission/api/welcome
-// plus GET /mission/api/welcome/models?provider=<id>[&refresh=1] (R27: the full live model list, cached; Refresh list)
-// (spec 015, tasks.md 'HTTP shapes'; finish and reset: card T216).
+// plus GET /mission/api/welcome/models?provider=<id>[&refresh=1] (the full live model list, cached; Refresh list)
+// (spec 015, tasks.md 'HTTP shapes'; finish and reset).
 import type http from "node:http";
 import type { Welcome } from "./welcome.ts";
 import type { IsolationController } from "./isolation.ts";
@@ -10,9 +10,9 @@ export interface WelcomeApiDeps {
   welcome: Welcome;
   flow: { get(login: string): Promise<FlowState> };
   owner: (req: http.IncomingMessage) => string | null;
-  /** R27: the live model list of a provider (aux-node models_catalog.ts); absent -> the route answers 404. */
+  /** The live model list of a provider (aux-node models_catalog.ts); absent -> the route answers 404. */
   models?: { list(provider: string, opts?: { refresh?: boolean }): Promise<unknown> };
-  /** R33 card 5: node isolation status & switch persistence. */
+  /** node isolation status & switch persistence. */
   isolation?: IsolationController;
 }
 

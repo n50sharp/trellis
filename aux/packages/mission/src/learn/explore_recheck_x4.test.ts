@@ -1,5 +1,4 @@
-// v1.1.2 X4 (docs/e2e-effibit01/2026-12-11/explore-causes.md fix 3; Cheng 11 Dec: "The check should not be about new skills as there are already
-// existing but how many skills were tried and it can repeated"): a covered item whose saved skill works is RE-CHECKED (its own saved test, run by
+// A covered item whose saved skill works is RE-CHECKED (its own saved test, run by
 // the wiring after the pass) instead of skipped; each re-check is a try in the journal (way "recheck"); the closing line counts the tries.
 // A small fake app (no real app is named), the real exploring pass, the real plan and journal.
 import assert from "node:assert/strict";

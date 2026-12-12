@@ -1,4 +1,4 @@
-// v1.1.1 D2 (research/v1.1-memory-skills/05-v1.1.1-design.md D2, decision 2): the Memory page's items route shows, per item,
+// See research/v1.1-memory-skills/05-v1.1.1-design.md decision 2. The Memory page's items route shows, per item,
 // the items it is in an open conflict with (conflict_with, refs). Read-only: there is still no way to settle a conflict on
 // the page (any write answers 405 with the words to say in chat). Real http server.
 import assert from "node:assert/strict";

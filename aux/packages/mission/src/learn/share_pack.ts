@@ -1,4 +1,4 @@
-// R134 SHARE-1 (docs/design/2026-12-06-r134-use-source-code.md 1.2-1.4, card 1 of section 7): a learned skill or an
+// See docs/design/2026-12-06-r134-use-source-code.md 1.2-1.4. A learned skill or an
 // app-driver skill as a package another machine can install. Pure: no network, and nothing is written to disk; the
 // caller (SHARE-2/3) stores and installs what unpackSkill() returns.
 //
@@ -288,7 +288,7 @@ function madeFields(stored: SkillShareFields, contentNow: string, input: PackInp
 
 /**
  * The skill's version: top level (old form) or under `metadata` (Agent Skills form, metadata wins), read by the skills loader
- * (v1.1.0 C3b, skills/src/spec.ts liftMetadata); "0.1.0" when there is none or it is not a usable version.
+ * (skills/src/spec.ts liftMetadata); "0.1.0" when there is none or it is not a usable version.
  */
 function versionOf(md: string): string {
   let v: unknown;
@@ -381,7 +381,7 @@ const driverName = async (origin: string): Promise<string> => (await proposeDriv
 /**
  * A driver SKILL.md with the version and, after the version, extra frontmatter lines. The lines replaced here are those of
  * proposeDriverChange's own text (always the old top-level form); what an installed driver holds is read through readDriverMd
- * and versionOf, which take both forms (v1.1.0 C3b).
+ * and versionOf, which take both forms.
  */
 async function driverText(o: { origin: string; name: string; description: string; steps: string; appKind: unknown; version: string; opNames: string[]; extra?: Obj }): Promise<string> {
   const cand = await proposeDriverChange({ app_origin: o.origin, name: o.name, description: o.description, steps: o.steps, app_kind: o.appKind === "desktop" ? "desktop" : "web" });

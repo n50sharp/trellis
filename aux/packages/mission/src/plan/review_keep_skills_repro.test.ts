@@ -1,4 +1,4 @@
-// REVIEW repro (t_de76af60): keepFirstSkills falls back to the step's POSITION when the words differ and the counts match, so a repair
+// Review repro: keepFirstSkills falls back to the step's POSITION when the words differ and the counts match, so a repair
 // that reorders two steps (new words, every hint "direct") gets each step the OTHER step's skill.
 import { test } from "node:test";
 import assert from "node:assert/strict";

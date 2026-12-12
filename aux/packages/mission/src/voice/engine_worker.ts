@@ -1,7 +1,7 @@
-// R77 (v0.11.2): the voice engine's worker thread. Loads the sherpa-onnx WebAssembly build FROM THE VOICE PACK FOLDER
+// The voice engine's worker thread. Loads the sherpa-onnx WebAssembly build FROM THE VOICE PACK FOLDER
 // (createRequire on the pack's own file; never imported by package name), builds a SenseVoice recognizer once, then serves the requests engine.ts sends, one at a time. See engine.ts for the message protocol.
 // Specification references:
-// - CHANGELOG.md R77; docs/research/voice-chat-options.md (SenseVoiceSmall by sherpa-onnx); R90 dropped the Kokoro speaker (listen-only)
+// - CHANGELOG.md; docs/research/voice-chat-options.md (SenseVoiceSmall by sherpa-onnx); dropped the Kokoro speaker (listen-only)
 import { createRequire } from "node:module";
 import path from "node:path";
 import { parentPort } from "node:worker_threads";

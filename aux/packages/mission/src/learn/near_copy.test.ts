@@ -1,4 +1,4 @@
-// R140: near-copies of one learned skill (the same objective in other words) are found, and different skills are not. The pairs are the
+// near-copies of one learned skill (the same objective in other words) are found, and different skills are not. The pairs are the
 // God's Eye View skills effibit01 listed on 2026-12-06 (GET /mission/api/learn/skills), with made-up steps.
 import assert from "node:assert/strict";
 import { test } from "node:test";

@@ -1,4 +1,4 @@
-// T156: mode store (projection of mission and minion scope, set, defaults, SOP resolution).
+// Mode store (projection of mission and minion scope, set, defaults, SOP resolution).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CoreError } from "@trellis/aux-sdk";
@@ -49,7 +49,7 @@ test("create without a mode records the default right after mission_created", as
     assert.equal(events[1]!.payload.to, "operator");
     assert.equal(modes.effective("m-1"), "operator");
     await missions.create({ text: "y", mode: "supervisor" });
-    // R73: Supervisor is fully automatic with one approval to start: it adds no SOP allow-list of its own.
+    // Supervisor is fully automatic with one approval to start: it adds no SOP allow-list of its own.
     assert.deepEqual((events[3]!.payload.sops as ResolvedSop[]).map((s) => s.name), []);
   });
 });

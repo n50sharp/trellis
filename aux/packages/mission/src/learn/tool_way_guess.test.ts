@@ -1,4 +1,4 @@
-// v1.0.12 (review MINOR B): the value guessed for a tool's input has the type the tool declares. A string input whose remembered answer
+// The value guessed for a tool's input has the type the tool declares. A string input whose remembered answer
 // value or example is a JSON number (321) was learned as the number 321, so the skill card said the input was a number and the plan check
 // refused flight "SQ321". Pure functions: no app, no network.
 import assert from "node:assert/strict";

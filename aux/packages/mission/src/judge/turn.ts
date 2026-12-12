@@ -1,16 +1,16 @@
-// T112 step 1: the overlord goal judgement turn (E36-S06). v0.11.1 (D45/D48, Cheng 30 Nov): a mission with no
+// The overlord goal judgement turn. A mission with no
 // success goals, or whose every goal is judged met, ends done by itself (actor overlord); see finishByItself.
 // Specification references:
 // - specs/009-missions/spec.md scenario 7 (goal judgement and report), design decisions 3 (mission_goal_judgement is
 //   a new ledger kind appended like any event), 6 (the chat shows it as a judgement message) and 10 (`done` requires
 //   the goal judgement; a cap hit is visible, never a silent retry)
-// - specs/009-missions/tasks.md T112
+// - specs/009-missions/tasks.md
 //
 // When a mission is `judging`, one overlord agent turn gets the success criteria and the findings (text plus
 // evidence refs) and answers with JSON rows {criterion, verdict met|unmet|unknown, evidence_refs[], reason}. An
 // invalid reply gets one repair turn. A valid reply is appended as `mission_goal_judgement`; the mission stays
 // `judging` when a goal is unmet or unclear, until the owner confirms or overrides (confirm.ts). When there are no
-// goals (no model turn at all) or every row is met, the mission ends done at once with no Confirm. The E20 caps apply:
+// goals (no model turn at all) or every row is met, the mission ends done at once with no Confirm. The caps apply:
 // a cap hit (or a reply still invalid after the repair) leaves the mission `judging` with an alert, nothing is auto-decided.
 
 import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
@@ -124,7 +124,7 @@ export function parseJudgementReply(text: string, criteria: string[]): { ok: tru
   return { ok: true, rows: [...byNo.values()].sort((a, b) => a.criterion - b.criterion) };
 }
 
-/** The E20 cap that stopped a turn, or null (a thrown E_CAP_REACHED or a budget-stop reply). */
+/** The cap that stopped a turn, or null (a thrown E_CAP_REACHED or a budget-stop reply). */
 function capHit(r: { reply?: TurnReply; error?: unknown }): string | null {
   if (r.error) return (r.error as { message?: string }).message ?? "E_CAP_REACHED";
   if (r.reply?.cap) return r.reply.cap;
@@ -152,7 +152,7 @@ export function allGoalsMet(rows: readonly { verdict: string }[]): boolean {
 }
 
 /**
- * Ends a judging mission done with no owner Confirm (D45/D48): appends mission_goal_confirmed by `overlord`, then moves
+ * Ends a judging mission done with no owner Confirm: appends mission_goal_confirmed by `overlord`, then moves
  * judging -> done. Internal path only: GoalJudge.confirm/override still need a human actor.
  */
 export async function finishByItself(
@@ -185,7 +185,7 @@ export async function judgeMission(deps: JudgeTurnDeps, mission_id: string): Pro
   if (m.state !== "judging") throw new Error(`mission ${mission_id} is ${m.state}, not judging`);
   const criteria = m.success_criteria ?? [];
   if (criteria.length === 0) {
-    // D45: nothing to check, so no model turn and no Confirm
+    // Nothing to check, so no model turn and no Confirm
     const judgement_id = deps.newId?.() ?? `j-${ulid(now().getTime())}`;
     const payload = {
       mission_id,

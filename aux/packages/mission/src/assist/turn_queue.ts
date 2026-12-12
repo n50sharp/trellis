@@ -1,4 +1,4 @@
-// R181 (Kheira v1.0.20): the owner's chat messages wait their turn instead of being refused.
+// The owner's chat messages wait their turn instead of being refused.
 // Before, a message that arrived while the agent was still answering the previous one went straight to the agent runtime, which
 // refused it ("turn already running for session ...", HTTP 500); the owner's line stayed in the chat with no answer and the next
 // answer landed under the wrong question. Now every chat (overlord Agent Chat, the minion page's chat and the add-on's side panel)
@@ -45,7 +45,7 @@ export interface ChatQueue {
   /** A stop: every waiting message of `key` is dropped (rejects ChatDropped); the running one is not touched here. Returns how many. */
   drop(key: string): number;
   /**
-   * R181 review fix (t_92c8d907 #4): a stop for the whole chat `chat`: drops what waits for every agent the chat talks to (key `chat`
+   * A stop for the whole chat `chat`: drops what waits for every agent the chat talks to (key `chat`
    * and every `chat|<agent>` key: a machine, the mission agent, the minion's exploring). Returns how many.
    */
   dropChat(chat: string): number;
@@ -104,7 +104,7 @@ export function createChatQueue(opts: { max?: number } = {}): ChatQueue {
 }
 
 /**
- * R181 review fix (t_92c8d907 #2): the plain line a chat shows when a message has to wait for a long run of another agent session
+ * The plain line a chat shows when a message has to wait for a long run of another agent session
  * (an exploring, a machine's agent), so the owner never sees only "Thinking..." for minutes. `forWhat` names what it waits for.
  */
 export function waitingLine(text: string, forWhat: string): string {

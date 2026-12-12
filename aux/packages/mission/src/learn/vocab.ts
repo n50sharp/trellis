@@ -1,4 +1,4 @@
-// R118 (Kheira v1.0.6, docs/68-skill-building-method-improvements.md item 5): address vocabulary.
+// See docs/68-skill-building-method-improvements.md item 5. Address vocabulary.
 // Learns which address keys an app uses and what each value means (toggle one control, diff, name the value;
 // allow 2-3 keys to change together; ignore keys that drift like camera position or time). Stores the vocabulary
 // with the app so a plan can set a value never shown in exploring (e.g. a layer letter seen in the seed list).
@@ -227,7 +227,7 @@ export function vocabText(vocab: AppAddressVocab): string {
 
 /**
  * Picks the stored vocabulary matching the owner's ask (by app name or host). An empty ask gets the newest; an ask that names
- * no stored app gets undefined (R118 review: never answer with a different app's keys).
+ * no stored app gets undefined.
  */
 export function pickVocab(vocabs: readonly AppAddressVocab[], ask: string): AppAddressVocab | undefined {
   const a = ask.toLowerCase();

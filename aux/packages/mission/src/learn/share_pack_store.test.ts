@@ -1,4 +1,4 @@
-// R134 SHARE-1: what unpackSkill() returns installs into the existing skills store (docs/design/2026-12-06-r134-use-source-code.md 1.2-1.4).
+// What unpackSkill() returns installs into the existing skills store (docs/design/2026-12-06-r134-use-source-code.md 1.2-1.4).
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

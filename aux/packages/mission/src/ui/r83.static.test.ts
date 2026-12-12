@@ -1,4 +1,4 @@
-// R83 (v0.11.2): runs the static tests of the minion task list (Clear finished, Show older) and the Terminal Clear button
+// Runs the static tests of the minion task list (Clear finished, Show older) and the Terminal Clear button
 // under the package test glob "src/**/*.test.ts". terminal.test.mjs and minion-operate.test.mjs are bridged by their own files
 // (terminal.static.test.ts, operate.static.test.ts); this one checks the pieces the minion page must serve.
 import assert from "node:assert/strict";

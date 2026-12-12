@@ -1,7 +1,7 @@
-// Learn API, steps 4 and 5 (R75-3, proposal 3.3 steps 5 and 6): after a Learn API session stops, turn its calls into candidate
+// Learn API, steps 4 and 5 (proposal 3.3 steps 5 and 6): after a Learn API session stops, turn its calls into candidate
 // ops (ops_synth.ts), check each once in the app's own pane (ops_verify.ts), put them on ONE review card in Agent Chat
 // (works / failed, Keep / Drop / Rename), and save what the owner kept as a NEW VERSION of app-driver-<slug>, with the
-// R72 "Watch me" steps, through the existing T1 change-proposal path (driver.ts proposeDriverChange + a `propose` port).
+// "Watch me" steps, through the existing change-proposal path (driver.ts proposeDriverChange + a `propose` port).
 //
 // What the owner sees is plain words only (PLAIN_REPLY): names like "Get flight status (flight number)", never an address,
 // an id or an error code. Writes the app made are listed as "seen, not saved". Nothing is saved until the owner presses Save,
@@ -27,7 +27,7 @@ export interface LearnOpsPorts {
   page(paneId: string): PageSession | null;
   /** The files of the existing app-driver skill, or null when there is none yet. */
   existing?(name: string): Promise<{ files: ChangeFileLike[] } | null>;
-  /** The T1 change-proposal path. `via` says where it went ("change_proposal": the gate and the owner's review; "skill_store": this machine's own skills folder). */
+  /** The change-proposal path. `via` says where it went ("change_proposal": the gate and the owner's review; "skill_store": this machine's own skills folder). */
   propose(c: { kind: "skill"; name: string; files: ChangeFileLike[]; rationale: string }): Promise<{ ok: boolean; message: string; proposal_id?: string; via: "change_proposal" | "skill_store" }>;
   /** Ledger events op_proposed / op_verified / op_saved. Best effort. */
   audit(kind: "op_proposed" | "op_verified" | "op_saved", payload: Record<string, unknown>): void | Promise<void>;
@@ -42,9 +42,9 @@ export interface LearnOpsDeps {
   paceMs?: number;
   /** Most ops checked in one review (default 12); the rest are shown as not checked. */
   maxChecked?: number;
-  /** R117: egress fetch for verifying public (auth: "none") ops. */
+  /** Egress fetch for verifying public (auth: "none") ops. */
   egressFetch?: OpFetch;
-  /** R117: lazy egress fetch resolver (used by ops_wire when wire_services does not pass egressFetch directly). */
+  /** Lazy egress fetch resolver (used by ops_wire when wire_services does not pass egressFetch directly). */
   resolveEgressFetch?: () => OpFetch | undefined;
 }
 
@@ -56,7 +56,7 @@ export interface StoppedSession {
   calls: SynthCall[];
   steps: SynthStep[];
   capture_ref?: string;
-  /** R117: approved public outside feed origins for this session. */
+  /** Approved public outside feed origins for this session. */
   approvedOrigins?: string[];
 }
 
@@ -70,7 +70,7 @@ export interface ReviewOp {
   verify: VerifyOutcome;
   /** null until the owner decides. */
   choice: "keep" | "drop" | null;
-  /** R117: plain name of the control (e.g. layer switch) that turned this read on. */
+  /** Plain name of the control (e.g. layer switch) that turned this read on. */
   control?: string;
 }
 
@@ -262,7 +262,7 @@ export class LearnOpsService {
     return this.view(r);
   }
 
-  /** Saves the kept ops (and the Watch-me steps) as a new version of app-driver-<slug> through the T1 change path. */
+  /** Saves the kept ops (and the Watch-me steps) as a new version of app-driver-<slug> through the change path. */
   async save(reviewId: string): Promise<LearnReview> {
     const r = this.get(reviewId);
     if (r.state === "saved") return this.view(r);
@@ -284,7 +284,7 @@ export class LearnOpsService {
     if (existing) {
       for (const f of existing.files) {
         if (f.path === "SKILL.md") {
-          // v1.1.0 C3b: version and app_origins at the top (old form) or under metadata (Agent Skills form, metadata wins),
+          // Version and app_origins at the top (old form) or under metadata (Agent Skills form, metadata wins),
           // read by the skills loader (skills/src/spec.ts liftMetadata); a file it cannot read keeps no version (0.1.0 next)
           let fm: Record<string, unknown> = {};
           try {
@@ -328,7 +328,7 @@ export class LearnOpsService {
         name,
         description: oldDescription ?? `Driver skill for ${r.app.name}`,
         app_kind: "web",
-        // R117 review 2: an existing driver keeps its learned steps (a new session only merges ops into it); new steps only for a new driver
+        // An existing driver keeps its learned steps (a new session only merges ops into it); new steps only for a new driver
         steps: oldSteps.length ? oldSteps : r.stepWords.length ? r.stepWords : ["Open the app."],
         ops: [],
       });

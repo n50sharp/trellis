@@ -1,5 +1,5 @@
-// Operations pages API (specs/010-ops-setup/tasks.md "HTTP shapes", wave 0 item 6): GET /mission/api/machines (T125)
-// behind the /mission/ proxy (owner-only by the core). R113b removed GET /mission/api/approvals: approvals live in Agent Chat only.
+// Operations pages API (specs/010-ops-setup/tasks.md "HTTP shapes", wave 0 item 6): GET /mission/api/machines
+// behind the /mission/ proxy (owner-only by the core). GET /mission/api/approvals is gone: approvals live in Agent Chat only.
 
 import type http from "node:http";
 

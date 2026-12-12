@@ -1,5 +1,5 @@
 // GET /mission/api/machines (specs/010-ops-setup/spec.md scenario 3, design decision 6;
-// specs/010-ops-setup/tasks.md "HTTP shapes"). T125: joins fleet.status with the kanban projection.
+// specs/010-ops-setup/tasks.md "HTTP shapes"). It joins fleet.status with the kanban projection.
 
 import type http from "node:http";
 import os from "node:os";

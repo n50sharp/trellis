@@ -1,4 +1,4 @@
-// Owner "Open app..." service on the overlord (card t_da4bf081). POST /mission/api/missions/:id/open-app {node_id, url, allow?}
+// Owner "Open app..." service on the overlord. POST /mission/api/missions/:id/open-app {node_id, url, allow?}
 // validates the address, checks the machine is online and the host is allowed for this mission, asks the minion to open a
 // browser pane (carrier: fleet kind terminal.run with an `open_app` object; the minion answers terminal.out with
 // `open_app_result`), records the owner's allow as a mission+machine+host permit and writes one audit row (pane_opened).
@@ -10,7 +10,7 @@ import { DESKTOP_CLOSE_MESSAGE, isDesktopPaneId } from "./minion.ts";
 import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
 
 /**
- * R138: the mission id the Operate page uses with "No mission" picked (POST /mission/api/missions/_none/open-app). The pane opens on the
+ * The mission id the Operate page uses with "No mission" picked (POST /mission/api/missions/_none/open-app). The pane opens on the
  * chosen machine's canvas tied to no mission: no mission apps (the owner's allow box decides, remembered under this id), and the
  * messages and the pane_opened row carry no mission_id. Real mission ids are m-<ULID>, so this one never clashes.
  */
@@ -82,13 +82,13 @@ export interface OpenAppDeps {
   machine: (nodeId: string) => Promise<MachineInfo | null>;
   /** Sends the request to the minion and resolves with its answer; rejects (or times out) when it does not answer. */
   ask: (nodeId: string, requestId: string, msg: { open_app?: unknown; close_app?: unknown }) => Promise<MinionAnswer>;
-  /** Opens/closes the pane on this overlord's own controller (card t_b0b0a212); absent when it has no pane capability. */
+  /** Opens/closes the pane on this overlord's own controller; absent when it has no pane capability. */
   askLocal?: (requestId: string, msg: { open_app?: unknown; close_app?: unknown }) => Promise<MinionAnswer>;
-  /** R81: starts a desktop app on this overlord's own Windows desktop, in-process; absent when the overlord has no desktop path. */
+  /** Starts a desktop app on this overlord's own Windows desktop, in-process; absent when the overlord has no desktop path. */
   askLocalDesktop?: (requestId: string, msg: { open_app?: unknown }) => Promise<MinionAnswer>;
-  /** R99b: opens a web address in this overlord's own real browser via BrowserExtService.openTab. */
+  /** Opens a web address in this overlord's own real browser via BrowserExtService.openTab. */
   openLocalTab?: (url: string) => Promise<MinionAnswer>;
-  /** R101a: true when this overlord's own browser add-on was paired (default: the node's browser extension wiring). */
+  /** true when this overlord's own browser add-on was paired (default: the node's browser extension wiring). */
   browserPaired?: () => boolean | Promise<boolean>;
   append: (events: Array<{ kind: string; payload: Record<string, unknown>; sensitivity?: string }>) => Promise<unknown>;
   permits: PermitStore;
@@ -110,15 +110,15 @@ export interface OpenAppResult {
   title: string;
   source: "owner_open_app" | "browser_ext";
   opened_by: string;
-  /** R101a: which browser the page opened in: the owner's real browser (through the add-on) or Trellis's own. Left out only when
+  /** Which browser the page opened in: the owner's real browser (through the add-on) or Trellis's own. Left out only when
    * this machine has no browser extension service at all (a node with no pane service, which cannot open a web page anyway)
    * and by an older minion that does not say. */
   opened_in?: OpenedIn;
-  /** R101a: a plain sentence when Open app fell back to Trellis's own browser by itself (add-on not set up, or no answer) */
+  /** A plain sentence when Open app fell back to Trellis's own browser by itself (add-on not set up, or no answer) */
   note?: string;
 }
 
-/** R81: what Open app answers for a desktop app: no address, the window and the query for desktop_snapshot / desktop_act. */
+/** What Open app answers for a desktop app: no address, the window and the query for desktop_snapshot / desktop_act. */
 export interface OpenDesktopResult {
   pane_id: string;
   node_id: string;
@@ -128,7 +128,7 @@ export interface OpenDesktopResult {
   window_query: { name: string; process?: string };
   source: "owner_open_app";
   opened_by: string;
-  /** R107: a browser app that opened but Kheira cannot reach (the add-on is not set up or did not answer): what to tell the owner */
+  /** A browser app that opened but Kheira cannot reach (the add-on is not set up or did not answer): what to tell the owner */
   note?: string;
 }
 
@@ -190,7 +190,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
     m.overlord ? d.askLocal!(newId(), msg) : d.ask(m.node_id, newId(), msg);
 
   const NOT_WINDOWS = (m: MachineInfo): string => `Desktop apps are Windows only; ${m.name} is not a Windows machine.`;
-  // R81: a desktop app has no address and no host to allow (the owner's click is the approval); the machine must be online.
+  // A desktop app has no address and no host to allow (the owner's click is the approval); the machine must be online.
   async function openDesktop(i: { mission_id: string; node_id: string; desktop_app?: unknown; canvas?: unknown; by: string }): Promise<OpenAppResult | OpenDesktopResult> {
     const name = typeof i.desktop_app === "string" ? i.desktop_app.trim() : "";
     if (!name) throw new OpenAppError("E_BAD_REQUEST", 400, "Say which app to start, for example notepad.");
@@ -212,7 +212,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       if (answer.error.code === "E_NOT_SUPPORTED" && /^Desktop apps are Windows only/.test(answer.error.message ?? "")) throw new OpenAppError("E_NOT_SUPPORTED", 501, NOT_WINDOWS(m));
       throw failure(m, answer);
     }
-    // R107: a browser app (--app-id) the minion attached to the add-on answers as a real-browser tab, not a desktop window
+    // A browser app (--app-id) the minion attached to the add-on answers as a real-browser tab, not a desktop window
     if (answer.pane_id && answer.opened_in === "real_browser" && !answer.window) {
       const title = typeof answer.title === "string" && answer.title.trim() ? answer.title.trim() : name;
       const url = typeof answer.url === "string" ? answer.url : "";
@@ -248,11 +248,11 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
   return {
     prototypeOpen: proto,
     async open(i) {
-      // R101a: a full program line that starts a known browser with one web address is that web address, not a program
+      // A full program line that starts a known browser with one web address is that web address, not a program
       let rawUrl: unknown = i.url;
       let fromLine = false;
       if (i.desktop_app !== undefined && i.desktop_app !== null) {
-        // R107: a browser line with --app-id has no address: it goes to the machine as a program line and the minion attaches the add-on
+        // A browser line with --app-id has no address: it goes to the machine as a program line and the minion attaches the add-on
         const u = browserAppLine(i.desktop_app)?.url ?? null;
         if (u === null) return openDesktop(i);
         rawUrl = u;
@@ -263,7 +263,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       const app = v.value;
       const apps = await mission(i.mission_id);
       const m = await online(i.node_id, false);
-      // R107: on a minion a browser app always opens in the real browser (else Kheira cannot reach it); a plain address follows the box (R103)
+      // On a minion a browser app always opens in the real browser (else Kheira cannot reach it); a plain address follows the box
       const mode = fromLine && !m.overlord ? "real" : browserMode(i.real_browser);
       const allowedByMission = hostsOf(apps).has(app.key);
       const allowedByPermit = d.permits.has(i.mission_id, m.node_id, app.key);

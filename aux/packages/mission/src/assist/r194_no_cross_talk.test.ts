@@ -1,4 +1,4 @@
-// v1.1.1 D14 (R194, Cheng 10 Dec: "do not have cross talk. Approval will go to the mission chat only"): tests of
+// Tests of
 //  - assist/api.ts approvalsForChat / cancelForChat: a mission's approvals only in that mission's chat, none in the Overlord chat;
 //  - assist/assist.ts: mission words in a mission's chat go to missionAct (never a model), named by the mission; the Overlord chat
 //    points words about a live mission at that mission's chat; the helper reads only the mission machine's tab;

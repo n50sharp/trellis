@@ -1,4 +1,4 @@
-// D108d (Kheira v1.0.7): a saved skill never starts with a step that only opens a popover or menu the next step does not use.
+// A saved skill never starts with a step that only opens a popover or menu the next step does not use.
 // The recorder marks such a click (LearnTarget.idleOpener); this drops the marked steps from the START of a skill before it is saved.
 // Why: a fresh load of the page does not show the popover, so a skill that starts by clicking it fails at its first step (effibit01, 5 Dec).
 import type { LearnStep } from "./types.ts";

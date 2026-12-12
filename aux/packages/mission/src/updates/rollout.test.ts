@@ -1,4 +1,4 @@
-// T176 rollout: node by node, overlord last, stops at a failure, artifact pick per os/arch, aux bundle for a bare node.
+// rollout: node by node, overlord last, stops at a failure, artifact pick per os/arch, aux bundle for a bare node.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -1,4 +1,4 @@
-// R181 (Kheira v1.0.20): a message sent while the agent is still answering waits for its turn instead of being refused.
+// A message sent while the agent is still answering waits for its turn instead of being refused.
 // Owner (8 Dec): "the agent can go into a loop and stuck when i asked a few questions in a row". On effibit01 each message sent
 // mid-turn was refused by the agent runtime ("turn already running for session ...", HTTP 500), its line stayed unanswered and
 // the next answer landed under the wrong question. The fake runtime below refuses an overlapping turn exactly like loop.ts runTurn.

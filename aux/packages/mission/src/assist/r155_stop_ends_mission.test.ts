@@ -1,4 +1,4 @@
-// R155 (Changi run on effibit01, 7 Dec 2026): "Stop" typed in the mission's Agent Chat (Talk to the machine, or to the Mission agent) was handed to the
+// "Stop" typed in the mission's Agent Chat (Talk to the machine, or to the Mission agent) was handed to the
 // agent's model, which answered "Stopped - nothing was changed on screen" while the mission kept running until it was archived. A bare Stop in a
 // mission's chat now ends the mission in code (stopMission), on the main machine and on a minion, and says what happened.
 import { test } from "node:test";

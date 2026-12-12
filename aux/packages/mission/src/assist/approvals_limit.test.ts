@@ -1,4 +1,4 @@
-// R113k (Kheira v1.0.7, Cheng 5 Dec: "approval should run out after 15 mins"): every kind of approval ends at 15 minutes as
+// Every kind of approval ends at 15 minutes as
 // "ran out of time" and its action is not done; Stop closes every open approval. A fake clock drives all of it.
 import assert from "node:assert/strict";
 import http from "node:http";

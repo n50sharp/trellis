@@ -1,4 +1,4 @@
-// R158 (CHANGELOG R158: "Visible and editable by the owner"): the planner's lessons on the overlord, for the Learned skills list
+// The planner's lessons on the overlord, for the Learned skills list
 // (static/learn.mjs "Planner lessons"):
 //   GET  /mission/api/planner/lessons          {apps:[{app, app_name?, lessons:[{id, kind, text, ...}], dropped:[...]}]}
 //   POST /mission/api/planner/lessons/delete   {app?, id}           one lesson (Hermes learning_mutations.py delete_node: by its id)

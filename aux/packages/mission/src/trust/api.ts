@@ -14,9 +14,9 @@ export interface SopInfo {
 
 export interface ModeApiDeps {
   modes: Modes;
-  /** The SOPs the overlord knows (T164 over its skills and fleet-memory skill items, T158 parseSopSkill). */
+  /** The SOPs the overlord knows (over its skills and fleet-memory skill items, via parseSopSkill). */
   listSops?: () => Promise<SopInfo[]> | SopInfo[];
-  /** The three counters of the mode view (T161/T164 feed them); zeros when absent. */
+  /** The three counters of the mode view; zeros when absent. */
   counts?: (mission_id: string) => { sop_acts_5m: number; pending_confirmations: number; open_recommendations: number };
 }
 

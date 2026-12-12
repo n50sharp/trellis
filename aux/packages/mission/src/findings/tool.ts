@@ -1,4 +1,4 @@
-// T108 step 1: the minion agent tool `mission.finding` (E36-S03).
+// The minion agent tool `mission.finding`.
 // Specification references:
 // - specs/009-missions/spec.md design decision 3 (minion kind `mission_finding {mission_id, task_id, finding_id, text,
 //   evidence_refs[], matched_interest?, goal_at_risk?}`; evidence blobs are linked by `sha256:`, never embedded),
@@ -7,7 +7,7 @@
 //
 // The tool captures the evidence the agent asks for through the task's pane (a frame for `screenshot`, the page text
 // for `page_text`), stores each with blob.put and appends one mission_finding carrying only the refs. The mission and
-// task come from the running task (T107's runner passes them in `context`), never from the app or a fixed name.
+// task come from the running task (runner passes them in `context`), never from the app or a fixed name.
 
 import { ulid } from "../store/api.ts";
 

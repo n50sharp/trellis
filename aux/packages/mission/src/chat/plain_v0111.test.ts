@@ -1,5 +1,5 @@
-// R78 + D45 + D48 (v0.11.1) step 5: Agent Chat shows a plain request and a plain answer, never step traces.
-// Specification: docs/v0111-plan.md (D45/D48), CHANGELOG rows D45 and D48; chat/project.ts toMessage().
+// Agent Chat shows a plain request and a plain answer, never step traces.
+// Specification: docs/v0111-plan.md; chat/project.ts toMessage().
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

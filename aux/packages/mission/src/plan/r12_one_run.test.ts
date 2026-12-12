@@ -1,5 +1,4 @@
-// v1.1.1 D12 (Cheng 10 Dec bugs "the mission auto restart again": a new 8-step run went to effibit01 at 12:30:45 while run 15 ran;
-// an old 9 Dec question showed instead of the current run's). One run per mission: take_work refuses while a run of the mission is
+// One run per mission: take_work refuses while a run of the mission is
 // still running, a chat request for a new run becomes ONE plan card for the owner (never a direct assign), and when a new run is set
 // up the older runs' open task rows are closed (final, reason superseded) so an old question can never become current again.
 import assert from "node:assert/strict";
@@ -102,7 +101,7 @@ test("D12: while run 15 is still running the helper hands nothing out and the ch
   assert.equal(w.takes.length, 0, "no task while the run runs");
   assert.equal(w.plans.length, 0, "no new plan while the run runs");
   assert.ok(s.prompts[1]!.includes(busy), "the helper hears why");
-  // R200 F9: the mission's chat is its own file under assist-chats/
+  // The mission's chat is its own file under assist-chats/
   assert.ok(readAssistChatsSync(dir)["assist-operate-m-1"]!.some((m) => m.text.includes(busy)), "the owner reads it in the mission's chat");
 });
 

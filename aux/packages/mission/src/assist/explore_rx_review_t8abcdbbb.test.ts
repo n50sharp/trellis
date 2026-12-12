@@ -1,4 +1,4 @@
-// Review t_8abcdbbb (independent reviewer) repro, turned around by card t_13f3b8df (v1.0.12 item 2): which app an Agent Chat explore picks
+// Review repro (independent reviewer): which app an Agent Chat explore picks
 // when the owner's tab and Kheira's pane show the same app. Kheira's own pane, from both pages, and the owner's "my tab" is still honoured.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -8,7 +8,7 @@ const rows: ExplorePaneRow[] = [
   { pane_id: "p-01M963AWM4JSC6NDTKE9X6N9QX", app: "God's Eye View", title: "God's Eye View", owner_opened: true, in_canvas: true },
   { pane_id: "x-128650742-b85548", app: "God's Eye View", title: "God's Eye View", owner_opened: true, via_addon: true },
 ];
-// overnight-7dec.md pass #6 (verbatim ask from rx-eff-chat.json 18:30:18Z)
+// overnight-7dec.md pass #6 (the owner's ask from rx-eff-chat.json 18:30:18Z)
 const ask = "explore God's Eye View for 15 minutes in Kheira's own God's Eye View pane (not my attached browser tab), focus on turning the Live Flights layer on and selecting and following one aircraft on the map (if the page shows Clean View or a Welcome screen, close it first), and save what you find as skills";
 
 test("the owner says 'Kheira's own pane (not my attached browser tab)': Kheira's pane is picked, from both pages", () => {

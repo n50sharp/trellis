@@ -1,4 +1,4 @@
-// Mission scope of attached tabs (card t_88ec307b): a mission's agent lists and drives the tabs of its own mission only;
+// Mission scope of attached tabs: a mission's agent lists and drives the tabs of its own mission only;
 // an agent with no mission keeps seeing every tab.
 import assert from "node:assert/strict";
 import { test } from "node:test";

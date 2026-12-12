@@ -1,4 +1,4 @@
-// R116: the app's own agent tools as a skill's first way. A small FAKE app (nothing here names a real app) with a same-origin /mcp endpoint.
+// The app's own agent tools as a skill's first way. A small FAKE app (nothing here names a real app) with a same-origin /mcp endpoint.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collectSeed, type SeedItem, type SeedProbe } from "./seed.ts";

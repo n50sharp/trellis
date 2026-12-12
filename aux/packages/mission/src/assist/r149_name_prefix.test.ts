@@ -1,4 +1,4 @@
-// R149 (Ryzen v1.0.12, 7 Dec): every Agent Chat reply started "Ooverlord: overlord: OK". The Welcome name saved on Ryzen is "Ooverlord"
+// Every Agent Chat reply started "Ooverlord: overlord: OK". The Welcome name saved on Ryzen is "Ooverlord"
 // (GET /mission/api/welcome) while the model writes "overlord:"; applyNamePrefix only dropped an EXACT copy of the name, so both stayed.
 // A reply carries the agent's name once, as the name is saved, never spliced into the text.
 import assert from "node:assert/strict";
@@ -20,7 +20,7 @@ test("R149: a plain reply gets the name once, exactly as before v1.0.12 (OK -> \
 test("R149: a reply that already starts with the name (any case, one letter doubled either way) is not prefixed twice", () => {
   assert.equal(applyNamePrefix("overlord: OK", "Ooverlord"), "Ooverlord: OK");
   assert.equal(applyNamePrefix("Ooverlord: OK", "Ooverlord"), "Ooverlord: OK");
-  // one direction only (review F1): the reverse (name "overlord", reply "Ooverlord:") is not the name
+  // One direction only: the reverse (name "overlord", reply "Ooverlord:") is not the name
   assert.equal(applyNamePrefix("Ooverlord: OK", "overlord"), "overlord: Ooverlord: OK");
   assert.equal(applyNamePrefix("overlord: Ooverlord: OK", "Ooverlord"), "Ooverlord: OK");
   assert.equal(applyNamePrefix("Kheira: done", "Kheira"), "Kheira: done");

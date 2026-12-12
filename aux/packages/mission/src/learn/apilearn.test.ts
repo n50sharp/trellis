@@ -1,4 +1,4 @@
-// R75-2 Learn API session: Apprentice only, one approval, capture on, 10-minute cap, Stop ends it, ledger events carry
+// Learn API session: Apprentice only, one approval, capture on, 10-minute cap, Stop ends it, ledger events carry
 // counts and hashes only, the raw masked capture is stored, calls link to Watch-me steps by time.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -149,7 +149,7 @@ test("Apprentice: one approval card with the plain-words text, then capture; 3 d
 test("a denied card records nothing; a second start while one runs, or while the card is open, is a conflict", async () => {
   const denied = rig({ approve: async () => ({ approved: false, message: "the owner denied this" }) });
   await assert.rejects(denied.svc.start({ pane_id: "p1" }), (e: LearnError) => e.code === "E_DENIED" && /denied/.test(e.message));
-  // v1.0.12: the capture is opened before the card (a dead tab costs no card); a "no" closes it again and keeps nothing
+  // The capture is opened before the card (a dead tab costs no card); a "no" closes it again and keeps nothing
   assert.equal(denied.st.opened, 1);
   assert.equal(denied.st.stopped, 1);
   assert.equal(denied.st.audit.length, 0);
@@ -175,7 +175,7 @@ test("the owner leaving Apprentice while the card is open: nothing is captured",
     },
   });
   await assert.rejects(r.svc.start({ pane_id: "p1" }), (e: LearnError) => e.code === "E_NEEDS_APPRENTICE");
-  // v1.0.12: opened before the card, closed again: nothing kept
+  // Opened before the card, closed again: nothing kept
   assert.equal(r.st.opened, 1);
   assert.equal(r.st.stopped, 1);
   assert.equal(r.st.saved.length, 0);
@@ -335,7 +335,7 @@ test("R142: the refusal says what to do instead: explore and use source code nee
   assert.match(NEEDS_APPRENTICE_MESSAGE, /switch to Apprentice on the overlord/);
 });
 
-// R152 (Chief Engineer review F3): a step is recorded after its act returns, with its time at the START of the act; a call the page sends DURING
+// A step is recorded after its act returns, with its time at the START of the act; a call the page sends DURING
 // the click arrives before the step exists. The call must still end up linked to that click, and its endpoint's later timer polls with it.
 test("R152: a call made during a click is linked to that click once the step is recorded (same-origin poll and its later polls)", async () => {
   const { svc, st } = rig({ steps: [{ index: 0, kind: "click", at: 1000 }] });

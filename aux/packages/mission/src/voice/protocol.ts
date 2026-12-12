@@ -1,13 +1,13 @@
-// R77 (v0.11.2): the voice WebSocket protocol, exactly as written in cards vserve, vclient and vchat.
+// The voice WebSocket protocol, exactly as written in cards vserve, vclient and vchat.
 // Path /mission/api/voice, subprotocol trellis-voice.v1, JSON text frames only. Audio travels as base64 of little-endian
-// mono Int16: the page sends 16 kHz. The node sends no audio back (R90).
+// mono Int16: the page sends 16 kHz. The node sends no audio back.
 //
 //   page -> node  {t:'hello', lang:'auto'|'en'|'zh'}
 //                 {t:'utt', id, rate:16000, pcm16}      one utterance, at most 30 s
-//                 {t:'say', id, text, lang?}            R90: the node does not speak; it answers E_UNAVAILABLE (the page uses the browser voice)
+//                 {t:'say', id, text, lang?}            the node does not speak; it answers E_UNAVAILABLE (the page uses the browser voice)
 //                 {t:'interrupt'}                       kept for older pages; nothing is running to stop
 //                 {t:'bye'}
-//   node -> page  {t:'ready', stt, tts, langs}            R90: tts is false on every node (listen-only)
+//   node -> page  {t:'ready', stt, tts, langs}            tts is false on every node (listen-only)
 //                 {t:'text', id, text, lang, ms}
 //                 {t:'error', code, message, id?}       message is one plain line, never engine text
 

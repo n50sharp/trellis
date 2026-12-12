@@ -1,4 +1,4 @@
-// R110b (Kheira v1.0.4): the runtime side of the feature sweep. featureVisitor turns one feature of the list into "open it, look at
+// The runtime side of the feature sweep. featureVisitor turns one feature of the list into "open it, look at
 // what it does, save one skill"; with sweepFeatures it covers a fake app of many clickable features and says what it skipped.
 import assert from "node:assert/strict";
 import { test } from "node:test";

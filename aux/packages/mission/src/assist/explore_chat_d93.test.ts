@@ -1,4 +1,4 @@
-// D93 (Kheira v1.0.4): "explore <url>" explores THAT page in a new pane (opened as Open app does), not the tab the owner attached.
+// "explore <url>" explores THAT page in a new pane (opened as Open app does), not the tab the owner attached.
 // Only "explore" without an address or an app name uses the attached / current pane.
 import assert from "node:assert/strict";
 import { test } from "node:test";

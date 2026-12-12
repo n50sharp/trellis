@@ -1,4 +1,4 @@
-// R80 (v0.11.1): every approval is an Agent Chat message with Approve / Deny inside it (run, Learn API, terminal, pane).
+// Every approval is an Agent Chat message with Approve / Deny inside it (run, Learn API, terminal, pane).
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";

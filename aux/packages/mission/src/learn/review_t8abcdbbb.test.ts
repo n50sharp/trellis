@@ -1,5 +1,4 @@
-// Review t_8abcdbbb (independent reviewer, rx-chiefengineer F3), copied from review-repros-v1012 and turned round by card t_13f3b8df
-// item 6: a skill saved by exploring with no goal was "working" whenever its steps were sent, even when the page never changed
+// Review repro: a skill saved by exploring with no goal was "working" whenever its steps were sent, even when the page never changed
 // (Ryzen: clicks are ignored, overnight-7dec.md), so empty "God's Eye View" skills were kept as working. Now: never "working".
 import assert from "node:assert/strict";
 import { test } from "node:test";

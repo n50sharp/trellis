@@ -1,4 +1,4 @@
-// R112d review fix: the overlord asks a minion for its learned skills over the fleet channel the pane actions already use
+// The overlord asks a minion for its learned skills over the fleet channel the pane actions already use
 // (terminal.run skills_op, answered by terminal.out skills_result), so a planner on the overlord sees the skills of the
 // machine that will run the step.
 import assert from "node:assert/strict";

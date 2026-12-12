@@ -1,4 +1,4 @@
-// Order card: pending confirmations of one mission as ONE chat approval message (spec 012 scenario 3, T160).
+// Order card: pending confirmations of one mission as ONE chat approval message (spec 012 scenario 3).
 // Rows are the approval_requested events whose pane_action carries mode_rule operator_confirm or operator_fallback
 // (or an irreversible act in operator or supervisor mode). Rows outside a mode keep their single approval message.
 import type { ChatContext, ChatEvent, ChatMessage, ProjectOptions } from "../chat/project.ts";

@@ -1,4 +1,4 @@
-// R200 F3 (docs/ux/v112/r200-chat-speed.md section 3, card F3): every agent turn made for an owner's ask carries the owner's
+// See docs/ux/v112/r200-chat-speed.md section 3. Every agent turn made for an owner's ask carries the owner's
 // own words (opts.recall_text, recallTextFor(session_id)), so recall does not search the wrapped prompt.
 // Stub deps copied from assist_timing_r200.test.ts.
 import { test, type TestContext } from "node:test";

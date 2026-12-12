@@ -1,4 +1,4 @@
-// R45 (minion page): the "Talk to" picker on a minion. The page lists this machine's own task agents and sends an
+// The "Talk to" picker on a minion. The page lists this machine's own task agents and sends an
 // instruction to one running here through the runner's steer (the same path as the overlord's task.steer).
 //   GET  /mission/api/minion/agents  -> { agents: [{to, name, machine, node, task_id, title, state, running, mission_id, block_detail}] }
 //   POST /mission/api/minion/steer   {task_id, text} -> {ok:true} | 409 {error:{message}} when the task is not running
@@ -9,7 +9,7 @@ export interface MinionAgentTask {
   title: string;
   state: string;
   mission_id?: string;
-  /** R86: the plain line for why the task stopped ("Ran out of time on step 2 of 5 (...) after 50 minutes"), when it is blocked. */
+  /** The plain line for why the task stopped ("Ran out of time on step 2 of 5 (...) after 50 minutes"), when it is blocked. */
   block_detail?: string;
 }
 

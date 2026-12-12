@@ -1,11 +1,11 @@
-// R159 (Cheng 7 Dec: "Whenever an action is taken, the verification take too long and usually failed"): the step check after an action is
+// The step check after an action is
 // ONE quick page read with a hard cap (CHECK_CAP_MS), and a step the agent reports done is accepted when the page does not show it failed.
 //   - withinCap        one read (look + smarter check) raced against the cap; never waits longer
 //   - lenientVerdict   the agent said "Step done: yes", and the page shows the step in the expected state (close synonyms: on / active /
 //                      enabled / FALLBACK with a count; coordinates matching the place) or nothing says otherwise: accepted, marked "lenient".
 //                      Refused only with clear page evidence of failure: an explicit OFF, error text, the map at another place.
 //   - placesOf         the places a plan's own steps name with coordinates (an app command's area.place / area.lat / area.lon)
-// Nothing here knows an app. A report-only step (R146 chatOnlyStep) and a step that saves, sends, deletes, buys or uploads never come here.
+// Nothing here knows an app. A report-only step (chatOnlyStep) and a step that saves, sends, deletes, buys or uploads never come here.
 
 import { saidDone, wordsOf, placeShown, type StepSpec } from "./steps.ts";
 import { clip } from "./progress.ts";
@@ -13,14 +13,14 @@ import { positionsOf } from "./positions.ts";
 import { knownPlaceIn } from "./known_places.ts";
 import { kindOf } from "./kinds.ts";
 
-/** R159: the longest the check after an action may take (ms): one page read and the smarter check, together. */
+/** The longest the check after an action may take (ms): one page read and the smarter check, together. */
 export const CHECK_CAP_MS = 4000;
 
 /** What a capped read gives when the cap came first. */
 export const LATE: unique symbol = Symbol("late");
 
 /**
- * R159: `work` or the cap, whichever comes first. `sleep` is the runner's clock (tests move it by hand); without it a real timer
+ * `work` or the cap, whichever comes first. `sleep` is the runner's clock (tests move it by hand); without it a real timer
  * is used and cleared. A read that comes in late is dropped (its error too).
  */
 export async function withinCap<T>(work: Promise<T>, ms: number, sleep?: (ms: number) => Promise<void>): Promise<T | typeof LATE> {
@@ -34,16 +34,16 @@ export async function withinCap<T>(work: Promise<T>, ms: number, sleep?: (ms: nu
   }
 }
 
-/** R168: standing rules of a mission agent (step prompt and the whole-task prompt). Plain words, no app named. */
+/** Standing rules of a mission agent (step prompt and the whole-task prompt). Plain words, no app named. */
 export const NO_RELOAD_RULE =
   "Never reload or refresh the app while you work a step: no F5, no Ctrl+R, no location.reload, no opening the same address again. A reload throws away the page and your pane. " +
   "Never toggle a layer or switch that already reads on during a step.";
 export const LAYER_ON_RULE =
   "A layer or switch whose row reads ON, FALLBACK or STALE with a count (for example \"14.4K - STALE\") is on: say Step done: yes at once and move on. Old or backup data is still working data. Do not re-toggle it, and do not refuse it because the map is not over the place.";
-/** R174: the agent added \"Give the feed time to connect\" and \"Let the flight feed settle\" waits (2 min each on a busy map) to a step that was done. */
+/** The agent added \"Give the feed time to connect\" and \"Let the flight feed settle\" waits (2 min each on a busy map) to a step that was done. */
 export const NO_SETTLE_WAIT_RULE =
   "Do not wait for a feed, layer or map to connect, load or settle: pane_act already waits for the page and shows what changed. Wait only when the step itself asks you to wait. When a page read fails or is slow, use what the last action showed instead of reading again and again.";
-/** R174: two findings timed out on a busy page and the agent sent them again; a finding is a note, never part of the step. */
+/** Two findings timed out on a busy page and the agent sent them again; a finding is a note, never part of the step. */
 export const FINDING_RULE =
   "A finding (mission_finding) is optional and never needed to finish a step: send it once, and if it fails do not send it again.";
 export const SEARCH_BOX_RULE =
@@ -58,7 +58,7 @@ export interface PlaceAt {
 
 const num = (v: unknown): number | undefined => (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : undefined);
 
-/** R159: the places the plan's steps carry with a latitude and longitude (an app command or skill input: area.place, area.lat, area.lon). */
+/** The places the plan's steps carry with a latitude and longitude (an app command or skill input: area.place, area.lat, area.lon). */
 export function placesOf(specs: ReadonlyArray<Pick<StepSpec, "command" | "way_hint">>): PlaceAt[] {
   const out: PlaceAt[] = [];
   for (const s of specs) {
@@ -83,7 +83,7 @@ export { positionsOf } from "./positions.ts";
 const words = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
 
 /**
- * R177: a step whose whole job is to move the map to a place (put it in view, zoom, fly, centre, go to), not one that does something
+ * A step whose whole job is to move the map to a place (put it in view, zoom, fly, centre, go to), not one that does something
  * else on the map there (select, pick, watch, follow, turn a layer on): only such a step is judged by a well-known place's coordinates.
  */
 function movesMapTo(step: Pick<StepSpec, "instruction" | "goal" | "done_when">): boolean {
@@ -93,7 +93,7 @@ function movesMapTo(step: Pick<StepSpec, "instruction" | "goal" | "done_when">):
 }
 
 /**
- * The known place a step is about: a place of the plan (at least half of its name words are in the step's words), else (R177) a
+ * The known place a step is about: a place of the plan (at least half of its name words are in the step's words), else a
  * well-known place the step names in words, for a step that moves the map there (KNOWN_PLACES).
  */
 function placeOfStep(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, places: readonly PlaceAt[]): PlaceAt | undefined {
@@ -109,7 +109,7 @@ function placeOfStep(step: Pick<StepSpec, "instruction" | "goal" | "done_when">,
 }
 
 /**
- * R175 (never fabricate, Cheng 7 Dec, enforced in code): the agent's own answer says it did not do the step. True when its last
+ * The agent's own answer says it did not do the step. True when its last
  * "Step done:" line says no; when the answer's first line (its outcome) says it could not / was unable / failed / can't confirm / found
  * nothing to select; or, with no "Step done: yes", when it says so anywhere in the first person (\"I couldn't ...\"). A side note in a
  * done step (\"the listed commands could not be called here, so I did it by hand\") is not that.
@@ -124,20 +124,20 @@ export function saidNotDone(text: string | undefined): boolean {
   if (NOT_DONE_RE.test(lead) && !/\b(?:so I|instead|but I (?:did|then)|then I)\b/i.test(lead)) return true;
   return verdict !== "yes" && FIRST_PERSON_NOT_DONE_RE.test(body);
 }
-/** R175: the agent's own words that say it was not done (its first line, at most 100 characters), for the chat and the owner question. */
+/** The agent's own words that say it was not done (its first line, at most 100 characters), for the chat and the owner question. */
 export function notDoneWords(text: string | undefined): string {
   const body = (text ?? "").replace(/step done\s*:[\s*_]*\w+/gi, " ").replace(/^\s*[\w.-]{1,30}:\s+/, "").trim();
   const lead = body.split(/(?<=[.!?])\s+|\s+[—–]\s+|\s+-\s+|\n/)[0] ?? "";
   return clip(lead.replace(/\s+/g, " ").trim() || "it says it was not done", 100);
 }
 
-/** R175: a watch step that follows something an earlier step chose (\"Follow that same aircraft\", \"keep tracking it\"). */
+/** A watch step that follows something an earlier step chose (\"Follow that same aircraft\", \"keep tracking it\"). */
 const FOLLOWS_EARLIER_RE = /\b(?:that|the|this) same\b|\b(?:follow|track|watch|keep)\w*\s+(?:it|that|this|the (?:chosen|selected|picked|same))\b/i;
-/** R175: a step that chooses the thing a later step follows. */
+/** A step that chooses the thing a later step follows. */
 const CHOOSES_RE = /\b(?:pick|select|choose|chose|identify|find|spot)\w*\b/i;
 
 /**
- * R175: a watch step that follows \"that same X\" when nothing was chosen: the earlier step that was to choose it was skipped or not
+ * A watch step that follows \"that same X\" when nothing was chosen: the earlier step that was to choose it was skipped or not
  * done in this run. Undefined when the watch has something to follow, when no earlier step chooses (a watch that picks its own target),
  * or when it cannot be told (the choosing step ran in an earlier task of a resumed mission).
  */
@@ -160,16 +160,16 @@ const NOT_DONE_RE =
   /\b(?:could ?n['’]?o?t|can ?not|can['’]t|unable to|not able to|was ?n['’]?o?t able|failed to|did ?n['’]?o?t (?:manage|work|get|find)|not (?:done|confirmed|verified)|nothing (?:to|could be|can be|was) (?:select|pick|choose|follow|find|found)\w*|no \w+(?: \w+)? (?:is |are |was |were )?(?:readable|selectable|found|visible))\b/i;
 const FIRST_PERSON_NOT_DONE_RE = /\bI (?:could ?n['’]?o?t|can ?not|can['’]t|was ?n['’]?o?t able|am not able|was unable|am unable|failed to|did ?n['’]?o?t manage)\b/i;
 
-/** R175: rows that act or take input (a button's label is what it does, a box shows what was typed), never the state of something. */
+/** Rows that act or take input (a button's label is what it does, a box shows what was typed), never the state of something. */
 const CONTROL_ROLES_EV = new Set(["button", "link", "combobox", "textbox", "searchbox", "menuitem", "option", "listbox", "spinbutton"]);
 /**
- * R179: the look's rows of the page's plain text (learn/service.ts look): `title` for a heading line of a panel or card (\"## SIA934\"),
+ * The look's rows of the page's plain text (learn/service.ts look): `title` for a heading line of a panel or card (\"## SIA934\"),
  * `panel` for its other short lines (\"Singapore Airlines · Airliner\"). Never a control, never a state row.
  */
 export const PANEL_ROLES = new Set(["panel", "title"]);
 
 /**
- * R179: the one thing an agent's answer names as its pick: callsign-, flight-, registration- or id-like tokens (\"SIA934\", \"9V-MBT\",
+ * The one thing an agent's answer names as its pick: callsign-, flight-, registration- or id-like tokens (\"SIA934\", \"9V-MBT\",
  * \"76b454\"), in the order written, at most 6. Words only from the answer.
  */
 export function namedThings(said: string | undefined): string[] {
@@ -188,18 +188,18 @@ export function namedThings(said: string | undefined): string[] {
   return out.slice(0, 6);
 }
 
-/** R179: a step that picks, chooses or selects one thing (not a turn-on/off step). */
+/** A step that picks, chooses or selects one thing (not a turn-on/off step). */
 const PICKS_RE = /\b(?:select|pick|choose|identify|spot)\w*\b/i;
 
-/** R184: a heading row of the look (a card's or panel's own title). */
+/** A heading row of the look (a card's or panel's own title). */
 const HEAD_ROLES = new Set(["title", "heading"]);
-/** R184: the plain text rows a panel or card holds under its heading (never a control, never a page or address row). */
+/** The plain text rows a panel or card holds under its heading (never a control, never a page or address row). */
 const PANEL_TEXT_ROLES = new Set(["panel", "text", "paragraph", "generic", "label", "status", ""]);
-/** R184: a heading over the app's AI-chat answer or over a list of results or nearby things: what sits under it is not the selected thing. */
+/** A heading over the app's AI-chat answer or over a list of results or nearby things: what sits under it is not the selected thing. */
 const NOT_DETAILS_HEAD_RE = /\b(?:ai|chat\w*|assistant|ask\w*|answer\w*|repl(?:y|ies)|conversation|messages?|results?|search\w*|suggest\w*|nearby|near|within|list\w*|found)\b/i;
 
 /**
- * R184: the row at `i` sits in a details panel: going up the look, only text rows of a panel come before a heading, and that heading is not
+ * The row at `i` sits in a details panel: going up the look, only text rows of a panel come before a heading, and that heading is not
  * over the app's AI chat or a results/nearby list. A control or any other row in between, or no heading at all: not in a panel.
  */
 function underDetailsHeading(all: readonly Row[], i: number): boolean {
@@ -212,10 +212,10 @@ function underDetailsHeading(all: readonly Row[], i: number): boolean {
 }
 
 /**
- * R179 (Changi run v1.0.18 step 4, refused three times while the app's own details card was on screen): a select/pick step is shown done
+ * A select/pick step is shown done
  * when the page's own text names the thing the agent says it chose (its callsign, name or id): a heading of a panel or card (\"## SIA934\"),
  * or a text line that says more than the name alone. Never a control (a button, a box, a list of nearby things: \"SIA246 46 km\"), never the
- * address. R184: that text line only inside a details panel (right under its heading); a line under the app's AI-chat answer, a results or
+ * address: that text line only inside a details panel (right under its heading); a line under the app's AI-chat answer, a results or
  * nearby list, or with no heading above it never counts (the chat naming a flight is not a selection). When the agent typed that name itself in this step, a second thing its answer names (an airline, a code) must be on the page too.
  * \"\" when the page does not show it.
  */
@@ -228,7 +228,7 @@ export function pickShown(step: Pick<StepSpec, "instruction" | "goal" | "done_wh
   const has = (text: string, id: string): boolean => new RegExp(`(?:^|[^A-Za-z0-9])${id.replace(/[-]/g, "\\-")}(?:$|[^A-Za-z0-9])`, "i").test(text);
   for (const id of ids) {
     const head = rows.find((r) => (HEAD_ROLES.has(r.role) ? has(r.text, id) : false));
-    // R184 (retro review t_b5a40ce0): a plain text row naming it counts only inside a details panel: right under a heading of that panel, with
+    // A plain text row naming it counts only inside a details panel: right under a heading of that panel, with
     // only that panel's own text rows between; never the app's AI-chat answer, a results or nearby list, or a line with no heading above it
     const line = head ?? all.find((r, i) => PANEL_TEXT_ROLES.has(r.role) && has(r.text, id) && words(r.text.replace(new RegExp(id, "ig"), " ")).length >= 1 && underDetailsHeading(all, i));
     if (!line) continue;
@@ -245,13 +245,13 @@ export function pickShown(step: Pick<StepSpec, "instruction" | "goal" | "done_wh
   return "";
 }
 
-/** R179: the words whose lines the step check's page read keeps whatever its size (the names and facts the agent's answer gives), at most 12. */
+/** The words whose lines the step check's page read keeps whatever its size (the names and facts the agent's answer gives), at most 12. */
 export function pickWords(said: string | undefined): string[] {
   const ids = namedThings(said);
   return [...new Set([...ids, ...factsOf(said, ids[0] ?? "")])].slice(0, 12);
 }
 
-/** R179: the other things an answer names besides `id`: other ids, 3-letter codes (SIN, DPS) and capitalised names of two words or more. */
+/** The other things an answer names besides `id`: other ids, 3-letter codes (SIN, DPS) and capitalised names of two words or more. */
 function factsOf(said: string | undefined, id: string): string[] {
   const t = said ?? "";
   const out = new Set<string>();
@@ -262,7 +262,7 @@ function factsOf(said: string | undefined, id: string): string[] {
 }
 
 /**
- * R175: the page rows that can be evidence for a step's done-when. A control row (a button, a link, a box, a menu item, an option) is
+ * The page rows that can be evidence for a step's done-when. A control row (a button, a link, a box, a menu item, an option) is
  * evidence only when it names the step's subject (a name or quoted phrase of the done-when, or two of its plain words) and is not the
  * text the agent itself typed in this step (a search history chip, an echo); a control that reads a state (\"Live Flights: ON\", an
  * [on]/[off] mark) is always kept. Page, address and text rows are kept as they are.
@@ -274,7 +274,7 @@ export function evidencePage(doneWhen: string, page: readonly string[], typed: r
   const echoes = typed.map((x) => x.replace(/…$/, "").trim().toLowerCase()).filter((x) => x.length >= 8);
   return page.filter((line) => {
     const m = /^(\w+)\s+"(.*)"(?:\s+\[(on|off)\])?\s*$/.exec(line);
-    // R179: a line of the page's plain text (a panel or a card, read by the look) counts only when it names the step's subject: a busy page's
+    // A line of the page's plain text (a panel or a card, read by the look) counts only when it names the step's subject: a busy page's
     // text carries most plain words somewhere, and that is never evidence
     if (m && PANEL_ROLES.has(m[1]!)) {
       const label = m[2]!.toLowerCase();
@@ -291,7 +291,7 @@ export function evidencePage(doneWhen: string, page: readonly string[], typed: r
 /** A step that moves the map view to somewhere (zoom, fly, centre, search for a place), told by its words. */
 const MAP_MOVE_RE = /\b(?:zoom\w*|fl(?:y|ies|ew)|cent(?:re|er)\w*|pan\w*|map|view|location|coordinates?|readout|navigate\w*)\b/i;
 
-/** R175: a step that does something on the map (select, pick, watch, follow, track), not one that only moves it. */
+/** A step that does something on the map (select, pick, watch, follow, track), not one that only moves it. */
 const ACTS_ON_MAP_RE = /\b(?:select|pick|watch|follow|track)\w*/i;
 
 const NEAR = 0.25;
@@ -303,30 +303,29 @@ const rowOf = (line: string): Row => {
   if (!m) return { role: "", text: line, line };
   const role = m[1]!.toLowerCase();
   const text = `${m[2]}${m[3] ? ` [${m[3]}]` : ""}`;
-  // R174: a button named \"<thing>: <STATE>\" is a state readout (God's Eye View's layer rows: button \"Live Flights: ON\"), never an action's label
+  // A button named \"<thing>: <STATE>\" is a state readout (God's Eye View's layer rows: button \"Live Flights: ON\"), never an action's label
   return { role: role === "button" && STATE_BUTTON_RE.test(m[2]!) ? "status" : role, text, line };
 };
 /**
- * R174: \"Live Flights: ON\", \"Live Flights: 11.6K · FALLBACK · adsb.lol\", \"Rail: OFF\": a name, a colon, then a state word (with a count or source around it).
- * R178: also the dotted form with no colon (\"Live Flights · 11.6K · ON · OpenSky Network\").
+ * \"Live Flights: ON\", \"Live Flights: 11.6K · FALLBACK · adsb.lol\", \"Rail: OFF\": a name, a colon, then a state word (with a count or source around it).
+ * also the dotted form with no colon (\"Live Flights · 11.6K · ON · OpenSky Network\").
  */
 const STATE_BUTTON_RE = /^[^:]{2,60}:[^:]*\b(?:ON|OFF|FALLBACK|STALE|LIVE|ACTIVE|ENABLED|DISABLED)\b|^[^:·•|]{2,60}\s[·•|]\s[^:]*\b(?:ON|OFF|FALLBACK|STALE)\b/;
 
 /**
- * R178: kinds of things a map layer shows, so a step's words find the layer's own row when they name it differently (\"live aircraft\" for the
+ * Kinds of things a map layer shows, so a step's words find the layer's own row when they name it differently (\"live aircraft\" for the
  * row \"Live Flights: ON\"). Words, not app names.
  */
-// (the kinds themselves live in kinds.ts since R179: the planner's owner rules read them too)
-/** R178: words that say how a layer's data comes (live, real time), never what it shows: alone they never tie a row to a step. */
+/** Words that say how a layer's data comes (live, real time), never what it shows: alone they never tie a row to a step. */
 const LAYER_WEAK = new Set(["live", "real", "time", "data", "feed", "feeds", "new", "all", "current", "latest", "the"]);
-/** R178: a row that reads a layer's or switch's own state: \"<name>: <STATE>\" (or the dotted form), or a switch/checkbox with its [on]/[off] mark. */
+/** A row that reads a layer's or switch's own state: \"<name>: <STATE>\" (or the dotted form), or a switch/checkbox with its [on]/[off] mark. */
 const isLayerState = (r: Row): boolean => (STATE_ROLES.has(r.role) && STATE_BUTTON_RE.test(r.text)) || (CONTROL_ROLES.has(r.role) && /\[(?:on|off)\]\s*$/.test(r.text));
-/** R178: the layer's name in its state row (\"Live Flights: ON\" -> \"Live Flights\"). */
+/** The layer's name in its state row (\"Live Flights: ON\" -> \"Live Flights\"). */
 const layerName = (r: Row): string => r.text.replace(/\s*\[(?:on|off)\]\s*$/, "").split(/:|\s[·•|]\s/)[0] ?? "";
 
 /**
- * R178: the state rows of the layer a turn-on/off step is about, found by what the layer shows (aircraft = flights = planes) and not only by the
- * step's exact words: Changi run v1.0.17 step 3 \"Turn the live aircraft layer on\" (done-when \"live aircraft are showing on the map around the
+ * The state rows of the layer a turn-on/off step is about, found by what the layer shows (aircraft = flights = planes) and not only by the
+ * step's exact words: Changi run step 3 \"Turn the live aircraft layer on\" (done-when \"live aircraft are showing on the map around the
  * airport\") was refused three times while the page read button \"Live Flights: ON\" (then FALLBACK), because only the word \"live\" was shared.
  * A row needs one word for the kind of thing it shows in common with the step (\"live\" alone never: \"Live Vessels\" is not the aircraft layer);
  * the best-matching rows win.
@@ -357,19 +356,19 @@ const COUNT_RE = /\b\d[\d,]*\s*(?:aircraft|flights?|planes?|vessels?|ships?|targ
 const ERROR_RE = /^(?:error\b|failed\b|failure\b|something went wrong|could not\b|couldn't\b|unable to\b|not found\b|no results?\b|request failed|timed out)/i;
 const ERROR_ALERT_RE = /\b(?:error|failed|failure|could not|couldn't|unable to|not found|timed out|no results?)\b/i;
 const NO_PROBLEM_RE = /\bno (?:errors?|problems?|issues?)\b/gi;
-/** v1.0.14: an error word in a row's text, \"no error(s)\" taken out first. */
+/** An error word in a row's text, \"no error(s)\" taken out first. */
 const errorIn = (t: string): boolean => ERROR_ALERT_RE.test(t.replace(NO_PROBLEM_RE, " "));
 /**
- * Review t99bb8177: a negation just before the state word (\"not enabled\", \"failed to turn on\", \"could not be turned on\"), never a negation
+ * A negation just before the state word (\"not enabled\", \"failed to turn on\", \"could not be turned on\"), never a negation
  * elsewhere in the text (\"ON (not limited)\", \"FALLBACK (no live feed)\"). `want` is the state word's side.
  */
 const NEG_ON_RE = /\b(?:not|never|isn['’]?t|wasn['’]?t|failed to|unable to|could ?n['’]?o?t|cannot|can['’]?t)\s+(?:\w+\s+){0,2}(?:on|enabled|active|activated|live)\b/i;
 const NEG_OFF_RE = /\b(?:not|never|isn['’]?t|wasn['’]?t|failed to|unable to|could ?n['’]?o?t|cannot|can['’]?t)\s+(?:\w+\s+){0,2}(?:off|disabled|inactive|hidden|deactivated)\b/i;
 const negated = (s: string, want: "on" | "off" = "on"): boolean => (want === "on" ? NEG_ON_RE : NEG_OFF_RE).test(s);
-/** v1.0.14 owner rule (\"Fallback is still working not no live feed\"): FALLBACK, with any words after it, is a working ON state. */
+/** The owner's rule (\"Fallback is still working not no live feed\"): FALLBACK, with any words after it, is a working ON state. */
 const FALLBACK_RE = /\bfallback\b/i;
 const CONTROL_ROLES = new Set(["switch", "checkbox", "menuitemcheckbox"]);
-/** R168: a layer row that reads STALE with a number (\"14.4K — STALE · OpenSky Network · Source snapshot 4 min old\") is on: it has data, only old. */
+/** A layer row that reads STALE with a number (\"14.4K — STALE · OpenSky Network · Source snapshot 4 min old\") is on: it has data, only old. */
 const STALE_RE = /\bstale\b/i;
 const staleOn = (s: string): boolean => STALE_RE.test(s) && /\d/.test(s) && !OFF_RE.test(s.replace(/\b\d+\s*(?:min|sec|s|h)\w*\s+old\b/gi, " "));
 
@@ -380,7 +379,7 @@ const staleOn = (s: string): boolean => STALE_RE.test(s) && /\d/.test(s) && !OFF
 function subjectRows(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, rows: Row[], layerFirst = true): { rows: Row[]; subject: string[] } {
   const d = wordsOf(step.done_when);
   const quoted = d.exact.filter((x) => x !== "ON" && x !== "OFF" && /[a-z]/.test(x) && !/\d/.test(x));
-  // R178: a turn-on/off step is about its layer's own state row (\"Live Flights: ON\"), whatever words the done-when uses for it; a quoted name
+  // A turn-on/off step is about its layer's own state row (\"Live Flights: ON\"), whatever words the done-when uses for it; a quoted name
   // in the done-when still comes first
   if (layerFirst && wantedState(step)) {
     const q = quoted.map((w) => w.toLowerCase());
@@ -398,7 +397,7 @@ function subjectRows(step: Pick<StepSpec, "instruction" | "goal" | "done_when">,
     const need = named ? (subject.length <= 2 ? subject.length : Math.ceil(subject.length / 2)) : Math.min(2, subject.length);
     return { rows: rows.filter((r) => STATE_ROLES.has(r.role) && subject.filter((w) => r.text.toLowerCase().includes(w)).length >= need), subject };
   };
-  // R175: a name that only says where (\"aircraft flying around Changi\") and is on no state row does not hide the row the step is about
+  // A name that only says where (\"aircraft flying around Changi\") and is on no state row does not hide the row the step is about
   // (\"Live Flights: ON\"): the next group of words is tried, the plain words last
   let first: { rows: Row[]; subject: string[] } | undefined;
   for (const g of groups) {
@@ -430,12 +429,12 @@ function wantedState(step: Pick<StepSpec, "instruction" | "goal" | "done_when">)
 function failureOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, rows: Row[], places: readonly PlaceAt[]): string {
   const bad = rows.find((r) => (r.role === "alert" ? ERROR_ALERT_RE.test(r.text) : ["text", "status", "heading", "paragraph", "dialog"].includes(r.role) && ERROR_RE.test(r.text.trim())));
   if (bad) return `error text on the page: ${clip(bad.line, 80)}`;
-  // R178: the layer's own state row, and (as before) the rows the step's words name: an error or an OFF in either is evidence
+  // The layer's own state row, and (as before) the rows the step's words name: an error or an OFF in either is evidence
   const first = subjectRows(step, rows);
   const plainSubj = subjectRows(step, rows, false);
   const subj = [...new Set([...first.rows, ...plainSubj.rows])];
   const subject = [...new Set([...first.subject, ...plainSubj.subject])];
-  // review t99bb8177 (R159 F2/F4): an error anywhere in a state row that carries the step's subject or place ("Live Flights failed to turn on",
+  // An error anywhere in a state row that carries the step's subject or place ("Live Flights failed to turn on",
   // "Singapore Changi Airport not found"); the anchored form above is kept for rows about something else
   const place = placeOfStep(step, places);
   const placeWords = place ? words(place.name) : [];
@@ -445,13 +444,13 @@ function failureOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, r
   const want = wantedState(step);
   if (want) {
     const states = subj.map((r) => ({ r, s: stateText(r, subject) }));
-    // review t99bb8177 (R159 F3): the switch's own state wins over the text rows around it
+    // The switch's own state wins over the text rows around it
     if (want === "off") {
       const ctl = subj.filter((r) => CONTROL_ROLES.has(r.role));
       const stillOn = ctl.find((r) => /\[on\]\s*$/.test(r.text));
       if (stillOn && !ctl.some((r) => /\[off\]\s*$/.test(r.text))) return `still ON: ${clip(stillOn.line, 80)}`;
     }
-    // review t99bb8177 (R159 F1): "not enabled", "failed to turn on" is failure evidence for a turn-on step, unless the switch itself says [on]
+    // "not enabled", "failed to turn on" is failure evidence for a turn-on step, unless the switch itself says [on]
     const fb = (s: string): boolean => FALLBACK_RE.test(s);
     const ctlOn = subj.some((r) => CONTROL_ROLES.has(r.role) && /\[on\]\s*$/.test(r.text));
     const no = want === "on" && !ctlOn ? states.find(({ s }) => !fb(s) && negated(s)) : undefined;
@@ -475,9 +474,9 @@ function stateShown(subj: Row[], subject: string[], want: "on" | "off", page: re
     const s = stateText(r, subject);
     // owner rule: FALLBACK is working, whatever words follow it, with or without a count
     if (want === "on" && FALLBACK_RE.test(s)) return true;
-    // R168: STALE with a count is on too (the data is old, the layer works)
+    // STALE with a count is on too (the data is old, the layer works)
     if (want === "on" && staleOn(s)) return true;
-    // review t99bb8177: "not enabled" / "failed to turn on" is never evidence that the step worked
+    // "not enabled" / "failed to turn on" is never evidence that the step worked
     if (negated(s, want)) return false;
     if (want === "off") return OFF_RE.test(s);
     // on / active / enabled; a backup feed (backup, limited) counts as on when it shows a count
@@ -503,9 +502,9 @@ function shownOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, row
     const near = at.find((p) => Math.abs(p.lat - place.lat) <= NEAR && Math.abs(p.lon - place.lon) <= NEAR);
     if (near) return `the map is at ${near.lat}, ${near.lon}, which is ${place.name}`;
   } else if (at.length > 0 && MAP_MOVE_RE.test(`${step.instruction} ${step.goal} ${step.done_when}`) && !want && !ACTS_ON_MAP_RE.test(`${step.instruction} ${step.goal} ${step.done_when}`)) {
-    // R175: never for a step that does something ON the map (select, pick, follow an aircraft): a moved map is no evidence of that
+    // Never for a step that does something ON the map (select, pick, follow an aircraft): a moved map is no evidence of that
     // the place's coordinates are not known to the runner: a position readout on the page, with the agent's word, is the page having moved,
-    // when it is not the position the page showed before the action (review t99bb8177 R159 F4; error text was refused by failureOf)
+    // when it is not the position the page showed before the action
     const was = before ? positionsOf([...before]) : [];
     const unmoved = was.length > 0 && at.every((p) => was.some((q) => Math.abs(p.lat - q.lat) < 1e-6 && Math.abs(p.lon - q.lon) < 1e-6));
     if (!unmoved) return `the map shows a position: ${at.slice(0, 1).map((p) => `${p.lat}, ${p.lon}`).join("")}`;
@@ -520,7 +519,7 @@ function shownOf(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, row
 }
 
 /**
- * R168: a step that puts a place in view on the map (zoom, centre, search for a place, \"in view\"), told by its words; never a layer or switch step.
+ * A step that puts a place in view on the map (zoom, centre, search for a place, \"in view\"), told by its words; never a layer or switch step.
  * Its proof is the map: a skill that only typed and left the dropdown open has not done it.
  */
 export function isPlaceStep(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, places: readonly PlaceAt[] = []): boolean {
@@ -530,7 +529,7 @@ export function isPlaceStep(step: Pick<StepSpec, "instruction" | "goal" | "done_
 }
 
 /**
- * R168: the page evidence that a place-in-view step worked, else "": the map reads near the place's coordinates (the lenient place check of an
+ * The page evidence that a place-in-view step worked, else "": the map reads near the place's coordinates (the lenient place check of an
  * agent step), or, when no coordinates are known for it, the position the page reads is not the one it read before the step. An open dropdown is no evidence.
  */
 export function placeEvidence(step: Pick<StepSpec, "instruction" | "goal" | "done_when">, page: string[], places: readonly PlaceAt[], before?: readonly string[]): string {
@@ -559,7 +558,7 @@ export interface Verdict {
 }
 
 /**
- * R159: the agent's word counts when the page does not say otherwise. Needs the agent's own "Step done: yes". `readable` is false when
+ * The agent's word counts when the page does not say otherwise. Needs the agent's own "Step done: yes". `readable` is false when
  * the one page read failed or ran out of time: that is never a reason to refuse, so the agent's word stands.
  */
 export function lenientVerdict(p: {
@@ -570,20 +569,20 @@ export function lenientVerdict(p: {
   places?: readonly PlaceAt[];
   /** The page as it was before the step (the last read of an earlier check), when the runner has one. */
   before?: readonly string[];
-  /** R175: what the agent typed in this step (an echo of it on the page is never evidence). */
+  /** What the agent typed in this step (an echo of it on the page is never evidence). */
   typed?: readonly string[];
 }): Verdict {
   if (!saidDone(p.said)) return { accept: false, evidence: "" };
-  // R175: the agent's answer says it could not do it: never accepted on its word, whatever the page shows
+  // The agent's answer says it could not do it: never accepted on its word, whatever the page shows
   if (saidNotDone(p.said)) return { accept: false, evidence: "" };
   if (!p.readable) return { accept: true, evidence: "the page could not be read in time, so the agent's own check stands" };
   const rows = p.page.map(rowOf);
   const failure = failureOf(p.step, rows, p.places ?? []);
   if (failure) return { accept: false, failure, evidence: "" };
-  // R179: a select/pick step whose chosen thing (the callsign or id the agent named) is on the page's own text: a details card, a panel heading
+  // A select/pick step whose chosen thing (the callsign or id the agent named) is on the page's own text: a details card, a panel heading
   const picked = pickShown(p.step, p.said, p.page, p.typed);
   if (picked) return { accept: true, evidence: picked };
-  // R175: a button or box that does not name the step's subject (or repeats what the agent typed) is never evidence
+  // A button or box that does not name the step's subject (or repeats what the agent typed) is never evidence
   const ev = evidencePage(p.step.done_when, p.page, p.typed);
   const shown = shownOf(p.step, ev.map(rowOf), ev, p.places ?? [], p.before);
   return shown ? { accept: true, evidence: shown } : { accept: false, evidence: "" };

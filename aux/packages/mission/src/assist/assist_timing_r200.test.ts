@@ -1,4 +1,4 @@
-// R200 F1: assist timing instrumentation tests.
+// Assist timing instrumentation tests.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

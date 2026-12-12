@@ -1,4 +1,4 @@
-// R72 learn by watching: record -> skill file for the app origin; replay clicks the same targets on a changed page;
+// Learn by watching: record -> skill file for the app origin; replay clicks the same targets on a changed page;
 // secrets are never stored; list / rename / delete / run by name.
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -34,7 +34,7 @@ test("record -> a skill file tied to the app origin with the steps (role, name, 
   assert.equal(id, "learned-world-map-show-cloud-layer");
   const text = store.files.get(id)!;
   assert.match(text, /^name: learned-world-map-show-cloud-layer$/m);
-  // v1.1.0 C3b: the Agent Skills form (the default) has these under metadata, one level in
+  // The Agent Skills form (the default) has these under metadata, one level in
   assert.match(text, /^( *)app_origins:\n\1 {2}- "http:\/\/maps\.test:8080"$/m);
   assert.match(text, /^ *learned: true$/m);
   assert.match(text, /^ *app_kind: web$/m);
@@ -208,7 +208,7 @@ test("HTTP: start, events, status, stop, list, rename, run, delete", async () =>
     const stop = await call("POST", `/${id}/stop`, {});
     assert.equal(stop.body.skill.title, "World map: show cloud layer");
     const skillId1 = stop.body.skill.id as string;
-    // D96: the stop gave the saved skill its one test run (as an agent, in the same pane), and says how it went
+    // The stop gave the saved skill its one test run (as an agent, in the same pane), and says how it went
     assert.equal(stop.body.skill.test.status, "working", JSON.stringify(stop.body.skill.test));
     assert.equal(stop.body.skill.test_words.startsWith("working"), true);
     assert.equal((await call("GET", "/skills")).body.skills.length, 1);

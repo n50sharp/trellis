@@ -1,4 +1,4 @@
-// D29 (v0.10.9): PATCH /mission/api/missions/<id> saves a draft or planned mission's setup edits, through the real
+// PATCH /mission/api/missions/<id> saves a draft or planned mission's setup edits, through the real
 // routes, the real Missions store and the real projection (the service only forwards, as aux-node does).
 import assert from "node:assert/strict";
 import http from "node:http";

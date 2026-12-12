@@ -1,4 +1,4 @@
-// Card t_95009881 (v0.10.15 D35 + D37): look leftovers and keeping the war-room background picture.
+// Look leftovers and keeping the war-room background picture.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";

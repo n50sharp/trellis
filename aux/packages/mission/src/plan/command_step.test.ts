@@ -1,4 +1,4 @@
-// D109c (Kheira v1.0.8): the parts of a command step one by one: the hint forms, the call's arguments, reading answers, and the plan checks.
+// The parts of a command step one by one: the hint forms, the call's arguments, reading answers, and the plan checks.
 // The app is a fake tool client; everything else is real. No network.
 import { test } from "node:test";
 import assert from "node:assert/strict";

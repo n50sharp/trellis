@@ -1,4 +1,4 @@
-// R205-C (v1.1.2; research/v1.1-memory-skills/07-r205-one-agent-per-minion.md sections 2.4 and 3): a minion page's mission chat is a
+// See research/v1.1-memory-skills/07-r205-one-agent-per-minion.md sections 2.4 and 3. A minion page's mission chat is a
 // VIEW of that mission's agent session, read from the ledger and kept across restarts: the owner's lines, the agent's replies to them,
 // the step lines (task.progress) and the mission's approvals. New chat only hides older lines; the session stays.
 // Rig from r196_mission_chat.test.ts: real createMinionUi on a real http server and a real temp stateDir, plus a ledger in an array.

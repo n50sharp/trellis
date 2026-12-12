@@ -1,4 +1,4 @@
-// Rule drafts on disk (spec 013 design decision 2, E10-S02): saved drafts are not live until published.
+// Rule drafts on disk (spec 013 design decision 2): saved drafts are not live until published.
 import fs from "node:fs";
 import path from "node:path";
 import type { Draft, RuleRow } from "./model.ts";

@@ -1,4 +1,4 @@
-// R197 (v1.1.1 D16, research 05-v1.1.1-design.md "D16 R197 three modes on the working machine"): the three modes on the
+// See 05-v1.1.1-design.md. The three modes on the
 // working machine, end to end. The fake overlord is the task body it stamps (fan-out's mode + plan_approved, or Agent
 // Chat's workTaskBody) and its mission.mode push (runApprovals.setMissionMode); the fake minion is the real TaskRunner +
 // MissionRunner with a stub pane. Apprentice asks Approve / Change / Skip / Stop before EVERY step; Operator asks once at

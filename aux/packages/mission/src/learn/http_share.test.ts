@@ -1,4 +1,4 @@
-// R134 SHARE-3 (docs/design/2026-12-06-r134-use-source-code.md 1.3-1.6): Delete (this machine / every machine) and the skills
+// See docs/design/2026-12-06-r134-use-source-code.md 1.3-1.6. Delete (this machine / every machine) and the skills
 // list over HTTP. Real handleLearnHttp and LearnService on a 127.0.0.1 server; two machines joined by the real wireUiOverlord and
 // wireUiMinion over fake core ports (the harness of aux-node/src/wire_ui_skills_share.test.ts), real temp dirs. No network.
 import assert from "node:assert/strict";

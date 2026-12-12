@@ -1,4 +1,4 @@
-// R89: verify static assist-panel exports one 'Talk to' select and no Agent/Machine selects.
+// Verify static assist-panel exports one 'Talk to' select and no Agent/Machine selects.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

@@ -1,4 +1,4 @@
-// R108 (Kheira v1.0.1) explore-an-app: the safe-actions guard and the agent-action -> recorder events conversion.
+// explore-an-app: the safe-actions guard and the agent-action -> recorder events conversion.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, FeatureList, agentEvents, exploreCheck, exploreLimitMs, sweepFeatures, type ExploreView } from "./explore.ts";
@@ -37,7 +37,7 @@ test("limit: default 15 minutes, at most 30, never below 1 (R110)", () => {
   assert.equal(exploreLimitMs(Number.NaN), 15 * 60_000);
 });
 
-// ---- R110: the list of clickable features, one skill per feature, until the list is done or the time is up ----
+// ---- the list of clickable features, one skill per feature, until the list is done or the time is up ----
 const layerView = (n: number): ExploreView => ({
   url: "http://gev.test/map",
   title: "God's Eye View",

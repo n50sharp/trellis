@@ -1,4 +1,4 @@
-// R159 (Cheng 7 Dec: "Whenever an action is taken, the verification take too long and usually failed"): after an action the step check is ONE
+// After an action the step check is ONE
 // page read under a hard cap, and a step the agent reports done ("Step done: yes") is accepted when the page does not show it failed.
 // The words and pages are the two Changi runs' (docs/e2e-ryzen/2026-12-07/changi-run1-effibit01-chat.json step 3: Live Flights FALLBACK with a
 // count, refused for "switched ON"; changi-run3-chat.json step 3: the map on 1.35N 103.99E, refused for the airport's name). Real mission
@@ -109,7 +109,7 @@ test("R159: error text on the page is refused, even with a FALLBACK row and a co
   assert.equal(r.blocked()?.["block_reason"], "step_unconfirmed");
 });
 
-// v1.0.14 owner rule: "Fallback is still working not no live feed": FALLBACK is a working ON state, with or without a count
+// Owner rule: "Fallback is still working not no live feed": FALLBACK is a working ON state, with or without a count
 test("R159: FALLBACK with no aircraft count anywhere is accepted (owner rule: Fallback is still working)", async () => {
   const r = rig({ agent: say(SAID), steps: { look: async () => ['page "God\'s Eye View"', 'switch "Live Flights: FALLBACK"'] } });
   await r.assign([liveStep()]);
@@ -169,7 +169,7 @@ test("R159: changi run 3 step 3: the map on 1.35N 103.99E and 'Step done: yes' i
   await r.runner.idle();
   const line = stepLine(r.lines(), 1, 1, "confirmed");
   assert.ok(line, r.lines().join("\n"));
-  // R177: Changi's coordinates are known from the step's words now, so the evidence names the place (was: "the map shows a position")
+  // Changi's coordinates are known from the step's words now, so the evidence names the place (was: "the map shows a position")
   assert.match(line, /confirmed \(agent, lenient\): the map is at 1\.35, 103\.99, which is Singapore Changi Airport/);
   assert.equal(r.turns.length, 1);
   assert.equal(looks, 1);

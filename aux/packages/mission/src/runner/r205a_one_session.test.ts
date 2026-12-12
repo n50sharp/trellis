@@ -1,6 +1,4 @@
-// R205-A (Cheng 11 Dec: "In the minion there should only be a single session and single agent. The step runner and the user shared the
-// same agent." refined: "each mission is a separate session with separate canvas and agent"; R204: the owner's help mid-step reached an
-// agent that did not have the remaining steps). Design research/v1.1-memory-skills/07-r205-one-agent-per-minion.md sections 1 and 2.1.
+// The owner's help mid-step must reach the agent that has the remaining steps. Design research/v1.1-memory-skills/07-r205-one-agent-per-minion.md sections 1 and 2.1.
 // One session per mission on a machine (mission:<mission_id>); each run sends the brief (the WHOLE step list) once, riding its first agent
 // step turn; each step turn says "Now do step N of M" with the plan status. Real mission runner on the real A8 TaskRunner; a fake host,
 // sender, agent and step port at the edge.

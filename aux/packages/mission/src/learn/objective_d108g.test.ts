@@ -1,4 +1,4 @@
-// D108g (Kheira v1.0.7): exploring tries real features first and fast.
+// Exploring tries real features first and fast.
 //   - the features that do something in the app (layers, search, tools) are tried before app chrome (help, attribution, sign in, share links, language);
 //   - no full reload before every press: after a press what it opened is closed again (Escape, the app's own close button, the same toggle again)
 //     and the start view is checked; the app is loaded again only when that check fails.

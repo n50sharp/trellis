@@ -1,4 +1,4 @@
-// v0.11.1 D48 (Cheng 30 Nov, testrun 6): the helper hands a machine ALL of its steps in ONE take_work, in the owner's order,
+// The helper hands a machine ALL of its steps in ONE take_work, in the owner's order,
 // clean-up last. Before: it handed one step per take_work, so the owner's 5 steps became 5 tasks and the clean-up (step 5)
 // could arrive 2nd (the helper picks the order every turn and the machine runs its tasks in arrival order).
 import assert from "node:assert/strict";

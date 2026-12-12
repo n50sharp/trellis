@@ -1,4 +1,4 @@
-// R124 (Kheira v1.0.7): Agent Chat shows what the agent is doing, step by step ("verbose").
+// Agent Chat shows what the agent is doing, step by step ("verbose").
 //
 // The agent runtime already streams each turn's tool events (tool_execution_start / tool_execution_end) to whoever runs the turn
 // (aux-node wire_turns.ts onEvent). This file turns them into short plain lines, keeps them per chat while the turn runs, and
@@ -226,7 +226,7 @@ export function createStepFeed(opts: { now?: () => Date; max?: number } = {}): S
           const s = describeToolStart(tool, d.args);
           add(t, s.kind, s.text);
         } else if (ev.type === "message_end" && d.progress === true) {
-          // R125: the "50 steps used; still working on: ..." line of a turn that carries on past its step limit
+          // The "50 steps used; still working on: ..." line of a turn that carries on past its step limit
           const said = Array.isArray(d.content) ? d.content.map((b) => str((b as { text?: unknown } | null)?.text)).join(" ") : "";
           if (said.trim()) add(t, "action", said);
         } else if (ev.type === "tool_execution_end") {

@@ -1,4 +1,4 @@
-// R170 (Cheng 8 Dec 2026, v1.0.14, Test M2, verbatim): "Another issue, I cannot modify the plan. It revert back to the old one."
+// "Another issue, I cannot modify the plan. It revert back to the old one."
 // The owner pressed Change with "Step 2: use Go to Singapore Changi Airport"; the mission text got "Owner change: ..." but the planner reads
 // the mission's OBJECTIVE (set apart from the text), so it never saw the change, and the re-plan came back with the old step 2
 // ("Put Singapore Changi Airport in view ... (skill: Type [place] into the app's location search box...)").
@@ -122,7 +122,7 @@ test("R170: a change with no step number goes to the prompt, never guessed into 
   assert.match(prompts[0]!, /also zoom to Singapore first/);
   assert.match(prompts[0]!, /no step number/i);
   assert.equal(steps[1]!.instruction, "Put Singapore Changi Airport in view on the map");
-  // R171: the skill that types without submitting never stays on a place step (the owner did not name it); before R171 it stayed here
+  // The skill that types without submitting never stays on a place step (the owner did not name it)
   assert.equal(skillOf(steps[1]!), "");
 });
 

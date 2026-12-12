@@ -1,4 +1,4 @@
-// D78: the add-on's snapshot text read as an explore view, and what exploring may do with it.
+// The add-on's snapshot text read as an explore view, and what exploring may do with it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { exploreCheck, exploreViewFromText } from "./explore.ts";

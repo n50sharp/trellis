@@ -1,5 +1,5 @@
-// D109b (builds on R112d, see steps.test.ts): a stuck mission step tries the advisers' way once by itself before asking the owner.
-// R159: a try that says "Step done: yes" on a page that shows the step's place (or does not show it failed) is accepted at once as "confirmed
+// A stuck mission step tries the advisers' way once by itself before asking the owner.
+// a try that says "Step done: yes" on a page that shows the step's place (or does not show it failed) is accepted at once as "confirmed
 // (agent, lenient)" (r159_fast_lenient_check.test.ts): no extra try to verify it. The tests below use a "Step done: no" first try, or a page that
 // shows an explicit failure, for the paths that still need the extra try and the doubt pass.
 // An unconfirmed once step gets exactly ONE more agent turn (what was tried, what the page shows, what the earlier try said, the
@@ -459,7 +459,7 @@ test("'stop' sent while the step after a doubt pass is running ends the task bef
   assert.ok(blocked, "the task ends blocked");
   assert.equal(blocked!.payload["block_reason"], "owner_stopped");
   assert.equal(r.turns.length, 2, "step 3 did not run");
-  // R205-A: the first turn's brief lists every step; step 3 never became the step being done
+  // The first turn's brief lists every step; step 3 never became the step being done
   assert.ok(!r.turns.some((t) => /Do ONLY this step now: Open the weather panel/.test(t.text)));
 });
 

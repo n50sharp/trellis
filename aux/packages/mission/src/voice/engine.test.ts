@@ -1,4 +1,4 @@
-// R77 (v0.11.2): tests for the voice engine's main-thread side. A fake worker module (a tiny .mjs written to a temp
+// Tests for the voice engine's main-thread side. A fake worker module (a tiny .mjs written to a temp
 // folder) speaks the same message protocol as engine_worker.ts, so no model is loaded. Real worker_threads, no network.
 import assert from "node:assert/strict";
 import fs from "node:fs";

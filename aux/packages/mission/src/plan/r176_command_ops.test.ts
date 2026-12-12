@@ -1,4 +1,4 @@
-// R176 (Kheira; CHANGELOG R176): Changi run on Ryzen v1.0.16 (docs/e2e-ryzen/2026-12-08/M1-chat-v116-run1.txt): the agent's "listed the app's
+// Changi run on Ryzen (docs/e2e-ryzen/2026-12-08/M1-chat-v116-run1.txt): the agent's "listed the app's
 // commands" answered "http://127.0.0.1:42003 has no learned ops" and "God's Eye View has no learned ops", and pane_act kind read answered
 // "E_NOT_FOUND no learned op of http://127.0.0.1:42003 fits \"aircraft in area around Singapore Changi Airport\"", although the app had 14 learned
 // commands (skills whose way is the app's own tool, made from its source) that the runner's command way runs. The agent side now sees the same

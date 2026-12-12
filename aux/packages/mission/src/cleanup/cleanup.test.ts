@@ -1,4 +1,4 @@
-// R111 (Kheira v1.0.4): the leftovers finder, the automatic clearing of dead references, and the clean-up service rules.
+// The leftovers finder, the automatic clearing of dead references, and the clean-up service rules.
 // Real objects, no network: the sources and clearers are in-memory stand-ins for the node's stores.
 
 import { test } from "node:test";

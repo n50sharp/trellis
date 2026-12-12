@@ -1,9 +1,9 @@
-// R112d review fix (CHANGELOG R112): how the overlord asks a minion for its learned skills of an app (the planner's app card). It uses the
+// How the overlord asks a minion for its learned skills of an app (the planner's app card). It uses the
 // fleet channel the pane actions and the clean-up question already ride (kind terminal.run carrying `skills_op`, answered by kind
 // terminal.out carrying `skills_result`): read-only, no new fleet kind. wire_ui_overlord.ts owns the overlord end, wire_ui_minion.ts the
 // minion end. This file has no sockets: the wires hand it a `send`. Nothing here names an app.
 //
-// R134 SHARE-2 (docs/design/2026-12-06-r134-use-source-code.md 1.2): skills_op also carries `op` list / get / install /
+// skills_op also carries `op` list / get / install /
 // remove (SharePort), which skills_sync.ts uses to copy learned skills between machines. No new fleet kind. A package is
 // at most 256 KB (share_pack.ts SHARE_MAX_BYTES) and one fleet message may be 1 MiB (NATS default; the core sets no
 // other limit), so a package travels in one message: no chunks.
@@ -20,7 +20,7 @@ export interface SkillsCard {
   skills: AbilitySkill[];
   features?: string[];
 }
-// ---- sharing (R134) -----------------------------------------------------------------------------------------------
+// ---- sharing -----------------------------------------------------------------------------------------------
 
 /** "here": hidden on the machine that deleted it. "all": remove from every machine. */
 export type ShareScope = "here" | "all";

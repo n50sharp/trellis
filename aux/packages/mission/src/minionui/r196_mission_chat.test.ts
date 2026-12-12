@@ -1,7 +1,6 @@
-// v1.1.1 D20 (R196, Cheng 10 Dec: "At the minions chat there should be a mission chat as well for me to see what are commands and
-// mission coming down from overlord."): two missions send work to one minion -> its page has two mission chats, each with only its
+// Two missions send work to one minion -> its page has two mission chats, each with only its
 // own lines (the overlord's orders, the runner's steps, what came of them) and its own approvals; a new step line shows on the next
-// poll; words typed in a mission chat steer that mission's running task. R194: none of it shows in the other chat.
+// poll; words typed in a mission chat steer that mission's running task. None of it shows in the other chat.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -22,7 +21,7 @@ const assign = (task_id: string, mission_id: string, mission_name: string, title
   body: JSON.stringify({ mission_id, mission_name, instruction: title, steps }),
 });
 
-/** R205-C: the mission chat is read from the ledger: here an array. */
+/** The mission chat is read from the ledger: here an array. */
 function fakeLedger() {
   const rows: Array<{ seq: number; kind: string; ts: string; session_id?: string; payload: Record<string, unknown> }> = [];
   return {
@@ -108,7 +107,7 @@ test("two missions on one minion: two mission chats, each with only its own line
     const runA = s.ra.request({ mission_id: "m-a", task_id: "ta", minion: "effibit01", what: "click Search" });
     const runB = s.ra.request({ mission_id: "m-b", task_id: "tb", minion: "effibit01", what: "type the amount" });
 
-    // the list of missions this machine got work for, and Talk to in D18's shape (this machine's own chat + one per mission)
+    // The list of missions this machine got work for, and Talk to in the shape (this machine's own chat + one per mission)
     const missions = (await s.call("GET", "/mission/api/minion/missions")).body.missions as any[];
     assert.deepEqual(missions.map((m) => [m.mission_id, m.name, m.state, m.waiting]).sort(), [["m-a", "Find flights", "running", true], ["m-b", "Order paper", "running", true]]);
     const talk = (await s.call("GET", "/mission/api/assist/talk")).body.talk as any[];
@@ -132,7 +131,7 @@ test("two missions on one minion: two mission chats, each with only its own line
     assert.doesNotMatch(textB, /map/);
     assert.deepEqual(b.messages.filter((m: any) => m.approval).map((m: any) => m.approval.request_id), [runB.approval.id]);
 
-    // R194: this machine's own chat shows neither mission's lines nor approvals
+    // This machine's own chat shows neither mission's lines nor approvals
     const own = await s.chat();
     assert.deepEqual(own.messages.filter((m: any) => m.approval || m.mission_line), []);
 
@@ -151,7 +150,7 @@ test("two missions on one minion: two mission chats, each with only its own line
     assert.ok(b2.some((m: any) => m.msg_id === sent.body.msg_id), "the poll matches the reply by its id");
     assert.ok(!(await s.chat("m-a")).messages.some((m: any) => m.text === "use 20 sheets"));
 
-    // R205-B: a mission with no running task here: the words still go to that mission's agent (its newest task), and show in its chat
+    // A mission with no running task here: the words still go to that mission's agent (its newest task), and show in its chat
     s.w.event("task.result", { task_id: "ta", outcome: "done", text: "done" });
     const after = await s.call("POST", "/mission/api/assist", { mission_id: "m-a", text: "go on" });
     assert.equal(after.status, 200, JSON.stringify(after.body));

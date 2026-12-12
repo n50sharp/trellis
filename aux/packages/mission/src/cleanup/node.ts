@@ -1,4 +1,4 @@
-// R111 (Kheira v1.0.4), rework: binds the leftovers finder, the clean-up service and the 10-minute sweeper to one node's real
+// Binds the leftovers finder, the clean-up service and the 10-minute sweeper to one node's real
 // stores (its pane list, the kanban cards), and exposes the bus handlers the agent tool `cleanup` calls (cleanup.list,
 // cleanup.clean). aux-node/src/missions.ts calls createNodeCleanup on the overlord and on a minion; nothing here knows sockets.
 
@@ -38,7 +38,7 @@ export interface NodeCleanupDeps {
   cards?: () => CardIn[] | Promise<CardIn[]>;
   /** Drops that window id from the card (overlord: the kanban projection forgets it and the node keeps the pair in cleared-card-panes.json). */
   clearCardPane?: (task_id: string) => void | Promise<void>;
-  /** R111b: the node's other stores. A node leaves out the ones it does not have; each reader answers what that store holds right now. */
+  /** The node's other stores. A node leaves out the ones it does not have; each reader answers what that store holds right now. */
   canvasSlots?: NonNullable<LeftoverSources["canvasSlots"]>;
   /** Drops the canvas slot (its `slot_id` from canvasSlots) so the page picks a default again. */
   clearCanvasSlot?: (slot_id: string) => void | Promise<void>;

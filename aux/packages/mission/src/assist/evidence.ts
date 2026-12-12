@@ -1,4 +1,4 @@
-// D12 (v0.10.4, card t_90fcca31): evidence check for Agent Chat replies, next to R31 rule 2 "Evidence before answers".
+// Evidence check for Agent Chat replies, next to rule 2 "Evidence before answers".
 // Deterministic: the owner's message and the reply are matched against small keyword lists, the steps the code ran
 // in this turn are known. Used by the overlord Operation page and the browser side panel (assist.ts) and the minion page.
 

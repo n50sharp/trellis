@@ -1,4 +1,4 @@
-// v1.0.12 runner follow-ups: report steps stay chat-only; a report step must carry its data; the owner's Stop ends a task that is
+// Runner follow-ups: report steps stay chat-only; a report step must carry its data; the owner's Stop ends a task that is
 // still opening (or arrives before it), and cuts a skill replay at once. Real mission runner on the real TaskRunner; fakes at the edge.
 import { test } from "node:test";
 import assert from "node:assert/strict";

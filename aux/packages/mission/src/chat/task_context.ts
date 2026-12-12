@@ -1,4 +1,4 @@
-// R86 (v0.11.2, CHANGELOG row R86, Testrun 7): an Agent Chat turn to a machine's agent used to carry ONLY the owner's message, so
+// An Agent Chat turn to a machine's agent used to carry ONLY the owner's message, so
 // asked "why were you blocked?" the agent went browsing the canvas for its own status. Every such turn now carries a short, fresh
 // note of that machine's mission work in front of the owner's words. Pure: the callers (aux-node wire_ui_minion.ts, fleet.ts,
 // agent_chat_route.ts) pass in where the task records, the findings and the tool steps come from; it is built again per turn (no cache).
@@ -16,7 +16,7 @@ export const TASK_CONTEXT_HEAD =
 export const TASK_CONTEXT_MAX = 1500;
 /** The current task plus the last 3. */
 const MAX_TASKS = 4;
-/** R204: the longest step of a running task's list, which is otherwise never cut. */
+/** The longest step of a running task's list, which is otherwise never cut. */
 const WHOLE_STEP = 400;
 const FENCE_SOURCE = "mission-task-records";
 
@@ -28,7 +28,7 @@ export interface WorkTask {
   title?: string;
   state: WorkState;
   mission_id?: string;
-  /** R196: the mission's plain name (task.assign body mission_name). */
+  /** The mission's plain name (task.assign body mission_name). */
   mission_name?: string;
   /** The mission's objective in the owner's words. */
   objective?: string;
@@ -38,7 +38,7 @@ export interface WorkTask {
   step?: number;
   /** Why it stopped: wall_cap, turn_cap, tool_cap, token_cap, agent_crash, error, capability_gap, cancelled, ... */
   block_reason?: string;
-  /** The plain line the runner sent with the block (R87 capText line, or the capability gap's need). */
+  /** The plain line the runner sent with the block (capText line, or the capability gap's need). */
   block_detail?: string;
   /** How long a wall_cap task ran. */
   minutes?: number;
@@ -116,7 +116,7 @@ function renderTask(t: WorkTask, n: number, now: number, c: Caps): string {
   if (steps.length > 0) {
     const stopped = t.state === "blocked" && CAP_REASONS.includes(t.block_reason ?? ""); // a cap line without a step names step 1
     const cur = t.step !== undefined ? Math.min(steps.length, Math.max(1, t.step)) : t.state === "running" || stopped ? 1 : 0;
-    // R204: a running task lists every step in full (the owner asks about a later one; a cut list made the agent ask them for it)
+    // A running task lists every step in full (the owner asks about a later one; a cut list made the agent ask them for it)
     const whole = t.state === "running";
     let from = 0;
     let to = steps.length;
@@ -149,7 +149,7 @@ const wrap = (body: string): string => `${TASK_CONTEXT_HEAD}\n${fenceUntrusted(F
 
 /**
  * The note, or "" when there is no task. At most `maxChars` (default 1500) with the fence closed; oldest parts are cut first. A running
- * task's step list comes on top of that limit (R204).
+ * task's step list comes on top of that limit.
  */
 export function buildTaskContext(tasks: readonly WorkTask[], now: Date | number, opts: { maxChars?: number } = {}): string {
   const max = Math.max(TASK_CONTEXT_HEAD.length + 200, opts.maxChars ?? TASK_CONTEXT_MAX);
@@ -205,30 +205,30 @@ export interface WorkRecorder {
   event(kind: string, payload: unknown): void;
   /** Newest first. Never cached: a copy of what the runner has said so far. */
   tasks(): WorkTask[];
-  /** R165: every progress line the runner sent, oldest first, with its time (the minion page's Agent Chat lists them). */
+  /** Every progress line the runner sent, oldest first, with its time (the minion page's Agent Chat lists them). */
   lines?(): WorkLine[];
   /**
-   * R196: what a mission chat on the minion page lists, oldest first: the overlord's orders (each task it sent, with its steps), the
+   * What a mission chat on the minion page lists, oldest first: the overlord's orders (each task it sent, with its steps), the
    * runner's progress lines (the same rows as lines(), same ids) and what came of each task. lines() stays progress only.
    */
   feed?(): WorkLine[];
 }
 
-/** R165: one progress line of a task (a step start, an action and its outcome, a result). */
+/** One progress line of a task (a step start, an action and its outcome, a result). */
 export interface WorkLine {
   id: string;
   task_id: string;
   at: string;
   text: string;
-  /** R196: the mission of the task (from its task.assign), so each mission chat lists only its own lines. */
+  /** The mission of the task (from its task.assign), so each mission chat lists only its own lines. */
   mission_id?: string;
-  /** R196: the mission's plain name (task.assign body mission_name). */
+  /** The mission's plain name (task.assign body mission_name). */
   mission_name?: string;
-  /** R196 (feed only): "overlord" for an order the overlord sent, "machine" for what this machine did. */
+  /** "overlord" for an order the overlord sent, "machine" for what this machine did. */
   from?: "overlord" | "machine";
 }
 
-/** R196: one mission this machine got work for, from its tasks (missionsOf). */
+/** One mission this machine got work for, from its tasks (missionsOf). */
 export interface WorkMission {
   mission_id: string;
   name?: string;
@@ -241,7 +241,7 @@ export interface WorkMission {
 
 const STATE_RANK: Record<WorkState, number> = { running: 3, queued: 2, blocked: 1, done: 0 };
 
-/** R196: the tasks grouped by mission (a task without a mission is left out), newest activity first. */
+/** The tasks grouped by mission (a task without a mission is left out), newest activity first. */
 export function missionsOf(tasks: readonly WorkTask[]): WorkMission[] {
   const by = new Map<string, WorkMission & { last: number }>();
   for (const t of selectAll(tasks)) {
@@ -267,7 +267,7 @@ function selectAll(tasks: readonly WorkTask[]): WorkTask[] {
   return [...tasks].sort((a, b) => Math.max(ms(b.assigned_at), ms(b.ended_at)) - Math.max(ms(a.assigned_at), ms(a.ended_at)));
 }
 
-/** R196: the overlord's order as one chat line: what it asked and the steps, in plain words. */
+/** The overlord's order as one chat line: what it asked and the steps, in plain words. */
 function orderText(t: WorkTask): string {
   const steps = t.steps ?? [];
   const what = t.title || (steps.length ? "" : "a task");
@@ -288,7 +288,7 @@ export function createWorkRecorder(o: { now?: () => number; max?: number } = {})
   const ordered = new Set<string>();
   let lineNo = 0;
   const missionOf = (t: WorkTask): Pick<WorkLine, "mission_id" | "mission_name"> => ({ ...(t.mission_id ? { mission_id: t.mission_id } : {}), ...(t.mission_name ? { mission_name: t.mission_name } : {}) });
-  /** R196: one row of the feed (and of lines() for a progress line), capped like lines(). */
+  /** One row of the feed (and of lines() for a progress line), capped like lines(). */
   const addFeed = (row: WorkLine): void => {
     feedRows.push(row);
     if (feedRows.length > 400) feedRows.splice(0, feedRows.length - 400);
@@ -308,7 +308,7 @@ export function createWorkRecorder(o: { now?: () => number; max?: number } = {})
       const p = obj(payload);
       const id = str(p?.task_id);
       if (!p || !id) return;
-      // R196: the same task sent again before it ended is not a second order (a re-send after it ended is)
+      // The same task sent again before it ended is not a second order (a re-send after it ended is)
       const order = !ordered.has(id) || byId.get(id)?.ended_at !== undefined;
       ordered.add(id);
       if (ordered.size > 500) ordered.delete(ordered.values().next().value as string);
@@ -354,7 +354,7 @@ export function createWorkRecorder(o: { now?: () => number; max?: number } = {})
         const text = str(p.text);
         if (text) t.result = clip(text, 300);
         const end = (t.ended_at = iso());
-        // R196: what came of it, in the mission chat (lines() keeps progress only)
+        // What came of it, in the mission chat (lines() keeps progress only)
         const said = t.state === "done" ? `Finished${text ? `: ${clip(text, 300)}` : "."}` : `Stopped${text ? `: ${clip(text, 300)}` : ` (${String(outcome).replace(/_/g, " ")}).`}`;
         addFeed({ id: `wl-${++lineNo}`, task_id: id, at: end, text: said, ...missionOf(t), from: "machine" });
       } else if (kind === "task.blocked") {

@@ -1,4 +1,4 @@
-// R123 (Kheira v1.0.7): chat commands /new, /stop, /steer and /btw in every Agent Chat (the overlord and minion pages, and the
+// Chat commands /new, /stop, /steer and /btw in every Agent Chat (the overlord and minion pages, and the
 // add-on side panel). One parser and one engine, shared by the overlord's createAssist and the minion page's chat.
 //   /new            a fresh chat (the page does what the New chat button does)
 //   /stop           ends the running turn and closes its open approvals

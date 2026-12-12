@@ -1,4 +1,4 @@
-// Owner "Open app..." (card t_da4bf081): validation of the address the owner types or picks.
+// Owner "Open app...": validation of the address the owner types or picks.
 // Accepts http/https with a host (and optionally a port); rejects every other scheme, credentials and a missing host.
 // The permit key is "host:port" with the scheme's default port filled in, so http://h and http://h:80 are one host.
 

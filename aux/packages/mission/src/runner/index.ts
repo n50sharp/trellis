@@ -1,4 +1,4 @@
-// T107 minion mission runner, public surface (specs/009-missions/spec.md decisions 2, 3, 9, 10; scenario 3).
+// Minion mission runner, public surface (specs/009-missions/spec.md decisions 2, 3, 9, 10; scenario 3).
 export {
   BLOCK_AGENT_CRASH,
   BLOCK_APP_CRASH,

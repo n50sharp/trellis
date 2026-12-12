@@ -1,4 +1,4 @@
-// Card t_f786764d (v0.10.2 A1b): GET /mission/api/context?mission=<id> -> {used, budget, window, model}.
+// GET /mission/api/context?mission=<id> -> {used, budget, window, model}.
 import assert from "node:assert/strict";
 import http from "node:http";
 import { afterEach, test } from "node:test";

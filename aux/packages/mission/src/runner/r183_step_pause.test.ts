@@ -1,4 +1,4 @@
-// R183 (Cheng, 8 Dec: "need a pause of 3 secs after each step of the planning as the agent will get confuse"): the mission runner waits
+// The mission runner waits
 // stepPauseMs (default 3000) after a plan step ends before the next one starts; not after the last step; the owner's Stop ends the
 // pause at once. Real mission runner on the real TaskRunner; a fake host, sender, agent and step port at the edge.
 import { test } from "node:test";

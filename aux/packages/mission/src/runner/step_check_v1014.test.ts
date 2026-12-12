@@ -1,4 +1,4 @@
-// v1.0.14: guards around the review t99bb8177 fix (lenientVerdict): what must still be accepted, and the "before" position.
+// Guards around lenientVerdict: what must still be accepted, and the "before" position.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -30,7 +30,7 @@ test("v1.0.14: no known coordinates: a readout equal to the one before the step 
   assert.equal(lenientVerdict({ step, page: ['text "1.35N 103.99E"'], said, readable: true }).accept, true);
 });
 
-// v1.0.14 lows (review t99bb8177 re-check) and the owner rule "Fallback is still working not no live feed"
+// The owner rule "Fallback is still working not no live feed"
 test("v1.0.14 lows: FALLBACK with any reason text is a working ON, with or without a count", () => {
   for (const page of [['switch "Live Flights: FALLBACK (no live feed)"'], ['switch "Live Flights: FALLBACK (no live feed)"', 'text "69 aircraft"'], ['switch "Live Flights: FALLBACK (feed failed, not live)"'], ['switch "Live Flights: FALLBACK"']]) {
     const v = lenientVerdict({ step: liveStep, page, said, readable: true });

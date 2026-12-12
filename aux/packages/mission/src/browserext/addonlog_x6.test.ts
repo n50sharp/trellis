@@ -1,4 +1,4 @@
-// X6 (Edge gone + add-on lifecycle log): BrowserExtService logs "browser add-on connected" on hello and
+// BrowserExtService logs "browser add-on connected" on hello and
 // "browser add-on disconnected" once on disconnect, with browser, ext_version, tabs (and reason on disconnect)
 // and no url or page text. Real http server + real WebSocket over loopback.
 import assert from "node:assert/strict";

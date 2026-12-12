@@ -1,8 +1,8 @@
-// R178 (Changi run on Ryzen v1.0.17, 8 Dec 05:21, mission m-01M9964DHRTMYF9JDVVPTCYV5H): the agent ran the app's show command
+// The agent ran the app's show command
 //   app_op {"app":"http://127.0.0.1:42003","op":"Show in gods eye view","args":{"area":{"lat":1.3644,"lon":103.9915,"radius_km":5}}}
 // and got its answer {"url":"http://127.0.0.1:42003/#v=2&lat=1.3644&lon=103.9915&alt=9091&...","view":{...}} back, but nothing opened it:
 // "The app's own \"Show in gods eye view\" command only handed back a target address and didn't actually move the map" (node.db events).
-// The runner's direct way opens such a view link in the pane (R165); the agent's run of the same command now does too, and says so.
+// The runner's direct way opens such a view link in the pane; the agent's run of the same command now does too, and says so.
 // Real command host (command_ops.ts); a fake app (its tools) and pane at the edge.
 import assert from "node:assert/strict";
 import { test } from "node:test";

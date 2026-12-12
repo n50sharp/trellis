@@ -1,4 +1,4 @@
-// Spec 015 design decision 6 (T198): the Mission setup fields systems, sub_objectives and roles.
+// Spec 015 design decision 6: the Mission setup fields systems, sub_objectives and roles.
 // systems -> apps: an http(s) string is a web app, anything else (a folder path, an application name) a desktop app.
 import type { AppRecord } from "./store.ts";
 

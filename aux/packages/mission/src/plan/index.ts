@@ -1,5 +1,5 @@
-// T104 mission planner (specs/009-missions/spec.md design decision 4; plan.md D2, D3): mission.plan tool,
-// overlord planning turn, editable plan, fan-out into E31 tasks.
+// Mission planner (specs/009-missions/spec.md design decision 4; plan.md): mission.plan tool,
+// overlord planning turn, editable plan, fan-out into tasks.
 export * from "./parse.ts";
 export * from "./abilities.ts";
 export * from "./skills_remote.ts";

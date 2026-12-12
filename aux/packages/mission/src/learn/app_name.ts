@@ -1,4 +1,4 @@
-// D74 / D78 (Kheira v1.0.3): the app's real name for a learned skill. A skill used to be filed under the pane's title, and a pane
+// The app's real name for a learned skill. A skill used to be filed under the pane's title, and a pane
 // whose page has no title (or whose title is still its own address) is titled "127.0.0.1:42003" or "my-box.example-tailnet.ts.net",
 // so the owner saw skills of "127.0.0.1:42003" instead of "God's Eye View" / "Mission Control".
 // The name, in this order: the name given at Open app, else the page title (when it is not just an address), else the host.
@@ -30,7 +30,7 @@ function hostOf(url: string | undefined): string {
 }
 
 /**
- * D104 (B8/B5): the site's name in words for a page whose title is only its address: "example.org" -> "Example",
+ * The site's name in words for a page whose title is only its address: "example.org" -> "Example",
  * "www.bbc.co.uk" -> "Bbc", "my-box.example-tailnet.ts.net" -> "My Box", "127.0.0.1:47811" -> "Local app on port 47811".
  * Never an address or a URL.
  */

@@ -1,4 +1,4 @@
-// R155 review findings F5 + F6 (ChiefEngineer t_99bb8177, repros R155-a / R155-b, kept as regression tests): only a bare Stop (stop, stop it, stop/end the
+// Only a bare Stop (stop, stop it, stop/end the
 // mission) typed in a mission's own chat ends the whole mission (irreversible). Other words (cancel, end, quit, stop watching, cancel the job...) are for
 // watch jobs and the agent; a Stop typed on the Team page is never about the mission selected on the Operate page.
 import { test } from "node:test";

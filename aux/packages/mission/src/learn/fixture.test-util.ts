@@ -106,7 +106,7 @@ export class FixturePane implements LearnPanePort {
 export class MemStore implements LearnStorePort {
   files = new Map<string, string>();
   archived = new Set<string>();
-  /** D97: supporting files, by "<skill id>/<path>" */
+  /** Supporting files, by "<skill id>/<path>" */
   extra = new Map<string, string>();
   async writeFile(id: string, relPath: string, content: string): Promise<void> {
     if (!this.files.has(id)) throw new Error("missing");

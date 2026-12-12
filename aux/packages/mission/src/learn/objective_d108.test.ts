@@ -1,8 +1,8 @@
-// D108 (Kheira v1.0.7): approved exploring always explores. A fake app (no app is named anywhere) that
+// Approved exploring always explores. A fake app (no app is named anywhere) that
 //   - draws its controls late after every fresh load (the first looks show nothing to press),
 //   - keeps its "<Layer>: OFF" switches inside a collapsed panel (a fresh load closes it),
 //   - changes ONLY the switch's own name when it is pressed ("Weather: OFF" -> "Weather: ON"; the page shows nothing else new).
-// The chain under test is the real one: exploreObjectives -> the recorder (agentEvents) -> LearnService.cut -> the D96 test run.
+// The chain under test is the real one: exploreObjectives -> the recorder (agentEvents) -> LearnService.cut -> the test run.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentEvents, FeatureList, type ExploreView } from "./explore.ts";

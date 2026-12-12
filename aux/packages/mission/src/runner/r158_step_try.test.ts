@@ -1,4 +1,4 @@
-// R158 (3) in the runner: a step whose task body carries a learned state (steps_meta done_shows) is confirmed when the page shows it
+// In the runner: a step whose task body carries a learned state (steps_meta done_shows) is confirmed when the page shows it
 // ("Live Flights: FALLBACK" with any aircraft count), and every end of a once step rides its chat line as step_try for the overlord's
 // planner journal (refused on the paused question, skipped on the owner's Skip, confirmed). The step words and page lines are the Changi
 // run's. Real mission runner on the real TaskRunner; a fake host, sender, agent and step port at the edge (as r146_stop_and_page_steps).
@@ -53,7 +53,7 @@ function rig(o: { agent: (req: MissionTurnRequest, io: TurnIO, n: number) => Pro
 const SAID = "I switched the Live Flights layer: the data layers panel shows Live Flights: FALLBACK with 69 aircraft. Step done: yes";
 const PAGE = ['page "God\'s Eye View"', 'heading "Data layers"', ...LIVE_PAGE_69];
 const LEARNED = [{ want: LIVE.done_when, shows: LIVE_PAGE_76 }];
-// R159: a FALLBACK page with a count is accepted on the agent's word (r159_fast_lenient_check.test.ts); the refusal tests below put the node's own
+// A FALLBACK page with a count is accepted on the agent's word (r159_fast_lenient_check.test.ts); the refusal tests below put the node's own
 // smarter check in front (StepPort.confirm is final), the way aux-node's journal tests do: only "Live Flights: ON" counts for it
 const ONLY_ON: StepPort["confirm"] = async (_step, p) => p.some((l) => /Live Flights: ON/.test(l));
 const liveStep = (extra: Record<string, unknown> = {}) => ({ instruction: LIVE.instruction, goal: LIVE.goal, done_when: LIVE.done_when, kind: "once", way_hint: "agent", ...extra });
@@ -64,7 +64,7 @@ async function until(what: string, ok: () => boolean, ms = 3000): Promise<void> 
 }
 
 test("R158 (3): the page lines a Live Flights step sends keep the aircraft count, so the learned state is FALLBACK + count", () => {
-  // R153 / CHANGELOG R158: "Live Flights: FALLBACK" with a live count is on. The runner sends pageLinesFor(spec, page) as step_try.page and
+  // "Live Flights: FALLBACK" with a live count is on. The runner sends pageLinesFor(spec, page) as step_try.page and
   // that is what an accepted lesson learns; the count line must be among them, or a FALLBACK page with no aircraft would pass as on.
   const lines = pageLinesFor(LIVE, PAGE);
   assert.ok(lines.includes('switch "Live Flights: FALLBACK"'), JSON.stringify(lines));
@@ -119,7 +119,7 @@ test("R158 (3): without the learned state the same page is refused; the paused q
   assert.ok(!r.lines().some((l) => /^Step 1 of 1 confirmed/.test(l)), r.lines().join("\n"));
   assert.equal(r.blocked()?.["block_reason"], "step_unconfirmed");
   const tries = r.tries();
-  // R158b: nobody answers the question (pauseWaitMs 30), so the task ends blocked: its own step_try blocked follows the refused one
+  // Nobody answers the question (pauseWaitMs 30), so the task ends blocked: its own step_try blocked follows the refused one
   assert.deepEqual(tries.map((x) => x["outcome"]), ["refused", "blocked"], JSON.stringify(tries));
   const t = tries[0]!;
   assert.equal(t["outcome"], "refused");

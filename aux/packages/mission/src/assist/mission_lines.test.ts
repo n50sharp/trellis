@@ -1,4 +1,3 @@
-// R165 (Cheng 7 Dec: "why can't i see the interaction of what the Kheira trying to do, the verbose is zero ... nothing on the chat").
 // The mission's own chat feed (GET /mission/api/<id>/chat: step starts, "ran the skill ...", "ran the app command ...", "confirmed",
 // the Check lines) never reached Agent Chat: GET /mission/api/assist?screen=operate&mission_id=<id> held only the approval card.
 // The assist route now merges the mission's lines into the history it answers, for the Operate page and for the add-on's side panel

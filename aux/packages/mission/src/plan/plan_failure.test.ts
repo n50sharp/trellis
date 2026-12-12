@@ -1,4 +1,4 @@
-// D28 (v0.10.9): a failed plan keeps the mission draft and says why in the mission chat. D29 store side: edits.
+// A failed plan keeps the mission draft and says why in the mission chat. Store side: edits.
 // Real wiring: the real Missions + MissionStore (SQLite in a temp dir) + planMission + the chat projection.
 // No fake that skips the state machine: draft -> blocked is really refused by the store, as on ryzen.
 import { test } from "node:test";
@@ -107,7 +107,7 @@ test("addressesIn and plainPlanFailure", () => {
   assert.match(plainPlanFailure("plan_invalid: invalid JSON: nope"), /^I could not plan this mission: invalid JSON: nope\./);
 });
 
-// ---- D29 store side ----
+// ---- store side ----
 
 test("D29: update edits a draft, a planned mission goes back to draft and keeps its plan revision, the ledger keeps the old plan", async () => {
   await withWorld(async ({ api, ledger }) => {

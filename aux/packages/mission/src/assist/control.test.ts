@@ -1,4 +1,4 @@
-// R123 rework: the adapters the page servers plug in so /stop, /steer and /btw reach the live agent (AuxTurns-shaped port).
+// The adapters the page servers plug in so /stop, /steer and /btw reach the live agent (AuxTurns-shaped port).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

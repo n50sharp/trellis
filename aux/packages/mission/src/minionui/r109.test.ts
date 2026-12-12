@@ -1,4 +1,4 @@
-// R109 (Kheira v1.0.3): the minion page's chat says the agent is working. GET /mission/api/assist carries `working: true`
+// The minion page's chat says the agent is working. GET /mission/api/assist carries `working: true`
 // while a message is being answered, so the shared Agent Chat panel (static/assist-panel.mjs) draws its "Thinking…" line
 // there too: after a reload, in a second window, and in the browser add-on's side panel.
 import assert from "node:assert/strict";

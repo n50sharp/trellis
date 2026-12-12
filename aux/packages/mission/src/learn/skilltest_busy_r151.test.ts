@@ -1,4 +1,4 @@
-// R151 (CHANGELOG, found 7 Dec on Ryzen): the test runs of the click skills exploring saved ran at the same time on ONE pane (the chat's
+// The test runs of the click skills exploring saved ran at the same time on ONE pane (the chat's
 // post-explore pass and the new-skill trials), the pane answered "another pane.act is running on this pane" and the collision was stored as
 // "not working yet". Test runs of skills on one pane go one after another, and a busy pane is never a failure of the skill.
 import assert from "node:assert/strict";

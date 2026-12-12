@@ -1,6 +1,6 @@
-// R134 SRC-3 (Kheira v1.0.8): "use source code <folder>" in Agent Chat.
+// "use source code <folder>" in Agent Chat.
 // Design: docs/design/2026-12-06-r134-use-source-code.md (sections 2 and 5, card 7 of section 7).
-//   - matchSource: the small matcher, in code (the model is not trusted to start it), beside matchExplore (D73).
+//   - matchSource: the small matcher, in code (the model is not trusted to start it), beside matchExplore.
 //   - createSourceChat: which app (the pane the owner looks at / the only one / ask) -> check the folder -> ONE approval card with the
 //     plain numbers -> only after yes: look at the live app, read the code (learn/source/extract.ts), make and test the skills
 //     (learn/source/make.ts draftSourceSkills) with progress lines -> ONE review card.
@@ -81,7 +81,7 @@ export interface SourceTarget {
   startUrl: string;
   /** What the running app offers (seed.collectSeed). */
   seed?: SeedList;
-  /** The names of the commands the live app lists (the live check of extract E2). */
+  /** The names of the commands the live app lists. */
   liveTools?: string[];
   /** The tools draftSourceSkills / saveSourceSkills work with (store, tool client, pane port, vocabulary, ops review). */
   make: SourceMakeDeps;
@@ -276,7 +276,7 @@ export function createSourceReviews(deps: SourceReviewsDeps = {}): SourceReviews
         takes: [],
         calls: 0,
         verify: { state: stateOf(x.outcome), detail: x.words, ...(x.evidence.fields.length > 0 ? { fields: x.evidence.fields } : {}), ...(x.evidence.ms ? { ms: x.evidence.ms } : {}) },
-        // R142: only what worked when tried here starts as Keep; a failed or untried one (not run, needs a key, changes something) starts as
+        // Only what worked when tried here starts as Keep; a failed or untried one (not run, needs a key, changes something) starts as
         // Drop. The draft's own keep (make.ts saves every command) is not the card's default; the owner can still press Keep.
         choice: x.outcome === "works" && x.keep ? "keep" : "drop",
       }));
@@ -315,7 +315,7 @@ export function createSourceReviews(deps: SourceReviewsDeps = {}): SourceReviews
       const op = r.review.ops.find((o) => o.id === opId);
       if (!op) throw new LearnError("E_NOT_FOUND", "that one is not on the card");
       if (d.action === "keep") {
-        // R142: a command that failed may still be kept (it is saved marked "not working" and not offered to agents until it works); a data
+        // A command that failed may still be kept (it is saved marked "not working" and not offered to agents until it works); a data
         // read that failed cannot be: the ops review refuses to save it
         if (op.verify.state === "failed" && op.id.startsWith(OP_PREFIX)) throw new LearnError("E_BAD_REQUEST", "That data read did not work when I tried it, so I will not save it. Drop it instead.");
         op.choice = "keep";

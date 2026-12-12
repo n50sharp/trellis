@@ -1,6 +1,6 @@
-// R200 F8 + F9 (docs/ux/v112/r200-chat-speed.md section 3, cards F8 and F9).
-// F8: on operate/browser a reply with no JSON but plain words is the answer (one model call, no pane action).
-// F9: each chat session has its own small file under <aux state>/assist-chats/ instead of one assist.json that was read
+// Chat speed (docs/ux/v112/r200-chat-speed.md section 3).
+// on operate/browser a reply with no JSON but plain words is the answer (one model call, no pane action).
+// each chat session has its own small file under <aux state>/assist-chats/ instead of one assist.json that was read
 // and rewritten whole (409 KB on Ryzen) twice per turn; an old assist.json is moved in once and kept as assist.json.bak.
 // The assist module is imported as a namespace so this file also runs on the code before the change (its numbers are the
 // "before" of the handoff): a missing export then fails an assertion instead of the whole file.
@@ -225,7 +225,7 @@ test("R200 F9: the planner's reader sees every chat, old assist.json and per-cha
   }
 });
 
-// The "assist timing" line (R200 F1) of a stub turn, for the handoff's before/after numbers. Not a pass/fail check on speed.
+// The "assist timing" line of a stub turn, for the handoff's before/after numbers. Not a pass/fail check on speed.
 test("R200 F8/F9 stub timing: model calls and chat-file time of a turn next to a 409 KB history", async () => {
   const dir = tmp("timing");
   try {

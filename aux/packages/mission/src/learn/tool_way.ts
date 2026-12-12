@@ -1,4 +1,4 @@
-// R116 (Kheira v1.0.6) the app's own agent tools as a skill's first way (docs 67-68, item 3). When the seed pass (seed.ts) finds a tool channel on the
+// The app's own agent tools as a skill's first way (docs 67-68, item 3). When the seed pass (seed.ts) finds a tool channel on the
 // app's own site (an MCP endpoint answering tools/list, or a documented API), exploring tries each READ-ONLY tool once and saves it as the skill's
 // first way: tool > address > clicks. Every step is marked read or change:
 //   read    runs without asking (it only looks);
@@ -39,9 +39,9 @@ export interface ToolClientOptions {
   maxChars?: number;
   /** Arguments larger than this (as JSON) are refused (default 4 000). */
   maxArgsChars?: number;
-  /** D110a: how long THIS command may take (ms): what the exploring skill learned for it (twice the time it took, 6..30 s). Undefined: `timeoutMs`. */
+  /** How long THIS command may take (ms): what the exploring skill learned for it (twice the time it took, 6..30 s). Undefined: `timeoutMs`. */
   timeoutFor?: (step: ToolStep) => number | undefined;
-  /** D110a: how long a call took and whether it answered, so exploring can learn the command's own timeout. */
+  /** How long a call took and whether it answered, so exploring can learn the command's own timeout. */
   onTime?: (step: ToolStep, ms: number, ok: boolean) => void;
 }
 

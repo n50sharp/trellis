@@ -1,4 +1,4 @@
-// R134 SRC-3: the planner's app card lists skills whose first way is an app command first, marked "(command)" (design section 5).
+// The planner's app card lists skills whose first way is an app command first, marked "(command)" (design section 5).
 import assert from "node:assert/strict";
 import test from "node:test";
 import { plannerSkillCard } from "./params.ts";

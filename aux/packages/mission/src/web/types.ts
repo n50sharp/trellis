@@ -33,11 +33,11 @@ export interface MissionFields {
   time_window?: TimeWindow | null;
   constraints?: string[];
   interests?: string[];
-  /** spec 015: sub-objectives, roles and systems travel inside `fields`; T198 stores them. */
+  /** Spec 015: sub-objectives, roles and systems travel inside `fields`; stores them. */
   sub_objectives?: string[];
   roles?: MissionRole[];
   systems?: string[];
-  /** R113m / R144: the machines the owner picked for the mission (name, short name or node id). */
+  /** The machines the owner picked for the mission (name, short name or node id). */
   machines?: string[];
 }
 
@@ -67,7 +67,7 @@ export interface MissionRecord {
   archived?: boolean;
   archived_at?: string | null;
   archived_by?: string | null;
-  /** R87: why a blocked mission is blocked (approval | cap | error, the plain line, the task, machine and step); present only while the state is blocked. */
+  /** Why a blocked mission is blocked (approval | cap | error, the plain line, the task, machine and step); present only while the state is blocked. */
   block?: MissionBlock;
 }
 
@@ -101,7 +101,7 @@ export interface CreateMissionInput {
   fields?: MissionFields;
 }
 
-/** D29: edits to a draft or planned mission's setup; only what is present changes (a list sent empty is cleared). */
+/** Edits to a draft or planned mission's setup; only what is present changes (a list sent empty is cleared). */
 export interface UpdateMissionInput {
   text?: string;
   name?: string;
@@ -118,11 +118,11 @@ export interface StartMissionResult {
   mission_id: string;
   state: MissionState;
   task_ids: string[];
-  /** R113h: Start asked the owner for the one plan approval; the run starts when it is approved (nothing started yet). */
+  /** Start asked the owner for the one plan approval; the run starts when it is approved (nothing started yet). */
   awaiting_plan_approval?: boolean;
 }
 
-/** R87: POST /mission/api/<id>/continue: the blocked task went back to the same machine, from the step it stopped at. */
+/** POST /mission/api/<id>/continue: the blocked task went back to the same machine, from the step it stopped at. */
 export interface ContinueMissionResult {
   mission_id: string;
   state: MissionState;
@@ -132,7 +132,7 @@ export interface ContinueMissionResult {
   steps: number;
 }
 
-/** R87: POST /mission/api/<id>/stop: the mission ended failed with the reason. */
+/** POST /mission/api/<id>/stop: the mission ended failed with the reason. */
 export interface StopMissionResult {
   mission_id: string;
   state: MissionState;
@@ -174,24 +174,24 @@ export interface MissionWebService {
     missionId: string,
     actor?: string,
   ): Promise<StartMissionResult> | StartMissionResult;
-  /** R87: Continue a mission blocked by a cap or an error (owner login; an approval block answers E_CONFLICT). */
+  /** Continue a mission blocked by a cap or an error (owner login; an approval block answers E_CONFLICT). */
   continueMission?(missionId: string, actor: string): Promise<ContinueMissionResult> | ContinueMissionResult;
-  /** R87: stop a blocked mission (owner login): it ends failed with "stopped by <login>: <block text>". */
+  /** Stop a blocked mission (owner login): it ends failed with "stopped by <login>: <block text>". */
   stopMission?(missionId: string, actor: string): Promise<StopMissionResult> | StopMissionResult;
   /**
-   * R155: the owner's bare Stop in a mission's chat: a running or blocked mission is ended like the Stop button does it, and `said` is the plain line
+   * The owner's bare Stop in a mission's chat: a running or blocked mission is ended like the Stop button does it, and `said` is the plain line
    * for the chat; null when the mission is neither running nor blocked (nothing to end).
    */
   stopIfOpen?(missionId: string, actor: string): Promise<{ said: string } | null>;
   /**
-   * v1.1.1 D19 (R195): the owner says the mission is done in its chat ("the mission is done", "mission successful", "it worked"): a step that
+   * The owner says the mission is done in its chat ("the mission is done", "mission successful", "it worked"): a step that
    * waits for the owner is answered "worked" first (so it is learned from), the open tasks are cancelled on every machine, the owner's
    * mission_goal_confirmed is recorded and the mission ends done (judge/confirm.ts ownerConfirm); the report says "confirmed by the owner".
    * `said` is the plain line for the chat; null when the mission has already ended or never started (nothing to confirm).
    */
   ownerConfirm?(missionId: string, actor: string): Promise<{ said: string } | null>;
   /**
-   * R122: set an ended mission (done, or stopped) up again: the same mission goes back to draft and is planned again for a new run, with the
+   * Set an ended mission (done, or stopped) up again: the same mission goes back to draft and is planned again for a new run, with the
    * skills learned last time (owner login). Anything not ended answers E_CONFLICT.
    */
   rerunMission?(missionId: string, actor: string): Promise<{ mission: MissionRecord }> | { mission: MissionRecord };
@@ -203,13 +203,13 @@ export interface MissionWebService {
     missionId: string,
     actor?: string,
   ): Promise<{ mission: MissionRecord }> | { mission: MissionRecord };
-  /** R50 (Agent Chat): a chat instruction becomes a task on a machine under the mission; a draft or planned mission starts running. */
+  /** A chat instruction becomes a task on a machine under the mission; a draft or planned mission starts running. */
   takeWork?(input: { mission_id: string; node: string; machine_name: string; request: { instruction: string; steps?: string[]; watch?: { every_minutes?: number; until?: string }; report_when?: string }; by?: string; nonce?: string }): Promise<{ task_id: string; created: boolean; was: string; state: string }>;
-  /** R50: a watch alert recorded as a finding of the mission. */
+  /** A watch alert recorded as a finding of the mission. */
   recordFinding?(input: { mission_id: string; task_id: string; text: string }): Promise<{ finding_id: string }>;
-  /** R50: stop a chat job's task on its machine. */
+  /** Stop a chat job's task on its machine. */
   cancelWorkTask?(task_id: string, node: string): Promise<void>;
-  /** D29: save setup edits (PATCH /mission/api/missions/<id>); a planned mission goes back to draft. */
+  /** Save setup edits (PATCH /mission/api/missions/<id>); a planned mission goes back to draft. */
   updateMission?(
     missionId: string,
     input: UpdateMissionInput,
@@ -220,13 +220,13 @@ export interface MissionWebService {
     actor?: string,
   ): Promise<CleanupMissionsResult> | CleanupMissionsResult;
   /**
-   * R71: a real Delete (DELETE /mission/api/missions/<id>). The mission leaves every list for good; the audit ledger
+   * A real Delete (DELETE /mission/api/missions/<id>). The mission leaves every list for good; the audit ledger
    * keeps a mission_deleted marker. A running mission is refused (E_CONFLICT).
    */
   deleteMission?(missionId: string, actor?: string): Promise<DeleteMissionResult> | DeleteMissionResult;
-  /** R71: "Delete all archived" (POST /mission/api/missions/delete-archived). */
+  /** "Delete all archived" (POST /mission/api/missions/delete-archived). */
   deleteArchivedMissions?(actor?: string): Promise<DeleteArchivedResult> | DeleteArchivedResult;
-  /** R111: leftovers for the agent tool `cleanup` (GET /mission/api/leftovers, POST /mission/api/leftovers/clean); bound late by the node. */
+  /** Leftovers for the agent tool `cleanup` (GET /mission/api/leftovers, POST /mission/api/leftovers/clean); bound late by the node. */
   cleanup?: LeftoversService;
 }
 

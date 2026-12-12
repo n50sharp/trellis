@@ -1,4 +1,4 @@
-// R113m (Kheira v1.0.7): a mission keeps the machine(s) the owner picked. The planner puts every step there, even when the objective
+// A mission keeps the machine(s) the owner picked. The planner puts every step there, even when the objective
 // never writes the machine's name (before this it only read names in the text, plan/turn.ts applyNamedMachine). Fakes at the edge only
 // (fleet.status, the planner's reply, the mission store port).
 import { test } from "node:test";

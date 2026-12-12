@@ -1,4 +1,4 @@
-// R203-C: one mission, one chat history on every page (Mission, Operate, browser side panel). Routes over a real http server.
+// One mission, one chat history on every page (Mission, Operate, browser side panel). Routes over a real http server.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

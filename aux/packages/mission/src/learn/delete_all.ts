@@ -1,5 +1,4 @@
-// R141 (CHANGELOG R141, Cheng: "there are a lot of skills that I not sure it working. we need to delete all the skills and try to build a
-// new set that work without causing confusion to the agents"): delete every learned skill, on this machine and (scope "all") on every
+// Delete every learned skill, on this machine and (scope "all") on every
 // machine of the realm, with a backup written first. Two ways in, one code path:
 //   - Agent Chat: the owner asks, the agent calls app_learn action "delete_all"; the node asks the owner's approval on a card first
 //     (aux-node wire_learn.ts); no page button (Cheng: agents do the work);

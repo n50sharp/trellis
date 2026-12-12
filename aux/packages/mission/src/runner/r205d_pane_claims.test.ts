@@ -1,8 +1,8 @@
-// R205-D one session per tab (v1.1.2; research/v1.1-memory-skills/07-r205-one-agent-per-minion.md): the mission runner records which
+// One session per tab (research/v1.1-memory-skills/07-r205-one-agent-per-minion.md): the mission runner records which
 // mission owns each pane it opens and each app it cannot share (a desktop app). Another mission's session is refused on that pane,
 // and another mission that needs that desktop app WAITS for it (one chat line; after a while Operator / Apprentice ask the owner,
 // Supervisor stops with a plain report). A web app never makes a mission wait, not even in the owner's attached tab: the second
-// mission opens its own tab (R180). Real mission runner on the real A8 TaskRunner and the
+// mission opens its own tab. Real mission runner on the real A8 TaskRunner and the
 // real run approvals; a fake host, sender and agent at the edge (rig from r205a_one_session.test.ts and r205b_owner_words.test.ts).
 // pane_claims.ts is imported inside each test, so a missing export fails that test by name and not the whole file.
 import { test, type TestContext } from "node:test";

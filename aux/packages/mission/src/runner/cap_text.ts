@@ -1,4 +1,4 @@
-// R87 (v0.11.2): one plain line when a mission task stops on a cap or an error:
+// One plain line when a mission task stops on a cap or an error:
 // "Ran out of time on step 2 of 5 (<step text>) after 10 minutes". Pure; the runner (run.ts) puts it in task.blocked detail.
 
 export interface CapInput {

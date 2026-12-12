@@ -1,4 +1,4 @@
-// Review t99bb8177 (R161): parseStepExtras now DROPS a command way_hint whose inputs do not fit (was: refusal + repair turn). When that
+// parseStepExtras now DROPS a command way_hint whose inputs do not fit (was: refusal + repair turn). When that
 // dropped step was the one whose answer a later command step reads ("@id", or an identity input the runner takes from an earlier answer,
 // plan/command_step.ts commandArgs), the later step keeps its command but nothing will ever fill it: every check of the watch answers
 // "needs icao24 and no earlier answer gave it" and the step never reads. Safe behaviour asserted here: no step is left with a command whose

@@ -1,5 +1,5 @@
-// R82-C4 (v0.11.1): one sender for page files (mission/static, minion pages, canvas/static).
-// docs/research/v0111-performance-review.md finding 8 / card C4: pages went out with no ETag, no gzip and a
+// One sender for page files (mission/static, minion pages, canvas/static).
+// docs/research/v0111-performance-review.md finding 8: pages went out with no ETag, no gzip and a
 // readFileSync per request. This keeps Cache-Control: no-cache (the browser must ask again, so an upgrade shows
 // new files at once) but adds an ETag so the answer to "did it change?" is a 304 with no body, gzips text files
 // once per file version, and keeps the bytes in memory instead of re-reading the disk. node:fs and node:zlib only.
@@ -21,12 +21,12 @@ interface Entry {
   data: Buffer;
   tag: string; // opaque, no quotes
   gzip?: Buffer | null; // undefined: not tried yet; null: not worth it
-  /** D52d: pages built from this file (e.g. operate.html = minion-operate.html + the Terminal panel), one per variant name. Dropped with the entry when the file changes. */
+  /** Pages built from this file (e.g. operate.html = minion-operate.html + the Terminal panel), one per variant name. Dropped with the entry when the file changes. */
   derived?: Map<string, Entry>;
 }
 
 export interface SendOptions {
-  /** D52d: builds the bytes sent from the file's text (once per file version, cached under `variant`). */
+  /** Builds the bytes sent from the file's text (once per file version, cached under `variant`). */
   transform?: (text: string) => string;
   /** Names the transform in the cache; required with `transform`. */
   variant?: string;
@@ -160,7 +160,7 @@ function respond(
 /**
  * Sends one file. Returns false (nothing written) when the file is missing or not a regular file, so the caller
  * answers its own 404 in its own format. Path checks stay with the caller.
- * D52d: with `opts.transform` the bytes sent are built from the file's text (cached per file version and variant).
+ * with `opts.transform` the bytes sent are built from the file's text (cached per file version and variant).
  */
 export function sendStaticFile(
   req: Pick<http.IncomingMessage, "method" | "headers">,
@@ -185,7 +185,7 @@ export function sendStaticFile(
   return true;
 }
 
-// D52d: text that is not a file (the minion terminal mount shim). Kept by name; a new text replaces the old entry.
+// Text that is not a file (the minion terminal mount shim). Kept by name; a new text replaces the old entry.
 const texts = new Map<string, Entry>();
 
 /** Sends a text built in code through the same ETag / 304 / gzip path as a file. The tag follows the text itself. */

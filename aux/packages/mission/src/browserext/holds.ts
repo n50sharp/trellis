@@ -1,5 +1,4 @@
-// R180 (5) one session per tab (Cheng 8 Dec: "Not more than 1 session should affect a single tab. I just want to make sure there is
-// no hidden session"). Each pane or attached tab records the ONE session that holds it: a mission, a chat session (an agent working
+// One session per tab. Each pane or attached tab records the ONE session that holds it: a mission, a chat session (an agent working
 // for no mission) or an exploring run. Another live session asking to use it is refused (scope.ts) and opens its own tab of the
 // same app. A hold ends when its session ends, stops or fails (releaseHolder), and on its own after a quiet stale time, so a session
 // that died silently never blocks a tab forever. The owner's own Take over (the pane lease, lease.ts) is not a session: it is never
@@ -27,10 +26,10 @@ export const HOLD_STALE_MS = 10 * 60_000;
 
 export const sessionKey = (s: { kind: SessionKind; id: string }): string => `${s.kind}:${s.id}`;
 
-/** R180 review (4): the id of an agent's chat session: `<agent>#<chat session id>`, or `<agent>` when the call names no session. */
+/** The id of an agent's chat session: `<agent>#<chat session id>`, or `<agent>` when the call names no session. */
 export const chatSessionKey = (agentId: string, chatSessionId?: string): string => (chatSessionId ? `${agentId}#${chatSessionId}` : agentId);
 
-/** R180 review (4): true when the holder is a chat session of this agent (any of its chats): a read that names no chat session is its own. */
+/** true when the holder is a chat session of this agent (any of its chats): a read that names no chat session is its own. */
 export const isAgentsChat = (h: { kind: SessionKind; id: string }, agentId: string): boolean => h.kind === "chat" && (h.id === agentId || h.id.startsWith(`${agentId}#`));
 
 const defaultLabel = (s: { kind: SessionKind; id: string }): string =>
@@ -143,7 +142,7 @@ export class TabHolds {
   }
 
   /**
-   * The session an agent's pane action belongs to: a bound one (exploring), else its mission's, else its chat session. R180 review (4):
+   * The session an agent's pane action belongs to: a bound one (exploring), else its mission's, else its chat session:
    * with the chat session id the pane tool sends (pane.act request.session_id), two chat sessions of one agent are two sessions
    * (chat:<agent>#<session>); without one (pane.snapshot carries none) it is the agent's chat (chat:<agent>).
    */

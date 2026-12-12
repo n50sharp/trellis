@@ -1,4 +1,4 @@
-// Tests for /mission/api/version and release version resolution (R26).
+// Tests for /mission/api/version and release version resolution.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";

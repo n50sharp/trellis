@@ -1,4 +1,4 @@
-// D110a (D108j review note): a keep() that fails at the start (the pane is not on the app yet) used to be cached as done, so the session never had a
+// A keep() that fails at the start (the pane is not on the app yet) used to be cached as done, so the session never had a
 // copy and nothing was put back. Now a failed keep() can be repeated once the pane is on the app; the first copy that is taken is the only one.
 import assert from "node:assert/strict";
 import { test } from "node:test";

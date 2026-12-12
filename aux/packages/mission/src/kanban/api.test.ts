@@ -1,4 +1,4 @@
-// T109 kanban API and SSE tests on a loopback http server (no network).
+// Kanban API and SSE tests on a loopback http server (no network).
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";

@@ -1,4 +1,4 @@
-// R122 (Kheira v1.0.6; CHANGELOG R122): when a mission's steps run, a step the agent worked out live is handed to the learning port
+// When a mission's steps run, a step the agent worked out live is handed to the learning port
 // to become a skill (only when the step was confirmed), and a step that used a skill tells the port whether it confirmed or failed
 // (so its test result is kept, or the skill goes to repair). Each step result also keeps the seconds it took.
 // Real mission runner on the real TaskRunner; a fake host, sender, agent and step port at the edge.

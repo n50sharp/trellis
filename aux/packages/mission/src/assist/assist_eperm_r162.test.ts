@@ -1,4 +1,4 @@
-// R162 + R163 (Windows, Kheira v1.0.12): renaming the temp file over assist.json / assist-sessions.json failed with
+// Renaming the temp file over assist.json / assist-sessions.json failed with
 // "EPERM: operation not permitted, rename ..." and the owner saw that text as the agent's answer; and a New chat whose
 // sessions-map save failed never switched, so the old messages stayed. The fake fs below makes rename fail the way
 // Windows does (these tests run on Linux, where the real error cannot happen).
@@ -51,7 +51,7 @@ function failingIo(failures: number, opts?: { inPlaceFails?: boolean }) {
 afterEach(() => setAssistWriteOptionsForTest({}));
 
 const tmp = (n: string) => fs.mkdtempSync(path.join(os.tmpdir(), `assist-eperm-${n}-`));
-// R200 F9: the chat files sit in <state>/assist-chats/, so temp files are looked for in sub-folders too
+// The chat files sit in <state>/assist-chats/, so temp files are looked for in sub-folders too
 const leftovers = (dir: string) => fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => f.includes("tmp"));
 const savedText = (dir: string) => JSON.stringify(readAssistChatsSync(dir));
 

@@ -1,4 +1,4 @@
-// R161 (Cheng 7 Dec 2026, verbatim): "The planner output should be straight forward and let the agents work on it so the following for Changi
+// "The planner output should be straight forward and let the agents work on it so the following for Changi
 // mission planning output should be just; use skill if available. Step 1: Open http://127.0.0.1:42003. Wait for the loading to complete.
 // Step 2: Zoom to Singapore Changi Airport, Step 3: Type show live flights over Singapore.  Step 4:  select any of the aircraft around
 // Singapore and track it." Today's run (changi-run3-chat.json) had 9 long blocks and split "type" from "submit".

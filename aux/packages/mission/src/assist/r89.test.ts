@@ -1,4 +1,4 @@
-// R89: overlord Agent Chat Talk-to additive fields (overlord machine/agent, machine agent_name/machine_name, chat/agents agent_name/machine_name).
+// Overlord Agent Chat Talk-to additive fields (overlord machine/agent, machine agent_name/machine_name, chat/agents agent_name/machine_name).
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";

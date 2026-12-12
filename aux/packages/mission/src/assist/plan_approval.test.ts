@@ -1,4 +1,4 @@
-// R112c: planned mission shows one plain approval message in Agent Chat with Approve / Change / Cancel.
+// Planned mission shows one plain approval message in Agent Chat with Approve / Change / Cancel.
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
@@ -68,7 +68,7 @@ test("R112c: postPlan creates one plain approval message with numbered steps, do
   assert.equal(msg.approval.state, "pending");
   assert.equal(msg.approval.mission_id, "m-changi");
   assert.equal(msg.approval.revision, 1);
-  // R161 (changed on purpose): one short line per step; machine, app address and done-when are in the full form only (plan_words.ts { full: true })
+  // One short line per step; machine, app address and done-when are in the full form only (plan_words.ts { full: true })
   assert.match(msg.text, /^Step 1: Go to Changi Airport$/m);
   assert.match(msg.text, /^Step 2: Follow the aircraft for 10 min$/m);
   assert.doesNotMatch(msg.text, /ryzen|effibit01|map\.example\.test|done when|every 30 s/i);

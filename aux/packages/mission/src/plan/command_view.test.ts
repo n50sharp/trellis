@@ -1,7 +1,7 @@
-// v1.0.11 Changi: a command step's answer is SHOWN in the owner's tab. The app's own answer names the view that shows it (its address with
+// A command step's answer is SHOWN in the owner's tab. The app's own answer names the view that shows it (its address with
 // the place, the layers and what is followed); the command way opens that address in the pane. The chat line also says how many the
 // answer listed and where/when its data is from.
-// R165 (Cheng 7 Dec: nothing on the app screen while a step ran "Aircraft in area" / "Get aircraft track" in the background): the view
+// the view
 // opens whenever the answer names one (not only in an attached tab or on a step about showing); an answer with no view address is shown
 // with the app's own show command when it has one (a learned read command such as "Show in gods eye view" whose inputs the answer
 // fills: the aircraft's lat and lon); otherwise the line says it ran in the background. The line says which.
@@ -60,7 +60,7 @@ test("the owner watches the tab: the command's answer is opened there, and the l
   const res = await cmd.direct({ pane_id: "ext-1", step: pickStep, show: true });
   assert.equal(res.status, "done");
   assert.deepEqual(shown, [{ pane: "ext-1", url: VIEW }]);
-  // R184: the answer's AREA view is opened for the owner, but it does not show the pick: the pick is NOT confirmed (no show command here)
+  // The answer's AREA view is opened for the owner, but it does not show the pick: the pick is NOT confirmed (no show command here)
   assert.match(res.message, /^"Aircraft in area" answered: TGW684 position 1\.4079, 104\.0178, altitude 853 m, climbing.*\(1 of 3; source OpenSky Network, at 08:56:12Z\); opened the answer's area view only, TGW684 itself not shown on the app screen \(ran in the background\)$/);
   assert.equal(res.confirmed, undefined);
   assert.equal(res.picked, "TGW684");

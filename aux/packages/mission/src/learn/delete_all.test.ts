@@ -1,4 +1,4 @@
-// R141: (1) only working skills are offered to the planner; (3) a new recording that is a near-copy of a working skill is not a second
+// (1) only working skills are offered to the planner; (3) a new recording that is a near-copy of a working skill is not a second
 // skill; (4) "delete all learned skills": a backup first (refused without one), every skill archived, sharing told on every machine, and
 // the orchestrator's route needs the exact words. Real LearnService, in-memory store, fixture page; real http for the route; a real
 // temp skills folder for the backup of the node wiring.

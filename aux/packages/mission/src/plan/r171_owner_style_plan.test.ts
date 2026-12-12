@@ -1,4 +1,4 @@
-// R171 (Cheng 8 Dec 2026, verbatim): "As i said it mostly the plan that cased the problem. It tell the agent to do the wrong things."
+// "As i said it mostly the plan that cased the problem. It tell the agent to do the wrong things."
 // His own Changi plan (7 Dec): "use skill if available. Step 1: Open http://127.0.0.1:42003. Wait for the loading to complete. Step 2: Zoom to
 // Singapore Changi Airport, Step 3: Type show live flights over Singapore. Step 4: select any of the aircraft around Singapore and track it."
 // and "everytime you type something in to God Eye View you need to type enter after that".
@@ -95,8 +95,8 @@ test("R171: tonight's Changi answer becomes the owner's kind of plan: no invente
   assert.match(steps[1]!.instruction, /Singapore Changi Airport in view/);
   assert.notEqual(skillOf(steps[1]!), TYPE_SKILL);
   for (const s of steps) assert.notEqual(skillOf(s), TYPE_SKILL);
-  // 3. R173: a find/select step never takes the background data command (R171 kept it with "show it selected on the app's screen").
-  // R176: except on an app with its own show command (this list has "Show in gods eye view"): the runner takes the pick only from current data and
+  // 3. a find/select step never takes the background data command (kept it with "show it selected on the app's screen").
+  // except on an app with its own show command (this list has "Show in gods eye view"): the runner takes the pick only from current data and
   // shows it on the screen with that command, so the find step keeps the read, with no words added (a canvas-only map has no other way)
   assert.equal(skillOf(steps[3]!), "command:Aircraft in area");
   assert.doesNotMatch(steps[3]!.instruction, /show it selected/);
@@ -122,7 +122,7 @@ test("R171/R176: a zoom step never takes a data command; a select step takes it 
   const p = parsePlanReply(answer, ctx);
   assert.ok(p.ok, p.ok ? "" : p.error);
   assert.equal(skillOf(p.steps[0]!), "", "a data command does not zoom the map");
-  // R176: the app has its own show command, so the select step keeps the read (the runner shows the current pick with the show command)
+  // The app has its own show command, so the select step keeps the read (the runner shows the current pick with the show command)
   assert.equal(skillOf(p.steps[1]!), "command:Aircraft in area", "a current read shown with the app's show command selects on a canvas-only map");
   assert.equal(p.steps[1]!.instruction, "Select any aircraft around Singapore");
   assert.equal(skillOf(p.steps[2]!), "command:Show in gods eye view", "the app's own view command is a visible way");
@@ -148,7 +148,7 @@ test("R171: the owner's own 4-step plan passes unchanged (R161 short plans kept)
 });
 
 test("R171: a refused first answer cannot bring the type-without-submit skill back through the repair (keepFirstSkills)", async () => {
-  // refused: step 2 names its hint in a form nobody can read (R172: an unknown skill name no longer refuses); the repair drops the hint of step 1, keepFirstSkills would give it back
+  // refused: step 2 names its hint in a form nobody can read (an unknown skill name no longer refuses); the repair drops the hint of step 1, keepFirstSkills would give it back
   const first = JSON.stringify({ steps: [{ ...on, instruction: "Put Singapore Changi Airport in view on the map", way_hint: { skill: TYPE_SKILL, inputs: { place: "Changi" } } }, { ...on, instruction: "x", way_hint: "use the search box" }] });
   const answers = [first, JSON.stringify({ steps: [{ ...on, instruction: "Put Singapore Changi Airport in view on the map" }] })];
   const out = await planMission({ ...deps(), runTurn: async () => ({ text: answers.shift()! }) } as never, "m-1");
@@ -169,7 +169,7 @@ test("R171: the planning prompt carries the owner's planning rules", async () =>
 });
 
 /** The owner's Agent Chat with the mission selected (chat session -> messages), from test-m2-plan-change-assist.json (an old assist.json;
- * R200 F9 keeps each chat in its own file under assist-chats/, read back whole with readAssistChatsSync). */
+ * Each chat now lives in its own file under assist-chats/, read back whole with readAssistChatsSync). */
 const HISTORY = {
   "assist-operate-m-1": [
     { msg_id: "a1o", role: "owner", text: "why i not seeing the changes in the canvas?", at: "2026-12-07T15:40:45Z" },
@@ -199,7 +199,7 @@ test("R171 / R170: the owner's Agent Chat instructions for the mission are read 
   assert.deepEqual(ownerChatNotes(undefined, "m-1"), []);
 });
 
-/** R200 F9: the fixture as the owner's machine has it after the update: the old assist.json moved into one file per chat. */
+/** The fixture as the owner's machine has it after the update: the old assist.json moved into one file per chat. */
 async function chatFiles(t: TestContext): Promise<string> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r171-chats-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -288,7 +288,7 @@ test("R171: a place-step 'worked' from a skill confirmed before the strict check
   // ranked after the trusted ones
   const command: WayLesson = { ...old, id: "l2", goal: "Read the live flights", way: { kind: "command", name: "Aircraft in area", inputs: {} }, worked: 1, updated_at: "2026-12-01T00:00:00Z" };
   assert.deepEqual(rankedLessons({ lessons: [old, command] }).map((l) => l.id), ["l2", "l1"]);
-  // a place step confirmed by a skill from now on (the R168 place check) counts
+  // A place step confirmed by a skill from now on (the app's place check) counts
   const j = emptyPlanJournal(APP, "2026-12-08T00:00:00Z");
   recordTry(j, { ...commandTry(3), instruction: old.goal, goal: old.goal, done_when: "the map shows Changi", way: old.way, used: "skill", tried: ["skill"] });
   const fresh = j.lessons.find((l) => l.kind === "way") as WayLesson;

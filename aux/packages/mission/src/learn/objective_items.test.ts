@@ -1,4 +1,4 @@
-// R119 (Kheira v1.0.6, docs 68 item 6): explore past a selection. Many buttons (follow, details) only show on a selected item's card, so
+// Explore past a selection. Many buttons (follow, details) only show on a selected item's card, so
 // exploring opens item cards from the app's own lists ("Items in view", search results) and explores the card's buttons; the skills it
 // saves have an [item] blank. Small fake apps only: nothing here names a real app.
 import assert from "node:assert/strict";

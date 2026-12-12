@@ -1,7 +1,7 @@
-// R143 (7 Dec, Ryzen overnight Changi loop): the planner wrote every skill's way_hint as a JSON *string*
+// The planner wrote every skill's way_hint as a JSON *string*
 // ("way_hint":"{\"skill\":\"Search and fly to a place\",\"inputs\":{...}}") because the answer shape in the prompt showed it quoted; the plan
 // was refused ("way_hint must be direct, agent or a skill with its inputs"), the repair turn dropped every skill or failed again, and the
-// owner only read "one of the steps was not usable". The answers below are that real shape: the R140 Changi plan with every object hint
+// owner only read "one of the steps was not usable". The answers below are that real shape: the Changi plan with every object hint
 // turned into a string. The skill card is a FAKE map app's; the parser, planner loop, runner step reader and failure words are the real ones.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -74,7 +74,7 @@ test("R143: the real answer shape (way_hint as a JSON string) is read as the ski
   const p2 = parsePlanReply(twice, ctx);
   assert.ok(p2.ok, p2.ok ? "" : p2.error);
   assert.deepEqual(hints(p2.steps), ["Search and fly to a place", "agent"]);
-  // a string that is no skill is still refused; a skill the app does not have (R172) drops the hint
+  // A string that is no skill is still refused; a skill the app does not have drops the hint
   const junk = parsePlanReply(JSON.stringify({ steps: [{ ...detailed[0], way_hint: "use the search box" }] }), ctx);
   assert.equal(junk.ok, false);
   const unknown = parsePlanReply(JSON.stringify({ steps: [{ ...detailed[0], way_hint: JSON.stringify({ skill: "Teleport", inputs: {} }) }] }), ctx);
@@ -94,7 +94,7 @@ test("R143: the plan is planned on the first turn from the real answer, every sk
 test("R143: the prompt shows way_hint as an object, never quoted, and the repair prompt says to keep skills and machines", async () => {
   const ctx = await ctxOf();
   const prompt = planningPrompt(ctx);
-  // R161: way_hint is optional and sits last in the shape; still an object, never quoted
+  // way_hint is optional and sits last in the shape; still an object, never quoted
   assert.match(prompt, /"way_hint":\{"skill":"<optional: a listed skill that may help>","inputs":\{"<blank>":"<value>"\}\}/);
   assert.doesNotMatch(prompt, /"way_hint":"/, "no quoted way_hint in the shape");
   assert.match(prompt, /never as a quoted string/);

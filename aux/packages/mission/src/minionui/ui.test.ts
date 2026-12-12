@@ -1,4 +1,4 @@
-// Minion flow tests (card T218): real files in a temp dir, a real HTTP server on 127.0.0.1.
+// Minion flow tests: real files in a temp dir, a real HTTP server on 127.0.0.1.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -437,7 +437,7 @@ test("R44: the minion canvas pane is kept on the machine; every screen reads it"
     minionCanvas.clear();
     minionCanvas.setMain("");
     assert.deepEqual((await s.call("GET", "/mission/api/minion/canvas")).body, { main: "" });
-    // R180 part A: a pane other than the agent's is the owner's pick and holds (owner_pick)
+    // Part A: a pane other than the agent's is the owner's pick and holds (owner_pick)
     assert.deepEqual((await s.call("POST", "/mission/api/minion/canvas", { key: "n1\0p2" })).body, { main: "n1\0p2", owner_pick: true });
     assert.deepEqual((await s.call("GET", "/mission/api/minion/canvas")).body, { main: "n1\0p2", owner_pick: true });
     // the agent's own pane: the canvas follows the agent again (no owner_pick)
@@ -451,7 +451,7 @@ test("R44: the minion canvas pane is kept on the machine; every screen reads it"
   }
 });
 
-// R73: the minion page only SHOWS the mode (no way to set it here) and holds the Apprentice approvals of this machine.
+// The minion page only SHOWS the mode (no way to set it here) and holds the Apprentice approvals of this machine.
 test("R73 minion page: the mode is shown read-only, per mode the rule for this machine", async () => {
   const ra = createRunApprovals();
   const s = await start(tmp(), { cur: { state: "joined", overlord: "o" } }, { runApprovals: ra });

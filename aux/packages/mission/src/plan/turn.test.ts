@@ -1,4 +1,4 @@
-// T148: planner JSON `gaps` are passed to onPlanGap after the plan is stored.
+// Planner JSON `gaps` are passed to onPlanGap after the plan is stored.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { planGaps } from "./turn.ts";

@@ -1,5 +1,5 @@
-// R198-A1 (card t_0111f6f1; docs/ux/v112/r198-spec.md section 3 card A, section 6 findings 2.4 and 2.5; inventory in
-// docs/design/2026-12-11-r198-chat-words.md). Destructive chat words, matched by a FIXED GRAMMAR in code, never by a model:
+// Destructive chat words (docs/ux/v112/r198-spec.md section 3, section 6 findings 2.4 and 2.5; inventory in
+// docs/design/2026-12-11-r198-chat-words.md), matched by a FIXED GRAMMAR in code, never by a model:
 //   archive, clean up, delete, delete archived, restore mission, restart agents, remove machine.
 // A match never acts. It answers a confirm card in the chat it was typed in, naming the exact target and its run count; only a click
 // on the card's red button (POST /mission/api/assist/action, api.ts) acts. A typed "yes" is ordinary chat and never decides a card.
@@ -13,9 +13,9 @@
 // The mission lookup (exact name or id, never a "contains" guess for a destructive act) follows aux-node/src/missions.ts
 // handleRerunRequests.
 //
-// R198-A2 (card t_07b9f6d7, same spec section, second half): the words for everything else the buttons did (open / close app, start /
+// The words for everything else the buttons did (open / close app, start /
 // stop learn, memory search, new chat, steps on / off, show plan / audit / findings / rules, per-minion mode, terminal filter / machine /
-// command, clear finished / show older tasks, full screen and see-through, R199). pageActionOf reads them with the same kind of fixed
+// command, clear finished / show older tasks, full screen and see-through). pageActionOf reads them with the same kind of fixed
 // rules (no model; the model only gets words no rule reads). None of them removes anything, so none needs a confirm card here: the reply
 // carries {page_action, args} and the one dispatcher in static/chat-cards.mjs runs it through the page's own control (the same checks and
 // approvals as the button; mode toward fewer checks asks first there). The panel keeps only msg_id and say of the POST answer
@@ -82,7 +82,7 @@ function norm(v: string): string {
   return v.toLowerCase().replace(/\s+/g, " ");
 }
 
-/** R198-A2: what a page does for chat words (static/chat-cards.mjs runPageAction runs each one). */
+/** What a page does for chat words (static/chat-cards.mjs runPageAction runs each one). */
 export type PageAction =
   | "open_app" | "close_app" | "learn_start" | "learn_stop" | "memory_search" | "new_chat" | "steps" | "show" | "hide_drawer"
   | "minion_mode" | "terminal_filter" | "terminal_machine" | "terminal_run" | "terminal_clear" | "tasks_clear" | "tasks_older"
@@ -117,7 +117,7 @@ function appOf(raw: string): string | undefined {
   return undefined;
 }
 
-/** R198-A2: the page words in a chat message, or undefined when it is anything else (the model answers it as before). */
+/** The page words in a chat message, or undefined when it is anything else (the model answers it as before). */
 export function pageActionOf(text: unknown): PageActionWords | undefined {
   if (typeof text !== "string") return undefined;
   let t = text.trim().replace(/\s+/g, " ");
@@ -141,7 +141,7 @@ export function pageActionOf(text: unknown): PageActionWords | undefined {
     return r("show", { what }, `Showing the ${what}.`);
   }
   if (/^(?:hide|close)\s+(?:the\s+)?(?:plan|mission\s+plan|audit|findings|rules|drawer|plan\s*(?:&|and)\s*alerts)$/i.test(t)) return r("hide_drawer", {}, "Closing Plan & alerts.");
-  // Memory (O34 / N14): the answer is the Memory list, opened on the search
+  // Memory: the answer is the Memory list, opened on the search
   if ((m = /^(?:what\s+)?(?:do\s+)?you\s+remember(?:\s+(?:anything\s+)?about\s+(.+))?$/i.exec(t)) || (m = /^what\s+do\s+you\s+remember(?:\s+(?:anything\s+)?about\s+(.+))?$/i.exec(t))) {
     const query = unquote(m[1] ?? "");
     return r("memory_search", { query }, query ? `Looking in my memory for "${query}".` : "Opening my memory.");
@@ -151,7 +151,7 @@ export function pageActionOf(text: unknown): PageActionWords | undefined {
     return r("memory_search", { query }, `Looking in my memory for "${query}".`);
   }
   if (/^(?:show|open)\s+(?:the\s+|your\s+|my\s+)?memory$/i.test(t)) return r("memory_search", { query: "" }, "Opening my memory.");
-  // Watch/Learn (O36 / N13). Bare "stop watching" stays a chat watch job's stop word (api.ts STOP_WORD, R50).
+  // Watch/Learn. Bare "stop watching" stays a chat watch job's stop word (api.ts STOP_WORD).
   if ((m = /^watch\s+me(?:\s+do)?(?:\s+(.+))?$/i.exec(t))) {
     const name = m[1] ? unquote(m[1]) : "";
     return r("learn_start", name ? { name } : {}, name ? `Watching you do "${name}".` : "Watching you now.");
@@ -171,7 +171,7 @@ export function pageActionOf(text: unknown): PageActionWords | undefined {
   // A machine's Assigned tasks (minion page)
   if (/^(?:clear|hide)\s+(?:the\s+|all\s+)?(?:finished|done|ended)(?:\s+tasks)?$/i.test(t)) return r("tasks_clear", {}, "Hiding the finished tasks.");
   if (/^show\s+(?:the\s+)?older(?:\s+tasks)?$/i.test(t)) return r("tasks_older", {}, "Showing the older tasks.");
-  // Full screen and see-through (R199)
+  // Full screen and see-through
   if (/^(?:exit|leave|close|quit|turn\s+off)\s+(?:the\s+)?full\s*-?\s*screen(?:\s+mode)?$/i.test(t)) return r("full_screen", { on: false }, "Full screen off.");
   if ((m = /^(?:go\s+|turn\s+on\s+|switch\s+to\s+)?full\s*-?\s*screen(?:\s+mode)?(?:\s+(on|off))?$/i.exec(t))) {
     const on = (m[1] ?? "on").toLowerCase() === "on";
@@ -193,7 +193,7 @@ export function pageActionOf(text: unknown): PageActionWords | undefined {
     if (NOT_AN_APP.has(m[1]!.toLowerCase())) return undefined;
     return r("minion_mode", { machine: m[1]!, mode: null }, `${m[1]} back to the mission's mode.`);
   }
-  // Open / close app (O37 / N15)
+  // Open / close app
   if (/^close\s+(?:the\s+)?app$/i.test(t)) return r("close_app", {}, "Closing the app in the canvas.");
   if ((m = new RegExp(`^open\\s+(.+?)\\s+on\\s+(?:the\\s+)?(?:machine\\s+)?${MACHINE}$`, "i").exec(t))) {
     const app = appOf(m[1]!);
@@ -208,7 +208,7 @@ export function pageActionOf(text: unknown): PageActionWords | undefined {
   return undefined;
 }
 
-/** R198-A2: what a reply's msg_id carries: "act-<id>~p~<base64url {page_action,args}>" or "act-<id>~c~<base64url card>". */
+/** What a reply's msg_id carries: "act-<id>~p~<base64url {page_action,args}>" or "act-<id>~c~<base64url card>". */
 export function replyId(id: string, payload?: { page_action: PageAction; args: PageActionArgs } | { confirm: ChatActionCard }): string {
   if (!payload) return `act-${id}`;
   const kind = "confirm" in payload ? "c" : "p";
@@ -230,7 +230,7 @@ export function replyIdPayload(msgId: string): { page_action: PageAction; args: 
 }
 
 /**
- * R198-A2: the answer to page words with no store behind it, for a chat route that is not api.ts (the minion page's own POST
+ * The answer to page words with no store behind it, for a chat route that is not api.ts (the minion page's own POST
  * /mission/api/assist in aux-node wire_ui_minion.ts): {msg_id, say, page_action, args}, or undefined for any other words.
  */
 export function pageActionReply(text: unknown, newId: () => string = () => `pa_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`): { msg_id: string; say: string; page_action: PageAction; args: PageActionArgs } | undefined {
@@ -274,7 +274,7 @@ let registered: ChatActionHost | null = null;
 export function setChatActionHost(h: ChatActionHost | null): void {
   registered = h;
 }
-/** R198-A2: drops `h` only while it is still the one set (a later node's host stays). */
+/** Drops `h` only while it is still the one set (a later node's host stays). */
 export function clearChatActionHost(h: ChatActionHost): void {
   if (registered === h) registered = null;
 }
@@ -304,7 +304,7 @@ export interface ChatActionMessage {
   text: string;
   at: string;
   confirm?: ChatActionCard;
-  /** R198-A2: what the page does for these words (static/chat-cards.mjs runPageAction). */
+  /** What the page does for these words (static/chat-cards.mjs runPageAction). */
   page_action?: PageAction;
   args?: PageActionArgs;
 }
@@ -320,7 +320,7 @@ export interface ChatActionDecision {
 export interface ChatActions {
   /** The owner's words in `chat` (chatKey). Undefined: neither destructive nor page words (the chat goes on as before, to the model). */
   handle(input: { text: string; chat: string; by: string }): Promise<{ owner: ChatActionMessage; reply: ChatActionMessage } | undefined>;
-  /** The lines of one chat, oldest first (R194: never another chat's). */
+  /** The lines of one chat, oldest first (never another chat's). */
   messages(chat: string): ChatActionMessage[];
   /** The red button ("confirm") or Keep. Undefined: no such card. */
   decide(action_id: string, decision: "confirm" | "keep", by: string): Promise<ChatActionDecision | undefined>;
@@ -492,7 +492,7 @@ export function createChatActions(o: { host?: () => ChatActionHost | null; now?:
       const r = words ? await reply(words, chat) : undefined;
       const t = now();
       if (!r) {
-        // R198-A2: page words (no store entry: the page runs them, the line only records what was said)
+        // Page words (no store entry: the page runs them, the line only records what was said)
         const p = pageActionOf(text);
         if (!p) return undefined;
         const id = newId();
@@ -503,7 +503,7 @@ export function createChatActions(o: { host?: () => ChatActionHost | null; now?:
       }
       const id = r.entry?.card.action_id ?? newId();
       const owner: ChatActionMessage = { msg_id: `actq-${id}`, role: "owner", text: text.trim(), at: iso(t) };
-      // R198-A2: the card rides in the id too (the panel keeps only msg_id and say of the POST answer)
+      // The card rides in the id too (the panel keeps only msg_id and say of the POST answer)
       const msg: ChatActionMessage = { msg_id: replyId(id, r.entry ? { confirm: { ...r.entry.card } } : undefined), role: "agent", text: r.text, at: iso(t + 1), ...(r.entry ? { confirm: r.entry.card } : {}) };
       if (r.entry) {
         // Hermes slash_confirm: a newer confirm in the same chat supersedes the older one

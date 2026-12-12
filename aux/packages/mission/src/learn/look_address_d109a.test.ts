@@ -1,4 +1,4 @@
-// D109a: look() gives the page address as a line, so a mission step's done-when can be checked against the map position in it.
+// look() gives the page address as a line, so a mission step's done-when can be checked against the map position in it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LearnService } from "./index.ts";

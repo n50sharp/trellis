@@ -1,4 +1,4 @@
-// R180 part B review regressions (card t_4275cac2): the overlord's exploring run is bound to its agent, a read (pane_snapshot) opens no
+// Part B review regressions: the overlord's exploring run is bound to its agent, a read (pane_snapshot) opens no
 // tab and claims none, the mission holds its tab until it ends or is stopped, and two chat sessions of one agent are two sessions.
 // Real TabHolds, scope gate, explore chat and mission runner; the pane controller, host, agent and sender are fakes at the edge.
 import assert from "node:assert/strict";

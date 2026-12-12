@@ -1,9 +1,9 @@
-// R158 (Kheira v1.0.13, CHANGELOG R158): the planner journal's plain helpers, shared by the planner (plan/turn.ts), the step check on the
+// The planner journal's plain helpers, shared by the planner (plan/turn.ts), the step check on the
 // machine that runs a step (runner/run.ts) and the journal itself (plan_journal.ts). Nothing here reads a file or names an app.
 //   - a step's way (command + inputs / skill / agent on the page), its key and its plain words;
 //   - when two steps are about the same goal (sameGoal);
 //   - which page lines are about a step (pageLinesFor), which done-when words the page did not show (missingWords);
-//   - learnedShown: the page shows a step done the way the app showed it before (R153: "Live Flights: FALLBACK" with a live count is on,
+//   - learnedShown: the page shows a step done the way the app showed it before ("Live Flights: FALLBACK" with a live count is on,
 //     whatever the count is now; a position readout within 0.1 degree is the same place);
 //   - lessonText: one lesson in the owner's words.
 // Goal words are kept the way explore_skill.ts itemKey keeps an item's name (lower case, a trailing plural s dropped); it is not imported
@@ -26,7 +26,7 @@ export interface WayLesson {
   failed: number;
   fails_in_row: number;
   why?: string;
-  /** R171: how many of `worked` were confirmed with the app's own check of a place step (R168 on); absent before R171. */
+  /** How many of `worked` were confirmed with the app's own check of a place step; absent. */
   checked?: number;
   updated_at: string;
 }
@@ -57,7 +57,7 @@ export interface NoteLesson {
   updated_at: string;
 }
 
-/** R171: what the owner said about the app (a plan change, an Agent Chat instruction): the planner's top lesson for it. */
+/** What the owner said about the app (a plan change, an Agent Chat instruction): the planner's top lesson for it. */
 export interface OwnerLesson {
   id: string;
   kind: "owner";
@@ -152,7 +152,7 @@ const LINE_CHARS = 140;
 
 /**
  * The page lines about a step (its names and words, and a position line for a place step), at most five; titles and addresses left out.
- * A line with a number next to one of the done-when's words is kept too: "76 aircraft" is the count a layer step's state rests on (R153).
+ * A line with a number next to one of the done-when's words is kept too: "76 aircraft" is the count a layer step's state rests on.
  */
 export function pageLinesFor(spec: { instruction: string; done_when: string }, page: readonly string[]): string[] {
   const { exact, names, plain } = wordsOf(`${spec.done_when}. ${spec.instruction}`);
@@ -223,7 +223,7 @@ export function lineMatches(learned: string, line: string): boolean {
   return want.every((t) => ("word" in t ? words.has(t.word) : t.coord ? nums.some((n) => Math.abs(n.num - t.num) <= 0.1 + 1e-9) : nums.length > 0));
 }
 
-/** R158 / R153: the page shows the step done the way the app showed it before (a learned state): the matching page lines, else undefined. */
+/** The page shows the step done the way the app showed it before (a learned state): the matching page lines, else undefined. */
 export function learnedShown(learned: readonly LearnedShows[] | undefined, page: readonly string[]): string | undefined {
   const body = page.filter((l) => !/^\s*page\b/i.test(l));
   for (const l of learned ?? []) {
@@ -237,11 +237,11 @@ export function learnedShown(learned: readonly LearnedShows[] | undefined, page:
 
 // ---- lessons in words ---------------------------------------------------------------------------------------------------------------
 
-/** R171: a place, search or show goal (where a skill's own run once said "done" from an open suggestion list, before R168). */
+/** A place, search or show goal (where a skill's own run once said "done" from an open suggestion list). */
 export const PLACE_GOAL = /\b(?:in view|into view|zoom\w*|go to|fly|flies|search\w*|locat\w*|place|cent(?:er|re)d?|on the map|show\w*)\b/i;
 
 /**
- * R171: the times a way worked that the planner may build on. A skill on a place step was "confirmed (skill)" from its own run before R168
+ * The times a way worked that the planner may build on. A skill on a place step was "confirmed (skill)" from its own run
  * (an open suggestion list counted, the map never moved): only the tries confirmed since the strict check count (`checked`).
  */
 export function trustedWorked(l: WayLesson): number {

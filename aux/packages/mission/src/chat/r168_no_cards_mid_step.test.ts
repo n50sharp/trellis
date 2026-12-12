@@ -1,4 +1,4 @@
-// R168c: no suggestion card (type "recommendation") and no finding while a mission step runs; the finding is held and posted when the task ends.
+// No suggestion card (type "recommendation") and no finding while a mission step runs; the finding is held and posted when the task ends.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { projectChat, setTrustProjector, type ChatContext, type ChatEvent } from "./project.ts";

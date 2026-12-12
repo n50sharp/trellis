@@ -1,4 +1,4 @@
-// R76 (v0.11.2) fast skill router, watch-only (card jevroute; docs/fast-decisions.md). Owner's words (CHANGELOG R76):
+// Fast skill router, watch-only (card jevroute; docs/fast-decisions.md). Owner's words:
 // "once there is already a skill in doing some tasks, JEV model can help to select and execute it without much delay".
 //
 // Pure: every outside thing is injected (the learned skills and read ops of this machine, the irreversible-label rule, the

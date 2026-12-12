@@ -1,4 +1,4 @@
-// T102 mission store against a fake core ledger: mission.create, the state machine, rebuild equals live state.
+// Mission store against a fake core ledger: mission.create, the state machine, rebuild equals live state.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -122,7 +122,7 @@ test("rebuild(events) gives the same missions and mission_tasks tables as the li
     const a = await api.create({ text: "first", fields: { apps: [ORIGIN] } });
     const b = await api.create({ text: "second", fields: { objective: "obj" } });
     await api.transition({ mission_id: a.mission.mission_id, to: "planned" });
-    // A plan (as T104 will record it) fills mission_tasks; the app is an origin carried by the step.
+    // A plan (as the planner will record it) fills mission_tasks; the app is an origin carried by the step.
     await api.record("mission_planned", {
       mission_id: a.mission.mission_id,
       revision: 1,
@@ -245,7 +245,7 @@ test("archive and unarchive record events, hide from default list, and survive r
   });
 });
 
-// D2 (v0.10.1): a mission.db made by 0.9.21 has no name/archived/... columns; opening it must migrate before indexing.
+// A mission.db made by 0.9.21 has no name/archived/... columns; opening it must migrate before indexing.
 test("opens a 0.9.21-shaped mission.db: columns migrated before the archived index", async () => {
   const { DatabaseSync } = await import("node:sqlite");
   const dir = mkdtempSync(join(tmpdir(), "mission-old-"));
@@ -274,7 +274,7 @@ test("opens a 0.9.21-shaped mission.db: columns migrated before the archived ind
   }
 });
 
-// R71 (v0.10.15): a real Delete. The mission leaves every list for good; the ledger keeps a mission_deleted marker.
+// A real Delete. The mission leaves every list for good; the ledger keeps a mission_deleted marker.
 test("delete removes the mission from list and includeArchived, keeps a mission_deleted marker, and survives rebuild", async () => {
   await withApi(async (api, core, dir) => {
     const { mission: a } = await api.create({ text: "old draft", name: "old one" });
@@ -461,7 +461,7 @@ test("deleteArchived removes every archived mission (not running ones) and leave
   });
 });
 
-// R71 (v0.10.15): a mission stuck in judging could not be archived.
+// A mission stuck in judging could not be archived.
 test("archive works for a mission stuck in judging: it moves to failed, then is archived", async () => {
   await withApi(async (api, core, dir) => {
     const { mission: a } = await api.create({ text: "stuck in judging" });

@@ -1,8 +1,8 @@
-// T148 capability gap handler (spec 011 design decision 6, scenarios 3 and 4; E36-S16).
+// Capability gap handler (spec 011 design decision 6, scenarios 3 and 4).
 // A planning-time gap (a plan step no minion can do) or a task-time gap (task_blocked capability_gap) raises ONE
 // mission_capability_gap event (deduped per mission+task, or mission+need for planning), asks ONE agent to build
 // the change (a new task: the minion that hit it, or the overlord's own agent for a planning gap) and leaves the
-// waiting task blocked with reason needs_change. T149 re-issues the task after the change is decided.
+// waiting task blocked with reason needs_change. The change rollout re-issues the task after the change is decided.
 import type { ChatFleetPort, ChatTasksPort } from "../chat/api.ts";
 import type { AppendFn } from "../store/api.ts";
 

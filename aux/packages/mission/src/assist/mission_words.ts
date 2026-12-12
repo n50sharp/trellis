@@ -1,15 +1,14 @@
-// v1.1.1 D14 (R194, Cheng 10 Dec: "do not have cross talk. Approval will go to the mission chat only"; bug 10 Dec "I talking to the
-// mission not overlord"). Design 05-v1.1.1-design.md D14 and decision 8: in a mission's chat, the plain words that answer the step that
+// Design 05-v1.1.1-design.md decision 8: in a mission's chat, the plain words that answer the step that
 // waits for the owner (Retry / Skip / Stop) are handled in code, never by a model, and go to that run's task the chat steer way
 // (chat/api.ts MissionChat.answerWaiting -> task.steer -> runner/run.ts steer -> run.asking.answer). The word list is the runner's own
 // (runner/steps.ts replyOf): shared, not copied, so the chat and the runner always agree on what "try again" means.
-// v1.1.1 D19 (R195, Cheng 10 Dec: "I should be able to say the mission is successful thru the chat agent"): the mission's done words
+// the mission's done words
 // ("the mission is done", "mission successful", "it worked": "done", handled by missions.ts ownerConfirm), a step's ("step 4 worked",
 // "step 4 is done": "worked:4", the runner confirms that step by the owner) and "go to step 5" ("goto:5", the runner moves there).
 import { MISSION_DONE_RE, replyOf, stepNamedIn } from "../runner/steps.ts";
 
 /**
- * A word in a mission's chat that is handled in code: the runner's Retry / Skip / Stop, R195's "done" (the whole mission), "worked" /
+ * A word in a mission's chat that is handled in code: the runner's Retry / Skip / Stop, "done" (the whole mission), "worked" /
  * "worked:<n>" (the waiting step, or step n, worked) and "goto:<n>" (go to step n).
  */
 export type MissionWord = "retry" | "skip" | "stop" | "done" | "worked" | `worked:${number}` | `goto:${number}`;
@@ -37,8 +36,7 @@ export function missionWordOf(text: unknown): MissionWord | undefined {
   return r;
 }
 
-// R202 (Cheng 11 Dec: "Using voice or typing approved instead of clicking on the approval button seem to create a new session while the
-// approval still wait for the button click"; docs/e2e-effibit01/2026-12-11/r202-approve-by-words.md section 5): the words that press a
+// The words that press a
 // waiting card's Approve or Deny button. A fixed list, never a model; a bare "no" is not on it (too common in normal talk).
 const APPROVAL_MAX_WORDS = 5;
 const OBJECT = "(?: (?:it|the mission|the plan|step \\d+))?";
@@ -46,7 +44,7 @@ const TAIL = "(?: please)?(?: thanks| thank you)?";
 const APPROVE_RE = new RegExp(`^(?:please )?(?:(?:yes|ok|okay) )?(?:please )?(?:yes|(?:ok|okay) go(?: ahead)?|go ahead|(?:i )?approved?${OBJECT})${TAIL}$`);
 const DENY_RE = new RegExp(`^(?:please )?(?:(?:ok|okay) )?(?:please )?(?:i )?(?:deny|denied|reject)${OBJECT}${TAIL}$`);
 
-/** R202: "approved", "Yes, approve it.", "reject": the button the owner's typed or spoken words press, or undefined when they are not one. */
+/** "approved", "Yes, approve it.", "reject": the button the owner's typed or spoken words press, or undefined when they are not one. */
 export function approvalWordOf(text: unknown): "approve" | "deny" | undefined {
   if (typeof text !== "string" || NOT_AN_ANSWER.test(text.trim())) return undefined;
   const words = text.toLowerCase().replace(/[,.!;:]+/g, " ").trim().split(/\s+/);
@@ -55,7 +53,7 @@ export function approvalWordOf(text: unknown): "approve" | "deny" | undefined {
   return APPROVE_RE.test(t) ? "approve" : DENY_RE.test(t) ? "deny" : undefined;
 }
 
-/** R195: the step number a "worked:<n>" / "goto:<n>" word names, or undefined. */
+/** The step number a "worked:<n>" / "goto:<n>" word names, or undefined. */
 export function wordStep(word: MissionWord): number | undefined {
   const m = /^(?:worked|goto):(\d+)$/.exec(word);
   return m ? Number(m[1]) : undefined;
@@ -74,7 +72,7 @@ export function missionWordReply(word: MissionWord, p: { step?: number; machine?
   return `Marking ${named !== undefined ? `step ${named}` : step} as done${on}: you said it worked.`;
 }
 
-/** R194: the Overlord chat never answers or forwards for a mission; it points the owner at that mission's own chat. */
+/** The Overlord chat never answers or forwards for a mission; it points the owner at that mission's own chat. */
 export function belongsToMissionLine(name: string): string {
   return `That belongs to ${name}'s chat (Talk to -> ${name}).`;
 }
@@ -97,7 +95,7 @@ export function missionAbout<M extends { name: string; waiting?: boolean }>(text
   });
 }
 
-/** R194 / D14: the helper of a mission's chat cannot read the mission machine's tab in this turn. */
+/** The helper of a mission's chat cannot read the mission machine's tab in this turn. */
 export function cannotSeeTabLine(machine: string): string {
   return `I cannot see ${machine}'s tab right now.`;
 }

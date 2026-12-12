@@ -1,4 +1,4 @@
-// R173 (Kheira; CHANGELOG R173): Changi run 3 (docs/e2e-ryzen/2026-12-08/M1-chat-v115-run3.txt, 11:50): the find step ran "Aircraft in area", which
+// Changi run 3 (docs/e2e-ryzen/2026-12-08/M1-chat-v115-run3.txt, 11:50): the find step ran "Aircraft in area", which
 // answered "but its data is from 12:32Z, over 5 hours old, so it is not current: QFA2 position ..." and the step was DONE with that pick while the
 // screen showed a live feed. Now: a command answer that is not current never finishes its step and its pick is never kept or posted; the agent is
 // handed the step with a note to pick from the live map on screen. A track command that answers old, or has no pick to follow, hands the aircraft

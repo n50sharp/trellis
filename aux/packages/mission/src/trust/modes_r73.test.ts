@@ -1,7 +1,7 @@
-// R73 (Cheng 30 Nov): the three modes as Cheng defined them, who must approve what on the overlord and on a minion.
+// The three modes as Cheng defined them, who must approve what on the overlord and on a minion.
 //  1. Apprentice: every run needs the owner's approval: overlord - Agent Chat / approval panel; minion - a task sent by
 //     the overlord waits for the owner's approval ON THAT MINION's page before it is carried out.
-//  2. Operator: overlord - the owner approves running the mission and oversees approval requests; minion - R197 (10 Dec): ONE
+//  2. Operator: overlord - the owner approves running the mission and oversees approval requests; minion - ONE
 //     approval on the working machine at the start of each run, none per step.
 //  3. Supervisor: overlord and minions fully automatic, feedback only; exactly one approval, to start.
 // The mode is chosen on the overlord; the minion only shows it.

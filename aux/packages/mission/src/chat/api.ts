@@ -1,16 +1,16 @@
-// T110 step 3: the mission chat API (E36-S05).
+// The mission chat API.
 // Specification references:
 // - specs/009-missions/tasks.md O10a: GET /mission/api/<id>/chat?minion=<id>&after=<msg_id> -> [msg];
 //   POST /mission/api/<id>/chat {text, to?}; POST /mission/api/<id>/chat/<msg_id>/<approve|deny|redirect|ask|dismiss>
 //   {note?}; SSE /mission/api/stream event chat carrying the mission id
-// - specs/009-missions/spec.md design decisions 3 (mission_msg, fleet kind task.steer applied as the E28 steer),
+// - specs/009-missions/spec.md design decisions 3 (mission_msg, fleet kind task.steer applied as the steer),
 //   6 (chat is the main interaction) and 8 (approve forwards to the pending sprint-8 approval; redirect cancels and
 //   re-issues under the mission with the owner's note; ask is a follow-up task to the same minion; every action is
 //   audited, actor human:<login>), scenario 5
 //
 // Ledger first: a posted message is appended as mission_msg through the core, then applied with its receipt. Every
 // action also appends a mission_msg from the actor (the audit line) after its side effect. Nothing new is invented:
-// approve/deny call the existing approval decide, redirect/ask create ordinary E31 tasks under the mission.
+// approve/deny call the existing approval decide, redirect/ask create ordinary tasks under the mission.
 
 import type http from "node:http";
 import { CoreError, type ErrorCode, type LedgerAppendEventInput } from "@trellis/aux-sdk";
@@ -23,16 +23,16 @@ import { isChatKind, projectChat, taskPicture, type ChatActionName, type ChatCon
 import { isOwnerQuestion } from "../findings/consume.ts";
 import { missionWordOf, missionWordReply, type MissionWord } from "../assist/mission_words.ts";
 
-/** An E31 task as the chat needs it. */
+/** A task as the chat needs it. */
 export interface ChatTask extends ChatTaskInfo {
   app?: Record<string, unknown> | null;
-  /** R89: the agent profile name that answers for this task, when known. */
+  /** The agent profile name that answers for this task, when known. */
   agent_name?: string;
-  /** R89: the friendly machine name this task runs on, when known. */
+  /** The friendly machine name this task runs on, when known. */
   machine_name?: string;
 }
 
-/** The E31 queue (FleetTasks from @trellis/fleet/queue, adapted). */
+/** The task queue (FleetTasks from @trellis/fleet/queue, adapted). */
 export interface ChatTasksPort {
   get(task_id: string): ChatTask | null;
   list(mission_id: string): ChatTask[];
@@ -66,48 +66,48 @@ export interface MissionChatOptions {
   publish?: (ev: { event: "chat"; mission_id: string; msg_id?: string }) => void;
   now?: () => Date;
   newMsgId?: () => string;
-  /** This machine's node id (R45): a task assigned/claimed as minion:<this id> runs on the main machine. */
+  /** This machine's node id: a task assigned/claimed as minion:<this id> runs on the main machine. */
   selfNode?: () => string | undefined;
-  /** R89: friendly name of the overlord/main machine, when known. */
+  /** Friendly name of the overlord/main machine, when known. */
   selfName?: () => string | undefined;
-  /** R89: look up a friendly machine name for a minion node id. */
+  /** Look up a friendly machine name for a minion node id. */
   machineName?: (node: string) => string | undefined;
-  /** R89: look up the agent profile name for a task, when known. */
+  /** Look up the agent profile name for a task, when known. */
   agentName?: (task: ChatTask) => string | undefined;
-  /** R45: steer a task running on the main machine (its own runner; the core cannot send to itself). */
+  /** Steer a task running on the main machine (its own runner; the core cannot send to itself). */
   localSteer?: (p: { task_id: string; text: string; by: string }) => Promise<unknown>;
   /**
-   * R113m: "stop mission" in chat. Ends every running step of the mission on every machine at once (the owner's attached tabs and
+   * "stop mission" in chat. Ends every running step of the mission on every machine at once (the owner's attached tabs and
    * opened apps stay) and returns the plain line to say back. Throws a plain E_CONFLICT when the mission is not running.
    */
   stopMission?: (mission_id: string, by: string) => Promise<{ said: string }>;
   /**
-   * R155: the owner's bare "Stop" in the mission chat also ends the mission itself (every step on every machine is cancelled; the mission fails as
+   * The owner's bare "Stop" in the mission chat also ends the mission itself (every step on every machine is cancelled; the mission fails as
    * "stopped"). Resolves null when the mission is neither running nor blocked (nothing to end); throws a plain message when it cannot be stopped.
    */
   stopIfOpen?: (mission_id: string, by: string) => Promise<{ said: string } | null>;
   /**
-   * v1.1.1 D14 (R194): the task of the mission's CURRENT run whose step waits for the owner's Retry / Skip / Stop (missions.ts: the mission's
+   * The task of the mission's CURRENT run whose step waits for the owner's Retry / Skip / Stop (missions.ts: the mission's
    * block of kind "question"), with the step it waits on. Missing: the newest running or claimed task whose last line is that question.
    */
   waitingTask?: (mission_id: string) => { task_id: string; step?: number } | undefined;
   /**
-   * v1.1.1 D18 (R193, 10 Dec bug "15 Talk-to entries per old run"): whether the task belongs to the mission's CURRENT run (missions.ts
+   * Whether the task belongs to the mission's CURRENT run (missions.ts
    * ofCurrentRun). GET chat/agents lists only those. Missing: every task of the mission counts.
    */
   currentRun?: (mission_id: string, task_id: string) => boolean;
   /**
-   * v1.2.0 M10 (R206): whether the mission is still open. With it, `trim()` drops every ended mission not touched in the last `keepMs` (24 h) from
+   * Whether the mission is still open. With it, `trim()` drops every ended mission not touched in the last `keepMs` (24 h) from
    * memory (and cuts an ended one that stays to its last `keepLines` (200) events). Missing: nothing is ever dropped (tests, minions).
    */
   isOpen?: (mission_id: string) => boolean;
-  /** v1.2.0 M10: every chat event of one mission from the ledger (own and replicated), for a mission that left memory; `ensure()` calls it. */
+  /** Every chat event of one mission from the ledger (own and replicated), for a mission that left memory; `ensure()` calls it. */
   load?: (mission_id: string) => Promise<ChatEvent[]>;
   keepMs?: number;
   keepLines?: number;
 }
 
-/** One mission's chat events in memory (v1.2.0 M10). */
+/** One mission's chat events in memory. */
 interface ChatRec {
   events: ChatEvent[];
   seen: Set<string>;
@@ -127,16 +127,16 @@ const KEEP_MS = 24 * 3600 * 1000;
 const KEEP_LINES = 200;
 const HOLD_MS = 10 * 60 * 1000;
 
-/** R113m: the owner asks to stop the whole mission ("stop mission", "please stop the mission now"). A bare "stop" is not it: it may mean one step. */
+/** The owner asks to stop the whole mission ("stop mission", "please stop the mission now"). A bare "stop" is not it: it may mean one step. */
 /**
- * v1.0.12 review (R146a): the owner's bare "Stop" typed in the mission chat with the Talk-to picker on its default (no `to`). It goes
+ * The owner's bare "Stop" typed in the mission chat with the Talk-to picker on its default (no `to`). It goes
  * to every running or claimed task of the mission (the main machine's own runner and each minion), where the runner ends the run at
  * any step (runner/run.ts BARE_STOP_RE takes the same words).
  */
 export const BARE_STOP_RE = /^\s*(?:stop|stop it)\s*[.!]*\s*$/i;
 export const STOP_MISSION_RE = /^\s*(?:please\s+)?(?:stop|end|cancel|abort)\s+(?:the\s+|this\s+|my\s+)?(?:whole\s+)?mission(?:\s+now)?\s*[.!]?\s*$/i;
 
-/** One agent the owner can talk to (R45): a task of the mission, on the main machine or a minion. */
+/** One agent the owner can talk to: a task of the mission, on the main machine or a minion. */
 export interface ChatAgent {
   /** The `to` of POST chat: task:<task_id>. */
   to: string;
@@ -148,9 +148,9 @@ export interface ChatAgent {
   title: string;
   state: string;
   running: boolean;
-  /** R89: the agent profile name that answers for this task, when known. */
+  /** The agent profile name that answers for this task, when known. */
   agent_name?: string;
-  /** R89: the friendly machine name this task runs on, when known. */
+  /** The friendly machine name this task runs on, when known. */
   machine_name?: string;
 }
 
@@ -170,7 +170,7 @@ function taskMinion(t: ChatTask): string | undefined {
 
 export class MissionChat {
   private readonly o: MissionChatOptions;
-  /** v1.2.0 M10 (R206): per mission, so an ended mission can leave memory (before: one array and one id set for every mission since the ledger began). */
+  /** Per mission, so an ended mission can leave memory (before: one array and one id set for every mission since the ledger began). */
   private readonly recs = new Map<string, ChatRec>();
   /** Missions that left memory (ids only): a new line for one of them starts a partial record that `ensure()` completes from the ledger. */
   private readonly gone = new Set<string>();
@@ -255,7 +255,7 @@ export class MissionChat {
     return this.loose.length > 0 ? [...own, ...this.loose] : own;
   }
 
-  /** v1.2.0 M10: something happens in this mission now (a line posted, a report): it stays held for the next 24 h. */
+  /** Something happens in this mission now (a line posted, a report): it stays held for the next 24 h. */
   touch(mission_id: string): void {
     const rec = this.recs.get(mission_id);
     if (rec) rec.lastMs = Math.max(rec.lastMs, this.now().getTime());
@@ -272,7 +272,7 @@ export class MissionChat {
   }
 
   /**
-   * v1.2.0 M10 (R206): drop every ended mission not touched in the last 24 h from memory, and cut an ended one that stays to its last 200 events
+   * Drop every ended mission not touched in the last 24 h from memory, and cut an ended one that stays to its last 200 events
    * (open missions are never cut). A dropped mission is read from the ledger again by `ensure()`. Returns how many missions left.
    */
   trim(): number {
@@ -305,7 +305,7 @@ export class MissionChat {
   }
 
   /**
-   * v1.2.0 M10: make `list(mission_id)` whole again for a mission that left memory (or was cut): its events are read from the ledger once and kept
+   * Make `list(mission_id)` whole again for a mission that left memory (or was cut): its events are read from the ledger once and kept
    * for ten minutes. A mission that never left memory costs nothing here.
    */
   async ensure(mission_id: string): Promise<void> {
@@ -338,7 +338,7 @@ export class MissionChat {
   list(mission_id: string, q: { minion?: string; after?: string } = {}): ChatMessage[] {
     const { after, ...rest } = q;
     const base = projectChat(this.eventsOf(mission_id), this.context(), { mission_id, ...rest });
-    // R73 Apprentice: a task of this machine waits for the owner's OK; it shows here with Approve / Deny and never times out.
+    // Apprentice: a task of this machine waits for the owner's OK; it shows here with Approve / Deny and never times out.
     const last = base.length > 0 ? base[base.length - 1]!.seq : 0;
     const waiting = q.minion ? [] : runApprovals.list(mission_id).map((a, i) => runApprovalMessage(a, last + 1 + i));
     const all = [...base, ...waiting];
@@ -377,7 +377,7 @@ export class MissionChat {
     };
   }
 
-  /** GET /mission/api/<id>/chat/agents: the task agents of the mission's current run (R193: never an old run's), running ones first. */
+  /** GET /mission/api/<id>/chat/agents: the task agents of the mission's current run (never an old run's), running ones first. */
   agents(mission_id: string): ChatAgent[] {
     const now = this.o.currentRun;
     const all = this.o.tasks
@@ -387,7 +387,7 @@ export class MissionChat {
     return [...all.filter((a) => a.running), ...all.filter((a) => !a.running)];
   }
 
-  /** R86: every task of the mission with the picture its events give (title, steps, step reached, block line, last note, updated at), oldest task first. */
+  /** Every task of the mission with the picture its events give (title, steps, step reached, block line, last note, updated at), oldest task first. */
   machineTasks(mission_id: string): ChatTaskInfo[] {
     return this.o.tasks.list(mission_id).map((t) => taskPicture(t, this.eventsOf(mission_id)));
   }
@@ -425,7 +425,7 @@ export class MissionChat {
     await this.o.fleet.send({ kind: "task.steer", to: node, payload });
   }
 
-  /** D14: the task of the mission whose step waits for the owner's Retry / Skip / Stop now, with that step; undefined when none waits. */
+  /** The task of the mission whose step waits for the owner's Retry / Skip / Stop now, with that step; undefined when none waits. */
   private waiting(mission_id: string): { task: ChatTask; step?: number } | undefined {
     const live = (t: ChatTask | null | undefined): t is ChatTask => !!t && (t.state === "running" || t.state === "claimed");
     if (this.o.waitingTask) {
@@ -445,7 +445,7 @@ export class MissionChat {
   }
 
   /**
-   * v1.1.1 D14 (R194, design decision 8): the owner's words in this mission's chat that answer the step waiting for Retry / Skip / Stop
+   * The owner's words in this mission's chat that answer the step waiting for Retry / Skip / Stop
    * (assist/mission_words.ts, the runner's own word list) go to that task the steer way (task.steer -> runner, or the main machine's own
    * runner), never to a model. Answers the plain line to say back ("Retrying step 4 on effibit01."), or null: the words are no answer, or
    * no step of this mission waits. `record` also writes that line into the mission's chat (the mission chat POST; Agent Chat keeps its own).
@@ -479,14 +479,14 @@ export class MissionChat {
       let restart: { assignee: string; app?: Record<string, unknown> | null } | undefined;
       if (to) {
         const t = this.target(mission_id, to);
-        // R145: a claimed task is on its machine already (its first step line may not have come yet): it takes the words, Stop too
+        // A claimed task is on its machine already (its first step line may not have come yet): it takes the words, Stop too
         if (t.task?.state === "running" || t.task?.state === "claimed") steer = t.task;
         else if (body.resume === true) {
           const assignee = t.task?.assignee ?? t.assignee;
           if (!assignee) throw fail("E_CONFLICT", `${t.name} has no task in mission ${mission_id} to start again`);
           restart = { assignee, app: t.task?.app ?? null };
         } else if (BARE_STOP_RE.test(text) && this.o.stopIfOpen) {
-          // R155: Stop to a step that already stopped (blocked, nothing running to steer) still ends the mission, below
+          // Stop to a step that already stopped (blocked, nothing running to steer) still ends the mission, below
         } else {
           const what = t.task ? ` (its task "${t.task.instruction ?? t.task.task_id}" is ${t.task.state})` : "";
           throw fail("E_CONFLICT", `${t.name} has no running task in mission ${mission_id}${what}. Start it again to send this.`);
@@ -504,7 +504,7 @@ export class MissionChat {
         return this.list(mission_id).find((m) => m.msg_id === msg_id)!;
       }
       if (steer) await this.steerTask(steer, text, by);
-      // v1.1.1 D14: "retry", "try again", "skip" with the Talk-to picker on its default answer the step that waits for them (the bare Stop
+      // "retry", "try again", "skip" with the Talk-to picker on its default answer the step that waits for them (the bare Stop
       // words keep their own way below: every running step hears them and the mission ends)
       if (!to && !BARE_STOP_RE.test(text) && !STOP_MISSION_RE.test(text) && missionWordOf(text)) {
         try {
@@ -515,7 +515,7 @@ export class MissionChat {
       }
       let reached = steer ? 1 : 0; // R155: how many running steps heard the Stop (each ends its own run, owner_stopped, and the mission follows)
       if (!to && BARE_STOP_RE.test(text)) {
-        // v1.0.12 review: before, a bare Stop with no `to` was only a chat line: nothing was steered and the run went on
+        // Before, a bare Stop with no `to` was only a chat line: nothing was steered and the run went on
         const live = this.o.tasks.list(mission_id).filter((t) => t.state === "running" || t.state === "claimed");
         const missed: string[] = [];
         for (const t of live) {
@@ -529,7 +529,7 @@ export class MissionChat {
         if (missed.length > 0) await this.say(mission_id, "overlord", `I could not pass your Stop on: ${missed.join("; ")}`);
       }
       if (BARE_STOP_RE.test(text) && this.o.stopIfOpen && reached === 0) {
-        // R155: no running step heard the Stop (its machine did not answer, or the step already stopped: blocked on a cap or an error): the
+        // No running step heard the Stop (its machine did not answer, or the step already stopped: blocked on a cap or an error): the
         // mission is ended here instead of staying running/blocked until it is archived. A step that heard it ends its own run (owner_stopped).
         let said: string | null;
         try {

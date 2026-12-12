@@ -1,4 +1,4 @@
-// R180 (5) one session per tab: the holds registry (holds.ts) and the pane scope (scope.ts) that enforces it for agents. A session asking
+// One session per tab: the holds registry (holds.ts) and the pane scope (scope.ts) that enforces it for agents. A session asking
 // for a pane another live session holds is refused with a plain note and gets its own pane of the same app; a stopped session's panes
 // are free at once, a silent one's after the stale time; the owner's own Take over (the pane lease) is never refused.
 import assert from "node:assert/strict";

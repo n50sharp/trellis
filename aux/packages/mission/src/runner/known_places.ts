@@ -1,4 +1,4 @@
-// R177: the coordinates of well-known places a plan's step names in words ("Put Singapore Changi Airport in view on the map"), so the
+// The coordinates of well-known places a plan's step names in words ("Put Singapore Changi Airport in view on the map"), so the
 // step check knows where the map should be when the plan carries no coordinates of its own (placesOf reads only an app command's
 // area.lat / area.lon). Only major airports and cities; a place not in this list is checked by "the map moved since before the step".
 // Coordinates: the airport's reference point / the city centre, to 4 decimals (the check's tolerance is 0.25 degrees).

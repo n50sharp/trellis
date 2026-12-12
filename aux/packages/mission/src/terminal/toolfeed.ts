@@ -1,4 +1,4 @@
-// Tool-call feed of the Terminal panel (R38, v0.10.5): every tool call the agents of this machine make, live and in
+// Tool-call feed of the Terminal panel: every tool call the agents of this machine make, live and in
 // order, built from the ledger events the runtime already records (agent-runtime loop.ts: tool_call, tool_result) plus
 // the approval events (approval_requested / approval_decided / approval_expired). One row per call: time, agent, tool,
 // a short redacted argument summary, the status (running / ok / failed / waiting for your OK / denied) and a result
@@ -58,7 +58,7 @@ export interface ToolFeed {
   /** Reads new ledger events; resolves true when anything changed. */
   refresh(): Promise<boolean>;
   list(q?: { mission?: string; node?: string; after?: string; lite?: boolean }): ToolCallRow[];
-  /** R82-C3: fetches one tool call by id with its full result. */
+  /** Fetches one tool call by id with its full result. */
   get(callId: string): ToolCallRow | undefined;
   decide(callId: string, decision: "approve" | "deny"): Promise<{ call_id: string; state: CallState }>;
   /** Polls the ledger every ms (unref'd); returns the stop function. */

@@ -1,4 +1,4 @@
-// D108d: the recorder marks a click on a closed popover opener whose very next click is a control that was already on the page.
+// The recorder marks a click on a closed popover opener whose very next click is a control that was already on the page.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { controlKey, Recorder } from "./recorder.ts";

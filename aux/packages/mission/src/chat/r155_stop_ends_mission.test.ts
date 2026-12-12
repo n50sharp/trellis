@@ -1,4 +1,4 @@
-// R155 (Changi run on effibit01, 7 Dec 2026): "Stop" typed in the mission chat did not end the mission. A running step that hears the Stop ends its own
+// "Stop" typed in the mission chat did not end the mission. A running step that hears the Stop ends its own
 // run (owner_stopped) and the mission follows; but when no running step heard it (its machine did not answer, or the step already stopped, blocked on
 // a cap or an error and with no run to steer) the overlord ends the mission itself (every step cancelled, the mission fails as "stopped").
 import assert from "node:assert/strict";

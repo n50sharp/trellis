@@ -1,4 +1,4 @@
-// T109 kanban projection tests (spec 009 decision 6 column map, scenario 4).
+// Kanban projection tests (spec 009 decision 6 column map, scenario 4).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -15,7 +15,7 @@ const create = (task_id: string, extra: Record<string, unknown> = {}) =>
 const claim = (task_id: string, by = "m1", s = 0) => ev("task_claimed", { task_id, run_id: `r-${task_id}`, claimed_by: by }, s);
 const progress = (task_id: string, text: string, s = 0) => ev("task_progress", { task_id, run_id: `r-${task_id}`, text }, s);
 
-/** One task per E31 state plus the chat/approval and final-block cases; expected column per task. */
+/** One task per task state plus the chat/approval and final-block cases; expected column per task. */
 function recorded(): { events: KanbanEvent[]; want: Record<string, string> } {
   const events: KanbanEvent[] = [
     create("t-todo", { parents: ["t-done"] }),
@@ -116,7 +116,7 @@ test("columnOf maps the E31 states", () => {
   assert.equal(columnOf("blocked", { blockFinal: true }), "done");
 });
 
-// v1.2.0 M10 (R206): the projection keeps open missions and ended ones touched in the last 24 h; an older one is read back from the ledger when a page asks.
+// The projection keeps open missions and ended ones touched in the last 24 h; an older one is read back from the ledger when a page asks.
 const DAY = 24 * 3600 * 1000;
 test("M10: a trimmed ended mission leaves memory; its board and report history read the same after ensure", async () => {
   const now = Date.parse("2026-12-12T12:00:00Z");

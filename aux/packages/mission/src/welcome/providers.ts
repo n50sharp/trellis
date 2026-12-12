@@ -29,7 +29,7 @@ export interface ProviderPreset {
   default?: boolean;
 }
 
-/** A preset model: its window and max output come from the built-in model table (v0.10.2 A1b), never typed by hand here. */
+/** A preset model: its window and max output come from the built-in model table, never typed by hand here. */
 function preset(id: string, label: string, cost: ProviderCost): ProviderModel {
   const known = lookupModelLimits(id);
   return { id, label, context_window: known?.window ?? DEFAULT_WINDOW, max_output: known?.max_output ?? DEFAULT_MAX_OUTPUT, cost };

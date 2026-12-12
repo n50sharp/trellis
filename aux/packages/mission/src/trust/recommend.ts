@@ -1,4 +1,4 @@
-// Recommended-action cards (spec 012 scenario 2, T160): a mission_recommendation becomes one chat message of type
+// Recommended-action cards (spec 012 scenario 2): a mission_recommendation becomes one chat message of type
 // recommendation; the owner marks it done (the agent's running task is steered "The owner did: ...") or dismisses it.
 // Order grouping lives in orders.ts.
 import type http from "node:http";

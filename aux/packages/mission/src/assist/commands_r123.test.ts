@@ -1,4 +1,4 @@
-// R123: chat commands /new /stop /steer /btw. Unit tests of commands.ts, then createAssist.command through handleAssist
+// Chat commands /new /stop /steer /btw. Unit tests of commands.ts, then createAssist.command through handleAssist
 // (POST /mission/api/assist/command) while a plain ask is still blocked.
 import { test } from "node:test";
 import assert from "node:assert/strict";

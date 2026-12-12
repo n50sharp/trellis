@@ -1,5 +1,5 @@
 // Owner-approved terminal requests: awaiting_approval, approve or deny, run through the fleet, result back
-// (spec 015 design decision 7, tasks.md 'HTTP shapes' /mission/api/terminal). T200.
+// (spec 015 design decision 7, tasks.md 'HTTP shapes' /mission/api/terminal).
 // The ONLY approval gate of sprint 15 is this one: the owner approves every command; the ledger keeps the three
 // events (requested, decided, and the result the core of the machine appends). Rows live in memory (last 50).
 import { ulid } from "../store/api.ts";

@@ -1,6 +1,6 @@
-// R115 (Kheira v1.0.6): exploring works down the seed list, one objective + done-check per skill (docs 67-68, item 2 and 7).
+// Exploring works down the seed list, one objective + done-check per skill (docs 67-68, item 2 and 7).
 // A small fake app (no app is named anywhere): buttons that open a list, set an address key, do nothing, or would delete / download.
-// The chain under test is the real one: exploreObjectives -> the recorder (agentEvents) -> LearnService.cut -> the D96 test run (verify).
+// The chain under test is the real one: exploreObjectives -> the recorder (agentEvents) -> LearnService.cut -> the test run (verify).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentEvents, FeatureList, type ExploreView } from "./explore.ts";

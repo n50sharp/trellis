@@ -1,4 +1,4 @@
-// REVIEW t_99bb8177 (v1013-e, ChiefEngineer, clean context): WHEN the runner asks the port to uncover. The brief's claim: "once per task and pane,
+// WHEN the runner asks the port to uncover. The brief's claim: "once per task and pane,
 // a dialog an earlier step opened is never closed". These cases put page work (a skill replay) before the first agent page step of the task;
 // the SAFE behaviour is that the cover check does not run after the task's own work already touched the page. Same rig as r154_uncover.test.ts.
 import assert from "node:assert/strict";

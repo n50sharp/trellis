@@ -1,4 +1,4 @@
-// R104b (Kheira v0.1.0): the notes and messages the owner reads say Kheira; inside names stay as they are.
+// The notes and messages the owner reads say Kheira; inside names stay as they are.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";

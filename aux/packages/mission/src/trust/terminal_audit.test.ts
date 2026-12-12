@@ -1,4 +1,4 @@
-// T210: terminal_requested/decided/result join into one kind=terminal audit row (spec 015 scenario 6).
+// terminal_requested/decided/result join into one kind=terminal audit row (spec 015 scenario 6).
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";

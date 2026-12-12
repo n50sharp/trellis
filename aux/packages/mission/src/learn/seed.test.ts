@@ -1,4 +1,4 @@
-// R114 (Kheira v1.0.6): the feature seed list. A small FAKE app (nothing here names a real app): a page with an address key, a hidden
+// The feature seed list. A small FAKE app (nothing here names a real app): a page with an address key, a hidden
 // tool list answering on /mcp, and a script-only action that has no button. The seed pass must name all three with their evidence,
 // change nothing in the app, stay on the app's own site, and keep no secret.
 import assert from "node:assert/strict";

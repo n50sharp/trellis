@@ -1,7 +1,7 @@
-// T110 step 2: mission alerts are rows in the fleet.db notifications table, shown as chat messages (E36-S05).
+// Mission alerts are rows in the fleet.db notifications table, shown as chat messages.
 // Specification references:
 // - specs/009-missions/spec.md design decision 8 (alerts are notification rows shown as chat messages; Telegram
-//   routing comes with E29 in sprint 12, hook left as a no-op), scenario 5 (dedupe per mission + finding id)
+//   routing comes in sprint 12, hook left as a no-op), scenario 5 (dedupe per mission + finding id)
 // - docs/spec/05-design.md 3.5 notifications {id, event_id, severity, channel, state, sent_at} + mission_id (wave 0)
 //
 // An alert is raised by a finding with matched_interest, goal_at_risk, or text matching a mission interest
@@ -47,7 +47,7 @@ export function memoryNotifications(): NotificationsPort & { rows: Map<string, N
   };
 }
 
-/** E29 routing (Telegram etc.) lands in sprint 12; until then a no-op. */
+/** Routing (Telegram etc.) lands in sprint 12; until then a no-op. */
 export function routeAlert(_row: NotificationRow): void {}
 
 type P = Record<string, unknown>;

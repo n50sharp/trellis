@@ -1,7 +1,7 @@
-// C14 (Kheira v1.1.0 M13c, docs/78-v110-design.md 5.4 point 3, 6.4, 6.9 'C14'): roll a learned skill back only when the old
+// See docs/78-v110-design.md 5.4 point 3, 6.4, 6.9. Roll a learned skill back only when the old
 // version passes a test run, in the background agent's own labelled pane, never while it is in use, never for an unsafe or a
 // text skill, and never by deleting anything. A real node.db projection (memory/src/skill_runs.ts) gives the facts.
-// Prints MEMEVAL m13_rollback_ok=.../2 m13_deleted=0 (the C11 report reads them).
+// Prints MEMEVAL m13_rollback_ok=.../2 m13_deleted=0 (the memory eval report reads them).
 // Also runs the health_rollback job's tests (agent-runtime runs only its flat src/*.test.ts; the job's test lives next to it).
 import "../../../agent-runtime/src/background/jobs/health_rollback.test.ts";
 import assert from "node:assert/strict";
@@ -87,7 +87,7 @@ async function brokenAfterEdit(o: { v2?: LearnStep[] } = {}) {
   const v1Text = store.files.get(ID)!;
   const t = await svc.verify(ID, "p1");
   assert.equal(t.status, "working", `version 1 works: ${t.reason}`);
-  // the edit: version 2, with version 1's steps kept in the skill's folder (D97 keeps them the same way)
+  // The edit: version 2, with version 1's steps kept in the skill's folder (keeps them the same way)
   store.files.set(ID, buildSkillText(data(o.v2 ?? V2, 2)));
   store.extra.set(`${ID}/references/steps-v1.json`, keptStepsText(data(V1, 1)));
   for (let i = 0; i < 2; i++) assert.equal((await svc.replay(NAME, "p1", "agent")).status, "needs_agent");

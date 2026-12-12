@@ -1,14 +1,14 @@
-// HTTP routes of the learn service (R72), mounted next to the other /mission/api routes:
+// HTTP routes of the learn service, mounted next to the other /mission/api routes:
 //   GET    /mission/api/learn/skills                    the learned skills
 //   POST   /mission/api/learn/start    {name, pane_id}  starts "Watch me"
 //   GET    /mission/api/learn/<id>                      recording status (steps so far)
 //   POST   /mission/api/learn/<id>/events {events}      the canvas sends the owner's input before the pane gets it
 //   POST   /mission/api/learn/<id>/stop {save}          stop; saves the skill
 //   POST   /mission/api/learn/skills/<skill>/rename {name}
-//   DELETE /mission/api/learn/skills/<skill>?scope=all|here    R134 SHARE-3: remove from every machine (default) or this one
-//   POST   /mission/api/learn/skills/delete-all {confirm:"delete all learned skills", scope?}   R141: every learned skill, backup first
+//   DELETE /mission/api/learn/skills/<skill>?scope=all|here    remove from every machine (default) or this one
+//   POST   /mission/api/learn/skills/delete-all {confirm:"delete all learned skills", scope?}   every learned skill, backup first
 //   POST   /mission/api/learn/run     {name, pane_id, as?}  run by name ("show cloud layer")
-// Learn API (R75-2, Apprentice only; the three below need the ApiLearnService):
+// Learn API (Apprentice only; the three below need the ApiLearnService):
 //   POST   /mission/api/learn/api/start  {pane_id, app_name?}  one approval card, then captures the app's data calls (10 min cap)
 //   GET    /mission/api/learn/api/status                      what is being learned
 //   POST   /mission/api/learn/api/stop   {pane_id?}           ends it
@@ -22,7 +22,7 @@ import { DELETE_ALL_CONFIRM, deleteAllLearned } from "./delete_all.ts";
 import type { ShareEntry } from "../plan/skills_remote.ts";
 import { handleSkillHealthHttp, nodeSkillHealthView, type SkillHealthReadView } from "./health_http.ts";
 
-/** D96: the most a saved skill's test run may take before the owner's Stop answers (ms). */
+/** The most a saved skill's test run may take before the owner's Stop answers (ms). */
 const TEST_LIMIT_MS = 30_000;
 
 const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_NOT_FOUND: 404, E_CONFLICT: 409, E_FORBIDDEN: 403, E_NEEDS_APPRENTICE: 403, E_DENIED: 403 };
@@ -59,7 +59,7 @@ function parseInputs(raw: unknown): Record<string, string> | undefined {
   return out;
 }
 
-/** A skill still waiting for its app here (R134), as the page shows it. */
+/** A skill still waiting for its app here, as the page shows it. */
 interface WaitingSkill {
   skill: string;
   title: string;
@@ -69,7 +69,7 @@ interface WaitingSkill {
 }
 
 /**
- * R134 (docs/design/2026-12-06-r134-use-source-code.md 1.3-1.5): the list with what sharing knows: whether Delete has to
+ * The list with what sharing knows: whether Delete has to
  * ask which machines, the skills waiting for their app, and why a skill was kept as it is. Plain list when not sharing.
  */
 async function skillsAnswer(skills: LearnedSkillInfo[]): Promise<{ skills: Array<LearnedSkillInfo & { share_note?: string }>; sharing?: true; waiting?: WaitingSkill[] }> {
@@ -97,7 +97,7 @@ async function skillsAnswer(skills: LearnedSkillInfo[]): Promise<{ skills: Array
 }
 
 /**
- * R134 (1.6): "all" removes the skill from every machine of the realm and it never comes back; "here" only hides it on this
+ * "all" removes the skill from every machine of the realm and it never comes back; "here" only hides it on this
  * one until a newer version is learned. Sharing looks first, so it knows which skill the folder was, and is told what to do
  * only once the folder is really gone: a delete that fails (a pinned skill) must not remove it from the other machines.
  */
@@ -145,7 +145,7 @@ export async function handleLearnHttp(
       return send(200, { vocab: svc.addressVocab(url.searchParams.get("app") ?? undefined) }), true;
     } else if (parts[0] === "skills") {
       if (parts.length === 1 && m === "GET") return send(200, await skillsAnswer(await svc.list())), true;
-      // R141: the orchestrator's (and only its) way to delete every learned skill without Agent Chat: the exact words, a backup first
+      // The orchestrator's (and only its) way to delete every learned skill without Agent Chat: the exact words, a backup first
       if (parts[1] === "delete-all" && parts.length === 2 && m === "POST") {
         const b = await body(req);
         if (b.confirm !== DELETE_ALL_CONFIRM) throw new LearnError("E_BAD_REQUEST", `nothing was deleted: send confirm "${DELETE_ALL_CONFIRM}" to delete every learned skill`);
@@ -173,9 +173,9 @@ export async function handleLearnHttp(
       if (parts[1] === "stop" && parts.length === 2 && m === "POST") {
         const b = await body(req);
         const res = await svc.stop(id, b.save !== false);
-        // D96: the saved skill gets its one test run in the same pane (answered with the result; "test": false skips it)
+        // The saved skill gets its one test run in the same pane (answered with the result; "test": false skips it)
         if (res.skill && b.test !== false) {
-          // D97 (D96 review): the data-call capture of this pane does not keep the test run's own calls
+          // The data-call capture of this pane does not keep the test run's own calls
           const release = api?.hold(res.session.pane_id);
           const t = await svc.verify(res.skill.id, res.session.pane_id, { limitMs: TEST_LIMIT_MS }).catch(() => undefined).finally(() => release?.());
           if (t) return send(200, { ...res, skill: { ...res.skill, test: t, test_words: svc.testWords(t) } }), true;

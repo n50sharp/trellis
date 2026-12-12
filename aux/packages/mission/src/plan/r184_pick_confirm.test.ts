@@ -1,7 +1,6 @@
-// R184 red-first: the three proofs of Chief Engineer retro review t_b5a40ce0, copied as written against v1.0.19 (CHANGELOG R184).
-// Review t_b5a40ce0 (ChiefEngineer, retro review of R172-R179): proof tests. Each test states the OWNER RULE as written in
-// CHANGELOG R179 ("the step is confirmed by the current answer naming it plus the show call working"; "shows it with the show
-// command"; "no typing into the app's ask box"). A failing test here = the shipped v1.0.19 code does not meet that rule.
+// Proof tests. Each test states the OWNER RULE as written in
+// the owner's rule ("the step is confirmed by the current answer naming it plus the show call working"; "shows it with the show
+// command"; "no typing into the app's ask box"). A failing test here = the shipped code does not meet that rule.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ToolStep, ToolWay } from "../learn/tool_way.ts";
@@ -40,7 +39,7 @@ function appWithShow(answer: unknown) {
   return { cmd: createCommandWay(ports), calls, opened };
 }
 
-// the R179 planner's way for a pick step (owner_style.ts ownerPickWay): the list command with the plan's place
+// The planner's way for a pick step (owner_style.ts ownerPickWay): the list command with the plan's place
 const pickStep = specsOf({
   instruction: "x",
   steps_meta: [{ instruction: "Pick any one aircraft leaving Changi and select it on the map", done_when: "One departing aircraft is selected", way_hint: { skill: "command:Aircraft in area", inputs: { "area.lat": "1.3644", "area.lon": "103.9915", "area.radius_km": "30" } } }],
@@ -76,7 +75,7 @@ test("PROOF 3 (owner R179: no typing into the app's ask box to pick): the app's 
   assert.equal(v.accept, false, `a chat answer naming it is not a selection: ${JSON.stringify(v)}`);
 });
 
-// ---- R184 fix: what DOES confirm a pick, and what still does not ---------------------------------------------------------------------
+// ---- what DOES confirm a pick, and what still does not ---------------------------------------------------------------------
 
 test("R184: the pick is shown with the show command for the picked row (its link opened, the area view not), and only then confirmed", async () => {
   const a = appWithShow(areaAnswer);
