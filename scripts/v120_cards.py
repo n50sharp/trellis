@@ -644,16 +644,15 @@ CARDS += [
          "for explore, watch, learn-api, learn-tool), and reading an app's source code (source_chat.ts's ONE approval card). Remove "
          "those cards and their E_DENIED wording; keep the one-session-per-tab rule, time limits and Stop exactly as today. NOT "
          "changed: mission step approvals (runner, governed by the mission mode) and the pane driver's stop before a risky action "
-         "it chose itself (payment, delete, final submit; actions.ts needsApproval): the owner has not decided those yet, list "
-         "them in the handoff as kept.",
+         "it chose itself (payment, delete, final submit; actions.ts needsApproval): Cheng 12 Dec chose to KEEP that stop "
+         "(\"go with 1\": keep asking only before risky clicks); a test pins it.",
          "Also find, with a failing test, why the later asks got no answer after the aborted wait (a hold, a session or a "
          "'working' chat left behind) and fix it so a second ask always gets an answer. Write the cause in the handoff and the "
          "learning.", TESTS1ST],
   test="tests: explore, watch-and-learn, learn-api/tool and read-code asked from the Overlord chat, a mission chat and a minion "
        "chat start with no approval request in every mission mode (each fails before); a second ask after one ended early gets an "
-       "answer (fails before); a mission step in Apprentice mode still asks",
-  out="live re-check by the orchestrator after the v1.2.0 install: explore God's Eye View from the Overlord chat on Ryzen; owner "
-      "decision on risky-action stops during chat tasks."),
+       "answer (fails before); a mission step in Apprentice mode still asks; a risky click (payment) chosen by the agent during a chat task still asks",
+  out="live re-check by the orchestrator after the v1.2.0 install: explore God's Eye View from the Overlord chat on Ryzen."),
  TNC(key="n10", who="t3-agy", pts=2, wave=5, after=["m7"],
   title="v1.2.0 N10 agent-runtime: delete the in-agent review/curator path every real process switches off",
   owns=[AR + "loop.ts", AR + "main.ts", AR + "background/mode.ts", AR + "learning.test.ts", AR + "background/runtime.test.ts", LEARN],
