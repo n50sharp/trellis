@@ -1,7 +1,7 @@
-// Minion page server (card T218; spec 015 minion flow; R198-E: docs/ux/v112/r198-spec.md section 1 "Minion page" and review fix 6.2). A person sitting at a minion opens
+// Minion page server (spec 015 minion flow; docs/ux/v112/r198-spec.md section 1 "Minion page"). A person sitting at a minion opens
 // http://127.0.0.1:4480/mission/ and gets Welcome (no team step) -> Join the overlord -> the minion Operation page.
 // LOOPBACK ONLY: the server binds 127.0.0.1 and nothing else, so no port opens on the tailnet or the LAN
-// (e2e006 S08 keeps holding). Other owner access still goes through the overlord's page.
+// (the loopback-only test keeps holding). Other owner access still goes through the overlord's page.
 // Host and Origin are checked so a web page in the person's browser cannot drive the loopback API (DNS rebinding, CSRF).
 import fs from "node:fs";
 import http from "node:http";
@@ -73,7 +73,7 @@ const PAGES: Record<string, string> = {
   "startup.css": "startup.css",
   "background.css": "background.css",
   "img/startup.jpg": "img/startup.jpg",
-  // R198-E (review fix 6.2): every new file a minion page loads is listed here, or it is a 404 on the page.
+  // Every new file a minion page loads is listed here, or it is a 404 on the page.
   "stop.mjs": "stop.mjs", // the minion Stop (this machine only): minion-operate.mjs imports createStopController
   "stop.css": "stop.css", // its button, stopped banner and Resume question
   "mode.mjs": "mode.mjs", // the read-only mode chip: minion-operate.mjs imports the mode names
@@ -87,7 +87,7 @@ const PAGES: Record<string, string> = {
   "floating.css": "floating.css",
 };
 
-/** R198-E: the names this server serves under /mission/static/ (tests prove every file the minion pages load is among them). */
+/** The names this server serves under /mission/static/ (tests prove every file the minion pages load is among them). */
 export const MINION_STATIC_NAMES: readonly string[] = Object.freeze(Object.keys(PAGES));
 
 /** Files that come from the minionui source dir instead of the shared static dir. */
@@ -136,7 +136,7 @@ export function loadMinionPagesConfig(configDir: string | undefined): MinionPage
   return cfg;
 }
 
-/** One pane open on this machine, as the minion page lists it (card t_b1f33ebd). */
+/** One pane open on this machine, as the minion page lists it. */
 export interface MinionPaneRow {
   pane_id: string;
   title: string;
@@ -151,7 +151,7 @@ export interface MinionPaneRow {
 /** The local pane controller as the page uses it: no core round trip for list, open, close, lease and input. */
 export interface MinionPaneHost {
   list(): MinionPaneRow[];
-  /** A web address, or (R81) a desktop app by name: then the answer is the desktop one (no url; the window and the query for desktop_snapshot). */
+  /** A web address, or a desktop app by name: then the answer is the desktop one (no url; the window and the query for desktop_snapshot). */
   open(input: { url?: string; title?: string; desktop_app?: unknown; by?: string }): Promise<{ pane_id: string; url?: string; title: string; [k: string]: unknown }>;
   close(paneId: string): Promise<void>;
   lease(paneId: string, body: Record<string, unknown>): Promise<{ ok: true; [k: string]: unknown } | { ok: false; error: string; holder?: string }>;
@@ -169,27 +169,27 @@ export interface MinionPagesOptions extends MinionUiDeps {
   themeDir?: string;
   /** Approve / Deny of Agent Chat: POST /mission/api/assist/approval (Host and Origin are checked above it). */
   approvals?: ChatApprovals;
-  /** D42: the owner's Stop (AgentControl.stopAll): closes every open approval request and ends every action waiting on one; answers how many it closed. */
+  /** The owner's Stop (AgentControl.stopAll): closes every open approval request and ends every action waiting on one; answers how many it closed. */
   stopAll?: () => number;
-  /** D41: the learn-by-watching routes (/mission/api/learn/*) of this node; default: the node's own (wire_learn.ts nodeLearnHttp). */
+  /** The learn-by-watching routes (/mission/api/learn/*) of this node; default: the node's own (wire_learn.ts nodeLearnHttp). */
   learn?: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> } | null;
-  /** v1.1.0 C9: the Memory routes (/mission/api/memory/*) of this node; default: the node's own (memory_http.ts nodeMemoryHttp). */
+  /** The Memory routes (/mission/api/memory/*) of this node; default: the node's own (memory_http.ts nodeMemoryHttp). */
   memory?: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> } | null;
-  /** Browser extension routes (/mission/api/browser/*) and its WebSocket session (card t_67ea0d28). */
+  /** Browser extension routes (/mission/api/browser/*) and its WebSocket session. */
   browserExt?: import("../../mission/src/browserext/index.ts").BrowserExtHttp;
-  /** R99b / R101b: open a web address in this machine's real browser via BrowserExtService.openTab (defaults to nodeBrowserExt()?.openTab). */
+  /** open a web address in this machine's real browser via BrowserExtService.openTab (defaults to nodeBrowserExt()?.openTab). */
   openTab?: (url: string, opts?: { waitMs?: number }) => Promise<{ pane_id: string; url: string; title: string; source?: string; opened_by?: string }>;
-  /** R107: attaches the add-on to the app window an installed browser app (--app-id) opened (defaults to nodeBrowserExt()?.attachApp). */
+  /** Attaches the add-on to the app window an installed browser app (--app-id) opened (defaults to nodeBrowserExt()?.attachApp). */
   attachApp?: AttachApp;
-  /** D72: lets go of a pane attached to the wrong app window (defaults to nodeBrowserExt()?.releasePane). */
+  /** Lets go of a pane attached to the wrong app window (defaults to nodeBrowserExt()?.releasePane). */
   releasePane?: (paneId: string) => Promise<unknown>;
-  /** R101b: whether this machine's browser add-on is paired (defaults to nodeBrowserExt()?.paired() ?? null; null = no extension service). */
+  /** Whether this machine's browser add-on is paired (defaults to nodeBrowserExt()?.paired() ?? null; null = no extension service). */
   isPaired?: () => boolean | null;
-  /** R101b: machine name for fallback notes (defaults to os.hostname()). */
+  /** machine name for fallback notes (defaults to os.hostname()). */
   machineName?: () => string;
-  /** R101b: auto-mode total deadline in ms (defaults to AUTO_OPEN_TAB_TOTAL_MS). */
+  /** auto-mode total deadline in ms (defaults to AUTO_OPEN_TAB_TOTAL_MS). */
   autoTotalMs?: number;
-  /** R77: this machine's voice route (/mission/api/voice: socket, status, browser files); default: one on the node's voice pack folder. */
+  /** This machine's voice route (/mission/api/voice: socket, status, browser files); default: one on the node's voice pack folder. */
   voice?: import("../../mission/src/voice/server.ts").VoiceServer;
   /** Release version resolver override for GET /mission/api/version (tests). */
   version?: VersionResolverOptions | (() => Promise<VersionInfo> | VersionInfo);
@@ -243,7 +243,7 @@ async function readJson(req: http.IncomingMessage, max = 16 * 1024): Promise<Rec
   }
 }
 
-// R82-C4: ETag/304 and gzip live in mission/src/web/static_send.ts.
+// ETag/304 and gzip live in mission/src/web/static_send.ts.
 function sendFile(file: string, req: http.IncomingMessage, res: http.ServerResponse): void {
   if (!sendStaticFile(req, res, file, MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream")) {
     plain(res, 404, "E_NOT_FOUND", "not found");
@@ -308,7 +308,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
   const extZipPath = opts.extZipPath ?? EXT_ZIP_FILE;
   const onError = opts.onError ?? (() => {});
   let boundPort = 0;
-  // R180: the minion page's picker names this machine and the pane its agent acts in ("agent is here"); its canvas says when an
+  // The minion page's picker names this machine and the pane its agent acts in ("agent is here"); its canvas says when an
   // attached tab's add-on is older than this Kheira
   const minionPaneExtras = (): { node_name: string; agent_pane?: string; ext_current: string } => {
     let node_name = "";
@@ -316,7 +316,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     const here = agentPaneHere();
     return { node_name, ...(here ? { agent_pane: here } : {}), ext_current: CURRENT_EXT_VERSION };
   };
-  // R198-E: this machine's own Stop (null = not stopped); see the /ops/stop routes below
+  // This machine's own Stop (null = not stopped); see the /ops/stop routes below
   let stopState: { at: string; by: string; closed: number } | null = null;
   const stopAnswer = (): Record<string, unknown> => ({ stopped: stopState !== null, local: true, scope: "machine", ...(stopState ?? {}) });
   const tailnet = createTailnetIdentity(opts.tailnetStatus ? { readStatus: opts.tailnetStatus } : undefined);
@@ -361,20 +361,20 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     });
   };
 
-  /** R103: open-app handler (real_browser: true -> real browser, false or absent -> Trellis's own browser). */
+  /** open-app handler (real_browser: true -> real browser, false or absent -> Trellis's own browser). */
   const handleMinionOpenApp = async (body: Record<string, unknown>, res: http.ServerResponse, host?: MinionPaneHost): Promise<boolean> => {
     const nodeId = (await opts.nodeId?.().catch(() => "")) || "local";
     const appLine = body.desktop_app !== undefined && body.desktop_app !== null ? browserAppLine(body.desktop_app) : null;
     const lineUrl = appLine?.url ?? null;
     if (body.desktop_app !== undefined && body.desktop_app !== null && lineUrl === null) {
       if (!host) return false;
-      // R107: an installed browser app (--app-id, no address) always opens in the real browser with the add-on, whatever the box says
+      // An installed browser app (--app-id, no address) always opens in the real browser with the add-on, whatever the box says
       if (appLine) {
         const ext = (): Promise<import("./browser_ext.ts").BrowserExtWiring | null> => import("./browser_ext.ts").then((m) => m.nodeBrowserExt()).catch(() => null);
         const out = await openBrowserApp({
           start: () => host.open({ desktop_app: body.desktop_app, by: opts.login?.() || "owner" }).then((r) => ({ ...r })),
           appId: appLine.appId,
-          // D72: the app's start address, when the request carries one (a second way to tell its window)
+          // The app's start address, when the request carries one (a second way to tell its window)
           startUrl: typeof body.url === "string" && /^https?:\/\//i.test(body.url.trim()) ? body.url.trim() : null,
           detach: opts.releasePane ?? (async (paneId) => (await ext())?.releasePane(paneId)),
           paired: async () => (opts.isPaired ? opts.isPaired() === true : ((await ext())?.paired() ?? false)),
@@ -398,7 +398,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       return true;
     }
     const rawUrl = lineUrl ?? body.url;
-    // R107: a browser line with an address is a browser app: always the real browser (else Kheira cannot reach it); a plain address follows the box (R103)
+    // A browser line with an address is a browser app: always the real browser (else Kheira cannot reach it); a plain address follows the box
     const mode = lineUrl !== null ? "real" : browserMode(body.real_browser);
     let targetUrl = String(rawUrl ?? "");
     if (lineUrl !== null || mode === "real") {
@@ -533,17 +533,17 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       const learn = opts.learn === undefined ? nodeLearnHttp() : opts.learn;
       if (learn && (await learn.handle(req, res))) return;
     }
-    // v1.1.0 C9: the Memory page's GET rows of THIS machine (the same routes as the overlord's; no POST route exists: owner edits
+    // The Memory page's GET rows of THIS machine (the same routes as the overlord's; no POST route exists: owner edits
     // go through the agent in chat). Host and Origin were checked above, like for every route here.
     if (pathname === "/mission/api/memory" || pathname.startsWith("/mission/api/memory/")) {
       const memory = opts.memory === undefined ? nodeMemoryHttp() : opts.memory;
       if (memory && (await memory.handle(req, res))) return;
     }
-    // D41/D42: the owner's Stop on this machine closes every approval request still open in the chat and ends every action that waits
+    // The owner's Stop on this machine closes every approval request still open in the chat and ends every action that waits
     // on one (AgentControl.stopAll: a pane action ends with approval_stopped, a terminal OK watcher hears a Deny). `stopAll` is
     // AgentControl.stopAll; without it the chat's own cancelAll does the same work. A route in `restart` may answer /ops/stop itself:
     // the Stop then takes effect only when that answer is 2xx. Host and Origin were checked above, like for every route here.
-    // R198-E: the page's Stop acts on THIS machine only. What it does is the D42 work above (no core stop: the core's fleet stop is the
+    // The page's Stop acts on THIS machine only. What it does is the stop work above (no core stop: the core's fleet stop is the
     // overlord's); the page shows "Stopped on this machine" until Resume, so GET answers that state and DELETE clears it.
     const stopNow = (): number => {
       const closed = opts.stopAll ? opts.stopAll() : (opts.approvals?.cancelAll() ?? 0);
@@ -568,7 +568,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     }
     const sub = pathname.startsWith("/mission/static/") ? pathname.slice("/mission/static/".length) : pathname.startsWith("/mission/") ? pathname.slice("/mission/".length) : null;
     if ((method === "GET" || method === "HEAD") && (sub === "operate.html" || sub === "minion-operate.html")) {
-      // Before setup is complete the Operation page forwards to the current step page. R198-E: this server sends the page itself, as
+      // Before setup is complete the Operation page forwards to the current step page. this server sends the page itself, as
       // written: the minion page has no Terminal card (ui.ts would add one to a page without it).
       const flow = await ui.flow();
       if (!flow.setup_complete) return redirect(res, STEP_PAGE[flow.step] ?? STEP_PAGE.welcome!);
@@ -597,7 +597,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     // The extension dials 127.0.0.1 from the owner's own Chrome on this machine; Host and chrome-extension Origin are checked.
     const pathname = new URL(req.url ?? "/", "http://x").pathname;
     void (async () => {
-      // Host and Origin first, then the browser extension, then voice (R77: the page's own socket, same Origin rule)
+      // Host and Origin first, then the browser extension, then voice (the page's own socket, same Origin rule)
       if ((await hostOk(req)) && originOk(req, pathname) && (opts.browserExt?.upgrade(req, socket, head) || voice.upgrade(req, socket, head))) return;
       socket.destroy();
     })();
@@ -621,7 +621,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       new Promise<void>((resolve) => {
         server.closeAllConnections?.();
         server.close(() => {
-          // R77: a voice route handed in by the caller is the caller's to close; the one made here ends with the page server
+          // A voice route handed in by the caller is the caller's to close; the one made here ends with the page server
           if (opts.voice) resolve();
           else void voice.close().finally(resolve);
         });

@@ -159,24 +159,24 @@ async function main(): Promise<void> {
     }
   }
 
-  // Pane controller, live loop and canvas: errors go to the aux log (they were silently dropped, e2e008 S04-S06).
+  // Pane controller, live loop and canvas: errors go to the aux log (never dropped silently).
   // Agent control from Agent Chat: owner turns the pane gate consults, approvals the chat shows (agent_control.ts).
   const agentControl = createAgentControl();
   const panes = await startPanes({
     core: auxCoreClient,
     agentControl,
-    // D71: the add-on pairing file goes in the folder given with --aux-state (the aux API server resolved it)
+    // The add-on pairing file goes in the folder given with --aux-state (the aux API server resolved it)
     ...(auxApiServer?.stateDir ? { stateDir: auxApiServer.stateDir } : {}),
     onError: (err: unknown) =>
       writeLogLine({ level: "warn", msg: "panes", error: err instanceof Error ? err.message : String(err) }),
   });
-  // D34: the extension's attached tabs reach the overlord's pane_op list/screenshot even with no CDP controller
+  // The extension's attached tabs reach the overlord's pane_op list/screenshot even with no CDP controller
   setNodeBrowserExt(panes ? panes.browserExt : null);
   // Fleet + mission services with every handle used: runTurn and the minion agents port go through the local aux
   // socket (wire_turns.ts); the /mission/ routes live on the overlord canvas server (the front door proxies
   // /mission/ and /canvas/ to it). Handles: see wire_services.ts.
   const auxSocketForTurns = auxApiServer?.socketPath;
-  // R113i (F5): calls failing while aux itself shuts down (a restart stopped core first) are not worth a log line.
+  // calls failing while aux itself shuts down (a restart stopped core first) are not worth a log line.
   const onServiceErr = quietWhileStopping(
     () => shuttingDown || fatalExited,
     (err: unknown): void =>
@@ -294,7 +294,7 @@ async function main(): Promise<void> {
       fatalExited = true;
       cleanupListeners();
       // The core pipe is gone, so closing our own servers can stall on it: exit anyway after a short
-      // grace so the launcher restarts us instead of leaving a hung process (D87).
+      // grace so the launcher restarts us instead of leaving a hung process.
       const forceExit = setTimeout(() => exitAfterStderrFlush(info.exitCode), 1500);
       forceExit.unref();
       void closeAuxApi().finally(() => {

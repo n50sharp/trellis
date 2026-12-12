@@ -1,4 +1,4 @@
-// Overlord wiring of the spec 015 UI flow (tasks.md 'HTTP shapes'; T211): welcome, flow, assist, team and terminal
+// Overlord wiring of the spec 015 UI flow (tasks.md 'HTTP shapes'): welcome, flow, assist, team and terminal
 // services. Reached from missions.ts startMissions next to wireTailOverlord; missions.ts chains http() into its own.
 // Each service is built on its own: one that throws at start is reported through onError and the others stay mounted.
 import { atomicWriteJsonSync } from "@trellis/aux-sdk";
@@ -53,7 +53,7 @@ import { resolveAuxStateDir } from "./memory.ts";
 
 /** How long the overlord waits for a minion's ordinary agent turn. */
 export const AGENT_TURN_WAIT_MS = 20 * 60_000;
-/** R110b review: an explore turn runs the whole exploring session on the minion (up to the explore maximum, plus the owner's approval): the wait is that plus 5 minutes. */
+/** An explore turn runs the whole exploring session on the minion (up to the explore maximum, plus the owner's approval): the wait is that plus 5 minutes. */
 export const EXPLORE_TURN_WAIT_MS = EXPLORE_MAX_MS + 5 * 60_000;
 
 /** The overlord's side of Agent Chat to a minion: an explore request gets the longer wait, every other turn the ordinary one. */
@@ -87,7 +87,7 @@ type ChatMissionService = {
 };
 
 /**
- * R198-A2 (W1): the host of the chat's destructive words. Missions with their run counts (missions.ts missionLineNames: the run a
+ * The host of the chat's destructive words. Missions with their run counts (missions.ts missionLineNames: the run a
  * mission is on; a mission that never started has none), the machines fleet.status lists (this machine by its host name), and the
  * actions themselves. The actor is "human:<login>", as routes.ts records a button's click.
  */
@@ -140,7 +140,7 @@ export function chatActionHostOf(d: { router: unknown; fleetStatus: () => Promis
 export const OVERLORD_EXPLORE_AGENT = "overlord";
 
 /**
- * D73 "explore this app" on the main machine. R180 review (t_4275cac2 item 1): the exploring run is bound to the agent that runs its
+ * "Explore this app" on the main machine. The exploring run is bound to the agent that runs its
  * turns (`agent`, as the minion's explore chat passes it), so that agent's pane acts are the exploring run's own (holds.bindAgent);
  * without it every act of the explore was another session's and was refused with a second tab opened.
  */
@@ -177,7 +177,7 @@ export interface UiOverlordDeps {
   fleetStatus: () => Promise<unknown>;
   /** The overlord agent turn function missions.ts builds from wire_turns.ts; absent without a model. */
   runTurn?: RunTurnFn;
-  /** R123: /stop, /steer and /btw of Agent Chat reach the live assist agent through this (mission/src/assist/control.ts assistControlFromTurns). */
+  /** /stop, /steer and /btw of Agent Chat reach the live assist agent through this (mission/src/assist/control.ts assistControlFromTurns). */
   control?: import("../../mission/src/assist/assist.ts").AssistControl;
   config: unknown;
   onError: (err: unknown) => void;
@@ -194,39 +194,39 @@ export interface UiOverlordDeps {
   /** Prototype open mode for Open app (no allow step); default: env TRELLIS_PROTOTYPE_OPEN=1. Demos only. */
   prototypeOpen?: boolean;
   localPanes?: (() => OpenAppPanes | null | undefined) | OpenAppPanes | null;
-  /** R81: the main machine's own Windows desktop (a getter: it starts with the pane service); Open app starts a desktop app on it. */
+  /** The main machine's own Windows desktop (a getter: it starts with the pane service); Open app starts a desktop app on it. */
   localDesktop?: () => import("../../mission/src/openapp/minion.ts").OpenAppDesktop | null | undefined;
-  /** Attached browser tabs of the main machine, for Agent Chat's prompt (browser extension, card t_67ea0d28). */
+  /** Attached browser tabs of the main machine, for Agent Chat's prompt (browser extension). */
   browserTabs?: () => Array<{ pane_id: string; app: string; url: string; title: string }>;
-  /** D100 (Kheira v1.0.4): connected browser add-on version status for Agent Chat (default: getRegisteredBrowserStatus). */
+  /** Connected browser add-on version status for Agent Chat (default: getRegisteredBrowserStatus). */
   browserStatus?: () => ExtStatusSummary | null | undefined;
-  /** Approvals Agent Chat lists with Approve / Deny (card t_340f7b05): the overlord's own panes announce into it and a
+  /** Approvals Agent Chat lists with Approve / Deny: the overlord's own panes announce into it and a
    * minion's notices arrive over the fleet while its pane action waits. The page decides through the core canvas route. */
   approvals?: ChatApprovals;
-  /** R165: the mission's own chat lines, merged into Agent Chat of the Operate page and the side panel (missions.ts: MissionChat.list). */
+  /** The mission's own chat lines, merged into Agent Chat of the Operate page and the side panel (missions.ts: MissionChat.list). */
   missionFeed?: (mission_id: string) => readonly MissionFeedLine[];
-  /** D5: the node's context meter bound to GET /mission/api/context (default: the node's one, fed by api.ts). */
+  /** The node's context meter bound to GET /mission/api/context (default: the node's one, fed by api.ts). */
   contextMeter?: ContextMeterPort;
   /** Receives the `terminal` SSE event {request_id, state}. */
   publish?: (ev: { event: "terminal"; request_id: string; state: TerminalState }) => void;
-  /** R50: the clock and the job file of Agent Chat's watch jobs (tests use a fake clock and an in-memory store). */
+  /** The clock and the job file of Agent Chat's watch jobs (tests use a fake clock and an in-memory store). */
   work?: { now?: () => number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void; store?: WorkStore; /** D38: how long a hand-off waits for the machine agent's answer (default 10 minutes). */ resultWaitMs?: number; /** D38: how often the main machine's own task results are looked up in the ledger (default 1500). */ selfPollMs?: number };
-  /** R112d: how long the planner waits for a machine's answer about its learned skills (default 3.5 s). */
+  /** How long the planner waits for a machine's answer about its learned skills (default 3.5 s). */
   skillsTimeoutMs?: number;
-  /** R134: this machine's name on the skills it shares (default: the host name). */
+  /** This machine's name on the skills it shares (default: the host name). */
   machineName?: string;
-  /** R33 card 5: override isolation config file path (tests). */
+  /** Override isolation config file path (tests). */
   isolationFile?: string;
-  /** R76: the fast path of watch jobs (tests). Default: <stateDir>/fast.json for the settings and the JEV decider through the core egress. */
+  /** The fast path of watch jobs (tests). Default: <stateDir>/fast.json for the settings and the JEV decider through the core egress. */
   fast?: { settings: () => QuickSettings; yesno?: QuickPort["yesno"]; audit?: (payload: Record<string, unknown>) => void | Promise<void>; decider?: Pick<ReturnType<typeof createFastDecider>, "choose" | "yesno"> };
 }
 
 export interface UiOverlordHandle extends Disposer {
   /** The UI routes; true when one answered. */
   http(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
-  /** R112d: asks one machine for its learned skills of an app over terminal.run / terminal.out (read-only; rejects when it does not answer in time). */
+  /** asks one machine for its learned skills of an app over terminal.run / terminal.out (read-only; rejects when it does not answer in time). */
   askSkills: AskSkills;
-  /** R134: the realm's skill sync (absent without a state dir). */
+  /** The realm's skill sync (absent without a state dir). */
   skillSync?: SkillSync;
 }
 
@@ -246,7 +246,7 @@ function memWorkStore(): WorkStore {
   return { read: async () => jobs, write: async (j) => { jobs = JSON.parse(JSON.stringify(j)); } };
 }
 
-/** D39: the text of a finished task: the runner stores {summary} (or plain text) as the result blob; read whole, never cut. */
+/** The text of a finished task: the runner stores {summary} (or plain text) as the result blob; read whole, never cut. */
 export function resultTextOf(blob: string): string {
   const t = blob.trim();
   try {
@@ -268,7 +268,7 @@ function decodeBlob(r: unknown): string {
 }
 
 /**
- * R180 item 6 (Cheng 8 Dec, "Remove the second canvas"): the Operation page has ONE canvas. A second slot that an older Kheira saved in
+ * The Operation page has ONE canvas. A second slot that an older Kheira saved in
  * canvas-state.json is left out of every view (it loads without error and is simply not shown); setting the second slot over the API
  * answers 400 (the shared state code still knows the old slot, so the clean-up finder can clear a stale one).
  */
@@ -301,11 +301,11 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null;
   };
   const web = deps.router as { listMissions?: () => Promise<Array<{ mission_id: string }>> | Array<{ mission_id: string }> } | undefined;
-  // D5: bind the node's meter late on the mission service, like selection and welcome (routes.ts reads service.contextMeter)
+  // Bind the node's meter late on the mission service, like selection and welcome (routes.ts reads service.contextMeter)
   if (deps.router && typeof deps.router === "object") (deps.router as { contextMeter?: ContextMeterPort }).contextMeter = deps.contextMeter ?? nodeContextMeter();
   const handlers: Handler[] = [];
   const disposers: Array<() => void> = [];
-  // R76: fast.json is read through one reader; the settings route (mount "fast") drops it after a write so the change is seen at once.
+  // fast.json is read through one reader; the settings route (mount "fast") drops it after a write so the change is seen at once.
   let fastReader: { get(): { mode: QuickSettings["mode"]; readings: QuickSettings["readings"]; daily_cap_usd: number } } | undefined;
   let fastModel: (() => string | undefined) | undefined;
   const mount = (name: string, build: () => Handler): void => {
@@ -377,7 +377,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   });
 
   const localPanes = (): PaneOpPanes | null | undefined => (typeof deps.localPanes === "function" ? deps.localPanes() : deps.localPanes) as unknown as PaneOpPanes | null | undefined;
-  // pane actions of Agent Chat on a minion's pane (card t_9ecd4077): answers carry pane_op_result, told apart like open_app_result
+  // pane actions of Agent Chat on a minion's pane: answers carry pane_op_result, told apart like open_app_result
   const paneOpPending = new Map<string, { node: string; resolve: (r: PaneOpResult) => void; extend: (ms: number) => void }>();
   const selfIds = new Set<string>(["overlord"]);
   const isSelf = async (node: string): Promise<boolean> => {
@@ -405,11 +405,11 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     });
   disposers.push(() => { for (const w of paneOpPending.values()) w.resolve({ error: { code: "E_UNAVAILABLE", message: "the overlord is shutting down" } }); paneOpPending.clear(); });
 
-  // R49/R55: Agent Chat talks to a machine's own agent over the same terminal.run / terminal.out path (agent_turn).
-  // D73: an exploring turn on a minion runs up to the explore maximum (plus the owner's approval), so it waits longer (EXPLORE_TURN_WAIT_MS) than an ordinary turn (AGENT_TURN_WAIT_MS)
+  // Agent Chat talks to a machine's own agent over the same terminal.run / terminal.out path (agent_turn).
+  // An exploring turn on a minion runs up to the explore maximum (plus the owner's approval), so it waits longer (EXPLORE_TURN_WAIT_MS) than an ordinary turn (AGENT_TURN_WAIT_MS)
   const agentTurn = createChatAgentTurns({ sendRun: (node, payload) => Promise.resolve(port.call("fleet.send", { kind: "terminal.run", to: node, payload })) });
   disposers.push(() => agentTurn.dispose());
-  // R112d: the planner asks a machine for its learned skills (plan/skills_remote.ts); the answer comes back on terminal.out as skills_result
+  // The planner asks a machine for its learned skills (plan/skills_remote.ts); the answer comes back on terminal.out as skills_result
   const skillsRemote = createSkillsRemote({
     send: (node, payload) => Promise.resolve(port.call("fleet.send", { kind: "terminal.run", to: node, payload })),
     ...(deps.skillsTimeoutMs ? { timeoutMs: deps.skillsTimeoutMs } : {}),
@@ -418,7 +418,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   const talkMachines = async (): Promise<Array<{ node: string; name?: string; online: boolean }>> => {
     const st = ((await Promise.resolve(deps.fleetStatus()).catch(() => undefined)) ?? {}) as { nodes?: Array<{ node_id?: string; state?: string; name?: string }>; health?: Array<{ node_id?: string; state?: string }> };
     const down = new Set((st.health ?? []).filter((h) => h.state === "unhealthy").map((h) => h.node_id));
-    // R57: the Team page's member name for a node beats the node's own name (a raw n_... key is never shown)
+    // The Team page's member name for a node beats the node's own name (a raw n_... key is never shown)
     const names = new Map<string, string>();
     try {
       const t = team ? await team.list() : null;
@@ -438,7 +438,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     }
     return out;
   };
-  // R134 (docs/design/2026-12-06-r134-use-source-code.md 1.2): this machine keeps the realm copy of every learned skill,
+  // This machine keeps the realm copy of every learned skill,
   // installs it on itself and on every other machine, every 60 s and when a machine (re)connects.
   let skillSync: SkillSync | undefined;
   if (deps.stateDir) {
@@ -499,7 +499,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   };
   mount("assist", () => {
     const runTurn = deps.runTurn;
-    // R76: one fast.json reader and one JEV decider for the whole overlord: the watch jobs (monitor) and the skill-route shadow
+    // One fast.json reader and one JEV decider for the whole overlord: the watch jobs (monitor) and the skill-route shadow
     // share the same daily cap numbers. fast.json mode is off by default; nothing below does anything while it is off.
     const fastSettings = (): QuickSettings => {
       if (deps.fast) return deps.fast.settings();
@@ -525,7 +525,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         ...(deps.stateDir ? { todayFile: path.join(deps.stateDir, FAST_TODAY_FILE) } : {}),
       }));
     };
-    // R76 (jevroute): the skill router in WATCH-ONLY mode for this machine's own Agent Chat turns. It never acts: it records what it
+    // The skill router in WATCH-ONLY mode for this machine's own Agent Chat turns. It never acts: it records what it
     // would have picked and whether the big model's own run_skill agreed.
     const fastRoute = deps.stateDir
       ? ((): ReturnType<typeof createFastRoute> => {
@@ -544,7 +544,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
             append: (kind, payload) => (deps.fast?.audit ? deps.fast.audit(payload) : deps.append([{ kind, payload }])),
             model: r.model,
             ...(deps.stateDir ? { stateDir: resolveAuxStateDir(deps.stateDir) } : {}),
-            // card jevact: mode "on" runs a confident skill pick through the run_skill tool of this machine's own agent
+            // Mode "on" runs a confident skill pick through the run_skill tool of this machine's own agent
             act: {
               agent: () => "overlord",
               panes: () => localPanes()?.list?.() ?? [],
@@ -562,7 +562,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       }),
       remote: (node, req) => agentTurn.remote(node, req),
     });
-    // R134 SRC-3: "use source code <folder>" is matched in code (assist/source_chat.ts), like "explore this app" (D73). On this machine it is
+    // "use source code <folder>" is matched in code (assist/source_chat.ts), like "explore this app". On this machine it is
     // answered here after ONE approval card; a request for another machine goes to that machine's own node (wire_ui_minion.ts).
     const sourceChat = createNodeSourceChat({
       host: nodeSourceHost,
@@ -582,29 +582,29 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       }
       return routedTurn(node, prompt, session);
     };
-    // R50: chat instructions become mission work. The mission service makes the task; ChatWork keeps the watch jobs.
+    // Chat instructions become mission work. The mission service makes the task; ChatWork keeps the watch jobs.
     const svc = deps.router as {
       takeWork?: (i: { mission_id: string; node: string; machine_name: string; request: unknown; by?: string; nonce?: string }) => Promise<{ task_id: string; was: string }>;
       recordFinding?: (i: { mission_id: string; task_id: string; text: string }) => Promise<unknown>;
       cancelWorkTask?: (task_id: string, node: string) => Promise<unknown>;
       getPlan?: (id: string) => Promise<{ mission: Record<string, any> } | null> | { mission: Record<string, any> } | null;
       stopIfOpen?: (mission_id: string, actor: string) => Promise<{ said: string } | null>;
-      /** v1.1.1 D12: one run per mission (missions.ts runBusy / planRun). */
+      /** One run per mission (missions.ts runBusy / planRun). */
       runBusy?: (mission_id: string) => string | null;
       planRun?: (mission_id: string, by?: string) => Promise<{ said: string }>;
-      /** v1.1.1 D14 (R194): mission chat words that answer the waiting step, the mission's name and machine, the live missions (missions.ts). */
+      /** Mission chat words that answer the waiting step, the mission's name and machine, the live missions (missions.ts). */
       missionAct?: (mission_id: string, words: string, by: string) => Promise<string | null>;
       missionName?: (mission_id: string) => string | undefined;
       missionMachine?: (mission_id: string) => Promise<{ node: string; name: string } | null>;
       liveMissions?: () => Array<{ mission_id: string; name: string; waiting: boolean }>;
       missionOnNode?: (node: string | undefined) => string | undefined;
-      /** v1.1.1 D18 (R193): the missions with a Talk to entry, and how a mission's lines are named (missions.ts). */
+      /** The missions with a Talk to entry, and how a mission's lines are named (missions.ts). */
       openMissions?: () => Array<{ mission_id: string; name: string; state?: string; waiting?: boolean }>;
       missionLineNames?: (mission_id: string) => MissionLineNames;
     };
     let assistRef: { postAgent?: (sid: string, text: string) => Promise<void> } | null = null;
     let work: AssistWork | undefined;
-    // D38/D39: the end of a task handed to a machine's agent. A hand-off that waits (`done`) gets the answer; a job that does
+    // The end of a task handed to a machine's agent. A hand-off that waits (`done`) gets the answer; a job that does
     // not wait (the owner talked to the machine directly, the mission agent took work) has its answer posted into that chat.
     const waiting = new Map<string, { label: string; resolve: (d: WorkDone) => void; timer: NodeJS.Timeout }>();
     const relaying = new Map<string, { label: string; session_id: string }>();
@@ -619,7 +619,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         outcome = "blocked";
         text = `It could not finish${typeof p.detail === "string" && p.detail ? `: ${p.detail}` : typeof p.block_reason === "string" && p.block_reason ? ` (${p.block_reason})` : ""}.`;
       } else if (typeof p.text === "string" && p.text.trim()) {
-        // D39: the machine's runner carries the full answer in the task.result itself; its result blob stays in THAT machine's core.
+        // The machine's runner carries the full answer in the task.result itself; its result blob stays in THAT machine's core.
         text = p.text.trim();
       } else if (typeof p.result_ref === "string" && p.result_ref) {
         // a result without text (an older minion): the blob is only readable when it happens to be in this core (the main machine)
@@ -665,7 +665,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     disposers.push(() => { if (selfTimer) clearInterval(selfTimer); selfTimer = null; selfTasks.clear(); });
     disposers.push(port.subscribe(["task.result", "task.blocked"], (d) => { void taskEnded(d.envelope.kind, (d.envelope.payload ?? {}) as Record<string, unknown>).catch(onError); }));
     disposers.push(() => { for (const w of waiting.values()) { clearTimeout(w.timer); w.resolve({ text: "The overlord is shutting down.", outcome: "timeout" }); } waiting.clear(); });
-    // R76: watch jobs check with a learned read op and a rule in code; fast.json (mode off by default) turns it on.
+    // Watch jobs check with a learned read op and a rule in code; fast.json (mode off by default) turns it on.
     const quick = ((): QuickPort => {
       const f = deps.fast;
       const settings = fastSettings;
@@ -768,39 +768,39 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         },
         stop: (mission_id, node) => cw.stop(mission_id, node),
         status: (mission_id, node) => cw.status(mission_id, node),
-        // R135: a done/failed/judging or archived mission takes no new work (plan/work.ts takeWork refuses it): the chat offers none
+        // A done/failed/judging or archived mission takes no new work (plan/work.ts takeWork refuses it): the chat offers none
         open: async (mission_id) => {
           const got = await Promise.resolve(svc.getPlan?.(mission_id)).catch(() => null);
           if (!got) return true;
           return !["done", "failed", "judging"].includes(String(got.mission.state)) && !got.mission.archived_at && !got.mission.archived;
         },
-        // v1.1.1 D12: while a run of the mission still runs the helper hands nothing out ("Run 15 of <mission> is still running; stop it
+        // While a run of the mission still runs the helper hands nothing out ("Run 15 of <mission> is still running; stop it
         // first or wait"), and a request for a new run becomes the plan card in that mission's chat (owner approval), never a direct assign
         ...(svc.runBusy ? { busy: (mission_id: string) => svc.runBusy!(mission_id) } : {}),
         ...(svc.planRun ? { planRun: async (mission_id: string, by?: string) => (await svc.planRun!(mission_id, by)).said } : {}),
       };
     }
-    // R124: the step lines of Agent Chat ("verbose"): the turn's tool events, approvals and steers, per chat.
+    // The step lines of Agent Chat ("verbose"): the turn's tool events, approvals and steers, per chat.
     const stepFeed = createStepFeed();
     if (deps.approvals?.subscribe) disposers.push(deps.approvals.subscribe((n) => stepFeed.notice(n)));
     const stepControl = deps.control
       ? { ...deps.control, ...(deps.control.steer ? { steer: async (session_id: string, text: string, by: string) => { const r = await deps.control!.steer!(session_id, text, by); if (r === "steer") stepFeed.steer(chatKey(session_id), text); return r; } } : {}) }
       : undefined;
     const paneRoute = createPaneRouter({ local: localPanes, isSelf, remote: remotePane });
-    // R194 (D14b): which chat asked the helper for each pane action that waits on an approval
+    // Which chat asked the helper for each pane action that waits on an approval
     const helperAsks = deps.approvals?.subscribe ? createHelperAsks(deps.approvals) : null;
     if (helperAsks) disposers.push(helperAsks.stop);
     const baseAssist = createAssist({
       ...(work ? { work } : {}),
-      // R155: a bare Stop typed in a mission's chat ends the mission (running or blocked) instead of going to the machine's model
+      // A bare Stop typed in a mission's chat ends the mission (running or blocked) instead of going to the machine's model
       ...(svc.stopIfOpen ? { stopMission: async (mission_id: string, by: string) => (await svc.stopIfOpen!(mission_id, by))?.said ?? null } : {}),
-      // v1.1.1 D14 (R194): "retry" / "skip" in a mission's chat answer its waiting step (the chat steer path); the helper there is named by
+      // "retry" / "skip" in a mission's chat answer its waiting step (the chat steer path); the helper there is named by
       // the mission and reads only the mission machine's tab; the Overlord chat never talks for a live mission
       ...(svc.missionAct ? { missionAct: (mission_id: string, words: string, by: string) => svc.missionAct!(mission_id, words, by) } : {}),
       ...(svc.missionName ? { missionName: (mission_id: string) => svc.missionName!(mission_id) } : {}),
       ...(svc.missionMachine ? { missionMachine: (mission_id: string) => svc.missionMachine!(mission_id) } : {}),
       ...(svc.liveMissions ? { liveMissions: () => svc.liveMissions!() } : {}),
-      // v1.1.1 D18 (R193): Talk to = Overlord + one entry per open mission + one per OTHER machine (this node's own machine is the Overlord)
+      // Talk to = Overlord + one entry per open mission + one per OTHER machine (this node's own machine is the Overlord)
       ...(svc.openMissions ? { openMissions: () => svc.openMissions!() } : {}),
       // the own ids are learned once (isSelf asks fleet.status + core.hello); later polls answer from them
       isOwnMachine: (node: string) => (selfIds.size > 1 ? selfIds.has(node) : isSelf(node)),
@@ -808,14 +808,14 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       machines: talkMachines,
       machineTurn,
-      // R135: this node's own machine as talkMachines lists it, so an explore / "use source code" request sent to the chat helper or the
+      // This node's own machine as talkMachines lists it, so an explore / "use source code" request sent to the chat helper or the
       // Mission agent reaches exploreChat and the source reader below (it is listed only while this machine has an agent: runTurn)
       mainNode: async () => {
         if (!runTurn) return undefined;
         await isSelf("");
         return [...selfIds].find((id) => id !== "overlord");
       },
-      // D73: "explore this app" for the main machine's own agent is run by Kheira in code: the safe exploring session starts first
+      // "explore this app" for the main machine's own agent is run by Kheira in code: the safe exploring session starts first
       exploreChat: async ({ node, text, session_id, canvas }) => {
         if (!(await isSelf(node)) || !runTurn) return null;
         const session = nodeExploreSession();
@@ -825,7 +825,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         return overlordExploreChat({
           session,
           runTurn: async ({ session_id: sid, ...req }) => runTurn({ ...req, prompt: withPlainRule(req.prompt, sid) } as never),
-          // v1.0.12 (card t_f0c00ad9): a stop (chat "stop", Watch/Learn's Stop) cancels the running agent turn, the same way /stop does
+          // A stop (chat "stop", Watch/Learn's Stop) cancels the running agent turn, the same way /stop does
           ...(deps.control?.cancel ? { cancel: async (session_id: string) => void (await deps.control!.cancel!(session_id)) } : {}),
           skillText: () => exploreSkillText(deps.stateDir ? resolveAuxStateDir(deps.stateDir) : undefined),
         })({ text, session_id, ...(canvasPane ? { canvasPane } : {}) });
@@ -839,7 +839,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       ...(deps.browserTabs ? { browserTabs: async () => deps.browserTabs!().map((t) => ({ ...t, node: "overlord" })) } : {}),
       ...(runTurn ? { runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text } : {}),
     });
-    // R111b: which chats are marked "working" and since when (assist.ts keeps that flag private). A turn that ran past the limit has
+    // Which chats are marked "working" and since when (assist.ts keeps that flag private). A turn that ran past the limit has
     // nothing running behind it; clearing takes the mark off (the late answer, if it ever comes, still lands in the history).
     const chatTurns = new Map<string, Map<symbol, number>>();
     const clearedChats = new Set<string>();
@@ -855,7 +855,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
           if (!chatTurns.has(sid)) chatTurns.set(sid, new Map());
           chatTurns.get(sid)!.set(token, (deps.work?.now ?? Date.now)());
         }
-        // R124: the turn's tool events become step lines of this chat while it runs
+        // The turn's tool events become step lines of this chat while it runs
         if (sid) stepFeed.begin(sid);
         const unwatch = sid ? observeChatEvents(sid, stepFeed.observer(sid)) : undefined;
         let ended = false;
@@ -894,13 +894,13 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       clear: (chat_id) => { chatTurns.delete(chat_id); clearedChats.add(chat_id); },
     }));
     assistRef = assist;
-    // R194 (D14, D14b): a pane approval names no mission: it is the mission's whose current run works on that machine, unless the chat
+    // A pane approval names no mission: it is the mission's whose current run works on that machine, unless the chat
     // helper asked for it: then it stays in the chat that asked
     const missionOfApproval = (a: { request_id: string; node?: string }) => {
       const run = svc.missionOnNode?.(a.node);
       return run && (helperAsks?.chatOf(a.request_id) ?? run);
     };
-    // R193 (D18): a mission's lines in Agent Chat are named '<machine> · run <n>' (never "Chat agent")
+    // A mission's lines in Agent Chat are named '<machine> · run <n>' (never "Chat agent")
     const missionLineNames = svc.missionLineNames ? (id: string) => svc.missionLineNames!(id) : undefined;
     return (req, res) => handleAssist({ assist, owner, ...(deps.approvals ? { approvals: deps.approvals } : {}), missionOfApproval, ...(missionLineNames ? { missionLineNames } : {}), ...(deps.missionFeed ? { missionFeed: deps.missionFeed } : {}), selectedMission: () => (deps.router as { selection?: { get(): { id: string; name: string } | null } } | undefined)?.selection?.get() ?? null }, req, res);
   });
@@ -913,7 +913,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   // ONE terminal.out subscription serves the terminal and the owner's Open app answers (open_app_result), told apart by payload.
   let terminalOut: ((d: FleetDelivery) => void) | null = null;
   let openAppOut: ((d: FleetDelivery) => void) | null = null;
-  // pane actions of Agent Chat on a minion's pane (card t_9ecd4077): answers carry pane_op_result, told apart like open_app_result
+  // pane actions of Agent Chat on a minion's pane: answers carry pane_op_result, told apart like open_app_result
   disposers.push(port.subscribe(["terminal.out"], (d) => {
     const po = d.envelope.payload as { request_id?: unknown; pane_op_result?: PaneOpResult; approval_notice?: ApprovalNoticeIn } | null;
     // The minion's pane action waits on an approval (or it ended): Agent Chat lists it with the node the decision goes to.
@@ -965,7 +965,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     terminalOut = (d) => {
       try { terminal.onOut({ ...(d.envelope.payload as object) } as never); } catch (err) { onError(err); }
     };
-    // R38: the agents' tool calls of this machine, from the ledger the runtime already writes; Approve/Deny from the
+    // The agents' tool calls of this machine, from the ledger the runtime already writes; Approve/Deny from the
     // terminal is the very decide() Agent Chat uses (deps.approvals), so there is one approval, not two.
     const feed = createToolFeed({
       read: (p) => Promise.resolve(port.call("ledger.read", p)) as never,
@@ -979,7 +979,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     return (req, res) => handleTerminal({ terminal, owner, feed }, req, res);
   });
 
-  // Owner "Open app..." (card t_da4bf081): the request rides fleet kind terminal.run ({request_id, open_app|close_app}) because
+  // Owner "Open app...": the request rides fleet kind terminal.run ({request_id, open_app|close_app}) because
   // the core's fleet kinds are a closed set; the minion (wire_ui_minion.ts) answers terminal.out {request_id, open_app_result}.
   mount("open-app", () => {
     const pending = new Map<string, { node: string; resolve: (a: MinionAnswer) => void }>();
@@ -1017,7 +1017,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     });
     const openApp = createOpenApp({
       ...(hasLocalPanes() ? { askLocal: askInProcess } : {}),
-      // R81: the main machine starts a desktop app in-process too (the same handler a minion runs); no desktop -> its plain "Windows only" answer
+      // The main machine starts a desktop app in-process too (the same handler a minion runs); no desktop -> its plain "Windows only" answer
       ...(deps.localDesktop ? { askLocalDesktop: askInProcess } : {}),
       prototypeOpen: deps.prototypeOpen ?? process.env.TRELLIS_PROTOTYPE_OPEN === "1",
       permits: createPermitStore(deps.stateDir ? path.join(deps.stateDir, "open-app-permits.json") : undefined),
@@ -1062,7 +1062,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     return (req, res) => handleOpenApp({ openApp, owner }, req, res);
   });
 
-  // R44 + D17: what each canvas slot shows is stored here, on the main machine; every screen polls it. Agents' live panes
+  // What each canvas slot shows is stored here, on the main machine; every screen polls it. Agents' live panes
   // (chat helper, task agents) join the pickers; an agent that opens or shows a pane in a slot writes the selected mission's slot.
   mount("canvas-state", () => {
     let selfNode = "";
@@ -1092,7 +1092,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
             ...(typeof p.active_at === "string" && p.active_at ? { active_at: p.active_at } : {}),
             ...(typeof p.mission_id === "string" && p.mission_id ? { mission_id: p.mission_id } : {}),
             ...(typeof p.mission_name === "string" && p.mission_name ? { mission_name: p.mission_name } : {}),
-            // R180: an attached tab's add-on version (the canvas says when it is older) and the session using a pane (picker label)
+            // An attached tab's add-on version (the canvas says when it is older) and the session using a pane (picker label)
             ...(typeof p.ext_version === "string" && p.ext_version ? { ext_version: p.ext_version } : {}),
             ...(typeof p.ext_browser === "string" && p.ext_browser ? { ext_browser: p.ext_browser } : {}),
             ...(typeof p.session_name === "string" && p.session_name ? { session_name: p.session_name } : {}),
@@ -1104,19 +1104,19 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     disposers.push(onPaneCanvas((e) => {
       const sel = (deps.router as { selection?: { get(): { id: string } | null } } | undefined)?.selection?.get();
       if (!sel?.id) return;
-      // R180 item 6: an agent that names the old second canvas gets the one canvas. R180 part A: it is the agent's move, so the
+      // An agent that names the old second canvas gets the one canvas. it is the agent's move, so the
       // owner's own pick holds (agentUsesPane, not setSlot, which is the owner's pick)
       void resolveSelf().then((node) => state.agentUsesPane(sel.id, `${node || "overlord"}\0${e.pane_id}`)).catch(onError);
     }));
-    // R180: the pane an agent acts in (a step's own pane, an owner's attached tab it works in, a step on another machine) goes on the
-    // Main canvas of the step's mission (Agent Chat's helper: the mission the page shows, or No mission). R180 part A: the owner's own
+    // The pane an agent acts in (a step's own pane, an owner's attached tab it works in, a step on another machine) goes on the
+    // Main canvas of the step's mission (Agent Chat's helper: the mission the page shows, or No mission). the owner's own
     // pick holds until the owner changes it; picking the agent's pane makes it follow again (state.agentUsesPane).
     disposers.push(onPaneUse((e) => {
       const sel = (deps.router as { selection?: { get(): { id: string } | null } } | undefined)?.selection?.get();
       const mission = e.mission_id || sel?.id || NO_MISSION_CANVAS_ID;
       void resolveSelf().then((node) => state.agentUsesPane(mission, `${e.node_id || node || "overlord"}\0${e.pane_id}`)).catch(onError);
     }));
-    // R111b: the clean-up finder reads the slots and window rows from here (cleanup_hook.ts); a slot or row of a window that is gone is a dead reference
+    // The clean-up finder reads the slots and window rows from here (cleanup_hook.ts); a slot or row of a window that is gone is a dead reference
     disposers.push(setCleanupStore("canvas", {
       slots: () => state.slotRefs().map((s) => ({ id: `${s.mission_id}/${s.slot}`, mission_id: s.mission_id, slot: s.slot, node_id: s.node_id, pane_id: s.pane_id })),
       rows: () => state.rowRefs().map((r) => ({ id: `${r.mission_id}\0${r.key}`, mission_id: r.mission_id, node_id: r.node_id, pane_id: r.pane_id, ...(r.title ? { title: r.title } : {}) })),
@@ -1132,7 +1132,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     return (req, res) => handleCanvasState({ state, owner }, req, res);
   });
 
-  // R76 (card jevact): this machine's fast path settings (mode off / shadow / on, readings, daily cap). A minion keeps its own fast.json.
+  // This machine's fast path settings (mode off / shadow / on, readings, daily cap). A minion keeps its own fast.json.
   mount("fast", () => {
     if (!deps.stateDir) return async () => false;
     const file = path.join(deps.stateDir, FAST_SETTINGS_FILE);
@@ -1163,7 +1163,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
 
   mount("restart", () => createRestartHttpHandler({ coreCall: (m, params) => port.call(m, params), role: "overlord" }));
 
-  // R198-A2 (card t_07b9f6d7, a1 handoff W1): the chat's destructive words (mission/src/assist/chat_actions.ts) act through the same
+  // The chat's destructive words (mission/src/assist/chat_actions.ts) act through the same
   // mission service the menu's buttons call (routes.ts archive / unarchive / delete / cleanup / delete-archived) and the same core call
   // POST /ops/restart makes (node.restart {target: "aux", node}). Only the confirm card's red button reaches these.
   const chatHost = chatActionHostOf({ router: deps.router, fleetStatus: deps.fleetStatus, coreCall: (m, params) => port.call(m, params) });

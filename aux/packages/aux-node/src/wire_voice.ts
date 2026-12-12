@@ -1,6 +1,6 @@
-// R77 (v0.11.2): the overlord's voice route. The owner's overlord page talks to THIS machine's voice engine (speech stays
+// The overlord's voice route. The owner's overlord page talks to THIS machine's voice engine (speech stays
 // on the node whose page was opened); only text crosses the fleet, as before. Specification references:
-// - CHANGELOG.md R77; mission/src/voice/server.ts (the route itself), mission/src/voice/protocol.ts (the frames).
+// - mission/src/voice/server.ts (the route itself), mission/src/voice/protocol.ts (the frames).
 //
 // Two mounts, because the overlord has two servers:
 //  - HTTP (/mission/api/voice/status, /mission/api/voice/assets/<name>): `http()` goes into the missions chain

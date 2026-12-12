@@ -1,9 +1,9 @@
-// R134 SRC-3 (Kheira v1.0.8): the node's side of "use source code <folder>" in Agent Chat. One file for the overlord (wire_ui_overlord.ts)
+// The node's side of "use source code <folder>" in Agent Chat. One file for the overlord (wire_ui_overlord.ts)
 // and a minion (wire_ui_minion.ts): the chat words, the chat flow of mission/src/assist/source_chat.ts built on this node's learn wiring
 // (wire_learn.ts nodeSourceHost: apps open here, the ONE approval card, the live-app side), and the review card on the SAME two routes
 // as the Learn API card. Reused: assist/learn_review.ts handleLearnReviewHttp (the routes and their error shape), the explore wiring
-// pattern of wire_ui_*.ts (D73: Kheira matches the words in code and asks once before anything runs).
-// SRC-5 (v1.0.8): audit (ledger source_* events) and say (progress lines) are passed on to the chat flow and the review cards; without a say sink the
+// pattern of wire_ui_*.ts (Kheira matches the words in code and asks once before anything runs).
+// SRC-5: audit (ledger source_* events) and say (progress lines) are passed on to the chat flow and the review cards; without a say sink the
 // lines are put in front of the answer. Reused: nothing new (Hermes and pi have no chat-flow ledger; the sinks are the same as explore_chat deps).
 // Design: docs/design/2026-12-06-r134-use-source-code.md (sections 2 and 5).
 import type http from "node:http";

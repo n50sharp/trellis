@@ -1,4 +1,4 @@
-// Minion wiring of the spec 015 UI flow (design decision 7): terminal.run reaches the T201 terminal handler, which
+// Minion wiring of the spec 015 UI flow (design decision 7): terminal.run reaches the terminal handler, which
 // calls the node's own core term.run and answers the overlord with terminal.out. Reached from fleet.ts startFleet
 // (minion branch) next to wireTailMinion.
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
@@ -61,7 +61,7 @@ import path from "node:path";
 
 
 /**
- * R134 SRC-3: this minion's "use source code <folder>" (aux-node/src/wire_source_chat.ts). One per node, shared by the overlord's chat turns
+ * This minion's "use source code <folder>" (aux-node/src/wire_source_chat.ts). One per node, shared by the overlord's chat turns
  * (exploringTurn) and this machine's own page chat (askInner). The overlord collects what is saved here on its next sharing round.
  */
 let minionSource: NodeSourceChat | null = null;
@@ -81,32 +81,32 @@ export interface UiMinionDeps {
   agent: () => Promise<string | undefined>;
   onError: (err: unknown) => void;
   /** The node's A10 pane controller (the one mission tasks open their app on). Owner "Open app..." needs it; without it
-   * the minion answers "no browser pane controller" (card t_da4bf081). */
+   * The minion answers "no browser pane controller". */
   panes?: (() => OpenAppPanes | null | undefined) | OpenAppPanes | null;
-  /** R81: this node's Windows desktop (default: panes.ts nodeDesktop). Tests pass a fake. */
+  /** This node's Windows desktop (default: panes.ts nodeDesktop). Tests pass a fake. */
   desktop?: () => OpenAppDesktop | null | undefined;
   /** This node's chat approvals: a pane action the overlord's Agent Chat asked for forwards its notices there. */
   approvals?: Pick<ChatApprovals, "subscribe">;
-  /** R49: one turn of this machine's own agent for Agent Chat on the overlord (keeps its session). Absent: the machine answers that it cannot. */
+  /** One turn of this machine's own agent for Agent Chat on the overlord (keeps its session). Absent: the machine answers that it cannot. */
   chatTurn?: (req: { agent: string; prompt: string; session_id: string }) => Promise<string>;
-  /** v1.0.12 (card t_f0c00ad9): cancels that chat turn (a stop of the exploring it runs); absent = the turn ends by itself. */
+  /** Cancels that chat turn (a stop of the exploring it runs); absent = the turn ends by itself. */
   chatCancel?: (req: { agent: string; session_id: string }) => Promise<unknown>;
-  /** R86: the short, fresh note of this machine's mission work (mission/src/chat/task_context.ts), built again for every chat turn; it goes in front of the owner's words. */
+  /** The short, fresh note of this machine's mission work (mission/src/chat/task_context.ts), built again for every chat turn; it goes in front of the owner's words. */
   taskContext?: () => Promise<string>;
-  /** R76 (jevroute): where fast.json, fast-shadow.json and the skills folder are (default: this node's aux state dir; a missing fast.json means off). */
+  /** Where fast.json, fast-shadow.json and the skills folder are (default: this node's aux state dir; a missing fast.json means off). */
   stateDir?: string;
-  /** R112d: this machine's learned skills of an app, for the planner (tests; default: this node's learning service). */
+  /** This machine's learned skills of an app, for the planner (tests; default: this node's learning service). */
   skillCard?: (app: string) => Promise<SkillsCard["skills"]>;
-  /** R134: aux config dir, for the skills.share switch (default: this node's), and this machine's name on what it shares (default: the host name). */
+  /** Aux config dir, for the skills.share switch (default: this node's), and this machine's name on what it shares (default: the host name). */
   configDir?: string;
   machineName?: string;
-  /** R76: the core socket the JEV call goes out through (default TRELLIS_CORE_SOCKET). */
+  /** The core socket the JEV call goes out through (default TRELLIS_CORE_SOCKET). */
   coreEndpoint?: string;
-  /** R76: tests. settings replaces fast.json; decider replaces the JEV client. */
+  /** tests. settings replaces fast.json; decider replaces the JEV client. */
   fast?: { settings: () => { mode: "off" | "shadow" | "on" }; decider?: Pick<ReturnType<typeof createFastDecider>, "choose" | "yesno"> };
 }
 
-/** D34: the node's attached browser tabs are panes for the overlord's list/screenshot even when the node has no CDP controller;
+/** The node's attached browser tabs are panes for the overlord's list/screenshot even when the node has no CDP controller;
  * with one, its list already carries them and only the picture of an extension tab (extShot) is added. */
 function withExtTabs(base: PaneOpPanes | null | undefined): PaneOpPanes | null | undefined {
   const ext = nodeBrowserExt();
@@ -121,7 +121,7 @@ function withExtTabs(base: PaneOpPanes | null | undefined): PaneOpPanes | null |
   });
 }
 
-// ---- O9 (Kheira v1.0.4): one JEV watch per node, for every owner chat turn this machine runs -------------------------
+// ---- one JEV watch per node, for every owner chat turn this machine runs -------------------------
 
 /** The watchers of the chat turns the minion page runs straight on the node's turn runner (they carry no wire_turns.ts onEvent of their own). */
 const chatObservers = new Map<string, Set<(ev: TurnEvent) => void>>();
@@ -158,7 +158,7 @@ export interface MinionFastRouteOpts {
 const sharedRoutes = new Map<string, FastRoute>();
 
 /**
- * R76 (jevroute) + O9: the skill router in WATCH-ONLY mode around this machine's own turns (its learned skills live here). It never
+ * The skill router in WATCH-ONLY mode around this machine's own turns (its learned skills live here). It never
  * acts: it records what it would have picked and whether the big model's own run_skill agreed. fast.json mode off (the default) = nothing.
  */
 export function minionFastRoute(o: MinionFastRouteOpts): FastRoute | null {
@@ -210,7 +210,7 @@ export function minionFastRoute(o: MinionFastRouteOpts): FastRoute | null {
       append: (kind, payload) => o.append(kind, payload),
       model: r.model,
       stateDir: state,
-      // card jevact: mode "on" runs a confident skill pick through the run_skill tool of this machine's own agent
+      // Mode "on" runs a confident skill pick through the run_skill tool of this machine's own agent
       act: {
         agent: () => o.agent().then((a) => a ?? undefined),
         panes: panesRows,
@@ -246,7 +246,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
     onError: deps.onError,
   });
-  // Agent Chat on the overlord acts on a pane shown in the canvas (card t_9ecd4077): same carrier, same pane controller
+  // Agent Chat on the overlord acts on a pane shown in the canvas: same carrier, same pane controller
   const paneOp = createPaneOpMinion({
     panes: () => withExtTabs((typeof deps.panes === "function" ? deps.panes() : deps.panes) as unknown as PaneOpPanes | null | undefined),
     agent: deps.agent,
@@ -254,7 +254,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     onError: deps.onError,
     ...(deps.approvals ? { notices: (fn) => deps.approvals!.subscribe(fn) } : {}),
   });
-  // R76 (jevroute): the skill router in WATCH-ONLY mode around this machine's own turn runner (its learned skills live here). It never
+  // The skill router in WATCH-ONLY mode around this machine's own turn runner (its learned skills live here). It never
   // acts: it records what it would have picked and whether the big model's own run_skill agreed. fast.json mode off (the default) = nothing.
   minionSourceAudit = (kind, payload) => deps.port.ledgerAppend([{ kind, payload, sensitivity: "internal" } as never]);
   const fastRoute = minionFastRoute({
@@ -270,21 +270,21 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     if (!deps.chatTurn) throw new Error("this machine has no agent runner");
     const agent = req.agent ?? (await deps.agent());
     if (!agent) throw new Error("no agent on this machine");
-    // R86: note of this machine's mission work first, then (R69) the plain-reply rule, then the owner's words unchanged. A note that cannot be built is left out.
+    // Note of this machine's mission work first, then the plain-reply rule, then the owner's words unchanged. A note that cannot be built is left out.
     const note = deps.taskContext && !req.session_id.startsWith("work:") ? await deps.taskContext().catch(() => "") : "";
     return deps.chatTurn({ agent, prompt: note ? withTaskContext(req.prompt, note, req.session_id) : withPlainRule(req.prompt, req.session_id), session_id: req.session_id }); // R69: the rule rides every owner-facing turn, in code
   };
-  // D73: "explore this app" is run by Kheira in code on this machine: the safe exploring session starts first (one approval card
+  // "explore this app" is run by Kheira in code on this machine: the safe exploring session starts first (one approval card
   // here), and only then the agent's turns run, until the time is up, saved to Learned skills
   const normalTurn = fastRoute ? fastRoute.wrap(ownTurn) : ownTurn;
   const exploringTurn = async (req: { agent: string | undefined; prompt: string; session_id: string }): Promise<string> => {
-    // R134 SRC-3: "use source code <folder>" is Kheira's, in code, after ONE approval card; the agent's turn never starts for it
+    // "use source code <folder>" is Kheira's, in code, after ONE approval card; the agent's turn never starts for it
     if (!req.session_id.startsWith("work:") && minionSourceChat().asks(req.prompt)) {
       const chatAgent = req.agent ?? (await deps.agent().catch(() => undefined));
       const said = await minionSourceChat().run({ prompt: req.prompt, session_id: req.session_id, ...(chatAgent ? { agent: chatAgent } : {}) });
       if (said !== null) return said;
     }
-    // v1.0.12 (card t_f0c00ad9): the overlord's chat sends a bare "stop" here while this node explores for that chat: it ends the
+    // The overlord's chat sends a bare "stop" here while this node explores for that chat: it ends the
     // exploring session (explore_stop.ts) and never reaches the agent
     if (!req.session_id.startsWith("work:")) {
       const stopped = stopExploringTurn(splitCanvasHint(req.prompt).text, req.session_id);
@@ -307,8 +307,8 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
     onError: deps.onError,
   });
-  // R112d: the overlord's planner asks for this machine's learned skills (read-only); answered here, never run as a command
-  // R134: the overlord copies learned skills between machines over the same carrier (skills_op list / get / install / remove)
+  // The overlord's planner asks for this machine's learned skills (read-only); answered here, never run as a command
+  // The overlord copies learned skills between machines over the same carrier (skills_op list / get / install / remove)
   const share = createNodeSkillShare({
     call: (method, params) => deps.port.call(method, params as never),
     append: (events) => deps.port.ledgerAppend(events),
@@ -337,7 +337,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
       paneOp.handle(d.envelope.payload).catch(deps.onError);
       return;
     }
-    // R111: the overlord's clean-up question rides terminal.run too; missions.ts answers it (cleanup_hook.ts), here it is never run as a command
+    // The overlord's clean-up question rides terminal.run too; missions.ts answers it (cleanup_hook.ts), here it is never run as a command
     if (isCleanupOp(d.envelope.payload)) {
       cleanupMinionHook()?.handle(d.envelope.payload).catch(deps.onError);
       return;
@@ -375,7 +375,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
   };
 }
 
-// ---- minion pages (card T218): the loopback page server and its ports -------------------------------------------
+// ---- minion pages: the loopback page server and its ports -------------------------------------------
 
 /** fleet.status of the minion core -> the join state of the page (docs/spec/05-design.md fleet.status). */
 export function joinFromFleetStatus(port: Pick<FleetCorePort, "call">): () => Promise<JoinInfo> {
@@ -386,7 +386,7 @@ export function joinFromFleetStatus(port: Pick<FleetCorePort, "call">): () => Pr
   };
 }
 
-/** R191: fleet.status of the minion core -> the plain Nous {state, line} of the Welcome page. */
+/** fleet.status of the minion core -> the plain Nous {state, line} of the Welcome page. */
 export function nousFromFleetStatus(port: Pick<FleetCorePort, "call">): () => Promise<{ state: string; line: string } | undefined> {
   return async () => {
     const st = await port.call<{ nous?: { state?: unknown; line?: unknown } }>("fleet.status", {});
@@ -480,14 +480,14 @@ async function peekBody(req: import("node:http").IncomingMessage): Promise<Buffe
 }
 
 /**
- * R202 (docs/e2e-effibit01/2026-12-11/r202-approve-by-words.md section 5): "approve" / "yes" / "deny" typed in a MISSION's chat of this
+ * "approve" / "yes" / "deny" typed in a MISSION's chat of this
  * page answers the one approval of that mission that waits here, instead of going to its running task as guidance. Put in front of the
  * page route (which only steers); anything else passes through untouched. `lines()` are what was said, for the mission's chat history.
  */
 export function createMinionMissionWords(o: {
   approvals: Pick<ChatApprovals, "messages" | "decide"> & Partial<Pick<ChatApprovals, "open">>;
   now?: () => Date;
-  /** R205-C: keeps what was said in the mission's session, so its chat still shows it after a restart. */
+  /** Keeps what was said in the mission's session, so its chat still shows it after a restart. */
   ledger?: MissionLedger;
   onError?: (err: unknown) => void;
 }): {
@@ -525,7 +525,7 @@ export function createMinionMissionWords(o: {
 }
 
 /**
- * D78: the add-on's side panel talks to this page server (POST /mission/api/assist). The page route hands the chat only the words, so
+ * The add-on's side panel talks to this page server (POST /mission/api/assist). The page route hands the chat only the words, so
  * this handler, put in front of it, keeps the rest of that message (which tabs are attached) for the chat and then gives the route its
  * body back unchanged. It never answers anything itself.
  */
@@ -565,18 +565,18 @@ export function createMinionChat(deps: {
   ownerTurns?: Pick<OwnerTurns, "begin">;
   /** Approvals the agent waits on, shown in the chat with Approve / Deny. */
   approvals?: Pick<ChatApprovals, "messages"> & Partial<Pick<ChatApprovals, "cancelAll" | "subscribe" | "decide" | "open">>;
-  /** R31 rule 4: the agent's own name (Welcome page); replies shown to the owner start with "<Name>: ". Omitted = no prefix. */
+  /** The agent's own name (Welcome page); replies shown to the owner start with "<Name>: ". Omitted = no prefix. */
   agentName?: () => string;
-  /** R47: owner login / display names to strip from the start of a reply. */
+  /** Owner login / display names to strip from the start of a reply. */
   ownerNames?: () => readonly string[];
-  /** R86: the short, fresh note of this machine's mission work; goes in front of the owner's words for the agent (the chat history keeps what the owner typed). */
+  /** The short, fresh note of this machine's mission work; goes in front of the owner's words for the agent (the chat history keeps what the owner typed). */
   taskContext?: () => Promise<string>;
-  /** O9: the node's JEV watch (minionFastRoute). Every finished owner turn of this chat is recorded once; the answer is the turn's own. */
+  /** The node's JEV watch (minionFastRoute). Every finished owner turn of this chat is recorded once; the answer is the turn's own. */
   fast?: Pick<FastRoute, "wrap"> | null;
-  /** D100 (Kheira v1.0.4): connected browser add-on version status so minion chat names an out-of-date add-on plainly. */
+  /** Connected browser add-on version status so minion chat names an out-of-date add-on plainly. */
   browserStatus?: () => ExtStatusSummary | null | undefined;
   /**
-   * D78: "explore this app" typed in this chat (the page's chat, or the browser add-on's side panel, which talks to this page server) is run
+   * "explore this app" typed in this chat (the page's chat, or the browser add-on's side panel, which talks to this page server) is run
    * by Kheira in code, exactly like Agent Chat on the overlord: the safe exploring session starts first (ONE approval card), then the
    * agent's turns run on the app the owner sees (the tab attached in the add-on, or the canvas app), never on a pane the agent opens.
    */
@@ -595,9 +595,9 @@ export function createMinionChat(deps: {
   // One continuing agent session for the minion page; New chat (POST /mission/api/assist/new) starts another.
   let generation = 0;
   let sessionId = "minion-page";
-  // D101: approvals asked before New chat are not part of the new chat (an answered one never comes back; one still waiting stays)
+  // Approvals asked before New chat are not part of the new chat (an answered one never comes back; one still waiting stays)
   let since = "";
-  // R124: the step lines of Agent Chat ("verbose"): the turn's tool events, approvals and steers of this chat's running message
+  // The step lines of Agent Chat ("verbose"): the turn's tool events, approvals and steers of this chat's running message
   const stepFeed = createStepFeed({ now });
   deps.approvals?.subscribe?.((n) => stepFeed.notice(n));
   const push = (role: ChatMessage["role"], text: string, side = false, steps: ChatStep[] = []): string => {
@@ -606,16 +606,16 @@ export function createMinionChat(deps: {
     if (log.length > max) log.splice(0, log.length - max);
     return msg_id;
   };
-  // R123: how many of the owner's messages are being answered right now (/stop and /steer need to know)
+  // How many of the owner's messages are being answered right now (/stop and /steer need to know)
   let running = 0;
-  // R181: the owner's messages of this chat run one at a time, in order (turn_queue.ts): a message sent while the agent still answers
+  // The owner's messages of this chat run one at a time, in order (turn_queue.ts): a message sent while the agent still answers
   // waits for its turn instead of being refused by the runtime ("turn already running", HTTP 500 before); its line goes into the chat
   // when its turn starts, so every answer sits under its own question
   const queue = createChatQueue();
   const currentExtNotice = (): string => extUpdateMessage(deps.browserStatus ? deps.browserStatus() : getRegisteredBrowserStatus(), true) ?? "";
-  // O9: the owner's turn, watched by the node's JEV (watch mode records one fast_decision per finished turn and never changes the
+  // The owner's turn, watched by the node's JEV (watch mode records one fast_decision per finished turn and never changes the
   // answer; O9 review: explore requests' turns go through here too). The router sees the owner's own words; the note of this machine's work is added inside, as it always was.
-  // `stepsOf`: the chat whose live step lines show this turn's steps (an exploring turn runs in its own agent session, R181)
+  // `stepsOf`: the chat whose live step lines show this turn's steps (an exploring turn runs in its own agent session)
   const ownerTurn = async (agent: string, text: string, forSession?: string, stepsOf?: string): Promise<Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>>> => {
     const sid = forSession ?? sessionId;
     let out: Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>> | undefined;
@@ -642,9 +642,9 @@ export function createMinionChat(deps: {
     // the turn's own result; only a reply the fast path itself gave (mode "on") has no turn behind it
     return out ?? { stop_reason: "end", text: reply };
   };
-  // v1.0.12 (card t_f0c00ad9): this chat's exploring requests, so a bare "stop" typed while one runs ends it (explore_chat_stop.ts)
+  // This chat's exploring requests, so a bare "stop" typed while one runs ends it (explore_chat_stop.ts)
   const exploreStops = createChatExploreStops();
-  // R181 review fix (t_92c8d907 #2): the exploring's agent turns run in their own agent session (like a machine's turn on the overlord),
+  // The exploring's agent turns run in their own agent session (like a machine's turn on the overlord),
   // so the chat's agent session stays free and a question typed during a 15-30 min exploring is answered at once. The chat session id
   // still names the exploring for its stops (isExploring, Watch/Learn's Stop); only the agent runtime session differs.
   const exploreAgentSession = (chat: string): string => `${chat}~explore`;
@@ -678,7 +678,7 @@ export function createMinionChat(deps: {
           turn?.end();
         }
       },
-      // v1.0.12 (card t_f0c00ad9): a stop (chat "stop", /stop, Watch/Learn's Stop) cancels the running agent turn
+      // A stop (chat "stop", /stop, Watch/Learn's Stop) cancels the running agent turn
       cancel: async (session_id: string) => {
         const t = (await deps.turns()) as Partial<Pick<AuxTurns, "cancel">>;
         await t.cancel?.(agent, exploreAgentSession(session_id));
@@ -695,7 +695,7 @@ export function createMinionChat(deps: {
       if (!agent) throw new CoreError({ code: "E_UNAVAILABLE", message: "No agent is running on this machine yet." });
       const asked = generation; // D101: an answer that arrives after New chat belongs to the old chat and is not put in the new one
       ownerLine(); // R181: the owner's line goes in when its turn starts, so the answer below it is its own
-      // v1.0.12 (card t_f0c00ad9): a bare "stop" while this chat explores ends the exploring session (its turn is cancelled) and gets
+      // A bare "stop" while this chat explores ends the exploring session (its turn is cancelled) and gets
       // ONE line, the session's own; "stop" with nothing exploring goes to the agent as before
       if (isExploreStop(text) && exploreStops.running(sessionId)) {
         let say = (await exploreStops.stop(sessionId)) ?? STOPPED_EXPLORING;
@@ -703,7 +703,7 @@ export function createMinionChat(deps: {
         if (asked === generation) push("agent", say);
         return say;
       }
-      // R134 SRC-3: "use source code <folder>" on this machine's own page chat: the same flow, after ONE approval card
+      // "use source code <folder>" on this machine's own page chat: the same flow, after ONE approval card
       if (minionSourceChat().asks(text)) {
         let say = await minionSourceChat().run({ prompt: text, session_id: sessionId, agent });
         if (say !== null) {
@@ -712,7 +712,7 @@ export function createMinionChat(deps: {
           return say;
         }
       }
-      // D78: an explore request is Kheira's, in code (the same path as Agent Chat on the overlord)
+      // An explore request is Kheira's, in code (the same path as Agent Chat on the overlord)
       if (deps.explore && matchExplore(text)) {
         const ran = await exploreAsk(agent, text);
         let say = ran.say;
@@ -734,7 +734,7 @@ export function createMinionChat(deps: {
       if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
       const did = turn ? reportLines(turn.reports) : [];
       if (did.length) say += `\n\nWhat I did:\n${did.join("\n")}`;
-      // D12: the reply is checked against the pane steps this turn really ran (only when the turn is observed).
+      // The reply is checked against the pane steps this turn really ran (only when the turn is observed).
       const note = turn ? evidenceNote(text, say, turn.reports.map((r) => ({ ok: r.ok, kind: /^\W*(snapshot|read)\b/i.test(r.summary) ? "snapshot" : "act" }))) : "";
       if (note) say += `\n\n${note}`;
       const extNotice = currentExtNotice();
@@ -765,8 +765,8 @@ export function createMinionChat(deps: {
       running--;
     }
   };
-  /** R181: /stop (or a bare "stop" typed while a turn runs): the messages still waiting are dropped, then the running turn is stopped. */
-  // R181 review fix: drops what waits for the chat AND for its exploring (queue keys `chat` and `chat|explore`); a /stop also cancels
+  /** /stop (or a bare "stop" typed while a turn runs): the messages still waiting are dropped, then the running turn is stopped. */
+  // Drops what waits for the chat AND for its exploring (queue keys `chat` and `chat|explore`); a /stop also cancels
   // the exploring's agent turn, as it did when that turn ran in the chat's own session
   const stopNow = async (by: string, typed?: string) => {
     const chat = sessionId;
@@ -793,7 +793,7 @@ export function createMinionChat(deps: {
         : log.slice(),
     async ask(text) {
       const chat = sessionId;
-      // R202: "approve" / "yes" / "deny" answers the one card that waits in this machine's own chat (never a mission's, R194); it never
+      // "approve" / "yes" / "deny" answers the one card that waits in this machine's own chat (never a mission's); it never
       // waits behind the running turn, which may be the very turn that waits for this answer
       const decide = deps.approvals?.decide;
       if (decide && approvalWordOf(text)) {
@@ -805,7 +805,7 @@ export function createMinionChat(deps: {
           return say;
         }
       }
-      // R181: a bare "stop" never waits behind the running turn: while this chat explores it ends the exploring (askInner, as before);
+      // A bare "stop" never waits behind the running turn: while this chat explores it ends the exploring (askInner, as before);
       // while an ordinary turn runs it is the /stop command (the turn is cancelled, the messages still waiting are dropped)
       if (isExploreStop(text) && queue.busy(chat) && !exploreStops.running(chat)) {
         const r = await stopNow("owner", text);
@@ -816,7 +816,7 @@ export function createMinionChat(deps: {
         return runOne(text, () => push("owner", text));
       }
       const asked = generation;
-      // R181 review fix (t_92c8d907 #2): one queue per agent session, like the overlord (assist.ts queueKey): an exploring request waits
+      // One queue per agent session, like the overlord (assist.ts queueKey): an exploring request waits
       // only behind another exploring (and says so at once in the chat); any other message only behind the chat's own answers
       const exploring = !!deps.explore && matchExplore(text);
       const key = exploring ? `${chat}|explore` : chat;
@@ -825,7 +825,7 @@ export function createMinionChat(deps: {
         return await queue.run(
           key,
           async () => {
-            // D101: New chat was pressed while this message waited: it belongs to the old chat and is not sent
+            // New chat was pressed while this message waited: it belongs to the old chat and is not sent
             if (asked !== generation) return NOT_SENT_NEW_CHAT;
             return runOne(text, () => push("owner", text));
           },
@@ -837,11 +837,11 @@ export function createMinionChat(deps: {
       }
     },
     steps: () => stepFeed.live(chatKey(sessionId)),
-    /** R123: /stop, /steer and /btw of this page's Agent Chat and of the add-on's side panel. Never waits behind the running turn. */
+    /** /stop, /steer and /btw of this page's Agent Chat and of the add-on's side panel. Never waits behind the running turn. */
     command: async (name, text, by) => {
       if (name === "stop") return stopNow(by);
       const r = await runCommand(name, text, by);
-      // R124: guidance that reached the running turn shows as a step line
+      // Guidance that reached the running turn shows as a step line
       if (name === "steer" && r.kind === "steer" && r.queued === "steer") stepFeed.steer(chatKey(sessionId), text);
       return r;
     },
@@ -858,28 +858,28 @@ function composeHttp(...hs: HttpHandler[]): HttpHandler {
 
 export interface MinionPagesWiring {
   port: Pick<FleetCorePort, "call" | "subscribe">;
-  /** R81: this node's Windows desktop for the page's Open app (default: panes.ts nodeDesktop). */
+  /** This node's Windows desktop for the page's Open app (default: panes.ts nodeDesktop). */
   desktop?: () => OpenAppDesktop | null | undefined;
   runner?: { state(taskId: string): MinionTask["state"] | undefined } | null;
-  /** R86: where the chat's note of this machine's mission work reads the runner's records (default: the node's one recorder). */
+  /** Where the chat's note of this machine's mission work reads the runner's records (default: the node's one recorder). */
   work?: Pick<WorkRecorder, "tasks">;
   turns: () => Promise<Pick<AuxTurns, "turn" | "listAgents">>;
-  /** D5: the node's context meter (default: the node's one). */
+  /** The node's context meter (default: the node's one). */
   contextMeter?: ContextMeterPort;
   stateDir?: string;
   configDir?: string;
-  /** O9: tests. settings replaces fast.json; decider replaces the JEV client (same as wireUiMinion's `fast`). */
+  /** tests. settings replaces fast.json; decider replaces the JEV client (same as wireUiMinion's `fast`). */
   fast?: UiMinionDeps["fast"];
   /** Agent control from Agent Chat (agent_control.ts); without it the chat is a plain turn. */
   control?: { ownerTurns: Pick<OwnerTurns, "begin">; approvals: ChatApprovals };
   /** The browser extension of this node: Connect my browser, pairing and the session on the loopback page server. */
   browserExt?: import("../../mission/src/browserext/index.ts").BrowserExtHttp;
-  /** This node's pane controller (the one the overlord and missions open apps on): the page's canvas shows its panes (card t_b1f33ebd). */
+  /** This node's pane controller (the one the overlord and missions open apps on): the page's canvas shows its panes. */
   panes?: LocalPaneController | null;
   /** The local core socket: live frames of the canvas stream come through it. Tests inject `canvasCore` instead. */
   coreEndpoint?: string;
   canvasCore?: CoreBridge;
-  /** D6: override model catalog transport in tests (default: egressModelsGet(coreEndpoint)). */
+  /** Override model catalog transport in tests (default: egressModelsGet(coreEndpoint)). */
   modelsGet?: ModelsGet;
   onError: (err: unknown) => void;
 }
@@ -887,7 +887,7 @@ export interface MinionPagesWiring {
 /** What the minion page needs of the node's pane controller (PaneController, behind the browser extension proxy). */
 export interface LocalPaneController {
   list(agentId?: string): Array<Record<string, unknown>>;
-  /** trellisOnly (D65): an explicit Trellis-browser open; a controller wrapped with the add-on's tabs must not turn it into a real tab. */
+  /** trellisOnly: an explicit Trellis-browser open; a controller wrapped with the add-on's tabs must not turn it into a real tab. */
   open(p: { agentId: string; sessionId?: string; url: string; stamp?: Record<string, string>; trellisOnly?: boolean }): Promise<{ pane: { pane_id: string; title?: string } }>;
   close(paneId: string, reason: string): Promise<void>;
   applyLease(req: LeaseRequest): Promise<unknown>;
@@ -922,7 +922,7 @@ export function createMinionPaneHost(d: {
   panes: LocalPaneController;
   core: Pick<FleetCorePort, "call">;
   agent: () => Promise<string | undefined>;
-  /** R81: this node's Windows desktop; absent or null on a node that is not Windows. */
+  /** This node's Windows desktop; absent or null on a node that is not Windows. */
   desktop?: () => OpenAppDesktop | null | undefined;
   /** This machine's name for the owner's words and the audit note. */
   machine?: () => string;
@@ -942,7 +942,7 @@ export function createMinionPaneHost(d: {
       ...(p.nav_error ? { nav_error: p.nav_error as MinionPaneRow["nav_error"] } : {}),
     };
   };
-  // R81: the minion page's own Open app for a desktop app. No browser pane is involved; the audit row (pane_opened) is written here
+  // The minion page's own Open app for a desktop app. No browser pane is involved; the audit row (pane_opened) is written here
   // the way the controller writes it for a web pane, because a desktop window has no controller to do it.
   async function openDesktop(input: { desktop_app?: unknown; by?: string }): Promise<Awaited<ReturnType<MinionPaneHost["open"]>>> {
     const machine = d.machine?.() || "this machine";
@@ -982,7 +982,7 @@ export function createMinionPaneHost(d: {
       const agentId = await d.agent();
       if (!agentId) throw Object.assign(new Error("no agent on this machine"), { code: "E_UNAVAILABLE" });
       const title = input.title?.trim() || v.value.host;
-      // D65: this host only ever opens Trellis's own browser (the real-browser tab is the minion page's openRealTab), so the add-on's auto rule must not apply
+      // This host only ever opens Trellis's own browser (the real-browser tab is the minion page's openRealTab), so the add-on's auto rule must not apply
       const opened = await d.panes.open({ agentId, url: v.value.url, stamp: { source: "owner_open_app", url: v.value.url, title, opened_by: OWNER_STAMP }, trellisOnly: true });
       return { pane_id: opened.pane.pane_id, url: v.value.url, title: opened.pane.title?.trim() || title };
     },
@@ -1043,7 +1043,7 @@ export function createMinionPaneHost(d: {
 }
 
 /**
- * R86: the tasks of this machine for the chat's note: the recorder's records (task.assign body, runner progress, block reason),
+ * The tasks of this machine for the chat's note: the recorder's records (task.assign body, runner progress, block reason),
  * with the state the page's own task list shows (the tracker's list, the runner's live state) winning for a task both know.
  */
 export async function minionWorkTasks(work: Pick<WorkRecorder, "tasks">, tracker: { tasks(): Promise<MinionTask[]> }, runner?: { state(taskId: string): MinionTask["state"] | undefined } | null): Promise<WorkTask[]> {
@@ -1066,7 +1066,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
   const tracker = createTaskTracker({ port: w.port, state: (id) => w.runner?.state(id) });
   // The canvas box: the page's own pane host and the canvas routes fed by the local core's live frames.
   const paneHost = w.panes ? createMinionPaneHost({ panes: w.panes, core: w.port, agent, desktop: w.desktop ?? nodeDesktop, machine: () => os.hostname() }) : null;
-  // D92: ONE node id for the page's pane list and for the frames the page's canvas gets. It is remembered once fleet.status has
+  // ONE node id for the page's pane list and for the frames the page's canvas gets. It is remembered once fleet.status has
   // said it: a fleet.status that fails while the core link is down no longer turns the id into "local" (the list said "local" while
   // the frames carried the real id, so the page's stream matched nothing and stayed empty).
   let localId = "local";
@@ -1076,7 +1076,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
     return localId;
   };
   // Frames come from the local pane controller: a minion core does not allow live.subscribe(frame) and never loops a
-  // watch to itself (card t_c814f8a1). The socket bridge stays for a controller that cannot do it.
+  // watch to itself. The socket bridge stays for a controller that cannot do it.
   const canvasCore = w.canvasCore ?? (w.panes?.canvasBridge ? (await nodeId(), w.panes.canvasBridge(() => localId)) : w.coreEndpoint ? new SocketCoreBridge(w.coreEndpoint) : null);
   const canvas = paneHost && canvasCore ? createCanvasRoutes({ core: canvasCore, configDir: w.configDir, singleNode: true }) : null;
   const endpoint = w.coreEndpoint ?? process.env.TRELLIS_CORE_SOCKET?.trim() ?? "";
@@ -1121,7 +1121,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       return w.port.call<{ ok: boolean; key_set: boolean }>("provider.setup", payload);
     },
   };
-  // R38: this machine's agent tool calls (ledger.read), Approve/Deny through the same ChatApprovals.decide as Agent Chat
+  // This machine's agent tool calls (ledger.read), Approve/Deny through the same ChatApprovals.decide as Agent Chat
   void nodeId().catch(() => {});
   const toolFeed = createToolFeed({
     read: (p) => Promise.resolve(w.port.call("ledger.read", p)) as never,
@@ -1130,7 +1130,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
     missionOf: observeMissionSessions((w.contextMeter as never) ?? nodeContextMeter()),
   });
   const stopFeed = toolFeed.start();
-  // R86: Agent Chat of this page carries a fresh note of this machine's mission work. Same task records as the page's task list
+  // Agent Chat of this page carries a fresh note of this machine's mission work. Same task records as the page's task list
   // (the tracker's task.assign list and the runner's state), the runner's progress, findings from the ledger and the tool-call feed.
   const taskContext = createTaskContext({
     tasks: () => minionWorkTasks(w.work ?? machineWork, tracker, w.runner),
@@ -1138,7 +1138,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
     tools: (t) => toolFeed.list({ ...(t.mission_id ? { mission: t.mission_id } : {}), lite: true }).slice(-5).map((r) => `${r.tool} ${r.args_summary}`.trim() + ` (${r.state})`),
   });
   const addonContext = createAddonContextSniffer();
-  // O9: the same JEV watch the fleet's agent_turn has (one per node); the page chat and the add-on's side panel turns go through it
+  // The same JEV watch the fleet's agent_turn has (one per node); the page chat and the add-on's side panel turns go through it
   const fastRoute = minionFastRoute({
     stateDir: w.stateDir,
     coreEndpoint: w.coreEndpoint,
@@ -1148,12 +1148,12 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
     fast: w.fast,
     onError: w.onError,
   });
-  // R205-C: a mission's chat on this page is a view of its session in this machine's ledger
+  // A mission's chat on this page is a view of its session in this machine's ledger
   const missionLedger: MissionLedger = {
     read: (p) => Promise.resolve(w.port.call("ledger.read", p)) as never,
     append: (events) => Promise.resolve(w.port.call("ledger.append", { events })),
   };
-  // R202: approve / deny words in a mission's chat of this page
+  // Approve / deny words in a mission's chat of this page
   const missionWords = w.control ? createMinionMissionWords({ approvals: w.control.approvals, ledger: missionLedger, onError: w.onError }) : undefined;
   try {
     const handle = await startMinionPages({
@@ -1171,7 +1171,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
         agentName: () => readAgentName(w.stateDir),
         browserStatus: w.browserExt?.status ? () => w.browserExt!.status!() : getRegisteredBrowserStatus,
         ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}),
-        // D78: "explore" in this page's chat or the add-on's side panel is run by Kheira, like Agent Chat on the overlord
+        // "explore" in this page's chat or the add-on's side panel is run by Kheira, like Agent Chat on the overlord
         explore: { session: nodeExploreSession, skillText: () => exploreSkillText(resolveAuxStateDir(w.stateDir)), incoming: (text) => addonContext.take(text) },
       }),
       contextMeter: w.contextMeter ?? nodeContextMeter(), // D5: the same meter api.ts feeds
@@ -1181,7 +1181,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       ...(w.control ? { approvals: w.control.approvals } : {}),
       toolFeed,
       workLines: () => ((w.work as Pick<WorkRecorder, "tasks" | "lines"> | undefined) ?? machineWork).lines?.() ?? [], // R165: what this machine's runner says about its task, in Agent Chat of this page and the side panel
-      // v1.1.1 D20 (R196): a chat per mission on this page: the missions come from this machine's tasks (the same merged list as the chat
+      // A chat per mission on this page: the missions come from this machine's tasks (the same merged list as the chat
       // note), each chat lists the overlord's orders + the runner's lines + outcomes of its mission, and a reply there steers its running task
       missionWork: () => minionWorkTasks(w.work ?? machineWork, tracker, w.runner),
       missionFeed: () => {

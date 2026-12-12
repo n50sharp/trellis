@@ -1,4 +1,4 @@
-// R111: the two ends of the clean-up question (mission/src/cleanup/remote.ts) travel on fleet subscriptions the UI wires already own
+// The two ends of the clean-up question (mission/src/cleanup/remote.ts) travel on fleet subscriptions the UI wires already own
 // (terminal.run on a minion in wire_ui_minion.ts, terminal.out on the overlord in wire_ui_overlord.ts). missions.ts registers its end
 // here and those wires hand the payload over, so no node holds a second subscription for the same kind (the node tests count them).
 
@@ -26,7 +26,7 @@ export function cleanupOutHook(): CleanupOutHook | null {
   return out;
 }
 
-// R111b: the stores a node keeps that can hold dead references (canvas slots and window rows, exploring / watching sessions, chats
+// The stores a node keeps that can hold dead references (canvas slots and window rows, exploring / watching sessions, chats
 // marked working). The wire that owns the store registers it here when it is built, and missions.ts (bindCleanup) reads it when the
 // finder asks, so the order the wires start in does not matter and a node without a store lists nothing for it.
 export interface StoreSlot {

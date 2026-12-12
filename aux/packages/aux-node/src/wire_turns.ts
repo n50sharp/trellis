@@ -1,4 +1,4 @@
-// Agent turns for the fleet and mission services, over the aux.v1 socket of this same node (card t_479ccc5d).
+// Agent turns for the fleet and mission services, over the aux.v1 socket of this same node.
 // Specification references:
 // - schema/v1/aux-api.json: agent.list, chat.send, chat.cancel, events.subscribe and the `event` notification
 //   (message_end content, turn_end stop_reason, error)
@@ -14,7 +14,7 @@ import type { AgentsPort, TurnOutcome, TurnRequest as FleetTurnRequest } from ".
 import type { AgentControlTurns } from "../../mission/src/assist/control.ts";
 import { PLANNER_PROFILE, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import { actionWords, outcomeWords, type MissionAgentPort } from "../../mission/src/runner/index.ts";
-// R200 F4 (docs/ux/v112/r200-chat-speed.md section 3, F4): session.warm reaches the agent via AuxTurns.warm and overlordRunTurn.
+// session.warm reaches the agent via AuxTurns.warm and overlordRunTurn.
 import { recallTextFor, recordTurnTiming, registerWarmSession, replyPieceSinkFor, shortCache, type TurnTimingReport } from "../../mission/src/assist/assist.ts";
 import { STILL_ANSWERING_LINE } from "../../mission/src/assist/turn_queue.ts";
 
@@ -39,7 +39,7 @@ export interface TurnEvent {
   data?: Record<string, unknown>;
 }
 
-// R76 (card jevroute): a watcher of the tool events of whatever turn runs in a session, without changing the turn. The fast router's
+// A watcher of the tool events of whatever turn runs in a session, without changing the turn. The fast router's
 // shadow (fast_route.ts) registers for the session of an Agent Chat turn and reads the big model's own run_skill calls.
 const sessionObservers = new Map<string, Set<(ev: TurnEvent) => void>>();
 
@@ -55,7 +55,7 @@ export function observeSessionEvents(session_id: string, cb: (ev: TurnEvent) => 
   };
 }
 
-// R124: watchers of a whole chat: its runtime session (`sid`) and every roll of it (`sid~r2`), so Agent Chat's step lines go on after a roll.
+// Watchers of a whole chat: its runtime session (`sid`) and every roll of it (`sid~r2`), so Agent Chat's step lines go on after a roll.
 const chatWatchers = new Map<string, Set<(ev: TurnEvent) => void>>();
 
 /** Sees every event of every turn of chat `chat` (its session and its rolled sessions `chat~rN`) until the returned function is called. */
@@ -94,7 +94,7 @@ function sessionOnEvent(session_id: string | undefined): { onEvent: (ev: TurnEve
   };
 }
 
-/** R200 F5 (docs/ux/v112/r200-chat-speed.md section 3, F5): the session's observers, and for a chat helper's turn also assist.ts, which shows the reply while it is written. */
+/** The session's observers, and for a chat helper's turn also assist.ts, which shows the reply while it is written. */
 function replyOnEvent(session_id: string, isAssist: boolean): { onEvent: (ev: TurnEvent) => void } | undefined {
   const watched = sessionOnEvent(session_id);
   const reply = isAssist ? replyPieceSinkFor(session_id) : undefined;
@@ -112,9 +112,9 @@ export interface TurnOptions {
   model?: string;
   /** The mission task this turn works on (mission_finding reports for it). */
   mission?: { mission_id: string; task_id: string; pane_id?: string };
-  /** R87: this turn's time limit in seconds (chat.send wall_s -> turn.run wall_s); none keeps the agent's own limit. */
+  /** This turn's time limit in seconds (chat.send wall_s -> turn.run wall_s); none keeps the agent's own limit. */
   wall_s?: number;
-  /** R200 F3: the owner's own words, for memory recall (chat.send recall_text); else the words assist.ts holds for the session. */
+  /** The owner's own words, for memory recall (chat.send recall_text); else the words assist.ts holds for the session. */
   recall_text?: string;
   /** Sees every event of this turn, in order, before the turn resolves. */
   onEvent?: (ev: TurnEvent) => void;
@@ -123,12 +123,12 @@ export interface TurnOptions {
 export interface AuxTurns {
   /** One turn on `agent`: resolves with the last message text and the stop reason. */
   turn(agent: string, text: string, opts?: TurnOptions): Promise<TurnOutcome>;
-  /** R200 F4: warms `session_id` on `agent` (rebuild from the ledger) without a turn. */
+  /** Warms `session_id` on `agent` (rebuild from the ledger) without a turn. */
   warm?(agent: string, session_id: string): Promise<void>;
   cancel(agent: string, session_id: string): Promise<void>;
   /** Owner text for the running turn of `session_id` (next model call), or a follow-up when none runs. */
   steer(agent: string, session_id: string, text: string, by: string): Promise<{ ok?: boolean; queued?: string } | void>;
-  /** R123 /btw: a short side answer from `agent` with the chat of `session_id` as context; the running turn never sees it. */
+  /** /btw: a short side answer from `agent` with the chat of `session_id` as context; the running turn never sees it. */
   btw(agent: string, session_id: string, text: string): Promise<string>;
   listAgents(): Promise<string[]>;
   close(): Promise<void>;
@@ -143,7 +143,7 @@ function blocksText(content: unknown): string {
 }
 
 /**
- * R181: the error of a failed turn keeps the runtime's code (an E_CONFLICT used to become a plain Error, so the page answered
+ * The error of a failed turn keeps the runtime's code (an E_CONFLICT used to become a plain Error, so the page answered
  * HTTP 500 E_INTERNAL). A turn refused because the session still runs one says so in plain words (the page answers 409).
  */
 export function turnError(data: Record<string, unknown> | undefined): Error & { code?: string } {
@@ -175,7 +175,7 @@ export async function connectAuxRpc(socketPath: string): Promise<AuxRpc> {
   };
 }
 
-/** R200 F4: lets overlordRunTurn reach session.warm even when wire_services.ts wraps AuxTurns without forwarding `.warm`. */
+/** Lets overlordRunTurn reach session.warm even when wire_services.ts wraps AuxTurns without forwarding `.warm`. */
 let lastListWarmer: ((agent: string, session_id: string) => Promise<void>) | undefined;
 
 export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
@@ -242,7 +242,7 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
   return {
     async turn(agent, text, opts) {
       const sentAt = performance.now();
-      // R200 F3 (docs/ux/v112/r200-chat-speed.md section 3, F3): `text` wraps the owner's words in the chat's rules
+      // `text` wraps the owner's words in the chat's rules
       const recall_text = opts?.recall_text ?? (opts?.session_id ? recallTextFor(opts.session_id) : undefined);
       const sent = await rpc.call<{ session_id: string; turn_id: string }>("chat.send", {
         agent,
@@ -288,12 +288,12 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
   };
 }
 
-/** R200 F2: how long overlordRunTurn reuses the agent list. */
+/** How long overlordRunTurn reuses the agent list. */
 const AGENT_LIST_CACHE_MS = 10_000;
 
 const ASSIST_NOT_READY = "The chat helper is not ready yet. Restart Kheira so it can start, then try again.";
 
-/** The overlord planning/judging/assist turn: uses req.profile (or "overlord-assist" for assist:<sid>) if available, else preferred / "overlord". Assist turns never fall back to a full-tool agent (D27). */
+/** The overlord planning/judging/assist turn: uses req.profile (or "overlord-assist" for assist:<sid>) if available, else preferred / "overlord". Assist turns never fall back to a full-tool agent. */
 export function overlordRunTurn(
   turns: Pick<AuxTurns, "turn" | "listAgents">,
   preferred?: string,
@@ -301,7 +301,7 @@ export function overlordRunTurn(
   opts: { listCacheMs?: number; now?: () => number } = {},
 ): RunTurnFn {
   const missing = new Set<string>();
-  // R200 F2 (docs/ux/v112/r200-chat-speed.md section 3, F2): agent.list is asked once per AGENT_LIST_CACHE_MS, not on every turn
+  // agent.list is asked once per AGENT_LIST_CACHE_MS, not on every turn
   // (an agent that is gone fails its turn with "does not exist" and the list is asked again at once).
   const listMs = opts.listCacheMs ?? AGENT_LIST_CACHE_MS;
   let resolvedWarmer: ((agent: string, session_id: string) => Promise<void>) | undefined;
@@ -320,7 +320,7 @@ export function overlordRunTurn(
       // a warning never fails the turn
     }
   };
-  // R200 F4: register session-warm host so assist.ts warms overlord-assist on history GET / New chat without wiring changes in wire_ui_overlord.ts.
+  // Register session-warm host so assist.ts warms overlord-assist on history GET / New chat without wiring changes in wire_ui_overlord.ts.
   registerWarmSession(async (sessionId: string) => {
     const helper = "overlord-assist";
     if (missing.has(helper)) return;
@@ -384,7 +384,7 @@ export function overlordRunTurn(
       }
     }
     if (profile === PLANNER_PROFILE) {
-      // D32 + D70: planning NEVER runs on a profile with pane, terminal, file or code tools (not even overlord-assist).
+      // Planning NEVER runs on a profile with pane, terminal, file or code tools (not even overlord-assist).
       if (names.includes(PLANNER_PROFILE) && !missing.has(PLANNER_PROFILE)) {
         try {
           const out = await turns.turn(PLANNER_PROFILE, req.prompt, opts);
@@ -412,7 +412,7 @@ function isMissingAgent(err: unknown): boolean {
   return /does not exist/.test(String(e?.message ?? "")) && (e?.code === undefined || e.code === "E_NOT_FOUND");
 }
 
-/** R123: AuxTurns as the control port of /stop, /steer and /btw (mission/src/assist/control.ts): chat.steer's {queued} becomes "steer" or "follow_up". */
+/** AuxTurns as the control port of /stop, /steer and /btw (mission/src/assist/control.ts): chat.steer's {queued} becomes "steer" or "follow_up". */
 export function agentControlOf(turns: Pick<AuxTurns, "cancel" | "steer" | "btw">): AgentControlTurns {
   return {
     cancel: (agent, session_id) => turns.cancel(agent, session_id),
@@ -435,7 +435,7 @@ export function minionAgentsPort(turns: Pick<AuxTurns, "turn" | "cancel" | "list
 }
 
 /**
- * Minion mission turns (T107 MissionAgentPort) on the local agents: the turn runs like any task turn (the agent's
+ * Minion mission turns (MissionAgentPort) on the local agents: the turn runs like any task turn (the agent's
  * pane toolset drives the app the runner opened; the pane id is in the turn text), and every finished tool call is
  * one step for io.step, which the runner turns into a task.progress line.
  */
@@ -468,7 +468,7 @@ export function missionAgentPort(
       }
     },
     async runTurn(req, io) {
-      // Card t_e199a150: the owner pressed Deny for this task. The agent is told to end the step as blocked; if it keeps
+      // The owner pressed Deny for this task. The agent is told to end the step as blocked; if it keeps
       // going, the turn is cancelled after a short grace and the task ends blocked either way (capability_gap).
       let grace: ReturnType<typeof setTimeout> | undefined;
       const watchDenial = (): void => {
@@ -476,7 +476,7 @@ export function missionAgentPort(
         grace = setTimeout(() => void turns.cancel?.(req.agent, req.session_id).catch(() => undefined), opts.graceMs ?? 15_000);
       };
       const names = new Map<string, string>();
-      // R148: each call's arguments, so its chat line says what it clicked, typed or ran (and with which inputs)
+      // Each call's arguments, so its chat line says what it clicked, typed or ran (and with which inputs)
       const argsOf = new Map<string, Record<string, unknown>>();
       let steps: Promise<unknown> = Promise.resolve();
       const onEvent = (ev: TurnEvent): void => {
@@ -517,7 +517,7 @@ export function missionAgentPort(
         const need = `the owner refused ${refused || "an action"} (Deny in Agent Chat); the task cannot go on without it`;
         return { stop_reason: "end", capability_gap: need, text: out.text ?? "" };
       }
-      // docs/e2e009.md (T115 contract): a final answer starting `CAPABILITY_GAP: <need>` ends the task blocked
+      // docs/e2e009.md (contract): a final answer starting `CAPABILITY_GAP: <need>` ends the task blocked
       // capability_gap with the need as detail.
       const gap = /^\s*CAPABILITY_GAP:\s*([\s\S]*)$/.exec(out.text ?? "");
       if (out.stop_reason === "end" && gap) return { stop_reason: "end", capability_gap: gap[1]!.trim() || "a tool this agent does not have", text: out.text ?? "" };

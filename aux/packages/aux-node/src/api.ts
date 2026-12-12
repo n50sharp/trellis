@@ -89,16 +89,16 @@ function optionalString(obj: Record<string, unknown>, key: string): string | und
   return v.trim().length > 0 ? v : undefined;
 }
 
-/** R87: the longest turn time limit chat.send accepts from a caller (60 minutes, the mission task maximum). */
+/** The longest turn time limit chat.send accepts from a caller (60 minutes, the mission task maximum). */
 export const MAX_TURN_WALL_S = 3600;
 
-/** R87: a caller's wall_s for one turn: a positive number of seconds, at most MAX_TURN_WALL_S; anything else is ignored. */
+/** A caller's wall_s for one turn: a positive number of seconds, at most MAX_TURN_WALL_S; anything else is ignored. */
 export function turnWallSeconds(v: unknown): number | undefined {
   if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return undefined;
   return Math.min(Math.floor(v) || 1, MAX_TURN_WALL_S);
 }
 
-/** The aux.v1 turn.run params for one chat.send turn (R87: wall_s only when the caller gave a valid one). */
+/** The aux.v1 turn.run params for one chat.send turn (wall_s only when the caller gave a valid one). */
 export function chatTurnParams(a: {
   session_id: string;
   turn_id: string;
@@ -112,7 +112,7 @@ export function chatTurnParams(a: {
   if (a.model !== undefined) params.model = a.model;
   if (a.mission) params.mission = a.mission;
   if (a.wall_s !== undefined) params.wall_s = a.wall_s;
-  // R200 F3 (docs/ux/v112/r200-chat-speed.md section 3, F3): the owner's own words, for the turn's memory recall
+  // The owner's own words, for the turn's memory recall
   if (a.recall_text !== undefined) params.recall_text = a.recall_text;
   return params;
 }
@@ -154,12 +154,12 @@ export interface AuxApiServerOptions {
   /**
    * Extra aux.v1 methods served on every client connection (fleet.tasks.*, mission.* from wire_services.ts).
    * Read per connection, so the holder may be filled after the server starts (the services need its socket path).
-   * Built-in methods win on a name clash. Card t_479ccc5d rework.
+   * Built-in methods win on a name clash.
    */
   extraHandlers?: { handlers: Record<string, (params: unknown) => Promise<unknown>> };
   /** Agent bus methods from the node services (agents.ts BUS_EXTENSION_METHODS), filled after they start. */
   busExtensions?: { handlers: Record<string, (agent: string, params: unknown) => Promise<unknown>> };
-  /** D5: the node's ONE context meter (default: nodeContextMeter()); fed from the runtimes' context_usage events. */
+  /** The node's ONE context meter (default: nodeContextMeter()); fed from the runtimes' context_usage events. */
   contextMeter?: ContextMeter;
 }
 
@@ -167,7 +167,7 @@ export interface AuxApiServerHandle {
   readonly socketPath: string;
   readonly configDir: string;
   readonly stateDir: string;
-  /** D5: the context meter this server feeds (the overlord routes and the minion page read the same one). */
+  /** The context meter this server feeds (the overlord routes and the minion page read the same one). */
   readonly contextMeter: ContextMeter;
   close(): Promise<void>;
 }
@@ -256,7 +256,7 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
     },
   });
 
-  // D5: before the first model call the meter asks a runtime for its default model's budget and window (used 0).
+  // Before the first model call the meter asks a runtime for its default model's budget and window (used 0).
   contextMeter.setDefault(async () => {
     const running = agents.listRunningEntries();
     let entry = running.find((r) => r.agent === "overlord") ?? running[0];
@@ -337,7 +337,7 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
       const recall_text = optionalString(p, "recall_text");
       const session_id = optionalString(p, "session_id") ?? generateUuidV7();
       const turn_id = generateUuidV7();
-      // R87: a mission task asks for a longer turn (about 10 minutes per step); plain chat sends none.
+      // A mission task asks for a longer turn (about 10 minutes per step); plain chat sends none.
       const wall_s = turnWallSeconds(p["wall_s"]);
       // A mission task turn: the node (fleet mission runner), never the model, says which task it works on.
       const missionP = p["mission"];
@@ -438,7 +438,7 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
       return running.peer.call<{ ok: boolean; queued: string }>("turn.steer", { session_id, text, ...(by ? { by } : {}) });
     });
 
-    // R123 /btw: a side answer with the chat as context; it never joins the session's history.
+    // /btw: a side answer with the chat as context; it never joins the session's history.
     peer.handle("chat.btw", async (rawParams) => {
       const p = asObj(rawParams);
       const agent = requireString(p, "agent");
@@ -474,7 +474,7 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
       return { messages };
     });
 
-    // R200 F4 (docs/ux/v112/r200-chat-speed.md section 3, F4): warm an agent's session from the ledger without a turn.
+    // Warm an agent's session from the ledger without a turn.
     peer.handle("session.warm", async (rawParams) => {
       const p = asObj(rawParams);
       const agent = requireString(p, "agent");

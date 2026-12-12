@@ -2,7 +2,7 @@
 // Specification references:
 // - schema/v1/aux-api.json (session.list, session.history, agent.list sessions count)
 // - docs/spec/05-design.md section 2.2 (ledger.read)
-// - docs/78-v110-design.md 6.7 (C17, no hidden session): the background agent has one session per day ("bg-<date>"),
+// - docs/78-v110-design.md 6.7 (no hidden session): the background agent has one session per day ("bg-<date>"),
 //   built from its bg_job_run records, one line per job try; no user_msg is ever made for it, so recall and the
 //   owner_signal never see background text.
 
@@ -13,7 +13,7 @@ import { validateAgentName } from "./config.ts";
 
 const LEDGER_PAGE_LIMIT = 500;
 const SESSION_KINDS = ["user_msg", "assistant_msg"] as const;
-/** C17: the background agent (background_gate.ts BACKGROUND_AGENT); its sessions come from bg_job_run. */
+/** The background agent (background_gate.ts BACKGROUND_AGENT); its sessions come from bg_job_run. */
 const BG_AGENT = "background";
 const BG_KINDS = ["bg_job_run"] as const;
 
@@ -30,9 +30,9 @@ const BG_WHAT: Record<string, string> = {
   migrate_profile: "Merged the owner profile",
   migrate_skill_format: "Moved skills to the new format",
   owner_change: "Did what the owner asked",
-  // v1.1.1 D2: the save check of a new memory (agent-runtime background/save_check.ts)
+  // The save check of a new memory (agent-runtime background/save_check.ts)
   save_check: "Checked a new memory",
-  // v1.1.1 D3: the nightly sleep pass (agent-runtime background/jobs/sleep.ts)
+  // The nightly sleep pass (agent-runtime background/jobs/sleep.ts)
   sleep: "Went over the day's chats",
 };
 
@@ -262,7 +262,7 @@ export async function getSessionHistory(
   return messages;
 }
 
-/** C17: one session per day for the background agent, from its bg_job_run records (the started records make no line). */
+/** One session per day for the background agent, from its bg_job_run records (the started records make no line). */
 async function listBackgroundSessions(core: CoreClient): Promise<SessionSummary[]> {
   const events = await readAllFilteredEvents(core, { kinds: [...BG_KINDS], agent_id: BG_AGENT });
   const byDay = new Map<string, SessionSummary & { jobs: number }>();
@@ -316,7 +316,7 @@ export async function countSessionsByAgent(core: CoreClient): Promise<Map<string
   for (const [agent, s] of sets) {
     counts.set(agent, s.size);
   }
-  // C17: the background agent's sessions are its days with job records
+  // The background agent's sessions are its days with job records
   const bg = await readAllFilteredEvents(core, { kinds: [...BG_KINDS], agent_id: BG_AGENT }).catch(() => [] as LedgerEvent[]);
   const days = new Set(bg.filter((ev) => normalizeAgentId(ev.agent_id) === BG_AGENT).map(bgDay));
   if (days.size > 0) counts.set(BG_AGENT, days.size);

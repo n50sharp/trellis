@@ -1,6 +1,6 @@
-// App Canvas panes in aux-node (specs/008-app-control-slice T096, design decisions 1-6, 10;
+// App Canvas panes in aux-node (specs/008-app-control-slice, design decisions 1-6, 10;
 // docs/spec/05-design.md 10.1-10.7): starts A10 PaneController + live loop when [pane] is enabled,
-// and starts the @trellis/canvas HTTP server on the overlord. Defect t_5ed8bddd: serves the agent pane tools
+// and starts the @trellis/canvas HTTP server on the overlord. It also serves the agent pane tools
 // (pane.open, pane.snapshot, pane.act, pane.lease, pane.list) on the node-local pane socket the core proxies to.
 import { emitPaneCanvas, emitPaneUse, slotOf } from "./pane_canvas.ts";
 import { agentLearn } from "./wire_learn.ts";
@@ -72,10 +72,10 @@ export interface PanesContext {
   paneSocketPath?: string;
   /** The node's state dir (skills live in <stateDir>/skills); default: the aux state dir (resolveAuxStateDir). */
   stateDir?: string;
-  /** R75-4: the learned ops of this node (default: the app-driver skills' read_ops in <stateDir>/skills, public ops through core egress). */
+  /** The learned ops of this node (default: the app-driver skills' read_ops in <stateDir>/skills, public ops through core egress). */
   learnedOps?: LearnedOpsNode;
   /**
-   * R75-8b: this node's Windows desktop (UI Automation): learned `desktop:<app>` ops and the desktop_snapshot / desktop_act tools.
+   * This node's Windows desktop (UI Automation): learned `desktop:<app>` ops and the desktop_snapshot / desktop_act tools.
    * Default: on a Windows node, one over the user-session helper (started on first use) with the app-driver skills' `uia` ops, the
    * node's trust-mode gate and the owner's approval card; on any other node none (the agent is then not offered the tools).
    * null: none, even on Windows.
@@ -91,7 +91,7 @@ export interface PanesHandle {
   controller: PaneController | null;
   canvas: MissionMountableCanvasHandle | null;
   paneSocket: PaneSocketHandle | null;
-  /** The browser extension of this node (pairing, session, attached tabs as panes); card t_67ea0d28. */
+  /** The browser extension of this node (pairing, session, attached tabs as panes). */
   browserExt: BrowserExtWiring;
   close(): Promise<void>;
 }
@@ -101,9 +101,9 @@ interface RpcResponse<T> {
   error?: { code?: number; message?: string; data?: { code?: string; message?: string } };
 }
 
-/** D98: the core takes at most 512 KiB of body per live.publish (core/internal/live MaxBodyBytes). */
+/** The core takes at most 512 KiB of body per live.publish (core/internal/live MaxBodyBytes). */
 const PUBLISH_MAX_BYTES = 512 * 1024;
-/** D98: waits before the 2nd and 3rd try of a publish whose connection the core dropped. */
+/** Waits before the 2nd and 3rd try of a publish whose connection the core dropped. */
 const PUBLISH_RETRY_WAITS_MS = [30, 120];
 
 export class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
@@ -117,7 +117,7 @@ export class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
 
   private readonly publishTimeoutMs: number;
 
-  /** D92: `publishTimeoutMs` is how long one live.publish may wait for the core's answer (default 8 s). */
+  /** `publishTimeoutMs` is how long one live.publish may wait for the core's answer (default 8 s). */
   constructor(endpoint: string, onError?: (err: unknown) => void, opts: { publishTimeoutMs?: number } = {}) {
     this.endpoint = endpoint;
     this.onError = onError;
@@ -264,10 +264,10 @@ export class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
   }
 
   /**
-   * D86: every publish is its own short connection to the core. When the core closes one before it has taken the request (EPIPE /
+   * Every publish is its own short connection to the core. When the core closes one before it has taken the request (EPIPE /
    * ECONNRESET: the "read EPIPE" the add-on's frames, nav items and action items logged about 20 times a minute), the same message is
    * sent again on a fresh connection, so one dropped connection costs nothing; a failure after the last try is the caller's to count.
-   * D98: up to three tries in all, a short wait between them (a Windows named pipe that is busy for a moment answers EBUSY or drops the
+   * Up to three tries in all, a short wait between them (a Windows named pipe that is busy for a moment answers EBUSY or drops the
    * first connection of a quick pair), and a body over the core's 512 KiB cap is refused here: the core answers that early and closes
    * the connection while the body is still being written, which the caller saw as a dead link ("read EPIPE") every few minutes.
    */
@@ -321,7 +321,7 @@ export class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
         },
       );
       req.on("error", reject);
-      // D92: a core that took the connection and never answers must not hold the line (every later frame of the pane waits behind it in
+      // A core that took the connection and never answers must not hold the line (every later frame of the pane waits behind it in
       // the serial publisher); the request ends with an error the caller counts like any other link failure
       req.setTimeout(this.publishTimeoutMs, () => req.destroy(Object.assign(new Error(`live.publish timed out after ${Math.round(this.publishTimeoutMs / 1000)} s`), { code: "ETIMEDOUT" })));
       req.end(body);
@@ -330,7 +330,7 @@ export class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
 
   /**
    * `retry` is set by the reconnect timer: a try that fails for a reason that may pass (the core is not back yet) is tried again
-   * (D92: before, one failed try after a close ended the subscription for good and watch / lease / input never came again).
+   * (before, one failed try after a close ended the subscription for good and watch / lease / input never came again).
    */
   async connectLive(kinds: string[], retry = false): Promise<boolean> {
     if (this.closed) return false;
@@ -414,7 +414,7 @@ export class LivePaneController extends PaneController {
   private readonly liveCore: SocketCoreApi;
   private readonly publisher: SerialPublisher;
   private readonly onError: ((err: unknown) => void) | undefined;
-  /** R75-8b: told the trust-mode gate whenever wireTrustMinion sets or clears it, so the desktop runs the same gate as the panes. */
+  /** Told the trust-mode gate whenever wireTrustMinion sets or clears it, so the desktop runs the same gate as the panes. */
   onModeGate?: (gate: ModeGate | null) => void;
 
   override setModeGate(gate: ModeGate | null): void {
@@ -457,7 +457,7 @@ export class LivePaneController extends PaneController {
   /**
    * The canvas of this node's own page (minion_pages.ts) gets frames from here, not from the core: a minion's core only
    * subscribes watch/lease/input and sends frames to the overlord over NATS, so live.subscribe(frame) and a live.watch to
-   * itself reach nobody (card t_c814f8a1, bug B1). Frames, overlays and withheld notices the panes publish are copied to
+   * itself reach nobody. Frames, overlays and withheld notices the panes publish are copied to
    * the local viewers, and a viewer's watch goes straight to the pane's WatchTracker.
    */
   canvasBridge(from: () => string = () => "local"): CoreBridge {
@@ -558,7 +558,7 @@ export class LivePaneController extends PaneController {
     const rt = this.liveRuntimes.get(paneId);
     if (!rt) return;
     const kind = item.item;
-    // A rejected live.publish never fails the action, but it must reach the aux log (e2e008 S04/S05: an agent act
+    // A rejected live.publish never fails the action, but it must reach the aux log (an agent act once
     // produced no overlay item and nothing said why).
     const report = (err: unknown) =>
       this.onError?.(new Error(`pane ${paneId}: live.overlay ${String(kind)} publish failed: ${err instanceof Error ? err.message : String(err)}`));
@@ -571,7 +571,7 @@ export class LivePaneController extends PaneController {
 }
 
 /**
- * R75-4: the node's learned ops. Ops are the `read_ops` of the app-driver skills in the skills folder (docs/app-ops.md), found by the
+ * The node's learned ops. Ops are the `read_ops` of the app-driver skills in the skills folder (docs/app-ops.md), found by the
  * app's origin; the folder is read again at most every few seconds, so an op saved a moment ago is seen. Public (`auth: none`) ops
  * go out through core egress, the same path as the web tool (no browser needed, nothing of the owner's login). Stale marks are
  * kept by the controller.
@@ -621,7 +621,7 @@ export function learnedOpsFromSkills(o: { skillsDir: string; egressFetch?: OpFet
 }
 
 /**
- * R75-8b: the learned `uia` ops of a Windows desktop app: the `read_ops` of the app-driver skills whose app_origins name the app
+ * The learned `uia` ops of a Windows desktop app: the `read_ops` of the app-driver skills whose app_origins name the app
  * (`desktop:notepad`), kind "uia" only (the web side takes kind "http"). Same cache as learnedOpsFromSkills: the folder is read again
  * at most every few seconds.
  */
@@ -663,7 +663,7 @@ export function desktopOpsFromSkills(o: { skillsDir: string; ttlMs?: number; now
 }
 
 /**
- * R75-8b: this node's desktop, on a Windows node only. The UIA layer is the user-session helper (started on first use), the ops are
+ * This node's desktop, on a Windows node only. The UIA layer is the user-session helper (started on first use), the ops are
  * the skills' `uia` ops, the gate is the node's trust-mode gate (what wireTrustMinion installs on the pane controller), the
  * approval is the owner's card (the same wire as the terminal's and the pane's), and each run is one timeline step (tier UIA).
  */
@@ -746,7 +746,7 @@ function paneStr(p: Record<string, unknown>, key: string, method: string, requir
 }
 
 /**
- * R75-4: the agent's learned-op calls (tool app_op, pane_act kind read). They ride pane.act as {kind:"app_op", action, app, ...}
+ * The agent's learned-op calls (tool app_op, pane_act kind read). They ride pane.act as {kind:"app_op", action, app, ...}
  * because the core only forwards its fixed pane.* methods (like app_learn); a direct `pane.op` method answers the same. The
  * node's own egress serves public ops: a function cannot cross this socket, so the agent's fetch is never sent.
  */
@@ -759,13 +759,13 @@ async function appOpRpc(ctl: PaneRpcController, agentId: string, paneId: string 
   if (action === "call" && !op) throw new PaneRpcError("E_BAD_REQUEST", `${method}: op is required for call`);
   const args = rq.args && typeof rq.args === "object" && !Array.isArray(rq.args) ? (rq.args as Record<string, unknown>) : undefined;
   const sessionId = typeof rq.session_id === "string" && rq.session_id ? rq.session_id : undefined;
-  // R75-8b: a Windows desktop app (desktop:<name>) is the desktop host's; everything else is the pane controller's (composeAppOpHosts).
+  // A Windows desktop app (desktop:<name>) is the desktop host's; everything else is the pane controller's (composeAppOpHosts).
   const deskHost = desktop ? desktopOpHost(desktop) : undefined;
   if (isDesktopApp(app) && !deskHost) {
     if (action === "call") return { ok: false, code: "op_unavailable", message: NO_DESKTOP_MESSAGE, step: { tier: "UIA" } } satisfies AppOpCallView;
     throw new PaneRpcError("E_UNAVAILABLE", NO_DESKTOP_MESSAGE);
   }
-  // R176: the app's learned commands (the ones the mission runner runs) join the learned ops, by the same app key (origin or app name)
+  // The app's learned commands (the ones the mission runner runs) join the learned ops, by the same app key (origin or app name)
   const commands = isDesktopApp(app) ? undefined : (nodeCommandOps ?? undefined);
   if (!ctl.appOp && !commands && !deskHost?.handles?.(app)) throw new PaneRpcError("E_UNAVAILABLE", "this node has no pane controller for learned ops");
   const host = composeAppOpHosts(withAppCommands(webOpHost(ctl), commands), deskHost)!;
@@ -777,7 +777,7 @@ async function appOpRpc(ctl: PaneRpcController, agentId: string, paneId: string 
 const NO_DESKTOP_MESSAGE = "no Windows desktop session on this node";
 
 /**
- * R176: the node's learned commands of its apps for the agent (mission plan/command_ops.ts over the learn wiring's skills). Set by the learn
+ * The node's learned commands of its apps for the agent (mission plan/command_ops.ts over the learn wiring's skills). Set by the learn
  * wiring (wire_learn.ts createLearnWiring) and cleared when it closes; null on a node without it (the agent then sees only the learned ops).
  */
 let nodeCommandOps: AppOpHost | null = null;
@@ -807,7 +807,7 @@ function desktopOpHost(d: NodeDesktop): AppOpHost {
 }
 
 /**
- * R100a: one picture of a window Open app started (pane id desktop:<handle>), for the vision tool. Only those windows: the owner's other
+ * One picture of a window Open app started (pane id desktop:<handle>), for the vision tool. Only those windows: the owner's other
  * windows are never pictured. The picture is the app's own content (untrusted); nothing in it is redacted, as it is on the screen.
  * {ok:true, screenshot:{media_type, base64}, w, h}; a failure is E_NOT_FOUND (no such window, or the owner closed it) or E_UNAVAILABLE.
  */
@@ -823,7 +823,7 @@ async function desktopShotRpc(desktop: NodeDesktop, paneId: string | undefined):
   }
 }
 
-// D85 (Kheira v1.0.4 follow-up): the agent's pane list always carries the owner's add-on tabs. While the add-on link is down (right after a
+// The agent's pane list always carries the owner's add-on tabs. While the add-on link is down (right after a
 // restart, or a dropped connection the add-on is about to redo) the tabs it had are still listed, marked link "reconnecting", and a
 // paired add-on that has not come back yet shows as one "reconnecting" row, so the agent says "reconnecting", never "gone".
 const ADDON_RECONNECT_WINDOW_MS = 90_000;
@@ -906,7 +906,7 @@ export function createAddonLink(o: AddonLinkOptions): { wrap: <T extends object>
 }
 
 /**
- * R100a: the controller's pane list plus the windows Open app started on this node's desktop (source "desktop", app "desktop:<name>"), so
+ * The controller's pane list plus the windows Open app started on this node's desktop (source "desktop", app "desktop:<name>"), so
  * pane_list, the minion page and the canvas see them like any pane. The rows are the last look at the desktop (list is sync); a window
  * the owner closed drops out on the next look. Without a desktop the controller comes back as it is.
  */
@@ -938,7 +938,7 @@ const strField = (o: unknown, k: string): string | undefined => {
 };
 
 /**
- * R75-8b: the desktop tools ride pane.act as {kind:"desktop", action: status | snapshot | act}, like app_learn and app_op. `status` says
+ * The desktop tools ride pane.act as {kind:"desktop", action: status | snapshot | act}, like app_learn and app_op. `status` says
  * whether this node has a Windows desktop (the agent's host offers the tools only then); a UI Automation failure comes back as
  * {ok:false, code, message} (uia_no_window, uia_elevated...) because the model reads those codes. The snapshot is always redacted
  * (the owner's window titles and tabs stay hidden) and an act goes through the trust-mode gate and the owner's card on this node.
@@ -970,7 +970,7 @@ async function desktopRpc(desktop: NodeDesktop | null | undefined, agentId: stri
 }
 
 async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown, signal: AbortSignal, desktop?: NodeDesktop | null): Promise<unknown> {
-  // R100a: the node's pane list carries the desktop windows Open app started (idempotent: a list that has them already is left as it is)
+  // The node's pane list carries the desktop windows Open app started (idempotent: a list that has them already is left as it is)
   ctl = withDesktopPanes(ctl, desktop);
   const p = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   // The core stamps agent_id from the caller's principal; the controller enforces pane ownership per agent.
@@ -984,11 +984,11 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
       const canvasRaw = paneStr(p, "canvas", method, false);
       const slot = canvasRaw ? slotOf(canvasRaw) : null;
       if (canvasRaw && !slot) throw new PaneRpcError("E_BAD_REQUEST", 'pane.open: canvas must be "main" or "canvas2"');
-      // D104 review: pane_open's real_browser (false = Kheira's own pane while the add-on is paired) reaches the opener
+      // pane_open's real_browser (false = Kheira's own pane while the add-on is paired) reaches the opener
       const realBrowser = typeof p.real_browser === "boolean" ? p.real_browser : undefined;
       const r = await ctl.open({ agentId, url, ...(sessionId ? { sessionId } : {}), ...(viewport ? { viewport } : {}), ...(slot ? { stamp: { in_canvas: slot } } : {}), ...(realBrowser !== undefined ? { real_browser: realBrowser } : {}) } as never);
       if (slot) emitPaneCanvas({ agent_id: agentId, pane_id: r.pane.pane_id, slot, opened: true, app: r.pane.app, url: r.pane.url, ...(r.pane.title ? { title: r.pane.title } : {}) });
-      // R180: the agent works in the pane it opened: the Main canvas follows it (unless it asked for Canvas 2 itself)
+      // The agent works in the pane it opened: the Main canvas follows it (unless it asked for Canvas 2 itself)
       if (slot !== "second") emitPaneUse({ agent_id: agentId, pane_id: r.pane.pane_id });
       return r;
     }
@@ -1015,7 +1015,7 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
       const paneId = paneStr(p, "pane_id", method)!;
       const req = p.request;
       if (!req || typeof req !== "object" || Array.isArray(req)) throw new PaneRpcError("E_BAD_REQUEST", "pane.act: request must be an object");
-      // R75-2: the agent's app_learn tool rides pane.act as {kind:"app_learn", action, app_name?}: the learn service (wire_learn.ts) answers
+      // The agent's app_learn tool rides pane.act as {kind:"app_learn", action, app_name?}: the learn service (wire_learn.ts) answers
       // it, not the pane actor (its one owner approval card is the gate). pane_id "*" means "my own session" for stop / status.
       const rq = req as { kind?: unknown; action?: unknown; app_name?: unknown };
       if (rq.kind === "app_learn") {
@@ -1024,10 +1024,10 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
       }
       if ((rq as { kind?: unknown }).kind === "app_op") return appOpRpc(ctl, agentId, paneId, req as Record<string, unknown>, signal, "pane.act app_op", desktop);
       if ((rq as { kind?: unknown }).kind === "desktop") return desktopRpc(desktop, agentId, req as Record<string, unknown>, paneId);
-      // R100a: the vision tool asks any pane for kind "screenshot"; a window Open app started answers from this node's desktop
+      // The vision tool asks any pane for kind "screenshot"; a window Open app started answers from this node's desktop
       if (desktop && isDesktopPaneId(paneId) && (rq as { kind?: unknown }).kind === "screenshot") return desktopShotRpc(desktop, paneId);
       const intent = paneStr(p, "intent", method, false);
-      // R180 review (4): the agent's chat session id rides in the request (agent-runtime pane-host.ts): it names the session that holds
+      // The agent's chat session id rides in the request (agent-runtime pane-host.ts): it names the session that holds
       // the tab (mission/src/browserext/scope.ts) and is not part of the action itself
       const { session_id: chatSession, ...action } = req as Record<string, unknown>;
       const acted = await ctl.act(paneId, agentId, action as Parameters<PaneController["act"]>[2], { ...(intent ? { intent } : {}), signal, ...(typeof chatSession === "string" && chatSession ? { sessionId: chatSession } : {}) });
@@ -1101,7 +1101,7 @@ export async function startPaneSocket(ctl: PaneRpcController, socketPath: string
           },
           (err: unknown) => {
             const code = (err as { code?: unknown })?.code;
-            // E_* codes, and the browser extension's own (stale_ref, approval_denied, timeout, detached; card t_67ea0d28)
+            // E_* codes, and the browser extension's own (stale_ref, approval_denied, timeout, detached)
             const c = typeof code === "string" && (code.startsWith("E_") || EXT_PANE_CODES.has(code)) ? code : "E_INTERNAL";
             const message = err instanceof Error ? err.message : String(err);
             const rpc = c === "E_BAD_REQUEST" ? -32602 : c === "E_NOT_FOUND" && message.startsWith("unknown method") ? -32601 : -32000;
@@ -1132,7 +1132,7 @@ export async function startPaneSocket(ctl: PaneRpcController, socketPath: string
   };
 }
 
-// R81: this node's desktop, for Open app (a desktop app is started by name). Same idea as setNodeLearnedOps: the pane service sets it
+// This node's desktop, for Open app (a desktop app is started by name). Same idea as setNodeLearnedOps: the pane service sets it
 // when it starts and clears it when it stops; the overlord's and the minion's Open app handlers read it through a getter.
 let nodeDesktopNow: NodeDesktop | null = null;
 export function setNodeDesktop(d: NodeDesktop | null): void {
@@ -1181,11 +1181,11 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
 
   const coreApi = new SocketCoreApi(endpoint, ctx.onError);
   const publisher = new SerialPublisher(coreApi);
-  // D71: the pairing file goes in the folder given with --aux-state (ctx.stateDir), like the skills do
+  // The pairing file goes in the folder given with --aux-state (ctx.stateDir), like the skills do
   const browserExt = createBrowserExt({ nodeId: () => nodeId, core: coreApi, publisher, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), ...(ctx.onError ? { onError: ctx.onError } : {}) });
   setNodeHolds(browserExt.service.holds); // R180: one session per tab, for the explore chat too
-  // Attached tabs belong to a mission (card t_88ec307b): a mission's agent meets only its mission's tabs.
-  // D85: one memory of the add-on link for every controller of this node
+  // Attached tabs belong to a mission: a mission's agent meets only its mission's tabs.
+  // One memory of the add-on link for every controller of this node
   const addonLink = createAddonLink({
     isExtId: (id) => browserExt.service.isExtId(id),
     connected: () => browserExt.service.status().connected,
@@ -1195,7 +1195,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   const withTabs = <T extends object>(base: T | null): T =>
     addonLink.wrap(scopePanesToMission(browserExt.panes<T>(base), { missionOfAgent: (a) => browserExt.service.missionOfAgent(a), isExtId: (id) => browserExt.service.isExtId(id), holds: browserExt.service.holds })); // R180: one session per tab
   // The extension session upgrades on the overlord canvas server (a minion mounts it on its loopback page server).
-  // R77: the voice socket (/mission/api/voice) shares the one upgrade handler: the browser extension first, then voice.
+  // The voice socket (/mission/api/voice) shares the one upgrade handler: the browser extension first, then voice.
   canvas?.mountUpgrade((req, socket, head) => browserExt.http.upgrade(req, socket, head) || overlordVoiceUpgrade(req, socket, head));
   let paneEnabled = false;
   try {
@@ -1208,10 +1208,10 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   let controller: LivePaneController | null = null;
   let unsubLease: (() => void) | null = null;
   let paneSocket: PaneSocketHandle | null = null;
-  // R75-4: rung 0 of the driver ladder. The ops come from the node's skills folder; egress is the web tool's path on this core socket.
+  // Rung 0 of the driver ladder. The ops come from the node's skills folder; egress is the web tool's path on this core socket.
   const learnedOps: LearnedOpsNode = ctx.learnedOps ?? learnedOpsFromSkills({ skillsDir: sharedSkillsDir(resolveAuxStateDir(ctx.stateDir)), egressFetch: coreEgressFetch(endpoint) });
   setNodeLearnedOps(learnedOps);
-  // R75-8b: the Windows desktop (none on a node that is not Windows). The gate follows the pane controller's (wireTrustMinion sets it there).
+  // The Windows desktop (none on a node that is not Windows). The gate follows the pane controller's (wireTrustMinion sets it there).
   let nodeGate: ModeGate | null = null;
   const desktop: NodeDesktop | null =
     ctx.desktop !== undefined

@@ -1,4 +1,4 @@
-// Test helpers for aux-node sprint 4 (T033): a small fake core over a real socket / named pipe with an in-memory
+// Test helpers for aux-node sprint 4: a small fake core over a real socket / named pipe with an in-memory
 // ledger (ledger.append, ledger.read), proc.launch / proc.signal / proc.list / stop.status, and bus.attach that
 // turns the attaching socket into a fake agent peer in-process (the core relay is not under test here).
 // Not a test file itself (no .test.ts suffix).

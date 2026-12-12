@@ -1,9 +1,9 @@
-// C17 (Kheira v1.1.0): the machine gate for background work. One gate per aux-node process, used by the background
-// agent's job queue (background.ts) and by the node's own background runners (R141 skill trials, R142 arrival test).
+// The machine gate for background work. One gate per aux-node process, used by the background
+// agent's job queue (background.ts) and by the node's own background runners (skill trials, the arrival test).
 // Specification references:
 // - docs/78-v110-design.md 6.3 (idle = no turn of any agent but background, no mission / plan step, no exploring,
 //   recording, Watch/Learn or Learn API session; 60 s settle; stop at once; one job per machine; CPU cap), 6.4 (inUse)
-// - CHANGELOG R187 (Cheng 9 Dec: "All these need to work in the background and not disrupt the operation")
+// - the owner on 9 Dec: "All these need to work in the background and not disrupt the operation"
 // Sources (MIT, attribution kept):
 // - Hermes agent/review_idle_queue.py: the quiet clock (live-turn count, quiet_since reset by every turn start) held
 //   for a settle window before anything runs. Unlike Hermes there is no defer_max_age_s: an old job never forces its
@@ -462,7 +462,7 @@ export class BackgroundGate {
     return !this.#loadBlocks(now);
   }
 
-  /** What the R141 trials / R142 arrival test look at: true unless the gate is open and no background job holds the slot. */
+  /** What the skill trials / arrival test look at: true unless the gate is open and no background job holds the slot. */
   runnersBusy(): boolean {
     return !this.isOpen() || this.#lease !== null;
   }

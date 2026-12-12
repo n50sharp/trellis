@@ -1,8 +1,8 @@
-// Fleet memory wiring (spec 011 design decision 4, T140).
+// Fleet memory wiring (spec 011 design decision 4).
 // Overlord: intakes memory.propose (accept or reject with a reason) into the versioned fleet.db store and answers
 // memory.pull with memory.items. Minion: receives memory.items, applies each item to a registered handler by item
 // kind, keeps since_version in node.db, pulls once at start and on pullNow().
-// v1.1.0 C1 stall fix (docs/78-v110-design.md section 1 M4 "Stall fix", section 2 C1): an item whose kind has no
+// Stall fix (docs/78-v110-design.md section 1 M4 "Stall fix"): an item whose kind has no
 // handler, or whose handler failed MAX_TRIES times, goes to node.db fleet_pull_skipped and the cursor moves on;
 // registerHandler(kind) replays that kind's skipped rows.
 import fs from "node:fs";
@@ -41,7 +41,7 @@ export type MemoryItemHandler = (item: unknown) => void | Promise<void>;
 
 export interface FleetMemoryHandle {
   dispose: Disposer;
-  /** Item handlers by item kind ("skill"), registered by wire_changes_minion.ts (T147). */
+  /** Item handlers by item kind ("skill"), registered by wire_changes_minion.ts. */
   registerHandler(kind: string, fn: MemoryItemHandler): void;
   pullNow(): Promise<void>;
 }

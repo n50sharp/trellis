@@ -1,4 +1,4 @@
-// Card t_d3f3a87c (R49): minion side of Agent Chat's agent_turn (see agent_chat_route.ts). Runs the prompt through this
+// Minion side of Agent Chat's agent_turn (see agent_chat_route.ts). Runs the prompt through this
 // machine's own turn runner (its default agent, with its tools, rules and approvals), keeping one session per chat
 // so follow-ups have context. Answers terminal.out with agent_turn_result.
 import { cleanReply } from "../../agent-runtime/src/reply_clean.ts";

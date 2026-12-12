@@ -1,12 +1,12 @@
-// B1 (v0.10.2, card t_824855c4; docs/harness-vs-hermes.md gap 3 part 1 + Addendum): agents can use skills.
+// Agents can use skills.
 //  - DEFAULT_AGENT_TOOLSETS: the toolsets overlord, assist and worker agents get by default. agent_profiles.ts
-//    (card A2) must read it when it writes new profiles; the orchestrator wires that at merge.
+//  must read it when it writes new profiles; the orchestrator wires that at merge.
 //  - upgradeOldToolsets: every overlord/assist/worker/missioner profile gets each missing default toolset on start
 //    (union, audited; `toolsets_locked = true` opts out).
 //  - sharedSkillsDir / installStarterSkills: one skills folder per node (<state>/skills), starter skills copied
-//    into it once; D77: a shipped text that changed replaces the machine's copy unless the owner edited that copy.
+//  into it once; a shipped text that changed replaces the machine's copy unless the owner edited that copy.
 // Prototype rule (Cheng): no new allow-lists or approval gates; terminal still asks per command as before.
-// v1.1.0 C5 (docs/78-v110-design.md 1 M5 "Life cycle hooks"): installStarterSkills records `created_by: starter` in the
+// installStarterSkills records `created_by: starter` in the
 // shared folder's usage sidecar (skills/src/usage.ts), so the curator never puts a starter skill away.
 
 import { atomicWriteFileSync } from "@trellis/aux-sdk";
@@ -19,7 +19,7 @@ import { emptyRecord, updateUsageSync, usageFile } from "../../skills/src/usage.
 /**
  * Default toolsets. Names are the registry toolset names: "planning" is the todo tool, "interaction" is clarify,
  * "web" is web_fetch, "terminal" is shell and process (the owner still approves each command), "vision" is
- * vision_analyze (R24 C1), "mcp" holds the tools of the servers in <config>/mcp.toml (none when the file is absent).
+ * vision_analyze, "mcp" holds the tools of the servers in <config>/mcp.toml (none when the file is absent).
  */
 export const DEFAULT_AGENT_TOOLSETS: readonly string[] = Object.freeze([
   "memory", "history", "pane", "skills", "notes", "planning", "interaction", "files", "web", "terminal", "vision", "mcp", "code_exec", "delegate", "restart", "cleanup",
@@ -82,7 +82,7 @@ export async function upgradeOldToolsets(
     const m = TOOLSETS_RE.exec(text);
     if (!m) continue;
     const agent0 = n.replace(/\.toml$/, "");
-    // D32: files/terminal/code tools are stripped from an assist or planner profile even when it says toolsets_locked
+    // files/terminal/code tools are stripped from an assist or planner profile even when it says toolsets_locked
     // (an older install may hold both). Locked only stops additions.
     if (UPGRADE_ROLE_RE.test(agent0) && ASSIST_ROLE_RE.test(agent0) && TOOLSETS_LOCKED_RE.test(text)) {
       const cur = m[2]!.split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
@@ -96,7 +96,7 @@ export async function upgradeOldToolsets(
     const agent = n.replace(/\.toml$/, "");
     if (!UPGRADE_ROLE_RE.test(agent)) continue; // only overlord / assist / worker / missioner profiles
     if (TOOLSETS_LOCKED_RE.test(text)) continue; // opt out: toolsets_locked = true
-    // D8 (v0.10.4) + D27 (v0.10.9): union, existing entries and their order kept, every missing default appended;
+    // Union, existing entries and their order kept, every missing default appended;
     // assist profiles never receive files/terminal/code_exec/delegate/restart.
     const isAssist = ASSIST_ROLE_RE.test(agent);
     const kept = isAssist ? from.filter((t) => !ASSIST_FORBIDDEN_TOOLSETS.has(t)) : from;
@@ -139,11 +139,11 @@ const normText = (t: string): string => t.replace(/\r\n/g, "\n").trimEnd();
 const hashText = (t: string): string => createHash("sha256").update(normText(t)).digest("hex");
 
 /**
- * D77: the texts of starter skills shipped BEFORE the marker kept a hash of what it copied (the marker was only a list of names), by
+ * The texts of starter skills shipped BEFORE the marker kept a hash of what it copied (the marker was only a list of names), by
  * skill name. A machine's copy that still equals one of these was never edited by the owner, so a newer shipped text replaces it.
  */
 const SHIPPED_BEFORE_HASHES: Record<string, readonly string[]> = {
-  // Kheira v1.0.1 (R108: "call app_learn start yourself") and v1.0.2 (D73: Kheira starts it)
+  // explore-an-app texts shipped earlier ("call app_learn start yourself", then "Kheira starts it")
   "explore-an-app": ["f18a77a138bc362fab287205cfbcde5d5e82de13532572378a86dce88635a86c", "7e6308879d45165bc170a58829df10fb4ebb4487487be173487e68b0e77bafac"],
 };
 
@@ -175,7 +175,7 @@ const readSkillText = (file: string): string | undefined => {
 /**
  * Copies each starter skill that is missing into `sharedDir`. A skill is copied once: names are recorded in
  * `.starter-installed.json` with the hash of the shipped text, so one the owner deleted does not come back.
- * D77 (Kheira v1.0.3): when the shipped text of a skill changed since the machine's copy was made, the machine's copy is replaced,
+ * When the shipped text of a skill changed since the machine's copy was made, the machine's copy is replaced,
  * unless the owner edited it (its text is neither the text that was copied nor a text shipped before the marker kept hashes).
  * An owner-edited copy is never touched. Returns the names written now (copied or refreshed).
  */
@@ -235,7 +235,7 @@ export function installStarterSkills(sharedDir: string, source: string | null = 
     for (const k of [...done.keys()].sort()) skills[k] = done.get(k) ?? "";
     atomicWriteFileSync(markerFile, JSON.stringify({ version: 2, skills }, null, 2) + "\n"); // R162
   }
-  // C5: a first copy is a new starter skill; a starter copy already here without a creation record gets one (best effort)
+  // A first copy is a new starter skill; a starter copy already here without a creation record gets one (best effort)
   const starter = [...done.keys()].filter((n) => done.get(n) !== "" && fs.existsSync(path.join(sharedDir, n, "SKILL.md")));
   if (starter.length) {
     try {
@@ -281,7 +281,7 @@ export function syncSharedSkills(sharedDir: string, agentHomesDir: string): stri
     return copied;
   }
   fs.mkdirSync(sharedDir, { recursive: true });
-  // D9 (v0.10.4): every location (shared folder first, then each agent mirror) is both a source and a destination
+  // Every location (shared folder first, then each agent mirror) is both a source and a destination
   const locs: { dir: string; home?: string }[] = [{ dir: sharedDir }, ...homes.map((h) => ({ dir: path.join(h, "shared-skills"), home: h }))];
   const skillNames = (dir: string): string[] => {
     try {
@@ -357,7 +357,7 @@ export function syncSharedSkills(sharedDir: string, agentHomesDir: string): stri
       const dest = path.join(l.dir, name);
       if (dest === best.dir) continue;
       const exists = fs.existsSync(path.join(dest, "SKILL.md"));
-      // B2: a skill archived in this folder stays archived (unless the source is newer than the archive)
+      // A skill archived in this folder stays archived (unless the source is newer than the archive)
       const at = archivedAt(l.dir, name);
       if (!exists && at > 0 && best.m <= at) continue;
       if (exists && newest(dest) >= best.m) continue;
@@ -373,9 +373,9 @@ export function syncSharedSkills(sharedDir: string, agentHomesDir: string): stri
 }
 
 /**
- * D9: runs syncSharedSkills every `everyMs` (default 30 s) so a skill one agent saves reaches the shared folder and
+ * Runs syncSharedSkills every `everyMs` (default 30 s) so a skill one agent saves reaches the shared folder and
  * every other agent's mirror promptly. The timer is unref'd. Returns a stop function. Errors go to `onError`.
- * v1.1.0 C8: `extra` runs on the same tick after the skills pass (owner_profile.ts mirror of <state>/owner/USER.md into
+ * `extra` runs on the same tick after the skills pass (owner_profile.ts mirror of <state>/owner/USER.md into
  * every home, design 1 M4: "reuses the startSkillsSync timer and home listing"); its errors go to `onError` too.
  */
 export function startSkillsSync(sharedDir: string, agentHomesDir: string, onError: (e: unknown) => void = () => {}, everyMs = 30_000, extra?: () => void): () => void {

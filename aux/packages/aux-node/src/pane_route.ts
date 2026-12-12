@@ -1,4 +1,4 @@
-// Card t_9ecd4077: Agent Chat acts on a pane. The main machine's pane goes straight to the overlord's own A10 pane
+// Agent Chat acts on a pane. The main machine's pane goes straight to the overlord's own A10 pane
 // controller; a minion's pane rides the existing fleet path of the owner's Open app (terminal.run out, terminal.out
 // back, no new fleet kind): {request_id, command:"pane_op", approved_by, pane_op:{pane_id, kind, ...}} answered with
 // {request_id, pane_op_result:{text} | {error}}. Same pane rules apply on the minion (lease, approvals, no passwords).
@@ -18,13 +18,13 @@ export type PaneOpResult = { text: string } | { error: { code?: string; message?
 
 const SNAP_MAX = 6000;
 
-/** R100a: the part of the node's desktop (pane NodeDesktop) the list and screenshot ops use. */
+/** The part of the node's desktop (pane NodeDesktop) the list and screenshot ops use. */
 export interface PaneOpDesktop {
   panes(): Promise<Array<{ pane_id: string; title: string; app: string; source: string; opened_at: string }>>;
   shot(paneId: string, opts?: { maxW?: number; quality?: number }): Promise<{ jpeg: string; w?: number; h?: number }>;
 }
 
-/** R100a: a desktop window's picture goes over the fleet like a page's (SHOT_MAX_CHARS): bigger windows step down in size and quality. */
+/** A desktop window's picture goes over the fleet like a page's (SHOT_MAX_CHARS): bigger windows step down in size and quality. */
 const DESKTOP_SHOT_STEPS = [
   { maxW: 960, quality: 45 },
   { maxW: 720, quality: 35 },
@@ -50,7 +50,7 @@ async function listWithDesktop(panes: FleetPanes, desktop: PaneOpDesktop | null 
   return JSON.stringify(rows);
 }
 
-/** R100a: one JPEG of an Open app window as a data URL, small enough for the fleet. */
+/** One JPEG of an Open app window as a data URL, small enough for the fleet. */
 async function captureDesktop(desktop: PaneOpDesktop, paneId: string): Promise<string> {
   try {
     for (const step of DESKTOP_SHOT_STEPS) {
@@ -66,9 +66,9 @@ async function captureDesktop(desktop: PaneOpDesktop, paneId: string): Promise<s
 /** Runs one op on a pane controller; throws {code, message} errors as a result. */
 export async function runPaneOp(panes: PaneOpPanes, agentId: string, op: Pick<PaneOp, "pane_id" | "kind"> & Record<string, unknown>, desktop?: PaneOpDesktop | null): Promise<PaneOpResult> {
   try {
-    // R51: read-only looks at any pane on this machine (the owner watches what a minion's agents see)
+    // read-only looks at any pane on this machine (the owner watches what a minion's agents see)
     if (op.kind === "list") return { text: await listWithDesktop(panes, desktop) };
-    // R100a: a window Open app started on this machine's desktop has a picture too
+    // A window Open app started on this machine's desktop has a picture too
     if (op.kind === "screenshot" && desktop && isDesktopPaneId(op.pane_id)) return { text: await captureDesktop(desktop, op.pane_id) };
     if (op.kind === "screenshot") return { text: await capturePane(panes, op.pane_id) };
     if (op.kind === "snapshot") {
@@ -112,7 +112,7 @@ export interface PaneRouterDeps {
   isSelf: (node: string) => boolean | Promise<boolean>;
   /** Sends the op to a minion over the fleet and resolves with its answer. Throws when the node does not answer. */
   remote: (node: string, op: PaneOp) => Promise<PaneOpResult>;
-  /** R100a: this machine's Windows desktop (default: the node's own, panes.ts nodeDesktop()); none on a node that is not Windows. */
+  /** This machine's Windows desktop (default: the node's own, panes.ts nodeDesktop()); none on a node that is not Windows. */
   desktop?: () => PaneOpDesktop | null | undefined;
 }
 
@@ -127,7 +127,7 @@ export function createPaneRouter(d: PaneRouterDeps): (op: PaneOp) => Promise<str
     }
     return asText(await d.remote(op.node, op));
   };
-  // R51: the Operation page's minion pane list and live view use this same route (list / screenshot ops)
+  // The Operation page's minion pane list and live view use this same route (list / screenshot ops)
   setMinionPaneSource((op) => route(op));
   return route;
 }
@@ -146,7 +146,7 @@ export interface PaneOpMinionDeps {
   /** Every approval notice of this node's chat (agent_control.ts ChatApprovals.subscribe); while a pane op runs, those of
    * its pane go to the overlord, so Agent Chat there lists the approval and decides it through the core canvas route. */
   notices?: (fn: (n: ApprovalNoticeIn) => void) => () => void;
-  /** R100a: this machine's Windows desktop (default: the node's own, panes.ts nodeDesktop()). */
+  /** This machine's Windows desktop (default: the node's own, panes.ts nodeDesktop()). */
   desktop?: () => PaneOpDesktop | null | undefined;
 }
 
@@ -169,7 +169,7 @@ export function createPaneOpMinion(d: PaneOpMinionDeps): { handles(payload: unkn
       if (typeof op.pane_id !== "string" || typeof op.kind !== "string") return void (await reply({ error: { code: "E_BAD_REQUEST", message: "pane_op needs pane_id and kind" } }));
       const lookOnly = op.kind === "list" || op.kind === "screenshot"; // read-only, needs no agent
       const desktop = (d.desktop ?? nodeDesktop)();
-      // R100a: a machine with a desktop but no browser pane controller can still list and picture its Open app windows
+      // A machine with a desktop but no browser pane controller can still list and picture its Open app windows
       const panes = d.panes() ?? (desktop && lookOnly ? NO_PANES : null);
       if (!panes) return void (await reply({ error: { code: "E_UNAVAILABLE", message: "this machine has no browser pane controller" } }));
       const agent = lookOnly ? "viewer" : (await d.agent().catch(() => undefined)) ?? "";

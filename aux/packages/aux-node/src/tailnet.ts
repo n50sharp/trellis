@@ -1,4 +1,4 @@
-// Tailnet identity and serve helpers for minion remote access (R52).
+// Tailnet identity and serve helpers for minion remote access.
 // Reads `tailscale status --json` (Self.DNSName, Self.TailscaleIPs) with a long-lived cache,
 // and publishes `http://127.0.0.1:<port>` via `tailscale serve --bg --https=<port>` at start.
 import { execFile } from "node:child_process";
@@ -155,7 +155,7 @@ export function isTailnetServeEnabled(configDir?: string, env: NodeJS.ProcessEnv
   return true;
 }
 
-/** Configured public page URL: env TRELLIS_MINION_PAGE_URL wins over aux.toml [minion_pages] page_url (D30). */
+/** Configured public page URL: env TRELLIS_MINION_PAGE_URL wins over aux.toml [minion_pages] page_url. */
 export function readConfiguredPageUrl(
   configDir: string | undefined,
   env: NodeJS.ProcessEnv,

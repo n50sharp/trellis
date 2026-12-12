@@ -1,6 +1,6 @@
-// Overlord change intake and decision wiring (spec 011 design decision 3, T146).
+// Overlord change intake and decision wiring (spec 011 design decision 3).
 // Subscribes change.propose, builds the changes service and exposes the ApprovalsPort `change:` decide.
-// The gap handler (T148) and rollout (T149) plug in through `service`/`decide` by their T135 signatures.
+// The gap handler and rollout plug in through `service`/`decide` by their signatures.
 import fs from "node:fs";
 import path from "node:path";
 

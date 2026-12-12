@@ -1,4 +1,4 @@
-// v1.1.0 C8 (docs/78-v110-design.md 1 M4 "Profile data / Profile hooks / Profile migration", 2 C8, 6.1 row M4 C8, 6.9 'C8'):
+// Owner profile (docs/78-v110-design.md 1 M4 "Profile data / Profile hooks / Profile migration", 6.1, 6.9):
 // one owner profile per machine, <state>/owner/USER.md, mirrored read-only into every agent home (<home>/notes/USER.md:
 // the agent sandbox cannot read <state>).
 //  - OwnerProfile.apply = bus owner.profile {action add|replace|remove, text, old_text}: the existing skills/src/notes.ts
@@ -31,7 +31,7 @@ export const BACKUP_NAME = "USER.md.pre-v1.1.bak";
 export const MERGED_MARKER = "merged.json";
 /** Next to each home's mirror: the text last mirrored there, to see what a home copy gained since. */
 export const MIRROR_SIDECAR = ".USER.md.mirror";
-/** The USER budget (Hermes entry format, R182 x3). */
+/** The USER budget (Hermes entry format). */
 export const USER_BUDGET = DEFAULT_BUDGETS.user_chars;
 export const OVER_BUDGET_FLAG = "over budget, please trim";
 
@@ -93,7 +93,7 @@ export function profileCopies(stateDir: string, homesDir: string): number {
   return listHomes(homesDir).filter((h) => readText(homeUserFile(h.home)) !== undefined).length;
 }
 
-/** What the Memory page shows about the one profile (C9/C10 read it): merged, size, and the trim flag when over budget. */
+/** What the Memory page shows about the one profile: merged, size, and the trim flag when over budget. */
 export function profileStatus(stateDir: string, limit = USER_BUDGET): { merged: boolean; chars: number; limit: number; over_budget: boolean; flag?: string } {
   const n = chars(joinEntries(parseEntries(readText(ownerProfilePath(stateDir)) ?? "")));
   const over = n > limit;

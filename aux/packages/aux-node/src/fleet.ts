@@ -1,4 +1,4 @@
-// Sprint-9 fleet and mission services of the aux node (card T106; specs/009-missions/tasks.md O9d hook startFleet).
+// Fleet and mission services of the aux node (specs/009-missions/tasks.md O9d hook startFleet).
 // Specification references:
 // - docs/spec/03-architecture.md A8 (minion task intake, log.tail) and A9 (overlord work queue, dispatch), flow 6.2
 // - docs/spec/05-design.md section 4 rows task.* and log.tail, section 3.5 (fleet.db task tables, missions)
@@ -58,13 +58,13 @@ export interface FleetContext {
   configDir?: string;
   stateDir?: string;
   onError?: (err: unknown) => void;
-  /** R203-D: structured log sink (defaults to writeLogLine on stderr). */
+  /** Structured log sink (defaults to writeLogLine on stderr). */
   log?: (entry: { level: "debug" | "info" | "warn" | "error"; msg: string; [k: string]: unknown }) => void;
   /** Overrides the socket adapter around `core` (tests). */
   fleetCore?: FleetCorePort;
   /** Minion: runs task turns on local agents. Default lists none, so every task is refused as unknown_agent. */
   agents?: AgentsPort;
-  /** Minion: the T107 mission runner (missions.ts); its agents/sender/storeResult wrap the TaskRunner's, so a mission
+  /** Minion: the mission runner (missions.ts); its agents/sender/storeResult wrap the TaskRunner's, so a mission
    * turn runs with the app it opened, reports each step as task.progress and carries mission_id. */
   missionRunner?: Pick<MissionRunner, "agents" | "sender" | "storeResult">;
   /** Minion: the A10 pane controller (main.ts startPanes); wireTrustMinion installs the mode gate on it. */
@@ -137,7 +137,7 @@ export async function nodeDefaultAgent(o: { listAgents: () => Promise<Array<{ ag
 }
 
 /**
- * R150: the agent a pane that nobody else holds is opened for (a shared skill's hidden test pane). Core opens a pane only for an agent account
+ * The agent a pane that nobody else holds is opened for (a shared skill's hidden test pane). Core opens a pane only for an agent account
  * that exists on THIS node: the overlord node (Ryzen) has "overlord"; a minion has only its own agents (e.g. "coder"), so it gets its default
  * agent, never "overlord".
  */
@@ -178,7 +178,7 @@ function helloAgents(payload: unknown): MinionInfo["agents"] {
 /** Lease the overlord keeps alive for a running chat watch task (reclaim would otherwise requeue it ~2 min after the first look). */
 export const WATCH_LEASE_MS = 120_000;
 
-/** R50: renews the lease of every claimed/running task that is a chat-work watch job. It ends when the task leaves running (stop, mission end). */
+/** Renews the lease of every claimed/running task that is a chat-work watch job. It ends when the task leaves running (stop, mission end). */
 export function holdWatchLeases(queue: DispatchQueue, leases: DispatchLoop["leases"], now: Date, leaseMs = WATCH_LEASE_MS): number {
   let n = 0;
   for (const t of queue.store.list({ state: ["claimed", "running"] })) {
@@ -213,7 +213,7 @@ function dbPath(stateDir: string | undefined, name: string): string {
   return path.join(stateDir, name);
 }
 
-/** R86: the note of this machine's mission work for Agent Chat, built again per turn from the runner's records, the ledger's findings and the task's progress. */
+/** The note of this machine's mission work for Agent Chat, built again per turn from the runner's records, the ledger's findings and the task's progress. */
 export function workContextOf(port: Pick<FleetCorePort, "call">): () => Promise<string> {
   return createTaskContext({
     tasks: () => machineWork.tasks(),
@@ -228,7 +228,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
   const tasks = new FleetTasks({ store: taskStore, append });
   const hellos = new Map<string, MinionInfo["agents"]>();
   const fleetStatus = () => port.call("fleet.status", {});
-  // Card t_9ecd4077: the main machine can take a step (the planner may name it). With a pane controller and a local
+  // The main machine can take a step (the planner may name it). With a pane controller and a local
   // agents port the overlord runs those steps itself: dispatch lists it as one more online node, task.assign to its
   // own id goes to a local TaskRunner, and the runner's task.* answers loop straight back into the task queue.
   const selfHost = Boolean(ctx.paneController && ctx.agents);
@@ -257,7 +257,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
   const selfRunner = selfHost
     ? new TaskRunner({ sender: smr ? smr.sender(selfSender) : selfSender, agents: smr ? smr.agents(ctx.agents!) : ctx.agents!, onError, ...(smr ? { storeResult: smr.storeResult() } : {}) })
     : null;
-  // R86: Agent Chat to the main machine's own agent carries the fresh note of the steps this machine ran (agent_chat_route.ts self path).
+  // Agent Chat to the main machine's own agent carries the fresh note of the steps this machine ran (agent_chat_route.ts self path).
   if (selfRunner) setSelfTaskContext(workContextOf(port));
   const selfAgent = async (): Promise<string | undefined> => {
     const names = (await ctx.agents!.listAgents().catch(() => [])).map((a) => a.agent);
@@ -305,7 +305,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
   let ticking: Promise<void> | null = null;
   const skipNoted = new Set<string>();
   const tick = (): Promise<void> => {
-    // R50: a chat watch job's task stays running for the whole watch; its first look ended the minion's lease, so keep it alive here.
+    // A chat watch job's task stays running for the whole watch; its first look ended the minion's lease, so keep it alive here.
     ticking ??= Promise.resolve().then(() => holdWatchLeases(tasks as never, dispatch.leases, nowFn())).then(() => dispatch.tick()).then(
       (out) => {
         // No silent drops (design error rule 1): a refused fleet.send stays visible in the aux log.
@@ -342,8 +342,8 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
       return undefined;
     }, onError);
   });
-  // D32 (R49/R50): a minion agent's pending approval (terminal command etc.) shows in the overlord's Agent Chat named by
-  // the machine. The decision goes back through the canvas approvals route to that node (the S05 forward), by request id.
+  // A minion agent's pending approval (terminal command etc.) shows in the overlord's Agent Chat named by
+  // the machine. The decision goes back through the canvas approvals route to that node, by request id.
   const unsubMinionApprovals = ctx.chatApprovals?.notice
     ? port.subscribe(["terminal.out"], (d) => {
         const po = d.envelope.payload as { request_id?: unknown; minion_approval?: ApprovalNoticeIn } | null;
@@ -414,7 +414,7 @@ export const MINION_LEDGER_KIND: Readonly<Record<string, LedgerAppendEventInput[
  * Flow 6.2 "work is ledger events first": each task.* a minion sends is first a task_* event on its own ledger, with
  * mission_id for a mission task (docs/e2e009.md S2: task_claimed with mission_id on the minion's ledger), then
  * fleet.send. `missionOf` (task_id -> mission_id, filled from task.assign) covers payloads that carry no mission_id.
- * Every minion sender of task.* goes through this (the TaskRunner and the T107 mission runner in missions.ts).
+ * Every minion sender of task.* goes through this (the TaskRunner and the mission runner in missions.ts).
  */
 export function ledgerFirstSender(
   port: Pick<FleetCorePort, "call" | "ledgerAppend">,
@@ -442,7 +442,7 @@ export function ledgerFirstSender(
 }
 
 /**
- * R86 / D12: a minion sender whose task.* lines (progress, result, block) are also kept in this machine's work recorder (machineWork) for
+ * A minion sender whose task.* lines (progress, result, block) are also kept in this machine's work recorder (machineWork) for
  * the chat note and the minion page's step lines, then sent on. Both minion senders go through it: the TaskRunner's (startMinion below)
  * and the mission runner's step lines (missions.ts startMinion). The main machine's self sender records them itself.
  */
@@ -457,7 +457,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
   // mission_id of each held task (task.assign carries it; task.claim/progress/result/blocked payloads do not).
   const missionOf = new Map<string, string>();
   const ledgerBase = ledgerFirstSender(port, onError, missionOf);
-  // R86: what the runner says about each task (progress, result, block with its plain reason) is also kept for the chat note.
+  // What the runner says about each task (progress, result, block with its plain reason) is also kept for the chat note.
   const ledgerSender = workNoteSender(ledgerBase);
   const sender = mr ? mr.sender(ledgerSender) : ledgerSender;
   const runner = new TaskRunner({ sender, agents, onError, ...(mr ? { storeResult: mr.storeResult() } : {}) });
@@ -502,7 +502,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
     const work = d.envelope.kind === "task.assign" ? intake(d.envelope.payload) : runner.handle(d.envelope.kind, d.envelope.payload);
     work.catch(onError);
   });
-  // spec 011 wiring points (no-ops until T140 / T145 / T147).
+  // Spec 011 wiring: fleet memory, change proposals and the skill adopter.
   const fleetmem = wireFleetMemory({ port, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), onError });
   const busHandlers: Record<string, (agent: string, params: unknown) => Promise<unknown>> = {};
   const unwireChanges = wireChangesMinion({
@@ -510,7 +510,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
     fleetmem,
     config: loadChangesConfig(ctx.configDir),
     onError,
-    // T147 skill adopter: every minion installs a rolled-out skill into its agent's home skills dir (<agentHome>/skills,
+    // Skill adopter: every minion installs a rolled-out skill into its agent's home skills dir (<agentHome>/skills,
     // where the SkillStore loads from): `[fleet] agent`, else the first local agent. Resolved on first adoption.
     ...(ctx.core
       ? {
@@ -527,7 +527,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
   const unwireTrust = wireTrustMinion({ port, paneController: ctx.paneController, onError });
   const unwireTail = wireTailMinion({ port, intake: intakeHandle, config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T183
   const unwireUi = wireUiMinion({ port, agent: defaultAgent, onError, taskContext: workContextOf(port), ...(ctx.agents ? { chatTurn: async (r: { agent: string; prompt: string; session_id: string }) => (await ctx.agents!.runTurn({ agent: r.agent, text: r.prompt, session_id: r.session_id } as never)).text ?? "", chatCancel: async (r: { agent: string; session_id: string }) => ctx.agents!.cancelTurn(r.agent, r.session_id) } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}), panes: () => (ctx.paneController?.open && ctx.paneController.close ? (ctx.paneController as import("../../mission/src/openapp/minion.ts").OpenAppPanes) : null) }); // spec 015 T192 (T212 fills)
-  // D32: every approval this minion's agents wait on (a terminal command, a pane action) is also sent to the overlord's chat.
+  // Every approval this minion's agents wait on (a terminal command, a pane action) is also sent to the overlord's chat.
   const unsubApprovalFwd = ctx.chatApprovals
     ? ctx.chatApprovals.subscribe((n) => {
         void port
@@ -628,7 +628,7 @@ export function socketFleetCore(
     // pane equivalent. Tried as fleet.reply so a later core card can add it without an aux change.
     reply: (corrId, payload) => call<void>("fleet.reply", { corr_id: corrId, payload }).then(() => {}),
     subscribe(kinds, cb) {
-      // R113i (F4): the stream is one socket to the core. When the core restarts alone that socket closes, and
+      // The stream is one socket to the core. When the core restarts alone that socket closes, and
       // before this nothing opened it again, so a minion stopped getting task.assign/cancel until aux restarted.
       // Now a close or error brings it back with the heartbeat's backoff (node.ts computeBackoffMs). One failed
       // outage reports one error and one "down"/"up" pair to onLink, not a line per failed try.
@@ -710,7 +710,7 @@ export function socketFleetCore(
 }
 
 /**
- * R113i (F5): wraps an error logger so it says nothing once shutdown began. Calls to a core that is already going
+ * wraps an error logger so it says nothing once shutdown began. Calls to a core that is already going
  * down fail with "read EPIPE" and the like; during a restart that was ten lines of noise (test A23).
  */
 export function quietWhileStopping(isStopping: () => boolean, log: (err: unknown) => void): (err: unknown) => void {

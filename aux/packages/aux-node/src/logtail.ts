@@ -1,5 +1,5 @@
-// Minion side of `log.tail` (card T103 step 4; PRD E18-S06; docs/spec/05-design.md section 4 row `log.tail`:
-// `m.<id>.req.log.tail`, O->M request, origin X, `since`, `level` -> lines). Exported for T106 to wire on the
+// Minion side of `log.tail` (PRD E18-S06; docs/spec/05-design.md section 4 row `log.tail`:
+// `m.<id>.req.log.tail`, O->M request, origin X, `since`, `level` -> lines). Exported for fleet.ts to wire on the
 // node: it is transport-agnostic (a subscribe + reply pair is injected), so the same handler serves the fleet
 // request inbox once the core delivers it. Lines are JSON log records (aux-sdk log.ts), newest last, with
 // user-content fields refused again at INFO+ (defence in depth for records written by other writers).
@@ -106,7 +106,7 @@ export interface InboundRequest {
   body: unknown;
 }
 
-/** The two calls the handler needs from the node's core API; T106 adapts the real one. */
+/** The two calls the handler needs from the node's core API; fleet.ts adapts the real one. */
 export interface RequestInbox {
   subscribe(kinds: string[], cb: (m: InboundRequest) => void): () => void;
   reply(corrId: string, payload: LogTailReply): Promise<void>;

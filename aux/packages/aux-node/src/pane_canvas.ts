@@ -1,4 +1,4 @@
-// R44 + D17: an agent put a pane in an Operation canvas slot (pane_open with canvas, or canvas_show). panes.ts (the pane socket)
+// An agent put a pane in an Operation canvas slot (pane_open with canvas, or canvas_show). panes.ts (the pane socket)
 // emits it; wire_ui_overlord.ts listens and writes the slot into the mission's canvas state on the main machine, so every open
 // screen follows. In-process only: the pane socket and the overlord's UI routes run in the same aux-node.
 import { minionCanvas } from "../../mission/src/canvasstate/minion.ts";
@@ -26,19 +26,19 @@ export function onPaneCanvas(fn: (e: PaneCanvasEvent) => void): () => void {
 }
 
 export function emitPaneCanvas(e: PaneCanvasEvent): void {
-  // the minion page has one canvas (Main canvas): an agent's main slot is what it shows (R44 item 4)
-  // R180 part A: an agent showing a pane is an agent move: it does not override the owner's own pick
+  // The minion page has one canvas (Main canvas): an agent's main slot is what it shows
+  // An agent showing a pane is an agent move: it does not override the owner's own pick
   if (e.slot === "main") minionCanvas.agentUses(`${e.node_id ?? ""}\0${e.pane_id}`);
   for (const fn of [...subs]) {
     try { fn(e); } catch { /* a listener must not break the pane call */ }
   }
 }
 
-// ---- R180: one canvas beside the chat shows the pane the agent acts in ----------------------------------------------------------
+// ---- one canvas beside the chat shows the pane the agent acts in ----------------------------------------------------------
 // An agent acting on a pane (pane_act / pane_snapshot / pane_open through panes.ts, whoever opened the pane: an owner's attached tab
 // counts), a step starting on its pane (the runner's onPaneUse), or a step on another machine (its chat line's acting_pane, missions.ts)
 // is a "pane use". The main machine's Operation page listener (wire_ui_overlord.ts) puts it on its mission's one canvas unless the
-// owner picked a pane (canvas state agentUsesPane, R180 part A: "Never; your pick stays until you change it"; picking the agent's
+// owner picked a pane (canvas state agentUsesPane, "Never; your pick stays until you change it"; picking the agent's
 // pane resumes following). This machine's minion page canvas follows the same rule for this machine's own panes (minion.ts).
 
 export interface PaneUseEvent {
@@ -83,7 +83,7 @@ export function emitPaneUse(e: PaneUseEvent): void {
   }
   if (e.node_id === undefined) {
     lastLocalPane = e.pane_id;
-    // R180 part A: followed unless the owner's own pick holds (minion.ts agentUses)
+    // Followed unless the owner's own pick holds (minion.ts agentUses)
     minionCanvas.agentUses(`\0${e.pane_id}`);
   }
   const ev: PaneUseEvent = { ...e, ...(mission_id ? { mission_id } : {}) };
@@ -92,7 +92,7 @@ export function emitPaneUse(e: PaneUseEvent): void {
   }
 }
 
-/** R180: a remote step's chat line (task.progress) that names its pane, as a pane use of that machine; null when it names none. */
+/** A remote step's chat line (task.progress) that names its pane, as a pane use of that machine; null when it names none. */
 export function paneUseOfProgress(from: string, payload: Record<string, unknown> | undefined): PaneUseEvent | null {
   const pane = payload?.["acting_pane"];
   const mission = payload?.["mission_id"];

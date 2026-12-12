@@ -1,8 +1,8 @@
-// Card t_9ecd4077: the overlord's agents get the pane toolset (pane_open, pane_snapshot, pane_act, pane_lease,
+// The overlord's agents get the pane toolset (pane_open, pane_snapshot, pane_act, pane_lease,
 // pane_list) so the main machine's agent can read and drive apps, like a minion's agent already can.
 // The agents/*.toml files are owner config, so this only ever ADDS what is missing: an existing file keeps every
 // other setting and gets "pane" appended to its toolsets; a missing assist or worker profile is written once.
-// R200 F6 (docs/ux/v112/r200-chat-speed.md section 3, card F6): the chat helper's fixed rules (PLAIN_REPLY, PANE_HELP,
+// The chat helper's fixed rules (PLAIN_REPLY, PANE_HELP,
 // HANDOFF_HELP) live here and go ONCE into the overlord-assist system prompt (persona), a stable prefix the provider can
 // cache; assist.ts then sends only what changed each turn. An installed profile is upgraded in place (model line kept).
 import { atomicWriteFileSync } from "@trellis/aux-sdk";
@@ -26,13 +26,13 @@ import { CANVAS_APP_RULE } from "../../mission/src/runner/canvas_rule.ts";
 export const PANE_TOOLSET = "pane";
 export const ASSIST_PROFILE = "overlord-assist";
 export const WORKER_PROFILE = "worker";
-/** D32: the mission planning turn. It answers from the prompt with JSON and has no tools that touch files, the shell or code. */
+/** The mission planning turn. It answers from the prompt with JSON and has no tools that touch files, the shell or code. */
 export const PLANNER_PROFILE = "overlord-plan";
 export const PLANNER_TOOLSETS: readonly string[] = Object.freeze(["memory", "history"]);
-/** D12/D16: Agent Chat's own tools. It never gets files, terminal or web: the chat must not write files on its own. */
+/** Agent Chat's own tools. It never gets files, terminal or web: the chat must not write files on its own. */
 export const ASSIST_TOOLSETS: readonly string[] = Object.freeze(["memory", "history", "pane", "skills", "notes", "vision"]);
 const ASSIST_FORBIDDEN = ["files", "terminal", "code_exec", "delegate", "restart"];
-/** R200 F6: toolsets an older start gave the assist profile that plain chat never uses (todo list, web fetch, clarify, disk
+/** Toolsets an older start gave the assist profile that plain chat never uses (todo list, web fetch, clarify, disk
  * clean-up): each tool schema rides in every request, so they are dropped from an installed file too. */
 const ASSIST_PLAIN_CHAT_DROP = ["planning", "web", "interaction", "cleanup"];
 const PLANNER_FORBIDDEN = [...ASSIST_FORBIDDEN, PANE_TOOLSET];
@@ -42,7 +42,7 @@ export const ASSIST_PERSONA =
   "what to fill in, what a button does, what to do next. You read and drive the apps open on this machine with the pane_act field " +
   "of the JSON answer the prompt asks for. You have no file or terminal tools: never write files. Say what you did, and only what a step really did.";
 
-/** The pane rules of the chat helper (moved from mission/src/assist/assist.ts, R200 F6: one copy, used by both). */
+/** The pane rules of the chat helper (moved from mission/src/assist/assist.ts, one copy, used by both). */
 export const PANE_HELP =
   "You can read and drive the apps open on screen on any machine. Do it with the pane_act field of your JSON answer (it is part of the answer, not a tool call: never call a tool for it). " +
   "For the pane named in the app on screen or listed under Canvas panes, put in your JSON answer " +
@@ -60,7 +60,7 @@ export const PANE_HELP =
   "Without those tools, give the owner those Open app steps instead of saying you cannot. " +
   `(9) ${CANVAS_APP_RULE}`;
 
-/** D38: a step or the objective that names a machine's agent is handed to that agent; the helper waits for its answer. */
+/** A step or the objective that names a machine's agent is handed to that agent; the helper waits for its answer. */
 export const HANDOFF_HELP =
   "A step or objective that names a machine's agent (\"ask effibit01 agent to ...\", \"@effibit01 ...\") belongs to THAT machine's agent. Hand it over: reply with ONLY " +
   '{"say": "<one short plain line>", "take_work": {"machine": "<machine name>", "instruction": "<one plain line: what the steps are for>", "steps": ["<step 1>", "<step 2>", "..."]}} ' +
@@ -72,7 +72,7 @@ export const HANDOFF_HELP =
 
 const ASSIST_RULES_TEXT = [PLAIN_REPLY, PANE_HELP, HANDOFF_HELP].join("\n\n");
 const ASSIST_RULES_HEAD = "Kheira chat rules (r200-";
-/** R200 F6: the rules block of the assist system prompt. Its id changes with the words, so an older block is found and replaced. */
+/** The rules block of the assist system prompt. Its id changes with the words, so an older block is found and replaced. */
 export const ASSIST_RULES_BLOCK =
   `${ASSIST_RULES_HEAD}${createHash("sha256").update(ASSIST_RULES_TEXT).digest("hex").slice(0, 8)}): they hold for every chat turn whose message says you are the overlord assistant. ` +
   "Hand a step over with take_work only when the message lists the machines of this fleet.\n\n" +
@@ -113,7 +113,7 @@ function readText(file: string): string | null {
 }
 
 /**
- * D12: the assist profile keeps only the chat's tools. files and terminal are removed whenever found (the older setup
+ * The assist profile keeps only the chat's tools. files and terminal are removed whenever found (the older setup
  * and upgradeOldToolsets gave it all defaults), and `toolsets_locked = true` keeps upgradeOldToolsets from adding them back.
  */
 export function restrictAssistToolsets(text: string, safe: readonly string[] = ASSIST_TOOLSETS, forbidden: readonly string[] = ASSIST_FORBIDDEN): string {
@@ -162,7 +162,7 @@ function personaOf(text: string): { at: number; len: number; prefix: string; val
 }
 
 /**
- * R200 F6: the assist profile's persona carries the current rules block once. The owner's own persona words are kept in
+ * The assist profile's persona carries the current rules block once. The owner's own persona words are kept in
  * front of it; an older rules block is replaced. A persona we cannot read (multi-line TOML) is left as it is: the chat
  * then keeps sending the rules in each message (assistRulesInProfile is false). Other lines (model, caps) never change.
  */
@@ -175,7 +175,7 @@ export function upgradeAssistPersona(text: string): string {
   return `${text.slice(0, p.at)}${p.prefix}${JSON.stringify(`${base}\n\n${ASSIST_RULES_BLOCK}`)}${text.slice(p.at + p.len)}`;
 }
 
-/** R200 F6: true when `<configDir>/agents/overlord-assist.toml` holds the current rules block in its persona (system prompt). */
+/** True when `<configDir>/agents/overlord-assist.toml` holds the current rules block in its persona (system prompt). */
 export function assistRulesInProfile(configDir: string): boolean {
   const text = readText(path.join(configDir, "agents", `${ASSIST_PROFILE}.toml`));
   const value = text === null ? null : (personaOf(text)?.value ?? null);
@@ -183,7 +183,7 @@ export function assistRulesInProfile(configDir: string): boolean {
 }
 
 let ensuredConfigDir: string | undefined;
-/** R200 F6: the config dir ensureOverlordAgentProfiles last brought up to date in this process (the overlord's agents read it). */
+/** The config dir ensureOverlordAgentProfiles last brought up to date in this process (the overlord's agents read it). */
 export function assistRulesConfigDir(): string | undefined {
   return ensuredConfigDir;
 }
@@ -196,14 +196,14 @@ export interface EnsureOptions {
 export interface EnsureResult {
   /** profile names written or changed */
   changed: string[];
-  /** v0.10.2 A1b / v0.10.4 D7: one line per old preset or stale model upgraded (also appended to audit/config-upgrades.jsonl) */
+  /** One line per old preset or stale model upgraded (also appended to audit/config-upgrades.jsonl) */
   notes: string[];
 }
 
 const LEGACY_CONTEXT_LINES = [/^[ \t]*budget_ratio[ \t]*=[ \t]*0?\.45[ \t]*(#.*)?\n/m, /^[ \t]*budget_cap[ \t]*=[ \t]*120[_]?000[ \t]*(#.*)?\n/m];
 
 /**
- * v0.10.2 A1b: the 0.45 / 120000 working-budget values the old setup wrote are old presets: dropped, so the profile
+ * The 0.45 / 120000 working-budget values the old setup wrote are old presets: dropped, so the profile
  * takes the new defaults (70% of the model's real window, no cap). Any other value is the owner's and stays.
  */
 export function dropLegacyContextPreset(text: string): string {
@@ -522,7 +522,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
   return { changed, notes: auditEntries.map((e) => e.note) };
 }
 
-// --- C17 (v1.1.0, docs/78-v110-design.md 6.2, 6.7): the built-in profile of the background agent ---
+// --- the built-in profile of the background agent (docs/78-v110-design.md 6.2, 6.7) ---
 
 export const BACKGROUND_PROFILE = "background";
 /** Design 6.2: memory, notes and skills only; no chat input, no persona of its own beyond this line. */

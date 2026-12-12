@@ -1,28 +1,28 @@
-// C17 (Kheira v1.1.0): the background agent's job queue and launch, one per machine.
+// The background agent's job queue and launch, one per machine.
 // Specification references:
 // - docs/78-v110-design.md 6.2 (the background agent, the queue, failures), 6.3 (the gate: background_gate.ts),
-//   6.7 (no hidden session: listed, sessions from bg_job_run), 6.9 C17; CHANGELOG R187 (Cheng 9 Dec: "The background
-//   tasks should be given to subagent so that the main agent still can respond"), R189 (no token or money limit for
-//   the helpers: no day budget here; the CPU cap, one job at a time, stop at once stay).
+//   6.7 (no hidden session: listed, sessions from bg_job_run), 6.9; the owner on 9 Dec: "The background
+//   tasks should be given to subagent so that the main agent still can respond"; no token or money limit for
+//   the helpers: no day budget here; the CPU cap, one job at a time, stop at once stay.
 // Sources:
 // - Kheira agent-runtime delegate.ts delegate_start / delegate_end ledger pair -> one bg_job_run per try.
 // - Kheira AgentManager.startAgent + core proc.launch caps {cpu_pct} (supervisor launch_linux.go prepareCgroupCaps).
 // - VAOS wiki health rule (a job kind with no run for more than 26 h is an issue) -> staleKinds().
 // - Hermes agent/idle_schedule.py interval_due (first sight seeds the clock, so an install never reports at once).
-// C18 (C17 review findings): readyCount() applies the same 7-day review expiry as #pick(); a job left 'running' by an
+// readyCount() applies the same 7-day review expiry as #pick(); a job left 'running' by an
 // aux-node that died is recovered at start (a failed try: back to waiting with attempt+1 after the retry wait, gave_up
 // after the third); [background] settle_s and cpu_pct come from aux.toml when set; agents/background.toml is written at
 // node start (the agents list shows the row before the first launch); a stopped or failed try's changes are handed to
 // the next try (earlier_changes: "already saved, do not repeat"); outcome_signal jobs are derived from turn_outcome rows
 // whose session has a later owner message (the late owner_signal, design 6.1).
-// v1.1.1 D3 (research/v1.1-memory-skills/05-v1.1.1-design.md D3): `sleep` is a scheduled kind too. It is queued only for
+// `sleep` is a scheduled kind too. It is queued only for
 // agents that spoke (projection.ts DAILY_AGENT_KINDS), so its heartbeat starts at the first sleep job ever queued
 // (bgFirstQueued), not at first sight: a machine nobody chats on has nothing to consolidate and is not reported.
-// v1.1.2 M11 (research/v1.1-memory-skills/06-v1.1.2-design.md decision 3): `workflow` is a scheduled kind (queued every day,
+// `workflow` is a scheduled kind (queued every day,
 // machine-wide, so its heartbeat is the normal one). bg.next hands a workflow job its input: job.input.runs = the step
 // fingerprints whose second ok run came since the workflow job before it (memory projection.ts workflowCandidates), because
 // the background agent never opens node.db; the job (agent-runtime background/jobs/workflow.ts) reads the runs by turn id.
-// v1.1.2 M12 (06-v1.1.2-design.md decision 5): `share` is a scheduled kind (daily, machine-wide, handed out last). bg.next
+// `share` is a scheduled kind (daily, machine-wide, handed out last). bg.next
 // hands it job.input = projection.ts shareInput (lessons not yet shared at their revision + the private terms of node-scope
 // facts). The background agent has no fleet link, so when its share job reports done this file writes: the same privacy
 // check (memory propose.ts shareCheck) runs again right before each write; a pass -> proposeFleetMemory (memory_proposed
@@ -53,7 +53,7 @@ import { ensureBackgroundProfile } from "./agent_profiles.ts";
 import { BACKGROUND_AGENT, BackgroundGate, defaultClaimFile, osCpuSampler, type GateClock, type GateLog } from "./background_gate.ts";
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
-/** The background agent's runtime (card C18). Until it exists nothing is launched and handovers stay in the agents. */
+/** The background agent's runtime. Until it exists nothing is launched and handovers stay in the agents. */
 export const BACKGROUND_ENTRYPOINT = path.resolve(THIS_DIR, "../../agent-runtime/src/background/main.ts");
 
 export const DEFAULT_CPU_PCT = 50;
@@ -65,7 +65,7 @@ export const REVIEW_MAX_AGE_MS = 7 * 24 * 3_600_000;
 export const STOP_CONFIRM_MS = 10_000;
 /** Kinds the scheduler starts; each must have run within STALE_MS (the heartbeat). */
 export const SCHEDULED_KINDS: readonly string[] = Object.freeze(["curator", "handover", "health_sweep", "failure_notes", "sleep", "workflow", SHARE_JOB]);
-/** v1.1.1 D3: scheduled kinds made only on a day someone spoke; their heartbeat starts at the first job ever queued. */
+/** Scheduled kinds made only on a day someone spoke; their heartbeat starts at the first job ever queued. */
 export const BUSY_DAY_KINDS: ReadonlySet<string> = new Set(["sleep"]);
 
 /** aux.toml [background] settle_s and cpu_pct, when set (the constants stay the defaults). */
@@ -85,7 +85,7 @@ export function loadBackgroundConfig(configDir: string | undefined): { settle_s?
 }
 
 /**
- * A review older than 7 days is never handed out (newer turns of the session cover it); v1.1.2 M10: nor is a lesson of a task
+ * A review older than 7 days is never handed out (newer turns of the session cover it); nor is a lesson of a task
  * older than 7 days (a node.db rebuild queues one for every old turn; agent-runtime jobs/lessons.ts LESSON_MAX_AGE_MS).
  */
 function expiredReview(job: Pick<BgJobRow, "kind" | "created_at">, now: number): boolean {
@@ -131,9 +131,9 @@ export interface BgHandedJob {
   for_agent?: string;
   ref: string;
   attempt: number;
-  /** C18: what earlier tries of this job already wrote ("already saved, do not repeat"). */
+  /** What earlier tries of this job already wrote ("already saved, do not repeat"). */
   earlier_changes?: string[];
-  /** v1.1.2 M11/M12: what the job reads that only node.db knows (workflow: the candidate runs; share: lessons + private terms). */
+  /** What the job reads that only node.db knows (workflow: the candidate runs; share: lessons + private terms). */
   input?: { runs: WorkflowCandidate[] } | ShareInput;
 }
 
@@ -195,7 +195,7 @@ export class BackgroundService {
   #launchError: string | null = null;
   #closed = false;
   #recovered = false;
-  /** C18: changes of the stopped / failed tries per job (handed to the next try; lost only when aux-node restarts). */
+  /** Changes of the stopped / failed tries per job (handed to the next try; lost only when aux-node restarts). */
   readonly #earlier = new Map<string, string[]>();
   readonly #unsubStop: () => void;
 
@@ -206,7 +206,7 @@ export class BackgroundService {
     this.#log = opts.log ?? (() => {});
     this.#lastWorkAt = this.#clock.now();
     this.#unsubStop = this.gate.onStop((reason, holder) => this.#onGateStop(reason, holder));
-    // C18: the row is listed before the first launch (agents/background.toml, overlord and minion alike)
+    // The row is listed before the first launch (agents/background.toml, overlord and minion alike)
     if (opts.configDir) {
       try {
         ensureBackgroundProfile(opts.configDir, { machine: this.machine });
@@ -224,7 +224,7 @@ export class BackgroundService {
     return this.#o.entrypoint ?? BACKGROUND_ENTRYPOINT;
   }
 
-  /** Whether the background runtime (C18) is installed on this machine. */
+  /** Whether the background runtime is installed on this machine. */
   runtimeInstalled(): boolean {
     return fs.existsSync(this.entrypoint);
   }
@@ -237,7 +237,7 @@ export class BackgroundService {
   }
 
   /**
-   * C18: a job left 'running' by an aux-node that died is a failed try (attempt + 1: back to waiting after the retry
+   * A job left 'running' by an aux-node that died is a failed try (attempt + 1: back to waiting after the retry
    * wait, gave_up after the third). Once per process, before the first hand-out; never the job this process runs.
    */
   async recoverOrphans(): Promise<number> {
@@ -258,7 +258,7 @@ export class BackgroundService {
   }
 
   /**
-   * C18: one outcome_signal job per turn whose session has a later owner message (the late owner_signal, outcome.ts
+   * One outcome_signal job per turn whose session has a later owner message (the late owner_signal, outcome.ts
    * ownerSignalUpdate in the background agent). Only turns of the last 7 days, never the background agent's own.
    */
   async deriveOutcomeSignals(): Promise<number> {
@@ -387,14 +387,14 @@ export class BackgroundService {
     if (status !== "done" && status !== "failed" && status !== "stopped" && status !== "skipped") throw bad("bg.done: status must be done, failed, stopped or skipped");
     const changes = Array.isArray(p.changes) ? p.changes.filter((c): c is string => typeof c === "string").map((c) => c.slice(0, 200)).slice(0, 50) : [];
     if (status === "stopped" || status === "failed") {
-      // C18: what this try already wrote goes to the next try ("already saved, do not repeat")
+      // What this try already wrote goes to the next try ("already saved, do not repeat")
       if (changes.length) this.#earlier.set(cur.job.job_id, [...(this.#earlier.get(cur.job.job_id) ?? []), ...changes].slice(-50));
     } else this.#earlier.delete(cur.job.job_id);
     if (status === "stopped") {
       await this.#finishStopped(cur.lease.stoppedFor ?? (typeof p.error === "string" && p.error ? p.error : "stopped by the background agent"), changes);
       return { ok: true, status };
     }
-    // v1.1.2 M12: the fleet write of a finished share job, while this job still holds the machine's slot
+    // The fleet write of a finished share job, while this job still holds the machine's slot
     if (status === "done" && cur.job.kind === SHARE_JOB) changes.push(...(await this.#shareLessons(cur.lease.signal)));
     let final: string = status;
     const extra: Record<string, unknown> = {
@@ -418,7 +418,7 @@ export class BackgroundService {
   }
 
   /**
-   * v1.1.2 M12: shares the lessons the share job may give (shareInput), each checked again right before its write. Returns
+   * Shares the lessons the share job may give (shareInput), each checked again right before its write. Returns
    * plain lines for "Changes made in the background". Never throws: a lesson that cannot be sent is offered again tomorrow.
    */
   async #shareLessons(signal: AbortSignal): Promise<string[]> {
@@ -695,7 +695,7 @@ let hub: BackgroundHub | null = null;
 /** This aux-node process's gate (and queue, once attached). Made on first use; nothing runs until start(). */
 export function nodeBackground(): BackgroundHub {
   if (!hub) {
-    // C18: aux.toml [background] settle_s (default 60 s, DEFAULT_SETTLE_MS)
+    // aux.toml [background] settle_s (default 60 s, DEFAULT_SETTLE_MS)
     const settle = loadBackgroundConfig(resolveAuxConfigDir()).settle_s;
     hub = {
       gate: new BackgroundGate({

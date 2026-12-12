@@ -1,14 +1,14 @@
-// Sprint-10 mission services of the aux node (card T115; specs/009-missions/tasks.md O9d hook startMissions, O10a).
+// Mission services of the aux node (specs/009-missions/tasks.md O9d hook startMissions, O10a).
 // Specification references:
 // - specs/009-missions/spec.md design decisions 1 (state machine on the overlord, driven by ledger events), 2 (the app
 //   of a task is an origin in the task, never a fixed app), 3 (mission_finding, task.steer as the E28 steer), 5 and 7
 //   (kanban/chat are read-side projections served under /mission/api/*), 10 (failures end visible)
-// - specs/009-missions/tasks.md sprint 10 wave 0 (API shapes) and waves 1-2 (T107-T114)
+// - specs/009-missions/tasks.md sprint 10 wave 0 (API shapes) and waves 1-2
 //
-// On a minion: the T107 mission runner registered on the process-wide T100 onTask hook, the O2M `task.steer`
-// subscription applied by the runner, and the T108 `mission.finding` tool (handlers["mission.finding"]) bound to the
-// running mission task. On the overlord ([mission] enabled): the T108 findings consumer, the T109 kanban projection,
-// the T110 chat, the T112 goal judge and the T114 degraded pass, all fed by one ledger.read cursor; handle.http()
+// On a minion: the mission runner registered on the process-wide onTask hook, the O2M `task.steer`
+// subscription applied by the runner, and the `mission.finding` tool (handlers["mission.finding"]) bound to the
+// running mission task. On the overlord ([mission] enabled): the findings consumer, the kanban projection,
+// the chat, the goal judge and the degraded pass, all fed by one ledger.read cursor; handle.http()
 // answers /mission/api/<id>/kanban, /mission/api/kanban, /mission/api/stream, chat and confirm/override.
 // [mission] apps (aux.toml) lists the origins a mission task may open on this node by default; empty by default.
 
@@ -99,10 +99,10 @@ export interface MissionsCorePort extends FleetCorePort {
   ledgerReadImported?(from_import_seq: number, limit: number, kinds?: readonly string[]): Promise<MissionLedgerEvent[]>;
 }
 
-/** v1.2.0 M10 (R206): the first day of a mission's quiet time that its lines, board and report stay in memory after it ends. */
+/** The first day of a mission's quiet time that its lines, board and report stay in memory after it ends. */
 const MISSION_KINDS = ["mission_msg", "steer", "follow_up", "task_assigned", "task_claimed", "task_progress", "task_result", "task_blocked", "mission_finding", "approval_requested", "approval_decided", "approval_expired", "mission_goal_judgement", "change_proposed", "change_decided", "pane_opened", "pane_action", "mission_state_change"] as const;
 
-/** `report:<mission>` (run 1) or `report:<mission>:<run>` -> the mission id (M10: the sets of already posted reports are trimmed by mission). */
+/** `report:<mission>` (run 1) or `report:<mission>:<run>` -> the mission id (the sets of already posted reports are trimmed by mission). */
 export function reportMissionOf(msgId: string): string {
   return msgId.replace(/^report:/, "").replace(/:\d+$/, "");
 }
@@ -122,23 +122,23 @@ export interface MissionsContext {
   configDir?: string;
   stateDir?: string;
   onError?: (err: unknown) => void;
-  /** R203-D: structured log sink (defaults to writeLogLine on stderr). */
+  /** Structured log sink (defaults to writeLogLine on stderr). */
   log?: (entry: { level: "debug" | "info" | "warn" | "error"; msg: string; [k: string]: unknown }) => void;
   /** Overrides the socket adapter around `core` (tests). */
   missionsCore?: MissionsCorePort;
   /** Minion: opens a task's app (A10 web pane / E16-S08 desktop). Default refuses, so the task blocks app_crash. */
   appHost?: AppHost;
-  /** R136: a mission step starts its turn on this node: the owner's attached tabs join its mission now (wire_services.ts bindBrowserTabMission). */
+  /** A mission step starts its turn on this node: the owner's attached tabs join its mission now (wire_services.ts bindBrowserTabMission). */
   onStepStart?: (mission: { id: string; name: string }) => Promise<void> | void;
-  /** Overlord: its own A10 pane controller, so the owner's Open app on the main machine opens a pane here (card t_b0b0a212). */
+  /** Overlord: its own A10 pane controller, so the owner's Open app on the main machine opens a pane here. */
   localPanes?: import("../../mission/src/openapp/minion.ts").OpenAppPanes | null;
-  /** R111: how long the overlord waits for a minion's clean-up answer (default 15 s; tests shorten it). */
+  /** How long the overlord waits for a minion's clean-up answer (default 15 s; tests shorten it). */
   cleanupTimeoutMs?: number;
-  /** R111b: how long a chat may be marked working before it counts as stuck (default 30 minutes; tests shorten it). */
+  /** How long a chat may be marked working before it counts as stuck (default 30 minutes; tests shorten it). */
   chatTurnLimitMs?: number;
-  /** Overlord: its own Windows desktop (a getter), so the owner's Open app can start a desktop app on the main machine (R81). */
+  /** Overlord: its own Windows desktop (a getter), so the owner's Open app can start a desktop app on the main machine. */
   localDesktop?: () => import("../../mission/src/openapp/minion.ts").OpenAppDesktop | null | undefined;
-  /** The tabs the owner attached from his own Chrome on this node (browser extension); Agent Chat lists them (card t_67ea0d28). */
+  /** The tabs the owner attached from his own Chrome on this node (browser extension); Agent Chat lists them. */
   browserTabs?: () => Array<{ pane_id: string; app: string; url: string; title: string }>;
   /** Overlord: the approvals Agent Chat shows (own panes announce here; minion panes forward their notices). */
   chatApprovals?: import("../../mission/src/assist/index.ts").ChatApprovals;
@@ -154,14 +154,14 @@ export interface MissionsContext {
   pane?: FindingPane;
   /** Overlord: runs the goal judgement turn when a mission reaches judging. */
   runTurn?: RunTurnFn;
-  /** R123: Agent Chat's /stop, /steer and /btw on the live assist agent (mission/src/assist/control.ts assistControlFromTurns). */
+  /** Agent Chat's /stop, /steer and /btw on the live assist agent (mission/src/assist/control.ts assistControlFromTurns). */
   assistControl?: import("../../mission/src/assist/assist.ts").AssistControl;
   /** Overlord ledger poll and degraded tick (default 1 s). */
   pollMs?: number;
 }
 
 /**
- * R112d (the R112b review fix): how the overlord asks a machine for its learned skills of an app, for the planner's app card. The main
+ * How the overlord asks a machine for its learned skills of an app, for the planner's app card. The main
  * machine answers from its own learning service; another machine through `remote` when the node has one. No way to ask = no answer
  * (the planner then plans without skill names for that machine, as before).
  */
@@ -196,15 +196,15 @@ export interface MissionsHandle {
   judge?: GoalJudge;
   /** Overlord: serves the kanban, chat and judge routes; false when the path is not one of them. */
   http?(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
-  /** R111: agent bus handlers `cleanup.list` / `cleanup.clean` (the agent tool `cleanup`); the node merges them into its bus handlers. */
+  /** Agent bus handlers `cleanup.list` / `cleanup.clean` (the agent tool `cleanup`); the node merges them into its bus handlers. */
   busHandlers?: Record<string, (agent: string, params: unknown) => Promise<unknown>>;
-  /** R111: this node's leftovers finder, service and sweeper. */
+  /** This node's leftovers finder, service and sweeper. */
   cleanup?: NodeCleanup;
   /** Overlord: the real service behind the /mission/ web router (list, create, plan, plan edit, start). */
   web?: MissionWebService;
   /** Overlord: reads new ledger events into every projection. */
   poll(): Promise<void>;
-  /** Overlord (M10): the missions whose chat lines and board are in memory right now. */
+  /** Overlord: the missions whose chat lines and board are in memory right now. */
   held?(): { chat: string[]; kanban: string[] };
   /** Overlord: one offline-minion pass (degraded tasks, blocked missions). */
   degradedTick(): Promise<void>;
@@ -212,7 +212,7 @@ export interface MissionsHandle {
 }
 
 export const DEFAULT_POLL_MS = 1_000;
-/** v1.2.0 M5a: the overlord's poll while no mission runs (and no rerun was asked). */
+/** The overlord's poll while no mission runs (and no rerun was asked). */
 export const IDLE_POLL_MS = 5_000;
 /** How long the poll stays at the fast rate after a mission or rerun event (a mission's first task claim may come a moment later). */
 const HOT_MS = 30_000;
@@ -282,7 +282,7 @@ const noHost: AppHost = {
 };
 
 /**
- * R112e: the step port with a `snap` added when this node can take a frame of a pane (watchPaneOf): a watch step keeps a small picture at its
+ * The step port with a `snap` added when this node can take a frame of a pane (watchPaneOf): a watch step keeps a small picture at its
  * start, on each target change and at its end. A port that already has its own snap, or a node with no pane frames, is returned as it is.
  */
 export function withWatchPictures(base: StepPort, pane: { frame(paneId: string): Promise<Uint8Array | null> } | undefined, store: (jpeg: Uint8Array) => Promise<string>): StepPort {
@@ -297,7 +297,7 @@ export function withWatchPictures(base: StepPort, pane: { frame(paneId: string):
 }
 
 /**
- * R112e rework: the pane source of a REAL node, for MissionsContext.pane (wire_services.ts sets it). Its frame comes from the node's pane
+ * The pane source of a REAL node, for MissionsContext.pane (wire_services.ts sets it). Its frame comes from the node's pane
  * controller (a web pane: a screenshot taken for the agent that owns the pane) or its Windows desktop (a window Open app started: pane id
  * desktop:<id>); its snapshot text from the controller (a desktop window gives no page text). A failed shot gives no picture, never an
  * error to the watch. Undefined when the node has neither panes nor a desktop.
@@ -355,7 +355,7 @@ interface TabSelection {
 }
 
 /**
- * D109d: a mission's agent meets only its own mission's attached tabs. On a minion the tabs join the mission that runs there; on the main
+ * A mission's agent meets only its own mission's attached tabs. On a minion the tabs join the mission that runs there; on the main
  * machine they followed the mission picked on the Operation page, so a step of any other mission saw an empty pane_list. While a step runs
  * here the tabs join its mission (the latest step wins, as on a minion); the owner's pick is remembered and applies when the steps end.
  * A pane the owner took over stays refused: that is its lease, not this selection.
@@ -400,7 +400,7 @@ function createStepTabs(onError: (err: unknown) => void) {
 // ---- minion -----------------------------------------------------------------------------------------------------
 
 /**
- * The T107 mission runner of this node with its onTask hook and the finding tool context. A minion runs its mission
+ * The mission runner of this node with its onTask hook and the finding tool context. A minion runs its mission
  * tasks with it; the overlord uses it for the steps assigned to the main machine (its own TaskRunner, fleet.ts).
  * `sender` carries the runner's task.progress and steer answers.
  */
@@ -414,7 +414,7 @@ function localMissionRunner(
   stepTabs?: ReturnType<typeof createStepTabs>,
 ): { runner: MissionRunner; hook: TaskHook; handlers: Record<string, Handler>; cancelTask: (taskId: string, reason?: string) => Promise<void>; stop: () => void } {
   const runner = createMissionRunner({
-    // v1.1.1 D19 (R195): a step the check did not confirm keeps its recording until the owner answers ("step 4 worked" keeps it as a skill)
+    // A step the check did not confirm keeps its recording until the owner answers ("step 4 worked" keeps it as a skill)
     holdLearnForOwner: true,
     host: ctx.appHost ?? noHost,
     agent: ctx.missionAgent ?? noAgent,
@@ -431,19 +431,19 @@ function localMissionRunner(
     // Steer answers and step progress of mission tasks are task.* too: ledger first, as the TaskRunner's (fleet.ts).
     sender: sender as never,
     onError,
-    // R166: a watch's data older than this many seconds is not live (KHEIRA_STALE_AFTER_S; default 300)
+    // A watch's data older than this many seconds is not live (KHEIRA_STALE_AFTER_S; default 300)
     ...(parseStaleAfterS(process.env["KHEIRA_STALE_AFTER_S"]) !== undefined ? { staleAfterS: parseStaleAfterS(process.env["KHEIRA_STALE_AFTER_S"])! } : {}),
     ...(ctx.onStepStart ? { onStepStart: ctx.onStepStart } : {}),
-    // R180: a step starting on its pane puts that pane on the mission's canvas (main machine) and on this machine's minion page canvas
+    // A step starting on its pane puts that pane on the mission's canvas (main machine) and on this machine's minion page canvas
     onPaneUse: (e) => emitPaneUse(e),
-    // R183: the pause between plan steps (KHEIRA_STEP_PAUSE_MS; default 3000, 0 = none)
+    // The pause between plan steps (KHEIRA_STEP_PAUSE_MS; default 3000, 0 = none)
     ...(/^\d+$/.test(process.env["KHEIRA_STEP_PAUSE_MS"] ?? "") ? { stepPauseMs: Number(process.env["KHEIRA_STEP_PAUSE_MS"]) } : {}),
-    // R205-E: context usage and compaction count from the node's meter for rollover at brief() time
+    // Context usage and compaction count from the node's meter for rollover at brief() time
     contextUsage: (session_id) => nodeContextMeter().sessionUsage(session_id),
     compactions: (session_id) => nodeContextMeter().compactions(session_id),
-    // R112d: a plan's once steps run one by one (skill, direct way, agent on the page) with their done-when checked from page structure
-    // D109e: the port reads this node's ledger, so a stuck step's extra try gets the mission's recommendation lines
-    // R112e: ...and a timed watch step keeps a small picture (a stored frame of the pane) at its start, on each target change and at its end
+    // A plan's once steps run one by one (skill, direct way, agent on the page) with their done-when checked from page structure
+    // The port reads this node's ledger, so a stuck step's extra try gets the mission's recommendation lines
+    // ...and a timed watch step keeps a small picture (a stored frame of the pane) at its start, on each target change and at its end
     steps: withWatchPictures(ctx.missionSteps ?? nodeStepPort(port), watchPaneOf(ctx), async (jpeg) => {
       const r = await port.call<{ sha256?: string }>("blob.put", { content_type: "image/jpeg", encoding: "base64", data: Buffer.from(jpeg).toString("base64") });
       if (!r?.sha256) throw new Error("blob.put returned no hash");
@@ -522,7 +522,7 @@ function localMissionRunner(
     return res;
   };
   const unhook = onTask(hook);
-  // D48: the overlord says a mission ended (mission.mode push with `ended`): its panes on this machine close and its approval is forgotten;
+  // The overlord says a mission ended (mission.mode push with `ended`): its panes on this machine close and its approval is forgotten;
   // a mode change forgets an approval given under the old mode.
   const unEnded = onMissionEnded((mission_id) => runner.endMission(mission_id));
   const unMode = onMissionMode((mission_id, mode) => runner.modeChanged(mission_id, mode));
@@ -537,13 +537,13 @@ function localMissionRunner(
       await cancelLocalTurn(entry.agent, ses.segment > 1 ? ses.id : entry.session_id);
     }
   };
-  // R180: an agent acting on a pane (pane socket, panes.ts) is matched to its running step's mission here; the run's chat lines then name it
+  // An agent acting on a pane (pane socket, panes.ts) is matched to its running step's mission here; the run's chat lines then name it
   const unPaneUse = setPaneUseMission((agent, paneId) => runner.notePaneUse(agent, paneId));
   return { runner, hook, handlers, cancelTask, stop: () => (unhook(), unEnded(), unMode(), unPaneUse()) };
 }
 
 /**
- * R111: this node's leftovers finder, clean-up service and 10-minute sweeper over its real pane list (and, on the
+ * This node's leftovers finder, clean-up service and 10-minute sweeper over its real pane list (and, on the
  * overlord, the kanban cards). Dead references clear by themselves on start and every 10 minutes; a live app closes
  * only through the service, on the owner's yes.
  */
@@ -586,7 +586,7 @@ function bindCleanup(
       onError(err);
     }
   };
-  // R111b: the other kinds of leftovers. Each reader answers from the store the wire that owns it registered (cleanup_hook.ts) and
+  // The other kinds of leftovers. Each reader answers from the store the wire that owns it registered (cleanup_hook.ts) and
   // judges a window on the machine it belongs to; a store this node does not have lists nothing.
   const mission = (id: string): string => {
     const name = extra.missionName?.(id);
@@ -668,7 +668,7 @@ function bindCleanup(
 }
 
 function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string, config: MissionsConfig, onError: (err: unknown) => void): MissionsHandle {
-  // D12 (10 Dec "effibit01's own page also showed no step lines"): the runner's step lines also go to this machine's work recorder,
+  // The runner's step lines also go to this machine's work recorder,
   // which the minion page's Agent Chat reads (GET /mission/api/assist workLines), as fleet.ts does for the TaskRunner's lines
   const local = localMissionRunner(ctx, port, config, onError, workNoteSender(ledgerFirstSender(port, onError)));
   const { runner, hook, handlers } = local;
@@ -676,7 +676,7 @@ function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string,
     runner.steer(d.envelope.payload as never).catch(onError);
   });
   setLocalSteer((p) => runner.steer(p as never)); // the minion page's Talk to picker steers its own tasks through this
-  // R111: a minion cannot tell whether a mission ended, so the overlord says which missions are not finished with every clean-up
+  // A minion cannot tell whether a mission ended, so the overlord says which missions are not finished with every clean-up
   // request (mission/src/cleanup/remote.ts). Until it has, no mission's app is called finished; the apps the owner opened and the
   // tabs he attached are listed and closed only when named. The overlord asks over terminal.run (command cleanup_op).
   let unfinished: Set<string> | null = null;
@@ -731,7 +731,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   if (!config.mission.enabled) {
     return { role: "overlord", handlers: {}, poll: async () => {}, degradedTick: async () => {}, close: async () => {} };
   }
-  // v1.2.0 M5a: poll at pollMs (1 s) while a mission runs or a rerun is asked, else every IDLE_POLL_MS. Our own mission writes wake the poll at once.
+  // Poll at pollMs (1 s) while a mission runs or a rerun is asked, else every IDLE_POLL_MS. Our own mission writes wake the poll at once.
   const fastMs = ctx.pollMs ?? DEFAULT_POLL_MS;
   const idleMs = Math.max(fastMs, IDLE_POLL_MS);
   let hotUntil = 0;
@@ -760,9 +760,9 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     return r;
   };
   // Steps assigned to the main machine run on the overlord's own TaskRunner (fleet.ts); with an app host (a pane
-  // controller) they run through the same T107 mission runner as a minion's: the app opens in a pane, the agent gets
+  // controller) they run through the same mission runner as a minion's: the app opens in a pane, the agent gets
   // the pane, approvals and findings of the mission.
-  // R145: their progress ("Step n of m: ...", heartbeats, the paused question) goes where a minion's goes: through the sender of the
+  // Their progress ("Step n of m: ...", heartbeats, the paused question) goes where a minion's goes: through the sender of the
   // TaskRunner that runs them (fleet.ts selfSender -> this machine's task queue, ledger task_progress), so the task moves to running,
   // the lines show in the mission chat and the chat's Stop finds a running task. Before, a no-op sender dropped every line: the task
   // stayed claimed for the whole run and Stop to minion:<this machine> was refused.
@@ -771,7 +771,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   let selfOut: { send(kind: string, payload: Record<string, unknown>): Promise<unknown> } | null = null;
   const selfProgress = {
     send: async (kind: string, payload: Record<string, unknown>): Promise<unknown> => {
-      // R158: a step of this machine's own minion (n-local) ended: its try goes to the planner journal (a remote one comes by the fleet bus)
+      // A step of this machine's own minion (n-local) ended: its try goes to the planner journal (a remote one comes by the fleet bus)
       if (kind === "task.progress" && payload["step_try"]) recordStepTry(payload);
       return selfOut ? selfOut.send(kind, payload) : { msg_id: "self" };
     },
@@ -787,13 +787,13 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       return wrap(inner);
     };
   }
-  // The same mission.db and fleet.db files the T106 fleet services keep (a second connection each).
+  // The same mission.db and fleet.db files the fleet services keep (a second connection each).
   const missionStore = new MissionStore(dbPath(ctx.stateDir, "mission.db"));
   const missions = new Missions({ store: missionStore, append });
   const taskStore = new TaskStore(dbPath(ctx.stateDir, "fleet.db"));
   const tasks = new FleetTasks({ store: taskStore, append });
 
-  // R158: the planner learns from every mission step (learn/plan_journal.ts): one planner skill per app on this machine, the one that
+  // The planner learns from every mission step (learn/plan_journal.ts): one planner skill per app on this machine, the one that
   // plans, kept outside the skills folder (deleting all learned skills never touches it). Steps of this machine's own minion come through
   // selfProgress, a remote minion's (effibit01) through the fleet bus below; a machine that sends no step_try is read from its step results.
   const plannerJournal = ctx.stateDir ? new PlanJournalStore(path.join(ctx.stateDir, "planner")) : null;
@@ -829,13 +829,13 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   };
 
   const consumer = new FindingsConsumer(missionStore);
-  // R87: what each task_blocked event said (the plain line, the step), for the mission view's `block`; refilled from the ledger on a restart.
+  // What each task_blocked event said (the plain line, the step), for the mission view's `block`; refilled from the ledger on a restart.
   const blockInfo = new Map<string, { reason: string; detail?: string; step?: number; steps?: number; node?: string }>();
-  // R87: a Continue starts a new task that takes over from the blocked one (body.resume_of); the old one no longer holds the mission blocked.
+  // A Continue starts a new task that takes over from the blocked one (body.resume_of); the old one no longer holds the mission blocked.
   const markTakenOver = (task_id: string): void => {
     missionStore.stmt("UPDATE mission_task_states SET final = 1 WHERE task_id = ? AND state = 'blocked'").run(task_id);
   };
-  // v1.2.0 M10 (R206): the open missions (store state, refreshed before each trim); only they and ended ones touched in the last day stay in memory.
+  // The open missions (store state, refreshed before each trim); only they and ended ones touched in the last day stay in memory.
   let openIds = new Set<string>();
   const refreshOpen = (): void => {
     const now = Date.now();
@@ -899,7 +899,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     return p;
   };
   const projection = new KanbanProjection({ isOpen: (m) => openIds.has(m), load: async (m) => (await scanMission(m)).kanban as never });
-  // R111: card window ids Kheira's clean-up dropped stay dropped after a restart (the ledger replay would bring them back).
+  // Card window ids Kheira's clean-up dropped stay dropped after a restart (the ledger replay would bring them back).
   const clearedFile = ctx.stateDir ? path.join(ctx.stateDir, "cleared-card-panes.json") : null;
   if (clearedFile) {
     try {
@@ -964,7 +964,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   });
 
   /**
-   * v1.1.1 D19 (R195): the mission chat POST (no `to`) of the mission's done words ("the mission is done") ends the mission as the owner's
+   * The mission chat POST (no `to`) of the mission's done words ("the mission is done") ends the mission as the owner's
    * confirm (ownerConfirm) before the owner's line is kept, so the step-answer path below finds nothing waiting; the plain line follows it.
    */
   class OwnerWordsChat extends MissionChat {
@@ -982,7 +982,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       return msg;
     }
   }
-  /** R195: one plain line from the mission in its own chat (the ledger's mission_msg, applied to the chat at once). */
+  /** One plain line from the mission in its own chat (the ledger's mission_msg, applied to the chat at once). */
   const sayInChat = async (mission_id: string, text: string): Promise<void> => {
     const payload = { mission_id, msg_id: `owner-word:${randomUUID().slice(0, 12)}`, from: "mission", text, at: new Date().toISOString() };
     const [r] = await append([{ kind: "mission_msg" as LedgerAppendEventInput["kind"], payload, sensitivity: "internal" }]);
@@ -1008,28 +1008,28 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       if (!local) throw new Error("this machine has no mission runner for its own tasks");
       await local.runner.steer(p as never);
     },
-    // R113m: "stop mission" in chat ends every running step on every machine (the same stop as the Operation page's Stop button)
+    // "stop mission" in chat ends every running step on every machine (the same stop as the Operation page's Stop button)
     stopMission: async (mission_id, by) => {
       const r = await stopRunningMission(mission_id, by);
       return { said: r.said };
     },
-    // R155: a bare Stop in the mission chat ends the mission as well as telling the runner
+    // A bare Stop in the mission chat ends the mission as well as telling the runner
     stopIfOpen: (mission_id, by) => stopIfOpen(mission_id, by),
-    // v1.1.1 D14: "retry" / "skip" answer the CURRENT run's step that waits for Retry / Skip / Stop (its block of kind question)
+    // "retry" / "skip" answer the CURRENT run's step that waits for Retry / Skip / Stop (its block of kind question)
     waitingTask: (mission_id) => waitingStep(mission_id),
-    // D14: the reply names the machine as the owner knows it ("Retrying step 2 on effibit01."), never its node id
+    // The reply names the machine as the owner knows it ("Retrying step 2 on effibit01."), never its node id
     machineName: (node) => planMachines()[node],
-    // v1.1.1 D18 (R193): the main machine is named by this computer's name, never "main machine" or its node id
+    // The main machine is named by this computer's name, never "main machine" or its node id
     selfName: () => os.hostname() || undefined,
-    // R193: GET chat/agents lists the current run's tasks only (15 old runs were 15 Talk to entries)
+    // GET chat/agents lists the current run's tasks only (15 old runs were 15 Talk to entries)
     currentRun: (mission_id, task_id) => ofCurrentRun(mission_id, task_id),
-    // v1.2.0 M10 (R206): open missions and ended ones touched in the last day stay in memory; an older one is read from the ledger when a page asks
+    // Open missions and ended ones touched in the last day stay in memory; an older one is read from the ledger when a page asks
     isOpen: (m) => openIds.has(m),
     load: async (m) => (await scanMission(m)).chat as never,
   });
   const judge = new GoalJudge({ missions: missions as never, append });
-  // Operations pages (spec 010 T121): machines and approvals, routed before the mission handlers.
-  /** R140: machine names by node id, as the fleet last said (the plan's approval text names machines, not ids). */
+  // Operations pages (spec 010): machines and approvals, routed before the mission handlers.
+  /** Machine names by node id, as the fleet last said (the plan's approval text names machines, not ids). */
   const nodeNames = new Map<string, string>();
   const rememberNames = <T,>(st: T): T => {
     const nodes = (st as { nodes?: Array<{ node_id?: unknown; name?: unknown; host?: unknown }> } | null)?.nodes;
@@ -1041,24 +1041,24 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   };
   const ops = createOps({ fleetStatus: () => port.call("fleet.status", {}), kanban: projection, chat });
 
-  // the planner may assign a step to the main machine (card t_9ecd4077): fleet.status plus the overlord's own row
-  // R73: the trust wiring (wireTrustOverlord, below) owns the modes; fan-out and chat work read them through this late binding
+  // The planner may assign a step to the main machine: fleet.status plus the overlord's own row
+  // The trust wiring (wireTrustOverlord, below) owns the modes; fan-out and chat work read them through this late binding
   // so EVERY task body carries the mission's effective mode (the minion cannot learn a mode chosen before any task existed otherwise).
   let trustModes: Modes | undefined;
-  // R112d: another machine's learned skills come over the fleet channel (plan/skills_remote.ts; wire_ui_overlord.ts owns the ask, wire_ui_minion.ts the answer).
+  // another machine's learned skills come over the fleet channel (plan/skills_remote.ts; wire_ui_overlord.ts owns the ask, wire_ui_minion.ts the answer).
   // ctx.minionSkills overrides it (tests). The handle is bound late: wireUiOverlord runs further down.
   let uiAskSkills: AskSkills | null = null;
   const askSkills: AskSkills = ctx.minionSkills ?? ((node, app) => (uiAskSkills ? uiAskSkills(node, app) : Promise.reject(new Error("the fleet is not ready"))));
-  // R122: which run of each mission this is (1 = the first; each set-up-again adds one), counted from the ledger's done|failed -> draft moves, so a
+  // Which run of each mission this is (1 = the first; each set-up-again adds one), counted from the ledger's done|failed -> draft moves, so a
   // restart that replays the ledger gets the same numbers. The tasks of a run and the step results they send carry their run, so a rerun's
   // report holds only its own steps and its tasks never reuse the first run's keys.
   const runsOf = new Map<string, number>();
   const runNow = (mission_id: string): number => runsOf.get(mission_id) ?? 1;
   const taskRun = new Map<string, number>();
   const preCounted = new Map<string, number>(); // reruns counted by startRerun whose ledger move the poll has not seen yet
-  /** D12: a task of the mission's current run (taskRun is filled from the ledger; a task not seen yet counts as the current run's). */
+  /** A task of the mission's current run (taskRun is filled from the ledger; a task not seen yet counts as the current run's). */
   const ofCurrentRun = (mission_id: string, task_id: string): boolean => (taskRun.get(task_id) ?? runNow(mission_id)) === runNow(mission_id);
-  /** R50: a chat watch job (body.watch) runs until the owner stops it: a monitor beside the run, not a run of steps. */
+  /** A chat watch job (body.watch) runs until the owner stops it: a monitor beside the run, not a run of steps. */
   const isWatchTask = (task_id: string): boolean => {
     try {
       return !!(JSON.parse(taskStore.get(task_id)?.body ?? "{}") as { watch?: unknown }).watch;
@@ -1067,8 +1067,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
   };
   /**
-   * D12: the run of the mission still running (a claimed, running or blocked task of its current run), else undefined. A watch job that
-   * is only watching does not count (the owner may still add work beside it, R50); one blocked on the owner does.
+   * The run of the mission still running (a claimed, running or blocked task of its current run), else undefined. A watch job that
+   * is only watching does not count (the owner may still add work beside it); one blocked on the owner does.
    */
   const busyRun = (mission_id: string): number | undefined =>
     consumer
@@ -1085,7 +1085,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     },
     fleetStatus: planningFleetStatus({ fleetStatus: () => port.call("fleet.status", {}).then(rememberNames), hello: () => port.call("core.hello", {}), hasPanes: () => !!ctx.localPanes }),
     tasks: tasks as never,
-    // R112b review fix: the planner sees each machine's working skills (name, inputs, goal) for the mission's apps
+    // The planner sees each machine's working skills (name, inputs, goal) for the mission's apps
     // a machine that does not answer is left out and the owner is told so once, in plain words (the plan goes on without its skills)
     appAbilities: (p: { apps: AppRecord[]; minions: MinionInfo[]; mission_id?: string }) =>
       collectAppAbilities(
@@ -1101,14 +1101,14 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
           },
         },
       )(p),
-    // D28/D32: a failed plan's reason goes into the mission's chat history, once
+    // A failed plan's reason goes into the mission's chat history, once
     say: async (mission_id: string, text: string) => {
       if (ctx.stateDir) await postMissionChatLine(ctx.stateDir, mission_id, text);
     },
-    // R158: the planner reads its own lessons for the mission's apps, and a started step carries how its app showed it done before
+    // The planner reads its own lessons for the mission's apps, and a started step carries how its app showed it done before
     plannerLessons: (apps: string[]) => plannerJournal?.lessonsFor(apps) ?? [],
-    // R171 (R170's chat part): the owner's Agent Chat instructions for the mission reach the planner, and are kept as owner lessons.
-    // R200 F9: every chat is its own file under <state>/assist-chats/; the one reader also reads an assist.json not moved yet.
+    // The owner's Agent Chat instructions for the mission reach the planner, and are kept as owner lessons.
+    // Every chat is its own file under <state>/assist-chats/; the one reader also reads an assist.json not moved yet.
     ownerNotes: (mission_id: string) => {
       if (!ctx.stateDir) return [];
       try {
@@ -1138,15 +1138,15 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     const code = (err as { code?: unknown })?.code;
     throw new MissionWebError(typeof code === "string" ? code : "E_BAD_REQUEST", err instanceof Error ? err.message : String(err));
   };
-  /** R87: the node a blocked task ran on: the machine that claimed it, else the one it was assigned to. */
+  /** The node a blocked task ran on: the machine that claimed it, else the one it was assigned to. */
   const nodeOfTask = (task_id: string): string => {
     const t = taskStore.get(task_id);
     const claimed = taskStore.runs(task_id).at(-1)?.claimed_by;
     return claimed || (t?.assignee.startsWith("minion:") ? t.assignee.slice("minion:".length) : "") || blockInfo.get(task_id)?.node || "";
   };
-  /** R87: a task of the mission waits for an owner approval: an R73 run approval, or a machine's "Waiting for the owner's approval" progress line. */
+  /** A task of the mission waits for an owner approval: a run approval, or a machine's "Waiting for the owner's approval" progress line. */
   const approvalOf = (mission_id: string): { task_id: string; node: string } | undefined => {
-    // D12: only the current run's approval; an older run's can never be the one the owner answers
+    // Only the current run's approval; an older run's can never be the one the owner answers
     const run = runApprovals.pending(mission_id).find((r) => ofCurrentRun(mission_id, r.task_id));
     if (run) return { task_id: run.task_id, node: run.minion };
     for (const t of taskStore.list({ mission_id })) {
@@ -1155,12 +1155,12 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
     return undefined;
   };
-  /** R87: why a blocked mission is blocked; undefined for any other state. */
+  /** Why a blocked mission is blocked; undefined for any other state. */
   const blockFor = (mission: { mission_id: string; state: string }): MissionBlock | undefined => {
     if (mission.state !== "blocked") return undefined;
     const blocked: BlockedTask[] = consumer
       .taskStates(mission.mission_id)
-      // D12: only the current run's question (a 9 Dec one never comes back); times compared as times, not text
+      // Only the current run's question (a 9 Dec one never comes back); times compared as times, not text
       .filter((r) => r.state === "blocked" && !r.final && ofCurrentRun(mission.mission_id, r.task_id))
       .sort((a, b) => byTime(a.updated_at, b.updated_at))
       .map((r) => {
@@ -1184,7 +1184,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
   };
   /**
-   * R140 / v1.0.12 review: the machine names a plan card shows, by node id. The main machine's own node (Ryzen's n-local, fleet.ts
+   * The machine names a plan card shows, by node id. The main machine's own node (Ryzen's n-local, fleet.ts
    * selfRunner) is often not a row of fleet.status, so it is named by this computer's host name, never by its id.
    */
   const planMachines = (): Record<string, string> => {
@@ -1206,13 +1206,13 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         title: mission.name || mission.objective || mission.text,
         steps: [...rows].sort((a, b) => a.step_no - b.step_no),
         changes: ownerChangesOf(mission.text),
-        // v1.0.12 review: the re-plan card names machines too (before: "Machine: n-local" on Ryzen)
+        // The re-plan card names machines too (not "Machine: n-local" on Ryzen)
         ...(Object.keys(planMachines()).length > 0 ? { machines: planMachines() } : {}),
       });
     }
   };
   /**
-   * R113h: Start on a planned mission shows the plan as the chat's one plan card (kept if one for this revision already waits, else posted)
+   * Start on a planned mission shows the plan as the chat's one plan card (kept if one for this revision already waits, else posted)
    * and waits for its Approve. False when nothing was asked: not planned, or no chat to ask in.
    */
   const askPlanApproval = (missionId: string): boolean => {
@@ -1228,14 +1228,14 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         title: mission.name || mission.objective || mission.text,
         steps: [...rows].sort((a, b) => a.step_no - b.step_no),
         changes: ownerChangesOf(mission.text),
-        // R140: the plan names machines by name (planning read the fleet just before)
+        // The plan names machines by name (planning read the fleet just before)
         ...(Object.keys(planMachines()).length > 0 ? { machines: planMachines() } : {}),
       });
     }
     return true;
   };
   /**
-   * R122: set an ended mission (done, or stopped) up again: the SAME mission goes back to draft (no copy), keeping its objective, apps and
+   * Set an ended mission (done, or stopped) up again: the SAME mission goes back to draft (no copy), keeping its objective, apps and
    * earlier reports. The run is counted at once, so the next plan and its task keys already know it.
    */
   const startRerun = async (missionId: string, by: string): Promise<{ mission: unknown }> => {
@@ -1260,9 +1260,9 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
     await missions.archive({ mission_id, by: actor, reason: "cancelled by owner" });
   });
-  /** R113m: an attached tab of the owner's own browser (the add-on names its panes x-<n>-...): a mission's stop or archive never closes one. */
+  /** An attached tab of the owner's own browser (the add-on names its panes x-<n>-...): a mission's stop or archive never closes one. */
   const isAttachedTabPane = (pane_id: string): boolean => /^x-\d+-/.test(pane_id);
-  /** R113m: a way to cancel each task of a mission once, on the machine that runs it (this machine's own runner, or a task.cancel over the fleet). */
+  /** A way to cancel each task of a mission once, on the machine that runs it (this machine's own runner, or a task.cancel over the fleet). */
   const emitLog = ctx.log ?? writeLogLine;
   const taskCanceller = async (reason: string, by?: string) => {
     const selfId = await getSelfId();
@@ -1275,7 +1275,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       else await port.call("fleet.send", { kind: "task.cancel", to: node, payload: { task_id: taskId, reason } }).catch(onError);
     };
     /**
-     * Every task of the mission that is not finished, on every machine. R127: the task also ends here, in this machine's task queue
+     * Every task of the mission that is not finished, on every machine. the task also ends here, in this machine's task queue
      * (blocked "cancelled"), so it is never sent again: before, only the machine was asked, and a task whose turn did not come back
      * stayed running here; when that machine restarted, its lease ran out and the queue sent the archived mission's task again
      * (and a live mission's task waited behind it). A blocked task is told too (its machine may still be running it).
@@ -1302,10 +1302,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     return { isSelf, cancelTask, cancelAll };
   };
   /**
-   * R113m: the owner stops a RUNNING mission (chat "stop mission", the Operation page's Stop, POST /mission/api/<id>/stop). Every step that is
+   * The owner stops a RUNNING mission (chat "stop mission", the Operation page's Stop, POST /mission/api/<id>/stop). Every step that is
    * not finished is cancelled on every machine at once; the mission ends failed with a "stopped by" reason, which ends it for the machines
-   * (D48: each closes only the windows THIS mission opened: the owner's attached tabs and opened apps stay) and makes the single end report
-   * (R112f) say it was stopped and what was done.
+   * (each closes only the windows THIS mission opened: the owner's attached tabs and opened apps stay) and makes the single end report
+   *  say it was stopped and what was done.
    */
   const STOPPED_SAID = "I stopped the mission on every machine. Your attached tabs and the apps you opened are still open. The end report says what was done.";
   const stopRunningMission = async (missionId: string, actor: string): Promise<{ mission_id: string; state: "failed"; reason: string; said: string }> => {
@@ -1319,7 +1319,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     return { mission_id: missionId, state: "failed", reason, said: STOPPED_SAID };
   };
   /**
-   * R155: the owner's bare Stop in a mission's chat (Agent Chat to a machine or the Mission agent, or the mission chat) ends the mission itself:
+   * The owner's bare Stop in a mission's chat (Agent Chat to a machine or the Mission agent, or the mission chat) ends the mission itself:
    * a running one is stopped as the Stop button does it, a blocked one (a step waiting for Retry / Skip / Stop, a cap, an error) is stopped through
    * its block. Null when the mission is neither running nor blocked: there is nothing to end. Before, the Stop only reached the machine's runner
    * or its model ("Stopped - nothing was changed on screen") and the mission stayed running until it was archived.
@@ -1331,12 +1331,12 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     await web.stopMission!(missionId, actor);
     return { said: STOPPED_SAID };
   };
-  /** D12: the plain words while the mission's run is still running, else null (the chat helper hands nothing out then). */
+  /** The plain words while the mission's run is still running, else null (the chat helper hands nothing out then). */
   const runBusy = (mission_id: string): string | null => {
     const run = busyRun(mission_id);
     return run === undefined ? null : runStillRunningText(run, missionPlainName(missions.get({ mission_id }).mission as never));
   };
-  /** v1.1.1 D14: the current run's step that waits for the owner's Retry / Skip / Stop (the mission's block of kind question), else undefined. */
+  /** The current run's step that waits for the owner's Retry / Skip / Stop (the mission's block of kind question), else undefined. */
   const waitingStep = (mission_id: string): { task_id: string; step?: number } | undefined => {
     try {
       const block = blockFor(missions.get({ mission_id }).mission as never);
@@ -1346,29 +1346,29 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
   };
   /**
-   * v1.1.1 D14 (R194, design decision 8): the owner's words typed in the mission's own chat (Agent Chat with that mission) that answer the
+   * The owner's words typed in the mission's own chat (Agent Chat with that mission) that answer the
    * waiting step: sent the mission chat's steer way (MissionChat.answerWaiting -> task.steer -> the runner; the main machine's own runner for
    * n-local), never to a model. The plain line to say back, or null when they are no answer or no step waits.
    */
   const missionAct = async (mission_id: string, words: string, by: string): Promise<string | null> => {
     const actor = by.startsWith("human:") ? by : `human:${by}`;
     const word = missionWordOf(words);
-    // v1.1.1 D19 (R195): "the mission is done" / "mission successful" / "it worked" end the mission as confirmed by the owner
+    // "the mission is done" / "mission successful" / "it worked" end the mission as confirmed by the owner
     if (word === "done") return (await ownerConfirm(mission_id, actor))?.said ?? null;
     const named = word ? wordStep(word) : undefined;
     const w = word?.startsWith("worked:") ? waitingStep(mission_id) : undefined;
     if (w?.step !== undefined && named !== undefined && named !== w.step) {
-      // R195: only the step that waits can be confirmed by the owner's word; one they skipped stays not done
+      // Only the step that waits can be confirmed by the owner's word; one they skipped stays not done
       return workedNotWaitingLine({ named, waiting: w.step, skipped: skippedInRun(mission_id, named) });
     }
     return (await chat.answerWaiting(mission_id, words, actor))?.said ?? null;
   };
-  /** R195: the owner skipped step n of the mission's current run (its results so far say so). */
+  /** The owner skipped step n of the mission's current run (its results so far say so). */
   const skippedInRun = (mission_id: string, n: number): boolean =>
     [...(stepResultsByMission.get(`${mission_id}#${runNow(mission_id)}`)?.values() ?? [])].some((rs) => rs.some((r) => r.step === n && r.skipped));
   /**
-   * v1.1.1 D19 (R195, Cheng 10 Dec: "I should be able to say the mission is successful thru the chat agent and not always saying cannot
-   * confirm mission objectives which will not learn"). The owner's word that the mission is done: a step that waits for the owner is answered
+   * Owner, 10 Dec: "I should be able to say the mission is successful thru the chat agent and not always saying cannot
+   * confirm mission objectives which will not learn". The owner's word that the mission is done: a step that waits for the owner is answered
    * "worked" first (the runner confirms it by the owner and keeps its recording as a working skill), every open task is cancelled on every
    * machine (taskCanceller), the mission moves to judging and the owner's mission_goal_confirmed ends it done (judge/confirm.ts ownerConfirm);
    * the end report says "Objective met (confirmed by the owner)." The planner journal hears the run's steps as confirmed tries (a step the
@@ -1391,7 +1391,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     journalOwnerConfirmed(mission_id);
     return { said: `${name} is done: confirmed by you. What this run did is kept as working steps for next time.` };
   };
-  /** R195: the current run's steps the check did not fully confirm (not done, or done with doubt) go to the planner journal as confirmed by the owner. */
+  /** The current run's steps the check did not fully confirm (not done, or done with doubt) go to the planner journal as confirmed by the owner. */
   const journalOwnerConfirmed = (mission_id: string): void => {
     if (!plannerJournal) return;
     const byTask = stepResultsByMission.get(`${mission_id}#${runNow(mission_id)}`);
@@ -1418,7 +1418,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       return undefined;
     }
   };
-  /** D14: the running or claimed task of the mission's current run (the newest), and the machine it works on (as nodeOfTask). */
+  /** The running or claimed task of the mission's current run (the newest), and the machine it works on (as nodeOfTask). */
   const workingTask = (mission_id: string): { task_id: string; node: string } | undefined => {
     const live = taskStore.list({ mission_id }).filter((t) => (t.state === "running" || t.state === "claimed") && ofCurrentRun(mission_id, t.task_id) && !isWatchTask(t.task_id));
     const t = live.at(-1);
@@ -1426,7 +1426,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     const node = nodeOfTask(t.task_id);
     return node ? { task_id: t.task_id, node } : undefined;
   };
-  /** D14: the machine the mission's current run works on, by node id and plain name (the main machine by this computer's host name). */
+  /** The machine the mission's current run works on, by node id and plain name (the main machine by this computer's host name). */
   const missionMachine = async (mission_id: string): Promise<{ node: string; name: string } | null> => {
     const w = workingTask(mission_id);
     if (!w) return null;
@@ -1434,13 +1434,13 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     const named = planMachines()[w.node];
     return { node: w.node, name: named || (await machineName(w.node)) };
   };
-  /** D14: the missions with a running or blocked run; waiting: a step of it waits for the owner's Retry / Skip / Stop. */
+  /** The missions with a running or blocked run; waiting: a step of it waits for the owner's Retry / Skip / Stop. */
   const liveMissions = (): Array<{ mission_id: string; name: string; waiting: boolean }> =>
     missions
       .list({})
       .missions.filter((m) => m.state === "running" || m.state === "blocked")
       .map((m) => ({ mission_id: m.mission_id, name: missionPlainName(m as never), waiting: blockFor(m as never)?.kind === "question" }));
-  /** D14: the live mission whose current run works on `node` ("overlord" or nothing: this machine), for an approval that names no mission. */
+  /** The live mission whose current run works on `node` ("overlord" or nothing: this machine), for an approval that names no mission. */
   const missionOnNode = (node: string | undefined): string | undefined => {
     const self = selfIdCache;
     const want = !node || node === "overlord" ? self : node;
@@ -1448,7 +1448,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     return liveMissions().find((m) => workingTask(m.mission_id)?.node === want)?.mission_id;
   };
   /**
-   * v1.1.1 D18 (R193): the missions that get a Talk to entry in Agent Chat: not achieved (done) and not archived or deleted (missions.list
+   * The missions that get a Talk to entry in Agent Chat: not achieved (done) and not archived or deleted (missions.list
    * without archived ones; a deleted one is gone). One entry per mission however many runs it had.
    */
   const openMissions = (): Array<{ mission_id: string; name: string; state: string; waiting: boolean }> =>
@@ -1457,7 +1457,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       .missions.filter((m) => isOpenMission(m as never))
       .map((m) => ({ mission_id: m.mission_id, name: missionPlainName(m as never), state: m.state, waiting: blockFor(m as never)?.kind === "question" }));
   /**
-   * R193: how Agent Chat names a mission's lines: '<machine> · run <n>'. The machine from the line's sender ("minion:<node>", "overlord": this
+   * How Agent Chat names a mission's lines: '<machine> · run <n>'. The machine from the line's sender ("minion:<node>", "overlord": this
    * computer, also for Ryzen's own minion n-local) by the names the fleet gave (planMachines); the run from the task (taskRun, filled from the
    * ledger), a line about no task the mission's current run.
    */
@@ -1480,7 +1480,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   });
   const planningRun = new Set<string>(); // missions whose new run is being planned now: one plan card, however often it is asked
   /**
-   * D12: the owner asked in the mission's chat for a (new) run: never a direct assign. A run still running is refused in plain words;
+   * The owner asked in the mission's chat for a (new) run: never a direct assign. A run still running is refused in plain words;
    * an ended mission is set up again and planned, a draft is planned, a planned one shows its plan card: the run starts when the owner
    * approves that card in the mission's chat (setPlanHandler -> missionStart).
    */
@@ -1536,7 +1536,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         return webErr(err);
       }
     },
-    /** Task states and the latest findings, for the Mission agent's brief (R55). */
+    /** Task states and the latest findings, for the Mission agent's brief. */
     missionStatus(missionId: string) {
       return { task_states: consumer.taskStates(missionId), findings: consumer.findings(missionId).slice(-8) };
     },
@@ -1551,7 +1551,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     },
     async startMission(missionId, actor) {
       try {
-        // R113h (F2): ONE start rule. A planned mission asks for the same single plan approval the chat uses (the plan card in Agent Chat);
+        // ONE start rule. A planned mission asks for the same single plan approval the chat uses (the plan card in Agent Chat);
         // Approve then starts it with plan_approved, so no machine asks again for the same plan. With no chat to ask in, Start starts as before.
         const asked = askPlanApproval(missionId);
         if (asked) return { mission_id: missionId, state: "planned", task_ids: [], awaiting_plan_approval: true };
@@ -1561,7 +1561,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         return webErr(err);
       }
     },
-    /** R50: a chat instruction becomes mission work: ONE task on the machine under the mission (a draft or planned mission starts running). */
+    /** A chat instruction becomes mission work: ONE task on the machine under the mission (a draft or planned mission starts running). */
     async takeWork(input: { mission_id: string; node: string; machine_name: string; request: WorkRequest; by?: string; nonce?: string }) {
       try {
         const r = await takeWorkTask(planDeps as never, {
@@ -1580,7 +1580,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         return webErr(err);
       }
     },
-    /** R50: a watch alert is a finding of the mission (the mission agent's brief lists it). */
+    /** A watch alert is a finding of the mission (the mission agent's brief lists it). */
     async recordFinding(input: { mission_id: string; task_id: string; text: string }) {
       const finding_id = `f_${randomUUID().slice(0, 12)}`;
       const payload = { mission_id: input.mission_id, task_id: input.task_id, finding_id, text: input.text, evidence_refs: [] };
@@ -1589,7 +1589,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       consumer.apply({ seq: receipts?.[0]?.seq ?? 0, event_id: receipts?.[0]?.event_id ?? finding_id, kind: "mission_finding", payload } as never);
       return { finding_id };
     },
-    /** R50: stop a chat job's task on its machine. */
+    /** Stop a chat job's task on its machine. */
     async cancelWorkTask(task_id: string, node: string) {
       const selfId = await getSelfId();
       if (!node || node === "overlord" || (selfId !== "" && node === selfId)) await local?.cancelTask(task_id).catch(onError);
@@ -1601,7 +1601,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         await tasks.record("task_result", { task_id, ...(openRun ? { run_id: openRun.run_id } : {}), mission_id: t.mission_id, outcome: "done", text: "The watch ended." }).catch(onError);
       }
     },
-    /** R87: Continue a mission blocked by a cap or an error: the same task goes back to the same machine, from the step it stopped at. */
+    /** Continue a mission blocked by a cap or an error: the same task goes back to the same machine, from the step it stopped at. */
     async continueMission(missionId, actor) {
       try {
         const { mission } = missions.get({ mission_id: missionId });
@@ -1635,7 +1635,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     missionOnNode, // D14
     openMissions, // D18
     missionLineNames, // D18
-    /** R87: stop a blocked mission: it ends failed with the reason; the end push closes its panes (applyEvent sees the end state). */
+    /** Stop a blocked mission: it ends failed with the reason; the end push closes its panes (applyEvent sees the end state). */
     async stopMission(missionId, actor) {
       try {
         const { mission } = missions.get({ mission_id: missionId });
@@ -1669,7 +1669,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
             for (const card of cards) {
               if (!card.pane_id || closedPanes.has(card.pane_id)) continue;
               closedPanes.add(card.pane_id);
-              // R113m: a tab the owner attached is theirs: archiving never closes it (the mission's own windows close with the end push, D48)
+              // A tab the owner attached is theirs: archiving never closes it (the mission's own windows close with the end push)
               if (isAttachedTabPane(card.pane_id)) continue;
               const minion = card.minion;
               if (isSelf(minion)) {
@@ -1691,7 +1691,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
           }
           await missions.transition({ mission_id: missionId, to: "failed", reason, by });
         } else {
-          // R127: a mission that already ended may still have a task out (a turn that never came back, a queued one): archiving ends them for good
+          // A mission that already ended may still have a task out (a turn that never came back, a queued one): archiving ends them for good
           const { cancelAll } = await taskCanceller(`archived by ${by}`, by);
           await cancelAll(missionId);
         }
@@ -1700,7 +1700,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         return webErr(err);
       }
     },
-    /** R122: set an ended mission up again and plan it again for a new run (the owner approves the new plan once, in chat). */
+    /** Set an ended mission up again and plan it again for a new run (the owner approves the new plan once, in chat). */
     async rerunMission(missionId, actor) {
       try {
         const r = await startRerun(missionId, actor);
@@ -1711,8 +1711,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       }
     },
     async updateMission(missionId, input, actor) {
-      // D29: save the setup page's edits. A planned mission goes back to draft, so the planner runs again (as after create).
-      // R122: saving the setup of an ended mission sets it up again first (the same mission, a new run).
+      // Save the setup page's edits. A planned mission goes back to draft, so the planner runs again (as after create).
+      // Saving the setup of an ended mission sets it up again first (the same mission, a new run).
       try {
         const cur = missions.get({ mission_id: missionId }).mission as { state?: string };
         if (cur.state === "done" || cur.state === "failed") await startRerun(missionId, actor);
@@ -1732,7 +1732,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         return webErr(err);
       }
     },
-    // R71: the real Delete (store drops the mission, the ledger keeps a mission_deleted marker)
+    // The real Delete (store drops the mission, the ledger keeps a mission_deleted marker)
     async deleteMission(missionId, actor) {
       try {
         return (await missions.delete({ mission_id: missionId, by: actor || "overlord" })) as never;
@@ -1766,7 +1766,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   };
 
   /**
-   * R122: the owner said "run mission X again" in chat; the agent's tool put mission_rerun_requested on the ledger (its own, or a machine's
+   * The owner said "run mission X again" in chat; the agent's tool put mission_rerun_requested on the ledger (its own, or a machine's
    * replicated one). Each request is answered once (mission_rerun_done goes on the ledger first, so a restart that replays it does not
    * set the mission up twice). The mission is found by id, else by name or objective (exactly, else when only one contains the words).
    */
@@ -1812,7 +1812,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
   };
 
-  // R111: the leftovers finder, the clean-up service behind GET /mission/api/leftovers and POST .../clean, the agent bus
+  // The leftovers finder, the clean-up service behind GET /mission/api/leftovers and POST .../clean, the agent bus
   // handlers, and the sweeper (on start and every 10 minutes): a done mission card whose window is gone clears by itself.
   // A mission is finished only when it is done, failed, archived or gone: planned, running, blocked and judging ones still use their windows.
   const unfinishedMissions = (): string[] => missions.list({}).missions.filter((m) => m.state !== "done" && m.state !== "failed").map((m) => m.mission_id);
@@ -1891,11 +1891,11 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     ).catch(onError);
   };
 
-  // R112f: per-mission step results, judge outcome and ended-mission deduplication for the single end report.
+  // per-mission step results, judge outcome and ended-mission deduplication for the single end report.
   const reportedMissions = new Set<string>(); // msg_ids of the reports already in the ledger or posted: `report:<mission>` (run 1), `report:<mission>:<run>`
   const reportIdOf = (mission_id: string, run: number): string => (run > 1 ? `report:${mission_id}:${run}` : `report:${mission_id}`);
   const lastReports = new Map<string, MissionReport>(); // R122: the latest report of each mission, for the next run's "what improved" line (M10: only for held missions)
-  /** M10: the latest report of a mission that left memory, read from the ledger (same as lastReports would have said). */
+  /** The latest report of a mission that left memory, read from the ledger (same as lastReports would have said). */
   const loadLastReport = async (mission_id: string): Promise<MissionReport | undefined> => {
     try {
       let found: MissionReport | undefined;
@@ -1910,7 +1910,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
   };
   /**
-   * v1.2.0 M10 (R206): drop what the ledger replay filled for missions that left memory: the per-mission sets and maps of this file. Run only after
+   * Drop what the ledger replay filled for missions that left memory: the per-mission sets and maps of this file. Run only after
    * the ledger has been read and its candidates handled (gapsRaised / reportedMissions / rerunHandled are read after the whole replay, not during).
    */
   const trimMissionSets = (): void => {
@@ -1933,7 +1933,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     let byTask = stepResultsByMission.get(key);
     if (!byTask) stepResultsByMission.set(key, (byTask = new Map()));
     byTask.set(taskId, stepResults);
-    // R158: a task's end that is not a ledger replay (persist): its steps the planner journal has not heard of yet
+    // A task's end that is not a ledger replay (persist): its steps the planner journal has not heard of yet
     if (persist) journalStepResults(missionId, taskId, stepResults);
     if (persist) {
       void append([
@@ -1948,7 +1948,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   onLocalStepResults = (mid, tid, sr) => recordStepResults(mid, tid, sr, true);
   const lastOutcomeByMission = new Map<string, { met: boolean; verdict: string }>();
   let endedCandidates: Array<{ mission_id: string; state: "done" | "failed" | "stopped"; run: number; reason?: string; at?: string }> = [];
-  // R122: "run mission X again" asked by an agent (its tool puts mission_rerun_requested on the ledger); each request is answered once (mission_rerun_done)
+  // "run mission X again" asked by an agent (its tool puts mission_rerun_requested on the ledger); each request is answered once (mission_rerun_done)
   let rerunRequests: Array<{ request_id: string; mission: string; in_mission?: string }> = [];
   const rerunHandled = new Map<string, number>(); // request_id -> when it was handled (ms); an answer older than a day is forgotten (M10)
 
@@ -1966,12 +1966,12 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         });
       }
       if (ev.kind === "task_progress" && typeof q.task_id === "string" && isOwnerQuestion(q.text)) {
-        // R155: a step waits for the owner's Retry / Skip / Stop: the mission is blocked on it (findings/consume.ts); the block names the step
+        // A step waits for the owner's Retry / Skip / Stop: the mission is blocked on it (findings/consume.ts); the block names the step
         const at = /\bstep (\d+) of (\d+)/.exec(String(q.text));
         blockInfo.set(q.task_id, { reason: "owner_question", ...(at ? { step: Number(at[1]), steps: Number(at[2]) } : {}), ...(ev.node_id ? { node: ev.node_id } : {}) });
       }
       if (ev.kind === "task_assigned" && typeof q.body === "string" && q.body.includes("resume_of")) {
-        // R87: a Continue's task takes over from the blocked one (also when the ledger is replayed after a restart)
+        // A Continue's task takes over from the blocked one (also when the ledger is replayed after a restart)
         try {
           const of = (JSON.parse(q.body) as { resume_of?: unknown }).resume_of;
           if (typeof of === "string" && of) markTakenOver(of);
@@ -1983,7 +1983,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     {
       const q = (ev.payload ?? {}) as Record<string, unknown>;
       const mid = typeof q.mission_id === "string" ? q.mission_id : "";
-      // R122: an ended mission set up again starts its next run
+      // An ended mission set up again starts its next run
       if (ev.kind === "mission_state_change" && mid && q.to === "draft" && (q.from === "done" || q.from === "failed")) {
         const pre = preCounted.get(mid) ?? 0;
         if (pre > 0) preCounted.set(mid, pre - 1);
@@ -2065,7 +2065,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       if (task_id && p.state === "open") projection.setOpenAction(task_id, `alert:${p.id}`, `ev:${p.event_id}`);
     }
     await chat.apply(ev as never);
-    // D48: the mission ended (done, failed, archived): every machine that ran its tasks closes the mission's panes.
+    // The mission ended (done, failed, archived): every machine that ran its tasks closes the mission's panes.
     const ended = ev.imported !== 1 ? endedMissionOf(ev) : undefined;
     if (ended) {
       void unwireTrust.missionEnded(ended).catch(onError);
@@ -2112,7 +2112,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       if (c.minion) openGaps.set(c.minion, { mission_id: c.mission_id, task_id: c.task_id });
       await gap.onTaskBlocked(c).catch(onError);
     }
-    // R112f: post one plain report in Agent Chat and keep it on the mission's board card after the batch (so replay sees existing report:* msgs first).
+    // post one plain report in Agent Chat and keep it on the mission's board card after the batch (so replay sees existing report:* msgs first).
     const endedBatch = endedCandidates;
     endedCandidates = [];
     for (const c of endedBatch) {
@@ -2177,7 +2177,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       }
     }
     await handleRerunRequests();
-    // v1.2.0 M10 (R206): after the first replay and then every ten minutes, only open missions and ended ones touched in the last day stay in memory
+    // After the first replay and then every ten minutes, only open missions and ended ones touched in the last day stay in memory
     if (!primed || Date.now() - lastMemTrim >= 10 * 60 * 1000) {
       lastMemTrim = Date.now();
       refreshOpen();
@@ -2187,7 +2187,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
     primed = true;
   };
-  // D45/D48: a mission left in judging with every goal met (or no goals) ends done. Runs once, after the first read of the
+  // A mission left in judging with every goal met (or no goals) ends done. Runs once, after the first read of the
   // ledger has filled the judgement book; later judgements end themselves in judgeMission.
   let stuckSwept = false;
   const sweepStuckJudging = async () => {
@@ -2197,7 +2197,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       if (m.state === "judging") await judge.finishByItself(m.mission_id).catch(onError);
     }
   };
-  // R111: the sweep on start runs before the first read of the ledger, when no card is known yet; run it once more right after.
+  // The sweep on start runs before the first read of the ledger, when no card is known yet; run it once more right after.
   let cleanedAfterFirstRead = false;
   const sweepLeftoversOnce = async () => {
     if (cleanedAfterFirstRead) return;
@@ -2223,13 +2223,13 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     lastSeen[from] = Date.now();
     projection.noteHeartbeat(`minion:${from}`);
     if (d.envelope.kind === "task.progress") rollout.onMinionReport(from);
-    // R112f: fleet/src/dispatch/consume.ts strips extra fields when writing task_result / task_blocked to the
+    // fleet/src/dispatch/consume.ts strips extra fields when writing task_result / task_blocked to the
     // overlord ledger, so capture step_results directly from the delivered fleet envelope and persist them.
-    // R158: a remote minion's step ended (its chat line carries step_try): the planner journal records it
+    // A remote minion's step ended (its chat line carries step_try): the planner journal records it
     if (d.envelope.kind === "task.progress") {
       const p = d.envelope.payload as Record<string, unknown> | undefined;
       if (p?.["step_try"]) recordStepTry(p);
-      // R180: a step on another machine names the pane its agent acts in: the mission's canvas here follows it
+      // A step on another machine names the pane its agent acts in: the mission's canvas here follows it
       const use = paneUseOfProgress(from, p);
       if (use) emitPaneUse(use);
     }
@@ -2242,7 +2242,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
   });
   const offlineBlocked = new Set<string>();
-  /** R157: a task that only closes what the mission opened on a machine (fan-out's clean-up task; not a work task that ends with a clean-up step). */
+  /** A task that only closes what the mission opened on a machine (fan-out's clean-up task; not a work task that ends with a clean-up step). */
   const cleanupOnly = (body: string): boolean => {
     try {
       return (JSON.parse(body) as { cleanup?: unknown } | null)?.cleanup === true;
@@ -2253,10 +2253,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const degradedTick = async () => {
     try {
       const running = taskStore.list({ state: "running" }).filter((t) => t.mission_id);
-      // R157: this machine runs its own steps and sends no heartbeat to itself: it is never offline while it runs
+      // This machine runs its own steps and sends no heartbeat to itself: it is never offline while it runs
       const self = await getSelfId();
       if (self) lastSeen[self] = Date.now();
-      // R157: only the machines a mission's steps use can block it (a clean-up task waits on machines the plan never uses)
+      // Only the machines a mission's steps use can block it (a clean-up task waits on machines the plan never uses)
       const used: Record<string, string[]> = {};
       for (const mid of new Set(running.map((t) => t.mission_id!))) {
         const nodes = new Set<string>();
@@ -2289,7 +2289,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
   };
 
-  // spec 011 wiring point (no-op until T151).
+  // Spec 011 wiring point.
   stepTabs.guard(web);
   const unwireTrust = wireTrustOverlord({ port, append, router: web, missions, tasks, chat, config: loadTrustConfig(ctx.configDir), onError,
     ...(ctx.configDir ? { skillsDirs: [path.join(ctx.configDir, "skills")] } : {}),
@@ -2382,7 +2382,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
 export function mountMissionHttp(
   canvas: { mountMission(h: MissionRequestHandler | null): void } | null | undefined,
   missions: MissionsHandle | void,
-  /** The browser extension routes (/mission/api/browser/*, card t_67ea0d28); they answer first and need no mission service. */
+  /** The browser extension routes (/mission/api/browser/*); they answer first and need no mission service. */
   ext?: { handle(req: Parameters<MissionRequestHandler>[0], res: Parameters<MissionRequestHandler>[1]): Promise<boolean> } | null,
 ): void {
   if (!canvas) return;

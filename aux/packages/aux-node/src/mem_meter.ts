@@ -1,4 +1,4 @@
-// v1.2.0 M0b (R206) memory, CPU, event-loop, and core-RPC meter for aux-node.
+// Memory, CPU, event-loop, and core-RPC meter for aux-node.
 // Emits one structured 'mem' info log line at startup and once every 5 minutes.
 
 import { performance, type EventLoopUtilization } from "node:perf_hooks";

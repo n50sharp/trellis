@@ -1,4 +1,4 @@
-// Overlord trust-mode wiring (spec 012 design decisions 1, 2, 3, 6 and 7; tasks.md Contracts and HTTP shapes; T164).
+// Overlord trust-mode wiring (spec 012 design decisions 1, 2, 3, 6 and 7; tasks.md Contracts and HTTP shapes).
 // Builds the mode store (SOPs resolved from the overlord's skills dirs and fleet-memory skill items, mission.mode pushed to
 // the mission's minions), recommendations, order grouping and the Advisor correlator; installs them as the chat trust
 // projector; and sets the trust service (`mode`, `recommendations`, `audit`) on the mission web service, which
@@ -42,9 +42,9 @@ export interface TrustOverlordDeps {
 }
 
 export interface TrustOverlordHandle extends Disposer {
-  /** D48: tells the machines that ran a mission's tasks that it ended (the mission.mode push with `ended: true`); once per mission. Returns the nodes told. */
+  /** Tells the machines that ran a mission's tasks that it ended (the mission.mode push with `ended: true`); once per mission. Returns the nodes told. */
   missionEnded(mission_id: string): Promise<string[]>;
-  /** D48: on start, the same push for every mission that already ended, so panes left from earlier missions close too. */
+  /** On start, the same push for every mission that already ended, so panes left from earlier missions close too. */
   sweepEnded(): Promise<void>;
   modes: Modes;
   recommendations: Recommendations;
@@ -63,7 +63,7 @@ const TRUST_CHAT_KINDS = new Set(["mission_recommendation", "mission_recommendat
 // cannot place them; the order grouping joins them to the mission through the pane_action's approval_request_id.
 const APPROVAL_KINDS = new Set(["approval_requested", "approval_decided", "approval_expired"]);
 
-/** D48: the mission an overlord ledger event ends (it went done or failed, or was archived), else undefined. */
+/** The mission an overlord ledger event ends (it went done or failed, or was archived), else undefined. */
 export function endedMissionOf(ev: { kind: string; payload?: unknown }): string | undefined {
   const p = (ev.payload && typeof ev.payload === "object" ? ev.payload : {}) as Record<string, unknown>;
   const id = typeof p.mission_id === "string" && p.mission_id ? p.mission_id : undefined;
@@ -83,7 +83,7 @@ export interface EndPushDeps {
   now?(): Date;
 }
 
-/** D48: the `ended` push of one mission, sent once to each machine that carried its tasks. */
+/** The `ended` push of one mission, sent once to each machine that carried its tasks. */
 export function createMissionEndPush(deps: EndPushDeps): { ended(mission_id: string): Promise<string[]> } {
   const sent = new Set<string>();
   return {
@@ -225,7 +225,7 @@ export function wireTrustOverlord(deps: TrustOverlordDeps): TrustOverlordHandle 
     canWork: async (minion) => (await isSelf(minion)) || onlineMinions(await port.call("fleet.status", {})).some((m) => m.node_id === minion),
   });
 
-  // D48: a mission that ended (done, failed, archived): every machine that ran its tasks closes the mission's panes.
+  // A mission that ended (done, failed, archived): every machine that ran its tasks closes the mission's panes.
   const taskStore = (deps.tasks as { store?: { list(f: { mission_id: string }): Array<{ task_id: string; assignee: string }>; runs?(id: string): Array<{ claimed_by?: string }> } }).store;
   const endPush = createMissionEndPush({
     machines: (mission_id) => {
@@ -341,7 +341,7 @@ export function wireTrustOverlord(deps: TrustOverlordDeps): TrustOverlordHandle 
       log: (m) => onError(new Error(m)),
     });
   }
-  // v1.2.0 M5a: core caps one ledger read at 500, so a single big read never found the head and the whole old ledger replayed at 500 a poll.
+  // Core caps one ledger read at 500, so a single big read never found the head and the whole old ledger replayed at 500 a poll.
   // The head is one ledger.head call; without it (or for the replicated ledger, which has no head call) page forward once, feeding nothing.
   const pageToEnd = async (read: (from: number, limit: number) => Promise<Ev[]>, seqOf: (e: Ev) => number): Promise<number> => {
     let top = 0;

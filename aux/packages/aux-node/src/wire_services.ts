@@ -1,4 +1,4 @@
-// Starts the fleet and mission services of a real node with every handle used (card t_479ccc5d; replaces the
+// Starts the fleet and mission services of a real node with every handle used (it replaces the
 // discarded `await startFleet(serviceCtx)` in main.ts). Specification references:
 // - specs/009-missions/tasks.md O9d hook (startFleet / startMissions), spec.md flow: create -> overlord plans ->
 //   owner reviews -> start -> tasks dispatched to minions
@@ -8,7 +8,7 @@
 //   overlord  runTurn (local agent over the aux socket) -> fleet handle.plan and the mission goal judge;
 //             web.createMission starts the planning turn (missions.ts); the dispatch tick runs inside startFleet;
 //             /mission/ routes are mounted on the canvas server.
-//   minion    AgentsPort (local agents over the aux socket) -> TaskRunner task turns; the T107 mission runner gets
+//   minion    AgentsPort (local agents over the aux socket) -> TaskRunner task turns; the mission runner gets
 //             the A10 pane controller as its AppHost (a web pane on the task's origin) and missionAgentPort (each tool
 //             call is a task.progress step), and its agents/sender/storeResult wrap the TaskRunner (fleet.ts), so the
 //             missions service starts first.
@@ -51,7 +51,7 @@ export interface PaneOpener {
   close(paneId: string, reason: string): Promise<void>;
   /** Closes the open panes stamped with the task, except owner-opened ones; returns their ids. */
   closeForTask?(taskId: string, reason: string): Promise<string[]>;
-  /** R68: the open panes (the controller's list) and one pane's stamp and turn, to find the panes a mission opened. */
+  /** The open panes (the controller's list) and one pane's stamp and turn, to find the panes a mission opened. */
   list?(): Array<{ pane_id: string; app?: string; url?: string }>;
   get?(paneId: string): { ev?: { agentId?: string; sessionId?: string; stamp?: Record<string, string> } } | undefined;
   /** True while the pane is still open (a reused pane may have been closed by the owner or exited). */
@@ -63,17 +63,17 @@ export interface PaneOpener {
 }
 
 /**
- * Mission AppHost on the A10 controller: a web task opens a pane on its origin for the task's agent. D48 (v0.11.1): ONE pane per
+ * Mission AppHost on the A10 controller: a web task opens a pane on its origin for the task's agent. ONE pane per
  * app per mission on this machine: a later task of the mission reuses the pane an earlier one opened (the same origin, still
- * open). R68: a task's end closes nothing; only close(pane) (one task's panes) and closeMission (the owner's clean-up step, or the
+ * open). a task's end closes nothing; only close(pane) (one task's panes) and closeMission (the owner's clean-up step, or the
  * mission ending: every pane THIS mission opened here) close panes. Owner-opened panes (stamp source owner_open_app), attached
  * extension tabs and panes open before the run (never stamped with this mission) are never reused or closed here.
  */
 const isDesktopPaneId = (id: string): boolean => id.startsWith(DESKTOP_PANE_PREFIX);
-/** R127: a tab of the owner's own browser (the add-on names its panes x-<tab>-<session>): never closed here, even while the add-on reconnects. */
+/** A tab of the owner's own browser (the add-on names its panes x-<tab>-<session>): never closed here, even while the add-on reconnects. */
 const isOwnerTabId = (id: string): boolean => /^x-\d+-/.test(id);
 
-/** R113l: an attached tab as the add-on's service lists it. */
+/** An attached tab as the add-on's service lists it. */
 export interface AttachedTab {
   pane_id: string;
   app: string;
@@ -81,7 +81,7 @@ export interface AttachedTab {
   title: string;
 }
 
-/** R113l: the desktop the app host starts and finds apps on (the node's own desktop, panes.ts nodeDesktop). */
+/** The desktop the app host starts and finds apps on (the node's own desktop, panes.ts nodeDesktop). */
 export interface PaneAppHostDesktop extends OpenAppDesktop {
   /** The windows Open app started and that are still open (NodeDesktop.panes). */
   panes?(): Promise<Array<{ pane_id: string; app: string; window_query?: { name: string; process?: string } }>>;
@@ -94,13 +94,13 @@ export interface PaneAppHostOptions {
   desktop?: () => PaneAppHostDesktop | null | undefined;
   /** The tabs the owner attached from their own browser (the add-on service's list); a web step of one of these apps uses the tab. */
   attachedTabs?: () => AttachedTab[];
-  /** R180: the node's pane holds (one session per tab: add-on service .holds); absent = no holds (as before). */
+  /** The node's pane holds (one session per tab: add-on service .holds); absent = no holds (as before). */
   holds?: TabHolds;
-  /** R180: opens a new tab of the app in the owner's browser through the add-on (BrowserExtWiring.openTab) when every attached tab of it is another session's. */
+  /** Opens a new tab of the app in the owner's browser through the add-on (BrowserExtWiring.openTab) when every attached tab of it is another session's. */
   openTab?: (url: string) => Promise<{ pane_id: string }>;
 }
 
-/** R180: how long a mission's own new tab waits for the add-on (it is connected: its other tab of the app is listed). */
+/** How long a mission's own new tab waits for the add-on (it is connected: its other tab of the app is listed). */
 const OWN_TAB_WAIT_MS = 8_000;
 
 export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): AppHost {
@@ -134,7 +134,7 @@ export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): A
     return isAttached(id) ? attachedTabs().some((t) => t.pane_id === id) : !panes.isOpen || panes.isOpen(id);
   };
   /**
-   * R113l: a desktop step. ONE window per app per mission on this machine (D48): the same app of the mission is reused; an app window the
+   * A desktop step. ONE window per app per mission on this machine: the same app of the mission is reused; an app window the
    * machine already shows (started by Open app) is found by its name before a new one is started. A machine without desktop support
    * (not Windows) says so in plain words. Kheira cannot close desktop windows yet, so the clean-up leaves them (and says so in the plan doc).
    */
@@ -183,7 +183,7 @@ export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): A
   };
   const tabOf = (origin: string): AttachedTab | undefined => attachedTabs().find((t) => originOf(t.url) === origin || originOf(t.app) === origin);
   const missionSession = (mission_id: string): SessionRef => ({ kind: "mission", id: mission_id });
-  /** R180: holds the pane for the mission; false when another live session holds it. */
+  /** Holds the pane for the mission; false when another live session holds it. */
   const take = (pane_id: string, mission_id: string): boolean => !opts.holds || opts.holds.claim(pane_id, missionSession(mission_id)).ok;
   return {
     async open(p) {
@@ -196,13 +196,13 @@ export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): A
         attachedUsed.set(p.mission_id, set);
         return { pane_id, attached: true };
       };
-      // R113l: the owner attached a tab of this app in the add-on: the step uses it (it is theirs: never copied, never closed here).
-      // R180 (5): only a tab no other live session holds (another mission, a chat session, an exploring run): one session per tab.
+      // The owner attached a tab of this app in the add-on: the step uses it (it is theirs: never copied, never closed here).
+      // Only a tab no other live session holds (another mission, a chat session, an exploring run): one session per tab.
       const tabs = attachedTabs().filter((t) => originOf(t.url) === origin || originOf(t.app) === origin);
       const free = tabs.find((t) => take(t.pane_id, p.mission_id));
       if (free) return useTab(free.pane_id);
       if (tabs.length > 0 && opts.openTab) {
-        // R180: every tab of this app is another session's: the mission opens its own new tab of it in the owner's browser (add-on)
+        // Every tab of this app is another session's: the mission opens its own new tab of it in the owner's browser (add-on)
         try {
           const v = await opts.openTab(p.url);
           if (v?.pane_id) {
@@ -215,7 +215,7 @@ export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): A
       }
       const known = byTask.get(p.task_id)?.get(origin);
       if (known && stillOpen(known) && take(known, p.mission_id)) return { pane_id: known };
-      // D48: another task of the same mission already has this app open here: use its pane
+      // Another task of the same mission already has this app open here: use its pane
       for (const id of byMission.get(p.mission_id) ?? []) {
         if (originOfPane.get(id) === origin && stillOpen(id) && take(id, p.mission_id)) {
           let m = byTask.get(p.task_id);
@@ -248,7 +248,7 @@ export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): A
         const t = attachedTabs().find((x) => x.pane_id === id);
         if (t) tabs.push({ pane_id: id, app: originOf(t.url) });
       }
-      // R127: a pane of an app whose owner's tab the mission uses is not offered to the agent (it is hidden from the owner): the tab is
+      // A pane of an app whose owner's tab the mission uses is not offered to the agent (it is hidden from the owner): the tab is
       const tabApps = new Set(tabs.map((t) => t.app));
       const mine = [...missionPanes(mission_id, sessions)].filter(([id, app]) => stillOpen(id) && !tabApps.has(originOf(app))).map(([pane_id, app]) => ({ pane_id, app }));
       mine.push(...tabs);
@@ -293,9 +293,9 @@ export interface ServicesOptions {
   onError?: (err: unknown) => void;
   /** Minion: the A10 pane controller (panes.controller); mission tasks open their app on it. */
   paneController?: PaneOpener | null;
-  /** R81: this node's Windows desktop for Open app (default: the one the pane service set, panes.ts nodeDesktop). Tests pass a fake. */
+  /** This node's Windows desktop for Open app (default: the one the pane service set, panes.ts nodeDesktop). Tests pass a fake. */
   desktop?: () => import("../../mission/src/openapp/minion.ts").OpenAppDesktop | null | undefined;
-  /** Overlord: the approvals Agent Chat lists with Approve / Deny (agent_control.ts, card t_340f7b05). */
+  /** Overlord: the approvals Agent Chat lists with Approve / Deny (agent_control.ts). */
   chatApprovals?: import("../../mission/src/assist/index.ts").ChatApprovals;
   /** The overlord canvas server (panes.canvas); /mission/ routes are mounted on it. */
   canvas?: Parameters<typeof mountMissionHttp>[0];
@@ -313,9 +313,9 @@ export interface ServicesOptions {
   machine?: () => string;
   /** How often the node looks whether the node's / fleet's Stop is on, to end Learn API sessions (ms; default 2000). */
   stopPollMs?: number;
-  /** R75-3: the T1 change-proposal path for the ops the owner kept (default: this node's change.propose bus method; on the overlord its own change intake, the same gate and review). */
+  /** The T1 change-proposal path for the ops the owner kept (default: this node's change.propose bus method; on the overlord its own change intake, the same gate and review). */
   proposeChange?: LearnOpsPorts["propose"];
-  /** R75-3 (tests): no waiting between the one check replay of each op. */
+  /** No waiting between the one check replay of each op. */
   learnSleep?: (ms: number) => Promise<void>;
 }
 
@@ -324,7 +324,7 @@ export interface ServicesHandle {
   missions: MissionsHandle | void;
   /** Every handler the services offer (fleet.tasks.*, mission.*, plan and finding tools). */
   handlers: Record<string, Handler>;
-  /** R75-3: the Learn API review (candidate ops, Keep / Drop / Rename, Save); null on a node without a pane controller. */
+  /** The Learn API review (candidate ops, Keep / Drop / Rename, Save); null on a node without a pane controller. */
   learnOps: import("../../mission/src/learn/ops_wire.ts").LearnOpsWiring | null;
   /** Agent bus methods the services offer (change.propose on a minion); main.ts hands them to the agent manager. */
   busHandlers: Record<string, (agent: string, params: unknown) => Promise<unknown>>;
@@ -332,8 +332,8 @@ export interface ServicesHandle {
 }
 
 /**
- * Attached browser tabs join the node's mission (card t_88ec307b): the mission the runner has running here while a step
- * runs (R139: the running step wins over an older pick on the page), else the one the owner picked on the Operation page
+ * Attached browser tabs join the node's mission: the mission the runner has running here while a step
+ * runs (the running step wins over an older pick on the page), else the one the owner picked on the Operation page
  * (POST /mission/api/selected), else the flow's current mission (the latest one, overlord). A change re-stamps the tabs
  * (audit row "tab moved to mission <name>"), and the mission's agent is resolved through the runner so pane_list shows it
  * only the tabs of its own mission. The page pick still decides what the owner views: selection.get() answers it (Agent
@@ -352,7 +352,7 @@ export function bindBrowserTabMission(
   const runner = missions ? missions.runner : undefined;
   const nameOf = (m: { mission_id: string; name?: string; text?: string }): string => m.name?.trim() || (m.text ?? "").trim().slice(0, 60) || m.mission_id;
   const desired = async (): Promise<M | null> => {
-    // R139: a running step's mission first: its agent must meet the owner's attached tab even when the page shows an older mission
+    // A running step's mission first: its agent must meet the owner's attached tab even when the page shows an older mission
     const running = runner?.currentMission();
     if (running) return running;
     if (explicit !== undefined) return explicit;
@@ -360,7 +360,7 @@ export function bindBrowserTabMission(
     const last = list[list.length - 1];
     return last ? { id: last.mission_id, name: nameOf(last) } : null;
   };
-  // R180: `byOwner` = the owner's own pick on the page (select): it moves even a tab another session holds (the owner may always); the
+  // `byOwner` = the owner's own pick on the page (select): it moves even a tab another session holds (the owner may always); the
   // timer's and a step's moves never take a tab from another live session (service.setMission skips it)
   const sync = async (byOwner = false): Promise<void> => {
     try {
@@ -373,7 +373,7 @@ export function bindBrowserTabMission(
     }
   };
   service.bindMission({ selected: () => current, ...(runner ? { ofAgent: (a: string) => runner.missionOfAgent(a) } : {}) });
-  // R180: a mission holds its tabs while it is live here (a task of it is here), and lets go when it ended; else a stale time decides
+  // A mission holds its tabs while it is live here (a task of it is here), and lets go when it ended; else a stale time decides
   const holds = (service as { holds?: TabHolds }).holds;
   if (holds && runner && typeof (runner as { missionLive?: unknown }).missionLive === "function") holds.setLiveness((s) => (s.kind === "mission" ? runner!.missionLive(s.id) : undefined));
   if (web) {
@@ -393,8 +393,8 @@ export function bindBrowserTabMission(
   void sync();
   const timer = setInterval(() => void sync(), 3000);
   timer.unref?.();
-  // R136: a step of mission `m` starts its turn here: the tabs join it NOW (the runner awaits this before the first agent turn or pane
-  // action), not on the next 3 s sync. R139: also when the owner picked another mission on the page: the step wins while it runs
+  // A step of mission `m` starts its turn here: the tabs join it NOW (the runner awaits this before the first agent turn or pane
+  // action), not on the next 3 s sync. also when the owner picked another mission on the page: the step wins while it runs
   // (desired() puts runner.currentMission() first), and the next sync after the step brings the tabs back to the page pick.
   const stepStarted = async (m: { id: string; name: string }): Promise<void> => {
     if (stopped) return;
@@ -417,7 +417,7 @@ export function bindBrowserTabMission(
 }
 
 /**
- * B1 (card t_824855c4): on start, (1) the node's shared skills folder <state>/skills is exported to the agents
+ * On start, (1) the node's shared skills folder <state>/skills is exported to the agents
  * (SHARED_SKILLS_ENV, read by the skills store) and filled with the starter skills once; (2) agent profiles that
  * still have the old toolsets are upgraded, audited in the ledger. Never throws: a failure goes to onError.
  */
@@ -430,7 +430,7 @@ export async function prepareSkillsHome(opts: Pick<ServicesOptions, "core" | "co
       installStarterSkills(dir);
       const homes = opts.agentHomesDir ?? (process.env.TRELLIS_AGENT_HOMES?.trim() || "/var/lib/trellis/agents");
       syncSharedSkills(dir, homes);
-      // D9: agent-saved skills spread within ~30 s; C8: the owner profile mirror rides the same timer (and runs once on start)
+      // agent-saved skills spread within ~30 s; the owner profile mirror rides the same timer (and runs once on start)
       const profile = opts.ownerProfile;
       const mirror = profile ? () => void profile.mirror().catch(onError) : undefined;
       mirror?.();
@@ -467,7 +467,7 @@ function agentHomesDir(): string {
 }
 
 /**
- * v1.1.0 C8 (docs/78-v110-design.md 1 M4, 6.9 'C8'): the machine's one owner profile (<state>/owner/USER.md) behind bus
+ * The machine's one owner profile (<state>/owner/USER.md) behind bus
  * owner.profile (an agent's `notes user` op) and owner.migrate (the migrate_profile background job). Writes are ledgered as
  * memory_write through the core; the merge waits while any agent has a turn running (the machine gate's inUse).
  */
@@ -487,14 +487,14 @@ export function ownerProfileFor(opts: Pick<ServicesOptions, "core" | "stateDir" 
 }
 
 /**
- * C17 (docs/78-v110-design.md 6.3): what the R141 skill trials and the R142 arrival test wait for: a mission step on this
+ * What the skill trials and the arrival test wait for: a mission step on this
  * node, or the machine gate (any agent's turn, the 60 s after work, machine load, or a background job holding the slot).
  */
 export function skillRunnersBusy(missionBusy: () => boolean, gate: Pick<BackgroundGate, "runnersBusy">): () => boolean {
   return () => missionBusy() || gate.runnersBusy();
 }
 
-/** C17: bg.next / bg.done for the background agent, served by this node's queue (background.ts); refused before it exists. */
+/** bg.next / bg.done for the background agent, served by this node's queue (background.ts); refused before it exists. */
 export function backgroundBusHandlers(): Record<string, (agent: string, params: unknown) => Promise<unknown>> {
   const call = (method: "bg.next" | "bg.done") => async (agent: string, params: unknown): Promise<unknown> => {
     const svc = nodeBackground().service;
@@ -538,20 +538,20 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
   const base = { core: opts.core, configDir: opts.configDir, stateDir: opts.stateDir, onError: opts.onError };
 
   const nodePane = nodeFindingPane(opts.paneController as never, opts.desktop ?? nodeDesktop);
-  // R136: bound below once the tab binding exists (the runner is made inside startMissions)
+  // Bound below once the tab binding exists (the runner is made inside startMissions)
   const tabSteps: { started?: (m: { id: string; name: string }) => Promise<void> } = {};
   const missions = await startMissions({
     ...base,
     runTurn,
     onStepStart: (m) => tabSteps.started?.(m),
-    // R123: Agent Chat's /stop, /steer and /btw reach the live assist agent (profile overlord-assist) through the aux socket
+    // Agent Chat's /stop, /steer and /btw reach the live assist agent (profile overlord-assist) through the aux socket
     assistControl: assistControlFromTurns(agentControlOf(lazy), "overlord-assist"),
     missionsCore: opts.missionsCore,
     pollMs: opts.pollMs,
     missionAgent: missionAgentPort(lazy, opts.paneController?.ownerDenied ? { ownerDenied: (t) => opts.paneController!.ownerDenied!(t) } : {}),
     ...(opts.paneController ? { appHost: paneAppHost(opts.paneController, { desktop: () => (opts.desktop ?? nodeDesktop)() as never, ...(opts.browserExt ? { attachedTabs: () => opts.browserExt!.service.list(), holds: opts.browserExt.service.holds, openTab: (url: string) => opts.browserExt!.openTab(url, { waitMs: OWN_TAB_WAIT_MS }) } : {}) }), localPanes: opts.paneController } : {}),
     localDesktop: opts.desktop ?? nodeDesktop,
-    // R112e: the pane source (frames for a watch step's pictures and for findings' evidence) of this node's own panes and desktop
+    // The pane source (frames for a watch step's pictures and for findings' evidence) of this node's own panes and desktop
     ...(nodePane ? { pane: nodePane } : {}),
     ...(opts.chatApprovals ? { chatApprovals: opts.chatApprovals } : {}),
     ...(opts.browserExt ? { browserTabs: () => opts.browserExt!.service.list() } : {}),
@@ -566,14 +566,14 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     ...(opts.chatApprovals ? { chatApprovals: opts.chatApprovals } : {}),
     ...(missions && missions.runner ? { missionRunner: missions.runner } : {}),
   });
-  // C17: the machine gate is closed while a mission step runs here (design 6.3)
+  // The machine gate is closed while a mission step runs here (design 6.3)
   const bg = nodeBackground();
   const missionBusy = (): boolean => Boolean(missions && missions.runner?.currentMission());
   const unbusyMission = bg.gate.addBusy("mission", missionBusy);
   const tabBinding = opts.browserExt ? bindBrowserTabMission(opts.browserExt.service, missions, opts.onError) : null;
   if (tabBinding) tabSteps.started = (m) => tabBinding.stepStarted(m);
   const unbindTabs = tabBinding ?? (() => {});
-  // R72 (Apprentice mode): "Watch me" learning. Its routes answer first, then the browser extension's.
+  // "Watch me" learning. Its routes answer first, then the browser extension's.
   const invoke = opts.core ? (opts.core as unknown as { invoke?: (m: string, p: Record<string, unknown>, o: Record<string, unknown>) => Promise<unknown> }) : null;
   // The node's / fleet's Stop (core stop.status: local or fleet) ends every Learn API session within one poll.
   const stopFns = new Set<() => void>();
@@ -605,13 +605,13 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     controller: opts.paneController as unknown as LearnPaneController | null,
     stateDir: opts.stateDir,
     machine: opts.machine ?? (() => os.hostname()),
-    // R150: a shared skill's hidden test pane opens for an agent this node has ("overlord" on the overlord node, a minion's own default agent)
+    // A shared skill's hidden test pane opens for an agent this node has ("overlord" on the overlord node, a minion's own default agent)
     defaultAgent: () => nodePaneAgent({ listAgents: () => lazy.listAgents(), onError: opts.onError ?? (() => {}), ...(fleetAgent ? { configAgent: fleetAgent } : {}) }),
     onStop: onLearnStop,
-    // R141: every new learned skill is test-run right away (looked for every 2 s), never while a mission step runs on this node
+    // Every new learned skill is test-run right away (looked for every 2 s), never while a mission step runs on this node
     newSkillTestMs: 2_000,
     busy: () => Boolean(missions && missions.runner?.currentMission()),
-    // C17: trials and the arrival test take the machine gate too (never during a chat turn, one background job at a time)
+    // Trials and the arrival test take the machine gate too (never during a chat turn, one background job at a time)
     backgroundBusy: skillRunnersBusy(missionBusy, bg.gate),
     // the raw masked capture goes to the core blob store (blob.put takes 4 MiB a call; a bigger capture falls back to a 0600 file)
     ...(invoke?.invoke
@@ -628,11 +628,11 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
       if (opts.core) await opts.core.ledgerAppend(events as never);
     },
   });
-  // C17: exploring, recording, Watch/Learn and Learn API sessions close the machine gate
+  // Exploring, recording, Watch/Learn and Learn API sessions close the machine gate
   const unbusyLearn = learn ? bg.gate.addBusy("learning", () => Boolean(learn.learningBusy?.())) : () => {};
-  // C17: the background agent is launched on demand (a CPU sampler of its process feeds the gate's load rules)
+  // The background agent is launched on demand (a CPU sampler of its process feeds the gate's load rules)
   if (opts.core) startBackground(() => nodeBackground().service?.agentPid());
-  // R75-3: the overlord has no change.propose bus method; its own Save goes through the same intake and review the minions' proposals do
+  // The overlord has no change.propose bus method; its own Save goes through the same intake and review the minions' proposals do
   // (classify T1, gate re-run, change_proposed, then the owner approves in the change review). Opened on first use, same fleet.db.
   let overlordChanges: { store: FleetMemoryStore; service: ChangesService } | null = null;
   const overlordIntake = (): ChangesService["intake"] | null => {
@@ -650,7 +650,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     }
     return overlordChanges.service.intake;
   };
-  // R75-3: the stopped session's calls become candidate ops, each checked once in the app's own pane, one review card in Agent Chat
+  // The stopped session's calls become candidate ops, each checked once in the app's own pane, one review card in Agent Chat
   const learnOps = learn
     ? bindLearnOps({
         api: learn.api,
@@ -720,7 +720,7 @@ export async function readSkillFiles(dir: string): Promise<{ files: { path: stri
 }
 
 /**
- * R75-3: where the ops the owner kept go. Always the T1 change path, never straight into a skills folder:
+ * Where the ops the owner kept go. Always the T1 change path, never straight into a skills folder:
  * a minion sends its own change.propose bus method (classify, gate, change_proposed, the overlord's review);
  * the overlord feeds its own change intake (same classify, gate re-run and change_proposed; the owner approves in the change review).
  * The files keep their skill-relative paths (SKILL.md, ops/<op>.json): classifyChange takes those for a skill candidate and the

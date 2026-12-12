@@ -1,4 +1,4 @@
-// Minion page_url announcement and overlord fleet.status enrichment (R52+R53).
+// Minion page_url announcement and overlord fleet.status enrichment.
 // Minions send their Tailscale page_url to the overlord using existing M2O kind `terminal.out`
 // (schema payloads/terminal.out.json allows extra fields); the overlord records it per node_id
 // and attaches it to fleet.status nodes so the Team page can link to each machine's Trellis page.

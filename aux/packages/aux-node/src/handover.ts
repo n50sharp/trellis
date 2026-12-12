@@ -3,11 +3,11 @@
 // - docs/spec/01-prd.md E08-S05 (day and week handover capsules on the scheduler)
 // - docs/spec/05-design.md section 8 (context.toml handover.daily = "03:00")
 // - schema/v1/aux-api.json bus context.handover, transport.aux_state.test_hooks (TRELLIS_AUX_HANDOVER_EVERY_S)
-// - docs/78-v110-design.md 6.1, 6.2 (C17): once the background agent's runtime is installed, the 03:00 job no longer
+// - docs/78-v110-design.md 6.1, 6.2: once the background agent's runtime is installed, the 03:00 job no longer
 //   calls context.handover in the agents; its cron_run record makes one handover job per agent that spoke in the period
 //   (memory projection.ts applyBg) and the background agent does them. Also registers system:background:daily (30 min
 //   later), whose cron_run makes the curator, health_sweep and failure_notes jobs.
-// - C18: the runtime is installed (agent-runtime/src/background/main.ts, jobs.ts runHandoverJobKind = the body of the
+// - The runtime is installed (agent-runtime/src/background/main.ts, jobs.ts runHandoverJobKind = the body of the
 //   agent's old handleHandover), so by default no agent is called here any more; the agent path below is only the
 //   fallback of an install without the runtime file.
 
@@ -48,8 +48,8 @@ export interface RegisterHandoverOptions {
   clock?: SchedulerClock;
   log?: MemLog;
   /**
-   * C17: true = the handover jobs are queued for the background agent (the cron_run record is the hand-off) and no
-   * agent is called. Default: true once the background runtime (BACKGROUND_ENTRYPOINT, card C18) is installed.
+   * True = the handover jobs are queued for the background agent (the cron_run record is the hand-off) and no
+   * agent is called. Default: true once the background runtime (BACKGROUND_ENTRYPOINT) is installed.
    */
   useBackground?: () => boolean;
 }
@@ -176,7 +176,7 @@ export async function registerHandoverJobs(
     });
   }
 
-  // C17: the daily background run, 30 min after the handover (the scheduler's cron_run record makes the jobs)
+  // The daily background run, 30 min after the handover (the scheduler's cron_run record makes the jobs)
   const bgTotal = (hour * 60 + minute + 30) % 1440;
   const bgSpec = everyMs !== null ? `every ${everyMs}ms` : `${bgTotal % 60} ${Math.floor(bgTotal / 60)} * * *`;
   const existingBg = opts.scheduler.getJob(BACKGROUND_DAILY_JOB_ID);
@@ -224,7 +224,7 @@ export async function registerHandoverJobs(
   };
 
   return async (job, run): Promise<DispatchResult> => {
-    // C17: the daily background run is not a handover; its cron_run record is the hand-off (projection.ts applyBg)
+    // The daily background run is not a handover; its cron_run record is the hand-off (projection.ts applyBg)
     if (job.job_id === BACKGROUND_DAILY_JOB_ID) return { ok: true };
     const level: HandoverLevel = job.job_id === HANDOVER_WEEK_JOB_ID ? "week" : "day";
 
@@ -242,7 +242,7 @@ export async function registerHandoverJobs(
     try {
       const useBackground = opts.useBackground ?? (() => fs.existsSync(BACKGROUND_ENTRYPOINT));
       if (useBackground()) {
-        // C17: the cron_run record of this run is the hand-off: one handover job per agent (projection.ts applyBg)
+        // The cron_run record of this run is the hand-off: one handover job per agent (projection.ts applyBg)
         log("info", "handover queued for the background agent", { level, run_id: run.run_id });
         return { ok: true };
       }

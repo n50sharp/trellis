@@ -2,7 +2,7 @@
 // Specification references:
 // - specs/003-m1-agent-thinks/plan.md ("How the pieces talk", "Agent bus (changed 2026-11-21)")
 // - schema/v1/aux-api.json (transport.agent_bus, agent.list, agent.start, agent.signal, bus.hello)
-// - docs/78-v110-design.md 6.2, 6.7 (C17): the background agent is launched with proc.launch caps {cpu_pct}, is in the
+// - docs/78-v110-design.md 6.2, 6.7: the background agent is launched with proc.launch caps {cpu_pct}, is in the
 //   agents list (last, labelled "Background work · <machine>", with its status line), and reaches bg.next / bg.done
 
 import net from "node:net";
@@ -34,7 +34,7 @@ export const DEFAULT_AGENT_ENTRYPOINT = path.resolve(
 
 export const DEFAULT_BUS_ATTACH_TIMEOUT_MS = 35_000;
 export const DEFAULT_BUS_HELLO_TIMEOUT_MS = 30_000;
-/** v1.2.0 M6 (R206): an agent process with no turn for this long is stopped; the next send / warm / cron job starts it. */
+/** An agent process with no turn for this long is stopped; the next send / warm / cron job starts it. */
 export const IDLE_AGENT_STOP_MS = 30 * 60_000;
 export const IDLE_AGENT_CHECK_MS = 60_000;
 /** Calls to an agent's runtime that are a turn: in flight they block the idle stop, and their start and end restart the clock. */
@@ -49,13 +49,13 @@ export interface AgentListItem {
   launch_id?: string;
   model: string;
   sessions: number;
-  /** C17: the row's name when it is not the agent id ("Background work · <machine>"). */
+  /** The row's name when it is not the agent id ("Background work · <machine>"). */
   label?: string;
-  /** C17: the background agent's status line ("sleeping · 0 waiting", "curator has not run since ..."). */
+  /** The background agent's status line ("sleeping · 0 waiting", "curator has not run since ..."). */
   status?: string;
 }
 
-/** C17: options of one launch (the background agent: CPU cap and its own runtime entrypoint). */
+/** Options of one launch (the background agent: CPU cap and its own runtime entrypoint). */
 export interface StartAgentOptions {
   caps?: { cpu_pct?: number; mem_bytes?: number; procs?: number };
   entrypoint?: string;
@@ -109,12 +109,12 @@ interface ActiveAgentEntry {
   state: "running" | "paused";
   peer: JsonRpcPeer;
   pid?: number;
-  /** M6: ms clock time of the last turn start / end, approval step or start; the idle stop counts from it. */
+  /** The clock time (ms) of the last turn start / end, approval step or start; the idle stop counts from it. */
   lastActiveAt: number;
-  /** M6: turn calls in flight, and approval waits (exec_approval.watch) in flight; either blocks the idle stop. */
+  /** Turn calls in flight, and approval waits (exec_approval.watch) in flight; either blocks the idle stop. */
   turnsInFlight: number;
   approvalsOpen: number;
-  /** M6: a clean stop was sent; the entry is no longer handed out, a new start waits for `closed`. */
+  /** A clean stop was sent; the entry is no longer handed out, a new start waits for `closed`. */
   stopping: boolean;
   closed: Promise<void>;
 }
@@ -127,7 +127,7 @@ export interface AgentManagerOptions {
   busAttachTimeoutMs?: number;
   helloTimeoutMs?: number;
   onBusEvent?: (event: BusEventPayload) => void;
-  /** R31: the rendered default rules (owner rules.md, Welcome name filled); handed to each agent in bus.hello. */
+  /** The rendered default rules (owner rules.md, Welcome name filled); handed to each agent in bus.hello. */
   rules?: () => string;
   onAgentStopped?: (agent: string, launchId: string) => void;
   /**
@@ -135,17 +135,17 @@ export interface AgentManagerOptions {
    * wire_changes_minion.ts), filled after the services start; read per call. agent is the connected agent.
    */
   busExtensions?: { handlers: Record<string, (agent: string, params: unknown) => Promise<unknown>> };
-  /** M6: idle time before a clean stop (default IDLE_AGENT_STOP_MS). */
+  /** Idle time before a clean stop (default IDLE_AGENT_STOP_MS). */
   idleStopMs?: number;
-  /** M6: how often the idle sweep looks (default IDLE_AGENT_CHECK_MS); 0 = no timer, sweepIdle() is called by hand. */
+  /** How often the idle sweep looks (default IDLE_AGENT_CHECK_MS); 0 = no timer, sweepIdle() is called by hand. */
   idleCheckMs?: number;
-  /** M6: the clock of the idle time (tests inject a fake one). */
+  /** The clock of the idle time (tests inject a fake one). */
   idleClock?: { now(): number };
 }
 
 /**
  * Agent bus methods served by node services through AgentManagerOptions.busExtensions.
- * v1.1.0 C9: memory.forget, memory.edit, memory.manage (chat tool memory_manage), skill.health (chat tool skill_health) and
+ * memory.forget, memory.edit, memory.manage (chat tool memory_manage), skill.health (chat tool skill_health) and
  * memory.owner_change (the background agent's owner_change job) are memory-service methods: they are served on every agent's
  * peer by registerMemoryBusHandlers (memory.ts MEMORY_BUS_METHODS), next to memory.recall / memory.remember, and must NOT be
  * listed here too (this list is registered after them, so a second entry would answer E_UNAVAILABLE instead).
@@ -155,29 +155,29 @@ export const BUS_EXTENSION_METHODS = [
   "exec_approval.notice",
   "exec_approval.watch",
   "exec_approval.unwatch",
-  // R111: the agent tool `cleanup` (agent-runtime loop.ts busCall) reaches the node's clean-up through these two
+  // The agent tool `cleanup` (agent-runtime loop.ts busCall) reaches the node's clean-up through these two
   "cleanup.list",
   "cleanup.clean",
-  // C17: the background agent's job queue (background.ts; refused for any other agent)
+  // The background agent's job queue (background.ts; refused for any other agent)
   "bg.next",
   "bg.done",
-  // v1.1.0 C8: the one owner profile per machine (aux-node owner_profile.ts). owner.profile = an agent's `notes` user write
+  // The one owner profile per machine (aux-node owner_profile.ts). owner.profile = an agent's `notes` user write
   // (loop.ts ownerProfileWrite); owner.migrate = the background agent's migrate_profile job (refused for any other agent)
   "owner.profile",
   "owner.migrate",
-  // v1.1.0 C15b: the background agent's skill-health review and failure-note clean-up (memory.ts MEMORY_BACKGROUND_METHODS;
+  // The background agent's skill-health review and failure-note clean-up (memory.ts MEMORY_BACKGROUND_METHODS;
   // served by the memory service through memoryExtensionHandler unless a node service offers them; refused for any other agent)
   "skill.health_facts",
   "skill.health_review",
   "memory.agents",
-  // v1.1.1 D2: the background agent's save check (memory.ts MEMORY_BACKGROUND_METHODS, served the same way; background only)
+  // The background agent's save check (memory.ts MEMORY_BACKGROUND_METHODS, served the same way; background only)
   "memory.save_check_facts",
   "memory.flag_conflict",
   "memory.set_fact",
-  // v1.1.1 D3: the background agent's nightly sleep pass (memory.ts MEMORY_BACKGROUND_METHODS, served the same way; background only)
+  // The background agent's nightly sleep pass (memory.ts MEMORY_BACKGROUND_METHODS, served the same way; background only)
   "memory.sleep_input",
   "memory.set_importance",
-  // v1.1.1 D7 V7: spend report per day by agent, mission and lane (spend.ts)
+  // Spend report per day by agent, mission and lane (spend.ts)
   "spend.report",
 ] as const;
 
@@ -409,7 +409,7 @@ export class AgentManager {
     return { launchId: entry.launchId, state: entry.state, peer: entry.peer, ...(entry.pid ? { pid: entry.pid } : {}) };
   }
 
-  /** C17: the caps core applied to the agent's running launch (proc.list caps: enforced, note), or null. */
+  /** The caps core applied to the agent's running launch (proc.list caps: enforced, note), or null. */
   async launchCaps(agent: string): Promise<{ enforced: boolean; note?: string; cpu_pct?: number } | null> {
     const res = await callCore<ProcListResult>(this.core, "proc.list", { filter: { owner_agent: agent, kind: "agent", state: "running" } });
     const rec = (res?.launches ?? []).find((l) => l.state === "running" && l.owner_agent === agent);
@@ -568,7 +568,7 @@ export class AgentManager {
     return { launch_id: launchId };
   }
 
-  /** M6: wraps the agent peer's call() so turn calls are counted (in flight blocks the idle stop; start and end restart its clock). */
+  /** Wraps the agent peer's call() so turn calls are counted (in flight blocks the idle stop; start and end restart its clock). */
   private trackTurns(entry: ActiveAgentEntry): void {
     const peer = entry.peer;
     const original = peer.call.bind(peer) as (method: string, params?: unknown, options?: unknown) => Promise<unknown>;
@@ -591,7 +591,7 @@ export class AgentManager {
     };
   }
 
-  /** M6: an approval waiting for the owner (exec_approval.watch in flight) blocks the idle stop; every approval step is activity. */
+  /** An approval waiting for the owner (exec_approval.watch in flight) blocks the idle stop; every approval step is activity. */
   private trackApproval(agent: string, method: string, result: Promise<unknown>): Promise<unknown> {
     if (!method.startsWith("exec_approval.")) return result;
     const entry = this.active.get(agent);
@@ -606,7 +606,7 @@ export class AgentManager {
   }
 
   /**
-   * M6 (R206): stops every agent (not the background agent, which has its own rule; not a paused one) that has had no turn for
+   * Stops every agent (not the background agent, which has its own rule; not a paused one) that has had no turn for
    * idleStopMs and has no turn running, no approval open and no start in progress. The stop is the clean one of agent.signal stop;
    * the next send / session.warm / cron job starts the agent again (startAgent). Returns how many stops were sent.
    */
@@ -634,7 +634,7 @@ export class AgentManager {
     return results.reduce<number>((a, b) => a + b, 0);
   }
 
-  /** M6: waits for a process told to stop to close (kill after 5 s) so a new start does not meet the old one. */
+  /** Waits for a process told to stop to close (kill after 5 s) so a new start does not meet the old one. */
   private async waitStopped(entry: ActiveAgentEntry): Promise<void> {
     const closedWithin = async (ms: number): Promise<boolean> => {
       let timer: NodeJS.Timeout | undefined;
@@ -922,7 +922,7 @@ export class AgentManager {
       items.push(item);
     }
 
-    // C17: the background agent is listed last, so "the first agent" (a node's default agent) is never it
+    // The background agent is listed last, so "the first agent" (a node's default agent) is never it
     return [...items.filter((i) => i.agent !== BACKGROUND_AGENT), ...items.filter((i) => i.agent === BACKGROUND_AGENT)];
   }
 

@@ -1,4 +1,4 @@
-// Card t_9ecd4077: the planner may assign a step to the main machine. fleet.status lists the minions only, so a plan
+// The planner may assign a step to the main machine. fleet.status lists the minions only, so a plan
 // that named the overlord ("on the main machine", its hostname) was refused as "not an online minion" and the repair
 // turn moved the step onto a minion. The planning context gets one more row for the overlord when it has a pane
 // controller; capabilities name it ("main-machine", "host:<hostname>") so the planning prompt line shows what it is.

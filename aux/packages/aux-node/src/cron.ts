@@ -5,7 +5,7 @@
 // - docs/spec/05-design.md sections 3.2 (cron_job, cron_run, model_change), 3.4 (node.db cron_jobs), 5.1 (errors)
 // - specs/005-m1-agent-works-unattended/plan.md Design Decision 5 (cron lives in aux, grace 10m default)
 // - schema/v1/aux-api.json (cron.* methods, bus turn.run)
-// - docs/78-v110-design.md 6.2, 6.3 (C17): every bus event also reaches the machine gate (background_gate.ts), and the
+// - docs/78-v110-design.md 6.2, 6.3: every bus event also reaches the machine gate (background_gate.ts), and the
 //   service attaches the background job queue (background.ts) with this node's agent manager, node.db and core
 
 import { createHash } from "node:crypto";
@@ -37,7 +37,7 @@ import { BG_DAILY_JOB_ID } from "../../memory/src/projection.ts";
 
 export const HANDOVER_DAY_JOB_ID = "system:handover:day";
 export const HANDOVER_WEEK_JOB_ID = "system:handover:week";
-/** C17: the daily run whose cron_run record makes the curator, health_sweep and failure_notes background jobs. */
+/** The daily run whose cron_run record makes the curator, health_sweep and failure_notes background jobs. */
 export const BACKGROUND_DAILY_JOB_ID = BG_DAILY_JOB_ID;
 export const SYSTEM_JOB_IDS: ReadonlySet<string> = new Set([HANDOVER_DAY_JOB_ID, HANDOVER_WEEK_JOB_ID, BACKGROUND_DAILY_JOB_ID]);
 
@@ -256,7 +256,7 @@ export class CronService {
       dispatch: (job, run) => this.#dispatchJob(job, run),
     });
 
-    // C17: the background job queue of this node (one per process; the last CronService made wins)
+    // The background job queue of this node (one per process; the last CronService made wins)
     attachBackground({
       db: () => {
         try {
@@ -511,7 +511,7 @@ export class CronService {
       return this.#externalDispatch(job, run);
     }
     if (SYSTEM_JOB_IDS.has(job.job_id)) {
-      // C17: the daily background run does nothing itself; its cron_run record makes the jobs (memory projection.ts applyBg)
+      // The daily background run does nothing itself; its cron_run record makes the jobs (memory projection.ts applyBg)
       if (job.job_id === BACKGROUND_DAILY_JOB_ID) return { ok: true };
       if (this.#handoverDispatch) {
         return this.#handoverDispatch(job, run);

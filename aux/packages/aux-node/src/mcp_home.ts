@@ -1,4 +1,4 @@
-// R24 C1 (card t_5bd8cd61): the owner's MCP servers. <config>/mcp.toml lists them; the node reads the file, resolves
+// The owner's MCP servers. <config>/mcp.toml lists them; the node reads the file, resolves
 // secret references from the vault and puts the servers in each agent's bus.hello profile (`mcp_servers`); the agent
 // runtime connects (agent-runtime/src/mcp_runtime.ts) and offers their tools as mcp__<server>__<tool>.
 //

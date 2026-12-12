@@ -1,4 +1,4 @@
-// R154: the pane's hit test for a skill replay. Asks the page which element is on top at a click target's point; when it is not the target (found
+// The pane's hit test for a skill replay. Asks the page which element is on top at a click target's point; when it is not the target (found
 // by its NODE, never by text: an input's accessible name is not its text) and it sits inside an overlay that does not hold the target, the overlay
 // is reported with its text and its named controls (and their points). Nothing is clicked here. Page words never count: only what is on top.
 import type { CoverProbe } from "../../mission/src/learn/types.ts";

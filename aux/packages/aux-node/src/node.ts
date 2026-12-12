@@ -97,7 +97,7 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
 
 /**
  * Settles within ms even when the underlying call never does (a dead pipe that neither answers nor
- * errors), so the heartbeat loop can never hang on one call (D87).
+ * errors), so the heartbeat loop can never hang on one call.
  */
 function withDeadline<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -254,7 +254,7 @@ export function startNode(opts: StartNodeOptions): NodeHandle {
         failures += 1;
         state = "degraded";
         // The core may have restarted: its new process knows nothing of our old connection, so the next
-        // attempt reconnects and says core.hello again before any health.ping (D87).
+        // attempt reconnects and says core.hello again before any health.ping.
         helloDone = false;
         const errCode = err instanceof CoreError ? err.code : undefined;
         const errMessage = err instanceof Error ? err.message : String(err);

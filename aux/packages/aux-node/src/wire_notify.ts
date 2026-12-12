@@ -1,4 +1,4 @@
-// Overlord notifier wiring point (spec 011 T135; behaviour lands in T151). A no-op until then.
+// Overlord notifier wiring point (spec 011). A no-op for now.
 import type { NotifyConfig } from "./config.ts";
 
 export type Disposer = () => void | Promise<void>;

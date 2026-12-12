@@ -1,4 +1,4 @@
-// R152 (second half; Ryzen 7 Dec, God's Eye View): while exploring, the page's own data calls to OTHER sites (a terrain feed, a geocoder) used to
+// While exploring, the page's own data calls to OTHER sites (a terrain feed, a geocoder) used to
 // ask the owner one more card per host, after the one explore card. The owner has complained about repeated cards before.
 // Now the one explore card covers the public data the app itself loads (its text says so: wire_learn.ts exploreApprovalText), because
 //   - only the page's own fetch/xhr JSON reads reach this approver (pane/src/driver/netcapture.ts: GET/HEAD, JSON, same page), never anything

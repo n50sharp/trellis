@@ -6,23 +6,23 @@
 //   history.search, history.grep, history.expand; methods memory.list
 // - docs/spec/01-prd.md E03-S01, E03-S03, E03-S04 (aux side), E08-S04, E10-S06 (scan on memory.remember)
 // - specs/004-m1-agent-remembers/plan.md "How the pieces talk" (ledger first, then index; projection by polling)
-// - research/v1.1-memory-skills/05-v1.1.1-design.md D1 (M8 facts with time): memory.remember subject + kind (a new value
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D1 (facts with time): memory.remember subject + kind (a new value
 //   closes the open one), memory.recall as_of ("what was true on <date>"), memory.manage history {subject, kind?}
-// - docs/78-v110-design.md 6.2 "Writes for another agent" (C18): the background agent writes memory items, notes, capsules
+// - docs/78-v110-design.md 6.2 "Writes for another agent": the background agent writes memory items, notes, capsules
 //   and the late owner_signal FOR the agent they belong to, and reads that agent's turn and capsules, only through these
 //   bus methods (core lets an agent read only its own events; the background agent never opens another agent's home).
 //   Each takes `agent`; only the background agent may name another agent; every record is appended with agent_id = that
 //   agent and payload.by = "background".
-// - docs/78-v110-design.md 1 M1 and 6.5 (v1.1.0 C9): memory.forget / memory.edit (one supersede event, reusing
+// - docs/78-v110-design.md 1 M1 and 6.5: memory.forget / memory.edit (one supersede event, reusing
 //   memory/src/remember.ts closeItem / remember), memory.manage (the chat tool memory_manage: refs from the list or the page
 //   only), skill.health (the chat tool skill_health), memory.owner_change (the background agent applies a queued owner change
 //   when the skill is not in use, design 6.4) and readView (the Memory page's GET rows, mission/src/memory/memory_http.ts).
-// - research/v1.1-memory-skills/05-v1.1.1-design.md D2 (v1.1.1 M7 save check, decisions 1-2): background-only
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D2 (save check, decisions 1-2): background-only
 //   memory.save_check_facts (the new item, its exact older twin, the older open items recall finds), memory.flag_conflict
 //   (one memory_conflict event; both items stay open; VAOS librarian rule "flag both sides, never delete a side") and
 //   memory.set_fact (D1's subject + kind on an item, one memory_write op update); memory.manage conflicts / keep <ref> (the
 //   owner settles a pair in chat: the other side is closed, never deleted); item rows carry conflict_with.
-// - research/v1.1-memory-skills/05-v1.1.1-design.md D3 (v1.1.1 M9 sleep pass, decision 4): background-only
+// - research/v1.1-memory-skills/05-v1.1.1-design.md D3 (sleep pass, decision 4): background-only
 //   memory.sleep_input (one agent's owner turns since its last sleep pass, each with its reply, and the open items not
 //   recalled or written for 30 days) and memory.set_importance (one memory_write op update {importance}; never closes);
 //   change rows carry `from` (the source event id of each "from <event id>" in a change line and up to 200 characters of
@@ -113,7 +113,7 @@ export type FilteredRead = (fromSeq: number, limit: number, filter: { agent_id?:
 
 export function coreReadFn(core: CoreClient): ReadFn {
   const read = (async (fromSeq: number, limit: number) => (await core.ledgerRead({ from_seq: fromSeq, limit })).events) as ReadFn & { filtered?: FilteredRead };
-  // C18: aux reads other agents' events with a filter (the background agent's history.turn / capsule.list)
+  // Aux reads other agents' events with a filter (the background agent's history.turn / capsule.list)
   read.filtered = async (fromSeq, limit, filter) => (await core.ledgerRead({ from_seq: fromSeq, limit, filter })).events;
   return read;
 }
@@ -135,11 +135,11 @@ export interface MemoryServiceOptions {
   isActive?: () => boolean;
   /** Clock for validity and recency (tests pin it). */
   now?: () => number;
-  /** C18: an agent's home (its notes live in <home>/notes); default TRELLIS_AGENT_HOMES or the per-OS agents dir. */
+  /** An agent's home (its notes live in <home>/notes); default TRELLIS_AGENT_HOMES or the per-OS agents dir. */
   agentHome?: (agent: string) => string | Promise<string>;
 }
 
-/** D2: one memory item as the save check sees it (memory.save_check_facts). */
+/** One memory item as the save check sees it (memory.save_check_facts). */
 export interface SaveCheckItem {
   item_id: string;
   text: string;
@@ -152,7 +152,7 @@ export interface SaveCheckItem {
 /** The agent that runs background jobs and the only one that may act for another agent here. */
 export const BACKGROUND_WRITER = "background";
 
-/** D3: one owner turn as the sleep pass reads it (the user_msg and the last reply after it in that session). */
+/** One owner turn as the sleep pass reads it (the user_msg and the last reply after it in that session). */
 export interface SleepTurn {
   event_id: string;
   session_id: string | null;
@@ -165,7 +165,7 @@ export interface SleepTurn {
   trigger?: string;
 }
 
-/** D3: an open item nobody recalled or wrote for SLEEP_STALE_DAYS. */
+/** An open item nobody recalled or wrote for SLEEP_STALE_DAYS. */
 export interface SleepStaleItem {
   item_id: string;
   text: string;
@@ -174,11 +174,11 @@ export interface SleepStaleItem {
   last_used: string;
 }
 
-/** D3: an item not recalled or written for this many days gets lower importance (never closed). */
+/** An item not recalled or written for this many days gets lower importance (never closed). */
 export const SLEEP_STALE_DAYS = 30;
-/** D3: the sleep pass reads at most this many days back (a machine that was off catches up this far). */
+/** The sleep pass reads at most this many days back (a machine that was off catches up this far). */
 export const SLEEP_MAX_DAYS = 7;
-/** D3: importance is never lowered below this (an item is never closed for being old). */
+/** Importance is never lowered below this (an item is never closed for being old). */
 export const SLEEP_IMPORTANCE_FLOOR = 0.1;
 const SLEEP_MAX_TURNS = 2000;
 const SLEEP_MAX_STALE = 200;
@@ -194,7 +194,7 @@ export function defaultAgentHome(agent: string): string {
 }
 
 /**
- * C18: the agent a call acts for. The connected agent by default; the background agent may name another one with
+ * The agent a call acts for. The connected agent by default; the background agent may name another one with
  * `agent` (writes then carry payload.by = "background"); any other agent naming another one is refused.
  */
 export function actingFor(caller: string, params: unknown, method: string): { agent: string; by?: "background" } {
@@ -267,7 +267,7 @@ function optStrArray(p: Record<string, unknown>, key: string, method: string): s
   return v as string[];
 }
 
-/** C6: chunk sources automatic recall may search (skill chunks stay with the skills tools). */
+/** Chunk sources automatic recall may search (skill chunks stay with the skills tools). */
 const RECALL_SOURCES = new Set(["item", "capsule", "event"]);
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -278,7 +278,7 @@ function factKeyOf(v: string | undefined): string | null {
   return /^[a-z0-9][a-z0-9 _.:-]{0,63}$/.test(k) ? k : null;
 }
 
-/** D1: one value of a fact over time (memory.manage history). */
+/** One value of a fact over time (memory.manage history). */
 export interface FactHistoryRow {
   ref: string;
   item_id: string;
@@ -290,7 +290,7 @@ export interface FactHistoryRow {
   close_reason: string | null;
 }
 
-/** C6 recall plan params (rules made in agent-runtime recall_query.ts): queries, sources, max_capsules, date_hint. */
+/** Recall plan params (rules made in agent-runtime recall_query.ts): queries, sources, max_capsules, date_hint. */
 function recallPlanParams(p: Record<string, unknown>, method: string): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const queries = optStrArray(p, "queries", method);
@@ -322,7 +322,7 @@ function recallPlanParams(p: Record<string, unknown>, method: string): Record<st
   }
   const asOf = p.as_of;
   if (asOf !== undefined && asOf !== null) {
-    // D1: "what was true on <date>"; memory/src/recall.ts asOfInstant reads it (a day = the end of that UTC day)
+    // "what was true on <date>"; memory/src/recall.ts asOfInstant reads it (a day = the end of that UTC day)
     if (typeof asOf !== "string" || !(ISO_DAY.test(asOf) || (/^\d{4}-\d{2}-\d{2}T/.test(asOf) && Number.isFinite(Date.parse(asOf))))) {
       throw bad(`${method}: as_of must be a date (YYYY-MM-DD) or an ISO time`);
     }
@@ -353,11 +353,11 @@ export interface RecallWireHit {
   valid_from: string;
   valid_to?: string;
   source_event_ids: string[];
-  /** C6: what the hit is (item, capsule = a past episode, event). */
+  /** What the hit is (item, capsule = a past episode, event). */
   source?: string;
-  /** C6: the item's importance (0..1). */
+  /** The item's importance (0..1). */
   importance?: number;
-  /** C6: the item's confidence (0..1), only when the item has one. */
+  /** The item's confidence (0..1), only when the item has one. */
   confidence?: number;
 }
 
@@ -416,7 +416,7 @@ export class MemoryService {
     const svc = new MemoryService(db, opts);
     try {
       if (opts.embedder !== "off") {
-        // B2: "minilm" loads the real model and falls back to hash with a warning; setting an embedder starts the
+        // "minilm" loads the real model and falls back to hash with a warning; setting an embedder starts the
         // one-time background re-index of existing memories (EmbeddingManager generations).
         const sel = await selectEmbedder(opts.embedder, { stateDir: opts.stateDir, log: (level, msg, f) => svc.#log(level, msg, f) });
         if (sel.embedder) db.embeddings.setEmbedder(sel.embedder);
@@ -454,7 +454,7 @@ export class MemoryService {
       await db.close().catch(() => {});
       throw err;
     }
-    // C9: this node's Memory page reads through this service (mission/src/memory/memory_http.ts nodeMemoryHttp)
+    // This node's Memory page reads through this service (mission/src/memory/memory_http.ts nodeMemoryHttp)
     setNodeMemoryView(svc.readView());
     return svc;
   }
@@ -676,7 +676,7 @@ export class MemoryService {
     }
   }
 
-  // ---- C18: reads and writes of the background agent for another agent ----
+  // ---- reads and writes of the background agent for another agent ----
 
   /** Events of one session from fromSeq on (a filtered core read when there is one; else pages of the whole ledger). */
   async #sessionEvents(agent: string, sessionId: string): Promise<LedgerEvent[]> {
@@ -853,13 +853,13 @@ export class MemoryService {
     return { in_use: nodeBackground().gate.inUse(`skill:${skill}`) };
   }
 
-  // ---- v1.1.0 C9: owner edits through the agent in chat (design 1 M1 Hooks, 6.5) ----
+  // ---- owner edits through the agent in chat (design 1 M1 Hooks, 6.5) ----
 
   #home(agent: string): Promise<string> {
     return Promise.resolve((this.#opts.agentHome ?? defaultAgentHome)(agent));
   }
 
-  /** D1: the fact (subject + kind) an item holds a value of, as {subject, kind} params for remember; {} when none. */
+  /** The fact (subject + kind) an item holds a value of, as {subject, kind} params for remember; {} when none. */
   #factOf(itemId: string): { subject?: string; kind?: string } {
     const f = this.db.stmt("SELECT subject, kind FROM memory_facts WHERE item_id = ?").get(itemId) as { subject: string; kind: string } | undefined;
     return f === undefined ? {} : { subject: f.subject, kind: f.kind };
@@ -990,7 +990,7 @@ export class MemoryService {
       return { text, rows };
     }
     if (action === "lessons") {
-      // M10: "what did you learn this week?" lists open lessons in the window with used/helped/hurt counts
+      // "what did you learn this week?" lists open lessons in the window with used/helped/hurt counts
       const days = optInt(p, "days", m, 365) ?? 7;
       const lessons = listLessons(this.db, { agent_id: agent, days, now: this.#now() }).map((l) => ({
         ...l,
@@ -1007,7 +1007,7 @@ export class MemoryService {
       return { text, lessons };
     }
     if (action === "history") {
-      // D1: "what was the owner's timezone over time": every value of the fact, with when it was true
+      // "what was the owner's timezone over time": every value of the fact, with when it was true
       const subject = factKeyOf(optStr(p, "subject", m));
       const kindRaw = optStr(p, "kind", m);
       const kind = kindRaw === undefined || kindRaw.trim() === "" ? undefined : factKeyOf(kindRaw);
@@ -1041,7 +1041,7 @@ export class MemoryService {
           const old = this.#item(ref.item_id);
           if (!old || (old.agent_id !== null && old.agent_id !== agent)) throw new CoreError({ code: "E_NOT_FOUND", message: `${m}: item ${ref.item_id} not found` });
           if (old.valid_to === null || old.valid_to > new Date(this.#now()).toISOString()) return { text: `${itemRef(ref.item_id)} is in use already; nothing to restore.` };
-          // D3: the background agent restores for the agent named (the sleep / failure-note undo), never as its own item
+          // The background agent restores for the agent named (the sleep / failure-note undo), never as its own item
           const r = await this.remember(caller, { ...(p.agent !== undefined ? { agent: p.agent } : {}), text: old.text, session_id: sessionId ?? "owner-restore", source_event_ids: JSON.parse(old.source_event_ids) as string[], scope: old.scope, sensitivity: old.sensitivity, ...this.#factOf(ref.item_id) });
           return { text: `Restored as ${itemRef(r.item_id)}.`, ...r };
         }
@@ -1067,7 +1067,7 @@ export class MemoryService {
     throw bad(`${m}: ${String(action)} does not apply to that ref`);
   }
 
-  /** The skill_health row of a skill (C12 projection), or undefined. */
+  /** The skill_health row of a skill (skill_health projection), or undefined. */
   #health(skill: string): Record<string, unknown> | undefined {
     try {
       return this.db.stmt("SELECT * FROM skill_health WHERE skill = ?").get(skill) as Record<string, unknown> | undefined;
@@ -1113,7 +1113,7 @@ export class MemoryService {
    * use (design 6.4: re-check in use right before the write; a skill in use answers `waiting` and nothing is written).
    * restore = back from `.archive` (one skill_write create), retire = SkillStore archive (one skill_write archive),
    * undo <job> = the opposite of an earlier restore / retire. Rollback runs in the background agent through learn.health_rollback
-   * (C14); repair and re-learn need the owner (they are listed, never guessed).
+   * ; repair and re-learn need the owner (they are listed, never guessed).
    */
   async ownerChange(caller: string, params: unknown): Promise<{ status: "applied" | "waiting" | "needs_attention" | "skipped"; line: string }> {
     const m = "memory.owner_change";
@@ -1156,7 +1156,7 @@ export class MemoryService {
     return { status: "applied", line: `restored skill ${name} from the archive` };
   }
 
-  // ---- v1.1.0 C15b: the background skill-health review (design 5.3, 6.2, 6.9 'C15'; CHANGELOG R186) ----
+  // ---- the background skill-health review (design 5.3, 6.2, 6.9) ----
 
   /** skill_write events of one skill with seq > fromSeq (one filtered core read; none when node.db saw no skill_write since). */
   async #skillWrites(skill: string, fromSeq: number): Promise<Array<SkillWrite & { seq: number }>> {
@@ -1193,7 +1193,7 @@ export class MemoryService {
     }
   }
 
-  /** One skill's review facts from the C12 projection (skill_runs.ts skillHealth / whatChanged / skillFailures). */
+  /** One skill's review facts from the skill_health projection (skill_runs.ts skillHealth / whatChanged / skillFailures). */
   async #reviewFacts(h: SkillHealthRow): Promise<SkillReviewFacts> {
     const skill = h.skill;
     const B = skillRun(this.db, h.first_bad_run!) as (SkillRunRow & { agent_id?: string | null }) | undefined;
@@ -1273,7 +1273,7 @@ export class MemoryService {
     const h = this.#health(skill);
     if (!h || h.first_bad_run !== firstBad) return { stale: true };
     const why = optStr(p, "why", m);
-    // K2: the cause and why may quote error text or a model answer; they show on the owner's pages
+    // The cause and why may quote error text or a model answer; they show on the owner's pages
     const payload: SkillHealthReviewPayload = {
       skill,
       first_bad_run: firstBad,
@@ -1309,7 +1309,7 @@ export class MemoryService {
     return { agents };
   }
 
-  // ---- D2 (v1.1.1 M7): the save check's reads and writes, and the owner's answer to a conflict ----
+  // ---- D2: the save check's reads and writes, and the owner's answer to a conflict ----
 
   #nowIso(): string {
     return new Date(this.#now()).toISOString();
@@ -1397,7 +1397,7 @@ export class MemoryService {
     const nowIso = this.#nowIso();
     const pair = this.#openPair(m, agent, [a, b], nowIso);
     if (memoryConflicts(this.db, { nowIso, open_only: false, item: a }).some((c) => c.a === b || c.b === b)) return { flagged: false };
-    // K2: why may quote the items or a model answer; it shows on the owner's pages
+    // Why may quote the items or a model answer; it shows on the owner's pages
     const why = redactSensitiveText(optStr(p, "why", m) ?? "").slice(0, 200);
     const sensitivity: Sensitivity = pair.some((x) => x.sensitivity === "secret") ? "secret" : "internal";
     try {
@@ -1448,7 +1448,7 @@ export class MemoryService {
     }
   }
 
-  // ---- D3 (v1.1.1 M9): the nightly sleep pass's reads and its one new write ----
+  // ---- D3: the nightly sleep pass's reads and its one new write ----
 
   /**
    * bus memory.sleep_input {agent, since?, until?} (background only, D3): what one agent's sleep pass reads. `turns`: the
@@ -1588,7 +1588,7 @@ export class MemoryService {
     return events.find((e) => e.event_id === eventId);
   }
 
-  /** D3: the owner's words of each "from <event id>" in change lines (up to 200 characters, masked); unknown ids are left out. */
+  /** The owner's words of each "from <event id>" in change lines (up to 200 characters, masked); unknown ids are left out. */
   async #fromWords(lines: readonly string[], cache: Map<string, string | null>): Promise<Array<{ event_id: string; words: string }>> {
     const out: Array<{ event_id: string; words: string }> = [];
     for (const l of lines) {
@@ -1645,7 +1645,7 @@ export class MemoryService {
     };
   }
 
-  // ---- C9: the Memory page's rows (read-only; text is masked by memory_http.ts) ----
+  // ---- the Memory page's rows (read-only; text is masked by memory_http.ts) ----
 
   #agentsOf(q: MemoryListQuery): string[] {
     if (q.agent) {
@@ -1789,7 +1789,7 @@ export class MemoryService {
     return undefined;
   }
 
-  /** M10/M12: open lessons ranked by helped - hurt, with source task + result, counts, and shared source machine. */
+  /** Open lessons ranked by helped - hurt, with source task + result, counts, and shared source machine. */
   async #lessonRows(q: MemoryListQuery): Promise<MemoryRow[]> {
     if (q.agent) validateAgentName(q.agent);
     const limit = q.limit ?? 200;
@@ -1840,7 +1840,7 @@ export class MemoryService {
     return out;
   }
 
-  /** M11: workflow skills (candidate / kept / retired), with matching-runs provenance and run counts. */
+  /** Workflow skills (candidate / kept / retired), with matching-runs provenance and run counts. */
   async #workflowRows(q: MemoryListQuery): Promise<MemoryRow[]> {
     const limit = q.limit ?? 200;
     const needle = q.query?.toLowerCase() ?? "";
@@ -1999,7 +1999,7 @@ export class MemoryService {
     if (scope !== undefined) q.scope = scope;
     const ic = optBool(p, "include_closed", m);
     if (ic !== undefined) q.include_closed = ic;
-    // C9: the head of each item's first source event, its agent and close reason
+    // The head of each item's first source event, its agent and close reason
     const is = optBool(p, "include_source", m);
     if (is !== undefined) q.include_source = is;
     const limit = optInt(p, "limit", m, 1000);
@@ -2037,14 +2037,14 @@ export const MEMORY_BUS_METHODS = [
   "history.search",
   "history.grep",
   "history.expand",
-  // C18: the background agent's reads and writes for another agent
+  // The background agent's reads and writes for another agent
   "history.turn",
   "capsule.list",
   "capsule.append",
   "outcome.update",
   "notes.write",
   "skill.in_use",
-  // v1.1.0 C9: the chat tools memory_manage / skill_health and the background agent's owner_change job
+  // The chat tools memory_manage / skill_health and the background agent's owner_change job
   "memory.forget",
   "memory.edit",
   "memory.manage",
@@ -2053,7 +2053,7 @@ export const MEMORY_BUS_METHODS = [
 ] as const;
 
 /**
- * v1.1.0 C15b: the background agent's skill-health and clean-up reads and writes. They are listed in agents.ts
+ * The background agent's skill-health and clean-up reads and writes. They are listed in agents.ts
  * BUS_EXTENSION_METHODS (background-only extensions), served there from the memory service when no node service
  * offers them (memoryExtensionHandler); every one refuses any caller but the background agent (backgroundOnly).
  */
@@ -2061,11 +2061,11 @@ export const MEMORY_BACKGROUND_METHODS = [
   "skill.health_facts",
   "skill.health_review",
   "memory.agents",
-  // v1.1.1 D2: the save check (agent-runtime background/save_check.ts)
+  // The save check (agent-runtime background/save_check.ts)
   "memory.save_check_facts",
   "memory.flag_conflict",
   "memory.set_fact",
-  // v1.1.1 D3: the nightly sleep pass (agent-runtime background/jobs/sleep.ts)
+  // The nightly sleep pass (agent-runtime background/jobs/sleep.ts)
   "memory.sleep_input",
   "memory.set_importance",
 ] as const;
@@ -2097,7 +2097,7 @@ export function memoryExtensionHandler(svc: MemoryService | null, method: string
 
 /**
  * Register the memory and history bus handlers on one agent's peer. agent_id is the connected agent; only the
- * background agent may name another one (`agent`, C18). Without a memory service every method answers E_UNAVAILABLE.
+ * background agent may name another one (`agent`). Without a memory service every method answers E_UNAVAILABLE.
  */
 export function registerMemoryBusHandlers(peer: JsonRpcPeer, agent: string, svc: MemoryService | null): void {
   if (svc === null) {

@@ -1,4 +1,4 @@
-// Agent control from Agent Chat (cards t_62ed9b76, t_340f7b05), the node's shared pieces: the owner chat turns the pane
+// Agent control from Agent Chat, the node's shared pieces: the owner chat turns the pane
 // controller consults (an action the owner asked for passes the trust-mode gate, rule owner_chat_request) and the
 // approvals the chat shows with Approve / Deny. main.ts makes ONE of these and hands it to startPanes (controller) and
 // to the minion pages (chat + route); the controller announces, the buttons decide:
@@ -19,9 +19,9 @@ export interface AgentControl {
   /** PaneController onApprovalNotice. */
   onApprovalNotice(agentId: string, notice: ApprovalNotice): void;
   /**
-   * D41: the owner's Stop. Closes every approval request still open in the chat (cancelled) AND ends every pane action that
+   * The owner's Stop. Closes every approval request still open in the chat (cancelled) AND ends every pane action that
    * waits on one, at once. Answers how many chat requests were closed. approvals.cancel / cancelAll do the same.
-   * D42: the minion server's POST /ops/stop (minion_pages.ts) calls this.
+   * The minion server's POST /ops/stop (minion_pages.ts) calls this.
    */
   stopAll(): number;
 }
@@ -37,7 +37,7 @@ export function createAgentControl(deps: { now?: () => Date } = {}): AgentContro
     watch: (id) => localDecisions.watch(id),
     ...(deps.now ? { now: deps.now } : {}),
   });
-  // D41: closing a request in the chat (the owner's Stop: POST /mission/api/assist/approval {decision: cancel}) also wakes the
+  // Closing a request in the chat (the owner's Stop: POST /mission/api/assist/approval {decision: cancel}) also wakes the
   // pane action that waits on it, so nothing waits on a request that is closed.
   // A pane action ends as "stopped"; a terminal OK watcher (exec_approval.watch) has no such wake-up, so it hears a Deny.
   const release = (requestId: string): void => {
@@ -73,7 +73,7 @@ export function reportLines(reports: ReadonlyArray<{ ok: boolean; summary: strin
 }
 
 /**
- * Agent bus methods for the terminal OK (D14). The agent loop runs in its own process; it announces each terminal
+ * Agent bus methods for the terminal OK. The agent loop runs in its own process; it announces each terminal
  * approval to this node's chat (exec_approval.notice) and, on a minion page, waits here for the owner's decision
  * (exec_approval.watch resolves {decision} or {decision:null} after wait_ms; exec_approval.unwatch ends it).
  */

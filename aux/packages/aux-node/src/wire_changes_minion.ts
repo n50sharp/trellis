@@ -1,13 +1,13 @@
-// Minion change-proposal wiring (spec 011 design decisions 3 and 6, T145; the skill adopter is T147).
+// Minion change-proposal wiring (spec 011 design decisions 3 and 6).
 // Builds the change_propose tool over the real ports (core gate.run / gate.report, fleet.send), registers it for mission
 // and fleet task turns through deps.registerTool, registers the skill adopter on fleet memory, and pulls fleet memory
 // every 5 minutes.
 //
-// R134 SHARE-2 (docs/design/2026-12-06-r134-use-source-code.md 1.2, 1.7): both ends of skill sharing build this
+// Both ends of skill sharing build this
 // machine's side here, so a shared skill goes through the same adopter and the same core change check (gate.ts) as a
 // rolled-out one. The switch is aux.toml `[skills] share = false` (default on).
 //
-// v1.1.2 M12 (research/v1.1-memory-skills/06-v1.1.2-design.md decision 5): this wire also (1) hands its fleet.send to the
+// This wire also (1) hands its fleet.send to the
 // share job's fleet write (memory propose.ts setFleetProposer; aux-node background.ts uses it), and (2) registers the
 // fleet memory handler for kind `lesson`: a curated lesson from the overlord is adopted once into this node's memory as a
 // memory_write add with scope fleet, fleet_version, from_node and revision (propose.ts fleetLessonEvent), appended to the
@@ -50,7 +50,7 @@ export interface ChangesMinionDeps {
    * agent process reads its own candidate files and sends them; gate.run, gate.report and fleet.send are aux-only.
    */
   registerBus?(method: string, fn: (agent: string, params: unknown) => Promise<unknown>): void;
-  /** The T147 adopter: skills store handle. Absent: no skill adopter. */
+  /** Skills store handle for the skill adopter. Absent: no skill adopter. */
   skills?: unknown;
   /** Resolves the skills dir lazily (the agent home's skills dir, known only once the agent exists). Wins over `skills`. */
   skillsDir?: () => Promise<string | undefined>;
@@ -180,13 +180,13 @@ export function wireChangesMinion(deps: ChangesMinionDeps): Disposer {
     });
   }
 
-  // v1.1.2 M12: the share job's lessons go to the overlord through this machine's fleet.send
+  // The share job's lessons go to the overlord through this machine's fleet.send
   const proposer: FleetSend = (m) => port.call("fleet.send", m);
   setFleetProposer(proposer);
   disposers.push(() => {
     if (fleetProposer() === proposer) setFleetProposer(null);
   });
-  // v1.1.2 M12: a curated fleet lesson is adopted once (item_id + fleet version), through the ledger
+  // A curated fleet lesson is adopted once (item_id + fleet version), through the ledger
   const adopted = new Set<string>();
   deps.fleetmem.registerHandler("lesson", async (item: unknown) => {
     const ev = fleetLessonEvent(item);

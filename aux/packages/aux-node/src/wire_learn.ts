@@ -1,14 +1,14 @@
-// Learn by watching (R72, Apprentice mode): wires the learn service (mission/src/learn) to this node.
+// Learn by watching (Apprentice mode): wires the learn service (mission/src/learn) to this node.
 //   - panes: the A10 pane controller. view() is the pane driver's snapshot (roles, names, boxes); exec() runs a step either as
 //     the owner (the owner's own hand: the same CDP input a take-over click makes, never held back by Apprentice mode) or as an
 //     agent (PaneActor.act, the pane_act path: trust mode, approvals, ledger and domain checks all apply).
 //   - store: the existing skills store (@trellis/skills SkillStore over <state>/skills, the node's shared skills folder), so a
 //     learned skill is an app driver skill (app_origins) any agent already lists and views.
-//   - D41: an agent runs a learned skill by name with ONE tool call (run_skill -> pane.act kind run_skill -> the pane actor ->
+//   - An agent runs a learned skill by name with ONE tool call (run_skill -> pane.act kind run_skill -> the pane actor ->
 //     this file's skill runner); its steps go through the actor's own step path. The owner's replay is ledgered as pane_action
 //     (actor human:<login>) like the owner's other actions, step by step, never the typed text.
-// R75-2 Learn API (Apprentice only): the same wiring also holds the ApiLearnService. Its ports here: mode = the node's run-approvals
-// mode (R73), the one approval card = a run approval decided on THIS machine, capture = pane/src/driver/netcapture.ts on the pane's
+// Learn API (Apprentice only): the same wiring also holds the ApiLearnService. Its ports here: mode = the node's run-approvals
+// mode, the one approval card = a run approval decided on THIS machine, capture = pane/src/driver/netcapture.ts on the pane's
 // existing CDP session, raw capture = the core blob store (blobPut) or, without one, <state>/learn-api/ (purged after 7 days),
 // ledger events learn_api_* (counts and hashes, no bodies) appended to the core ledger.
 // Routes: /mission/api/learn/* (mission/src/learn/http.ts), mounted next to the other mission routes by wire_services.ts.
@@ -106,7 +106,7 @@ import { validateAppUrl } from "../../mission/src/openapp/url.ts";
 import { normRef } from "../../mission/src/browserext/service.ts";
 import { edgeNotRunningText, extActWrapFor, nodeBrowserExt, wrapExtAct } from "./browser_ext.ts";
 import { sharedSkillsDir, starterSkillsSource } from "./skills_home.ts";
-// R134 SHARE-3: a skill that arrives from another machine (see "arrival" below)
+// A skill that arrives from another machine (see "arrival" below)
 import { unpackSkill, validatePackage, type SharePackage } from "../../mission/src/learn/share_pack.ts";
 import { parseSkillText as parseLearnedText } from "../../mission/src/learn/skillfile.ts";
 import { nodeSkillShare, nodeSkillSync, type SkillShare } from "../../mission/src/plan/skills_sync.ts";
@@ -125,9 +125,9 @@ import { createLogger, type Logger } from "../../aux-sdk/src/log.ts";
 export interface LearnPaneController {
   /** All open panes, or (with an agent id) the panes that agent owns. */
   list(agentId?: string): Array<{ pane_id: string; title?: string; /** the app's own site */ app?: string; url?: string; /** the agent that holds the pane */ agent_id?: string; /** D73: owner_open_app = the owner's Open app */ source?: string; in_canvas?: string }>;
-  /** D78: the agent's pane_open; an exploring session refuses it for the agent it guards (the learn wiring puts a check in front). */
+  /** The agent's pane_open; an exploring session refuses it for the agent it guards (the learn wiring puts a check in front). */
   open?(params: Record<string, unknown>): Promise<unknown>;
-  /** R142: closes a pane (the hidden pane a shared skill's test run opened). */
+  /** Closes a pane (the hidden pane a shared skill's test run opened). */
   close?(paneId: string, reason: string): Promise<void>;
   get(paneId: string):
     | {
@@ -135,7 +135,7 @@ export interface LearnPaneController {
         actor: {
           driver: { /** R154: the page node a ref is bound to */ backendNodeOf?(ref: string): number | undefined; snapshot(): Promise<{ url: string; title: string; viewport: { w: number; h: number }; /** R177: the page text (a map's position readout) */ text?: string; refs: Array<{ ref: string; role: string; name: string; sensitive?: boolean; /** a link's address (the pane driver's snapshot gives it for links) */ href?: string; box?: { x: number; y: number; w: number; h: number }; point?: { x: number; y: number } }> }> };
           act(request: unknown, opts?: { intent?: string }): Promise<{ ok: boolean; result?: string; summary: string; error?: { code: string; message: string } }>;
-          /** D41: ledgers one step of the owner's replay as pane_action (PaneActor.recordOwnerStep). */
+          /** Ledgers one step of the owner's replay as pane_action (PaneActor.recordOwnerStep). */
           recordOwnerStep?(rec: { actor: string; kind: string; summary: string; ok: boolean; label?: string; point?: { x: number; y: number }; chars?: number; extra?: Record<string, unknown> }): Promise<unknown>;
         };
         page: { send(method: string, params?: Record<string, unknown>): Promise<unknown>; on?(method: string, handler: (params: Record<string, unknown>) => void): () => void };
@@ -193,15 +193,15 @@ function toView(s: RawSnapshot): PaneView {
   return { url: s.url, title: s.title, viewport: s.viewport, refs: s.refs.map((r) => ({ ref: r.ref, role: r.role, name: r.name, ...(r.sensitive ? { sensitive: true } : {}), ...(r.box ? { box: r.box } : {}), ...(r.point ? { point: r.point } : {}), ...(r.checked === true || r.checked === false ? { checked: r.checked } : {}), ...(typeof r.pressed === "boolean" ? { pressed: r.pressed } : {}) })), ...(typeof s.text === "string" && s.text ? { text: s.text } : {}) };
 }
 
-/** D94: the agent's run_skill knows done / failed / needs_input; a replay that needs the agent is a failed run whose message holds the hand-over (goal, failed step, what the page shows). */
-/** R112b: inputs ride the pane act's skill name after this separator (tools/src/run_skill.ts). */
+/** The agent's run_skill knows done / failed / needs_input; a replay that needs the agent is a failed run whose message holds the hand-over (goal, failed step, what the page shows). */
+/** inputs ride the pane act's skill name after this separator (tools/src/run_skill.ts). */
 const SKILL_INPUTS_SEP = "\u001f";
-/** C13: the run's turn, model and mission ride after this one (tools/src/run_skill.ts RUN_META_SEP). JSON never holds it raw. */
+/** The run's turn, model and mission ride after this one (tools/src/run_skill.ts RUN_META_SEP). JSON never holds it raw. */
 const RUN_META_SEP = "\u001e";
 const META_KEYS = ["agent_id", "turn_id", "model", "mission_id", "task_id"] as const;
 
 /**
- * R112b / C13: the skill name, its inputs and who ran it, from a pane act's run_skill name. An agent's run_skill call always carries
+ * The skill name, its inputs and who ran it, from a pane act's run_skill name. An agent's run_skill call always carries
  * its turn (tools/src/run_skill.ts runMetaOf); the only call without one is the fast path (fast_route.ts runs the same tool with no
  * turn), so no meta part means via fast_route. A meta part that is not readable JSON is dropped; it never breaks the call.
  */
@@ -238,7 +238,7 @@ export function decodeSkillCall(rawName: string, rawInputs?: unknown): { name: s
   return { name, ...(inputs && Object.keys(inputs).length > 0 ? { inputs } : {}), run };
 }
 
-/** C13: a tool fetch that keeps what an app's MCP server says its version is (serverInfo.version of the initialize answer). */
+/** A tool fetch that keeps what an app's MCP server says its version is (serverInfo.version of the initialize answer). */
 export function versionSniffer(f: ToolFetch, keep: (version: string) => void): ToolFetch {
   return async (url, init) => {
     const r = await f(url, init);
@@ -289,7 +289,7 @@ function ownerWords(a: ExecAction): { kind: string; what: string; label?: string
 }
 
 /**
- * D96: the named elements of an add-on tab, read from its snapshot text: each line under "Interactive elements:" is
+ * The named elements of an add-on tab, read from its snapshot text: each line under "Interactive elements:" is
  * `[e12] role "name" (flag, flag)`. Only that block is read (the later "Text:" part is page text, never elements).
  */
 export function extPaneRefs(text: string): PaneRef[] {
@@ -318,7 +318,7 @@ export function extPaneRefs(text: string): PaneRef[] {
 
 /** The pane controller as the learn service sees a pane. `login` names the owner in the ledger (human:<login>). */
 export function learnPanePort(ctl: LearnPaneController, o: { login?: () => string } = {}): LearnPanePort {
-  // D74/D78: the page's own title, kept from the last look at each pane, for an app whose pane title is only its address
+  // The page's own title, kept from the last look at each pane, for an app whose pane title is only its address
   const pageTitles = new Map<string, string>();
   return {
     async view(paneId): Promise<PaneView> {
@@ -334,7 +334,7 @@ export function learnPanePort(ctl: LearnPaneController, o: { login?: () => strin
       const title = ctl.list().find((i) => i.pane_id === paneId)?.title ?? "";
       return { name: appDisplayName({ title, pageTitle: pageTitles.get(paneId), url: p.app }), origin: p.app };
     },
-    // R154: what covers a click target (the page's hit test), so a replay closes a dialog or first-run screen instead of clicking under it
+    // What covers a click target (the page's hit test), so a replay closes a dialog or first-run screen instead of clicking under it
     async covering(paneId, at) {
       const p = ctl.get(paneId);
       // the target is found by its node (the ref's), never by its text; a ref that cannot be resolved means "no cover" (the safe direction)
@@ -349,7 +349,7 @@ export function learnPanePort(ctl: LearnPaneController, o: { login?: () => strin
       if (!p) return { ok: false, error: "pane is closed" };
       if (as === "owner") {
         const res = await execAsOwner(p.page, action);
-        // D41: the owner's replay is audited like the owner's other actions (one pane_action per step; never the typed text)
+        // The owner's replay is audited like the owner's other actions (one pane_action per step; never the typed text)
         if (note && p.actor.recordOwnerStep) {
           const w = ownerWords(action);
           const point = "x" in action && action.x !== undefined && "y" in action && action.y !== undefined ? { x: action.x, y: action.y } : undefined;
@@ -375,7 +375,7 @@ export function learnPanePort(ctl: LearnPaneController, o: { login?: () => strin
   };
 }
 
-/** D41: the pane actor's own steps as a pane port, for run_skill (the actor is busy with the run_skill act itself, so it cannot be re-entered). */
+/** The pane actor's own steps as a pane port, for run_skill (the actor is busy with the run_skill act itself, so it cannot be re-entered). */
 export function actorPanePort(base: LearnPanePort, io: SkillRunIO): LearnPanePort {
   return {
     view: async (): Promise<PaneView> => toView((await io.view()) as unknown as RawSnapshot),
@@ -406,9 +406,9 @@ export function learnStorePort(o: LearnStoreOptions): LearnStorePort {
   const store = new SkillStore({ home: o.stateDir, append: async (e) => void (await o.append(e as never)) });
   return {
     async create(id, text) {
-      // v1.1.0 C3b: everything created here is a learned or an exploring skill (Watch/Learn, explore, source). Said here, not
+      // Everything created here is a learned or an exploring skill (Watch/Learn, explore, source). Said here, not
       // left to provenance.ts createOrigin, which reads learned / explore_method at the top of the text only; in the Agent
-      // Skills form (the default since C3b) they sit under metadata.
+      // Skills form (the default) they sit under metadata.
       await withWriteOrigin("learn", () => store.manage({ action: "create", name: id, content: text }));
     },
     async list(): Promise<StoredSkill[]> {
@@ -431,7 +431,7 @@ export function learnStorePort(o: LearnStoreOptions): LearnStorePort {
     async archive(id) {
       await store.manage({ action: "archive", name: id });
     },
-    // D97: the steps a repair replaced are kept in the skill's own folder (references/)
+    // The steps a repair replaced are kept in the skill's own folder (references/)
     async writeFile(id, relPath, content) {
       await store.manage({ action: "write_file", name: id, file_path: relPath, content });
     },
@@ -469,7 +469,7 @@ let agentLearnHandler: ((c: AgentLearnCall) => Promise<unknown>) | null = null;
 let exploreSession: ExploreSessionPort | null = null;
 
 /**
- * D73 (Kheira v1.0.2): the exploring session as Agent Chat starts it. KHEIRA starts it (one approval card, guard on) before the
+ * The exploring session as Agent Chat starts it. KHEIRA starts it (one approval card, guard on) before the
  * agent's turn runs, ends it when the time is up or the agent stops, and saves what was recorded as a Learned skill named after
  * the app. Null when this node has no learn wiring.
  */
@@ -478,7 +478,7 @@ export function nodeExploreSession(): ExploreSessionPort | null {
 }
 
 /**
- * R134 SRC-3: what "use source code <folder>" in Agent Chat needs from this node's learn wiring: the apps open here, the ONE approval
+ * What "use source code <folder>" in Agent Chat needs from this node's learn wiring: the apps open here, the ONE approval
  * card (this node's run approvals, like exploring), and the live-app side (pane, address, the app's command list, its tool client, the
  * skills store). Null when this node has no learn wiring. Built next to the explore port in createLearnWiring.
  */
@@ -497,7 +497,7 @@ export function setNodeSourceHost(h: SourceHost | null): void {
   sourceHost = h;
 }
 /**
- * R134 SRC-3: the review card of "use source code" is served on the same two routes as the Learn API card (assist/learn_review.ts).
+ * The review card of "use source code" is served on the same two routes as the Learn API card (assist/learn_review.ts).
  * The learn http handler (mounted before the ops one) asks this first; it answers true for a request that is its own, and may wrap a
  * GET so its messages join the list. aux-node/src/wire_source_chat.ts sets it.
  */
@@ -514,35 +514,35 @@ export async function agentLearn(c: AgentLearnCall): Promise<unknown> {
 }
 
 export interface LearnWiring {
-  /** C17 (design 6.3): an exploring pass, a recording, a Watch/Learn or a Learn API session is on (closes the machine gate). */
+  /** An exploring pass, a recording, a Watch/Learn or a Learn API session is on (closes the machine gate). */
   learningBusy?(): boolean;
   service: LearnService;
-  /** R75-2: the Learn API session service (Apprentice only). */
+  /** The Learn API session service (Apprentice only). */
   api: ApiLearnService;
   /** Mounted on the mission routes (mountMissionHttp ext handler). */
   http: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> };
   /** Stops a still-running poll and removes the node-stop hook; the sessions themselves end through api.stopAll. */
-  /** D41: an agent's run_skill, as the node's skill runner runs it (a hand-over to the agent also starts following the agent's acts, D97) */
+  /** An agent's run_skill, as the node's skill runner runs it (a hand-over to the agent also starts following the agent's acts) */
   runSkill(io: SkillRunIO): Promise<SkillRunResult>;
-  /** R112b: learned skills formatted for the planner's app card (`AppAbilities.skills`), including inputs. */
+  /** learned skills formatted for the planner's app card (`AppAbilities.skills`), including inputs. */
   abilities(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string }>>;
-  /** R112d: the same list with each skill's test status, for the overlord's planner (it is told only the working ones). */
+  /** The same list with each skill's test status, for the overlord's planner (it is told only the working ones). */
   skillCard(appOrigin?: string): Promise<Array<AbilitySkill & { status: "working" | "not_working" | "untested" }>>;
-  /** D109c: the command skill (the app's own tool) of the pane's app, by skill name or tool name; never another app's. */
+  /** The command skill (the app's own tool) of the pane's app, by skill name or tool name; never another app's. */
   commandTool(paneId: string, name: string): Promise<CommandTool | undefined>;
-  /** R165: the pane app's own show command (a learned read command whose name says it shows, flies to, zooms to ...), other than `not`; undefined when it has none. */
+  /** The pane app's own show command (a learned read command whose name says it shows, flies to, zooms to ...), other than `not`; undefined when it has none. */
   showTool(paneId: string, not: string): Promise<CommandTool | undefined>;
-  /** v1.0.11: opens one of the pane app's own addresses in the pane (a command answer's view link), as the agent; throws when it cannot. */
+  /** Opens one of the pane app's own addresses in the pane (a command answer's view link), as the agent; throws when it cannot. */
   showAddress(paneId: string, url: string): Promise<void>;
   /**
-   * R154: before the agent works a page step: a dialog in the middle of the page is closed with a control that only closes it (never one that commits);
+   * Before the agent works a page step: a dialog in the middle of the page is closed with a control that only closes it (never one that commits);
    * a dialog the step's own words name is left alone. `note` is for the agent when a dialog stays that could not be closed safely.
    */
   uncover(paneId: string, stepText: string): Promise<{ cleared: string[]; note?: string }>;
-  /** R118: the address vocabulary stored for one app (or every app). */
+  /** The address vocabulary stored for one app (or every app). */
   addressVocab(appOrigin?: string): AppAddressVocab[];
   /**
-   * R122: what the mission runner needs to learn from a run. begin follows what the agent does on a pane while it works one step out live
+   * What the mission runner needs to learn from a run. begin follows what the agent does on a pane while it works one step out live
    * (undefined when the pane is already followed, or not a pane this node can follow); end saves it as a skill for the app when the step was
    * confirmed (blanks from typed values) and keeps the skill's test result as working; used keeps or fails the test result of a skill a step ran.
    */
@@ -558,7 +558,7 @@ export interface LearnWiringOptions {
   /** The owner's login for the ledger (human:<login>); default "owner". */
   login?: () => string;
   controller: LearnPaneController | null | undefined;
-  /** R79: optional browser extension service (defaults to nodeBrowserExt()?.service). */
+  /** Optional browser extension service (defaults to nodeBrowserExt()?.service). */
   browserExt?: BrowserExtService | null;
   stateDir: string | undefined;
   append: LearnStoreOptions["append"];
@@ -575,46 +575,46 @@ export interface LearnWiringOptions {
   onStop?: (fn: () => void) => () => void;
   now?: () => number;
   capMs?: number;
-  /** v1.0.12: how long an attached browser tab may take to answer the check before any approval card (default 10 s). */
+  /** How long an attached browser tab may take to answer the check before any approval card (default 10 s). */
   probeMs?: number;
-  /** v1.0.12: how long the check waits before the card goes up anyway (a later failure withdraws it; default 750 ms). */
+  /** How long the check waits before the card goes up anyway (a later failure withdraws it; default 750 ms). */
   probeGraceMs?: number;
   /** How often the wiring looks whether the pane is still open (ms). */
   closePollMs?: number;
   /**
-   * R150: the agent a hidden skill-test pane is opened for when no pane here is held by one (wire_services: fleet.ts nodePaneAgent, "overlord"
+   * The agent a hidden skill-test pane is opened for when no pane here is held by one (wire_services: fleet.ts nodePaneAgent, "overlord"
    * on the overlord node, the minion's own default agent on a minion). Absent or no answer: "overlord", as before.
    */
   defaultAgent?: () => Promise<string | undefined>;
-  /** R134: how often an arrived skill is looked for (default 2 s; a look does nothing unless something changed). */
+  /** How often an arrived skill is looked for (default 2 s; a look does nothing unless something changed). */
   arrivalEveryMs?: number;
   /**
-   * R141: how often the test run of new skills looks whether one waits (mission/src/learn/trials.ts; a look does nothing unless a skill was
+   * How often the test run of new skills looks whether one waits (mission/src/learn/trials.ts; a look does nothing unless a skill was
    * saved, the open apps changed or 30 s passed). Absent or 0 = off: the node (wire_services.ts) turns it on with 2 s, so a test of the
    * wiring decides itself whether background test runs happen.
    */
   newSkillTestMs?: number;
-  /** R141: true while a mission step runs on this node (wire_services: the runner's current mission): no skill test run then. */
+  /** True while a mission step runs on this node (wire_services: the runner's current mission): no skill test run then. */
   busy?: () => boolean;
   /**
-   * C17 (docs/78-v110-design.md 6.3): the machine gate (background_gate.ts runnersBusy): true while any agent's turn runs,
+   * The machine gate (background_gate.ts runnersBusy): true while any agent's turn runs,
    * within 60 s after work, under machine load, or while a background job holds the slot. Skill trials and the arrival test wait.
    */
   backgroundBusy?: () => boolean;
   /** How long an exploring step waits for the browser to say a download was blocked (ms, default 150). */
   downloadWaitMs?: number;
   /**
-   * D77: how long an app_learn start of an AGENT waits for the owner's answer before the approval card is withdrawn and the start fails
+   * How long an app_learn start of an AGENT waits for the owner's answer before the approval card is withdrawn and the start fails
    * with E_TIMEOUT (default 170 s, just under the tool's own 180 s). A card nobody can answer must not stay open to be approved later.
    */
   agentApprovalWaitMs?: number;
-  /** D93: where an error of the agent's app_learn call is written, with its cause (default: one JSON line on stderr, the aux log). */
+  /** Where an error of the agent's app_learn call is written, with its cause (default: one JSON line on stderr, the aux log). */
   log?: (line: string) => void;
-  /** R117: egress fetch for verifying and calling public (auth: "none") read ops. */
+  /** Egress fetch for verifying and calling public (auth: "none") read ops. */
   egressFetch?: OpFetch;
-  /** R117: optional T1 change-proposal port when wire_learn runs without bindLearnOps. */
+  /** Optional T1 change-proposal port when wire_learn runs without bindLearnOps. */
   propose?: LearnOpsPorts["propose"];
-  /** X5: structured logger for exploring try lines (defaults to aux-sdk createLogger). */
+  /** Structured logger for exploring try lines (defaults to aux-sdk createLogger). */
   logger?: Pick<Logger, "info">;
 }
 
@@ -653,7 +653,7 @@ function resolveEgressFetch(override?: OpFetch): OpFetch | undefined {
   return cachedEnvEgress.fetch;
 }
 
-// ---- R117 (D108h): the reads seen while exploring are KEPT -------------------------------------------------------------------------------
+// ---- the reads seen while exploring are KEPT -------------------------------------------------------------------------------
 export interface KeepReadsDeps {
   sessionId: string;
   paneId: string;
@@ -737,17 +737,17 @@ export async function keepExploredReads(d: KeepReadsDeps): Promise<NonNullable<E
   };
 }
 
-// ---- R116 / R117 (D108h): what exploring reaches the app with, besides clicks --------------------------------------------------------
+// ---- what exploring reaches the app with, besides clicks --------------------------------------------------------
 export interface ExploreReachDeps {
   app: Parameters<typeof synthesizeOps>[0]["app"];
   sessionId: string;
-  /** The app's own tool client (R116); none = no tool is tried. */
+  /** The app's own tool client; none = no tool is tried. */
   toolClient: () => ToolClient | undefined;
-  /** The seed list: every READ tool of it is tried once up front, the ones that need no value first, so what the app answers fills the inputs of the next (D108h). */
+  /** The seed list: every READ tool of it is tried once up front, the ones that need no value first, so what the app answers fills the inputs of the next. */
   seed?: () => SeedList | undefined;
   /** The most time the up-front tool tests may take (default 2 minutes). */
   toolBudgetMs?: number;
-  /** The page, for the app's own reads (R117); none = no read is tried. */
+  /** The page, for the app's own reads; none = no read is tried. */
   page: { send: (method: string, params?: Record<string, unknown>) => Promise<unknown> } | undefined;
   /** The data calls seen so far while exploring, and the steps they followed. */
   live: () => { calls: SynthCall[]; steps: SynthStep[] } | undefined;
@@ -763,10 +763,10 @@ export interface ExploreReachDeps {
  * bench measures what the product does. Nothing here names an app.
  */
 export function wireExploreReach(objectives: ObjectiveSurface, d: ExploreReachDeps): void {
-  // D108j: with the pane's own page the pass copies the site's saved state and puts it back (the live session sets its own, taken at the start)
+  // With the pane's own page the pass copies the site's saved state and puts it back (the live session sets its own, taken at the start)
   const page = d.page;
   if (page && !objectives.savedState) objectives.savedState = siteStateKeeper(() => page, d.app.origin);
-  // D108h: the app's read tools are tried once each, up front: what one answers (an id, a callsign) fills the same-named input of the next
+  // The app's read tools are tried once each, up front: what one answers (an id, a callsign) fills the same-named input of the next
   const mem: ToolMemory = new Map();
   const tried = new Map<string, ToolTried>();
   let primed: Promise<void> | undefined;
@@ -844,7 +844,7 @@ export function wireExploreReach(objectives: ObjectiveSurface, d: ExploreReachDe
   };
 }
 
-/** R113k: what the agent is told when nobody answered an approval in 15 minutes (plain words; it is not a "no" from the owner). */
+/** What the agent is told when nobody answered an approval in 15 minutes (plain words; it is not a "no" from the owner). */
 export const RAN_OUT_MESSAGE = "the approval ran out of time (the owner did not answer within 15 minutes), so nothing was recorded. This is not a no: ask the owner again when they are at the screen.";
 
 /** The one approval of a Learn API session: a run approval on THIS machine (Agent Chat on the overlord, the page on a minion). */
@@ -868,13 +868,13 @@ export function apiLearnApprove(approvals: RunApprovals, o: { minion: string; mi
   };
 }
 
-/** R106: The one approval card when Watch/Learn starts both steps recording and data-call capture. */
+/** The one approval card when Watch/Learn starts both steps recording and data-call capture. */
 export function watchLearnApprovalText(app: string, machine: string, minutes: number): string {
   return `Watch your steps and record this app's data calls on ${app}, ${machine}, for up to ${minutes} minutes. Password fields are never recorded; data calls keep addresses, shape, and sample answers with secrets removed. Stop any time.`;
 }
 
 /**
- * R108: the agent's full Watch/Learn (and explore) rides the existing app_learn request of the pane socket (panes.ts passes only
+ * The agent's full Watch/Learn (and explore) rides the existing app_learn request of the pane socket (panes.ts passes only
  * action, pane_id and app_name through), so what the tool adds travels in app_name as "wl1:" + JSON. A plain app name never starts
  * with it. Fields: explore (safe actions only), minutes, skill (the name to save under), keep (save and go on).
  */
@@ -886,14 +886,14 @@ export interface LearnHint {
   keep?: boolean;
   save?: boolean;
   app?: string;
-  /** D102: the agent's skill check-up (app = which app, merge:false = do not merge duplicates) */
+  /** The agent's skill check-up (app = which app, merge:false = do not merge duplicates) */
   checkup?: boolean;
   merge?: boolean;
-  /** R114: the agent shows the owner the feature seed list (app = which app); reads nothing new, changes nothing */
+  /** The agent shows the owner the feature seed list (app = which app); reads nothing new, changes nothing */
   seed_list?: boolean;
-  /** R118: the agent shows the app's learned address vocabulary (app = which app); reads nothing new, changes nothing */
+  /** The agent shows the app's learned address vocabulary (app = which app); reads nothing new, changes nothing */
   address_vocab?: boolean;
-  /** R141: the owner asked in Agent Chat to delete every learned skill (scope "all" = every machine, "here" = this one); asks the owner first */
+  /** The owner asked in Agent Chat to delete every learned skill (scope "all" = every machine, "here" = this one); asks the owner first */
   delete_all?: boolean;
   scope?: "all" | "here";
 }
@@ -924,7 +924,7 @@ export function decodeLearnHint(appName: string | undefined): { hint?: LearnHint
   return { hint, ...(typeof r["app"] === "string" && r["app"].trim() ? { app_name: r["app"] } : {}) };
 }
 
-/** R108: the one approval card when the agent explores an app on its own. */
+/** The one approval card when the agent explores an app on its own. */
 export function exploreApprovalText(app: string, machine: string, minutes: number): string {
   return `Explore ${app} on ${machine} by itself for up to ${minutes} minutes. It only looks around (menus, links, search) and never saves, sends, buys or deletes anything. It reads the public data the app itself loads from other sites, without asking again for each site. It records its steps and this app's data calls, with secrets removed, into skills you can keep or delete. Password fields are never recorded or typed. Stop any time.`;
 }
@@ -949,7 +949,7 @@ async function purgeCaptures(dir: string, now: number): Promise<void> {
   }
 }
 
-/** R113g (F10): most add-on page titles / ended-session notes kept; older ones go first. A day of work never gets near them. */
+/** most add-on page titles / ended-session notes kept; older ones go first. A day of work never gets near them. */
 export const EXT_TITLES_CAP = 200;
 export const ENDED_CAP = 100;
 
@@ -971,7 +971,7 @@ export function forgetClosedTitles(titles: Map<string, string>, open: ReadonlyAr
   for (const id of [...titles.keys()]) if (!live.has(id)) titles.delete(id);
 }
 
-// ---- arrival: a skill from another machine (R134 SHARE-3) --------------------------------------------------------------
+// ---- arrival: a skill from another machine --------------------------------------------------------------
 // docs/design/2026-12-06-r134-use-source-code.md 1.4-1.6, card 3 of section 7. SHARE-2 (plan/skills_sync.ts) copies and
 // installs; here this machine decides whether it takes a version and tries what it took, once, so "works here" is its own.
 // The seam is this node's share object (nodeSkillShare): its install / list / remove are wrapped, so the overlord's own
@@ -987,7 +987,7 @@ export function forgetClosedTitles(titles: Map<string, string>, open: ReadonlyAr
 
 /** The test reason of a skill that arrived while its app was not open (or not answering): tried again at the next pane open. */
 export const APP_NOT_OPEN = "untested here: app not open";
-/** R142: the agent id the hidden pane of an arrival test run is opened for (never an exploring agent's, so the explore guard lets it open). */
+/** The agent id the hidden pane of an arrival test run is opened for (never an exploring agent's, so the explore guard lets it open). */
 export const SKILL_TEST_AGENT = "kheira-skill-test";
 const ARRIVAL_SWEEP_MS = 60_000;
 
@@ -997,7 +997,7 @@ export function awaitsArrivalTest(test: SkillTest | undefined): boolean {
 }
 
 /**
- * R142: a skill that only calls the app's own command to read, with no clicks to fall back on. Its test run may go through the owner's
+ * A skill that only calls the app's own command to read, with no clicks to fall back on. Its test run may go through the owner's
  * attached tab: the command is sent from this machine (no click, no page load), so the page the owner sees is not changed.
  */
 export function readsOnlyCommand(data: LearnedSkillData): boolean {
@@ -1013,7 +1013,7 @@ function sameOrigin(url: string, origin: string): boolean {
   }
 }
 
-/** R142: the pane port of a test run through the owner's tab: it never looks at or acts on the page (a command-only run needs neither). */
+/** The pane port of a test run through the owner's tab: it never looks at or acts on the page (a command-only run needs neither). */
 const OWNER_TAB_PORT: LearnPanePort = {
   view: async () => {
     throw new Error("a test run does not look at the owner's tab");
@@ -1046,7 +1046,7 @@ export interface SkillArrivalDeps {
   /** The panes a test run may use now, with the app's origin. `tab`: the owner's attached browser tab (only a read-only command is tested through it). */
   panes: () => Array<{ pane_id: string; origin: string; tab?: boolean }>;
   /**
-   * R142: opens a hidden Kheira pane of the app for one test run (not on the canvas; closed right after). Used for a skill that needs clicks
+   * Opens a hidden Kheira pane of the app for one test run (not on the canvas; closed right after). Used for a skill that needs clicks
    * while the app is open here only as the owner's tab. Undefined (or an answer of undefined) when this machine cannot open one.
    */
   openPane?: (origin: string, url: string) => Promise<{ pane_id: string; close(): Promise<void> } | undefined>;
@@ -1122,7 +1122,7 @@ export function createSkillArrival(d: SkillArrivalDeps): SkillArrival {
   let running: Promise<void> | undefined;
   /** Skills whose app did not answer: not tried again until the open apps change. */
   const down = new Set<string>();
-  /** R142: the hidden panes opened for a test run: never counted as an app the owner opened (that would wake the sweep again). */
+  /** The hidden panes opened for a test run: never counted as an app the owner opened (that would wake the sweep again). */
   const ours = new Set<string>();
 
   function wrap(share: SkillShare): Inner {
@@ -1232,7 +1232,7 @@ export function createSkillArrival(d: SkillArrivalDeps): SkillArrival {
   /** Where a test run of this skill goes: "pane" (a Kheira pane already open), "tab" (the owner's tab), "hidden pane" (opened for it). */
   type TestPane = { pane_id: string; where: "pane" | "tab" | "hidden pane"; close?: () => Promise<void> };
   /**
-   * R142: a Kheira pane of the app when one is open. Else, while the app is open as the owner's attached tab: a read-only command runs
+   * A Kheira pane of the app when one is open. Else, while the app is open as the owner's attached tab: a read-only command runs
    * through that tab (nothing on the page is touched), and a skill that needs clicks gets a hidden Kheira pane opened for its run.
    * `opening` says a hidden pane was wanted (no pane then means it did not open). Nothing open here at all: it waits.
    */
@@ -1336,7 +1336,7 @@ export function createSkillArrival(d: SkillArrivalDeps): SkillArrival {
     }
   }
 
-  /** The one test run of what arrived (D96): reads, address and click skills run; a change command never does. */
+  /** The one test run of what arrived: reads, address and click skills run; a change command never does. */
   async function tryArrived(): Promise<void> {
     for (const s of await d.service.listWithData()) {
       if (!awaitsArrivalTest(s.data.test) || down.has(s.info.id)) continue;
@@ -1369,7 +1369,7 @@ export function createSkillArrival(d: SkillArrivalDeps): SkillArrival {
   async function sweep(): Promise<void> {
     hook();
     if (!hooked) return; // a node that shares nothing has nothing arriving
-    // R142: the owner's tabs count (a tab attached later wakes what waited for its app); the hidden test panes do not
+    // The owner's tabs count (a tab attached later wakes what waited for its app); the hidden test panes do not
     const panes = d
       .panes()
       .filter((p) => !ours.has(p.pane_id))
@@ -1408,7 +1408,7 @@ export function stagedSkillStore(id: string, text: string): LearnStorePort {
 }
 
 /**
- * R141: the backup "delete all learned skills" writes first: every learned skill's whole folder (SKILL.md, ops, references) and this
+ * The backup "delete all learned skills" writes first: every learned skill's whole folder (SKILL.md, ops, references) and this
  * machine's sharing records, under <state>/learned-skills-backup/<time>/, with a manifest. Throws (and nothing is deleted) when a skill
  * cannot be copied.
  */
@@ -1435,7 +1435,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const stateDir = o.stateDir;
   const basePanes = learnPanePort(ctl, { ...(o.login ? { login: o.login } : {}) });
   /**
-   * R179: the address the pane's page is on NOW (the app moves its own hash as the map moves: \"&alt=54545&l=f&lo=..\"; the pane list keeps the
+   * The address the pane's page is on NOW (the app moves its own hash as the map moves: \"&alt=54545&l=f&lo=..\"; the pane list keeps the
    * last address Kheira opened). A desktop pane is asked (location.href, at most 1.5 s), else the pane list's or the add-on tab's address.
    */
   const liveAddress = async (paneId: string): Promise<string | undefined> => {
@@ -1457,7 +1457,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     }
     return ext?.list().find((t) => t.pane_id === paneId)?.url;
   };
-  // D104: the page's real title of an add-on tab, kept from the last look (the tab list may still hold the address it had when attached)
+  // The page's real title of an add-on tab, kept from the last look (the tab list may still hold the address it had when attached)
   const extPageTitles = new Map<string, string>();
   const panes: LearnPanePort = ext
     ? {
@@ -1466,7 +1466,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           if (!ext.isExtId(paneId)) return basePanes.view(paneId, vo);
           const tab = ext.list().find((t) => t.pane_id === paneId);
           if (!tab) throw new Error("pane is closed");
-          // D96: the add-on's page text lists the named elements ("[e1] button "Compose""); a replay and the test run of a saved skill
+          // The add-on's page text lists the named elements ("[e1] button "Compose""); a replay and the test run of a saved skill
           // find their targets in it (an empty list made every skill saved on a tab "not found")
           // Only a replay asks for them ({ refs: true }): recording does not wait on a page read it does not need.
           const wantRefs = vo?.refs === true;
@@ -1478,7 +1478,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
                 .catch(() => undefined)
             : undefined;
           const text = typeof snap?.text === "string" ? snap.text : "";
-          // D78b: a tab titled by its address ("127.0.0.1:42003") has the app's real name in the page title of the add-on snapshot ("Page:" line)
+          // A tab titled by its address ("127.0.0.1:42003") has the app's real name in the page title of the add-on snapshot ("Page:" line)
           if (needTitle) {
             const m = /^Page:[ \t]*(.*)$/m.exec(text);
             const page = m?.[1]?.trim();
@@ -1498,7 +1498,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           const local = basePanes.app(paneId);
           if (local) return local;
           const tab = ext.list().find((t) => t.pane_id === paneId);
-          // D104 (B8/B5): the page's real title when it is known (it may arrive after the tab was attached), else the site's name in words, never an address
+          // The page's real title when it is known (it may arrive after the tab was attached), else the site's name in words, never an address
           return tab ? { name: appDisplayName({ title: tab.title, pageTitle: extPageTitles.get(paneId), url: tab.url, friendly: true }), origin: tab.url } : null;
         },
         async exec(paneId, action, as, note) {
@@ -1511,10 +1511,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     : basePanes;
   const vocabStore = vocabFileStore(path.join(stateDir, "learn-vocab"));
   const trialsRef: { saved?: () => void } = {};
-  // C13 (design 5.1 'Hooks', 6.9): one skill_run per run of a learned skill, appended after the run and never awaited by it
+  // One skill_run per run of a learned skill, appended after the run and never awaited by it
   const appendRun = (p: SkillRunPayload): Promise<unknown> => o.append([{ kind: "skill_run", payload: p, sensitivity: "internal" } as never]);
   const machineName = (): string => o.machine?.() ?? os.hostname();
-  // C13: what each app's MCP server said its version is (serverInfo.version), per origin: the run record's app_version
+  // What each app's MCP server said its version is (serverInfo.version), per origin: the run record's app_version
   const mcpVersions = new Map<string, string>();
   const service = new LearnService({
     panes,
@@ -1522,12 +1522,12 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     run: appendRun,
     machine: machineName,
     vocab: vocabStore,
-    // R140: a near-copy merged away is removed on every machine and never installed here again (skills_sync.ts merged)
+    // A near-copy merged away is removed on every machine and never installed here again (skills_sync.ts merged)
     share: nodeSkillShare,
-    // R141: a saved skill is test-run right away (trials below); "delete all" writes a backup of the folders first
+    // A saved skill is test-run right away (trials below); "delete all" writes a backup of the folders first
     onSaved: () => trialsRef.saved?.(),
     backup: (ids) => backupLearnedSkills(stateDir, ids, new Date(now())),
-    // R152: what exploring remembers as covered by the deleted skills goes too (its method is kept); the plan also checks it at use time
+    // What exploring remembers as covered by the deleted skills goes too (its method is kept); the plan also checks it at use time
     afterDeleteAll: (apps) => forgetCoveredBy(apps),
     ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}),
   });
@@ -1535,7 +1535,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const approvals = o.approvals ?? nodeRunApprovals;
   limitRunApprovals(approvals); // R113k: every explore / Watch / Learn / skill approval of this node runs out after 15 minutes
   const now = o.now ?? Date.now;
-  // R116: the app's own tools. The fetcher sends NO sign-in: a node fetch has no cookies (and does not follow a redirect to another site), the
+  // The app's own tools. The fetcher sends NO sign-in: a node fetch has no cookies (and does not follow a redirect to another site), the
   // pane's own fetch is told credentials "omit". A change step asks the owner on this machine's run approvals, like the one learning approval.
   const nodeToolFetch = (): ToolFetch => async (url, init) => {
     const r = await fetch(url, { method: init?.method ?? "GET", ...(init?.body !== undefined ? { body: init.body } : {}), ...(init?.headers ? { headers: init.headers } : {}), credentials: "omit", redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MAX_MS) });
@@ -1547,10 +1547,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     const keep = (v: string): void => void mcpVersions.set(origin, v);
     if (ext?.isExtId(paneId)) return toolClient(origin, versionSniffer(nodeToolFetch(), keep), opts);
     const pane = ctl.get(paneId);
-    // D110a: the fetch itself may wait as long as the longest learned timeout; the client's own limit (6 s, or the command's learned one) decides
+    // The fetch itself may wait as long as the longest learned timeout; the client's own limit (6 s, or the command's learned one) decides
     return pane ? toolClient(origin, versionSniffer(cdpToolFetch(pane.page as SeedSession, origin, { timeoutMs: TIMEOUT_MAX_MS }), keep), opts) : undefined;
   };
-  // D110a: how long each command may take (learned by the app's exploring skill: twice the time it took while exploring, 6..30 s), per app origin;
+  // How long each command may take (learned by the app's exploring skill: twice the time it took while exploring, 6..30 s), per app origin;
   // and the times seen while exploring now, which the run's review turns into the next ones
   const toolLimits = new Map<string, Record<string, number>>();
   const toolSeen = new Map<string, Record<string, number>>();
@@ -1588,7 +1588,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const preapprovedApi = new Set<string>();
   const approvedOriginsByPane = new Map<string, Set<string>>();
   let hostAsk = 0;
-  // R152: the one explore card covers the public data the app itself loads (aux-node/src/explore_hosts.ts): a read of another site is allowed
+  // The one explore card covers the public data the app itself loads (aux-node/src/explore_hosts.ts): a read of another site is allowed
   // without a card, its host is remembered for the app (<state>/learn-hosts) and its origin joins the run's allowed origins; a card is asked
   // only for a host that is not a public address, or for anything that would send or change data.
   const hostsDir = path.join(stateDir, "learn-hosts");
@@ -1630,7 +1630,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (preapprovedApi.delete(req.pane_id)) return { approved: true };
       return baseApiApprove(req);
     },
-    // v1.0.12 (item 3): an add-on tab is asked before the card; the capture opens after the owner's yes (askTab)
+    // An add-on tab is asked before the card; the capture opens after the owner's yes (askTab)
     probe: async (p) => {
       const r = await askTab(p.pane_id);
       return r.late ? { late: r.late } : undefined;
@@ -1653,7 +1653,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
             p.onClosed,
           );
         } catch (e) {
-          // v1.1.2 X2: a start that timed out can still finish in the add-on, and with no handle nothing else stops it, so an old
+          // A start that timed out can still finish in the add-on, and with no handle nothing else stops it, so an old
           // add-on refused every later run on that tab until a reload. Send the stop now, not awaited: the reply is not held up.
           void ext.stopNetCapture(p.pane_id).catch(() => {});
           if (addonDisconnected(p.pane_id)) throw edgeGoneError(panes.app(p.pane_id)?.name);
@@ -1724,7 +1724,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   // The agent's tool (app_learn): the same service, but an agent only reaches its own panes and sessions.
   const mine = (agent: string): Set<string> =>
     new Set([...ctl.list(agent).map((p) => p.pane_id), ...(ext ? ext.listFor(ext.missionOfAgent(agent)).map((p) => p.pane_id) : []), ...[...watches.values()].filter((w) => w.agents.has(agent)).map((w) => w.paneId)]);
-  // R108: the agent's own Watch/Learn (and explore) sessions. One per pane. While one runs, the pane actor's act is wrapped: an exploring
+  // The agent's own Watch/Learn (and explore) sessions. One per pane. While one runs, the pane actor's act is wrapped: an exploring
   // session refuses what is not looking around (explore.ts), and every action that worked is fed to the recorder as the same steps the
   // owner's hands make. The pane's own act is put back when the session ends.
   interface AgentWatch {
@@ -1732,9 +1732,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     agent: string;
     sessionId: string;
     explore: boolean;
-    /** D104: the owner gave the app's name, so it stays; otherwise the name follows the page's title (a late title renames the app) */
+    /** The owner gave the app's name, so it stays; otherwise the name follows the page's title (a late title renames the app) */
     nameFixed: boolean;
-    /** D77/D78: Kheira started it for an Agent Chat (the agent never starts one itself) */
+    /** Kheira started it for an Agent Chat (the agent never starts one itself) */
     kheira: boolean;
     /** every agent this session guards: the pane's own agent and the chat's agent (their pane_open is refused while it runs) */
     agents: Set<string>;
@@ -1747,22 +1747,22 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     app: { name: string; origin: string };
     /** skills the agent saved with app_learn save while it ran (the last one comes with the end) */
     kept: LearnedSkillInfo[];
-    /** R110b: the clickable features of every screen the session saw (the agent's own looks and the sweep's); the sweep works down it */
+    /** The clickable features of every screen the session saw (the agent's own looks and the sweep's); the sweep works down it */
     features: FeatureList;
-    /** R110b: the agent said stop (as its prompt tells it): Kheira keeps the session open for the feature sweep and ends it itself */
+    /** The agent said stop (as its prompt tells it): Kheira keeps the session open for the feature sweep and ends it itself */
     wrapUp: boolean;
   }
   const watches = new Map<string, AgentWatch>();
   const finished = new Map<string, Record<string, unknown>>();
-  /** D73: how each Watch/Learn session ended, by session id: every skill it saved (the agent's own saves and the last one), for the chat's closing message */
+  /** How each Watch/Learn session ended, by session id: every skill it saved (the agent's own saves and the last one), for the chat's closing message */
   const ended = new Map<string, ExploreEnded>();
-  /** D96: the pane each ended session ran on (its saved skills get their one test run there) */
+  /** The pane each ended session ran on (its saved skills get their one test run there) */
   const endedPane = new Map<string, string>();
-  /** D108j: per explore session, the copy of the site's saved state taken before anything was pressed */
+  /** per explore session, the copy of the site's saved state taken before anything was pressed */
   const keptState = new Map<string, SiteStateKeeper>();
-  /** D108j: sessions whose owner was already told the saved state is not back (a repeat in a later pass would count as progress) */
+  /** sessions whose owner was already told the saved state is not back (a repeat in a later pass would count as progress) */
   const toldState = new Set<string>();
-  /** D96: the most one skill's test run may take when the owner or the agent stops a Watch/Learn (ms) */
+  /** The most one skill's test run may take when the owner or the agent stops a Watch/Learn (ms) */
   const TEST_RUN_MS = 30_000;
   const watchApprovalsAgent = approvals;
   let watchSeq = 0;
@@ -1801,7 +1801,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     const had = Object.prototype.hasOwnProperty.call(actor, "act");
     const prev = actor.act;
     const orig = ((request, opts) => prev.call(actor, request, opts)) as typeof actor.act;
-    // R110b: every look at the page while exploring (the agent's own pane_snapshot, the one before an act, the page a navigate landed on) feeds the feature list
+    // Every look at the page while exploring (the agent's own pane_snapshot, the one before an act, the page a navigate landed on) feeds the feature list
     const driver = actor.driver as { snapshot: (...a: unknown[]) => Promise<unknown> };
     const hadSnap = Object.prototype.hasOwnProperty.call(driver, "snapshot");
     const prevSnap = driver.snapshot;
@@ -1838,9 +1838,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       }
       const blockedBefore = live.blocked;
       const actAt = now();
-      // D108: what the next look shows that was not there is credited to this press (the presses that reveal a control from the page's start view)
+      // What the next look shows that was not there is credited to this press (the presses that reveal a control from the page's start view)
       if (live.explore && view) noteAct(live.features, request, view);
-      // D110a: every explore start takes the copy of the app's saved settings (not only Kheira's chat start): a copy that was not possible at the
+      // Every explore start takes the copy of the app's saved settings (not only Kheira's chat start): a copy that was not possible at the
       // start (the pane was not on the app yet) is tried again right before the first act, then no more copies are taken
       const keeper = live.explore ? keptState.get(live.sessionId) : undefined;
       if (keeper) await keeper.keep().catch(() => false);
@@ -1883,7 +1883,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   };
 
   /** Ends one agent session: the data calls first (they link to the steps), then the steps, saved as a skill under `skill`. */
-  // D108d: the watch is out of `watches` as soon as its end begins, but what it saved is only in `ended` when the save is done: finish() waits for it
+  // The watch is out of `watches` as soon as its end begins, but what it saved is only in `ended` when the save is done: finish() waits for it
   const endingNow = new Map<string, Promise<unknown>>();
   const endWatch = (w: AgentWatch, eo: { skill?: string; save: boolean; reason: "owner" | "time_limit" | "node_stop" | "kheira" }): Promise<Record<string, unknown>> => {
     const p = endWatchNow(w, eo);
@@ -1898,7 +1898,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       throw new LearnError("E_CONFLICT", `"${skill}" already exists in this app: pick another name`);
     }
     clearTimeout(w.timer);
-    // v1.0.12 (card t_13f3b8df item 4): the owner's Watch/Learn Stop on a session Kheira's chat explores ends the WHOLE exploring session
+    // The owner's Watch/Learn Stop on a session Kheira's chat explores ends the WHOLE exploring session
     // (the chat's loop stops: no more turns, feature pass, test runs, review or saves). Kheira's own finish comes as reason "kheira".
     if (w.kheira && w.explore && eo.reason === "owner") {
       stopExploring(w.sessionId);
@@ -1923,7 +1923,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     try {
       steps = service.status(w.sessionId).steps;
       if (eo.reason !== "owner" && skill) skill = await uniqueName(w.app.origin, skill);
-      // v1.0.12 (card t_13f3b8df item 6): the steps left over when Kheira's exploring ends (her finish, the time limit) have no goal: saved,
+      // The steps left over when Kheira's exploring ends (her finish, the time limit) have no goal: saved,
       // they became skills named only after the app ("God's Eye View: God's Eye View") that tested "working" whatever the page did. They
       // are not saved; the agent's own named saves and the feature pass's skills were already kept (w.kept). The owner's Stop still saves.
       const goalless = w.kheira && w.explore && eo.reason !== "owner";
@@ -1933,7 +1933,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       await service.stop(w.sessionId, false).catch(() => undefined);
       if (!(e instanceof LearnError && e.code === "E_BAD_REQUEST")) throw e;
     } finally {
-      // D108j: however exploring ends, the site's saved state goes back to the copy (nothing is recorded any more here)
+      // however exploring ends, the site's saved state goes back to the copy (nothing is recorded any more here)
       // (a session with no copy is told by the sweep instead)
       const keeper = keptState.get(w.sessionId);
       if (keeper && (await keeper.keep())) stateNotBack = !(await keeper.putBack());
@@ -1941,7 +1941,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (!w.kheira) keptState.delete(w.sessionId);
     }
     setCapped(endedPane, w.sessionId, w.paneId, ENDED_CAP);
-    // D96: a Watch/Learn that is not exploring (the agent's own) tests what it saved now; an exploring session is tested by the chat
+    // A Watch/Learn that is not exploring (the agent's own) tests what it saved now; an exploring session is tested by the chat
     // after its sweep, in the time that is left (explorePort.verify)
     if (!w.explore && eo.save && eo.reason !== "node_stop") {
       for (const sk of [...w.kept, ...saved]) {
@@ -1949,7 +1949,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         if (t) Object.assign(sk, { test: t, test_words: testWords(t) });
       }
     }
-    // R117: tested read ops captured while exploring become kept read ops via LearnOpsService (change/review save path + merge + version bump).
+    // Tested read ops captured while exploring become kept read ops via LearnOpsService (change/review save path + merge + version bump).
     // When bindLearnOps is active (wire_services.ts), api.stop already ran it and returned `kept` / `review_id` / `opsTotal`.
     let keptOps: ExploreEnded["ops"] | undefined;
     if (w.explore && eo.save && eo.reason !== "node_stop") {
@@ -1988,7 +1988,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return { ...apiRes, message: `${String(apiRes["message"] ?? "")}${said}${notBack}`.trim(), watch };
   };
 
-  // D78: exploring on a tab of the owner's browser (the add-on). The add-on gives the page as text (no link addresses, no boxes) and
+  // Exploring on a tab of the owner's browser (the add-on). The add-on gives the page as text (no link addresses, no boxes) and
   // cannot refuse a download, so the guard judges by the page text (links named like files are refused) and the same after-action
   // check as a Kheira pane (a tab that ended up on another site goes back). Every act and every step is wrapped in browser_ext.ts.
   const refusedExtAct = (request: Record<string, unknown>, reason: string): Record<string, unknown> => ({
@@ -2062,9 +2062,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     );
   };
 
-  /** D77: starts that wait for the owner's answer, by pane: a second start on the same pane joins the first, so the owner sees ONE card. */
+  /** Starts that wait for the owner's answer, by pane: a second start on the same pane joins the first, so the owner sees ONE card. */
   const pendingStarts = new Map<string, Promise<unknown>>();
-  /** D77: panes Kheira is starting an Agent Chat exploring on, and which agents they guard (known before the owner answers). */
+  /** Panes Kheira is starting an Agent Chat exploring on, and which agents they guard (known before the owner answers). */
   const kheiraStarts = new Map<string, Set<string>>();
   /** Learn sessions this wiring started for a watch: one that outlives its watch (a start that died half way) is swept before the next start. */
   const ownSessions = new Map<string, string>();
@@ -2079,7 +2079,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   }
 
   /**
-   * v1.0.12 (card t_13f3b8df item 3): an attached browser tab that does not answer (Ryzen: "read EPIPE", "the browser did not answer in
+   * An attached browser tab that does not answer (Ryzen: "read EPIPE", "the browser did not answer in
    * 30 s") is found BEFORE any approval card, and said plainly. Before, the card came first, the start failed after the owner's yes with
    * nothing in Agent Chat, and every retry asked a new card. Only add-on tabs are asked here: Kheira's own pane is on this machine's pipe.
    * The add-on's own page read answers only when the tab's pipe is alive (panes.view keeps a dead tab's listed title). A read that fails
@@ -2152,7 +2152,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return { ...(sess ?? { id: w.sessionId, pane_id: w.paneId, app: w.app, state: "learning", started_at: "", seen: 0, calls: 0, writes: 0 }), pane_id: w.paneId, app: w.app, ends_at: w.endsAt, watch: watchView(w), already_running: true };
   };
 
-  /** D104 (B8): a title that arrived after the watch began names the app now (never when the owner gave the name). */
+  /** A title that arrived after the watch began names the app now (never when the owner gave the name). */
   const refreshAppName = (w: AgentWatch): void => {
     if (w.nameFixed) return;
     const now = panes.app(w.paneId);
@@ -2160,10 +2160,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   };
   const startWatchOnce = async (agent: string, paneId: string, hint: LearnHint, appNameIn: string | undefined, signal: AbortSignal | undefined, so: StartOpts): Promise<unknown> => {
     const isExt = ext?.isExtId(paneId) === true;
-    // D73: exploring works in every mode (the owner asked for it and approves it, and the guard allows only looking around); Watch/Learn and Learn API keep Apprentice only
+    // Exploring works in every mode (the owner asked for it and approves it, and the guard allows only looking around); Watch/Learn and Learn API keep Apprentice only
     const anyMode = hint.explore === true;
     if (!anyMode && ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);
-    // D77: a start that died half way leaves nothing behind: its recording is stopped before this one begins
+    // A start that died half way leaves nothing behind: its recording is stopped before this one begins
     for (const [sid, pid] of [...ownSessions]) {
       if (pid !== paneId || watches.has(paneId)) continue;
       ownSessions.delete(sid);
@@ -2182,12 +2182,12 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (addonDisconnected(paneId)) throw edgeGoneError(appNameIn);
       throw new LearnError("E_NOT_FOUND", `no open pane ${paneId}`);
     }
-    // D74/D78: the app's real name: the name given at Open app, else the page title (never just its address), else the host
+    // The app's real name: the name given at Open app, else the page title (never just its address), else the host
     const looked = isExt ? await probeTab(paneId, appNameIn?.trim() || found.name || "the app") : undefined;
     const pageTitle = isExt ? looked?.title : await panes.view(paneId).then((v) => v.title, () => undefined);
     const app = { name: appDisplayName({ given: appNameIn, ...(ext?.isExtId(paneId) ? { title: pageTitle, pageTitle: found.name } : { title: found.name, pageTitle }), url: found.origin, friendly: ext?.isExtId(paneId) === true }), origin: originOfUrl(found.origin) || found.origin };
     const skillName = hint.skill?.trim() || (so.kheira ? app.name : hint.explore ? "Look around" : "Watched steps");
-    // R110b: 15 minutes unless the minutes are asked for, 30 at most, on every path (explore or watch)
+    // 15 minutes unless the minutes are asked for, 30 at most, on every path (explore or watch)
     const limit = o.capMs ?? exploreLimitMs(hint.minutes);
     const minutes = Math.max(1, Math.round(limit / 60_000));
     const machine = (o.machine ?? (() => "this machine"))();
@@ -2214,7 +2214,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
             waitTimer.unref?.();
           })
         : undefined;
-      // v1.0.12 (item 3): a tab whose look fails while the card is open withdraws the card and says why
+      // A tab whose look fails while the card is open withdraws the card and says why
       const d = await Promise.race([decision, aborted, ...(late ? [late] : []), ...(looked?.lateFail ? [looked.lateFail] : [])]);
       if (d instanceof LearnError) throw d;
       if (d === "abort") throw new LearnError("E_DENIED", "stopped waiting for the owner's approval; nothing was recorded");
@@ -2246,7 +2246,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         throw new LearnError("E_UNAVAILABLE", "this app's browser would not let me block file downloads, so I will not explore it on my own");
       }
     }
-    // D104: only a name the owner gave is fixed; otherwise the app is named after the page's title as it is when each skill is saved
+    // Only a name the owner gave is fixed; otherwise the app is named after the page's title as it is when each skill is saved
     const session = await service.start({ name: skillName, pane_id: paneId, ...(appNameIn && !looksLikeAddress(appNameIn) ? { app_name: appNameIn } : {}) }).catch(async (e) => {
       await dl?.restore();
       throw e;
@@ -2286,7 +2286,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         })();
       }, limit);
       timer.unref?.();
-      // D110a / D108j review note: EVERY explore start takes the copy of the app's saved settings before anything is pressed, whoever started it
+      // EVERY explore start takes the copy of the app's saved settings before anything is pressed, whoever started it
       // (the chat's explorePort.start, or the agent's own app_learn start with an explore hint); endWatchNow puts it back
       if (hint.explore && !isExt) {
         for (const sid of keptState.keys()) if (endedPane.get(sid) === paneId) keptState.delete(sid);
@@ -2307,7 +2307,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return { ...apiSession, ends_at: entry.endsAt, watch: watchView(entry) };
   };
 
-  // D93: an app_learn call that fails is written to the aux log with its cause (it used to reach the agent as a bare "internal error" and nothing else)
+  // An app_learn call that fails is written to the aux log with its cause (it used to reach the agent as a bare "internal error" and nothing else)
   const logLine = o.log ?? ((line: string): void => void process.stderr.write(`${line}\n`));
   const handler = async (c: AgentLearnCall): Promise<unknown> => {
     try {
@@ -2323,7 +2323,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       throw e;
     }
   };
-  // D102: the agent's skill check-up (app_learn checkup): refile, test-run the safe old skills, merge duplicates, one plain summary.
+  // The agent's skill check-up (app_learn checkup): refile, test-run the safe old skills, merge duplicates, one plain summary.
   // It runs through the agent's own panes (the service's pane port, as the agent), so a pane that is being recorded is left alone.
   const CHECKUP_TOTAL_MS = 150_000; // just under the tool's own 180 s: skills it did not reach are listed, and the owner asks again
   const runCheckup = async (c: AgentLearnCall, app: string | undefined, merge: boolean): Promise<unknown> => {
@@ -2334,11 +2334,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       return a ? [{ pane_id: id, origin: a.origin, name: a.name }] : [];
     });
     const r = await checkupSkills(service, { panes: rows, ...(app ? { app } : {}), ...(merge ? {} : { merge: false }), limitMs: TEST_RUN_MS, totalMs: CHECKUP_TOTAL_MS, ...(c.signal ? { signal: c.signal } : {}) });
-    // D97: a test run that stopped on a changed page is handed to the agent: its acts on that pane (or add-on tab) are followed from now on
+    // A test run that stopped on a changed page is handed to the agent: its acts on that pane (or add-on tab) are followed from now on
     for (const h of r.handOver) if (service.repairing(h.pane_id)) hookRepair(h.pane_id);
     return { checkup: true, ...r };
   };
-  // R141: "delete all learned skills" from Agent Chat: the owner approves it on a card first (the words say a backup is written), then the
+  // "delete all learned skills" from Agent Chat: the owner approves it on a card first (the words say a backup is written), then the
   // backup, the archive of every learned skill and (scope all) every machine through sharing (mission/src/learn/delete_all.ts)
   let deleteAsk = 0;
   const runDeleteAll = async (scope: "all" | "here"): Promise<unknown> => {
@@ -2362,14 +2362,14 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       const d = decodeLearnHint(c.app_name);
       if (d.hint?.checkup) return runCheckup(c, d.app_name, d.hint.merge !== false);
       if (d.hint?.delete_all) return runDeleteAll(d.hint.scope ?? "all");
-      // R114: "show me the feature list" is the agent's tool call (any chat path): what was read in the app's own files, stored with the app
+      // "show me the feature list" is the agent's tool call (any chat path): what was read in the app's own files, stored with the app
       if (d.hint?.seed_list) return { seed_list: true, text: seedAnswer(d.app_name ?? "") };
       if (d.hint?.address_vocab) return { address_vocab: true, text: vocabAnswer(d.app_name ?? "") };
     }
     const own = mine(c.agent_id);
     const want = c.pane_id && c.pane_id !== "*" ? c.pane_id : undefined;
     if (c.action === "start") {
-      // D77: Kheira starts exploring for an Agent Chat (one approval). The agent that still calls start gets that session back: no second card, no conflict.
+      // Kheira starts exploring for an Agent Chat (one approval). The agent that still calls start gets that session back: no second card, no conflict.
       const kheira = [...watches.values()].find((w) => w.kheira && w.agents.has(c.agent_id));
       if (kheira) return runningView(kheira);
       const starting = [...kheiraStarts].find(([, agents]) => agents.has(c.agent_id));
@@ -2416,7 +2416,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         return { saved: r.skill, steps: r.session.steps, ends_at: w.endsAt, watch: { saved: [r.skill], steps: r.session.steps, running: true, explore: w.explore, ends_at: w.endsAt }, message: `Saved "${r.skill.title}" (${r.skill.steps} step${r.skill.steps === 1 ? "" : "s"}); still exploring until ${w.endsAt}.` };
       }
       if (w.kheira && w.explore) {
-        // R110b: the agent says it has mapped the app. Kheira's chat is still to go through the clickable features it saw (one skill each) on
+        // The agent says it has mapped the app. Kheira's chat is still to go through the clickable features it saw (one skill each) on
         // this same session, so it is NOT ended here: it is marked done for the agent and Kheira ends it after the sweep.
         w.wrapUp = true;
         // the steps since its last save are kept under the name it gave (else under the app's name by the sweep)
@@ -2429,7 +2429,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
             own.push(r.skill);
           }
         }
-        // D93: the answer has the SAME shape as an ended session (session, reason, endpoints, ...): the app_learn tool reads r.endpoints.slice and
+        // The answer has the SAME shape as an ended session (session, reason, endpoints, ...): the app_learn tool reads r.endpoints.slice and
         // r.session, so the short answer used to make the agent's stop fail with an internal error while the session itself was fine.
         const sess = (api.status(w.paneId).sessions[0] as unknown as Record<string, unknown> | undefined) ?? { id: w.sessionId, pane_id: w.paneId, app: w.app, state: "learning", started_at: "", ends_at: w.endsAt, seen: 0, calls: 0, writes: 0, dropped: {} };
         return { session: sess, reason: "owner", duration_ms: 0, endpoints: [], linked: 0, capture: null, stopped: true, saved: own[0] ?? 0, ends_at: w.endsAt, watch: { saved: own, steps: own.reduce((n, x) => n + x.steps, 0), running: true, explore: w.explore, refused: w.refused, ends_at: w.endsAt }, message: `Thank you. Kheira now goes through every clickable feature you found, one skill each, and then ends and saves ${w.app.name}. Do not touch the app any more; there is nothing left for you to do.` };
@@ -2442,7 +2442,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return api.stop(sessions[0]!.id, "owner");
   };
   agentLearnHandler = handler;
-  // R114: before exploring, the app's own files are read into a seed list (mission/src/learn/seed.ts). Read-only, same site only, bounded; a
+  // Before exploring, the app's own files are read into a seed list (mission/src/learn/seed.ts). Read-only, same site only, bounded; a
   // page that cannot be read never stops exploring. Kept in memory for this run (even when empty, so the owner is told) and stored with the app.
   const seedStore = seedFileStore(path.join(stateDir, "learn-seeds"));
   const seedsNow = new Map<string, SeedList>();
@@ -2484,7 +2484,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     const pick = pickVocab(vocabs, ask);
     if (pick) return vocabText(pick);
     if (vocabs.length === 0) return "I have not learned any address settings yet. Explore or teach me an app first.";
-    // R118 review: the ask names an app I have no settings for; say so and name the apps I do know, never another app's keys
+    // The ask names an app I have no settings for; say so and name the apps I do know, never another app's keys
     const known = vocabs.map((v) => v.app || v.origin).join(", ");
     return `I have not learned the address settings of that app yet. I know them for: ${known}. Explore that app and I will learn its settings.`;
   };
@@ -2494,7 +2494,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return pick ? seedText(pick) : "I have not read any app's own files yet. Ask me to explore an app and I will read its scripts, address keys and tool list first, then show you what I found.";
   };
   /**
-   * D108d: the address an approved explore starts on: the address the app was opened on when it is on the app's own site (its hash dropped,
+   * The address an approved explore starts on: the address the app was opened on when it is on the app's own site (its hash dropped,
    * so the load is a real one), else the app's home.
    */
   const startAddress = (origin: string, openedOn?: string): string => {
@@ -2517,7 +2517,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     // what the overlay showed (looked at while the session started) is not on the start view: the list begins again from it
     w.features = new FeatureList(w.app.origin);
   };
-  // D110a: the app's exploring skill (explore-<app>, in the same skills folder): read before a run, patched after it. One run's state per session.
+  // The app's exploring skill (explore-<app>, in the same skills folder): read before a run, patched after it. One run's state per session.
   const exploreStore = learnStorePort({ stateDir, append: o.append });
   const exploreFiles: ExploreSkillPort = {
     read: (id, file = SKILL_FILE) => fs.readFile(path.join(skillsRootDir(stateDir), id, ...file.split("/")), "utf8").catch(() => undefined),
@@ -2528,7 +2528,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     patched: (id) => recordPatch(usageFile(skillsRootDir(stateDir)), id, new Date(now())),
   };
   /**
-   * R152: "delete all learned skills" removed the skills of these apps, so what exploring remembers as covered by them is dropped: the covered
+   * "delete all learned skills" removed the skills of these apps, so what exploring remembers as covered by them is dropped: the covered
    * items of each app's explore-<app> journal (found by the app's origin in the skill, so a renamed app is found too; its method stays) and the
    * covered rows of the last coverage report. Best effort: the exploring plan also checks "covered" against the skills saved now.
    */
@@ -2540,7 +2540,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       try {
         const text = (await exploreFiles.read(id)) ?? "";
         const origin = [...origins].find((x) => text.includes(JSON.stringify(x)));
-        // v1.1.0 C3b: app_name at the top (old form) or under metadata (Agent Skills form), read by the skills loader
+        // app_name at the top (old form) or under metadata (Agent Skills form), read by the skills loader
         const name = origin ? parseSkillText(text).frontmatter["app_name"] : undefined;
         if (origin && typeof name === "string" && name !== "") await forgetCovered(exploreFiles, { name, origin }, nowIso);
       } catch {
@@ -2565,13 +2565,13 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     build?: string;
     plan?: ExplorePlan;
     trail: ItemTrail[];
-    /** v1.1.2 X4: the items a saved working skill covers (from the passes), re-checked by recheck() after the pass and the new skills' tests. */
+    /** The items a saved working skill covers (from the passes), re-checked by recheck() after the pass and the new skills' tests. */
     rechecks?: Array<{ name: string; kind: "ability" | "feature"; skill: string }>;
-    /** v1.1.2 X4: the app's saved skills by item key of their name -> skill id (the re-check finds its skill by the name the journal gives). */
+    /** The app's saved skills by item key of their name -> skill id (the re-check finds its skill by the name the journal gives). */
     skillIds?: Map<string, string>;
-    /** v1.1.2 X4: the copy of the site's saved state (verify drops it from keptState; the re-checks start from it too). */
+    /** The copy of the site's saved state (verify drops it from keptState; the re-checks start from it too). */
     keeper?: SiteStateKeeper;
-    /** v1.1.2 X4: how the re-checks went (review merges them into the trail). */
+    /** How the re-checks went (review merges them into the trail). */
     rechecked?: RecheckRun[];
   }
   const exploreRuns = new Map<string, ExploreRun>();
@@ -2588,16 +2588,16 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           in_canvas: p.in_canvas !== undefined && p.in_canvas !== "none",
         }),
       );
-      // D78: the tabs the owner attached in the browser add-on are apps the owner sees too
+      // The tabs the owner attached in the browser add-on are apps the owner sees too
       const tabs = ext
         ? ext.list().map((t): ExplorePaneRow => ({ pane_id: t.pane_id, app: t.app, ...(t.title ? { title: t.title } : {}), url: t.url, owner_opened: true, in_canvas: t.in_canvas !== "none", via_addon: true }))
         : [];
-      // D108d: the pane list can already hold an add-on tab (ctl.list()); each tab is listed once, as the add-on row
+      // The pane list can already hold an add-on tab (ctl.list()); each tab is listed once, as the add-on row
       const tabIds = new Set(tabs.map((t) => t.pane_id));
       return [...rows.filter((r) => !tabIds.has(r.pane_id)), ...tabs];
     },
     /**
-     * D93: "explore <url>": the address is opened in a NEW pane the way the owner's Open app does it (the owner stamp, Trellis's own browser),
+     * "explore <url>": the address is opened in a NEW pane the way the owner's Open app does it (the owner stamp, Trellis's own browser),
      * and that pane is what gets explored and named on the approval card, never the tab the owner attached.
      */
     async open(url, agent): Promise<ExplorePaneRow> {
@@ -2605,7 +2605,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (!v.ok) throw new LearnError("E_BAD_REQUEST", v.message);
       if (typeof ctl.open !== "function") throw addonDisconnected() ? edgeGoneError() : new LearnError("E_UNAVAILABLE", "this machine cannot open an app pane right now");
       const agentId = agent?.trim() || "overlord";
-      // opened_by matches OWNER_STAMP in wire_ui_minion.ts so the pane picker shows it as the owner's (D93 review)
+      // opened_by matches OWNER_STAMP in wire_ui_minion.ts so the pane picker shows it as the owner's
       const opened = (await ctl.open({ agentId, url: v.value.url, stamp: { source: "owner_open_app", url: v.value.url, title: v.value.host, opened_by: "minion-page-owner" }, trellisOnly: true })) as { pane?: { pane_id?: string; title?: string } } | undefined;
       const paneId = opened?.pane?.pane_id;
       if (!paneId) throw new LearnError("E_UNAVAILABLE", `${v.value.url} did not open`);
@@ -2614,7 +2614,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       return { pane_id: paneId, app: row?.app ?? v.value.origin, title: title || v.value.host, url: row?.url ?? v.value.url, owner_opened: true, in_canvas: false };
     },
     async start({ pane_id, minutes, signal, agent, from_scratch }): Promise<ExploreStarted> {
-      // D108d: an add-on tab is an add-on tab even when the pane list also holds a row for it
+      // An add-on tab is an add-on tab even when the pane list also holds a row for it
       const tab = ext?.list().find((t) => t.pane_id === pane_id);
       const ctlRow = ctl.list().find((p) => p.pane_id === pane_id);
       const row = tab ? undefined : ctlRow;
@@ -2626,15 +2626,15 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       // the skill is named after the app's real name (the name given at Open app, else the page title, else the host), resolved by startWatch
       const r = (await startWatch(who, pane_id, { explore: true, minutes }, undefined, signal, { kheira: true, agents: [...(agent ? [agent] : []), ...(ctlRow?.agent_id ? [ctlRow.agent_id] : [])] })) as { watch: { id: string; ends_at: string } };
       const w = [...watches.values()].find((x) => x.sessionId === r.watch.id);
-      // D108j: the copy of what the site has saved was taken by startWatchOnce, before anything was pressed (and is tried again before the first
+      // The copy of what the site has saved was taken by startWatchOnce, before anything was pressed (and is tried again before the first
       // act, the load of the start view below, when the pane was not on the app yet). An add-on tab cannot be read (the sweep says so).
-      // D108d: the agent and Kheira's pass start from the same view: the app's start address is loaded fresh (a tab left on an overlay or a
+      // The agent and Kheira's pass start from the same view: the app's start address is loaded fresh (a tab left on an overlay or a
       // panel is not where exploring starts). Through the guarded act, so it is the first step of the recording too.
       if (w) await loadStartView(w, row?.url ?? tab?.url).catch(() => undefined);
-      // R114: read the shipped app first (the session's own guard is already on; this only reads)
+      // Read the shipped app first (the session's own guard is already on; this only reads)
       const seed = w ? await readShippedApp(pane_id, !row, w.app.origin, row?.url ?? tab?.url ?? w.app.origin) : undefined;
       const seedLine = seed ? seedPromptLine(seed) : "";
-      // D110a: the app's exploring skill is read before anything else is done with it ("explore again from scratch" clears its journal first)
+      // The app's exploring skill is read before anything else is done with it ("explore again from scratch" clears its journal first)
       let method: string | undefined;
       if (w) {
         try {
@@ -2652,7 +2652,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       return { session_id: r.watch.id, pane_id, app: w?.app.name ?? appDisplayName({ title: row?.title ?? tab?.title, url: row?.app ?? tab?.url }), ends_at: r.watch.ends_at, minutes, ...(seedLine ? { seed: seedLine } : {}), ...(method ? { method } : {}) };
     },
     /**
-     * R110b: the feature sweep of a running explore session. The agent's own steps are saved first (under the app's name), then each
+     * The feature sweep of a running explore session. The agent's own steps are saved first (under the app's name), then each
      * clickable feature of the list gets its own skill: it is pressed through the same guarded and recorded act the agent uses, the
      * new screen's features join the list, and the steps are cut as one skill. Until the list is done or `limitMs` is used up.
      */
@@ -2683,12 +2683,12 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           return skill;
         },
       };
-      // what the agent did itself so far must not start the first feature. v1.0.12 (card t_13f3b8df item 6): it is dropped, not saved: it
+      // What the agent did itself so far must not start the first feature. it is dropped, not saved: it
       // has no goal, and saved it became a skill named only after the app ("Shop: Shop") that tested "working" whatever the page did
       refreshAppName(w);
       await service.drop(w.sessionId).catch(() => undefined);
       await surface.look().then((v) => w.features.add(v), () => 0);
-      // R115: the sweep works down the seed list (R114) and then the visible features: one objective + done-check per skill. A skill of an
+      // The sweep works down the seed list and then the visible features: one objective + done-check per skill. A skill of an
       // objective the app already has is updated (service.cut with the objective), never added twice.
       const objectives: ObjectiveSurface = {
         look: surface.look,
@@ -2703,7 +2703,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       };
       const keeper = keptState.get(w.sessionId);
       if (keeper) objectives.savedState = keeper;
-      // R116 / R117: the app's own tools and kept reads, the same wiring the bench uses (wireExploreReach)
+      // The app's own tools and kept reads, the same wiring the bench uses (wireExploreReach)
       wireExploreReach(objectives, {
         app: w.app,
         sessionId: w.sessionId,
@@ -2726,9 +2726,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         }
       };
       sessionOrigin.set(sessionId, w.app.origin);
-      // D108d: a later pass of the same session works only on what is new (the abilities of the list were tried in the first pass)
+      // A later pass of the same session works only on what is new (the abilities of the list were tried in the first pass)
       const seed = pass > 1 ? undefined : seedsNow.get(w.app.origin) ?? seedStore.load(w.app.origin);
-      // D108: the skills this app already has and how their test went: an ability or feature a WORKING one covers is skipped, the rest comes first
+      // The skills this app already has and how their test went: an ability or feature a WORKING one covers is skipped, the rest comes first
       const mine = (await service.listWithData().catch(() => [])).filter((x) => x.info.app.origin === w.app.origin && !w.kept.some((k) => k.id === x.info.id));
       const known: KnownSkill[] = mine
         .map((x) => ({
@@ -2738,9 +2738,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           controls: x.data.steps.flatMap((st) => ((st.kind === "click" || st.kind === "select") && st.target.name ? [st.target.name] : [])),
         }));
       const readyGap = o.settleMs === 0 ? { readyGapMs: 0 } : {};
-      // D108: an agent that stopped at once never looked at the page: the pass waits for the page to be ready, then reads its controls itself
+      // An agent that stopped at once never looked at the page: the pass waits for the page to be ready, then reads its controls itself
       await pageReady({ surface: objectives, now, ...readyGap })().then((v) => w.features.add(v), () => 0);
-      // D110a: what the app's exploring skill says to do with each item (not-reached first, failed ones by another way, covered ones left alone)
+      // What the app's exploring skill says to do with each item (not-reached first, failed ones by another way, covered ones left alone)
       const run = exploreRuns.get(sessionId);
       if (run) run.plan ??= new ExplorePlan(run.loaded.journal, run.loaded.method, { ...(run.build ? { build: run.build } : {}), now: now(), known: new Map(known.map((k) => [itemKey(k.name), k.status])) });
       const res = await exploreObjectives({
@@ -2765,7 +2765,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       });
       if (run) {
         run.trail.push(...res.trail);
-        // v1.1.2 X4: what a working skill covers is re-checked after the pass (recheck); the skills are found by name, the keeper is kept for them
+        // What a working skill covers is re-checked after the pass (recheck); the skills are found by name, the keeper is kept for them
         run.skillIds ??= new Map();
         for (const x of mine) run.skillIds.set(itemKey(x.data.name), x.info.id);
         run.rechecks ??= [];
@@ -2783,7 +2783,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (w) w.wrapUp = false;
     },
     /**
-     * D110a: after the test runs: the run goes into the app's explore-<app> skill (journal), the run is reviewed and the method is patched (version up,
+     * After the test runs: the run goes into the app's explore-<app> skill (journal), the run is reviewed and the method is patched (version up,
      * ledger entry, one step back), and the closing line says what was continued. Never throws.
      */
     async review(sessionId, tests): Promise<Continued | undefined> {
@@ -2793,7 +2793,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       try {
         const observed = toolSeen.get(run.app.origin);
         toolSeen.delete(run.app.origin);
-        // v1.1.2 X4: each re-check that ran is a try of way "recheck" in the journal; one that did not run leaves its item as it was
+        // Each re-check that ran is a try of way "recheck" in the journal; one that did not run leaves its item as it was
         const trail = run.rechecked && run.rechecked.length > 0 ? mergeRechecks(run.trail, run.rechecked) : run.trail;
         const saved = await saveRun(exploreFiles, run.app, run.loaded, { trail, tests, ...(run.build ? { build: run.build } : {}), nowIso: new Date(now()).toISOString(), ...(observed ? { observed } : {}) });
         toolLimits.set(run.app.origin, saved.method.timeouts);
@@ -2815,14 +2815,14 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       const w = [...watches.values()].find((x) => x.sessionId === sessionId);
       if (w) {
         refreshAppName(w);
-        // v1.0.12 (item 4): { save: false } is the owner's Stop: the session ends and nothing more is saved
+        // { save: false } is the owner's Stop: the session ends and nothing more is saved
         await endWatch(w, { skill: w.app.name, save: fo?.save !== false, reason: "kheira" });
       }
       await endingNow.get(sessionId)?.catch(() => undefined);
       return ended.get(sessionId) ?? { saved: [], steps: 0, refused: 0 };
     },
     /**
-     * D96: the one test run of every skill the explore session saved, in the same pane, from the skill's start. The session has ended, so
+     * The one test run of every skill the explore session saved, in the same pane, from the skill's start. The session has ended, so
      * the pane's own act is back (nothing is guarded or recorded now). A skill that could change data is never run. When the time is
      * used up the skills not reached stay untested.
      */
@@ -2852,8 +2852,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           out.push(row({ status: "untested", reason: "the time was up" }));
           continue;
         }
-        // D108j: each test run starts from the owner's saved state, not from what exploring or the run before left
-        // R151: put back -> test run -> put back is one turn on the pane, so another test run's keep / put back never lands in the middle
+        // Each test run starts from the owner's saved state, not from what exploring or the run before left
+        // Put back -> test run -> put back is one turn on the pane, so another test run's keep / put back never lands in the middle
         const safe = !unsafeReason(data);
         if (safe) ran = true;
         const t = await inPaneTurn(paneId, async () => {
@@ -2866,7 +2866,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         }).catch((e: unknown) => ({ status: "untested" as const, reason: `the test run could not start (${(e as Error)?.message ?? String(e)})` }));
         out.push(row(t));
       }
-      // D108j: the test runs press things too, so the saved state is put back once more after the last one
+      // The test runs press things too, so the saved state is put back once more after the last one
       const last = out[out.length - 1];
       if (ran && keeper && !(await inPaneTurn(paneId ?? "", () => keeper.putBack())) && last) last.words = `${last.words}. After the test runs I could not put the app's saved settings back as they were; please check the app`;
       keptState.delete(sessionId);
@@ -2880,11 +2880,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       return out;
     },
     /**
-     * v1.1.2 X4 (explore-causes.md fix 3): re-checks the saved skills that cover this run's items (the pass listed them, ExploreRun.rechecks), after
+     * re-checks the saved skills that cover this run's items (the pass listed them, ExploreRun.rechecks), after
      * the new skills' tests, in the time left of the same run and under the same one approval. Each runs its own saved test through the same path
      * as verify (service.verify in the same pane, from the owner's saved state, put back after): no second runner and no model call. A pass keeps
      * the item covered; a fail is written by service.verify as a failed test (the skill is "not working", as any test run does). A skill whose
-     * test would change the app's data is never re-run. Each re-check that ran writes one X5 'explore try' line (way recheck). Never throws.
+     * test would change the app's data is never re-run. Each re-check that ran writes one 'explore try' line (way recheck). Never throws.
      */
     async recheck(sessionId, limitMs): Promise<RecheckRun[]> {
       const run = exploreRuns.get(sessionId);
@@ -2955,7 +2955,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       return out;
     },
   };
-  // D78 / D78b: while exploring runs for an agent, THAT AGENT's pane_open is refused (it could open a hidden copy of the app and explore
+  // While exploring runs for an agent, THAT AGENT's pane_open is refused (it could open a hidden copy of the app and explore
   // there out of the owner's sight). The owner's Open app and an overlord open_app open on the same agent id (the node's default one), so the
   // id cannot tell them apart; the request's stamp does: they carry source "owner_open_app", the agent's pane tool never sends a stamp.
   // The guard sits on ctl.open only (not on browser_ext's global setPaneOpenGuard, which sees an agent id and nothing else).
@@ -2977,7 +2977,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       return rawOpen.call(ctl, params);
     };
   }
-  // R134 SRC-3: the live-app side of "use source code <folder>" (assist/source_chat.ts). One approval card, then the pane's own address,
+  // The live-app side of "use source code <folder>" (assist/source_chat.ts). One approval card, then the pane's own address,
   // command list and tool client; the skills are written through the same store, vocabulary and pane port exploring uses.
   const sourceHostImpl: SourceHost = {
     panes: () => explorePort.panes() as ExplorePaneRow[],
@@ -3034,13 +3034,13 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   sourceHost = sourceHostImpl;
   exploreSession = explorePort;
   const unStop = o.onStop?.(() => {
-    // the node's Stop: nothing is saved, the agent's pane acts normally again (R108)
+    // The node's Stop: nothing is saved, the agent's pane acts normally again
     for (const w of [...watches.values()]) void endWatch(w, { save: false, reason: "node_stop" }).catch(() => {});
     void api.stopAll("node_stop").catch(() => {});
     for (const release of [...repairHooks.values()]) release(); // D97: no skill is repaired after the node's Stop
   });
 
-  // R79: Watch me + Learn API from the browser extension side panel, with Apprentice approval and the 15-min cap (R110b).
+  // Watch me + Learn API from the browser extension side panel, with Apprentice approval and the 15-min cap.
   const extRec = new Map<string, { sessionId: string; endsAt: string; timer: ReturnType<typeof setTimeout> }>();
   let recApprovalSeq = 0;
   const stopExtRec = async (paneId: string, save = true): Promise<Record<string, unknown>> => {
@@ -3050,9 +3050,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     clearTimeout(live.timer);
     if (ext) await ext.stopWatchMe(paneId).catch(() => {});
     const res = await service.stop(live.sessionId, save);
-    // D96: the saved skill gets its one test run on the same tab
+    // The saved skill gets its one test run on the same tab
     if (res.skill) {
-      // D97 (D96 review): the data-call capture of this tab does not keep the test run's own calls
+      // The data-call capture of this tab does not keep the test run's own calls
       const release = api.hold(paneId);
       const t = await service.verify(res.skill.id, paneId, { limitMs: TEST_RUN_MS }).catch(() => undefined).finally(release);
       if (t) return { ...res, skill: { ...res.skill, test: t, test_words: testWords(t) } } as unknown as Record<string, unknown>;
@@ -3123,8 +3123,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         if (!found) throw new LearnError("E_NOT_FOUND", "that tab is not attached");
         const appLabel = ((appName && !looksLikeAddress(appName) ? appName.trim() : "") || found.name || found.origin).slice(0, 60);
         const minutes = Math.max(1, Math.round(capMs / 60_000));
-        // the one approval the data-call start joins (R106) is registered BEFORE the tab is looked at: a "Record this app's data calls"
-        // asked at the same moment must wait for this card, never ask its own (v1.0.12: the look made the two race, and the second card hung)
+        // The one approval the data-call start joins is registered BEFORE the tab is looked at: a "Record this app's data calls"
+        // asked at the same moment must wait for this card, never ask its own (the look made the two race, and the second card hung)
         let settle!: (d: "approve" | "deny" | LearnError) => void;
         const promise = new Promise<"approve" | "deny" | LearnError>((resolve) => (settle = resolve)).then((d): "approve" | "deny" => {
           if (d instanceof LearnError) throw d;
@@ -3151,7 +3151,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           minion: machineName,
           what: watchLearnApprovalText(appLabel, machineName, minutes),
         });
-        // v1.0.12 (item 3): a tab that had not answered when the card went up and then fails withdraws the card and says why
+        // A tab that had not answered when the card went up and then fails withdraws the card and says why
         const d = await Promise.race([decision.then((x): "approve" | "deny" => (x === "approve" ? "approve" : "deny")), ...(looked.lateFail ? [looked.lateFail] : [])]).finally(clear);
         settle(d);
         if (d instanceof LearnError) {
@@ -3202,7 +3202,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     });
   }
 
-  // R111b: exploring / watching sessions the clean-up finder may judge (cleanup_hook.ts): each with its window and the time its limit ran out.
+  // exploring / watching sessions the clean-up finder may judge (cleanup_hook.ts): each with its window and the time its limit ran out.
   const unSessions = setCleanupStore("sessions", {
     sessions: () => [
       ...[...watches.values()].map((w) => ({ session_id: w.sessionId, kind: w.explore ? ("explore" as const) : ("watch" as const), pane_id: w.paneId, ends_ms: Date.parse(w.endsAt) })),
@@ -3219,11 +3219,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     },
   });
 
-  // D97: after a run_skill that handed the goal over to the agent (needs_agent), the pane's own act is wrapped for as long as the service
+  // After a run_skill that handed the goal over to the agent (needs_agent), the pane's own act is wrapped for as long as the service
   // follows the hand-over: every act that worked goes to service.repairAct, and when the goal is confirmed the skill is repaired and the
   // owner's one plain line is added to that act's summary. The pane's own act is put back when the hand-over is over.
   const repairHooks = new Map<string, () => void>();
-  // D97 (review fix): a skill on an add-on tab (the owner's own browser, x-* panes) is followed the same way through the add-on act path
+  // A skill on an add-on tab (the owner's own browser, x-* panes) is followed the same way through the add-on act path
   // (wrapExtAct): the agent's acts on that tab are recorded and judged by service.repairAct under the same rules. A wrap that is already
   // on the tab (an exploring session) stays: it records and guards the tab itself.
   const hookExtRepair = (paneId: string): void => {
@@ -3314,16 +3314,16 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     repairHooks.set(paneId, release);
   };
   const runSkill = async (io: SkillRunIO): Promise<SkillRunResult> => {
-    // C13: the agent's turn and model (or the fast path) go into the run's record
+    // The agent's turn and model (or the fast path) go into the run's record
     const { name, inputs, run } = decodeSkillCall(io.name, (io as { inputs?: unknown }).inputs);
     const res = await service.replay(name, io.pane_id, "agent", io.signal, actorPanePort(panes, io), inputs, { run });
     if (service.repairing(io.pane_id)) hookRepair(io.pane_id);
     return toSkillRunResult(res);
   };
 
-  // R122: a mission step the agent works out live on a pane is followed (the same recording the agent's own Watch/Learn makes, without its
-  // owner approval card: the owner approved the plan, R112c) and, when the step is confirmed, saved as a skill for the app, with its test
-  // result kept as working. A skill a step ran keeps its result (working) or fails it and goes to the repair of D97.
+  // A mission step the agent works out live on a pane is followed (the same recording the agent's own Watch/Learn makes, without its
+  // owner approval card: the owner approved the plan) and, when the step is confirmed, saved as a skill for the app, with its test
+  // result kept as working. A skill a step ran keeps its result (working) or fails it and goes to the repair.
   interface StepRec {
     paneId: string;
     sessionId: string;
@@ -3387,7 +3387,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     async used(paneId, name, confirmed, message) {
       try {
         const s = await service.find(name, paneId);
-        // C13: the proof writes the one run record of this mission run (with what the replay saw)
+        // The proof writes the one run record of this mission run (with what the replay saw)
         if (confirmed) {
           await service.markTest(s.info.id, proven("it worked in a mission run and the step's done-when was confirmed", "working"), { via: "mission", pane_id: paneId });
         } else {
@@ -3400,8 +3400,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     },
   };
 
-  // R134 SHARE-3: a skill from another machine is checked on arrival and tried once on this one, on Trellis's own panes, not one that is
-  // being watched, explored or listened to. R142: while the app is open here only as the owner's attached tab, a read-only command is tried
+  // A skill from another machine is checked on arrival and tried once on this one, on Trellis's own panes, not one that is
+  // being watched, explored or listened to. while the app is open here only as the owner's attached tab, a read-only command is tried
   // through that tab (sent from this machine; the page is not touched) and a skill that needs clicks gets a hidden Kheira pane for its run.
   const originOnly = (u: string): string => {
     try {
@@ -3421,15 +3421,15 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       .filter((p) => p.origin),
     ...(ext?.list() ?? []).filter((t) => free(t.pane_id)).map((t) => ({ pane_id: t.pane_id, origin: originOnly(t.url ?? ""), tab: true })).filter((p) => p.origin),
   ];
-  /** R142: a hidden Kheira pane for one arrival test run (Trellis's own browser, not put on a canvas), closed by the caller right after. */
+  /** A hidden Kheira pane for one arrival test run (Trellis's own browser, not put on a canvas), closed by the caller right after. */
   const openTestPane = async (_origin: string, url: string): Promise<{ pane_id: string; close(): Promise<void> } | undefined> => {
     const close = ctl.close?.bind(ctl);
     if (typeof ctl.open !== "function" || !close) return undefined;
     let paneId: string | undefined;
     try {
-      // v1.0.12 (card t_13f3b8df item 7): core opens a pane only for an agent account that exists (proc validatePane -> findAgent answers
+      // Core opens a pane only for an agent account that exists (proc validatePane -> findAgent answers
       // E_NOT_FOUND for "kheira-skill-test", so click skills waited forever). The pane goes to an agent already holding a pane here, else
-      // (R150) this node's own default agent: a minion has no "overlord" account (only e.g. "coder"), so a hard-coded "overlord" never opened
+      //  this node's own default agent: a minion has no "overlord" account (only e.g. "coder"), so a hard-coded "overlord" never opened
       // and every shared click skill stayed 'untested here: app not open'. "overlord" is the last resort. The test identity stays in the stamp.
       const held = ctl.list().map((p) => p.agent_id?.trim() ?? "").find((x) => x !== "" && x !== SKILL_TEST_AGENT);
       const agentId = held ?? (await o.defaultAgent?.().catch(() => undefined)) ?? "overlord";
@@ -3446,7 +3446,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return { pane_id: id, close: () => close(id, "skill_test") };
   };
   /** A test run with the app's saved state put back afterwards, and the Learn API capture of the pane held meanwhile. */
-  // R151: keep -> run -> put back is ONE turn on the pane (pane_turn.ts): two test runs on one pane never keep or put back around each other's run
+  // Keep -> run -> put back is ONE turn on the pane (pane_turn.ts): two test runs on one pane never keep or put back around each other's run
   const testAround = <T>(paneId: string, origin: string, run: () => Promise<T>): Promise<T> =>
     aroundOnPane(paneId, siteStateKeeper(() => ctl.get(paneId)?.page as SiteStatePage | undefined, origin), () => api.hold(paneId), run);
 
@@ -3475,7 +3475,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const arrivalTimer = setInterval(() => void (o.backgroundBusy?.() ? Promise.resolve() : arrival.tick()).catch(() => undefined), o.arrivalEveryMs ?? 2_000);
   arrivalTimer.unref?.();
 
-  // R141: a learned skill is offered to the planner and agents only once its test run here worked, so every new skill (exploring, use source
+  // A learned skill is offered to the planner and agents only once its test run here worked, so every new skill (exploring, use source
   // code, Watch/Learn) is test-run RIGHT AWAY, one at a time; one that could change something is only marked, never run. Nothing runs while
   // a mission step, a recording, an exploring pass, a Learn API session or a mission step's recording is on (it goes on after); a skill whose
   // app is not open waits for a pane of it. Skills that arrived from another machine get the arrival test instead. Near-copies of a tested
@@ -3501,7 +3501,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     api,
     runSkill,
     abilities: (appOrigin?: string) => service.abilities(appOrigin),
-    // D109c: a command skill says what it takes and answers; a read the app answered while it was explored counts as working
+    // A command skill says what it takes and answers; a read the app answered while it was explored counts as working
     async skillCard(appOrigin?: string) {
       const card = await service.skillCard(appOrigin);
       const all = (await service.listWithData()).filter((s) => !appOrigin || s.info.app.origin === appOrigin);
@@ -3510,9 +3510,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         const step = way?.steps.length === 1 ? way.steps[0]! : undefined;
         if (!way || !step) return c;
         const reads = step.kind === "read";
-        // R141: only this machine's own test run makes a skill "working" (a read the app answered while exploring is not one): the new skill
+        // Only this machine's own test run makes a skill "working" (a read the app answered while exploring is not one): the new skill
         // test run (trials) runs it right away
-        // v1.0.12: which arguments the tool took as numbers (the plan check refuses text for those only; "321" learned as text stays text)
+        // Which arguments the tool took as numbers (the plan check refuses text for those only; "321" learned as text stays text)
         const numbers = Object.entries(step.args).filter(([, v]) => typeof v === "number").map(([k]) => k);
         return { ...c, command: { tool: step.tool, inputs: commandInputNames(step.args), reads_only: reads, ...(way.fields ? { answers: way.fields.slice(0, 30) } : {}), ...(numbers.length ? { numbers } : {}) } };
       });
@@ -3545,7 +3545,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (!app) throw new Error("the pane is closed");
       // only the app's own address: an answer never sends the owner's tab to another site
       if (new URL(url).origin !== new URL(app.origin).origin) throw new Error("that address is not this app's");
-      // R179: only the view changes: on the page already open, the link's view settings are laid over the address the pane is on (its layers
+      // Only the view changes: on the page already open, the link's view settings are laid over the address the pane is on (its layers
       // and other settings kept) and only the hash moves, a same-document change; the app is never reloaded and no layer is switched off
       const r = await panes.exec(paneId, { kind: "navigate", url: viewOnlyAddress(await liveAddress(paneId), url) }, "agent");
       if (!r.ok) throw new Error(r.error);
@@ -3598,9 +3598,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       polls.clear();
     },
   };
-  // D41: an agent's run_skill (pane.act kind run_skill) is run here, through the pane actor that holds the lease
+  // An agent's run_skill (pane.act kind run_skill) is run here, through the pane actor that holds the lease
   setSkillRunner(runSkill);
-  // R176: the agent's app_op and pane_act kind read see the app's learned commands too (Ryzen v1.0.16: "has no learned ops" while the runner ran
+  // The agent's app_op and pane_act kind read see the app's learned commands too ("has no learned ops" while the runner ran
   // them). Same skills and same client as commandTool above; a call goes from the agent's pane on the app, else any pane or attached tab of it.
   const originOnlyOf = (u: string): string => {
     try {
@@ -3626,7 +3626,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       return id ? toolClientFor(origin, id, { maxChars: 90_000 }) : undefined;
     },
     approve: (ask) => toolsPort.approve({ tool: ask.tool, args: ask.args, words: ask.words, skill: ask.skill.name, title: ask.skill.name, app: ask.skill.app.name }),
-    // R178: the agent's show command opens its view link in the same pane the call ran from, like the runner's R165 direct way (showAddress)
+    // The agent's show command opens its view link in the same pane the call ran from, like the runner's direct way (showAddress)
     show: async ({ origin, agentId, paneId, url }) => {
       const id = commandPane(origin, agentId, paneId);
       if (!id) return undefined;
@@ -3647,26 +3647,26 @@ export function nodeLearnHttp(): LearnWiring["http"] | null {
   return nodeWiring?.http ?? null;
 }
 
-/** R112b: learned skills formatted for the planner's app card on this node, or [] when learn wiring is not active. */
+/** learned skills formatted for the planner's app card on this node, or [] when learn wiring is not active. */
 export async function nodeLearnAbilities(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string }>> {
   return (await nodeWiring?.abilities(appOrigin)) ?? [];
 }
 
-/** R112d: this node's learned skills with their test status (working / not_working / untested); empty when the learning service is off. */
+/** This node's learned skills with their test status (working / not_working / untested); empty when the learning service is off. */
 export async function nodeLearnSkillCard(appOrigin?: string): Promise<Array<AbilitySkill & { status: "working" | "not_working" | "untested" }>> {
   return (await nodeWiring?.skillCard(appOrigin)) ?? [];
 }
 
 /**
- * R112d: what the mission runner needs to run a planned once step on this node: run a learned skill by name with its inputs (replay with
+ * What the mission runner needs to run a planned once step on this node: run a learned skill by name with its inputs (replay with
  * its goal check; its direct way is part of it) and look at the page structure. Looks the node's learning service up at call time,
  * so it can be handed to the runner before the learning service starts. The skill runs as the agent, as an agent's run_skill does.
- * D109c: a step with a command is done with the app's own tool (direct), and a command watch reads it again at each check (watchCommand).
- * D109e: with `ledger` (the node's core, missions.ts) the port also gives a stuck step the advisers' recommendation lines.
+ * A step with a command is done with the app's own tool (direct), and a command watch reads it again at each check (watchCommand).
+ * With `ledger` (the node's core, missions.ts) the port also gives a stuck step the advisers' recommendation lines.
  */
 export function nodeStepPort(ledger?: AdviceLedger): StepPort {
-  // v1.0.11: an answer's view link is opened in the pane (the owner's attached tab shows what the command found)
-  // R166: data older than this many seconds is not live (KHEIRA_STALE_AFTER_S; default 300)
+  // An answer's view link is opened in the pane (the owner's attached tab shows what the command found)
+  // Data older than this many seconds is not live (KHEIRA_STALE_AFTER_S; default 300)
   const staleAfterS = parseStaleAfterS(process.env["KHEIRA_STALE_AFTER_S"]);
   const commands = createCommandWay({
     ...(staleAfterS !== undefined ? { staleAfterS } : {}),
@@ -3675,19 +3675,19 @@ export function nodeStepPort(ledger?: AdviceLedger): StepPort {
       if (!nodeWiring) throw new Error("this machine's learning service is not running");
       await nodeWiring.showAddress(paneId, url);
     },
-    // R165: an answer with no view address is shown with the app's own show command (a read), when it has one
+    // An answer with no view address is shown with the app's own show command (a read), when it has one
     showTool: async (paneId, not) => nodeWiring?.showTool(paneId, not),
   });
   return {
     direct: (p) => commands.direct(p),
     watchCommand: (p) => commands.watch(p),
-    // R166: a watch whose data went old or froze looks once for a fresh pick (the find command again)
+    // A watch whose data went old or froze looks once for a fresh pick (the find command again)
     watchRefresh: (p) => commands.refresh(p),
     ...(ledger ? { advice: (p: { mission_id: string; since_ms: number }) => recommendationLines(ledger, p.mission_id, p.since_ms) } : {}),
     async runSkill(p) {
       const w = nodeWiring;
       if (!w) throw new Error("this machine's learning service is not running");
-      // C13: the mission run's record waits for the step's proof (stepLearn.used), so one mission run writes one record
+      // The mission run's record waits for the step's proof (stepLearn.used), so one mission run writes one record
       const res = await w.service.replay(p.name, p.pane_id, "agent", p.signal, undefined, p.inputs, { ...(p.search ? { search: true } : {}), run: { via: "mission", defer: true } });
       return { status: res.status, message: res.message, ...(res.confirmed ? { confirmed: res.confirmed } : {}), ...(res.page ? { page: res.page } : {}) };
     },
@@ -3695,11 +3695,11 @@ export function nodeStepPort(ledger?: AdviceLedger): StepPort {
       const w = nodeWiring;
       return w ? w.service.look(paneId, keep ?? []) : [];
     },
-    // R154: a dialog over the page is closed (close-only controls) before the agent works the step; nothing without a learning service
+    // A dialog over the page is closed (close-only controls) before the agent works the step; nothing without a learning service
     async uncover(p) {
       return nodeWiring ? nodeWiring.uncover(p.pane_id, `${p.step.instruction} ${p.step.goal} ${p.step.done_when}`) : { cleared: [] };
     },
-    // R122: the agent's live step becomes a skill; a skill a step ran keeps or fails its test result (nothing without a learning service)
+    // The agent's live step becomes a skill; a skill a step ran keeps or fails its test result (nothing without a learning service)
     async learnBegin(p) {
       return nodeWiring?.stepLearn.begin(p.pane_id, stepSkillTitle(p.step));
     },
@@ -3709,7 +3709,7 @@ export function nodeStepPort(ledger?: AdviceLedger): StepPort {
     async skillResult(p) {
       await nodeWiring?.stepLearn.used(p.pane_id, p.name, p.confirmed, p.message);
     },
-    // R160: the app's skills that passed their test run here (and its commands), listed in the step prompt so the agent uses one that fits
+    // The app's skills that passed their test run here (and its commands), listed in the step prompt so the agent uses one that fits
     async appSkills(p) {
       return (await nodeLearnSkillCard(p.app))
         .filter((k) => k.status === "working" || k.status === undefined)
@@ -3718,14 +3718,14 @@ export function nodeStepPort(ledger?: AdviceLedger): StepPort {
   };
 }
 
-/** D109e: the node's ledger, where the mission chat's recommendation lines are kept (own events and, on the main machine, minions'). */
+/** The node's ledger, where the mission chat's recommendation lines are kept (own events and, on the main machine, minions'). */
 type AdviceLedger = Pick<MissionsCorePort, "ledgerRead" | "ledgerReadImported">;
 const ADVICE_LINES = 5;
 const ADVICE_LINE_CHARS = 300;
 const ADVICE_BATCH = 500;
 
 /**
- * D109e: the mission's recommendation lines (the chat's "recommendation" messages: mission_recommendation events, from the
+ * The mission's recommendation lines (the chat's "recommendation" messages: mission_recommendation events, from the
  * missioner's advisor or a minion's pane) posted since `since_ms`, newest last. Reads only.
  */
 async function recommendationLines(ledger: AdviceLedger, mission_id: string, since_ms: number): Promise<string[]> {
@@ -3753,7 +3753,7 @@ async function recommendationLines(ledger: AdviceLedger, mission_id: string, sin
     .map((f) => f.text);
 }
 
-/** R122: the spoken name of a skill saved from a step the agent worked out live: the step's own words, short. */
+/** The spoken name of a skill saved from a step the agent worked out live: the step's own words, short. */
 export function stepSkillTitle(step: { instruction: string; goal?: string }): string {
   const t = step.instruction.replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "");
   return t.length > 80 ? `${t.slice(0, 77).trimEnd()}...` : t;

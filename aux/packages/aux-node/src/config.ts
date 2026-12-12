@@ -521,7 +521,7 @@ function asStringArray(v: unknown): string[] {
 }
 
 /**
- * v0.10.2 A1b: a model's window and max output by the lookup order explicit models.toml value > built-in table > safe
+ * A model's window and max output by the lookup order explicit models.toml value > built-in table > safe
  * default (the live /v1/models value is written into models.toml by Welcome, so it arrives here as the explicit one).
  * A hand-typed old preset (128000 / 200000, Claude output 4096) for a model the table knows is bigger counts as an old
  * preset and is upgraded; `ensureOverlordAgentProfiles` writes that to disk with a note in the audit file.
@@ -744,7 +744,7 @@ export function rewriteAgentModel(configDir: string, agent: string, model: strin
   }
 }
 
-// --- Sprint 4 (T033): aux.toml [memory] / [lanes.<name>], context.toml, agent skills[] / [notes] ---
+// --- aux.toml [memory] / [lanes.<name>], context.toml, agent skills[] / [notes] ---
 // Specification references:
 // - docs/spec/05-design.md section 8 (aux.toml lanes.<name>.model, context.toml defaults, agents/<agent>.toml skills[])
 // - schema/v1/aux-api.json transport.aux_state.memory_config and bus bus.hello result.profile
@@ -786,7 +786,7 @@ export const DEFAULT_CONTEXT: ContextConfig = Object.freeze({
   handover: Object.freeze({ daily: "03:00" }),
 }) as ContextConfig;
 
-// R182: x3 (was 2200 / 1375). A stored value that is exactly the old default is raised to the new one on load.
+// x3 (was 2200 / 1375). A stored value that is exactly the old default is raised to the new one on load.
 export const DEFAULT_NOTES = Object.freeze({ memory_chars: 6600, user_chars: 4125 });
 const OLD_NOTES = Object.freeze({ memory_chars: 2200, user_chars: 1375 });
 
@@ -799,7 +799,7 @@ export interface BusProfile extends AgentProfile {
   notes: { memory_chars: number; user_chars: number };
   context: Omit<ContextConfig, "handover">;
   lanes: Record<LaneName, { model: string; fallback: string[] }>;
-  /** B2: [learning] in agents/<agent>.toml, present only when the file has it. Absent = the runtime defaults (review and curator on). */
+  /** [learning] in agents/<agent>.toml, present only when the file has it. Absent = the runtime defaults (review and curator on). */
   learning?: { review: boolean; min_tool_calls: number; curator: boolean };
 }
 
@@ -840,7 +840,7 @@ export interface AuxConfigDeps {
 
 /**
  * aux.toml: [memory] embedder ("minilm", "hash", "off") and [lanes.compaction|curation|search] model, fallback[].
- * B2 (v0.10.2): without an `embedder` key the default is "minilm" when its model file is present, else "hash".
+ * Without an `embedder` key the default is "minilm" when its model file is present, else "hash".
  * A "minilm" that cannot load at start falls back to "hash" with a logged warning (memory.ts / selectEmbedder).
  */
 export function loadAuxConfig(configDir: string, deps: AuxConfigDeps = {}): AuxConfig {

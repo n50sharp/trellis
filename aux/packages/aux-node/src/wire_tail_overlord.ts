@@ -1,4 +1,4 @@
-// Overlord wiring of the spec 013 tail (tasks.md 'HTTP shapes'; T182): rules API, traces and metrics fed by the
+// Overlord wiring of the spec 013 tail (tasks.md 'HTTP shapes'): rules API, traces and metrics fed by the
 // missions ledger cursor, OTLP push, backup schedule, update rollout. Reached from missions.ts startMissions next to
 // wireTrustOverlord; missions.ts calls feed() for every event of its two ledger cursors and chains http() into its own.
 import fs from "node:fs";

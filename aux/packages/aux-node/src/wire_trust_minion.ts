@@ -1,12 +1,12 @@
-// Minion trust-mode wiring (spec 012 design decisions 1, 3 and 4; T163). Keeps mission_id -> {mode, sop_allow} for this
+// Minion trust-mode wiring (spec 012 design decisions 1, 3 and 4). Keeps mission_id -> {mode, sop_allow} for this
 // minion, seeded from the body of each claimed mission task (task.assign) and updated by the O2M mission.mode kind
 // (newest seq wins), and installs ONE ModeGate on the pane controller. A mode change applies to the next act.
 // The gate reads ActInfo.mission_id; an act without one (an unstamped pane) gets no mode (today's behaviour).
-// D48 (v0.11.1): the same mission.mode push carries `ended: true` when the mission is done, failed or archived; the node then
+// The same mission.mode push carries `ended: true` when the mission is done, failed or archived; the node then
 // closes the mission's panes (onMissionEnded -> MissionRunner.endMission -> AppHost.closeMission).
-// R73 (Cheng 30 Nov): approval is per RUN, not per act. So the pane gate allows every act and only records the mode (and the
+// Approval is per RUN, not per act. So the pane gate allows every act and only records the mode (and the
 // SOP name of a hit) on the pane_action. The mode is shown, never chosen, here.
-// R197 (v1.1.1 D16, Cheng 10 Dec): the mode this wiring learns (runApprovals.setMissionMode, from a task body or the newest
+// The mode this wiring learns (runApprovals.setMissionMode, from a task body or the newest
 // mission.mode push; the main machine's own minion through feedLocalMode) is what the runner's ONE gate reads before every
 // step (mission/src/runner/run.ts #modeOf): Apprentice asks before every step, Operator once at the start of the run,
 // Supervisor never. A push mid-run applies from the next step.
@@ -43,7 +43,7 @@ export function feedLocalMode(kind: "task.assign" | "mission.mode", payload: unk
 }
 
 /**
- * D48: who wants to know that a mission ended (the mission.mode push with `ended: true`) or changed its mode. The mission runner of
+ * Who wants to know that a mission ended (the mission.mode push with `ended: true`) or changed its mode. The mission runner of
  * this node registers here (missions.ts localMissionRunner): it closes the mission's panes and forgets its approval.
  */
 const endHandlers = new Set<(mission_id: string) => unknown>();
@@ -94,7 +94,7 @@ export function wireTrustMinion(deps: TrustMinionDeps & { local?: boolean }): Di
       const p = obj(payload);
       if (!p) return;
       if (kind === "mission.mode") {
-        // D48: the overlord says the mission ended (done, failed or archived): its panes on this machine close. No new fleet kind: the same push.
+        // The overlord says the mission ended (done, failed or archived): its panes on this machine close. No new fleet kind: the same push.
         if (p.ended === true && typeof p.mission_id === "string" && p.mission_id) {
           modes.delete(p.mission_id);
           for (const h of endHandlers) {

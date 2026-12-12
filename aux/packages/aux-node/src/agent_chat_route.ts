@@ -1,14 +1,14 @@
-// Card t_d3f3a87c (R49 + R55): Agent Chat talks to a machine's own agent. Rides the fleet path the owner's Open app and
+// Agent Chat talks to a machine's own agent. Rides the fleet path the owner's Open app and
 // pane_op already use (terminal.run out, terminal.out back, no new fleet kind), as pane_route.ts does:
 // {request_id, command:"agent_turn", approved_by, agent_turn:{agent, prompt, session_id}} answered with
 // {request_id, agent_turn_result:{text} | {error}}.
-// R198-A1 (card t_0111f6f1, r198-spec.md section 3 card A): destructive chat words (mission/src/assist/chat_actions.ts) are never passed
+// Destructive chat words (mission/src/assist/chat_actions.ts) are never passed
 // to a machine's agent, on the self path (the overlord's own minion, n-local) or over the fleet: the confirm card lives in the Overlord
 // chat and the mission's chat (assist/api.ts), and only its red button acts.
 import { withTaskContext } from "../../mission/src/chat/task_context.ts";
 import { chatActionOf } from "../../mission/src/assist/chat_actions.ts";
 
-/** R198-A1: what a machine's chat answers to destructive words instead of passing them to its agent. */
+/** What a machine's chat answers to destructive words instead of passing them to its agent. */
 export const NOT_FOR_MACHINE_AGENT =
   "That changes missions or machines for good, so I do not pass it to a machine's agent. Say it in the Overlord chat or the mission's chat: a card there asks you to confirm with a red button.";
 
@@ -27,11 +27,11 @@ export interface AgentTurnRouterDeps {
   local: (req: AgentTurnReq) => Promise<string>;
   /** Sends the turn to a minion over the fleet and resolves with its answer. Throws when the node does not answer. */
   remote: (node: string, req: AgentTurnReq) => Promise<AgentTurnResult>;
-  /** R86: the short note of this machine's mission work for a chat turn to the main machine's own agent (default: setSelfTaskContext's). */
+  /** The short note of this machine's mission work for a chat turn to the main machine's own agent (default: setSelfTaskContext's). */
   context?: () => Promise<string> | string;
 }
 
-// R86: the node's own source of that note, set by fleet.ts (the overlord's own runner) so the router needs no new wiring in wire_ui_overlord.ts.
+// The node's own source of that note, set by fleet.ts (the overlord's own runner) so the router needs no new wiring in wire_ui_overlord.ts.
 let selfTaskContext: (() => Promise<string> | string) | null = null;
 export function setSelfTaskContext(fn: (() => Promise<string> | string) | null): void {
   selfTaskContext = fn;
@@ -40,11 +40,11 @@ export function setSelfTaskContext(fn: (() => Promise<string> | string) | null):
 /** AssistDeps.machineTurn: the main machine locally, every other machine over the fleet. */
 export function createAgentTurnRouter(d: AgentTurnRouterDeps): (node: string, text: string, session_id: string) => Promise<string> {
   return async (node, text, session_id) => {
-    // R198-A1: only words that say what they are about ("the Changi mission", "archived", "agents", "machine"); "delete notes.txt" is the agent's
+    // Only words that say what they are about ("the Changi mission", "archived", "agents", "machine"); "delete notes.txt" is the agent's
     if (chatActionOf(text)?.sure) return NOT_FOR_MACHINE_AGENT;
     const req: AgentTurnReq = { prompt: text, session_id };
     if (await d.isSelf(node)) {
-      // R86: the owner's words get the fresh note of this machine's mission work in front (never for a watch check, never fatal)
+      // The owner's words get the fresh note of this machine's mission work in front (never for a watch check, never fatal)
       const note = await Promise.resolve((d.context ?? selfTaskContext)?.()).catch(() => "");
       return d.local({ ...req, prompt: withTaskContext(text, note ?? "", session_id) });
     }

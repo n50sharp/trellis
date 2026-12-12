@@ -1,5 +1,5 @@
-// R34 (v0.10.5): aux-node HTTP /ops/restart handler (for minion page) and agent tool restart bridge.
-// D11 (v1.1.1): a restart of this machine waits until it is idle (no chat turn, no mission step, no background job: the
+// aux-node HTTP /ops/restart handler (for minion page) and agent tool restart bridge.
+// A restart of this machine waits until it is idle (no chat turn, no mission step, no background job: the
 // background gate's view, read only), at most 30 minutes, then says plainly what still runs; "restart now" (now: true)
 // skips the wait. Both the overlord and a minion mount this handler, each reading its own process's gate.
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -110,7 +110,7 @@ export function createRestartHttpHandler(deps: RestartHttpDeps) {
       }
       const node = typeof body.node === "string" ? body.node.trim() : "";
       const reason = typeof body.reason === "string" ? body.reason.trim() : "owner requested via UI";
-      // D11: this machine's restart waits for idle (another node's work is not visible here: its own core decides).
+      // This machine's restart waits for idle (another node's work is not visible here: its own core decides).
       if (!node && body.now !== true) {
         const running = await waitForIdle(idle.busy, idle.wait);
         if (running.length > 0) {

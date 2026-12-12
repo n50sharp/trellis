@@ -1,4 +1,4 @@
-// R27 (v0.10.1): the live model list of a provider for the model picker (Welcome / Settings).
+// The live model list of a provider for the model picker (Welcome / Settings).
 // GET <base>/models through the core egress (/egress/<provider>/v1/models): the core injects the owner's stored key, so
 // this process never holds it and nothing here can log it or send it to the browser. The list is cached (1 hour, memory
 // + <stateDir>/models_catalog.json). When the call fails the cached list is served, else the built-in preset list, each

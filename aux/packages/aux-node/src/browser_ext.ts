@@ -1,4 +1,4 @@
-// Browser extension on this node (card t_67ea0d28; docs/spec/01-prd.md E16-S18). Wires the mission/browserext service to
+// Browser extension on this node (docs/spec/01-prd.md E16-S18). Wires the mission/browserext service to
 // the node: attached tabs become panes in the pane tools (list, snapshot, act answered over the extension session),
 // their screencast frames and nav items go to the canvas through live.publish like any pane, every act is a
 // pane_action in the ledger, and the HTTP routes and WebSocket upgrade are what panes.ts / minion pages mount.
@@ -33,25 +33,25 @@ export interface BrowserExtWiring {
   http: BrowserExtHttp;
   /** The pane controller (or null when the node has no CDP) with the extension's panes merged in. */
   panes<T extends object>(base: T | null): T;
-  /** D34/D36: a picture of an attached tab that fits the fleet limit, asked of the extension at stepped quality (40/25/12)
+  /** A picture of an attached tab that fits the fleet limit, asked of the extension at stepped quality (40/25/12)
    * like a CDP pane; "waiting" = attached but no picture yet; undefined = no such tab. */
   shot(paneId: string): Promise<{ jpeg: Uint8Array } | "waiting" | undefined>;
   /**
-   * R99a: opens the address in a normal tab of this machine's real browser and attaches it through the Trellis browser add-on.
+   * opens the address in a normal tab of this machine's real browser and attaches it through the Trellis browser add-on.
    * With no add-on connected the browser is started first (Edge, then Chrome, in the owner's desktop session) and the add-on is
    * waited for. Throws a BrowserExtError with a plain message. The overlord's own node and a minion share this one object
    * (nodeBrowserExt()), so the Open app routes of both reach it.
    */
   openTab(url: string, opts?: { waitMs?: number }): Promise<ExtPaneView>;
-  /** R101a: true when this machine's browser add-on was paired and the pairing is still good (connected or not). Open app's auto choice. */
+  /** True when this machine's browser add-on was paired and the pairing is still good (connected or not). Open app's auto choice. */
   paired(): boolean;
   /**
-   * R107: attaches the add-on to the app window an installed Edge/Chrome app (`msedge --app-id=<id>`) opened after `since` (ms,
+   * Attaches the add-on to the app window an installed Edge/Chrome app (`msedge --app-id=<id>`) opened after `since` (ms,
    * this machine's clock; the caller started the app just before). Starts no browser. Waits up to `waitMs` for the add-on to
    * connect. Throws a BrowserExtError with a plain message when it cannot (not connected, no such window, too old an add-on).
    */
   attachApp(o: { since: number; appId?: string; startUrl?: string; waitMs?: number }): Promise<ExtPaneView>;
-  /** D72: lets go of a pane attached to the wrong app window (the browser detaches the tab; the pane is dropped). */
+  /** Lets go of a pane attached to the wrong app window (the browser detaches the tab; the pane is dropped). */
   releasePane(paneId: string): Promise<void>;
 }
 
@@ -62,17 +62,17 @@ export interface BrowserLauncherDesktop {
 
 const NO_DESKTOP_BROWSER = "No desktop browser on this machine";
 
-/** D104: the fields of the agent's own pane_open; anything more (a stamp, mission, desktop command) is another caller's open. */
+/** The fields of the agent's own pane_open; anything more (a stamp, mission, desktop command) is another caller's open. */
 const PLAIN_OPEN_FIELDS = new Set(["agentId", "agent_id", "sessionId", "url", "viewport", "canvas", "real_browser", "stamp"]);
 
-/** D104: the canvas slot an agent's pane_open asked for: the tool's `canvas`, or the `stamp.in_canvas` the pane.open RPC turns it into (main | second). */
+/** The canvas slot an agent's pane_open asked for: the tool's `canvas`, or the `stamp.in_canvas` the pane.open RPC turns it into (main | second). */
 function askedCanvas(p: { canvas?: unknown; stamp?: unknown }): "main" | "canvas2" | undefined {
   if (p.canvas === "main" || p.canvas === "canvas2") return p.canvas;
   const slot = p.stamp && typeof p.stamp === "object" ? (p.stamp as { in_canvas?: unknown }).in_canvas : undefined;
   return slot === "main" ? "main" : slot === "second" || slot === "canvas2" ? "canvas2" : undefined;
 }
 
-/** D104: a stamp that only says which canvas slot to show the page in is still the agent's own plain open; any other stamp field is another caller's. */
+/** A stamp that only says which canvas slot to show the page in is still the agent's own plain open; any other stamp field is another caller's. */
 function plainStamp(stamp: unknown): boolean {
   if (stamp === undefined) return true;
   return !!stamp && typeof stamp === "object" && !Array.isArray(stamp) && Object.keys(stamp).every((k) => k === "in_canvas");
@@ -96,7 +96,7 @@ function isAddonNotConnectedError(err: unknown): boolean {
   );
 }
 
-/** D104 (B9): the plain refusal when the add-on could not open the page in the owner's Edge. Never starts with "Done". */
+/** The plain refusal when the add-on could not open the page in the owner's Edge. Never starts with "Done". */
 function notOpenedText(url: string, err: unknown): string {
   if (err instanceof Error && err.message.startsWith("Edge is not running on ")) return err.message;
   if (isAddonNotConnectedError(err)) return edgeNotRunningText(os.hostname());
@@ -111,7 +111,7 @@ function notOpenedText(url: string, err: unknown): string {
 }
 const REAL_BROWSERS = ["Microsoft Edge", "Google Chrome"] as const;
 
-/** D67: where each real browser's program file lives on Windows (checked in this order), for starting it on an address. */
+/** Where each real browser's program file lives on Windows (checked in this order), for starting it on an address. */
 function browserPrograms(env: Record<string, string | undefined>): Array<{ name: (typeof REAL_BROWSERS)[number]; paths: string[] }> {
   const pf86 = env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
   const pf = env.ProgramFiles || "C:\\Program Files";
@@ -123,7 +123,7 @@ function browserPrograms(env: Record<string, string | undefined>): Array<{ name:
 }
 
 export interface StartRealBrowserOptions {
-  /** D67: the address to start the browser ON (as its start argument), so there is never an empty start page. */
+  /** The address to start the browser ON (as its start argument), so there is never an empty start page. */
   url?: string;
   /** Test seams: the OS, its environment and the file check (defaults: this process). */
   platform?: string;
@@ -132,11 +132,11 @@ export interface StartRealBrowserOptions {
 }
 
 /**
- * R99a: starts this machine's real browser in the owner's desktop session through the desktop launcher (R81/R98): the
+ * starts this machine's real browser in the owner's desktop session through the desktop launcher: the
  * Start-menu name "Microsoft Edge", else "Google Chrome". A machine with no desktop (the Linux minion container) or with
  * neither browser answers "No desktop browser on this machine"; any other launcher failure keeps its own plain message.
  * A browser that started but showed no window in time counts as started (the add-on connects on its own).
- * D67: with an address (web addresses only), on Windows, the browser's program file is started with the address as its start
+ * With an address (web addresses only), on Windows, the browser's program file is started with the address as its start
  * argument (Edge first, then Chrome), so the page opens at once and the add-on attaches that tab; `onAddress` says it worked.
  * When no program file is found or none starts, it falls back to starting by name (onAddress false: the start page, as before).
  */
@@ -175,7 +175,7 @@ export async function startRealBrowser(desktop: BrowserLauncherDesktop | null | 
   throw new Error(real.message || NO_DESKTOP_BROWSER);
 }
 
-// D78 (Kheira v1.0.3): exploring runs on the tab the owner attached in the add-on. Two hooks for that, kept here because every agent action
+// Exploring runs on the tab the owner attached in the add-on. Two hooks for that, kept here because every agent action
 // on an attached tab, and every pane_open of an agent, goes through this file's pane proxy (BrowserExtWiring.panes):
 //  - wrapExtAct: while an exploring session runs on a tab, its guard and its step recording wrap that tab's pane_act, the way
 //    wire_learn.ts wraps a Kheira pane's actor (hookActor). Several wires of one node share the registry (one process, one node).
@@ -237,36 +237,36 @@ export interface BrowserExtWiringOptions {
   publisher: SerialPublisher;
   onError?: (err: unknown) => void;
   requestTimeoutMs?: number;
-  /** R99a: this node's desktop, to start the real browser (default: panes.ts nodeDesktop; tests pass a fake). */
+  /** This node's desktop, to start the real browser (default: panes.ts nodeDesktop; tests pass a fake). */
   desktop?: () => BrowserLauncherDesktop | null | undefined;
-  /** R99a: how long openTab waits for the add-on of a just-started browser to connect (default 45 s). */
+  /** How long openTab waits for the add-on of a just-started browser to connect (default 45 s). */
   openTabWaitMs?: number;
   /**
-   * D64: the node's state folder (default: the aux state dir, resolveAuxStateDir). The add-on's pairing is kept in
+   * The node's state folder (default: the aux state dir, resolveAuxStateDir). The add-on's pairing is kept in
    * <stateDir>/browser-pairing.json (a hash of the session secret, owner-only), so a restart or an update does not unpair it.
    */
   stateDir?: string;
-  /** D64: where the pairing is kept (default: the file above; tests pass a memory store). */
+  /** Where the pairing is kept (default: the file above; tests pass a memory store). */
   pairingStore?: PairingStore;
-  /** D67 test seam: the OS, environment and file check startRealBrowser uses to find the browser's program file. */
+  /** Test seam: the OS, environment and file check startRealBrowser uses to find the browser's program file. */
   launchEnv?: Pick<StartRealBrowserOptions, "platform" | "env" | "exists">;
-  /** D80: the longest an AGENT's pane_open waits for the real browser's add-on before it falls back to the Trellis pane (default 8 s). */
+  /** The longest an AGENT's pane_open waits for the real browser's add-on before it falls back to the Trellis pane (default 8 s). */
   agentOpenWaitMs?: number;
-  /** D83: the longest an act waits for its ledger row (default 10 s); the act's own answer is never held back by the record. */
+  /** The longest an act waits for its ledger row (default 10 s); the act's own answer is never held back by the record. */
   ledgerTimeoutMs?: number;
-  /** D86: while the link to the core is down, a screencast frame is sent only this often as a probe (default 2 s). */
+  /** While the link to the core is down, a screencast frame is sent only this often as a probe (default 2 s). */
   linkProbeMs?: number;
-  /** D105: a tab that sent no picture for this long (a node that just restarted, a page that did not change) is asked of the add-on for a one-off picture (default 2.5 s). */
+  /** A tab that sent no picture for this long (a node that just restarted, a page that did not change) is asked of the add-on for a one-off picture (default 2.5 s). */
   liveQuietMs?: number;
-  /** D105: how often the quiet tabs are looked for (default 1 s). */
+  /** How often the quiet tabs are looked for (default 1 s). */
   liveCheckMs?: number;
-  /** D98 test seam: the clock the add-on service uses (default Date.now); the service lets a tab's picture through every 500 ms of it. */
+  /** Test seam: the clock the add-on service uses (default Date.now); the service lets a tab's picture through every 500 ms of it. */
   now?: () => number;
 }
 
-/** D98: the core takes 512 KiB of body at most (the service lets 1.5 MB through); a picture over this stays with the page of this machine. */
+/** The core takes 512 KiB of body at most (the service lets 1.5 MB through); a picture over this stays with the page of this machine. */
 const CORE_FRAME_MAX_BYTES = 480 * 1024;
-/** D98: this many publishes in a row that fail on the connection itself are a drop of the link; one lost picture is not. */
+/** This many publishes in a row that fail on the connection itself are a drop of the link; one lost picture is not. */
 const LINK_DOWN_AFTER = 3;
 
 function originOf(url: string): string {
@@ -280,7 +280,7 @@ function originOf(url: string): string {
 export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   const t0 = performance.now();
   const clock = (): number => performance.now() - t0;
-  // D86: frames, nav items and action items all go to the core through one link. A failure of that link (EPIPE and the like) is said ONCE
+  // Frames, nav items and action items all go to the core through one link. A failure of that link (EPIPE and the like) is said ONCE
   // when it goes down and ONCE when it is back, never one line per frame (about 20 a minute on effibit01). While it is down a frame is
   // only tried as a probe every linkProbeMs, so a dead link is not hammered.
   let linkDown = false;
@@ -288,12 +288,12 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   const probeMs = o.linkProbeMs ?? 2000;
   let failedInARow = 0;
   const linkFailed = (what: string, err: unknown): void => {
-    // D98: the core ANSWERED with a 4xx (a picture or item it did not take): the link works, so this is not a failure of the link
+    // The core ANSWERED with a 4xx (a picture or item it did not take): the link works, so this is not a failure of the link
     if (/live\.publish failed \(4\d\d\)/.test(err instanceof Error ? err.message : String(err))) {
       linkWorked();
       return;
     }
-    // D98: the next picture follows within a second; one lost on a connection the core closed is no drop of the link
+    // The next picture follows within a second; one lost on a connection the core closed is no drop of the link
     if (++failedInARow < LINK_DOWN_AFTER || linkDown) return;
     linkDown = true;
     o.onError?.(new Error(`browser extension: the link to Kheira on this machine is down (${what}: ${err instanceof Error ? err.message : String(err)}); the canvas stops updating until it recovers`));
@@ -318,7 +318,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   const fail = (_what: string) => (_err: unknown): void => {
     /* already counted by the link note above: one line down, one line back */
   };
-  // D92: hands a frame to the local viewers (the tap of the publisher) without the core: used while the link to the core is down.
+  // Hands a frame to the local viewers (the tap of the publisher) without the core: used while the link to the core is down.
   const localFrame = (fields: Parameters<SerialPublisher["publish"]>[0], body: Uint8Array): void => {
     try {
       o.publisher.tap?.({ ...fields, v: 1, origin: "aux", ts: new Date().toISOString(), corr_id: null, body_len: body.byteLength } as never, body);
@@ -330,9 +330,9 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   const bare = (paneId: string, item: Record<string, unknown>): Promise<unknown> =>
     linkPublisher.publish({ kind: "live.overlay", pane_id: paneId, body_type: "application/json" }, Buffer.from(canonicalJson({ ...item, t_ms: Math.round(clock()) }), "utf8"));
 
-  // D34: the newest picture of each tab, and the newest one small enough for the fleet (a big one is skipped, not re-encoded)
+  // The newest picture of each tab, and the newest one small enough for the fleet (a big one is skipped, not re-encoded)
   const frames = new Map<string, { last: Uint8Array; fit?: Uint8Array }>();
-  // D105: when each tab's last picture came (and the step it carried), and when the quiet-tab check may ask it again
+  // When each tab's last picture came (and the step it carried), and when the quiet-tab check may ask it again
   const lastFrameAt = new Map<string, number>();
   const lastStep = new Map<string, number>();
   const nextAskAt = new Map<string, number>();
@@ -352,10 +352,10 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     void bare(ev.pane.pane_id, { item: "nav", title: ev.pane.title, origin: originOf(ev.pane.url), url: ev.pane.url }).catch(fail("nav"));
   };
 
-  // D92: one picture to the core: held back while the last one is unanswered or the link is down (the page gets it locally)
+  // One picture to the core: held back while the last one is unanswered or the link is down (the page gets it locally)
   const toCore = (paneId: string, fields: Parameters<SerialPublisher["publish"]>[0], jpeg: Uint8Array): void => {
     if (framesInFlight.has(paneId)) {
-      // D92: the core has not answered the last picture yet (slow, or silent): this one goes to the page only, so the page's
+      // The core has not answered the last picture yet (slow, or silent): this one goes to the page only, so the page's
       // canvas never waits on the core, and the serial publisher does not queue pictures behind a stuck one
       localFrame(fields, jpeg);
       return;
@@ -363,7 +363,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     if (linkDown) {
       const t = Date.now();
       if (t - lastTry < probeMs) {
-        // D92: the link to the core is down, but the page of this machine does not need the core: it still gets the picture
+        // The link to the core is down, but the page of this machine does not need the core: it still gets the picture
         // (the publisher's tap is what feeds the page's canvas; a frame sent to the core would have passed it on the way)
         localFrame(fields, jpeg);
         return; // one frame in a while finds out whether the link is back
@@ -378,7 +378,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
         framesInFlight.delete(paneId);
       });
   };
-  // D103: a picture that is still too big for the core is asked of the add-on again, small (the screencast and the tab are left alone)
+  // A picture that is still too big for the core is asked of the add-on again, small (the screencast and the tab are left alone)
   const reshooting = new Set<string>();
   const reshoot = async (paneId: string, fields: Parameters<SerialPublisher["publish"]>[0], big: Uint8Array): Promise<void> => {
     for (const quality of SHOT_QUALITIES) {
@@ -397,7 +397,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     localFrame(fields, big); // nothing smaller came: the page of this machine still gets the picture
   };
 
-  // D105: one picture of a tab on its way to the page and the core; from the add-on's screencast or, when the screencast is quiet, a one-off picture
+  // One picture of a tab on its way to the page and the core; from the add-on's screencast or, when the screencast is quiet, a one-off picture
   const deliver = (paneId: string, f: { jpeg: Uint8Array; w: number; h: number; step: number }): void => {
     lastStep.set(paneId, Math.max(0, f.step));
     const prev = frames.get(paneId);
@@ -421,9 +421,9 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
       masked: 0,
       lease: { state: "agent", holder: "agent" },
     };
-    // D98: a picture over the core's cap never goes to the core (it answers 400 early and closes the connection while the body is still
+    // A picture over the core's cap never goes to the core (it answers 400 early and closes the connection while the body is still
     // being written: the "read EPIPE" and the link "down" every few minutes).
-    // D103: the add-on shrinks its pictures to fit, so this is only the last resort (an older add-on, a failed shrink): ask the add-on for
+    // The add-on shrinks its pictures to fit, so this is only the last resort (an older add-on, a failed shrink): ask the add-on for
     // a small one-off picture and send that, so the overlord's picture still updates. Only when it cannot is the big one kept on the page.
     if (f.jpeg.byteLength > CORE_FRAME_MAX_BYTES) {
       if (!reshooting.has(paneId) && service.canShot(paneId)) {
@@ -443,7 +443,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     ...(o.requestTimeoutMs ? { requestTimeoutMs: o.requestTimeoutMs } : {}),
     ...(o.now ? { now: o.now } : {}),
     // one pane_action per act, like the pane controller writes (ledger.append, kind pane_action)
-    // D83: the record never holds the act: a core that does not answer in ledgerTimeoutMs ends the wait (the act's own answer stands)
+    // The record never holds the act: a core that does not answer in ledgerTimeoutMs ends the wait (the act's own answer stands)
     audit: async (agentId, payload) => {
       const waitMs = o.ledgerTimeoutMs ?? 10_000;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -474,10 +474,10 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     ...(o.onError ? { onError: o.onError } : {}),
   });
 
-  // D105 (Kheira v1.0.6): after a node restart the add-on reconnects and lists its tabs again, but a tab whose screencast says nothing (a page that
+  // After a node restart the add-on reconnects and lists its tabs again, but a tab whose screencast says nothing (a page that
   // did not change, a tab the browser does not paint, an add-on whose picture feed did not come back) stayed at one picture for good, and the
   // overlord kept the old one. A tab with no picture for liveQuietMs is asked of the add-on for a one-off picture (the add-on re-encodes its
-  // newest screencast frame; D84: the tab is never asked to draw again) and that goes out like a screencast frame. A tab that stays quiet is
+  // newest screencast frame; the tab is never asked to draw again) and that goes out like a screencast frame. A tab that stays quiet is
   // asked again after four times as long, so a page that really did not change costs a small picture every 10 s, not every 2.5 s.
   const seenAt = new Map<string, number>();
   const asking = new Set<string>();
@@ -548,14 +548,14 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     return undefined;
   };
 
-  // opts.waitMs (R101a rework): a caller that must answer within a deadline (a minion answering the overlord's open-app ask) waits less
+  // opts.waitMs: a caller that must answer within a deadline (a minion answering the overlord's open-app ask) waits less
   const openRealTab = async (url: string, opts: { waitMs?: number } = {}): Promise<ExtPaneView> => {
     try {
       return await service.openTab(url, {
         launchBrowser: async (address) => {
           // lazy: panes.ts imports this file, so its nodeDesktop is read at call time
           const desktop = o.desktop ? o.desktop() : (await import("./panes.ts")).nodeDesktop();
-          // D67: the browser starts ON the address, so the owner never sees an empty page while the add-on wakes
+          // The browser starts ON the address, so the owner never sees an empty page while the add-on wakes
           const r = await startRealBrowser(desktop, { url: address, ...(o.launchEnv ?? {}) });
           return r.onAddress ? { started_on_address: true } : undefined;
         },
@@ -566,7 +566,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     }
   };
 
-  // R107: the add-on is handed a marker address that means "attach the app window opened since then" (it never opens a tab for it)
+  // The add-on is handed a marker address that means "attach the app window opened since then" (it never opens a tab for it)
   const attachApp = async (a: { since: number; appId?: string; startUrl?: string; waitMs?: number }): Promise<ExtPaneView> => {
     let pane: ExtPaneView;
     try {
@@ -599,10 +599,10 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     },
     async shot(paneId) {
       if (!service.list().some((p) => p.pane_id === paneId)) return undefined;
-      // D36: the live screencast frame (JPEG q60, 1280x800) is 110k-175k chars on a real page, over the fleet limit, so ask
+      // The live screencast frame (JPEG q60, 1280x800) is 110k-175k chars on a real page, over the fleet limit, so ask
       // the extension for a one-off picture and step the quality down until it fits (the screencast is left alone)
       let asked: unknown;
-      // an older extension (no "shot" in its hello) is not asked: the D34 behaviour stays (a fitting live frame, else waiting)
+      // an older extension (no "shot" in its hello) is not asked: the plain behaviour stays (a fitting live frame, else waiting)
       if (!service.canShot(paneId)) {
         const f = frames.get(paneId);
         const jpeg = f && (fits(f.last) ? f.last : f.fit);
@@ -625,7 +625,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     },
     panes<T extends object>(base: T | null): T {
       const b = (base ?? {}) as Panes;
-      // D80: the opener the base had when it was wrapped. If anything later puts a function on the base that calls this proxy's open
+      // The opener the base had when it was wrapped. If anything later puts a function on the base that calls this proxy's open
       // again (wire_learn's guard did, through the merged object), the second entry goes to this one instead of round again.
       const origOpen = typeof b.open === "function" ? b.open : undefined;
       const inOpen = new AsyncLocalStorage<true>();
@@ -637,9 +637,9 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
         return inOpen.run(true, () => b.open!(rest));
       };
       const own: Panes = {
-        // R103: the agent's pane_open opens web addresses in Trellis's own browser by default; the real browser only when
+        // The agent's pane_open opens web addresses in Trellis's own browser by default; the real browser only when
         // real_browser is explicitly true.
-        // D65: an explicit Trellis-browser open (trellisOnly) skips the real browser even if real_browser is true; the marker
+        // An explicit Trellis-browser open (trellisOnly) skips the real browser even if real_browser is true; the marker
         // is not handed on.
         open: async (p) => {
           assertPaneOpenAllowed(p.agentId ?? p.agent_id);
@@ -651,7 +651,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
           const url = typeof p.url === "string" ? p.url.trim() : "";
           let note = "";
           const web = /^https?:\/\//i.test(url);
-          // D104 (B9): while the add-on is paired, an agent's plain "open this page" opens a NEW tab in the owner's Edge (it used to open a
+          // While the add-on is paired, an agent's plain "open this page" opens a NEW tab in the owner's Edge (it used to open a
           // hidden Trellis pane the owner could not see, or the agent navigated an attached tab away). real_browser false asks for Kheira's own
           // browser; an open that carries more than the plain fields (a stamp, a mission, a desktop command) is not the agent's page open.
           const plain = Object.keys(p).every((k) => PLAIN_OPEN_FIELDS.has(k)) && plainStamp((p as { stamp?: unknown }).stamp);
@@ -661,9 +661,9 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
             const machine = os.hostname();
             if (service.isPaired()) {
               try {
-                // D80: an agent waits for the add-on only a short while, then the Trellis pane opens with a plain note
+                // An agent waits for the add-on only a short while, then the Trellis pane opens with a plain note
                 const v = await openRealTab(url, { waitMs: Math.min(o.openTabWaitMs ?? 45_000, o.agentOpenWaitMs ?? 8_000) });
-                // D104: only a tab that is really listed is an open page
+                // Only a tab that is really listed is an open page
                 if (!service.list().some((x) => x.pane_id === v.pane_id)) throw new Error("the tab closed again straight away");
                 if (canvas === "main") service.setCanvas({ main: v.pane_id });
                 else if (canvas === "canvas2") service.setCanvas({ second: v.pane_id });
@@ -671,7 +671,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
                 return { pane: { ...v, in_canvas: canvas === "main" ? "main" : canvas === "canvas2" ? "second" : v.in_canvas }, ...(snap ? { snapshot: snap } : {}) };
               } catch (err) {
                 if ((err as { code?: unknown } | null)?.code === "E_BAD_REQUEST" || (!b.open && !implicitReal)) throw err;
-                // D104: the owner did not ask for Kheira's own browser, so a page that could not open in their Edge is not opened somewhere else
+                // The owner did not ask for Kheira's own browser, so a page that could not open in their Edge is not opened somewhere else
                 // and called done: the answer says plainly that nothing was opened.
                 if (implicitReal) throw Object.assign(new Error(notOpenedText(url, err)), { code: "E_UNAVAILABLE" });
                 note = noAnswerNote(machine);
@@ -698,7 +698,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
             if (!b.act) throw unavailable("pane_act");
             return b.act(paneId, agentId, request, opts);
           }
-          // R177: an add-on tab is never sent to a placeholder / reserved address either (a batch's navigate steps included)
+          // An add-on tab is never sent to a placeholder / reserved address either (a batch's navigate steps included)
           const steps = request && (request as { kind?: unknown }).kind === "batch" && Array.isArray((request as { actions?: unknown }).actions) ? ((request as { actions: unknown[] }).actions) : [request];
           const fake = steps.map((a) => placeholderNavigateRefusal(a)).find(Boolean);
           if (fake) return { ok: false, step: 0, kind: "navigate", summary: "navigate refused (placeholder_address)", error: { code: "placeholder_address", message: fake } };
@@ -715,7 +715,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
           }
           throw Object.assign(new Error("a tab the owner attached cannot be yielded; the owner detaches it in the extension"), { code: "E_FORBIDDEN" });
         },
-        // D88: Close app on an attached add-on tab detaches it from Kheira (releasePane) and leaves the tab open in Edge.
+        // Close app on an attached add-on tab detaches it from Kheira (releasePane) and leaves the tab open in Edge.
         async close(paneId, reason) {
           if (service.isExtId(paneId)) {
             service.releasePane(paneId);
@@ -728,7 +728,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
           b.setCanvas?.(slots);
         },
       };
-      // D80: code that replaces one of these methods on the merged object (ctl.open = guarded, and delete ctl.open to undo it) must
+      // Code that replaces one of these methods on the merged object (ctl.open = guarded, and delete ctl.open to undo it) must
       // change what a caller of the proxy gets, and must NOT land on the base: there it would sit under this proxy's own open, which
       // calls it, and the guard's "call the old open" would call this proxy again, forever (Maximum call stack size exceeded).
       const overrides = new Map<PropertyKey, unknown>();
