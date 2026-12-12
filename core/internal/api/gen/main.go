@@ -13,14 +13,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 
 	"trellis.dev/core/internal/api"
@@ -38,8 +34,8 @@ type methodBinding struct {
 	result any
 }
 
-// implementedMethods maps every method handled by (*Server).dispatch in
-// core/internal/api/api.go to its Go params (nil if none) and result types.
+// implementedMethods maps every method the schema marks implemented to its Go
+// params (nil if none) and result types.
 var implementedMethods = map[string]methodBinding{
 	"core.hello":    {params: api.HelloParams{}, result: api.HelloResult{}},
 	"health.ping":   {params: api.PingParams{}, result: api.PingResult{}},
@@ -312,64 +308,22 @@ func generateCoreAPISchema(root string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// verifyDispatchCoverage parses core/internal/api/api.go to ensure every case
-// handled in (*Server).dispatch is registered in implementedMethods and vice versa.
-func verifyDispatchCoverage(root string) error {
-	apiPath := filepath.Join(root, "core", "internal", "api", "api.go")
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, apiPath, nil, 0)
-	if err != nil {
-		return fmt.Errorf("parse %s: %w", apiPath, err)
-	}
-
-	var dispatchFn *ast.FuncDecl
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if ok && fn.Name != nil && fn.Name.Name == "dispatch" && fn.Recv != nil {
-			dispatchFn = fn
-			break
-		}
-	}
-	if dispatchFn == nil {
-		return fmt.Errorf("(*Server).dispatch not found in %s", apiPath)
-	}
-
-	dispatched := make(map[string]bool)
-	ast.Inspect(dispatchFn.Body, func(n ast.Node) bool {
-		sw, ok := n.(*ast.SwitchStmt)
-		if !ok {
-			return true
-		}
-		for _, stmt := range sw.Body.List {
-			cc, ok := stmt.(*ast.CaseClause)
-			if !ok {
-				continue
-			}
-			for _, expr := range cc.List {
-				lit, ok := expr.(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
-					continue
-				}
-				val, err := strconv.Unquote(lit.Value)
-				if err == nil {
-					dispatched[val] = true
-				}
-			}
-		}
-		return false
-	})
-
-	for method := range dispatched {
-		if _, ok := api.MethodPermissions[method]; !ok {
-			return fmt.Errorf("dispatch handles %q which is missing from api.MethodPermissions", method)
-		}
-		if _, ok := implementedMethods[method]; !ok {
-			return fmt.Errorf("dispatch handles %q which is missing from internal/api/gen implementedMethods", method)
-		}
-	}
+// verifyDispatchCoverage checks that every implementedMethods and
+// plannedMethods key is a core.v1 method in api.MethodPermissions (the route
+// table in core/internal/api/routes.go) and that no method is in both lists.
+// The root argument is unused since dispatch became one table lookup.
+func verifyDispatchCoverage(_ string) error {
 	for method := range implementedMethods {
-		if !dispatched[method] {
-			return fmt.Errorf("implementedMethods lists %q which is not handled in (*Server).dispatch", method)
+		if _, ok := api.MethodPermissions[method]; !ok {
+			return fmt.Errorf("implementedMethods lists %q which is missing from api.MethodPermissions", method)
+		}
+		if _, ok := plannedMethods[method]; ok {
+			return fmt.Errorf("%q is in both implementedMethods and plannedMethods", method)
+		}
+	}
+	for method := range plannedMethods {
+		if _, ok := api.MethodPermissions[method]; !ok {
+			return fmt.Errorf("plannedMethods lists %q which is missing from api.MethodPermissions", method)
 		}
 	}
 	return nil

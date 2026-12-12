@@ -29,12 +29,10 @@ type RestartResult struct {
 // RestartFunc executes a validated node.restart call on behalf of principal.
 type RestartFunc func(ctx context.Context, principal string, p RestartParams) (RestartResult, error)
 
-func (s *Server) handleNodeRestart(ctx context.Context, principal string, params json.RawMessage) (any, int, *errs.Error) {
+func (s *Server) handleNodeRestart(ctx context.Context, principal, method string, params json.RawMessage) (any, int, *errs.Error) {
 	var p RestartParams
-	if len(params) > 0 && string(params) != "null" {
-		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid node.restart params: %v", err))
-		}
+	if e := decodeParams(method, params, &p, paramsOptional); e != nil {
+		return nil, rpcCodeInvalidParams, e
 	}
 	p.Target = strings.TrimSpace(strings.ToLower(p.Target))
 	if p.Target != "aux" && p.Target != "all" {

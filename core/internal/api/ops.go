@@ -45,102 +45,92 @@ func (s *Server) fleetStop(ctx context.Context, principal string, set, killInfli
 	return OKResult{OK: true}, 0, nil
 }
 
-func (s *Server) dispatchOps(ctx context.Context, principal, method string, params json.RawMessage) (any, int, *errs.Error) {
-	switch method {
-	case "stop.status":
-		if len(params) > 0 && string(params) != "null" {
-			var obj map[string]any
-			if err := json.Unmarshal(params, &obj); err != nil {
-				return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid stop.status params: %v", err))
-			}
-		}
-		if s.Stop == nil {
-			return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "stop store is not configured")
-		}
-		st, err := s.Stop.Status()
-		if err != nil {
-			return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
-		}
-		return st, 0, nil
-
-	case "stop.set":
-		var p StopSetParams
-		if len(params) > 0 && string(params) != "null" {
-			if err := json.Unmarshal(params, &p); err != nil {
-				return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid stop.set params: %v", err))
-			}
-		}
-		if p.Scope == "fleet" {
-			return s.fleetStop(ctx, principal, true, p.KillInflight)
-		}
-		if p.Scope != "" && p.Scope != stop.ScopeNode {
-			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid stop scope %q", p.Scope))
-		}
-		if s.Stop == nil {
-			return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "stop store is not configured")
-		}
-		if err := s.Stop.Set(ctx, principal, p.KillInflight); err != nil {
-			return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
-		}
-		if s.OnStop != nil {
-			if st, err := s.Stop.Status(); err == nil {
-				s.OnStop(st)
-			}
-		}
-		return OKResult{OK: true}, 0, nil
-
-	case "stop.clear":
-		var p StopClearParams
-		if len(params) > 0 && string(params) != "null" {
-			if err := json.Unmarshal(params, &p); err != nil {
-				return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid stop.clear params: %v", err))
-			}
-		}
-		if p.Scope == "fleet" {
-			return s.fleetStop(ctx, principal, false, false)
-		}
-		if p.Scope != "" && p.Scope != stop.ScopeNode {
-			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid stop scope %q", p.Scope))
-		}
-		if s.Stop == nil {
-			return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "stop store is not configured")
-		}
-		if err := s.Stop.Clear(ctx, principal); err != nil {
-			return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
-		}
-		return OKResult{OK: true}, 0, nil
-
-	case "telemetry.flight_recorder":
-		if len(params) > 0 && string(params) != "null" {
-			var obj map[string]any
-			if err := json.Unmarshal(params, &obj); err != nil {
-				return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid telemetry.flight_recorder params: %v", err))
-			}
-		}
-		if s.Recorder == nil || s.Blobs == nil {
-			return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "flight recorder or blob store is not configured")
-		}
-		var buf bytes.Buffer
-		if err := s.Recorder.WriteJSONL(&buf); err != nil {
-			return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
-		}
-		h, err := s.Blobs.Put(&buf)
-		if err != nil {
-			return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
-		}
-		return FlightRecorderResult{BlobRef: h.String()}, 0, nil
-
-	case "node.restart":
-		return s.handleNodeRestart(ctx, principal, params)
-
-	default:
-		if fn := s.registered(method); fn != nil {
-			res, e := fn(ctx, principal, params)
-			if e != nil {
-				return nil, rpcCodeApplication(e), e
-			}
-			return res, 0, nil
-		}
-		return nil, rpcCodeMethodNotFound, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("method %q is not implemented in this slice", method))
+// stopScope reads the scope of stop.set / stop.clear: "fleet", or "" for this node.
+func stopScope(method string, params json.RawMessage, p any, scope *string) (int, *errs.Error) {
+	if e := decodeParams(method, params, p, paramsOptional); e != nil {
+		return rpcCodeInvalidParams, e
 	}
+	if *scope != "" && *scope != "fleet" && *scope != stop.ScopeNode {
+		return rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid stop scope %q", *scope))
+	}
+	return 0, nil
+}
+
+func (s *Server) handleStopStatus(_ context.Context, _, method string, params json.RawMessage) (any, int, *errs.Error) {
+	var obj map[string]any
+	if e := decodeParams(method, params, &obj, paramsOptional); e != nil {
+		return nil, rpcCodeInvalidParams, e
+	}
+	if s.Stop == nil {
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "stop store is not configured")
+	}
+	st, err := s.Stop.Status()
+	if err != nil {
+		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+	}
+	return st, 0, nil
+}
+
+func (s *Server) handleStopSet(ctx context.Context, principal, method string, params json.RawMessage) (any, int, *errs.Error) {
+	var p StopSetParams
+	if code, e := stopScope(method, params, &p, &p.Scope); e != nil {
+		return nil, code, e
+	}
+	if p.Scope == "fleet" {
+		return s.fleetStop(ctx, principal, true, p.KillInflight)
+	}
+	if s.Stop == nil {
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "stop store is not configured")
+	}
+	if err := s.Stop.Set(ctx, principal, p.KillInflight); err != nil {
+		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+	}
+	if s.OnStop != nil {
+		if st, err := s.Stop.Status(); err == nil {
+			s.OnStop(st)
+		}
+	}
+	return OKResult{OK: true}, 0, nil
+}
+
+func (s *Server) handleStopClear(ctx context.Context, principal, method string, params json.RawMessage) (any, int, *errs.Error) {
+	var p StopClearParams
+	if code, e := stopScope(method, params, &p, &p.Scope); e != nil {
+		return nil, code, e
+	}
+	if p.Scope == "fleet" {
+		return s.fleetStop(ctx, principal, false, false)
+	}
+	if s.Stop == nil {
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "stop store is not configured")
+	}
+	if err := s.Stop.Clear(ctx, principal); err != nil {
+		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+	}
+	return OKResult{OK: true}, 0, nil
+}
+
+// handleFlightRecorder stores the flight recorder as a blob, with secret values filtered out when Redact is set
+// (E19-S04).
+func (s *Server) handleFlightRecorder(_ context.Context, _, method string, params json.RawMessage) (any, int, *errs.Error) {
+	var obj map[string]any
+	if e := decodeParams(method, params, &obj, paramsOptional); e != nil {
+		return nil, rpcCodeInvalidParams, e
+	}
+	if s.Recorder == nil || s.Blobs == nil {
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "flight recorder or blob store is not configured")
+	}
+	var buf bytes.Buffer
+	if err := s.Recorder.WriteJSONL(&buf); err != nil {
+		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+	}
+	data := buf.Bytes()
+	if s.Redact != nil {
+		data = s.Redact(data)
+	}
+	h, err := s.Blobs.Put(bytes.NewReader(data))
+	if err != nil {
+		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+	}
+	return FlightRecorderResult{BlobRef: h.String()}, 0, nil
 }

@@ -138,94 +138,6 @@ const (
 	PermAdmin  PrincipalType = "A"
 )
 
-// MethodPermissions maps each core.v1 method from docs/spec/05-design.md section 2.2
-// to its allowed principal types (X, G, P, A).
-var MethodPermissions = map[string][]PrincipalType{
-	"core.hello":                {PermAux, PermAgent, PermPlugin, PermAdmin},
-	"health.ping":               {PermAux, PermAgent},
-	"ledger.append":             {PermAux, PermAgent},
-	"ledger.read":               {PermAux, PermAgent, PermAdmin},
-	"ledger.query":              {PermAux, PermAgent, PermAdmin},
-	"ledger.subscribe":          {PermAux},
-	"ledger.head":               {PermAux, PermAgent, PermAdmin},
-	"ledger.verify":             {PermAux, PermAdmin},
-	"ledger.redact":             {PermAdmin},
-	"audit.export":              {PermAdmin},
-	"blob.put":                  {PermAux, PermAgent, PermPlugin},
-	"blob.get":                  {PermAux, PermAgent, PermPlugin, PermAdmin},
-	"policy.decide":             {PermAux, PermAgent},
-	"policy.status":             {PermAux, PermAgent, PermAdmin},
-	"escalate":                  {PermAgent},
-	"escalation.status":         {PermAgent, PermAux, PermAdmin},
-	"escalation.consume":        {PermAux}, // spec 008 O8c: single use, bound to the action digest (T089)
-	"approvals.list":            {PermAdmin},
-	"approvals.show":            {PermAdmin},
-	"approvals.decide":          {PermAdmin},
-	"net.request":               {PermAgent, PermPlugin, PermAux},
-	"secret.list":               {PermAux, PermAgent, PermAdmin},
-	"secret.put":                {PermAdmin},
-	"secret.rotate":             {PermAdmin},
-	"secret.revoke":             {PermAdmin},
-	"proc.launch":               {PermAux},
-	"pane.cdp":                  {PermAux},            // spec 008 O8c: HTTP upgrade, CDP relay of one pane (T086)
-	"pane.open":                 {PermAgent, PermAux}, // A10 agent pane tools, proxied to aux (pane_tools.go)
-	"pane.snapshot":             {PermAgent, PermAux},
-	"pane.act":                  {PermAgent, PermAux},
-	"pane.lease":                {PermAgent, PermAux},
-	"pane.list":                 {PermAgent, PermAux},
-	"pane.canvas_show":          {PermAgent, PermAux},
-	"proc.signal":               {PermAux, PermAdmin},
-	"proc.list":                 {PermAux, PermAdmin},
-	"bus.attach":                {PermAux},
-	"bus.connect":               {PermAgent},
-	"profile.create":            {PermAux},
-	"profile.delete":            {PermAux},
-	"fleet.send":                {PermAux, PermAdmin},
-	"fleet.request":             {PermAux, PermAdmin},
-	"fleet.subscribe":           {PermAux, PermAdmin},
-	"fleet.status":              {PermAux, PermAgent, PermAdmin},
-	"policy.check":              {PermAux, PermAdmin}, // spec 013 tail.go
-	"policy.versions":           {PermAux, PermAdmin},
-	"release.apply":             {PermAux},
-	"term.run":                  {PermAux}, // spec 015: one owner-approved terminal command (ui.go, term package)
-	"fleet.invites":             {PermAux}, // spec 015: invites with their node state (ui.go)
-	"provider.setup":            {PermAux}, // R30: store/rotate provider key in vault & upsert egress profile (serve_egress.go)
-	"backup.run":                {PermAux, PermAdmin},
-	"backup.status":             {PermAux, PermAdmin},
-	"realm.status":              {PermAux, PermAdmin},
-	"realm.promote":             {PermAdmin},
-	"fleet.doctor":              {PermAdmin},
-	"node.list":                 {PermAdmin}, // spec 007 O7c: node.* run on the overlord only
-	"node.approve":              {PermAdmin},
-	"node.revoke":               {PermAdmin},
-	"node.scope_set":            {PermAdmin},
-	"fleet.send_object":         {PermAux, PermAdmin},
-	"release.status":            {PermAux, PermAdmin},
-	"release.stage":             {PermAdmin},
-	"release.activate":          {PermAdmin},
-	"release.rollback":          {PermAdmin},
-	"release.quarantine":        {PermAdmin},
-	"gate.run":                  {PermAux},
-	"gate.report":               {PermAux},
-	"stop.status":               {PermAux, PermAgent, PermAdmin},
-	"stop.set":                  {PermAdmin},
-	"stop.clear":                {PermAdmin},
-	"node.restart":              {PermAux, PermAdmin},
-	"telemetry.flight_recorder": {PermAux, PermAdmin},
-	"identity.verify_assertion": {PermAux},
-	"sign.verify":               {PermAux},
-	"live.publish":              {PermAux},
-	"live.subscribe":            {PermAux},
-	"live.reply":                {PermAux},
-	"budget.status":             {PermAgent, PermAdmin},
-	"budget.set":                {PermAdmin},
-}
-
-// OpPermissions allow one op of a method beyond its row (spec 008 O8c; enforced by broker card T089).
-var OpPermissions = map[string]map[string][]PrincipalType{
-	"escalate": {"app.act": {PermAux}},
-}
-
 // ClassifyPrincipal maps a resolved principal identifier (e.g. "aux", "agent:coder",
 // "plugin:telegram@node", "mcp:git@coder", "admin", or shorthand "X", "G", "P", "A")
 // to its section 2.2 PrincipalType.
@@ -248,21 +160,14 @@ func ClassifyPrincipal(principal string) (PrincipalType, bool) {
 
 // IsMethodAllowed reports whether principal is permitted to invoke method according to section 2.2.
 func IsMethodAllowed(method, principal string) bool {
-	allowed, ok := MethodPermissions[method]
-	if !ok {
-		return false
-	}
 	pt, ok := ClassifyPrincipal(principal)
-	if !ok {
-		return false
-	}
-	return slices.Contains(allowed, pt)
+	return ok && slices.Contains(routes[method].perms, pt)
 }
 
-// isOpAllowed checks per-op permission overrides (OpPermissions, e.g. aux calling escalate for app.act).
+// isOpAllowed checks the route's per-op permissions (aux calling escalate for app.act).
 func isOpAllowed(method, principal string, rawParams json.RawMessage) bool {
-	ops, ok := OpPermissions[method]
-	if !ok || len(rawParams) == 0 {
+	ops := routes[method].ops
+	if ops == nil || len(rawParams) == 0 {
 		return false
 	}
 	var p struct {
@@ -298,7 +203,7 @@ type Server struct {
 	// nil keeps the fleet scope E_UNAVAILABLE.
 	FleetStop func(ctx context.Context, principal string, set, killInflight bool) error
 
-	// Restart handles node.restart (R34). When nil, dispatchOps falls back to s.Handle("node.restart", ...).
+	// Restart handles node.restart (R34). When nil, handleNodeRestart falls back to s.Handle("node.restart", ...).
 	Restart RestartFunc
 
 	// RemoteRestart forwards node.restart for a non-local node (overlord -> minion via fleetd);
@@ -885,7 +790,7 @@ func (s *Server) handleLine(ctx context.Context, peer Peer, line []byte) rpcResp
 		)
 	}
 
-	if _, known := MethodPermissions[req.Method]; !known {
+	if _, known := routes[req.Method]; !known {
 		return newErrorResponse(
 			id,
 			rpcCodeMethodNotFound,
@@ -1059,78 +964,6 @@ func computeRequestFingerprint(method string, params json.RawMessage) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (s *Server) dispatch(ctx context.Context, principal, method string, params json.RawMessage) (any, int, *errs.Error) {
-	switch method {
-	case "core.hello":
-		return s.handleHello(principal, params)
-	case "health.ping":
-		return s.handleHealthPing(ctx, principal, params)
-	case "ledger.append":
-		return s.handleLedgerAppend(ctx, principal, params)
-	case "ledger.read":
-		return s.handleLedgerRead(principal, params)
-	case "ledger.query":
-		return s.handleLedgerQuery(ctx, principal, params)
-	case "audit.export":
-		return s.handleAuditExport(ctx, params)
-	case "blob.get":
-		return s.handleBlobGet(ctx, principal, params)
-	case "blob.put":
-		return s.handleBlobPut(params) // blob.go: JSON-RPC base64 put (pane frames, e2e008 S03)
-	case "ledger.head":
-		return s.handleLedgerHead()
-	case "ledger.verify":
-		return s.handleLedgerVerify(params)
-	case "policy.decide":
-		return s.handlePolicyDecide(principal, params)
-	case "policy.status":
-		return s.handlePolicyStatus()
-	case "escalate", "escalation.status", "approvals.list", "approvals.show", "approvals.decide":
-		return s.dispatchBroker(ctx, principal, method, params) // broker.go (T038)
-	case "budget.status":
-		return s.handleBudgetStatus(ctx, principal, params)
-	case "budget.set":
-		return s.handleBudgetSet(ctx, params)
-	case "fleet.send":
-		if e := s.checkFleetSend(params); e != nil {
-			return nil, rpcCodeServerError, e
-		}
-		return s.dispatchFleet(ctx, principal, method, params)
-	case "fleet.status", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote", "fleet.doctor",
-		"node.list", "node.approve", "node.revoke", "node.scope_set", "fleet.send_object":
-		return s.dispatchFleet(ctx, principal, method, params) // fleet.go (T067)
-	case "node.restart":
-		return s.handleNodeRestart(ctx, principal, params) // restart.go (R34)
-	case "term.run", "fleet.invites":
-		return s.dispatchUI(ctx, method, params) // ui.go (spec 015)
-	case "provider.setup":
-		if fn := s.registered(method); fn != nil {
-			res, e := fn(ctx, principal, params)
-			if e != nil {
-				return nil, rpcCodeApplication(e), e
-			}
-			return res, 0, nil
-		}
-		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "provider setup is not configured on this node")
-	case "pane.open", "pane.snapshot", "pane.act", "pane.lease", "pane.list", "pane.canvas_show":
-		return s.dispatchPane(ctx, principal, method, params) // pane_tools.go (agent pane tools via aux)
-	default:
-		if out, code, e, ok := s.dispatchTail(method, params); ok {
-			return out, code, e
-		}
-		if method == "gate.run" || method == "gate.report" {
-			return s.dispatchGate(ctx, method, params) // gate.go; stays "planned" in gen until T137
-		}
-		if method == "telemetry.flight_recorder" && s.Redact != nil && s.Recorder != nil && s.Blobs != nil {
-			return s.redactedFlightRecorder(params) // E19-S04; the plain path is in ops.go
-		}
-		if method == "escalation.consume" { // T089; stays "planned" in gen until T096 flips the flag and moves it to a case
-			return s.dispatchBroker(ctx, principal, method, params)
-		}
-		return s.dispatchOps(ctx, principal, method, params)
-	}
-}
-
 // HelloParams are the parameters for core.hello (docs/spec/05-design.md section 2.2).
 type HelloParams struct {
 	ClientVersion string   `json:"client_version,omitempty"`
@@ -1150,12 +983,10 @@ type HelloResult struct {
 	Isolation  string `json:"isolation,omitempty"`
 }
 
-func (s *Server) handleHello(principal string, rawParams json.RawMessage) (any, int, *errs.Error) {
+func (s *Server) handleHello(_ context.Context, principal, method string, rawParams json.RawMessage) (any, int, *errs.Error) {
 	var params HelloParams
-	if len(rawParams) > 0 {
-		if err := json.Unmarshal(rawParams, &params); err != nil {
-			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid core.hello params: %v", err))
-		}
+	if e := decodeParams(method, rawParams, &params, paramsOptional); e != nil {
+		return nil, rpcCodeInvalidParams, e
 	}
 	if len(params.API) > 0 && !slices.Contains(params.API, APIVersionV1) {
 		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("unsupported api versions %v (server supports %s)", params.API, APIVersionV1))
@@ -1196,12 +1027,10 @@ type PingResult struct {
 	OK bool `json:"ok"`
 }
 
-func (s *Server) handleHealthPing(ctx context.Context, principal string, rawParams json.RawMessage) (any, int, *errs.Error) {
+func (s *Server) handleHealthPing(ctx context.Context, principal, method string, rawParams json.RawMessage) (any, int, *errs.Error) {
 	var params PingParams
-	if len(rawParams) > 0 {
-		if err := json.Unmarshal(rawParams, &params); err != nil {
-			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid health.ping params: %v", err))
-		}
+	if e := decodeParams(method, rawParams, &params, paramsOptional); e != nil {
+		return nil, rpcCodeInvalidParams, e
 	}
 	if principal == "aux" {
 		if flag, ok := ctx.Value(auxConnKey{}).(*bool); ok {
@@ -1245,7 +1074,7 @@ type LedgerAppendParams struct {
 	Events []AppendEventInput `json:"events"`
 }
 
-func (s *Server) handleLedgerAppend(ctx context.Context, principal string, rawParams json.RawMessage) (any, int, *errs.Error) {
+func (s *Server) handleLedgerAppend(ctx context.Context, principal, _ string, rawParams json.RawMessage) (any, int, *errs.Error) {
 	if s.Ledger == nil {
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "ledger writer is not configured")
 	}
@@ -1395,16 +1224,14 @@ func observeLedgerRead(source string, rows int) {
 	}
 }
 
-func (s *Server) handleLedgerRead(principal string, rawParams json.RawMessage) (any, int, *errs.Error) {
+func (s *Server) handleLedgerRead(_ context.Context, principal, method string, rawParams json.RawMessage) (any, int, *errs.Error) {
 	if s.Ledger == nil {
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "ledger writer is not configured")
 	}
 
 	var params LedgerReadParams
-	if len(rawParams) > 0 {
-		if err := json.Unmarshal(rawParams, &params); err != nil {
-			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid ledger.read params: %v", err))
-		}
+	if e := decodeParams(method, rawParams, &params, paramsOptional); e != nil {
+		return nil, rpcCodeInvalidParams, e
 	}
 	if params.Limit < 0 {
 		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "limit must not be negative")
@@ -1591,7 +1418,7 @@ type LedgerHeadResult struct {
 	Hash string `json:"hash"`
 }
 
-func (s *Server) handleLedgerHead() (any, int, *errs.Error) {
+func (s *Server) handleLedgerHead(context.Context, string, string, json.RawMessage) (any, int, *errs.Error) {
 	if s.Ledger == nil {
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "ledger writer is not configured")
 	}
@@ -1613,15 +1440,13 @@ type LedgerVerifyResult struct {
 	FirstBadSeq *int64 `json:"first_bad_seq,omitempty"`
 }
 
-func (s *Server) handleLedgerVerify(rawParams json.RawMessage) (any, int, *errs.Error) {
+func (s *Server) handleLedgerVerify(_ context.Context, _, method string, rawParams json.RawMessage) (any, int, *errs.Error) {
 	if s.Ledger == nil {
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "ledger writer is not configured")
 	}
 	var params LedgerVerifyParams
-	if len(rawParams) > 0 {
-		if err := json.Unmarshal(rawParams, &params); err != nil {
-			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid ledger.verify params: %v", err))
-		}
+	if e := decodeParams(method, rawParams, &params, paramsOptional); e != nil {
+		return nil, rpcCodeInvalidParams, e
 	}
 	err := s.Ledger.Verify(params.FromSeq)
 	if err == nil {
@@ -1700,7 +1525,7 @@ type PolicyStatusResult struct {
 	Overrides     int    `json:"overrides"`
 }
 
-func (s *Server) handlePolicyStatus() (any, int, *errs.Error) {
+func (s *Server) handlePolicyStatus(context.Context, string, string, json.RawMessage) (any, int, *errs.Error) {
 	var bundleVer string
 	if s.Policy != nil {
 		bundleVer = s.Policy.Decide(policy.Request{}).BundleVersion

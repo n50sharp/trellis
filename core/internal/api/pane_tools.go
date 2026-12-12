@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -191,7 +190,7 @@ func (s *Server) dispatchPane(ctx context.Context, principal, method string, raw
 	switch method {
 	case "pane.open":
 		var p PaneOpenParams
-		if e := decodePaneParams(method, raw, &p); e != nil {
+		if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
 			return nil, rpcCodeInvalidParams, e
 		}
 		if strings.TrimSpace(p.URL) == "" {
@@ -206,7 +205,7 @@ func (s *Server) dispatchPane(ctx context.Context, principal, method string, raw
 		fwd = p
 	case "pane.snapshot":
 		var p PaneSnapshotParams
-		if e := decodePaneParams(method, raw, &p); e != nil {
+		if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
 			return nil, rpcCodeInvalidParams, e
 		}
 		if e := needPaneID(method, p.PaneID); e != nil {
@@ -218,7 +217,7 @@ func (s *Server) dispatchPane(ctx context.Context, principal, method string, raw
 		fwd = p
 	case "pane.act":
 		var p PaneActParams
-		if e := decodePaneParams(method, raw, &p); e != nil {
+		if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
 			return nil, rpcCodeInvalidParams, e
 		}
 		if e := needPaneID(method, p.PaneID); e != nil {
@@ -233,7 +232,7 @@ func (s *Server) dispatchPane(ctx context.Context, principal, method string, raw
 		fwd = p
 	case "pane.lease":
 		var p PaneLeaseParams
-		if e := decodePaneParams(method, raw, &p); e != nil {
+		if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
 			return nil, rpcCodeInvalidParams, e
 		}
 		if e := needPaneID(method, p.PaneID); e != nil {
@@ -248,7 +247,7 @@ func (s *Server) dispatchPane(ctx context.Context, principal, method string, raw
 		fwd = p
 	case "pane.canvas_show":
 		var p PaneCanvasShowParams
-		if e := decodePaneParams(method, raw, &p); e != nil {
+		if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
 			return nil, rpcCodeInvalidParams, e
 		}
 		if e := needPaneID(method, p.PaneID); e != nil {
@@ -263,15 +262,13 @@ func (s *Server) dispatchPane(ctx context.Context, principal, method string, raw
 		fwd = p
 	case "pane.list":
 		var p PaneListParams
-		if e := decodePaneParams(method, raw, &p); e != nil {
+		if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
 			return nil, rpcCodeInvalidParams, e
 		}
 		if p.AgentID, e = paneAgent(method, agentID, p.AgentID); e != nil {
 			return nil, rpcCodeServerError, e
 		}
 		fwd = p
-	default:
-		return nil, rpcCodeMethodNotFound, errs.New(errs.E_NOT_FOUND, "unknown method "+method)
 	}
 	out, e := s.callPaneAux(ctx, method, fwd)
 	if e != nil {
@@ -312,18 +309,6 @@ func paneAgent(method, caller, given string) (string, *errs.Error) {
 func needPaneID(method, id string) *errs.Error {
 	if strings.TrimSpace(id) == "" {
 		return errs.New(errs.E_BAD_REQUEST, method+": pane_id is required")
-	}
-	return nil
-}
-
-func decodePaneParams(method string, raw json.RawMessage, v any) *errs.Error {
-	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
-		raw = json.RawMessage("{}")
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("%s: invalid params: %v", method, err))
 	}
 	return nil
 }

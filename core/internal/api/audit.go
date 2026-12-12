@@ -112,16 +112,14 @@ func (s *Server) toRedactedEventRecord(ev ledger.Event) EventRecord {
 	return rec
 }
 
-func (s *Server) handleLedgerQuery(ctx context.Context, principal string, rawParams json.RawMessage) (any, int, *errs.Error) {
+func (s *Server) handleLedgerQuery(ctx context.Context, principal, method string, rawParams json.RawMessage) (any, int, *errs.Error) {
 	if s.Ledger == nil {
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "ledger writer is not configured")
 	}
 
 	var params LedgerQueryParams
-	if len(rawParams) > 0 && string(rawParams) != "null" {
-		if err := json.Unmarshal(rawParams, &params); err != nil {
-			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid ledger.query params: %v", err))
-		}
+	if e := decodeParams(method, rawParams, &params, paramsOptional); e != nil {
+		return nil, rpcCodeInvalidParams, e
 	}
 	if params.AfterSeq < 0 {
 		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "after_seq must not be negative")
@@ -196,16 +194,14 @@ func agentVariants(slug string) []string {
 	return []string{slug, "agent:" + slug}
 }
 
-func (s *Server) handleAuditExport(ctx context.Context, rawParams json.RawMessage) (any, int, *errs.Error) {
+func (s *Server) handleAuditExport(ctx context.Context, _, method string, rawParams json.RawMessage) (any, int, *errs.Error) {
 	if s.Ledger == nil {
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "ledger writer is not configured")
 	}
 
 	var params AuditExportParams
-	if len(rawParams) > 0 && string(rawParams) != "null" {
-		if err := json.Unmarshal(rawParams, &params); err != nil {
-			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid audit.export params: %v", err))
-		}
+	if e := decodeParams(method, rawParams, &params, paramsOptional); e != nil {
+		return nil, rpcCodeInvalidParams, e
 	}
 	if params.AfterSeq < 0 {
 		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "after_seq must not be negative")

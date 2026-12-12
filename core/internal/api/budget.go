@@ -17,12 +17,12 @@ type BudgetStatusParams struct {
 	AgentID string `json:"agent_id,omitempty"`
 }
 
-func (s *Server) handleBudgetStatus(ctx context.Context, principal string, raw json.RawMessage) (any, int, *errs.Error) {
+func (s *Server) handleBudgetStatus(ctx context.Context, principal, method string, raw json.RawMessage) (any, int, *errs.Error) {
 	if s.Budget == nil {
 		return nil, rpcCodeServerError, errs.New(errs.EUnavailable, "budget is not available")
 	}
 	var p BudgetStatusParams
-	if e := decodeBudgetParams(raw, &p); e != nil {
+	if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
 		return nil, rpcCodeInvalidParams, e
 	}
 	if self, isAgent := strings.CutPrefix(principal, "agent:"); isAgent {
@@ -38,12 +38,12 @@ func (s *Server) handleBudgetStatus(ctx context.Context, principal string, raw j
 	return st, 0, nil
 }
 
-func (s *Server) handleBudgetSet(ctx context.Context, raw json.RawMessage) (any, int, *errs.Error) {
+func (s *Server) handleBudgetSet(ctx context.Context, _, method string, raw json.RawMessage) (any, int, *errs.Error) {
 	if s.Budget == nil {
 		return nil, rpcCodeServerError, errs.New(errs.EUnavailable, "budget is not available")
 	}
 	var p budget.SetParams
-	if e := decodeBudgetParams(raw, &p); e != nil {
+	if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
 		return nil, rpcCodeInvalidParams, e
 	}
 	st, err := s.Budget.Set(ctx, p)
@@ -57,16 +57,4 @@ func (s *Server) handleBudgetSet(ctx context.Context, raw json.RawMessage) (any,
 		return nil, rpcCodeServerError, errs.New(errs.EInternal, err.Error())
 	}
 	return st, 0, nil
-}
-
-func decodeBudgetParams(raw json.RawMessage, dst any) *errs.Error {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return errs.New(errs.EBadRequest, "invalid params: "+err.Error())
-	}
-	return nil
 }

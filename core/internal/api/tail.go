@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"path/filepath"
@@ -23,54 +24,60 @@ type TailConfig struct {
 	ReleaseInit func() (*release.Manager, []ed25519.PublicKey, error)
 }
 
-// dispatchTail answers policy.check, policy.versions, release.apply, backup.run and backup.status.
-func (s *Server) dispatchTail(method string, raw json.RawMessage) (out any, code int, e *errs.Error, ok bool) {
-	var err error
-	switch method {
-	case "policy.check":
-		var p policy.CheckRequest
-		if e = decodeBudgetParams(raw, &p); e == nil {
-			out, err = policy.Check(s.Tail.StateDir, p)
-		}
-	case "policy.versions":
-		var p struct {
-			Version string `json:"version"`
-		}
-		if e = decodeBudgetParams(raw, &p); e == nil {
-			out, err = policy.Versions(s.Tail.StateDir, p.Version)
-		}
-	case "release.apply":
-		var p struct {
-			Targets []release.ApplyTarget `json:"targets"`
-		}
-		if e = decodeBudgetParams(raw, &p); e == nil {
-			var r release.ApplyResult
-			mgr, keys, rerr := s.releaseDeps()
-			if rerr != nil {
-				return nil, rpcCodeServerError, asErrs(rerr), true
-			}
-			r, err = release.Apply(mgr, s.Blobs, keys, p.Targets)
-			if out = r; err == nil && r.Restart && s.Tail.Restart != nil {
-				go s.Tail.Restart()
-			}
-		}
-	case "backup.run":
-		var p backup.RunParams
-		if e = decodeBudgetParams(raw, &p); e == nil {
-			out, err = backup.Run(s.Tail.StateDir, p)
-		}
-	case "backup.status":
-		out, err = backup.Status(s.Tail.StateDir)
-	default:
-		return nil, 0, nil, false
-	}
-	if e != nil {
-		return nil, rpcCodeInvalidParams, e, true
-	}
+// tailResult answers a spec 013 call: its package's result, or the error as a server error.
+func tailResult(out any, err error) (any, int, *errs.Error) {
 	if err != nil {
-		return nil, rpcCodeServerError, asErrs(err), true
+		return nil, rpcCodeServerError, asErrs(err)
 	}
-	return out, 0, nil, true
+	return out, 0, nil
+}
+
+func (s *Server) handlePolicyCheck(_ context.Context, _, method string, raw json.RawMessage) (any, int, *errs.Error) {
+	var p policy.CheckRequest
+	if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
+		return nil, rpcCodeInvalidParams, e
+	}
+	return tailResult(policy.Check(s.Tail.StateDir, p))
+}
+
+func (s *Server) handlePolicyVersions(_ context.Context, _, method string, raw json.RawMessage) (any, int, *errs.Error) {
+	var p struct {
+		Version string `json:"version"`
+	}
+	if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
+		return nil, rpcCodeInvalidParams, e
+	}
+	return tailResult(policy.Versions(s.Tail.StateDir, p.Version))
+}
+
+func (s *Server) handleReleaseApply(_ context.Context, _, method string, raw json.RawMessage) (any, int, *errs.Error) {
+	var p struct {
+		Targets []release.ApplyTarget `json:"targets"`
+	}
+	if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
+		return nil, rpcCodeInvalidParams, e
+	}
+	mgr, keys, err := s.releaseDeps()
+	if err != nil {
+		return nil, rpcCodeServerError, asErrs(err)
+	}
+	r, err := release.Apply(mgr, s.Blobs, keys, p.Targets)
+	if err == nil && r.Restart && s.Tail.Restart != nil {
+		go s.Tail.Restart()
+	}
+	return tailResult(r, err)
+}
+
+func (s *Server) handleBackupRun(_ context.Context, _, method string, raw json.RawMessage) (any, int, *errs.Error) {
+	var p backup.RunParams
+	if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
+		return nil, rpcCodeInvalidParams, e
+	}
+	return tailResult(backup.Run(s.Tail.StateDir, p))
+}
+
+func (s *Server) handleBackupStatus(context.Context, string, string, json.RawMessage) (any, int, *errs.Error) {
+	return tailResult(backup.Status(s.Tail.StateDir))
 }
 
 // releaseDeps is the release manager and owner keys of release.apply: Tail's own, else what ReleaseInit builds once.

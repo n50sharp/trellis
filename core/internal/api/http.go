@@ -279,22 +279,3 @@ func (c *httpConn) LocalAddr() net.Addr              { return localAddr("core") 
 func (c *httpConn) RemoteAddr() net.Addr             { return localAddr(fmt.Sprintf("pid:%d", c.peer.PID)) }
 func (c *httpConn) Write(p []byte) (int, error)      { return c.Conn.Write(p) }
 func (c *httpConn) Close() error                     { return c.Conn.Close() }
-
-// redactedFlightRecorder is telemetry.flight_recorder with secret values filtered out (E19-S04).
-func (s *Server) redactedFlightRecorder(params json.RawMessage) (any, int, *errs.Error) {
-	if len(params) > 0 && string(params) != "null" {
-		var obj map[string]any
-		if err := json.Unmarshal(params, &obj); err != nil {
-			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid telemetry.flight_recorder params: %v", err))
-		}
-	}
-	var buf bytes.Buffer
-	if err := s.Recorder.WriteJSONL(&buf); err != nil {
-		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
-	}
-	h, err := s.Blobs.Put(bytes.NewReader(s.Redact(buf.Bytes())))
-	if err != nil {
-		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
-	}
-	return FlightRecorderResult{BlobRef: h.String()}, 0, nil
-}

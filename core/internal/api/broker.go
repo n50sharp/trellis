@@ -13,7 +13,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"trellis.dev/core/internal/broker"
@@ -77,21 +76,11 @@ func brokerErr(err error) *errs.Error {
 	return errs.New(errs.EInternal, err.Error())
 }
 
-func decodeParams(method string, raw json.RawMessage, v any) *errs.Error {
-	if len(raw) == 0 {
-		return errs.New(errs.EBadRequest, method+": params are required")
-	}
-	if err := json.Unmarshal(raw, v); err != nil {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("invalid %s params: %v", method, err))
-	}
-	return nil
-}
-
 // RegisterBroker serves the broker methods from b. Call before Serve.
 func (s *Server) RegisterBroker(b *broker.Service) {
 	s.Handle("escalate", func(ctx context.Context, principal string, raw json.RawMessage) (any, *errs.Error) {
 		var p EscalateParams
-		if e := decodeParams("escalate", raw, &p); e != nil {
+		if e := decodeParams("escalate", raw, &p, paramsRequired); e != nil {
 			return nil, e
 		}
 		t, err := b.Escalate(ctx, principal, p)
@@ -102,7 +91,7 @@ func (s *Server) RegisterBroker(b *broker.Service) {
 	})
 	s.Handle("escalation.status", func(ctx context.Context, principal string, raw json.RawMessage) (any, *errs.Error) {
 		var p EscalationStatusParams
-		if e := decodeParams("escalation.status", raw, &p); e != nil {
+		if e := decodeParams("escalation.status", raw, &p, paramsRequired); e != nil {
 			return nil, e
 		}
 		if p.WaitMS < 0 || time.Duration(p.WaitMS)*time.Millisecond > broker.MaxWait {
@@ -116,7 +105,7 @@ func (s *Server) RegisterBroker(b *broker.Service) {
 	})
 	s.Handle("escalation.consume", func(ctx context.Context, principal string, raw json.RawMessage) (any, *errs.Error) {
 		var p EscalationConsumeParams
-		if e := decodeParams("escalation.consume", raw, &p); e != nil {
+		if e := decodeParams("escalation.consume", raw, &p, paramsRequired); e != nil {
 			return nil, e
 		}
 		t, err := b.Consume(ctx, principal, p.EscalationID, p.Digest)
@@ -127,10 +116,8 @@ func (s *Server) RegisterBroker(b *broker.Service) {
 	})
 	s.Handle("approvals.list", func(ctx context.Context, _ string, raw json.RawMessage) (any, *errs.Error) {
 		var p ApprovalsListParams
-		if len(raw) > 0 {
-			if e := decodeParams("approvals.list", raw, &p); e != nil {
-				return nil, e
-			}
+		if e := decodeParams("approvals.list", raw, &p, paramsOptional); e != nil {
+			return nil, e
 		}
 		vs, err := b.List(ctx, p.State)
 		if err != nil {
@@ -140,7 +127,7 @@ func (s *Server) RegisterBroker(b *broker.Service) {
 	})
 	s.Handle("approvals.show", func(ctx context.Context, _ string, raw json.RawMessage) (any, *errs.Error) {
 		var p ApprovalsShowParams
-		if e := decodeParams("approvals.show", raw, &p); e != nil {
+		if e := decodeParams("approvals.show", raw, &p, paramsRequired); e != nil {
 			return nil, e
 		}
 		v, err := b.Show(ctx, p.ID)
@@ -151,7 +138,7 @@ func (s *Server) RegisterBroker(b *broker.Service) {
 	})
 	s.Handle("approvals.decide", func(ctx context.Context, principal string, raw json.RawMessage) (any, *errs.Error) {
 		var p ApprovalsDecideParams
-		if e := decodeParams("approvals.decide", raw, &p); e != nil {
+		if e := decodeParams("approvals.decide", raw, &p, paramsRequired); e != nil {
 			return nil, e
 		}
 		if p.Decision != "approve" && p.Decision != "deny" {
@@ -163,17 +150,4 @@ func (s *Server) RegisterBroker(b *broker.Service) {
 		}
 		return t, nil
 	})
-}
-
-// dispatchBroker serves a broker method through the handler RegisterBroker installed.
-func (s *Server) dispatchBroker(ctx context.Context, principal, method string, params json.RawMessage) (any, int, *errs.Error) {
-	fn := s.registered(method)
-	if fn == nil {
-		return nil, rpcCodeServerError, errs.New(errs.EUnavailable, "broker is not configured on this core")
-	}
-	res, e := fn(ctx, principal, params)
-	if e != nil {
-		return nil, rpcCodeApplication(e), e
-	}
-	return res, 0, nil
 }
