@@ -1123,7 +1123,9 @@ CARDS += [
          " section 1), and a card's accept is a hand-written list of packages, so cards drift. " + TR("trail ask 'kheira-accept filter'"),
          "scripts/test_tiers.json is data reviewed like code: for every workspace package its source dirs and its direct dependencies, "
          "plus the core lane (core/**) and the shared lane (aux/contracts/**, fixtures both sides read). Build it from "
-         "`pnpm -r ls --depth -1 --json` plus each package.json dependencies, by hand, and let the test below keep it honest.",
+         "`pnpm -r ls --depth -1 --json` plus each package.json dependencies, by hand, and let the test below keep it honest. It must "
+         "cover ALL 15 packages: today's release list runs 11 and never runs cli, context, scheduler or checkpoints (24 test files, " +
+         TESTDOC + " item E7).",
          "scripts/test_tiers.py (standard library only): affected(paths) -> the packages whose dirs contain a path, plus their "
          "reverse dependencies transitively; an unknown path returns EVERY package (fail safe, never a silent skip); --changed-from "
          "<sha> uses git diff to build the path list; --check compares the map with the real package.json files and exits 2 on a "
