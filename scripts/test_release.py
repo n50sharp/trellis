@@ -118,6 +118,17 @@ class ReleaseTests(unittest.TestCase):
         res = run([self.out / "linux-amd64" / "trellisd", "version"], env={"PATH": ""})
         self.assertRegex(res.stdout.strip(), rf"^trellisd {re.escape(VERSION)} \([0-9a-f]+\) linux/amd64$")
 
+    def test_release_ldflags_strip_symbols(self):
+        """v1.2.0 H5 (R207): the release build passes -s -w (no symbol table, no DWARF; buildinfo and panic stacks stay)."""
+        line = next(l for l in RELEASE_SH.read_text().splitlines() if l.startswith("LDFLAGS="))
+        self.assertRegex(line, r'LDFLAGS="-s -w ')
+        self.assertIn("internal/version.Version=", line)
+        # The built binaries really are stripped: a Go ELF keeps ".symtab" and ".debug_info" section names otherwise.
+        for name in ("trellisd", "trellis-priv"):
+            data = (self.out / "linux-amd64" / name).read_bytes()
+            self.assertNotIn(b".symtab", data, name)
+            self.assertNotIn(b".debug_info", data, name)
+
     def test_deb(self):
         debdir = self.tmp / "deb"
         res = run(["bash", BUILD_DEB, self.out, "amd64", "--out", debdir])

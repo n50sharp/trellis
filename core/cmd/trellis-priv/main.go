@@ -23,13 +23,13 @@ import (
 	"time"
 
 	"trellis.dev/core/internal/install"
+	"trellis.dev/core/internal/nodeexe"
 	"trellis.dev/core/internal/priv"
-	"trellis.dev/core/internal/proc"
 	"trellis.dev/core/internal/sandbox"
 	"trellis.dev/core/internal/version"
 )
 
-const defaultNode = proc.DefaultNodeExe
+const defaultNode = nodeexe.Path
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

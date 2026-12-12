@@ -81,7 +81,7 @@ OUT="$(cd "${OUT}" && pwd)"
 
 GO_TAGS="$(bash "${ROOT}/scripts/go-tags.sh")"
 COMMIT="$(git rev-parse --short HEAD)"
-LDFLAGS="-X trellis.dev/core/internal/version.Version=${VERSION} -X trellis.dev/core/internal/version.Commit=${COMMIT}"
+LDFLAGS="-s -w -X trellis.dev/core/internal/version.Version=${VERSION} -X trellis.dev/core/internal/version.Commit=${COMMIT}"
 printf '%s\n' "${VERSION}" > "${OUT}/VERSION"
 
 IFS=',' read -r -a targets <<< "${TARGETS}"

@@ -17,13 +17,14 @@ import (
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/nodeexe"
 	"trellis.dev/core/internal/priv"
 	"trellis.dev/core/internal/sandbox"
 	"trellis.dev/core/internal/supervisor"
 )
 
 // DefaultNodeExe is the pinned Node runtime shipped with the core.
-const DefaultNodeExe = "/opt/trellis/bin/node"
+const DefaultNodeExe = nodeexe.Path
 
 const defaultCoreDir = "/run/trellis/core"
 
