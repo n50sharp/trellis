@@ -456,6 +456,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 2
 	}
 
+	// v1.2.0 M2 (R206): soft memory limit before any heavy work (memlimit.go); GOMEMLIMIT wins when set.
+	setServeMemoryLimit(*coreConfig, func(f string, a ...any) { fmt.Fprintf(stderr, "trellisd serve: "+f+"\n", a...) })
+
 	var (
 		eng          *policy.Engine
 		bundleHash   string
