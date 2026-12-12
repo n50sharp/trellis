@@ -220,6 +220,13 @@ type Delivery struct {
 	Envelope envelope.Envelope `json:"envelope"`
 }
 
+// SubscriberCount is the number of fleet.subscribe subscribers right now (for trellisd's periodic 'mem' line).
+func (r *Runtime) SubscriberCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.subs)
+}
+
 // Subscribe is fleet.subscribe: verified messages of the given kinds (all when empty) until
 // cancel is called. A subscriber that falls 256 messages behind loses the newest ones.
 func (r *Runtime) Subscribe(kinds []string) (<-chan Delivery, func()) {

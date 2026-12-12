@@ -486,6 +486,13 @@ func (s *Service) Subscribe(kinds []string) (<-chan Message, func(), error) {
 	return sub.ch, func() { s.unsub(id) }, nil
 }
 
+// SubscriberCount is the number of live subscribers right now (for trellisd's periodic 'mem' line).
+func (s *Service) SubscriberCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.subs)
+}
+
 func (s *Service) unsub(id int) {
 	s.mu.Lock()
 	if sub, ok := s.subs[id]; ok {

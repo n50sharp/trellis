@@ -403,6 +403,20 @@ func (c *idempotencyLRU) put(entry idempotencyEntry) {
 	c.items[entry.key] = el
 }
 
+// CacheStats reports the idempotency cache size: entries held and the total bytes of their cached results.
+// It is read by trellisd's periodic 'mem' line (v1.2.0 M0a, R206) and takes the same lock the cache uses.
+func (s *Server) CacheStats() (entries int, bytes int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cache == nil {
+		return 0, 0
+	}
+	for el := s.cache.ll.Front(); el != nil; el = el.Next() {
+		bytes += int64(len(el.Value.(idempotencyEntry).result))
+	}
+	return s.cache.ll.Len(), bytes
+}
+
 // ListenAndServe opens a platform transport listener on endpoint and serves connections until ctx is canceled.
 func (s *Server) ListenAndServe(ctx context.Context, endpoint string) error {
 	ln, err := Listen(endpoint)

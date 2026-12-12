@@ -671,6 +671,16 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if lv != nil {
 		defer lv.Close()
 	}
+	// v1.2.0 M0a (R206): one 'mem' line now and every 5 minutes, until serve stops.
+	meterSrc := memSources{CacheStats: srv.CacheStats}
+	if lv != nil {
+		meterSrc.LiveSubs = lv.SubscriberCount
+	}
+	if fleetRT != nil {
+		meterSrc.FleetSubs = fleetRT.SubscriberCount
+	}
+	stopMeter := startMemMeter(ctx, srv.Logf, meterSrc, memMeterEvery)
+	defer stopMeter() // cancels the meter itself, so it cannot wait on a parent that is still live
 
 	stopAdmin, err := serveAdmin(ctx, srv, adminEP, adminExplicit)
 	if err != nil {
