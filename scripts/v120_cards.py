@@ -630,29 +630,30 @@ CARDS += [
         f"{P}/mission/src/assist/explore_chat.test.ts", f"{P}/mission/src/assist/source_chat.ts",
         f"{P}/mission/src/assist/source_chat.test.ts", LEARN],
   accept=ACC("aux-node", "mission"),
-  steps=["Why: item R210 (CHANGELOG, Cheng 12 Dec). On the overlord (Ryzen, v1.1.2) he attached God's Eye View and typed "
-         "\"explore\" in the TEST Mission A chat at 13:14:23Z. No approval card appeared; at 13:16:32Z the clean-up logged \"An "
-         "approval is still waiting for a request that already ended\" and the chat said \"You did not approve exploring God's Eye "
-         "View\" (E_DENIED from an aborted approval wait in wire_learn.ts). His next asks (13:19Z, 13:21Z) got no reply. Cheng's "
+  steps=["Why: item R210 (CHANGELOG, Cheng 12 Dec). On the Ryzen overlord (v1.1.2) \"explore\" on its attached God's Eye View showed no "
+         "approval card; ~2 min later the clean-up dropped it and the chat said \"You did not approve exploring\" (E_DENIED from an "
+         "aborted wait in wire_learn.ts); later asks got no reply. Cheng's "
          "decisions, verbatim: \"This explore skill should not be affected by the mode which only affect mission. So there should "
          "not any approval require\" and \"Basically, the user is the one entering the request, so there should not another "
          "approval required. So anything the user type in the chat should not have approval\". " +
-         TR("trail callers exploreApprovalText", "trail callers watchLearnApprovalText",
-            "trail ask 'approvals.request learn-api learn-tool learn-rec'", "trail ask 'source_chat ONE approval card'"),
+         TR("trail callers exploreApprovalText", "trail ask 'approvals.request learn-api learn-tool'"),
          "A request the owner typed in a chat (Overlord chat, a mission chat, a minion's chat; any machine; any mission mode) starts "
          "with NO approval card: exploring, watch-and-learn, learning an app/tool/API (the approvals.request calls in wire_learn.ts "
          "for explore, watch, learn-api, learn-tool), and reading an app's source code (source_chat.ts's ONE approval card). Remove "
-         "those cards and their E_DENIED wording; keep the one-session-per-tab rule, time limits and Stop exactly as today. NOT "
-         "changed: mission step approvals (runner, governed by the mission mode) and the pane driver's stop before a risky action "
-         "it chose itself (payment, delete, final submit; actions.ts needsApproval): Cheng 12 Dec chose to KEEP that stop "
-         "(\"go with 1\": keep asking only before risky clicks); a test pins it.",
-         "Also find, with a failing test, why the later asks got no answer after the aborted wait (a hold, a session or a "
-         "'working' chat left behind) and fix it so a second ask always gets an answer. Write the cause in the handoff and the "
-         "learning.", TESTS1ST],
+         "those cards and their E_DENIED wording; keep one-session-per-tab, time limits and Stop as today. Unchanged: mission step "
+         "approvals (mode-governed) and the pane driver's stop before a risky action it chose (payment, delete, final submit; "
+         "actions.ts needsApproval), kept by Cheng (\"go with 1\"); a test pins it.",
+         "Also find, with a failing test, why later asks got no answer (a hold, session or 'working' chat "
+         "left behind) and fix it. Write the cause in the handoff and the learning.",
+         "REPEAT, so a gate is required (Cheng 12 Dec standing rule: a fix for a problem that came back needs code written as a "
+         "gate). Exploring God's Eye View failed before (v1.1.1, v1.1.2). Add an end-to-end test of the "
+         "real chat route (explore typed in the Overlord chat, overlord-local pane) to a started session with no approval and a "
+         "second ask answered, in the mission package's normal test run so the merge check fails if it breaks.", TESTS1ST],
   test="tests: explore, watch-and-learn, learn-api/tool and read-code asked from the Overlord chat, a mission chat and a minion "
        "chat start with no approval request in every mission mode (each fails before); a second ask after one ended early gets an "
        "answer (fails before); a mission step in Apprentice mode still asks; a risky click (payment) chosen by the agent during a chat task still asks",
-  out="live re-check by the orchestrator after the v1.2.0 install: explore God's Eye View from the Overlord chat on Ryzen."),
+  out="end-to-end gate in the mission tests (above); plus the orchestrator adds a post-install gate step: explore God's Eye View "
+      "from the Overlord chat on Ryzen starts with no approval; the install is not reported OK until it passes."),
  TNC(key="n10", who="t3-agy", pts=2, wave=5, after=["m7"],
   title="v1.2.0 N10 agent-runtime: delete the in-agent review/curator path every real process switches off",
   owns=[AR + "loop.ts", AR + "main.ts", AR + "background/mode.ts", AR + "learning.test.ts", AR + "background/runtime.test.ts", LEARN],
