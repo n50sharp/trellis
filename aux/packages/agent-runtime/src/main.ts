@@ -51,6 +51,9 @@ async function run(): Promise<void> {
     ...AGENT_PROCESS_OPTIONS,
   });
 
+  // v1.2.0 M7: one 'mem' line now and every 5 minutes (rss, heap, sessions in memory, evictions)
+  runtime.startMemLog();
+
   const shutdown = async () => {
     await runtime.close();
     bus.close();

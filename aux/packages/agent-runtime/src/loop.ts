@@ -117,6 +117,8 @@ export interface AgentRuntimeOptions {
   retryBackoffsMs?: readonly number[];
   /** R82-C1: idle time after a turn before the session capsule is made. Default 30 min (SESSION_IDLE_MS); tests shorten it. */
   idleCapsuleMs?: number;
+  /** v1.2.0 M7: sessions kept in memory at once (default MAX_SESSIONS_IN_MEMORY); the oldest idle one beyond it is evicted. */
+  maxSessionsInMemory?: number;
   /**
    * R181: how long after the wall time cap a turn may still take to wind down (the cap aborts its model and tool calls). Past it the
    * turn ends anyway, even when a call has not returned. Default WALL_GRACE_MS; tests shorten it.
@@ -302,6 +304,16 @@ interface SessionEntry {
   followUps: Array<{ text: string; by: string }>;
 }
 
+/**
+ * v1.2.0 M7 (R206): at most this many sessions stay in memory. A session is its whole transcript, and it used to stay until the
+ * process exited. The one beyond the limit that was used longest ago and is idle is stopped like at shutdown (its ledger is
+ * already saved: every message is appended as it happens); its next turn rebuilds it from the ledger, as after a restart.
+ */
+export const MAX_SESSIONS_IN_MEMORY = 8;
+
+/** v1.2.0 M7: one 'mem' line at start and then every 5 minutes. */
+export const MEM_LINE_MS = 5 * 60_000;
+
 /** R181: how long a turn may take to wind down after its wall time cap before it is ended anyway (default of wallGraceMs). */
 export const WALL_GRACE_MS = 30_000;
 
@@ -466,6 +478,13 @@ export class AgentRuntime {
   /** R200 F4: deduplicates concurrent session builds (e.g. session.warm followed closely by turn.run). */
   private readonly pendingSessions = new Map<string, Promise<SessionEntry>>();
   private closed = false;
+  /** v1.2.0 M7: the limit and the count of sessions evicted since start (the 'mem' line shows both). */
+  private readonly maxSessions: number;
+  private evictions = 0;
+  /** v1.2.0 M7: an eviction still ending its session; a turn for that id waits for it so the new session is not ended by the old one. */
+  private readonly evicting = new Map<string, Promise<void>>();
+  private memTimer?: NodeJS.Timeout;
+  private memCpuAt = { cpu: 0, at: 0 };
   private readonly provenanceTables = new Map<string, ProvenanceTable>();
   private readonly checkpointers = new Map<string, BeforeWriteHook>();
   private readonly checkpointHook?: (sessionId: string) => BeforeWriteHook;
@@ -493,6 +512,7 @@ export class AgentRuntime {
     this.retryBackoffsMs = opts.retryBackoffsMs ?? DEFAULT_RETRY_BACKOFFS_MS;
     this.idleCapsuleMs = opts.idleCapsuleMs ?? SESSION_IDLE_MS;
     this.wallGraceMs = opts.wallGraceMs ?? WALL_GRACE_MS;
+    this.maxSessions = Math.max(1, opts.maxSessionsInMemory ?? MAX_SESSIONS_IN_MEMORY);
 
     const initialModel = resolveCatalogModel(this.catalog, this.profile.model) ?? this.catalog[0];
     if (!initialModel) {
@@ -819,7 +839,9 @@ export class AgentRuntime {
   }
 
   async close(): Promise<void> {
+    if (this.closed) return;
     this.closed = true;
+    if (this.memTimer) clearInterval(this.memTimer);
     this.pendingSessions.clear();
     if (this.pendingOutcomes.size > 0) {
       // C4: let the outcome records in flight land, but never hold a shutdown for long on a stuck core
@@ -833,20 +855,100 @@ export class AgentRuntime {
       ]);
       if (timer) clearTimeout(timer);
     }
-    for (const session of this.sessions.values()) {
-      if (session.idleTimer) clearTimeout(session.idleTimer);
-      if (session.idleCapsule) session.idleCapsule.cancelled = true;
-      session.activeTurn?.abortController.abort();
-      session.agent.abort();
-      this.notes.endSession(session.sessionId);
-      await this.registry.endSession(session.sessionId);
-    }
+    await Promise.allSettled([...this.evicting.values()]);
+    for (const session of this.sessions.values()) await this.stopSession(session);
     this.sessions.clear();
     this.provenanceTables.clear();
     this.checkpointers.clear();
     if (this.curatorTimer) clearInterval(this.curatorTimer);
     this.reviewAbort.abort();
     await this.mcp.close();
+  }
+
+  /** One session's clean stop: its timers and running calls end, its notes snapshot and tool resources are let go. Shutdown and eviction both use it. */
+  private async stopSession(session: SessionEntry): Promise<void> {
+    if (session.idleTimer) clearTimeout(session.idleTimer);
+    if (session.idleCapsule) session.idleCapsule.cancelled = true;
+    session.activeTurn?.abortController.abort();
+    session.agent.abort();
+    this.notes.endSession(session.sessionId);
+    await this.registry.endSession(session.sessionId);
+  }
+
+  /** Nothing of the session lives only in memory: no running turn, no queued steer or follow-up (not in the ledger replay), no summary being made. */
+  private evictable(session: SessionEntry): boolean {
+    return !session.activeTurn && session.steerQueue.length === 0 && session.followUps.length === 0 && !session.idleCapsule;
+  }
+
+  /**
+   * v1.2.0 M7: while more than the limit sit in memory, stops the oldest idle one (never `keep`, the session just used). The three map
+   * entries go at once, so the next turn on that id rebuilds from the ledger; the rest of the stop runs after, off the reply path.
+   * When every older session is busy, none is evicted and the count stays above the limit until one goes idle.
+   */
+  private evictOverflow(keep: string): void {
+    if (this.closed) return;
+    while (this.sessions.size > this.maxSessions) {
+      let victim: SessionEntry | undefined;
+      for (const s of this.sessions.values()) {
+        if (s.sessionId !== keep && this.evictable(s)) {
+          victim = s;
+          break;
+        }
+      }
+      if (!victim) return;
+      const id = victim.sessionId;
+      this.sessions.delete(id);
+      this.provenanceTables.delete(id);
+      this.checkpointers.delete(id);
+      this.evictions++;
+      const stopped = this.stopSession(victim)
+        .catch((err: unknown) => {
+          console.error(JSON.stringify({ level: "warn", msg: "session eviction failed", agent: this.agentId, session: id, detail: err instanceof Error ? err.message : String(err) }));
+        })
+        .finally(() => {
+          if (this.evicting.get(id) === stopped) this.evicting.delete(id);
+        });
+      this.evicting.set(id, stopped);
+    }
+  }
+
+  /** v1.2.0 M7: what the 'mem' line says about the sessions. */
+  memStats(): { sessions_in_memory: number; evictions: number } {
+    return { sessions_in_memory: this.sessions.size, evictions: this.evictions };
+  }
+
+  /** v1.2.0 M7: one 'mem' info line (same shape in trellisd, aux-node and agent-runtime; numbers only, no owner text). */
+  logMem(): void {
+    const mb = (n: number): number => Math.round((n / 1_048_576) * 10) / 10;
+    const m = process.memoryUsage();
+    const cpu = process.cpuUsage();
+    const cpuUs = cpu.user + cpu.system;
+    const now = Date.now();
+    // the first line covers the whole life of the process so far
+    const windowMs = this.memCpuAt.at > 0 ? now - this.memCpuAt.at : process.uptime() * 1000;
+    const cpuPct = windowMs > 0 ? Math.round(((cpuUs - this.memCpuAt.cpu) / 1000 / windowMs) * 1000) / 10 : 0;
+    this.memCpuAt = { cpu: cpuUs, at: now };
+    console.error(
+      JSON.stringify({
+        level: "info",
+        msg: "mem",
+        proc: "agent-runtime",
+        rss_mb: mb(m.rss),
+        heap_mb: mb(m.heapUsed),
+        sys_mb: mb(m.heapTotal + m.external),
+        cpu_pct: Math.max(0, cpuPct),
+        agent: this.agentId,
+        ...this.memStats(),
+      }),
+    );
+  }
+
+  /** v1.2.0 M7: the 'mem' line once now and then every intervalMs (default 5 min); stops in close(). */
+  startMemLog(intervalMs: number = MEM_LINE_MS): void {
+    if (this.memTimer || this.closed) return;
+    this.logMem();
+    this.memTimer = setInterval(() => this.logMem(), intervalMs);
+    this.memTimer.unref();
   }
 
   private async handleBusRequest(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -984,8 +1086,16 @@ export class AgentRuntime {
   }
 
   private async getOrCreateSession(sessionId: string, mission?: MissionTurnContext): Promise<SessionEntry> {
+    // v1.2.0 M7: the same id still being ended by an eviction: wait, so the new session is not ended by the old one
+    const ending = this.evicting.get(sessionId);
+    if (ending) await ending;
     const existing = this.sessions.get(sessionId);
-    if (existing) return existing;
+    if (existing) {
+      // used now: moves to the newest end of the Map, which is its order of use
+      this.sessions.delete(sessionId);
+      this.sessions.set(sessionId, existing);
+      return existing;
+    }
     const inflight = this.pendingSessions.get(sessionId);
     if (inflight) return inflight;
 
@@ -1275,6 +1385,7 @@ export class AgentRuntime {
 
     agent.subscribe((ev) => this.onAgentEvent(entry, ev));
     if (!this.closed) this.sessions.set(sessionId, entry);
+    this.evictOverflow(sessionId);
     return entry;
   }
 
