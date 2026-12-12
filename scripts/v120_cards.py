@@ -625,31 +625,30 @@ CARDS += [
        "(each fails before); test_mask_parity.py passes with the shorter EXPECTED_DIFFERENT list",
   out="one shared driver core for pane and browser-ext (v1.3); keys.ts alias differences."),
  TNC(key="b1", who="t3-claude", pts=3, wave=9, after=["n16b", "n21", "n40"],
-  title="v1.2.0 B1 explore on the overlord's own tab: the approval card never shows, the run is dropped after ~2 min (R210)",
+  title="v1.2.0 B1 exploring needs no approval (modes are for missions only); a stuck explore never blocks the chat (R210)",
   owns=[f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn.test.ts", f"{P}/mission/src/assist/explore_chat.ts",
         f"{P}/mission/src/assist/explore_chat.test.ts", LEARN],
   accept=ACC("aux-node", "mission"),
-  steps=["Why: item R210 (CHANGELOG, Cheng 12 Dec, v1.1.2 installed on Ryzen = overlord). He attached God's Eye View on the overlord "
-         "(pane opened 13:14:10Z, source browser_ext, opened_by attached) and typed \"explore\" in the TEST Mission A chat at 13:14:23Z. "
-         "No approval card ever appeared for him. At 13:16:32Z the clean-up logged \"An approval is still waiting for a request that "
-         "already ended\" and the chat answered \"You did not approve exploring God's Eye View\" (explore_chat.ts exploreOn, code "
-         "E_DENIED, which wire_learn.ts raises when the approval wait is ABORTED, not declined). His next explore asks (same mission "
-         "chat 13:19Z, Overlord chat 13:21Z) got no reply at all. On effibit01 (a minion) the same explore works. Cheng: \"No approval. "
-         "Usually I try to do it on the effibit01 which is a minion not at overlord.\" " + TR("trail callers exploreApprovalText",
-         "trail ask 'watchApprovalsAgent request approval card mission_id learn-rec'", "trail callers exploreOn"),
-         "PROVE THE CAUSE FIRST (Cheng's rule: evidence before a fix). Write failing tests that reproduce the overlord path: explore "
-         "asked from a mission chat and from the Overlord chat for a pane on the overlord itself (node n-local). Check, with the code "
-         "and the tests, at least: (a) which approval list/chat the card is filed under (wire_learn.ts uses "
-         "approvals.currentMode()?.mission_id ?? 'learn-rec'; TEST Mission A was a failed, stopped mission, so a card filed under it "
-         "may never be shown, since a mission's approvals appear only in that mission's chat, R196); (b) what aborts the wait after "
-         "about 2 minutes (the chat request's signal or a timeout); (c) why later asks get no answer (a hold or a stuck session left "
-         "behind). Write the proven cause in the handoff and the learning, and say which of (a)-(c) were ruled out.",
-         "Fix: the explore/watch approval card is always shown in the chat the owner asked from (a mission's own chat, or the "
-         "Overlord chat), whichever machine the tab is on. A wait that ends early releases everything, so the next ask gets an "
-         "answer. Do not change how approvals work on a minion (effibit01 works today).", TESTS1ST],
-  test="tests: explore asked from a mission chat and from the Overlord chat for an overlord-local pane files the card where that "
-       "chat shows it, approving it starts the session, and a second ask after an aborted wait gets an answer (each fails before)",
-  out="live re-check by the orchestrator after the v1.2.0 install: explore God's Eye View from the overlord chat on Ryzen."),
+  steps=["Why: item R210 (CHANGELOG, Cheng 12 Dec). On the overlord (Ryzen, v1.1.2) he attached God's Eye View (pane opened "
+         "13:14:10Z) and typed \"explore\" in the TEST Mission A chat at 13:14:23Z. No approval card appeared; at 13:16:32Z the "
+         "clean-up logged \"An approval is still waiting for a request that already ended\" and the chat said \"You did not approve "
+         "exploring God's Eye View\" (explore_chat.ts exploreOn, E_DENIED raised by wire_learn.ts when the approval wait is aborted). "
+         "His next asks (mission chat 13:19Z, Overlord chat 13:21Z) got no reply. Cheng's decision, verbatim: \"This explore skill "
+         "should not be affected by the mode which only affect mission. So there should not any approval require\". " +
+         TR("trail callers exploreApprovalText", "trail ask 'watchApprovalsAgent request approval explore hint.explore'",
+            "trail callers exploreOn"),
+         "Exploring starts with NO approval card, on every machine and from every chat (Overlord chat, a mission chat, a minion's "
+         "chat), whatever the mission mode (Advisor/Apprentice/Operator/Supervisor modes govern mission steps only). Remove the "
+         "explore branch of the approval request in wire_learn.ts (hint.explore -> exploreApprovalText) and the E_DENIED wording "
+         "for exploring in explore_chat.ts; keep the one-session-per-tab rule, the time limit and Stop exactly as today. Watch-and-"
+         "learn (recording the owner) keeps its approval unless it shares the same code path; if it does, keep it for watch only.",
+         "Also find, with a failing test, why the later asks got no answer after the aborted wait (a hold, a session or a "
+         "'working' chat left behind) and fix it so a second explore ask always gets an answer. Write the cause in the handoff "
+         "and the learning.", TESTS1ST],
+  test="tests: explore from the Overlord chat, a mission chat and a minion chat starts with no approval request in any mission "
+       "mode (fails before); a second explore ask after an earlier one ended early gets an answer (fails before); watch-and-learn "
+       "still asks",
+  out="live re-check by the orchestrator after the v1.2.0 install: explore God's Eye View from the Overlord chat on Ryzen."),
  TNC(key="n10", who="t3-agy", pts=2, wave=5, after=["m7"],
   title="v1.2.0 N10 agent-runtime: delete the in-agent review/curator path every real process switches off",
   owns=[AR + "loop.ts", AR + "main.ts", AR + "background/mode.ts", AR + "learning.test.ts", AR + "background/runtime.test.ts", LEARN],
