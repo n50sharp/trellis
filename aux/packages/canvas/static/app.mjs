@@ -51,9 +51,6 @@ const el = {
   btnDeny: document.getElementById("btn-deny"),
   stepsList: document.getElementById("steps-list"),
   chatFeed: document.getElementById("chat-feed"),
-  chatForm: document.getElementById("chat-form"),
-  chatInput: document.getElementById("chat-input"),
-  btnChatSend: document.getElementById("btn-chat-send"),
 };
 
 const frameCtx = el.frameCanvas.getContext("2d");
@@ -706,7 +703,7 @@ async function openPaneStream(nodeId, paneId) {
         id: p.approval_request_id,
         event_id: p.event_id,
         what: p.summary || p.kind,
-        class: p.class || inferApprovalClass(p),
+        class: p.class,
         label: p.label || "",
         origin: p.origin || state.currentOrigin,
         expiresAtMs: Date.parse(p.expires_at) || Date.now() + APPROVAL_DEFAULT_TTL_MS,
@@ -1118,12 +1115,6 @@ el.btnApprove.addEventListener("click", () => {
 });
 el.btnDeny.addEventListener("click", () => {
   void sendApprovalDecision("deny");
-});
-el.chatForm.addEventListener("submit", (ev) => {
-  ev.preventDefault();
-});
-el.btnChatSend.addEventListener("click", (ev) => {
-  ev.preventDefault();
 });
 
 function postEmbedHeight() {

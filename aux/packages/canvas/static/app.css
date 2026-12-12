@@ -561,27 +561,6 @@ input[type="text"]:disabled {
   margin-bottom: 2px;
 }
 
-.chat-form {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.chat-label {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.chat-input-row {
-  display: flex;
-  gap: 6px;
-}
-
-.chat-input-row input {
-  flex: 1;
-  min-width: 0;
-}
-
 @media (max-width: 960px) {
   .workspace {
     grid-template-columns: 1fr;

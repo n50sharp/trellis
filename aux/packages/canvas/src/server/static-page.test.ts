@@ -52,14 +52,15 @@ test("static page assets exist, app.mjs never uses innerHTML, and every button i
     "lease-holder",
     "handback-note",
     "chat-feed",
-    "chat-input",
   ]) {
     assert.ok(html.includes(`id="${id}"`), `index.html missing element #${id}`);
   }
 
-  // Disabled chat box labelled 'chat arrives with missions'
-  assert.match(html, /chat arrives with missions/i);
-  assert.match(html, /id="chat-input"[^>]*disabled/);
+  // v1.2.0 N33: the chat box shipped disabled and did nothing; the activity feed stays, the form is gone
+  assert.doesNotMatch(html, /chat-form|chat-input|chat-label|btn-chat-send|chat arrives with missions/);
+  assert.doesNotMatch(js, /chatForm|chatInput|btnChatSend|chat-form|chat-input|btn-chat-send/);
+  assert.doesNotMatch(css, /\.chat-form|\.chat-label|\.chat-input-row/);
+  assert.match(css, /\.chat-feed/);
 
   // Two stacked canvases styled in app.css
   assert.match(css, /#frame-canvas/);
@@ -77,7 +78,6 @@ test("static page assets exist, app.mjs never uses innerHTML, and every button i
     "btn-resume",
     "btn-approve",
     "btn-deny",
-    "btn-chat-send",
   ];
   for (const id of expectedButtonIds) {
     assert.ok(buttonIds.includes(id), `expected button #${id} in index.html`);
@@ -721,6 +721,50 @@ test("embed ?pane= shows the requested pane even when /api/panes does not list i
     },
     "?pane=m-1%00p-new&embed=1",
   );
+});
+
+test("app.mjs trusts the class the pane list sends with a pending approval (no second copy of the guess there)", async () => {
+  await withFakeBrowser(
+    "case=hydrated-approval-class",
+    async (url) => {
+      if (url.endsWith("/api/panes")) {
+        return new Response(
+          JSON.stringify({
+            login: "cheng@example.com",
+            panes: [
+              {
+                node_id: "m-1",
+                node_name: "alpha",
+                pane_id: "p-01",
+                lease: { state: "agent", holder: "agent" },
+                step: 2,
+                updated_at: new Date().toISOString(),
+                pending_approval: {
+                  approval_request_id: "apr-1",
+                  event_id: "ev-1",
+                  step: 2,
+                  kind: "click",
+                  summary: "Delete everything",
+                  class: "pay",
+                  expires_at: new Date(Date.now() + 60_000).toISOString(),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/steps")) return new Response(JSON.stringify({ steps: [] }), { status: 200 });
+      if (url.endsWith("/stream")) return new Response(new ReadableStream<Uint8Array>({ start() {} }), { status: 200 });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+    async ({ elements }) => {
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(elements.get("approval-class")!.textContent, "pay");
+    },
+  );
+  const js = fs.readFileSync(path.join(STATIC_DIR, "app.mjs"), "utf8");
+  assert.doesNotMatch(js, /inferApprovalClass\(p\)/);
 });
 
 test("R72 Watch me: app.mjs shows each input batch to the learn service before delivering it, only for the Operation page's session", () => {
