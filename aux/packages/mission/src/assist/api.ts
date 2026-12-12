@@ -4,9 +4,12 @@
 // the model and answered with a confirm card; only POST /mission/api/assist/action (the card's red button) acts.
 // R202 (docs/e2e-effibit01/2026-12-11/r202-approve-by-words.md section 5): "approve" / "yes" / "deny" typed or said while one approval
 // waits in that chat presses its button, before the model; no agent turn. A destructive-words card above stays click-only.
+// R203-C (CHANGELOG.md R203, card t_58243b48): a mission has one chat history on the Mission page, the Operate page and the side panel.
+// GET merges the three pages' stored chats (each page still writes to its own) unless it names a session of its own; only the asked
+// page's agent session is warmed (R200). New chat on any of the three resets all of them. A GET must name its screen.
 import { randomUUID } from "node:crypto";
 import type http from "node:http";
-import { AssistError, type Assist, type AssistScreen, type CanvasPane } from "./assist.ts";
+import { AssistError, MISSION_PAGES, type Assist, type AssistScreen, type CanvasPane } from "./assist.ts";
 import { type ChatApproval, type ChatApprovalMessage, type ChatApprovals, handleChatApprovalHttp } from "./approvals.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
 import { missionLinesOf, type MissionFeedLine, type MissionLineNames } from "./mission_lines.ts";
@@ -220,6 +223,22 @@ function canvasOf(raw: unknown[]): CanvasPane[] {
   });
 }
 
+const SCREENS: readonly string[] = [...MISSION_PAGES, "team"];
+
+// R203-C: confirm-card lines from before a mission's New chat. chat_actions.ts has no clear, so GET leaves them out.
+const closedLines = new WeakMap<object, Set<string>>(); // per chat engine, as defaultActions
+function closedLinesOf(deps: AssistApiDeps): Set<string> {
+  let s = closedLines.get(deps.assist);
+  if (!s) closedLines.set(deps.assist, (s = new Set()));
+  return s;
+}
+
+/** R203-C: the lines of several chats as one: each msg_id once, oldest first. */
+function oneHistory<T extends { msg_id: string; at: string }>(lists: readonly T[][]): T[] {
+  const byId = new Map(lists.flat().map((m) => [m.msg_id, m]));
+  return [...byId.values()].sort((x, y) => String(x.at).localeCompare(String(y.at)));
+}
+
 /** "stop", "please stop it", "cancel everything": the chat words that stop the work (assist.ts STOP_RE decides what else they mean). */
 const STOP_WORD = /^\s*(please\s+)?(stop|cancel|end|quit|abort)(\s+(the\s+)?(watch|watching|monitoring|checking|job|work|mission|it|this|that|everything|all|now))?[\s.!]*$/i;
 
@@ -271,7 +290,13 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const screen = b.screen as AssistScreen;
       const mission = screen === "browser" && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       const missionId = typeof b.mission_id === "string" ? b.mission_id : mission?.id;
-      wordChatsOf(deps).delete(chatKey(screen, missionId)); // R202: New chat starts without the old approve / deny lines
+      // R202: New chat starts without the old approve / deny lines; R203-C: of all three pages when it is a mission's chat
+      const shared = !!missionId && MISSION_PAGES.includes(screen);
+      for (const page of shared ? MISSION_PAGES : [screen]) {
+        const key = chatKey(page, missionId);
+        wordChatsOf(deps).delete(key);
+        if (shared) for (const line of actionsOf(deps).messages(key)) closedLinesOf(deps).add(line.msg_id);
+      }
       if (deps.assist.newChatInfo) {
         const info = await deps.assist.newChatInfo(screen, missionId);
         void Promise.resolve(deps.assist.warm?.(screen, missionId, info.session_id)).catch(() => undefined);
@@ -379,18 +404,34 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     if (!by) throw new AssistError("E_UNAUTHENTICATED", "login required");
     if (req.method === "GET") {
       const screen = url.searchParams.get("screen") as AssistScreen;
+      // R203-C: without a screen the history key would be "assist-null-<mission>", a chat nobody writes to
+      if (!SCREENS.includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen is required");
       const asked = url.searchParams.get("mission_id") || undefined;
-      const sid = url.searchParams.get("session_id") || undefined;
+      const sid = url.searchParams.get("session_id")?.trim() || undefined;
       // The side panel (screen browser) works in the selected mission's context and history.
       const mission = screen === "browser" && !asked ? deps.selectedMission?.() ?? null : null;
-      const messages = await deps.assist.history(screen, asked ?? mission?.id, sid);
+      // R203-C: one mission, one history on every page. After New chat a page names its session: still the shared chat. Any other
+      // named session is shown alone.
+      const chatMission = asked ?? mission?.id;
+      const merged = !!chatMission && MISSION_PAGES.includes(screen) && (!sid || (await deps.assist.sharedSession?.(chatMission, sid)) === true);
+      const pages = merged ? MISSION_PAGES : [screen];
+      const histories = await Promise.all(
+        pages.map((page) => {
+          const read = () => deps.assist.history(page, chatMission, merged ? undefined : sid);
+          // R200: a chat GET warms one agent session, the asked page's
+          return page !== screen && deps.assist.readOnly ? deps.assist.readOnly(read) : read();
+        }),
+      );
+      const messages = merged ? oneHistory(histories) : histories[0]!;
       void Promise.resolve(deps.assist.warm?.(screen, asked ?? mission?.id, sid)).catch(() => undefined);
       // Approvals the agent waits on are chat messages too (Approve / Deny); oldest first among the history.
       // R194 (v1.1.1 D14): a mission's approvals only in that mission's chat; the Overlord chat shows none of any mission's
       // R198-A1: the destructive-words lines of this chat (its own only, R194) sit among the history by time
       // R202: so do the owner's approve / deny words and what was said back
-      const key = chatKey(screen, asked ?? mission?.id);
-      const actionLines = [...actionsOf(deps).messages(key), ...(wordChatsOf(deps).get(key) ?? [])];
+      const actionLines = pages.flatMap((page) => {
+        const key = chatKey(page, chatMission);
+        return [...actionsOf(deps).messages(key).filter((line) => !closedLinesOf(deps).has(line.msg_id)), ...(wordChatsOf(deps).get(key) ?? [])];
+      });
       const withApprovals0 = deps.approvals || actionLines.length
         ? [...messages, ...(deps.approvals ? approvalsForChat(deps, asked ?? mission?.id) : []), ...(actionLines as typeof messages)].sort((x, y) => String(x.at).localeCompare(String(y.at)))
         : messages;

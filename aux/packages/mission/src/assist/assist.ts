@@ -8,6 +8,7 @@
 // R200 F9 (same doc, card F9): one small file per chat session under <aux state>/assist-chats/ (Hermes' one-file-per-session
 // layout, session_rescue.py) instead of one assist.json read and rewritten whole twice per turn; the old file is moved in once.
 import { DEFAULT_AGENT_NAME, applyNamePrefix, readAgentName } from "../../../agent-runtime/src/default_rules.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -31,6 +32,12 @@ import { ChatDropped, createChatQueue, droppedLine, NOT_SENT_STOPPED, waitingLin
 import { belongsToMissionLine, cannotSeeTabLine, missionAbout, missionWordOf } from "./mission_words.ts";
 
 export type AssistScreen = "mission" | "team" | "operate" | "browser";
+
+/** R203-C (card t_58243b48): the pages that show one mission's chat; New chat on one resets all three. The Team page keeps its own. */
+export const MISSION_PAGES: readonly AssistScreen[] = ["mission", "operate", "browser"];
+
+/** R203-C: set inside Assist.readOnly(). Not an argument of history(): the node wraps history() (wire_ui_overlord.ts) and passes on three. */
+const readingOnly = new AsyncLocalStorage<boolean>();
 
 export interface AssistMessage {
   msg_id: string;
@@ -389,6 +396,10 @@ export interface Assist {
   command?(input: { screen: AssistScreen; command: Exclude<ChatCommandName, "new">; text: string; mission_id?: string; session_id?: string; by?: string }): Promise<ChatCommandResult & { msg_id: string }>;
   newChat(screen: AssistScreen, missionId?: string): Promise<string>;
   newChatInfo?(screen: AssistScreen, missionId?: string): Promise<NewChatResult>;
+  /** R203-C: history() calls made inside `read` warm no agent session (a page reading the mission's other pages). */
+  readOnly?<T>(read: () => Promise<T>): Promise<T>;
+  /** R203-C: is `sessionId` one of this mission's page chats, open now or closed by New chat? Such a page shows the shared history. */
+  sharedSession?(missionId: string, sessionId: string): Promise<boolean>;
   /** R200 F4: optional hook for custom Assist implementations to warm a session on GET / New chat. */
   warm?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<void> | void;
   currentSessionId(screen: AssistScreen, missionId?: string): Promise<string>;
@@ -1223,19 +1234,37 @@ export function createAssist(deps: AssistDeps): Assist {
     await fs.mkdir(deps.stateDir!, { recursive: true });
     await atomicWriteJson(usageFile, d, assistWriteOpts);
   };
+  // R203-C: the sessions map also holds "closed:<session id>" -> the page key whose New chat closed it
   const currentSessionId = async (screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<string> => {
-    const clean = explicitSessionId?.trim();
-    if (clean) return clean.slice(0, 128);
-    const key = sessionId(screen, missionId);
+    const clean = explicitSessionId?.trim().slice(0, 128);
     const map = await loadSessions();
+    const closed = clean ? map[`closed:${clean}`] : undefined;
+    // a page still holding the id of a closed chat (the side panel stores it) is on that page's open chat
+    if (clean && !closed) return clean;
+    const key = closed ?? sessionId(screen, missionId);
     return map[key] || key;
+  };
+  const sharedSession = async (missionId: string, sid: string): Promise<boolean> => {
+    const map = await loadSessions();
+    return MISSION_PAGES.some((page) => {
+      const key = sessionId(page, missionId);
+      return sid === (map[key] || key) || map[`closed:${sid}`] === key;
+    });
   };
   const newChatInfo = async (screen: AssistScreen, missionId?: string): Promise<NewChatResult> =>
     serial(async () => {
       const key = sessionId(screen, missionId);
-      const next = `${key}-${randomUUID().slice(0, 8)}`;
+      const suffix = randomUUID().slice(0, 8);
+      const next = `${key}-${suffix}`;
       const map = await loadSessions();
-      map[key] = next;
+      if (missionId && MISSION_PAGES.includes(screen)) {
+        // R203-C: one mission, one chat: New chat on any of its pages starts a new one on all three
+        for (const page of MISSION_PAGES) {
+          const pageKey = sessionId(page, missionId);
+          map[`closed:${map[pageKey] || pageKey}`] = pageKey;
+          map[pageKey] = `${pageKey}-${suffix}`;
+        }
+      } else map[key] = next;
       // R163: if the sessions map cannot be saved even after the shared retry, the new session id still goes to the chat window,
       // which sends it with every message and every history read; the old session's messages stay hidden either way.
       try {
@@ -2073,7 +2102,7 @@ export function createAssist(deps: AssistDeps): Assist {
 
   async function history(screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<AssistMessage[]> {
     const sid = await currentSessionId(screen, missionId, explicitSessionId);
-    if (explicitSessionId?.trim() || ["mission", "team", "operate", "browser"].includes(screen)) {
+    if (!readingOnly.getStore() && (explicitSessionId?.trim() || ["mission", "team", "operate", "browser"].includes(screen))) {
       triggerWarm(await runtimeSession(sid));
     }
     return load(sid);
@@ -2140,11 +2169,13 @@ export function createAssist(deps: AssistDeps): Assist {
     return { ...result, msg_id };
   }
 
+  const readOnly = <T,>(read: () => Promise<T>): Promise<T> => readingOnly.run(true, read);
+
   async function partial(screen: AssistScreen, missionId?: string, sessionId?: string, since = 0): Promise<PartialReply> {
     const p = partials.get(await currentSessionId(screen, missionId, sessionId));
     if (!p) return { active: false, seq: 0, say: "" };
     return { active: true, seq: p.seq, msg_id: p.msg_id, ...(p.seq > since ? { say: p.say } : {}) };
   }
 
-  return { ask, partial, command, history, working, newChat, newChatInfo, currentSessionId, talkTargets, offlineTargets, overlordInfo, postAgent, ...(deps.openMissions ? { talkList } : {}) };
+  return { ask, partial, command, history, readOnly, sharedSession, working, newChat, newChatInfo, currentSessionId, talkTargets, offlineTargets, overlordInfo, postAgent, ...(deps.openMissions ? { talkList } : {}) };
 }

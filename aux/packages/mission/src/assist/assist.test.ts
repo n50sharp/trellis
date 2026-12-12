@@ -290,7 +290,7 @@ test("browser screen: lists attached tabs, reads the newest one fresh and acts o
   assert.equal(r.acted?.ok, true);
 });
 
-test("newChat persists across reload (stateDir) and isolates per screen + mission", async () => {
+test("newChat persists across reload (stateDir), resets the mission's three pages and leaves other missions and Team alone", async () => {
   const dir = fs.mkdtempSync("/tmp/assist-sess-");
   const s1 = scripted([JSON.stringify({ say: "first", patch: null }), JSON.stringify({ say: "second", patch: null }), JSON.stringify({ say: "after-reload", patch: null })]);
   const a1 = createAssist({ runTurn: s1.runTurn, stateDir: dir, now });
@@ -302,7 +302,7 @@ test("newChat persists across reload (stateDir) and isolates per screen + missio
   await a1.ask({ screen: "operate", text: "q2", mission_id: "m1" });
   assert.equal(s1.opts[1]!.session_id, nextSid);
 
-  // Reload from disk: keeps the new session for operate/m1, while m2 and browser keep their own sessions
+  // Reload from disk: R203-C, New chat on one mission page moved mission, operate and browser of m1; m2 and Team keep their sessions
   const a2 = createAssist({ runTurn: s1.runTurn, stateDir: dir, now });
   assert.equal(await a2.currentSessionId("operate", "m1"), nextSid);
   const hist = await a2.history("operate", "m1");
@@ -310,8 +310,27 @@ test("newChat persists across reload (stateDir) and isolates per screen + missio
   assert.equal(hist.slice(1).map((m) => m.text).join(","), "q2,second");
   await a2.ask({ screen: "operate", text: "q3", mission_id: "m1" });
   assert.equal(s1.opts[2]!.session_id, nextSid);
-  assert.equal(await a2.currentSessionId("operate", "m2"), "assist-operate-m2");
-  assert.equal(await a2.currentSessionId("browser", "m1"), "assist-browser-m1");
+  const pages = ["mission", "operate", "browser"] as const;
+  for (const page of pages) {
+    const sid = await a2.currentSessionId(page, "m1");
+    assert.ok(sid.startsWith(`assist-${page}-m1-`), `${page} of m1 has a new session, got ${sid}`);
+    assert.equal(await a2.currentSessionId(page, "m2"), `assist-${page}-m2`);
+  }
+  assert.equal(await a2.currentSessionId("team", "m1"), "assist-team-m1");
+
+  // New chat on Team, with or without a mission, moves only Team
+  const idsOfPages = () => Promise.all(["m1", "m2", undefined].flatMap((m) => pages.map((page) => a2.currentSessionId(page, m))));
+  const before = await idsOfPages();
+  const teamOfMission = await a2.newChat("team", "m1");
+  assert.notEqual(teamOfMission, "assist-team-m1");
+  assert.equal(await a2.currentSessionId("team", "m1"), teamOfMission);
+  assert.equal(await a2.currentSessionId("team"), "assist-team");
+  assert.deepEqual(await idsOfPages(), before);
+  const teamAlone = await a2.newChat("team");
+  assert.notEqual(teamAlone, "assist-team");
+  assert.equal(await a2.currentSessionId("team"), teamAlone);
+  assert.equal(await a2.currentSessionId("team", "m1"), teamOfMission);
+  assert.deepEqual(await idsOfPages(), before);
 });
 
 test("operate screen sees the attached tabs too; no tab says how to attach one", async () => {
