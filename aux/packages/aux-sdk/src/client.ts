@@ -69,8 +69,14 @@ interface JsonRpcWireResponse {
   error?: unknown;
 }
 
+export interface CoreClientMethodStats {
+  calls: number;
+  rxBytes: number;
+}
+
 interface PendingCall {
   readonly requestId: string;
+  readonly method: string;
   resolve: (value: unknown) => void;
   reject: (err: unknown) => void;
   cleanup: () => void;
@@ -89,10 +95,16 @@ class LineSocketConnection {
   private rxBuffer: Buffer = Buffer.alloc(0);
   private closed = false;
   private readonly onDisconnect: (conn: LineSocketConnection) => void;
+  private readonly onRxBytes?: (method: string, bytes: number) => void;
 
-  constructor(socket: net.Socket, onDisconnect: (conn: LineSocketConnection) => void) {
+  constructor(
+    socket: net.Socket,
+    onDisconnect: (conn: LineSocketConnection) => void,
+    onRxBytes?: (method: string, bytes: number) => void,
+  ) {
     this.socket = socket;
     this.onDisconnect = onDisconnect;
+    this.onRxBytes = onRxBytes;
 
     socket.on("data", (chunk: Buffer) => {
       this.handleData(chunk);
@@ -136,11 +148,11 @@ class LineSocketConnection {
 
       const line = lineBytes.toString("utf8");
       if (line.length === 0) continue;
-      this.handleLine(line);
+      this.handleLine(line, lineBytes.length);
     }
   }
 
-  private handleLine(line: string): void {
+  private handleLine(line: string, rxBytes: number): void {
     let parsed: JsonRpcWireResponse;
     try {
       parsed = JSON.parse(line) as JsonRpcWireResponse;
@@ -169,6 +181,7 @@ class LineSocketConnection {
     this.pending.delete(id);
     entry.cleanup();
     this.updateRef();
+    this.onRxBytes?.(entry.method, rxBytes);
 
     if (parsed.error !== undefined && parsed.error !== null) {
       entry.reject(CoreError.fromWire(parsed.error, entry.requestId));
@@ -206,6 +219,7 @@ export class CoreClient {
   private readonly nextUuid: () => string;
   private activeConnection: LineSocketConnection | null = null;
   private connectingPromise: Promise<LineSocketConnection> | null = null;
+  private readonly methodStats = new Map<string, CoreClientMethodStats>();
 
   constructor(endpointOrOptions: string | CoreClientOptions) {
     if (typeof endpointOrOptions === "string") {
@@ -482,6 +496,35 @@ export class CoreClient {
     return signal;
   }
 
+  stats(reset = false): Map<string, CoreClientMethodStats> {
+    const snapshot = new Map<string, CoreClientMethodStats>();
+    for (const [method, entry] of this.methodStats) {
+      snapshot.set(method, { calls: entry.calls, rxBytes: entry.rxBytes });
+    }
+    if (reset) {
+      this.methodStats.clear();
+    }
+    return snapshot;
+  }
+
+  private recordCall(method: string): void {
+    const cur = this.methodStats.get(method);
+    if (cur) {
+      cur.calls += 1;
+    } else {
+      this.methodStats.set(method, { calls: 1, rxBytes: 0 });
+    }
+  }
+
+  private recordRxBytes(method: string, bytes: number): void {
+    const cur = this.methodStats.get(method);
+    if (cur) {
+      cur.rxBytes += bytes;
+    } else {
+      this.methodStats.set(method, { calls: 0, rxBytes: bytes });
+    }
+  }
+
   private async invoke<R>(
     method: string,
     params: Record<string, unknown>,
@@ -489,6 +532,7 @@ export class CoreClient {
   ): Promise<R> {
     const requestId = callOpts.requestId ?? this.nextUuid();
     const signal = this.composeSignal(callOpts.signal, callOpts.timeoutMs);
+    this.recordCall(method);
 
     const wireParams: Record<string, unknown> = { ...params, request_id: requestId };
     delete wireParams.clientVersion;
@@ -553,11 +597,15 @@ export class CoreClient {
 
         const onConnect = (): void => {
           socket.removeListener("error", onConnectError);
-          const conn = new LineSocketConnection(socket, (closedConn) => {
-            if (this.activeConnection === closedConn) {
-              this.activeConnection = null;
-            }
-          });
+          const conn = new LineSocketConnection(
+            socket,
+            (closedConn) => {
+              if (this.activeConnection === closedConn) {
+                this.activeConnection = null;
+              }
+            },
+            (method, bytes) => this.recordRxBytes(method, bytes),
+          );
           this.activeConnection = conn;
           conn.updateRef();
           resolve(conn);
@@ -655,6 +703,7 @@ export class CoreClient {
 
       conn.pending.set(requestId, {
         requestId,
+        method,
         resolve: (val) => {
           if (settled) return;
           settled = true;
@@ -686,4 +735,8 @@ export class CoreClient {
 
 export function createCoreClient(endpointOrOptions: string | CoreClientOptions): CoreClient {
   return new CoreClient(endpointOrOptions);
+}
+
+export function stats(client: CoreClient, reset = false): Map<string, CoreClientMethodStats> {
+  return client.stats(reset);
 }

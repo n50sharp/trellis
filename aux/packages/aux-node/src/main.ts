@@ -23,6 +23,7 @@ import { wireMinionPages } from "./wire_ui_minion.ts";
 import { createAgentControl } from "./agent_control.ts";
 import { startPanes } from "./panes.ts";
 import { setNodeBrowserExt } from "./browser_ext.ts";
+import { startMemMeter, type MemMeterHandle } from "./mem_meter.ts";
 import { publishMinionPage } from "./tailnet.ts";
 
 interface CliConfig {
@@ -109,6 +110,7 @@ async function main(): Promise<void> {
 
   let auxCoreClient: CoreClient | null = new CoreClient({ endpoint: config.socket });
   let auxApiServer: AuxApiServerHandle | null = null;
+  let memMeter: MemMeterHandle | null = null;
   // Filled once startServices returns; the aux API reads it per client connection (fleet.tasks.*, mission.*).
   const serviceHandlers: { handlers: Record<string, (params: unknown) => Promise<unknown>> } = { handlers: {} };
   // Agent bus methods the services add (change.propose on a minion), filled once startServices returns.
@@ -209,6 +211,8 @@ async function main(): Promise<void> {
   serviceHandlers.handlers = services.handlers;
   busExtensions.handlers = services.busHandlers;
 
+  memMeter = startMemMeter({ client: auxCoreClient });
+
   // Minion only: the owner's page at the machine itself, on 127.0.0.1 (default port 4480, aux.toml [minion_pages]).
   // When Tailscale is present and not disabled, publish it on the tailnet and report page_url to the overlord.
   let minionPages: { handle: { url: string; port: number }; close(): Promise<void> } | null = null;
@@ -259,6 +263,8 @@ async function main(): Promise<void> {
   };
 
   const closeAuxApi = async (): Promise<void> => {
+    memMeter?.stop();
+    memMeter = null;
     pageAnnouncer?.close();
     await minionPages?.close().catch(() => {});
     wrappedMissionsCore?.close();
