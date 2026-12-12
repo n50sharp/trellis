@@ -4,7 +4,6 @@
 // - docs/spec/01-prd.md E03-S02 (local pinned model, licence on record, background re-embed)
 // - docs/spec/05-design.md §8 ([memory] embedder, model id, dimension, quantisation)
 
-import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -30,10 +29,12 @@ export interface MiniLmLoadOptions {
   maxTokens?: number;
   /** Maximum texts per ONNX Runtime batch call (default 32). */
   batchSize?: number;
-  /** ORT intra-op threads (default min(4, availableParallelism())). */
+  /** ORT intra-op threads (default 1). */
   threads?: number;
   /** Enable ORT CPU memory arena (default false to cap RSS per spike M1). */
   enableCpuMemArena?: boolean;
+  /** Test seam: replaces loadOnnxRuntime. */
+  loadOrt?: () => Promise<OrtModule>;
 }
 
 type OrtTensor = {
@@ -90,35 +91,43 @@ export class MiniLmEmbedder implements Embedder {
   readonly quantizer = "int8" as const;
   readonly licence: string;
   readonly modelDir: string;
-  readonly #ort: OrtModule;
-  readonly #session: OrtSession;
+  readonly #weightsPath: string;
   readonly #tokenizer: BertWordPieceTokenizer;
-  readonly #inputNames: Set<string>;
   readonly #batchSize: number;
+  readonly #threads: number;
+  readonly #enableCpuMemArena: boolean;
+  readonly #loadOrt: () => Promise<OrtModule>;
+  #ort: OrtModule | null = null;
+  #session: OrtSession | null = null;
+  #inputNames: Set<string> | null = null;
+  #sessionPromise: Promise<{ ort: OrtModule; session: OrtSession; inputNames: Set<string> }> | null = null;
   #disposed = false;
 
   private constructor(
     spec: ModelSpec,
     modelDir: string,
-    ort: OrtModule,
-    session: OrtSession,
+    weightsPath: string,
     tokenizer: BertWordPieceTokenizer,
     batchSize: number,
+    threads: number,
+    enableCpuMemArena: boolean,
+    loadOrt: () => Promise<OrtModule>,
   ) {
     this.id = spec.id;
     this.dim = spec.dim;
     this.licence = spec.licence;
     this.modelDir = modelDir;
-    this.#ort = ort;
-    this.#session = session;
+    this.#weightsPath = weightsPath;
     this.#tokenizer = tokenizer;
-    this.#inputNames = new Set(session.inputNames);
     this.#batchSize = batchSize;
+    this.#threads = threads;
+    this.#enableCpuMemArena = enableCpuMemArena;
+    this.#loadOrt = loadOrt;
   }
 
   /**
-   * Verify model + tokenizer files offline, lazily load onnxruntime-node, and open an ONNX CPU session.
-   * Throws ModelFilesError if files are missing or fail SHA-256 checksum verification.
+   * Verify model + tokenizer files offline; defer loading onnxruntime-node and opening the ONNX CPU session
+   * until the first embed() call. Throws ModelFilesError if files are missing or fail SHA-256 verification.
    */
   static async load(opts: MiniLmLoadOptions = {}): Promise<MiniLmEmbedder> {
     const spec = opts.spec ?? MINILM_SPEC;
@@ -128,33 +137,62 @@ export class MiniLmEmbedder implements Embedder {
     const paths = verifyModelFiles(modelDir, spec);
     const maxTokens = opts.maxTokens ?? DEFAULT_MAX_TOKENS;
     const tokenizer = BertWordPieceTokenizer.fromFiles(paths.tokenizerPath, paths.tokenizerConfigPath, maxTokens);
-    const ort = await loadOnnxRuntime();
-    const threads = opts.threads ?? Math.max(1, Math.min(4, os.availableParallelism()));
-    const session = await ort.InferenceSession.create(paths.weightsPath, {
-      executionProviders: ["cpu"],
-      graphOptimizationLevel: "all",
-      intraOpNumThreads: threads,
-      interOpNumThreads: 1,
-      enableCpuMemArena: opts.enableCpuMemArena ?? false,
-    });
+    const threads = Math.max(1, opts.threads ?? 1);
+    const enableCpuMemArena = opts.enableCpuMemArena ?? false;
     const batchSize = Math.max(1, opts.batchSize ?? DEFAULT_MINILM_BATCH);
-    return new MiniLmEmbedder(spec, modelDir, ort, session, tokenizer, batchSize);
+    const loadOrt = opts.loadOrt ?? loadOnnxRuntime;
+    return new MiniLmEmbedder(spec, modelDir, paths.weightsPath, tokenizer, batchSize, threads, enableCpuMemArena, loadOrt);
+  }
+
+  async #ensureSession(): Promise<{ ort: OrtModule; session: OrtSession; inputNames: Set<string> }> {
+    if (this.#session !== null && this.#ort !== null && this.#inputNames !== null) {
+      return { ort: this.#ort, session: this.#session, inputNames: this.#inputNames };
+    }
+    if (this.#sessionPromise === null) {
+      this.#sessionPromise = (async () => {
+        const ort = await this.#loadOrt();
+        const session = await ort.InferenceSession.create(this.#weightsPath, {
+          executionProviders: ["cpu"],
+          graphOptimizationLevel: "all",
+          intraOpNumThreads: this.#threads,
+          interOpNumThreads: 1,
+          enableCpuMemArena: this.#enableCpuMemArena,
+        });
+        if (this.#disposed) {
+          await session.release();
+          throw new Error("MiniLmEmbedder has been disposed");
+        }
+        const inputNames = new Set(session.inputNames);
+        this.#ort = ort;
+        this.#session = session;
+        this.#inputNames = inputNames;
+        return { ort, session, inputNames };
+      })().catch((err) => {
+        this.#sessionPromise = null;
+        throw err;
+      });
+    }
+    return this.#sessionPromise;
   }
 
   async embed(texts: string[]): Promise<Float32Array[]> {
     if (this.#disposed) throw new Error("MiniLmEmbedder has been disposed");
     if (texts.length === 0) return [];
 
+    const loaded = await this.#ensureSession();
     const out: Float32Array[] = [];
     for (let off = 0; off < texts.length; off += this.#batchSize) {
       const slice = texts.slice(off, off + this.#batchSize);
-      const vecs = await this.#runBatch(slice);
+      const vecs = await this.#runBatch(slice, loaded);
       out.push(...vecs);
     }
     return out;
   }
 
-  async #runBatch(texts: string[]): Promise<Float32Array[]> {
+  async #runBatch(
+    texts: string[],
+    loaded: { ort: OrtModule; session: OrtSession; inputNames: Set<string> },
+  ): Promise<Float32Array[]> {
     const encoded = texts.map((t) => this.#tokenizer.encode(t));
     const b = encoded.length;
     const seqLen = Math.max(1, ...encoded.map((e) => e.inputIds.length));
@@ -170,14 +208,14 @@ export class MiniLmEmbedder implements Embedder {
     }
 
     const feeds: Record<string, unknown> = {};
-    if (this.#inputNames.has("input_ids")) feeds.input_ids = new this.#ort.Tensor("int64", ids, [b, seqLen]);
-    if (this.#inputNames.has("attention_mask")) feeds.attention_mask = new this.#ort.Tensor("int64", mask, [b, seqLen]);
-    if (this.#inputNames.has("token_type_ids")) {
-      feeds.token_type_ids = new this.#ort.Tensor("int64", new BigInt64Array(b * seqLen), [b, seqLen]);
+    if (loaded.inputNames.has("input_ids")) feeds.input_ids = new loaded.ort.Tensor("int64", ids, [b, seqLen]);
+    if (loaded.inputNames.has("attention_mask")) feeds.attention_mask = new loaded.ort.Tensor("int64", mask, [b, seqLen]);
+    if (loaded.inputNames.has("token_type_ids")) {
+      feeds.token_type_ids = new loaded.ort.Tensor("int64", new BigInt64Array(b * seqLen), [b, seqLen]);
     }
 
-    const res = await this.#session.run(feeds);
-    const tensor = res.last_hidden_state ?? res[this.#session.outputNames[0]!]!;
+    const res = await loaded.session.run(feeds);
+    const tensor = res.last_hidden_state ?? res[loaded.session.outputNames[0]!]!;
     const dims = tensor.dims;
     const seq = dims[1]!;
     const d = dims[2]!;
@@ -206,6 +244,17 @@ export class MiniLmEmbedder implements Embedder {
   async dispose(): Promise<void> {
     if (this.#disposed) return;
     this.#disposed = true;
-    await this.#session.release();
+    if (this.#session !== null) {
+      await this.#session.release();
+      return;
+    }
+    if (this.#sessionPromise !== null) {
+      try {
+        const { session } = await this.#sessionPromise;
+        await session.release();
+      } catch {
+        // Session creation failed or saw #disposed; nothing left to release.
+      }
+    }
   }
 }

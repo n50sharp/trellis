@@ -301,3 +301,130 @@ test("MiniLmEmbedder end-to-end generation switch and hybrid recall on real node
   const exactHits = await recall(db, { text: "E_ZX4471", agent_id: "a1", k: 2, now: NOW });
   assert.equal(exactHits[0]?.ref, ids.get("Build failed with error E_ZX4471 on the arm64 runner"));
 });
+
+test("MiniLmEmbedder: creating the embedder loads nothing; first embed loads once even with 2 concurrent calls; options carry 1 thread", async (t) => {
+  const modelDir = await tempDirOnly(t);
+  const filesData: Record<string, Buffer> = {
+    "onnx/model_quantized.onnx": Buffer.from("fake-onnx-bytes"),
+    "tokenizer.json": Buffer.from(
+      '{"model":{"vocab":{"[PAD]":0,"[UNK]":100,"[CLS]":101,"[SEP]":102,"hello":4,"world":5}}}',
+    ),
+    "tokenizer_config.json": Buffer.from('{"cls_token":"[CLS]","sep_token":"[SEP]"}'),
+    "config.json": Buffer.from('{"hidden_size":384}'),
+  };
+  for (const [relPath, buf] of Object.entries(filesData)) {
+    const full = path.join(modelDir, relPath);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, buf);
+  }
+  const sha = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex");
+  const spec: ModelSpec = {
+    ...MINILM_SPEC,
+    files: Object.entries(filesData).map(([relPath, buf]) => ({ relPath, size: buf.length, sha256: sha(buf) })),
+  };
+
+  // Part 1: MiniLmEmbedder.load() in a fresh process must not load onnxruntime.
+  const pkgRoot = path.resolve(import.meta.dirname, "..");
+  const res = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+      import { createRequire } from "node:module";
+      import { MiniLmEmbedder } from "./src/minilm.ts";
+      const modelDir = process.env.TEST_MODEL_DIR;
+      const spec = JSON.parse(process.env.TEST_SPEC_JSON);
+      await MiniLmEmbedder.load({ modelDir, spec });
+      const req = createRequire(import.meta.url);
+      const keys = Object.keys(req.cache ?? {});
+      if (keys.some((k) => k.includes("onnxruntime"))) {
+        console.error("UNEXPECTED ORT LOADED:", keys);
+        process.exit(2);
+      }
+      console.log("LAZY_MINILM_OK");
+      `,
+    ],
+    {
+      cwd: pkgRoot,
+      encoding: "utf8",
+      env: { ...process.env, TEST_MODEL_DIR: modelDir, TEST_SPEC_JSON: JSON.stringify(spec) },
+    },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /LAZY_MINILM_OK/);
+
+  // Part 2: 2 concurrent embed() calls load ORT and create the session once, with 1 thread.
+  class FakeTensor {
+    type: "int64";
+    data: BigInt64Array;
+    dims: number[];
+    constructor(type: "int64", data: BigInt64Array, dims: number[]) {
+      this.type = type;
+      this.data = data;
+      this.dims = dims;
+    }
+  }
+
+  let loadOrtCalls = 0;
+  let createCalls = 0;
+  const capturedOptions: Array<Record<string, unknown>> = [];
+
+  const loadOrt = async () => {
+    loadOrtCalls++;
+    return {
+      Tensor: FakeTensor,
+      InferenceSession: {
+        create: async (_weightsPath: string, options: Record<string, unknown>) => {
+          createCalls++;
+          await new Promise((r) => setTimeout(r, 10));
+          capturedOptions.push(options);
+          return {
+            inputNames: ["input_ids", "attention_mask", "token_type_ids"],
+            outputNames: ["last_hidden_state"],
+            run: async (feeds: Record<string, unknown>) => {
+              const [b, seq] = (feeds.input_ids as FakeTensor).dims as [number, number];
+              return {
+                last_hidden_state: {
+                  dims: [b, seq, 384],
+                  data: new Float32Array(b * seq * 384).fill(1),
+                },
+              };
+            },
+            release: async () => {},
+          };
+        },
+      },
+    };
+  };
+
+  const emb = await MiniLmEmbedder.load({ modelDir, spec, loadOrt } as unknown as Parameters<typeof MiniLmEmbedder.load>[0]);
+  assert.equal(loadOrtCalls, 0);
+  assert.equal(createCalls, 0);
+
+  const [v1, v2] = await Promise.all([emb.embed(["hello"]), emb.embed(["world"])]);
+  assert.equal(loadOrtCalls, 1);
+  assert.equal(createCalls, 1);
+  assert.equal(capturedOptions.length, 1);
+  assert.equal(capturedOptions[0]!.intraOpNumThreads, 1);
+  assert.equal(capturedOptions[0]!.interOpNumThreads, 1);
+  assert.equal(v1.length, 1);
+  assert.equal(v1[0]!.length, 384);
+  assert.equal(v2.length, 1);
+  assert.equal(v2[0]!.length, 384);
+
+  await emb.dispose();
+});
+
+test("MiniLmEmbedder: fixed sentence gives the same vector as before (cosine > 0.9999)", { skip: realSkip }, async (t) => {
+  const emb1 = await MiniLmEmbedder.load({ modelDir: realModelDir! });
+  t.after(() => emb1.dispose());
+  const emb4 = await MiniLmEmbedder.load({ modelDir: realModelDir!, threads: 4 });
+  t.after(() => emb4.dispose());
+
+  const sentence = "Our organisation colour scheme is teal";
+  const v1 = await emb1.embed([sentence]);
+  const v4 = await emb4.embed([sentence]);
+  const sim = cosine(v1[0]!, v4[0]!);
+  assert.ok(sim > 0.9999, `expected cosine > 0.9999, got ${sim}`);
+});
