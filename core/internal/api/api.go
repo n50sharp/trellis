@@ -62,9 +62,37 @@ const (
 	// adds E_INVALID to errs, change this one constant.
 	CodeInvalid = errs.E_BAD_REQUEST
 
-	// defaultIdempotencyCap is the capacity of the in-memory request_id LRU cache.
+	// defaultIdempotencyCap is the most entries the in-memory request_id cache holds.
 	defaultIdempotencyCap = 1024
+
+	// defaultIdempotencyMaxBytes is the most result bytes the request_id cache holds (v1.2.0 M1, R206).
+	defaultIdempotencyMaxBytes = 32 << 20
+
+	// idempotencyTTL is how long a cached result can be replayed (v1.2.0 M1, R206).
+	idempotencyTTL = 10 * time.Minute
 )
+
+// idempotentMethods is the allow-list of methods whose successful result is kept for replay: the ones that
+// change something (write the ledger, a store, a node, a process or the outside world). A repeated request_id
+// on these returns the first result instead of acting twice. Everything else (ledger.read, blob.get, *.status,
+// *.list, health.ping, audit.export, fleet.status ...) only reads, so a repeat is simply run again and its
+// result is never kept: ledger.read pages and blob.get bodies are big and the aux client sends a fresh
+// request_id on every call, so keeping them only used memory (v1.2.0 M1, R206). A new method that changes
+// something must be added here to keep its replay guarantee.
+var idempotentMethods = map[string]bool{
+	"ledger.append": true, "ledger.redact": true, "blob.put": true,
+	"policy.decide": true, "escalate": true, "escalation.consume": true, "approvals.decide": true,
+	"net.request": true, "secret.put": true, "secret.rotate": true, "secret.revoke": true,
+	"proc.launch": true, "proc.signal": true, "profile.create": true, "profile.delete": true,
+	"pane.open": true, "pane.act": true, "pane.lease": true, "pane.canvas_show": true,
+	"fleet.send": true, "fleet.request": true, "fleet.send_object": true,
+	"release.apply": true, "release.stage": true, "release.activate": true,
+	"release.rollback": true, "release.quarantine": true,
+	"term.run": true, "provider.setup": true, "backup.run": true, "realm.promote": true,
+	"node.approve": true, "node.revoke": true, "node.scope_set": true, "node.restart": true,
+	"gate.run": true, "gate.report": true, "stop.set": true, "stop.clear": true,
+	"budget.set": true, "live.publish": true, "live.reply": true,
+}
 
 // Standard JSON-RPC 2.0 integer error codes paired with errs.Error in data.
 const (
@@ -302,9 +330,14 @@ type Server struct {
 	// Redact, if set, filters secret values out of log lines and flight recorder snapshots (E19-S04).
 	Redact func([]byte) []byte
 
+	// IdempotencyMaxBytes caps the result bytes the request_id cache holds; 0 means 32 MiB (v1.2.0 M1, R206).
+	IdempotencyMaxBytes int64
+	// IdempotencyNow is the clock the request_id cache expiry reads; nil means time.Now (tests set it).
+	IdempotencyNow func() time.Time
+
 	mu             sync.Mutex
 	methods        map[string]MethodFunc // see Handle (hooks.go)
-	cache          *idempotencyLRU
+	cache          *idempotencyCache
 	inflight       map[string]*inflightCall
 	auxMu          sync.Mutex
 	auxActiveConns int
@@ -348,73 +381,107 @@ type inflightCall struct {
 	resp        rpcResponse
 }
 
-// idempotencyEntry stores the fingerprinted request and serialized result in the in-memory LRU cache.
-// Note: this is an in-memory LRU (capacity defaultIdempotencyCap, keyed by principal and
-// request_id). It satisfies the first-slice single-process idempotency of docs/spec/05-design.md
-// section 5.2; results do not survive a restart and old entries are evicted. A durable store is a
-// later card. Errors are never cached, so a failed call can be retried with the same request_id.
+// idempotencyEntry stores the fingerprinted request and serialized result in the in-memory request_id cache.
+// The cache is keyed by principal and request_id and satisfies the first-slice single-process idempotency
+// of docs/spec/05-design.md section 5.2; results do not survive a restart. Entries leave in the order they
+// were added: when they are 10 minutes old, when the result bytes pass the budget (32 MiB), or when the
+// entry count passes defaultIdempotencyCap. A durable store is a later card. Errors are never cached, so a
+// failed call can be retried with the same request_id.
 type idempotencyEntry struct {
 	key         string
 	fingerprint string
 	result      json.RawMessage
+	added       time.Time
 }
 
-type idempotencyLRU struct {
-	cap   int
-	ll    *list.List
-	items map[string]*list.Element
+type idempotencyCache struct {
+	cap      int
+	maxBytes int64
+	ttl      time.Duration
+	bytes    int64      // sum of len(result) over all entries
+	ll       *list.List // front = newest
+	items    map[string]*list.Element
 }
 
-func newIdempotencyLRU(capacity int) *idempotencyLRU {
+func newIdempotencyCache(capacity int, maxBytes int64, ttl time.Duration) *idempotencyCache {
 	if capacity <= 0 {
 		capacity = defaultIdempotencyCap
 	}
-	return &idempotencyLRU{
-		cap:   capacity,
-		ll:    list.New(),
-		items: make(map[string]*list.Element, capacity),
+	if maxBytes <= 0 {
+		maxBytes = defaultIdempotencyMaxBytes
+	}
+	return &idempotencyCache{cap: capacity, maxBytes: maxBytes, ttl: ttl, ll: list.New(), items: map[string]*list.Element{}}
+}
+
+func (c *idempotencyCache) remove(el *list.Element) {
+	c.ll.Remove(el)
+	e := el.Value.(idempotencyEntry)
+	c.bytes -= int64(len(e.result))
+	delete(c.items, e.key)
+}
+
+// expire drops every entry added at or before now-ttl. The list is in add order, so it stops at the first young one.
+func (c *idempotencyCache) expire(now time.Time) {
+	for el := c.ll.Back(); el != nil; el = c.ll.Back() {
+		if now.Sub(el.Value.(idempotencyEntry).added) <= c.ttl {
+			return
+		}
+		c.remove(el)
 	}
 }
 
-func (c *idempotencyLRU) get(key string) (idempotencyEntry, bool) {
+func (c *idempotencyCache) get(key string, now time.Time) (idempotencyEntry, bool) {
+	c.expire(now)
 	el, ok := c.items[key]
 	if !ok {
 		return idempotencyEntry{}, false
 	}
-	c.ll.MoveToFront(el)
 	return el.Value.(idempotencyEntry), true
 }
 
-func (c *idempotencyLRU) put(entry idempotencyEntry) {
+func (c *idempotencyCache) put(entry idempotencyEntry, now time.Time) {
+	c.expire(now)
 	if el, ok := c.items[entry.key]; ok {
-		c.ll.MoveToFront(el)
-		el.Value = entry
-		return
+		c.remove(el)
 	}
-	if c.ll.Len() >= c.cap {
-		oldest := c.ll.Back()
-		if oldest != nil {
-			c.ll.Remove(oldest)
-			oldEntry := oldest.Value.(idempotencyEntry)
-			delete(c.items, oldEntry.key)
-		}
+	if int64(len(entry.result)) > c.maxBytes {
+		return // one result bigger than the whole budget is not kept
 	}
-	el := c.ll.PushFront(entry)
-	c.items[entry.key] = el
+	entry.added = now
+	for c.ll.Len() > 0 && (c.ll.Len() >= c.cap || c.bytes+int64(len(entry.result)) > c.maxBytes) {
+		c.remove(c.ll.Back())
+	}
+	c.items[entry.key] = c.ll.PushFront(entry)
+	c.bytes += int64(len(entry.result))
+}
+
+// idemNow reads the cache clock.
+func (s *Server) idemNow() time.Time {
+	if s.IdempotencyNow != nil {
+		return s.IdempotencyNow()
+	}
+	return time.Now()
+}
+
+// idemCache returns the cache, making it on first use. The caller holds s.mu.
+func (s *Server) idemCache() *idempotencyCache {
+	if s.cache == nil {
+		s.cache = newIdempotencyCache(defaultIdempotencyCap, s.IdempotencyMaxBytes, idempotencyTTL)
+	}
+	return s.cache
 }
 
 // CacheStats reports the idempotency cache size: entries held and the total bytes of their cached results.
 // It is read by trellisd's periodic 'mem' line (v1.2.0 M0a, R206) and takes the same lock the cache uses.
+// Entries older than 10 minutes are dropped first, so the 'mem' line shows what is really held.
 func (s *Server) CacheStats() (entries int, bytes int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cache == nil {
 		return 0, 0
 	}
-	for el := s.cache.ll.Front(); el != nil; el = el.Next() {
-		bytes += int64(len(el.Value.(idempotencyEntry).result))
-	}
-	return s.cache.ll.Len(), bytes
+	s.cache.expire(s.idemNow())
+	return s.cache.ll.Len(), s.cache.bytes
 }
 
 // ListenAndServe opens a platform transport listener on endpoint and serves connections until ctx is canceled.
@@ -854,13 +921,11 @@ func (s *Server) handleLine(ctx context.Context, peer Peer, line []byte) rpcResp
 	}
 
 	s.mu.Lock()
-	if s.cache == nil {
-		s.cache = newIdempotencyLRU(defaultIdempotencyCap)
-	}
+	cache := s.idemCache()
 	if s.inflight == nil {
 		s.inflight = make(map[string]*inflightCall)
 	}
-	if cached, ok := s.cache.get(cacheKey); ok {
+	if cached, ok := cache.get(cacheKey, s.idemNow()); ok {
 		s.mu.Unlock()
 		if cached.fingerprint != fingerprint {
 			return conflict()
@@ -891,8 +956,8 @@ func (s *Server) handleLine(ctx context.Context, peer Peer, line []byte) rpcResp
 		// A connection takeover cannot be replayed onto another connection.
 		call.resp = newErrorResponse(nil, rpcCodeServerError, errs.E_CONFLICT,
 			fmt.Sprintf("request_id %q started a connection takeover; it cannot be replayed", reqID))
-	} else if resp.Error == nil {
-		s.cache.put(idempotencyEntry{key: cacheKey, fingerprint: fingerprint, result: resp.Result})
+	} else if resp.Error == nil && idempotentMethods[req.Method] {
+		cache.put(idempotencyEntry{key: cacheKey, fingerprint: fingerprint, result: resp.Result}, s.idemNow())
 	}
 	delete(s.inflight, cacheKey)
 	s.mu.Unlock()
