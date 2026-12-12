@@ -2,8 +2,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
-import "../../static/startup.test.mjs";
-import "../../static/static-css.test.mjs";
 
 import { createMissionHandler } from "./index.ts";
 

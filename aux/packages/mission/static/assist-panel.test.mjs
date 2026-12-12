@@ -1,10 +1,29 @@
-// T205 assistant panel tests (DOM-free, run through src/ui/assist-panel.static.test.ts).
+// T205 assistant panel tests (DOM-free, run by the static glob in package.json).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { test } from "node:test";
-
 import { FakeDocument } from "../src/kanban/fakedom.ts";
-import { mountAssist } from "./assist-panel.mjs";
+import { mountAssist, approvalNote, CHAT_COMMANDS, parseChatCommand } from "./assist-panel.mjs";
+import { MSG_TYPES, messageActions, renderChatMessages } from "./chat.mjs";
+
+// Shared helpers (one copy for the merged cards below).
+function buttons(root) {
+  const out = [];
+  const walk = (n) => {
+    if (n?.tagName === "BUTTON") out.push(n);
+    for (const c of n?.children ?? []) walk(c);
+  };
+  walk(root);
+  return out;
+}
+
+async function waitFor(fn, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!fn()) {
+    if (Date.now() > deadline) throw new Error("waitFor timed out");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
 
 function makeHost() {
   const doc = new FakeDocument();
@@ -490,6 +509,7 @@ const approvalMsg = (state, text) => ({
   at: "2026-11-27T10:00:01Z",
   approval: { request_id: "req-1", state, label: 'link "Agents"', summary: 'Clicked link "Agents"', kind: "click", wait_s: 120, deadline: 0 },
 });
+
 const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 
 test("a pending approval shows Approve and Deny; Approve posts the decision and the buttons go away", async () => {
@@ -626,6 +646,7 @@ test("a refused canvas decision shows the error and keeps the buttons", async ()
 // ---- a mission step that waits for the owner shows up in the chat by itself (live check 27 Nov) ----
 
 const orderCard = (rows) => ({ msg_id: "order:m-1:1", mission_id: "m-1", from: "overlord", type: "approval", text: "1 confirmation", at: "2026-11-27T10:00:02Z", rows });
+
 const row = (state, what = "sha256:abc") => ({ request_id: "req-9", node: "n_min", minion: "n_min", what, irreversible_class: "none", expires_at: "2026-11-27T10:02:02Z", state });
 
 test("idle poll: an approval that arrives while the owner types nothing is drawn, Approve and Deny included", async () => {
@@ -714,6 +735,7 @@ const KANBAN = {
   }),
   "GET /mission/api/assist?screen=mission&mission_id=m-1": () => ({ status: 200, body: { messages: [] } }),
 };
+
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 async function mountAt(extra = {}) {
@@ -896,14 +918,17 @@ test("R44: two screens share the chat: a message sent on one appears on the othe
 // ---- R45/R89: Talk to picker ----
 // R89: one Talk to pull-down; set the value, fire change
 const talkSel = (host) => host.querySelector(".at-select");
+
 function chooseAgent(host, v) {
   const sel = talkSel(host);
   sel.value = v;
   sel.dispatch("change");
 }
+
 function chooseMachine(host, to) {
   chooseAgent(host, to);
 }
+
 const optText = (sel) => sel.all().filter((o) => o.tagName === "OPTION").map((o) => o.textContent);
 
 const AGENTS = {
@@ -1205,6 +1230,7 @@ test("R55: the Mission agent chip sends `to: mission`", async () => {
 
 // ---- R57: Agent Chat "Talk to" redesign ----
 const RAW = "n_zdccf6cctgfx3lto5fz4dih5q";
+
 const R57_TALK = (offline = []) => ({
   "GET /mission/api/assist/talk?mission_id=m-1": () => ({
     status: 200,
@@ -1500,9 +1526,6 @@ test("R62: when the talk list comes back empty the pull-downs still show the cho
   assert.equal(talkSel(host).value, `machine:${RAW}`);
 });
 
-// ---- R78 (v0.11.1): an open judgement is pinned at the top of the chat while the mission waits for the owner ----
-import { MSG_TYPES, messageActions, renderChatMessages } from "./chat.mjs";
-
 const WAIT_TEXT = "Waiting for you: check the goals and press Complete.";
 
 test("R78: Agent Chat pins the waiting judgement above the log, with no Complete button of its own", async () => {
@@ -1556,6 +1579,7 @@ const hhmm = (iso) => {
   const d = new Date(iso);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
+
 const runMsg = (over = {}, text = "I need your approval to do this: open the price list. It waits until you answer.") => ({
   msg_id: "ap-run:1",
   role: "agent",
@@ -2254,3 +2278,2208 @@ test("R198-P: no Steps, New chat, or Maximize buttons; mic icon inside message b
     panel.close();
   }
 });
+
+// ===== merged from static/approvals-in-chat.test.mjs =====
+{
+// R113b (Kheira v1.0.7): approvals live only in Agent Chat. A pending approval shows in the chat with Approve / Deny; the
+// Operation page drawer has Alerts, Audit and Findings but no Approvals tab or badge (the drawer test is in operate.test.mjs).
+test("R113b: a pending approval shows in Agent Chat with Approve and Deny", async () => {
+  const doc = new FakeDocument();
+  const host = doc.createElement("aside");
+  host.id = "assist-panel";
+  doc.body.append(host);
+  const fetch = async (url) => {
+    if (url === "/mission/api/assist?screen=operate") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          messages: [
+            {
+              msg_id: "ap-run:1",
+              role: "agent",
+              text: "May I restart the database?",
+              at: "2026-12-05T10:00:00.000Z",
+              approval: { request_id: "run:1", state: "pending", label: "Restart db", summary: "Restart db", kind: "run", wait_s: 0, deadline: 0 },
+            },
+          ],
+        }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
+  };
+  mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await new Promise((r) => setTimeout(r, 20));
+  const labels = buttons(host).map((b) => b.textContent);
+  assert.ok(labels.includes("Approve"), "chat has Approve");
+  assert.ok(labels.includes("Deny"), "chat has Deny");
+});
+
+test("R113b: nothing else shows approvals: the old tab, cards and badge are gone", () => {
+  const here = (p) => new URL(p, import.meta.url);
+  const operate = readFileSync(here("./operate.mjs"), "utf8");
+  const html = readFileSync(here("./operate.html"), "utf8");
+  const ops = readFileSync(here("./ops.mjs"), "utf8");
+  assert.doesNotMatch(operate, /id:\s*"approvals"/, "no approvals tab registered in the drawer");
+  assert.doesNotMatch(operate, /tabs-approvals|approvalsBadge|menuApprovalsBadge/);
+  assert.doesNotMatch(html, /approvals/i, "no approvals tab, label or badge in operate.html");
+  assert.doesNotMatch(ops, /tabs-approvals|change-card|recommend-card|confirm-card|tabs-machines/);
+  for (const gone of [
+    "tabs-approvals.mjs", "approvals.css", "change-card.mjs", "recommend-card.mjs", "confirm-card.mjs", "trust-cards.css",
+    "sidepanel.mjs", "tabs-machines.mjs", "backup-card.mjs", "updates.mjs",
+  ]) {
+    assert.equal(existsSync(here(`./${gone}`)), false, `${gone} is deleted`);
+  }
+});
+}
+
+// ===== merged from static/assist-panel-d101.test.mjs =====
+{
+// D101 (Kheira v1.0.4): a window that did not press New chat (another page window, or the add-on) shows the new empty chat on its
+// next poll when the node says the chat session changed; the window that pressed it stays empty on every poll after.
+/** One node: a chat log, a session id, New chat clears the log and changes the session (what the minion page does). */
+function node() {
+  const state = { session: "minion-page", log: [{ msg_id: "c0", role: "owner", text: "old question", at: "2026-12-04T10:00:00.000Z" }, { msg_id: "c1", role: "agent", text: "old answer", at: "2026-12-04T10:00:01.000Z" }], gets: 0 };
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
+    if (method === "GET" && url.startsWith("/mission/api/assist?screen=operate")) {
+      state.gets += 1;
+      return reply(200, { messages: state.log.slice(), session_id: state.session });
+    }
+    if (method === "POST" && url === "/mission/api/assist/new") {
+      state.session = "minion-page-1";
+      state.log = [];
+      return reply(200, { session_id: state.session });
+    }
+    return reply(404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+  };
+  return { state, fetch };
+}
+
+test("D101: the window that did not press New chat shows the new empty chat on its next poll, and stays empty", async () => {
+  const n = node();
+  const a = makeHost();
+  const b = makeHost();
+  const pa = mountAssist(a.host, { screen: "operate", fetch: n.fetch, doc: a.doc, pollMs: 15, idlePollMs: 15 });
+  const pb = mountAssist(b.host, { screen: "operate", fetch: n.fetch, doc: b.doc, pollMs: 15, idlePollMs: 15 });
+  try {
+    await Promise.all([pa.ready, pb.ready]);
+    await waitFor(() => /old answer/.test(b.host.textContent) && n.state.gets >= 4);
+    assert.equal(a.host.querySelector(".assist-new-chat"), null);
+    a.host.querySelector(".assist-input").value = "/new";
+    a.host.querySelector(".assist-form").dispatch("submit");
+    await waitFor(() => !/old (question|answer)/.test(b.host.textContent) && !/old (question|answer)/.test(a.host.textContent));
+    const seen = n.state.gets;
+    await waitFor(() => n.state.gets >= seen + 3);
+    assert.doesNotMatch(a.host.textContent, /old (question|answer)/, "the window that pressed New chat stays empty");
+    assert.doesNotMatch(b.host.textContent, /old (question|answer)/, "the other window stays empty");
+    assert.equal(b.host.querySelectorAll(".assist-msg-agent").length, 0);
+  } finally {
+    pa.close();
+    pb.close();
+  }
+});
+
+test("D101: a node that names no chat session (the overlord) never clears the window", async () => {
+  const n = node();
+  const plain = async (url, init) => {
+    const r = await n.fetch(url, init);
+    const body = await r.json();
+    delete body.session_id;
+    return { ok: r.ok, status: r.status, json: async () => body };
+  };
+  const a = makeHost();
+  const p = mountAssist(a.host, { screen: "operate", fetch: plain, doc: a.doc, pollMs: 15, idlePollMs: 15 });
+  try {
+    await p.ready;
+    await waitFor(() => /old answer/.test(a.host.textContent) && n.state.gets >= 4);
+    n.state.session = "minion-page-1"; // would have changed, but the reply does not say so
+    await waitFor(() => n.state.gets >= 7);
+    assert.match(a.host.textContent, /old answer/);
+  } finally {
+    p.close();
+  }
+});
+}
+
+// ===== merged from static/assist-panel-d85.test.mjs =====
+{
+// D85: assist-panel deduplicates agent reply between POST /mission/api/assist and GET poll rows.
+async function waitFor(fn, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  while (!fn()) {
+    if (Date.now() > deadline) throw new Error("waitFor timed out");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+test("D85: send once then 3 polls with mismatched msg_id renders only 1 agent bubble", async () => {
+  const { doc, host } = makeHost();
+  let getCount = 0;
+  let sent = false;
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => {
+      getCount += 1;
+      if (!sent) return { status: 200, body: { messages: [] } };
+      return {
+        status: 200,
+        body: {
+          messages: [
+            { msg_id: "c0-100", role: "owner", text: "what app is open?", at: "2026-12-03T10:00:00.000Z" },
+            { msg_id: "c1-200", role: "agent", text: "No apps are open.", at: "2026-12-03T10:00:01.000Z" },
+          ],
+        },
+      };
+    },
+    "POST /mission/api/assist": () => {
+      sent = true;
+      return { status: 200, body: { msg_id: "m-100", say: "No apps are open.", patch: null } };
+    },
+  });
+
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 10, idlePollMs: 10 });
+  try {
+    await panel.ready;
+    const input = host.querySelector(".assist-input");
+    const form = host.querySelector(".assist-form");
+    input.value = "what app is open?";
+    form.dispatch("submit");
+
+    await waitFor(() => sent && getCount >= 4);
+    assert.equal(host.querySelectorAll(".assist-msg-agent").length, 1);
+  } finally {
+    panel.close();
+  }
+});
+
+test("D85: poll returns owner+agent rows BEFORE POST resolves, then 2 more polls -> still 1 agent bubble", async () => {
+  const { doc, host } = makeHost();
+  let getCount = 0;
+  let postStarted = false;
+  let resolvePost;
+  const postPromise = new Promise((r) => {
+    resolvePost = r;
+  });
+  let resolveFirstPollAfterSend;
+  const firstPollAfterSend = new Promise((r) => {
+    resolveFirstPollAfterSend = r;
+  });
+
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => {
+      getCount += 1;
+      if (!postStarted) return { status: 200, body: { messages: [] } };
+      resolveFirstPollAfterSend();
+      return {
+        status: 200,
+        body: {
+          messages: [
+            { msg_id: "c0-100", role: "owner", text: "what app is open?", at: "2026-12-03T10:00:00.000Z" },
+            { msg_id: "c1-200", role: "agent", text: "No apps are open.", at: "2026-12-03T10:00:01.000Z" },
+          ],
+        },
+      };
+    },
+    "POST /mission/api/assist": async () => {
+      postStarted = true;
+      return postPromise;
+    },
+  });
+
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 10, idlePollMs: 10 });
+  try {
+    await panel.ready;
+    const input = host.querySelector(".assist-input");
+    const form = host.querySelector(".assist-form");
+    input.value = "what app is open?";
+    form.dispatch("submit");
+
+    await firstPollAfterSend;
+    const countAfterPoll = getCount;
+    resolvePost({ status: 200, body: { msg_id: "m-100", say: "No apps are open.", patch: null } });
+
+    await waitFor(() => getCount >= countAfterPoll + 2);
+    assert.equal(host.querySelectorAll(".assist-msg-agent").length, 1);
+  } finally {
+    panel.close();
+  }
+});
+
+test("D85: sending the same question a second time with the same reply renders 2 agent bubbles", async () => {
+  const { doc, host } = makeHost();
+  let postCount = 0;
+  let getCount = 0;
+  const history = [];
+
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => {
+      getCount += 1;
+      return { status: 200, body: { messages: history.slice() } };
+    },
+    "POST /mission/api/assist": () => {
+      postCount += 1;
+      if (postCount === 1) {
+        history.push(
+          { msg_id: "c0-100", role: "owner", text: "what app is open?", at: "2026-12-03T10:00:00.000Z" },
+          { msg_id: "c1-200", role: "agent", text: "No apps are open.", at: "2026-12-03T10:00:01.000Z" },
+        );
+        return { status: 200, body: { msg_id: "m-100", say: "No apps are open.", patch: null } };
+      }
+      history.push(
+        { msg_id: "c0-101", role: "owner", text: "what app is open?", at: "2026-12-03T10:01:00.000Z" },
+        { msg_id: "c1-201", role: "agent", text: "No apps are open.", at: "2026-12-03T10:01:01.000Z" },
+      );
+      return { status: 200, body: { msg_id: "m-101", say: "No apps are open.", patch: null } };
+    },
+  });
+
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 10, idlePollMs: 10 });
+  try {
+    await panel.ready;
+    const input = host.querySelector(".assist-input");
+    const form = host.querySelector(".assist-form");
+
+    input.value = "what app is open?";
+    form.dispatch("submit");
+    await waitFor(() => postCount === 1 && getCount >= 2);
+
+    const getsBeforeSecond = getCount;
+    input.value = "what app is open?";
+    form.dispatch("submit");
+    await waitFor(() => postCount === 2 && getCount >= getsBeforeSecond + 2);
+
+    assert.equal(host.querySelectorAll(".assist-msg-agent").length, 2);
+  } finally {
+    panel.close();
+  }
+});
+}
+
+// ===== merged from static/assist-panel-r112c.test.mjs =====
+{
+// R112c: Agent Chat renders Approve / Change / Cancel on a plan approval message.
+function makeFakeFetch(routes) {
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ method, url, body });
+    const handler = routes[`${method} ${url}`];
+    if (!handler) return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
+    const res = await handler(body, calls);
+    return { ok: res.status >= 200 && res.status < 300, status: res.status, json: async () => res.body };
+  };
+  return { fetch, calls };
+}
+
+function findByClass(root, cls) {
+  const out = [];
+  const walk = (n) => {
+    if (n?.classList?.contains?.(cls)) out.push(n);
+    for (const c of n?.children ?? []) walk(c);
+  };
+  walk(root);
+  return out;
+}
+
+test("R112c: plan approval renders Approve, Change and Cancel buttons and submits Change with owner words", async () => {
+  const { doc, host } = makeHost();
+  let state = "pending";
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({
+      status: 200,
+      body: {
+        messages: [
+          {
+            msg_id: "ap-plan:m1:r1",
+            role: "agent",
+            text: "Plan for Track flight (1 step):\n1. Go to Changi (on box-a, https://map.test) — done when: Changi shows\n\nApprove to run, Change to revise, or Cancel to stop.",
+            at: "2026-12-04T12:00:00.000Z",
+            approval: {
+              request_id: "plan:m1:r1",
+              state,
+              label: "",
+              summary: "Plan for Track flight",
+              kind: "plan",
+              wait_s: 0,
+              deadline: 0,
+              mission_id: "m1",
+              revision: 1,
+            },
+          },
+        ],
+      },
+    }),
+    "POST /mission/api/assist/approval": (body) => {
+      state = body.decision === "approve" ? "approved" : body.decision === "change" ? "changed" : "cancelled";
+      return { status: 200, body: { request_id: body.request_id, state, decided_by: "cheng", decided_at: "2026-12-04T12:01:00.000Z" } };
+    },
+  });
+
+  mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await new Promise((r) => setTimeout(r, 20));
+
+  const btns = buttons(host).map((b) => b.textContent);
+  assert.ok(btns.includes("Approve"), "has Approve");
+  assert.ok(btns.includes("Change"), "has Change");
+  assert.ok(btns.includes("Cancel"), "has Cancel");
+  assert.ok(!btns.includes("Deny"), "plan approval uses Cancel, not Deny");
+
+  // Click Change -> shows inline input, submit sends { request_id, decision: "change", note }
+  const changeBtn = buttons(host).find((b) => b.textContent === "Change");
+  changeBtn.click();
+  const input = findByClass(host, "assist-change-input")[0];
+  assert.ok(input, "inline change input appears");
+  input.value = "Check for 5 mins instead";
+  const form = findByClass(host, "assist-change-form")[0];
+  form.dispatch("submit");
+  await new Promise((r) => setTimeout(r, 20));
+
+  const post = calls.find((c) => c.method === "POST" && c.url === "/mission/api/assist/approval");
+  assert.ok(post);
+  assert.deepEqual(post.body, { request_id: "plan:m1:r1", decision: "change", note: "Check for 5 mins instead" });
+});
+
+test("R112c: Approve and Cancel on a plan approval post directly to /mission/api/assist/approval", async () => {
+  const { doc, host } = makeHost();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({
+      status: 200,
+      body: {
+        messages: [
+          {
+            msg_id: "ap-plan:m2:r1",
+            role: "agent",
+            text: "Plan for m2",
+            at: "2026-12-04T12:00:00.000Z",
+            approval: { request_id: "plan:m2:r1", state: "pending", label: "", summary: "Plan for m2", kind: "plan", wait_s: 0, deadline: 0 },
+          },
+        ],
+      },
+    }),
+    "POST /mission/api/assist/approval": (body) => ({
+      status: 200,
+      body: { request_id: body.request_id, state: "approved", decided_by: "cheng", decided_at: "2026-12-04T12:01:00.000Z" },
+    }),
+  });
+
+  mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await new Promise((r) => setTimeout(r, 20));
+
+  const approveBtn = buttons(host).find((b) => b.textContent === "Approve");
+  approveBtn.click();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.ok(!calls.some((c) => c.url.startsWith("/canvas/approvals")), "never hits /canvas/approvals for plan:");
+  const post = calls.find((c) => c.method === "POST" && c.url === "/mission/api/assist/approval");
+  assert.deepEqual(post?.body, { request_id: "plan:m2:r1", decision: "approve" });
+});
+}
+
+// ===== merged from static/assist-panel-r113k.test.mjs =====
+{
+// R113k (Kheira v1.0.7): an approval card ends at 15 minutes ("ran out of time") or when stopped; the panel shows how long is left,
+// polls at most every 5 s once an approval has been open for more than a minute, and nothing keeps the fast poll after it ended.
+const MIN = 60_000;
+
+const T0 = Date.parse("2026-12-05T10:00:00.000Z");
+
+function makeFakeFetch(routes) {
+  return async (url, init = {}) => {
+    const handler = routes[`${(init.method || "GET").toUpperCase()} ${url}`];
+    if (!handler) return { ok: false, status: 404, json: async () => ({}) };
+    const res = await handler();
+    return { ok: res.status >= 200 && res.status < 300, status: res.status, json: async () => res.body };
+  };
+}
+
+function approval(over = {}) {
+  return {
+    msg_id: "ap-run:1",
+    role: "agent",
+    text: "I need your approval to do this: open the price list. You have 15 minutes to answer.",
+    at: new Date(T0).toISOString(),
+    approval: { request_id: "run:1", state: "pending", label: "", summary: "open the price list", kind: "run", wait_s: 900, deadline: T0 + 15 * MIN, expires_at: new Date(T0 + 15 * MIN).toISOString(), ...over },
+  };
+}
+
+/** A fake feed: keeps what the panel subscribed with, so the test asks for the interval itself. */
+function fakeFeed() {
+  const f = { sub: null, subscribe(s) { f.sub = s; return () => { f.sub = null; }; } };
+  return f;
+}
+
+async function mountWith(messages, clock) {
+  const { doc, host } = makeHost();
+  const feed = fakeFeed();
+  const fetch = makeFakeFetch({ "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages } }) });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 1500, now: () => clock.t, feed });
+  await panel.ready;
+  for (let i = 0; i < 20 && !feed.sub; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(feed.sub, "the panel subscribed to the poll feed");
+  return { host, feed, panel };
+}
+
+test("an open approval polls every 1.5 s for the first minute, then at most every 5 s", async () => {
+  const clock = { t: T0 + 10_000 };
+  const { feed, panel } = await mountWith([approval()], clock);
+  assert.equal(feed.sub.getIntervalMs(), 1500, "fast while it is new");
+  clock.t = T0 + MIN;
+  assert.equal(feed.sub.getIntervalMs(), 1500, "exactly one minute is still fast");
+  clock.t = T0 + MIN + 1000;
+  assert.equal(feed.sub.getIntervalMs(), 5000, "open longer than a minute: at most every 5 s");
+  clock.t = T0 + 14 * MIN;
+  assert.equal(feed.sub.getIntervalMs(), 5000);
+  panel.close?.();
+});
+
+test("after the approval runs out of time nothing keeps the fast poll, and the card says so with no buttons", async () => {
+  const clock = { t: T0 + 2 * MIN };
+  const { feed, host } = await mountWith([approval()], clock);
+  assert.equal(feed.sub.getIntervalMs(), 5000);
+  clock.t = T0 + 15 * MIN;
+  assert.equal(feed.sub.getIntervalMs(), 0, "past its end time on this page's clock: not an open approval");
+  // the server's next answer says expired
+  await feed.sub.onData({ messages: [approval({ state: "expired" })] });
+  const msg = host.querySelector(".assist-msg-approval");
+  assert.equal(msg.dataset.approval, "expired");
+  assert.equal(msg.querySelector(".assist-approve"), null);
+  assert.match(msg.querySelector(".assist-approval-note").textContent, /Ran out of time\. Nothing was done\./);
+  assert.equal(feed.sub.getIntervalMs(), 0);
+});
+
+test("a stopped approval keeps nothing polling and says 'Stopped'", async () => {
+  const clock = { t: T0 + 3 * MIN };
+  const { feed, host } = await mountWith([approval()], clock);
+  assert.equal(feed.sub.getIntervalMs(), 5000);
+  await feed.sub.onData({ messages: [approval({ state: "cancelled", stopped: true })] });
+  assert.equal(feed.sub.getIntervalMs(), 0);
+  assert.match(host.querySelector(".assist-approval-note").textContent, /^Stopped\. Nothing was done\./);
+  assert.equal(host.querySelector(".assist-approve"), null);
+});
+
+test("the countdown under an open approval is redrawn as the minutes pass", async () => {
+  const clock = { t: T0 + 2 * MIN };
+  const { feed, host } = await mountWith([approval()], clock);
+  assert.match(host.querySelector(".assist-approval-note").textContent, /Runs out of time in 13 minutes\./);
+  clock.t = T0 + 10 * MIN;
+  await feed.sub.onData({ messages: [approval()] });
+  assert.match(host.querySelector(".assist-approval-note").textContent, /Runs out of time in 5 minutes\./);
+  clock.t = T0 + 15 * MIN - 5000;
+  await feed.sub.onData({ messages: [approval()] });
+  assert.match(host.querySelector(".assist-approval-note").textContent, /Runs out of time in less than a minute\./);
+});
+
+test("approvalNote words", () => {
+  const exp = new Date(T0 + 15 * MIN).toISOString();
+  assert.equal(approvalNote({ state: "expired" }, T0), "Ran out of time. Nothing was done.");
+  assert.equal(approvalNote({ state: "cancelled", stopped: true }, T0), "Stopped. Nothing was done.");
+  assert.equal(approvalNote({ state: "pending", expires_at: exp }, T0 + 14 * MIN), "Runs out of time in 1 minute.");
+  assert.equal(approvalNote({ state: "pending", expires_at: exp }, T0 + 15 * MIN), "This request ran out of time. Nothing was done.");
+  assert.equal(approvalNote({ state: "pending" }, T0), "", "no end time: no line");
+});
+}
+
+// ===== merged from static/assist-panel-r123.test.mjs =====
+{
+// R123 (Kheira v1.0.7): chat commands /new /stop /steer /btw typed at the start of a chat message, the "/" list, and that
+// commands never wait behind a running turn. Run for the overlord-style mount (operate + missionId) and the minion page (operate).
+async function waitFor(fn, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!fn()) {
+    if (Date.now() > deadline) throw new Error("waitFor timed out");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+/** A fake agent endpoint. POST /assist stays pending until releaseTurn(); everything else answers at once. */
+function agent() {
+  const s = { posts: [], commands: [], news: 0, turnPending: false, log: [], commandReply: null };
+  let release;
+  const turn = new Promise((r) => { release = r; });
+  s.releaseTurn = () => release();
+  s.fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
+    if (method === "GET" && url.startsWith("/mission/api/assist?")) return reply(200, { messages: s.log.slice() });
+    if (method === "POST" && url === "/mission/api/assist") {
+      const body = JSON.parse(init.body);
+      s.posts.push(body);
+      if (body.text === "long task") {
+        s.turnPending = true;
+        await turn;
+        s.turnPending = false;
+        return reply(200, { msg_id: "a-long", say: "long task done" });
+      }
+      return reply(200, { msg_id: `a-${s.posts.length}`, say: `echo ${body.text}` });
+    }
+    if (method === "POST" && url === "/mission/api/assist/command") {
+      const body = JSON.parse(init.body);
+      s.commands.push(body);
+      if (s.commandReply) return s.commandReply(body, reply);
+      if (body.command === "btw") return reply(200, { msg_id: `c-${s.commands.length}`, say: "side answer", side: true });
+      if (body.command === "steer") return reply(200, { msg_id: `c-${s.commands.length}`, say: `steering: ${body.text}` });
+      return reply(200, { msg_id: `c-${s.commands.length}`, say: "Stopped." });
+    }
+    if (method === "POST" && url === "/mission/api/assist/new") {
+      s.news += 1;
+      return reply(200, { session_id: `s-${s.news}` });
+    }
+    return reply(404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+  };
+  return s;
+}
+
+const MOUNTS = [
+  { label: "overlord (operate + missionId)", opts: { screen: "operate", missionId: "m1" }, mission: "m1" },
+  { label: "minion page (operate)", opts: { screen: "operate" }, mission: undefined },
+];
+
+async function mount(m) {
+  const a = agent();
+  const { doc, host } = makeHost();
+  const panel = mountAssist(host, { ...m.opts, fetch: a.fetch, doc, pollMs: 0 });
+  await panel.ready;
+  const input = host.querySelector("textarea") ?? host.querySelector("input[type=text]") ?? host.querySelector("input");
+  assert.ok(input, "chat input found");
+  const type = (text) => {
+    input.value = text;
+    input.dispatch("input");
+  };
+  const submit = async (text) => {
+    type(text);
+    host.querySelector("form").dispatch("submit");
+    await new Promise((r) => setTimeout(r, 5));
+  };
+  const lines = (sel) => host.querySelectorAll(sel).map((e) => e.textContent);
+  return { a, host, panel, input, type, submit, lines };
+}
+
+test("parseChatCommand", () => {
+  assert.deepEqual(parseChatCommand("/stop"), { name: "stop", arg: "" });
+  assert.deepEqual(parseChatCommand("/STEER use blue"), { name: "steer", arg: "use blue" });
+  assert.deepEqual(parseChatCommand("  /btw what now?  "), { name: "btw", arg: "what now?" });
+  assert.deepEqual(parseChatCommand("/new"), { name: "new", arg: "" });
+  assert.equal(parseChatCommand("/foo"), null);
+  assert.equal(parseChatCommand("/foo bar"), null);
+  assert.equal(parseChatCommand("hello /stop"), null);
+  assert.equal(parseChatCommand(""), null);
+  assert.equal(parseChatCommand(undefined), null);
+});
+
+test("CHAT_COMMANDS lists new, stop, steer, btw, verbose each with a plain line", () => {
+  assert.deepEqual(CHAT_COMMANDS.map((c) => c.name), ["new", "stop", "steer", "btw", "verbose"]);
+  for (const c of CHAT_COMMANDS) {
+    assert.ok(c.usage.startsWith(`/${c.name}`));
+    assert.ok(c.line.length > 10);
+  }
+});
+
+for (const m of MOUNTS) {
+  test(`${m.label}: typing "/" shows the five commands, "/s" shows stop and steer`, async () => {
+    const t = await mount(m);
+    try {
+      t.type("/");
+      const list = t.host.querySelector(".assist-slash-list");
+      assert.ok(list);
+      assert.equal(list.hidden, false);
+      const items = list.querySelectorAll("li");
+      assert.equal(items.length, 5);
+      for (const [i, c] of CHAT_COMMANDS.entries()) {
+        assert.ok(items[i].textContent.includes(c.usage));
+        assert.ok(items[i].textContent.includes(c.line));
+      }
+      t.type("/s");
+      const some = list.querySelectorAll("li").map((li) => li.textContent);
+      assert.equal(some.length, 2);
+      assert.match(some[0], /\/stop/);
+      assert.match(some[1], /\/steer/);
+      t.type("hello");
+      assert.equal(list.hidden, true);
+      t.type("/zzz");
+      assert.equal(list.hidden, true);
+    } finally {
+      t.panel.close();
+    }
+  });
+
+  test(`${m.label}: /stop, /steer, /btw go to /assist/command while a plain turn is still pending`, async () => {
+    const t = await mount(m);
+    try {
+      await t.submit("long task");
+      await waitFor(() => t.a.turnPending);
+      assert.equal(t.a.posts.length, 1);
+
+      await t.submit("/stop");
+      await waitFor(() => t.a.commands.length === 1);
+      assert.equal(t.a.turnPending, true, "plain POST /assist still unresolved");
+      assert.deepEqual(t.a.commands[0], { screen: "operate", command: "stop", text: "", ...(m.mission ? { mission_id: m.mission } : {}) });
+
+      await t.submit("/steer use the blue one");
+      await waitFor(() => t.a.commands.length === 2);
+      assert.equal(t.a.turnPending, true);
+      assert.equal(t.a.commands[1].command, "steer");
+      assert.equal(t.a.commands[1].text, "use the blue one");
+      assert.equal(t.a.commands[1].screen, "operate");
+      assert.equal(t.a.commands[1].mission_id, m.mission);
+      await waitFor(() => /steering: use the blue one/.test(t.host.textContent));
+      assert.equal(t.host.textContent.includes("/steer use the blue one"), false, "steer shows only the steering line");
+
+      await t.submit("/btw how far along?");
+      await waitFor(() => t.a.commands.length === 3);
+      assert.equal(t.a.turnPending, true);
+      assert.equal(t.a.commands[2].command, "btw");
+      assert.equal(t.a.commands[2].text, "how far along?");
+      await waitFor(() => /side answer/.test(t.host.textContent));
+      const side = t.host.querySelectorAll(".assist-msg-side");
+      assert.equal(side.length, 2, "owner line and answer are both side notes");
+      assert.ok(side.some((e) => /\/btw how far along\?/.test(e.textContent)));
+      const answer = side.find((e) => /side answer/.test(e.textContent));
+      assert.ok(answer.querySelector(".assist-msg-side-tag"));
+      assert.equal(answer.querySelector(".assist-msg-side-tag").textContent, "side note");
+      assert.equal(t.a.posts.length, 1, "no command went out as a normal message");
+
+      t.a.releaseTurn();
+      await waitFor(() => /long task done/.test(t.host.textContent));
+    } finally {
+      t.a.releaseTurn();
+      t.panel.close();
+    }
+  });
+
+  test(`${m.label}: /stop alone shows the owner line then the answer`, async () => {
+    const t = await mount(m);
+    try {
+      await t.submit("/stop");
+      await waitFor(() => /Stopped\./.test(t.host.textContent));
+      assert.equal(t.a.commands.length, 1);
+      assert.equal(t.host.querySelectorAll(".assist-msg-side").length, 0);
+      assert.equal(t.input.value, "");
+    } finally {
+      t.panel.close();
+    }
+  });
+
+  test(`${m.label}: /new calls /assist/new, also while a turn is pending`, async () => {
+    const t = await mount(m);
+    try {
+      await t.submit("long task");
+      await waitFor(() => t.a.turnPending);
+      await t.submit("/new");
+      await waitFor(() => t.a.news === 1);
+      assert.equal(t.a.commands.length, 0, "/new is not sent to /assist/command");
+      assert.equal(t.a.posts.length, 1);
+      assert.equal(t.a.turnPending, true);
+    } finally {
+      t.a.releaseTurn();
+      t.panel.close();
+    }
+  });
+
+  test(`${m.label}: an unknown /foo bar is sent as normal text`, async () => {
+    const t = await mount(m);
+    try {
+      await t.submit("/foo bar");
+      await waitFor(() => t.a.posts.length === 1);
+      assert.equal(t.a.posts[0].text, "/foo bar");
+      assert.equal(t.a.commands.length, 0);
+      await waitFor(() => /echo \/foo bar/.test(t.host.textContent));
+    } finally {
+      t.panel.close();
+    }
+  });
+
+  test(`${m.label}: /steer and /btw with no text show the usage and send nothing`, async () => {
+    const t = await mount(m);
+    try {
+      await t.submit("/steer");
+      await waitFor(() => /Type \/steer and then/.test(t.host.textContent));
+      await t.submit("/btw");
+      await waitFor(() => /Type \/btw and then/.test(t.host.textContent));
+      assert.equal(t.a.commands.length, 0);
+      assert.equal(t.a.posts.length, 0);
+    } finally {
+      t.panel.close();
+    }
+  });
+
+  test(`${m.label}: a failed command shows the server message`, async () => {
+    const t = await mount(m);
+    try {
+      t.a.commandReply = (_b, reply) => reply(409, { error: { code: "E_X", message: "nothing is running" } });
+      await t.submit("/stop");
+      await waitFor(() => /nothing is running/.test(t.host.textContent));
+    } finally {
+      t.panel.close();
+    }
+  });
+}
+}
+
+// ===== merged from static/assist-panel-r124.test.mjs =====
+{
+// R124 (Kheira v1.0.7): Agent Chat shows what the agent is doing, step by step ("verbose", on by default, /verbose on|off).
+// A fake agent turn: opens a skill, calls two tools (one fails), waits for an approval; the lines come on the chat's own poll.
+async function waitFor(fn, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!fn()) {
+    if (Date.now() > deadline) throw new Error("waitFor timed out");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+const S = (kind, text, ok) => ({ at: new Date().toISOString(), kind, text, ...(ok === undefined ? {} : { ok }) });
+
+/** A fake node: POST /assist stays pending; GET /assist says working with the steps so far; releasing answers with the folded steps. */
+function agent() {
+  const s = { posts: 0, working: false, steps: [], gets: 0, commands: 0 };
+  let release;
+  const turn = new Promise((r) => { release = r; });
+  s.finish = () => release();
+  s.fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
+    if (method === "GET" && url.startsWith("/mission/api/assist?")) {
+      s.gets++;
+      return reply(200, { messages: [], ...(s.working ? { working: true } : {}), ...(s.steps.length && s.working ? { steps: s.steps } : {}) });
+    }
+    if (method === "POST" && url === "/mission/api/assist") {
+      s.posts++;
+      s.working = true;
+      await turn;
+      s.working = false;
+      const done = s.steps.slice();
+      s.steps = [];
+      return reply(200, { msg_id: "a1", say: "All set.", ...(done.length ? { steps: done } : {}) });
+    }
+    if (method === "POST" && url === "/mission/api/assist/command") {
+      s.commands++;
+      return reply(200, { msg_id: "c1", say: "ok" });
+    }
+    return reply(404, {});
+  };
+  return s;
+}
+
+function fakeStorage() {
+  const m = new Map();
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, String(v)), m };
+}
+
+async function mount(a, storage = fakeStorage()) {
+  const { doc, host } = makeHost();
+  const panel = mountAssist(host, { screen: "operate", missionId: "m1", fetch: a.fetch, doc, pollMs: 20, storage });
+  await panel.ready;
+  const input = host.querySelector("textarea") ?? host.querySelector("input");
+  const type = (text) => { input.value = text; input.dispatch("input"); };
+  const submit = async (text) => {
+    type(text);
+    host.querySelector("form").dispatch("submit");
+    await new Promise((r) => setTimeout(r, 10));
+  };
+  const lines = () => host.querySelectorAll(".assist-step").map((e) => e.textContent);
+  return { host, panel, submit, lines, storage };
+}
+
+const STEPS = [
+  S("skill", "opened skill: Turn on live flight"),
+  S("result", "done", true),
+  S("action", "clicked Live Flights"),
+  S("result", "done", true),
+  S("approval", "waiting for your approval: Book the flight"),
+  S("action", "typed into item e7"),
+  S("result", "failed: no field e7", false),
+];
+
+test("/verbose is a chat command", () => {
+  assert.ok(CHAT_COMMANDS.some((c) => c.name === "verbose" && /^\/verbose on\|off$/.test(c.usage)));
+  assert.deepEqual(parseChatCommand("/verbose off"), { name: "verbose", arg: "off" });
+});
+
+test("R124: live lines show in order under Thinking while the turn runs, then fold into 'N steps' and open again", async () => {
+  const a = agent();
+  const t = await mount(a);
+  try {
+    await t.submit("turn on live flights");
+    await waitFor(() => a.posts === 1);
+    a.steps = STEPS.slice(0, 3);
+    await waitFor(() => t.lines().length === 3);
+    assert.deepEqual(t.lines(), ["opened skill: Turn on live flight", "done", "clicked Live Flights"]);
+    assert.ok(t.host.querySelector(".assist-thinking"), "the Thinking line is still there");
+    a.steps = STEPS;
+    await waitFor(() => t.lines().length === 7);
+    assert.equal(t.lines()[4], "waiting for your approval: Book the flight");
+    assert.equal(t.lines()[6], "failed: no field e7");
+    assert.ok(t.host.querySelector(".assist-step-failed"), "a failed result is marked");
+    a.finish();
+    await waitFor(() => /All set\./.test(t.host.textContent));
+    await waitFor(() => t.host.querySelector(".assist-steps-toggle"));
+    assert.equal(t.host.querySelector(".assist-thinking"), null);
+    assert.equal(t.lines().length, 0, "folded: no lines show");
+    assert.match(t.host.querySelector(".assist-steps-toggle").textContent, /7 steps/);
+    t.host.querySelector(".assist-steps-toggle").dispatch("click");
+    assert.equal(t.lines().length, 7, "opened again");
+    assert.equal(t.lines()[0], "opened skill: Turn on live flight");
+  } finally {
+    a.finish();
+    t.panel.close();
+  }
+});
+
+test("R124: /verbose off hides every extra line, and the choice is remembered", async () => {
+  const a = agent();
+  const t = await mount(a);
+  try {
+    assert.equal(t.host.querySelector(".assist-verbose-toggle"), null, "Steps toggle button is removed");
+    await t.submit("/verbose off");
+    assert.equal(t.storage.getItem("trellis.assist.verbose:operate:m1"), "off");
+    assert.match(t.host.textContent, /Steps are off/);
+    assert.equal(a.commands, 0, "a local setting: nothing is sent to the node");
+    await t.submit("turn on live flights");
+    await waitFor(() => a.posts === 1);
+    a.steps = STEPS;
+    await waitFor(() => a.gets > 3);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(t.lines().length, 0, "verbose off: no live lines");
+    assert.ok(t.host.querySelector(".assist-thinking"), "Thinking still shows");
+    a.finish();
+    await waitFor(() => /All set\./.test(t.host.textContent));
+    assert.equal(t.host.querySelector(".assist-steps-toggle"), null, "verbose off: no folded line either");
+    // remembered: a new mount with the same storage starts off; /verbose on turns it on again
+    const t2 = await mount(agent(), t.storage);
+    assert.equal(t2.host.querySelector(".assist-verbose-toggle"), null);
+    await t2.submit("/verbose");
+    assert.match(t2.host.textContent, /Steps are off\. Type \/verbose on or \/verbose off/);
+    await t2.submit("/verbose on");
+    assert.equal(t.storage.getItem("trellis.assist.verbose:operate:m1"), "on");
+    await t2.submit("/verbose");
+    assert.match(t2.host.textContent, /Steps are on\. Type \/verbose on or \/verbose off/);
+    t2.panel.close();
+    // turning it back on shows the folded line of the answer again
+    await t.submit("/verbose on");
+    assert.ok(t.host.querySelector(".assist-steps-toggle"));
+  } finally {
+    a.finish();
+    t.panel.close();
+  }
+});
+}
+
+// ===== merged from static/assist-panel-r13.test.mjs =====
+{
+// v1.1.1 D13: Approving a plan opens a 150s live polling window (livePollMs) even when the server reports live: false,
+// then falls back to idlePollMs once 150s has elapsed. Denying an approval does NOT open the live window.
+function makeFakeTimers() {
+  let nextId = 1;
+  let nowMs = 0;
+  const tasks = new Map();
+
+  const setTimeoutFn = (fn, ms = 0) => {
+    const id = nextId++;
+    tasks.set(id, { id, fn, at: nowMs + Math.max(0, Number(ms) || 0), interval: null });
+    return { id, unref() {} };
+  };
+  const clearTimeoutFn = (handle) => {
+    const id = typeof handle === "object" && handle !== null ? handle.id : handle;
+    tasks.delete(id);
+  };
+
+  const advanceBy = async (ms) => {
+    const target = nowMs + ms;
+    while (true) {
+      let next = null;
+      for (const t of tasks.values()) {
+        if (t.at <= target && (!next || t.at < next.at)) next = t;
+      }
+      if (!next) break;
+      nowMs = next.at;
+      if (next.interval === null) {
+        tasks.delete(next.id);
+      } else {
+        next.at = nowMs + next.interval;
+      }
+      await next.fn();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    }
+    nowMs = target;
+  };
+
+  return {
+    now: () => nowMs,
+    setTimeout: setTimeoutFn,
+    clearTimeout: clearTimeoutFn,
+    advanceBy,
+  };
+}
+
+async function flushPromises(turns = 20) {
+  for (let i = 0; i < turns; i++) await Promise.resolve();
+}
+
+function makeServer(initialApproval, timers) {
+  const state = {
+    approval: { ...initialApproval },
+    gets: [],
+    posts: [],
+  };
+  const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    if (method === "GET" && url.startsWith("/mission/api/assist?")) {
+      state.gets.push(url);
+      return reply(200, {
+        messages: [
+          {
+            msg_id: `msg-${state.approval.request_id}`,
+            role: "agent",
+            text: state.approval.kind === "plan" ? "Plan ready" : "Approval needed",
+            at: new Date(timers.now()).toISOString(),
+            approval: { ...state.approval },
+          },
+        ],
+        live: false,
+      });
+    }
+    if (method === "GET" && url.endsWith("/chat")) {
+      return reply(200, []);
+    }
+    if (method === "POST" && url === "/mission/api/assist/approval") {
+      const body = JSON.parse(init.body || "{}");
+      state.posts.push(body);
+      const nextState = body.decision === "approve" ? "approved" : "denied";
+      state.approval = {
+        ...state.approval,
+        state: nextState,
+        decided_at: new Date(timers.now()).toISOString(),
+      };
+      return reply(200, {
+        ok: true,
+        request_id: state.approval.request_id,
+        state: nextState,
+        decided_at: state.approval.decided_at,
+      });
+    }
+    return reply(404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+  };
+  return { state, fetch };
+}
+
+test("D13: approving a plan polls at livePollMs (3000ms) for 150s even when server returns live: false, then falls back to idlePollMs (12000ms)", async () => {
+  const timers = makeFakeTimers();
+  const srv = makeServer(
+    { request_id: "plan:1", state: "pending", kind: "plan", summary: "1. Open app" },
+    timers,
+  );
+  const { doc, host } = makeHost();
+
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = timers.setTimeout;
+  globalThis.clearTimeout = timers.clearTimeout;
+
+  let p = null;
+  try {
+    p = mountAssist(host, {
+      screen: "operate",
+      missionId: "m-1",
+      fetch: srv.fetch,
+      doc,
+      pollMs: 1500,
+      idlePollMs: 12_000,
+      livePollMs: 3000,
+      now: timers.now,
+    });
+    await p.ready;
+    await flushPromises();
+
+    const approveBtn = host.querySelector(".assist-approve");
+    assert.ok(approveBtn, "expected .assist-approve button for pending plan");
+    approveBtn.dispatch("click");
+    await flushPromises();
+
+    assert.equal(srv.state.posts.length, 1, "expected POST /mission/api/assist/approval");
+    assert.equal(srv.state.posts[0].decision, "approve");
+
+    const getsAfterApprove = srv.state.gets.length;
+
+    // 1. Next poll fires within 3s even though server returns live: false
+    await timers.advanceBy(3000);
+    assert.equal(
+      srv.state.gets.length,
+      getsAfterApprove + 1,
+      "expected GET /mission/api/assist poll within 3000ms after plan approval",
+    );
+
+    // 2. Polls continue every 3000ms for the remaining 147_000ms (150s total)
+    for (let elapsed = 6000; elapsed <= 150_000; elapsed += 3000) {
+      const before = srv.state.gets.length;
+      await timers.advanceBy(3000);
+      assert.equal(
+        srv.state.gets.length,
+        before + 1,
+        `expected live poll at ${elapsed}ms after plan approval`,
+      );
+    }
+
+    // 3. Once 150s has elapsed (now >= liveUntil), polling falls back to idlePollMs (12000ms)
+    const getsAt150s = srv.state.gets.length;
+    await timers.advanceBy(3000);
+    assert.equal(
+      srv.state.gets.length,
+      getsAt150s,
+      "after 150s, advancing 3000ms must not trigger a poll",
+    );
+
+    await timers.advanceBy(9000);
+    assert.equal(
+      srv.state.gets.length,
+      getsAt150s + 1,
+      "after 150s, advancing 12000ms total must trigger an idle poll",
+    );
+  } finally {
+    p?.close();
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  }
+});
+
+test("D13: denying an approval does NOT trigger the 150s live window; polling stays at idlePollMs (12000ms)", async () => {
+  const timers = makeFakeTimers();
+  const srv = makeServer(
+    { request_id: "run:1", state: "pending", kind: "action", summary: "Click OK" },
+    timers,
+  );
+  const { doc, host } = makeHost();
+
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = timers.setTimeout;
+  globalThis.clearTimeout = timers.clearTimeout;
+
+  let p = null;
+  try {
+    p = mountAssist(host, {
+      screen: "operate",
+      missionId: "m-1",
+      fetch: srv.fetch,
+      doc,
+      pollMs: 1500,
+      idlePollMs: 12_000,
+      livePollMs: 3000,
+      now: timers.now,
+    });
+    await p.ready;
+    await flushPromises();
+
+    const denyBtn = host.querySelector(".assist-deny");
+    assert.ok(denyBtn, "expected .assist-deny button for pending approval");
+    denyBtn.dispatch("click");
+    await flushPromises();
+
+    assert.equal(srv.state.posts.length, 1, "expected POST /mission/api/assist/approval");
+    assert.equal(srv.state.posts[0].decision, "deny");
+
+    const getsAfterDeny = srv.state.gets.length;
+
+    await timers.advanceBy(3000);
+    assert.equal(
+      srv.state.gets.length,
+      getsAfterDeny,
+      "after deny, advancing 3000ms must not trigger a poll",
+    );
+
+    await timers.advanceBy(9000);
+    assert.equal(
+      srv.state.gets.length,
+      getsAfterDeny + 1,
+      "after deny, advancing 12000ms total must trigger an idle poll",
+    );
+  } finally {
+    p?.close();
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  }
+});
+}
+
+// ===== merged from static/assist-panel-r148b.test.mjs =====
+{
+// R148(b) (Cheng: "the plan when approved should remain the chat and not disappear"): after Approve, Agent Chat keeps the plan message
+// with every step and an "Approved at hh:mm" mark, both right after the click and after the next poll brings the server's text.
+const PLAN = [
+  "Plan for Changi departure (2 steps):",
+  "1. Put Singapore Changi Airport in view\n   Machine: effibit01, in God's Eye View\n   Skill: \"Search and fly to a place\" with place: Singapore Changi Airport.\n   Done when: the place readout shows Singapore Changi Airport",
+  "2. Track the chosen aircraft for 10 minutes\n   Machine: effibit01, in God's Eye View\n   App command: \"Get aircraft track\" (the app answers by itself, no clicks) with icao24: the id an earlier step found, run again at every check.\n   Done when: each answer has newer track points\n   Repeats: checks every 30 s for 10 min",
+].join("\n\n");
+
+const DECIDED = "2026-12-07T00:15:00.000Z";
+
+function texts(root) {
+  const out = [];
+  const walk = (n) => {
+    if (n?.classList?.contains?.("assist-msg-text")) out.push(n.textContent);
+    for (const c of n?.children ?? []) walk(c);
+  };
+  walk(root);
+  return out;
+}
+
+test("R148(b): the approved plan stays in Agent Chat with every step and the time it was approved", async () => {
+  const doc = new FakeDocument();
+  const host = doc.createElement("aside");
+  doc.body.append(host);
+  let state = "pending";
+  let failNext = false;
+  const serverText = () => (state === "pending" ? `${PLAN}\n\nApprove to run, Change to revise, or Cancel to stop.` : `Approved at ${hhmm(DECIDED)}. Running now.\n\n${PLAN}`);
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    if (method === "GET" && url.startsWith("/mission/api/assist?")) {
+      // the poll right after the click does not get through: the panel's own text must already hold the whole plan
+      if (failNext) {
+        failNext = false;
+        return { ok: false, status: 503, json: async () => ({}) };
+      }
+      const approval = { request_id: "plan:m1:r1", state, label: "", summary: PLAN, kind: "plan", wait_s: 900, deadline: 0, mission_id: "m1", revision: 1, ...(state !== "pending" ? { decided_at: DECIDED, decided_by: "cheng" } : {}) };
+      return { ok: true, status: 200, json: async () => ({ messages: [{ msg_id: "ap-plan:m1:r1", role: "agent", text: serverText(), at: "2026-12-07T00:14:00.000Z", approval }] }) };
+    }
+    if (method === "POST" && url === "/mission/api/assist/approval") {
+      state = "approved";
+      failNext = true;
+      return { ok: true, status: 200, json: async () => ({ request_id: "plan:m1:r1", state, decided_by: "cheng", decided_at: DECIDED }) };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await new Promise((r) => setTimeout(r, 20));
+  buttons(host).find((b) => b.textContent === "Approve").click();
+  await new Promise((r) => setTimeout(r, 30));
+  for (const when of ["right after the click (its poll failed)", "after the next poll brings the server's text"]) {
+    const plan = texts(host).filter((t) => t.includes("Plan for Changi departure"));
+    assert.equal(plan.length, 1, when);
+    assert.ok(plan[0].startsWith(`Approved at ${hhmm(DECIDED)}. Running now.`), `${when}: ${plan[0].slice(0, 60)}`);
+    assert.match(plan[0], /1\. Put Singapore Changi Airport in view\n   Machine: effibit01/, when);
+    assert.match(plan[0], /App command: "Get aircraft track" .* with icao24: the id an earlier step found/, when);
+    assert.match(plan[0], /Done when: each answer has newer track points/, when);
+    assert.ok(!buttons(host).some((b) => b.textContent === "Approve"), "no buttons once approved");
+    await panel?.refresh?.();
+    await new Promise((r) => setTimeout(r, 20));
+  }
+});
+}
+
+// ===== merged from static/assist-panel-r163.test.mjs =====
+{
+// R163 (Kheira v1.0.12, Windows): "the new chat does not seem to clear the old messages". Cause: the node's New chat could not save
+// the sessions file (EPERM), answered 500, and the window showed the error and kept the old messages. Now the window starts an empty
+// chat whatever the node answers, and every history read and message after it names the new session, so the old messages cannot
+// come back from a poll or a reload of the history.
+/**
+ * A node with chat logs per session. History reads without session_id follow the node's own saved session (`map`), the way the real
+ * node does; `newMode` decides what New chat does: "ok" saves a new session, "eperm" answers the 500 a Windows EPERM gave.
+ */
+function node(newMode) {
+  const state = {
+    map: "assist-operate",
+    logs: {
+      "assist-operate": [
+        { msg_id: "c0", role: "owner", text: "old question", at: "2026-12-07T10:00:00.000Z" },
+        { msg_id: "c1", role: "agent", text: "old answer", at: "2026-12-07T10:00:01.000Z" },
+      ],
+    },
+    gets: [],
+    posts: [],
+  };
+  const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    if (method === "GET" && url.startsWith("/mission/api/assist?")) {
+      state.gets.push(url);
+      const sid = new URL(url, "http://x").searchParams.get("session_id") || state.map;
+      return reply(200, { messages: (state.logs[sid] ?? []).slice() });
+    }
+    if (method === "POST" && url === "/mission/api/assist/new") {
+      if (newMode === "eperm") {
+        return reply(500, { error: { code: "E_INTERNAL", message: "EPERM: operation not permitted, rename 'C:\\ProgramData\\Trellis\\auxstate\\assist-sessions.json.1.tmp' -> 'C:\\ProgramData\\Trellis\\auxstate\\assist-sessions.json'" } });
+      }
+      state.map = "assist-operate-fresh1";
+      state.logs[state.map] = [];
+      return reply(200, { session_id: state.map });
+    }
+    if (method === "POST" && url === "/mission/api/assist") {
+      const body = JSON.parse(init.body);
+      state.posts.push(body);
+      const sid = body.session_id || state.map;
+      (state.logs[sid] ??= []).push({ msg_id: `o${Date.now()}`, role: "owner", text: body.text, at: new Date().toISOString() }, { msg_id: `a${Date.now()}`, role: "agent", text: "new answer", at: new Date().toISOString() });
+      return reply(200, { msg_id: "m1", say: "new answer", patch: null });
+    }
+    return reply(404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+  };
+  return { state, fetch };
+}
+
+test("R163: New chat when the node cannot save it (EPERM, 500): window empties, no raw error, history reads and messages use a new session", async () => {
+  const n = node("eperm");
+  const a = makeHost();
+  const p = mountAssist(a.host, { screen: "operate", fetch: n.fetch, doc: a.doc, pollMs: 15, idlePollMs: 15 });
+  try {
+    await p.ready;
+    await waitFor(() => /old answer/.test(a.host.textContent) && n.state.gets.length >= 3);
+    assert.equal(a.host.querySelector(".assist-new-chat"), null);
+    a.host.querySelector(".assist-input").value = "/new";
+    a.host.querySelector(".assist-form").dispatch("submit");
+    await waitFor(() => !/old (question|answer)/.test(a.host.textContent));
+    assert.doesNotMatch(a.host.textContent, /EPERM|rename|ProgramData/, "the raw error is never shown");
+    const sid = p.getSessionId();
+    assert.match(sid, /^assist-operate-[a-z0-9]+$/);
+    assert.notEqual(sid, "assist-operate");
+    // the polls after New chat name the new session; the node's saved (old) session is never read again
+    const seen = n.state.gets.length;
+    await waitFor(() => n.state.gets.length >= seen + 3);
+    for (const url of n.state.gets.slice(seen)) assert.equal(new URL(url, "http://x").searchParams.get("session_id"), sid);
+    assert.doesNotMatch(a.host.textContent, /old (question|answer)/, "still empty after the polls");
+    // the next message goes to the new session
+    a.host.querySelector(".assist-input").value = "fresh question";
+    a.host.querySelector(".assist-form").dispatch("submit");
+    await waitFor(() => n.state.posts.length === 1);
+    assert.equal(n.state.posts[0].session_id, sid);
+    await waitFor(() => /new answer/.test(a.host.textContent));
+    assert.doesNotMatch(a.host.textContent, /old (question|answer)/);
+  } finally {
+    p.close();
+  }
+});
+
+test("R163: New chat that the node saved: the next history load uses the new session id and shows no old messages", async () => {
+  const n = node("ok");
+  const a = makeHost();
+  const p = mountAssist(a.host, { screen: "operate", fetch: n.fetch, doc: a.doc, pollMs: 15, idlePollMs: 15 });
+  try {
+    await p.ready;
+    await waitFor(() => /old answer/.test(a.host.textContent));
+    assert.equal(a.host.querySelector(".assist-new-chat"), null);
+    a.host.querySelector(".assist-input").value = "/new";
+    a.host.querySelector(".assist-form").dispatch("submit");
+    await waitFor(() => !/old (question|answer)/.test(a.host.textContent));
+    assert.equal(p.getSessionId(), "assist-operate-fresh1");
+    await p.refresh();
+    assert.match(n.state.gets[n.state.gets.length - 1], /session_id=assist-operate-fresh1/);
+    assert.doesNotMatch(a.host.textContent, /old (question|answer)/);
+    // even when the node's own saved session still points at the old chat (a stale map), this window stays on the new one
+    n.state.map = "assist-operate";
+    await p.refresh();
+    const seen = n.state.gets.length;
+    await waitFor(() => n.state.gets.length >= seen + 2);
+    assert.doesNotMatch(a.host.textContent, /old (question|answer)/);
+  } finally {
+    p.close();
+  }
+});
+}
+
+// ===== merged from static/assist-panel-r165.test.mjs =====
+{
+// R165 (Cheng 7 Dec: "why can't i see the interaction of what the Kheira trying to do, the verbose is zero ... nothing on the chat").
+// Agent Chat (mount of assist-panel.mjs) on the Operate page draws the mission's lines the node sends with the history
+// (`mission_line`), asks again within seconds while the node says `live` (instead of every 12 s), shows a line that appears between
+// two polls, never reads one aloud as a helper reply, and after New chat does not bring the old lines back.
+async function waitFor(fn, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!fn()) {
+    if (Date.now() > deadline) throw new Error("waitFor timed out");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+const line = (n, text) => ({ msg_id: `agent:ev-${n}`, role: "agent", text, patch: null, at: new Date(Date.parse("2026-12-07T14:08:00.000Z") + n * 1000).toISOString(), mission_line: true });
+
+function node() {
+  const state = { lines: [line(1, "Step 1 of 2: Open the app")], live: true, gets: [], map: "assist-operate-m-1" };
+  const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    if (method === "GET" && url.startsWith("/mission/api/assist?")) {
+      state.gets.push(url);
+      // the node answers the same lines whatever session is named (a new chat id the node never saved has no start marker in its history)
+      return reply(200, { messages: state.lines.slice(), ...(state.live ? { live: true } : {}) });
+    }
+    if (method === "GET" && url.endsWith("/chat")) return reply(200, []);
+    if (method === "POST" && url === "/mission/api/assist/new") return reply(200, { session_id: "assist-operate-m-1-fresh1", agent: "Kheira", machine: "Ryzen", model: "x" });
+    return reply(404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+  };
+  return { state, fetch };
+}
+
+test("R165: the mission's lines are drawn in Agent Chat with the mission selected, and a line added later shows on a following poll within seconds", async () => {
+  const n = node();
+  const a = makeHost();
+  // idlePollMs is far away (the Operation page uses 12 s): only `live` makes the panel ask again soon
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000, livePollMs: 30 });
+  try {
+    await p.ready;
+    await waitFor(() => /Step 1 of 2: Open the app/.test(a.host.textContent));
+    n.state.lines.push(line(2, 'Step 1 of 2 · ran the app command "Aircraft in area" -> ok; shown on the app screen'));
+    await waitFor(() => /shown on the app screen/.test(a.host.textContent));
+    const once = (a.host.textContent.match(/Step 1 of 2: Open the app/g) ?? []).length;
+    assert.equal(once, 1, "a line is drawn once however many polls bring it");
+  } finally {
+    p.close();
+  }
+});
+
+test("R165: when the node says the mission is quiet the panel goes back to the slow idle poll", async () => {
+  const n = node();
+  n.state.live = false;
+  const a = makeHost();
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000, livePollMs: 30 });
+  try {
+    await p.ready;
+    await waitFor(() => /Step 1 of 2: Open the app/.test(a.host.textContent));
+    const seen = n.state.gets.length;
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(n.state.gets.length - seen <= 1, `no fast polling while quiet (${n.state.gets.length - seen} reads)`);
+  } finally {
+    p.close();
+  }
+});
+
+test("R165: New chat hides the mission lines shown so far, and only later lines show", async () => {
+  const n = node();
+  const a = makeHost();
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000, livePollMs: 30 });
+  try {
+    await p.ready;
+    await waitFor(() => /Step 1 of 2: Open the app/.test(a.host.textContent));
+    assert.equal(a.host.querySelector(".assist-new-chat"), null);
+    a.host.querySelector(".assist-input").value = "/new";
+    a.host.querySelector(".assist-form").dispatch("submit");
+    await waitFor(() => !/Step 1 of 2: Open the app/.test(a.host.textContent));
+    await p.refresh();
+    assert.doesNotMatch(a.host.textContent, /Step 1 of 2: Open the app/, "the node still sends the old line: it stays hidden");
+    n.state.lines.push(line(3, "Step 2 of 2: Track it"));
+    await waitFor(() => /Step 2 of 2: Track it/.test(a.host.textContent));
+    assert.doesNotMatch(a.host.textContent, /Step 1 of 2: Open the app/);
+  } finally {
+    p.close();
+  }
+});
+}
+
+// ===== merged from static/assist-panel-r181.test.mjs =====
+{
+// R181 (Kheira v1.0.20) review fix (t_92c8d907 finding 1, 3, 5): the chat panel (minion page, browser add-on side panel, overlord
+// Agent Chat; all mountAssist) lets the owner send while an answer runs. Owner, 8 Dec: "the agent can go into a loop and stuck when i
+// asked a few questions in a row". Before, Send was off and Enter did nothing while a POST was open, so the second question was never
+// sent. Now each question is POSTed at once, drawn "waiting" while an earlier one is being answered (the server queue runs them in
+// order), and each answer lands under its own question. A full waiting list (409) marks the line "not sent: too many waiting".
+async function waitFor(fn, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!fn()) {
+    if (Date.now() > deadline) throw new Error("waitFor timed out");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+/** A fake chat server: each POST /assist stays open until release(i) (like the server queue: one answers at a time). */
+function server() {
+  const s = { posts: [], log: [], releases: [], postReply: null };
+  s.release = (i, body) => s.releases[i](body);
+  s.fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
+    if (method === "GET" && url.startsWith("/mission/api/assist?")) return reply(200, { messages: s.log.slice() });
+    if (method === "POST" && url === "/mission/api/assist") {
+      const body = JSON.parse(init.body);
+      s.posts.push(body);
+      if (s.postReply) return s.postReply(body, reply);
+      const i = s.posts.length - 1;
+      const out = await new Promise((r) => (s.releases[i] = r));
+      return reply(200, out ?? { msg_id: `a${i + 1}`, say: `A${i + 1}` });
+    }
+    return reply(404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+  };
+  return s;
+}
+
+const MOUNTS = [
+  { label: "minion page / add-on side panel (operate)", opts: { screen: "operate" } },
+  { label: "overlord Agent Chat (operate + missionId)", opts: { screen: "operate", missionId: "m1" } },
+];
+
+async function mount(opts, s, pollMs = 0) {
+  const { doc, host } = makeHost();
+  const panel = mountAssist(host, { ...opts, fetch: s.fetch, doc, pollMs });
+  await panel.ready;
+  const input = host.querySelector(".assist-input");
+  const sendBtn = host.querySelector(".assist-send");
+  const type = (text) => {
+    input.value = text;
+    input.dispatch("input");
+  };
+  const enter = async (text) => {
+    type(text);
+    input.dispatch("keydown", { key: "Enter", shiftKey: false, isComposing: false });
+    await new Promise((r) => setTimeout(r, 5));
+  };
+  const submit = async (text) => {
+    type(text);
+    host.querySelector("form").dispatch("submit");
+    await new Promise((r) => setTimeout(r, 5));
+  };
+  /** The chat lines in order: "owner: Q1 [waiting]" / "agent: A1". */
+  const lines = () =>
+    host.querySelectorAll(".assist-msg").map((e) => {
+      const role = e.classList.contains("assist-msg-owner") ? "owner" : "agent";
+      const text = e.querySelector(".assist-msg-text")?.textContent ?? "";
+      const tag = e.querySelector(".assist-msg-queue-tag")?.textContent;
+      return `${role}: ${text}${tag ? ` [${tag}]` : ""}`;
+    });
+  return { host, panel, input, sendBtn, type, enter, submit, lines };
+}
+
+for (const m of MOUNTS) {
+  test(`R181 ${m.label}: three questions typed fast -> three POSTs, each answer under its own question`, async () => {
+    const s = server();
+    const p = await mount(m.opts, s);
+    try {
+      await p.submit("Q1 first");
+      // the owner types the next question while the first is being answered: Send is on, the question goes out at once
+      p.type("Q2 second");
+      assert.equal(p.sendBtn.disabled, false, "Send is on while an answer runs");
+      await p.enter("Q2 second");
+      await p.submit("Q3 third");
+      assert.deepEqual(s.posts.map((b) => b.text), ["Q1 first", "Q2 second", "Q3 third"], "three POSTs sent");
+      assert.equal(p.input.value, "", "the box is cleared when a question is sent");
+      assert.deepEqual(p.lines(), ["owner: Q1 first", "owner: Q2 second [waiting]", "owner: Q3 third [waiting]"]);
+      assert.ok(p.host.querySelector(".assist-thinking"), "Thinking… while answers run");
+
+      s.release(0);
+      await waitFor(() => p.lines().some((l) => l === "agent: A1"));
+      assert.deepEqual(p.lines(), ["owner: Q1 first", "agent: A1", "owner: Q2 second", "owner: Q3 third [waiting]"]);
+      assert.ok(p.host.querySelector(".assist-thinking"), "still Thinking… for Q2");
+
+      s.release(1);
+      await waitFor(() => p.lines().some((l) => l === "agent: A2"));
+      s.release(2);
+      await waitFor(() => p.lines().some((l) => l === "agent: A3"));
+      assert.deepEqual(p.lines(), ["owner: Q1 first", "agent: A1", "owner: Q2 second", "agent: A2", "owner: Q3 third", "agent: A3"]);
+      assert.equal(p.host.querySelector(".assist-thinking"), null, "no Thinking… after the last answer");
+    } finally {
+      p.panel.close();
+    }
+  });
+}
+
+test("R181: a full waiting list (409) marks the owner's line 'not sent: too many waiting', never an unanswered line", async () => {
+  const s = server();
+  s.postReply = (_body, reply) => reply(409, { error: { code: "E_CONFLICT", message: "8 messages are already waiting for an answer in this chat. Wait for those answers, then send this again." } });
+  const p = await mount({ screen: "operate" }, s);
+  try {
+    await p.submit("Q9 one too many");
+    await waitFor(() => p.lines().length === 1 && /not sent/.test(p.lines()[0]));
+    assert.deepEqual(p.lines(), ["owner: Q9 one too many [not sent: too many waiting]"]);
+    assert.equal(p.host.querySelector(".assist-thinking"), null);
+    assert.equal(p.input.value, "Q9 one too many", "the words come back to the box so the owner can send them again");
+  } finally {
+    p.panel.close();
+  }
+});
+
+test("R181: the line's server time re-sorts the chat (a question whose turn started after another answer sits under that answer)", async () => {
+  const s = server();
+  const p = await mount({ screen: "operate" }, s, 10);
+  try {
+    const base = Date.now() + 60_000; // the server's times are later than this page's clock
+    const iso = (ms) => new Date(base + ms).toISOString();
+    await p.submit("Q1 mine");
+    // another screen's question was answered first; it arrives while Q1 is still out
+    s.log = [{ msg_id: "x1", role: "agent", text: "answer for the other screen", at: iso(2000) }];
+    await waitFor(() => p.lines().includes("agent: answer for the other screen"));
+    assert.deepEqual(p.lines(), ["owner: Q1 mine", "agent: answer for the other screen"]);
+    // the server says when Q1's turn really started: after that answer, so Q1 moves under it
+    s.log = [...s.log, { msg_id: "q1o", role: "owner", text: "Q1 mine", at: iso(5000) }];
+    await waitFor(() => p.lines()[0] === "agent: answer for the other screen");
+    assert.deepEqual(p.lines(), ["agent: answer for the other screen", "owner: Q1 mine"]);
+    s.release(0, { msg_id: "q1", say: "A1" });
+    await waitFor(() => p.lines().includes("agent: A1"));
+    assert.deepEqual(p.lines(), ["agent: answer for the other screen", "owner: Q1 mine", "agent: A1"]);
+  } finally {
+    p.panel.close();
+  }
+});
+}
+
+// ===== merged from static/assist-panel-r193.test.mjs =====
+{
+// v1.1.1 D18 (R193, Cheng 10 Dec verbatim: "the agent chat should have overlord, the mission chats (one for each mission that not yet
+// achieve or deleted), the other machine agents chat."; 10 Dec bug: "15 Talk-to entries per old run, every step line labelled Chat agent").
+// Agent Chat (assist-panel.mjs) draws GET assist/talk's `talk` list: Overlord, one entry per open mission, one per other machine. No task
+// entries (the old runs' 15 tasks of GET chat/agents never show), no ids in any label or tooltip. A mission entry is that mission's chat; the
+// Overlord entry is the chat with no mission. A mission's step lines are named '<machine> · run <n>', never 'Chat agent'.
+async function waitFor(fn, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!fn()) {
+    if (Date.now() > deadline) throw new Error("waitFor timed out");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+const TALK = [
+  { kind: "overlord", name: "Overlord" },
+  { kind: "mission", name: "Changi departures", mission_id: "m-1", state: "running" },
+  { kind: "mission", name: "Bravo orders", mission_id: "m-2", state: "failed" },
+  { kind: "machine", name: "effibit01", to: "machine:n_zdccf6cctgfx3lto5fz4dih5q", online: true },
+  { kind: "machine", name: "trellis-demo-mn", to: "machine:n-linux", online: false },
+];
+
+// 15 old runs + the running one: GET chat/agents (the old route) still lists every task; none of them is a Talk to entry
+const OLD_AGENTS = Array.from({ length: 16 }, (_, i) => ({ to: `task:t-${i + 1}`, name: "n_zdccf6cctgfx3lto5fz4dih5q", machine: "minion", node: "n_zdccf6cctgfx3lto5fz4dih5q", task_id: `t-${i + 1}`, title: `Run ${i + 1}: open the map`, state: i === 15 ? "running" : "failed", running: i === 15 }));
+
+const at = (n) => new Date(Date.parse("2026-12-10T09:00:00.000Z") + n * 1000).toISOString();
+
+function node() {
+  const state = { gets: [], posts: [] };
+  const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    if (method === "GET" && url.startsWith("/mission/api/assist/talk")) return reply(200, { talk: TALK, targets: [{ to: "mission", name: "Mission agent", kind: "mission" }], offline: [], overlord: { machine_name: "ryzen", agent_name: "Kheira" } });
+    if (method === "GET" && url.endsWith("/chat/agents")) return reply(200, { agents: OLD_AGENTS });
+    if (method === "GET" && url.startsWith("/mission/api/assist?")) {
+      state.gets.push(url);
+      const mission = new URL(url, "http://x").searchParams.get("mission_id");
+      if (mission !== "m-1") return reply(200, { messages: [] });
+      return reply(200, {
+        messages: [
+          { msg_id: "agent:ev-1", role: "agent", text: "Step 1 of 3: Open the map", patch: null, at: at(1), mission_line: true, agentName: "effibit01 · run 15" },
+          { msg_id: "agent:ev-2", role: "agent", text: "Step 2 of 3 · clicked Live flights -> ok", patch: null, at: at(2), mission_line: true, agentName: "effibit01 · run 16" },
+          // a node that names no machine: still never "Chat agent"
+          { msg_id: "agent:ev-3", role: "agent", text: "Plan approved at 09:00. Running now.", patch: null, at: at(3), mission_line: true },
+        ],
+      });
+    }
+    if (method === "GET" && url.endsWith("/chat")) return reply(200, []);
+    if (method === "POST" && url === "/mission/api/assist") {
+      state.posts.push(JSON.parse(String(init.body)));
+      return reply(200, { msg_id: `am_${state.posts.length}`, say: "ok", patch: null });
+    }
+    return reply(404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+  };
+  return { state, fetch };
+}
+
+const optionsOf = (host) => talkSel(host).querySelectorAll("option");
+
+const pick = (host, value) => {
+  const sel = talkSel(host);
+  sel.value = value;
+  sel.dispatch("change");
+};
+
+const send = async (host, text, st) => {
+  const before = st.posts.length;
+  host.querySelector(".assist-input").value = text;
+  host.querySelector(".assist-form").dispatch("submit");
+  await waitFor(() => st.posts.length > before);
+  return st.posts.at(-1);
+};
+
+// what an id looks like here: a node key, a mission or task id, a machine:/task: routing value
+const ID_RE = /\bn_[a-z0-9]{8,}\b|\bn-[a-z]+\b|\bm-\d+\b|\bt-\d+\b|machine:|task:|mission:/i;
+
+test("R193: Talk to lists exactly Overlord, the open missions by name and the other machines by name; no task entry, no id, no tooltip", async () => {
+  const n = node();
+  const a = makeHost();
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000 });
+  try {
+    await p.ready;
+    await waitFor(() => !!talkSel(a.host));
+    const opts = optionsOf(a.host);
+    assert.deepEqual(opts.map((o) => o.textContent), ["Overlord", "Changi departures", "Bravo orders", "effibit01", "trellis-demo-mn - offline"]);
+    assert.equal(talkSel(a.host).querySelectorAll("optgroup").length, 0, "the Task agents group is gone");
+    assert.ok(!/Task agents|Chat agent|Mission agent|running|failed/.test(opts.map((o) => o.textContent).join("|")));
+    for (const o of opts) {
+      assert.doesNotMatch(o.textContent, ID_RE, `no id in "${o.textContent}"`);
+      assert.equal(o.getAttribute("title"), null, `no tooltip on "${o.textContent}"`);
+    }
+    assert.equal(opts.at(-1).disabled, true, "an offline machine cannot be picked");
+    // the mission shown on the page is the selected entry
+    assert.equal(talkSel(a.host).value, "mission:m-1");
+  } finally {
+    p.close();
+  }
+});
+
+test("R193: every step line of a mission is named '<machine> · run <n>', never 'Chat agent'", async () => {
+  const n = node();
+  const a = makeHost();
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", mission: { mission_id: "m-1", name: "Changi departures" }, fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000 });
+  try {
+    await p.ready;
+    await waitFor(() => /Running now/.test(a.host.textContent));
+    const names = a.host.querySelectorAll(".nm").map((e) => e.textContent);
+    assert.ok(names.includes("effibit01 · run 15"), JSON.stringify(names));
+    assert.ok(names.includes("effibit01 · run 16"), JSON.stringify(names));
+    assert.ok(!names.includes("Chat agent"), JSON.stringify(names));
+  } finally {
+    p.close();
+  }
+});
+
+test("R193: a mission entry is that mission's chat, Overlord is the chat with no mission, a machine entry talks to that machine", async () => {
+  const n = node();
+  const a = makeHost();
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000 });
+  try {
+    await p.ready;
+    await waitFor(() => !!talkSel(a.host));
+
+    // the page's mission: its own chat, no `to`
+    let body = await send(a.host, "how is it going?", n.state);
+    assert.equal(body.mission_id, "m-1");
+    assert.equal(body.to, undefined);
+
+    // another open mission: its chat opens (its history is read) and a message goes to it
+    pick(a.host, "mission:m-2");
+    await waitFor(() => n.state.gets.some((u) => u.includes("mission_id=m-2")));
+    await waitFor(() => talkSel(a.host)?.value === "mission:m-2");
+    body = await send(a.host, "try again", n.state);
+    assert.equal(body.mission_id, "m-2");
+    assert.equal(body.to, undefined);
+
+    // Overlord: no mission at all
+    pick(a.host, "overlord");
+    await waitFor(() => talkSel(a.host)?.value === "overlord");
+    body = await send(a.host, "what runs now?", n.state);
+    assert.equal(body.mission_id, undefined);
+    assert.equal(body.to, undefined);
+
+    // a machine: its own agent
+    pick(a.host, "machine:n_zdccf6cctgfx3lto5fz4dih5q");
+    body = await send(a.host, "hello", n.state);
+    assert.equal(body.to, "machine:n_zdccf6cctgfx3lto5fz4dih5q");
+    assert.equal(p.getTalkTo(), "machine:n_zdccf6cctgfx3lto5fz4dih5q");
+
+    // the offline machine cannot be picked
+    pick(a.host, "machine:n-linux");
+    assert.equal(p.getTalkTo(), "machine:n_zdccf6cctgfx3lto5fz4dih5q");
+  } finally {
+    p.close();
+  }
+});
+
+test("R193: a Talk to list without the page's mission (achieved) keeps that chat shown by its name, never by its id", async () => {
+  const n = node();
+  const a = makeHost();
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-9", mission: { mission_id: "m-9", name: "Old achieved one", state: "done" }, fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000 });
+  try {
+    await p.ready;
+    await waitFor(() => !!talkSel(a.host));
+    const texts = optionsOf(a.host).map((o) => o.textContent);
+    assert.ok(texts.includes("Old achieved one"), JSON.stringify(texts));
+    assert.equal(talkSel(a.host).value, "mission:m-9");
+    for (const t of texts) assert.doesNotMatch(t, ID_RE);
+  } finally {
+    p.close();
+  }
+});
+
+// ---- v1.1.2 R198-C1 (docs/ux/v112/r198-spec.md 3b): Talk to and the page's mission, joined by kheira:mission-selected ----
+
+/** The page around the chat: a window (EventTarget) and the header selector, whose value is the mission the page shows. */
+function withPage(a, missionId = "m-1", name = "Changi departures") {
+  const bus = new EventTarget();
+  a.doc.defaultView = bus;
+  const picker = a.doc.createElement("button");
+  picker.id = "mission-picker";
+  picker.value = missionId;
+  picker.dataset.missionName = name;
+  a.doc.body.append(picker);
+  const events = [];
+  bus.addEventListener("kheira:mission-selected", (ev) => events.push({ ...ev.detail }));
+  const waiting = [];
+  bus.addEventListener("kheira:missions-waiting", (ev) => waiting.push(ev.detail.missions));
+  return { bus, picker, events, waiting };
+}
+
+test("R198-C1: a mission chat picked in Talk to selects that mission on the page (one event, source talk-to); Overlord and a machine do not", { timeout: 15_000 }, async () => {
+  const n = node();
+  const a = makeHost();
+  const page = withPage(a);
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000 });
+  try {
+    await p.ready;
+    await waitFor(() => !!talkSel(a.host));
+    pick(a.host, "mission:m-2");
+    await waitFor(() => talkSel(a.host)?.value === "mission:m-2");
+    assert.deepEqual(page.events, [{ missionId: "m-2", source: "talk-to" }]);
+    page.picker.value = "m-2"; // the page followed
+
+    pick(a.host, "overlord");
+    await waitFor(() => talkSel(a.host)?.value === "overlord");
+    pick(a.host, "machine:n_zdccf6cctgfx3lto5fz4dih5q");
+    assert.equal(p.getTalkTo(), "machine:n_zdccf6cctgfx3lto5fz4dih5q");
+    assert.equal(page.events.length, 1, "Overlord and machines never move the page");
+  } finally {
+    p.close();
+  }
+});
+
+test("R198-C1: Talk to ignores its own event and redraws its note on the page's (picker, chip, chat-words): no loop", { timeout: 15_000 }, async () => {
+  const n = node();
+  const a = makeHost();
+  const page = withPage(a);
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000 });
+  try {
+    await p.ready;
+    await waitFor(() => a.host.querySelector(".at-sync")?.dataset.sync === "same");
+    assert.match(a.host.querySelector(".at-sync").textContent, /Chat and page are on the same mission: Changi departures/);
+    page.bus.dispatchEvent(new CustomEvent("kheira:mission-selected", { detail: { missionId: "m-3", source: "talk-to" } }));
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(talkSel(a.host).value, "mission:m-1", "its own event opens nothing");
+    assert.equal(page.events.length, 1, "and sends nothing back (the one event is the one sent here)");
+
+    // the page moved by itself (the header list): the chat is not this page's mission any more, the note turns amber
+    page.picker.value = "m-2";
+    page.picker.dataset.missionName = "Bravo orders";
+    page.bus.dispatchEvent(new CustomEvent("kheira:mission-selected", { detail: { missionId: "m-2", source: "picker" } }));
+    const note = a.host.querySelector(".at-sync");
+    assert.equal(note.dataset.sync, "diverged");
+    assert.match(note.textContent, /Talking to Changi departures · mission page: Bravo orders/);
+    assert.equal(note.querySelector(".at-sync-back").textContent, "Back to Bravo orders's chat");
+    assert.equal(page.events.length, 2, "the page's event is not answered (the two are the ones sent here)");
+    note.querySelector(".at-sync-back").click();
+    await waitFor(() => talkSel(a.host)?.value === "mission:m-2");
+    await waitFor(() => a.host.querySelector(".at-sync")?.dataset.sync === "same");
+    assert.equal(page.events.length, 2, "the way back changes the chat only");
+  } finally {
+    p.close();
+  }
+});
+
+test("R198-C1: a waiting mission is marked in Talk to, the closed pull-down shows 'N waiting', and the page hears which missions wait", { timeout: 15_000 }, async () => {
+  const n = node();
+  TALK[2].waiting = true;
+  const a = makeHost();
+  const page = withPage(a);
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000 });
+  try {
+    await p.ready;
+    await waitFor(() => !!talkSel(a.host));
+    const texts = optionsOf(a.host).map((o) => o.textContent);
+    assert.ok(texts.includes("Bravo orders · waiting for you"), JSON.stringify(texts));
+    for (const t of texts) assert.doesNotMatch(t, ID_RE);
+    assert.equal(a.host.querySelector(".at-waiting").textContent, "1 waiting");
+    assert.deepEqual(page.waiting.at(-1), [{ missionId: "m-2", name: "Bravo orders" }]);
+    pick(a.host, "mission:m-2");
+    await waitFor(() => talkSel(a.host)?.value === "mission:m-2");
+    await waitFor(() => a.host.querySelector(".at-waiting")?.hidden !== false, "no badge while on the waiting mission's chat");
+  } finally {
+    delete TALK[2].waiting;
+    p.close();
+  }
+});
+
+test("R198-C1: a page without the header selector (the minion) draws no sync note", { timeout: 15_000 }, async () => {
+  const n = node();
+  const a = makeHost();
+  const p = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: n.fetch, doc: a.doc, pollMs: 20, idlePollMs: 60_000 });
+  try {
+    await p.ready;
+    await waitFor(() => !!talkSel(a.host));
+    assert.equal(a.host.querySelector(".at-sync"), null);
+  } finally {
+    p.close();
+  }
+});
+}
+
+// ===== merged from static/assist_stream_r200.test.mjs =====
+{
+// R200 F5b: Agent Chat partial reply streaming (250 ms polling of GET /mission/api/assist/partial while a turn runs).
+function makeFakeTimers() {
+  let nextId = 1;
+  let nowMs = 0;
+  const tasks = new Map();
+
+  const setTimeoutFn = (fn, ms = 0) => {
+    const id = nextId++;
+    tasks.set(id, { id, fn, at: nowMs + Math.max(0, Number(ms) || 0), interval: null });
+    return { id, unref() {} };
+  };
+  const clearTimeoutFn = (handle) => {
+    const id = typeof handle === "object" && handle !== null ? handle.id : handle;
+    tasks.delete(id);
+  };
+
+  const advanceBy = async (ms) => {
+    const target = nowMs + ms;
+    while (true) {
+      let next = null;
+      for (const t of tasks.values()) {
+        if (t.at <= target && (!next || t.at < next.at)) next = t;
+      }
+      if (!next) break;
+      nowMs = next.at;
+      if (next.interval === null) {
+        tasks.delete(next.id);
+      } else {
+        next.at = nowMs + next.interval;
+      }
+      await next.fn();
+      for (let i = 0; i < 30; i++) await Promise.resolve();
+    }
+    nowMs = target;
+  };
+
+  return {
+    now: () => nowMs,
+    setTimeout: setTimeoutFn,
+    clearTimeout: clearTimeoutFn,
+    advanceBy,
+  };
+}
+
+async function flushPromises(turns = 30) {
+  for (let i = 0; i < turns; i++) await Promise.resolve();
+}
+
+function createStubServer() {
+  const state = {
+    posts: [],
+    pendingTurns: [],
+    partialCalls: [],
+    partialHandlers: [],
+    commands: [],
+    news: 0,
+    log: [],
+    working: false,
+  };
+
+  const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
+
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    const parsed = new URL(url, "http://127.0.0.1");
+
+    if (method === "GET" && parsed.pathname === "/mission/api/assist") {
+      return reply(200, {
+        messages: state.log.slice(),
+        ...(state.working ? { working: true } : {}),
+      });
+    }
+
+    if (method === "GET" && parsed.pathname === "/mission/api/assist/partial") {
+      const req = {
+        url,
+        since: parsed.searchParams.get("since"),
+        screen: parsed.searchParams.get("screen"),
+        missionId: parsed.searchParams.get("mission_id"),
+        sessionId: parsed.searchParams.get("session_id"),
+      };
+      state.partialCalls.push(req);
+      const handler = state.partialHandlers.shift();
+      if (typeof handler === "function") {
+        const body = await handler(req);
+        return reply(200, body);
+      }
+      if (handler && typeof handler === "object") {
+        return reply(200, handler);
+      }
+      return reply(200, { active: false, seq: 0, say: "" });
+    }
+
+    if (method === "GET" && parsed.pathname.endsWith("/chat")) {
+      return reply(200, []);
+    }
+
+    if (method === "GET" && parsed.pathname === "/mission/api/voice/status") {
+      return reply(200, { available: false });
+    }
+
+    if (method === "POST" && parsed.pathname === "/mission/api/assist") {
+      const body = JSON.parse(init.body || "{}");
+      state.posts.push(body);
+      state.working = true;
+      let resolveTurn;
+      const promise = new Promise((r) => {
+        resolveTurn = r;
+      });
+      const turn = {
+        body,
+        resolve(payload) {
+          const idx = state.pendingTurns.indexOf(turn);
+          if (idx >= 0) state.pendingTurns.splice(idx, 1);
+          state.working = state.pendingTurns.length > 0;
+          resolveTurn(payload);
+        },
+      };
+      state.pendingTurns.push(turn);
+      const result = await promise;
+      return reply(200, result);
+    }
+
+    if (method === "POST" && parsed.pathname === "/mission/api/assist/command") {
+      const body = JSON.parse(init.body || "{}");
+      state.commands.push(body);
+      return reply(200, { msg_id: `c${state.commands.length}`, say: "Stopped." });
+    }
+
+    if (method === "POST" && parsed.pathname === "/mission/api/assist/new") {
+      state.news += 1;
+      return reply(200, { session_id: `s-${state.news}` });
+    }
+
+    return reply(404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+  };
+
+  return { state, fetch };
+}
+
+async function setupMount(mountOpts) {
+  const timers = makeFakeTimers();
+  const srv = createStubServer();
+  const { doc, host } = makeHost();
+
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = timers.setTimeout;
+  globalThis.clearTimeout = timers.clearTimeout;
+
+  let panel = null;
+  const cleanup = () => {
+    for (const t of [...srv.state.pendingTurns]) {
+      t.resolve({ msg_id: "cleanup", say: "cleanup", patch: null });
+    }
+    panel?.close();
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  };
+
+  try {
+    panel = mountAssist(host, {
+      ...mountOpts,
+      fetch: srv.fetch,
+      doc,
+      pollMs: 1500,
+      now: timers.now,
+    });
+    await panel.ready;
+    await flushPromises();
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
+
+  const input = host.querySelector("textarea") ?? host.querySelector("input");
+  assert.ok(input, "expected chat input");
+
+  const submit = async (text) => {
+    input.value = text;
+    input.dispatch("input");
+    host.querySelector("form").dispatch("submit");
+    await flushPromises();
+  };
+
+  return { timers, srv, doc, host, panel, submit, cleanup };
+}
+
+const MOUNTS = [
+  { label: "overlord (operate + missionId)", opts: { screen: "operate", missionId: "m1" } },
+  { label: "minion page (operate)", opts: { screen: "operate" } },
+];
+
+test(
+  "R200 F5b: stub partial route grows the reply in 3 polls every 250 ms under Thinking…, and the final answer replaces it",
+  { timeout: 15_000 },
+  async () => {
+    for (const m of MOUNTS) {
+      const ctx = await setupMount(m.opts);
+      try {
+        ctx.srv.state.partialHandlers.push(
+          { active: true, seq: 1, msg_id: "am_1", say: "A mission" },
+          { active: true, seq: 2, msg_id: "am_1", say: "A mission gives" },
+          { active: true, seq: 2 },
+          { active: true, seq: 3, msg_id: "am_1", say: "A mission gives the fleet a goal." },
+        );
+
+        await ctx.submit("Tell me what a mission is");
+        assert.equal(ctx.srv.state.posts.length, 1, `${m.label}: expected POST /assist`);
+        assert.ok(ctx.host.querySelector(".assist-thinking"), `${m.label}: expected .assist-thinking initially`);
+        assert.equal(ctx.host.querySelector(".assist-msg-partial"), null, `${m.label}: expected .assist-msg-partial to be null initially`);
+        assert.equal(ctx.srv.state.partialCalls.length, 0, `${m.label}: no partial poll before 250 ms`);
+
+        // Poll 1 at 250 ms (since=0)
+        await ctx.timers.advanceBy(250);
+        assert.equal(ctx.srv.state.partialCalls.length, 1, `${m.label}: expected 1st partial poll at 250 ms`);
+        assert.equal(ctx.srv.state.partialCalls[0].since, "0", `${m.label}: expected since=0 on 1st poll`);
+        const log = ctx.host.querySelector(".assist-log");
+        assert.ok(log, `${m.label}: expected .assist-log`);
+        const thinkIdx = log.children.findIndex((c) => c.matches(".assist-thinking"));
+        const partialIdx = log.children.findIndex((c) => c.matches(".assist-msg-partial"));
+        assert.ok(thinkIdx >= 0, `${m.label}: expected .assist-thinking inside .assist-log`);
+        assert.equal(partialIdx, thinkIdx + 1, `${m.label}: expected .assist-msg-partial directly after .assist-thinking`);
+        assert.equal(ctx.host.querySelector(".assist-msg-partial")?.textContent, "A mission");
+
+        // Poll 2 at 500 ms (since=1)
+        await ctx.timers.advanceBy(250);
+        assert.equal(ctx.srv.state.partialCalls.length, 2, `${m.label}: expected 2nd partial poll at 500 ms`);
+        assert.equal(ctx.srv.state.partialCalls[1].since, "1", `${m.label}: expected since=1 on 2nd poll`);
+        assert.equal(ctx.host.querySelector(".assist-msg-partial")?.textContent, "A mission gives");
+
+        // Poll 3 at 750 ms (since=2, unchanged -> no say field)
+        await ctx.timers.advanceBy(250);
+        assert.equal(ctx.srv.state.partialCalls.length, 3, `${m.label}: expected 3rd partial poll at 750 ms`);
+        assert.equal(ctx.srv.state.partialCalls[2].since, "2", `${m.label}: expected since=2 on 3rd poll`);
+        assert.equal(ctx.host.querySelector(".assist-msg-partial")?.textContent, "A mission gives");
+
+        // Poll 4 at 1000 ms (since=2 -> seq=3)
+        await ctx.timers.advanceBy(250);
+        assert.equal(ctx.srv.state.partialCalls.length, 4, `${m.label}: expected 4th partial poll at 1000 ms`);
+        assert.equal(ctx.srv.state.partialCalls[3].since, "2", `${m.label}: expected since=2 on 4th poll`);
+        assert.equal(ctx.host.querySelector(".assist-msg-partial")?.textContent, "A mission gives the fleet a goal.");
+
+        // Release final POST /assist response
+        assert.equal(ctx.srv.state.pendingTurns.length, 1);
+        ctx.srv.state.pendingTurns[0].resolve({
+          msg_id: "am_1",
+          say: "A mission gives the fleet a goal.\nChecked: mission list.",
+          patch: null,
+        });
+        await flushPromises();
+
+        assert.equal(ctx.host.querySelector(".assist-thinking"), null, `${m.label}: expected .assist-thinking cleared`);
+        assert.equal(ctx.host.querySelector(".assist-msg-partial"), null, `${m.label}: expected .assist-msg-partial cleared`);
+        const agentMsgs = ctx.host.querySelectorAll(".assist-msg-agent");
+        assert.ok(agentMsgs.length >= 1, `${m.label}: expected final .assist-msg-agent`);
+        const finalText = agentMsgs[agentMsgs.length - 1].querySelector(".assist-msg-text")?.textContent;
+        assert.equal(finalText, "A mission gives the fleet a goal.\nChecked: mission list.");
+
+        // No more partial polls after completion
+        const countAfterDone = ctx.srv.state.partialCalls.length;
+        await ctx.timers.advanceBy(1000);
+        assert.equal(ctx.srv.state.partialCalls.length, countAfterDone, `${m.label}: expected zero partial polls after turn finishes`);
+      } finally {
+        ctx.cleanup();
+      }
+    }
+  },
+);
+
+test(
+  "R200 F5b: /stop cuts the partial stream at once and ends polling",
+  { timeout: 15_000 },
+  async () => {
+    const ctx = await setupMount({ screen: "operate", missionId: "m1" });
+    try {
+      ctx.srv.state.partialHandlers.push({ active: true, seq: 1, msg_id: "am_2", say: "First words" });
+
+      await ctx.submit("Long answer");
+      await ctx.timers.advanceBy(250);
+      assert.equal(ctx.srv.state.partialCalls.length, 1);
+      assert.equal(ctx.host.querySelector(".assist-msg-partial")?.textContent, "First words");
+
+      await ctx.submit("/stop");
+      assert.equal(ctx.srv.state.commands.length, 1);
+      assert.equal(ctx.srv.state.commands[0].command, "stop");
+      assert.equal(ctx.host.querySelector(".assist-msg-partial"), null, "expected .assist-msg-partial to clear immediately on /stop");
+
+      const callsAtStop = ctx.srv.state.partialCalls.length;
+      await ctx.timers.advanceBy(1000);
+      assert.equal(ctx.srv.state.partialCalls.length, callsAtStop, "expected zero new /assist/partial calls after /stop");
+
+      // Release cancelled turn
+      assert.equal(ctx.srv.state.pendingTurns.length, 1);
+      ctx.srv.state.pendingTurns[0].resolve({ msg_id: "am_2", say: "Stopped.", patch: null });
+      await flushPromises();
+
+      // Next turn resumes partial streaming normally from since=0
+      ctx.srv.state.partialHandlers.push({ active: true, seq: 1, msg_id: "am_3", say: "Resumed partial" });
+      await ctx.submit("Next question");
+      assert.ok(ctx.host.querySelector(".assist-thinking"));
+      await ctx.timers.advanceBy(250);
+      assert.equal(ctx.srv.state.partialCalls.length, callsAtStop + 1);
+      assert.equal(ctx.srv.state.partialCalls[callsAtStop].since, "0");
+      assert.equal(ctx.host.querySelector(".assist-msg-partial")?.textContent, "Resumed partial");
+
+      ctx.srv.state.pendingTurns[0].resolve({ msg_id: "am_3", say: "Next answer.", patch: null });
+      await flushPromises();
+      assert.equal(ctx.host.querySelector(".assist-msg-partial"), null);
+      const agentMsgs = ctx.host.querySelectorAll(".assist-msg-agent");
+      assert.equal(agentMsgs[agentMsgs.length - 1].querySelector(".assist-msg-text")?.textContent, "Next answer.");
+    } finally {
+      ctx.cleanup();
+    }
+  },
+);
+
+test(
+  "R200 F5b: pane_act / take_work turn sends active: false and shows no half steps under Thinking…",
+  { timeout: 15_000 },
+  async () => {
+    const ctx = await setupMount({ screen: "operate", missionId: "m1" });
+    try {
+      ctx.srv.state.partialHandlers.push(
+        { active: false, seq: 0, say: "" },
+        { active: false, seq: 0, say: "" },
+      );
+
+      await ctx.submit("Open notepad");
+      await ctx.timers.advanceBy(500);
+      assert.equal(ctx.srv.state.partialCalls.length, 2, "expected 2 partial polls in 500 ms");
+      assert.ok(ctx.host.querySelector(".assist-thinking"), "expected .assist-thinking to remain visible");
+      assert.equal(ctx.host.querySelector(".assist-msg-partial"), null, "expected no .assist-msg-partial when active: false");
+
+      ctx.srv.state.pendingTurns[0].resolve({ msg_id: "am_4", say: "Opened notepad.", patch: null });
+      await flushPromises();
+
+      assert.equal(ctx.host.querySelector(".assist-thinking"), null);
+      assert.equal(ctx.host.querySelector(".assist-msg-partial"), null);
+      const agentMsgs = ctx.host.querySelectorAll(".assist-msg-agent");
+      assert.equal(agentMsgs[agentMsgs.length - 1].querySelector(".assist-msg-text")?.textContent, "Opened notepad.");
+    } finally {
+      ctx.cleanup();
+    }
+  },
+);
+
+test(
+  "R200 F5b: New chat clears any active partial reply and ignores stale partial poll responses",
+  { timeout: 15_000 },
+  async () => {
+    const ctx = await setupMount({ screen: "operate", missionId: "m1" });
+    try {
+      let resolveStalePoll;
+      const stalePollPromise = new Promise((r) => {
+        resolveStalePoll = r;
+      });
+      ctx.srv.state.partialHandlers.push(
+        { active: true, seq: 1, msg_id: "am_5", say: "Before new chat" },
+        () => stalePollPromise,
+      );
+
+      await ctx.submit("Start old turn");
+      await ctx.timers.advanceBy(250);
+      assert.equal(ctx.host.querySelector(".assist-msg-partial")?.textContent, "Before new chat");
+
+      // Trigger poll 2 which remains in flight across newChat()
+      await ctx.timers.advanceBy(250);
+      assert.equal(ctx.srv.state.partialCalls.length, 2);
+
+      await ctx.panel.newChat();
+      await flushPromises();
+      assert.equal(ctx.host.querySelector(".assist-msg-partial"), null, "expected .assist-msg-partial cleared on newChat()");
+
+      // Resolve the stale in-flight poll after newChat()
+      resolveStalePoll({ active: true, seq: 2, msg_id: "am_5", say: "Stale partial after new chat" });
+      await flushPromises();
+
+      assert.equal(ctx.host.querySelector(".assist-msg-partial"), null, "expected stale partial response to be ignored after newChat()");
+      const callsAfterNewChat = ctx.srv.state.partialCalls.length;
+      await ctx.timers.advanceBy(1000);
+      assert.equal(ctx.srv.state.partialCalls.length, callsAfterNewChat, "expected no further partial polling after newChat()");
+    } finally {
+      ctx.cleanup();
+    }
+  },
+);
+}

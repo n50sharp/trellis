@@ -1,13 +1,17 @@
 // R84 (v0.11.2) "Watch/Learn" control: one button in Apprentice mode starts both steps (/learn/start) and data calls
 // (/learn/api/start) on the same pane; Stop stops both and opens ONE review card with Steps + Data calls and one Save.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import fs, { readFileSync } from "node:fs";
 import { test } from "node:test";
-
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { learnVisible, mountLearn, stepsText } from "./learn.mjs";
+import { spawn } from "node:child_process";
+import http from "node:http";
+import path from "node:path";
+import { mountMemory } from "./memory.mjs";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
+
 const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
 
 function fixture({ mode = "advisor", alwaysShow = false, pane = { pane_id: "p1", label: "World map" }, failApiStart = false, failStepStart = false, setInterval, clearInterval } = {}) {
@@ -880,3 +884,760 @@ test("Watch/Learn on a browser_ext pane handles partial failure from watch/start
   assert.equal(q(slot, ".learn-msg").textContent, "Data calls could not start (tab closed); still watching steps.");
   handle.destroy();
 });
+
+// ===== merged from static/learn_health.test.mjs =====
+{
+// v1.1.0 C16 (docs/78-v110-design.md 5.2, 5.4, 5.7, 6.5): Read-only Skill health view in Learn panel + Memory Skills list.
+// Covers all 6 fixture states (working, broken_after_working + held, broken_after_working + needs_attention, never_worked,
+// retired, untested), zero <button> elements inside .learn-health-panel, lazy what_changed fetch on <details> open,
+// Memory skill badges, and a D33 headless Chrome check at 1440x900.
+function collectButtons(root) {
+  const out = [];
+  const walk = (el) => {
+    if (!el) return;
+    if (String(el.tagName || "").toUpperCase() === "BUTTON") out.push(el);
+    for (const c of el.children ?? []) walk(c);
+  };
+  walk(root);
+  return out;
+}
+
+function sixFixtureHealth() {
+  return [
+    {
+      skill: "deploy-site",
+      title: "Deploy site",
+      state: "working",
+      runs: 12,
+      good_runs: 12,
+      bad_runs: 0,
+      last_run_at: "2026-12-09T10:00:00Z",
+      last_good_run: "r-deploy-12",
+      first_bad_run: null,
+      held: false,
+      needs_attention: false,
+    },
+    {
+      skill: "sync-orders",
+      title: "Sync orders",
+      state: "broken_after_working",
+      runs: 21,
+      good_runs: 5,
+      bad_runs: 16,
+      last_run_at: "2026-12-09T11:00:00Z",
+      last_good_run: "r-sync-5",
+      first_bad_run: "r-sync-6",
+      held: true,
+      held_since: "2026-12-09T10:30:00Z",
+      needs_attention: false,
+      cause: "Login button missing after app update",
+      action: "rollback",
+      groups_summary: "14x the same way, 2 other ways",
+      chat_words: "tell Kheira: roll back sync-orders",
+    },
+    {
+      skill: "export-csv",
+      title: "Export CSV",
+      state: "broken_after_working",
+      runs: 8,
+      good_runs: 6,
+      bad_runs: 2,
+      last_run_at: "2026-12-09T09:00:00Z",
+      last_good_run: "r-csv-6",
+      first_bad_run: "r-csv-7",
+      held: false,
+      needs_attention: true,
+      cause: "Export dialog moved to Settings",
+      action: "needs_attention",
+      groups_summary: "2x the same way",
+      chat_words: "tell Kheira: repair export-csv",
+    },
+    {
+      skill: "draft-invoice",
+      title: "Draft invoice",
+      state: "never_worked",
+      runs: 4,
+      good_runs: 0,
+      bad_runs: 4,
+      last_run_at: "2026-12-08T15:00:00Z",
+      last_good_run: null,
+      first_bad_run: "r-inv-1",
+      held: false,
+      needs_attention: false,
+      cause: "It never worked.",
+      action: "needs_attention",
+    },
+    {
+      skill: "legacy-import",
+      title: "Legacy import",
+      state: "retired",
+      runs: 9,
+      good_runs: 7,
+      bad_runs: 2,
+      last_run_at: "2026-12-01T12:00:00Z",
+      last_good_run: "r-leg-7",
+      first_bad_run: "r-leg-8",
+      held: false,
+      retired: true,
+      needs_attention: false,
+      chat_words: "tell Kheira: restore skill legacy-import",
+    },
+    {
+      skill: "check-alerts",
+      title: "Check alerts",
+      state: "untested",
+      runs: 0,
+      good_runs: 0,
+      bad_runs: 0,
+      last_run_at: null,
+      last_good_run: null,
+      first_bad_run: null,
+      held: false,
+      needs_attention: false,
+    },
+  ];
+}
+
+function sixFixtureLearnSkills() {
+  return sixFixtureHealth().map((h) => ({
+    id: h.skill,
+    name: h.title,
+    title: h.title,
+    steps: 3,
+    app: { name: "Console", origin: "http://app.local" },
+  }));
+}
+
+function fixtureDetailsMap() {
+  const list = sixFixtureHealth();
+  return {
+    "sync-orders": {
+      skill: list[1],
+      runs: [
+        { run_id: "r-sync-6", at: "2026-12-09T10:05:00Z", result: "failed", via: "agent", error_text: "Button #submit missing" },
+        { run_id: "r-sync-5", at: "2026-12-09T09:00:00Z", result: "worked", via: "agent" },
+      ],
+      groups: [
+        { fp: "fp-1", count: 14, error_text: "Button #submit missing", failed_step: 2 },
+        { fp: "fp-2", count: 2, error_text: "Timeout", failed_step: 3 },
+      ],
+      what_changed: [
+        "skill steps changed (hash a1b2 -> c3d4)",
+        "app version changed (1.4.0 -> 1.5.0)",
+      ],
+      review: {
+        first_bad_run: "r-sync-6",
+        cause: "Login button missing after app update",
+        action: "rollback",
+      },
+      chat_words: "tell Kheira: roll back sync-orders",
+    },
+  };
+}
+
+test("C16: Learn panel shows health badges on Learned skills and Skill health panel, lazy what_changed, and 0 buttons in .learn-health-panel", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("span");
+  doc.body.append(slot);
+  const calls = [];
+  const healthList = sixFixtureHealth();
+  const learnSkills = sixFixtureLearnSkills();
+  const detailsMap = fixtureDetailsMap();
+
+  const fetch = async (url, init = {}) => {
+    const method = init.method || "GET";
+    calls.push({ method, url });
+    if (url.endsWith("/mode")) return json(200, { mode: "advisor" });
+    if (url.endsWith("/learn/skills")) return json(200, { skills: learnSkills, ops: [] });
+    if (url.endsWith("/skills/health")) {
+      return json(200, { skills: healthList, chat_hint: "To act on a skill, tell Kheira in chat." });
+    }
+    const detailMatch = /\/skills\/health\/([^/?]+)$/.exec(url);
+    if (detailMatch) {
+      const name = decodeURIComponent(detailMatch[1]);
+      if (detailsMap[name]) return json(200, detailsMap[name]);
+      const summary = healthList.find((s) => s.skill === name);
+      if (summary) return json(200, { skill: summary, runs: [], groups: [], what_changed: ["no recorded changes"], review: null, chat_words: summary.chat_words || "" });
+      return json(404, { error: { code: "E_NOT_FOUND", message: "unknown skill" } });
+    }
+    if (url.endsWith("/assist/learn-reviews")) return json(200, { messages: [] });
+    if (url.includes("/learn/api/status")) return json(200, { learning: false, sessions: [] });
+    return json(404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+  };
+
+  mountLearn(doc, slot, { apiBase: "/mission/api", fetch, alwaysShow: true });
+  slot.querySelector(".learn-toggle").click();
+  await flush();
+  await flush();
+
+  const skillsList = slot.querySelector(".learn-list");
+  assert.ok(skillsList, "Learned skills list exists");
+  const skillsText = skillsList.textContent;
+  for (const label of ["working", "broken after working", "on hold", "needs you", "never worked", "retired", "untested"]) {
+    assert.ok(skillsText.includes(label), `Learned skills list shows "${label}"`);
+  }
+
+  const healthPanel = slot.querySelector(".learn-health-panel");
+  assert.ok(healthPanel, "Skill health panel exists");
+  assert.equal(collectButtons(healthPanel).length, 0, "Skill health panel has zero <button> elements");
+
+  const healthText = healthPanel.textContent;
+  for (const expected of [
+    "working",
+    "broken after working",
+    "on hold",
+    "needs you",
+    "never worked",
+    "retired",
+    "untested",
+    "r-sync-5",
+    "r-sync-6",
+    "Login button missing after app update",
+    "14x the same way, 2 other ways",
+    "tell Kheira: roll back sync-orders",
+  ]) {
+    assert.ok(healthText.includes(expected), `Skill health panel shows "${expected}"`);
+  }
+
+  const syncDetails = healthPanel.querySelector(".learn-health-changed");
+  assert.ok(syncDetails, "<details class='learn-health-changed'> exists");
+  syncDetails.open = true;
+  syncDetails.dispatch("toggle");
+  await flush();
+  await flush();
+
+  assert.ok(calls.some((c) => c.method === "GET" && c.url.includes("/mission/api/skills/health/sync-orders")), "opening details fetches detail endpoint");
+  assert.ok(syncDetails.textContent.includes("skill steps changed (hash a1b2 -> c3d4)"), "renders what_changed line 1");
+  assert.ok(syncDetails.textContent.includes("app version changed (1.4.0 -> 1.5.0)"), "renders what_changed line 2");
+  assert.equal(collectButtons(healthPanel).length, 0, "still zero <button> elements after expanding details");
+});
+
+test("C16: Memory panel Skills list shows the same health badges (working, broken after working, never worked, retired, on hold, needs you)", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("span");
+  doc.body.append(slot);
+
+  const memorySkills = [
+    { ref: "skill:deploy-site", text: "Deploy site", source: "overlord · skill", state: "active", health_state: "working" },
+    { ref: "skill:sync-orders", text: "Sync orders", source: "overlord · skill", state: "active", health_state: "broken_after_working", held: true },
+    { ref: "skill:export-csv", text: "Export CSV", source: "overlord · skill", state: "active", health_state: "broken_after_working", needs_attention: true },
+    { ref: "skill:draft-invoice", text: "Draft invoice", source: "overlord · skill", state: "active", health_state: "never_worked" },
+    { ref: "skill:legacy-import", text: "Legacy import", source: "overlord · archived skill", state: "archived", health_state: "retired" },
+    { ref: "skill:check-alerts", text: "Check alerts", source: "overlord · skill", state: "active", health_state: "untested" },
+  ];
+
+  const fetch = async (url) => {
+    const p = new URL(url, "http://ui.local").pathname;
+    if (p.endsWith("/memory")) return json(200, { lists: ["items", "notes", "skills", "changes"], line: "Deleted memories stop being used." });
+    if (p.endsWith("/memory/items")) return json(200, { items: [] });
+    if (p.endsWith("/memory/notes")) return json(200, { notes: [] });
+    if (p.endsWith("/memory/skills")) return json(200, { skills: memorySkills });
+    if (p.endsWith("/memory/changes")) return json(200, { changes: [] });
+    return json(404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+  };
+
+  mountMemory(doc, slot, { apiBase: "/mission/api", fetch });
+  slot.querySelector(".memory-toggle").click();
+  await flush();
+  await flush();
+
+  const panel = slot.querySelector(".memory-panel");
+  assert.ok(panel, "Memory panel exists");
+  assert.equal(collectButtons(panel).length, 0, "Memory panel remains strictly read-only");
+  const text = panel.textContent;
+  for (const label of ["working", "broken after working", "never worked", "retired", "on hold", "needs you"]) {
+    assert.ok(text.includes(label), `Memory Skills list shows "${label}"`);
+  }
+});
+
+const CHROME_PATH = "/opt/trellis/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell";
+
+test("C16 D33 headless Chrome 1440x900: renders 6 skill health badges, groups_summary, chat_words, what_changed, and 0 buttons", { skip: !fs.existsSync(CHROME_PATH) }, async () => {
+  const staticDir = import.meta.dirname;
+  const MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+  };
+  const mission = {
+    mission_id: "m-c16-test",
+    objective: "Verify skill health view",
+    state: "paused",
+    stage: "run",
+    mode: "advisor",
+    archived: false,
+  };
+  const healthList = sixFixtureHealth();
+  const learnSkills = sixFixtureLearnSkills();
+  const detailsMap = fixtureDetailsMap();
+
+  const server = http.createServer((req, res) => {
+    const urlPath = (req.url || "/").split("?")[0];
+    if (urlPath.startsWith("/mission/api/") || urlPath.startsWith("/api/") || urlPath.startsWith("/ops/")) {
+      res.setHeader("Content-Type", "application/json");
+      if (urlPath === "/mission/api/missions") {
+        res.end(JSON.stringify({ login: "cheng@tailnet", missions: [mission], selected_id: mission.mission_id }));
+        return;
+      }
+      if (urlPath === "/mission/api/missions/m-c16-test") {
+        res.end(JSON.stringify({ mission }));
+        return;
+      }
+      if (urlPath === "/mission/api/missions/m-c16-test/mode") {
+        res.end(JSON.stringify({ mode: "advisor" }));
+        return;
+      }
+      if (urlPath === "/mission/api/learn/skills") {
+        res.end(JSON.stringify({ skills: learnSkills, ops: [] }));
+        return;
+      }
+      if (urlPath === "/mission/api/skills/health") {
+        res.end(JSON.stringify({ skills: healthList, chat_hint: "To act on a skill, tell Kheira in chat." }));
+        return;
+      }
+      const dm = /^\/mission\/api\/skills\/health\/([^/]+)$/.exec(urlPath);
+      if (dm) {
+        const name = decodeURIComponent(dm[1]);
+        const detail = detailsMap[name] ?? {
+          skill: healthList.find((s) => s.skill === name),
+          runs: [],
+          groups: [],
+          what_changed: ["no recorded changes"],
+          review: null,
+          chat_words: "",
+        };
+        res.end(JSON.stringify(detail));
+        return;
+      }
+      if (urlPath === "/mission/api/assist/learn-reviews") {
+        res.end(JSON.stringify({ messages: [] }));
+        return;
+      }
+      if (urlPath.includes("/learn/api/status")) {
+        res.end(JSON.stringify({ learning: false, sessions: [] }));
+        return;
+      }
+      if (urlPath.includes("/canvas-state")) {
+        res.end(JSON.stringify({ rev: "r-1", slots: {}, owner_panes: [], agent_panes: [] }));
+        return;
+      }
+      if (urlPath.includes("/machines")) {
+        res.end(JSON.stringify({ machines: [{ node_id: "effibit01", name: "effibit01", online: true, status: "online" }] }));
+        return;
+      }
+      if (urlPath.includes("/flow")) {
+        res.end(JSON.stringify({ role: "overlord", setup_complete: true, step: "operate", owner_login: "cheng@tailnet" }));
+        return;
+      }
+      if (urlPath.includes("/events") || urlPath.includes("/stream")) {
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+        res.write(": ok\n\n");
+        return;
+      }
+      res.end(JSON.stringify({}));
+      return;
+    }
+    const rel = urlPath.replace(/^\/mission\//, "").replace(/^\/+/, "") || "operate.html";
+    const canvasStaticDir = path.resolve(staticDir, "../../canvas/static");
+    const candidate = rel.startsWith("theme/") ? path.resolve(canvasStaticDir, rel) : path.resolve(staticDir, rel);
+    const allowedRoot = rel.startsWith("theme/") ? canvasStaticDir : staticDir;
+    if (!candidate.startsWith(allowedRoot) || !fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+      res.writeHead(404);
+      res.end("Not found");
+      return;
+    }
+    res.setHeader("Content-Type", MIME[path.extname(candidate)] || "application/octet-stream");
+    res.end(fs.readFileSync(candidate));
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const userDataDir = fs.mkdtempSync("/tmp/c16-test-chrome-");
+  const proc = spawn(CHROME_PATH, [
+    "--headless",
+    "--no-sandbox",
+    "--disable-gpu",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${userDataDir}`,
+    "about:blank",
+  ], { stdio: ["ignore", "pipe", "pipe"] });
+
+  try {
+    const wsUrl = await new Promise((resolve, reject) => {
+      let buf = "";
+      const onData = (chunk) => {
+        buf += chunk.toString();
+        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) resolve(m[1]);
+      };
+      proc.stderr.on("data", onData);
+      proc.stdout.on("data", onData);
+      proc.on("exit", (code) => reject(new Error(`chrome exited ${code}: ${buf}`)));
+    });
+    const targets = await (await fetch(wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*$/, "/json/list"))).json();
+    const pageTarget = targets.find((t) => t.type === "page");
+    const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+    let nextId = 0;
+    const pending = new Map();
+    await new Promise((resolve, reject) => {
+      ws.addEventListener("open", () => resolve());
+      ws.addEventListener("error", () => reject(new Error("ws error")));
+      ws.addEventListener("message", (ev) => {
+        const msg = JSON.parse(String(ev.data));
+        if (msg.id && pending.has(msg.id)) {
+          const p = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.error) p.reject(new Error(JSON.stringify(msg.error)));
+          else p.resolve(msg.result);
+        }
+      });
+    });
+    const send = (method, params = {}) => {
+      const id = ++nextId;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+    };
+
+    await send("Page.enable");
+    await send("Runtime.enable");
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await send("Page.navigate", { url: `http://127.0.0.1:${port}/mission/operate.html` });
+
+    let opened = false;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise((r) => setTimeout(r, 80));
+      const res = await send("Runtime.evaluate", {
+        returnByValue: true,
+        expression: `(() => {
+          const btn = document.querySelector(".learn-toggle");
+          if (!btn || btn.closest("[hidden]")) return false;
+          btn.click();
+          return true;
+        })()`,
+      });
+      if (res?.result?.value) {
+        opened = true;
+        break;
+      }
+    }
+    assert.ok(opened, "Watch/Learn toggle became visible and clicked");
+
+    let panelState = null;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise((r) => setTimeout(r, 80));
+      const res = await send("Runtime.evaluate", {
+        returnByValue: true,
+        expression: `(() => {
+          const panel = document.querySelector(".learn-health-panel");
+          if (!panel || !panel.textContent.includes("sync-orders")) return null;
+          const det = panel.querySelector("details.learn-health-changed");
+          if (det && !det.open) {
+            det.querySelector("summary")?.click();
+            return null;
+          }
+          if (det && !det.textContent.includes("skill steps changed")) return null;
+          return {
+            text: panel.textContent,
+            detailsText: det ? det.textContent : "",
+            buttonCount: panel.querySelectorAll("button").length,
+          };
+        })()`,
+      });
+      if (res?.result?.value) {
+        panelState = res.result.value;
+        break;
+      }
+    }
+    assert.ok(panelState, "Skill health panel rendered and expanded details");
+    assert.equal(panelState.buttonCount, 0, "0 <button> elements in .learn-health-panel");
+    for (const expected of [
+      "working",
+      "broken after working",
+      "on hold",
+      "needs you",
+      "never worked",
+      "retired",
+      "untested",
+      "14x the same way, 2 other ways",
+      "tell Kheira: roll back sync-orders",
+    ]) {
+      assert.ok(panelState.text.includes(expected), `Chrome rendered "${expected}"`);
+    }
+    assert.ok(panelState.detailsText.includes("skill steps changed (hash a1b2 -> c3d4)"), "Chrome rendered what_changed");
+    ws.close();
+  } finally {
+    proc.kill("SIGKILL");
+    server.close();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+}
+
+// ===== merged from static/learn_r158.test.mjs =====
+{
+// R158: the Watch/Learn panel's "Planner lessons" section. Shown when GET /mission/api/planner/lessons answers (the machine that plans),
+// hidden when it fails (404 elsewhere). Each lesson in plain words with Delete (asks "Really delete?" first) and, for a words lesson not
+// yet accepted, "This was done". FakeDocument, fake fetch; the lessons are the Changi runs'.
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await flush();
+};
+
+const APP = "http://127.0.0.1:42003";
+
+const lessons = () => [
+  {
+    id: "way1",
+    kind: "way",
+    text: 'for "Singapore Changi Airport and its runways are in view on the map" use the app command "Show in gods eye view": it worked 1 time',
+  },
+  {
+    id: "words1",
+    kind: "words",
+    text: 'the app did not show "ON" for "Live flights show over the map view" (refused 1 time); it showed: switch "Live Flights: FALLBACK"; text "76 aircraft"',
+  },
+];
+
+function fixture({ planner = { apps: [{ app: APP, app_name: "God's Eye View", lessons: lessons(), dropped: [] }] } } = {}) {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("span");
+  doc.body.append(slot);
+  const calls = [];
+  const server = { planner };
+  const fetch = async (url, init = {}) => {
+    const method = init.method || "GET";
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ method, url, body });
+    if (url.endsWith("/mode")) return json(200, { mode: "advisor" });
+    if (url.endsWith("/learn/skills") && method === "GET") return json(200, { skills: [], ops: [] });
+    if (url.endsWith("/assist/learn-reviews")) return json(200, { messages: [] });
+    if (url.includes("/learn/api/status")) return json(200, { learning: false, sessions: [] });
+    if (url === "/mission/api/planner/lessons" && method === "GET") {
+      if (!server.planner) return json(404, { error: { code: "E_NOT_FOUND", message: "This machine does not plan missions." } });
+      return json(200, server.planner);
+    }
+    if (url === "/mission/api/planner/lessons/delete" && method === "POST") {
+      for (const a of server.planner.apps) a.lessons = a.lessons.filter((l) => l.id !== body.id);
+      return json(200, { deleted: body.id, message: "Lesson deleted. The planner will not use it again." });
+    }
+    if (url === "/mission/api/planner/lessons/accept" && method === "POST") {
+      for (const a of server.planner.apps) for (const l of a.lessons) if (l.id === body.id) l.accepted = "owner";
+      return json(200, { accepted: body.id, message: "Noted: the next check of a step like this accepts what the app showed." });
+    }
+    return json(404, { error: { message: "nope" } });
+  };
+  const handle = mountLearn(doc, slot, { fetch, missionId: () => "m1", getPane: () => ({ pane_id: "p1", label: "God's Eye View" }), pollMs: 0, win: { location: { origin: "http://ui" } } });
+  return { doc, slot, calls, server, handle };
+}
+
+const qa = (root, sel) => root.querySelectorAll(sel);
+
+const item = (slot, id) => qa(slot, ".learn-plan-item").find((li) => li.dataset.lesson === id);
+
+test("R158: the Planner lessons section is hidden on a machine that does not plan (the lessons route answers 404)", async () => {
+  const f = fixture({ planner: null });
+  await settle();
+  assert.ok(f.calls.some((c) => c.url === "/mission/api/planner/lessons"), "it asked after the skills list");
+  assert.equal(q(f.slot, ".learn-plan-head").hidden, true);
+  assert.equal(q(f.slot, ".learn-plan-note").hidden, true);
+  assert.equal(q(f.slot, ".learn-plan-list").hidden, true);
+  assert.equal(qa(f.slot, ".learn-plan-item").length, 0);
+  f.handle.destroy();
+});
+
+test("R158: the planner's lessons show per app, in plain words, with Delete and 'This was done' only on a words lesson", async () => {
+  const f = fixture();
+  await settle();
+  const head = q(f.slot, ".learn-plan-head");
+  assert.equal(head.hidden, false);
+  assert.equal(head.textContent, "Planner lessons");
+  assert.equal(q(f.slot, ".learn-plan-list").hidden, false);
+  const app = q(f.slot, ".learn-plan-app");
+  assert.equal(app.dataset.app, APP);
+  assert.equal(q(app, ".learn-plan-app-name").textContent, "God's Eye View");
+  const items = qa(f.slot, ".learn-plan-item");
+  assert.deepEqual(items.map((li) => li.dataset.lesson), ["way1", "words1"]);
+  assert.equal(q(items[0], ".learn-plan-text").textContent, lessons()[0].text);
+  assert.equal(q(items[1], ".learn-plan-text").textContent, lessons()[1].text);
+  assert.equal(q(items[0], ".learn-plan-accept"), null, "a way lesson cannot be accepted");
+  assert.equal(q(items[1], ".learn-plan-accept").textContent, "This was done");
+  for (const li of items) assert.equal(q(li, ".learn-plan-delete").textContent, "Delete");
+  f.handle.destroy();
+});
+
+test("R158: Delete asks once more ('Really delete?'), then posts the lesson's app and id and the list is read again", async () => {
+  const f = fixture();
+  await settle();
+  q(item(f.slot, "way1"), ".learn-plan-delete").click();
+  await settle();
+  assert.ok(!f.calls.some((c) => c.url.endsWith("/planner/lessons/delete")), "nothing posted on the first click");
+  const sure = q(item(f.slot, "way1"), ".learn-plan-delete");
+  assert.equal(sure.textContent, "Really delete?");
+  assert.ok(sure.classList.contains("btn-danger"));
+  assert.equal(q(item(f.slot, "words1"), ".learn-plan-delete").textContent, "Delete", "only the clicked lesson asks");
+  sure.click();
+  await settle();
+  const post = f.calls.find((c) => c.url === "/mission/api/planner/lessons/delete");
+  assert.ok(post, JSON.stringify(f.calls.map((c) => c.url)));
+  assert.equal(post.method, "POST");
+  assert.deepEqual(post.body, { app: APP, id: "way1" });
+  assert.equal(item(f.slot, "way1"), undefined, "gone after the list is read again");
+  assert.ok(item(f.slot, "words1"));
+  assert.equal(q(f.slot, ".learn-msg").textContent, "Lesson deleted. The planner will not use it again.");
+  f.handle.destroy();
+});
+
+test("R158: 'This was done' posts accept for the words lesson; then it has no such button", async () => {
+  const f = fixture();
+  await settle();
+  q(item(f.slot, "words1"), ".learn-plan-accept").click();
+  await settle();
+  const post = f.calls.find((c) => c.url === "/mission/api/planner/lessons/accept");
+  assert.ok(post);
+  assert.equal(post.method, "POST");
+  assert.deepEqual(post.body, { app: APP, id: "words1" });
+  assert.equal(q(item(f.slot, "words1"), ".learn-plan-accept"), null);
+  assert.match(q(f.slot, ".learn-msg").textContent, /^Noted/);
+  f.handle.destroy();
+});
+
+test("R158: a planning machine with nothing learned yet says so", async () => {
+  const f = fixture({ planner: { apps: [] } });
+  await settle();
+  assert.equal(q(f.slot, ".learn-plan-head").hidden, false);
+  assert.match(q(f.slot, ".learn-plan-list").textContent, /^Nothing learned yet/);
+  f.handle.destroy();
+});
+}
+
+// ===== merged from static/learn_rx_review_t8abcdbbb.test.mjs =====
+{
+// Review t_8abcdbbb (independent reviewer) repro, turned around by card t_13f3b8df (v1.0.12 item 2): the overlord's Operation page
+// (operate.mjs) passes the pane's `source`, and an attached browser-add-on tab always takes the add-on Watch/Learn route.
+test("operate.mjs getPane passes the pane's `source`; R198-E: the minion page has no Watch/Learn", () => {
+  const op = readFileSync(new URL("./operate.mjs", import.meta.url), "utf8");
+  const line = op.split("\n").find((l) => l.includes("return { pane_id: key.split"));
+  assert.ok(line, "found operate.mjs getPane return");
+  assert.equal(/source: pane.source/.test(line), true, `operate.mjs getPane: ${line.trim()}`);
+  const mi = readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(mi, /learn\.mjs|mountLearn/, "R198-E: the minion page mounts no Watch/Learn");
+});
+
+test("Watch/Learn on the owner's attached tab posts /browser/learn/watch/start, never the local routes (even with no source given)", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("span");
+  doc.body.append(slot);
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ url, method, body });
+    if (url.endsWith("/mode")) return json(200, { mode: "advisor" });
+    if (url.endsWith("/learn/skills")) return json(200, { skills: [] });
+    if (url.endsWith("/assist/learn-reviews")) return json(200, { messages: [] });
+    // what Ryzen answered after the card was approved (chat 2026-12-06T16:47:49Z, same capture path)
+    if (url.endsWith("/learn/api/start")) return json(404, { error: { code: "E_NOT_FOUND", message: "cannot look at the app's network: the browser did not answer in 30 s" } });
+    if (url.endsWith("/learn/start")) return json(404, { error: { code: "E_NOT_FOUND", message: "cannot look at the app: the browser did not answer in 30 s" } });
+    if (url.endsWith("/browser/learn/watch/start")) return json(503, { error: { code: "E_UNAVAILABLE", message: "your browser tab with God's Eye View is not answering" } });
+    return json(404, { error: { message: "nope" } });
+  };
+  // the shape operate.mjs returned before the fix for the attached Edge tab of the evidence (x-225253142-a43f73): no source
+  const handle = mountLearn(doc, slot, {
+    fetch,
+    alwaysShow: true,
+    missionId: () => "m1",
+    getPane: () => ({ pane_id: "x-225253142-a43f73", label: "God's Eye View", frame: {} }),
+    pollMs: 0,
+    setInterval: () => 1,
+    clearInterval: () => {},
+  });
+  await flush();
+  q(slot, ".learn-toggle").click();
+  for (let i = 0; i < 5; i++) await flush();
+  const urls = calls.filter((c) => c.method === "POST").map((c) => c.url);
+  console.log("POSTs:", JSON.stringify(urls));
+  console.log("panel message:", JSON.stringify(q(slot, ".learn-msg")?.textContent ?? ""));
+  assert.equal(urls.some((u) => u.endsWith("/browser/learn/watch/start")), true, "uses the add-on route");
+  assert.equal(urls.some((u) => u === "/mission/api/learn/api/start"), false, "never the local data-call route");
+  assert.equal(urls.some((u) => u === "/mission/api/learn/start"), false, "never the local step route");
+  handle.destroy?.();
+});
+}
+
+// ===== merged from static/learn_share.test.mjs =====
+{
+// R134 SHARE-3: the skills page asks where to delete a shared skill, and says where each skill came from.
+const flush = async () => {
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+};
+
+const SKILL = { id: "learned-quakes", title: "Quake Map: earthquakes today", name: "earthquakes today", app: { name: "Quake Map", origin: "http://q" }, steps: 1, made_on: "effibit01", made_by: "source", share_note: "kept local version, the shared one failed here: no answer" };
+
+async function page(list) {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("span");
+  doc.body.append(slot);
+  const calls = [];
+  const json = (data) => ({ ok: true, status: 200, json: async () => data });
+  const fetch = async (url, init) => {
+    calls.push({ url, method: init?.method ?? "GET" });
+    if (url.endsWith("/learn/skills")) return json(list);
+    if (init?.method === "DELETE") return json({ ok: true });
+    return json({});
+  };
+  const handle = mountLearn(doc, slot, { fetch, alwaysShow: true, missionId: () => "m1", getPane: () => null, pollMs: 0, win: { location: { origin: "http://ui" } } });
+  await handle.refresh();
+  slot.querySelector(".learn-toggle").click();
+  await flush();
+  const q = (sel) => slot.querySelector(sel);
+  const deletes = () => calls.filter((c) => c.method === "DELETE").map((c) => c.url);
+  return { slot, q, deletes, handle };
+}
+
+test("a shared skill shows where it was made, 'from code' and why the local copy was kept; waiting skills are listed", async () => {
+  const p = await page({ skills: [SKILL], sharing: true, waiting: [{ skill: "learned-other", title: "Other App: open it", reason: "waiting for the app on this machine", made_on: "ryzen" }] });
+  assert.equal(p.q(".learn-made-on").textContent, "made on effibit01");
+  assert.equal(p.q(".learn-from-code").textContent, "from code");
+  assert.match(p.q(".learn-share-note").textContent, /^kept local version/);
+  const waiting = p.q(".learn-item-waiting");
+  assert.match(waiting.textContent, /Other App: open it/);
+  assert.match(waiting.textContent, /made on ryzen/);
+  assert.match(waiting.textContent, /waiting for the app on this machine/);
+  p.handle.destroy();
+});
+
+for (const [button, scope] of [[".learn-delete-all", "all"], [".learn-delete-here", "here"]]) {
+  test(`Delete on a shared skill asks the plain question; ${scope} sends scope=${scope}`, async () => {
+    const p = await page({ skills: [SKILL], sharing: true, waiting: [] });
+    p.q(".learn-delete").click();
+    await flush();
+    assert.equal(p.q(".learn-delete-question").textContent, "Remove from this machine only, or from every machine?");
+    assert.deepEqual(p.deletes(), [], "nothing is deleted before the answer");
+    p.q(button).click();
+    await flush();
+    assert.deepEqual(p.deletes(), [`/mission/api/learn/skills/learned-quakes?scope=${scope}`]);
+    p.handle.destroy();
+  });
+}
+
+test("Cancel deletes nothing; a node that does not share still asks 'Really delete?'", async () => {
+  const p = await page({ skills: [SKILL], sharing: true, waiting: [] });
+  p.q(".learn-delete").click();
+  p.q(".learn-delete-cancel").click();
+  await flush();
+  assert.equal(p.q(".learn-delete-ask"), null);
+  assert.deepEqual(p.deletes(), []);
+  p.handle.destroy();
+
+  const alone = await page({ skills: [SKILL] });
+  alone.q(".learn-delete").click();
+  assert.equal(alone.q(".learn-delete").textContent, "Really delete?");
+  alone.q(".learn-delete").click();
+  await flush();
+  assert.deepEqual(alone.deletes(), ["/mission/api/learn/skills/learned-quakes"]);
+  alone.handle.destroy();
+});
+}

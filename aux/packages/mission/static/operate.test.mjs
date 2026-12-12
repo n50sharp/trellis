@@ -1,15 +1,17 @@
-// T206b Operation page tests (DOM-free, run through src/ui/operate.static.test.ts).
+// T206b Operation page tests (DOM-free, run by the static glob in package.json).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs, { readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
-
 import { FakeDocument } from "../src/kanban/fakedom.ts";
-import { EMPTY_PANE_TEXT, embedCanvasHref, isStaleMissionPane, missionStateWord, mountOperate, startAvailability } from "./operate.mjs";
+import { EMPTY_PANE_TEXT, embedCanvasHref, isStaleMissionPane, missionStateWord, mountOperate, startAvailability, NO_MISSION_APP_ID, NO_MISSION_PICK } from "./operate.mjs";
 import { shotProblem } from "./canvas-view.mjs";
-import "./loading.test.mjs";
+import { mountAssist } from "./assist-panel.mjs";
+import { mountContextMeter } from "./context-meter.mjs";
+import { mountLearn } from "./learn.mjs";
+import { renderModeControl } from "./mode.mjs";
 
 function makeMemoryStorage() {
   const map = new Map();
@@ -21,7 +23,7 @@ function makeMemoryStorage() {
   };
 }
 
-function makeOperateDom() {
+function makeOperateDom({ second = false } = {}) {
   const doc = new FakeDocument();
   const make = (tag, id, cls = "") => {
     const el = doc.createElement(tag);
@@ -140,6 +142,23 @@ function makeOperateDom() {
   const learnSlotMain = make("span", "learn-slot-main", "learn-slot");
   canvasMain.append(learnSlotMain, panePickerMain, appSlotMain, cardSizeSlotMain, frameMain, shotMain, shotNoteMain, emptyMain);
   bottom.append(terminalPanel);
+  if (second) {
+    // R138: the no-mission page also draws a second canvas card under the terminal
+    const canvasSecond = make("section", "canvas-second", "card panel canvas-panel");
+    const panePickerSecond = make("select", "pane-picker-second");
+    const cardSizeSlotSecond = make("span", "card-size-slot-second", "card-size-actions");
+    const frameSecond = make("iframe", "canvas-frame-second");
+    frameSecond.hidden = true;
+    const emptySecond = make("div", "canvas-empty-second");
+    const shotSecond = make("img", "canvas-shot-second");
+    shotSecond.hidden = true;
+    const shotNoteSecond = make("div", "canvas-shot-note-second");
+    shotNoteSecond.hidden = true;
+    const appSlotSecond = make("span", "open-app-slot-second", "open-app-slot");
+    const learnSlotSecond = make("span", "learn-slot-second", "learn-slot");
+    canvasSecond.append(learnSlotSecond, panePickerSecond, appSlotSecond, cardSizeSlotSecond, frameSecond, shotSecond, shotNoteSecond, emptySecond);
+    bottom.append(canvasSecond);
+  }
   left.append(minimizedStrip, canvasMain, bottom);
 
   const assistPanel = make("aside", "assist-panel", "assist-panel");
@@ -1121,7 +1140,6 @@ test("Agent Chat turns carry context with the one canvas pane (second_canvas sta
   ctrl.close();
 });
 
-
 test("Menu -> Connect my browser: shows a new ticket with the node address and download link, lists attached tabs, a new ticket replaces it, close stops polling", async () => {
   const doc = makeOperateDom();
   let n = 0;
@@ -1930,12 +1948,10 @@ test("D34: with no pane chosen the overlord shows the most recently active minio
   op.close();
 });
 
-
 test("D34: an attached tab with no picture yet says it is waiting, not that the machine has no browser", () => {
   assert.equal(shotProblem(Object.assign(new Error("E_UNAVAILABLE: Waiting for the first picture of this tab."), { code: "E_UNAVAILABLE" }), "effibit01"), "Waiting for the first picture of this tab.");
   assert.equal(shotProblem({ code: "E_UNAVAILABLE", message: "x" }, "effibit01"), "effibit01 has no browser to show.");
 });
-
 
 // ---- R66 / R63-R65 / R67c: layout and look of the overlord Operation page ---------------------------------------------
 
@@ -2318,6 +2334,7 @@ test("R72: mountOperate mounts Watch me on the canvas; it shows in Apprentice mo
 
 // ---- R78 (v0.11.1): the Start bar text while the mission waits for the owner, and the goal check beside the picker ----
 const JUDGING = () => ({ mission_id: "m-1", text: "check", state: "judging", created_at: "2026-11-30T10:00:00Z" });
+
 const WAITING = (extra = {}) => ({
   judgement_id: "j-1",
   rows: [{ criterion: 1, text: "The title is shown", verdict: "unmet" }],
@@ -2631,6 +2648,7 @@ test("R87: a failed /continue shows the server's plain error message and restore
 });
 
 const CHROME_PATH = "/opt/trellis/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell";
+
 test("R87 headless: start bar shows cap line and Continue (R198: no Stop mission) with no overlap at 1440x900 and 390x844", { skip: !fs.existsSync(CHROME_PATH) }, async () => {
   const staticDir = import.meta.dirname;
   const repoRoot = path.resolve(staticDir, "../../../..");
@@ -3080,6 +3098,7 @@ const B1_MISSIONS = [
   { mission_id: "m-c", objective: "Old finished mission", state: "done", created_at: "2026-12-09T11:00:00Z" },
   { mission_id: "m-d", objective: "TEST Mission A", state: "failed", created_at: "2026-12-10T12:00:00Z" },
 ];
+
 const B1_ARCHIVED = { mission_id: "m-e", objective: "Archived one", state: "done", archived: true, created_at: "2026-12-01T11:00:00Z" };
 
 test("R198-B1: the mission picker lists the open missions, then Show done and archived and + New mission as list rows", async () => {
@@ -3719,3 +3738,1438 @@ test("R198-D: #canvas-now-main shows the one-line 'now' feed under the canvas fo
   assert.doesNotMatch(nowEl.textContent, /n-eff/);
   op.close();
 });
+
+// ===== merged from static/operate-no-mission.test.mjs =====
+{
+// R138: the Operate page's mission picker has "No mission"; with no mission the canvas still lists and shows this machine's panes
+// (the owner's attached tab, an app the owner opened) and the choice survives a reload. Helpers shared with the page tests above (makeOperateDom takes { second: true }).
+
+function makeFakeFetch(routes) {
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ method, url, body });
+    const handler = routes[`${method} ${url}`];
+    if (!handler) {
+      return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
+    }
+    const res = await handler(body);
+    return {
+      ok: res.status >= 200 && res.status < 300,
+      status: res.status,
+      json: async () => res.body,
+    };
+  };
+  return { fetch, calls };
+}
+
+const PANES = [
+  { pane_id: "x-568211419-013b2e", node_id: "n-local", node_name: "overlord", title: "God's Eye View", origin: "http://127.0.0.1:42003", source: "browser_ext" },
+  { pane_id: "p-01M95R980JN3EZQ88A2E0Y6A5A", node_id: "n-local", node_name: "overlord", title: "God's Eye View", origin: "http://127.0.0.1:42003", source: "owner_open_app" },
+];
+
+const routes = () => ({
+  "GET /mission/api/missions": () => ({ status: 200, body: { login: "owner@example.test", missions: [{ mission_id: "m-1", objective: "Changi", state: "done" }] } }),
+  "GET /api/panes": () => ({ status: 200, body: { panes: PANES } }),
+  "GET /canvas/?pane=n-local%00x-568211419-013b2e&embed=1": () => ({ status: 200, body: {} }),
+  "GET /canvas/?pane=n-local%00p-01M95R980JN3EZQ88A2E0Y6A5A&embed=1": () => ({ status: 200, body: {} }),
+  "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
+  "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+  "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+  "POST /mission/api/selected": (b) => ({ status: 200, body: { mission: b?.mission_id ? { id: b.mission_id, name: b.mission_id } : null } }),
+});
+
+const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+
+test("R138: the picker offers 'No mission'; picking it keeps the canvas listing and showing this machine's attached tab and owner-opened app", async () => {
+  const doc = makeOperateDom({ second: true });
+  const storage = makeMemoryStorage();
+  const { fetch, calls } = makeFakeFetch(routes());
+  const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: storage, location: { search: "", hash: "" }, statePollMs: 0 });
+  await op.ready;
+  const picker = doc.getElementById("mission-picker");
+  assert.deepEqual(picker.children.map((o) => [o.value, o.textContent]), [["", "No mission"], ["m-1", picker.children[1].textContent], ["__archived__", "Show done and archived missions"], ["__new__", "+ New mission"]]);
+
+  picker.value = "";
+  picker.dispatch("change");
+  await settle();
+  assert.deepEqual(calls.filter((c) => c.method === "POST" && c.url === "/mission/api/selected").at(-1).body, { mission_id: "" }, "the node is told: no mission");
+  const keys = doc.getElementById("pane-picker-main").children.map((o) => o.value);
+  assert.ok(keys.includes("n-local\0x-568211419-013b2e"), `the attached tab is listed: ${JSON.stringify(keys)}`);
+  assert.ok(keys.includes("n-local\0p-01M95R980JN3EZQ88A2E0Y6A5A"), "the owner-opened app is listed");
+  const frame = doc.getElementById("canvas-frame-main");
+  assert.equal(frame.hidden, false, "the main canvas shows a pane");
+  assert.ok([embedCanvasHref("n-local\0x-568211419-013b2e"), embedCanvasHref("n-local\0p-01M95R980JN3EZQ88A2E0Y6A5A")].includes(frame.src), frame.src);
+  assert.equal(storage.getItem("trellis.operate.mission"), NO_MISSION_PICK);
+  op.close();
+});
+
+test("R138: a reload keeps 'No mission' (it does not jump back to the first mission)", async () => {
+  const doc = makeOperateDom({ second: true });
+  const storage = makeMemoryStorage();
+  storage.setItem("trellis.operate.mission", NO_MISSION_PICK);
+  const { fetch } = makeFakeFetch(routes());
+  const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: storage, location: { search: "", hash: "" }, statePollMs: 0 });
+  await op.ready;
+  assert.equal(doc.getElementById("mission-picker").value, "");
+  assert.ok(doc.getElementById("pane-picker-main").children.some((o) => o.value === "n-local\0x-568211419-013b2e"));
+  op.close();
+});
+
+test("R138: Open app works with 'No mission': it posts to the no-mission id and the pane shows on the canvas", async () => {
+  const doc = makeOperateDom({ second: true });
+  const storage = makeMemoryStorage();
+  storage.setItem("trellis.operate.mission", NO_MISSION_PICK);
+  const opened = { pane_id: "p-new", node_id: "n-local", url: "http://127.0.0.1:42003/", title: "God's Eye View", source: "owner_open_app", opened_by: "owner@example.test" };
+  const { fetch, calls } = makeFakeFetch({
+    ...routes(),
+    "GET /mission/api/machines": () => ({ status: 200, body: { machines: [{ node_id: "n-local", name: "NGOM-RYZEN5800X", online: true, overlord: true }] } }),
+    [`GET /mission/api/missions/${NO_MISSION_APP_ID}/open-app?node_id=n-local`]: () => ({ status: 200, body: { apps: [] } }),
+    [`POST /mission/api/missions/${NO_MISSION_APP_ID}/open-app`]: () => ({ status: 200, body: opened }),
+    "GET /canvas/?pane=n-local%00p-new&embed=1": () => ({ status: 200, body: {} }),
+  });
+  const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: storage, location: { search: "", hash: "" }, statePollMs: 0 });
+  await op.ready;
+  assert.equal(doc.getElementById("mission-picker").value, "");
+  const slot = doc.getElementById("open-app-slot-main");
+  const q = (cls) => slot.querySelector(`.${cls}`);
+  q("open-app-btn").click();
+  await settle(40);
+  q("open-app-url").value = "http://127.0.0.1:42003/";
+  q("open-app-url").dispatch("input");
+  q("open-app-allow-box").checked = true;
+  q("open-app-allow-box").dispatch("change");
+  assert.equal(q("open-app-open").disabled, false, "Open is enabled with no mission");
+  q("open-app-open").click();
+  await settle(60);
+  const post = calls.find((c) => c.method === "POST" && c.url === `/mission/api/missions/${NO_MISSION_APP_ID}/open-app`);
+  assert.ok(post, `Open app posted with no mission: ${JSON.stringify(calls.map((c) => `${c.method} ${c.url}`))}`);
+  assert.equal(post.body.node_id, "n-local");
+  assert.ok(doc.getElementById("pane-picker-main").children.some((o) => o.value === "n-local\0p-new"), "the opened app is on the canvas picker");
+  op.close();
+});
+
+// R138c: with No mission the canvas also reads the shared canvas state (under the no-mission id) and every minion's panes,
+// so the owner's tab attached on effibit01 (God's Eye View) and an app opened there show without picking a mission.
+test("R138c: 'No mission' loads the shared canvas state and the minions' panes (the owner's attached tab on effibit01)", async () => {
+  const doc = makeOperateDom({ second: true });
+  const storage = makeMemoryStorage();
+  storage.setItem("trellis.operate.mission", NO_MISSION_PICK);
+  const ownerRow = { pane_id: "p-owner", node_id: "n-local", title: "Orders console", source: "owner_open_app" };
+  let view = { rev: "r1", slots: {}, owner_panes: [ownerRow], agent_panes: [] };
+  const { fetch, calls } = makeFakeFetch({
+    ...routes(),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+    [`GET /mission/api/missions/${NO_MISSION_APP_ID}/canvas-state`]: () => ({ status: 200, body: view }),
+    [`POST /mission/api/missions/${NO_MISSION_APP_ID}/canvas-state`]: (b) => {
+      view = { ...view, rev: "r2", slots: { ...view.slots, [b.slot]: b.key } };
+      return { status: 200, body: view };
+    },
+    "GET /mission/api/machines": () => ({ status: 200, body: { machines: [
+      { node_id: "n-local", name: "NGOM-RYZEN5800X", online: true, overlord: true },
+      { node_id: "n-eff", name: "effibit01", online: true },
+    ] } }),
+    "GET /mission/api/minion-panes?node=n-eff": () => ({ status: 200, body: { panes: [
+      { pane_id: "x-1-gev", title: "God's Eye View", source: "browser_ext", active_at: "2026-12-06T14:00:00Z" },
+    ] } }),
+    "GET /canvas/?pane=n-local%00p-owner&embed=1": () => ({ status: 200, body: {} }),
+  });
+  const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: storage, location: { search: "", hash: "" }, statePollMs: 0 });
+  await op.ready;
+  await settle();
+  assert.equal(doc.getElementById("mission-picker").value, "");
+  const urls = calls.map((c) => `${c.method} ${c.url}`);
+  assert.ok(urls.includes(`GET /mission/api/missions/${NO_MISSION_APP_ID}/canvas-state`), `canvas state read with no mission: ${JSON.stringify(urls)}`);
+  assert.ok(urls.includes("GET /mission/api/minion-panes?node=n-eff"), "the minion's panes are read with no mission");
+  assert.ok(!urls.includes("GET /mission/api/minion-panes?node=n-local"), "the main machine is not asked as a minion");
+  const picker = doc.getElementById("pane-picker-main");
+  const keys = picker.children.flatMap((o) => (o.tagName === "OPTGROUP" ? o.children.map((c) => c.value) : [o.value]));
+  assert.ok(keys.includes("n-local\0p-owner"), `the owner-opened pane from the shared state is listed: ${JSON.stringify(keys)}`);
+  assert.ok(keys.includes("n-eff\0x-1-gev"), "the owner's tab attached on effibit01 is listed");
+  const group = picker.children.find((o) => o.tagName === "OPTGROUP");
+  assert.equal(group?.label, "effibit01", "the minion's panes are grouped under its name");
+
+  // picking a pane writes the no-mission canvas state, so every screen on No mission shows the same
+  picker.value = "n-eff\0x-1-gev";
+  picker.dispatch("change");
+  await settle();
+  const post = calls.find((c) => c.method === "POST" && c.url === `/mission/api/missions/${NO_MISSION_APP_ID}/canvas-state`);
+  assert.deepEqual(post?.body, { op: "slot", slot: "main", key: "n-eff\0x-1-gev" });
+  op.close();
+});
+}
+
+// ===== merged from static/operate-poll.test.mjs =====
+{
+// D99: overlord Operation page polling budget (<= 2.5 req/s with 1 minion + 1 attached tab; 0 when hidden).
+function makeFakeTimers() {
+  let nextId = 1;
+  let nowMs = 0;
+  const tasks = new Map();
+
+  const setTimeoutFn = (fn, ms = 0) => {
+    const id = nextId++;
+    tasks.set(id, { id, fn, at: nowMs + Math.max(0, Number(ms) || 0), interval: null });
+    return { id, unref() {} };
+  };
+  const clearTimeoutFn = (handle) => {
+    const id = typeof handle === "object" && handle !== null ? handle.id : handle;
+    tasks.delete(id);
+  };
+  const setIntervalFn = (fn, ms = 0) => {
+    const id = nextId++;
+    const step = Math.max(1, Number(ms) || 1);
+    tasks.set(id, { id, fn, at: nowMs + step, interval: step });
+    return { id, unref() {} };
+  };
+  const clearIntervalFn = clearTimeoutFn;
+
+  const advanceBy = async (ms) => {
+    const target = nowMs + ms;
+    while (true) {
+      let next = null;
+      for (const t of tasks.values()) {
+        if (t.at <= target && (!next || t.at < next.at)) next = t;
+      }
+      if (!next) break;
+      nowMs = next.at;
+      if (next.interval === null) {
+        tasks.delete(next.id);
+      } else {
+        next.at = nowMs + next.interval;
+      }
+      await next.fn();
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    }
+    nowMs = target;
+  };
+
+  return {
+    now: () => nowMs,
+    setTimeout: setTimeoutFn,
+    clearTimeout: clearTimeoutFn,
+    setInterval: setIntervalFn,
+    clearInterval: clearIntervalFn,
+    advanceBy,
+  };
+}
+
+function makeEl(id = "") {
+  const listeners = new Map();
+  const el = {
+    id,
+    hidden: false,
+    disabled: false,
+    value: "",
+    textContent: "",
+    title: "",
+    src: "",
+    dataset: {},
+    style: {},
+    children: [],
+    classList: {
+      add() {},
+      remove() {},
+      toggle() {},
+      contains: () => false,
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    setAttribute(k, v) {
+      this[k] = v;
+    },
+    getAttribute(k) {
+      return this[k] ?? null;
+    },
+    removeAttribute(k) {
+      delete this[k];
+    },
+    append(...nodes) {
+      for (const n of nodes) this.children.push(n);
+    },
+    appendChild(n) {
+      this.children.push(n);
+      return n;
+    },
+    replaceChildren(...nodes) {
+      this.children = [...nodes];
+    },
+    remove() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    focus() {},
+    scrollIntoView() {},
+  };
+  return el;
+}
+
+function makeDoc() {
+  const byId = new Map();
+  const docListeners = new Map();
+  const ids = [
+    "mission-picker", "mission-state", "sample-tag", "start-mission-btn", "start-state",
+    "start-reason", "continue-mission-btn", "stop-mission-btn", "goal-check-slot",
+    "pane-picker-main", "canvas-frame-main",
+    "canvas-empty-main", "canvas-shot-main",
+    "canvas-shot-note-main", "open-app-slot-main",
+    "learn-slot-main", "assist-slot", "stage-bar",
+    "mode-slot", "flow-slot", "terminal-slot", "ops-drawer", "ops-tabs",
+    "context-meter",
+  ];
+  for (const id of ids) byId.set(id, makeEl(id));
+
+  const doc = {
+    visibilityState: "visible",
+    head: makeEl("head"),
+    body: makeEl("body"),
+    getElementById(id) {
+      return byId.get(id) ?? null;
+    },
+    createElement(tag) {
+      const node = makeEl(tag);
+      node.ownerDocument = doc;
+      return node;
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+    emit(type, ev = {}) {
+      for (const fn of [...(docListeners.get(type) ?? [])]) fn(ev);
+    },
+  };
+  for (const node of byId.values()) node.ownerDocument = doc;
+  return doc;
+}
+
+test("D99: overlord Operation page makes <= 2.5 requests/s with 1 minion and 1 attached tab; hidden page polls nothing", async () => {
+  const timers = makeFakeTimers();
+  const doc = makeDoc();
+  const counts = new Map();
+  let total = 0;
+
+  const countingFetch = async (url) => {
+    const clean = String(url).split("?")[0];
+    counts.set(clean, (counts.get(clean) ?? 0) + 1);
+    total++;
+
+    if (clean === "/mission/api/missions") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          missions: [{ mission_id: "m-1", objective: "Test", state: "running", text: "Run" }],
+        }),
+      };
+    }
+    if (clean === "/mission/api/missions/m-1") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ mission_id: "m-1", objective: "Test", state: "running", text: "Run" }),
+      };
+    }
+    if (clean === "/mission/api/machines") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          machines: [
+            { node_id: "n-overlord", name: "ryzen", role: "overlord", online: true },
+            { node_id: "n-1", name: "effibit01", role: "minion", online: true },
+          ],
+        }),
+      };
+    }
+    if (clean === "/mission/api/minion-panes") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          panes: [{ pane_id: "p-1", title: "App", url: "https://app.example.test", source: "browser_ext", lease: { state: "active" } }],
+        }),
+      };
+    }
+    if (clean === "/mission/api/minion-panes/frame") {
+      return { ok: true, status: 200, json: async () => ({ image: "data:image/png;base64,AA==" }) };
+    }
+    if (clean === "/mission/api/missions/m-1/canvas-state") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          rev: "1",
+          owner_panes: [],
+          agent_panes: [],
+          slots: { main: "n-1\0p-1" },
+        }),
+      };
+    }
+    if (clean === "/mission/api/assist") {
+      // Active state (remoteWorking: true) so assist-panel polls at its fast 1500ms rate
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ messages: [], working: true }),
+      };
+    }
+    if (clean === "/mission/api/assist/talk") {
+      return { ok: true, status: 200, json: async () => ({ targets: [], offline: [] }) };
+    }
+    if (clean === "/mission/api/m-1/chat/agents") {
+      return { ok: true, status: 200, json: async () => ({ agents: [] }) };
+    }
+    if (clean === "/mission/api/context") {
+      return { ok: true, status: 200, json: async () => ({ used: 1000, budget: 70000, window: 100000, model: "m" }) };
+    }
+    if (clean === "/mission/api/mode") {
+      return { ok: true, status: 200, json: async () => ({ mode: "apprentice" }) };
+    }
+    if (clean === "/mission/api/approvals") {
+      return { ok: true, status: 200, json: async () => ({ approvals: [] }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  const origSetInterval = globalThis.setInterval;
+  const origClearInterval = globalThis.clearInterval;
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  globalThis.setInterval = timers.setInterval;
+  globalThis.clearInterval = timers.clearInterval;
+  globalThis.setTimeout = timers.setTimeout;
+  globalThis.clearTimeout = timers.clearTimeout;
+
+  try {
+    const op = mountOperate(doc, {
+      fetch: countingFetch,
+      EventSource: null,
+      sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      location: { search: "?mission=m-1", hash: "" },
+      now: timers.now,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      canvasSetInterval: timers.setInterval,
+      canvasClearInterval: timers.clearInterval,
+      shotSetInterval: timers.setInterval,
+      shotClearInterval: timers.clearInterval,
+      feedSetInterval: timers.setInterval,
+      feedClearInterval: timers.clearInterval,
+      mountAssist,
+      mountLearn,
+    });
+    await op.ready;
+
+    const meter = mountContextMeter(doc.getElementById("context-meter"), {
+      mission: "m-1",
+      fetch: countingFetch,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      doc,
+    });
+    await meter.refresh();
+
+    // Warm up so assist-panel enters its active 1500ms poll mode, then measure 20s
+    await timers.advanceBy(8_000);
+    counts.clear();
+    total = 0;
+    await timers.advanceBy(20_000);
+
+    const rps = total / 20;
+    const frameCalls = counts.get("/mission/api/minion-panes/frame") ?? 0;
+    assert.ok(frameCalls >= 10, `expected attached tab frame polling (>= 10 calls in 20s), got ${frameCalls}`);
+    assert.ok(
+      rps <= 2.5,
+      `expected <= 2.5 req/s with 1 minion and 1 attached tab, got ${rps.toFixed(2)} (${total} in 20s): ${JSON.stringify(Object.fromEntries(counts))}`,
+    );
+
+    // Approvals/chat fast poll must still be responsive (<= 1.5s interval -> >= 8 /mission/api/assist calls in 20s)
+    const assistCalls = counts.get("/mission/api/assist") ?? 0;
+    assert.ok(assistCalls >= 8, `expected fast assist polling (>= 8 calls in 20s), got ${assistCalls}`);
+
+    // Hidden page must poll nothing
+    doc.visibilityState = "hidden";
+    doc.emit("visibilitychange");
+    counts.clear();
+    total = 0;
+    await timers.advanceBy(20_000);
+
+    assert.equal(
+      total,
+      0,
+      `expected 0 requests while page is hidden, got ${total}: ${JSON.stringify(Object.fromEntries(counts))}`,
+    );
+
+    meter.stop();
+    op.close();
+  } finally {
+    globalThis.setInterval = origSetInterval;
+    globalThis.clearInterval = origClearInterval;
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  }
+});
+
+test("D106: overlord Operation page with 1 minion and 2 attached tabs idles under 2 req/s over 60 s while shown canvas pictures refresh every 1-2 s", async () => {
+  const timers = makeFakeTimers();
+  const doc = makeDoc();
+  const counts = new Map();
+  let total = 0;
+  let frameSeq = 0;
+
+  const countingFetch = async (url) => {
+    const clean = String(url).split("?")[0];
+    counts.set(clean, (counts.get(clean) ?? 0) + 1);
+    total++;
+
+    if (clean === "/mission/api/missions") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          missions: [{ mission_id: "m-1", objective: "Test", state: "running", text: "Run" }],
+        }),
+      };
+    }
+    if (clean === "/mission/api/missions/m-1") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ mission_id: "m-1", objective: "Test", state: "running", text: "Run" }),
+      };
+    }
+    if (clean === "/mission/api/machines") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          machines: [
+            { node_id: "n-overlord", name: "ryzen", role: "overlord", online: true },
+            { node_id: "n-1", name: "effibit01", role: "minion", online: true },
+          ],
+        }),
+      };
+    }
+    if (clean === "/mission/api/minion-panes") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          panes: [
+            { pane_id: "p-1", title: "Tab 1", url: "https://one.example.test", source: "browser_ext", lease: { state: "active" } },
+            { pane_id: "p-2", title: "Tab 2", url: "https://two.example.test", source: "browser_ext", lease: { state: "active" } },
+          ],
+        }),
+      };
+    }
+    if (clean === "/mission/api/minion-panes/frame") {
+      frameSeq++;
+      return { ok: true, status: 200, json: async () => ({ image: `data:image/png;base64,AA${frameSeq}` }) };
+    }
+    if (clean === "/mission/api/missions/m-1/canvas-state") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          rev: "1",
+          owner_panes: [],
+          agent_panes: [],
+          slots: { main: "n-1\0p-1" },
+        }),
+      };
+    }
+    if (clean === "/mission/api/assist") {
+      return { ok: true, status: 200, json: async () => ({ messages: [], working: false }) };
+    }
+    if (clean === "/mission/api/assist/talk") {
+      return { ok: true, status: 200, json: async () => ({ targets: [], offline: [] }) };
+    }
+    if (clean === "/mission/api/m-1/chat/agents") {
+      return { ok: true, status: 200, json: async () => ({ agents: [] }) };
+    }
+    if (clean === "/mission/api/context") {
+      return { ok: true, status: 200, json: async () => ({ used: 1000, budget: 70000, window: 100000, model: "m" }) };
+    }
+    if (clean === "/mission/api/mode") {
+      return { ok: true, status: 200, json: async () => ({ mode: "apprentice" }) };
+    }
+    if (clean === "/mission/api/approvals") {
+      return { ok: true, status: 200, json: async () => ({ approvals: [] }) };
+    }
+    if (clean === "/mission/api/browser/status") {
+      return { ok: true, status: 200, json: async () => ({ connected: true, tabs: [] }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  const origSetInterval = globalThis.setInterval;
+  const origClearInterval = globalThis.clearInterval;
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  globalThis.setInterval = timers.setInterval;
+  globalThis.clearInterval = timers.clearInterval;
+  globalThis.setTimeout = timers.setTimeout;
+  globalThis.clearTimeout = timers.clearTimeout;
+
+  try {
+    const op = mountOperate(doc, {
+      fetch: countingFetch,
+      EventSource: null,
+      sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      location: { search: "?mission=m-1", hash: "" },
+      now: timers.now,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      canvasSetInterval: timers.setInterval,
+      canvasClearInterval: timers.clearInterval,
+      shotSetInterval: timers.setInterval,
+      shotClearInterval: timers.clearInterval,
+      feedSetInterval: timers.setInterval,
+      feedClearInterval: timers.clearInterval,
+      mountAssist,
+      mountLearn,
+    });
+    await op.ready;
+
+    const meter = mountContextMeter(doc.getElementById("context-meter"), {
+      mission: "m-1",
+      fetch: countingFetch,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      doc,
+    });
+    await meter.refresh();
+
+    // Settle initial mount calls, then measure 60 s of idle polling.
+    await timers.advanceBy(2_000);
+    counts.clear();
+    total = 0;
+    await timers.advanceBy(60_000);
+
+    const rps = total / 60;
+    const frameCalls = counts.get("/mission/api/minion-panes/frame") ?? 0;
+    assert.ok(frameCalls >= 30, `expected the shown canvas picture to refresh every 1-2 s (>= 30 calls in 60 s), got ${frameCalls}`);
+    assert.match(doc.getElementById("canvas-shot-main").src, /^data:image\/png;base64,AA/);
+    assert.ok(
+      rps < 2.0,
+      `expected < 2.0 req/s idle with 1 minion and 2 attached tabs, got ${rps.toFixed(2)} (${total} in 60s): ${JSON.stringify(Object.fromEntries(counts))}`,
+    );
+
+    // Hidden page must poll nothing
+    doc.visibilityState = "hidden";
+    doc.emit("visibilitychange");
+    counts.clear();
+    total = 0;
+    await timers.advanceBy(20_000);
+    assert.equal(total, 0, `expected 0 requests while hidden, got ${total}: ${JSON.stringify(Object.fromEntries(counts))}`);
+
+    meter.stop();
+    op.close();
+  } finally {
+    globalThis.setInterval = origSetInterval;
+    globalThis.clearInterval = origClearInterval;
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  }
+});
+
+test("only the one canvas polls /minion-panes/frame, even when an old saved canvas state still names a second slot", async () => {
+  const timers = makeFakeTimers();
+  const doc = makeDoc();
+  const framePanes = [];
+
+  const countingFetch = async (url) => {
+    const clean = String(url).split("?")[0];
+    if (clean === "/mission/api/missions") {
+      return { ok: true, status: 200, json: async () => ({ missions: [{ mission_id: "m-1", objective: "Test", state: "running" }] }) };
+    }
+    if (clean === "/mission/api/missions/m-1") {
+      return { ok: true, status: 200, json: async () => ({ mission_id: "m-1", objective: "Test", state: "running", text: "Run" }) };
+    }
+    if (clean === "/mission/api/machines") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          machines: [
+            { node_id: "n-overlord", name: "ryzen", role: "overlord", online: true },
+            { node_id: "n-1", name: "effibit01", role: "minion", online: true },
+          ],
+        }),
+      };
+    }
+    if (clean === "/mission/api/minion-panes") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          panes: [
+            { pane_id: "p-1", title: "Tab 1", url: "https://one.example.test", source: "browser_ext", lease: { state: "active" } },
+            { pane_id: "p-2", title: "Tab 2", url: "https://two.example.test", source: "browser_ext", lease: { state: "active" } },
+          ],
+        }),
+      };
+    }
+    if (clean === "/mission/api/minion-panes/frame") {
+      const qs = String(url).split("?")[1] ?? "";
+      const paneId = new URLSearchParams(qs).get("pane_id");
+      framePanes.push(paneId);
+      return { ok: true, status: 200, json: async () => ({ image: `data:image/png;base64,AA${framePanes.length}` }) };
+    }
+    if (clean === "/mission/api/missions/m-1/canvas-state") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          rev: "1",
+          owner_panes: [],
+          agent_panes: [],
+          slots: { main: "n-1\0p-1", second: "n-1\0p-2" },
+        }),
+      };
+    }
+    if (clean === "/mission/api/assist") return { ok: true, status: 200, json: async () => ({ messages: [], working: false }) };
+    if (clean === "/mission/api/assist/talk") return { ok: true, status: 200, json: async () => ({ targets: [], offline: [] }) };
+    if (clean === "/mission/api/m-1/chat/agents") return { ok: true, status: 200, json: async () => ({ agents: [] }) };
+    if (clean === "/mission/api/mode") return { ok: true, status: 200, json: async () => ({ mode: "apprentice" }) };
+    if (clean === "/mission/api/approvals") return { ok: true, status: 200, json: async () => ({ approvals: [] }) };
+    if (clean === "/mission/api/browser/status") return { ok: true, status: 200, json: async () => ({ connected: true, tabs: [] }) };
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  const origSetInterval = globalThis.setInterval;
+  const origClearInterval = globalThis.clearInterval;
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  globalThis.setInterval = timers.setInterval;
+  globalThis.clearInterval = timers.clearInterval;
+  globalThis.setTimeout = timers.setTimeout;
+  globalThis.clearTimeout = timers.clearTimeout;
+
+  try {
+    const op = mountOperate(doc, {
+      fetch: countingFetch,
+      EventSource: null,
+      sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      location: { search: "?mission=m-1", hash: "" },
+      now: timers.now,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      canvasSetInterval: timers.setInterval,
+      canvasClearInterval: timers.clearInterval,
+      shotSetInterval: timers.setInterval,
+      shotClearInterval: timers.clearInterval,
+      feedSetInterval: timers.setInterval,
+      feedClearInterval: timers.clearInterval,
+      mountAssist,
+      mountLearn,
+    });
+    await op.ready;
+
+    await timers.advanceBy(2_000);
+    framePanes.length = 0;
+    await timers.advanceBy(5_000);
+    assert.ok(framePanes.includes("p-1"), "the canvas polls /minion-panes/frame while shown");
+    assert.ok(!framePanes.includes("p-2"), `an old second slot is ignored, got ${JSON.stringify(framePanes)}`);
+
+    op.close();
+  } finally {
+    globalThis.setInterval = origSetInterval;
+    globalThis.clearInterval = origClearInterval;
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  }
+});
+}
+
+// ===== merged from static/operate-stop-running.test.mjs =====
+{
+// R113m / R198-C2: the owner can stop a RUNNING mission on the Operation page, and there is only one #estop on the page.
+function makeMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+}
+
+function makeFakeWindow() {
+  const listeners = new Map();
+  const dispatched = [];
+  return {
+    location: { search: "", hash: "", origin: "http://localhost:8080" },
+    dispatched,
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(ev) {
+      dispatched.push(ev);
+      const type = typeof ev === "string" ? ev : ev?.type;
+      for (const fn of listeners.get(type) ?? []) fn(ev);
+    },
+  };
+}
+
+function makeOperateDom() {
+  const doc = new FakeDocument();
+  const docListeners = new Map();
+  doc.activeElement = null;
+  doc.addEventListener = (type, fn) => {
+    if (!docListeners.has(type)) docListeners.set(type, new Set());
+    docListeners.get(type).add(fn);
+  };
+  doc.removeEventListener = (type, fn) => {
+    docListeners.get(type)?.delete(fn);
+  };
+  doc.querySelector = (sel) => doc.body.querySelector(sel);
+  doc.querySelectorAll = (sel) => doc.body.querySelectorAll(sel);
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    el.focus = () => {
+      doc.activeElement = el;
+    };
+    return el;
+  };
+
+  const make = (tag, id, cls = "") => {
+    const el = doc.createElement(tag);
+    if (id) el.id = id;
+    if (cls) el.className = cls;
+    el.value = "";
+    return el;
+  };
+
+  const flowSlot = make("div", "flow-slot");
+  const header = make("header", "", "topbar card");
+  const missionState = make("span", "mission-state", "status-pill");
+  const sampleTag = make("span", "sample-tag", "sample-tag");
+  sampleTag.hidden = true;
+  const missionPicker = make("select", "mission-picker");
+  const goalCheckSlot = make("div", "goal-check-slot", "goal-check");
+  goalCheckSlot.hidden = true;
+  const modeSlot = make("div", "mode-slot", "mode-slot");
+  modeSlot.hidden = true;
+  const drawerToggleBtn = make("button", "drawer-toggle-btn");
+  drawerToggleBtn.setAttribute("aria-expanded", "false");
+  const ownerLogin = make("span", "owner-login");
+  const menuWrap = make("div", "menu-wrap", "menu-wrap");
+  const menuToggleBtn = make("button", "menu-toggle-btn");
+  menuToggleBtn.setAttribute("aria-expanded", "false");
+  const operateMenu = make("div", "operate-menu", "operate-menu card");
+  operateMenu.hidden = true;
+  menuWrap.append(menuToggleBtn, operateMenu);
+  header.append(missionState, sampleTag, modeSlot, missionPicker, goalCheckSlot, drawerToggleBtn, ownerLogin, menuWrap);
+
+  const stageWrap = make("div", "", "stagebar card");
+  const stageBar = make("div", "stage-bar", "stage-slot");
+  const stopSlot = make("div", "stop-slot");
+  stageWrap.append(stageBar, stopSlot);
+
+  const startBar = make("div", "start-bar", "start-bar card");
+  const startBtn = make("button", "start-mission-btn", "btn btn-primary");
+  startBtn.textContent = "Start mission";
+  const startState = make("span", "start-state", "start-state");
+  const startReason = make("span", "start-reason", "start-reason");
+  const continueBtn = make("button", "continue-mission-btn", "btn btn-primary");
+  continueBtn.hidden = true;
+  const newMissionBtn = make("a", "canvas-new-mission-btn", "btn");
+  newMissionBtn.hidden = true;
+  startBar.append(startBtn, startState, startReason, continueBtn, newMissionBtn);
+
+  const feedback = make("p", "operate-feedback", "feedback-line");
+  feedback.hidden = true;
+
+  const main = make("main", "operate-root", "operate-shell");
+  const canvasMain = make("section", "canvas-main", "card panel canvas-panel");
+  const panePickerMain = make("select", "pane-picker-main");
+  const frameMain = make("iframe", "canvas-frame-main");
+  frameMain.hidden = true;
+  const emptyMain = make("div", "canvas-empty-main");
+  const noMissionMain = make("div", "canvas-no-mission-main");
+  noMissionMain.hidden = true;
+  const shotMain = make("img", "canvas-shot-main");
+  shotMain.hidden = true;
+  const shotNoteMain = make("div", "canvas-shot-note-main");
+  shotNoteMain.hidden = true;
+  const terminalSlot = make("div", "terminal-slot");
+  canvasMain.append(panePickerMain, frameMain, shotMain, shotNoteMain, emptyMain, noMissionMain, terminalSlot);
+  const assistSlot = make("div", "assist-slot");
+  main.append(canvasMain, assistSlot);
+
+  const opsDrawer = make("aside", "ops-drawer", "ops-drawer");
+  opsDrawer.hidden = true;
+  const kanban = make("section", "kanban");
+  const opsTabs = make("div", "ops-tabs");
+  opsDrawer.append(kanban, opsTabs);
+
+  doc.body.append(flowSlot, header, stageWrap, startBar, feedback, main, opsDrawer);
+  return doc;
+}
+
+function makeFakeFetch(routes) {
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ method, url, body });
+    const handler = routes[`${method} ${url}`];
+    if (handler) {
+      const res = await handler(body);
+      return {
+        ok: res.status >= 200 && res.status < 300,
+        status: res.status,
+        json: async () => res.body,
+        text: async () => JSON.stringify(res.body),
+      };
+    }
+    if (method === "GET") {
+      return { ok: true, status: 200, json: async () => ({}), text: async () => "{}" };
+    }
+    return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
+  };
+  return { fetch, calls };
+}
+
+function flushMicrotasks() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+test("a running mission can be stopped, not continued or started", () => {
+  const a = startAvailability({ mission_id: "m1", state: "running" });
+  assert.equal(a.canStop, true);
+  assert.equal(a.canContinue, false);
+  assert.equal(a.canStart, false);
+  assert.match(a.reason, /already running/);
+});
+
+test("a planned or finished mission has no Stop", () => {
+  for (const state of ["draft", "planned", "done", "failed"]) {
+    assert.ok(!startAvailability({ mission_id: "m1", state }).canStop, state);
+  }
+});
+
+test("R198-C2: Operation page boot has exactly one #estop across mountOperate and #mode-slot", async () => {
+  const doc = makeOperateDom();
+  const fakeWin = makeFakeWindow();
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({
+      status: 200,
+      body: { login: "cheng", missions: [{ mission_id: "m-1", objective: "Order printer paper", state: "running" }] },
+    }),
+    "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
+    "GET /mission/api/m-1/mode": () => ({ status: 200, body: { mission_id: "m-1", mode: "operator", sops: [], minions: [] } }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false, nodes: [] } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+    "POST /mission/api/selected": () => ({ status: 200, body: { ok: true } }),
+  });
+
+  const op = mountOperate(doc, {
+    fetch,
+    EventSource: null,
+    sessionStorage: makeMemoryStorage(),
+    location: { search: "?mission=m-1", hash: "" },
+    window: fakeWin,
+    statePollMs: 0,
+    canvasPollMs: 0,
+    feedPollMs: 0,
+  });
+  await op.ready;
+
+  const modeCtrl = renderModeControl(doc.getElementById("mode-slot"), {
+    missionId: "m-1",
+    fetch,
+    EventSource: null,
+    autoRefresh: false,
+  });
+  await flushMicrotasks();
+
+  assert.equal(doc.querySelectorAll("#estop").length, 1);
+
+  modeCtrl.destroy();
+  op.close();
+});
+
+test("R198-C2: selecting a running mission on Operation page makes #estop stop that mission at once with Resume and Stop everything too", async () => {
+  const doc = makeOperateDom();
+  const fakeWin = makeFakeWindow();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({
+      status: 200,
+      body: { login: "cheng", missions: [{ mission_id: "m-1", objective: "Order printer paper", state: "running" }] },
+    }),
+    "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
+    "GET /mission/api/m-1/mode": () => ({ status: 200, body: { mission_id: "m-1", mode: "operator", sops: [], minions: [] } }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false, nodes: [] } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+    "POST /mission/api/selected": () => ({ status: 200, body: { ok: true } }),
+    "POST /mission/api/m-1/stop": () => ({ status: 200, body: { ok: true, mission_id: "m-1", state: "failed" } }),
+    "POST /mission/api/assist/approval": () => ({ status: 200, body: { cancelled: 0 } }),
+  });
+
+  const op = mountOperate(doc, {
+    fetch,
+    EventSource: null,
+    sessionStorage: makeMemoryStorage(),
+    location: { search: "?mission=m-1", hash: "" },
+    window: fakeWin,
+    statePollMs: 0,
+    canvasPollMs: 0,
+    feedPollMs: 0,
+  });
+  await op.ready;
+
+  assert.equal(doc.getElementById("mission-picker")?.value, "m-1");
+
+  const stopBtn = doc.querySelector("#estop");
+  const modal = doc.querySelector("#stop-confirm-overlay");
+  const banner = doc.querySelector("#stop-banner");
+  assert.ok(stopBtn);
+  assert.ok(modal);
+  assert.ok(banner);
+
+  stopBtn.click();
+  assert.equal(modal.hidden, true, "no scope or confirm modal before stopping the running mission");
+  await flushMicrotasks();
+
+  assert.equal(calls.some((c) => c.method === "POST" && c.url === "/mission/api/m-1/stop"), true);
+  assert.equal(calls.some((c) => c.method === "POST" && c.url === "/ops/stop"), false);
+  assert.equal(banner.hidden, false);
+  assert.match(banner.textContent, /Stopped:\s*Order printer paper/);
+  assert.equal(banner.querySelector(".stop-resume-btn")?.textContent, "Resume");
+  assert.equal(banner.querySelector(".stop-all-btn")?.textContent, "Stop everything too");
+
+  op.close();
+});
+
+test("R198-C2: switching to another running mission via kheira:mission-selected makes #estop stop that mission at once", async () => {
+  const doc = makeOperateDom();
+  const fakeWin = makeFakeWindow();
+  doc.defaultView = fakeWin;
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({
+      status: 200,
+      body: {
+        login: "cheng",
+        missions: [
+          { mission_id: "m-1", objective: "Order printer paper", state: "running" },
+          { mission_id: "m-2", objective: "Check backup", state: "running" },
+        ],
+      },
+    }),
+    "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
+    "GET /mission/api/m-1/mode": () => ({ status: 200, body: { mission_id: "m-1", mode: "operator", sops: [], minions: [] } }),
+    "GET /mission/api/m-2/kanban": () => ({ status: 200, body: { mission_id: "m-2", columns: {}, minions: [] } }),
+    "GET /mission/api/m-2/mode": () => ({ status: 200, body: { mission_id: "m-2", mode: "operator", sops: [], minions: [] } }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false, nodes: [] } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+    "POST /mission/api/selected": () => ({ status: 200, body: { ok: true } }),
+    "POST /mission/api/m-2/stop": () => ({ status: 200, body: { ok: true, mission_id: "m-2", state: "failed" } }),
+    "POST /mission/api/assist/approval": () => ({ status: 200, body: { cancelled: 0 } }),
+  });
+
+  const op = mountOperate(doc, {
+    fetch,
+    EventSource: null,
+    sessionStorage: makeMemoryStorage(),
+    location: { search: "?mission=m-1", hash: "" },
+    window: fakeWin,
+    statePollMs: 0,
+    canvasPollMs: 0,
+    feedPollMs: 0,
+  });
+  await op.ready;
+
+  assert.equal(doc.getElementById("mission-picker")?.value, "m-1");
+
+  fakeWin.dispatchEvent({
+    type: "kheira:mission-selected",
+    detail: { missionId: "m-2", missionName: "Check backup", source: "picker" },
+  });
+
+  const stopBtn = doc.querySelector("#estop");
+  const modal = doc.querySelector("#stop-confirm-overlay");
+  const banner = doc.querySelector("#stop-banner");
+  assert.ok(stopBtn);
+  assert.ok(modal);
+  assert.ok(banner);
+
+  stopBtn.click();
+  assert.equal(modal.hidden, true, "no scope or confirm modal before stopping the switched mission");
+  await flushMicrotasks();
+
+  assert.equal(calls.some((c) => c.method === "POST" && c.url === "/mission/api/m-2/stop"), true);
+  assert.equal(calls.some((c) => c.method === "POST" && c.url === "/mission/api/m-1/stop"), false);
+  assert.equal(calls.some((c) => c.method === "POST" && c.url === "/ops/stop"), false);
+  assert.equal(banner.hidden, false);
+  assert.match(banner.textContent, /Stopped:\s*Check backup/);
+  assert.equal(banner.querySelector(".stop-resume-btn")?.textContent, "Resume");
+  assert.equal(banner.querySelector(".stop-all-btn")?.textContent, "Stop everything too");
+
+  op.close();
+});
+}
+
+// ===== merged from static/r113c-rules-drawer.test.mjs =====
+{
+// R113c: Rules tab in Operation page side drawer (DOM-free, run by the static glob in package.json).
+function makeMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+}
+
+function makeOperateDom() {
+  const doc = new FakeDocument();
+  const make = (tag, id, cls = "") => {
+    const el = doc.createElement(tag);
+    if (id) el.id = id;
+    if (cls) el.className = cls;
+    el.value = "";
+    return el;
+  };
+
+  const flowSlot = make("div", "flow-slot");
+  const header = make("header", "", "topbar card");
+  const missionState = make("span", "mission-state", "status-pill");
+  const sampleTag = make("span", "sample-tag", "sample-tag");
+  sampleTag.hidden = true;
+  const missionPicker = make("select", "mission-picker");
+  const goalCheckSlot = make("div", "goal-check-slot", "goal-check");
+  goalCheckSlot.hidden = true;
+  const showArchivedToggle = make("input", "show-archived-toggle");
+  showArchivedToggle.type = "checkbox";
+  showArchivedToggle.checked = false;
+  const restoreMissionBtn = make("button", "restore-mission-btn");
+  restoreMissionBtn.hidden = true;
+  const refreshBtn = make("button", "refresh-missions-btn");
+  const stageBar = make("div", "stage-bar", "stage-slot");
+  const modeSlot = make("div", "mode-slot", "mode-slot");
+  modeSlot.hidden = true;
+  const drawerToggleBtn = make("button", "drawer-toggle-btn");
+  drawerToggleBtn.setAttribute("aria-expanded", "false");
+  const ownerLogin = make("span", "owner-login");
+  const menuWrap = make("div", "menu-wrap", "menu-wrap");
+  const menuToggleBtn = make("button", "menu-toggle-btn");
+  menuToggleBtn.setAttribute("aria-expanded", "false");
+  const operateMenu = make("div", "operate-menu", "operate-menu card");
+  operateMenu.hidden = true;
+  menuWrap.append(menuToggleBtn, operateMenu);
+  const stopSlot = make("div", "stop-slot");
+  header.append(
+    missionState,
+    sampleTag,
+    stageBar,
+    modeSlot,
+    missionPicker,
+    goalCheckSlot,
+    showArchivedToggle,
+    restoreMissionBtn,
+    refreshBtn,
+    drawerToggleBtn,
+    ownerLogin,
+    menuWrap,
+    stopSlot,
+  );
+
+  const startBar = make("div", "start-bar", "start-bar card");
+  const startBtn = make("button", "start-mission-btn", "btn btn-primary");
+  const startState = make("span", "start-state", "start-state");
+  const startReason = make("span", "start-reason", "start-reason");
+  const continueBtn = make("button", "continue-mission-btn", "btn btn-primary");
+  continueBtn.hidden = true;
+  const stopMissionBtn = make("button", "stop-mission-btn", "btn");
+  stopMissionBtn.hidden = true;
+  startBar.append(startBtn, startState, startReason, continueBtn, stopMissionBtn);
+
+  const feedback = make("p", "operate-feedback", "feedback-line");
+  feedback.hidden = true;
+
+  const main = make("main", "operate-root", "operate-shell");
+  const left = make("div", "", "operate-left");
+  const minimizedStrip = make("div", "operate-minimized-strip", "minimized-strip");
+  minimizedStrip.hidden = true;
+  const canvasMain = make("section", "canvas-main", "card panel canvas-panel");
+  const panePickerMain = make("select", "pane-picker-main");
+  const cardSizeSlotMain = make("span", "card-size-slot-main", "card-size-actions");
+  const frameMain = make("iframe", "canvas-frame-main");
+  frameMain.hidden = true;
+  const emptyMain = make("div", "canvas-empty-main");
+  const shotMain = make("img", "canvas-shot-main");
+  shotMain.hidden = true;
+  const shotNoteMain = make("div", "canvas-shot-note-main");
+  shotNoteMain.hidden = true;
+
+  const bottom = make("div", "", "operate-bottom");
+  const terminalPanel = make("section", "terminal-panel", "card panel terminal-panel");
+  const terminalSlot = make("div", "terminal-slot");
+  terminalPanel.append(terminalSlot);
+  const canvasSecond = make("section", "canvas-second", "card panel canvas-panel");
+  const panePickerSecond = make("select", "pane-picker-second");
+  const cardSizeSlotSecond = make("span", "card-size-slot-second", "card-size-actions");
+  const frameSecond = make("iframe", "canvas-frame-second");
+  frameSecond.hidden = true;
+  const emptySecond = make("div", "canvas-empty-second");
+  const shotSecond = make("img", "canvas-shot-second");
+  shotSecond.hidden = true;
+  const shotNoteSecond = make("div", "canvas-shot-note-second");
+  shotNoteSecond.hidden = true;
+
+  const appSlotMain = make("span", "open-app-slot-main", "open-app-slot");
+  const appSlotSecond = make("span", "open-app-slot-second", "open-app-slot");
+  const learnSlotMain = make("span", "learn-slot-main", "learn-slot");
+  const learnSlotSecond = make("span", "learn-slot-second", "learn-slot");
+  canvasMain.append(learnSlotMain, panePickerMain, appSlotMain, cardSizeSlotMain, frameMain, shotMain, shotNoteMain, emptyMain);
+  canvasSecond.append(learnSlotSecond, panePickerSecond, appSlotSecond, cardSizeSlotSecond, frameSecond, shotSecond, shotNoteSecond, emptySecond);
+  bottom.append(terminalPanel, canvasSecond);
+  left.append(minimizedStrip, canvasMain, bottom);
+
+  const assistPanel = make("aside", "assist-panel", "assist-panel");
+  const assistSlot = make("div", "assist-slot");
+  assistPanel.append(assistSlot);
+  main.append(left, assistPanel);
+
+  const opsDrawer = make("aside", "ops-drawer", "ops-drawer");
+  opsDrawer.hidden = true;
+  opsDrawer.setAttribute("aria-hidden", "true");
+  const drawerCloseBtn = make("button", "drawer-close-btn");
+  const kanban = make("section", "kanban");
+  const opsTabs = make("div", "ops-tabs");
+  opsDrawer.append(drawerCloseBtn, kanban, opsTabs);
+
+  doc.body.append(flowSlot, header, startBar, feedback, main, opsDrawer);
+  return doc;
+}
+
+function makeFakeEventSource() {
+  const instances = [];
+  class FakeEventSource {
+    constructor(url) {
+      this.url = url;
+      this.events = [];
+      this.closed = false;
+      instances.push(this);
+    }
+    addEventListener(name) {
+      this.events.push(name);
+    }
+    close() {
+      this.closed = true;
+    }
+  }
+  return { FakeEventSource, instances };
+}
+
+const flushMicrotasks = () => new Promise((r) => setTimeout(r, 15));
+
+test("R113c: Operation drawer mounts Rules tab next to Alerts, Audit, and Findings and stays lazy until opened", async () => {
+  const doc = makeOperateDom();
+  const storage = makeMemoryStorage();
+  const { FakeEventSource, instances: esInstances } = makeFakeEventSource();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({
+      status: 200,
+      body: { login: "owner@example.test", missions: [{ mission_id: "m-1", objective: "Rules test", state: "running" }] },
+    }),
+    "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/rules": () => ({
+      status: 200,
+      body: {
+        current: { version: "1", hash: "sha256:v1", by: "human:alice", at: "2026-11-25T09:00:00Z" },
+        draft: {
+          rows: [
+            {
+              id: "r1",
+              effect: "forbid",
+              who: { any_agent: true },
+              kind: "endpoint",
+              endpoint: { host: "*.example.test" },
+            },
+          ],
+          raw: "",
+        },
+        versions: [{ version: "1", hash: "sha256:v1", by: "human:alice", at: "2026-11-25T09:00:00Z" }],
+        nodes: [{ node: "overlord-1", version: "1", hash: "sha256:v1", result: "applied", at: "2026-11-25T09:00:01Z", on_latest: true }],
+      },
+    }),
+    "PUT /mission/api/rules/draft": () => ({
+      status: 200,
+      body: { ok: true, cedar: '@id("rule-r1")\nforbid (principal is Agent, action == Action::"net.request", resource is Resource);', errors: [] },
+    }),
+  });
+
+  const op = mountOperate(doc, {
+    fetch,
+    EventSource: FakeEventSource,
+    sessionStorage: storage,
+    location: { search: "", hash: "" },
+  });
+  await op.ready;
+
+  // Drawer starts closed; tabs include rules alongside alerts, audit, findings
+  assert.equal(doc.getElementById("ops-drawer").hidden, true);
+  assert.deepEqual(op.drawerTabs().ids, ["alerts", "audit", "findings", "rules"]);
+
+  // While drawer is closed, no /rules HTTP request and no EventSource for rules
+  assert.deepEqual(calls.filter((c) => /\/rules/.test(c.url)), []);
+  assert.deepEqual(
+    esInstances.filter((es) => /\/rules/.test(es.url) || es.events.includes("policy_published") || es.events.includes("policy_applied")),
+    [],
+  );
+
+  // Open the drawer and click the Rules tab
+  doc.getElementById("drawer-toggle-btn").dispatch("click");
+  assert.equal(doc.getElementById("ops-drawer").hidden, false);
+
+  const rulesTabBtn = doc
+    .getElementById("ops-tabs")
+    .querySelectorAll("button")
+    .find((b) => b.dataset?.tab === "rules");
+  assert.ok(rulesTabBtn, "Rules tab button must exist");
+  rulesTabBtn.dispatch("click");
+  await flushMicrotasks();
+
+  // Opening Rules tab triggers GET /mission/api/rules and renders rule sentence in #tab-rules
+  assert.equal(calls.filter((c) => c.method === "GET" && c.url === "/mission/api/rules").length, 1);
+  const rulesPanel = doc.getElementById("tab-rules");
+  assert.ok(rulesPanel, "#tab-rules panel must exist");
+  assert.match(rulesPanel.textContent, /No agent may reach \*\.example\.test/);
+
+  // Clicking Save draft sends PUT /mission/api/rules/draft and updates status to "Draft saved."
+  const saveDraftBtn = rulesPanel.querySelector('[data-action="save-draft"]');
+  assert.ok(saveDraftBtn, '[data-action="save-draft"] button must exist');
+  saveDraftBtn.dispatch("click");
+  await flushMicrotasks();
+
+  assert.equal(calls.filter((c) => c.method === "PUT" && c.url === "/mission/api/rules/draft").length, 1);
+  const statusEl = rulesPanel.querySelector(".rules-status");
+  assert.ok(statusEl, ".rules-status must exist");
+  assert.equal(statusEl.textContent, "Draft saved.");
+
+  op.close();
+});
+}
+
+// ===== merged from static/r180-one-canvas.test.mjs =====
+{
+// R180 item 6 (Cheng 8 Dec: "Remove the second canvas"): the Operation page shows ONE canvas. The picker still lists every pane
+// (nothing hidden), an older saved canvas state that names a second slot loads without error and the second slot is never shown or posted.
+const flush = () => new Promise((r) => setTimeout(r, 15));
+
+const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+
+function makeMemoryStorage() {
+  const m = new Map();
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+}
+
+function makeOperateDom() {
+  const doc = new FakeDocument();
+  const add = (tag, id) => {
+    const el = doc.createElement(tag);
+    el.id = id;
+    doc.body.appendChild(el);
+    return el;
+  };
+  for (const [tag, id] of [["select", "mission-picker"], ["select", "pane-picker-main"], ["iframe", "canvas-frame-main"], ["div", "canvas-empty-main"],
+    ["img", "canvas-shot-main"], ["p", "canvas-shot-note-main"], ["p", "canvas-ext-note-main"], ["div", "learn-slot-main"], ["div", "open-app-slot-main"]]) add(tag, id);
+  return doc;
+}
+
+test("R180 item 6: operate.html has one canvas panel, one canvas iframe, one pane picker and no canvas-second", () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  assert.equal((html.match(/<iframe\b[^>]*\bid="canvas-frame-[a-z]+"/g) ?? []).length, 1, "one canvas iframe");
+  assert.match(html, /<iframe\b[^>]*\bid="canvas-frame-main"/);
+  assert.equal((html.match(/<select\b[^>]*\bid="pane-picker-[a-z]+"/g) ?? []).length, 1, "one pane picker");
+  assert.match(html, /<select\b[^>]*\bid="pane-picker-main"/);
+  assert.equal((html.match(/class="[^"]*\bcanvas-panel\b[^"]*"/g) ?? []).length, 1, "one canvas panel");
+  assert.doesNotMatch(html, /canvas-second|pane-picker-second|canvas-frame-second|-slot-second|canvas-shot-second|canvas-empty-second/);
+  const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /canvas-second/);
+});
+
+const K1 = "n-ryzen\0p-own";
+
+const K2 = "n-ryzen\0p-agent";
+
+const KMIN = "n-eff\0p-min";
+
+test("R180 item 6: an old saved canvas state with a second slot loads, shows the main pane in the one picker, and never posts a second slot; every pane stays listed", async () => {
+  const posts = [];
+  const embeds = [];
+  const ownerPane = { pane_id: "p-own", node_id: "n-ryzen", url: "https://own.test/", title: "own.test", source: "owner_open_app" };
+  const agentPane = { pane_id: "p-agent", node_id: "n-ryzen", app: "https://helper.test", url: "https://helper.test/", title: "helper.test", source: "mission_task", agent_id: "helper" };
+  const minionPane = { pane_id: "p-min", title: "Billing", app: "http://127.0.0.1:6000", url: "http://127.0.0.1:6000/", source: "mission_task" };
+  const doFetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    const u = new URL(url, "http://x");
+    if (u.pathname === "/mission/api/missions") return json(200, { login: "alice", missions: [{ mission_id: "m-1", objective: "One", state: "running" }] });
+    if (u.pathname === "/mission/api/m-1/kanban") return json(200, { mission_id: "m-1", columns: {}, minions: [] });
+    if (u.pathname === "/mission/api/m-1/mode") return json(200, { mode: "operator", scope: "mission" });
+    if (u.pathname === "/mission/api/machines") return json(200, { machines: [{ node_id: "n-ryzen", role: "overlord", online: true, name: "ryzen" }, { node_id: "n-eff", name: "effibit01", online: true }] });
+    if (u.pathname === "/mission/api/minion-panes") return json(200, { panes: [minionPane] });
+    if (u.pathname === "/mission/api/missions/m-1/canvas-state") {
+      if (method === "POST") posts.push(JSON.parse(init.body));
+      // what an older Kheira saved: both slots
+      return json(200, { rev: "r-1", slots: { main: K1, second: K2 }, owner_panes: [ownerPane], agent_panes: [agentPane] });
+    }
+    if (u.pathname.startsWith("/canvas/")) {
+      embeds.push(u.searchParams.get("pane"));
+      return { ok: true, status: 200, text: async () => "<html></html>" };
+    }
+    return json(404, {});
+  };
+  const doc = makeOperateDom();
+  const canvasTimers = [];
+  const op = mountOperate(doc, {
+    fetch: doFetch, EventSource: null, sessionStorage: makeMemoryStorage(), location: { search: "?mission=m-1", hash: "" },
+    canvasSetInterval: (fn) => (canvasTimers.push(fn), canvasTimers.length), canvasClearInterval: () => {},
+    shotSetInterval: () => 1, shotClearInterval: () => {}, minionListMs: 0,
+  });
+  await op.ready;
+  await flush();
+  // a poll later nothing changes and nothing throws
+  for (const t of canvasTimers) await t();
+  await flush();
+
+  const picker = doc.getElementById("pane-picker-main");
+  assert.equal(doc.getElementById("pane-picker-second"), null, "there is no second picker");
+  assert.equal(doc.getElementById("canvas-frame-second"), null, "there is no second frame");
+  assert.equal(picker.value, K1, "the one picker shows the main slot's pane");
+  const frame = doc.getElementById("canvas-frame-main");
+  assert.equal(frame.hidden, false);
+  assert.match(frame.src, /pane=n-ryzen%00p-own/);
+  assert.ok(!embeds.some((e) => e && e.includes("p-agent")), "the old second slot's pane is not loaded in any frame");
+  assert.deepEqual(posts.filter((p) => p.slot === "second"), [], "a second slot is never posted");
+  assert.deepEqual(posts.filter((p) => p.op === "slot" && p.slot !== "main"), []);
+
+  // nothing hidden: the owner's pane, the agent's pane and a minion's pane are all options
+  const values = picker.querySelectorAll("option").map((o) => o.value);
+  for (const k of [K1, K2, KMIN]) assert.ok(values.includes(k), `the picker lists ${JSON.stringify(k)}; got ${JSON.stringify(values)}`);
+  op.close();
+});
+}

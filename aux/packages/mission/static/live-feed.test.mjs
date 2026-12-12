@@ -7,7 +7,6 @@ import { mountOperate } from "./operate.mjs";
 import { mountAssist } from "./assist-panel.mjs";
 import { mountLearn } from "./learn.mjs";
 import { createLiveFeed, getPageFeed } from "./live-feed.mjs";
-import "./restart.test.mjs";
 
 function makeVisDoc() {
   const doc = new FakeDocument();
