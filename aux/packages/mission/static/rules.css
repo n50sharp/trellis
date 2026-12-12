@@ -1,4 +1,4 @@
-/* Rules tab styles (spec 013 T184; mockup S06-guardrails-editor).
+/* Rules tab styles (spec 013; mockup S06-guardrails-editor).
    Uses ember.css tokens and .card; never sets page background. Desktop only. */
 
 .rules-root {

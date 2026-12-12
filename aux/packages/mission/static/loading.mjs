@@ -1,4 +1,4 @@
-// Shared loading indicator for Trellis pages (R41).
+// Shared loading indicator for Trellis pages.
 // Plain ES module, no build step. Uses textContent only; never writes HTML strings.
 
 function ensureCss(doc) {

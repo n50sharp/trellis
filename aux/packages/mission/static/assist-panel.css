@@ -1,4 +1,4 @@
-/* Shared Agent Chat assistant panel (T205, mockup 2-mission-setup.html, ember theme tokens).
+/* Shared Agent Chat assistant panel (mockup 2-mission-setup.html, ember theme tokens).
    Uses ember.css tokens and .card; never sets page background. */
 
 [hidden] {
@@ -63,7 +63,7 @@
   color: var(--block);
 }
 
-/* R67b status pill: neutral glass chip, status colour in the text (AA on glass) */
+/* Status pill: neutral glass chip, status colour in the text (AA on glass) */
 .sample-tag {
   display: inline-flex;
   align-items: center;
@@ -202,7 +202,7 @@
   padding: 2px 4px;
 }
 
-/* R200 F5b: growing reply bubble shown under Thinking… while the answer is written */
+/* Growing reply bubble shown under Thinking… while the answer is written */
 .assist-msg-partial {
   border-style: dashed;
   border-color: var(--line-2, var(--border-2));
@@ -302,7 +302,7 @@
   box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
-/* R58 §2: small-button scale; the gradient only when Send can be used */
+/* Small-button scale; the gradient only when Send can be used */
 .assist-send {
   flex: none;
   min-height: 30px;
@@ -327,7 +327,7 @@
   cursor: not-allowed;
 }
 
-/* Approvals the agent waits on: shown in the chat with Approve / Deny, Change / Skip / Stop (cards t_62ed9b76, R197). */
+/* Approvals the agent waits on: shown in the chat with Approve / Deny, Change / Skip / Stop. */
 .assist-msg-approval {
   border: 1px solid var(--accent);
 }
@@ -520,7 +520,7 @@
   white-space: nowrap;
 }
 
-/* R59: Talk to = two pull-downs side by side (Agent, Machine); wraps below ~360px */
+/* Talk to = two pull-downs side by side (Agent, Machine); wraps below ~360px */
 .assist-talk,
 .at-talk {
   display: flex;
@@ -553,7 +553,7 @@
   border-radius: 6px;
   background: var(--card-2);
   color: var(--text);
-  color-scheme: dark; /* R59 fix: the open list follows the dark theme, not a white OS list */
+  color-scheme: dark; /* the open list follows the dark theme, not a white OS list */
   cursor: pointer;
 }
 .at-select option,
@@ -644,7 +644,7 @@
   margin: 0 0 6px;
 }
 
-/* D35: dark themed scrollbars for Agent Chat log, input, and mention list */
+/* Dark themed scrollbars for Agent Chat log, input, and mention list */
 .assist-log,
 .assist-input,
 .assist-mention-list {
@@ -714,7 +714,7 @@
   color: var(--accent-ink, var(--accent));
 }
 
-/* R123: a /btw question and its answer are side notes */
+/* A /btw question and its answer are side notes */
 .assist-msg-side {
   opacity: 0.85;
   border-style: dashed;
@@ -728,7 +728,7 @@
   margin-bottom: 2px;
 }
 
-/* R181: a question sent while the one before it is still answered waits its turn; one the server could not take says so */
+/* A question sent while the one before it is still answered waits its turn; one the server could not take says so */
 .assist-msg-queued {
   opacity: 0.75;
   border-style: dashed;
@@ -744,7 +744,7 @@
   opacity: 0.75;
 }
 
-/* R124 (Kheira v1.0.7): the agent's step-by-step lines ("verbose"): live under Thinking, folded into "N steps" on a finished answer */
+/* The agent's step-by-step lines ("verbose"): live under Thinking, folded into "N steps" on a finished answer */
 .assist-verbose-toggle {
   font-size: 12px;
   padding: 2px 8px;
@@ -787,7 +787,7 @@
   cursor: pointer;
 }
 
-/* ---- R198-C1 (docs/ux/v112/r198-spec.md 3b; r198-mission-select-open/-picked/-diverged.png, r198-needs-you.png) ----
+/* ---- Header mission list and needs-you chip (docs/ux/v112/r198-spec.md 3b; r198-mission-select-open/-picked/-diverged.png, r198-needs-you.png) ----
    The header mission selector, the needs-you chip, and under Talk to the sync note and the waiting marks. They live here because
    this card owns this sheet; operate.html loads it on the operation page. */
 

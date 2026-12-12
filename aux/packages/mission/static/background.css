@@ -1,4 +1,4 @@
-/* R56 / R67 / D37: Shared Trellis page background (war-room map table) with tuned readability overlay for frosted glass panels.
+/* Shared Trellis page background (war-room map table) with tuned readability overlay for frosted glass panels.
    D37: keeps ./img/startup.jpg visible (including under prefers-reduced-transparency) with 0.40-0.56 scrim. */
 
 body::before {

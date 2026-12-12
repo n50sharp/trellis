@@ -1,4 +1,4 @@
-// Readable mission label helper (Card t_1b49997c).
+// Readable mission label helper.
 // Plain ES module, no build step.
 
 const OBJECTIVE_MAX_LEN = 40;

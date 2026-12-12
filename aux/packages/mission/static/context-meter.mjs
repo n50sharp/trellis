@@ -1,4 +1,4 @@
-// Card t_f786764d (v0.10.2 A1b): the small "context used / window" line near Agent Chat on the Operation page.
+// The small "context used / window" line near Agent Chat on the Operation page.
 // Reads GET /mission/api/context?mission=<id> -> {used, budget, window, model}; textContent only.
 
 /** 1234 -> "1.2k", 1000000 -> "1M", 200000 -> "200k". */

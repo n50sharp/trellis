@@ -1,7 +1,7 @@
 // Trellis Team setup page (/mission/static/team.html).
 // Implements specs/015-ui-flow/spec.md scenario 3 & design decision 5 and specs/015-ui-flow/tasks.md "HTTP shapes"
 // (/mission/api/team, /ops/setup/install-line, /ops/setup/approve, /mission/api/flow).
-// R198-F (docs/ux/v112/r198-spec.md section 1 "Setup pages", card F; audit T1-T9): no -/number/+ size controls for the team,
+// No -/number/+ size controls for the team,
 // "Add machine" is one button that adds a row and shows its one-time install line in a copy box (outside the chat);
 // "Open X's Kheira" is a small link icon; fast readings and the cap sit under More details; the wizard step nav shows
 // only while setup is not complete and "Finish setup" becomes "Done" after it. The auth key is saved only by its button.
@@ -137,9 +137,9 @@ export function mountTeam(root, opts = {}) {
     fast: null,
     fastReason: "",
     fastSaving: false,
-    /** R198-F: the owner's open/closed choice for the fast-decisions More details (kept across redraws). */
+    /** The owner's open/closed choice for the fast-decisions More details (kept across redraws). */
     fastMoreOpen: false,
-    /** R198-F: from GET /mission/api/flow; after setup the step nav hides and Finish setup becomes Done. */
+    /** From GET /mission/api/flow; after setup the step nav hides and Finish setup becomes Done. */
     setupComplete: false,
   };
 
@@ -220,7 +220,7 @@ export function mountTeam(root, opts = {}) {
         render();
       }
     });
-    // R198-F: Hide drops the line for good (a new one needs Send request again)
+    // Hide drops the line for good (a new one needs Send request again)
     const hideBtn = el(doc, "button", "btn install-hide", "Hide");
     hideBtn.type = "button";
     hideBtn.addEventListener("click", () => {
@@ -239,7 +239,7 @@ export function mountTeam(root, opts = {}) {
     wrap.append(box);
   }
 
-  /** R53 + R198-F: a small link icon to that machine's own page; the full words stay as label and tooltip. */
+  /** A small link icon to that machine's own page; the full words stay as label and tooltip. */
   function trellisLink(name, pageUrl) {
     if (typeof pageUrl !== "string" || !/^https?:\/\//i.test(pageUrl)) return null;
     const words = `Open ${name || "machine"}'s Kheira`;
@@ -472,7 +472,7 @@ export function mountTeam(root, opts = {}) {
     agreeEl.className = "fast-stat";
     agreeEl.textContent = `Agreement: ${agrees} of ${cases} (${pct}%), needs 95%`;
 
-    // R198-F (T7): fast readings, the cap and the numbers are rarely touched: under a closed More details
+    // Fast readings, the cap and the numbers are rarely touched: under a closed More details
     const more = doc.createElement("details");
     more.id = "fast-more";
     more.className = "more-details";
@@ -680,7 +680,7 @@ export function mountTeam(root, opts = {}) {
   }
 
   /**
-   * R198-F: "Add machine" replaces the -/number/+ size controls. One new row, saved, then its one-time install line
+   * "Add machine" replaces the -/number/+ size controls. One new row, saved, then its one-time install line
    * (the copy box). With no auth key saved yet it asks for the key first and never saves the typed one by itself.
    */
   async function addMachine() {
@@ -693,7 +693,7 @@ export function mountTeam(root, opts = {}) {
     return true;
   }
 
-  /** R198-F: is setup complete? (GET /mission/api/flow; missing or failing means not yet.) */
+  /** Is setup complete? (GET /mission/api/flow; missing or failing means not yet.) */
   async function loadFlow() {
     if (!doFetch) return;
     try {
@@ -804,9 +804,9 @@ export function mountTeam(root, opts = {}) {
     await saveTeam();
   }
 
-  /** Finish setup (card T216): POST /mission/api/flow/finish, then open the Operation page. A 409 shows its reason. */
+  /** Finish setup: POST /mission/api/flow/finish, then open the Operation page. A 409 shows its reason. */
   async function finish() {
-    // R198-F: after setup the button is "Done": back to Operation, nothing to finish
+    // After setup the button is "Done": back to Operation, nothing to finish
     if (state.setupComplete) {
       navigate(FLOW_ROUTES.operate);
       return true;

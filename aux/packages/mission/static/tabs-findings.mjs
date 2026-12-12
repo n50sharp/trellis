@@ -1,7 +1,7 @@
-// Findings tab for /mission/ page and overlord side panel (T113 step 4, E36-S03 / E36-S04).
+// Findings tab for /mission/ page and overlord side panel.
 // Specification references:
 // - specs/009-missions/spec.md design decision 6 (tabs), scenario 3 (findings timeline with evidence refs)
-// - Replaces the T109 "findings" placeholder on surfaces: page, overlord_panel.
+// - Replaces the "findings" placeholder on surfaces: page, overlord_panel.
 //
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 

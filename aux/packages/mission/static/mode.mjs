@@ -1,6 +1,6 @@
-// Trust mode control, SOP picker, per-minion overrides, override strip, and mode chip (spec 012 T159, R198-C2).
+// Trust mode control, SOP picker, per-minion overrides, override strip, and mode chip (spec 012).
 // Implements:
-// - docs/ux/v112/r198-spec.md sections 1-3 card C, 6 review fix 1.6 (no duplicate #estop; confirm only toward fewer checks)
+// - docs/ux/v112/r198-spec.md sections 1-3 card C, 6 (no duplicate #estop; confirm only toward fewer checks)
 // - specs/012-trust-modes/spec.md design decisions 2 and 5, scenarios 1 and 4
 // - specs/012-trust-modes/tasks.md "HTTP shapes" (GET/POST /mission/api/<id>/mode, GET /mission/api/sops)
 // - aux/packages/canvas/static/theme/ember.css (ember tokens and .card)
@@ -26,7 +26,7 @@ export const MODE_LABELS = {
   supervisor: "Supervisor",
 };
 
-// R73 (Cheng 30 Nov): the three modes. The mode is chosen on the overlord; a minion page only SHOWS it.
+// The three modes. The mode is chosen on the overlord; a minion page only SHOWS it.
 export const MODE_DESCRIPTIONS = {
   advisor: "Every run needs your approval, in Agent Chat or the approval panel. A task sent to a minion waits for your approval on that minion.",
   operator: "You approve running the mission and oversee any approval requests. Minions need no approval: their agents carry out the overlord's commands.",

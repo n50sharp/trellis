@@ -1,4 +1,4 @@
-/* Team setup page (T204, mockup 3-team.html, ember theme tokens).
+/* Team setup page (mockup 3-team.html, ember theme tokens).
    Linked after ./theme/ember.css; uses ember tokens and .card, never another background. */
 
 * {
@@ -183,7 +183,7 @@ body {
   padding: 12px 14px;
 }
 
-/* R198-F: name, status chip, actions (approve / send request / link icon); no agent box, no size counter */
+/* Name, status chip, actions (approve / send request / link icon); no agent box, no size counter */
 .pair {
   display: grid;
   grid-template-columns: 1fr auto auto;
@@ -208,7 +208,7 @@ body {
   white-space: nowrap;
 }
 
-/* R198-F (T4): "Open X's Kheira" is a small link icon; the words are its label and tooltip */
+/* "Open X's Kheira" is a small link icon; the words are its label and tooltip */
 .icon-link {
   display: inline-flex;
   align-items: center;

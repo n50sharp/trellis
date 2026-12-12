@@ -1,4 +1,4 @@
-// Shared Agent Chat assistant panel for mission-setup, team, and operate pages (T205).
+// Shared Agent Chat assistant panel for mission-setup, team, and operate pages.
 // Specification references:
 // - specs/015-ui-flow/spec.md design decision 4 (overlord-assist no-tools session), scenario 2
 // - specs/015-ui-flow/tasks.md 'HTTP shapes' (GET/POST /mission/api/assist) and 'Assist patches'
@@ -6,7 +6,7 @@
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 
 import { createVoice, splitSentences } from "./voice.mjs";
-// R198 card 0: the cards of the chat log and the "Talk to" pull-down each live in their own module
+// The cards of the chat log and the "Talk to" pull-down each live in their own module
 import { approvalIsOpen, approvalNote, createChatCards, node, orderRowMessages } from "./chat-cards.mjs";
 import { createTalkTo, friendly, handleOf, targetLabel } from "./talk-to.mjs";
 
@@ -85,7 +85,7 @@ const SAMPLE_MESSAGES = {
 const MINION_TTL_MS = 10000;
 const HINT_PHRASES = ["new mission", "open notepad on effibit01", "show the plan", "stop"];
 
-// R123 (Kheira v1.0.7): chat commands. Typed at the very start of a message; an unknown /word is sent as normal text.
+// Chat commands. Typed at the very start of a message; an unknown /word is sent as normal text.
 export const CHAT_COMMANDS = [
   { name: "new", usage: "/new", line: "Start a fresh chat (same as New chat)." },
   { name: "stop", usage: "/stop", line: "End the running turn and close its open approvals." },
@@ -104,17 +104,17 @@ export function parseChatCommand(text) {
   return { name, arg: (m[2] ?? "").trim() };
 }
 
-/** R113k: how long an approval may be open before the panel slows its poll (1 minute), and the slowest it then polls (every 5 s). */
+/** How long an approval may be open before the panel slows its poll (1 minute), and the slowest it then polls (every 5 s). */
 const APPROVAL_SLOW_AFTER_MS = 60_000;
 const APPROVAL_SLOW_POLL_MS = 5000;
-/** R200 F5b: poll GET /mission/api/assist/partial every 250 ms while a turn runs so the reply shows as it is written. */
+/** Poll GET /mission/api/assist/partial every 250 ms while a turn runs so the reply shows as it is written. */
 const PARTIAL_POLL_MS = 250;
 
 function buildAssistUrl(base, screen, missionId, sessionId) {
   const qs = new URLSearchParams();
   qs.set("screen", screen || "mission");
   if (missionId) qs.set("mission_id", missionId);
-  // R163: after New chat every history read names the new session, so an old session's messages never come back
+  // After New chat every history read names the new session, so an old session's messages never come back
   if (sessionId) qs.set("session_id", sessionId);
   return `${base}/assist?${qs.toString()}`;
 }
@@ -155,7 +155,7 @@ export function mountAssist(el, opts = {}) {
   }
   let sending = false;
   let waiting = false;
-  // R181 review fix (t_92c8d907 #1): the owner may send while an answer runs; the server queues the message (turn_queue.ts) and
+  // The owner may send while an answer runs; the server queues the message (turn_queue.ts) and
   // answers it after the ones before it. These are the questions sent here whose POST is still open, oldest first, with the agent
   // they went to (`key`: the server keeps one queue per agent, so only a question to the same agent waits).
   let assistInflight = 0;
@@ -167,12 +167,12 @@ export function mountAssist(el, opts = {}) {
   const pollMs = typeof opts.pollMs === "number" ? opts.pollMs : 1500;
   const partialPollMs = typeof opts.partialPollMs === "number" ? opts.partialPollMs : (pollMs === 0 ? 0 : PARTIAL_POLL_MS);
   const idlePollMs = typeof opts.idlePollMs === "number" && opts.idlePollMs > 0 ? opts.idlePollMs : 0;
-  // R165: while the mission's own lines keep arriving (the server says `live`) the panel asks every few seconds, not every idlePollMs
+  // While the mission's own lines keep arriving (the server says `live`) the panel asks every few seconds, not every idlePollMs
   const livePollMs = typeof opts.livePollMs === "number" && opts.livePollMs > 0 ? opts.livePollMs : 3000;
   const LIVE_HOLD_MS = 150_000;
   let missionLive = false;
   let liveUntil = 0;
-  // R165: New chat hides the mission lines shown so far (when this window's own New chat id was never saved on the node, its history cannot say where the chat began)
+  // New chat hides the mission lines shown so far (when this window's own New chat id was never saved on the node, its history cannot say where the chat began)
   let missionLineCut = "";
   const missionLineHidden = (m) => m?.mission_line === true && missionLineCut !== "" && String(m.at ?? "") <= missionLineCut;
   const nowMs = opts.now ?? (() => Date.now());
@@ -182,9 +182,9 @@ export function mountAssist(el, opts = {}) {
   let pollInFlight = false;
   let lastNoteSig = "";
   let closed = false;
-  // D24: another screen's agent turn is running (the server says so with the history)
+  // Another screen's agent turn is running (the server says so with the history)
   let remoteWorking = false;
-  // R200 F5b: live partial reply while the helper writes its answer (250 ms poll of GET /assist/partial)
+  // Live partial reply while the helper writes its answer (250 ms poll of GET /assist/partial)
   let partialText = "";
   let partialSeq = 0;
   let partialTimer = null;
@@ -192,10 +192,10 @@ export function mountAssist(el, opts = {}) {
   let partialEpoch = 0;
   let partialStopped = false;
   let partialUnsupported = false;
-  // D101: the node's chat session as the last poll or New chat told us. When it changes under us (New chat pressed in another
+  // The node's chat session as the last poll or New chat told us. When it changes under us (New chat pressed in another
   // window or in the browser add-on) this window starts empty too; a node that names none (the overlord) never clears anything.
   let seenChatSession = null;
-  // R124 (Kheira v1.0.7): verbose. One short line per step the agent takes, under "Thinking…", then folded into one "N steps" line.
+  // Verbose. One short line per step the agent takes, under "Thinking…", then folded into one "N steps" line.
   // On by default; the choice is remembered per chat (this screen and mission) in the browser.
   let liveSteps = [];
   const memStore = new Map();
@@ -238,7 +238,7 @@ export function mountAssist(el, opts = {}) {
   sampleTag.hidden = true;
   header.append(titleWrap, sampleTag);
 
-  // R45: "Talk to" picker: the chat helper (default) or a task agent of the selected mission.
+  // "Talk to" picker: the chat helper (default) or a task agent of the selected mission.
   const talkRow = node(doc, "div", "assist-talk at-talk");
   talkRow.setAttribute("aria-label", "Talk to");
   talkRow.hidden = true;
@@ -255,7 +255,7 @@ export function mountAssist(el, opts = {}) {
   const resumeRow = node(doc, "div", "assist-resume");
   resumeRow.hidden = true;
 
-  // R78: an open judgement waits at the top of the chat (outside the scrolling log) while the mission waits for the owner.
+  // An open judgement waits at the top of the chat (outside the scrolling log) while the mission waits for the owner.
   // The one Complete button is beside the mission picker (goal-check.mjs); this only points there.
   const pinBox = node(doc, "div", "assist-pin");
   pinBox.setAttribute("role", "status");
@@ -288,7 +288,7 @@ export function mountAssist(el, opts = {}) {
   const sendBtn = node(doc, "button", "btn assist-send", "Send");
   sendBtn.setAttribute("title", "Send message (Enter)");
   sendBtn.type = "submit";
-  sendBtn.disabled = true; // R58: nothing to send yet
+  sendBtn.disabled = true; // nothing to send yet
   const talkBtn = node(doc, "button", "btn voice-btn assist-voice-talk");
   talkBtn.type = "button";
   talkBtn.append(micIcon(doc));
@@ -313,7 +313,7 @@ export function mountAssist(el, opts = {}) {
   mentionList.setAttribute("role", "listbox");
   mentionList.setAttribute("aria-label", "Agents");
   mentionList.hidden = true;
-  // R123: typing "/" lists the four commands with one plain line each
+  // Typing "/" lists the four commands with one plain line each
   const slashList = node(doc, "ul", "assist-mention-list assist-slash-list");
   slashList.setAttribute("role", "listbox");
   slashList.setAttribute("aria-label", "Chat commands");
@@ -364,10 +364,10 @@ export function mountAssist(el, opts = {}) {
     pollApprovals,
   });
 
-  // R58: Send is off while the input is empty or a send is in flight
+  // Send is off while the input is empty or a send is in flight
   function updateSend() {
-    // R123: a command is never held back by the running turn
-    // R181: nor is a question while only answers run here (the server queues it), so the owner can ask a few in a row
+    // A command is never held back by the running turn
+    // Nor is a question while only answers run here (the server queues it), so the owner can ask a few in a row
     sendBtn.disabled = (sending && assistInflight === 0 && !parseChatCommand(input.value ?? "")) || (input.value ?? "").trim() === "";
   }
 
@@ -464,7 +464,7 @@ export function mountAssist(el, opts = {}) {
   }
 
   /**
-   * R199-G: tells the page (floating.mjs) how many approvals in this chat wait for the owner, once per change, so the floating
+   * Tells the page (floating.mjs) how many approvals in this chat wait for the owner, once per change, so the floating
    * panel turns solid. Only an event: nothing here ever moves the keyboard focus (the owner may be typing in the app).
    */
   let lastNeedsYou = 0;
@@ -513,7 +513,7 @@ export function mountAssist(el, opts = {}) {
     updateSend();
   }
 
-  // ---- R77: Voice (browser Silero VAD + SenseVoice STT, browser speechSynthesis TTS) ----
+  // ---- Voice (browser Silero VAD + SenseVoice STT, browser speechSynthesis TTS) ----
   let talking = false;
   let voiceMuted = false;
   let voiceCtrl = null;
@@ -764,12 +764,12 @@ export function mountAssist(el, opts = {}) {
     }
   }
 
-  /** By time; R181: a question still waiting for its turn stays below everything that is already answered or running. */
+  /** By time; a question still waiting for its turn stays below everything that is already answered or running. */
   function sortMessages() {
     messages.sort((x, y) => (x?.queued ? 1 : 0) - (y?.queued ? 1 : 0) || String(x.at ?? "").localeCompare(String(y.at ?? "")));
   }
 
-  /** R181: an answer goes right under its own question (before the next question), even when later questions were sent meanwhile. */
+  /** An answer goes right under its own question (before the next question), even when later questions were sent meanwhile. */
   function insertAnswer(question, msg) {
     const qi = messages.indexOf(question);
     if (qi < 0) {
@@ -782,7 +782,7 @@ export function mountAssist(el, opts = {}) {
   }
 
   /**
-   * D85: returns the existing agent message for the same question turn if one already has `text`.
+   * Returns the existing agent message for the same question turn if one already has `text`.
    * `question` is the preceding owner message (by msg_id or text) or null if before any owner message.
    */
   function findAgentReplyForQuestion(list, text, question) {
@@ -839,7 +839,7 @@ export function mountAssist(el, opts = {}) {
         }
         changed = true;
       }
-      // R124: the live step lines come on this same poll (the server sends them only while the agent works)
+      // The live step lines come on this same poll (the server sends them only while the agent works)
       const nextSteps = Array.isArray(data?.steps) ? data.steps : [];
       if (nextSteps.length !== liveSteps.length || nextSteps[nextSteps.length - 1]?.text !== liveSteps[liveSteps.length - 1]?.text) {
         liveSteps = nextSteps;
@@ -847,7 +847,7 @@ export function mountAssist(el, opts = {}) {
       }
       emitAgentBusy(waiting || remoteWorking);
       if (data && "tool" in data) emitToolStatus(data.tool);
-      // R44: lines another screen (or the agent) added show here without a reload; ours keep their place
+      // Lines another screen (or the agent) added show here without a reload; ours keep their place
       const rest = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.msg_id && !m.approval) : [];
       let lastOwner = null;
       for (const m of rest) {
@@ -855,7 +855,7 @@ export function mountAssist(el, opts = {}) {
         if (m.role === "owner") lastOwner = m;
         const known = messages.find((x) => x.msg_id === m.msg_id);
         if (known) {
-          // R124: the steps of a finished answer arrive with the history; the line folds as soon as they do
+          // The steps of a finished answer arrive with the history; the line folds as soon as they do
           if (Array.isArray(m.steps) && m.steps.length > 0 && !(known.steps?.length >= m.steps.length)) {
             known.steps = m.steps;
             changed = true;
@@ -865,7 +865,7 @@ export function mountAssist(el, opts = {}) {
         const mine = m.role === "owner" ? messages.find((x) => String(x.msg_id).startsWith("local-") && x.text === m.text) : null;
         if (mine) {
           mine.msg_id = m.msg_id;
-          // R181: a message that waited for its turn takes the time its turn started, so it sits under the answer before it
+          // A message that waited for its turn takes the time its turn started, so it sits under the answer before it
           if (m.at && m.at !== mine.at) {
             mine.at = m.at;
             changed = true;
@@ -891,7 +891,7 @@ export function mountAssist(el, opts = {}) {
         if (m.kind === "announcement" || m.announcement) {
           emitAnnouncement(m.text);
         } else if (m.role === "agent" && m.text && !m.mission_line) {
-          // R165: a mission line is shown, never read aloud or counted as the helper's reply
+          // A mission line is shown, never read aloud or counted as the helper's reply
           emitReply(m.text);
           if (talking && pendingSpokenReply) {
             pendingSpokenReply = false;
@@ -913,7 +913,7 @@ export function mountAssist(el, opts = {}) {
         }
       }
       if (await pollAgent(chatData)) changed = true;
-      // R113k: the countdown under an open approval changes by itself; redraw when its words (or the end of it) change
+      // The countdown under an open approval changes by itself; redraw when its words (or the end of it) change
       const noteSig = messages.filter((m) => m?.approval).map((m) => approvalNote(m.approval, nowMs())).join("|");
       if (noteSig !== lastNoteSig) {
         lastNoteSig = noteSig;
@@ -942,7 +942,7 @@ export function mountAssist(el, opts = {}) {
     schedulePoll();
   }
 
-  /** D13: something was just approved or started again: poll at the live pace for a while, even before the server says `live`. */
+  /** Something was just approved or started again: poll at the live pace for a while, even before the server says `live`. */
   function holdLive() {
     liveUntil = Math.max(liveUntil, nowMs() + LIVE_HOLD_MS);
   }
@@ -950,14 +950,14 @@ export function mountAssist(el, opts = {}) {
   function currentPollIntervalMs() {
     if (closed || !pollMs || !doFetch) return 0;
     const now = nowMs();
-    // R113k: an approval that ended (answered, ran out of time, stopped) keeps nothing polling fast
+    // An approval that ended (answered, ran out of time, stopped) keeps nothing polling fast
     const open = messages.filter((m) => approvalIsOpen(m?.approval, now));
     const pending = open.length > 0;
-    // D13: after a plan approval or Start succeeds, keep polling at livePollMs for 150 s even if server live is false
+    // After a plan approval or Start succeeds, keep polling at livePollMs for 150 s even if server live is false
     const live = missionLive || liveUntil > now;
     if (!waiting && !remoteWorking && !pending && !talk.current && !idlePollMs && !live) return 0;
     const ms = waiting || remoteWorking || pending || talk.current ? pollMs : live ? Math.min(livePollMs, idlePollMs || livePollMs) : idlePollMs;
-    // R113k: with an approval open longer than 1 minute the panel asks at most every 5 s
+    // With an approval open longer than 1 minute the panel asks at most every 5 s
     const longOpen = open.some((m) => now - Date.parse(m.at) > APPROVAL_SLOW_AFTER_MS);
     return longOpen ? Math.max(ms, APPROVAL_SLOW_POLL_MS) : ms;
   }
@@ -1192,7 +1192,7 @@ export function mountAssist(el, opts = {}) {
       const data = await res.json();
       messages = (Array.isArray(data?.messages) ? data.messages : []).filter((m) => !missionLineHidden(m));
       missionLive = data?.live === true;
-      if (typeof data?.session_id === "string" && data.session_id) seenChatSession = data.session_id; // D101
+      if (typeof data?.session_id === "string" && data.session_id) seenChatSession = data.session_id;
       if (screen === "operate" && missionId) {
         messages.push(...orderRowMessages(await fetchMissionChat(), messages, messages));
       }
@@ -1218,7 +1218,7 @@ export function mountAssist(el, opts = {}) {
     }
   }
 
-  // "@" picks an agent (card t_1d2384f4): the board's minions, fetched once per open and cached for MINION_TTL_MS.
+  // "@" picks an agent: the board's minions, fetched once per open and cached for MINION_TTL_MS.
   let minionCache = { at: 0, mission: "", list: [] };
   let mentionItems = [];
   let mentionIdx = 0;
@@ -1283,7 +1283,7 @@ export function mountAssist(el, opts = {}) {
     const list = await loadMinions();
     const now = mentionQuery();
     if (!now) return closeMentions();
-    // R57: machines by their friendly name first; a board minion that is one of them is not listed twice
+    // Machines by their friendly name first; a board minion that is one of them is not listed twice
     const machines = talk.targets.filter((t) => t.kind === "machine").map((t) => ({ minion: t.node, handle: handleOf(targetLabel(t)), label: targetLabel(t), raw: t.node, online: true, job: t.job || "idle" }));
     const known = new Set(machines.map((m) => m.minion));
     const boards = list.filter((m) => !known.has(m.minion)).map((m) => ({ ...m, handle: m.minion, label: friendly(m.name ?? m.minion), raw: m.minion }));
@@ -1390,7 +1390,7 @@ export function mountAssist(el, opts = {}) {
     input.focus?.();
   }
 
-  /** /new, /stop, /steer, /btw (R123). Answered at once, whatever the agent is doing. */
+  /** /new, /stop, /steer, /btw. Answered at once, whatever the agent is doing. */
   async function runChatCmd(cmd) {
     closeSlash();
     errorLine.textContent = "";
@@ -1401,7 +1401,7 @@ export function mountAssist(el, opts = {}) {
       return;
     }
     if (cmd.name === "verbose") {
-      // R124: a local setting, never sent to the agent
+      // A local setting, never sent to the agent
       input.value = "";
       resizeInput();
       const word = cmd.arg.toLowerCase();
@@ -1466,10 +1466,10 @@ export function mountAssist(el, opts = {}) {
 
   async function submitPrompt(overrideText, { spoken = false, to = null } = {}) {
     const text = typeof overrideText === "string" ? overrideText.trim() : (input.value?.trim?.() ?? "");
-    // R123: /new /stop /steer /btw are their own requests: they never wait behind the running turn (`sending`)
+    // /new /stop /steer /btw are their own requests: they never wait behind the running turn (`sending`)
     const chatCmd = !spoken && doFetch ? parseChatCommand(text) : null;
     if (chatCmd) return runChatCmd(chatCmd);
-    // R181 review fix (t_92c8d907 #1): while only answers to earlier questions run, the next question is sent at once (the server
+    // While only answers to earlier questions run, the next question is sent at once (the server
     // queues it in order); before, Send and Enter did nothing until the answer came, so "a few questions in a row" never left the box
     if (!text || !doFetch) return;
     if (sending && assistInflight === 0) return;
@@ -1499,7 +1499,7 @@ export function mountAssist(el, opts = {}) {
     waiting = true;
     emitAgentBusy(true);
     errorLine.textContent = "";
-    // R181: the server answers one question per agent at a time; a question to an agent that still answers one of ours waits its turn
+    // The server answers one question per agent at a time; a question to an agent that still answers one of ours waits its turn
     const qKey = toAssist?.to ?? "";
     const queued = inflightOwners.some((o) => o.key === qKey);
     const ownerMsg = { msg_id: `local-${Date.now()}`, role: "owner", text, ...(spoken ? { spoken: true } : {}), ...(queued ? { queued: true } : {}), at: new Date().toISOString() };
@@ -1585,7 +1585,7 @@ export function mountAssist(el, opts = {}) {
         if (talking) setVoiceUi(voiceMuted ? "muted" : "listening");
         setStatus("error");
         if (res.status === 409 && code === "E_CONFLICT") {
-          // R181 review fix (#3): the line already drawn says it never reached the agent (never an unanswered question)
+          // The line already drawn says it never reached the agent (never an unanswered question)
           ownerMsg.queued = false;
           ownerMsg.notSent = /already waiting/i.test(msg) ? "too many waiting" : "still answering";
         } else if (code === "E_UNAVAILABLE") {
@@ -1607,7 +1607,7 @@ export function mountAssist(el, opts = {}) {
       const answeredAt = settle();
       const turnSteps = liveSteps;
       liveSteps = [];
-      if (gen !== chatGeneration) { emitAgentBusy(remoteWorking); return; } // D101 review: New chat was pressed while this turn ran
+      if (gen !== chatGeneration) { emitAgentBusy(remoteWorking); return; } // New chat was pressed while this turn ran
       emitAgentBusy(waiting || remoteWorking);
       if (data && "tool" in data) emitToolStatus(data.tool);
       sampleTag.hidden = true;
@@ -1707,19 +1707,19 @@ export function mountAssist(el, opts = {}) {
     void submitPrompt();
   });
 
-  // R163: a fresh chat id made here, used when the node could not save New chat (it is sent with every message and history read)
+  // A fresh chat id made here, used when the node could not save New chat (it is sent with every message and history read)
   function localChatSessionId() {
     const rand = typeof globalThis.crypto?.randomUUID === "function" ? globalThis.crypto.randomUUID().slice(0, 8) : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     return `assist-${screen || "mission"}${missionId ? `-${missionId}` : ""}-${rand}`;
   }
 
   async function newChat() {
-    chatGeneration += 1; // D101 review: a reply still on its way from before New chat is dropped
-    liveSteps = []; // R124: the old chat's step lines go too
+    chatGeneration += 1; // a reply still on its way from before New chat is dropped
+    liveSteps = []; // the old chat's step lines go too
     resetPartial();
     let nextMessages = [];
     if (doFetch) {
-      // R163: whatever goes wrong on the node (on Windows the sessions file could not be saved: EPERM), the owner still gets an empty
+      // Whatever goes wrong on the node (on Windows the sessions file could not be saved: EPERM), the owner still gets an empty
       // chat now: a new session id made here is used for every message and every history read, and the raw error is not shown.
       const startLocally = () => {
         customSessionId = localChatSessionId();
@@ -1747,7 +1747,7 @@ export function mountAssist(el, opts = {}) {
           const data = await res.json().catch(() => null);
           if (typeof data?.session_id === "string" && data.session_id) {
             customSessionId = data.session_id;
-            seenChatSession = data.session_id; // D101: our own New chat is not a change another window made
+            seenChatSession = data.session_id; // our own New chat is not a change another window made
           } else {
             customSessionId = localChatSessionId(); // an answer without an id: still never fall back to the old session
             seenChatSession = customSessionId;
@@ -1775,13 +1775,13 @@ export function mountAssist(el, opts = {}) {
         startLocally();
       }
     }
-    talk.pick(null); // R62: New chat is a drop point for the chosen agent
+    talk.pick(null); // New chat is a drop point for the chosen agent
     for (const m of messages) if (m?.mission_line === true && String(m.at ?? "") > missionLineCut) missionLineCut = String(m.at);
     messages = nextMessages;
     hasLoadedOnce = false;
     waiting = false;
     sending = false;
-    assistInflight = 0; // R181: the old chat's open questions no longer count (their answers are dropped by chatGeneration)
+    assistInflight = 0; // the old chat's open questions no longer count (their answers are dropped by chatGeneration)
     inflightOwners.length = 0;
     resetPartial();
     errorLine.textContent = "";
@@ -1824,7 +1824,7 @@ export function mountAssist(el, opts = {}) {
 
   /**
    * The chat of another mission (or, with "", the Overlord's: no mission): its history, step lines and approvals are read anew. The page calls
-   * it when its selection changes (setMission); R193's Talk to calls it when the owner picks a mission or Overlord.
+   * it when its selection changes (setMission); Talk to calls it when the owner picks a mission or Overlord.
    */
   function openChat(nextId, name) {
     missionId = nextId || "";

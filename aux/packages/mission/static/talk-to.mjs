@@ -1,13 +1,13 @@
 // Talk to: the Agent Chat's one "Talk to" pull-down, the list behind it and its events.
-// Specification: docs/ux/v112/r198-spec.md section 3, card 0 (a move out of the panel, no behaviour change); section 3b, card C
-// (R198-C1): the sync note under Talk to, the waiting marks and the kheira:mission-selected event shared with the header selector.
-// Source: moved from ./assist-panel.mjs (R45, R49, R55, R57, R59, R62, R89, v1.1.1 D18 / R193).
+// Specification: docs/ux/v112/r198-spec.md section 3, card 0 (a move out of the panel, no behaviour change); section 3b, card C:
+// the sync note under Talk to, the waiting marks and the kheira:mission-selected event shared with the header selector.
+// Source: moved from ./assist-panel.mjs.
 //
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 
 import { node } from "./chat-cards.mjs";
 
-// R57: a node key (n_zdccf6cctgfx3lto5fz4dih5q) is never shown as a name; it only goes into title= tooltips.
+// A node key (n_zdccf6cctgfx3lto5fz4dih5q) is never shown as a name; it only goes into title= tooltips.
 const RAW_ID_RE = /\bn_[a-z0-9]{8,}\b/gi;
 const UNNAMED = "Machine (unnamed)";
 export function friendly(name) {
@@ -15,9 +15,9 @@ export function friendly(name) {
   if (!n || /^n_[a-z0-9]{8,}$/i.test(n)) return UNNAMED;
   return n.replace(RAW_ID_RE, UNNAMED);
 }
-// v1.1.1 D18 (R193): the Talk to entry of the chat with no mission
+// The Talk to entry of the chat with no mission
 const OVERLORD = "Overlord";
-/** R193: a name from the node, shown as is; a node key inside it is never shown. */
+/** A name from the node, shown as is; a node key inside it is never shown. */
 function plainName(v, fallback) {
   return String(v ?? "").trim().replace(RAW_ID_RE, UNNAMED) || fallback;
 }
@@ -29,21 +29,21 @@ export function handleOf(label) {
 export const targetLabel = (t) => (t.kind === "mission" ? "Mission agent" : friendly(t.label ?? t.name));
 
 /**
- * R198-C1 (r198-spec.md 3b): the one event that keeps the page's mission and Talk to together. detail = {missionId, source}, source one of
+ * The one event that keeps the page's mission and Talk to together. detail = {missionId, source}, source one of
  * 'picker' (the header list), 'talk-to' (this pull-down), 'chat-words' (the chat's words) or 'chip' (the needs-you chip). Whoever sends it
  * has already done its own half; a listener ignores the events it sent itself, so nothing loops.
  */
 export const MISSION_SELECTED = "kheira:mission-selected";
-/** R198-C1: Talk to tells the page which missions wait for the owner (detail = {missions: [{missionId, name}]}); the needs-you chip draws it. */
+/** Talk to tells the page which missions wait for the owner (detail = {missions: [{missionId, name}]}); the needs-you chip draws it. */
 export const MISSIONS_WAITING = "kheira:missions-waiting";
 
-/** R198-C1: the window the page's parts talk on (the document's), or null where there is none (a test without one). */
+/** The window the page's parts talk on (the document's), or null where there is none (a test without one). */
 export function pageBus(doc) {
   const w = doc?.defaultView ?? (typeof window !== "undefined" ? window : null);
   return w && typeof w.addEventListener === "function" && typeof w.dispatchEvent === "function" ? w : null;
 }
 
-/** R198-C1: send kheira:mission-selected on that window. */
+/** Send kheira:mission-selected on that window. */
 export function announceMission(bus, missionId, source) {
   if (!bus || typeof CustomEvent !== "function") return;
   bus.dispatchEvent(new CustomEvent(MISSION_SELECTED, { detail: { missionId: String(missionId || ""), source } }));
@@ -63,25 +63,25 @@ export function createTalkTo(deps) {
   const mid = () => deps.missionId();
   let lastAgentsAt = -Infinity;
   let bannerShown = false;
-  // D21: one plain line under the picker while the mission has no task agents, so the helper being alone is explained
+  // One plain line under the picker while the mission has no task agents, so the helper being alone is explained
   const TALK_EMPTY_HINT = "No task agents yet - they appear when the mission's tasks start";
   let agentList = [];
-  // R49 + R55: the Mission agent and every online machine's own agent (GET assist/talk). Picked, they answer through the
+  // The Mission agent and every online machine's own agent (GET assist/talk). Picked, they answer through the
   // assist POST with `to`, so their replies come back in the same shared history as the helper's.
   let assistTargets = [];
   let overlordInfo = null;
-  let offlineTargets = []; // R57: machines that are down: listed dimmed, never selectable
-  // v1.1.1 D18 (R193): GET assist/talk's `talk` list (Overlord, open missions, other machines), or null from a node that sends none (a minion
-  // until card D20): then the older picker (helper, Mission agent, machines, task agents) is drawn as before.
+  let offlineTargets = []; // machines that are down: listed dimmed, never selectable
+  // GET assist/talk's `talk` list (Overlord, open missions, other machines), or null from a node that sends none (a minion):
+  // then the older picker (helper, Mission agent, machines, task agents) is drawn as before.
   let talkList = null;
-  // R193: the plain name of the mission whose chat this is (the page's mission, or the one picked in Talk to); never its id
+  // The plain name of the mission whose chat this is (the page's mission, or the one picked in Talk to); never its id
   let missionLabel = String(deps.missionName ?? "").trim();
   let talkTo = null; // null = chat helper, else an agent of GET chat/agents (a real task of the mission)
-  // R198-C1: the page's window (events to and from the header selector and the needs-you chip)
+  // The page's window (events to and from the header selector and the needs-you chip)
   const bus = pageBus(doc);
   let waitingSig = null;
 
-  // ---- R45: Talk to ----
+  // ---- Talk to ----
   function agentLabel(a) {
     return `${a.name}: ${a.title} (${a.running ? "running" : a.state})`;
   }
@@ -93,7 +93,7 @@ export function createTalkTo(deps) {
 
   const selectedOffline = () =>
     !!talkTo?.assist && talkTo.kind === "machine" && (talkList ? !talkList.some((e) => e.kind === "machine" && e.to === talkTo.to && e.online) : !assistTargets.some((t) => t.to === talkTo.to));
-  /** R193: the name of the chat shown now: the mission's, else the Overlord's. */
+  /** The name of the chat shown now: the mission's, else the Overlord's. */
   function chatName() {
     return mid() ? missionLabel || "Mission" : plainName(talkList?.find((e) => e.kind === "overlord")?.name, OVERLORD);
   }
@@ -114,8 +114,8 @@ export function createTalkTo(deps) {
   }
 
   /**
-   * v1.1.1 D18 (R193, Cheng 10 Dec: "the agent chat should have overlord, the mission chats (one for each mission that not yet achieve or
-   * deleted), the other machine agents chat."): ONE pull-down 'Talk to' with exactly those entries, each by its plain name (no id in a label
+   * ONE pull-down 'Talk to' with exactly these entries: the Overlord, one chat per mission that is not yet achieved or deleted, and the
+   * other machines' agents, each by its plain name (no id in a label
    * or a tooltip, no task entries: the Task agents group of old runs is gone). A mission entry opens that mission's chat (its history, its
    * step lines; a message there goes to it); Overlord is the chat with no mission; a machine entry talks to that machine's own agent.
    */
@@ -131,14 +131,14 @@ export function createTalkTo(deps) {
     const opts = [opt("overlord", plainName(talkList.find((e) => e.kind === "overlord")?.name, OVERLORD))];
     // the page's own mission stays shown by its name when the list has it not (achieved, or not loaded yet): the chat shown is that one
     if (mid() && !missions.some((e) => e.mission_id === mid())) opts.push(opt(`mission:${mid()}`, missionLabel || "This mission"));
-    // R198-C1: a mission that waits for the owner says so in the list (r198-needs-you.png)
+    // A mission that waits for the owner says so in the list (r198-needs-you.png)
     for (const e of missions) {
       const o = opt(`mission:${e.mission_id}`, `${plainName(e.name, "Unnamed mission")}${e.waiting ? " · waiting for you" : ""}`);
       if (e.waiting) o.className = "at-opt-waiting";
       opts.push(o);
     }
     for (const e of machines) opts.push(opt(e.to, e.online ? plainName(e.name, UNNAMED) : `${plainName(e.name, UNNAMED)} - offline`, !e.online));
-    // R62: a picked machine that left the list stays shown (offline) with the banner
+    // A picked machine that left the list stays shown (offline) with the banner
     const keptMachine = talkTo?.assist && talkTo.kind === "machine" && !machines.some((e) => e.to === talkTo.to) ? talkTo : null;
     if (keptMachine) opts.push(opt(keptMachine.to, `${plainName(keptMachine.label ?? keptMachine.name, UNNAMED)} - offline`, true));
     const currentVal = talkTo?.assist && talkTo.kind === "machine" ? talkTo.to : mid() ? `mission:${mid()}` : "overlord";
@@ -155,7 +155,7 @@ export function createTalkTo(deps) {
         const id = v.slice("mission:".length);
         if (id === mid()) pickTalk(null);
         else void openChat(id, missions.find((e) => e.mission_id === id)?.name ?? "");
-        // R198-C1 (3b row 3): a mission chat picked here moves the page to that mission too; the page's handler keeps this chat
+        // A mission chat picked here moves the page to that mission too; the page's handler keeps this chat
         const page = pageMission();
         if (!page || page.id !== id) announceMission(bus, id, "talk-to");
         drawSync();
@@ -167,12 +167,12 @@ export function createTalkTo(deps) {
       }
     });
     const sig = JSON.stringify(["r193", currentVal, opts.map((o) => [o.value, o.textContent, o.disabled])]);
-    // R59: a poll that changes nothing never rebuilds the pull-down (it snapped an open list shut)
+    // A poll that changes nothing never rebuilds the pull-down (it snapped an open list shut)
     if (talkRow.dataset?.sig !== sig || !talkRow.querySelector?.(".at-select")) {
       showSelect(sel);
       if (talkRow.dataset) talkRow.dataset.sig = sig;
     } else {
-      // R198-C1: the list is unchanged but the owner's last choice may not have landed (the page moved the chat first): show the chat shown
+      // The list is unchanged but the owner's last choice may not have landed (the page moved the chat first): show the chat shown
       const shown = talkRow.querySelector?.(".at-select");
       if (shown && shown.value !== currentVal) shown.value = currentVal;
     }
@@ -184,7 +184,7 @@ export function createTalkTo(deps) {
     drawMentionHint();
   }
 
-  /** R198-C1: the mission the page shows (the header selector's value and name), or null on a page without one (the minion). */
+  /** The mission the page shows (the header selector's value and name), or null on a page without one (the minion). */
   function pageMission() {
     const picker = doc?.getElementById?.("mission-picker");
     if (!picker) return null;
@@ -194,7 +194,7 @@ export function createTalkTo(deps) {
   const machineChat = () => (talkTo?.assist && talkTo.kind === "machine" ? plainName(talkTo.label ?? talkTo.name, UNNAMED) : "");
 
   /**
-   * R198-C1 (3b "Sync note"): one line under Talk to. Same mission: green dot, "Chat and page are on the same mission: X". Different:
+   * One line under Talk to. Same mission: green dot, "Chat and page are on the same mission: X". Different:
    * amber dot, "Talking to Overlord · mission page: X", then the inline link "Back to X's chat" while X has a chat in Talk to.
    */
   function drawSync() {
@@ -224,7 +224,7 @@ export function createTalkTo(deps) {
     }
     const parts = [dot, node(doc, "span", "", "Talking to "), node(doc, "b", "", chatLabel), node(doc, "span", "", " · mission page: "), node(doc, "b", "", pageName)];
     if (canGoBack) {
-      // review fix in 3b: the way back is an inline text link, not a toolbar button
+      // The way back is an inline text link, not a toolbar button
       const back = node(doc, "button", "at-sync-back", `Back to ${pageName}'s chat`);
       back.type = "button";
       back.addEventListener("click", (ev) => {
@@ -239,7 +239,7 @@ export function createTalkTo(deps) {
     line.replaceChildren(...parts);
   }
 
-  /** R198-C1: the closed pull-down carries "N waiting" while a mission other than the chat shown waits for the owner. */
+  /** The closed pull-down carries "N waiting" while a mission other than the chat shown waits for the owner. */
   function drawWaitingBadge() {
     const field = talkRow.querySelector?.(".at-field");
     if (!field) return;
@@ -258,7 +258,7 @@ export function createTalkTo(deps) {
     if (badge.textContent !== `${n} waiting`) badge.textContent = `${n} waiting`;
   }
 
-  /** R198-C1: the missions that wait for the owner go to the page (its needs-you chip) whenever that set changes. */
+  /** The missions that wait for the owner go to the page (its needs-you chip) whenever that set changes. */
   function sendWaiting() {
     if (!bus || !talkList || typeof CustomEvent !== "function") return;
     const missions = talkList
@@ -270,7 +270,7 @@ export function createTalkTo(deps) {
     bus.dispatchEvent(new CustomEvent(MISSIONS_WAITING, { detail: { missions } }));
   }
 
-  // R198-C1: the page moved (header list, chip, the chat's words, a mission that ended): the page's handler already opened the chat it
+  // The page moved (header list, chip, the chat's words, a mission that ended): the page's handler already opened the chat it
   // wants; here the note is drawn again. Talk to's own event is ignored (no loop). A panel that was replaced stops listening.
   function onMissionSelected(ev) {
     if (talkRow.isConnected === false) {
@@ -294,7 +294,7 @@ export function createTalkTo(deps) {
     if (talkList) return drawTalkList();
     const mission = assistTargets.filter((t) => t.kind === "mission");
     const online = assistTargets.filter((t) => t.kind !== "mission");
-    // R62: the owner's choice stays visible when a refresh returns a list without it (shown offline / kept as is)
+    // The owner's choice stays visible when a refresh returns a list without it (shown offline / kept as is)
     const keptMachine = talkTo?.assist && talkTo.kind === "machine" && ![...online, ...offlineTargets].some((t) => t.to === talkTo.to) ? talkTo : null;
     const keptMission = talkTo?.assist && talkTo.kind === "mission" && !mission.some((t) => t.to === talkTo.to) ? talkTo : null;
     if (keptMission) mission.push(keptMission);
@@ -306,7 +306,7 @@ export function createTalkTo(deps) {
       talkRow.replaceChildren(pill);
       if (talkRow.dataset) talkRow.dataset.sig = "";
     } else {
-      // R89: ONE native pull-down labelled 'Talk to', every entry '<agent name> (<machine name>)'
+      // ONE native pull-down labelled 'Talk to', every entry '<agent name> (<machine name>)'
       const opt = (value, text, tip, disabled = false) => {
         const o = node(doc, "option", "", text);
         o.value = value;
@@ -383,7 +383,7 @@ export function createTalkTo(deps) {
       });
       const allOpts = [...opts, ...taskOpts];
       const sig = JSON.stringify([currentVal, allOpts.map((o) => [o.value, o.textContent, o.disabled, o.parentNode?.getAttribute?.("label") ?? ""])]);
-      // R59 fix: a poll that changes nothing must not rebuild the pull-down (it snapped an open list shut)
+      // A poll that changes nothing must not rebuild the pull-down (it snapped an open list shut)
       if (talkRow.dataset?.sig !== sig || !talkRow.querySelector?.(".at-select")) {
         showSelect(sel);
         if (talkRow.dataset) talkRow.dataset.sig = sig;
@@ -395,7 +395,7 @@ export function createTalkTo(deps) {
     drawMentionHint();
   }
 
-  // R57: the friendly name of a machine node, from the picker's lists
+  // The friendly name of a machine node, from the picker's lists
   function labelOfNode(id) {
     const t = [...assistTargets, ...offlineTargets].find((x) => x.node === id);
     return t ? targetLabel(t) : UNNAMED;
@@ -432,7 +432,7 @@ export function createTalkTo(deps) {
     let raw = "";
     if (!name) {
       const hit = targetForReply(msg);
-      // R193: a mission's line, or any reply once the node sends the Talk to list, is named by its chat (the mission, or the Overlord)
+      // A mission's line, or any reply once the node sends the Talk to list, is named by its chat (the mission, or the Overlord)
       name = hit ? targetLabel(hit) : msg?.mission_line || talkList ? chatName() : "Chat agent";
       raw = hit?.node ?? "";
     } else {
@@ -451,14 +451,14 @@ export function createTalkTo(deps) {
       overlordInfo = data?.overlord && typeof data.overlord === "object" ? data.overlord : null;
       assistTargets = (Array.isArray(data?.targets) ? data.targets : []).filter((t) => typeof t?.to === "string" && t.to !== "" && typeof t?.name === "string");
       offlineTargets = (Array.isArray(data?.offline) ? data.offline : []).filter((t) => typeof t?.to === "string" && t.to !== "" && typeof t?.name === "string");
-      // R193: the Talk to list, when the node sends it (the overlord); kinds other than the three are never drawn
+      // The Talk to list, when the node sends it (the overlord); kinds other than the three are never drawn
       talkList = Array.isArray(data?.talk) ? data.talk.filter((e) => ["overlord", "mission", "machine"].includes(e?.kind) && typeof e?.name === "string") : null;
       if (mid() && talkList) {
         const shown = talkList.find((e) => e.kind === "mission" && e.mission_id === mid());
         if (shown?.name) missionLabel = String(shown.name).trim();
       }
       sendWaiting();
-      // R62: the owner's choice is never dropped by a refresh; a machine missing from both lists shows the offline banner
+      // The owner's choice is never dropped by a refresh; a machine missing from both lists shows the offline banner
       if (selectedOffline() !== bannerShown) draw();
     } catch {
       // keep the list we have

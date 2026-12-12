@@ -1,4 +1,4 @@
-// /mission/ kanban board (T109, E36-S04).
+// /mission/ kanban board.
 // Specification references:
 // - specs/009-missions/spec.md design decision 6 (five columns from E31 task state), scenario 4 (one click on a card or a
 //   minion name opens that minion's app live on the canvas)
@@ -64,7 +64,7 @@ function minionButton(doc, board, minion, navigate) {
 }
 
 /**
- * R147 / R161: every plan step of the card in the owner's words. By default ONE short line per step (the same line as the plan card in
+ * Every plan step of the card in the owner's words. By default ONE short line per step (the same line as the plan card in
  * Agent Chat, "Step 2: Zoom to ... (skill: ...)"); the skill or app command with its inputs, the goal, what "done" means and a watch's
  * timing sit in a "Details" element that is closed until the owner opens it. The server writes the words: plan/plan_words.ts
  * planStepDetail. null when the card has no step detail.
@@ -102,7 +102,7 @@ function renderCard(doc, board, card, column, navigate) {
   const meta = node(doc, "div", "kanban-card-meta");
   if (card.minion) meta.append(minionButton(doc, board, card.minion, navigate));
   if (card.app) meta.append(node(doc, "span", "kanban-app", card.app));
-  // R87: a task stopped on a cap says so in plain words (the line sits under the meta row); no line: today's "blocked: reason".
+  // A task stopped on a cap says so in plain words (the line sits under the meta row); no line: today's "blocked: reason".
   const plainBlock = typeof card.block_detail === "string" && card.block_detail !== "" ? card.block_detail : "";
   meta.append(node(doc, "span", "kanban-state", card.block_reason && !plainBlock ? `${card.state}: ${card.block_reason}` : card.state));
   if (card.degraded) meta.append(node(doc, "span", "kanban-badge kanban-degraded", "degraded"));

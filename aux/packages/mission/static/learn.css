@@ -1,4 +1,4 @@
-/* "Watch me" (R72, Apprentice mode): a small control on each Operation canvas header; its panel drops over the canvas.
+/* "Watch me" (Apprentice mode): a small control on each Operation canvas header; its panel drops over the canvas.
    ember.css tokens only; no page background. */
 .learn-slot,
 .learn {
@@ -48,7 +48,7 @@
   flex-direction: column;
   gap: 8px;
   width: min(440px, calc(100% - 16px));
-  /* D68 (v1.0.1): stay within the window and scroll internally when the skills list is long */
+  /* Stay within the window and scroll internally when the skills list is long */
   max-height: min(620px, calc(100vh - 200px));
   overflow-y: auto;
   overflow-x: hidden;
@@ -198,7 +198,7 @@
   margin-left: auto;
 }
 
-/* R75-9: Review card and Learned ops list (ember tokens) */
+/* Review card and Learned ops list (ember tokens) */
 .learn-review-card {
   display: flex;
   flex-direction: column;
@@ -399,7 +399,7 @@
   color: var(--text-2, #f6e4cf);
 }
 
-/* R134: where a shared skill came from, why it was kept as it is, and "this machine or every machine?" on Delete */
+/* Where a shared skill came from, why it was kept as it is, and "this machine or every machine?" on Delete */
 .learn-made-on,
 .learn-from-code {
   font-size: 11px;
@@ -433,7 +433,7 @@
   color: var(--text);
 }
 
-/* v1.1.0 C16: read-only Skill health panel and badges */
+/* read-only Skill health panel and badges */
 .learn-health-panel {
   display: flex;
   flex-direction: column;

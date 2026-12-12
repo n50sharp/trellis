@@ -1,8 +1,8 @@
-/* R70 (v0.10.15): the Start bar on the Operation page (Start button + the mission state in plain words), and
+/* The Start bar on the Operation page (Start button + the mission state in plain words), and
    D35: the Agent Chat maximize button on the overlord and minion Operation pages. Linked after operate.css /
    minion-operate.css; ember tokens only. */
 
-/* ---- R70: Start bar, one 44px row under the step row ---- */
+/* ---- Start bar, one 44px row under the step row ---- */
 .start-bar {
   position: relative;
   z-index: 15;
@@ -90,7 +90,7 @@
   }
 }
 
-/* ---- D35: Agent Chat maximize (no minimize). The button sits in the panel's header row; the panel then spans the
+/* ---- Agent Chat maximize (no minimize). The button sits in the panel's header row; the panel then spans the
    whole shell and the left column is hidden (display only: its iframes are never removed or reloaded). ---- */
 #assist-panel {
   position: relative;

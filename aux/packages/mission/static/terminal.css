@@ -1,4 +1,4 @@
-/* Trellis Terminal panel (spec 015 design decision 7, scenario 6; T209).
+/* Trellis Terminal panel (spec 015 design decision 7, scenario 6).
    Uses ember.css tokens; never sets another page background. */
 
 .term-root {
@@ -252,7 +252,7 @@
   display: none !important;
 }
 
-/* R38: one line per agent tool call */
+/* One line per agent tool call */
 .term-state-waiting {
   color: var(--attn-text);
 }
@@ -309,7 +309,7 @@
   cursor: pointer;
 }
 
-/* D35: dark themed scrollbars for Terminal log and output */
+/* Dark themed scrollbars for Terminal log and output */
 .term-log,
 .term-output {
   scrollbar-width: thin;
@@ -343,7 +343,7 @@
   background-clip: padding-box;
 }
 
-/* R83 (v0.11.2): Clear button in the header and the "<N> older calls hidden" line at the top of the list. */
+/* Clear button in the header and the "<N> older calls hidden" line at the top of the list. */
 .term-clear {
   background: transparent;
   color: var(--text-2, inherit);

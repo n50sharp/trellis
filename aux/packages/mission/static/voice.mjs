@@ -1,16 +1,16 @@
 // Browser voice client: mic + Silero VAD, trellis-voice.v1 WebSocket, and gapless PCM playback.
-// Implements R77 voice protocol (cards vclient / vserve / vchat).
+// Implements the voice protocol.
 import { createVoicePlayer } from "./voice-player.mjs";
 
 const MAX_UTT_SAMPLES = 16000 * 30;
 const MAX_SAY_CHARS = 400;
 const COMMA_TARGET_CHARS = 200;
 
-// Echo guard (R77): Trellis's own voice leaks from the speakers into the mic, so while it speaks
+// Echo guard: Trellis's own voice leaks from the speakers into the mic, so while it speaks
 // the voice detector needs a louder, longer sound before it counts as the owner talking over it.
 const VAD_BASE = { positiveSpeechThreshold: 0.5, negativeSpeechThreshold: 0.35, minSpeechMs: 150 };
 const VAD_WHILE_SPEAKING = { positiveSpeechThreshold: 0.8, negativeSpeechThreshold: 0.65, minSpeechMs: 250 };
-// Endpointing settings per language (R77), tuned via src/voice/endpointing.ts benchmark:
+// Endpointing settings per language, tuned via src/voice/endpointing.ts benchmark:
 // redemptionMs > 600 ms avoids cutting off mid-turn thinking pauses while staying well under vad-web's 1400 ms default.
 export const VAD_BY_LANG = Object.freeze({
   en: Object.freeze({ redemptionMs: 750, minSpeechMs: 150, preSpeechPadMs: 250 }),

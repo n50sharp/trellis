@@ -1,4 +1,4 @@
-// Shared helper that inserts the running Trellis release version into page <title> and <h1> (R26).
+// Shared helper that inserts the running Trellis release version into page <title> and <h1>.
 
 export function formatVersionTag(version) {
   if (typeof version !== "string") return "";

@@ -1,7 +1,7 @@
-// Live tab for /mission/ page and canvas side panels (T113 step 4, E36-S04 / E36-S09).
+// Live tab for /mission/ page and canvas side panels.
 // Specification references:
 // - specs/009-missions/spec.md design decision 6 (tabs), scenario 4 (canvas first)
-// - Replaces the T109 "live" placeholder on surfaces: page, overlord_panel, minion_panel.
+// - Replaces the "live" placeholder on surfaces: page, overlord_panel, minion_panel.
 //
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 

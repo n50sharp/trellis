@@ -1,4 +1,4 @@
-/* /mission/ kanban board (T109). Ember tokens only (aux/packages/canvas/static/theme/ember.css, design 05 section 11);
+/* /mission/ kanban board. Ember tokens only (aux/packages/canvas/static/theme/ember.css, design 05 section 11);
    cards use the theme's .card class; no background of its own beyond the theme's card surfaces. */
 
 .kanban-board { display: flex; flex-direction: column; gap: 12px; }
@@ -51,7 +51,7 @@
   .kanban-columns { grid-template-columns: 1fr; }
 }
 
-/* D35: dark themed scrollbars for kanban columns */
+/* Dark themed scrollbars for kanban columns */
 .kanban-columns {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 226, 196, 0.24) rgba(12, 6, 3, 0.35);

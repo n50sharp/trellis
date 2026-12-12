@@ -1,4 +1,4 @@
-/* Welcome page (T202, mockup 1-welcome.html, ember theme tokens).
+/* Welcome page (mockup 1-welcome.html, ember theme tokens).
    Linked after ./theme/ember.css; uses ember tokens and .card, never another background. */
 
 * {
@@ -67,14 +67,14 @@ body {
   color: var(--text-dim);
 }
 
-/* R198-F: after setup, "Done" (back to Operation) sits at the right of the heading row */
+/* After setup, "Done" (back to Operation) sits at the right of the heading row */
 .welcome-head-actions {
   margin-left: auto;
   display: inline-flex;
   gap: 8px;
 }
 
-/* R198-F: Save and the one-line "when the list loads" note share a row (no Refresh list button) */
+/* Save and the one-line "when the list loads" note share a row (no Refresh list button) */
 .save-row {
   display: flex;
   align-items: center;

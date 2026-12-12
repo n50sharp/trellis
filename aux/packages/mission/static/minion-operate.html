@@ -17,7 +17,7 @@
       <div class="topbar-brand">
         <span class="brand-dot" aria-hidden="true"></span>
         <h1>Kheira minion beta<span>.</span></h1>
-        <!-- R205-F: one picker for This machine + each open mission on this machine; chat + canvas follow together -->
+        <!-- One picker for This machine + each open mission on this machine; chat + canvas follow together -->
         <div id="mission-select" class="mission-select">
           <button id="mission-picker" type="button" class="mission-select-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="mission-list" title="Pick This machine or a mission: its chat and canvas open together.">
             <span class="mission-select-label">Showing</span>
@@ -30,12 +30,12 @@
       </div>
 
       <div class="topbar-controls">
-        <!-- R205-F: waiting missions chip (1 waiting opens that mission's chat + canvas; 2+ opens a short list) -->
+        <!-- Waiting missions chip (1 waiting opens that mission's chat + canvas; 2+ opens a short list) -->
         <div class="needs-you-wrap">
           <button id="needs-you-chip" type="button" class="needs-you-chip" aria-expanded="false" title="Missions waiting for you" hidden></button>
           <div id="needs-you-list" class="needs-you-list card" hidden></div>
         </div>
-        <!-- R198-E: Stop acts on this machine only (minion-operate.mjs draws the button; the overlord stops missions and the fleet) -->
+        <!-- Stop acts on this machine only (minion-operate.mjs draws the button; the overlord stops missions and the fleet) -->
         <span id="minion-stop-slot" class="minion-stop-slot"></span>
         <span id="owner-login" class="owner-badge" title="Signed in on this machine" hidden></span>
         <div class="menu-wrap">
@@ -71,7 +71,7 @@
       <div id="flow-slot" class="steps-slot"></div>
       <div class="steps-notes">
         <span class="role-pill">Minion</span>
-        <!-- R198-E (review fix 1.7): the mode is set on the overlord; this chip only shows it (dashed, read-only, never a button) -->
+        <!-- The mode is set on the overlord; this chip only shows it (dashed, read-only, never a button) -->
         <span id="mode-chip" class="mode-chip minion-mode-chip" data-mode="" aria-readonly="true" hidden></span>
         <span id="link-state" class="status-pill state-none" data-state="none">Not joined</span>
       </div>
@@ -105,9 +105,9 @@
             </div>
             <span id="canvas-owner" class="canvas-owner">· This machine</span>
           </div>
-          <!-- R180: said when the tab on screen comes through a browser add-on older than Kheira -->
+          <!-- Said when the tab on screen comes through a browser add-on older than Kheira -->
           <p id="canvas-ext-note" class="canvas-ext-note" role="status" aria-live="polite" hidden></p>
-          <!-- R180 part A: said when the canvas shows the owner's pick, not the pane the agent works in -->
+          <!-- Said when the canvas shows the owner's pick, not the pane the agent works in -->
           <p id="canvas-agent-note" class="canvas-agent-note" role="status" aria-live="polite" hidden></p>
           <div id="canvas-view-main" class="canvas-view">
             <iframe id="canvas-frame" title="Main Canvas" hidden></iframe>

@@ -1,4 +1,4 @@
-/* /mission/ chat view (T113 step 1). Uses ember.css tokens and .card; never sets page background. */
+/* /mission/ chat view. Uses ember.css tokens and .card; never sets page background. */
 
 .chat-header {
   display: flex;
@@ -251,7 +251,7 @@
   color: var(--muted, #a7b0be);
 }
 
-/* R198-P: Agent Chat message box with mic icon inside and sentence hint line below */
+/* Agent Chat message box with mic icon inside and sentence hint line below */
 .assist-input-box {
   flex: 1 1 0%;
   min-width: 0;

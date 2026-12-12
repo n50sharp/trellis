@@ -1,4 +1,4 @@
-/* Shared loading indicator (spinner on buttons + top progress line) using ember.css tokens (R41). */
+/* Shared loading indicator (spinner on buttons + top progress line) using ember.css tokens. */
 
 @keyframes trellis-spin {
   to {

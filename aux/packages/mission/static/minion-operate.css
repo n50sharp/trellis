@@ -1,4 +1,4 @@
-/* Minion Operation page (T218): assigned tasks + Agent Chat. Layout follows docs/ui-mockups-2026-11-25/4-operation.html
+/* Minion Operation page: assigned tasks + Agent Chat. Layout follows docs/ui-mockups-2026-11-25/4-operation.html
    without the plan board, team or fleet controls. Linked after ember.css and assist-panel.css; tokens only. */
 
 * {
@@ -17,7 +17,7 @@ body {
   line-height: 1.45;
 }
 
-/* R66 / R63: a 64px title line, a 40px steps line, then the 24px-padded grid. Both header rows are full-width bars. */
+/* A 64px title line, a 40px steps line, then the 24px-padded grid. Both header rows are full-width bars. */
 body {
   height: 100vh;
   display: flex;
@@ -74,7 +74,7 @@ body {
   box-shadow: 0 0 0 4px var(--accent-soft), 0 0 14px rgba(246, 188, 98, 0.45);
 }
 
-/* R63 line 2: Welcome / Join / Operation on their own row, the joined state on the right */
+/* Line 2: Welcome / Join / Operation on their own row, the joined state on the right */
 .stepsbar {
   position: relative;
   z-index: 20;
@@ -193,7 +193,7 @@ body {
   text-decoration: underline;
 }
 
-/* R67: buttons come from the shared theme (.btn, .btn-small, .btn-primary, .ghost, .danger in ember.css). */
+/* Buttons come from the shared theme (.btn, .btn-small, .btn-primary, .ghost, .danger in ember.css). */
 .topbar .btn {
   white-space: nowrap;
 }
@@ -214,7 +214,7 @@ body {
   flex-direction: column;
   border-radius: 10px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
-  /* R93: 95% solid (5% see-through): the panel colour at alpha 0.95, not opacity, so the text stays fully solid. (the blur from the shared theme .card is not visible behind a 95% solid fill) */
+  /* 95% solid (5% see-through): the panel colour at alpha 0.95, not opacity, so the text stays fully solid. (the blur from the shared theme .card is not visible behind a 95% solid fill) */
   background: rgba(46, 29, 20, 0.95);
 }
 
@@ -255,7 +255,7 @@ body {
   color: var(--danger-text);
 }
 
-/* R66 + D21/R192: two grid areas only. LEFT column 1 (.operate-left, a nested grid: Main Canvas on top; Assigned tasks
+/* Two grid areas only. LEFT column 1 (.operate-left, a nested grid: Main Canvas on top; Assigned tasks
    below, R198-E: no Terminal card any more) takes minmax(0, 1fr) so extra window width goes to the canvas; RIGHT column 2 = #assist-panel,
    rows 1 / -1, fixed at var(--chat-w, 420px) down to the 24px page padding. Nothing else ever enters the right column.
    minmax(0, 1fr) rows keep a tall bottom panel from opening a third row under the rail. */
@@ -278,7 +278,7 @@ body {
   --row-bottom: 2;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  /* R198-D: one canvas card holds panes, Assigned tasks, calls-only Terminal, and the one-line "now" feed */
+  /* One canvas card holds panes, Assigned tasks, calls-only Terminal, and the one-line "now" feed */
   grid-template-rows: minmax(0, 1fr);
   gap: 24px;
   min-height: 0;
@@ -330,7 +330,7 @@ body {
 .operate-left.has-maximized.all-minimized,
 .operate-left.has-minimized.all-minimized {
   grid-template-rows: auto;
-  /* R92: with every panel minimized the bar keeps its one-row height at the top; the page background shows below it */
+  /* With every panel minimized the bar keeps its one-row height at the top; the page background shows below it */
   align-content: start;
 }
 
@@ -425,7 +425,7 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* R67 empty state: icon ring + line (the hint text) */
+/* Empty state: icon ring + line (the hint text) */
 .tasks-empty {
   flex: 1;
   margin: 0;
@@ -591,7 +591,7 @@ body {
 }
 
 
-/* Main Canvas (card t_b1f33ebd): the same box as the overlord Operation page, 16:9, for the panes open on this machine. */
+/* Main Canvas: the same box as the overlord Operation page, 16:9, for the panes open on this machine. */
 .canvas-panel {
   position: relative;
   z-index: 1;
@@ -642,7 +642,7 @@ body {
   display: none;
 }
 
-/* D56: a picture of a pane (same rule as the overlord page): letterboxed 16:9, so it never makes or removes a scrollbar */
+/* A picture of a pane (same rule as the overlord page): letterboxed 16:9, so it never makes or removes a scrollbar */
 .canvas-shot {
   display: block;
   width: 100%;
@@ -658,7 +658,7 @@ body {
   display: none;
 }
 
-/* R67 empty state: 44px icon ring + the hint line; --text-dim keeps it above WCAG AA on the glass */
+/* Empty state: 44px icon ring + the hint line; --text-dim keeps it above WCAG AA on the glass */
 .canvas-empty {
   position: absolute;
   inset: 0;
@@ -697,7 +697,7 @@ body {
 }
 
 /* "Open app..." form (open-app.mjs, same rules as the overlord Operation page) */
-/* "Open app..." (card t_da4bf081): a form dropping from the canvas header, over the canvas, ember.css tokens only. */
+/* "Open app...": a form dropping from the canvas header, over the canvas, ember.css tokens only. */
 .canvas-bar {
   position: relative;
 }
@@ -728,7 +728,7 @@ body {
   overflow-y: auto;
 }
 
-/* D58 (v0.11.4): while the Open app box is open, lift its panel above the sibling panels
+/* While the Open app box is open, lift its panel above the sibling panels
    (each .canvas-panel is its own z-index:1 stacking context) and stop it clipping the box. Stays below the header/Menu (30),
    drawer (40) and dialogs (50/60). */
 .canvas-panel:has(.open-app-form:not([hidden])),
@@ -800,7 +800,7 @@ body {
   cursor: not-allowed;
 }
 
-/* Connect my browser (browser extension, card t_67ea0d28) */
+/* Connect my browser (browser extension) */
 .browser-dialog { max-width: min(34rem, calc(100vw - 32px)); }
 .browser-steps { margin: 0.5rem 0 0.75rem 1.1rem; padding: 0; display: grid; gap: 0.4rem; }
 .browser-facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.75rem; margin: 0 0 0.5rem; }
@@ -815,7 +815,7 @@ body {
   display: none !important;
 }
 
-/* R198-D: unified canvas source picker, embedded Assigned tasks & calls-only Terminal, and one-line "now" feed */
+/* Unified canvas source picker, embedded Assigned tasks & calls-only Terminal, and one-line "now" feed */
 .canvas-controls {
   display: flex;
   align-items: center;
@@ -1048,7 +1048,7 @@ body {
   min-height: 0;
 }
 
-/* D35: keep Context used footer inside the outer #assist-panel chat card */
+/* Keep Context used footer inside the outer #assist-panel chat card */
 #assist-panel > .assist-slot {
   flex: 1 1 0%;
   height: auto;
@@ -1067,7 +1067,7 @@ body {
   border-top: 1px solid var(--line-divider);
 }
 
-/* D35: dark themed scrollbars on minion scrollable lists and canvas */
+/* Dark themed scrollbars on minion scrollable lists and canvas */
 .tasks-list,
 .canvas-view {
   scrollbar-width: thin;
@@ -1101,7 +1101,7 @@ body {
   background-clip: padding-box;
 }
 
-/* R83 (v0.11.2): Clear finished sits beside the task count; Show older (N) closes the list. */
+/* Clear finished sits beside the task count; Show older (N) closes the list. */
 .tasks-clear {
   white-space: nowrap;
 }
@@ -1120,7 +1120,7 @@ body {
   display: none;
 }
 
-/* R180: plain notice inside a canvas when the tab on screen comes through a browser add-on older than Kheira */
+/* Plain notice inside a canvas when the tab on screen comes through a browser add-on older than Kheira */
 .canvas-ext-note {
   margin: 0 0 8px;
   padding: 6px 10px;
@@ -1135,7 +1135,7 @@ body {
   display: none;
 }
 
-/* R180 part A: small plain line when the canvas shows the owner's pick, not the pane the agent works in */
+/* Small plain line when the canvas shows the owner's pick, not the pane the agent works in */
 .canvas-agent-note {
   margin: 0 0 6px;
   font-size: 12px;
@@ -1146,7 +1146,7 @@ body {
   display: none;
 }
 
-/* R198-E (review fix 1.7): the mode chip is information, not a control: dashed outline, no fill, default cursor, so it never
+/* The mode chip is information, not a control: dashed outline, no fill, default cursor, so it never
    looks pressable. The overlord's mode segment is where the mode is set. Colours come from mode.css (.mode-chip-<mode>). */
 .minion-mode-chip {
   gap: 6px;
@@ -1169,7 +1169,7 @@ body {
   font-weight: 700;
 }
 
-/* R198-E: Stop for this machine sits first in the header controls (stop.css draws the button) */
+/* Stop for this machine sits first in the header controls (stop.css draws the button) */
 .minion-stop-slot {
   display: inline-flex;
   align-items: center;
@@ -1191,7 +1191,7 @@ body {
   color: var(--text-2);
 }
 
-/* ---- R205-F: minion mission picker, fixed Talking-to banner, waiting-for-app line, canvas owner ---- */
+/* ---- minion mission picker, fixed Talking-to banner, waiting-for-app line, canvas owner ---- */
 .topbar-brand {
   flex: 0 1 auto;
 }
@@ -1297,7 +1297,7 @@ body {
   color: var(--text-dim);
 }
 
-/* R205 Decision 1: on the minion page #mission-picker is the single switch; hide Talk-to dropdown so chat and canvas never diverge */
+/* Decision 1: on the minion page #mission-picker is the single switch; hide Talk-to dropdown so chat and canvas never diverge */
 #assist-panel .assist-talk {
   display: none !important;
 }

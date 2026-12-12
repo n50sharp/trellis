@@ -1,5 +1,5 @@
 // Flow bar (spec 015 design decision 1): four steps Welcome, Mission, Team, Operate, filled from GET /mission/api/flow.
-// Card T216: a minion shows Welcome, Join, Operate. Once setup is complete the bar is hidden on operate.html
+// A minion shows Welcome, Join, Operate. Once setup is complete the bar is hidden on operate.html
 // (the Operation page has its own menu); on the settings pages it stays as a map.
 export const MINION_STEPS = [
   { key: "welcome", label: "Welcome", href: "/mission/static/welcome.html" },

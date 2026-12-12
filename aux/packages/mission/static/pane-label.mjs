@@ -1,6 +1,6 @@
-// D49 (v0.11.1): Shared pane picker label for both the minion page and the overlord Operation page.
+// Shared pane picker label for both the minion page and the overlord Operation page.
 // Format: "<short title> · <who opened it> · <HH:MM>" (omitting missing parts; no long URLs).
-// R180 (v1.0.20): "<short title> · <machine> · <owner tab | who opened it> · agent is here · <session> · <HH:MM>", so two tabs of the
+// "<short title> · <machine> · <owner tab | who opened it> · agent is here · <session> · <HH:MM>", so two tabs of the
 // same app on two machines (two "God's Eye View") never read the same (opts.machine, opts.agentKey).
 import { paneWho } from "./canvas-slots.mjs";
 
@@ -40,7 +40,7 @@ function formatTime(raw, utc = false) {
 
 function openerLabel(pane, opts) {
   if (!pane) return "";
-  if (pane.source === "browser_ext") return ""; // R180: paneWho says "owner tab"
+  if (pane.source === "browser_ext") return ""; // paneWho says "owner tab"
   if (pane.source === "owner_open_app" || pane.opened_by === "owner") return "you";
   if (pane.opened_by === "overlord") return "overlord";
   const isMission = pane.source === "mission_task" || pane.opened_by === "mission" || Boolean(pane.mission_id) || Boolean(pane.mission_name);

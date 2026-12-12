@@ -1,4 +1,4 @@
-// Shared per-page live feed (D50 + D51).
+// Shared per-page live feed.
 // One timer per page fetches each subscribed URL at most once per tick, skips hidden tabs and refreshes on
 // return, prevents overlapping requests per URL, backs off on slow/failed answers, and shows a slow note.
 // Plain ES module, no build step.

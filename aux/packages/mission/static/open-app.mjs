@@ -1,4 +1,4 @@
-// "Open app..." on each Operation canvas header (card t_da4bf081): the owner opens ANY app in a canvas.
+// "Open app..." on each Operation canvas header: the owner opens ANY app in a canvas.
 // A small form: machine (joined minions), app address (typed, or picked from that machine's known apps) and Open.
 // A host that is not yet allowed for that machine in this mission shows an allow box (default off); Open stays disabled
 // until it is ticked. Server: POST /mission/api/missions/:id/open-app {node_id, url, allow} -> {pane_id, node_id, url}.
@@ -61,7 +61,7 @@ function splitProgram(line) {
 }
 
 /**
- * R101a/R101b: when `line` starts a known browser (msedge, chrome, brave, firefox, by file name, any path) and carries
+ * When `line` starts a known browser (msedge, chrome, brave, firefox, by file name, any path) and carries
  * exactly one http(s) address (--app=URL or a bare URL argument), returns that address; else null.
  */
 export function browserLineUrl(line) {
@@ -78,7 +78,7 @@ export function browserLineUrl(line) {
 }
 
 /**
- * R107: a line that starts a known browser with --app-id=<id>, --app=URL or a web address is a BROWSER APP. Returns {url, appId}
+ * A line that starts a known browser with --app-id=<id>, --app=URL or a web address is a BROWSER APP. Returns {url, appId}
  * (url: its one web address or null; appId: the id of an installed Edge/Chrome app or null), or null for anything else.
  */
 export function browserAppLine(line) {
@@ -98,7 +98,7 @@ export function browserAppLine(line) {
   return appId === null && url === null ? null : { url, appId };
 }
 
-/** R107: what the form says for a browser app on a minion. */
+/** What the form says for a browser app on a minion. */
 export const BROWSER_APP_NOTE = "Opens in your browser with the add-on";
 
 /** The allow box is needed when the address is a valid http(s) address whose host:port the fleet does not know for this machine. */
@@ -217,7 +217,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const realText = el(doc, "span", "open-app-real-text", "Open in my real browser");
   realRow.append(realBox, realText);
 
-  // R107: a browser app on a minion always opens in the real browser: no box, just this plain line
+  // A browser app on a minion always opens in the real browser: no box, just this plain line
   const browserNote = el(doc, "p", "open-app-browser-note", BROWSER_APP_NOTE);
   browserNote.hidden = true;
 
@@ -252,7 +252,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const url = () => String(urlIn.value || "").trim();
   const allowNeeded = () => needsAllow(url(), s.known, s.proto);
 
-  // R107: a browser app (--app-id, --app=URL or an address after a browser program) picked for a minion
+  // A browser app (--app-id, --app=URL or an address after a browser program) picked for a minion
   const browserAppOnMinion = () => {
     const cur = url();
     if (isWebAddress(cur) || !browserAppLine(cur)) return false;
@@ -384,7 +384,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
       const payload = isAddr
         ? { node_id: node(), url: val, canvas, ...(allowNeeded() ? { allow: s.allowed === true } : {}), real_browser: s.realBrowser === true }
         : appOnMinion
-          ? { node_id: node(), desktop_app: val, canvas, real_browser: true } // R107: always the real browser on a minion
+          ? { node_id: node(), desktop_app: val, canvas, real_browser: true } // always the real browser on a minion
           : lineUrl
             ? { node_id: node(), desktop_app: val, canvas, real_browser: s.realBrowser === true }
             : { node_id: node(), desktop_app: val, canvas };
@@ -395,7 +395,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
       s.busy = false;
       s.started = "";
       urlIn.value = "";
-      // R107: a browser app the add-on attached answers as a real-browser tab, not a desktop window; read it from the
+      // A browser app the add-on attached answers as a real-browser tab, not a desktop window; read it from the
       // answer alone, because the main machine reaches the same code (service.openDesktop -> localMinion)
       const attachedApp = out?.opened_in === "real_browser" && !String(out?.pane_id || "").startsWith("desktop:");
       const isDesktop = !attachedApp && (!web || String(out?.pane_id || "").startsWith("desktop:") || Boolean(out?.desktop_app));
@@ -403,7 +403,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
         const appName = out?.desktop_app || val;
         const winTitle = out?.window?.title || out?.title || appName;
         const reach = typeof out?.note === "string" && out.note.trim() ? out.note.trim() : "";
-        // R107: a browser app that opened but cannot be reached says so in the minion's own plain words
+        // A browser app that opened but cannot be reached says so in the minion's own plain words
         s.started = reach ? reach : `${appName} started on ${mName} (window "${winTitle}"); the agent can read and use it.`;
         refreshState();
         opts.onOpened?.({

@@ -1,5 +1,5 @@
-// R78 (v0.11.1): the goal check, right beside the mission picker on the Operation page.
-// Specification: CHANGELOG rows R78/D45/D48 (Cheng 30 Nov: Complete beside the mission, no second Complete button anywhere
+// The goal check, right beside the mission picker on the Operation page.
+// Specification (Cheng 30 Nov: Complete beside the mission, no second Complete button anywhere
 // else); the server side is GET /mission/api/<id>/judgement, POST .../confirm and POST .../override {verdict, note}
 // (src/judge/confirm.ts). Plain ES module, textContent only, no build step.
 //

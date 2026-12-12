@@ -1,4 +1,4 @@
-/* Audit tab styles (spec 012 T166; mockup S11-observability / S30-overlord-ops).
+/* Audit tab styles (spec 012; mockup S11-observability / S30-overlord-ops).
    Uses ember.css tokens and .card; never sets page background. Desktop only. */
 
 .audit-root {

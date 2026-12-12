@@ -1,4 +1,4 @@
-// Audit tab for /mission/ page (spec 012 T166, E37-S05).
+// Audit tab for /mission/ page (spec 012).
 // Implements:
 // - specs/012-trust-modes/spec.md scenario 6 & design decision 7 (audit from the overlord ledger)
 // - specs/012-trust-modes/tasks.md "HTTP shapes": GET /mission/api/<id>/audit?category=&since=&until=&format=json|csv
@@ -196,7 +196,7 @@ function terminalModel(r) {
 }
 
 /**
- * D45/D48 plain words for the goal check rows, whatever the server summary says: the owner's Confirm, the owner's
+ * Plain words for the goal check rows, whatever the server summary says: the owner's Confirm, the owner's
  * change, or the overlord finishing by itself. Other rows keep the server summary.
  */
 export function goalRowWords(r) {

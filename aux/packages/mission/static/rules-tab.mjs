@@ -1,4 +1,4 @@
-// Rules tab for /mission/ page (spec 013 T184, E10-S02, E10-S04, mockup S06-guardrails-editor).
+// Rules tab for /mission/ page (spec 013, mockup S06-guardrails-editor).
 // Implements:
 // - specs/013-fleet-safety-tail/spec.md scenarios 1 & 2, design decision 2
 // - specs/013-fleet-safety-tail/tasks.md "HTTP shapes" & "Rule rows"
@@ -74,7 +74,7 @@ function describePathAction(action) {
   return "delete";
 }
 
-/** One plain sentence for a rule row (spec 013 E10-S02). */
+/** One plain sentence for a rule row (spec 013). */
 export function describeRule(row) {
   if (!row || typeof row !== "object") return "";
   const subj = describeSubject(row.who, row.effect);

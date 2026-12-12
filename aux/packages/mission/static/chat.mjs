@@ -1,9 +1,9 @@
-// /mission/ chat view (T113 step 1, E36-S05 / E36-S06).
+// /mission/ chat view.
 // Specification references:
 // - specs/009-missions/spec.md design decision 6 (typed messages, action buttons, minion/task ref opens canvas),
 //   scenarios 4 and 5
 // - specs/009-missions/tasks.md O10a (GET/POST /mission/api/<id>/chat, action routes, SSE /mission/api/stream)
-// - T112 confirm and override routes for judgement messages
+// - confirm and override routes for judgement messages
 //
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 import { pageEventSource } from "./shared-es.mjs";
@@ -180,7 +180,7 @@ export function renderChatMessages(feedEl, messages, opts = {}) {
     return;
   }
 
-  // R78: the open judgement waits at the top while the mission waits for the owner (it used to sit as message ~45 of 51).
+  // The open judgement waits at the top while the mission waits for the owner (it used to sit as message ~45 of 51).
   const buttons = opts.judgementButtons !== false;
   let pinnedMsg = null;
   if (missionState === "judging") {

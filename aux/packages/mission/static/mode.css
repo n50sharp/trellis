@@ -1,4 +1,4 @@
-/* Trust mode control, SOP picker, per-minion overrides, override strip, mode chip, and inline confirm (T159, R198-C2).
+/* Trust mode control, SOP picker, per-minion overrides, override strip, mode chip, and inline confirm.
    Uses ember.css tokens and .card; never sets page background. */
 
 #mode-slot {

@@ -1,4 +1,4 @@
-/* R199-G floating mode (browser Fullscreen API): docs/ux/v112/r198-spec.md 3 card G; r199-floating.html 1-5.
+/* Floating mode (browser Fullscreen API): docs/ux/v112/r198-spec.md 3 card G; r199-floating.html 1-5.
    floating.mjs loads this file next to itself. Everything keys on body.kh-floating: the app on the canvas takes the whole
    screen, the chat aside (#assist-panel) floats in a corner, 360 x 520, 20 px from the edges. Nothing is moved in the DOM.
    Tokens (ember.css, card b2) with the spec's values as fallbacks: --float-w, --float-h, --float-edge, --float-bg-idle, --float-bg-active. */

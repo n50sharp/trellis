@@ -1,5 +1,5 @@
-// D78 (Kheira v1.0.3): Shared helpers for agent-opened panes on Operation & minion canvases.
-// R180 (v1.0.20): a pane counts as the agent's when the agent of the selected mission/session acts in it, whoever opened it (an owner's
+// Shared helpers for agent-opened panes on Operation & minion canvases.
+// A pane counts as the agent's when the agent of the selected mission/session acts in it, whoever opened it (an owner's
 // attached tab included): the main machine names that pane (canvas-state agent_pane / minion panes agent_pane), and the picker says
 // "agent is here" / "owner tab" / the session using it.
 
@@ -23,7 +23,7 @@ export function isAgentOpenedPane(pane, agentKey = "") {
   return Boolean(pane && (pane.source === "mission_task" || pane.source === "agent" || isAgentHere(pane, agentKey)));
 }
 
-/** R180: who a pane is for, in plain words: "owner tab" (an attached tab) or who opened it, "agent is here", and the session using it. */
+/** Who a pane is for, in plain words: "owner tab" (an attached tab) or who opened it, "agent is here", and the session using it. */
 export function paneWho(pane, { agentKey = "", opener = "" } = {}) {
   if (!pane) return [];
   const out = [];
@@ -65,7 +65,7 @@ export function sameAppPane(a, b) {
   return Boolean(titleA && titleB && titleA === titleB);
 }
 
-// ---- R198-D: unified canvas source picker keys, grouping, and one-line "now" feed ----
+// ---- unified canvas source picker keys, grouping, and one-line "now" feed ----
 
 export const SOURCE_TASKS = "src:tasks";
 export const SOURCE_PLAN = "src:plan";

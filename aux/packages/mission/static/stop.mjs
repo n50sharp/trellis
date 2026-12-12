@@ -1,14 +1,14 @@
 // One Stop button (#estop) that acts at once on the shown mission (fleet-wide when none), stopped banner with Resume and
-// "Stop everything too", and pending-approval withdrawal (R198-C2).
+// "Stop everything too", and pending-approval withdrawal.
 // Implements:
-// - docs/ux/v112/r198-spec.md sections 1-3 card C, 6 review fix 2.1 (one #estop, immediate stop, Resume + Stop everything too)
+// - docs/ux/v112/r198-spec.md sections 1-3 card C, 6 (one #estop, immediate stop, Resume + Stop everything too)
 // - specs/010-ops-setup/tasks.md "HTTP shapes" (/ops/stop: GET, POST {kill_inflight: true}, DELETE)
 // - docs/ux/S42-stop.html and aux/packages/canvas/static/theme/ember.css (ember tokens and .card)
 //
 // Plain ES module, no build step. All DOM text goes through textContent; no HTML strings are constructed.
 
 export const STOP_ROUTE = "/ops/stop";
-/** D41: where the owner's Stop closes every approval request still open in Agent Chat ({decision: "cancel", all: true}). */
+/** Where the owner's Stop closes every approval request still open in Agent Chat ({decision: "cancel", all: true}). */
 export const APPROVALS_ROUTE = "/mission/api/assist/approval";
 export const POLL_INTERVAL_MS = 3000;
 export const MISSION_SELECTED_EVENT = "kheira:mission-selected";
@@ -129,7 +129,7 @@ export function createStopController(opts = {}) {
   const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = opts.clearTimer ?? ((id) => clearTimeout(id));
   const apiBase = opts.apiBase ?? "/mission/api";
-  // D41: after a Stop was accepted, close the approval requests that are still open in Agent Chat (on by default; approvalsRoute: null turns it off).
+  // After a Stop was accepted, close the approval requests that are still open in Agent Chat (on by default; approvalsRoute: null turns it off).
   const approvalsRoute = opts.approvalsRoute === undefined ? APPROVALS_ROUTE : typeof opts.approvalsRoute === "string" ? opts.approvalsRoute : "";
 
   async function closeOpenApprovals() {

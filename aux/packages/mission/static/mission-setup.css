@@ -75,7 +75,7 @@ body {
   gap: 8px;
 }
 
-/* R198-F: the step nav is gone once setup is complete */
+/* The step nav is gone once setup is complete */
 .flow-slot[hidden] {
   display: none !important;
 }
@@ -99,7 +99,7 @@ body {
   flex-direction: column;
 }
 
-/* R198-F: title and page actions share one header row (no footer bar) */
+/* Title and page actions share one header row (no footer bar) */
 .form-head {
   display: flex;
   align-items: center;
@@ -256,7 +256,7 @@ textarea.bad {
   opacity: 0;
 }
 
-/* R198-F: the remove cross shows on hover or focus of its row (M2 "x: KEEP on hover") */
+/* The remove cross shows on hover or focus of its row */
 .dyn-row:hover .del-btn,
 .dyn-row:focus-within .del-btn,
 .del-btn:focus-visible {

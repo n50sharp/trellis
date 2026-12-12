@@ -1,4 +1,4 @@
-// Tab shell and tab registry for the /mission/ page and the canvas side panels (T109, E36-S04).
+// Tab shell and tab registry for the /mission/ page and the canvas side panels.
 // Specification references:
 // - specs/009-missions/spec.md design decision 6 "Tabs": registerTab({id, label, surfaces, order, render}), surfaces
 //   page, overlord_panel, minion_panel; render once on first open; hidden tabs keep their DOM; open tab in #tab=

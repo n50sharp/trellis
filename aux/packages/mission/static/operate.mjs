@@ -1,7 +1,7 @@
-// Trellis Operation page (spec 015 scenario 4, design decisions 8 & 9; tasks.md T206 / T206b).
+// Trellis Operation page (spec 015 scenario 4, design decisions 8 & 9).
 // Layout matches docs/ui-mockups-2026-11-25/4-operation.html; Mission Plan & tabs live in #ops-drawer.
 // Plain ES module, no build step. All DOM text uses textContent and sessionStorage only.
-// R198-B1 (Kheira v1.1.2, docs/ux/v112/r198-spec.md sections 1-3 card B, 6): the page is stripped to what the chat cannot do;
+// The page is stripped to what the chat cannot do;
 // the mission list logic stays (open missions, then "Show done and archived missions" and "+ New mission" as list rows).
 
 import { pageEventSource } from "./shared-es.mjs";
@@ -20,7 +20,7 @@ import { mountOpenApp, postCloseApp } from "./open-app.mjs";
 import { mountLearn } from "./learn.mjs";
 import { mountMemory } from "./memory.mjs";
 import { createShotView } from "./canvas-view.mjs";
-// R198-B1: loaded for its own mount on the never-shown #mode-slot: the chat sets a machine's own mode through it (O25)
+// Loaded for its own mount on the never-shown #mode-slot: the chat sets a machine's own mode through it
 import "./mode.mjs";
 import "./ops.mjs";
 import { mountStop } from "./stop.mjs";
@@ -42,20 +42,20 @@ import {
 
 const API_BASE = "/mission/api";
 const MISSION_STORAGE_KEY = "trellis.operate.mission";
-/** R138: the owner picked "No mission" in the picker (remembered, so a reload does not jump back to the first mission). */
+/** The owner picked "No mission" in the picker (remembered, so a reload does not jump back to the first mission). */
 export const NO_MISSION_PICK = "__none__";
-/** R138: the mission id Open app / Close use with "No mission" (mission/src/openapp/service.ts NO_MISSION_ID): the pane is tied to no mission. */
+/** The mission id Open app / Close use with "No mission" (mission/src/openapp/service.ts NO_MISSION_ID): the pane is tied to no mission. */
 export const NO_MISSION_APP_ID = "_none";
 
 export const EMPTY_PANE_TEXT = "No pane is open for this mission yet";
 
-/** R198-B1: the mission list's own rows (values no mission id can take). */
+/** The mission list's own rows (values no mission id can take). */
 export const PICKER_ARCHIVED_ROW = "__archived__";
 export const PICKER_NEW_ROW = "__new__";
 export const NEW_MISSION_HREF = "./mission-setup.html?new=1";
 
 /**
- * R193 / R198-B1: a mission the list offers: not achieved (done) and not archived (a deleted one is not sent at all).
+ * A mission the list offers: not achieved (done) and not archived (a deleted one is not sent at all).
  * Reuse: ported from mission/src/assist/assist.ts isOpenMission (the Talk to list), so the page and Talk to list the same missions.
  */
 export function isOpenMission(m) {
@@ -63,7 +63,7 @@ export function isOpenMission(m) {
 }
 
 /**
- * R198-B1: the missions the picker lists, in their order: the open ones, the shown one even when it is closed (so the list can show
+ * The missions the picker lists, in their order: the open ones, the shown one even when it is closed (so the list can show
  * it), and with "Show done and archived missions" on every one the page has.
  */
 export function pickerMissions(missions, { selectedId = "", showClosed = false } = {}) {
@@ -71,27 +71,27 @@ export function pickerMissions(missions, { selectedId = "", showClosed = false }
   return showClosed ? list.slice() : list.filter((m) => isOpenMission(m) || (selectedId && m.mission_id === selectedId));
 }
 
-/** R198-C1: the status pill of a row in the header list, in the words of r198-mission-select-open.png. */
+/** The status pill of a row in the header list, in the words of r198-mission-select-open.png. */
 const ROW_PILL_WORDS = { draft: "draft", planned: "ready", running: "running", blocked: "paused", judging: "checking", done: "done", failed: "failed" };
 export function missionRowPill(m) {
   if (m?.archived) return "archived";
   return ROW_PILL_WORDS[m?.state] ?? (m?.state ? String(m.state) : "draft");
 }
-/** R198-C1: the one line of detail under a row's name: its mode, what it is doing, where it runs (only what the list knows). */
+/** The one line of detail under a row's name: its mode, what it is doing, where it runs (only what the list knows). */
 const ROW_DETAIL_WORDS = { draft: "not planned yet", planned: "not started", running: "running now", blocked: "waiting", judging: "checking the result", done: "achieved", failed: "ended with a problem" };
 export function missionRowDetail(m) {
   const where = String(m?.machine_name || "").trim();
   return [MODE_LABELS[m?.mode] ?? "", m?.archived ? "archived, read only" : ROW_DETAIL_WORDS[m?.state] ?? "", where ? `on ${where}` : ""].filter(Boolean).join(" · ");
 }
 
-/** R198-B1: the mission's whole name for the tooltip (the list cuts long names); never its id. */
+/** The mission's whole name for the tooltip (the list cuts long names); never its id. */
 export function missionFullName(m) {
   const name = String(m?.name || m?.objective || m?.text || "").trim();
   return name || missionLabel(m);
 }
 
 /**
- * R205-G: open missions running on or assigned to `nodeId` (matched by node_id, name/host, machine.current, minionPanes, or board).
+ * Open missions running on or assigned to `nodeId` (matched by node_id, name/host, machine.current, minionPanes, or board).
  */
 export function missionsForMachine(nodeId, { machines = [], missions = [], minionPanes = [], board = null } = {}) {
   const nid = String(nodeId || "").trim();
@@ -242,7 +242,7 @@ export function formatPaneLabel(pane, opts = {}) {
 }
 
 /**
- * D49: True only for panes opened by a mission that is no longer running.
+ * True only for panes opened by a mission that is no longer running.
  * Owner-opened panes and attached browser_ext tabs are never stale/closable from here.
  */
 export function isStaleMissionPane(pane, { missions = [], ownerPanes = [] } = {}) {
@@ -312,7 +312,7 @@ function setStatePill(node, missionState) {
   node.className = `status-pill state-${missionState || "draft"}`;
 }
 
-/** R70: a mission's state in plain words (the Start bar and the pill say the same words). */
+/** A mission's state in plain words (the Start bar and the pill say the same words). */
 export const STATE_WORDS = {
   draft: "Draft",
   planned: "Planned",
@@ -328,7 +328,7 @@ export function missionStateWord(state) {
 }
 
 /**
- * R70: can the selected mission start, and if not, why in a sentence. A draft is planned first, then started.
+ * Can the selected mission start, and if not, why in a sentence. A draft is planned first, then started.
  * Returns { word, canStart, reason, hint }: `reason` explains a disabled Start, `hint` is a note beside an enabled one.
  */
 export function startAvailability(mission, { sampleMode = false, judgement = null } = {}) {
@@ -342,7 +342,7 @@ export function startAvailability(mission, { sampleMode = false, judgement = nul
     case "planned":
       return { word, canStart: true, reason: "", hint: "The plan is ready." };
     case "running":
-      // R113m: the owner can stop a running mission (every step on every machine; their attached tabs and opened apps stay)
+      // The owner can stop a running mission (every step on every machine; their attached tabs and opened apps stay)
       return { word, canStart: false, reason: "It is already running.", hint: "", canContinue: false, canStop: true, continueHint: "" };
     case "blocked": {
       const block = mission.block;
@@ -350,7 +350,7 @@ export function startAvailability(mission, { sampleMode = false, judgement = nul
         return { word, canStart: false, reason: "It is blocked and waiting for you. Approve or deny it in Agent Chat.", hint: "", canContinue: false, canStop: false, continueHint: "" };
       }
       if (block.kind === "question") {
-        // R155: a step waits for the owner's Retry / Skip / Stop in Agent Chat; Continue would start the step a second time, Stop ends the mission
+        // A step waits for the owner's Retry / Skip / Stop in Agent Chat; Continue would start the step a second time, Stop ends the mission
         return { word, canStart: false, reason: String(block.text || "").trim() || "Waiting for you: reply Retry, Skip or Stop in Agent Chat.", hint: "", canContinue: false, canStop: true, continueHint: "" };
       }
       const reason = String(block.text || "").trim() || "This mission is blocked.";
@@ -365,13 +365,13 @@ export function startAvailability(mission, { sampleMode = false, judgement = nul
       return { word, canStart: false, reason, hint: "", canContinue, canStop: true, continueHint };
     }
     case "judging":
-      // R78/D45: a mission that waits for the owner says so; "Checking result..." only while the judge turn runs.
+      // A mission that waits for the owner says so; "Checking result..." only while the judge turn runs.
       if (judgement?.waiting_for_owner) return { word, canStart: false, reason: "Waiting for you: check the goals and press Complete.", hint: "" };
       return { word, canStart: false, reason: "Checking result...", hint: "" };
     case "done":
       return { word, canStart: false, reason: "It is finished. Create a new mission to run it again.", hint: "" };
     case "failed":
-      // R198-B1: no retry offer; the owner starts a new mission (the canvas header shows a plain New mission)
+      // No retry offer; the owner starts a new mission (the canvas header shows a plain New mission)
       return { word, canStart: false, reason: 'Failed · it cannot be restarted. Say "new mission" to try again.', hint: "" };
     default:
       return { word, canStart: false, reason: "This mission cannot start from its current state.", hint: "" };
@@ -443,11 +443,11 @@ async function loadOptionalModule(specifier, exportName) {
 }
 
 /**
- * D35: Agent Chat gets a maximize button and no minimize (the layout never shrinks the rail). Same button classes and the
+ * Agent Chat gets a maximize button and no minimize (the layout never shrinks the rail). Same button classes and the
  * same is-maximized panel class as the canvas size buttons (minion page); that module only knows the three canvas/terminal cards by id, so the
  * Agent Chat's own two-state toggle lives here. The panel then spans the whole shell and the left column is hidden by
  * CSS (display only, its iframes are never removed). The same helper is in minion-operate.mjs for the minion page.
- * R198-B1: the overlord's Operation page no longer mounts it (the chat says "full screen"); kept exported, its CSS stays (R192).
+ * The overlord's Operation page no longer mounts it (the chat says "full screen"); kept exported, its CSS stays.
  */
 function assistIcon(doc, restore) {
   const mk = (tag) => (typeof doc.createElementNS === "function" ? doc.createElementNS("http://www.w3.org/2000/svg", tag) : doc.createElement(tag));
@@ -508,7 +508,7 @@ export function mountAssistMaximize(doc, panel, shell) {
 }
 
 /**
- * R199-G (r198-spec.md 3 card G): what floating mode needs from the overlord's Operation page. The app is the canvas card, the chat
+ * What floating mode needs from the overlord's Operation page. The app is the canvas card, the chat
  * aside floats; Stop goes through stop.mjs's own #estop / banner (floating.mjs domStop), Take over through the pane lease of the
  * canvas picker's pane. floating.mjs is loaded only when the page boots in a browser (mountOperate opts.floating / mountFloating).
  */
@@ -547,7 +547,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const nowMs = opts.now ?? (() => Date.now());
-  // R198-C1: the window the header selector, Talk to and the needs-you chip talk on (kheira:mission-selected)
+  // The window the header selector, Talk to and the needs-you chip talk on (kheira:mission-selected)
   const busWin = opts.window ?? (typeof window !== "undefined" ? window : null);
   const bus = busWin && typeof busWin.addEventListener === "function" && typeof busWin.dispatchEvent === "function" ? busWin : null;
   const pageFeed = getPageFeed(doc, {
@@ -580,7 +580,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     missionState: getById("mission-state"),
     sampleTag: getById("sample-tag"),
     missionPicker: getById("mission-picker"),
-    // R198-C1: the header selector's list, its name line, the needs-you chip and its short list
+    // The header selector's list, its name line, the needs-you chip and its short list
     missionSelect: getById("mission-select"),
     missionList: getById("mission-list"),
     missionSelectName: getById("mission-select-name"),
@@ -600,7 +600,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     startState: getById("start-state"),
     startReason: getById("start-reason"),
     continueBtn: getById("continue-mission-btn"),
-    // R198-B1: a failed or finished mission offers a plain New mission in the canvas header (never a primary Start)
+    // A failed or finished mission offers a plain New mission in the canvas header (never a primary Start)
     newMissionBtn: getById("canvas-new-mission-btn"),
     goalSlot: getById("goal-check-slot"),
     menuResetBtn: getById("menu-reset-btn"),
@@ -640,14 +640,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
     panePickerMain: getById("pane-picker-main"),
     frameMain: getById("canvas-frame-main"),
     emptyMain: getById("canvas-empty-main"),
-    // R198-B1: the no-mission state in the canvas (r198-no-mission.png)
+    // The no-mission state in the canvas (r198-no-mission.png)
     noMissionMain: getById("canvas-no-mission-main"),
     tasksMain: getById("canvas-tasks-main"),
     planMain: getById("canvas-plan-main"),
     nowMain: getById("canvas-now-main"),
     shotMain: getById("canvas-shot-main"),
     shotNoteMain: getById("canvas-shot-note-main"),
-    // R180: the notice inside each canvas when the tab on screen comes through an add-on older than Kheira
+    // The notice inside each canvas when the tab on screen comes through an add-on older than Kheira
     extNoteMain: getById("canvas-ext-note-main"),
     agentNoteMain: getById("canvas-agent-note-main"),
     openAppSlotMain: getById("open-app-slot-main"),
@@ -668,13 +668,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
     panes: [],
     /** panes the owner opened with "Open app..." for the selected mission (kept in sessionStorage; they need not be on the board) */
     ownerPanes: [],
-    // R44: the canvas state lives on the main machine; canvasServer is true once a screen has read it (else the browser fallback below)
+    // The canvas state lives on the main machine; canvasServer is true once a screen has read it (else the browser fallback below)
     agentPanes: [],
-    // R51: panes open on each online minion (last known rows are kept while a minion is offline) and which minions are offline
+    // Panes open on each online minion (last known rows are kept while a minion is offline) and which minions are offline
     minionPanes: [],
     minionNodes: {},
     machines: [],
-    // R180: every machine's name (picker entries), the pane the mission's agent acts in, Kheira's add-on version
+    // Every machine's name (picker entries), the pane the mission's agent acts in, Kheira's add-on version
     machineNames: {},
     sourceListOpen: false,
     agentPaneKey: "",
@@ -687,9 +687,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
     lastError: "",
     drawerOpen: false,
     menuOpen: false,
-    /** R198-B1: the list's "Show done and archived missions" row is on (archived ones are then read too) */
+    /** The list's "Show done and archived missions" row is on (archived ones are then read too) */
     showArchived: false,
-    /** R198-C1: the header list is open; the row the keyboard is on; the missions waiting for the owner (from Talk to) */
+    /** The header list is open; the row the keyboard is on; the missions waiting for the owner (from Talk to) */
     listOpen: false,
     listActive: -1,
     waiting: [],
@@ -699,7 +699,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     resetting: false,
   };
 
-  // R180 item 6 (Cheng 8 Dec): the page has ONE canvas ("main"); its picker lists every pane, so any pane is shown by choosing it
+  // The page has ONE canvas ("main"); its picker lists every pane, so any pane is shown by choosing it
   const probeSeq = { main: 0 };
   const openAppHandles = { main: null };
   const learnHandles = { main: null };
@@ -716,7 +716,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   function saveOwnerPanes() {
     writeStorage(storage, ownerPanesKey(state.selectedId), JSON.stringify(state.ownerPanes));
   }
-  // R138c: with "No mission" the shared canvas state lives under the no-mission id (_none), like Open app; every screen on No mission shares it
+  // With "No mission" the shared canvas state lives under the no-mission id (_none), like Open app; every screen on No mission shares it
   const canvasStateUrl = () => `${apiBase}/missions/${encodeURIComponent(state.selectedId || NO_MISSION_APP_ID)}/canvas-state`;
   const shownKey = { main: "" };
   let pendingTerminalNode = "";
@@ -730,14 +730,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
   function applyCanvasView(v) {
     state.canvasServer = true;
     state.canvasRev = v.rev;
-    // R180: the pane the mission's agent acts in ("agent is here") and the add-on version this Kheira ships
+    // The pane the mission's agent acts in ("agent is here") and the add-on version this Kheira ships
     state.agentPaneKey = typeof v.agent_pane === "string" ? v.agent_pane : "";
-    // R180 part A: the owner's pick holds until the owner changes it (no automatic switch while it does)
+    // The owner's pick holds until the owner changes it (no automatic switch while it does)
     state.ownerPick = v.owner_pick === true;
     if (typeof v.ext_current === "string") state.extCurrent = v.ext_current;
     state.ownerPanes = v.owner_panes.filter((p) => p && p.pane_id && p.node_id);
     state.agentPanes = v.agent_panes.filter((p) => p && p.pane_id && p.node_id);
-    // R180 item 6: only the one canvas's slot is read; a second slot saved by an older Kheira is ignored
+    // Only the one canvas's slot is read; a second slot saved by an older Kheira is ignored
     state.serverSlots = v.slots && typeof v.slots === "object" && v.slots.main !== undefined ? { main: v.slots.main } : {};
   }
   const isCanvasView = (v) => Boolean(v) && typeof v.rev === "string" && Array.isArray(v.owner_panes) && Array.isArray(v.agent_panes);
@@ -771,9 +771,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
       return false;
     }
   }
-  // every screen on this mission follows the shared canvas state: a short poll (R44)
-  // ---- R51: watch what a minion's agents see (read-only picture of a pane, about every 1.5 s while on screen) ----
-  // R198-B1: no card sizes any more, so the one canvas is on screen whenever the page is
+  // every screen on this mission follows the shared canvas state: a short poll
+  // ---- watch what a minion's agents see (read-only picture of a pane, about every 1.5 s while on screen) ----
+  // No card sizes any more, so the one canvas is on screen whenever the page is
   const slotVisible = () => doc.visibilityState !== "hidden";
   const shotEvery = opts.shotSetInterval ?? (typeof setInterval === "function" ? setInterval : null);
   const shotStop = opts.shotClearInterval ?? (typeof clearInterval === "function" ? clearInterval : null);
@@ -796,7 +796,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const isMinionOnly = (key) => !state.ownerPanes.some((p) => paneOptionKey(p) === key) && !state.agentPanes.some((p) => paneOptionKey(p) === key)
     && !state.panes.some((p) => paneOptionKey(p) === key) && state.minionPanes.some((p) => paneOptionKey(p) === key);
   let minionLoadedAt = -Infinity;
-  // R138c: a minion's panes (the owner's attached tabs, apps opened there) do not depend on a mission: listed with No mission too
+  // A minion's panes (the owner's attached tabs, apps opened there) do not depend on a mission: listed with No mission too
   async function applyMachinesForMinionPanes(machines) {
     if (state.sampleMode || !doFetch) return false;
     const before = JSON.stringify([state.machines, state.minionPanes, state.minionNodes, state.machineNames]);
@@ -805,7 +805,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const rows = [];
     const names = {};
     for (const m of list) {
-      // R180: every picker entry names its machine, the main machine's own panes too
+      // Every picker entry names its machine, the main machine's own panes too
       if (m?.node_id) names[m.node_id] = m.name || m.host || m.node_id;
       if (!m?.node_id || m.role === "overlord" || m.overlord) continue;
       const name = m.name || m.host || m.node_id;
@@ -848,7 +848,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     stopCanvasPoll();
     if (state.sampleMode || !doFetch) return;
     const canvasMs = opts.canvasPollMs ?? 12000;
-    // R180 part A (review #5): the canvas follows the agent within ~2 s: while a mission runs the shared state is read every 2 s
+    // The canvas follows the agent within ~2 s: while a mission runs the shared state is read every 2 s
     // (with ?rev=, so an unchanged state is a tiny answer), else every 12 s
     const canvasLiveMs = opts.canvasLivePollMs ?? 2000;
     const canvasEvery = () => (canvasLiveMs > 0 && state.missions.some((m) => m?.state === "running") ? Math.min(canvasLiveMs, canvasMs) : canvasMs);
@@ -954,7 +954,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   function getCanvasContext() {
     return {
       main_canvas: canvasPaneSnapshot(el.panePickerMain),
-      second_canvas: null, // R180 item 6: there is no second canvas (the field stays for the chat's context shape)
+      second_canvas: null, // there is no second canvas (the field stays for the chat's context shape)
     };
   }
 
@@ -1052,16 +1052,16 @@ export function mountOperate(rootOrDoc, opts = {}) {
     return best.mission_id || "";
   }
 
-  // ---- R70: Start bar ----
+  // ---- Start bar ----
   function renderStartBar() {
     const a = startAvailability(state.selectedMission, { sampleMode: state.sampleMode, judgement: state.judgement });
     const stateNow = state.selectedMission?.state || "";
-    // R198-B1: the bar is contextual: Start only while the mission can start, Continue only when it can continue; a failed or
+    // The bar is contextual: Start only while the mission can start, Continue only when it can continue; a failed or
     // finished mission shows a plain New mission (never a primary Start, never a retry); Stop is the header's (stop.mjs) or the chat's.
     const closed = Boolean(state.selectedMission) && !state.sampleMode && (stateNow === "failed" || stateNow === "done");
     if (el.startState) {
       el.startState.textContent = a.word;
-      // R78: the "Checking result" state opens the goal check beside the mission picker
+      // The "Checking result" state opens the goal check beside the mission picker
       const opens = stateNow === "judging" && Boolean(state.judgement);
       el.startState.className = `start-state state-${stateNow || "draft"} sr-only${opens ? " is-clickable" : ""}`;
       el.startState.setAttribute?.("title", opens ? "Open the goal check" : "");
@@ -1166,7 +1166,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       });
       state.starting = false;
       await refresh(missionId);
-      // R113h: Start shows the plan in Agent Chat and waits for the one OK; the mission runs when it is approved there
+      // Start shows the plan in Agent Chat and waits for the one OK; the mission runs when it is approved there
       if (started?.awaiting_plan_approval === true) setStartNote("The plan is waiting for your OK in Agent Chat. Approve it there and the mission starts.");
       return true;
     } catch (err) {
@@ -1208,7 +1208,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     return applySelectedMissionData(got);
   }
 
-  // R78: the goal check (success goals, Complete, Override with a note) sits beside the mission picker. After Complete or
+  // The goal check (success goals, Complete, Override with a note) sits beside the mission picker. After Complete or
   // Override the mission is read again at once, so the page shows Done without waiting for the next 4 s tick or a reload.
   const goalHandle = el.goalSlot
     ? mountGoalCheck(el.goalSlot, {
@@ -1218,7 +1218,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
         onView: (view) => {
           state.judgement = view;
           renderStartBar();
-          assistHandle?.setJudgement?.(view); // R78: Agent Chat pins "Waiting for you" while the mission waits
+          assistHandle?.setJudgement?.(view); // Agent Chat pins "Waiting for you" while the mission waits
         },
         onChange: async () => {
           try {
@@ -1260,13 +1260,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
           const wasOpen = isOpenMission(state.selectedMission);
           const changed = applySelectedMissionData(got);
           if (state.selectedId !== id) return;
-          // R198-C1 (3b row 7): achieved or archived while shown: the page moves on (the owner's own Complete stays, it was read at once)
+          // Achieved or archived while shown: the page moves on (the owner's own Complete stays, it was read at once)
           if (changed && wasOpen && !isOpenMission(state.selectedMission)) return leaveShownMission(id);
           if (goalHandle && (changed || state.selectedMission?.state === "judging")) {
             await goalHandle.setMission(id, state.selectedMission?.state || "");
           }
         },
-        // R198-C1 (3b row 7): the shown mission was deleted
+        // The shown mission was deleted
         onError: (err) => {
           if (err?.status === 404 && state.selectedId && !state.sampleMode && !state.starting) void leaveShownMission(state.selectedId, { gone: true });
         },
@@ -1301,7 +1301,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
   }
 
-  // Menu -> "Connect my browser" (card t_67ea0d28): a single-use ticket (valid 30 s), the node address, the extension download,
+  // Menu -> "Connect my browser": a single-use ticket (valid 30 s), the node address, the extension download,
   // and the tabs the owner attached (polled while the dialog is open).
   const browserUi = { open: false, expiresAt: 0, tick: null, poll: null, seq: 0 };
   const everySecond = opts.setInterval ?? (typeof setInterval === "function" ? setInterval : null);
@@ -1406,7 +1406,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     emptyEl.hidden = false;
   }
 
-  /** The pane the canvas shows right now, for Agent Chat: [{node, pane_id, app?}] (card t_9ecd4077; one canvas since R180 item 6). */
+  /** The pane the canvas shows right now, for Agent Chat: [{node, pane_id, app?}] (one canvas). */
   function canvasPanes() {
     const seen = new Set();
     const out = [];
@@ -1581,7 +1581,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     syncSourcePickerSelection(key);
     syncNoMission(key);
     const parsed = parseCanvasSourceKey(key);
-    // R180: a tab whose add-on is older than Kheira says so inside the canvas (its picture may stop moving)
+    // A tab whose add-on is older than Kheira says so inside the canvas (its picture may stop moving)
     renderExtOlderNotice(el.extNoteMain, parsed.kind === "pane" ? findPaneByKey(key) : null, state.extCurrent);
     openAppHandles[slot]?.setClosable(parsed.kind === "pane");
 
@@ -1628,7 +1628,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     showEmptyCanvas(frame, emptyEl);
     if (!key) return;
 
-    // R51: a pane that is only on a minion (an agent's) is watched as a live picture, read-only
+    // A pane that is only on a minion (an agent's) is watched as a live picture, read-only
     if (shotViews[slot] && isMinionOnly(key)) {
       const [node, pane] = key.split("\0");
       emptyEl.hidden = true;
@@ -1763,7 +1763,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       }
     }
 
-    // R51: the panes open on each minion, grouped under the minion's name ("effibit01 - Orders console")
+    // The panes open on each minion, grouped under the minion's name ("effibit01 - Orders console")
     const minionGroups = new Map();
     for (const p of state.minionPanes) {
       if (have.has(paneOptionKey(p))) continue;
@@ -1773,7 +1773,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
     const minionName = (node) => state.minionNodes[node]?.name || minionGroups.get(node)?.[0]?.node_name || node;
 
-    // R180: each entry names its machine and "agent is here" / "owner tab" / its session; two entries never read the same
+    // Each entry names its machine and "agent is here" / "owner tab" / its session; two entries never read the same
     const machineOf = (pane) => {
       const node = pane?.node_id || pane?.minion || "";
       return state.machineNames[node] || state.minionNodes[node]?.name || pane?.node_name || "";
@@ -1888,7 +1888,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
           });
           groupEl.append(btn);
         }
-        // R205-G: list the open missions running on this machine; clicking one opens its mission chat.
+        // List the open missions running on this machine; clicking one opens its mission chat.
         const nodeMissions = group.nodeId
           ? missionsForMachine(group.nodeId, {
               machines: state.machines,
@@ -1970,17 +1970,17 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const hasSourceKey = (k) => hasPaneKey(k) || (Boolean(el.sourceList) && sourceItemByKey.has(k));
     if (autoAgentKey.main && !hasPaneKey(autoAgentKey.main)) autoAgentKey.main = "";
 
-    // R44: the slots come from the main machine; the browser's own memory is only the fallback when it cannot be read
+    // The slots come from the main machine; the browser's own memory is only the fallback when it cannot be read
     const fromServer = (slot) => (state.serverSlots[slot] === undefined ? null : state.serverSlots[slot] === "" ? "__none__" : state.serverSlots[slot]);
     const savedMain = state.canvasServer ? fromServer("main") : readStorage(storage, paneStorageKey(state.selectedId, "main"));
-    // R180: the main machine moved the canvas to a pane of another machine the page has not listed yet: read that machine's panes now
+    // The main machine moved the canvas to a pane of another machine the page has not listed yet: read that machine's panes now
     // (not on the next slow list poll), so the canvas shows the agent's pane at once
     if (savedMain && savedMain !== "__none__" && !hasSourceKey(savedMain) && !askedPaneLists.has(savedMain)) {
       askedPaneLists.add(savedMain);
       void loadMinionPanes(true).then((changed) => (changed ? renderPanePickers({ keep: true }) : undefined)).catch(() => {});
     }
 
-    // D34: nothing chosen yet and a minion has a pane its agent uses or a tab the owner attached: show it by itself,
+    // Nothing chosen yet and a minion has a pane its agent uses or a tab the owner attached: show it by itself,
     // the most recently active first (kept while it stays valid, so the picture does not jump), and the owner can still pick another
     const autoKeys = state.minionPanes
       .map((p, i) => ({ p, i }))
@@ -1991,13 +1991,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const autoMain = staying("main") || autoKeys[0] || "";
     const defaultMain = keys[0] ?? autoMain;
 
-    // R180 part A: while the owner's pick holds, nothing switches the canvas by itself (not a new step, not the agent moving)
+    // While the owner's pick holds, nothing switches the canvas by itself (not a new step, not the agent moving)
     if (state.canvasServer && state.ownerPick) autoAgentKey.main = "";
     let mainKey = autoAgentKey.main ||
       (savedMain === "__none__" ? "" : savedMain ? (hasSourceKey(savedMain) ? savedMain : "") : defaultMain);
 
-    // D78: any pane an agent opens (source mission_task or agent) is put on the canvas when it is empty or shows the same app;
-    // otherwise it is listed in the picker (R180 item 6: no second canvas to spill into; the server moves the canvas to the pane the agent acts in).
+    // Any pane an agent opens (source mission_task or agent) is put on the canvas when it is empty or shows the same app;
+    // otherwise it is listed in the picker (no second canvas to spill into; the server moves the canvas to the pane the agent acts in).
     const allAgentPanes = allKnownPanes.filter((p) => isAgentOpenedPane(p, state.agentPaneKey));
     const newAgentPanes = [];
     if (!seededAgentPanes) {
@@ -2022,7 +2022,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       }
     }
 
-    // R180 part A: the canvas shows the owner's pick, not the agent's pane: a small plain line says where the agent works
+    // The canvas shows the owner's pick, not the agent's pane: a small plain line says where the agent works
     const agentPane = state.agentPaneKey ? allKnownPanes.find((p) => isAgentHere(p, state.agentPaneKey)) ?? null : null;
     renderAgentNote(el.agentNoteMain, agentPane && !isAgentHere(findPaneByKey(mainKey), state.agentPaneKey) ? entryText(agentPane) : "");
 
@@ -2036,7 +2036,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     noteEl.hidden = !label;
   }
 
-  /** R198-B1: one option of the mission list. */
+  /** One option of the mission list. */
   function pickerOption(value, text, title = "") {
     const opt = doc.createElement("option");
     opt.value = value;
@@ -2046,7 +2046,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
 
   /**
-   * R198-B1: the mission list. "No mission" (R138), the open missions (and the shown one), each as "<name> · <state>" with the whole
+   * The mission list. "No mission", the open missions (and the shown one), each as "<name> · <state>" with the whole
    * name as its tooltip (never the id); then "Show done and archived missions" and "+ New mission" as the list's last rows
    * (Refresh and the page-level archived checkbox are gone: the list reads the missions again when that row is picked).
    */
@@ -2076,8 +2076,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     el.missionPicker.setAttribute?.("title", `Mission: ${shown}`);
   }
 
-  // ---- R198-C1 (r198-spec.md 3b "Selector"): the mission title is a button; its list is a listbox ----
-  // A page built before R198-C1 (a <select id="mission-picker">) keeps the option list above.
+  // ---- the mission title is a button; its list is a listbox ----
+  // A page with a <select id="mission-picker"> keeps the option list above.
   function pickerIsButton() {
     return el.missionPicker?.tagName === "BUTTON";
   }
@@ -2252,7 +2252,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
 
   /**
-   * R198-C1 (r198-spec.md 3b table): THE handler that sets the page and Talk to. picker / chip / chat-words: the page switches and the chat
+   * THE handler that sets the page and Talk to. picker / chip / chat-words: the page switches and the chat
    * opens on that mission (a new chat panel; the mission already shown only brings its chat back). talk-to: Talk to already shows that
    * chat, so only the page follows (the chat is kept). Read-only rows (done, archived) move the page only. 'picker' and 'chip' are then
    * announced (kheira:mission-selected); the events of others are never sent again (no loop).
@@ -2305,7 +2305,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
   }
 
-  /** R198-C1 (r198-needs-you.png): "N needs you" while missions wait for the owner; one: its chat opens; several: a short list. */
+  /** "N needs you" while missions wait for the owner; one: its chat opens; several: a short list. */
   function renderNeedsChip() {
     if (!el.needsChip) return;
     const n = state.waiting.length;
@@ -2336,7 +2336,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     );
   }
 
-  /** R198-B1: the canvas shows the no-mission state while no mission is picked and no pane is on screen (r198-no-mission.png). */
+  /** The canvas shows the no-mission state while no mission is picked and no pane is on screen (r198-no-mission.png). */
   function syncNoMission(key = el.panePickerMain?.value || "") {
     if (!el.noMissionMain) return;
     el.noMissionMain.hidden = Boolean(state.selectedId) || Boolean(key) || state.sampleMode;
@@ -2384,7 +2384,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
           EventSource: slotES,
         });
       }
-      // R198-B1: one mode control only, the stage bar's; #mode-slot is never shown (mode.mjs mounts there for the chat's O25 words)
+      // One mode control only, the stage bar's; #mode-slot is never shown (mode.mjs mounts there for the chat's mode words)
       if (el.modeSlot) el.modeSlot.hidden = true;
     }
 
@@ -2407,7 +2407,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const mountAssistFn = opts.mountAssist ?? (await loadOptionalModule("./assist-panel.mjs", "mountAssist"));
     if (el.assistSlot) {
       if (mountAssistFn && keepChat && assistHandle) {
-        // R198-C1 (3b row 3): Talk to already shows the chat the owner picked; the page followed it, the chat stays
+        // Talk to already shows the chat the owner picked; the page followed it, the chat stays
         assistHandle.setJudgement?.(state.judgement);
       } else if (mountAssistFn) {
         assistHandle?.close?.();
@@ -2475,18 +2475,18 @@ export function mountOperate(rootOrDoc, opts = {}) {
     state.judgement = null;
     renderStartBar();
     renderMissionPicker();
-    // R198-C1: mode.mjs follows the page's mission through the picker's change event (the button never fires one itself)
+    // mode.mjs follows the page's mission through the picker's change event (the button never fires one itself)
     if (pickerIsButton() && typeof el.missionPicker.dispatchEvent === "function" && typeof Event === "function") el.missionPicker.dispatchEvent(new Event("change"));
-    // R78: the goal check follows the selected mission (hidden when it has no judgement)
+    // The goal check follows the selected mission (hidden when it has no judgement)
     if (goalHandle) await goalHandle.setMission(state.sampleMode ? "" : state.selectedId, state.selectedMission?.state || "");
-    // R72: Watch me follows the selected mission's mode
+    // Watch me follows the selected mission's mode
     for (const h of Object.values(learnHandles)) void h?.refresh?.();
 
     if (state.sampleMode) {
       state.board = SAMPLE_FIXTURE.board;
       state.panes = SAMPLE_FIXTURE.panes;
     } else if (doFetch) {
-      // R138: with no mission the canvas still lists this machine's panes (the owner's attached tabs, the apps the owner opened)
+      // With no mission the canvas still lists this machine's panes (the owner's attached tabs, the apps the owner opened)
       const [boardData, panesData] = await Promise.all([
         state.selectedId
           ? apiJson(doFetch, `${apiBase}/${encodeURIComponent(state.selectedId)}/kanban`, {
@@ -2533,7 +2533,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       const queryId = new URLSearchParams(loc?.search || "").get("mission") || "";
       const rememberedId = readStorage(storage, MISSION_STORAGE_KEY) || "";
       const desiredId = preferId || queryId || rememberedId;
-      // R138; R198-B1: the list's "Show done and archived" row keeps "No mission" when that is what is shown
+      // The list's "Show done and archived" row keeps "No mission" when that is what is shown
       const pickedNone = preferId === NO_MISSION_PICK || (!preferId && !queryId && rememberedId === NO_MISSION_PICK);
 
       if (!doFetch) {
@@ -2561,7 +2561,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
         if (el.ownerLogin) el.ownerLogin.textContent = data.login || "—";
         state.missions = Array.isArray(data.missions) ? data.missions : [];
         const visible = visibleMissions();
-        // R198-B1: with nothing remembered the page opens the first open mission the list offers (a done one only when none is open)
+        // With nothing remembered the page opens the first open mission the list offers (a done one only when none is open)
         const targetId = pickedNone
           ? ""
           : preferId === "__newest__"
@@ -2607,7 +2607,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       });
       if (!state.canvasServer) saveOwnerPanes();
     }
-    const slot = "main"; // R180 item 6: one canvas
+    const slot = "main"; // one canvas
     const row = state.ownerPanes.find((p) => paneOptionKey(p) === key);
     if (!(await postCanvas({ op: "add_pane", pane: row, slot }))) writeStorage(storage, paneStorageKey(state.selectedId, slot), key);
     await renderPanePickers();
@@ -2621,7 +2621,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (at >= 0) state.ownerPanes[at] = row;
     else state.ownerPanes.push(row);
     if (!state.canvasServer) saveOwnerPanes();
-    const slot = "main"; // R180 item 6: one canvas
+    const slot = "main"; // one canvas
     if (!(await postCanvas({ op: "add_pane", pane: row, slot }))) writeStorage(storage, paneStorageKey(state.selectedId, slot), key);
     await renderPanePickers();
   }
@@ -2642,7 +2642,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const picker = el.panePickerMain;
     const key = picker?.value || "";
     const owned = state.ownerPanes.some((p) => paneOptionKey(p) === key);
-    // D19: Close app works on whatever the canvas shows (an owner app, an agent's app, an attached browser tab)
+    // Close app works on whatever the canvas shows (an owner app, an agent's app, an attached browser tab)
     const [keyNode, keyPane] = key.split("\0");
     const pane = findPaneByKey(key) ?? (keyNode && keyPane ? { node_id: keyNode, pane_id: keyPane } : null);
     if (!pane) return;
@@ -2676,7 +2676,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       canvas: slot,
       apiBase,
       fetch: doFetch,
-      getMissionId: () => (state.sampleMode ? "" : state.selectedId || NO_MISSION_APP_ID), // R138: Open app works with "No mission"
+      getMissionId: () => (state.sampleMode ? "" : state.selectedId || NO_MISSION_APP_ID), // Open app works with "No mission"
       onOpened: (pane) => void onAppOpened(pane),
       onFailed: (pane) => void onAppFailed(pane),
       onClose: () => void onAppClose(slot),
@@ -2687,7 +2687,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     });
   }
 
-  // R72 "Watch me": learn by watching, shown in Apprentice mode only (the control hides itself in the other modes).
+  // "Watch me": learn by watching, shown in Apprentice mode only (the control hides itself in the other modes).
   for (const [slot, slotEl, frame] of [["main", el.learnSlotMain, el.frameMain]]) {
     if (!slotEl || state.sampleMode) continue;
     learnHandles[slot] = mountLearn(doc, slotEl, {
@@ -2707,13 +2707,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
         const key = shownKey[slot];
         if (!key || isMinionOnly(key)) return null; // a pane on another machine is watched, not taken over here
         const pane = [...state.ownerPanes, ...state.agentPanes, ...state.panes].find((p) => paneOptionKey(p) === key);
-        // v1.0.12: the pane's source goes with it (as minion-operate.mjs does), so an attached browser tab uses the add-on's Watch/Learn routes
+        // The pane's source goes with it (as minion-operate.mjs does), so an attached browser tab uses the add-on's Watch/Learn routes
         return { pane_id: key.split("\0")[1] || key, label: pane ? pane.title || pane.app || pane.pane_id : "", ...(pane?.source ? { source: pane.source } : {}), frame };
       },
     });
   }
 
-  // v1.1.0 C10: Memory tab beside Learned skills (read-only; edits go through Kheira in chat).
+  // Memory tab beside Learned skills (read-only; edits go through Kheira in chat).
   for (const [slot, slotEl] of [["main", el.memorySlotMain]]) {
     if (!slotEl || state.sampleMode) continue;
     memoryHandles[slot] = mountMemory(doc, slotEl, {
@@ -2731,7 +2731,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     autoAgentKey[slot] = "";
     if (state.canvasServer) {
       state.serverSlots = { ...state.serverSlots, [slot]: val };
-      // R180 part A: the owner's pick holds; picking the agent's own pane (or No pane) follows the agent again
+      // The owner's pick holds; picking the agent's own pane (or No pane) follows the agent again
       state.ownerPick = Boolean(val) && val !== state.agentPaneKey;
       if (val && val === state.agentPaneKey) renderAgentNote(el.agentNoteMain, ""); // shows the agent's pane now: no wait for the poll
       void postCanvas({ op: "slot", slot, key: val });
@@ -2848,7 +2848,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (state.sourceListOpen && !isInside(ev?.target, el.sourceSelect ?? el.sourceBtn) && !isInside(ev?.target, el.sourceList)) {
       setSourceListOpen(false);
     }
-    // R198-C1: a click outside the mission list or the needs-you list closes it
+    // A click outside the mission list or the needs-you list closes it
     if (state.listOpen && !isInside(ev?.target, el.missionSelect ?? el.missionPicker) && !isInside(ev?.target, el.missionList)) setListOpen(false, { focus: false });
     if (el.needsList && !el.needsList.hidden && !isInside(ev?.target, el.needsList) && !isInside(ev?.target, el.needsChip)) setNeedsListOpen(false);
   };
@@ -2859,7 +2859,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   keyTarget?.addEventListener?.("keydown", onKeyDown);
   keyTarget?.addEventListener?.("click", onDocClick);
 
-  // R198-C1: the header button opens its list; a row picks (pickListRow); the keyboard as in 3b
+  // The header button opens its list; a row picks (pickListRow); the keyboard as in 3b
   if (pickerIsButton()) {
     el.missionPicker.addEventListener("click", (ev) => {
       // a click the keyboard made (detail 0) right after Enter / Space opened the list must not close it again
@@ -2873,7 +2873,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (state.waiting.length === 1) return void chooseMission(state.waiting[0].missionId, "chip");
     if (state.waiting.length > 1) setNeedsListOpen(Boolean(el.needsList?.hidden));
   });
-  // R198-C1: Talk to's picks and the chat's words move the page (the page's own 'picker' / 'chip' events are ignored: no loop);
+  // Talk to's picks and the chat's words move the page (the page's own 'picker' / 'chip' events are ignored: no loop);
   // Talk to says which missions wait for the owner (the chip)
   const onMissionSelected = (ev) => {
     const d = ev?.detail ?? {};
@@ -2889,10 +2889,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
   bus?.addEventListener?.(MISSIONS_WAITING, onMissionsWaiting);
 
   el.missionPicker?.addEventListener("change", () => {
-    // R198-C1: the button's change event is the page telling mode.mjs, never an owner's pick
+    // The button's change event is the page telling mode.mjs, never an owner's pick
     if (pickerIsButton()) return;
     const picked = el.missionPicker.value;
-    // R198-B1: the list's own rows act and leave the shown mission as it is
+    // The list's own rows act and leave the shown mission as it is
     if (picked === PICKER_NEW_ROW) {
       el.missionPicker.value = state.selectedId;
       navigate(NEW_MISSION_HREF);
@@ -2905,7 +2905,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       return;
     }
     void selectMission(picked).then(() => {
-      if (!picked) writeStorage(storage, MISSION_STORAGE_KEY, NO_MISSION_PICK); // R138: the owner chose "No mission"
+      if (!picked) writeStorage(storage, MISSION_STORAGE_KEY, NO_MISSION_PICK); // the owner chose "No mission"
     });
   });
 
@@ -2921,7 +2921,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       return;
     }
     if (ev?.data?.type === "trellis-canvas-closed") {
-      // D66: the canvas stream said this app was closed: stop showing it (the slot must not keep pointing at a closed pane).
+      // The canvas stream said this app was closed: stop showing it (the slot must not keep pointing at a closed pane).
       const slot = "main";
       const picker = el.panePickerMain;
       const named = ev.data.node_id && ev.data.pane_id ? `${ev.data.node_id}\0${ev.data.pane_id}` : "";
@@ -2935,7 +2935,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   const ready = refresh();
 
-  // R199-G: floating mode (full screen app, the chat floats on top); the browser boot asks for it, tests pass mountFloating
+  // Floating mode (full screen app, the chat floats on top); the browser boot asks for it, tests pass mountFloating
   let floatHandle = null;
   let floatClosed = false;
   if (typeof opts.mountFloating === "function" || opts.floating === true) {
@@ -2955,14 +2955,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
     setDrawerOpen,
     setMenuOpen,
     startSelectedMission,
-    // R198-B1: the chat's Maximize button is gone from the overlord page (its CSS stays for R192)
+    // The chat's Maximize button is gone from the overlord page (its CSS stays)
     assistMaximize: null,
     setResetDialogOpen,
     submitReset,
     state: () => ({ ...state }),
-    // R198-B1: no card sizes on the overlord page any more
+    // No card sizes on the overlord page any more
     cardSize: () => null,
-    // D66: how many never-ending requests this page holds (page stream + one per canvas on screen)
+    // How many never-ending requests this page holds (page stream + one per canvas on screen)
     connectionBudget() {
       const canvases = [["main", el.frameMain]].map(([, frame]) => ({
         visible: true,

@@ -1,15 +1,15 @@
 // Chat cards: everything drawn inside the Agent Chat log (message bubbles, approval lines, plan cards, step cards).
 // Specification: docs/ux/v112/r198-spec.md section 3, card 0 (a move out of the panel, no behaviour change).
-// Source: moved from ./assist-panel.mjs (R57, R80, R113k, R124, R148b, R181). The panel draws the log through ONE entry point:
+// Source: moved from ./assist-panel.mjs. The panel draws the log through ONE entry point:
 // createChatCards(deps).render(messages, { working, liveSteps }).
-// R198-A1 (card t_0111f6f1, r198-spec.md section 3 card A): the confirm card of destructive chat words (msg.confirm, from the server's
+// The confirm card of destructive chat words (msg.confirm, from the server's
 // assist/chat_actions.ts). It names the target and its run count; only its red button acts (POST <base>/assist/action). It never
 // needs the chat model, like Approve / Deny.
-// R198-A2 (card t_07b9f6d7, same section, second half): the ONE dispatcher of page actions (runPageAction). Chat words the server's
+// The ONE dispatcher of page actions (runPageAction). Chat words the server's
 // fixed grammar read (chat_actions.ts pageActionOf) come back as {page_action, args}; the page runs them through its own control (the
 // Open app form, Watch/Learn, Memory, the terminal, Plan & alerts, the Steps and New chat buttons, a machine's task list), so every check
 // and approval of the button still applies. A page part may take an action first: it listens to "kheira:page-action" and calls
-// preventDefault (card G's floating shell takes full screen and see-through that way). Mode toward fewer checks asks first, in the chat.
+// preventDefault (the floating shell takes full screen and see-through that way). Mode toward fewer checks asks first, in the chat.
 // Each action runs once, only while its line is fresh (a reload never runs it again). The POST answer reaches this file only as msg_id
 // and say, so the action (and a1's confirm card) is read from the msg_id too (replyPayload; chat_actions.ts replyId writes it).
 //
@@ -29,13 +29,13 @@ function clock(at) {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-/** R80: who answered, in plain words (the owner themselves, or the login the server recorded). */
+/** Who answered, in plain words (the owner themselves, or the login the server recorded). */
 function whoWords(by) {
   const v = String(by ?? "").trim();
   return !v || v === "owner" || v === "me" ? "you" : v.replace(/^human:/, "");
 }
 
-/** R113k: an approval waits at most 15 minutes. Open = still waiting and its end time (expires_at) has not passed on this page's clock. */
+/** An approval waits at most 15 minutes. Open = still waiting and its end time (expires_at) has not passed on this page's clock. */
 export function approvalIsOpen(a, nowMs) {
   if (!a || a.state !== "pending") return false;
   if (a.expires_at) {
@@ -45,14 +45,14 @@ export function approvalIsOpen(a, nowMs) {
   return true;
 }
 
-/** R113k: "14 minutes", "1 minute", "less than a minute": what is left, in plain words. */
+/** "14 minutes", "1 minute", "less than a minute": what is left, in plain words. */
 function leftWords(ms) {
   if (ms < 60_000) return "less than a minute";
   const min = Math.ceil(ms / 60_000);
   return `${min} minute${min === 1 ? "" : "s"}`;
 }
 
-/** R197 (D17): true for an Apprentice per-step check (Approve / Change / Skip / Stop). */
+/** True for an Apprentice per-step check (Approve / Change / Skip / Stop). */
 export function isStepAsk(a) {
   if (!a || a.kind === "plan") return false;
   if (a.kind === "step") return true;
@@ -60,13 +60,13 @@ export function isStepAsk(a) {
   return a.mode === "advisor" && (typeof a.step_text === "string" || typeof a.step === "number");
 }
 
-/** R197 (D17): true for an Operator once-per-run start check ("Start this run on <machine>?"). */
+/** True for an Operator once-per-run start check ("Start this run on <machine>?"). */
 function isOperatorStartAsk(a) {
   if (!a || a.kind === "plan" || isStepAsk(a)) return false;
   return a.mode === "operator" || (a.kind === "start" && a.mode !== "advisor");
 }
 
-/** R197 (D17): plain step text for the Apprentice edit box (from step_text, else stripped from "Step N of M: ..."). */
+/** Plain step text for the Apprentice edit box (from step_text, else stripped from "Step N of M: ..."). */
 export function stepTextOf(a) {
   if (typeof a?.step_text === "string" && a.step_text !== "") return a.step_text;
   const raw = String(a?.summary || a?.label || "").trim();
@@ -79,7 +79,7 @@ function machineOf(msg, a) {
   return m || "this machine";
 }
 
-/** R80 / R113k / R197: the line under an approval message: the choice with who and when, the countdown while it waits, or that it ran out of time or was stopped. */
+/** The line under an approval message: the choice with who and when, the countdown while it waits, or that it ran out of time or was stopped. */
 export function approvalNote(a, nowMs) {
   if (a.state === "cancelled" && a.reason) return `Cancelled: ${a.reason}`;
   if (
@@ -108,14 +108,14 @@ export function approvalNote(a, nowMs) {
   return "";
 }
 
-/** R198-A1: a confirm card still waits for the click (pending, and its end time has not passed on this page's clock). */
+/** A confirm card still waits for the click (pending, and its end time has not passed on this page's clock). */
 export function confirmIsOpen(c, nowMs) {
   if (!c || c.state !== "pending") return false;
   const ms = Date.parse(c.expires_at ?? "");
   return !(Number.isFinite(ms) && nowMs >= ms);
 }
 
-/** R198-A1: "Changi · 3 runs": what the card acts on, in plain words (the id only in the tooltip). */
+/** "Changi · 3 runs": what the card acts on, in plain words (the id only in the tooltip). */
 export function confirmTargetLine(c) {
   const name = String(c?.target?.name ?? "");
   const runs = Number(c?.runs);
@@ -124,7 +124,7 @@ export function confirmTargetLine(c) {
   return `${name} · ${runs === 1 ? "1 run" : `${runs} runs`}`;
 }
 
-/** R198-A2: base64url of UTF-8 JSON (chat_actions.ts replyId) back to the object; null when it is not one. */
+/** base64url of UTF-8 JSON (chat_actions.ts replyId) back to the object; null when it is not one. */
 function fromB64url(s) {
   try {
     const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
@@ -136,7 +136,7 @@ function fromB64url(s) {
 }
 
 /**
- * R198-A2: the page action or confirm card of a chat line: its own fields (the poll's copy), else what its msg_id carries
+ * The page action or confirm card of a chat line: its own fields (the poll's copy), else what its msg_id carries
  * ("act-<id>~p~<b64>" / "act-<id>~c~<b64>", the POST answer's copy). null: neither.
  */
 export function replyPayload(msg) {
@@ -149,14 +149,14 @@ export function replyPayload(msg) {
   return body && typeof body.page_action === "string" ? { page_action: body.page_action, args: body.args ?? {} } : null;
 }
 
-/** R198-A2: a page action runs only while its line is this fresh (a reload or an old chat never runs it again). */
+/** A page action runs only while its line is this fresh (a reload or an old chat never runs it again). */
 export const PAGE_ACTION_FRESH_MS = 2 * 60_000;
 const MODE_RANK = { advisor: 0, operator: 1, supervisor: 2 };
 const MODE_NAME = { advisor: "Apprentice", operator: "Operator", supervisor: "Supervisor" };
 const DRAWER_NAME = { plan: "plan", audit: "audit", findings: "findings", rules: "rules" };
 
 /**
- * R198-A2: the one dispatcher. Runs `page_action` with `args` on this page and answers what came of it:
+ * The one dispatcher. Runs `page_action` with `args` on this page and answers what came of it:
  * {state: "done" | "failed" | "waiting", said} or {state: "ask", said, go, run} (a question the owner answers with a click: `run`).
  * deps = { doc, find?, findAll?, isVerbose?, sleep?, waitMs? }. find / findAll default to doc.querySelector / querySelectorAll.
  */
@@ -198,7 +198,7 @@ export function createPageActions(deps) {
       ?? null;
   }
   const shownName = (o) => String(o?.textContent ?? "").replace(/\s*\(offline\)$/, "").replace(/^This main machine \((.*)\)$/, "$1") || o?.value;
-  /** A page part (card G's floating shell, a later card) may take the action: it calls preventDefault and may set detail.said. */
+  /** A page part (the floating shell) may take the action: it calls preventDefault and may set detail.said. */
   function offered(page_action, args) {
     if (typeof doc?.dispatchEvent !== "function" || typeof CustomEvent !== "function") return null;
     const ev = new CustomEvent("kheira:page-action", { cancelable: true, detail: { page_action, args, said: "" } });
@@ -421,7 +421,7 @@ export function createPageActions(deps) {
 function decidedText(msg, state) {
   if (msg.approval?.late) return msg.text;
   const a = msg.approval;
-  // R148(b): an approved plan keeps every step in the chat, marked with the time it was approved (the server's text says the same)
+  // An approved plan keeps every step in the chat, marked with the time it was approved (the server's text says the same)
   if (a?.kind === "plan" && state === "approved" && a.summary) {
     const t = clock(a.decided_at);
     return `Approved${t ? ` at ${t}` : ""}. Running now.\n\n${String(a.summary).replace(/\s*\.+\s*$/, "")}`;
@@ -445,7 +445,7 @@ function orderText(state, what, stopped = false, reason = "") {
   return state === "pending" ? `I need your approval to do this: ${what}.`
     : state === "approved" ? `Approved: ${what}.`
     : state === "denied" ? `Denied: ${what}. I did not run it.`
-    : state === "changed" ? `Changing the plan: ${what}.` // R112c review: a plan the owner asked to change
+    : state === "changed" ? `Changing the plan: ${what}.` // a plan the owner asked to change
     : state === "cancelled" ? (reason ? `Cancelled: ${reason}` : stopped ? `Stopped: ${what}. I did not run it.` : `Cancelled: ${what}. Nothing was run.`)
     : state === "expired" || state === "timeout" ? `Ran out of time: ${what}. Nobody answered, so I did not do it.`
     : `The approval expired before it was used, so I did not run: ${what}.`;
@@ -491,7 +491,7 @@ export function createChatCards(deps) {
   const openFolds = new Set();
   const stepDrafts = new Map();
   const stepInputs = new Map();
-  // R198-A2: the one dispatcher of page actions, and what each line's action came to (by msg_id)
+  // The one dispatcher of page actions, and what each line's action came to (by msg_id)
   const pageActions = createPageActions({
     doc,
     isVerbose,
@@ -542,7 +542,7 @@ export function createChatCards(deps) {
     if (time) row.append(node(doc, "span", "t", time));
     return row;
   }
-  /** R124: the step lines as a list, one plain line each. Text only (textContent), never markup. */
+  /** The step lines as a list, one plain line each. Text only (textContent), never markup. */
   function stepsList(steps, cls) {
     const ul = node(doc, "ul", cls);
     ul.setAttribute("aria-label", "What the agent is doing");
@@ -553,7 +553,7 @@ export function createChatCards(deps) {
     return ul;
   }
 
-  /** R124: "N steps" button that opens the folded lines of a finished answer; stays open across redraws. */
+  /** "N steps" button that opens the folded lines of a finished answer; stays open across redraws. */
   function stepsFold(msg) {
     const wrap = node(doc, "div", "assist-steps-fold");
     const n = msg.steps.length;
@@ -576,7 +576,7 @@ export function createChatCards(deps) {
     const role = msg.role === "owner" ? "owner" : "agent";
     const item = node(doc, "div", `assist-msg assist-msg-${role}`);
     if (msg.unavailable) item.classList.add("assist-msg-unavailable");
-    if (msg.side) item.classList.add("assist-msg-side"); // R123: a /btw question or its answer
+    if (msg.side) item.classList.add("assist-msg-side"); // a /btw question or its answer
 
     if (role === "agent" && !String(msg.msg_id ?? "").startsWith("sample-")) item.append(fromLine(msg));
     if (msg.side) item.append(node(doc, "span", "assist-msg-side-tag", "side note"));
@@ -602,10 +602,10 @@ export function createChatCards(deps) {
       link.href = "welcome.html";
       textEl.append(link);
     }
-    // R124: what the agent did for this answer, folded into one "N steps" line the owner can open again
+    // What the agent did for this answer, folded into one "N steps" line the owner can open again
     if (role === "agent" && !msg.approval && Array.isArray(msg.steps) && msg.steps.length > 0 && isVerbose()) item.append(stepsFold(msg));
     item.append(textEl);
-    // R181: a question sent while the one before it is still answered waits its turn on the server; one that never got there says so
+    // A question sent while the one before it is still answered waits its turn on the server; one that never got there says so
     if (role === "owner" && (msg.queued || msg.notSent)) {
       item.classList.add(msg.notSent ? "assist-msg-notsent" : "assist-msg-queued");
       item.append(node(doc, "span", "assist-msg-queue-tag", msg.notSent ? `not sent: ${msg.notSent}` : "waiting"));
@@ -613,7 +613,7 @@ export function createChatCards(deps) {
 
     if (a) renderApproval(msg, item, a, open);
 
-    // R198-A2: the POST answer's copy of a line carries its card or page action only in its msg_id
+    // The POST answer's copy of a line carries its card or page action only in its msg_id
     const payload = role === "agent" && !msg.approval ? replyPayload(msg) : null;
     if (payload?.confirm && !msg.confirm) msg.confirm = payload.confirm;
     if (role === "agent" && msg.confirm && typeof msg.confirm === "object" && !msg.approval) confirmCard(msg, item);
@@ -655,7 +655,7 @@ export function createChatCards(deps) {
     return item;
   }
 
-  /** R80 / R112c / R197: render pending or closed approval controls inside the agent message bubble. */
+  /** Render pending or closed approval controls inside the agent message bubble. */
   function renderApproval(msg, item, a, open) {
     item.classList.add("assist-msg-approval");
     item.dataset.approval = String(a.state ?? "");
@@ -819,7 +819,7 @@ export function createChatCards(deps) {
     item.append(row);
   }
 
-  /** R198-A1: the target line, then the red button and Keep while it waits, else the outcome line. */
+  /** The target line, then the red button and Keep while it waits, else the outcome line. */
   function confirmCard(msg, item) {
     const c = msg.confirm;
     item.classList.add("assist-msg-confirm");
@@ -864,7 +864,7 @@ export function createChatCards(deps) {
   }
 
   /**
-   * R198-A2: a line with a page action runs it once (while the line is fresh and this tab never ran it), then shows what came of
+   * A line with a page action runs it once (while the line is fresh and this tab never ran it), then shows what came of
    * it under the words, or the question it asks (mode toward fewer checks) with its button and Keep.
    */
   function pageActionLine(msg, item, p) {
@@ -916,7 +916,7 @@ export function createChatCards(deps) {
     item.append(row);
   }
 
-  /** R198-A1: the click on a confirm card. The only way a destructive-words card acts; the chat model is never asked. */
+  /** The click on a confirm card. The only way a destructive-words card acts; the chat model is never asked. */
   async function decideAction(msg, decision) {
     const c = msg.confirm;
     const key = `act:${c?.action_id}`;
@@ -965,7 +965,7 @@ export function createChatCards(deps) {
           : "denied";
       const body = { decision };
       if (msg.approval.node) body.node = msg.approval.node;
-      // R80 / R112c: run:<n> and plan:<id> are this node's own approvals, not core ones: the node route decides them.
+      // run:<n> and plan:<id> are this node's own approvals, not core ones: the node route decides them.
       const nodeOwn = String(id).startsWith("run:") || String(id).startsWith("plan:");
       const canvas = nodeOwn ? { ok: false, status: 404 } : await doFetch(`/canvas/approvals/${encodeURIComponent(id)}`, {
         method: "POST",
@@ -1019,7 +1019,7 @@ export function createChatCards(deps) {
     const nodes = messages.map(renderMessage);
     if (working) {
       nodes.push(node(doc, "div", "assist-thinking", "Thinking…"));
-      // R124: one short line per step under the Thinking line (hidden when the owner turned verbose off)
+      // One short line per step under the Thinking line (hidden when the owner turned verbose off)
       if (liveSteps.length > 0 && isVerbose()) nodes.push(stepsList(liveSteps, "assist-steps assist-steps-live"));
     }
     return nodes;

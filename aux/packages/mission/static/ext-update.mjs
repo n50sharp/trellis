@@ -1,4 +1,4 @@
-// D100 (Kheira v1.0.4): plain one-line notice + zip link when a connected add-on's version differs from Kheira's.
+// Plain one-line notice + zip link when a connected add-on's version differs from Kheira's.
 export const DEFAULT_EXT_DOWNLOAD = "/get/trellis-browser-ext.zip";
 
 export function extBrowserLabel(browser) {
@@ -22,7 +22,7 @@ export function extUpdateParts(status) {
   };
 }
 
-/** R180: true when dotted version `v` is older than `current` (a missing or odd version is not compared). */
+/** True when dotted version `v` is older than `current` (a missing or odd version is not compared). */
 export function versionOlder(v, current) {
   const parse = (x) => (typeof x === "string" ? x.trim().replace(/^v/i, "") : "").split(".").map((n) => Number.parseInt(n, 10));
   const a = parse(v);
@@ -37,7 +37,7 @@ export function versionOlder(v, current) {
 }
 
 /**
- * R180: the plain notice the canvas shows over a tab whose add-on is older than Kheira's (the Ryzen 1.0.14 add-on had no keep-painting
+ * The plain notice the canvas shows over a tab whose add-on is older than Kheira's (the Ryzen 1.0.14 add-on had no keep-painting
  * fix, so its tab froze at its start view); "" for a current add-on or a pane that is not an attached tab.
  */
 export function extOlderNotice(pane, current) {
@@ -49,7 +49,7 @@ export function extOlderNotice(pane, current) {
   return `${own} is ${ext}, Kheira is ${cur}: the picture may stop moving. Open ${possessive} extensions page and press Reload on the Kheira add-on.`;
 }
 
-/** R180: shows or hides the canvas notice for the pane on screen. */
+/** Shows or hides the canvas notice for the pane on screen. */
 export function renderExtOlderNotice(noteEl, pane, current) {
   if (!noteEl) return;
   const text = pane ? extOlderNotice(pane, current) : "";

@@ -1,4 +1,4 @@
-/* One Stop button, stopped banner (Resume + Stop everything too), and Resume confirm sheet (R198-C2).
+/* One Stop button, stopped banner (Resume + Stop everything too), and Resume confirm sheet.
    Uses ember.css tokens and .card; never sets page background. */
 
 #stop-slot {

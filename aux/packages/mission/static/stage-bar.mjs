@@ -1,6 +1,6 @@
-// Three-mode trust segment: Apprentice, Operator, Supervisor (R198-C2, T208).
+// Three-mode trust segment: Apprentice, Operator, Supervisor.
 // Implements:
-// - docs/ux/v112/r198-spec.md sections 1-3 card C, 6 review fix 1.6 (no Setting-up tab; scope label; confirm only toward fewer checks)
+// - docs/ux/v112/r198-spec.md sections 1-3 card C, 6 (no Setting-up tab; scope label; confirm only toward fewer checks)
 // - specs/015-ui-flow/spec.md design decision 9 and scenario 4
 // - aux/packages/canvas/static/theme/ember.css (ember tokens)
 //

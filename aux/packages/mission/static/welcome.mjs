@@ -25,7 +25,7 @@ export const MINION_NOUS_COPY = {
   signed_out: "Not signed in; sign in on the overlord",
 };
 
-/** v1.1.0 N1f: the overlord's Nous lines in fleet.status degraded[] (core fleetd ops.go fillNous). */
+/** The overlord's Nous lines in fleet.status degraded[] (core fleetd ops.go fillNous). */
 export const NOUS_NOTICE_KINDS = ["nous", "nous_plan"];
 
 /**
@@ -270,7 +270,7 @@ function defaultNavigate(url) {
  * Mount the interactive welcome controller onto root.
  */
 /**
- * R198-F (docs/ux/v112/r198-spec.md section 1 "Setup pages", card F; audit W1-W10): no Refresh list (the model list
+ * No Refresh list (the model list
  * loads on open and on provider change); after setup the wizard step nav hides and a plain "Done" goes back to
  * Operation. Keys are still sent only by the Save (Continue) button.
  */
@@ -376,7 +376,7 @@ export function mountWelcome(root, opts = {}) {
     if (dom.continueBtn) {
       dom.continueBtn.textContent = state.setupComplete ? "Save" : "Continue";
     }
-    // R198-F: the wizard step nav only while setup is not complete; after it the page is "Owner and AI" settings
+    // The wizard step nav only while setup is not complete; after it the page is "Owner and AI" settings
     if (dom.flowSlot) dom.flowSlot.hidden = state.setupComplete;
     if (dom.sub && state.setupComplete) dom.sub.textContent = "Owner and AI";
     ensureBackToOperateButton();
@@ -502,7 +502,7 @@ export function mountWelcome(root, opts = {}) {
 
     modeSwitch.append(subBtn, keyBtn);
 
-    // N1f: plan limit, "sign in again", API key fallback; shown in both modes.
+    // Plan limit, "sign in again", API key fallback; shown in both modes.
     const notice = doc.createElement("div");
     notice.id = "nous-notice";
     notice.className = "field-hint";
@@ -957,7 +957,7 @@ export function mountWelcome(root, opts = {}) {
     return state.selectedModel || "";
   }
 
-  /** R27: the full live model list of the provider (cached on the node; refresh=true asks the node to refetch). */
+  /** The full live model list of the provider (cached on the node; refresh=true asks the node to refetch). */
   function loadModels(refresh) {
     const run = (async () => {
       const provider = currentProvider();

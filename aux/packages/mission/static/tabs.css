@@ -1,4 +1,4 @@
-/* Tab shell (T109) for the /mission/ page and side panels. Ember tokens only (theme/ember.css, design 05 section 11). */
+/* Tab shell for the /mission/ page and side panels. Ember tokens only (theme/ember.css, design 05 section 11). */
 
 .tabs-strip {
   display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px;

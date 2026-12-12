@@ -1,15 +1,14 @@
 // Minion Operation page (served as /mission/static/operate.html on a minion): the tasks assigned to this machine
 // with their state, plus the Agent Chat. No plan board, team or fleet controls. Menu: Settings (Owner and AI, Connect my
 // browser, Restart agents, Restart Kheira) and Reset setup (POST /mission/api/flow/reset {"confirm":"reset"}, the same API as the overlord).
-// The Main Canvas box (card t_b1f33ebd): a pane picker over every pane open on THIS machine (the owner's, the overlord's,
+// The Main Canvas box: a pane picker over every pane open on THIS machine (the owner's, the overlord's,
 // a mission's) and the canvas page embedded for the selected pane, with Take over / Hand back inside it. All of it talks to
 // this page's own loopback server. All text goes in through textContent.
-// R198-E (docs/ux/v112/r198-spec.md section 1 "Minion page", review fixes 1.7 and 2.1): minimal page. Open app, Watch/Learn,
+// Minimal page. Open app, Watch/Learn,
 // Memory, min/max, the chat's Maximize, the Terminal card, Clear finished, Show older, a link per task to its mission's chat and
 // Join are gone (the chat does them; a mission's chat is in Talk to). Added: Stop for THIS machine with the stopped banner (stop.mjs's
 // controller), and a read-only mode chip ("Mode · set on the overlord"). Task cards name the mission and machine, never ids.
 
-// R205-F (research/v1.1-memory-skills/07-r205-one-agent-per-minion.md section 4; docs/ux/v112/r205-ui-notes.md):
 // Header mission picker (#mission-picker / #mission-list): "This machine" first, then one entry per open mission (name, state,
 // needs-you mark, waiting-for-app). Picking switches Agent Chat (#chat-to + scoped /mission/api/assist) and Main Canvas (only that
 // entry's panes and tasks) together via c1's kheira:mission-selected event; drafts and canvas selections stay per entry.
@@ -34,7 +33,7 @@ import { createStopController } from "./stop.mjs";
 import { MODE_LABELS } from "./mode.mjs";
 import { announceMission, MISSION_SELECTED, MISSIONS_WAITING, pageBus } from "./talk-to.mjs";
 
-/** R198-E (review fix 1.7): the mode chip's words; the mode is set on the overlord, this page only shows it. */
+/** The mode chip's words; the mode is set on the overlord, this page only shows it. */
 export const MODE_CHIP_SCOPE = "Mode · set on the overlord";
 
 const PICKED_STORAGE_KEY = "kheira.minion.picked";
@@ -47,9 +46,9 @@ const MISSION_STATE_WORDS = { queued: "waiting to start", running: "working", bl
 const STATE_LABEL = { queued: "Waiting", running: "Working", done: "Done", blocked: "Blocked" };
 const LINK_LABEL = { none: "Not joined", pending: "Waiting", joined: "Joined" };
 
-const FINISHED_SHOWN = 20; // R83: finished tasks on screen at once
+const FINISHED_SHOWN = 20; // finished tasks on screen at once
 
-// R180: the agent's pane and the same-app rule come from canvas-slots.mjs, shared with the Operation page
+// The agent's pane and the same-app rule come from canvas-slots.mjs, shared with the Operation page
 const isFinished = (t) => t.state === "done" || t.state === "blocked";
 
 function paneMissionId(pane) {
@@ -128,7 +127,7 @@ function clock(at) {
 }
 
 /**
- * R198-E (review fix 3): what a task card says. Plain names only: the mission by its name and this machine by its name; the
+ * What a task card says. Plain names only: the mission by its name and this machine by its name; the
  * task and mission ids go in the tooltip, never in the text.
  */
 export function describeTask(task, { missions = [], machineName = "" } = {}) {
@@ -142,7 +141,7 @@ export function describeTask(task, { missions = [], machineName = "" } = {}) {
 }
 
 /**
- * R198-E (review fix 2.1): Stop on a minion acts on THIS machine only, at once: POST /ops/stop (this page's own server closes every
+ * Stop on a minion acts on THIS machine only, at once: POST /ops/stop (this page's own server closes every
  * approval still open here and ends every action waiting on one), then the stopped banner with Resume (DELETE /ops/stop after a
  * question). stop.mjs's controller does the requests; the words are the minion's (no mission, no "Stop everything too").
  * opts = { slot, banner, overlay, fetch, setTimer, clearTimer, pollMs, autoRefresh }.
@@ -257,9 +256,9 @@ export function mountMinionStop(doc, opts = {}) {
 }
 
 /**
- * R199-G (r198-spec.md 3 card G; Cheng 11 Dec: "don't forget the full app page and floating chat for minion also"): the minion page gets
+ * The minion page gets
  * the same full-screen app with the floating chat as the overlord. The chat is this machine's (Talk to picks a mission chat here);
- * Stop is this machine only: the page's own #estop and stopped banner (mountMinionStop, R198-E), or this machine's POST /ops/stop
+ * Stop is this machine only: the page's own #estop and stopped banner (mountMinionStop), or this machine's POST /ops/stop
  * when a page has no #estop; Resume is the banner's Resume (DELETE /ops/stop after its question). The mode chip is read-only.
  */
 export function minionFloatingDeps(doc, { fetch } = {}) {
@@ -318,7 +317,7 @@ export function minionFloatingDeps(doc, { fetch } = {}) {
       const opt = sel ? [...(sel.options ?? sel.children ?? [])].find((o) => o.value === sel.value) : null;
       return text(opt);
     },
-    // R198-E's read-only chip (#mode-chip .mode-chip-value); an older page has #mode-pill "Mode: X"
+    // The read-only chip (#mode-chip .mode-chip-value); an older page has #mode-pill "Mode: X"
     modeName: () => {
       const chip = byId("mode-chip");
       if (chip && !chip.hidden) return text(chip.querySelector?.(".mode-chip-value"));
@@ -406,18 +405,18 @@ export function mountMinionOperate(opts = {}) {
   let nodeId = "local";
   let selected = ""; // pane key; "" = nothing chosen yet
   let chosenNone = false;
-  // R180 part A (Cheng: "Never; your pick stays until you change it"): true while the owner's pick holds; the agent's panes then
+  // True while the owner's pick holds; the agent's panes then
   // never move the canvas by themselves. Picking the agent's own pane (or No pane) follows the agent again.
   let ownerPick = false;
   const paneIdOf = (key) => (typeof key === "string" ? key.slice(key.indexOf("\0") + 1) : "");
   let paintedSig = "";
-  let machineName = ""; // R180: this machine's name (picker entries)
-  let agentPane = ""; // R180: the pane this machine's agent last acted in ("agent is here")
-  let extCurrent = ""; // R180: the add-on version this Kheira ships
+  let machineName = ""; // this machine's name (picker entries)
+  let agentPane = ""; // the pane this machine's agent last acted in ("agent is here")
+  let extCurrent = ""; // the add-on version this Kheira ships
   let seededAgentPanes = false;
   const seenAgentKeys = new Set();
   let tasks = [];
-  // v1.1.1 D20 (R196) + v1.1.2 R205-F: open missions on this machine and the currently picked target ("machine" or mission_id).
+  // Open missions on this machine and the currently picked target ("machine" or mission_id).
   let missions = [];
   let assistHandle = null;
   let termHandle = null;
@@ -510,8 +509,8 @@ export function mountMinionOperate(opts = {}) {
   };
 
   function paintTasks() {
-    // R83: running and waiting tasks always show; of the finished ones (done, blocked) the newest FINISHED_SHOWN, then a plain
-    // line says how many older ones are not shown (R198-E: no Clear finished / Show older buttons; the chat does that).
+    // Running and waiting tasks always show; of the finished ones (done, blocked) the newest FINISHED_SHOWN, then a plain
+    // line says how many older ones are not shown (: no Clear finished / Show older buttons; the chat does that).
     const vt = visibleTasks();
     const finished = vt.filter(isFinished).length;
     const hiddenOlder = Math.max(0, finished - FINISHED_SHOWN);
@@ -610,7 +609,7 @@ export function mountMinionOperate(opts = {}) {
     return termHandle;
   }
 
-  // R73 + R198-E (review fix 1.7) + R205-F: the mode of the picked mission, read-only dashed chip; hidden on "This machine".
+  // The mode of the picked mission, read-only dashed chip; hidden on "This machine".
   function applyModeChip(mode, rule = "") {
     const chip = dom.modeChip;
     if (!chip) return;
@@ -656,7 +655,7 @@ export function mountMinionOperate(opts = {}) {
     }
   }
 
-  // R80 (v0.11.1): an Apprentice task that waits for the owner is an Agent Chat message with Approve / Deny inside
+  // An Apprentice task that waits for the owner is an Agent Chat message with Approve / Deny inside
   // (assist-panel.mjs, history from GET /mission/api/assist). This page has no panel of its own for it any more.
 
   function missionDetailText(m, wApp) {
@@ -1152,7 +1151,7 @@ export function mountMinionOperate(opts = {}) {
     if (!selected && !chosenNone && keys.length) selected = keys[0]; // newest first
     const parsed = parseCanvasSourceKey(selected);
 
-    // R180: each entry names this machine and "agent is here" / "owner tab" / its session
+    // Each entry names this machine and "agent is here" / "owner tab" / its session
     const labelOpts = { machine: machineName, agentKey: agentPane };
     if (dom.sourceList) {
       const groups = buildCanvasSourceGroups({
@@ -1252,9 +1251,9 @@ export function mountMinionOperate(opts = {}) {
     if (dom.canvasTasks) dom.canvasTasks.hidden = true;
     if (dom.canvasTerminal) dom.canvasTerminal.hidden = true;
 
-    // R180: a tab whose add-on is older than Kheira says so inside the canvas
+    // A tab whose add-on is older than Kheira says so inside the canvas
     renderExtOlderNotice(dom.extNote, selected ? vp.find((p) => paneKey(p) === selected) ?? null : null, extCurrent);
-    // R180 part A: the canvas shows another pane than the one the agent works in: a small plain line says where the agent is
+    // The canvas shows another pane than the one the agent works in: a small plain line says where the agent is
     const agentAt = agentPane ? vp.find((p) => isAgentHere(p, agentPane)) ?? null : null;
     if (dom.agentNote) {
       const away = Boolean(agentAt) && paneIdOf(selected) !== agentAt.pane_id;
@@ -1285,7 +1284,7 @@ export function mountMinionOperate(opts = {}) {
     }
   }
 
-  // R44: which pane the canvas shows is kept on this machine, so every screen on this page shows the same one.
+  // Which pane the canvas shows is kept on this machine, so every screen on this page shows the same one.
   let lastSharedMain;
   async function loadSharedCanvas() {
     try {
@@ -1333,11 +1332,11 @@ export function mountMinionOperate(opts = {}) {
     if (!dom.picker) return;
     panes = Array.isArray(data?.panes) ? data.panes : [];
     if (data?.node_id) nodeId = data.node_id;
-    // R180: this machine's name, the pane its agent acts in, and Kheira's add-on version
+    // This machine's name, the pane its agent acts in, and Kheira's add-on version
     const nameBefore = machineName;
     machineName = typeof data?.node_name === "string" ? data.node_name : machineName;
     if (machineName !== nameBefore) {
-      paintTasks(); // R198-E: task cards say which machine by name
+      paintTasks(); // task cards say which machine by name
       if (hasMissionPicker) renderChatHeader();
     }
     paintNow();
@@ -1502,7 +1501,7 @@ export function mountMinionOperate(opts = {}) {
       dom.linkState.dataset.state = state;
     }
     if (dom.login) {
-      // R63: no unlabelled "-" pill; the badge shows only once the owner's login is known
+      // No unlabelled "-" pill; the badge shows only once the owner's login is known
       dom.login.textContent = flow?.login || "";
       dom.login.hidden = !flow?.login;
     }
@@ -1727,7 +1726,7 @@ export function mountMinionOperate(opts = {}) {
     }
   });
 
-  // Agent Chat: the shared panel, a fixed box with its input at the bottom (on R205-F pages #mission-picker drives the target).
+  // Agent Chat: the shared panel, a fixed box with its input at the bottom (#mission-picker drives the target).
   if (!hasMissionPicker) {
     mountAssistForTarget(MACHINE_TARGET_ID);
   } else {
@@ -1735,7 +1734,7 @@ export function mountMinionOperate(opts = {}) {
     renderChatHeader();
   }
 
-  // R198-E: Stop for this machine (stop.mjs's controller on this page's own /ops/stop); with pollMs 0 no poll timer runs.
+  // Stop for this machine (stop.mjs's controller on this page's own /ops/stop); with pollMs 0 no poll timer runs.
   const stopHandle = mountMinionStop(doc, {
     slot: dom.stopSlot,
     banner: dom.stopBanner,
@@ -1785,7 +1784,7 @@ export function mountMinionOperate(opts = {}) {
   };
   win?.addEventListener?.("message", onMessage);
 
-  // R199-G: floating mode on the minion too (the boot loads floating.mjs; a test passes mountFloating)
+  // Floating mode on the minion too (the boot loads floating.mjs; a test passes mountFloating)
   const floatHandle = typeof opts.mountFloating === "function" ? opts.mountFloating(doc, { ...minionFloatingDeps(doc, { fetch: doFetch ?? undefined }), ...(win ? { window: win } : {}) }) : null;
 
   return {
@@ -1818,7 +1817,7 @@ if (typeof document !== "undefined" && document.getElementById("operate-root")) 
   import("./flow-nav.mjs")
     .then((m) => {
       const bar = m.mountFlowNav(document.getElementById("flow-slot"), { current: "operate" });
-      // R63: the steps are the second header line; flow-nav hides itself once setup is complete, this row keeps it
+      // The steps are the second header line; flow-nav hides itself once setup is complete, this row keeps it
       return bar?.ready?.then(() => {
         if (bar.nav) bar.nav.hidden = false;
       });
@@ -1826,7 +1825,7 @@ if (typeof document !== "undefined" && document.getElementById("operate-root")) 
     .catch(() => {});
   Promise.all([
     import("./assist-panel.mjs").catch(() => null),
-    // R199-G: floating mode (minion_pages.ts serves it since R198-E); without it the page works as before
+    // Floating mode (minion_pages.ts serves it); without it the page works as before
     import("./floating.mjs").catch(() => null),
   ]).then(([assist, floating]) =>
     mountMinionOperate({

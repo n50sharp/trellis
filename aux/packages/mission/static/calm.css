@@ -1,4 +1,4 @@
-/* Calm cards and badge rules (T132, E17-S05o; spec 010 design decision 7).
+/* Calm cards and badge rules (spec 010 design decision 7).
    Specification references:
    - specs/010-ops-setup/spec.md design decision 7 ("Calm cards checklist"):
      One count source (counts.mjs) writes every badge and the top-bar summary;
@@ -133,7 +133,7 @@ blink,
   border-color: var(--block, #ef4444);
 }
 
-/* 5. One focus ring (2 px amber) for every control (R198-B2, r198-spec.md 6 / 5.4) */
+/* 5. One focus ring (2 px amber) for every control (r198-spec.md 6 / 5.4) */
 :focus-visible,
 button:focus-visible,
 a:focus-visible,

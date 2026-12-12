@@ -1,6 +1,6 @@
-// Built-in tabs of the /mission/ page (T109, E36-S04), registered through the tab registry like any plugin would.
+// Built-in tabs of the /mission/ page, registered through the tab registry like any plugin would.
 // Specification references:
-// - specs/010-ops-setup/spec.md design decision 1 (operations pages only: Mission, Live, Findings; R113b removed the unused Machines and Approvals placeholders)
+// - specs/010-ops-setup/spec.md design decision 1 (operations pages only: Mission, Live, Findings; no Machines or Approvals placeholders)
 // - specs/009-missions/spec.md design decision 6 (tabs)
 // - Live and Findings are placeholders filled by replaceTab.
 //   later() and LATER are kept exported for sprint 14, unused in sprint 11.
@@ -58,7 +58,7 @@ export function renderMission(el, ctx = {}) {
   if (!kanban.dataset.kanbanMounted) {
     mountKanban(kanban, { missionId: ctx.missionId, minionId: ctx.minionId, apiBase: ctx.api?.base, ...(ctx.kanban ?? {}) });
   }
-  // The chat module (T110) mounts itself on #chat when the page loads it; nothing to do here if it is absent.
+  // The chat module mounts itself on #chat when the page loads it; nothing to do here if it is absent.
 }
 
 const placeholder = () => {};

@@ -1,8 +1,8 @@
-// R199-G floating mode, browser version (Fullscreen API): the app on the canvas fills the screen and Kheira floats on top with
+// Floating mode, browser version (Fullscreen API): the app on the canvas fills the screen and Kheira floats on top with
 // only the chat panel and a few essentials (Stop, Take over / Give back, the read-only mode, Recording · Stop).
 // Spec: docs/ux/v112/r198-spec.md section 1 "R199 floating mode", 3 card G, 6 (fixes 2.6, 2.7, 4.2-4.5, 5.5);
 //       docs/ux/v112/r199-floating.html sections 1-5 (360 x 520, bottom right, 20 px edges, idle 78% / active 94%).
-// Owner words: CHANGELOG R199 (Cheng 11 Dec); Cheng's pick: the browser Fullscreen API version (card H is not in v1.1.2).
+// Cheng's pick (11 Dec): the browser Fullscreen API version.
 // Sources (REUSE FIRST): no floating / drag panel in Hermes Agent (Python, no browser UI), pi (terminal UI) or Kheira itself;
 // ported here: the WCAG relative-luminance formula from canvas/static/theme/ember.test.mjs (contrast check) and the
 // "load my stylesheet next to me once" pattern of stop.mjs / learn.mjs ensureCss. The chat's words arrive through
@@ -160,7 +160,7 @@ export function domStop(doc) {
       return Boolean(b);
     },
     state() {
-      // the overlord's stop.mjs marks the body; the minion's mountMinionStop (R198-E) marks its banner
+      // the overlord's stop.mjs marks the body; the minion's mountMinionStop marks its banner
       const stopped = Boolean(doc.body?.classList?.contains?.("fleet-stopped")) || Boolean(banner()?.classList?.contains?.("is-stopped"));
       return { stopped, canStopAll: stopped && Boolean(banner()?.querySelector?.(".stop-all-btn")) };
     },
@@ -350,7 +350,7 @@ export function mountFloating(doc, deps = {}) {
 
   function pillLine() {
     const mission = call(deps.missionName, "");
-    // Stop withdraws the pending approvals (stop.mjs, D42), so a stopped mission says so first
+    // Stop withdraws the pending approvals (stop.mjs), so a stopped mission says so first
     if (state.stopped) return `Stopped · ${mission || "everything"}`;
     if (state.needs > 0) return `${state.needs} needs you · ${state.needsText || "Approve a step?"}`;
     if (state.waitingElsewhere.length > 0) {

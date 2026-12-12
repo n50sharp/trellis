@@ -1,4 +1,4 @@
-/* R78: the goal check beside the mission picker. Uses the ember theme tokens already loaded by operate.html.
+/* The goal check beside the mission picker. Uses the ember theme tokens already loaded by operate.html.
    The top bar is a fixed 64px row: only the one-line pill lives in it. The body (goals, Complete, note, Override) is a
    drop-down anchored under the pill, out of the row's flow, so it can never be clipped by the bar. */
 .goal-check {

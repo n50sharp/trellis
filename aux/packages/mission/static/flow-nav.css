@@ -1,4 +1,4 @@
-/* Flow bar: thin row of four step links; R67 ember tokens come from theme/ember.css. */
+/* Flow bar: thin row of four step links; ember tokens come from theme/ember.css. */
 .flow-nav {
   display: flex;
   align-items: center;

@@ -2,7 +2,7 @@
 // A browser allows 6 HTTP/1.1 connections per host; the Operation page mounted six components that each opened
 // /mission/api/stream, which used every connection and left the terminal POST (and every fetch after it) waiting.
 // Components only call addEventListener(type, fn) and close(); this gives them exactly that.
-// D66 (v0.11.7): one shared class per real EventSource class for the whole page, and every component asks for it
+// One shared class per real EventSource class for the whole page, and every component asks for it
 // (pageEventSource), so a component that is mounted without an EventSource still joins the one page stream.
 const perBase = new WeakMap(); // real class -> shared class
 export function makeSharedEventSource(Base) {

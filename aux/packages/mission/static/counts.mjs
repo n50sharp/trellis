@@ -1,4 +1,4 @@
-// The one count source for badges and the top-bar summary (T132, E17-S05o).
+// The one count source for badges and the top-bar summary.
 // Specification references:
 // - specs/010-ops-setup/spec.md design decision 7 ("Calm cards checklist"):
 //   One count source (counts.mjs) writes every badge and the top-bar summary;
@@ -6,7 +6,7 @@
 //   red only for Stop and expired; no blinking; numbers right-aligned.
 // - specs/010-ops-setup/tasks.md "HTTP shapes":
 //   GET /mission/api/<id>/kanban, GET /mission/api/machines, and SSE /mission/api/stream event `kanban`.
-// - R113b: no approvals count here any more: approvals live in Agent Chat only.
+// - No approvals count here: approvals live in Agent Chat only.
 //
 // Plain ES module, no build step. All DOM text goes through textContent; never innerHTML.
 import { pageEventSource } from "./shared-es.mjs";

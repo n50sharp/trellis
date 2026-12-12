@@ -1,8 +1,8 @@
-// v1.1.0 C10 (docs/78-v110-design.md 1 M1, 6.5, 6.9 'C10'): Memory tab beside Learned skills on the Operation page
+// Memory tab beside Learned skills on the Operation page
 // (overlord and minion). Strictly read-only: no action buttons; every row shows source, ref, and 'tell Kheira' hint.
-// v1.1.1 D5 (research/v1.1-memory-skills/05-v1.1.1-design.md D5, M7-M9): conflict pairs side-by-side (D2 conflict_with),
-// fact history 'since D Mon (before: ...)' (D1 supersedes), and sleep-pass change quotes + undo words (D3 from).
-// v1.1.2 M10-M12 (research/v1.1-memory-skills/06-v1.1.2-design.md section 0): read-only Lessons (sentence, task + result,
+// Conflict pairs side-by-side (conflict_with),
+// fact history 'since D Mon (before: ...)' (supersedes), and sleep-pass change quotes + undo words (from).
+// Read-only Lessons (sentence, task + result,
 // helped/hurt counts, 'from <machine>' when shared) and Workflow skills (name, 'used n of 2 to keep' / kept / retired).
 // Reuse: hermes hermes_cli/journey.py _build_payload + agent/learning_graph_render.py (row fields: text, source, state);
 // Kheira learn.mjs (ensureCss, api, el, panel toggle, fitPanel, list pattern, learn-health-badges).

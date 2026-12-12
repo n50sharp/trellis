@@ -1,5 +1,5 @@
 // Trellis Mission Setup page (specs/015-ui-flow/spec.md scenario 2 & design decision 6).
-// R198-F (docs/ux/v112/r198-spec.md section 1 "Setup pages", card F): no "+ Add" buttons; every list ends in an
+// No "+ Add" buttons; every list ends in an
 // empty trailing row and Enter adds the next one; the lists fold under More details with a count line; the wizard
 // step nav shows only while setup is not complete; "Done" goes back to Operation.
 // Plain ES module, no build step. Every DOM text write uses textContent.
@@ -93,12 +93,12 @@ function renderChipList(doc, container, items, onRemove) {
   });
 }
 
-/** R198-F: "2 sub goals", "1 criterion": the More details count line words. */
+/** "2 sub goals", "1 criterion": the More details count line words. */
 function countWords(n, one, many) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** R198-F: the More details summary line, e.g. "· 2 sub goals · 1 role · window 09:00–17:00 UTC". Empty parts are left out. */
+/** The More details summary line, e.g. "· 2 sub goals · 1 role · window 09:00–17:00 UTC". Empty parts are left out. */
 export function moreDetailsCountText({ subGoals = 0, roles = 0, systems = 0, window = null, criteria = 0, constraints = 0, interests = 0 } = {}) {
   const parts = [];
   if (subGoals) parts.push(countWords(subGoals, "sub goal", "sub goals"));
@@ -145,7 +145,7 @@ export function mountMissionSetup({
 
   const params = new URLSearchParams(location?.search || "");
   const isNewMode = params.get("new") === "1";
-  // D29: ?mission=<id> reopens THAT mission's setup (the Setting-up button on the stage bar).
+  // ?mission=<id> reopens THAT mission's setup (the Setting-up button on the stage bar).
   const requestedId = isNewMode ? "" : (params.get("mission") || "").trim();
 
   const el = {
@@ -154,7 +154,7 @@ export function mountMissionSetup({
     subObjectivesList: doc.getElementById("sub-objectives-list"),
     rolesList: doc.getElementById("roles-list"),
     systemsList: doc.getElementById("systems-list"),
-    // R113m: the machines the mission is pinned to (the page may leave this list out: the mission then keeps the machines it has)
+    // The machines the mission is pinned to (the page may leave this list out: the mission then keeps the machines it has)
     machinesList: doc.getElementById("machines-list"),
     moreCount: doc.getElementById("more-details-count"),
     moreDetails: doc.getElementById("more-details"),
@@ -185,7 +185,7 @@ export function mountMissionSetup({
 
   const state = {
     existingDraftId: "",
-    /** D29: the draft or planned mission this page is editing; Save changes sends a PATCH for it. */
+    /** The draft or planned mission this page is editing; Save changes sends a PATCH for it. */
     editId: "",
     /** Nothing to save: the mission has already started (or was not found). */
     locked: false,
@@ -193,12 +193,12 @@ export function mountMissionSetup({
     draftCriteria: [],
     draftConstraints: [],
     draftInterests: [],
-    /** R113m: the machines the open mission is pinned to; kept and sent back when the page has no machines list to edit them in. */
+    /** The machines the open mission is pinned to; kept and sent back when the page has no machines list to edit them in. */
     machines: [],
   };
   const pageLoader = createPageLoader(doc);
 
-  /** R71: an existing mission (open by ?mission=<id>) can be deleted for good, after a plain confirm. */
+  /** An existing mission (open by ?mission=<id>) can be deleted for good, after a plain confirm. */
   function setDeleteConfirm(open) {
     if (el.deleteRow) el.deleteRow.hidden = !open;
     if (el.btnDelete) el.btnDelete.hidden = open || !state.editId;
@@ -223,7 +223,7 @@ export function mountMissionSetup({
   }
 
   function syncActionButtons() {
-    // R198-F: the wizard step nav only while setup is not complete
+    // The wizard step nav only while setup is not complete
     if (el.flowSlot) el.flowSlot.hidden = state.setupComplete;
     if (el.formTitle) el.formTitle.textContent = isNewMode ? "New mission" : "Mission setup";
     if (el.btnDelete) el.btnDelete.hidden = !state.editId || Boolean(el.deleteRow && !el.deleteRow.hidden);
@@ -281,7 +281,7 @@ export function mountMissionSetup({
     return btn;
   }
 
-  /** R198-F: a row "has text" when any of its inputs is not blank. */
+  /** A row "has text" when any of its inputs is not blank. */
   function rowHasText(row) {
     return Array.from(row?.querySelectorAll?.("input") ?? []).some((input) => String(input.value ?? "").trim() !== "");
   }
@@ -291,7 +291,7 @@ export function mountMissionSetup({
     return kids.length ? kids[kids.length - 1] : null;
   }
 
-  /** R198-F: every list ends in one empty row (the place to type the next entry). */
+  /** Every list ends in one empty row (the place to type the next entry). */
   function ensureTrailingRow(list, addRow) {
     if (!list) return;
     const last = lastChild(list);
@@ -299,7 +299,7 @@ export function mountMissionSetup({
   }
 
   /**
-   * R198-F: Enter in a list row never submits; in the trailing row with text it adds the next empty row and moves
+   * Enter in a list row never submits; in the trailing row with text it adds the next empty row and moves
    * there. Replaces the old "+ Add" buttons.
    */
   function wireRow(row, list, addRow) {
@@ -391,7 +391,7 @@ export function mountMissionSetup({
     return row;
   }
 
-  /** R198-F: the counts shown next to "More details", so a closed fold still says what is inside. */
+  /** The counts shown next to "More details", so a closed fold still says what is inside. */
   function updateMoreCount() {
     if (!el.moreCount) return;
     el.moreCount.textContent = moreDetailsCountText({
@@ -449,7 +449,7 @@ export function mountMissionSetup({
       .filter(Boolean);
   }
 
-  /** R113m: the machines the owner picked, as written in the list, else the ones the open mission already has. */
+  /** The machines the owner picked, as written in the list, else the ones the open mission already has. */
   function readMachines() {
     if (!el.machinesList) return [...state.machines];
     return Array.from(el.machinesList.querySelectorAll(".machine-input"))
@@ -561,7 +561,7 @@ export function mountMissionSetup({
     return payload;
   }
 
-  /** D29: everything the page shows, as a PATCH body. Empty lists and empty text are sent so a removed item is removed. */
+  /** Everything the page shows, as a PATCH body. Empty lists and empty text are sent so a removed item is removed. */
   function buildUpdatePayload() {
     addStringDraftItem(el.criteriaInput, state.draftCriteria, renderMoreDetailLists);
     addStringDraftItem(el.constraintInput, state.draftConstraints, renderMoreDetailLists);
@@ -578,7 +578,7 @@ export function mountMissionSetup({
         sub_objectives: readSubObjectives(),
         roles: readRoles(),
         systems: readSystems(),
-        // R113m: sent whenever the page can edit the pin or the mission has one (an emptied list unpins); otherwise left out
+        // Sent whenever the page can edit the pin or the mission has one (an emptied list unpins); otherwise left out
         ...(el.machinesList || state.machines.length > 0 ? { machines: readMachines() } : {}),
         scope: (el.fieldScope?.value ?? "").trim(),
         time_window:
@@ -659,7 +659,7 @@ export function mountMissionSetup({
     if (state.locked) return;
     const saveId = state.editId || (!isNewMode ? state.existingDraftId : "");
     if (saveId) {
-      // D29: an existing mission is saved, not recreated; the edits are no longer thrown away.
+      // An existing mission is saved, not recreated; the edits are no longer thrown away.
       try {
         setButtonLoading(el.btnNext, true);
         pageLoader.start();
@@ -719,7 +719,7 @@ export function mountMissionSetup({
     }
   }
 
-  /** D29: open one mission's setup. Only a draft or planned mission can be changed; R122: a finished or stopped one can be set up again. */
+  /** Open one mission's setup. Only a draft or planned mission can be changed; a finished or stopped one can be set up again. */
   async function loadForEdit(id, flowPromise) {
     const flow = await flowPromise;
     state.setupComplete = Boolean(flow?.setup_complete);
@@ -822,7 +822,7 @@ export function mountMissionSetup({
   addSystemRow();
 
   // Wire UI events
-  // R198-F: Enter adds a criterion, constraint or interest (no Add buttons); it never submits the page.
+  // Enter adds a criterion, constraint or interest (no Add buttons); it never submits the page.
   // (by key: prefill replaces the state arrays, so a captured array would go stale)
   for (const [input, key] of [
     [el.criteriaInput, "draftCriteria"],
@@ -891,7 +891,7 @@ if (typeof document !== "undefined") {
         }
       })
       .catch(() => {
-        // assist-panel.mjs is provided by T205
+        // assist-panel.mjs is loaded separately
       });
   }
 }

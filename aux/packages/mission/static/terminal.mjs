@@ -1,4 +1,4 @@
-// Trellis Terminal panel (spec 015 design decision 7, scenario 6; tasks.md 'HTTP shapes' /mission/api/terminal; T209).
+// Trellis Terminal panel (spec 015 design decision 7, scenario 6; tasks.md 'HTTP shapes' /mission/api/terminal).
 // Plain ES module, no build step. All text goes in through textContent; never writes innerHTML.
 import { pageEventSource } from "./shared-es.mjs";
 
@@ -101,7 +101,7 @@ export function formatDecisionState(row, nowMs) {
   return { state, label: "done" };
 }
 
-/** R38: label of a tool-call state (the same words as a command's). */
+/** Label of a tool-call state (the same words as a command's). */
 export function formatCallState(call) {
   switch (call?.state) {
     case "ok": return { state: "ok", label: "ok" };
@@ -167,7 +167,7 @@ export function mountTerminal(container, opts = {}) {
   }
   filterSelect.value = "all";
 
-  // R83: Clear empties the list on screen and remembers the newest call (per page); nothing is deleted from the ledger.
+  // Clear empties the list on screen and remembers the newest call (per page); nothing is deleted from the ledger.
   const clearBtn = el(doc, "button", "term-clear", "Clear");
   clearBtn.type = "button";
   clearBtn.setAttribute("title", "Clear this list. The calls stay in the history.");
@@ -223,7 +223,7 @@ export function mountTerminal(container, opts = {}) {
   const callNodes = new Map();
   let emptyNode = null;
 
-  // R83: the clear point = the newest call id (and time) when the owner pressed Clear, kept per page in localStorage.
+  // The clear point = the newest call id (and time) when the owner pressed Clear, kept per page in localStorage.
   let storage = null;
   try {
     storage = opts.storage !== undefined ? opts.storage : (typeof localStorage !== "undefined" ? localStorage : null);
@@ -776,7 +776,7 @@ export function mountTerminal(container, opts = {}) {
       if (!res.ok) return false;
       const body = await res.json().catch(() => null);
       if (!body || !Array.isArray(body.rows)) return false;
-      // R83: typed commands from before the last Clear stay off the screen (they are still in the ledger)
+      // Typed commands from before the last Clear stay off the screen (they are still in the ledger)
       const cut = clearAtMs();
       rows = body.rows.filter((r) => !(cut && Date.parse(r.at) <= cut)).slice(-50);
       renderLog();
@@ -922,7 +922,7 @@ export function mountTerminal(container, opts = {}) {
     if (!closed && doc?.visibilityState !== "hidden" && !isElementHidden(container)) void loadCalls();
   };
   doc?.addEventListener?.("visibilitychange", onVisibility);
-  // D106 review: a card restored after being minimized loads its calls at once (a DOM-only check each second, no request while hidden)
+  // A card restored after being minimized loads its calls at once (a DOM-only check each second, no request while hidden)
   let wasHidden = isElementHidden(container);
   const restoreTimer = setTimer(() => {
     const hidden = isElementHidden(container);

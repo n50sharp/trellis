@@ -1,4 +1,4 @@
-// R56: Trellis startup / loading screen (design A, war-room map table).
+// Trellis startup / loading screen (design A, war-room map table).
 // Plain ES module, no build step. Uses textContent only; never writes HTML strings.
 
 export const STARTUP_STORAGE_KEY = "trellis.startup.shown";

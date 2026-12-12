@@ -1,5 +1,5 @@
-// R84 (v0.11.2) "Watch/Learn": one button on the Operation & minion pages starts both step recording (R72) and data-call
-// capture (R75) on the same pane; Stop stops both and shows ONE review card with Steps and Data calls and one Save.
+// "Watch/Learn": one button on the Operation & minion pages starts both step recording and data-call
+// capture on the same pane; Stop stops both and shows ONE review card with Steps and Data calls and one Save.
 // Plain ES module, no build step. All text goes in through textContent; nothing writes HTML.
 
 const API_BASE = "/mission/api";
@@ -135,13 +135,13 @@ export function mountLearn(doc, slot, ctx = {}) {
     ops: [],
     editing: "", // skill id being renamed
     confirmDelete: "",
-    // R134: this node shares skills with other machines, and the skills still waiting for their app here
+    // This node shares skills with other machines, and the skills still waiting for their app here
     sharing: false,
     waiting: [],
-    // R158: the planner's lessons per app (null: this machine does not plan, the section stays hidden)
+    // The planner's lessons per app (null: this machine does not plan, the section stays hidden)
     planner: null,
     confirmLesson: "",
-    // v1.1.0 C16: read-only skill health summaries and cached per-skill details
+    // read-only skill health summaries and cached per-skill details
     health: [],
     healthBySkill: new Map(),
     healthDetails: new Map(),
@@ -213,7 +213,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   healthPanel.append(healthHead, healthHintEl, healthList);
   const opsHead = el(doc, "h3", "learn-ops-head", "Learned ops");
   const opsList = el(doc, "ul", "learn-ops-list");
-  // R158: what the mission planner learned from earlier missions, per app, each lesson with Delete
+  // What the mission planner learned from earlier missions, per app, each lesson with Delete
   const planHead = el(doc, "h3", "learn-plan-head", "Planner lessons");
   const planNote = el(doc, "p", "learn-plan-note", "What the mission planner learned from earlier missions in each app. It uses these when it plans; delete one to stop that.");
   const planList = el(doc, "ul", "learn-plan-list");
@@ -252,7 +252,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
   }
 
-  /** R134: where a skill came from, in plain words. */
+  /** Where a skill came from, in plain words. */
   function origin(s) {
     const out = [];
     if (s.made_on) out.push(el(doc, "span", "learn-made-on", `made on ${s.made_on}`));
@@ -260,7 +260,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     return out;
   }
 
-  /** R134: a shared skill is on other machines too, so Delete asks which. Every machine is the usual answer. */
+  /** A shared skill is on other machines too, so Delete asks which. Every machine is the usual answer. */
   function askWhere(s) {
     const box = el(doc, "span", "learn-delete-ask");
     box.setAttribute("role", "group");
@@ -306,7 +306,7 @@ export function mountLearn(doc, slot, ctx = {}) {
       }
       const title = el(doc, "span", "learn-title", s.title);
       const meta = el(doc, "span", "learn-meta", stepsText(s.steps));
-      // D96: the skill's one test run, in plain words: working / not working yet: <reason> / untested: may change data
+      // The skill's one test run, in plain words: working / not working yet: <reason> / untested: may change data
       const test = el(doc, "span", "learn-test", typeof s.test_words === "string" && s.test_words ? s.test_words : "untested");
       test.setAttribute("data-test", s.test?.status ?? "untested");
       if (st.sharing && st.confirmDelete === s.id) {
@@ -384,7 +384,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
   }
 
-  /** v1.1.0 C16: read-only Skill health panel (badges, runs, failure groups, cause, chat words, lazy what-changed). */
+  /** read-only Skill health panel (badges, runs, failure groups, cause, chat words, lazy what-changed). */
   function renderHealth() {
     const shown = Array.isArray(st.health) && st.health.length > 0;
     healthPanel.hidden = !shown;
@@ -442,7 +442,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     healthList.replaceChildren(...rows);
   }
 
-  /** R158: the planner's lessons, per app: the lesson in plain words, Delete (asks once more), and "This was done" for a refused page. */
+  /** The planner's lessons, per app: the lesson in plain words, Delete (asks once more), and "This was done" for a refused page. */
   function renderPlanner() {
     const apps = st.planner;
     const shown = Array.isArray(apps);
@@ -893,7 +893,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     await refreshPlanner();
   }
 
-  // v1.0.12: an attached browser tab (add-on id x-<tab>-<hex>) always takes the add-on routes, even when a page forgot its source:
+  // An attached browser tab (add-on id x-<tab>-<hex>) always takes the add-on routes, even when a page forgot its source:
   // the local Watch/Learn routes never hear the owner's clicks on a tab and ask a "Record this app's data calls" card for nothing
   const isExtPane = (p) => p?.source === "browser_ext" || /^x-[A-Za-z0-9_-]+-[0-9a-f]{6}$/.test(String(p?.pane_id ?? ""));
 

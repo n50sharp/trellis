@@ -1,4 +1,4 @@
-/* Voice controls & status indicator (R77). Uses ember.css tokens; never sets page background. */
+/* Voice controls & status indicator. Uses ember.css tokens; never sets page background. */
 
 .voice-bar {
   display: inline-flex;

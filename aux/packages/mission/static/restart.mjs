@@ -1,4 +1,4 @@
-// Shared Restart control + confirm dialog + R41 loading + auto-reconnect (R34, v0.10.5).
+// Shared Restart control + confirm dialog + loading + auto-reconnect.
 // Plain ES module, no build step. All text goes in via textContent; never writes HTML strings.
 
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
@@ -75,7 +75,7 @@ export async function waitForReconnect(opts = {}) {
 }
 
 /**
- * Bind the Restart menu items, confirm dialog, R41 loading indicator, and auto-reconnect.
+ * Bind the Restart menu items, confirm dialog, loading indicator, and auto-reconnect.
  */
 export function createRestartController(opts = {}) {
   const doc = opts.doc ?? null;

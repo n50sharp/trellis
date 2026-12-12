@@ -1,4 +1,4 @@
-/* Mission stage bar: Setting-up, Apprentice, Operator, Supervisor (T208, R67).
+/* Mission stage bar: Setting-up, Apprentice, Operator, Supervisor.
    Uses ember.css tokens; never sets page background. */
 
 .stage-bar-wrap {
