@@ -86,7 +86,8 @@ export {
 } from "./fingerprint.ts";
 export type { FailureKey } from "./fingerprint.ts";
 // v1.1.0 R1: the fleet redaction pass (one module, card t_aa1a14ce K2), re-exported by @trellis/memory by package name.
-export { REDACTED, redactForFleet, redactSensitiveText } from "./redact.ts";
+// v1.2.0 N11: redactSecrets (compaction, handover and fallback reasons) too, so agent-runtime imports it by package name.
+export { REDACTED, redactForFleet, redactSecrets, redactSensitiveText } from "./redact.ts";
 export type { Redacted } from "./redact.ts";
 
 // v1.1.0 R1: moved here from @trellis/skills (skills re-exports them unchanged) so @trellis/tools can use them without a

@@ -2,11 +2,11 @@
 //
 // A TypeScript port of is_sensitive() and redact() from hermes-jev (jevkit/privacy.py), MIT licence,
 // Copyright (c) Steve Darlow. The patterns and the reasons in the comments below are his; the licence text is in
-// the release notice file (card vnotice). Used together with ./redact.ts (redactSecrets): that one masks credential
+// the release notice file (card vnotice). Used together with aux-sdk redactSecrets: that one masks credential
 // shapes, this one adds contact details, card numbers and long random tokens.
 //
 // Rule: every string that could go to JEV passes gateStrings() first. A sensitive string means NO call at all.
-import { redactSecrets } from "./redact.ts";
+import { redactSecrets } from "@trellis/aux-sdk";
 
 const SECRET_WORDS =
   /(api[_ -]?key|access[_ -]?token|authorization\s*:|bearer\s+[a-z0-9._-]{8,}|password|passwd|client[_ -]?secret|session[_ -]?cookie|credit[_ -]?card|card[_ -]?number|\bcvv\b|\bssn\b|private[_ -]?key|BEGIN [A-Z ]*PRIVATE KEY)/i;

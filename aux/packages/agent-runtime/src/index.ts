@@ -28,7 +28,7 @@ export type { LaneOptions } from "./lane.ts";
 export { effectiveToolsets, PROFILE_DEFAULTS, resolveProfile } from "./profile.ts";
 export type { LaneConfig, ResolvedProfile } from "./profile.ts";
 
-export { REDACTED, redactSecrets } from "./redact.ts";
+export { REDACTED, redactSecrets } from "@trellis/aux-sdk";
 export { isTrivialPrompt } from "./retrieval.ts";
 export { buildProvenance, fenceToolContent, fenceUntrusted, isFenced, ProvenanceTable, UNTRUSTED_TOOLS } from "./untrusted.ts";
 export type { ProvenanceEntry } from "./untrusted.ts";
