@@ -3,12 +3,15 @@
 systematic testing). Nothing in the library reads a file or runs a command: the shell script does the ssh, tar,
 scp and the package loop, and calls this for the argument check, the ordered plan and the one 'testrun' summary line.
 
-Library (no I/O):  parse_args, plan, parse_live, overhead_seconds, parse_sampler, format_testrun,
+Library (no I/O):  go_step, pick_go, go_fast_script (v1.2.0 T11; they read only the tier map next to this file),
+                   parse_args, plan, parse_live, overhead_seconds, parse_sampler, format_testrun,
                    format_testrun_error, parse_testrun,
                    warm_plan, install_needed, warm_name, valid_sha, manifest        (v1.2.0 T10, warm tree)
                    cap_args, node_shim, idle_wait, run_locked                       (v1.2.0 T9, load cap)
 Command line (the only I/O, for the shell script):
   args <worktree> [package ...]      prints  W='...'  and  PKGS='...'  for the shell to eval (exit 2 on a bad call)
+  go-pick <changed-file> <package>... prints the package names with 'go-fast' turned into 'go' when the change needs it
+  go-fast-script <changed-file>      prints the shell block of the fast Go step for the runner's remote script (T11)
   plan [package ...]                 prints one step per line: prep, pkg <name> ..., teardown
   testrun <sha> <stamped-live-file> [sampler-file]
                                      prints the 'testrun' line (exit 1 and an 'error=' line when the run cannot be read)
@@ -29,6 +32,12 @@ one run at a time holds ~/kheira-ci/.testrun.lock (a second caller waits and say
 starts the run waits (30 s steps, at most 10 min, then runs anyway and says so) until the host is under 25 % CPU for
 two samples in a row.
 
+Go step (T11, R209): 'go' is always the full step (gofmt on all of core, vet linux and windows, go test). 'go-fast' is
+gofmt on the changed core files plus go vet linux. A 'go-fast' request becomes 'go' when the change since main touches
+core/, a file go test reads outside core (GO_ALSO_READS: the build tags, the Node signer) or a folder both sides read (the
+tier map's shared lane), when nothing is known about the change,
+or when every package was asked for.
+
 Warm tree (T10, R209): Ryzen keeps ~/kheira-ci/warm/<branch>/ with a .sent-commit file. When that commit is an ancestor
 of the commit under test, only `git diff --name-only <sent>..HEAD` (and the deleted paths) travel; the lockfile and
 aux/vendor decide whether `pnpm install` runs again. Stamped live lines also carry '=== SENT <kb> <full|warm|cold>'.
@@ -40,6 +49,7 @@ The first line starts the run, the first '=== PKG' line ends the overhead, a pac
 """
 import fcntl
 import hashlib
+import importlib.util
 import os
 import re
 import shlex
@@ -265,6 +275,64 @@ def parse_testrun(line):
             n, s = tok.rsplit(":", 1)
             out["packages"].append((n, int(s)))
     return out
+
+
+# ---- T11: the Go step split (R209) ----
+def _tiers():
+    """(scripts/test_tiers.py, its map): the one place that says which paths are core and which both sides read.
+    Loaded only when asked: on Ryzen this library runs alone (guard), and -I keeps the script folder off sys.path."""
+    spec = importlib.util.spec_from_file_location("test_tiers", os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_tiers.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod, mod.load_map()
+
+
+# Files outside core/ that go test reads and the shared lane does not cover: the build tags, and the Node signer that
+# core/internal/envelope/sign_interop_test.go runs.
+GO_ALSO_READS = ("scripts/go-tags.sh", "aux/scripts/sign-artifact.mts")
+
+
+def go_step(changed_paths, all_packages=False):
+    """Which Go step a change needs: 'go' (full) or 'go-fast'. Anything unknown means 'go'."""
+    if all_packages or not changed_paths:
+        return "go"
+    try:
+        tiers, m = _tiers()
+        full = any(p in GO_ALSO_READS or tiers.lane_of(p, m)[0] in ("core", "shared") for p in changed_paths)
+    except (OSError, ValueError, KeyError):
+        return "go"
+    return "go" if full else "go-fast"
+
+
+def pick_go(packages, changed_paths):
+    """The request with 'go-fast' resolved. Only 'go-fast' is ever changed: a request for 'go' stays the full step."""
+    out = list(packages)
+    if "go-fast" not in out:
+        return out
+    if "go" in out:   # the full step covers the fast one: never both
+        return [p for p in out if p != "go-fast"]
+    try:
+        every = set(_tiers()[1]["packages"]) <= set(out)
+    except (OSError, ValueError, KeyError):
+        every = True
+    step = go_step(changed_paths, every)
+    return [step if p == "go-fast" else p for p in out]
+
+
+def go_fast_script(go_flag, changed_paths):
+    """Shell block for the runner's remote script ($R = the unpacked repo): gofmt on the changed core files, then go vet
+    for linux. Prints the same 'ℹ pass/fail' lines as a package."""
+    files = [p[len("core/"):] for p in changed_paths or [] if p.startswith("core/") and p.endswith(".go")]
+    checks = []
+    if files:   # a deleted file is in the change list but not in the tree
+        checks.append('{ o=$(for g in %s; do [ ! -f "$g" ] || gofmt -l "$g" 2>&1; done); [ -z "$o" ] || { echo "gofmt: $o" | head -3; false; }; }'
+                      % " ".join(shlex.quote(f) for f in files))
+    checks.append('{ o=$(go vet %s -tags "$T" ./... 2>&1) || { echo "$o" | tail -3; false; }; }' % go_flag)
+    body = "".join("  if %s; then n=$((n+1)); else f=1; fi\n" % c for c in checks)
+    return ('(cd "$R/core" || { echo "ℹ pass 0"; echo "ℹ fail 1"; exit; }\n'
+            '  T="$(bash ../scripts/go-tags.sh)"; f=0; n=0\n'
+            + body +
+            '  echo "ℹ pass $n"; echo "ℹ fail $f")\n')
 
 
 # ---- T10: warm tree (no I/O: the shell runs git and ssh and passes the lists in) ----
@@ -506,6 +574,24 @@ def main(argv):
             return 2
         print("W=%s\nPKGS=%s" % (shlex.quote(a.worktree), shlex.quote(" ".join(a.packages))))
         return 0
+    if cmd == "go-pick" and len(rest) >= 2:
+        try:
+            changed = _lines(rest[0])
+        except OSError:
+            changed = None
+        picked = pick_go(rest[1:], changed)
+        if "go-fast" in rest[1:] and "go" not in rest[1:] and "go" in picked:
+            print("go-fast: this change needs the full go step (core, build tags or shared files changed, the change is "
+                  "not known, or all packages were asked)", file=sys.stderr)
+        print(" ".join(picked))
+        return 0
+    if cmd == "go-fast-script" and len(rest) == 1:
+        try:
+            changed = _lines(rest[0])
+        except OSError:
+            changed = []
+        sys.stdout.write(go_fast_script(cap_args().go_flag, changed))
+        return 0
     if cmd == "plan":
         try:
             steps = plan(parse_args(["w"] + rest).packages)
@@ -557,7 +643,7 @@ def main(argv):
     if cmd == "manifest" and not rest:
         print("\n".join(manifest(sys.stdin.read().splitlines())))
         return 0
-    print(__doc__.split("Library")[0].strip() + "\nusage: ryzen_test_lib.py args|plan|testrun|warm-plan|install-needed|warm-name|valid-sha|manifest|cap|node-shim|guard ...", file=sys.stderr)
+    print(__doc__.split("Library")[0].strip() + "\nusage: ryzen_test_lib.py args|go-pick|go-fast-script|plan|testrun|warm-plan|install-needed|warm-name|valid-sha|manifest|cap|node-shim|guard ...", file=sys.stderr)
     return 2
 
 

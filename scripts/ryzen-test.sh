@@ -20,6 +20,9 @@
 # host is under 25 % CPU for two samples. The host sampler starts only when the run itself starts, so the waiting is not
 # counted in peak_cpu; the testrun line gets waited_s when the run waited.
 # Default packages: mission aux-node tools browser-ext pane fleet. "go" = core gofmt + vet (linux, windows) + tests.
+# T11 (R209): "go-fast" = gofmt on the changed core files + go vet (linux). It becomes the full "go" step by itself when the
+# change since main touches core/, scripts/go-tags.sh or other files go test reads (policy/, schema/ ...), when the change cannot be told (on main, no
+# main), or when every package is asked. "go" is always the full step.
 set -u
 LIB=$(dirname "$(readlink -f "$0")")/ryzen_test_lib.py
 # Cheng 5 Dec: copies to Ryzen cost CPU on this box; the whole run (pack, copy, wait) runs capped in heavy.slice
@@ -27,6 +30,14 @@ if ! grep -q heavy.slice /proc/self/cgroup && [ -z "${RT_CAPPED:-}" ] && systemd
   RT_CAPPED=1 exec systemd-run --user --scope -q --slice=heavy.slice -E RT_CAPPED=1 -- bash "$0" "$@"; fi
 eval "$(python3 -I "$LIB" cap)"   # NODE_CAP, GO_CAP, NICE (T9)
 ARGS=$(python3 -I "$LIB" args "$@") || exit 2; eval "$ARGS"   # sets W and PKGS (default package list lives in the library)
+# T11: what changed since main (a failed or empty list means the full go step)
+GOCH=/tmp/ryzen-gochanged-$$.txt; : > $GOCH; GONOTE=
+case " $PKGS " in *" go-fast "*)
+  BASE=$(git -C "$W" merge-base main HEAD 2>/dev/null) && git -C "$W" -c core.quotePath=false diff --no-renames --name-only "$BASE" HEAD > $GOCH 2>/dev/null || : > $GOCH
+  PKGS=$(python3 -I "$LIB" go-pick $GOCH $PKGS 2>$GOCH.note) || exit 2; GONOTE=$(cat $GOCH.note); rm -f $GOCH.note
+  [ -z "$GONOTE" ] || echo "$GONOTE";;
+esac
+GOFAST=$(python3 -I "$LIB" go-fast-script $GOCH); rm -f $GOCH
 PKGS=$(python3 -I "$LIB" plan $PKGS | awk '$1=="pkg"{printf "%s ", $2}')   # the plan: prep, one step per package, teardown
 SHA=$(git -C "$W" rev-parse --short=10 HEAD) || exit 2
 RID=$SHA-$$   # one run id per call: two runs of the same commit (gate + builder) must not share folders or logs
@@ -135,6 +146,10 @@ for p in $PKGS; do
       n=\$(grep -c "^ok" /tmp/gt-$RID); echo "ℹ pass \$n"; echo "ℹ fail \$f")
     continue
   fi
+  if [ "\$p" = go-fast ]; then   # T11: gofmt on the changed core files + go vet linux (ryzen_test_lib.py go-fast-script)
+$GOFAST
+    continue
+  fi
   (cd \$R/aux/packages/\$p && bash /mnt/d/kheira-ci/stallguard.sh ${RT_STALL:-420} pnpm test)   # a test silent for 7 min = hung: named, stopped, counted as a failure
 done
 echo "=== TEARDOWN"
@@ -185,6 +200,7 @@ run_on_ryzen() {   # $1 = warm|full|cold: copy, then run the script on Ryzen; th
 # live view for Cheng: every run streams into one log that the herdr pane "ryzen-tests" (session trellis-e2e) follows
 echo "===== $(date +%H:%M:%S) Ryzen test run $SHA ($(basename "$(cd "$W" && pwd)")): $PKGS" >> $LIVE
 echo "[$SHA] copy plan: $PLAN (warm tree $WB)" >> $LIVE
+[ -z "$GONOTE" ] || echo "[$SHA] $GONOTE" >> $LIVE
 run_on_ryzen $MODE
 # the warm tree could not be used (another run holds it, it is not at the planned commit, or it differs from the commit):
 # once more, sending the whole tree

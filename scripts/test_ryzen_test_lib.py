@@ -7,6 +7,7 @@ loaded by file path below).  No network, no Ryzen: the fixtures are the captured
 """
 import fcntl
 import importlib.util
+import json
 import os
 import stat
 import subprocess
@@ -572,6 +573,214 @@ class LoadCap(unittest.TestCase):
         run = lib.parse_live(LIVE)
         self.assertEqual(run.wait_seconds, 0)
         self.assertNotIn("waited_s", lib.format_testrun("c1d2e4cd88", run, 100, 1000))
+
+
+TIER_PACKAGES = sorted(json.loads((SCRIPTS / "test_tiers.json").read_text(encoding="utf-8"))["packages"])
+AUX = ["aux/packages/pane/src/a.ts"]
+
+
+class GoStep(unittest.TestCase):
+    """go-fast: the fast Go step for changes no Go test can see."""
+
+    def test_core_go_tags_and_shared_lane_need_the_full_step(self):
+        for path in ("core/internal/a.go", "core/go.mod", "scripts/go-tags.sh", "aux/contracts/x.json",
+                     "schema/x.sql", "policy/x.yaml", "testdata/x.txt"):
+            with self.subTest(path=path):
+                self.assertEqual(lib.go_step(AUX + [path]), "go")
+
+    def test_aux_docs_and_other_scripts_take_the_fast_step(self):
+        for paths in (AUX, ["docs/spec/x.md"], AUX + ["docs/x.md"], ["scripts/ryzen_test_lib.py"],
+                      ["core-notes.md"]):
+            with self.subTest(paths=paths):
+                self.assertEqual(lib.go_step(paths), "go-fast")
+
+    def test_a_script_a_go_test_runs_needs_the_full_step(self):
+        # core/internal/envelope/sign_interop_test.go runs aux/scripts/sign-artifact.mts
+        self.assertEqual(lib.go_step(["aux/scripts/sign-artifact.mts"]), "go")
+        self.assertEqual(lib.go_step(["aux/scripts/other.mts"]), "go-fast")
+
+    def test_all_packages_needs_the_full_step(self):
+        self.assertEqual(lib.go_step(AUX, all_packages=True), "go")
+
+    def test_nothing_known_runs_everything(self):
+        for paths in ([], None):
+            with self.subTest(paths=paths):
+                self.assertEqual(lib.go_step(paths), "go")
+
+
+class PickGo(unittest.TestCase):
+    def test_go_fast_stays_for_an_aux_change_and_order_is_kept(self):
+        req = ["pane", "go-fast", "mission"]
+        self.assertEqual(lib.pick_go(req, AUX), ["pane", "go-fast", "mission"])
+        self.assertEqual(req, ["pane", "go-fast", "mission"])
+
+    def test_go_fast_becomes_go_for_a_core_change_or_an_unknown_change(self):
+        for paths in (["core/a.go"], [], None):
+            with self.subTest(paths=paths):
+                self.assertEqual(lib.pick_go(["pane", "go-fast", "mission"], paths), ["pane", "go", "mission"])
+
+    def test_every_package_of_the_tier_map_means_the_full_step(self):
+        self.assertEqual(lib.pick_go(["go-fast"] + TIER_PACKAGES, AUX), ["go"] + TIER_PACKAGES)
+
+    def test_one_package_short_of_all_stays_fast(self):
+        req = ["go-fast"] + TIER_PACKAGES[1:]
+        self.assertEqual(lib.pick_go(req, AUX), req)
+
+    def test_go_is_never_downgraded_and_never_runs_twice(self):
+        for req, want in ((["go"], ["go"]), (["pane", "go"], ["pane", "go"]), (["go", "go-fast"], ["go"]),
+                          (["pane", "go", "go-fast"], ["pane", "go"]), (["go-fast", "pane", "go"], None)):
+            for paths in (AUX, ["core/a.go"]):
+                with self.subTest(req=req, paths=paths):
+                    out = lib.pick_go(req, paths)
+                    if want is None:
+                        self.assertEqual((out.count("go"), out.count("go-fast"), sorted(out)), (1, 0, ["go", "pane"]))
+                    else:
+                        self.assertEqual(out, want)
+
+
+class GoFastScript(unittest.TestCase):
+    """The block is run for real with bash; 'go' and 'gofmt' are fakes first on PATH that log their argv."""
+
+    FAKE = ("#!/bin/sh\n"
+            "{ printf '%s\\t%s\\t%s' NAME \"${GOOS:-}\" \"$PWD\"; for a in \"$@\"; do printf '\\t%s' \"$a\"; done; echo; }"
+            " >> \"$FAKE_LOG\"\n")
+
+    def run_block(self, changed, present=None, vet_fails=False, unformatted=""):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d).resolve()
+            r, bin_, log = d / "r", d / "bin", d / "log"
+            (r / "core").mkdir(parents=True)
+            (r / "scripts").mkdir()
+            bin_.mkdir()
+            (r / "scripts" / "go-tags.sh").write_text("echo faketag\n")
+            for f in (changed if present is None else present):
+                (r / f).parent.mkdir(parents=True, exist_ok=True)
+                (r / f).write_text("package x\n")
+            tail = {"go": '[ -n "$FAKE_VET_FAIL" ] && { echo VETBOOM >&2; exit 1; }\nexit 0\n',
+                    "gofmt": '[ -n "$FAKE_FMT" ] && echo "$FAKE_FMT"\nexit 0\n'}
+            for name, t in tail.items():
+                (bin_ / name).write_text(self.FAKE.replace("NAME", name) + t)
+                (bin_ / name).chmod(0o755)
+            env = dict(os.environ, PATH="%s:%s" % (bin_, os.environ["PATH"]), R=str(r), FAKE_LOG=str(log),
+                       FAKE_VET_FAIL="1" if vet_fails else "", FAKE_FMT=unformatted)
+            env.pop("GOOS", None)
+            script = lib.go_fast_script("-p 4", changed)
+            res = subprocess.run(["bash", "-c", "set -u\n" + script + "\necho AFTER-BLOCK\n"], env=env, cwd=str(d),
+                                 capture_output=True, text=True)
+            calls = [l.split("\t") for l in (log.read_text().splitlines() if log.exists() else [])]
+            vets = [(c[1], c[2], c[3:]) for c in calls if c[0] == "go"]
+            fmts = [c for c in calls if c[0] == "gofmt"]
+            for c in fmts:
+                self.assertEqual(c[3], "-l", c)
+            checked = sorted(os.path.relpath(os.path.normpath(os.path.join(c[2], a)), str(r))
+                             for c in fmts for a in c[4:])
+            return res, script, str(r), vets, fmts, checked
+
+    def assert_vet_once(self, r, vets):
+        self.assertEqual(len(vets), 1, vets)
+        goos, cwd, argv = vets[0]
+        self.assertIn(goos, ("", "linux"))
+        self.assertEqual(cwd, os.path.join(r, "core"))
+        self.assertEqual(argv, ["vet", "-p", "4", "-tags", "faketag", "./..."])
+
+    def assert_counts(self, res, passed, failed):
+        lines = res.stdout.splitlines()
+        self.assertIn("ℹ pass %d" % passed, lines, res.stdout + res.stderr)
+        self.assertIn("ℹ fail %d" % failed, lines, res.stdout + res.stderr)
+        self.assertIn("AFTER-BLOCK", lines)   # the block is pasted into the runner: it must not exit it
+
+    def test_clean_run_formats_only_changed_core_go_files_and_vets_once(self):
+        res, script, r, vets, fmts, checked = self.run_block(
+            ["core/internal/a.go", "core/go.mod", "scripts/x.go", "aux/a.ts"])
+        self.assertEqual(checked, ["core/internal/a.go"])
+        self.assert_vet_once(r, vets)
+        self.assert_counts(res, 2, 0)
+        for bad in ("GOOS=windows", "go test", "ts_omit_peerapiserver"):
+            self.assertNotIn(bad, script)
+        self.assertNotRegex(script, r"gofmt -l \.(?![\w/])")
+
+    def test_vet_failure_counts_and_shows_output(self):
+        res, _, r, vets, _, _ = self.run_block(["core/a.go"], vet_fails=True)
+        self.assert_vet_once(r, vets)
+        self.assert_counts(res, 1, 1)
+        self.assertIn("VETBOOM", res.stdout)
+
+    def test_unformatted_changed_file_counts_and_is_named(self):
+        res, _, r, vets, _, _ = self.run_block(["core/a.go"], unformatted="UNFORMATTED.go")
+        self.assert_vet_once(r, vets)
+        self.assert_counts(res, 1, 1)
+        self.assertIn("UNFORMATTED.go", res.stdout)
+
+    def test_deleted_core_file_is_skipped(self):
+        res, _, _, _, _, checked = self.run_block(["core/gone.go", "core/here.go"], present=["core/here.go"])
+        self.assertEqual(checked, ["core/here.go"])
+        self.assert_counts(res, 2, 0)
+
+    def test_no_changed_core_file_never_calls_gofmt(self):
+        for changed, present in ((["aux/a.ts"], None), (["core/gone.go"], []), ([], None)):
+            with self.subTest(changed=changed):
+                res, _, r, vets, fmts, _ = self.run_block(changed, present=present)
+                self.assertEqual(fmts, [])
+                self.assert_vet_once(r, vets)
+                self.assertIn("ℹ fail 0", res.stdout.splitlines(), res.stdout + res.stderr)
+
+    def test_a_space_in_a_file_name_stays_one_argument(self):
+        res, _, _, _, _, checked = self.run_block(["core/my dir/a b.go", "core/c.go"])
+        self.assertEqual(checked, ["core/c.go", "core/my dir/a b.go"])
+        self.assert_counts(res, 2, 0)
+
+
+class GoCli(unittest.TestCase):
+    def pick(self, content, *pkgs):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "changed.txt"
+            if content is not None:
+                f.write_text(content)
+            return cli("go-pick", str(f), *pkgs)
+
+    def test_aux_change_keeps_go_fast_quietly(self):
+        r = self.pick("aux/packages/pane/a.ts\n", "pane", "go-fast")
+        self.assertEqual((r.returncode, r.stdout), (0, "pane go-fast\n"), r.stderr)
+        self.assertNotIn("full go step", r.stderr)
+
+    def test_upgrade_is_said_on_stderr(self):
+        for content in ("core/a.go\n", "", None):
+            with self.subTest(content=content):
+                r = self.pick(content, "pane", "go-fast")
+                self.assertEqual((r.returncode, r.stdout), (0, "pane go\n"), r.stderr)
+                self.assertEqual(len([l for l in r.stderr.splitlines() if "full go step" in l]), 1, r.stderr)
+
+    def test_a_request_for_go_is_not_called_an_upgrade(self):
+        r = self.pick("core/a.go\n", "go", "pane")
+        self.assertEqual((r.returncode, r.stdout), (0, "go pane\n"), r.stderr)
+        self.assertNotIn("full go step", r.stderr)
+
+    def test_go_fast_script_uses_the_capped_flag(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "changed.txt"
+            f.write_text("core/a b.go\naux/x.ts\n")
+            r = cli("go-fast-script", str(f))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.rstrip("\n"),
+                         lib.go_fast_script(lib.cap_args().go_flag, ["core/a b.go", "aux/x.ts"]).rstrip("\n"))
+        self.assertIn("-p 4", r.stdout)
+
+
+class RunnerGoFastWiring(unittest.TestCase):
+    def test_runner_picks_the_go_step_from_the_changes_since_main(self):
+        sh = SCRIPTS / "ryzen-test.sh"
+        text = sh.read_text(encoding="utf-8")
+        self.assertEqual(subprocess.run(["bash", "-n", str(sh)], capture_output=True, text=True).returncode, 0)
+        self.assertIn("go-pick", text)
+        self.assertIn("go-fast-script", text)
+        self.assertRegex(text, r"\bmerge-base main HEAD\b")
+        self.assertRegex(text, r"\bdiff\b")
+        self.assertIn(r'"\$p" = go-fast', text)
+
+    def test_the_full_go_block_is_unchanged_in_what_it_runs(self):
+        text = (SCRIPTS / "ryzen-test.sh").read_text(encoding="utf-8")
+        self.assertIn("GOOS=windows go vet", text)
+        self.assertIn("go test -count=1 $GO_CAP", text)
 
 
 if __name__ == "__main__":
