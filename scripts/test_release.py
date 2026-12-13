@@ -301,5 +301,65 @@ class ReleaseBrowserCacheTests(unittest.TestCase):
         self.assertNotIn("chrome-headless-shell-win64.zip", (out_without / "SHA256SUMS").read_text())
 
 
+class ReleaseBundleStripTests(unittest.TestCase):
+    """R1: strip other-OS onnxruntime, .d.ts/.map, and unused dependency src/ without touching @trellis or LICENSE."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="test_release_strip_"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _make_fake_bundle(self, name):
+        bdir = self.tmp / name
+        nm = bdir / "node_modules"
+        files = {
+            "onnxruntime-node/bin/napi-v6/linux/onnxruntime.node": b"linux-ort",
+            "onnxruntime-node/bin/napi-v6/win32/onnxruntime.node": b"win32-ort",
+            "some-pkg/index.js": b"module.exports = 1;\n",
+            "some-pkg/index.d.ts": b"export const x: number;\n",
+            "some-pkg/index.d.mts": b"export const x: number;\n",
+            "some-pkg/index.d.cts": b"export const x: number;\n",
+            "some-pkg/index.js.map": b"{}",
+            "some-pkg/LICENSE": b"MIT",
+            "some-pkg/THIRD_PARTY_NOTICES": b"notices",
+            "openai/package.json": b'{"name":"openai","main":"index.js","exports":{".":"./index.js"}}',
+            "openai/index.js": b"module.exports = {};\n",
+            "openai/src/index.ts": b"export const a = 1;\n",
+            "src-main-pkg/package.json": b'{"name":"src-main-pkg","main":"./src/index.js"}',
+            "src-main-pkg/src/index.js": b"module.exports = 2;\n",
+            "@trellis/core/src/index.js": b"export const t = 1;\n",
+            "@trellis/core/index.d.ts": b"export const t: number;\n",
+        }
+        for rel, data in files.items():
+            p = nm / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+        return bdir
+
+    def test_strip_aux_bundle_linux_and_windows(self):
+        bdir_lin = self._make_fake_bundle("linux")
+        run(["bash", RELEASE_SH, "--strip-aux-bundle", bdir_lin, "linux"])
+        nm_lin = bdir_lin / "node_modules"
+        self.assertTrue((nm_lin / "onnxruntime-node/bin/napi-v6/linux/onnxruntime.node").is_file())
+        self.assertFalse((nm_lin / "onnxruntime-node/bin/napi-v6/win32").exists())
+        self.assertTrue((nm_lin / "some-pkg/index.js").is_file())
+        self.assertTrue((nm_lin / "some-pkg/LICENSE").is_file())
+        self.assertTrue((nm_lin / "some-pkg/THIRD_PARTY_NOTICES").is_file())
+        for ext in ("index.d.ts", "index.d.mts", "index.d.cts", "index.js.map"):
+            self.assertFalse((nm_lin / "some-pkg" / ext).exists(), ext)
+        self.assertTrue((nm_lin / "openai/index.js").is_file())
+        self.assertFalse((nm_lin / "openai/src").exists())
+        self.assertTrue((nm_lin / "src-main-pkg/src/index.js").is_file())
+        self.assertTrue((nm_lin / "@trellis/core/src/index.js").is_file())
+        self.assertTrue((nm_lin / "@trellis/core/index.d.ts").is_file())
+
+        bdir_win = self._make_fake_bundle("windows")
+        run(["bash", RELEASE_SH, "--strip-aux-bundle", bdir_win, "windows"])
+        nm_win = bdir_win / "node_modules"
+        self.assertTrue((nm_win / "onnxruntime-node/bin/napi-v6/win32/onnxruntime.node").is_file())
+        self.assertFalse((nm_win / "onnxruntime-node/bin/napi-v6/linux").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

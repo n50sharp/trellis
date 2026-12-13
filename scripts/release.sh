@@ -30,6 +30,72 @@ SIGNER="${ROOT}/aux/scripts/sign-artifact.mts"
 usage() { echo "usage: scripts/release.sh <version> [--out dir] [--targets list] [--unsigned] [--allow-dirty] [--expires RFC3339] [--no-deb] [--no-aux] [--no-live-check]" >&2; exit 2; }
 die() { echo "release: $*" >&2; exit 1; }
 
+# R1 (v1.2.0): strip other-OS onnxruntime, .d.ts/.d.mts/.d.cts/.map, and dependency src/ dirs whose package.json
+# main/exports point outside src (e.g. openai), keeping LICENSE/THIRD_PARTY_NOTICES and never touching @trellis.
+strip_aux_node_modules() {
+  local bdir="$1" os="$2"
+  local nm="${bdir}/node_modules"
+  [[ -d "${nm}" ]] || return 0
+
+  local keep_ort="${os}"
+  case "${os}" in
+    windows) keep_ort="win32" ;;
+    linux) keep_ort="linux" ;;
+  esac
+  if [[ -d "${nm}/onnxruntime-node/bin/napi-v6" ]]; then
+    for d in "${nm}"/onnxruntime-node/bin/napi-v6/*; do
+      [[ -e "${d}" ]] || continue
+      if [[ "$(basename "${d}")" != "${keep_ort}" ]]; then
+        rm -rf "${d}"
+      fi
+    done
+  fi
+
+  find "${nm}" -path "${nm}/@trellis" -prune -o \
+    -type f \( -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.map' \) -exec rm -f {} +
+
+  node -e '
+    const fs = require("fs"), path = require("path");
+    const nm = process.argv[1];
+    function usesSrc(val) {
+      if (typeof val === "string") {
+        const s = val.replace(/^\.\//, "");
+        return s === "src" || s.startsWith("src/");
+      }
+      if (Array.isArray(val)) return val.some(usesSrc);
+      if (val && typeof val === "object") return Object.values(val).some(usesSrc);
+      return false;
+    }
+    function maybeStripPkg(pkgDir) {
+      const srcDir = path.join(pkgDir, "src");
+      if (!fs.existsSync(srcDir) || !fs.statSync(srcDir).isDirectory()) return;
+      const pjPath = path.join(pkgDir, "package.json");
+      if (!fs.existsSync(pjPath)) return;
+      let pj;
+      try { pj = JSON.parse(fs.readFileSync(pjPath, "utf8")); } catch { return; }
+      if (usesSrc(pj.main) || usesSrc(pj.exports)) return;
+      fs.rmSync(srcDir, { recursive: true, force: true });
+    }
+    for (const e of fs.readdirSync(nm, { withFileTypes: true })) {
+      if (!e.isDirectory() || e.name === "@trellis" || e.name.startsWith(".")) continue;
+      const p = path.join(nm, e.name);
+      if (e.name.startsWith("@")) {
+        for (const sub of fs.readdirSync(p, { withFileTypes: true })) {
+          if (sub.isDirectory()) maybeStripPkg(path.join(p, sub.name));
+        }
+      } else {
+        maybeStripPkg(p);
+      }
+    }
+  ' "${nm}"
+}
+
+if [[ "${1:-}" == "--strip-aux-bundle" ]]; then
+  [[ $# -eq 3 ]] || usage
+  strip_aux_node_modules "$2" "$3"
+  exit 0
+fi
+
 VERSION=""
 OUT=""
 TARGETS="linux/amd64,linux/arm64,windows/amd64"
@@ -261,6 +327,7 @@ if [[ "${NO_AUX}" == "0" ]]; then
       ls "${bdir}/node_modules/sqlite-vec-${vec_plat}"/vec0.* >/dev/null 2>&1 || die "no vec0 library in ${vec_tgz}"
       echo "release: bundled sqlite-vec for ${os}/${arch} (sha256 ${vec_sha})"
     fi
+    strip_aux_node_modules "${bdir}" "${os}"
     cp "${CACHE_DIR}/${cache_file}" "${bdir}/${exe}"
     chmod 0755 "${bdir}/${exe}"
     # V1b (v1.1.0): test code never ships. Leave out our *.test.ts/.mjs/.js, src/test-harness.ts and src/fixtures.ts
