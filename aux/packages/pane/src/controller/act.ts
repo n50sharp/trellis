@@ -5,6 +5,8 @@
 // approval (single use, bound to the digest) and only then runs once. Before and after frames are
 // Page.captureScreenshot JPEG q60 stored with blob.put; their hashes ride in the events. A follow-up pane_action
 // with update_of carries the result, approval_state and after_hash. The agent may act only under an agent lease.
+// N16b: PaneActor.use(interceptor) lets other code look at or refuse an act, and see every look at the page, without
+// replacing actor.act or actor.driver.snapshot.
 
 import { createHash } from "node:crypto";
 import { CdpError, type CdpCaller } from "../driver/cdp.ts";
@@ -295,6 +297,124 @@ export function resolveNavigateUrl(
   return v;
 }
 
+/** One act on its way through a pane's interceptors (PaneActor.use). */
+export interface ActCall<Req = PaneActionRequest, Out = ActOutcome> {
+  readonly request: Req;
+  readonly opts: { intent?: string; signal?: AbortSignal };
+  /** The pane's own act, past every interceptor (an interceptor's follow-up, such as going back to the app's page). */
+  act(request: Req): Promise<Out>;
+}
+
+/** Looks at, refuses or changes a pane's acts, and sees every look at the page. Interceptors run in registration order. */
+export interface ActInterceptor<Req = PaneActionRequest, Out = ActOutcome, View = SnapshotResult> {
+  /** Before the act. An outcome returned here is the act's answer: the act and the interceptors after this one do not run. */
+  before?(call: ActCall<Req, Out>): Promise<Out | void> | Out | void;
+  /** After the act (or a later interceptor's refusal), last registered first. An outcome returned here replaces it. */
+  after?(call: ActCall<Req, Out>, outcome: Out): Promise<Out | void> | Out | void;
+  /** Every snapshot of the page the pane takes. A throw here is ignored. */
+  onSnapshot?(view: View): void;
+}
+
+/** Runs one act through `list`: each before() in order, the act, then each after() in reverse. */
+async function intercepted<Req, Out>(list: ReadonlyArray<ActInterceptor<Req, Out, never>>, call: ActCall<Req, Out>, run: () => Promise<Out>): Promise<Out> {
+  const passed: Array<ActInterceptor<Req, Out, never>> = [];
+  let out: Out | undefined;
+  for (const i of list) {
+    const r = await i.before?.(call);
+    if (r) {
+      out = r;
+      break;
+    }
+    passed.push(i);
+  }
+  out ??= await run();
+  for (const i of passed.reverse()) out = (await i.after?.(call, out)) ?? out;
+  return out;
+}
+
+function looked<View>(list: ReadonlyArray<{ onSnapshot?(view: View): void }>, view: View): void {
+  for (const i of list) {
+    try {
+      i.onSnapshot?.(view);
+    } catch {
+      // a look one interceptor cannot read is still the page's look
+    }
+  }
+}
+
+/** Adds `i` to `list` and gives back its dispose, which removes this registration once. */
+function register<T>(list: T[], i: T): () => void {
+  list.push(i);
+  let on = true;
+  return () => {
+    if (!on) return;
+    on = false;
+    list.splice(list.indexOf(i), 1);
+  };
+}
+
+/** The pane driver, telling its actor about every snapshot (the interceptors' onSnapshot). */
+class LookingDriver extends PaneDriver {
+  onLook: ((view: SnapshotResult) => void) | undefined;
+  override async snapshot(options?: Parameters<PaneDriver["snapshot"]>[0]): Promise<SnapshotResult> {
+    const view = await super.snapshot(options);
+    this.onLook?.(view);
+    return view;
+  }
+}
+
+/** Anything shaped like a pane actor: a PaneActor, or a stand-in with an act and a driver that takes snapshots. */
+export interface InterceptableActor<Req, Out, View> {
+  act(request: Req, opts?: { intent?: string; signal?: AbortSignal }): Promise<Out>;
+  driver: { snapshot(...a: never[]): Promise<View> };
+  use?(i: ActInterceptor<Req, Out, View>): () => void;
+}
+
+interface StandIn<Req, Out, View> {
+  list: Array<ActInterceptor<Req, Out, View>>;
+  restore(): void;
+}
+const standIns = new WeakMap<object, StandIn<never, never, never>>();
+
+/**
+ * Registers `i` on a pane actor. A PaneActor runs it itself (use); an actor without use (a test stand-in) gets one act and
+ * one snapshot wrapper that run the same list, put back when its last interceptor is disposed.
+ */
+export function useActInterceptor<Req, Out, View>(actor: InterceptableActor<Req, Out, View>, i: ActInterceptor<Req, Out, View>): () => void {
+  if (actor.use) return actor.use(i);
+  let rec = standIns.get(actor) as StandIn<Req, Out, View> | undefined;
+  if (!rec) {
+    const list: Array<ActInterceptor<Req, Out, View>> = [];
+    const { act, driver } = actor;
+    const snapshot = driver.snapshot;
+    const ownAct: typeof act = (request, opts = {}) => intercepted([...list], { request, opts, act: (r) => act.call(actor, r, opts) }, () => act.call(actor, request, opts));
+    const ownSnapshot: typeof snapshot = async (...a) => {
+      const view = await snapshot.apply(driver, a);
+      looked([...list], view);
+      return view;
+    };
+    actor.act = ownAct;
+    driver.snapshot = ownSnapshot;
+    rec = {
+      list,
+      restore: () => {
+        // something wrapped the act on top of ours since: ours stays under it and, with no interceptor left, only passes through
+        if (actor.act !== ownAct || driver.snapshot !== ownSnapshot) return;
+        standIns.delete(actor);
+        actor.act = act;
+        driver.snapshot = snapshot;
+      },
+    };
+    standIns.set(actor, rec as never);
+  }
+  const { list, restore } = rec;
+  const off = register(list, i);
+  return () => {
+    off();
+    if (list.length === 0) restore();
+  };
+}
+
 export class PaneActor {
   readonly driver: PaneDriver;
   /** Rung 0 of this pane, a learned op called straight from the agent (callOp). */
@@ -307,6 +427,7 @@ export class PaneActor {
   private batchOk = false;
   private gated = false;
   private lastReport: ActionReport | undefined;
+  private readonly interceptors: ActInterceptor[] = [];
 
   constructor(o: ActorOptions) {
     this.o = o;
@@ -320,7 +441,7 @@ export class PaneActor {
       ...(raw.waitForEvent ? { waitForEvent: raw.waitForEvent.bind(raw) } : {}),
     };
     const st = o.lease.state();
-    this.driver = new PaneDriver({
+    const driver = new LookingDriver({
       cdp: gated,
       refs: o.refs,
       paneId: o.paneId,
@@ -329,6 +450,8 @@ export class PaneActor {
       currentUrl: o.currentUrl,
       onApproval: (req) => this.approve(req),
     });
+    driver.onLook = (view) => looked(this.interceptors, view);
+    this.driver = driver;
     if (o.modeGate) this.setModeGate(o.modeGate);
     const node = o.ops ?? nodeLearnedOps();
     this.opRunner = new OpRunner({
@@ -389,7 +512,18 @@ export class PaneActor {
     return this.stepNo + 1;
   }
 
+  /** Adds an interceptor to every later act and snapshot of this pane; the answer removes it again. */
+  use(i: ActInterceptor): () => void {
+    return register(this.interceptors, i);
+  }
+
   async act(request: PaneActionRequest, opts: { intent?: string; signal?: AbortSignal } = {}): Promise<ActOutcome> {
+    if (this.interceptors.length === 0) return this.actNow(request, opts);
+    // outside the busy section: an interceptor's own follow-up act (call.act) runs once the act is over
+    return intercepted([...this.interceptors], { request, opts, act: (r) => this.actNow(r, opts) }, () => this.actNow(request, opts));
+  }
+
+  private async actNow(request: PaneActionRequest, opts: { intent?: string; signal?: AbortSignal }): Promise<ActOutcome> {
     const l = this.o.lease.state();
     if (l.state !== "agent") {
       throw new PaneControlError("E_FORBIDDEN", heldReason(this.o.paneId, l));

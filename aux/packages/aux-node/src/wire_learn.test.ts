@@ -28,12 +28,21 @@ import { extActWrapFor, type ExtActCall } from "./browser_ext.ts";
 import { Registry } from "../../tools/src/registry.ts";
 import { appLearnTools, type AppLearnHost } from "../../tools/src/app_learn.ts";
 import { makeCtx, rmrf, tempDir, text } from "../../tools/src/testutil.ts";
-import { fakeExt as createFakeExt } from "./testutil.ts";
+import { fakeExt as testutilFakeExt, type FakeExtOptions } from "./testutil.ts";
 import { createExplorePort } from "./learn_explore_port.ts";
 import { createRepairHooks } from "./learn_repair.ts";
 import { createStepLearning } from "./learn_step.ts";
 import fsp from "node:fs/promises";
 import { buildSkillText, deriveGoal, skillId, type LearnedSkillData, type LearnStep } from "../../mission/src/learn/index.ts";
+
+/** A live add-on's own connection answers (BrowserExtService requires status and isPaired): the learn wiring asks them on its error paths. */
+const addonConnected: Pick<BrowserExtService, "status" | "isPaired"> = { status: () => ({ connected: true, current_ext_version: "", tabs: [] }), isPaired: () => true };
+/** testutil's add-on double, plus the connection answers every BrowserExtService has. */
+const createFakeExt = (o?: FakeExtOptions) => {
+  const f = testutilFakeExt(o);
+  Object.assign(f.service, addonConnected);
+  return f;
+};
 
 const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -889,6 +898,28 @@ test("R108 + D73: a denied card records nothing and the pane's actions are not w
   assert.equal(((await go2) as { watch: { explore: boolean } }).watch.explore, true);
   await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({ save: false }) });
   w.close();
+});
+
+test("N16b: an exploring session's hook on the pane goes with it: a refused step answers in the same words, and the pane's own act and snapshot are back after stop", async () => {
+  const t = exploreSetup();
+  const ownSnapshot = t.pane.actor.driver.snapshot;
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await decide(t.approvals, "approve");
+  await go;
+  assert.notEqual(t.pane.actor.act, t.pane.original, "the session follows the pane's acts");
+  const before = t.pane.acts.length;
+  const del = await t.pane.actor.act({ kind: "click", ref: "e3" });
+  assert.deepEqual(Object.keys(del).sort(), ["error", "ok", "result", "summary"]);
+  assert.equal(del.result, "refused");
+  assert.equal(del.error?.message, `${del.summary}. This is exploring: it only looks around the app.`);
+  assert.equal(t.pane.acts.length, before, "a refused step never reaches the pane");
+  // every look at the page while exploring joins the feature list; the look itself is the page's
+  const look = await t.pane.actor.driver.snapshot();
+  assert.match(String((look as { url?: string }).url), /shop\.test/);
+  await agentLearn({ action: "stop", agent_id: "coder", pane_id: "*", app_name: hint({ save: false }) });
+  assert.equal(t.pane.actor.act, t.pane.original, "the pane's own act is back");
+  assert.equal(t.pane.actor.driver.snapshot, ownSnapshot, "the pane's own snapshot is back");
+  t.w.close();
 });
 
 test("R108: while exploring, a Delete click, a password field and an off-site link are refused with a plain reason and never reach the page; a menu click and a search go through", async () => {
@@ -1929,6 +1960,7 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
     const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d108j-ext-"));
     const approvals = createRunApprovals();
     const browserExt = {
+      ...addonConnected,
       isExtId: (id: string) => id.startsWith("x-"),
       list: () => [{ pane_id: "x-11", title: "Inbox", app: "Inbox", url, in_canvas: "none" }],
       setLearnHandler: () => {},
@@ -1938,7 +1970,7 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
       stopNetCapture: async () => ({ seen: 0, dropped: {}, calls: [] }),
       snapshot: async () => ({ text: ["Page: Inbox", `URL: ${url}`, "Viewport: 1280x800 CSS px (x and y clicks use these units)", "", "Interactive elements:", '[e1] button "Compose"'].join("\n"), url, title: "Inbox" }),
       act: async () => ({ ok: true, result: "ok", summary: "done" }),
-    };
+    } satisfies Pick<BrowserExtService, "status" | "isPaired" | "isExtId" | "snapshot">;
     const controller: LearnPaneController = { list: () => [], get: () => undefined };
     const w = createLearnWiring({ controller, browserExt: browserExt as never, stateDir, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "testbox" })!;
     assert.ok(w);
@@ -3521,4 +3553,16 @@ test("N16a: the explore port refuses an exploring agent a second pane, lets the 
   port.dispose();
   assert.equal(Object.prototype.hasOwnProperty.call(ctl, "open"), false, "the prototype's own open is back");
   assert.deepEqual(await ctl.open!({ agentId: "coder" }), { opened: "coder" });
+});
+
+test("wire_learn keeps every name it exported before the N16b split (the explore-score bench imports some of them)", async () => {
+  const wl: Record<string, unknown> = await import("./wire_learn.ts");
+  for (const name of ["wireExploreReach", "keepExploredReads", "actorPanePort", "versionSniffer", "awaitsArrivalTest", "readsOnlyCommand", "stagedSkillStore"]) {
+    assert.equal(typeof wl[name], "function", `${name} is still exported from wire_learn.ts`);
+  }
+  for (const name of ["APP_NOT_OPEN", "LEARN_HINT_PREFIX", "SKILL_TEST_AGENT"]) assert.ok(name in wl, `${name} is still exported from wire_learn.ts`);
+  // bench/explore-score/run-explore.mjs destructures these from wire_learn.ts
+  const bench = fs.readFileSync(new URL("../../../../bench/explore-score/run-explore.mjs", import.meta.url), "utf8");
+  const names = /const \{([^}]*)\} = await imp\("aux-node\/src\/wire_learn\.ts"\)/.exec(bench)![1]!.split(",").map((n) => n.trim());
+  for (const name of names) assert.equal(typeof wl[name], "function", `run-explore.mjs needs ${name} from wire_learn.ts`);
 });

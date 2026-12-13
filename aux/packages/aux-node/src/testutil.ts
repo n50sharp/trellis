@@ -658,6 +658,8 @@ export function fakeExt(opts: FakeExtOptions = {}) {
 
   const service = {
     isExtId: opts.isExtId ?? ((id: string) => id.startsWith("x-")),
+    status: () => ({ connected: true, current_ext_version: "0", tabs: [] as unknown[] }),
+    isPaired: () => true,
     list: () => tabs,
     listFor: () => [],
     missionOfAgent: () => undefined,
