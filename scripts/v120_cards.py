@@ -921,7 +921,7 @@ CARDS += [
  # ------------------------------------------------------------------ wave 7
  TNC(key="n6", who="t3-agy", pts=2, wave=13, after=["n2b", "n4"],
   title="v1.2.0 N6 Go boundaries: one restart result type; term accounts typed (no any adapter in runServe)",
-  owns=["schema/v1/core-api.json", CI + "api/restart.go", CI + "fleetd/frontdoor_restart.go", CI + "term/term.go", CI + "term/term_test.go", CT + "main.go", LEARN],
+  owns=["core/internal/api/gen/main.go", "schema/v1/core-api.json", CI + "api/restart.go", CI + "fleetd/frontdoor_restart.go", CI + "term/term.go", CI + "term/term_test.go", CT + "main.go", LEARN],
   accept=ACC(go=True),
   steps=["Why: item N6. api.RestartResult (restart.go:22) has the same fields as fleetd.RestartResponse "
          "(frontdoor_restart.go:26); runServe copies one into the other in two closures (main.go ~642-656). term.Config.Accounts is "
