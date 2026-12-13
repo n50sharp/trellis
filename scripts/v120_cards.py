@@ -875,7 +875,7 @@ CARDS += [
   out="canonical JSON copies (different semantics, v1.3)."),
  TNC(key="n15", who="t3-claude", pts=4, wave=6, after=["n14", "m10", "m0b"],
   title="v1.2.0 N15 aux.toml read once into one typed config; TOML-subset parser out of config.ts (1,047 -> < 700)",
-  owns=[AN + "config.ts", AN + "toml_subset.ts", AN + "config.test.ts", AN + "background.ts", AN + "fleet.ts", AN + "minion_pages.ts",
+  owns=[AN + "missions.test.ts", AN + "config.ts", AN + "toml_subset.ts", AN + "config.test.ts", AN + "background.ts", AN + "fleet.ts", AN + "minion_pages.ts",
         AN + "missions.ts", AN + "tailnet.ts", AN + "wire_changes_minion.ts", AN + "wire_services.ts", AN + "wire_ui_minion.ts",
         AN + "main.ts", LEARN],
   accept=ACC("aux-node"),
@@ -1040,7 +1040,7 @@ CARDS += [
   test="assist-panel-parts.test.mjs (bridged): resolveRecipient table (command, @agent, @machine by each of the 4 rules, picker, "
        "fallback) equals today's routing; listbox keys; assist-panel tests green",
   out="the chat turn queue object (v1.3)."),
- TNC(key="n40", who="t3-agy", pts=3, wave=8, after=["t2", "t3"], auto=True,
+ TNC(key="n40", who="t3-agy", pts=3, wave=8, after=["t2", "t3", "n15"], auto=True,
   title="v1.2.0 N40 aux-node tests: one copy of each fake (core socket, core, ext) in testutil.ts; source-text asserts go",
   owns=[AN + "testutil.ts", AN + "spend.test.ts", AN + "wire_learn*.test.ts", AN + "fleet_resubscribe.test.ts",
         AN + "r136_tab_joins_step.test.ts", AN + "r180_one_session_per_tab.test.ts", AN + "api.test.ts", AN + "main_wiring.test.ts",
