@@ -5,6 +5,7 @@ import type http from "node:http";
 import type { Welcome } from "./welcome.ts";
 import type { IsolationController } from "./isolation.ts";
 import { finishBlocker, type FlowState } from "./flow.ts";
+import { fail, readJsonObject, sendError, sendJson } from "../http.ts";
 
 export interface WelcomeApiDeps {
   welcome: Welcome;
@@ -14,20 +15,6 @@ export interface WelcomeApiDeps {
   models?: { list(provider: string, opts?: { refresh?: boolean }): Promise<unknown> };
   /** node isolation status & switch persistence. */
   isolation?: IsolationController;
-}
-
-const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_NOT_FOUND: 404, E_CONFLICT: 409 };
-
-function json(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
-}
-
-async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(Buffer.from(c));
-  const text = Buffer.concat(chunks).toString("utf8");
-  return text.trim() === "" ? {} : (JSON.parse(text) as Record<string, unknown>);
 }
 
 /** Accepts (req, res, deps) or (deps, req, res). Returns true when it handled the request. */
@@ -41,16 +28,10 @@ export async function handleWelcome(...args: unknown[]): Promise<boolean> {
   try {
     const login = deps.owner(req);
     if (p === "/mission/api/welcome/models" && m === "GET") {
-      if (!deps.models) {
-        json(res, 404, { error: { code: "E_NOT_FOUND", message: "no model list on this node" } });
-        return true;
-      }
+      if (!deps.models) return sendError(res, fail("E_NOT_FOUND", "no model list on this node", 404)), true;
       const refresh = url.searchParams.get("refresh") === "1";
       // a refresh makes the node call the provider with the owner's key: owner only
-      if (refresh && !login) {
-        json(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "no owner login" } });
-        return true;
-      }
+      if (refresh && !login) return sendError(res, fail("E_UNAUTHENTICATED", "no owner login", 401)), true;
       const provider = url.searchParams.get("provider") ?? "";
       const catalog = await deps.models.list(provider, { refresh });
       if (deps.welcome.reconcileLiveModels && catalog && typeof catalog === "object") {
@@ -63,96 +44,59 @@ export async function handleWelcome(...args: unknown[]): Promise<boolean> {
           /* reconciliation is best effort; serving the list stays primary */
         }
       }
-      json(res, 200, catalog);
+      sendJson(res, 200, catalog);
       return true;
     }
     if (p === "/mission/api/flow" && m === "GET") {
-      json(res, 200, await deps.flow.get(login ?? ""));
+      sendJson(res, 200, await deps.flow.get(login ?? ""));
       return true;
     }
     if ((p === "/mission/api/flow/finish" || p === "/mission/api/flow/reset") && m === "POST") {
-      if (!login) {
-        json(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "no owner login" } });
-        return true;
-      }
-      let body: Record<string, unknown>;
-      try {
-        body = await readJson(req);
-      } catch {
-        json(res, 400, { error: { code: "E_BAD_REQUEST", message: "bad json" } });
-        return true;
-      }
+      if (!login) return sendError(res, fail("E_UNAUTHENTICATED", "no owner login", 401)), true;
+      const body = await readJsonObject(req);
       if (p === "/mission/api/flow/reset") {
-        if (body.confirm !== "reset") {
-          json(res, 400, { error: { code: "E_BAD_REQUEST", message: 'send {"confirm":"reset"} to start again' } });
-          return true;
-        }
+        if (body.confirm !== "reset") return sendError(res, fail("E_BAD_REQUEST", 'send {"confirm":"reset"} to start again', 400)), true;
         await deps.welcome.reset();
-        json(res, 200, await deps.flow.get(login));
+        sendJson(res, 200, await deps.flow.get(login));
         return true;
       }
       const before = await deps.flow.get(login);
       if (!before.setup_complete) {
         const why = finishBlocker(before);
-        if (why) {
-          json(res, 409, { error: { code: "E_CONFLICT", message: why } });
-          return true;
-        }
+        if (why) return sendError(res, fail("E_CONFLICT", why, 409)), true;
         await deps.welcome.complete();
       }
-      json(res, 200, await deps.flow.get(login));
+      sendJson(res, 200, await deps.flow.get(login));
       return true;
     }
     if (p === "/mission/api/welcome" && m === "GET") {
       const w = await deps.welcome.get();
       const isolation = deps.isolation ? await deps.isolation.get().catch(() => undefined) : undefined;
-      json(res, 200, isolation ? { ...w, isolation } : w);
+      sendJson(res, 200, isolation ? { ...w, isolation } : w);
       return true;
     }
     if (p === "/mission/api/welcome/isolation" && m === "PUT") {
-      if (!login) {
-        json(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "no owner login" } });
-        return true;
-      }
-      if (!deps.isolation) {
-        json(res, 404, { error: { code: "E_NOT_FOUND", message: "isolation setting is not available on this node" } });
-        return true;
-      }
-      let body: Record<string, unknown>;
-      try {
-        body = await readJson(req);
-      } catch {
-        json(res, 400, { error: { code: "E_BAD_REQUEST", message: "bad json" } });
-        return true;
-      }
-      json(res, 200, await deps.isolation.set(String(body.mode ?? ""), `human:${login}`));
+      if (!login) return sendError(res, fail("E_UNAUTHENTICATED", "no owner login", 401)), true;
+      if (!deps.isolation) return sendError(res, fail("E_NOT_FOUND", "isolation setting is not available on this node", 404)), true;
+      const body = await readJsonObject(req);
+      sendJson(res, 200, await deps.isolation.set(String(body.mode ?? ""), `human:${login}`));
       return true;
     }
     if (p === "/mission/api/welcome" && m === "PUT") {
-      if (!login) {
-        json(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "no owner login" } });
-        return true;
-      }
-      let body: Record<string, unknown>;
-      try {
-        body = await readJson(req);
-      } catch {
-        json(res, 400, { error: { code: "E_BAD_REQUEST", message: "bad json" } });
-        return true;
-      }
+      if (!login) return sendError(res, fail("E_UNAUTHENTICATED", "no owner login", 401)), true;
+      const body = await readJsonObject(req);
       const out = await deps.welcome.save({
         name: String(body.name ?? ""),
         provider: String(body.provider ?? ""),
         model: String(body.model ?? ""),
         by: `human:${login}`,
       });
-      json(res, 200, out);
+      sendJson(res, 200, out);
       return true;
     }
     return false;
   } catch (err) {
-    const code = (err as { code?: string }).code ?? "E_INTERNAL";
-    json(res, STATUS[code] ?? 500, { error: { code, message: (err as Error).message } });
+    sendError(res, err);
     return true;
   }
 }

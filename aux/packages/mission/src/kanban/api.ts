@@ -11,6 +11,7 @@
 import type http from "node:http";
 
 import { COLUMNS, type Columns, type KanbanBoard, type KanbanProjection } from "./project.ts";
+import { fail, sendError, sendJson } from "../http.ts";
 
 export interface KanbanHandlerOptions {
   projection: KanbanProjection;
@@ -22,16 +23,6 @@ export interface KanbanHandler {
   handle(req: http.IncomingMessage, res: http.ServerResponse): boolean;
   /** Close every open stream and stop timers. */
   close(): void;
-}
-
-function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
-  const data = JSON.stringify(body);
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(data);
-}
-
-function sendError(res: http.ServerResponse, status: number, code: string, message: string): void {
-  sendJson(res, status, { error: { code, message, retryable: false } });
 }
 
 function decode(raw: string): string | null {
@@ -78,13 +69,13 @@ export function createKanbanHandler(opts: KanbanHandlerOptions): KanbanHandler {
     const one = /^\/mission\/api\/([^/]+)\/kanban$/.exec(path);
     if (path !== "/mission/api/kanban" && path !== "/mission/api/stream" && !one) return false;
     if (method !== "GET" && method !== "HEAD") {
-      sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+      sendError(res, fail("E_BAD_REQUEST", "method not allowed", 405), { retryable: false });
       return true;
     }
     if (one) {
       const id = decode(one[1]);
       if (!id) {
-        sendError(res, 400, "E_BAD_REQUEST", "bad mission id");
+        sendError(res, fail("E_BAD_REQUEST", "bad mission id", 400), { retryable: false });
         return true;
       }
       sendJson(res, 200, boardBody(projection.board(id)));
@@ -93,7 +84,7 @@ export function createKanbanHandler(opts: KanbanHandlerOptions): KanbanHandler {
     if (path === "/mission/api/kanban") {
       const minion = url.searchParams.get("minion");
       if (!minion) {
-        sendError(res, 400, "E_BAD_REQUEST", "minion is required");
+        sendError(res, fail("E_BAD_REQUEST", "minion is required", 400), { retryable: false });
         return true;
       }
       sendJson(res, 200, boardBody(projection.minionBoard(minion)));

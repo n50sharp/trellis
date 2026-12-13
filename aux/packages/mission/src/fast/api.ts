@@ -10,6 +10,7 @@
 // Every change writes one `config_change` audit row (file, key, hashes, who); the values themselves are never put in the row.
 import { createHash } from "node:crypto";
 import type http from "node:http";
+import { fail, readJsonObject, sendError, sendJson } from "../http.ts";
 
 export const FAST_SETTINGS_PATH = "/mission/api/fast/settings";
 /** Mode "on" needs at least this many watched cases for the jev model version in use ... */
@@ -58,33 +59,7 @@ export interface FastApiDeps {
   audit: (kind: string, payload: Record<string, unknown>) => unknown | Promise<unknown>;
 }
 
-function json(res: http.ServerResponse, status: number, body: unknown): true {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
-  return true;
-}
-
-const bad = (message: string) => ({ error: { code: "E_BAD_REQUEST", message } });
 const hash = (s: FastSettingsView): string => createHash("sha256").update(JSON.stringify([s.mode, s.readings, s.daily_cap_usd])).digest("hex");
-
-async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown> | null> {
-  const chunks: Buffer[] = [];
-  let n = 0;
-  for await (const c of req) {
-    const b = Buffer.isBuffer(c) ? c : Buffer.from(c);
-    n += b.length;
-    if (n > 16_000) return null;
-    chunks.push(b);
-  }
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
-  if (!raw) return {};
-  try {
-    const v = JSON.parse(raw) as unknown;
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
 
 export function fastView(deps: FastApiDeps): Record<string, unknown> {
   const s = deps.read();
@@ -103,25 +78,25 @@ export async function handleFast(deps: FastApiDeps, req: http.IncomingMessage, r
   const url = new URL(req.url || "/", "http://mission.local");
   if (url.pathname !== FAST_SETTINGS_PATH) return false;
   try {
-    if (req.method === "GET") return json(res, 200, fastView(deps));
-    if (req.method !== "POST") return json(res, 405, bad("method not allowed"));
+    if (req.method === "GET") return sendJson(res, 200, fastView(deps)), true;
+    if (req.method !== "POST") return sendError(res, fail("E_BAD_REQUEST", "method not allowed", 405)), true;
     const login = deps.owner(req);
-    if (!login) return json(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "no owner login" } });
-    const b = await readBody(req);
-    if (!b) return json(res, 400, bad("send a small JSON object"));
+    if (!login) return sendError(res, fail("E_UNAUTHENTICATED", "no owner login", 401)), true;
+    const b = await readJsonObject(req, { maxBytes: 16_000, badJson: "null" });
+    if (!b) return sendError(res, fail("E_BAD_REQUEST", "send a small JSON object", 400)), true;
     const old = deps.read();
     const next: FastSettingsView = { ...old };
     if (b["mode"] !== undefined) {
-      if (b["mode"] !== "off" && b["mode"] !== "shadow" && b["mode"] !== "on") return json(res, 400, bad("mode must be off, shadow or on"));
+      if (b["mode"] !== "off" && b["mode"] !== "shadow" && b["mode"] !== "on") return sendError(res, fail("E_BAD_REQUEST", "mode must be off, shadow or on", 400)), true;
       next.mode = b["mode"];
     }
     if (b["readings"] !== undefined) {
-      if (b["readings"] !== "off" && b["readings"] !== "reduced") return json(res, 400, bad("readings must be off or reduced"));
+      if (b["readings"] !== "off" && b["readings"] !== "reduced") return sendError(res, fail("E_BAD_REQUEST", "readings must be off or reduced", 400)), true;
       next.readings = b["readings"];
     }
     if (b["daily_cap_usd"] !== undefined) {
       const c = b["daily_cap_usd"];
-      if (typeof c !== "number" || !Number.isFinite(c) || c <= 0 || c > FAST_CAP_MAX_USD) return json(res, 400, bad(`daily_cap_usd must be a number above 0 and at most ${FAST_CAP_MAX_USD}`));
+      if (typeof c !== "number" || !Number.isFinite(c) || c <= 0 || c > FAST_CAP_MAX_USD) return sendError(res, fail("E_BAD_REQUEST", `daily_cap_usd must be a number above 0 and at most ${FAST_CAP_MAX_USD}`, 400)), true;
       next.daily_cap_usd = c;
     }
     let refused: { mode: "on"; why: string } | undefined;
@@ -137,8 +112,8 @@ export async function handleFast(deps: FastApiDeps, req: http.IncomingMessage, r
       await deps.write(next);
       await Promise.resolve(deps.audit("config_change", { file: "fast.json", key: keys.join(","), old_hash: hash(old), new_hash: hash(next), by: `human:${login}` })).catch(() => undefined);
     }
-    return json(res, 200, { ...fastView(deps), ...(refused ? { refused } : {}) });
+    return sendJson(res, 200, { ...fastView(deps), ...(refused ? { refused } : {}) }), true;
   } catch (err) {
-    return json(res, 500, { error: { code: "E_INTERNAL", message: String((err as Error)?.message ?? err).slice(0, 200) } });
+    return sendError(res, fail("E_INTERNAL", String((err as Error)?.message ?? err).slice(0, 200), 500)), true;
   }
 }

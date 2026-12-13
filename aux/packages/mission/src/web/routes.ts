@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { MISSION_STATIC_DIR } from "../index.ts";
+import { fail, NOSNIFF_HEADERS, readJsonObject, sendError as sendHttpError, sendJson as sendHttpJson } from "../http.ts";
 import {
   MissionWebError,
   type AppRecord,
@@ -37,17 +38,6 @@ const MIME_TYPES: Record<string, string> = {
   ".webp": "image/webp",
   ".jpg": "image/jpeg",
   ".woff2": "font/woff2",
-};
-
-const ERROR_STATUS_MAP: Record<string, number> = {
-  E_BAD_REQUEST: 400,
-  E_UNAUTHENTICATED: 401,
-  E_FORBIDDEN: 403,
-  E_POLICY_FORBID: 403,
-  E_NOT_FOUND: 404,
-  E_CONFLICT: 409,
-  E_UNAVAILABLE: 503,
-  E_TIMEOUT: 504,
 };
 
 import { handleMode, type ModeApiDeps } from "../trust/api.ts";
@@ -99,13 +89,7 @@ export interface MountedMissionRoutes {
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
-  const raw = JSON.stringify(body);
-  res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff",
-  });
-  res.end(raw);
+  sendHttpJson(res, status, body, NOSNIFF_HEADERS);
 }
 
 function sendError(
@@ -115,22 +99,7 @@ function sendError(
   message: string,
   retryable = false,
 ): void {
-  sendJson(res, status, { error: { code, message, retryable } });
-}
-
-function sendServiceError(res: http.ServerResponse, err: unknown): void {
-  if (err && typeof err === "object" && "code" in err && typeof (err as { code: unknown }).code === "string") {
-    const code = (err as { code: string }).code;
-    const status = ERROR_STATUS_MAP[code] ?? 500;
-    const message = err instanceof Error ? err.message : code;
-    const retryable = "retryable" in err && typeof (err as { retryable: unknown }).retryable === "boolean"
-      ? (err as { retryable: boolean }).retryable
-      : status >= 500;
-    sendError(res, status, code, message, retryable);
-    return;
-  }
-  const message = err instanceof Error ? err.message : "internal error";
-  sendError(res, 500, "E_INTERNAL", message, false);
+  sendHttpError(res, fail(code, message, status), { retryable, headers: NOSNIFF_HEADERS });
 }
 
 function serveStaticFile(
@@ -171,33 +140,8 @@ function serveStaticFile(
   }
 }
 
-async function readJsonBody(req: http.IncomingMessage, allowEmpty = false): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    total += buf.byteLength;
-    if (total > MAX_JSON_BODY_BYTES) {
-      throw new MissionWebError("E_BAD_REQUEST", "request body too large");
-    }
-    chunks.push(buf);
-  }
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
-  if (!raw) {
-    if (allowEmpty) return {};
-    throw new MissionWebError("E_BAD_REQUEST", "empty JSON body");
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new MissionWebError("E_BAD_REQUEST", "invalid JSON body");
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new MissionWebError("E_BAD_REQUEST", "JSON body must be an object");
-  }
-  return parsed as Record<string, unknown>;
-}
+const readJsonBody = (req: http.IncomingMessage, allowEmpty = false): Promise<Record<string, unknown>> =>
+  readJsonObject(req, { maxBytes: MAX_JSON_BODY_BYTES, allowEmpty });
 
 function readTrellisLogin(req: http.IncomingMessage): string | null {
   // Trust Trellis-Login only as display text (set by the overlord core front door).
@@ -744,7 +688,7 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
       return true;
     } catch (err) {
       if (!res.headersSent) {
-        sendServiceError(res, err);
+        sendHttpError(res, err, { headers: NOSNIFF_HEADERS, retryable: "auto" });
       } else if (!res.destroyed) {
         res.destroy();
       }

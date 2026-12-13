@@ -1,6 +1,7 @@
 // GET /mission/api/<id>/audit (spec 012 HTTP shapes, Audit categories).
 // Read side over the overlord ledger (minion events arrive there as imported events with their own node_id and hash).
 import type http from "node:http";
+import { sendJson } from "../http.ts";
 
 export type AuditCategory = "observations" | "orders" | "overrides" | "executions";
 
@@ -160,7 +161,7 @@ export async function handleAudit(deps: AuditDeps, req: http.IncomingMessage, re
   const m = /^\/mission\/api\/([^/]+)\/audit$/.exec(url.pathname);
   const missionId = m ? decodeURIComponent(m[1]!) : "";
   const cat = url.searchParams.get("category") ?? undefined;
-  if (cat && !CATEGORIES.includes(cat as AuditCategory)) return send(res, 400, { error: { code: "E_BAD_REQUEST", message: "unknown category" } });
+  if (cat && !CATEGORIES.includes(cat as AuditCategory)) return sendJson(res, 400, { error: { code: "E_BAD_REQUEST", message: "unknown category" } });
   const wanted = cat as AuditCategory | undefined;
   const since = url.searchParams.get("since") ?? undefined;
   const until = url.searchParams.get("until") ?? undefined;
@@ -245,14 +246,9 @@ export async function handleAudit(deps: AuditDeps, req: http.IncomingMessage, re
   const v = ((await deps.verify()) ?? {}) as { ok?: boolean; head_seq?: number };
   const h = deps.head ? ((await deps.head()) ?? {}) as { seq?: number } : {};
   const head = h.seq ?? v.head_seq ?? 0;
-  send(res, 200, {
+  sendJson(res, 200, {
     mission_id: missionId,
     verified: { ok: v.ok === true, head_seq: head, checked_at: new Date().toISOString() },
     rows, has_more: more,
   });
-}
-
-function send(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "content-type": "application/json" });
-  res.end(JSON.stringify(body));
 }

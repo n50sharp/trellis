@@ -15,6 +15,7 @@ import { runApprovals } from "../trust/run_approvals.ts";
 import { missionLinesOf, type MissionFeedLine, type MissionLineNames } from "./mission_lines.ts";
 import { chatKey, createChatActions, type ChatActions } from "./chat_actions.ts";
 import { approvalWordOf } from "./mission_words.ts";
+import { readJsonObject, sendError, sendJson } from "../http.ts";
 
 export interface AssistApiDeps {
   assist: Assist;
@@ -242,28 +243,6 @@ function oneHistory<T extends { msg_id: string; at: string }>(lists: readonly T[
 /** "stop", "please stop it", "cancel everything": the chat words that stop the work (assist.ts STOP_RE decides what else they mean). */
 const STOP_WORD = /^\s*(please\s+)?(stop|cancel|end|quit|abort)(\s+(the\s+)?(watch|watching|monitoring|checking|job|work|mission|it|this|that|everything|all|now))?[\s.!]*$/i;
 
-// E_CONFLICT (the chat's waiting list is full, or the agent was still answering) is a 409 with plain words, never a 500
-const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_CONFLICT: 409, E_UNAVAILABLE: 503 };
-
-function send(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
-}
-
-async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
-  if (!raw) return {};
-  try {
-    const v = JSON.parse(raw);
-    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
-  } catch {
-    /* fall through */
-  }
-  throw new AssistError("E_BAD_REQUEST", "JSON body must be an object");
-}
-
 export function handleAssist(req: http.IncomingMessage, res: http.ServerResponse, deps: AssistApiDeps): Promise<boolean>;
 export function handleAssist(deps: AssistApiDeps, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
 export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<boolean> {
@@ -275,7 +254,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
   if (deps.approvals && url.pathname === "/mission/api/assist/approval") {
     const who = deps.owner(req);
     if (!who) {
-      send(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "login required" } });
+      sendJson(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "login required" } });
       return true;
     }
     // Record the signed-in login (without the "human:" actor prefix) so the message reads "Approved by <login> at HH:MM".
@@ -286,7 +265,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     try {
       const by = deps.owner(req);
       if (!by) throw new AssistError("E_UNAUTHENTICATED", "login required");
-      const b = await readBody(req);
+      const b = await readJsonObject(req);
       const screen = b.screen as AssistScreen;
       const mission = screen === "browser" && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       const missionId = typeof b.mission_id === "string" ? b.mission_id : mission?.id;
@@ -300,15 +279,14 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       if (deps.assist.newChatInfo) {
         const info = await deps.assist.newChatInfo(screen, missionId);
         void Promise.resolve(deps.assist.warm?.(screen, missionId, info.session_id)).catch(() => undefined);
-        send(res, 200, info);
+        sendJson(res, 200, info);
       } else {
         const session_id = await deps.assist.newChat(screen, missionId);
         void Promise.resolve(deps.assist.warm?.(screen, missionId, session_id)).catch(() => undefined);
-        send(res, 200, { session_id });
+        sendJson(res, 200, { session_id });
       }
     } catch (e) {
-      const code = (e as { code?: string }).code ?? "E_INTERNAL";
-      send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+      sendError(res, e);
     }
     return true;
   }
@@ -317,17 +295,16 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     try {
       const by = deps.owner(req);
       if (!by) throw new AssistError("E_UNAUTHENTICATED", "login required");
-      const b = await readBody(req);
+      const b = await readJsonObject(req);
       const id = b.action_id;
       const decision = b.decision;
       if (typeof id !== "string" || !id) throw new AssistError("E_BAD_REQUEST", "action_id is required");
       if (decision !== "confirm" && decision !== "keep") throw new AssistError("E_BAD_REQUEST", "decision must be confirm or keep");
       const out = await actionsOf(deps).decide(id, decision, by.replace(/^human:/, ""));
-      if (!out) send(res, 404, { error: { code: "E_NOT_FOUND", message: "That question is not here any more. Nothing was done." } });
-      else send(res, out.closed ? 409 : 200, out);
+      if (!out) sendJson(res, 404, { error: { code: "E_NOT_FOUND", message: "That question is not here any more. Nothing was done." } });
+      else sendJson(res, out.closed ? 409 : 200, out);
     } catch (e) {
-      const code = (e as { code?: string }).code ?? "E_INTERNAL";
-      send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+      sendError(res, e);
     }
     return true;
   }
@@ -337,7 +314,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const by = deps.owner(req);
       if (!by) throw new AssistError("E_UNAUTHENTICATED", "login required");
       if (!deps.assist.command) throw new AssistError("E_UNAVAILABLE", "chat commands are not available here");
-      const b = await readBody(req);
+      const b = await readJsonObject(req);
       const command = b.command;
       if (command !== "stop" && command !== "steer" && command !== "btw") throw new AssistError("E_BAD_REQUEST", "command must be stop, steer or btw");
       const screen = b.screen as AssistScreen;
@@ -352,10 +329,9 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
         ...(typeof b.session_id === "string" && b.session_id.trim() ? { session_id: b.session_id.trim() } : {}),
         by: by.replace(/^human:/, ""),
       });
-      send(res, 200, out);
+      sendJson(res, 200, out);
     } catch (e) {
-      const code = (e as { code?: string }).code ?? "E_INTERNAL";
-      send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+      sendError(res, e);
     }
     return true;
   }
@@ -366,15 +342,14 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       // `talk` is the Talk to list (Overlord, open missions, other machines: TalkEntry, one shape for the overlord and
       // the minion page). targets / offline / overlord stay for a page that has not moved to `talk` yet.
       const talk = deps.assist.talkList ? await deps.assist.talkList() : undefined;
-      send(res, 200, {
+      sendJson(res, 200, {
         ...(talk ? { talk } : {}),
         targets: deps.assist.talkTargets ? await deps.assist.talkTargets(mission) : [],
         offline: deps.assist.offlineTargets ? await deps.assist.offlineTargets() : [],
         ...(deps.assist.overlordInfo ? { overlord: deps.assist.overlordInfo() } : {}),
       });
     } catch (e) {
-      const code = (e as { code?: string }).code ?? "E_INTERNAL";
-      send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+      sendError(res, e);
     }
     return true;
   }
@@ -390,10 +365,9 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const screen = asked ?? "operate";
       const missionId = url.searchParams.get("mission_id") || (screen === "browser" ? deps.selectedMission?.()?.id : undefined);
       const since = Number(url.searchParams.get("since")) || 0;
-      send(res, 200, deps.assist.partial ? await deps.assist.partial(screen, missionId, sid, since) : { active: false, seq: 0, say: "" });
+      sendJson(res, 200, deps.assist.partial ? await deps.assist.partial(screen, missionId, sid, since) : { active: false, seq: 0, say: "" });
     } catch (e) {
-      const code = (e as { code?: string }).code ?? "E_INTERNAL";
-      send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+      sendError(res, e);
     }
     return true;
   }
@@ -455,9 +429,9 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const working = deps.assist.working ? await deps.assist.working(screen, asked ?? mission?.id, sid) : false;
       // The live step lines of the turn that runs now ride on this poll (no route of their own)
       const steps = working && deps.assist.steps ? await deps.assist.steps(screen, asked ?? mission?.id, sid) : [];
-      send(res, 200, { messages: withApprovals, ...(working ? { working: true } : {}), ...(live ? { live: true } : {}), ...(steps.length ? { steps } : {}), ...(screen === "browser" ? { mission: mission ?? null } : {}) });
+      sendJson(res, 200, { messages: withApprovals, ...(working ? { working: true } : {}), ...(live ? { live: true } : {}), ...(steps.length ? { steps } : {}), ...(screen === "browser" ? { mission: mission ?? null } : {}) });
     } else {
-      const b = await readBody(req);
+      const b = await readJsonObject(req);
       // A message to a machine's agent works in the selected mission too (a job given there is that mission's work)
       const mission = (b.screen === "browser" || (typeof b.to === "string" && b.to)) && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       // The owner says "stop" in the chat: every open approval of this chat closes as stopped, run and Learn ones too
@@ -468,7 +442,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
         const say = await answerByWords(deps.approvals, approvalsForChat(deps, chat), b.text, by.replace(/^human:/, ""));
         if (say) {
           const msg_id = keepWordLines(deps, chatKey(b.screen, chat), b.text.trim(), say);
-          send(res, 200, { msg_id, say, patch: null, ...(b.screen === "browser" ? { mission: mission ?? (typeof b.mission_id === "string" ? { id: b.mission_id } : null) } : {}) });
+          sendJson(res, 200, { msg_id, say, patch: null, ...(b.screen === "browser" ? { mission: mission ?? (typeof b.mission_id === "string" ? { id: b.mission_id } : null) } : {}) });
           return true;
         }
       }
@@ -477,7 +451,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
         const acted = await actionsOf(deps).handle({ text: b.text, chat: chatKey(b.screen, typedIn(b, mission)), by: by.replace(/^human:/, "") });
         if (acted) {
           const r = acted.reply;
-          send(res, 200, { msg_id: r.msg_id, say: r.text, patch: null, ...(r.confirm ? { confirm: r.confirm } : {}), ...(b.screen === "browser" ? { mission: mission ?? (typeof b.mission_id === "string" ? { id: b.mission_id } : null) } : {}) });
+          sendJson(res, 200, { msg_id: r.msg_id, say: r.text, patch: null, ...(r.confirm ? { confirm: r.confirm } : {}), ...(b.screen === "browser" ? { mission: mission ?? (typeof b.mission_id === "string" ? { id: b.mission_id } : null) } : {}) });
           return true;
         }
       }
@@ -494,11 +468,10 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
         ...(typeof b.to === "string" && b.to ? { to: b.to } : {}),
         by,
       });
-      send(res, 200, b.screen === "browser" ? { ...out, mission: mission ?? (typeof b.mission_id === "string" ? { id: b.mission_id } : null) } : out);
+      sendJson(res, 200, b.screen === "browser" ? { ...out, mission: mission ?? (typeof b.mission_id === "string" ? { id: b.mission_id } : null) } : out);
     }
   } catch (e) {
-    const code = (e as { code?: string }).code ?? "E_INTERNAL";
-    send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+    sendError(res, e);
   }
   return true;
 }

@@ -3,6 +3,7 @@
 // Order grouping lives in orders.ts.
 import type http from "node:http";
 import type { ChatContext, ChatEvent, ChatMessage, ProjectOptions } from "../chat/project.ts";
+import { fail, readJsonObject, sendError, sendJson } from "../http.ts";
 
 export interface RecommendationsDeps {
   append: (events: Array<{ kind: string; payload: Record<string, unknown> }>) => Promise<unknown>;
@@ -31,10 +32,6 @@ interface Rec {
 
 // Shared across service instances so a route handler built from {append, steer, now} alone finds projected recommendations.
 const shared = new Map<string, Rec>();
-
-function fail(code: string, message: string): Error {
-  return Object.assign(new Error(message), { code });
-}
 
 export function createRecommendations(deps: RecommendationsDeps): Recommendations {
   const recs = new Map<string, Rec>();
@@ -114,12 +111,6 @@ export function createRecommendations(deps: RecommendationsDeps): Recommendation
 }
 
 const ROUTE = /^\/mission\/api\/([^/]+)\/recommendations\/([^/]+)\/(done|dismiss)$/;
-const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_NOT_FOUND: 404, E_CONFLICT: 409 };
-
-function send(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
-}
 
 /** POST /mission/api/<id>/recommendations/<rec_id>/<done|dismiss> {note?} -> {ok: true}. Actor from Trellis-Login. */
 export async function handleRecommendation(
@@ -132,23 +123,12 @@ export async function handleRecommendation(
     if (!m || req.method !== "POST") throw fail("E_NOT_FOUND", "no such route");
     const login = req.headers["trellis-login"];
     if (typeof login !== "string" || login.trim() === "") throw fail("E_UNAUTHENTICATED", "no owner login");
-    const chunks: Buffer[] = [];
-    for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
-    const raw = Buffer.concat(chunks).toString("utf8").trim();
-    let b: P = {};
-    if (raw) {
-      try {
-        b = JSON.parse(raw) as P;
-      } catch {
-        throw fail("E_BAD_REQUEST", "invalid JSON body");
-      }
-    }
+    const b = await readJsonObject(req);
     const svc = deps.recommendations ?? createRecommendations(deps);
     const note = typeof b.note === "string" && b.note !== "" ? b.note : undefined;
     await svc.decide(decodeURIComponent(m[2]!), { outcome: m[3] === "done" ? "done" : "dismissed", by: `human:${login.trim()}`, ...(note ? { note } : {}) });
-    send(res, 200, { ok: true });
+    sendJson(res, 200, { ok: true });
   } catch (err) {
-    const code = err && typeof err === "object" && "code" in err && typeof err.code === "string" ? err.code : "E_INTERNAL";
-    send(res, STATUS[code] ?? 500, { error: { code, message: err instanceof Error ? err.message : code, retryable: false } });
+    sendError(res, err, { retryable: false });
   }
 }

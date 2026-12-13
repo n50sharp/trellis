@@ -17,6 +17,7 @@
 import type http from "node:http";
 
 import { redactSensitiveText } from "../../../aux-sdk/src/redact.ts";
+import { fail as httpFail, sendError, sendJson } from "../http.ts";
 
 export const MEMORY_API = "/mission/api/memory";
 const ROUTE = /^\/mission\/api\/memory(?:\/([a-z]+))?\/?$/;
@@ -67,13 +68,8 @@ export function maskRow(row: MemoryRow): MemoryRow {
   return out;
 }
 
-function send(res: http.ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): void {
-  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", ...extra });
-  res.end(JSON.stringify(body));
-}
-
 const fail = (res: http.ServerResponse, status: number, code: string, message: string, extra: Record<string, string> = {}): true => {
-  send(res, status, { error: { code, message, retryable: false } }, extra);
+  sendError(res, httpFail(code, message, status), { retryable: false, headers: extra });
   return true;
 };
 
@@ -98,14 +94,14 @@ export async function handleMemoryHttp(view: MemoryReadView | null | undefined, 
   const list = m[1] as MemoryList | undefined;
   if (req.method !== "GET" && req.method !== "HEAD") return fail(res, 405, "E_BAD_REQUEST", READ_ONLY_WORDS, { Allow: "GET" });
   if (!list) {
-    send(res, 200, { lists: MEMORY_LISTS, line: MEMORY_PAGE_LINE, hint: MEMORY_CHAT_HINT });
+    sendJson(res, 200, { lists: MEMORY_LISTS, line: MEMORY_PAGE_LINE, hint: MEMORY_CHAT_HINT });
     return true;
   }
   if (!(MEMORY_LISTS as readonly string[]).includes(list)) return fail(res, 404, "E_NOT_FOUND", "There is no such memory list.");
   if (!view) return fail(res, 503, "E_UNAVAILABLE", "The memory service of this machine is not running.");
   try {
     const rows = (await view[list](queryOf(url))).map(maskRow);
-    send(res, 200, { [list]: rows, line: MEMORY_PAGE_LINE, hint: MEMORY_CHAT_HINT });
+    sendJson(res, 200, { [list]: rows, line: MEMORY_PAGE_LINE, hint: MEMORY_CHAT_HINT });
   } catch (err) {
     const o = err as { code?: unknown; message?: unknown };
     const code = typeof o?.code === "string" && /^E_[A-Z_]+$/.test(o.code) ? o.code : "E_INTERNAL";

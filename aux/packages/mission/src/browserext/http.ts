@@ -8,46 +8,19 @@ import type { Duplex } from "node:stream";
 
 import { BrowserExtError, type BrowserExtService, type ExtPaneView, type ExtStatusSummary } from "./service.ts";
 import { acceptWebSocket } from "./ws.ts";
+import { fail as httpFail, NOSNIFF_HEADERS, readJsonObject, sendError, sendJson } from "../http.ts";
 
 const PREFIX = "/mission/api/browser/";
 export const EXT_DOWNLOAD_PATH = "/get/trellis-browser-ext.zip";
 export const WS_PROTOCOL_PREFIX = "trellis-ext.";
 
-const STATUS: Record<string, number> = {
-  E_BAD_REQUEST: 400,
-  E_UNAUTHENTICATED: 401,
-  E_FORBIDDEN: 403,
-  E_NEEDS_APPRENTICE: 403,
-  E_DENIED: 403,
-  E_NOT_FOUND: 404,
-  E_CONFLICT: 409,
-  E_UNAVAILABLE: 429,
-};
+const STATUS_MAP: Record<string, number> = { E_UNAVAILABLE: 429 };
 
 function send(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
-  res.end(JSON.stringify(body));
+  sendJson(res, status, body, NOSNIFF_HEADERS);
 }
 function fail(res: http.ServerResponse, status: number, code: string, message: string): void {
-  send(res, status, { error: { code, message } });
-}
-
-async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let n = 0;
-  for await (const c of req) {
-    n += (c as Buffer).length;
-    if (n > 8 * 1024) throw new BrowserExtError("E_BAD_REQUEST", "request body too large");
-    chunks.push(c as Buffer);
-  }
-  if (n === 0) return {};
-  try {
-    const v = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
-    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
-  } catch {
-    // falls through
-  }
-  throw new BrowserExtError("E_BAD_REQUEST", "body must be a JSON object");
+  sendError(res, httpFail(code, message, status), { headers: NOSNIFF_HEADERS });
 }
 
 /** The address the extension should dial: the Host the owner's browser used (scheme from the front door's header). */
@@ -85,7 +58,7 @@ export function createBrowserExtHttp(svc: BrowserExtService): BrowserExtHttp {
           return true;
         }
         if (sub === "pair" && req.method === "POST") {
-          const b = await readJson(req);
+          const b = await readJsonObject(req, { maxBytes: 8 * 1024 });
           send(res, 200, svc.pair(b.ticket));
           return true;
         }
@@ -116,7 +89,7 @@ export function createBrowserExtHttp(svc: BrowserExtService): BrowserExtHttp {
             send(res, 200, await handler.status(paneId));
             return true;
           }
-          const b = req.method === "POST" ? await readJson(req) : {};
+          const b = req.method === "POST" ? await readJsonObject(req, { maxBytes: 8 * 1024 }) : {};
           const paneId = resolvePane(b.pane_id ?? b.tab_id);
           if (!paneId) throw new BrowserExtError("E_NOT_FOUND", "that tab is not attached");
           if (sub === "learn/api/stop" && req.method === "POST") {
@@ -158,9 +131,7 @@ export function createBrowserExtHttp(svc: BrowserExtService): BrowserExtHttp {
         }
         fail(res, 404, "E_NOT_FOUND", "not found");
       } catch (e) {
-        const rawCode = (e as { code?: unknown })?.code;
-        const code = typeof rawCode === "string" && rawCode ? rawCode : "E_INTERNAL";
-        fail(res, STATUS[code] ?? 500, code, e instanceof Error ? e.message : "internal error");
+        sendError(res, e, { statusMap: STATUS_MAP, headers: NOSNIFF_HEADERS });
       }
       return true;
     },

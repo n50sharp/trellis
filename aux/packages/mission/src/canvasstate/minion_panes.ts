@@ -8,6 +8,7 @@
 // is the one Agent Chat already uses. One request in flight per machine/pane: screens asking at once share it.
 import type http from "node:http";
 import { cleanRow, dedupePanesById, type CanvasPaneRow } from "./state.ts";
+import { fail, sendError, sendJson } from "../http.ts";
 
 export type MinionPaneRun = (op: { node: string; pane_id: string; kind: "list" | "screenshot" }) => Promise<string>;
 
@@ -89,11 +90,6 @@ export async function minionPaneFrame(node: string, paneId: string, now: () => n
   }
 }
 
-function json(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
-}
-
 export interface MinionPanesApiDeps { owner: (req: http.IncomingMessage) => string | null }
 
 /** Serves the two GET routes above; false when the path is not one of them. */
@@ -102,18 +98,17 @@ export async function handleMinionPanes(deps: MinionPanesApiDeps, req: http.Inco
   const isList = url.pathname === "/mission/api/minion-panes";
   const isFrame = url.pathname === "/mission/api/minion-panes/frame";
   if (!isList && !isFrame) return false;
-  if (!deps.owner(req)) return json(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "no owner login" } }), true;
-  if (req.method !== "GET") return json(res, 405, { error: { code: "E_BAD_REQUEST", message: "method not allowed" } }), true;
+  if (!deps.owner(req)) return sendError(res, fail("E_UNAUTHENTICATED", "no owner login", 401)), true;
+  if (req.method !== "GET") return sendError(res, fail("E_BAD_REQUEST", "method not allowed", 405)), true;
   const node = url.searchParams.get("node") ?? "";
   const paneId = url.searchParams.get("pane_id") ?? "";
   if (!node || node.length > 128 || (isFrame && (!paneId || paneId.length > 128))) {
-    return json(res, 400, { error: { code: "E_BAD_REQUEST", message: isFrame ? "node and pane_id are required" : "node is required" } }), true;
+    return sendError(res, fail("E_BAD_REQUEST", isFrame ? "node and pane_id are required" : "node is required", 400)), true;
   }
   try {
-    json(res, 200, isList ? { panes: await listMinionPanes(node) } : await minionPaneFrame(node, paneId));
+    sendJson(res, 200, isList ? { panes: await listMinionPanes(node) } : await minionPaneFrame(node, paneId));
   } catch (err) {
-    const e = err instanceof MinionPaneError ? err : new MinionPaneError("E_INTERNAL", 500, "internal error");
-    json(res, e.status, { error: { code: e.code, message: e.message } });
+    sendError(res, err instanceof MinionPaneError ? err : new MinionPaneError("E_INTERNAL", 500, "internal error"));
   }
   return true;
 }

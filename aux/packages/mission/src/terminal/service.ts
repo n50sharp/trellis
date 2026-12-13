@@ -66,12 +66,10 @@ export interface TerminalService {
   sweep(): Promise<void>;
 }
 
+import { fail } from "../http.ts";
+
 const MAX_ROWS = 50;
 const MAX_OUT = 32 * 1024;
-
-function fail(code: string, message: string): Error {
-  return Object.assign(new Error(message), { code });
-}
 
 export function createTerminal(d: TerminalDeps): TerminalService {
   const now = d.now ?? (() => new Date());

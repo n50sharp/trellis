@@ -16,6 +16,7 @@ import type { Duplex } from "node:stream";
 import { acceptWebSocket, type WsConn } from "../browserext/ws.ts";
 import { VOICE_FILES, resolveVoiceDir, voiceStatus, type VoiceStatus } from "./assets.ts";
 import { createVoiceEngine, type VoiceEngine } from "./engine.ts";
+import { fail as httpFail, NOSNIFF_HEADERS, sendError, sendJson } from "../http.ts";
 import {
   ENGINE_IDLE_MS,
   MAX_UTT_SAMPLES,
@@ -78,15 +79,6 @@ const ASSET_TYPES: Record<string, string> = {
   ".wasm": "application/wasm",
   ".onnx": "application/octet-stream",
 };
-
-function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
-  res.end(JSON.stringify(body));
-}
-
-function sendError(res: http.ServerResponse, status: number, code: string, message: string): void {
-  sendJson(res, status, { error: { code, message } });
-}
 
 interface Conn {
   ws: WsConn;
@@ -258,7 +250,7 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
     } catch {
       st = null;
     }
-    if (!file || !st || !st.isFile()) return sendError(res, 404, "E_NOT_FOUND", "not found");
+    if (!file || !st || !st.isFile()) return sendError(res, httpFail("E_NOT_FOUND", "not found", 404), { headers: NOSNIFF_HEADERS });
     const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
     const headers = {
       "Cache-Control": "max-age=86400",
@@ -300,14 +292,14 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
       const isAsset = pathname.startsWith(VOICE_ASSETS_PREFIX);
       if (!isStatus && !isAsset) return false;
       if (opts.authorize && !opts.authorize(req)) {
-        sendError(res, 401, "E_UNAUTHENTICATED", VOICE_MESSAGES.E_UNAUTHENTICATED);
+        sendError(res, httpFail("E_UNAUTHENTICATED", VOICE_MESSAGES.E_UNAUTHENTICATED, 401), { headers: NOSNIFF_HEADERS });
         return true;
       }
       if (req.method !== "GET" && req.method !== "HEAD") {
-        sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+        sendError(res, httpFail("E_BAD_REQUEST", "method not allowed", 405), { headers: NOSNIFF_HEADERS });
         return true;
       }
-      if (isStatus) sendJson(res, 200, status());
+      if (isStatus) sendJson(res, 200, status(), NOSNIFF_HEADERS);
       else sendAsset(req, res, pathname.slice(VOICE_ASSETS_PREFIX.length));
       return true;
     },

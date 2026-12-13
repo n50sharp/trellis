@@ -56,13 +56,11 @@ interface File {
   members: Stored[];
 }
 
+import { fail } from "../http.ts";
+
 type Rec = Record<string, unknown>;
 const rec = (v: unknown): Rec => (v && typeof v === "object" ? (v as Rec) : {});
 const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
-
-function fail(code: string, message: string): Error {
-  return Object.assign(new Error(message), { code });
-}
 
 export function createTeam(deps: TeamDeps): Team {
   const now = deps.now ?? Date.now;

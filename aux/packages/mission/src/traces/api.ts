@@ -3,6 +3,7 @@ import type http from "node:http";
 import { metrics } from "./metrics.ts";
 import { toOtlpJson } from "./otlp.ts";
 import type { Spans } from "./spans.ts";
+import { sendJson } from "../http.ts";
 
 export interface TracesDeps {
   /** core call port (fleet-wide, injected by the wire file) */
@@ -11,11 +12,6 @@ export interface TracesDeps {
   fleetStatus?: () => Promise<unknown>;
   versionsOf?: (node: string) => { core: string; aux: string };
   [port: string]: unknown;
-}
-
-function sendJSON(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
 }
 
 function optParam(url: URL, name: string): string | undefined {
@@ -36,13 +32,13 @@ export async function handleTraces(deps: TracesDeps, req: http.IncomingMessage, 
   }
 
   if (req.method !== "GET") {
-    sendJSON(res, 400, { error: "E_BAD_REQUEST", message: "method not allowed" });
+    sendJson(res, 400, { error: "E_BAD_REQUEST", message: "method not allowed" });
     return true;
   }
 
   if (path === "/mission/api/traces") {
     if (!deps.spans) {
-      sendJSON(res, 200, { spans: [], dropped: 0 });
+      sendJson(res, 200, { spans: [], dropped: 0 });
       return true;
     }
     const limitRaw = optParam(url, "limit");
@@ -53,7 +49,7 @@ export async function handleTraces(deps: TracesDeps, req: http.IncomingMessage, 
       until: optParam(url, "until"),
       limit: limit !== undefined && Number.isFinite(limit) && limit > 0 ? limit : undefined,
     });
-    sendJSON(res, 200, result);
+    sendJson(res, 200, result);
     return true;
   }
 
@@ -64,7 +60,7 @@ export async function handleTraces(deps: TracesDeps, req: http.IncomingMessage, 
           since: optParam(url, "since"),
         }).spans
       : [];
-    sendJSON(res, 200, toOtlpJson(spans));
+    sendJson(res, 200, toOtlpJson(spans));
     return true;
   }
 
@@ -79,7 +75,7 @@ export async function handleTraces(deps: TracesDeps, req: http.IncomingMessage, 
   } catch {
     fleetStatus = undefined;
   }
-  sendJSON(res, 200, metrics({
+  sendJson(res, 200, metrics({
     spans: deps.spans,
     fleetStatus,
     versionsOf: deps.versionsOf,

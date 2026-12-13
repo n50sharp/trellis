@@ -13,7 +13,8 @@
 // approve/deny call the existing approval decide, redirect/ask create ordinary tasks under the mission.
 
 import type http from "node:http";
-import { CoreError, type ErrorCode, type LedgerAppendEventInput } from "@trellis/aux-sdk";
+import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
+import { fail, readJsonObject, sendError, sendJson } from "../http.ts";
 
 import type { AppendFn } from "../store/api.ts";
 import { ulid } from "../store/api.ts";
@@ -155,10 +156,6 @@ export interface ChatAgent {
 }
 
 export const CHAT_ACTIONS: readonly ChatActionName[] = ["approve", "deny", "redirect", "ask", "dismiss"];
-
-function fail(code: ErrorCode, message: string): CoreError {
-  return new CoreError({ code, message });
-}
 
 function minionNode(who: string | undefined): string | null {
   return who && who.startsWith("minion:") ? who.slice("minion:".length) : null;
@@ -639,28 +636,6 @@ export class MissionChat {
 
 // --- HTTP: mounted ahead of the /mission/ routes by the wiring card (web/routes.ts is not this card's file). ---
 
-const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_NOT_FOUND: 404, E_CONFLICT: 409, E_UNAVAILABLE: 503 };
-
-function json(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
-}
-
-async function body(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
-  if (!raw) return {};
-  let v: unknown;
-  try {
-    v = JSON.parse(raw);
-  } catch {
-    throw fail("E_BAD_REQUEST", "invalid JSON body");
-  }
-  if (!v || typeof v !== "object" || Array.isArray(v)) throw fail("E_BAD_REQUEST", "JSON body must be an object");
-  return v as Record<string, unknown>;
-}
-
 const AGENTS_RE = /^\/mission\/api\/([^/]+)\/chat\/agents$/;
 const CHAT_RE = /^\/mission\/api\/([^/]+)\/chat(?:\/([^/]+)\/([^/]+))?$/;
 
@@ -691,7 +666,7 @@ export async function handleChatHttp(chat: MissionChat, req: http.IncomingMessag
   const url = new URL(req.url || "/", "http://mission.local");
   const am = req.method === "GET" ? AGENTS_RE.exec(url.pathname) : null;
   if (am) {
-    json(res, 200, { agents: chat.agents(decodeURIComponent(am[1]!)) });
+    sendJson(res, 200, { agents: chat.agents(decodeURIComponent(am[1]!)) });
     return true;
   }
   const m = CHAT_RE.exec(url.pathname);
@@ -707,22 +682,21 @@ export async function handleChatHttp(chat: MissionChat, req: http.IncomingMessag
       if (minion) q.minion = minion;
       if (after) q.after = after;
       await chat.ensure(mission_id); // v1.2.0 M10: a mission that left memory is read from the ledger first
-      json(res, 200, chat.list(mission_id, q));
+      sendJson(res, 200, chat.list(mission_id, q));
       return true;
     }
     if (req.method !== "POST") throw fail("E_BAD_REQUEST", "method not allowed");
     if (!by) throw fail("E_UNAUTHENTICATED", "no owner login");
-    const b = await body(req);
+    const b = await readJsonObject(req);
     if (!m[2]) {
-      json(res, 201, await chat.post(mission_id, { text: b.text as string, ...(typeof b.to === "string" ? { to: b.to } : {}), ...(b.resume === true ? { resume: true } : {}) }, by));
+      sendJson(res, 201, await chat.post(mission_id, { text: b.text as string, ...(typeof b.to === "string" ? { to: b.to } : {}), ...(b.resume === true ? { resume: true } : {}) }, by));
       return true;
     }
     const note = typeof b.note === "string" ? { note: b.note } : {};
-    json(res, 200, await chat.act(mission_id, decodeURIComponent(m[2]), decodeURIComponent(m[3]!), note, by));
+    sendJson(res, 200, await chat.act(mission_id, decodeURIComponent(m[2]), decodeURIComponent(m[3]!), note, by));
     return true;
   } catch (err) {
-    const code = err && typeof err === "object" && "code" in err && typeof err.code === "string" ? err.code : "E_INTERNAL";
-    json(res, STATUS[code] ?? 500, { error: { code, message: err instanceof Error ? err.message : code, retryable: false } });
+    sendError(res, err, { retryable: false });
     return true;
   }
 }

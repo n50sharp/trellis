@@ -18,7 +18,8 @@
 // every row met and ends the mission done, also before the judge's turn has answered (the owner's own judgement is written first).
 
 import type http from "node:http";
-import { CoreError, type ErrorCode, type LedgerAppendEventInput } from "@trellis/aux-sdk";
+import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
+import { fail, readJsonObject, sendError, sendJson } from "../http.ts";
 
 import type { AppendFn } from "../store/api.ts";
 import { VERDICTS, allGoalsMet, finishByItself, type JudgeMissionsPort, type JudgementRow, type Verdict } from "./turn.ts";
@@ -40,10 +41,6 @@ export interface CurrentJudgement {
   /** Set once the owner ended it. */
   outcome?: "done" | "failed";
   by?: string;
-}
-
-function fail(code: ErrorCode, message: string): CoreError {
-  return new CoreError({ code, message });
 }
 
 /** Replayable projection: the latest judgement per mission, overrides applied. */
@@ -249,28 +246,6 @@ export class GoalJudge {
 
 // --- HTTP: mounted ahead of the /mission/ routes by the wiring card (web/routes.ts is not this card's file). ---
 
-const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_NOT_FOUND: 404, E_CONFLICT: 409 };
-
-function json(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
-}
-
-async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
-  if (!raw) return {};
-  let v: unknown;
-  try {
-    v = JSON.parse(raw);
-  } catch {
-    throw fail("E_BAD_REQUEST", "invalid JSON body");
-  }
-  if (!v || typeof v !== "object" || Array.isArray(v)) throw fail("E_BAD_REQUEST", "JSON body must be an object");
-  return v as Record<string, unknown>;
-}
-
 const JUDGE_RE = /^\/mission\/api\/([^/]+)\/(confirm|override|judgement)$/;
 
 /** Serve GET /mission/api/<id>/judgement and POST .../confirm and /override; false when the path is not one. Actor human:<login> from Trellis-Login. */
@@ -280,7 +255,7 @@ export async function handleJudgeHttp(judge: GoalJudge, req: http.IncomingMessag
   try {
     if (m[2] === "judgement") {
       if (req.method !== "GET") throw fail("E_BAD_REQUEST", "method not allowed");
-      json(res, 200, judge.view(decodeURIComponent(m[1]!)));
+      sendJson(res, 200, judge.view(decodeURIComponent(m[1]!)));
       return true;
     }
     if (req.method !== "POST") throw fail("E_BAD_REQUEST", "method not allowed");
@@ -288,18 +263,17 @@ export async function handleJudgeHttp(judge: GoalJudge, req: http.IncomingMessag
     if (typeof login !== "string" || login.trim() === "") throw fail("E_UNAUTHENTICATED", "no owner login");
     const by = `human:${login.trim()}`;
     const mission_id = decodeURIComponent(m[1]!);
-    const b = await readBody(req);
+    const b = await readJsonObject(req);
     const note = typeof b.note === "string" && b.note !== "" ? { note: b.note } : {};
     if (m[2] === "confirm") {
-      json(res, 200, await judge.confirm(mission_id, note, by));
+      sendJson(res, 200, await judge.confirm(mission_id, note, by));
     } else {
       const crit = b.criterion === undefined || b.criterion === null ? {} : { criterion: Number(b.criterion) };
-      json(res, 200, await judge.override(mission_id, { ...crit, verdict: b.verdict as Verdict, ...note }, by));
+      sendJson(res, 200, await judge.override(mission_id, { ...crit, verdict: b.verdict as Verdict, ...note }, by));
     }
     return true;
   } catch (err) {
-    const code = err && typeof err === "object" && "code" in err && typeof err.code === "string" ? err.code : "E_INTERNAL";
-    json(res, STATUS[code] ?? 500, { error: { code, message: err instanceof Error ? err.message : code, retryable: false } });
+    sendError(res, err, { retryable: false });
     return true;
   }
 }

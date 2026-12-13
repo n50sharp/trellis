@@ -14,8 +14,8 @@ import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { atomicWriteJsonSync } from "@trellis/aux-sdk";
-import { CoreError, missionSessionId } from "@trellis/aux-sdk";
+import { atomicWriteJsonSync, missionSessionId } from "@trellis/aux-sdk";
+import { fail as err, NOSNIFF_HEADERS, readJsonObject, sendError, sendJson } from "../http.ts";
 import { cleanReply } from "../../../agent-runtime/src/reply_clean.ts";
 import { createWelcome, type IsolationController, type Welcome } from "../welcome/index.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../web/context_meter.ts";
@@ -369,12 +369,6 @@ export interface MinionUi {
   handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
 }
 
-const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_NOT_FOUND: 404, E_CONFLICT: 409, E_UNAVAILABLE: 503 };
-
-function err(code: string, message: string): CoreError {
-  return new CoreError({ code, message });
-}
-
 function readJsonFile(file: string): Record<string, unknown> | null {
   try {
     const v = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
@@ -385,29 +379,10 @@ function readJsonFile(file: string): Record<string, unknown> | null {
 }
 
 function json(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
-  res.end(JSON.stringify(body));
+  sendJson(res, status, body, NOSNIFF_HEADERS);
 }
 
-async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const c of req) {
-    const b = Buffer.isBuffer(c) ? c : Buffer.from(c);
-    size += b.length;
-    if (size > 64 * 1024) throw err("E_BAD_REQUEST", "request body too large");
-    chunks.push(b);
-  }
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
-  if (!raw) return {};
-  try {
-    const v = JSON.parse(raw) as unknown;
-    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
-  } catch {
-    /* fall through */
-  }
-  throw err("E_BAD_REQUEST", "JSON body must be an object");
-}
+const readBody = (req: http.IncomingMessage) => readJsonObject(req, { maxBytes: 64 * 1024 });
 
 // The minion page shows the Terminal panel (this machine's agent tool calls). minion_pages.ts, minion-operate.html and
 // minion-operate.mjs are not this card's files, so the UI module serves terminal.mjs/css, a mount shim, and the page
@@ -903,8 +878,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       json(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
       return true;
     } catch (e) {
-      const code = (e as { code?: string }).code ?? "E_INTERNAL";
-      json(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+      sendError(res, e, { headers: NOSNIFF_HEADERS });
       return true;
     }
   };

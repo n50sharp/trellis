@@ -11,8 +11,8 @@
 // - Hermes Agent v1.0 (MIT License, Copyright (c) Nous Research) hermes_cli/journey.py _build_payload (summary payload shaping)
 
 import type http from "node:http";
-
 import { redactSensitiveText } from "../../../aux-sdk/src/redact.ts";
+import { fail as httpFail, sendError, sendJson } from "../http.ts";
 
 export const SKILL_HEALTH_API = "/mission/api/skills/health";
 const ROUTE = /^\/mission\/api\/skills\/health(?:\/([^/]+)(?:\/(.*))?)?\/?$/;
@@ -179,13 +179,8 @@ function enrichDetail(detail: SkillHealthDetail): SkillHealthDetail {
   return { skill: summary, runs, groups, what_changed, review, chat_words };
 }
 
-function send(res: http.ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...extra });
-  res.end(JSON.stringify(body));
-}
-
 const fail = (res: http.ServerResponse, status: number, code: string, message: string, extra: Record<string, string> = {}): true => {
-  send(res, status, { error: { code, message, retryable: false } }, extra);
+  sendError(res, httpFail(code, message, status), { retryable: false, headers: extra });
   return true;
 };
 
@@ -212,7 +207,7 @@ export async function handleSkillHealthHttp(
   }
   if (!rawSkill) {
     const rows = await view.list();
-    send(res, 200, { skills: rows.map(enrichSummary), chat_hint: HEALTH_CHAT_HINT });
+    sendJson(res, 200, { skills: rows.map(enrichSummary), chat_hint: HEALTH_CHAT_HINT });
     return true;
   }
   const skill = decodeURIComponent(rawSkill);
@@ -220,7 +215,7 @@ export async function handleSkillHealthHttp(
   if (!detail) {
     return fail(res, 404, "E_NOT_FOUND", `No skill health record found for "${skill}".`);
   }
-  send(res, 200, enrichDetail(detail));
+  sendJson(res, 200, enrichDetail(detail));
   return true;
 }
 

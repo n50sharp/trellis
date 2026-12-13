@@ -5,6 +5,7 @@ import { compile as defaultCompile, type CompileResult } from "./compile.ts";
 import { diffFiles, type BundleFiles } from "./diff.ts";
 import type { Drafts } from "./drafts.ts";
 import type { RuleRow } from "./model.ts";
+import { fail, readJsonObject, sendError, sendJson } from "../http.ts";
 
 export interface RulesDeps {
   /** core call port (fleet-wide, injected by the wire file) */
@@ -54,48 +55,14 @@ interface AppliedEntry {
   seq: number;
 }
 
-const STATUS: Record<string, number> = {
-  E_BAD_REQUEST: 400,
-  E_UNAUTHENTICATED: 401,
-  E_NOT_FOUND: 404,
-  E_CONFLICT: 409,
-  E_UNAVAILABLE: 503,
-};
-
 const RULES_PATH = "/mission/api/rules";
 const DRAFT_PATH = "/mission/api/rules/draft";
 const CHECK_PATH = "/mission/api/rules/check";
 const DIFF_PATH = "/mission/api/rules/diff";
 const VERSION_RE = /^\/mission\/api\/rules\/versions\/([^/]+)$/;
 
-function fail(code: string, message: string): Error {
-  return Object.assign(new Error(message), { code });
-}
-
-function sendJSON(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
-}
-
 function str(v: unknown): string {
   return typeof v === "string" ? v : v == null ? "" : String(v);
-}
-
-async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
-  if (!raw) return {};
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw fail("E_BAD_REQUEST", "invalid JSON body");
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw fail("E_BAD_REQUEST", "JSON body must be an object");
-  }
-  return parsed as Record<string, unknown>;
 }
 
 function requireCall(deps: RulesDeps): (method: string, params?: unknown) => Promise<unknown> {
@@ -274,7 +241,7 @@ export async function handleRules(
       const curHash = str(vRes.current?.hash);
       const curMeta = versions.find((v) => v.version === curVer || (curHash && v.hash === curHash));
       const nodes = buildNodeStatuses(fleetRaw, appliedEvents, curHash);
-      sendJSON(res, 200, {
+      sendJson(res, 200, {
         current: {
           version: curVer,
           hash: curHash,
@@ -295,7 +262,7 @@ export async function handleRules(
         throw fail("E_UNAUTHENTICATED", "no owner login");
       }
       if (!deps.drafts) throw fail("E_UNAVAILABLE", "drafts store unavailable");
-      const b = await readBody(req);
+      const b = await readJsonObject(req);
       if (b.rows !== undefined && !Array.isArray(b.rows)) {
         throw fail("E_BAD_REQUEST", "rows must be an array");
       }
@@ -312,19 +279,19 @@ export async function handleRules(
         updated_by: `human:${login.trim()}`,
       });
       const compiled = compileFn({ rows, raw });
-      sendJSON(res, 200, { ok: compiled.errors.length === 0, cedar: compiled.cedar, errors: compiled.errors });
+      sendJson(res, 200, { ok: compiled.errors.length === 0, cedar: compiled.cedar, errors: compiled.errors });
       return true;
     }
 
     if (path === CHECK_PATH) {
       if (req.method !== "POST") throw fail("E_BAD_REQUEST", "method not allowed");
       if (!deps.drafts) throw fail("E_UNAVAILABLE", "drafts store unavailable");
-      const b = await readBody(req);
+      const b = await readJsonObject(req);
       const draft = deps.drafts.get();
       if (!draft) throw fail("E_BAD_REQUEST", "no draft saved");
       const compiled = compileFn({ rows: draft.rows, raw: draft.raw });
       if (compiled.errors.length > 0) {
-        sendJSON(res, 200, { ok: false, errors: compiled.errors });
+        sendJson(res, 200, { ok: false, errors: compiled.errors });
         return true;
       }
       const call = requireCall(deps);
@@ -333,7 +300,7 @@ export async function handleRules(
         ...(typeof b.schema === "string" ? { schema: b.schema } : {}),
         ...(b.golden !== undefined ? { golden: b.golden } : {}),
       });
-      sendJSON(res, 200, checkRes);
+      sendJson(res, 200, checkRes);
       return true;
     }
 
@@ -343,7 +310,7 @@ export async function handleRules(
       const call = requireCall(deps);
       const vRes = ((await call("policy.versions", { version })) ?? {}) as VersionsResponse;
       if (!vRes.files) throw fail("E_NOT_FOUND", `version ${version} not found`);
-      sendJSON(res, 200, { version, files: vRes.files });
+      sendJson(res, 200, { version, files: vRes.files });
       return true;
     }
 
@@ -362,16 +329,10 @@ export async function handleRules(
     if (!fromRes.files || !toRes.files) {
       throw fail("E_NOT_FOUND", "version not found");
     }
-    sendJSON(res, 200, { from, to, lines: diffFiles(fromRes.files, toRes.files) });
+    sendJson(res, 200, { from, to, lines: diffFiles(fromRes.files, toRes.files) });
     return true;
   } catch (err) {
-    const code =
-      err && typeof err === "object" && "code" in err && typeof err.code === "string"
-        ? err.code
-        : "E_INTERNAL";
-    sendJSON(res, STATUS[code] ?? 500, {
-      error: { code, message: err instanceof Error ? err.message : code, retryable: false },
-    });
+    sendError(res, err, { retryable: false });
     return true;
   }
 }
