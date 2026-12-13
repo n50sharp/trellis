@@ -14,27 +14,9 @@ import { extOlderNotice, versionOlder } from "./ext-update.mjs";
 import { mountMinionOperate } from "./minion-operate.mjs";
 import { mountOperate } from "./operate.mjs";
 import { paneLabel } from "./pane-label.mjs";
+import { jsonResponse as json, makeCanvasDom, makeMemoryStorage } from "./test-kit.mjs";
 
 const flush = () => new Promise((r) => setTimeout(r, 15));
-const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
-
-function makeMemoryStorage() {
-  const m = new Map();
-  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
-}
-
-function makeOperateDom() {
-  const doc = new FakeDocument();
-  const add = (tag, id) => {
-    const el = doc.createElement(tag);
-    el.id = id;
-    doc.body.appendChild(el);
-    return el;
-  };
-  for (const [tag, id] of [["select", "mission-picker"], ["select", "pane-picker-main"], ["iframe", "canvas-frame-main"], ["div", "canvas-empty-main"],
-    ["img", "canvas-shot-main"], ["p", "canvas-shot-note-main"], ["p", "canvas-ext-note-main"], ["p", "canvas-agent-note-main"], ["div", "learn-slot-main"], ["div", "open-app-slot-main"]]) add(tag, id);
-  return doc;
-}
 
 const RYZEN_TAB = "n-ryzen\0x-225253689-cc5072";
 const EFF_OLD = "n-eff\0x-128651180-b85548";
@@ -104,7 +86,7 @@ test("R180 (Operation page): the canvas shows the pane the agent acts in, every 
     }
     return json(404, {});
   };
-  const doc = makeOperateDom();
+  const doc = makeCanvasDom();
   const canvasTimers = [];
   const op = mountOperate(doc, {
     fetch: doFetch, EventSource: null, sessionStorage: makeMemoryStorage(), location: { search: "?mission=m-1", hash: "" },

@@ -10,6 +10,7 @@ import * as pageMod from "./minion-operate.mjs";
 import { MODE_CHIP_SCOPE, describeTask, embedHref, mountMinionOperate, mountMinionStop, paneKey, paneLabel, taskStateLabel } from "./minion-operate.mjs";
 import { APPROVALS_ROUTE } from "./stop.mjs";
 import { mountAssist } from "./assist-panel.mjs";
+import { makeDoc, waitFor } from "./test-kit.mjs";
 
 const read = (name) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
 
@@ -19,32 +20,6 @@ const code = (name) => read(name).replace(/^\s*(\/\/|\/\*|\*).*$/gm, "");
 const flush = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 
 /** a FakeDocument with document-level listeners (Escape closes the Resume question) and focus(), like stop.test.mjs */
-function makeDoc() {
-  const doc = new FakeDocument();
-  const docListeners = new Map();
-  doc.activeElement = null;
-  doc.addEventListener = (type, fn) => {
-    if (!docListeners.has(type)) docListeners.set(type, new Set());
-    docListeners.get(type).add(fn);
-  };
-  doc.removeEventListener = (type, fn) => {
-    docListeners.get(type)?.delete(fn);
-  };
-  doc.dispatchDoc = (type, extra = {}) => {
-    const ev = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...extra };
-    for (const fn of docListeners.get(type) ?? []) fn(ev);
-    return ev;
-  };
-  const origCreate = doc.createElement.bind(doc);
-  doc.createElement = (tag) => {
-    const el = origCreate(tag);
-    el.focus = () => {
-      doc.activeElement = el;
-    };
-    return el;
-  };
-  return doc;
-}
 
 function makeDom(doc = makeDoc()) {
   const add = (tag, id, cls = "", parent = doc.body) => {
@@ -1393,31 +1368,11 @@ function makeDom() {
   return { doc, list: add("ul", "tasks-list"), empty: add("p", "tasks-empty"), count: add("span", "tasks-count"), assistSlot: add("div", "assist-slot") };
 }
 
-function fakeFetch(handlers) {
-  const calls = [];
-  const fn = async (url, init = {}) => {
-    const method = init.method ?? "GET";
-    calls.push({ url, method });
-    const out = handlers[`${method} ${url}`]?.() ?? { status: 404, body: {} };
-    return { ok: out.status < 400, status: out.status, json: async () => out.body };
-  };
-  fn.calls = calls;
-  return fn;
-}
-
 const TASKS = [
   { task_id: "ta", title: "Open the map", state: "running", mission_id: "m-a" },
   { task_id: "tb", title: "Open the order list", state: "running", mission_id: "m-b" },
   { task_id: "tc", title: "Old job", state: "done" },
 ];
-
-async function waitFor(fn, timeoutMs = 3000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!fn()) {
-    if (Date.now() > deadline) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
 
 test("each task names its mission in words, has no Mission chat button and no id; a new mission shows on the next poll", async () => {
   const d = makeDom();

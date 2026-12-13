@@ -8,9 +8,8 @@ import { mountLearn } from "./learn.mjs";
 import { mountOpenApp } from "./open-app.mjs";
 import { mountMinionOperate } from "./minion-operate.mjs";
 import { mountOperate } from "./operate.mjs";
+import { decl, jsonResponse as json, tick as flush } from "./test-kit.mjs";
 
-const flush = () => new Promise((r) => setTimeout(r, 0));
-const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
 
 function ruleBodies(css, selector) {
   const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -23,7 +22,6 @@ function ruleBodies(css, selector) {
   }
   return bodies.join("\n");
 }
-const decl = (body, prop) => body.match(new RegExp(`(?:^|[;\\s])${prop}\\s*:\\s*([^;]+)`))?.[1]?.trim();
 
 test("D68 CSS: operate.css lifts and unclips .canvas-panel when .learn-panel is open; the minion page has no Watch/Learn rule left", () => {
   const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");

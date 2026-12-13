@@ -8,15 +8,10 @@ import { test } from "node:test";
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { mountMinionOperate } from "./minion-operate.mjs";
 import { mountOperate } from "./operate.mjs";
+import { jsonResponse as json, makeCanvasDom, makeMemoryStorage } from "./test-kit.mjs";
 
 const flush = () => new Promise((r) => setTimeout(r, 15));
-const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
 const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
-
-function makeMemoryStorage() {
-  const m = new Map();
-  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
-}
 
 test("R180 part A: each page has exactly one canvas frame, one pane picker and one 'agent is working in' line", () => {
   const op = read("./operate.html");
@@ -45,17 +40,6 @@ const AG2 = "n-ryzen\0p-ag2";
 const ownerPane = { pane_id: "p-own", node_id: "n-ryzen", app: "https://own.test", url: "https://own.test/", title: "own.test", source: "owner_open_app" };
 const ag1 = { pane_id: "p-ag1", node_id: "n-ryzen", app: "https://helper.test", url: "https://helper.test/", title: "helper.test", source: "mission_task", agent_id: "helper" };
 const ag2 = { pane_id: "p-ag2", node_id: "n-ryzen", app: "https://own.test", url: "https://own.test/two", title: "second.test", source: "mission_task", agent_id: "helper" };
-
-function makeOperateDom() {
-  const doc = new FakeDocument();
-  for (const [tag, id] of [["select", "mission-picker"], ["select", "pane-picker-main"], ["iframe", "canvas-frame-main"], ["div", "canvas-empty-main"],
-    ["img", "canvas-shot-main"], ["p", "canvas-shot-note-main"], ["p", "canvas-ext-note-main"], ["p", "canvas-agent-note-main"], ["div", "learn-slot-main"], ["div", "open-app-slot-main"]]) {
-    const el = doc.createElement(tag);
-    el.id = id;
-    doc.body.appendChild(el);
-  }
-  return doc;
-}
 
 test("R180 part A (Operation page): with owner_pick in the served view a new agent pane or a moved agent never switches the picker; the note says where the agent is", async () => {
   const server = { slots: { main: OWN }, owner_pick: true, agent_pane: AG1, agentPanes: [ag1], rev: 1 };
@@ -86,7 +70,7 @@ test("R180 part A (Operation page): with owner_pick in the served view a new age
     if (u.pathname.startsWith("/canvas/")) return { ok: true, status: 200, text: async () => "<html></html>" };
     return json(404, {});
   };
-  const doc = makeOperateDom();
+  const doc = makeCanvasDom();
   const canvasTimers = [];
   const op = mountOperate(doc, {
     fetch: doFetch, EventSource: null, sessionStorage: makeMemoryStorage(), location: { search: "?mission=m-1", hash: "" },

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { decl } from "./test-kit.mjs";
 
 const files = { "operate.css": readFileSync(new URL("./operate.css", import.meta.url), "utf8"), "minion-operate.css": readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8") };
 
@@ -18,7 +19,6 @@ function ruleBody(css, selector) {
   }
   return bodies.join("\n");
 }
-const decl = (body, prop) => body.match(new RegExp(`(?:^|[;\\s])${prop}\\s*:\\s*([^;]+)`))?.[1].trim();
 const LIFTED = ".canvas-panel:has(.open-app-form:not([hidden]))";
 
 for (const [name, css] of Object.entries(files)) {

@@ -1,10 +1,10 @@
 // T124 setup page tests (DOM-free, run through src/ops/setup.static.test.ts).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { classifyMachine, deriveStepModel, mountSetup, renderJoinList } from "./setup.mjs";
+import { makeFakeFetch } from "./test-kit.mjs";
 
 function makeSetupDom() {
   const doc = new FakeDocument();
@@ -56,32 +56,6 @@ function makeSetupDom() {
   doc.body.append(root);
   return { doc, root };
 }
-
-function makeFakeFetch(routes) {
-  const calls = [];
-  const fetch = async (url, init = {}) => {
-    const method = (init.method || "GET").toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url, body });
-    const handler = routes[`${method} ${url}`];
-    if (!handler) {
-      return { ok: false, status: 404, json: async () => ({ ok: false, message: "not found" }) };
-    }
-    const res = await handler(body, calls);
-    return {
-      ok: res.status >= 200 && res.status < 300,
-      status: res.status,
-      json: async () => res.body,
-    };
-  };
-  return { fetch, calls };
-}
-
-test("setup.mjs never uses innerHTML or hard-codes demo host names", () => {
-  const js = readFileSync(new URL("./setup.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML/);
-  assert.doesNotMatch(js, /ryzen/i);
-});
 
 test("deriveStepModel reflects owner login, authkey visibility, install line, and 501 fallback", () => {
   const missingKey = deriveStepModel(

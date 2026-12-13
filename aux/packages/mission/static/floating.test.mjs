@@ -24,6 +24,7 @@ import {
 } from "./floating.mjs";
 import { operateFloatingDeps } from "./operate.mjs";
 import { minionFloatingDeps } from "./minion-operate.mjs";
+import { makeMemoryStorage as makeStorage, tick } from "./test-kit.mjs";
 
 const here = new URL(".", import.meta.url);
 const read = (f) => readFileSync(new URL(f, here), "utf8");
@@ -84,11 +85,6 @@ function makeWin({ keyboard = true, reduceMotion = false, w = 1440, h = 900 } = 
   };
 }
 
-function makeStorage() {
-  const m = new Map();
-  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), map: m };
-}
-
 function el(doc, tag, { id, cls, text } = {}) {
   const e = doc.createElement(tag);
   if (id) e.id = id;
@@ -141,8 +137,6 @@ function pageAction(doc, page_action, args) {
   doc.dispatchEvent(ev);
   return { taken: ev.defaultPrevented, said: ev.detail.said };
 }
-
-const tick = () => new Promise((r) => setTimeout(r, 0));
 
 function mountOverlord(extra = {}) {
   const page = overlordPage();
@@ -509,10 +503,8 @@ test("R199-G reduced motion: cross-fade, no pulse; reduced transparency: always 
 test("R199-G the page parts: operate and minion mount the shell, the chat says when an approval waits", () => {
   const op = read("./operate.mjs");
   assert.match(op, /floating\.mjs/);
-  assert.match(op, /export function operateFloatingDeps/);
   const min = read("./minion-operate.mjs");
   assert.match(min, /import\("\.\/floating\.mjs"\)/);
-  assert.match(min, /export function minionFloatingDeps/);
   const ap = read("./assist-panel.mjs");
   assert.match(ap, /kheira:chat-needs-you/);
   assert.match(read("./floating.mjs"), /floating\.css/);

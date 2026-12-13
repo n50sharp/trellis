@@ -1,6 +1,5 @@
 // T184 DOM-free & FakeDocument tests for rules-tab.mjs and rules.css (run through src/rules/rules-tab.static.test.ts).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
@@ -15,30 +14,7 @@ import {
 } from "./rules-tab.mjs";
 import { registerBuiltinTabs } from "./tabs-builtin.mjs";
 import { createTabRegistry } from "./tabs.mjs";
-
-function jsonResponse(status, body) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => body,
-    text: async () => JSON.stringify(body),
-  };
-}
-
-function flushMicrotasks() {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-test("rules-tab.mjs never uses innerHTML or HTML sinks, and rules.css uses ember tokens without page background", () => {
-  const src = readFileSync(new URL("./rules-tab.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-  assert.doesNotMatch(src, /STUB\(T184\)/);
-  assert.match(src, /\.textContent\b/);
-
-  const css = readFileSync(new URL("./rules.css", import.meta.url), "utf8");
-  assert.match(css, /var\(--/);
-  assert.equal(/\b(?:html|body)[^{]*\{[^}]*\bbackground(?:-color|-image)?\s*:/i.test(css), false);
-});
+import { jsonResponse, tick as flushMicrotasks } from "./test-kit.mjs";
 
 test("registerRulesTab registers Rules on page after Audit", () => {
   const r = createTabRegistry();

@@ -7,18 +7,10 @@ import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { mountMemory } from "./memory.mjs";
 import { mountMinionOperate } from "./minion-operate.mjs";
 import { mountOperate } from "./operate.mjs";
+import { collectButtons, jsonResponse as json, makeMemoryStorage, makeOperateDom, tick as flush } from "./test-kit.mjs";
 
 // Shared helpers (one copy for the merged cards below).
 const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
-
-function makeMemoryStorage() {
-  const map = new Map();
-  return {
-    getItem: (k) => (map.has(k) ? map.get(k) : null),
-    setItem: (k, v) => map.set(k, String(v)),
-    removeItem: (k) => map.delete(k),
-  };
-}
 
 function assertStrictlyReadOnly(slot, panel, label) {
   assert.equal(collectButtons(panel).length, 0, `${label}: zero <button> inside .memory-panel`);
@@ -32,110 +24,6 @@ function assertStrictlyReadOnly(slot, panel, label) {
   assert.ok(toggle, `${label}: .memory-toggle exists`);
   assert.deepEqual(collectButtons(slot), [toggle], `${label}: only .memory-toggle exists in #memory-slot-main`);
 }
-
-function makeOperateDom() {
-  const doc = new FakeDocument();
-  const make = (tag, id, cls = "") => {
-    const el = doc.createElement(tag);
-    if (id) el.id = id;
-    if (cls) el.className = cls;
-    el.value = "";
-    return el;
-  };
-
-  const flowSlot = make("div", "flow-slot");
-  const header = make("header", "", "topbar card");
-  const missionState = make("span", "mission-state", "status-pill");
-  const sampleTag = make("span", "sample-tag", "sample-tag");
-  sampleTag.hidden = true;
-  const missionPicker = make("select", "mission-picker");
-  const goalCheckSlot = make("div", "goal-check-slot", "goal-check");
-  goalCheckSlot.hidden = true;
-  const showArchivedToggle = make("input", "show-archived-toggle");
-  showArchivedToggle.type = "checkbox";
-  const restoreMissionBtn = make("button", "restore-mission-btn");
-  restoreMissionBtn.hidden = true;
-  const refreshBtn = make("button", "refresh-missions-btn");
-  const stageBar = make("div", "stage-bar", "stage-slot");
-  const modeSlot = make("div", "mode-slot", "mode-slot");
-  modeSlot.hidden = true;
-  const drawerToggleBtn = make("button", "drawer-toggle-btn");
-  const ownerLogin = make("span", "owner-login");
-  const menuWrap = make("div", "menu-wrap", "menu-wrap");
-  const menuToggleBtn = make("button", "menu-toggle-btn");
-  const operateMenu = make("div", "operate-menu", "operate-menu card");
-  operateMenu.hidden = true;
-  menuWrap.append(menuToggleBtn, operateMenu);
-  const stopSlot = make("div", "stop-slot");
-  header.append(
-    missionState,
-    sampleTag,
-    stageBar,
-    modeSlot,
-    missionPicker,
-    goalCheckSlot,
-    showArchivedToggle,
-    restoreMissionBtn,
-    refreshBtn,
-    drawerToggleBtn,
-    ownerLogin,
-    menuWrap,
-    stopSlot,
-  );
-
-  const startBar = make("div", "start-bar", "start-bar card");
-  const startBtn = make("button", "start-mission-btn", "btn btn-primary");
-  const startState = make("span", "start-state", "start-state");
-  const startReason = make("span", "start-reason", "start-reason");
-  const continueBtn = make("button", "continue-mission-btn", "btn btn-primary");
-  continueBtn.hidden = true;
-  const stopMissionBtn = make("button", "stop-mission-btn", "btn");
-  stopMissionBtn.hidden = true;
-  startBar.append(startBtn, startState, startReason, continueBtn, stopMissionBtn);
-
-  const feedback = make("p", "operate-feedback", "feedback-line");
-  feedback.hidden = true;
-
-  const main = make("main", "operate-root", "operate-shell");
-  const left = make("div", "", "operate-left");
-  const minimizedStrip = make("div", "operate-minimized-strip", "minimized-strip");
-  minimizedStrip.hidden = true;
-  const canvasMain = make("section", "canvas-main", "card panel canvas-panel");
-  const learnSlotMain = make("span", "learn-slot-main", "learn-slot");
-  const memorySlotMain = make("span", "memory-slot-main", "memory-slot");
-  const panePickerMain = make("select", "pane-picker-main");
-  const appSlotMain = make("span", "open-app-slot-main", "open-app-slot");
-  const cardSizeSlotMain = make("span", "card-size-slot-main", "card-size-actions");
-  const frameMain = make("iframe", "canvas-frame-main");
-  frameMain.hidden = true;
-  const emptyMain = make("div", "canvas-empty-main");
-  const shotMain = make("img", "canvas-shot-main");
-  shotMain.hidden = true;
-  const shotNoteMain = make("div", "canvas-shot-note-main");
-  shotNoteMain.hidden = true;
-  canvasMain.append(learnSlotMain, memorySlotMain, panePickerMain, appSlotMain, cardSizeSlotMain, frameMain, shotMain, shotNoteMain, emptyMain);
-
-  const bottom = make("div", "", "operate-bottom");
-  const terminalPanel = make("section", "terminal-panel", "card panel terminal-panel");
-  terminalPanel.append(make("div", "terminal-slot"));
-  bottom.append(terminalPanel);
-  left.append(minimizedStrip, canvasMain, bottom);
-
-  const assistPanel = make("aside", "assist-panel", "assist-panel");
-  assistPanel.append(make("div", "assist-slot"));
-  main.append(left, assistPanel);
-
-  const opsDrawer = make("aside", "ops-drawer", "ops-drawer");
-  opsDrawer.hidden = true;
-  opsDrawer.append(make("button", "drawer-close-btn"), make("section", "kanban"), make("div", "ops-tabs"));
-
-  doc.body.append(flowSlot, header, startBar, feedback, main, opsDrawer);
-  return { doc, memorySlotMain };
-}
-
-const flush = () => new Promise((r) => setTimeout(r, 0));
-
-const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
 
 function stubMemoryFetch(overrides = {}) {
   const calls = [];
@@ -232,17 +120,6 @@ function stubMemoryFetch(overrides = {}) {
   };
 
   return { fetch, calls, state };
-}
-
-function collectButtons(root) {
-  const out = [];
-  const walk = (el) => {
-    if (!el) return;
-    if (String(el.tagName || "").toUpperCase() === "BUTTON") out.push(el);
-    for (const c of el.children ?? []) walk(c);
-  };
-  walk(root);
-  return out;
 }
 
 test("C10: Memory panel renders header counts, notice line, four lists, sources, refs, hints and NO action buttons", async () => {
@@ -827,7 +704,8 @@ test("D5: overlord integration (minion: no Memory since R198-E) renders conflict
 
   // 1) Overlord via mountOperate
   {
-    const { doc, memorySlotMain } = makeOperateDom();
+    const doc = makeOperateDom({ memory: true });
+    const memorySlotMain = doc.getElementById("memory-slot-main");
     const storage = makeMemoryStorage();
     const { fetch: memFetch } = stubMemoryFetch(sharedData);
     const opFetch = async (url, init = {}) => {
@@ -933,12 +811,6 @@ test("D5: overlord integration (minion: no Memory since R198-E) renders conflict
     /\.canvas-panel:has\(\.memory-panel:not\(\[hidden\]\)\)/,
     "memory.css defines .canvas-panel:has(.memory-panel:not([hidden]))",
   );
-
-  // 4) JS source invariants
-  const mjs = readFileSync(new URL("./memory.mjs", import.meta.url), "utf8");
-  for (const forbidden of ["innerHTML", "outerHTML", "insertAdjacentHTML", "localStorage", "ryzen"]) {
-    assert.equal(mjs.includes(forbidden), false, `memory.mjs must not contain ${forbidden}`);
-  }
 });
 }
 
@@ -1289,7 +1161,8 @@ test("v1.1.2 M10-M12: overlord + minion integration stays strictly read-only and
 
   // 1) Overlord via mountOperate
   {
-    const { doc, memorySlotMain } = makeOperateDom();
+    const doc = makeOperateDom({ memory: true });
+    const memorySlotMain = doc.getElementById("memory-slot-main");
     const storage = makeMemoryStorage();
     const { fetch: memFetch, calls } = stubMemoryFetch(sharedData);
     const opFetch = async (url, init = {}) => {

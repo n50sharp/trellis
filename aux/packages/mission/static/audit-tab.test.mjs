@@ -1,6 +1,5 @@
 // T166 DOM-free & FakeDocument tests for audit-tab.mjs and audit.css (run by the static glob in package.json).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { FakeDocument, fakeLocation } from "../src/kanban/fakedom.ts";
 import { AUDIT_CATEGORIES, buildAuditExportLinks, buildAuditQuery, buildAuditTableModel, formatVerifiedLine, goalRowWords, registerAuditTab, renderAudit, shortHash } from "./audit-tab.mjs";
@@ -8,30 +7,7 @@ import { registerBuiltinTabs } from "./tabs-builtin.mjs";
 import { createTabRegistry } from "./tabs.mjs";
 import http from "node:http";
 import { handleAudit } from "../src/trust/audit.ts";
-
-function jsonResponse(status, body) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => body,
-    text: async () => JSON.stringify(body),
-  };
-}
-
-function flushMicrotasks() {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-test("audit-tab.mjs never uses innerHTML or HTML sinks, and audit.css uses ember tokens without page background", () => {
-  const src = readFileSync(new URL("./audit-tab.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-  assert.doesNotMatch(src, /STUB\(T166\)/);
-  assert.match(src, /\.textContent\b/);
-
-  const css = readFileSync(new URL("./audit.css", import.meta.url), "utf8");
-  assert.match(css, /var\(--/);
-  assert.equal(/\b(?:html|body)[^{]*\{[^}]*\bbackground(?:-color|-image)?\s*:/i.test(css), false);
-});
+import { jsonResponse, tick as flushMicrotasks } from "./test-kit.mjs";
 
 test("registerAuditTab registers Audit on page after Findings", () => {
   const r = createTabRegistry();

@@ -5,26 +5,7 @@ import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { MAX_OUTPUT_BYTES, PLACEHOLDER_TEXT, mountTerminal } from "./terminal.mjs";
-
-function makeFakeFetch(routes) {
-  const calls = [];
-  const fetch = async (url, init = {}) => {
-    const method = (init.method || "GET").toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url, body });
-    const handler = routes[`${method} ${url}`];
-    if (!handler) {
-      return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
-    }
-    const res = await handler(body);
-    return {
-      ok: res.status >= 200 && res.status < 300,
-      status: res.status,
-      json: async () => res.body,
-    };
-  };
-  return { fetch, calls };
-}
+import { makeFakeFetch, tick as flush } from "./test-kit.mjs";
 
 function makeFakeES() {
   const instances = [];
@@ -51,8 +32,6 @@ function makeFakeES() {
   }
   return { FakeEventSource, instances };
 }
-
-const flush = () => new Promise((r) => setTimeout(r, 0));
 
 test("terminal.mjs uses ember tokens, textContent only, and exact placeholder", () => {
   const css = readFileSync(new URL("./terminal.css", import.meta.url), "utf8");

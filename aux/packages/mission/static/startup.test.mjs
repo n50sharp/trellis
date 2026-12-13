@@ -5,48 +5,13 @@ import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { initStartupScreen, STARTUP_STORAGE_KEY } from "./startup.mjs";
+import { makeFakeWindow, makeMemoryStorage as makeFakeStorage } from "./test-kit.mjs";
 
-function makeFakeStorage(initial = {}) {
-  const map = new Map(Object.entries(initial));
-  return {
-    getItem(k) {
-      return map.has(k) ? map.get(k) : null;
-    },
-    setItem(k, v) {
-      map.set(k, String(v));
-    },
-    removeItem(k) {
-      map.delete(k);
-    },
-  };
-}
-
-function makeFakeWindow({ reducedMotion = false } = {}) {
-  const listeners = new Map();
-  return {
-    matchMedia(query) {
-      return {
-        matches: reducedMotion && String(query).includes("prefers-reduced-motion"),
-        media: query,
-      };
-    },
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    removeEventListener(type, fn) {
-      const list = listeners.get(type);
-      if (!list) return;
-      const idx = list.indexOf(fn);
-      if (idx >= 0) list.splice(idx, 1);
-    },
-    dispatchEvent(ev) {
-      const list = [...(listeners.get(ev.type) ?? [])];
-      for (const fn of list) fn(ev);
-    },
+const startupWindow = ({ reducedMotion = false } = {}) =>
+  makeFakeWindow({
+    matchMedia: (query) => ({ matches: reducedMotion && String(query).includes("prefers-reduced-motion"), media: query }),
     fetch: null,
-  };
-}
+  });
 
 function makeFakeTimers() {
   let now = 0;
@@ -136,7 +101,7 @@ test("startup screen shows once per browser session (sessionStorage)", async () 
   const storage = makeFakeStorage();
   const timers = makeFakeTimers();
   const doc1 = new FakeDocument();
-  const win1 = makeFakeWindow();
+  const win1 = startupWindow();
 
   const first = initStartupScreen({
     doc: doc1,
@@ -154,7 +119,7 @@ test("startup screen shows once per browser session (sessionStorage)", async () 
   assert.equal(storage.getItem(STARTUP_STORAGE_KEY), "1");
 
   const doc2 = new FakeDocument();
-  const win2 = makeFakeWindow();
+  const win2 = startupWindow();
   const second = initStartupScreen({
     doc: doc2,
     win: win2,
@@ -168,7 +133,7 @@ test("startup screen shows once per browser session (sessionStorage)", async () 
 
 test("startup screen fills version and online machine names, omits machines if unknown, and sets role=status", async () => {
   const doc = new FakeDocument();
-  const win = makeFakeWindow();
+  const win = startupWindow();
   const timers = makeFakeTimers();
   const storage = makeFakeStorage();
 
@@ -208,7 +173,7 @@ test("startup screen fills version and online machine names, omits machines if u
   const docNoMachines = new FakeDocument();
   const handle2 = initStartupScreen({
     doc: docNoMachines,
-    win: makeFakeWindow(),
+    win: startupWindow(),
     storage: makeFakeStorage(),
     timers: makeFakeTimers(),
     fetchFn: async (url) => {
@@ -225,7 +190,7 @@ test("startup screen fills version and online machine names, omits machines if u
 
 test("startup screen waits at least 1.5 s after first data, updates status to Ready, fades and removes from DOM", async () => {
   const doc = new FakeDocument();
-  const win = makeFakeWindow();
+  const win = startupWindow();
   const timers = makeFakeTimers();
   const storage = makeFakeStorage();
 
@@ -266,7 +231,7 @@ test("startup screen waits at least 1.5 s after first data, updates status to Re
 
 test("startup screen hides at 5 s cap even if first data never arrives", async () => {
   const doc = new FakeDocument();
-  const win = makeFakeWindow();
+  const win = startupWindow();
   const timers = makeFakeTimers();
   const storage = makeFakeStorage();
 
@@ -293,7 +258,7 @@ test("startup screen hides at 5 s cap even if first data never arrives", async (
 test("startup screen skips immediately on click or Esc", async () => {
   // Click skip
   const doc1 = new FakeDocument();
-  const win1 = makeFakeWindow();
+  const win1 = startupWindow();
   const timers1 = makeFakeTimers();
   initStartupScreen({
     doc: doc1,
@@ -309,7 +274,7 @@ test("startup screen skips immediately on click or Esc", async () => {
 
   // Esc skip
   const doc2 = new FakeDocument();
-  const win2 = makeFakeWindow();
+  const win2 = startupWindow();
   const timers2 = makeFakeTimers();
   initStartupScreen({
     doc: doc2,
@@ -325,7 +290,7 @@ test("startup screen skips immediately on click or Esc", async () => {
 
 test("startup screen respects prefers-reduced-motion: no fade animation, removes immediately when ready", async () => {
   const doc = new FakeDocument();
-  const win = makeFakeWindow({ reducedMotion: true });
+  const win = startupWindow({ reducedMotion: true });
   const timers = makeFakeTimers();
   const storage = makeFakeStorage();
 

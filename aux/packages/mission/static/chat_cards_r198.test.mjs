@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createChatCards, createPageActions, replyPayload, PAGE_ACTION_FRESH_MS } from "./chat-cards.mjs";
+import { jsonResponse as json } from "./test-kit.mjs";
 
 /** A tiny DOM: enough for createChatCards (elements, classes, attributes, children, click listeners). */
 function fakeDoc() {
@@ -64,8 +65,6 @@ function setup(answer) {
   });
   return { cards, calls, errorLine, get redraws() { return redraws; }, get polls() { return polls; } };
 }
-
-const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
 function deleteCard(state = "pending", extra = {}) {
   return {

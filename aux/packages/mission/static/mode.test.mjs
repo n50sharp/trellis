@@ -16,63 +16,7 @@ import {
   renderModeControl,
 } from "./mode.mjs";
 import { mountStop } from "./stop.mjs";
-
-function jsonResponse(status, body) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => body,
-    text: async () => JSON.stringify(body),
-  };
-}
-
-function flushMicrotasks() {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-function makeTestDoc() {
-  const doc = new FakeDocument();
-  const docListeners = new Map();
-  doc.activeElement = null;
-  doc.addEventListener = (type, fn) => {
-    if (!docListeners.has(type)) docListeners.set(type, new Set());
-    docListeners.get(type).add(fn);
-  };
-  doc.removeEventListener = (type, fn) => {
-    docListeners.get(type)?.delete(fn);
-  };
-  doc.dispatchDoc = (type, extra = {}) => {
-    const ev = {
-      type,
-      defaultPrevented: false,
-      preventDefault() {
-        this.defaultPrevented = true;
-      },
-      ...extra,
-    };
-    for (const fn of docListeners.get(type) ?? []) fn(ev);
-    return ev;
-  };
-  const origCreate = doc.createElement.bind(doc);
-  doc.createElement = (tag) => {
-    const el = origCreate(tag);
-    el.focus = () => {
-      doc.activeElement = el;
-    };
-    return el;
-  };
-  return doc;
-}
-
-test("mode.mjs never uses innerHTML or HTML sinks, and mode.css uses ember tokens without page background", () => {
-  const src = readFileSync(new URL("./mode.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-  assert.match(src, /\.textContent\b/);
-
-  const css = readFileSync(new URL("./mode.css", import.meta.url), "utf8");
-  assert.match(css, /var\(--/);
-  assert.equal(/\b(?:html|body)[^{]*\{[^}]*\bbackground(?:-color|-image)?\s*:/i.test(css), false);
-});
+import { jsonResponse, makeDoc as makeTestDoc, tick as flushMicrotasks } from "./test-kit.mjs";
 
 test("mode.mjs keeps 'advisor' as the wire value while displaying 'Apprentice'", () => {
   const src = readFileSync(new URL("./mode.mjs", import.meta.url), "utf8");

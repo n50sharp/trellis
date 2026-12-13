@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { mountAssist } from "./assist-panel.mjs";
 import { mountOperate, NEW_MISSION_HREF } from "./operate.mjs";
+import { makeMemoryStorage as makeStorage, waitFor } from "./test-kit.mjs";
 
 const OPEN = () => [
   { mission_id: "m-1", name: "Order printer paper", state: "running", mode: "advisor", created_at: "2026-12-11T10:00:00Z" },
@@ -20,18 +21,7 @@ const CLOSED = [
   { mission_id: "m-8", name: "Archived one", state: "failed", archived: true, created_at: "2026-12-01T07:00:00Z" },
 ];
 
-function makeStorage() {
-  const map = new Map();
-  return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) };
-}
 const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
-async function waitFor(fn, what = "condition", timeoutMs = 3000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!fn()) {
-    if (Date.now() > deadline) throw new Error(`waitFor timed out: ${what}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
 
 /** The operation page's header (as operate.html draws it after R198-C1), its canvas and the chat slot. */
 function makePage() {

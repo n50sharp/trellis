@@ -5,19 +5,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { mountAssist } from "./assist-panel.mjs";
+import { makeHost } from "./test-kit.mjs";
 
 const source = (name) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
 const NEW_FILES = ["talk-to.mjs", "chat-cards.mjs"];
-
-function makeHost() {
-  const doc = new FakeDocument();
-  const host = doc.createElement("aside");
-  host.id = "assist-panel";
-  doc.body.append(host);
-  return { doc, host };
-}
 
 const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
 const notFound = () => reply(404, { error: { code: "E_NOT_FOUND", message: "not found" } });

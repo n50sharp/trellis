@@ -9,10 +9,9 @@ import { createChatApprovals, handleChatApprovalHttp, runApprovalMessage } from 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { createRunApprovals } from "../src/trust/run_approvals.ts";
 import { createChatCards } from "./chat-cards.mjs";
+import { jsonResponse as json } from "./test-kit.mjs";
 
 const NOW = Date.parse("2026-12-11T10:00:00Z");
-
-const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
 async function flush(ticks = 6) {
   for (let i = 0; i < ticks; i++) await new Promise((r) => setTimeout(r, 0));

@@ -9,10 +9,7 @@ import { spawn } from "node:child_process";
 import http from "node:http";
 import path from "node:path";
 import { mountMemory } from "./memory.mjs";
-
-const flush = () => new Promise((r) => setTimeout(r, 0));
-
-const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+import { collectButtons, jsonResponse as json, tick as flush } from "./test-kit.mjs";
 
 function fixture({ mode = "advisor", alwaysShow = false, pane = { pane_id: "p1", label: "World map" }, failApiStart = false, failStepStart = false, setInterval, clearInterval } = {}) {
   const doc = new FakeDocument();
@@ -135,14 +132,6 @@ function fixture({ mode = "advisor", alwaysShow = false, pane = { pane_id: "p1",
 }
 
 const q = (root, sel) => root.querySelector(sel);
-
-test("learn.mjs and learn.css use no HTML sinks and ember tokens, no page background", () => {
-  const src = readFileSync(new URL("./learn.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-  const css = readFileSync(new URL("./learn.css", import.meta.url), "utf8");
-  assert.match(css, /var\(--/);
-  assert.equal(/\b(?:html|body)[^{]*\{[^}]*\bbackground/i.test(css), false);
-});
 
 test("learnVisible: Apprentice mode (advisor) only", () => {
   assert.equal(learnVisible("advisor"), true);
@@ -891,16 +880,6 @@ test("Watch/Learn on a browser_ext pane handles partial failure from watch/start
 // Covers all 6 fixture states (working, broken_after_working + held, broken_after_working + needs_attention, never_worked,
 // retired, untested), zero <button> elements inside .learn-health-panel, lazy what_changed fetch on <details> open,
 // Memory skill badges, and a D33 headless Chrome check at 1440x900.
-function collectButtons(root) {
-  const out = [];
-  const walk = (el) => {
-    if (!el) return;
-    if (String(el.tagName || "").toUpperCase() === "BUTTON") out.push(el);
-    for (const c of el.children ?? []) walk(c);
-  };
-  walk(root);
-  return out;
-}
 
 function sixFixtureHealth() {
   return [

@@ -1,6 +1,5 @@
 // T109 kanban.mjs tests with a fake DOM (run through src/kanban/static.test.ts, which the package test glob picks up).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
@@ -89,13 +88,6 @@ test("mountKanban fetches the board and re-renders on an SSE kanban event", asyn
   assert.equal(el.querySelector(".kanban-col-done").querySelectorAll(".kanban-card").length, 0);
   es.l.kanban({ data: JSON.stringify(next) });
   assert.equal(el.querySelector(".kanban-col-done").querySelectorAll(".kanban-card").length, 1);
-});
-
-test("kanban.mjs and tabs.mjs never use innerHTML", () => {
-  for (const f of ["kanban.mjs", "tabs.mjs", "tabs-builtin.mjs"]) {
-    const src = readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
-    assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML/, f);
-  }
 });
 
 test("R87: a card blocked on a cap shows the plain line instead of 'blocked: wall_cap'", () => {

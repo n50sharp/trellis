@@ -2,8 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createVoice } from "./voice.mjs";
-
-const tick = () => new Promise((r) => setTimeout(r, 0));
+import { tick } from "./test-kit.mjs";
 
 function makeEnv({ withSetOptions = true, withAgentCards = false } = {}) {
   const log = [];

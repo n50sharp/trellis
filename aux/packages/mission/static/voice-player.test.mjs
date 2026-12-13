@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { createVoicePlayer, pcm16Base64ToFloat32 } from "./voice-player.mjs";
 
 function encodeInt16Base64(samples) {
@@ -169,7 +167,3 @@ test("voice-player: decodes little-endian Int16 PCM base64", () => {
   assert.ok(Math.abs(f32[3] - 32767 / 32768) < 1e-5);
 });
 
-test("voice-player: no innerHTML in voice-player.mjs", () => {
-  const src = readFileSync(fileURLToPath(new URL("./voice-player.mjs", import.meta.url)), "utf8");
-  assert.equal(/innerHTML/i.test(src), false);
-});

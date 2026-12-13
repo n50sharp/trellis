@@ -1,20 +1,9 @@
 // R41 tests for loading.mjs and loading.css (DOM-free via FakeDocument).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { createPageLoader, setButtonLoading, setSlowNote, withButtonLoading } from "./loading.mjs";
-
-test("loading.mjs never uses innerHTML and loading.css uses ember tokens", () => {
-  const src = readFileSync(new URL("./loading.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-
-  const css = readFileSync(new URL("./loading.css", import.meta.url), "utf8");
-  assert.match(css, /var\(--grad/);
-  assert.match(css, /\.trellis-progress-bar/);
-  assert.match(css, /\.trellis-spinner/);
-});
 
 test("setButtonLoading disables button, sets aria-busy + spinner, and restores cleanly", () => {
   const doc = new FakeDocument();

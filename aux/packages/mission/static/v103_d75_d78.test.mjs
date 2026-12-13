@@ -6,14 +6,9 @@ import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { mountLearn } from "./learn.mjs";
 import { mountMinionOperate } from "./minion-operate.mjs";
 import { mountOperate } from "./operate.mjs";
+import { jsonResponse as json, makeCanvasDom, makeMemoryStorage } from "./test-kit.mjs";
 
 const flush = () => new Promise((r) => setTimeout(r, 10));
-const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
-
-function makeMemoryStorage() {
-  const m = new Map();
-  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
-}
 
 function makeFakeTimers() {
   const timers = [];
@@ -31,33 +26,6 @@ function makeFakeTimers() {
     }
   };
   return { timers, setInterval, clearInterval, runLive };
-}
-
-function makeOperateDom() {
-  const doc = new FakeDocument();
-  const add = (tag, id, cls = "") => {
-    const el = doc.createElement(tag);
-    el.id = id;
-    if (cls) el.className = cls;
-    doc.body.appendChild(el);
-    return el;
-  };
-  add("select", "mission-picker");
-  add("select", "pane-picker-main");
-  add("select", "pane-picker-second");
-  add("iframe", "canvas-frame-main");
-  add("iframe", "canvas-frame-second");
-  add("div", "canvas-empty-main");
-  add("div", "canvas-empty-second");
-  add("img", "canvas-shot-main");
-  add("img", "canvas-shot-second");
-  add("p", "canvas-shot-note-main");
-  add("p", "canvas-shot-note-second");
-  add("div", "learn-slot-main");
-  add("div", "learn-slot-second");
-  add("div", "open-app-slot-main");
-  add("div", "open-app-slot-second");
-  return doc;
 }
 
 function makeMinionDom() {
@@ -78,7 +46,7 @@ function makeMinionDom() {
 }
 
 test("D75 (Operation page): Watch/Learn panel and canvas badge switch from running to ended+saved without reload when status flips", async () => {
-  const doc = makeOperateDom();
+  const doc = makeCanvasDom({ second: true });
   const slot = doc.getElementById("learn-slot-main");
   const fake = makeFakeTimers();
   let running = true;
@@ -177,7 +145,7 @@ test("D75 (Minion page): alwaysShow Watch/Learn polls status and updates to ende
 });
 
 test("D78 (Operation page): agent-opened pane appears in picker and is put on empty canvas or same-app canvas", async () => {
-  const doc = makeOperateDom();
+  const doc = makeCanvasDom({ second: true });
   const canvasTimers = [];
   let agentPanes = [];
   const ownerPanes = [];
@@ -293,7 +261,7 @@ test("D78 (Minion page): agent-opened pane appears in picker and is put on empty
 });
 
 test("D75 (Step recording): pollRec seeing state !== recording ends Watch/Learn and loads saved skill without reload", async () => {
-  const doc = makeOperateDom();
+  const doc = makeCanvasDom({ second: true });
   const slot = doc.getElementById("learn-slot-main");
   const fake = makeFakeTimers();
   let recState = "recording";

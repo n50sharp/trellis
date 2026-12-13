@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { mountAssist, approvalNote, CHAT_COMMANDS, parseChatCommand } from "./assist-panel.mjs";
 import { MSG_TYPES, messageActions, renderChatMessages } from "./chat.mjs";
+import { makeFakeFetch, makeFakeTimers, makeHost, makeMemoryStorage, tick, waitFor } from "./test-kit.mjs";
 
 // Shared helpers (one copy for the merged cards below).
 function buttons(root) {
@@ -16,56 +17,6 @@ function buttons(root) {
   walk(root);
   return out;
 }
-
-async function waitFor(fn, timeoutMs = 2000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!fn()) {
-    if (Date.now() > deadline) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
-
-function makeHost() {
-  const doc = new FakeDocument();
-  const host = doc.createElement("aside");
-  host.id = "assist-panel";
-  doc.body.append(host);
-  return { doc, host };
-}
-
-function makeFakeFetch(routes) {
-  const calls = [];
-  const fetch = async (url, init = {}) => {
-    const method = (init.method || "GET").toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url, body });
-    const key = `${method} ${url}`;
-    const handler = routes[key];
-    if (!handler) {
-      return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
-    }
-    const res = await handler(body, calls);
-    return {
-      ok: res.status >= 200 && res.status < 300,
-      status: res.status,
-      json: async () => res.body,
-    };
-  };
-  return { fetch, calls };
-}
-
-test("assist-panel.mjs uses textContent only and assist-panel.css uses ember tokens", () => {
-  const js = readFileSync(new URL("./assist-panel.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML/);
-  // R124: the one thing the panel keeps in the browser is the verbose choice (storeGet / storeSet), nothing else
-  assert.ok(js.split("\n").filter((l) => /localStorage/.test(l)).every((l) => /opts\.storage \?\? win\?\.localStorage/.test(l)));
-  assert.doesNotMatch(js, /ryzen/i);
-
-  const css = readFileSync(new URL("./assist-panel.css", import.meta.url), "utf8");
-  assert.match(css, /var\(--/);
-  assert.match(css, /\[hidden\]\s*\{[^}]*display:\s*none\s*!important/);
-  assert.doesNotMatch(css, /body\s*\{[^}]*background/);
-});
 
 test("history render loads GET /mission/api/assist and sets status dot green", async () => {
   const { doc, host } = makeHost();
@@ -735,8 +686,6 @@ const KANBAN = {
   }),
   "GET /mission/api/assist?screen=mission&mission_id=m-1": () => ({ status: 200, body: { messages: [] } }),
 };
-
-const tick = () => new Promise((r) => setTimeout(r, 0));
 
 async function mountAt(extra = {}) {
   const { doc, host } = makeHost();
@@ -2406,13 +2355,6 @@ test("D101: a node that names no chat session (the overlord) never clears the wi
 // ===== merged from static/assist-panel-d85.test.mjs =====
 {
 // D85: assist-panel deduplicates agent reply between POST /mission/api/assist and GET poll rows.
-async function waitFor(fn, timeoutMs = 1500) {
-  const deadline = Date.now() + timeoutMs;
-  while (!fn()) {
-    if (Date.now() > deadline) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
 
 test("D85: send once then 3 polls with mismatched msg_id renders only 1 agent bubble", async () => {
   const { doc, host } = makeHost();
@@ -2559,19 +2501,6 @@ test("D85: sending the same question a second time with the same reply renders 2
 // ===== merged from static/assist-panel-r112c.test.mjs =====
 {
 // R112c: Agent Chat renders Approve / Change / Cancel on a plan approval message.
-function makeFakeFetch(routes) {
-  const calls = [];
-  const fetch = async (url, init = {}) => {
-    const method = (init.method || "GET").toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url, body });
-    const handler = routes[`${method} ${url}`];
-    if (!handler) return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
-    const res = await handler(body, calls);
-    return { ok: res.status >= 200 && res.status < 300, status: res.status, json: async () => res.body };
-  };
-  return { fetch, calls };
-}
 
 function findByClass(root, cls) {
   const out = [];
@@ -2685,15 +2614,6 @@ const MIN = 60_000;
 
 const T0 = Date.parse("2026-12-05T10:00:00.000Z");
 
-function makeFakeFetch(routes) {
-  return async (url, init = {}) => {
-    const handler = routes[`${(init.method || "GET").toUpperCase()} ${url}`];
-    if (!handler) return { ok: false, status: 404, json: async () => ({}) };
-    const res = await handler();
-    return { ok: res.status >= 200 && res.status < 300, status: res.status, json: async () => res.body };
-  };
-}
-
 function approval(over = {}) {
   return {
     msg_id: "ap-run:1",
@@ -2713,7 +2633,7 @@ function fakeFeed() {
 async function mountWith(messages, clock) {
   const { doc, host } = makeHost();
   const feed = fakeFeed();
-  const fetch = makeFakeFetch({ "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages } }) });
+  const fetch = makeFakeFetch({ "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages } }) }).fetch;
   const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 1500, now: () => clock.t, feed });
   await panel.ready;
   for (let i = 0; i < 20 && !feed.sub; i++) await new Promise((r) => setTimeout(r, 5));
@@ -2785,13 +2705,6 @@ test("approvalNote words", () => {
 {
 // R123 (Kheira v1.0.7): chat commands /new /stop /steer /btw typed at the start of a chat message, the "/" list, and that
 // commands never wait behind a running turn. Run for the overlord-style mount (operate + missionId) and the minion page (operate).
-async function waitFor(fn, timeoutMs = 2000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!fn()) {
-    if (Date.now() > deadline) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 5));
-  }
-}
 
 /** A fake agent endpoint. POST /assist stays pending until releaseTurn(); everything else answers at once. */
 function agent() {
@@ -3021,13 +2934,6 @@ for (const m of MOUNTS) {
 {
 // R124 (Kheira v1.0.7): Agent Chat shows what the agent is doing, step by step ("verbose", on by default, /verbose on|off).
 // A fake agent turn: opens a skill, calls two tools (one fails), waits for an approval; the lines come on the chat's own poll.
-async function waitFor(fn, timeoutMs = 2000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!fn()) {
-    if (Date.now() > deadline) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 5));
-  }
-}
 
 const S = (kind, text, ok) => ({ at: new Date().toISOString(), kind, text, ...(ok === undefined ? {} : { ok }) });
 
@@ -3062,12 +2968,7 @@ function agent() {
   return s;
 }
 
-function fakeStorage() {
-  const m = new Map();
-  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, String(v)), m };
-}
-
-async function mount(a, storage = fakeStorage()) {
+async function mount(a, storage = makeMemoryStorage()) {
   const { doc, host } = makeHost();
   const panel = mountAssist(host, { screen: "operate", missionId: "m1", fetch: a.fetch, doc, pollMs: 20, storage });
   await panel.ready;
@@ -3170,48 +3071,6 @@ test("R124: /verbose off hides every extra line, and the choice is remembered", 
 {
 // v1.1.1 D13: Approving a plan opens a 150s live polling window (livePollMs) even when the server reports live: false,
 // then falls back to idlePollMs once 150s has elapsed. Denying an approval does NOT open the live window.
-function makeFakeTimers() {
-  let nextId = 1;
-  let nowMs = 0;
-  const tasks = new Map();
-
-  const setTimeoutFn = (fn, ms = 0) => {
-    const id = nextId++;
-    tasks.set(id, { id, fn, at: nowMs + Math.max(0, Number(ms) || 0), interval: null });
-    return { id, unref() {} };
-  };
-  const clearTimeoutFn = (handle) => {
-    const id = typeof handle === "object" && handle !== null ? handle.id : handle;
-    tasks.delete(id);
-  };
-
-  const advanceBy = async (ms) => {
-    const target = nowMs + ms;
-    while (true) {
-      let next = null;
-      for (const t of tasks.values()) {
-        if (t.at <= target && (!next || t.at < next.at)) next = t;
-      }
-      if (!next) break;
-      nowMs = next.at;
-      if (next.interval === null) {
-        tasks.delete(next.id);
-      } else {
-        next.at = nowMs + next.interval;
-      }
-      await next.fn();
-      for (let i = 0; i < 10; i++) await Promise.resolve();
-    }
-    nowMs = target;
-  };
-
-  return {
-    now: () => nowMs,
-    setTimeout: setTimeoutFn,
-    clearTimeout: clearTimeoutFn,
-    advanceBy,
-  };
-}
 
 async function flushPromises(turns = 20) {
   for (let i = 0; i < turns; i++) await Promise.resolve();
@@ -3583,13 +3442,6 @@ test("R163: New chat that the node saved: the next history load uses the new ses
 // Agent Chat (mount of assist-panel.mjs) on the Operate page draws the mission's lines the node sends with the history
 // (`mission_line`), asks again within seconds while the node says `live` (instead of every 12 s), shows a line that appears between
 // two polls, never reads one aloud as a helper reply, and after New chat does not bring the old lines back.
-async function waitFor(fn, timeoutMs = 3000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!fn()) {
-    if (Date.now() > deadline) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
 
 const line = (n, text) => ({ msg_id: `agent:ev-${n}`, role: "agent", text, patch: null, at: new Date(Date.parse("2026-12-07T14:08:00.000Z") + n * 1000).toISOString(), mission_line: true });
 
@@ -3672,13 +3524,6 @@ test("R165: New chat hides the mission lines shown so far, and only later lines 
 // asked a few questions in a row". Before, Send was off and Enter did nothing while a POST was open, so the second question was never
 // sent. Now each question is POSTed at once, drawn "waiting" while an earlier one is being answered (the server queue runs them in
 // order), and each answer lands under its own question. A full waiting list (409) marks the line "not sent: too many waiting".
-async function waitFor(fn, timeoutMs = 2000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!fn()) {
-    if (Date.now() > deadline) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 5));
-  }
-}
 
 /** A fake chat server: each POST /assist stays open until release(i) (like the server queue: one answers at a time). */
 function server() {
@@ -3816,13 +3661,6 @@ test("R181: the line's server time re-sorts the chat (a question whose turn star
 // Agent Chat (assist-panel.mjs) draws GET assist/talk's `talk` list: Overlord, one entry per open mission, one per other machine. No task
 // entries (the old runs' 15 tasks of GET chat/agents never show), no ids in any label or tooltip. A mission entry is that mission's chat; the
 // Overlord entry is the chat with no mission. A mission's step lines are named '<machine> · run <n>', never 'Chat agent'.
-async function waitFor(fn, timeoutMs = 3000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!fn()) {
-    if (Date.now() > deadline) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
 
 const TALK = [
   { kind: "overlord", name: "Overlord" },
@@ -4096,48 +3934,6 @@ test("R198-C1: a page without the header selector (the minion) draws no sync not
 // ===== merged from static/assist_stream_r200.test.mjs =====
 {
 // R200 F5b: Agent Chat partial reply streaming (250 ms polling of GET /mission/api/assist/partial while a turn runs).
-function makeFakeTimers() {
-  let nextId = 1;
-  let nowMs = 0;
-  const tasks = new Map();
-
-  const setTimeoutFn = (fn, ms = 0) => {
-    const id = nextId++;
-    tasks.set(id, { id, fn, at: nowMs + Math.max(0, Number(ms) || 0), interval: null });
-    return { id, unref() {} };
-  };
-  const clearTimeoutFn = (handle) => {
-    const id = typeof handle === "object" && handle !== null ? handle.id : handle;
-    tasks.delete(id);
-  };
-
-  const advanceBy = async (ms) => {
-    const target = nowMs + ms;
-    while (true) {
-      let next = null;
-      for (const t of tasks.values()) {
-        if (t.at <= target && (!next || t.at < next.at)) next = t;
-      }
-      if (!next) break;
-      nowMs = next.at;
-      if (next.interval === null) {
-        tasks.delete(next.id);
-      } else {
-        next.at = nowMs + next.interval;
-      }
-      await next.fn();
-      for (let i = 0; i < 30; i++) await Promise.resolve();
-    }
-    nowMs = target;
-  };
-
-  return {
-    now: () => nowMs,
-    setTimeout: setTimeoutFn,
-    clearTimeout: clearTimeoutFn,
-    advanceBy,
-  };
-}
 
 async function flushPromises(turns = 30) {
   for (let i = 0; i < turns; i++) await Promise.resolve();

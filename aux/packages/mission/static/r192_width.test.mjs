@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { declsFor } from "./test-kit.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FILES = ["operate.css", "minion-operate.css"];
@@ -14,22 +15,6 @@ const CHROME = "/opt/trellis/chrome-headless-shell/chrome-headless-shell-linux64
 
 function stripComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//g, "");
-}
-
-function declsFor(css, selector) {
-  const out = [];
-  const re = /([^{}]+)\{([^{}]*)\}/g;
-  let m;
-  while ((m = re.exec(css)) !== null) {
-    const list = m[1].split(",").map((s) => s.trim().replace(/\s+/g, " "));
-    if (!list.includes(selector)) continue;
-    for (const part of m[2].split(";")) {
-      const i = part.indexOf(":");
-      if (i < 0) continue;
-      out.push([part.slice(0, i).trim().toLowerCase(), part.slice(i + 1).trim().replace(/\s+/g, " ")]);
-    }
-  }
-  return out;
 }
 
 function lastValue(css, selector, prop) {

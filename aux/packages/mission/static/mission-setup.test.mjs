@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { MISSION_ID_STORAGE_KEY, SAMPLE_MISSION_FIXTURE, mountMissionSetup } from "./mission-setup.mjs";
+import { makeFakeFetch, makeMemoryStorage as makeFakeStorage } from "./test-kit.mjs";
 
 function makeMissionSetupDom() {
   const doc = new FakeDocument();
@@ -101,36 +102,6 @@ function lastRow(listId, doc) {
   return kids[kids.length - 1];
 }
 
-function makeFakeFetch(routes) {
-  const calls = [];
-  const fetchFn = async (url, init = {}) => {
-    const method = (init.method || "GET").toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url, body });
-    const handler = routes[`${method} ${url}`];
-    if (!handler) {
-      return { ok: false, status: 404, json: async () => ({ error: { message: "not found" } }) };
-    }
-    const res = await handler(body, calls);
-    return {
-      ok: res.status >= 200 && res.status < 300,
-      status: res.status,
-      json: async () => res.body,
-    };
-  };
-  return { fetchFn, calls };
-}
-
-function makeFakeStorage() {
-  const map = new Map();
-  return {
-    getItem: (k) => map.get(k) ?? null,
-    setItem: (k, v) => map.set(k, String(v)),
-    removeItem: (k) => map.delete(k),
-    map,
-  };
-}
-
 test("mission-setup.html links ember.css first, has #flow-slot, #assist-slot, closed details and existing More details ids", () => {
   const html = readFileSync(new URL("./mission-setup.html", import.meta.url), "utf8");
   const emberIdx = html.indexOf("./theme/ember.css");
@@ -161,7 +132,7 @@ test("mission-setup.html links ember.css first, has #flow-slot, #assist-slot, cl
 
 test("R198-F: Enter in the trailing row adds the next row; an empty row adds nothing; removing keeps one empty trailing row", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn } = makeFakeFetch({
+  const { fetch: fetchFn } = makeFakeFetch({
     "GET /mission/api/missions": () => ({ status: 200, body: { missions: [] } }),
   });
 
@@ -210,7 +181,7 @@ test("R198-F: Enter in the trailing row adds the next row; an empty row adds not
 
 test("R198-F: success criteria, constraints and interests are added with Enter, no Add buttons", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn } = makeFakeFetch({
+  const { fetch: fetchFn } = makeFakeFetch({
     "GET /mission/api/missions": () => ({ status: 200, body: { missions: [] } }),
   });
   const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage() });
@@ -258,7 +229,7 @@ test("R198-F: mission-setup.html has no + Add buttons and folds every list under
 
 test("R198-F: the More details line counts what is inside, and a prefilled list still ends in an empty row", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn } = makeFakeFetch({
+  const { fetch: fetchFn } = makeFakeFetch({
     "GET /mission/api/missions": () => ({ status: 500, body: { error: { message: "unavailable" } } }),
   });
   const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage() });
@@ -281,7 +252,7 @@ test("R198-F: the More details line counts what is inside, and a prefilled list 
 
 test("Next with empty main objective is blocked with inline message", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn, calls } = makeFakeFetch({
+  const { fetch: fetchFn, calls } = makeFakeFetch({
     "GET /mission/api/missions": () => ({ status: 200, body: { missions: [] } }),
   });
   let navigated = "";
@@ -305,7 +276,7 @@ test("Next with empty main objective is blocked with inline message", async () =
 test("create body includes More details and trimmed non-empty arrays, and navigates to team.html", async () => {
   const { doc } = makeMissionSetupDom();
   const storage = makeFakeStorage();
-  const { fetchFn, calls } = makeFakeFetch({
+  const { fetch: fetchFn, calls } = makeFakeFetch({
     "GET /mission/api/missions": () => ({ status: 200, body: { missions: [] } }),
     "POST /mission/api/missions": () => ({
       status: 201,
@@ -374,7 +345,7 @@ test("create body includes More details and trimmed non-empty arrays, and naviga
 
 test("applyPatch fills only the keys given and mounts assist with screen mission", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn } = makeFakeFetch({
+  const { fetch: fetchFn } = makeFakeFetch({
     "GET /mission/api/missions": () => ({ status: 200, body: { missions: [] } }),
   });
   let assistMountArgs = null;
@@ -407,7 +378,7 @@ test("applyPatch fills only the keys given and mounts assist with screen mission
 test("pre-fills existing draft mission and Next moves on without saving a new mission", async () => {
   const { doc } = makeMissionSetupDom();
   const storage = makeFakeStorage();
-  const { fetchFn, calls } = makeFakeFetch({
+  const { fetch: fetchFn, calls } = makeFakeFetch({
     "GET /mission/api/missions": () => ({
       status: 200,
       body: {
@@ -451,7 +422,7 @@ test("pre-fills existing draft mission and Next moves on without saving a new mi
 
 test("R113m: saving the setup of a mission pinned to a machine sends the pin back, so editing never drops the machine", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn, calls } = makeFakeFetch({
+  const { fetch: fetchFn, calls } = makeFakeFetch({
     "GET /mission/api/missions": () => ({
       status: 200,
       body: { missions: [{ mission_id: "mis_pin_1", state: "draft", objective: "Track aircraft", machines: ["effibit01"], apps: ["https://map.example.test"] }] },
@@ -480,7 +451,7 @@ test("readSubObjectives/readRoles/readSystems handle NodeList-like querySelector
     container.querySelectorAll = (sel) => toNodeList(orig(sel));
   }
 
-  const { fetchFn, calls } = makeFakeFetch({
+  const { fetch: fetchFn, calls } = makeFakeFetch({
     "GET /mission/api/missions": () => ({ status: 200, body: { missions: [] } }),
     "POST /mission/api/missions": () => ({
       status: 201,
@@ -514,7 +485,7 @@ test("readSubObjectives/readRoles/readSystems handle NodeList-like querySelector
 
 test("falls back to built-in sample fixture and shows Sample data tag when GET /mission/api/missions fails", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn } = makeFakeFetch({
+  const { fetch: fetchFn } = makeFakeFetch({
     "GET /mission/api/missions": () => ({ status: 500, body: { error: { message: "unavailable" } } }),
   });
 
@@ -542,7 +513,7 @@ test("?new=1 starts empty, labels button Create mission, creates a mission and o
   const { doc } = makeMissionSetupDom();
   const storage = makeFakeStorage();
   storage.setItem(MISSION_ID_STORAGE_KEY, "mis_old_1");
-  const { fetchFn, calls } = makeFakeFetch({
+  const { fetch: fetchFn, calls } = makeFakeFetch({
     "GET /mission/api/flow": () => ({
       status: 200,
       body: { step: "operate", setup_complete: true },
@@ -588,7 +559,7 @@ test("?new=1 starts empty, labels button Create mission, creates a mission and o
 
 test("when setup_complete is true without ?new=1, shows Done instead of Next and hides the setup steps", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn } = makeFakeFetch({
+  const { fetch: fetchFn } = makeFakeFetch({
     "GET /mission/api/missions": () => ({
       status: 200,
       body: {
@@ -615,7 +586,7 @@ test("when setup_complete is true without ?new=1, shows Done instead of Next and
 
 test("R198-F: the wizard step nav shows while setup is not complete", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn } = makeFakeFetch({
+  const { fetch: fetchFn } = makeFakeFetch({
     "GET /mission/api/missions": () => ({ status: 200, body: { missions: [] } }),
     "GET /mission/api/flow": () => ({ status: 200, body: { step: "mission", setup_complete: false } }),
   });
@@ -635,7 +606,7 @@ test("mission-setup.html has Kheira beta branding and #field-name above #field-o
 
 test("typing a name puts trimmed name in POST body; empty name omits it", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn, calls } = makeFakeFetch({
+  const { fetch: fetchFn, calls } = makeFakeFetch({
     "GET /mission/api/flow": () => ({ status: 200, body: { step: "mission", setup_complete: false } }),
     "POST /mission/api/missions": () => ({
       status: 201,
@@ -669,7 +640,7 @@ test("typing a name puts trimmed name in POST body; empty name omits it", async 
 
 test("loading an existing draft pre-fills #field-name", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn } = makeFakeFetch({
+  const { fetch: fetchFn } = makeFakeFetch({
     "GET /mission/api/missions": () => ({
       status: 200,
       body: {
@@ -707,7 +678,7 @@ test("D29: ?mission=<id> loads THAT mission (not the last used draft), says Save
   const { doc } = makeMissionSetupDom();
   const storage = makeFakeStorage();
   storage.setItem(MISSION_ID_STORAGE_KEY, "m-other-draft");
-  const { fetchFn, calls } = makeFakeFetch({
+  const { fetch: fetchFn, calls } = makeFakeFetch({
     "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", setup_complete: true } }),
     "GET /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: PLANNED } }),
     "PATCH /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: { ...PLANNED, state: "draft" } } }),
@@ -751,7 +722,7 @@ test("D29: ?mission=<id> loads THAT mission (not the last used draft), says Save
 
 test("D29: an edit that the server refuses stays on the page with the message", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn } = makeFakeFetch({
+  const { fetch: fetchFn } = makeFakeFetch({
     "GET /mission/api/flow": () => ({ status: 200, body: { setup_complete: true } }),
     "GET /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: PLANNED } }),
     "PATCH /mission/api/missions/m-planned": () => ({ status: 409, body: { error: { message: "cannot edit a running mission" } } }),
@@ -766,7 +737,7 @@ test("D29: an edit that the server refuses stays on the page with the message", 
 
 test("D29: a mission that already started cannot be edited here", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn, calls } = makeFakeFetch({
+  const { fetch: fetchFn, calls } = makeFakeFetch({
     "GET /mission/api/flow": () => ({ status: 200, body: { setup_complete: true } }),
     "GET /mission/api/missions/m-run": () => ({ status: 200, body: { mission: { ...PLANNED, mission_id: "m-run", state: "running" } } }),
   });
@@ -781,7 +752,7 @@ test("D29: a mission that already started cannot be edited here", async () => {
 test("D29: a failed plan shows its reason on the setup page", async () => {
   const { doc } = makeMissionSetupDom();
   const why = "I could not plan this mission: step 1 uses https://x.test which is not in the mission's apps. Add it under Systems / Applications, or ask me to add it.";
-  const { fetchFn } = makeFakeFetch({
+  const { fetch: fetchFn } = makeFakeFetch({
     "GET /mission/api/flow": () => ({ status: 200, body: {} }),
     "GET /mission/api/missions/m-d": () => ({ status: 200, body: { mission: { ...PLANNED, mission_id: "m-d", state: "draft", plan_error: why } } }),
   });
@@ -794,7 +765,7 @@ test("D29: Menu > Missions (no ?mission=) opens the mission picked on Operation 
   const { doc } = makeMissionSetupDom();
   const storage = makeFakeStorage();
   storage.setItem(MISSION_ID_STORAGE_KEY, "m-old");
-  const { fetchFn } = makeFakeFetch({
+  const { fetch: fetchFn } = makeFakeFetch({
     "GET /mission/api/flow": () => ({ status: 200, body: { setup_complete: true } }),
     "GET /mission/api/missions": () => ({ status: 200, body: { missions: [{ mission_id: "m-old", state: "draft", objective: "old" }, PLANNED] } }),
     "GET /mission/api/selected": () => ({ status: 200, body: { mission: "m-planned" } }),
@@ -811,7 +782,7 @@ test("R71: an existing mission's setup has a Delete button with a confirm step; 
   const { doc } = makeMissionSetupDom();
   const storage = makeFakeStorage();
   storage.setItem(MISSION_ID_STORAGE_KEY, "m-planned");
-  const { fetchFn, calls } = makeFakeFetch({
+  const { fetch: fetchFn, calls } = makeFakeFetch({
     "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", setup_complete: true } }),
     "GET /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: PLANNED } }),
     "DELETE /mission/api/missions/m-planned": () => ({ status: 200, body: { mission_id: "m-planned" } }),
@@ -836,7 +807,7 @@ test("R71: an existing mission's setup has a Delete button with a confirm step; 
 
 test("R71: a new mission's setup page has no Delete button", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn } = makeFakeFetch({ "GET /mission/api/flow": () => ({ status: 200, body: { step: "mission", setup_complete: false } }) });
+  const { fetch: fetchFn } = makeFakeFetch({ "GET /mission/api/flow": () => ({ status: 200, body: { step: "mission", setup_complete: false } }) });
   const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), location: { search: "?new=1" } });
   await api.ready;
   assert.equal(doc.getElementById("btn-delete-mission").hidden, true);
@@ -846,7 +817,7 @@ test("R71: a new mission's setup page has no Delete button", async () => {
 
 test("R71: a delete the server refuses stays on the page with the message", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn } = makeFakeFetch({
+  const { fetch: fetchFn } = makeFakeFetch({
     "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", setup_complete: true } }),
     "GET /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: PLANNED } }),
     "DELETE /mission/api/missions/m-planned": () => ({ status: 409, body: { error: { message: "cannot delete a running mission" } } }),
@@ -865,7 +836,7 @@ test("R71: a delete the server refuses stays on the page with the message", asyn
 
 test("R122: a done mission opens for setup, says it will be set up again, and Save changes PATCHes it (never a second mission)", async () => {
   const { doc } = makeMissionSetupDom();
-  const { fetchFn, calls } = makeFakeFetch({
+  const { fetch: fetchFn, calls } = makeFakeFetch({
     "GET /mission/api/flow": () => ({ status: 200, body: { setup_complete: true } }),
     "GET /mission/api/missions/m-done": () => ({ status: 200, body: { mission: { ...PLANNED, mission_id: "m-done", state: "done" } } }),
     "PATCH /mission/api/missions/m-done": () => ({ status: 200, body: { mission: { ...PLANNED, mission_id: "m-done", state: "draft" } } }),
@@ -887,7 +858,7 @@ test("R122: a done mission opens for setup, says it will be set up again, and Sa
 test("R122: a stopped (failed) mission can be set up again too; a running one still cannot", async () => {
   for (const [state, locked] of [["failed", false], ["running", true], ["blocked", true]]) {
     const { doc } = makeMissionSetupDom();
-    const { fetchFn } = makeFakeFetch({
+    const { fetch: fetchFn } = makeFakeFetch({
       "GET /mission/api/flow": () => ({ status: 200, body: { setup_complete: true } }),
       "GET /mission/api/missions/m-x": () => ({ status: 200, body: { mission: { ...PLANNED, mission_id: "m-x", state } } }),
     });

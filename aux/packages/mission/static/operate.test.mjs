@@ -12,263 +12,7 @@ import { mountAssist } from "./assist-panel.mjs";
 import { mountContextMeter } from "./context-meter.mjs";
 import { mountLearn } from "./learn.mjs";
 import { renderModeControl } from "./mode.mjs";
-
-function makeMemoryStorage() {
-  const map = new Map();
-  return {
-    getItem: (k) => (map.has(k) ? map.get(k) : null),
-    setItem: (k, v) => map.set(k, String(v)),
-    removeItem: (k) => map.delete(k),
-    dump: () => Object.fromEntries(map.entries()),
-  };
-}
-
-function makeOperateDom({ second = false } = {}) {
-  const doc = new FakeDocument();
-  const make = (tag, id, cls = "") => {
-    const el = doc.createElement(tag);
-    if (id) el.id = id;
-    if (cls) el.className = cls;
-    el.value = "";
-    return el;
-  };
-
-  const flowSlot = make("div", "flow-slot");
-  const header = make("header", "", "topbar card");
-  const missionState = make("span", "mission-state", "status-pill");
-  const sampleTag = make("span", "sample-tag", "sample-tag");
-  sampleTag.hidden = true;
-  const missionPicker = make("select", "mission-picker");
-  const goalCheckSlot = make("div", "goal-check-slot", "goal-check");
-  goalCheckSlot.hidden = true;
-  const showArchivedToggle = make("input", "show-archived-toggle");
-  showArchivedToggle.type = "checkbox";
-  showArchivedToggle.checked = false;
-  const restoreMissionBtn = make("button", "restore-mission-btn");
-  restoreMissionBtn.hidden = true;
-  const refreshBtn = make("button", "refresh-missions-btn");
-  const stageBar = make("div", "stage-bar", "stage-slot");
-  const modeSlot = make("div", "mode-slot", "mode-slot");
-  modeSlot.hidden = true;
-  const drawerToggleBtn = make("button", "drawer-toggle-btn");
-  drawerToggleBtn.setAttribute("aria-expanded", "false");
-  const ownerLogin = make("span", "owner-login");
-  const menuWrap = make("div", "menu-wrap", "menu-wrap");
-  const menuToggleBtn = make("button", "menu-toggle-btn");
-  menuToggleBtn.setAttribute("aria-expanded", "false");
-  const operateMenu = make("div", "operate-menu", "operate-menu card");
-  operateMenu.hidden = true;
-  const menuNewMission = make("a", "menu-new-mission", "menu-item");
-  menuNewMission.href = "./mission-setup.html?new=1";
-  const menuArchiveBtn = make("button", "menu-archive-mission-btn", "menu-item");
-  const menuCleanupBtn = make("button", "menu-cleanup-missions-btn", "menu-item");
-  const menuDeleteBtn = make("button", "menu-delete-mission-btn", "menu-item");
-  const menuDeleteArchivedBtn = make("button", "menu-delete-archived-btn", "menu-item");
-  const menuSettingsOwner = make("a", "menu-settings-owner", "menu-item");
-  menuSettingsOwner.href = "./welcome.html";
-  const menuSettingsMissions = make("a", "menu-settings-missions", "menu-item");
-  menuSettingsMissions.href = "./mission-setup.html";
-  const menuSettingsTeam = make("a", "menu-settings-team", "menu-item");
-  menuSettingsTeam.href = "./team.html";
-  const menuResetBtn = make("button", "menu-reset-btn", "menu-item");
-  const menuConnectBrowserBtn = make("button", "menu-connect-browser-btn", "menu-item");
-  operateMenu.append(
-    menuNewMission,
-    menuArchiveBtn,
-    menuCleanupBtn,
-    menuDeleteBtn,
-    menuDeleteArchivedBtn,
-    menuSettingsOwner,
-    menuSettingsMissions,
-    menuSettingsTeam,
-    menuConnectBrowserBtn,
-    menuResetBtn,
-  );
-  menuWrap.append(menuToggleBtn, operateMenu);
-  const stopSlot = make("div", "stop-slot");
-  header.append(
-    missionState,
-    sampleTag,
-    stageBar,
-    modeSlot,
-    missionPicker,
-    goalCheckSlot,
-    showArchivedToggle,
-    restoreMissionBtn,
-    refreshBtn,
-    drawerToggleBtn,
-    ownerLogin,
-    menuWrap,
-    stopSlot,
-  );
-
-  const startBar = make("div", "start-bar", "start-bar card");
-  const startBtn = make("button", "start-mission-btn", "btn btn-primary");
-  startBtn.textContent = "Start mission";
-  const startState = make("span", "start-state", "start-state");
-  const startReason = make("span", "start-reason", "start-reason");
-  const continueBtn = make("button", "continue-mission-btn", "btn btn-primary");
-  continueBtn.textContent = "Continue";
-  continueBtn.hidden = true;
-  const stopMissionBtn = make("button", "stop-mission-btn", "btn");
-  stopMissionBtn.textContent = "Stop mission";
-  stopMissionBtn.hidden = true;
-  startBar.append(startBtn, startState, startReason, continueBtn, stopMissionBtn);
-
-  const feedback = make("p", "operate-feedback", "feedback-line");
-  feedback.hidden = true;
-
-  const main = make("main", "operate-root", "operate-shell");
-  const left = make("div", "", "operate-left");
-  const minimizedStrip = make("div", "operate-minimized-strip", "minimized-strip");
-  minimizedStrip.hidden = true;
-  const canvasMain = make("section", "canvas-main", "card panel canvas-panel");
-  const panePickerMain = make("select", "pane-picker-main");
-  const cardSizeSlotMain = make("span", "card-size-slot-main", "card-size-actions");
-  const frameMain = make("iframe", "canvas-frame-main");
-  frameMain.hidden = true;
-  const emptyMain = make("div", "canvas-empty-main");
-  const shotMain = make("img", "canvas-shot-main");
-  shotMain.hidden = true;
-  const shotNoteMain = make("div", "canvas-shot-note-main");
-  shotNoteMain.hidden = true;
-
-  const bottom = make("div", "", "operate-bottom");
-  const terminalPanel = make("section", "terminal-panel", "card panel terminal-panel");
-  const terminalSlot = make("div", "terminal-slot");
-  terminalPanel.append(terminalSlot);
-
-  const appSlotMain = make("span", "open-app-slot-main", "open-app-slot");
-  const learnSlotMain = make("span", "learn-slot-main", "learn-slot");
-  canvasMain.append(learnSlotMain, panePickerMain, appSlotMain, cardSizeSlotMain, frameMain, shotMain, shotNoteMain, emptyMain);
-  bottom.append(terminalPanel);
-  if (second) {
-    // R138: the no-mission page also draws a second canvas card under the terminal
-    const canvasSecond = make("section", "canvas-second", "card panel canvas-panel");
-    const panePickerSecond = make("select", "pane-picker-second");
-    const cardSizeSlotSecond = make("span", "card-size-slot-second", "card-size-actions");
-    const frameSecond = make("iframe", "canvas-frame-second");
-    frameSecond.hidden = true;
-    const emptySecond = make("div", "canvas-empty-second");
-    const shotSecond = make("img", "canvas-shot-second");
-    shotSecond.hidden = true;
-    const shotNoteSecond = make("div", "canvas-shot-note-second");
-    shotNoteSecond.hidden = true;
-    const appSlotSecond = make("span", "open-app-slot-second", "open-app-slot");
-    const learnSlotSecond = make("span", "learn-slot-second", "learn-slot");
-    canvasSecond.append(learnSlotSecond, panePickerSecond, appSlotSecond, cardSizeSlotSecond, frameSecond, shotSecond, shotNoteSecond, emptySecond);
-    bottom.append(canvasSecond);
-  }
-  left.append(minimizedStrip, canvasMain, bottom);
-
-  const assistPanel = make("aside", "assist-panel", "assist-panel");
-  const assistSlot = make("div", "assist-slot");
-  assistPanel.append(assistSlot);
-  main.append(left, assistPanel);
-
-  const opsDrawer = make("aside", "ops-drawer", "ops-drawer");
-  opsDrawer.hidden = true;
-  opsDrawer.setAttribute("aria-hidden", "true");
-  const drawerCloseBtn = make("button", "drawer-close-btn");
-  const kanban = make("section", "kanban");
-  const opsTabs = make("div", "ops-tabs");
-  opsDrawer.append(drawerCloseBtn, kanban, opsTabs);
-
-  const resetDialogBackdrop = make("div", "reset-dialog-backdrop", "dialog-backdrop");
-  resetDialogBackdrop.hidden = true;
-  const resetDialog = make("section", "reset-dialog", "card confirm-dialog");
-  const resetDialogError = make("p", "reset-dialog-error", "feedback-line");
-  resetDialogError.hidden = true;
-  const resetCancelBtn = make("button", "reset-cancel-btn");
-  const resetConfirmBtn = make("button", "reset-confirm-btn");
-  resetDialog.append(resetDialogError, resetCancelBtn, resetConfirmBtn);
-  resetDialogBackdrop.append(resetDialog);
-
-  const browserBackdrop = make("div", "browser-dialog-backdrop", "dialog-backdrop");
-  browserBackdrop.hidden = true;
-  const browserDialog = make("section", "browser-dialog", "card confirm-dialog");
-  const browserError = make("p", "browser-error", "feedback-line");
-  browserError.hidden = true;
-  browserDialog.append(
-    make("a", "browser-download"),
-    make("code", "browser-address"),
-    make("code", "browser-ticket"),
-    make("span", "browser-timer"),
-    make("p", "browser-status"),
-    make("ul", "browser-tabs"),
-    browserError,
-    make("button", "browser-new-btn"),
-    make("button", "browser-close-btn"),
-  );
-  browserBackdrop.append(browserDialog);
-
-  const archiveDialogBackdrop = make("div", "archive-dialog-backdrop", "dialog-backdrop");
-  archiveDialogBackdrop.hidden = true;
-  const archiveDialog = make("section", "archive-dialog", "card confirm-dialog");
-  const archiveDialogMessage = make("p", "archive-dialog-message");
-  const archiveDialogError = make("p", "archive-dialog-error", "feedback-line");
-  archiveDialogError.hidden = true;
-  const archiveCancelBtn = make("button", "archive-cancel-btn");
-  const archiveConfirmBtn = make("button", "archive-confirm-btn");
-  archiveDialog.append(archiveDialogMessage, archiveDialogError, archiveCancelBtn, archiveConfirmBtn);
-  archiveDialogBackdrop.append(archiveDialog);
-
-  const cleanupDialogBackdrop = make("div", "cleanup-dialog-backdrop", "dialog-backdrop");
-  cleanupDialogBackdrop.hidden = true;
-  const cleanupDialog = make("section", "cleanup-dialog", "card confirm-dialog");
-  const cleanupDialogMessage = make("p", "cleanup-dialog-message");
-  const cleanupDialogError = make("p", "cleanup-dialog-error", "feedback-line");
-  cleanupDialogError.hidden = true;
-  const cleanupCancelBtn = make("button", "cleanup-cancel-btn");
-  const cleanupConfirmBtn = make("button", "cleanup-confirm-btn");
-  cleanupDialog.append(cleanupDialogMessage, cleanupDialogError, cleanupCancelBtn, cleanupConfirmBtn);
-  cleanupDialogBackdrop.append(cleanupDialog);
-
-  const deleteDialogBackdrop = make("div", "delete-dialog-backdrop", "dialog-backdrop");
-  deleteDialogBackdrop.hidden = true;
-  const deleteDialog = make("section", "delete-dialog", "card confirm-dialog");
-  const deleteDialogTitle = make("h2", "delete-dialog-title");
-  const deleteDialogMessage = make("p", "delete-dialog-message");
-  const deleteDialogError = make("p", "delete-dialog-error", "feedback-line");
-  deleteDialogError.hidden = true;
-  const deleteCancelBtn = make("button", "delete-cancel-btn");
-  const deleteConfirmBtn = make("button", "delete-confirm-btn");
-  deleteDialog.append(deleteDialogTitle, deleteDialogMessage, deleteDialogError, deleteCancelBtn, deleteConfirmBtn);
-  deleteDialogBackdrop.append(deleteDialog);
-
-  const stopDialogBackdrop = make("div", "stop-mission-dialog-backdrop", "dialog-backdrop");
-  stopDialogBackdrop.hidden = true;
-  const stopDialog = make("section", "stop-mission-dialog", "card confirm-dialog");
-  const stopDialogMessage = make("p", "stop-mission-dialog-message");
-  stopDialogMessage.textContent = "Stop this mission? Its steps end and you get its report. Your own tabs and apps stay open.";
-  const stopDialogCancelBtn = make("button", "stop-mission-cancel-btn");
-  const stopDialogConfirmBtn = make("button", "stop-mission-confirm-btn");
-  stopDialog.append(stopDialogMessage, stopDialogCancelBtn, stopDialogConfirmBtn);
-  stopDialogBackdrop.append(stopDialog);
-
-  doc.body.append(flowSlot, header, startBar, feedback, main, opsDrawer, archiveDialogBackdrop, cleanupDialogBackdrop, deleteDialogBackdrop, resetDialogBackdrop, browserBackdrop, stopDialogBackdrop);
-  return doc;
-}
-
-function makeFakeFetch(routes) {
-  const calls = [];
-  const fetch = async (url, init = {}) => {
-    const method = (init.method || "GET").toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url, body });
-    const handler = routes[`${method} ${url}`];
-    if (!handler) {
-      return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
-    }
-    const res = await handler(body);
-    return {
-      ok: res.status >= 200 && res.status < 300,
-      status: res.status,
-      json: async () => res.body,
-    };
-  };
-  return { fetch, calls };
-}
+import { jsonResponse as json, makeCanvasDom, makeDoc, makeFakeFetch, makeFakeWindow, makeMemoryStorage, makeOperateDom, tick, tick as flushMicrotasks } from "./test-kit.mjs";
 
 test("operate.html and operate.mjs follow ember.css, textContent-only, mockup grid, and side drawer", () => {
   const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
@@ -983,8 +727,7 @@ test("Open app... unreachable: the kept pane shows in the canvas with the reason
   });
   const op = mountOperate(doc, { fetch, storage });
   await op.ready;
-  const tick = () => new Promise((r) => setTimeout(r, 0));
-  await tick();
+    await tick();
   const slot = doc.getElementById("open-app-slot-main");
   slot.querySelector(".open-app-btn").click();
   await tick();
@@ -3744,26 +3487,6 @@ test("R198-D: #canvas-now-main shows the one-line 'now' feed under the canvas fo
 // R138: the Operate page's mission picker has "No mission"; with no mission the canvas still lists and shows this machine's panes
 // (the owner's attached tab, an app the owner opened) and the choice survives a reload. Helpers shared with the page tests above (makeOperateDom takes { second: true }).
 
-function makeFakeFetch(routes) {
-  const calls = [];
-  const fetch = async (url, init = {}) => {
-    const method = (init.method || "GET").toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url, body });
-    const handler = routes[`${method} ${url}`];
-    if (!handler) {
-      return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
-    }
-    const res = await handler(body);
-    return {
-      ok: res.status >= 200 && res.status < 300,
-      status: res.status,
-      json: async () => res.body,
-    };
-  };
-  return { fetch, calls };
-}
-
 const PANES = [
   { pane_id: "x-568211419-013b2e", node_id: "n-local", node_name: "overlord", title: "God's Eye View", origin: "http://127.0.0.1:42003", source: "browser_ext" },
   { pane_id: "p-01M95R980JN3EZQ88A2E0Y6A5A", node_id: "n-local", node_name: "overlord", title: "God's Eye View", origin: "http://127.0.0.1:42003", source: "owner_open_app" },
@@ -4496,57 +4219,11 @@ test("only the one canvas polls /minion-panes/frame, even when an old saved canv
 // ===== merged from static/operate-stop-running.test.mjs =====
 {
 // R113m / R198-C2: the owner can stop a RUNNING mission on the Operation page, and there is only one #estop on the page.
-function makeMemoryStorage() {
-  const map = new Map();
-  return {
-    getItem: (k) => (map.has(k) ? map.get(k) : null),
-    setItem: (k, v) => map.set(k, String(v)),
-    removeItem: (k) => map.delete(k),
-  };
-}
-
-function makeFakeWindow() {
-  const listeners = new Map();
-  const dispatched = [];
-  return {
-    location: { search: "", hash: "", origin: "http://localhost:8080" },
-    dispatched,
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, new Set());
-      listeners.get(type).add(fn);
-    },
-    removeEventListener(type, fn) {
-      listeners.get(type)?.delete(fn);
-    },
-    dispatchEvent(ev) {
-      dispatched.push(ev);
-      const type = typeof ev === "string" ? ev : ev?.type;
-      for (const fn of listeners.get(type) ?? []) fn(ev);
-    },
-  };
-}
 
 function makeOperateDom() {
-  const doc = new FakeDocument();
-  const docListeners = new Map();
-  doc.activeElement = null;
-  doc.addEventListener = (type, fn) => {
-    if (!docListeners.has(type)) docListeners.set(type, new Set());
-    docListeners.get(type).add(fn);
-  };
-  doc.removeEventListener = (type, fn) => {
-    docListeners.get(type)?.delete(fn);
-  };
+  const doc = makeDoc();
   doc.querySelector = (sel) => doc.body.querySelector(sel);
   doc.querySelectorAll = (sel) => doc.body.querySelectorAll(sel);
-  const origCreate = doc.createElement.bind(doc);
-  doc.createElement = (tag) => {
-    const el = origCreate(tag);
-    el.focus = () => {
-      doc.activeElement = el;
-    };
-    return el;
-  };
 
   const make = (tag, id, cls = "") => {
     const el = doc.createElement(tag);
@@ -4623,34 +4300,6 @@ function makeOperateDom() {
   return doc;
 }
 
-function makeFakeFetch(routes) {
-  const calls = [];
-  const fetch = async (url, init = {}) => {
-    const method = (init.method || "GET").toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url, body });
-    const handler = routes[`${method} ${url}`];
-    if (handler) {
-      const res = await handler(body);
-      return {
-        ok: res.status >= 200 && res.status < 300,
-        status: res.status,
-        json: async () => res.body,
-        text: async () => JSON.stringify(res.body),
-      };
-    }
-    if (method === "GET") {
-      return { ok: true, status: 200, json: async () => ({}), text: async () => "{}" };
-    }
-    return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
-  };
-  return { fetch, calls };
-}
-
-function flushMicrotasks() {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
 test("a running mission can be stopped, not continued or started", () => {
   const a = startAvailability({ mission_id: "m1", state: "running" });
   assert.equal(a.canStop, true);
@@ -4667,7 +4316,7 @@ test("a planned or finished mission has no Stop", () => {
 
 test("R198-C2: Operation page boot has exactly one #estop across mountOperate and #mode-slot", async () => {
   const doc = makeOperateDom();
-  const fakeWin = makeFakeWindow();
+  const fakeWin = makeFakeWindow({ location: { search: "", hash: "", origin: "http://localhost:8080" } });
   const { fetch } = makeFakeFetch({
     "GET /mission/api/missions": () => ({
       status: 200,
@@ -4679,7 +4328,7 @@ test("R198-C2: Operation page boot has exactly one #estop across mountOperate an
     "GET /ops/stop": () => ({ status: 200, body: { stopped: false, nodes: [] } }),
     "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
     "POST /mission/api/selected": () => ({ status: 200, body: { ok: true } }),
-  });
+  }, { anyGet: true });
 
   const op = mountOperate(doc, {
     fetch,
@@ -4709,7 +4358,7 @@ test("R198-C2: Operation page boot has exactly one #estop across mountOperate an
 
 test("R198-C2: selecting a running mission on Operation page makes #estop stop that mission at once with Resume and Stop everything too", async () => {
   const doc = makeOperateDom();
-  const fakeWin = makeFakeWindow();
+  const fakeWin = makeFakeWindow({ location: { search: "", hash: "", origin: "http://localhost:8080" } });
   const { fetch, calls } = makeFakeFetch({
     "GET /mission/api/missions": () => ({
       status: 200,
@@ -4723,7 +4372,7 @@ test("R198-C2: selecting a running mission on Operation page makes #estop stop t
     "POST /mission/api/selected": () => ({ status: 200, body: { ok: true } }),
     "POST /mission/api/m-1/stop": () => ({ status: 200, body: { ok: true, mission_id: "m-1", state: "failed" } }),
     "POST /mission/api/assist/approval": () => ({ status: 200, body: { cancelled: 0 } }),
-  });
+  }, { anyGet: true });
 
   const op = mountOperate(doc, {
     fetch,
@@ -4762,7 +4411,7 @@ test("R198-C2: selecting a running mission on Operation page makes #estop stop t
 
 test("R198-C2: switching to another running mission via kheira:mission-selected makes #estop stop that mission at once", async () => {
   const doc = makeOperateDom();
-  const fakeWin = makeFakeWindow();
+  const fakeWin = makeFakeWindow({ location: { search: "", hash: "", origin: "http://localhost:8080" } });
   doc.defaultView = fakeWin;
   const { fetch, calls } = makeFakeFetch({
     "GET /mission/api/missions": () => ({
@@ -4785,7 +4434,7 @@ test("R198-C2: switching to another running mission via kheira:mission-selected 
     "POST /mission/api/selected": () => ({ status: 200, body: { ok: true } }),
     "POST /mission/api/m-2/stop": () => ({ status: 200, body: { ok: true, mission_id: "m-2", state: "failed" } }),
     "POST /mission/api/assist/approval": () => ({ status: 200, body: { cancelled: 0 } }),
-  });
+  }, { anyGet: true });
 
   const op = mountOperate(doc, {
     fetch,
@@ -4832,136 +4481,6 @@ test("R198-C2: switching to another running mission via kheira:mission-selected 
 // ===== merged from static/r113c-rules-drawer.test.mjs =====
 {
 // R113c: Rules tab in Operation page side drawer (DOM-free, run by the static glob in package.json).
-function makeMemoryStorage() {
-  const map = new Map();
-  return {
-    getItem: (k) => (map.has(k) ? map.get(k) : null),
-    setItem: (k, v) => map.set(k, String(v)),
-    removeItem: (k) => map.delete(k),
-  };
-}
-
-function makeOperateDom() {
-  const doc = new FakeDocument();
-  const make = (tag, id, cls = "") => {
-    const el = doc.createElement(tag);
-    if (id) el.id = id;
-    if (cls) el.className = cls;
-    el.value = "";
-    return el;
-  };
-
-  const flowSlot = make("div", "flow-slot");
-  const header = make("header", "", "topbar card");
-  const missionState = make("span", "mission-state", "status-pill");
-  const sampleTag = make("span", "sample-tag", "sample-tag");
-  sampleTag.hidden = true;
-  const missionPicker = make("select", "mission-picker");
-  const goalCheckSlot = make("div", "goal-check-slot", "goal-check");
-  goalCheckSlot.hidden = true;
-  const showArchivedToggle = make("input", "show-archived-toggle");
-  showArchivedToggle.type = "checkbox";
-  showArchivedToggle.checked = false;
-  const restoreMissionBtn = make("button", "restore-mission-btn");
-  restoreMissionBtn.hidden = true;
-  const refreshBtn = make("button", "refresh-missions-btn");
-  const stageBar = make("div", "stage-bar", "stage-slot");
-  const modeSlot = make("div", "mode-slot", "mode-slot");
-  modeSlot.hidden = true;
-  const drawerToggleBtn = make("button", "drawer-toggle-btn");
-  drawerToggleBtn.setAttribute("aria-expanded", "false");
-  const ownerLogin = make("span", "owner-login");
-  const menuWrap = make("div", "menu-wrap", "menu-wrap");
-  const menuToggleBtn = make("button", "menu-toggle-btn");
-  menuToggleBtn.setAttribute("aria-expanded", "false");
-  const operateMenu = make("div", "operate-menu", "operate-menu card");
-  operateMenu.hidden = true;
-  menuWrap.append(menuToggleBtn, operateMenu);
-  const stopSlot = make("div", "stop-slot");
-  header.append(
-    missionState,
-    sampleTag,
-    stageBar,
-    modeSlot,
-    missionPicker,
-    goalCheckSlot,
-    showArchivedToggle,
-    restoreMissionBtn,
-    refreshBtn,
-    drawerToggleBtn,
-    ownerLogin,
-    menuWrap,
-    stopSlot,
-  );
-
-  const startBar = make("div", "start-bar", "start-bar card");
-  const startBtn = make("button", "start-mission-btn", "btn btn-primary");
-  const startState = make("span", "start-state", "start-state");
-  const startReason = make("span", "start-reason", "start-reason");
-  const continueBtn = make("button", "continue-mission-btn", "btn btn-primary");
-  continueBtn.hidden = true;
-  const stopMissionBtn = make("button", "stop-mission-btn", "btn");
-  stopMissionBtn.hidden = true;
-  startBar.append(startBtn, startState, startReason, continueBtn, stopMissionBtn);
-
-  const feedback = make("p", "operate-feedback", "feedback-line");
-  feedback.hidden = true;
-
-  const main = make("main", "operate-root", "operate-shell");
-  const left = make("div", "", "operate-left");
-  const minimizedStrip = make("div", "operate-minimized-strip", "minimized-strip");
-  minimizedStrip.hidden = true;
-  const canvasMain = make("section", "canvas-main", "card panel canvas-panel");
-  const panePickerMain = make("select", "pane-picker-main");
-  const cardSizeSlotMain = make("span", "card-size-slot-main", "card-size-actions");
-  const frameMain = make("iframe", "canvas-frame-main");
-  frameMain.hidden = true;
-  const emptyMain = make("div", "canvas-empty-main");
-  const shotMain = make("img", "canvas-shot-main");
-  shotMain.hidden = true;
-  const shotNoteMain = make("div", "canvas-shot-note-main");
-  shotNoteMain.hidden = true;
-
-  const bottom = make("div", "", "operate-bottom");
-  const terminalPanel = make("section", "terminal-panel", "card panel terminal-panel");
-  const terminalSlot = make("div", "terminal-slot");
-  terminalPanel.append(terminalSlot);
-  const canvasSecond = make("section", "canvas-second", "card panel canvas-panel");
-  const panePickerSecond = make("select", "pane-picker-second");
-  const cardSizeSlotSecond = make("span", "card-size-slot-second", "card-size-actions");
-  const frameSecond = make("iframe", "canvas-frame-second");
-  frameSecond.hidden = true;
-  const emptySecond = make("div", "canvas-empty-second");
-  const shotSecond = make("img", "canvas-shot-second");
-  shotSecond.hidden = true;
-  const shotNoteSecond = make("div", "canvas-shot-note-second");
-  shotNoteSecond.hidden = true;
-
-  const appSlotMain = make("span", "open-app-slot-main", "open-app-slot");
-  const appSlotSecond = make("span", "open-app-slot-second", "open-app-slot");
-  const learnSlotMain = make("span", "learn-slot-main", "learn-slot");
-  const learnSlotSecond = make("span", "learn-slot-second", "learn-slot");
-  canvasMain.append(learnSlotMain, panePickerMain, appSlotMain, cardSizeSlotMain, frameMain, shotMain, shotNoteMain, emptyMain);
-  canvasSecond.append(learnSlotSecond, panePickerSecond, appSlotSecond, cardSizeSlotSecond, frameSecond, shotSecond, shotNoteSecond, emptySecond);
-  bottom.append(terminalPanel, canvasSecond);
-  left.append(minimizedStrip, canvasMain, bottom);
-
-  const assistPanel = make("aside", "assist-panel", "assist-panel");
-  const assistSlot = make("div", "assist-slot");
-  assistPanel.append(assistSlot);
-  main.append(left, assistPanel);
-
-  const opsDrawer = make("aside", "ops-drawer", "ops-drawer");
-  opsDrawer.hidden = true;
-  opsDrawer.setAttribute("aria-hidden", "true");
-  const drawerCloseBtn = make("button", "drawer-close-btn");
-  const kanban = make("section", "kanban");
-  const opsTabs = make("div", "ops-tabs");
-  opsDrawer.append(drawerCloseBtn, kanban, opsTabs);
-
-  doc.body.append(flowSlot, header, startBar, feedback, main, opsDrawer);
-  return doc;
-}
 
 function makeFakeEventSource() {
   const instances = [];
@@ -4985,7 +4504,7 @@ function makeFakeEventSource() {
 const flushMicrotasks = () => new Promise((r) => setTimeout(r, 15));
 
 test("R113c: Operation drawer mounts Rules tab next to Alerts, Audit, and Findings and stays lazy until opened", async () => {
-  const doc = makeOperateDom();
+  const doc = makeOperateDom({ second: true });
   const storage = makeMemoryStorage();
   const { FakeEventSource, instances: esInstances } = makeFakeEventSource();
   const { fetch, calls } = makeFakeFetch({
@@ -5080,26 +4599,6 @@ test("R113c: Operation drawer mounts Rules tab next to Alerts, Audit, and Findin
 // (nothing hidden), an older saved canvas state that names a second slot loads without error and the second slot is never shown or posted.
 const flush = () => new Promise((r) => setTimeout(r, 15));
 
-const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
-
-function makeMemoryStorage() {
-  const m = new Map();
-  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
-}
-
-function makeOperateDom() {
-  const doc = new FakeDocument();
-  const add = (tag, id) => {
-    const el = doc.createElement(tag);
-    el.id = id;
-    doc.body.appendChild(el);
-    return el;
-  };
-  for (const [tag, id] of [["select", "mission-picker"], ["select", "pane-picker-main"], ["iframe", "canvas-frame-main"], ["div", "canvas-empty-main"],
-    ["img", "canvas-shot-main"], ["p", "canvas-shot-note-main"], ["p", "canvas-ext-note-main"], ["div", "learn-slot-main"], ["div", "open-app-slot-main"]]) add(tag, id);
-  return doc;
-}
-
 test("R180 item 6: operate.html has one canvas panel, one canvas iframe, one pane picker and no canvas-second", () => {
   const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
   assert.equal((html.match(/<iframe\b[^>]*\bid="canvas-frame-[a-z]+"/g) ?? []).length, 1, "one canvas iframe");
@@ -5143,7 +4642,7 @@ test("R180 item 6: an old saved canvas state with a second slot loads, shows the
     }
     return json(404, {});
   };
-  const doc = makeOperateDom();
+  const doc = makeCanvasDom();
   const canvasTimers = [];
   const op = mountOperate(doc, {
     fetch: doFetch, EventSource: null, sessionStorage: makeMemoryStorage(), location: { search: "?mission=m-1", hash: "" },

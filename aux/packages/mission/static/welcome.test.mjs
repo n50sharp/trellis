@@ -8,6 +8,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createMinionUi } from "../src/minionui/ui.ts";
+import { makeFakeFetch } from "./test-kit.mjs";
 
 const SAMPLE_PROVIDERS = [
   {
@@ -93,24 +94,43 @@ function makeWelcomeDom() {
   return { doc, root };
 }
 
-function makeFakeFetch(routes) {
-  const calls = [];
-  const fetch = async (url, init = {}) => {
-    const method = (init.method || "GET").toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url, body });
-    const handler = routes[`${method} ${url}`];
-    if (!handler) {
-      return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
-    }
-    const res = await handler(body, calls);
-    return {
-      ok: res.status >= 200 && res.status < 300,
-      status: res.status,
-      json: async () => res.body,
-    };
+function makeModelDom() {
+  const doc = new FakeDocument();
+  const root = doc.createElement("main");
+  root.id = "welcome-root";
+
+  const make = (tag, id, cls = "") => {
+    const el = doc.createElement(tag);
+    if (id) el.id = id;
+    if (cls) el.className = cls;
+    el.value = "";
+    return el;
   };
-  return { fetch, calls };
+
+  const form = make("form", "welcome-form");
+  const sampleTag = make("span", "sample-tag", "sample-tag");
+  sampleTag.hidden = true;
+  const nameInput = make("input", "name");
+  const providerSelect = make("select", "provider");
+  const baseUrlLine = make("p", "provider-base-url", "field-hint mono-text");
+  const modelSelect = make("select", "model");
+  const modelOther = make("input", "model-other");
+  modelOther.hidden = true;
+  const modelRefresh = make("button", "model-refresh", "btn");
+  const modelNote = make("p", "model-note", "field-hint");
+  const keyField = make("div", "key-field", "field");
+  const keyInput = make("input", "ai-key");
+  keyInput.type = "password";
+  const keyHint = make("p", "key-hint", "field-hint");
+  keyHint.hidden = true;
+  keyField.append(keyInput, keyHint);
+  const continueBtn = make("button", "continue-btn", "btn pri");
+  const errorLine = make("p", "welcome-error", "feedback-line");
+
+  form.append(nameInput, providerSelect, baseUrlLine, modelSelect, modelOther, modelRefresh, modelNote, keyField, continueBtn, errorLine);
+  root.append(sampleTag, form);
+  doc.body.append(root);
+  return { doc, root };
 }
 
 test("welcome.mjs and welcome.html use textContent only, link ember.css first, and include #flow-slot", () => {
@@ -713,65 +733,6 @@ const SAMPLE_PROVIDERS = [
   },
 ];
 
-function makeWelcomeDom() {
-  const doc = new FakeDocument();
-  const root = doc.createElement("main");
-  root.id = "welcome-root";
-
-  const make = (tag, id, cls = "") => {
-    const el = doc.createElement(tag);
-    if (id) el.id = id;
-    if (cls) el.className = cls;
-    el.value = "";
-    return el;
-  };
-
-  const form = make("form", "welcome-form");
-  const sampleTag = make("span", "sample-tag", "sample-tag");
-  sampleTag.hidden = true;
-  const nameInput = make("input", "name");
-  const providerSelect = make("select", "provider");
-  const baseUrlLine = make("p", "provider-base-url", "field-hint mono-text");
-  const modelSelect = make("select", "model");
-  const modelOther = make("input", "model-other");
-  modelOther.hidden = true;
-  const modelRefresh = make("button", "model-refresh", "btn");
-  const modelNote = make("p", "model-note", "field-hint");
-  const keyField = make("div", "key-field", "field");
-  const keyInput = make("input", "ai-key");
-  keyInput.type = "password";
-  const keyHint = make("p", "key-hint", "field-hint");
-  keyHint.hidden = true;
-  keyField.append(keyInput, keyHint);
-  const continueBtn = make("button", "continue-btn", "btn pri");
-  const errorLine = make("p", "welcome-error", "feedback-line");
-
-  form.append(nameInput, providerSelect, baseUrlLine, modelSelect, modelOther, modelRefresh, modelNote, keyField, continueBtn, errorLine);
-  root.append(sampleTag, form);
-  doc.body.append(root);
-  return { doc, root };
-}
-
-function makeFakeFetch(routes) {
-  const calls = [];
-  const fetch = async (url, init = {}) => {
-    const method = (init.method || "GET").toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url, headers: init.headers || {}, body });
-    const handler = routes[`${method} ${url}`];
-    if (!handler) {
-      return { ok: false, status: 404, async json() { return { error: { code: "E_NOT_FOUND", message: "no route" } }; } };
-    }
-    const res = await handler(body, init);
-    return {
-      ok: res.status >= 200 && res.status < 300,
-      status: res.status,
-      async json() { return res.body; },
-    };
-  };
-  return { fetch, calls };
-}
-
 function baseRoutes(overrides = {}) {
   return {
     "GET /mission/api/welcome": () => ({
@@ -789,7 +750,7 @@ function baseRoutes(overrides = {}) {
 }
 
 test("not_configured disables the Sign in with Nous button with its plain line", async () => {
-  const { doc, root } = makeWelcomeDom();
+  const { doc, root } = makeModelDom();
   const { fetch } = makeFakeFetch(baseRoutes({
     "GET /ops/setup/nous/status": () => ({
       status: 200,
@@ -839,7 +800,7 @@ test("each status renders its plain line (signed_out, pending with plain RFC3339
   ];
 
   for (const c of cases) {
-    const { doc, root } = makeWelcomeDom();
+    const { doc, root } = makeModelDom();
     const { fetch } = makeFakeFetch(baseRoutes({
       "GET /ops/setup/nous/status": () => ({ status: 200, body: c.payload }),
     }));
@@ -865,7 +826,7 @@ test("each status renders its plain line (signed_out, pending with plain RFC3339
 });
 
 test("start shows user code and link (fractional RFC3339 expires_at) and posts JSON {}", async () => {
-  const { doc, root } = makeWelcomeDom();
+  const { doc, root } = makeModelDom();
   const { fetch, calls } = makeFakeFetch(baseRoutes({
     "GET /ops/setup/nous/status": () => ({ status: 200, body: { state: "signed_out" } }),
     "POST /ops/setup/nous/start": () => ({
@@ -894,7 +855,7 @@ test("start shows user code and link (fractional RFC3339 expires_at) and posts J
 });
 
 test("API key path still works when 'Nous API key' is chosen", async () => {
-  const { doc, root } = makeWelcomeDom();
+  const { doc, root } = makeModelDom();
   const navigated = [];
   const { fetch, calls } = makeFakeFetch(baseRoutes({
     "GET /ops/setup/nous/status": () => ({ status: 200, body: { state: "signed_out" } }),
@@ -945,7 +906,7 @@ test("minion reads nous from GET /mission/api/welcome, hides sign-in button, and
   ];
 
   for (const c of cases) {
-    const { doc, root } = makeWelcomeDom();
+    const { doc, root } = makeModelDom();
     const { fetch, calls } = makeFakeFetch(baseRoutes({
       "GET /mission/api/welcome": () => ({
         status: 200,
@@ -976,7 +937,7 @@ test("minion reads nous from GET /mission/api/welcome, hides sign-in button, and
 });
 
 test("sign out posts JSON {} and returns to signed_out; non-nous provider hides Nous section", async () => {
-  const { doc, root } = makeWelcomeDom();
+  const { doc, root } = makeModelDom();
   const { fetch, calls } = makeFakeFetch(baseRoutes({
     "GET /ops/setup/nous/status": () => ({ status: 200, body: { state: "signed_in" } }),
     "POST /ops/setup/nous/signout": () => ({ status: 200, body: { ok: true, state: "signed_out" } }),
@@ -1045,7 +1006,7 @@ test("nousNoticeLines reads only the overlord's Nous lines", async () => {
 });
 
 test("the plan-limit line shows the reset time while signed in", async () => {
-  const { doc, root } = makeWelcomeDom();
+  const { doc, root } = makeModelDom();
   const { fetch } = makeFakeFetch(baseRoutes({
     "GET /ops/setup/nous/status": () => ({ status: 200, body: { state: "signed_in" } }),
     ...machinesRoute([{ what: "nous_plan", detail: PLAN_LINE }]),
@@ -1060,7 +1021,7 @@ test("the plan-limit line shows the reset time while signed in", async () => {
 });
 
 test("an expired sign-in says 'Nous sign-in expired: sign in again' with the Sign in button", async () => {
-  const { doc, root } = makeWelcomeDom();
+  const { doc, root } = makeModelDom();
   const { fetch } = makeFakeFetch(baseRoutes({
     "GET /ops/setup/nous/status": () => ({ status: 200, body: { state: "expired" } }),
   }));
@@ -1076,7 +1037,7 @@ test("an expired sign-in says 'Nous sign-in expired: sign in again' with the Sig
 });
 
 test("on the API key fallback the page says so, also in API key mode, and offers Sign in", async () => {
-  const { doc, root } = makeWelcomeDom();
+  const { doc, root } = makeModelDom();
   const { fetch } = makeFakeFetch(baseRoutes({
     "GET /ops/setup/nous/status": () => ({
       status: 200,
@@ -1097,7 +1058,7 @@ test("on the API key fallback the page says so, also in API key mode, and offers
 });
 
 test("no key stored: the plain 'agents are stopped' line; nothing from a minion row or another check", async () => {
-  const { doc, root } = makeWelcomeDom();
+  const { doc, root } = makeModelDom();
   const stopped = `${EXPIRED_LINE}. No Nous API key is stored, so agents are stopped`;
   const { fetch } = makeFakeFetch(baseRoutes({
     "GET /ops/setup/nous/status": () => ({ status: 200, body: { state: "expired" } }),
@@ -1112,7 +1073,7 @@ test("no key stored: the plain 'agents are stopped' line; nothing from a minion 
 });
 
 test("a minion never asks for the overlord's Nous lines", async () => {
-  const { doc, root } = makeWelcomeDom();
+  const { doc, root } = makeModelDom();
   const { fetch, calls } = makeFakeFetch(baseRoutes({
     "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome", role: "minion" } }),
     ...machinesRoute([{ what: "nous", detail: FALLBACK_LINE }]),
@@ -1143,65 +1104,6 @@ const SAMPLE_PROVIDERS = [
     ],
   },
 ];
-
-function makeWelcomeDom() {
-  const doc = new FakeDocument();
-  const root = doc.createElement("main");
-  root.id = "welcome-root";
-
-  const make = (tag, id, cls = "") => {
-    const el = doc.createElement(tag);
-    if (id) el.id = id;
-    if (cls) el.className = cls;
-    el.value = "";
-    return el;
-  };
-
-  const form = make("form", "welcome-form");
-  const sampleTag = make("span", "sample-tag", "sample-tag");
-  sampleTag.hidden = true;
-  const nameInput = make("input", "name");
-  const providerSelect = make("select", "provider");
-  const baseUrlLine = make("p", "provider-base-url", "field-hint mono-text");
-  const modelSelect = make("select", "model");
-  const modelOther = make("input", "model-other");
-  modelOther.hidden = true;
-  const modelRefresh = make("button", "model-refresh", "btn");
-  const modelNote = make("p", "model-note", "field-hint");
-  const keyField = make("div", "key-field", "field");
-  const keyInput = make("input", "ai-key");
-  keyInput.type = "password";
-  const keyHint = make("p", "key-hint", "field-hint");
-  keyHint.hidden = true;
-  keyField.append(keyInput, keyHint);
-  const continueBtn = make("button", "continue-btn", "btn pri");
-  const errorLine = make("p", "welcome-error", "feedback-line");
-
-  form.append(nameInput, providerSelect, baseUrlLine, modelSelect, modelOther, modelRefresh, modelNote, keyField, continueBtn, errorLine);
-  root.append(sampleTag, form);
-  doc.body.append(root);
-  return { doc, root };
-}
-
-function makeFakeFetch(routes) {
-  const calls = [];
-  const fetch = async (url, init = {}) => {
-    const method = (init.method || "GET").toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url, headers: init.headers || {}, body });
-    const handler = routes[`${method} ${url}`];
-    if (!handler) {
-      return { ok: false, status: 404, async json() { return { error: { code: "E_NOT_FOUND", message: "no route" } }; } };
-    }
-    const res = await handler(body, init);
-    return {
-      ok: res.status >= 200 && res.status < 300,
-      status: res.status,
-      async json() { return res.body; },
-    };
-  };
-  return { fetch, calls };
-}
 
 function baseRoutes(role, statusBody) {
   return {
@@ -1269,7 +1171,7 @@ test("minion renders all four Nous states through real ui.ts GET /mission/api/we
       calls.push({ method: (init.method || "GET").toUpperCase(), url });
       return globalThis.fetch(`${baseUrl}${url}`, init);
     };
-    const { doc, root } = makeWelcomeDom();
+    const { doc, root } = makeModelDom();
     const ctrl = mountWelcome(root, { doc, fetch: realFetch, nousPollMs: 0 });
     await ctrl.ready;
     await ctrl.nousReady();
@@ -1284,7 +1186,7 @@ test("minion renders all four Nous states through real ui.ts GET /mission/api/we
 });
 
 test("overlord still shows Sign in with Nous button when signed_out", async () => {
-  const { doc, root } = makeWelcomeDom();
+  const { doc, root } = makeModelDom();
   const { fetch } = makeFakeFetch(baseRoutes("overlord", { state: "signed_out" }));
   const ctrl = mountWelcome(root, { doc, fetch, nousPollMs: 0 });
   await ctrl.ready;

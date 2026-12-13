@@ -10,6 +10,7 @@ import {
   badgeLabelForState,
   mountTeam,
 } from "./team.mjs";
+import { makeFakeFetch } from "./test-kit.mjs";
 
 function makeTeamDom() {
   const doc = new FakeDocument();
@@ -63,26 +64,6 @@ function makeTeamDom() {
   );
   doc.body.append(flowSlot, root);
   return { doc, root };
-}
-
-function makeFakeFetch(routes) {
-  const calls = [];
-  const fetch = async (url, init = {}) => {
-    const method = (init.method || "GET").toUpperCase();
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url, body });
-    const handler = routes[`${method} ${url}`];
-    if (!handler) {
-      return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
-    }
-    const res = await handler(body, calls);
-    return {
-      ok: res.status >= 200 && res.status < 300,
-      status: res.status,
-      json: async () => res.body,
-    };
-  };
-  return { fetch, calls };
 }
 
 test("team.html links ember.css first, includes #flow-slot, and team.mjs avoids innerHTML and demo hosts", () => {

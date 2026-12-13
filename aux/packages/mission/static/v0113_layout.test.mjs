@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { declsFor } from "./test-kit.mjs";
 
 const FILES = ["operate.css", "minion-operate.css"];
 
@@ -10,21 +11,6 @@ function load(name) {
 }
 
 // Every declaration of every plain rule whose selector list contains `selector` exactly (no @media, no nesting).
-function declsFor(css, selector) {
-  const out = [];
-  const re = /([^{}]+)\{([^{}]*)\}/g;
-  let m;
-  while ((m = re.exec(css)) !== null) {
-    const list = m[1].split(",").map((s) => s.trim().replace(/\s+/g, " "));
-    if (!list.includes(selector)) continue;
-    for (const part of m[2].split(";")) {
-      const i = part.indexOf(":");
-      if (i < 0) continue;
-      out.push([part.slice(0, i).trim().toLowerCase(), part.slice(i + 1).trim().replace(/\s+/g, " ")]);
-    }
-  }
-  return out;
-}
 
 function lastValue(css, selector, prop) {
   const hits = declsFor(css, selector).filter(([p]) => p === prop);

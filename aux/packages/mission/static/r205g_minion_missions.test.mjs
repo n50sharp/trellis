@@ -4,42 +4,11 @@ import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { missionsForMachine, mountOperate } from "./operate.mjs";
-
-function makeMemoryStorage() {
-  const map = new Map();
-  return {
-    getItem: (k) => (map.has(k) ? map.get(k) : null),
-    setItem: (k, v) => map.set(k, String(v)),
-    removeItem: (k) => map.delete(k),
-  };
-}
-
-function makeFakeWindow(doc) {
-  const listeners = new Map();
-  const win = {
-    addEventListener(type, fn) {
-      const list = listeners.get(type) ?? [];
-      list.push(fn);
-      listeners.set(type, list);
-    },
-    removeEventListener(type, fn) {
-      const list = listeners.get(type);
-      if (!list) return;
-      const i = list.indexOf(fn);
-      if (i >= 0) list.splice(i, 1);
-    },
-    dispatchEvent(ev) {
-      for (const fn of [...(listeners.get(ev.type) ?? [])]) fn(ev);
-      return true;
-    },
-  };
-  doc.defaultView = win;
-  return win;
-}
+import { makeFakeWindow, makeMemoryStorage } from "./test-kit.mjs";
 
 function makeDom() {
   const doc = new FakeDocument();
-  makeFakeWindow(doc);
+  doc.defaultView = makeFakeWindow();
   const make = (tag, id, cls = "") => {
     const el = doc.createElement(tag);
     if (id) el.id = id;

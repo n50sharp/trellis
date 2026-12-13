@@ -9,65 +9,29 @@ import { dirname, extname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { mountAssist } from "./assist-panel.mjs";
 import { mountMinionOperate } from "./minion-operate.mjs";
 import { MISSION_SELECTED } from "./talk-to.mjs";
+import { makeDoc, makeMemoryStorage as makeStorage, waitFor } from "./test-kit.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CHROME = "/opt/trellis/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell";
 const read = (name) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
 const flush = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 
-async function waitFor(fn, what = "condition", timeoutMs = 3000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!fn()) {
-    if (Date.now() > deadline) throw new Error(`waitFor timed out: ${what}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
-
-function makeStorage(initial = {}) {
-  const map = new Map(Object.entries(initial).map(([k, v]) => [k, String(v)]));
-  return {
-    getItem: (k) => (map.has(k) ? map.get(k) : null),
-    setItem: (k, v) => map.set(k, String(v)),
-    removeItem: (k) => map.delete(k),
-    clear: () => map.clear(),
-  };
-}
-
-function makeDoc(storage = makeStorage()) {
-  const doc = new FakeDocument();
+function makeBusDoc(storage = makeStorage()) {
+  const doc = makeDoc();
   const bus = new EventTarget();
   bus.sessionStorage = storage;
   bus.localStorage = storage;
   doc.defaultView = bus;
-
-  const docListeners = new Map();
-  doc.activeElement = null;
-  doc.addEventListener = (type, fn) => {
-    if (!docListeners.has(type)) docListeners.set(type, new Set());
-    docListeners.get(type).add(fn);
-  };
-  doc.removeEventListener = (type, fn) => {
-    docListeners.get(type)?.delete(fn);
-  };
   doc.dispatchEvent = (ev) => {
-    for (const fn of docListeners.get(ev.type) ?? []) fn(ev);
+    doc.dispatchDoc(ev.type, ev);
     return true;
   };
-  doc.dispatchDoc = (type, extra = {}) => {
-    const ev = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...extra };
-    for (const fn of docListeners.get(type) ?? []) fn(ev);
-    return ev;
-  };
-  const origCreate = doc.createElement.bind(doc);
+  const focusable = doc.createElement;
   doc.createElement = (tag) => {
-    const el = origCreate(tag);
-    el.focus = () => {
-      doc.activeElement = el;
-    };
+    const el = focusable(tag);
     el.scrollIntoView = () => {};
     el.contains = (t) => t === el || el.all().includes(t);
     return el;
@@ -76,7 +40,7 @@ function makeDoc(storage = makeStorage()) {
 }
 
 function makeDom(storage = makeStorage()) {
-  const { doc, bus } = makeDoc(storage);
+  const { doc, bus } = makeBusDoc(storage);
   const add = (tag, id, cls = "", parent = doc.body) => {
     const el = doc.createElement(tag);
     if (id) el.id = id;

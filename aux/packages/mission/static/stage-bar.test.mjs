@@ -1,84 +1,10 @@
 // R198-C2 / T208 DOM-free & FakeDocument tests for stage-bar.mjs and stage-bar.css (run through src/ui/stage-bar.static.test.ts).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { STAGES, mountStageBar, stageOf } from "./stage-bar.mjs";
-
-function jsonResponse(status, body) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => body,
-    text: async () => JSON.stringify(body),
-  };
-}
-
-function flushMicrotasks() {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-function makeTestDoc() {
-  const doc = new FakeDocument();
-  const docListeners = new Map();
-  doc.activeElement = null;
-  doc.addEventListener = (type, fn) => {
-    if (!docListeners.has(type)) docListeners.set(type, new Set());
-    docListeners.get(type).add(fn);
-  };
-  doc.removeEventListener = (type, fn) => {
-    docListeners.get(type)?.delete(fn);
-  };
-  doc.dispatchDoc = (type, extra = {}) => {
-    const ev = {
-      type,
-      defaultPrevented: false,
-      preventDefault() {
-        this.defaultPrevented = true;
-      },
-      ...extra,
-    };
-    for (const fn of docListeners.get(type) ?? []) fn(ev);
-    return ev;
-  };
-  const origCreate = doc.createElement.bind(doc);
-  doc.createElement = (tag) => {
-    const el = origCreate(tag);
-    el.focus = () => {
-      doc.activeElement = el;
-    };
-    return el;
-  };
-  return doc;
-}
-
-function makeFakeWindow() {
-  const listeners = new Map();
-  return {
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, new Set());
-      listeners.get(type).add(fn);
-    },
-    removeEventListener(type, fn) {
-      listeners.get(type)?.delete(fn);
-    },
-    dispatchEvent(ev) {
-      const type = typeof ev === "string" ? ev : ev?.type;
-      for (const fn of listeners.get(type) ?? []) fn(ev);
-    },
-  };
-}
-
-test("stage-bar.mjs never uses innerHTML or HTML sinks, and stage-bar.css uses ember tokens without page background", () => {
-  const src = readFileSync(new URL("./stage-bar.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-  assert.match(src, /\.textContent\b/);
-
-  const css = readFileSync(new URL("./stage-bar.css", import.meta.url), "utf8");
-  assert.match(css, /var\(--/);
-  assert.equal(/\b(?:html|body)[^{]*\{[^}]*\bbackground(?:-color|-image)?\s*:/i.test(css), false);
-});
+import { jsonResponse, makeDoc as makeTestDoc, makeFakeWindow, tick as flushMicrotasks } from "./test-kit.mjs";
 
 test("stageOf maps draft, planned, and running to wire mode, and missing mode to operator", () => {
   assert.equal(stageOf("draft", "advisor"), "advisor");

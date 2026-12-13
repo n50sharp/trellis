@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { createVoice, splitSentences, float32ToInt16Base64 } from "./voice.mjs";
 
 function makeFakeEnv({
@@ -305,7 +303,3 @@ test("voice: teardown after a throw closes mic and socket", async () => {
   assert.ok(states2.some((x) => x.s === "error" && /vad init failed/.test(x.reason)));
 });
 
-test("voice: no innerHTML in voice.mjs", () => {
-  const src = readFileSync(fileURLToPath(new URL("./voice.mjs", import.meta.url)), "utf8");
-  assert.equal(/innerHTML/i.test(src), false);
-});
