@@ -173,3 +173,173 @@ test("store rejects malformed checkpoint IDs and missing checkpoints", async () 
     await sb.cleanup();
   }
 });
+
+// --- Pinning tests for the manifest save path ------------------------------
+// These pin the externally visible behaviour of store.ts's own save helper
+// (atomicWriteFile, store.ts:63-74) so that swapping it for the shared
+// @trellis/aux-sdk atomicWriteFile cannot change any observable outcome:
+//  - manifest text is exactly JSON.stringify(manifest, null, 2) + "\n" (one trailing newline)
+//  - the save writes a temp file in the checkpoint dir and renames it over the target,
+//    so no temp file survives and manifest.json is never truncated in place
+//  - addFiles rewrites manifest.json only when at least one file was added
+//  - a failed create leaves no checkpoint directory behind
+
+async function listDirOrEmpty(dir: string): Promise<string[]> {
+  try {
+    return await fsp.readdir(dir);
+  } catch (err: any) {
+    if (err?.code === "ENOENT") return [];
+    throw err;
+  }
+}
+
+test("pinning: createCheckpoint saves manifest.json as 2-space JSON with one trailing newline and no temp file", async () => {
+  const sb = await makeTempSandbox();
+  try {
+    const fileA = path.join(sb.workspace, "a.txt");
+    await fsp.writeFile(fileA, "alpha\n", "utf8");
+    const store = new CheckpointStore({
+      checkpointsDir: sb.checkpointsDir,
+      allowedRoots: [sb.workspace],
+    });
+
+    const manifest = await store.createCheckpoint("turn-pin", [fileA]);
+    const cpDir = path.join(sb.checkpointsDir, manifest.id);
+
+    const raw = await fsp.readFile(path.join(cpDir, "manifest.json"), "utf8");
+    assert.equal(raw, JSON.stringify(manifest, null, 2) + "\n");
+    assert.ok(raw.includes('\n  "id": '), "manifest keeps 2-space indent and manifest field order");
+    assert.ok(raw.endsWith("\n"), "manifest ends with a newline");
+    assert.ok(!raw.endsWith("\n\n"), "manifest ends with exactly one newline");
+
+    const entries = (await fsp.readdir(cpDir)).sort();
+    assert.deepEqual(entries, ["files", "manifest.json"]);
+    assert.equal(
+      entries.filter((n: string) => n.includes(".tmp") || n.includes("trellis-tmp")).length,
+      0,
+      "the temp file used by the save must not survive it",
+    );
+
+    assert.deepEqual(await store.readManifest(manifest.id), manifest);
+  } finally {
+    await sb.cleanup();
+  }
+});
+
+test("pinning: addFiles rewrites manifest.json atomically in the same format and leaves stored blobs untouched", async () => {
+  const sb = await makeTempSandbox();
+  try {
+    const fileA = path.join(sb.workspace, "a.txt");
+    const fileB = path.join(sb.workspace, "b.txt");
+    await fsp.writeFile(fileA, "alpha\n", "utf8");
+    await fsp.writeFile(fileB, "beta\n", "utf8");
+    const store = new CheckpointStore({
+      checkpointsDir: sb.checkpointsDir,
+      allowedRoots: [sb.workspace],
+    });
+
+    const first = await store.createCheckpoint("turn-pin", [fileA]);
+    const cpDir = path.join(sb.checkpointsDir, first.id);
+    const manifestPath = path.join(cpDir, "manifest.json");
+    const rawBefore = await fsp.readFile(manifestPath, "utf8");
+    const blobPath = path.join(cpDir, first.files[0].stored!);
+    const blobBefore = await fsp.readFile(blobPath);
+    const blobStatBefore = await fsp.stat(blobPath);
+
+    const result = await store.addFiles(first.id, [fileB]);
+    assert.equal(result.added.length, 1);
+    assert.equal(result.added[0].path.endsWith("b.txt"), true);
+
+    const rawAfter = await fsp.readFile(manifestPath, "utf8");
+    assert.notEqual(rawAfter, rawBefore);
+    assert.equal(rawAfter, JSON.stringify(result.manifest, null, 2) + "\n");
+    assert.ok(rawAfter.endsWith("\n") && !rawAfter.endsWith("\n\n"));
+
+    const entries = (await fsp.readdir(cpDir)).sort();
+    assert.deepEqual(entries, ["files", "manifest.json"]);
+
+    assert.deepEqual(await fsp.readFile(blobPath), blobBefore, "rewriting the manifest must not touch captured blobs");
+    assert.equal((await fsp.stat(blobPath)).mtimeMs, blobStatBefore.mtimeMs);
+
+    assert.deepEqual(await store.readManifest(first.id), result.manifest);
+  } finally {
+    await sb.cleanup();
+  }
+});
+
+test("pinning: addFiles leaves manifest.json untouched when nothing new is added", async () => {
+  const sb = await makeTempSandbox();
+  try {
+    const fileA = path.join(sb.workspace, "a.txt");
+    await fsp.writeFile(fileA, "alpha\n", "utf8");
+    const cpStore = new CheckpointStore({
+      checkpointsDir: sb.checkpointsDir,
+      allowedRoots: [sb.workspace],
+    });
+
+    const first = await cpStore.createCheckpoint("turn-pin", [fileA]);
+    const manifestPath = path.join(sb.checkpointsDir, first.id, "manifest.json");
+    const rawBefore = await fsp.readFile(manifestPath, "utf8");
+    const statBefore = await fsp.stat(manifestPath);
+
+    // Same file twice: deduped inside addFiles, so nothing is added and nothing is saved.
+    const result = await cpStore.addFiles(first.id, [fileA, fileA]);
+    assert.equal(result.added.length, 0);
+    assert.deepEqual(result.skippedCap, []);
+
+    assert.equal(await fsp.readFile(manifestPath, "utf8"), rawBefore);
+    const statAfter = await fsp.stat(manifestPath);
+    assert.equal(statAfter.size, statBefore.size);
+    assert.equal(statAfter.mtimeMs, statBefore.mtimeMs, "manifest must not be rewritten when addFiles adds nothing");
+    if (process.platform !== "win32") {
+      // The save renames a temp file over the target, which swaps the inode; no rename means no save.
+      assert.equal(statAfter.ino, statBefore.ino, "manifest inode must not change when addFiles adds nothing");
+    }
+  } finally {
+    await sb.cleanup();
+  }
+});
+
+test("pinning: a failed capture leaves no checkpoint directory and no manifest behind", async () => {
+  const sb = await makeTempSandbox();
+  try {
+    const okFile = path.join(sb.workspace, "ok.txt");
+    const dirPath = path.join(sb.workspace, "a-directory");
+    await fsp.writeFile(okFile, "ok\n", "utf8");
+    await fsp.mkdir(dirPath, { recursive: true });
+
+    const store = new CheckpointStore({
+      checkpointsDir: sb.checkpointsDir,
+      allowedRoots: [sb.workspace],
+    });
+
+    await assert.rejects(
+      () => store.createCheckpoint("turn-pin", [okFile, dirPath]),
+      (err: unknown) => err instanceof CheckpointError && err.code === "E_BAD_REQUEST",
+    );
+
+    assert.deepEqual(await listDirOrEmpty(sb.checkpointsDir), [], "failed create must remove its checkpoint dir");
+  } finally {
+    await sb.cleanup();
+  }
+});
+
+test("pinning: addFiles on a missing checkpoint reports E_NOT_FOUND and creates no directory", async () => {
+  const sb = await makeTempSandbox();
+  try {
+    const store = new CheckpointStore({
+      checkpointsDir: sb.checkpointsDir,
+      allowedRoots: [sb.workspace],
+    });
+    const missingId = "cp_01aaaaaaaaaaaaaaaaaaaaaaaa";
+
+    await assert.rejects(
+      () => store.addFiles(missingId, []),
+      (err: unknown) => err instanceof CheckpointError && err.code === "E_NOT_FOUND",
+    );
+
+    assert.equal((await listDirOrEmpty(sb.checkpointsDir)).includes(missingId), false);
+  } finally {
+    await sb.cleanup();
+  }
+});
