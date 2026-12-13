@@ -9,19 +9,18 @@ type Deps = Parameters<typeof assistMod.createAssist>[0];
 type Ask = Parameters<ReturnType<typeof assistMod.createAssist>["ask"]>[0];
 const mod = assistMod as unknown as {
   readPartialReply(raw: string): { say: string; acts: boolean };
-  replyPieceSinkFor(sid: string): ((ev: Ev) => void) | undefined;
 };
 
 const DONE = '{"say":"Done","patch":null}';
 
 /** A model the test drives: every call waits until the test finishes it; release() lets all calls end (cleanup). */
 function stubModel() {
-  const calls: Array<{ sid: string; finish: (text: string) => void }> = [];
+  const calls: Array<{ sid: string; onEvent?: (ev: Ev) => void; finish: (text: string) => void }> = [];
   const waiting: Array<() => void> = [];
   let released = false;
-  const runTurn = (_prompt: string, opts: { session_id: string }): Promise<string> =>
+  const runTurn = (_prompt: string, opts: { session_id: string; onEvent?: (ev: Ev) => void }): Promise<string> =>
     new Promise<string>((resolve) => {
-      calls.push({ sid: opts.session_id, finish: resolve });
+      calls.push({ sid: opts.session_id, ...(opts.onEvent ? { onEvent: opts.onEvent } : {}), finish: resolve });
       if (released) resolve(DONE);
       for (const w of waiting.splice(0)) w();
     });
@@ -47,10 +46,10 @@ function setup(extra: Record<string, unknown> = {}) {
   return { model, assist, partial, timing, logs };
 }
 
-function sinkOf(sid: string): (ev: Ev) => void {
-  const sink = mod.replyPieceSinkFor(sid);
-  assert.ok(sink, `a piece sink for ${sid} while the model call runs`);
-  return sink;
+/** The reply's pieces reach the turn only through the onEvent of the model call's options (card N23). */
+function sinkOf(call: { sid: string; onEvent?: (ev: Ev) => void }): (ev: Ev) => void {
+  assert.ok(call.onEvent, `a piece sink in the options of the model call for ${call.sid}`);
+  return call.onEvent;
 }
 const delta = (text: string): Ev => ({ type: "message_update", data: { delta: text } });
 /** The text without the agent's name in front, if the partial carries it. */
@@ -112,7 +111,7 @@ test("R200 F5a: five pieces of a reply give growing partials; the final answer i
     const answer = s.assist.ask({ screen: "team", text: "hello" } as Ask);
     asked = answer;
     const call = await s.model.call(0);
-    const sink = sinkOf(call.sid);
+    const sink = sinkOf(call);
     const before = await s.partial();
     assert.deepEqual([before.active, before.seq, before.say ?? ""], [true, 0, ""]);
     const msgId = before.msg_id;
@@ -150,7 +149,9 @@ test("R200 F5a: five pieces of a reply give growing partials; the final answer i
     assert.equal(done.say, "Kheira: Hello there");
     assert.equal(done.msg_id, msgId);
     idle(await s.partial());
-    assert.equal(mod.replyPieceSinkFor(call.sid), undefined, "no sink after the model call");
+    call.onEvent?.(delta('{"say":"late'));
+    idle(await s.partial());
+    assert.ok(!("replyPieceSinkFor" in assistMod), "no lookup of a turn's piece sink by session: the pieces travel with the call");
     const history = await s.assist.history("team");
     assert.deepEqual(history.map((m) => [m.role, m.text]), [["owner", "hello"], ["agent", "Kheira: Hello there"]]);
 
@@ -158,7 +159,7 @@ test("R200 F5a: five pieces of a reply give growing partials; the final answer i
     const again = s.assist.ask({ screen: "team", text: "hello again" } as Ask);
     asked = again;
     const call2 = await s.model.call(1);
-    sinkOf(call2.sid)(delta('{"say":"Hi'));
+    sinkOf(call2)(delta('{"say":"Hi'));
     const q = await s.partial();
     assert.equal(bare(q.say), "Hi");
     assert.ok(q.seq > p4.seq, `seq grows across turns (${q.seq} > ${p4.seq})`);
@@ -177,7 +178,7 @@ test("R200 F5a: message_end starts a fresh reply text; a tool start drops the ha
   try {
     asked = s.assist.ask({ screen: "team", text: "hello" } as Ask);
     const call = await s.model.call(0);
-    const sink = sinkOf(call.sid);
+    const sink = sinkOf(call);
     sink(delta('{"say":"Let me look'));
     const a = await s.partial();
     assert.equal(bare(a.say), "Let me look");
@@ -212,7 +213,7 @@ test("R200 F5a: a reply that carries pane_act gives no partial, and the follow-u
   try {
     asked = s.assist.ask(onPane("hello"));
     const call = await s.model.call(0);
-    const sink = sinkOf(call.sid);
+    const sink = sinkOf(call);
     sink(delta('{"say":"One moment",'));
     assert.equal((await s.partial("operate")).active, true, "plain words stream until the reply turns out to act");
     sink(delta('"pane_act":{'));
@@ -221,7 +222,7 @@ test("R200 F5a: a reply that carries pane_act gives no partial, and the follow-u
     idle(await s.partial("operate"));
     call.finish('{"say":"One moment","pane_act":{"node":"n1","pane_id":"p1","kind":"click","ref":"e1"}}');
     const next = await s.model.call(1);
-    mod.replyPieceSinkFor(next.sid)?.(delta('{"say":"I clicked it'));
+    next.onEvent?.(delta('{"say":"I clicked it'));
     idle(await s.partial("operate"));
     s.model.release();
     await asked;
@@ -238,7 +239,7 @@ test("R200 F5a: a reply that carries take_work gives no partial", async () => {
   let asked: Promise<unknown> | undefined;
   try {
     asked = s.assist.ask({ screen: "team", text: "hello" } as Ask);
-    const sink = sinkOf((await s.model.call(0)).sid);
+    const sink = sinkOf(await s.model.call(0));
     sink(delta('{"take_work":{"instruction":"x"'));
     idle(await s.partial());
     sink(delta('},"say":"I will do it'));
@@ -256,13 +257,13 @@ test("R200 F5a: words that ask for an action with a pane open never stream, even
     asked = s.assist.ask(onPane("click the Save button"));
     const call = await s.model.call(0);
     idle(await s.partial("operate"));
-    mod.replyPieceSinkFor(call.sid)?.(delta('{"say":"Clicking'));
+    call.onEvent?.(delta('{"say":"Clicking'));
     idle(await s.partial("operate"));
     s.model.release();
     await asked;
     assert.ok(!("first_say_ms" in (JSON.parse(s.timing()) as object)), "nothing streamed: no first_say_ms");
-    // the export exists: without this the test would pass with no streaming at all
-    assert.equal(typeof mod.replyPieceSinkFor, "function");
+    // the turn got no piece sink at all: without this the test would pass with no streaming at all
+    assert.equal(call.onEvent, undefined);
   } finally {
     s.model.release();
     await asked?.catch(() => undefined);
@@ -274,7 +275,7 @@ test("R200 F5a: Stop ends the partial at once and later pieces are ignored", asy
   let asked: Promise<unknown> | undefined;
   try {
     asked = s.assist.ask({ screen: "team", text: "hello" } as Ask);
-    const sink = sinkOf((await s.model.call(0)).sid);
+    const sink = sinkOf(await s.model.call(0));
     sink(delta('{"say":"Hel'));
     assert.equal((await s.partial()).active, true);
     await s.assist.command!({ screen: "team", command: "stop", text: "" });
@@ -297,7 +298,7 @@ test("R200 F5a: the assist timing line carries first_say_ms when the reply strea
   try {
     asked = s.assist.ask({ screen: "team", text: "hello" } as Ask);
     const call = await s.model.call(0);
-    const sink = sinkOf(call.sid);
+    const sink = sinkOf(call);
     for (const piece of ['{"say":"He', "llo ", "the", "re", '"}']) {
       sink(delta(piece));
       await wait(60);

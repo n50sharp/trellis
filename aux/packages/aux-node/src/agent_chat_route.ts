@@ -18,6 +18,8 @@ export interface AgentTurnReq {
   agent?: string;
   prompt: string;
   session_id: string;
+  /** The owner's own words, for memory recall: only on the main machine's own turn (the fleet request stays agent, prompt, session_id). */
+  recall_text?: string;
 }
 
 export interface AgentTurnRouterDeps {
@@ -38,15 +40,15 @@ export function setSelfTaskContext(fn: (() => Promise<string> | string) | null):
 }
 
 /** AssistDeps.machineTurn: the main machine locally, every other machine over the fleet. */
-export function createAgentTurnRouter(d: AgentTurnRouterDeps): (node: string, text: string, session_id: string) => Promise<string> {
-  return async (node, text, session_id) => {
+export function createAgentTurnRouter(d: AgentTurnRouterDeps): (node: string, text: string, session_id: string, recall_text?: string) => Promise<string> {
+  return async (node, text, session_id, recall_text) => {
     // Only words that say what they are about ("the Changi mission", "archived", "agents", "machine"); "delete notes.txt" is the agent's
     if (chatActionOf(text)?.sure) return NOT_FOR_MACHINE_AGENT;
     const req: AgentTurnReq = { prompt: text, session_id };
     if (await d.isSelf(node)) {
       // The owner's words get the fresh note of this machine's mission work in front (never for a watch check, never fatal)
       const note = await Promise.resolve((d.context ?? selfTaskContext)?.()).catch(() => "");
-      return d.local({ ...req, prompt: withTaskContext(text, note ?? "", session_id) });
+      return d.local({ ...req, prompt: withTaskContext(text, note ?? "", session_id), ...(recall_text ? { recall_text } : {}) });
     }
     const r = await d.remote(node, req);
     if ("error" in r) throw Object.assign(new Error(r.error.message ?? "the agent could not answer"), { code: r.error.code });

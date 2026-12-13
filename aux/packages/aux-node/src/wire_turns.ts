@@ -12,10 +12,10 @@ import net from "node:net";
 import { JsonRpcPeer } from "@trellis/aux-sdk";
 import type { AgentsPort, TurnOutcome, TurnRequest as FleetTurnRequest } from "../../fleet/src/minion/index.ts";
 import type { AgentControlTurns } from "../../mission/src/assist/control.ts";
-import { PLANNER_PROFILE, type RunTurnFn } from "../../mission/src/plan/index.ts";
+import { PLANNER_PROFILE, type RunTurnFn, type TurnTimingReport } from "../../mission/src/plan/index.ts";
 import { actionWords, outcomeWords, type MissionAgentPort } from "../../mission/src/runner/index.ts";
 // session.warm reaches the agent via AuxTurns.warm and overlordRunTurn.
-import { recallTextFor, recordTurnTiming, registerWarmSession, replyPieceSinkFor, shortCache, type TurnTimingReport } from "../../mission/src/assist/assist.ts";
+import { registerWarmSession, shortCache } from "../../mission/src/assist/assist.ts";
 import { STILL_ANSWERING_LINE } from "../../mission/src/assist/turn_queue.ts";
 
 /** The slice of the aux.v1 client the turn runner needs (a JsonRpcPeer in production, a fake in tests). */
@@ -94,10 +94,9 @@ function sessionOnEvent(session_id: string | undefined): { onEvent: (ev: TurnEve
   };
 }
 
-/** The session's observers, and for a chat helper's turn also assist.ts, which shows the reply while it is written. */
-function replyOnEvent(session_id: string, isAssist: boolean): { onEvent: (ev: TurnEvent) => void } | undefined {
+/** The session's observers, and the turn's own onEvent (the chat helper shows its reply while it is written). */
+function replyOnEvent(session_id: string, reply: ((ev: TurnEvent) => void) | undefined): { onEvent: (ev: TurnEvent) => void } | undefined {
   const watched = sessionOnEvent(session_id);
-  const reply = isAssist ? replyPieceSinkFor(session_id) : undefined;
   if (!reply) return watched;
   return {
     onEvent: (ev) => {
@@ -114,7 +113,7 @@ export interface TurnOptions {
   mission?: { mission_id: string; task_id: string; pane_id?: string };
   /** This turn's time limit in seconds (chat.send wall_s -> turn.run wall_s); none keeps the agent's own limit. */
   wall_s?: number;
-  /** The owner's own words, for memory recall (chat.send recall_text); else the words assist.ts holds for the session. */
+  /** The owner's own words, for memory recall (chat.send recall_text). */
   recall_text?: string;
   /** Sees every event of this turn, in order, before the turn resolves. */
   onEvent?: (ev: TurnEvent) => void;
@@ -242,8 +241,7 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
   return {
     async turn(agent, text, opts) {
       const sentAt = performance.now();
-      // `text` wraps the owner's words in the chat's rules
-      const recall_text = opts?.recall_text ?? (opts?.session_id ? recallTextFor(opts.session_id) : undefined);
+      // `text` wraps the owner's words in the chat's rules; recall_text is the owner's own words
       const sent = await rpc.call<{ session_id: string; turn_id: string }>("chat.send", {
         agent,
         text,
@@ -251,7 +249,7 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
         ...(opts?.model ? { model: opts.model } : {}),
         ...(opts?.mission ? { mission: opts.mission } : {}),
         ...(opts?.wall_s !== undefined ? { wall_s: opts.wall_s } : {}),
-        ...(recall_text ? { recall_text } : {}),
+        ...(opts?.recall_text ? { recall_text: opts.recall_text } : {}),
       });
       return new Promise<TurnOutcome>((resolve, reject) => {
         const w: Waiter = { text: "", sentAt, resolve, reject, ...(opts?.onEvent ? { onEvent: opts.onEvent } : {}) };
@@ -344,12 +342,11 @@ export function overlordRunTurn(
     const listStart = performance.now();
     const names = await listAgents();
     const agent_list_ms = Math.max(0, Math.round(performance.now() - listStart));
-    const reqExt = req as typeof req & { session_id?: string; profile?: string };
-    const isAssist = req.mission_id.startsWith("assist:") || reqExt.profile === "overlord-assist";
-    const session_id = reqExt.session_id || (req.mission_id.startsWith("assist:") ? req.mission_id.slice("assist:".length) : undefined);
-    const profile = reqExt.profile || (isAssist ? "overlord-assist" : undefined);
+    const isAssist = req.mission_id.startsWith("assist:") || req.profile === "overlord-assist";
+    const session_id = req.session_id || (req.mission_id.startsWith("assist:") ? req.mission_id.slice("assist:".length) : undefined);
+    const profile = req.profile || (isAssist ? "overlord-assist" : undefined);
     const fallback = (preferred && names.includes(preferred) ? preferred : undefined) ?? (names.includes("overlord") ? "overlord" : names[0]);
-    const opts = session_id ? { session_id, ...replyOnEvent(session_id, isAssist) } : undefined;
+    const opts = session_id ? { session_id, ...replyOnEvent(session_id, req.onEvent), ...(req.recall_text ? { recall_text: req.recall_text } : {}) } : undefined;
     const withTiming = (out: TurnOutcome) => {
       const outExt = out as TurnOutcome & { first_event_ms?: number; timing?: Record<string, unknown> };
       const raw = outExt.timing;
@@ -364,7 +361,7 @@ export function overlordRunTurn(
         ...(typeof raw?.ledger_ms === "number" ? { ledger_ms: raw.ledger_ms } : {}),
         ...(typeof raw?.total_ms === "number" ? { agent_total_ms: raw.total_ms } : {}),
       };
-      if (isAssist && session_id) recordTurnTiming(session_id, report);
+      req.onTiming?.(report);
       return { text: out.text ?? "", stop_reason: out.stop_reason, timing: report };
     };
     if (isAssist) {

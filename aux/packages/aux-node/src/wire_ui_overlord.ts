@@ -38,7 +38,8 @@ import { createNodeSkillShare, skillShareEnabled } from "./wire_changes_minion.t
 import type { AskSkills } from "../../mission/src/plan/abilities.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
-import { createAgentTurnRemote, createAgentTurnRouter } from "./agent_chat_route.ts";
+import { createAgentTurnRemote, createAgentTurnRouter, type AgentTurnReq } from "./agent_chat_route.ts";
+import type { AssistTurnOptions } from "../../mission/src/assist/assist.ts";
 import { matchExplore, splitCanvasHint } from "../../mission/src/assist/explore_chat.ts";
 import { EXPLORE_MAX_MS } from "../../mission/src/learn/explore.ts";
 import { cleanupOutHook, setCleanupStore } from "./cleanup_hook.ts";
@@ -556,9 +557,9 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       : null;
     const routedTurn = createAgentTurnRouter({
       isSelf,
-      local: ((turn: (req: { prompt: string; session_id: string }) => Promise<string>) => (fastRoute ? fastRoute.wrap(turn) : turn))(async (req) => {
+      local: ((turn: (req: AgentTurnReq) => Promise<string>) => (fastRoute ? fastRoute.wrap(turn) : turn))(async (req) => {
         if (!runTurn) throw new Error("the main machine has no agent ready");
-        return (await runTurn({ mission_id: `assist:${req.session_id}`, prompt: withPlainRule(req.prompt, req.session_id), attempt: 1, profile: "overlord" } as never)).text;
+        return (await runTurn({ mission_id: `assist:${req.session_id}`, prompt: withPlainRule(req.prompt, req.session_id), attempt: 1, profile: "overlord", ...(req.recall_text ? { recall_text: req.recall_text } : {}) })).text;
       }),
       remote: (node, req) => agentTurn.remote(node, req),
     });
@@ -575,12 +576,12 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       },
     });
     disposers.push(() => sourceChat.close());
-    const machineTurn: typeof routedTurn = async (node, prompt, session) => {
+    const machineTurn: typeof routedTurn = async (node, prompt, session, recall_text) => {
       if (!session.startsWith("work:") && sourceChat.asks(prompt) && (await isSelf(node))) {
         const said = await sourceChat.run({ prompt, session_id: session });
         if (said !== null) return said;
       }
-      return routedTurn(node, prompt, session);
+      return routedTurn(node, prompt, session, recall_text);
     };
     // Chat instructions become mission work. The mission service makes the task; ChatWork keeps the watch jobs.
     const svc = deps.router as {
@@ -837,7 +838,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
           : paneRoute(op),
       browserStatus: deps.browserStatus ?? getRegisteredBrowserStatus,
       ...(deps.browserTabs ? { browserTabs: async () => deps.browserTabs!().map((t) => ({ ...t, node: "overlord" })) } : {}),
-      ...(runTurn ? { runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text } : {}),
+      ...(runTurn ? { runTurn: async (prompt: string, opts: AssistTurnOptions) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1, ...opts })).text } : {}),
     });
     // Which chats are marked "working" and since when (assist.ts keeps that flag private). A turn that ran past the limit has
     // nothing running behind it; clearing takes the mark off (the late answer, if it ever comes, still lands in the history).

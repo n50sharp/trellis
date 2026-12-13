@@ -11,7 +11,8 @@ import { RPC_UNHANDLED, startFakeCoreAndUpstream, testEndpoint } from "../../age
 import type { AgentProfile, CatalogModel } from "../../agent-runtime/src/types.ts";
 import * as assistMod from "../../mission/src/assist/assist.ts";
 import { startAuxApiServer } from "./api.ts";
-import { connectAuxRpc, createAuxTurns, minionAgentsPort, observeSessionEvents, overlordRunTurn, type AuxRpc } from "./wire_turns.ts";
+import { createAgentTurnRouter } from "./agent_chat_route.ts";
+import { connectAuxRpc, createAuxTurns, observeSessionEvents, overlordRunTurn, type AuxRpc } from "./wire_turns.ts";
 
 interface TimingShape {
   pre_ms?: number;
@@ -150,55 +151,132 @@ function sendCapturingRpc() {
   return { rpc, sent };
 }
 
-function withRecallText<T>(sessionId: string, words: string, fn: () => Promise<T>): Promise<T> {
-  const f = (assistMod as unknown as { withRecallText?: (s: string, w: string, fn: () => Promise<T>) => Promise<T> }).withRecallText;
-  assert.equal(typeof f, "function", "assist.ts exports withRecallText");
-  return f!(sessionId, words, fn);
-}
-
-test("R200 F3: createAuxTurns.turn sends opts.recall_text in chat.send", async () => {
+test("R200 F3: createAuxTurns.turn sends only the recall_text the call carries", async () => {
   const { rpc, sent } = sendCapturingRpc();
   const turns = await createAuxTurns(rpc);
-  await turns.turn("overlord-assist", "wrapped prompt", { session_id: "s1", recall_text: "owner words" } as never);
-  assert.equal(sent[0]!.recall_text, "owner words");
-  assert.equal(sent[0]!.text, "wrapped prompt");
-});
-
-test("R200 F3: createAuxTurns.turn sends no recall_text key when there is none", async () => {
-  const { rpc, sent } = sendCapturingRpc();
-  const turns = await createAuxTurns(rpc);
-  await turns.turn("overlord-assist", "plain", { session_id: "s-none" });
-  await turns.turn("overlord-assist", "plain");
-  for (const p of sent) assert.equal("recall_text" in p, false);
-});
-
-test("R200 F3: createAuxTurns.turn takes recall_text from recallTextFor(session_id); opts.recall_text wins", async () => {
-  const { rpc, sent } = sendCapturingRpc();
-  const turns = await createAuxTurns(rpc);
-  await withRecallText("s-held", "held words", async () => {
-    await turns.turn("overlord-assist", "wrapped", { session_id: "s-held" });
-    await turns.turn("overlord-assist", "wrapped", { session_id: "s-held", recall_text: "explicit words" } as never);
-    await turns.turn("overlord-assist", "wrapped", { session_id: "s-unrelated" });
-  });
+  await turns.turn("overlord-assist", "wrapped", { session_id: "s-held", recall_text: "explicit words" });
   await turns.turn("overlord-assist", "wrapped", { session_id: "s-held" });
-  assert.equal(sent[0]!.recall_text, "held words");
-  assert.equal(sent[1]!.recall_text, "explicit words");
-  assert.equal("recall_text" in sent[2]!, false, "another session gets nothing");
-  assert.equal("recall_text" in sent[3]!, false, "nothing after the words are released");
+  assert.equal(sent[0]!.recall_text, "explicit words");
+  assert.equal("recall_text" in sent[1]!, false, "nothing held between calls");
 });
 
-test("R200 F3: overlordRunTurn (prompt + session id only) sends the held words", async () => {
-  const { rpc, sent } = sendCapturingRpc();
+// N23: the turn's data travels with the call. overlordRunTurn takes the owner's words, the reply-event sink and the timing
+// callback from the request (no module-global maps in assist.ts).
+test("N23: overlordRunTurn sends req.recall_text, hands the turn's events to req.onEvent and its timing to req.onTiming", async () => {
+  let notify: ((params: unknown) => void) | undefined;
+  const sent: Array<Record<string, unknown>> = [];
+  const rpc: AuxRpc = {
+    async call<T = unknown>(method: string, params?: unknown): Promise<T> {
+      if (method === "agent.list") return { agents: [{ agent: "overlord-assist" }] } as T;
+      if (method !== "chat.send") return {} as T;
+      sent.push(params as Record<string, unknown>);
+      const turn_id = `t${sent.length}`;
+      queueMicrotask(() => {
+        notify?.({ turn_id, type: "message_update", data: { delta: '{"say":"Hi' } });
+        notify?.({ turn_id, type: "turn_end", data: { stop_reason: "end", timing: { pre_ms: 7, total_ms: 9 } } });
+      });
+      return { session_id: "s-n23", turn_id } as T;
+    },
+    onNotification(method: string, cb: (params: unknown) => void) {
+      if (method === "event") notify = cb;
+    },
+  };
   const run = overlordRunTurn(await createAuxTurns(rpc));
-  await withRecallText("s-over", "held words", () => run({ mission_id: "assist:s-over", prompt: "wrapped", attempt: 1 }) as Promise<unknown>);
-  assert.equal(sent[0]!.recall_text, "held words");
+  const events: string[] = [];
+  const timings: Array<Record<string, unknown>> = [];
+  const watched: string[] = [];
+  const stop = observeSessionEvents("s-n23", (ev) => watched.push(ev.type ?? ""));
+  try {
+    await run({
+      mission_id: "assist:s-n23",
+      prompt: "wrapped",
+      attempt: 1,
+      session_id: "s-n23",
+      profile: "overlord-assist",
+      recall_text: "owner words",
+      onEvent: (ev) => events.push(ev.type ?? ""),
+      onTiming: (t) => timings.push(t as Record<string, unknown>),
+    });
+  } finally {
+    stop();
+  }
+  assert.equal(sent[0]!.recall_text, "owner words");
+  assert.equal(sent[0]!.session_id, "s-n23");
+  assert.deepEqual(events, ["message_update", "turn_end"]);
+  assert.deepEqual(watched, ["message_update", "turn_end"], "the session's observers still see every event");
+  assert.equal(timings.length, 1);
+  assert.equal(timings[0]!.pre_ms, 7);
+  assert.equal(timings[0]!.agent_total_ms, 9);
+  // a request without them sends no recall_text and calls nothing
+  await run({ mission_id: "assist:s-n23", prompt: "wrapped", attempt: 1 });
+  assert.equal("recall_text" in sent[1]!, false);
 });
 
-test("R200 F3: minionAgentsPort sends the held words", async () => {
-  const { rpc, sent } = sendCapturingRpc();
-  const port = minionAgentsPort(await createAuxTurns(rpc));
-  await withRecallText("chat:s1:n-ryzen", "held words", () => port.runTurn({ agent: "worker", session_id: "chat:s1:n-ryzen", text: "wrapped" } as never) as Promise<unknown>);
-  assert.equal(sent[0]!.recall_text, "held words");
+test("N23: a machine turn hands the owner's words to the main machine's own turn, never over the fleet", async () => {
+  const local: Array<Record<string, unknown>> = [];
+  const remote: Array<Record<string, unknown>> = [];
+  const route = createAgentTurnRouter({
+    isSelf: (n) => n === "n-local",
+    context: () => "",
+    local: async (req) => (local.push({ ...req }), "here"),
+    remote: async (_node, req) => (remote.push({ ...req }), { text: "there" }),
+  });
+  assert.equal(await route("n-local", "wrapped", "chat:s1:n-local", "owner words"), "here");
+  assert.equal(await route("n-far", "wrapped", "chat:s1:n-far", "owner words"), "there");
+  assert.equal(local[0]!.recall_text, "owner words");
+  assert.equal("recall_text" in remote[0]!, false, "the fleet agent_turn request stays {prompt, session_id}");
+});
+
+// N23 end to end on the overlord: wireUiOverlord's chat helper turn reaches overlordRunTurn with the owner's words, a reply-event
+// sink (its pieces show in GET assist/partial while the turn runs) and the turn's timing.
+test("N23: wireUiOverlord's helper turn carries the owner's words and its reply events through the options", async (t) => {
+  const http = await import("node:http");
+  const { wireUiOverlord } = await import("./wire_ui_overlord.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "n23-ov-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const core = {
+    async hello() { return { role: "overlord" }; },
+    async call<T>(method: string): Promise<T> {
+      if (method === "core.hello") return { node_id: "ov.example.test" } as T;
+      return (method === "fleet.status" ? { nodes: [], health: [] } : {}) as T;
+    },
+    subscribe() { return () => {}; },
+    async ledgerAppend(events: unknown[]) { return events.map((_, i) => ({ event_id: `e${i}`, seq: i + 1, hash: "h" })); },
+    async ledgerRead() { return []; },
+    async ledgerReadImported() { return []; },
+    async reply() {},
+  };
+  const H = { "content-type": "application/json", "Trellis-Login": "alice" };
+  let base = "";
+  const seen: Array<{ recall_text?: string; hasOnEvent: boolean; partial?: { active: boolean; say?: string } }> = [];
+  const fakeTurns = {
+    listAgents: async () => ["overlord-assist"],
+    async turn(_agent: string, _prompt: string, o?: { session_id?: string; recall_text?: string; onEvent?: (ev: { type?: string; data?: Record<string, unknown> }) => void }) {
+      o?.onEvent?.({ type: "message_update", data: { delta: '{"say":"Hel' } });
+      const r = await fetch(`${base}/assist/partial?screen=team&session_id=s-n23-ov&since=0`, { headers: H });
+      seen.push({ ...(o?.recall_text !== undefined ? { recall_text: o.recall_text } : {}), hasOnEvent: typeof o?.onEvent === "function", partial: (await r.json()) as { active: boolean; say?: string } });
+      return { text: '{"say":"Hello","patch":null}', stop_reason: "end", timing: { pre_ms: 5 } };
+    },
+    async cancel() {},
+    async steer() { return undefined; },
+    async btw() { return ""; },
+  };
+  const ui = wireUiOverlord({
+    port: core as never, append: async () => [], router: {}, ledger: core as never, fleetStatus: async () => ({ nodes: [], health: [] }),
+    config: {}, onError: (e: unknown) => { throw e; }, configDir: dir, stateDir: dir, runTurn: overlordRunTurn(fakeTurns as never),
+  } as never);
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise<void>((r) => server.close(() => r())));
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  const res = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "team", session_id: "s-n23-ov", text: "hello there" }) });
+  assert.equal(res.status, 200);
+  assert.match(((await res.json()) as { say: string }).say, /Hello/);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.recall_text, "hello there", "the owner's own words, not the wrapped prompt");
+  assert.equal(seen[0]!.hasOnEvent, true);
+  assert.equal(seen[0]!.partial?.active, true, "the piece sent through onEvent shows while the turn runs");
+  assert.equal(seen[0]!.partial?.say?.replace(/^.*?: /, ""), "Hel");
 });
 
 // R200 F3 timing proof: a stub end-to-end chat turn (real assist, real turn runner, real agent runtime; stub model, and a
@@ -271,8 +349,8 @@ async function stubChatTurn(t: TestContext, label: string) {
   const assist = assistMod.createAssist({
     stateDir: dir,
     agentName: () => "",
-    // shaped like the adapter in wire_ui_overlord.ts: only the prompt and the session id go on
-    runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text,
+    // shaped like the adapter in wire_ui_overlord.ts: the turn's options go on with the prompt
+    runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1, ...opts })).text,
     log: (line: string) => logs.push(line),
   } as never);
   const res = await assist.ask({ screen: "operate", text: "OK" });
@@ -384,7 +462,7 @@ test("R200 F3 timing C: through the real chat.send, 'OK' reaches turn.run as rec
     missionBrief: async () => `Mission brief. ${"Follow the page rules and answer in plain words. ".repeat(70)}`,
     runTurn: async (prompt: string, opts: { session_id: string }) => {
       promptChars = prompt.length;
-      return (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text;
+      return (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1, ...opts })).text;
     },
     log: (line: string) => logs.push(line),
   } as never);
@@ -544,7 +622,7 @@ test("R200 F4 timing proof: after GET of chat history the first message skips re
   const assist = assistMod.createAssist({
     stateDir: path.join(dir, "assist"),
     agentName: () => "",
-    runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text,
+    runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1, ...opts })).text,
     log: (line: string) => logs.push(line),
   });
   const { handleAssist } = await import("../../mission/src/assist/api.ts");
@@ -626,7 +704,7 @@ test("R200 F5a: overlordRunTurn feeds the agent's events to the chat's partial r
     runTurn: async (prompt: string, opts: { session_id: string }) => {
       runtimeSid = opts.session_id;
       stopWatching = observeSessionEvents(opts.session_id, (ev) => seen.push(ev.type ?? ""));
-      return (await run({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 } as never)).text;
+      return (await run({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1, ...opts } as never)).text;
     },
   });
   const partial = () =>

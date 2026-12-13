@@ -10,6 +10,7 @@
 // A valid plan is recorded as `mission_planned` (revision + 1) and the mission moves draft -> planned.
 
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
+import { jsonObjects } from "../assist/partial_json.ts";
 import { asCleanupStep, isCleanupStep } from "./cleanup.ts";
 import { applyOwnerChanges, ownerChangeLines } from "./owner_change.ts";
 import { ownerStyleHints, ownerStyleLines, ownerStyleSteps } from "./owner_style.ts";
@@ -53,6 +54,27 @@ export interface TurnRequest {
   attempt: number;
   /** The agent profile that runs the turn. Planning always asks for PLANNER_PROFILE (no terminal, files or code tools). */
   profile?: string;
+  /** The agent runtime session (default: what follows "assist:" in mission_id). */
+  session_id?: string;
+  /** The owner's own words, for memory recall (chat.send recall_text). */
+  recall_text?: string;
+  /** Sees every event of this turn, in order (the chat helper shows its reply while it is written). */
+  onEvent?: (ev: { type?: string; data?: Record<string, unknown> }) => void;
+  /** Gets the turn's timing once it ends (logged with the chat's "assist timing" line). */
+  onTiming?: (timing: TurnTimingReport) => void;
+}
+
+/** One turn's timing from the turn runner and the agent runtime. */
+export interface TurnTimingReport {
+  agent_list_ms?: number;
+  first_event_ms?: number;
+  session_ms?: number;
+  pre_ms?: number;
+  recall_ms?: number;
+  model_ms?: number[];
+  tools_ms?: number;
+  ledger_ms?: number;
+  agent_total_ms?: number;
 }
 
 /** The planning turn runs on this profile: it answers from the prompt and never calls tools. */
@@ -388,22 +410,6 @@ export function repairPrompt(error: string, previous: string, ctx?: PlanContext)
   ].join("\n");
 }
 
-/** The first balanced {...} in `text` from index `from` (string-aware), or null. */
-function balancedObject(text: string, from: number): string | null {
-  let depth = 0;
-  let inStr = false;
-  for (let i = from; i < text.length; i++) {
-    const c = text[i]!;
-    if (inStr) {
-      if (c === "\\") i++;
-      else if (c === '"') inStr = false;
-    } else if (c === '"') inStr = true;
-    else if (c === "{") depth++;
-    else if (c === "}" && --depth === 0) return text.slice(from, i + 1);
-  }
-  return null;
-}
-
 /** A fenced ```json block, leading or trailing prose and stray braces in the prose are all tolerated. */
 function extractJson(text: string): unknown {
   const bodies = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1]!);
@@ -411,15 +417,7 @@ function extractJson(text: string): unknown {
   let first: unknown;
   let found = false;
   for (const body of bodies) {
-    for (let a = body.indexOf("{"); a >= 0; a = body.indexOf("{", a + 1)) {
-      const obj = balancedObject(body, a);
-      if (!obj) continue;
-      let v: unknown;
-      try {
-        v = JSON.parse(obj);
-      } catch {
-        continue;
-      }
+    for (const v of jsonObjects(body)) {
       if (v && typeof v === "object" && "steps" in (v as object)) return v;
       if (!found) {
         first = v;

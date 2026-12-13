@@ -287,12 +287,13 @@ test("R200 F4: GET /mission/api/assist and POST /mission/api/assist/new warm the
 
 // ---- GET /mission/api/assist/partial gives the reply while it is written ----
 test("R200 F5a: GET assist/partial streams the reply of its own chat only", async () => {
-  const mod = (await import("./assist.ts")) as unknown as { replyPieceSinkFor(sid: string): ((ev: { type: string; data: Record<string, unknown> }) => void) | undefined };
-  let started!: (sid: string) => void;
-  const sidP = new Promise<string>((r) => (started = r));
+  type Sink = (ev: { type: string; data: Record<string, unknown> }) => void;
+  let started!: (sink: Sink | undefined) => void;
+  const sinkP = new Promise<Sink | undefined>((r) => (started = r));
   let finish!: (text: string) => void;
   const textP = new Promise<string>((r) => (finish = r));
-  const s = await serve(async (_p, o) => (started(o.session_id), textP));
+  // the reply's pieces travel with the turn call: opts.onEvent
+  const s = await serve(async (_p, o) => (started((o as { onEvent?: Sink }).onEvent), textP));
   let post: Promise<Response> | undefined;
   type P = { active: boolean; seq: number; say?: string; msg_id?: string };
   const get = async (q: string) => {
@@ -302,12 +303,11 @@ test("R200 F5a: GET assist/partial streams the reply of its own chat only", asyn
   };
   try {
     post = fetch(`${s.base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "team", session_id: "s-partial-1", text: "hello" }) });
-    const sid = await sidP;
+    const sink = await sinkP;
     assert.equal((await fetch(`${s.base}/mission/api/assist/partial?session_id=s-partial-1`)).status, 401);
     assert.equal((await fetch(`${s.base}/mission/api/assist/partial`, { headers: H })).status, 400);
     assert.equal((await fetch(`${s.base}/mission/api/assist/partial?since=0`, { headers: H })).status, 400);
-    const sink = mod.replyPieceSinkFor(sid);
-    assert.ok(sink, "a piece sink while the model call runs");
+    assert.ok(sink, "the helper's model call carries a piece sink");
     sink({ type: "message_update", data: { delta: '{"say":"Hello' } });
     const a = await get("session_id=s-partial-1&since=0");
     assert.equal(a.active, true);
