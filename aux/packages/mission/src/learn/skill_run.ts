@@ -88,6 +88,8 @@ function clean(text: string, inputs: Readonly<Record<string, string>> | undefine
   return redactSensitiveText(t.replace(/\s+/g, " ").trim()).slice(0, max);
 }
 
+import { normSpace } from "../util/text.ts";
+
 /** Page list entries are `role "name"`: back to role and name for the page signature. */
 function pageElements(page: readonly string[]): Array<{ role: string; name: string }> {
   return page.map((p) => {
@@ -96,7 +98,6 @@ function pageElements(page: readonly string[]): Array<{ role: string; name: stri
   });
 }
 
-const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
 
 /** The `skill_run` payload of one run (pure, microseconds). */
 export function skillRunOf(res: RunRes, ctx: RunCtx): SkillRunPayload {
@@ -125,8 +126,8 @@ export function skillRunOf(res: RunRes, ctx: RunCtx): SkillRunPayload {
   if (r?.page && r.page.length > 0) {
     p.page_sig = pageSig(pageElements(r.page));
     if (!good && r.failed_step) {
-      const want = norm(r.failed_step.text);
-      p.missing_target = !pageElements(r.page).some((e) => norm(e.name) === want);
+      const want = normSpace(r.failed_step.text);
+      p.missing_target = !pageElements(r.page).some((e) => normSpace(e.name) === want);
     }
   }
   if (ctx.app) p.app = ctx.app;

@@ -6,6 +6,9 @@
 // decide() resolves THAT approval through the same function Agent Chat uses (deps.decide), never a second path.
 // Prototype rule: open by default, everything recorded; secrets never leave this module unredacted.
 
+import { strOr } from "../util/coerce.ts";
+import { clip } from "../util/text.ts";
+
 export type CallState = "running" | "ok" | "failed" | "waiting" | "denied";
 
 export interface ToolCallRow {
@@ -105,24 +108,19 @@ export function redactValue(v: unknown, depth = 0): unknown {
   return out;
 }
 
-function clip(s: string, n: number): string {
-  const one = s.replace(/\s+/g, " ").trim();
-  return one.length > n ? `${one.slice(0, n - 1)}…` : one;
-}
-
 /** One short line for a call's arguments: the command / path / url when there is one, else compact redacted JSON. */
 export function summarizeArgs(args: unknown): string {
   const red = redactValue(args);
   if (red === null || red === undefined || red === "") return "";
-  if (typeof red === "string") return clip(red, ARGS);
+  if (typeof red === "string") return clip(red.replace(/\s+/g, " ").trim(), ARGS);
   if (typeof red === "object" && !Array.isArray(red)) {
     const o = red as Record<string, unknown>;
     for (const k of ["command", "cmd", "path", "file", "url", "query", "name"]) {
-      if (typeof o[k] === "string" && o[k]) return clip(String(o[k]), ARGS);
+      if (typeof o[k] === "string" && o[k]) return clip(String(o[k]).replace(/\s+/g, " ").trim(), ARGS);
     }
   }
   try {
-    return clip(JSON.stringify(red), ARGS);
+    return clip(JSON.stringify(red).replace(/\s+/g, " ").trim(), ARGS);
   } catch {
     return "";
   }
@@ -146,9 +144,7 @@ function contentText(content: unknown): string {
   return "";
 }
 
-function str(v: unknown): string {
-  return typeof v === "string" ? v : "";
-}
+const str = strOr;
 
 export function createToolFeed(deps: ToolFeedDeps = {}): ToolFeed {
   const max = deps.max ?? 200;
@@ -215,7 +211,7 @@ export function createToolFeed(deps: ToolFeedDeps = {}): ToolFeed {
         const cut = buf.length > MAX_RESULT;
         r.result = cut ? buf.subarray(0, MAX_RESULT).toString("utf8") : text;
         r.truncated = Boolean(p.truncated) || cut;
-        r.excerpt = clip(r.result, EXCERPT);
+        r.excerpt = clip(r.result.replace(/\s+/g, " ").trim(), EXCERPT);
         if (typeof p.duration_ms === "number") r.duration_ms = p.duration_ms;
         r.state = p.ok === false ? (r.state === "denied" ? "denied" : "failed") : "ok";
         touch(r);

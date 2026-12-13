@@ -1,3 +1,5 @@
+import { strList } from "../util/coerce.ts";
+
 // How the overlord asks a minion for its learned skills of an app (the planner's app card). It uses the
 // fleet channel the pane actions and the clean-up question already ride (kind terminal.run carrying `skills_op`, answered by kind
 // terminal.out carrying `skills_result`): read-only, no new fleet kind. wire_ui_overlord.ts owns the overlord end, wire_ui_minion.ts the
@@ -92,15 +94,14 @@ export interface SkillsMinionDeps {
   share?: SharePort;
 }
 
-const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 /** One sharing op on this machine. Everything in `op` came over the channel: the share port checks the package itself. */
 async function runOp(port: SharePort, op: Record<string, unknown>): Promise<unknown> {
   const uid = typeof op.uid === "string" ? op.uid : "";
   if (op.op === "list") return port.list();
   if (op.op === "get" && uid) return { package: await port.get(uid) };
-  if (op.op === "install" && obj(op.package)) return port.install(op.package as unknown as SharePackage, strings(op.history));
-  if (op.op === "remove" && uid) return port.remove(uid, { deleted_at: typeof op.deleted_at === "string" ? op.deleted_at : "", history: strings(op.history) });
+  if (op.op === "install" && obj(op.package)) return port.install(op.package as unknown as SharePackage, strList(op.history));
+  if (op.op === "remove" && uid) return port.remove(uid, { deleted_at: typeof op.deleted_at === "string" ? op.deleted_at : "", history: strList(op.history) });
   throw new Error("this machine does not know that sharing request");
 }
 

@@ -28,16 +28,11 @@ export interface MissionScopeOptions {
   holds?: TabHolds;
 }
 
+import { originOf } from "../util/text.ts";
+
 const forbidden = (): Error => Object.assign(new Error("this browser tab belongs to another mission"), { code: "E_FORBIDDEN" });
 
 const webUrl = (v: unknown): string => (typeof v === "string" && /^https?:\/\//i.test(v) ? v : "");
-const originOf = (u: string): string => {
-  try {
-    return new URL(u).origin;
-  } catch {
-    return "";
-  }
-};
 
 /** Wraps a pane controller (already merged with the extension's tabs) so mission agents only meet their own mission's tabs. */
 export function scopePanesToMission<T extends object>(base: T, o: MissionScopeOptions): T {

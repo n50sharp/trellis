@@ -11,8 +11,11 @@
 
 import { commandOf } from "../plan/command_step.ts";
 import { learnedShowsOf, wordsOf, type LearnedShows } from "../runner/steps.ts";
+import { clip as clipText } from "../util/text.ts";
 
-export { learnedShowsOf };
+// Whitespace runs in journal text become one space before the cut (the old local clip did; util/text.ts clip only cuts).
+const clip = (s: string, n: number): string => clipText(s.replace(/\s+/g, " ").trim(), n);
+export { clip, learnedShowsOf };
 export type { LearnedShows };
 
 export type PlanWay = { kind: "command" | "skill"; name: string; inputs: Record<string, string> } | { kind: "agent" };
@@ -74,11 +77,6 @@ export interface AppLessons {
   app_name?: string;
   lessons: PlanLesson[];
 }
-
-export const clip = (s: string, n: number): string => {
-  const t = s.replace(/\s+/g, " ").trim();
-  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
-};
 
 // ---- ways and goals -----------------------------------------------------------------------------------------------------------------
 

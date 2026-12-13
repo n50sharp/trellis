@@ -1,6 +1,7 @@
 // Spans projection from the replicated ledger (specs/013-fleet-safety-tail/spec.md design decision 4,
 // scenario 3; docs/spec/01-prd.md; schema/v1/events.json).
 import crypto from "node:crypto";
+import { optNum } from "../util/coerce.ts";
 
 /** Pinned OpenTelemetry GenAI semantic convention version implemented by this module. */
 export const SEMCONV_VERSION = "1.30.0";
@@ -56,9 +57,7 @@ function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
 
-function num(v: unknown): number | undefined {
-  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
-}
+const num = optNum;
 
 function parseMs(ts: string): number {
   const ms = Date.parse(ts);

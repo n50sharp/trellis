@@ -7,8 +7,9 @@
 // decision (an alertdialog, or words like unsaved / discard / delete / confirm / payment) is never pressed at all. With nothing safe
 // to press the run is handed over plainly and nothing is clicked under the cover.
 import type { CoverProbe, ExecNote, LearnPanePort, PaneView, ReplayAs } from "./types.ts";
+import { normSpace } from "../util/text.ts";
 
-const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
+const norm = normSpace;
 
 /** A control whose only effect is to put a screen away. Whole-name match: "Skip", "Not now", "Close dialog", "SKIP · ESC", "×". */
 const DISMISS = /^(?:skip|dismiss|close|not now|no,? thanks|no thank you|maybe later|got it)(?:\s*[·|•\-–—]\s*esc(?:ape)?)?(?:\s+(?:tour|intro|dialog|popup|pop-up|prompt|tips?|welcome|window|modal|card|banner|message|panel))?$|^[x×✕✖⨉]$/i;

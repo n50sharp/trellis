@@ -18,10 +18,11 @@
 
 import { sameObjective } from "./objective.ts";
 import type { LearnedSkillData, LearnedSkillInfo, LearnStep } from "./types.ts";
+import { normSpace } from "../util/text.ts";
 
 export type Sk = { info: LearnedSkillInfo; data: LearnedSkillData };
 
-const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
+const norm = normSpace;
 const originOf = (u: string): string => {
   try {
     return new URL(u).origin;

@@ -5,6 +5,7 @@ import type http from "node:http";
 import os from "node:os";
 
 import { DEFAULT_HEARTBEAT_TIMEOUT_MS, type KanbanCard, type KanbanProjection } from "../kanban/project.ts";
+import { optNum } from "../util/coerce.ts";
 import { sendJSON, type OpsDeps } from "./index.ts";
 
 export type MachineRole = "overlord" | "minion";
@@ -44,9 +45,7 @@ function str(v: unknown): string | undefined {
   return typeof v === "string" && v !== "" ? v : undefined;
 }
 
-function num(v: unknown): number | undefined {
-  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
-}
+const num = optNum;
 
 function parseTimestampMs(v: unknown): number | null {
   if (typeof v !== "string" || v.trim() === "") return null;

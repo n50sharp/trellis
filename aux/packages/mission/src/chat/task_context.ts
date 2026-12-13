@@ -8,6 +8,7 @@
 // secrets are removed first (terminal/toolfeed.ts redactText). No page contents, no screenshots, no evidence references.
 import { fenceUntrusted } from "../../../agent-runtime/src/untrusted.ts";
 import { redactText } from "../terminal/toolfeed.ts";
+import { optStr } from "../util/coerce.ts";
 import { CAP_REASONS, capText, stepFromSummary } from "../runner/cap_text.ts";
 import { withPlainRule } from "./plain_reply.ts";
 
@@ -184,7 +185,7 @@ export function withTaskContext(prompt: string, block: string, session_id?: stri
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : null);
-const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v : undefined);
+const str = optStr;
 const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "") : []);
 
 function parseBody(body: unknown): Obj {

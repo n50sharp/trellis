@@ -12,6 +12,7 @@
 
 import { commandOf, hintValue, showCommandName, type StepCommand } from "../plan/command_step.ts";
 import { clip } from "./progress.ts";
+import { optStr } from "../util/coerce.ts";
 
 export type StepWay = "skill" | "direct" | "agent";
 
@@ -337,9 +338,7 @@ export function readingOf(text: string | undefined): WatchReading {
   return { readable: false, detail: "no answer I can read" };
 }
 
-function str(v: unknown): string | undefined {
-  return typeof v === "string" && v.trim() !== "" ? v : undefined;
-}
+const str = optStr;
 
 function wayOf(v0: unknown): StepSpec["way_hint"] | undefined {
   // A skill the planner wrote as a JSON string is the skill it holds

@@ -6,6 +6,8 @@
 
 import { switchBase, switchLabels } from "./goal.ts";
 
+import { normSpace } from "../util/text.ts";
+
 export type AppWideKind = "language" | "layout" | "theme" | "units" | "size";
 
 /** The plain word for a kind, for the closing message. */
@@ -21,7 +23,6 @@ export const APP_WIDE_WORDS: Record<AppWideKind, { choice: string; many: string 
 export const stateOf = (r: { checked?: boolean | "mixed"; pressed?: boolean; expanded?: boolean; selected?: boolean } | undefined): boolean | undefined =>
   !r ? undefined : typeof r.pressed === "boolean" ? r.pressed : typeof r.checked === "boolean" ? r.checked : typeof r.expanded === "boolean" ? r.expanded : typeof r.selected === "boolean" ? r.selected : undefined;
 
-const key1 = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
 
 const LANGUAGE_NAMES = new Set(["english", "español", "espanol", "spanish", "français", "francais", "french", "deutsch", "german", "italiano", "italian", "português", "portugues", "portuguese", "nederlands", "dutch", "svenska", "norsk", "dansk", "suomi", "polski", "polish", "čeština", "česky", "türkçe", "turkce", "turkish", "русский", "russian", "українська", "ελληνικά", "العربية", "arabic", "עברית", "हिन्दी", "hindi", "日本語", "japanese", "한국어", "korean", "中文", "简体中文", "繁體中文", "chinese", "tiếng việt", "bahasa indonesia", "bahasa melayu", "ไทย"]);
 // a language's own name, then at most a short code in the list's style: "Deutsch DE", "English (US)", "Français - FR"
@@ -41,7 +42,7 @@ const NAME_KIND: Array<[RegExp, AppWideKind]> = [
 
 /** Is this one choice of a list of languages (the language's own name, then at most a short code)? */
 function languageOption(name: string): boolean {
-  const n = key1(name);
+  const n = normSpace(name);
   if (LANGUAGE_NAMES.has(n)) return true;
   for (const l of LANGUAGE_NAMES) if (n.startsWith(`${l} `) && CODE.test(n.slice(l.length))) return true;
   return false;
@@ -115,7 +116,7 @@ export function planPutBack(refs: readonly RefLike[], target: RefLike, kind: App
   const myState = stateOf(target);
   const base = switchBase(target.name);
   if (base !== null) return { how: "again", was: switchLabels(target.name)!.start };
-  const siblings = refs.filter((r) => key1(r.name) !== key1(target.name) && appWideKind({ name: r.name, ...(r.heading ? { group: r.heading } : {}) }) === kind);
+  const siblings = refs.filter((r) => normSpace(r.name) !== normSpace(target.name) && appWideKind({ name: r.name, ...(r.heading ? { group: r.heading } : {}) }) === kind);
   const inUse = siblings.find((r) => stateOf(r) === true);
   if (myState === true) {
     if (siblings.length > 0) return { how: "none", skip: "it is the choice the app uses now, so pressing it changes nothing", current: true };

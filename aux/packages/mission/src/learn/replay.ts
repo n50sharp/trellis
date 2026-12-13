@@ -20,8 +20,9 @@ import { clearCover, viewSignature } from "./blocker.ts";
 import { commandArgs } from "../plan/command_step.ts";
 import { resolveSkillInputs, substituteDirect, substituteTarget, substituteText, substituteUrl } from "./params.ts";
 import type { ExecAction, LearnPanePort, LearnStep, LearnTarget, LearnedSkillData, PaneRef, PaneView, ReplayAs, ReplayResult, ReplayStepResult } from "./types.ts";
+import { normSpace } from "../util/text.ts";
 
-const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
+const norm = normSpace;
 export { switchLabels, switchPlan, type SwitchPlan };
 
 function dist(r: PaneRef, p: { x: number; y: number }): number {

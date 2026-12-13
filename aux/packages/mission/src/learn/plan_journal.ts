@@ -529,7 +529,9 @@ export class PlanJournalStore {
 
 // ---- what reaches the overlord -------------------------------------------------------------------------------------------------------
 
-const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v : undefined);
+import { optStr } from "../util/coerce.ts";
+
+const str = optStr;
 const strs = (v: unknown, max: number): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, max) : []);
 const OUTCOMES = new Set<TryOutcome>(["confirmed", "doubt", "refused", "skipped", "stopped", "blocked"]);
 const USED = new Set(["skill", "direct", "agent", "none"]);

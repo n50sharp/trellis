@@ -1,3 +1,5 @@
+import { strList } from "../util/coerce.ts";
+
 // The overlord aux tool `mission.plan {mission_id}` (specs/009-missions/spec.md design decision 4,
 // scenario 1; plan.md). It returns the parsed mission fields and the online minions with their capabilities and
 // pane apps (from core fleet.status), the context the overlord planning turn (turn.ts) plans against.
@@ -184,9 +186,6 @@ export function appFor(apps: AppRecord[], app_origin: string): AppRecord | undef
   );
 }
 
-function strings(v: unknown): string[] {
-  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-}
 
 /**
  * Online minions from a fleet.status result: `nodes` (registry rows) joined with `health` (heartbeat states).
@@ -206,12 +205,12 @@ export function onlineMinions(status: unknown): MinionInfo[] {
     if (typeof n.state === "string" && n.state !== "active") continue;
     // Only nodes granted the `work` scope may be planned onto or sent tasks (a node without it refuses task.assign).
     // A row with no `scopes` field at all is an older registry shape (real rows always carry the defaults): not filtered.
-    if (Array.isArray(n.scopes) && !strings(n.scopes).includes("work")) continue;
+    if (Array.isArray(n.scopes) && !strList(n.scopes).includes("work")) continue;
     const h = health.get(n.node_id);
     const hs = typeof h?.state === "string" ? h.state : "online";
     if (hs === "offline" || hs === "lost" || hs === "dead") continue;
     const info = (h?.info ?? {}) as Record<string, unknown>;
-    const caps = strings(n.capabilities ?? info.capabilities);
+    const caps = strList(n.capabilities ?? info.capabilities);
     const hostCap = caps.find((c) => c.startsWith("host:"))?.slice("host:".length);
     const name =
       (typeof n.name === "string" && n.name) ||
@@ -226,7 +225,7 @@ export function onlineMinions(status: unknown): MinionInfo[] {
       ...(name ? { name } : {}),
       ...(aliases.length ? { aliases } : {}),
       capabilities: caps,
-      pane_apps: strings(n.pane_apps ?? info.pane_apps),
+      pane_apps: strList(n.pane_apps ?? info.pane_apps),
     });
   }
   return out;

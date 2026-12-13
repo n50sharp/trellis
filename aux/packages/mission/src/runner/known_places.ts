@@ -4,6 +4,8 @@
 // Coordinates: the airport's reference point / the city centre, to 4 decimals (the check's tolerance is 0.25 degrees).
 
 /** A well-known place: the words that name it (any one of them, all its distinctive words in the step), and where it is. */
+import { words } from "../util/text.ts";
+
 export interface KnownPlace {
   name: string;
   /** Other ways a step names it ("Changi", "SIN"). */
@@ -44,18 +46,17 @@ export const KNOWN_PLACES: readonly KnownPlace[] = [
 
 /** Words that say what kind of place it is, never which one: they never pick a place alone. */
 const KIND_WORDS = new Set(["airport", "international", "intl", "city", "the", "of", "de", "and"]);
-const wordsIn = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
 /**
  * The well-known place a text names: a name (or aka) whose distinctive words are all in the text. The most specific wins (the one
  * whose name has the most words in the text: \"Singapore Changi Airport\" over \"Singapore\"). Undefined when none is named.
  */
 export function knownPlaceIn(text: string): KnownPlace | undefined {
-  const have = new Set(wordsIn(text));
+  const have = new Set(words(text));
   let best: { p: KnownPlace; score: number } | undefined;
   for (const p of KNOWN_PLACES) {
     for (const n of [p.name, ...p.aka]) {
-      const w = wordsIn(n);
+      const w = words(n);
       const key = w.filter((x) => !KIND_WORDS.has(x));
       if (key.length === 0 || !key.every((x) => have.has(x))) continue;
       // more of its words in the text first; then fewer words missing (\"Sydney\" names the city, not \"Sydney Airport\")

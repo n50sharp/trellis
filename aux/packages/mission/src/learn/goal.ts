@@ -3,8 +3,9 @@
 // with an on/off state (aria-checked / aria-pressed). Everything here reads names and states, never a picture.
 
 import type { LearnGoal, LearnStep, LearnTarget } from "./types.ts";
+import { normSpace } from "../util/text.ts";
 
-const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
+const norm = normSpace;
 
 /** What the owner's click on a switch changes: the label it had and the label it ends with (null when the name has no ON/OFF). */
 export function switchLabels(name: string): { start: "on" | "off"; end: string } | null {

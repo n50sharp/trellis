@@ -160,7 +160,9 @@ export function originOf(u: string): string {
   }
 }
 
-const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
+import { normSpace } from "../util/text.ts";
+
+const norm = normSpace;
 
 /** The pane was held by something else (the controller's refusal, in its words or the code's): not a fault of the skill. */
 const PANE_BUSY = /another pane\.act is running|controller_busy/i;

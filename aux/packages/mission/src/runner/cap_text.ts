@@ -1,6 +1,8 @@
 // One plain line when a mission task stops on a cap or an error:
 // "Ran out of time on step 2 of 5 (<step text>) after 10 minutes". Pure; the runner (run.ts) puts it in task.blocked detail.
 
+import { clip } from "../util/text.ts";
+
 export interface CapInput {
   /** The block reason: wall_cap, turn_cap, tool_cap, token_cap, agent_crash or error. */
   reason: string;
@@ -22,8 +24,7 @@ const STEP_TEXT_MAX = 80;
 const ERROR_MAX = 120;
 
 function cut(text: string, max: number): string {
-  const t = text.replace(/\s+/g, " ").trim();
-  return t.length <= max ? t : t.slice(0, max - 1) + "…";
+  return clip(text.replace(/\s+/g, " ").trim(), max);
 }
 
 /** One plain line for a task that stopped on a cap or an error; undefined for any other reason. */

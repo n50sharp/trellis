@@ -15,6 +15,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { formatCoverageReport, type SeedCoverageItem } from "./coverage.ts";
 import { atomicWriteJsonSync } from "@trellis/aux-sdk";
+import { asRecord, optNum } from "../util/coerce.ts";
+import { clip as clipText } from "../util/text.ts";
+
+// Descriptions parsed from app files often hold newlines and indentation: collapse them before the cut (util/text.ts clip only cuts).
+const clip = (s: string, n: number): string => clipText(s.replace(/\s+/g, " ").trim(), n);
 
 export type SeedKind = "read" | "change";
 export type SeedSource = "tool" | "api" | "global" | "script" | "address" | "route" | "storage";
@@ -154,11 +159,6 @@ export function kindOfName(name: string, hint?: { readOnly?: boolean; destructiv
 const PRIVATE_NAME = /(pass(word|wd|code|phrase)|^pass$|secret|token|api[_-]?key|apikey|auth|session|cookie|csrf|xsrf|jwt|credential|otp|bearer|private[_-]?key)/i;
 const isPrivate = (name: string): boolean => PRIVATE_NAME.test(name);
 
-const clip = (s: string, n: number): string => {
-  const t = s.replace(/\s+/g, " ").trim();
-  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
-};
-
 // ---- parsing ----------------------------------------------------------------------------------------------------------------------
 
 export interface ToolEntry {
@@ -187,7 +187,6 @@ function schemaParams(schema: unknown, depth = 0): SeedTool["params"] {
     const type = t === "string" || t === "number" || t === "integer" || t === "boolean" || t === "object" || t === "array" ? t : undefined;
     const choice = priv ? undefined : Array.isArray(d?.["enum"]) ? scalar((d!["enum"] as unknown[])[0]) : undefined;
     const hint = priv ? undefined : hintFrom(d?.["description"], type);
-    const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
     const parts = type === "object" && depth === 0 && !priv ? schemaParams(d, 1) : undefined;
     out.push({
       name,
@@ -196,8 +195,8 @@ function schemaParams(schema: unknown, depth = 0): SeedTool["params"] {
       ...(type ? { type } : {}),
       ...(choice !== undefined ? { choice } : {}),
       ...(hint !== undefined ? { hint } : {}),
-      ...(num(d?.["minimum"]) !== undefined ? { min: num(d?.["minimum"])! } : {}),
-      ...(num(d?.["maximum"]) !== undefined ? { max: num(d?.["maximum"])! } : {}),
+      ...(optNum(d?.["minimum"]) !== undefined ? { min: optNum(d?.["minimum"])! } : {}),
+      ...(optNum(d?.["maximum"]) !== undefined ? { max: optNum(d?.["maximum"])! } : {}),
       ...(parts && parts.length > 0 ? { parts } : {}),
     });
   }
@@ -215,10 +214,6 @@ export function hintFrom(description: unknown, type?: string): string | number |
     return Number.isFinite(n) ? n : undefined;
   }
   return v;
-}
-
-function asRecord(v: unknown): Record<string, unknown> | undefined {
-  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
 }
 
 /** The JSON of a body that may be plain JSON or a server-sent stream (`data: {...}` lines). */

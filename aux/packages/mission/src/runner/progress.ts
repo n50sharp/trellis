@@ -2,6 +2,7 @@
 // minion progress is the existing task.progress, the end is task.result with a result_ref blob).
 
 import type { AgentStep } from "./types.ts";
+import { clip as clipText } from "../util/text.ts";
 
 export const PROGRESS_MAX = 200;
 
@@ -13,7 +14,7 @@ export function progressLine(step: AgentStep, n: number): string {
 }
 
 export function clip(text: string, max = PROGRESS_MAX): string {
-  return text.length <= max ? text : text.slice(0, max - 1) + "…";
+  return clipText(text, max);
 }
 
 /** The longest action line and step result line the mission chat gets (readable, never a page dump). */

@@ -98,13 +98,14 @@ export interface ResumeTask {
   app?: Record<string, unknown> | null;
 }
 
+import { asRecord } from "../util/coerce.ts";
+
 /** The body of the re-dispatched task: the same body plus the step to start from. */
 export function resumeBodyOf(body: string, step: number): Record<string, unknown> {
   let parsed: Record<string, unknown> = {};
   try {
-    const v: unknown = JSON.parse(body);
-    if (typeof v === "object" && v !== null && !Array.isArray(v)) parsed = v as Record<string, unknown>;
-    else parsed = { instruction: body };
+    const rec = asRecord(JSON.parse(body));
+    parsed = rec ?? { instruction: body };
   } catch {
     parsed = { instruction: body };
   }

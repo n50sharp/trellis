@@ -29,6 +29,8 @@ export interface CheckupPane {
   name?: string;
 }
 
+import { normSpace } from "../util/text.ts";
+
 export interface CheckupOptions {
   /** one app (part of its name, or its address); absent = every app */
   app?: string;
@@ -69,7 +71,6 @@ export interface CheckupResult {
   summary: string;
 }
 
-const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const quote = (s: string): string => `"${s}"`;
@@ -77,10 +78,10 @@ const list = (xs: string[]): string => xs.map(quote).join(", ");
 
 export async function checkupSkills(svc: LearnService, o: CheckupOptions): Promise<CheckupResult> {
   const now = o.now ?? Date.now;
-  const filter = o.app ? norm(o.app) : "";
+  const filter = o.app ? normSpace(o.app) : "";
   const nameMatches = (app: { name: string; origin: string }): boolean => {
     if (!filter) return true;
-    if (norm(app.name).includes(filter)) return true;
+    if (normSpace(app.name).includes(filter)) return true;
     try {
       return looksLikeAddress(o.app) && new URL(app.origin).host.toLowerCase() === filter.replace(/^[a-z]+:\/\//, "").replace(/\/.*$/, "");
     } catch {

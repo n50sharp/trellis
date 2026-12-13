@@ -60,19 +60,14 @@ export interface RouterDeps {
 }
 
 const OPTION_ID = /^[A-Za-z0-9_.:/~+-]{1,128}$/;
+import { clip, normSpace } from "../util/text.ts";
+
 const STOP = new Set(["the", "a", "an", "and", "or", "to", "of", "in", "on", "for", "me", "my", "please", "can", "you", "run", "show", "open", "is", "it", "this", "that", "with", "from", "at", "be", "do", "go", "get", "now"]);
 
-function norm(s: string): string {
-  return s.toLowerCase().replace(/\s+/g, " ").trim();
-}
+const norm = normSpace;
 
 function words(s: string): string[] {
   return (s.toLowerCase().match(/[a-z0-9]+/g) ?? []).map((w) => (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w)).filter((w) => w.length >= 2 && !STOP.has(w));
-}
-
-function clip(s: string, n: number): string {
-  const one = s.replace(/\s+/g, " ").trim();
-  return one.length > n ? `${one.slice(0, n - 1)}…` : one;
 }
 
 /** Whole-word (phrase) containment of `name` in `message`, both lower-cased. */
@@ -136,7 +131,7 @@ export function createRouter(deps: RouterDeps): { route(message: string): Promis
     if (ranked.length === 0) return { none: true, reason: "no_candidates" };
 
     // Rung 2: one choice (the 8 + none), then one yes/no. JEV sees names, one-line descriptions and the owner's words only.
-    const options = ranked.map((c) => ({ id: c.id, description: clip(`${c.name}: ${c.description}`, 200) }));
+    const options = ranked.map((c) => ({ id: c.id, description: clip(`${c.name}: ${c.description}`.replace(/\s+/g, " ").trim(), 200) }));
     const chosen = await deps.choose({
       use: "route",
       state: { message: text },
@@ -148,7 +143,7 @@ export function createRouter(deps: RouterDeps): { route(message: string): Promis
     if (!picked) return { none: true, reason: "malformed" };
     const sure = await deps.yesno({
       use: "route",
-      state: { message: text, name: picked.name, description: clip(picked.description, 200) },
+      state: { message: text, name: picked.name, description: clip(picked.description.replace(/\s+/g, " ").trim(), 200) },
       question: "Is this skill exactly what the owner asked for?",
     });
     if ("fallback" in sure) return { none: true, reason: sure.fallback };

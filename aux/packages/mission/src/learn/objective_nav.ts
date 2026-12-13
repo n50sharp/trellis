@@ -12,7 +12,9 @@ import { learnVocabFromChange } from "./vocab.ts";
 import type { DoneCheck, ObjectiveGoal } from "./types.ts";
 import type { ExploreTry, ObjectiveOptions, ObjectiveResult, ObjectiveSurface } from "./objective.ts";
 
-export const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
+import { normSpace } from "../util/text.ts";
+
+export const norm = normSpace;
 const realSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 /** The pause between two looks and how to wait it (tests pass 0 and do not wait). */
 const pace = (o: Pick<ObjectiveOptions, "sleep" | "readyGapMs">): { gap: number; sleep: (ms: number) => Promise<void> } => ({ gap: Math.max(0, o.readyGapMs ?? 1000), sleep: o.sleep ?? realSleep });

@@ -1,3 +1,5 @@
+import { normSpace, originOf } from "../util/text.ts";
+
 // explore-an-app. Two pure helpers for a Watch/Learn session the AGENT runs on one of its panes:
 //   - exploreCheck: the safe-actions guard. While a session is marked exploring the agent may only look and move around the
 //     app (navigate inside the app's own site, click links / tabs / menus, open and close dialogs, scroll, type into search
@@ -76,14 +78,6 @@ export function exploreViewFromText(text: string, fallback: { url?: string; titl
     refs.push({ ref: el[1]!, role: el[2]!.toLowerCase(), name, ...(name === "Sensitive field" ? { sensitive: true } : {}) });
   }
   return { url: url || fallback.url || "", title: title || fallback.title || "", viewport, refs };
-}
-
-function originOf(u: string): string {
-  try {
-    return new URL(u).origin;
-  } catch {
-    return "";
-  }
 }
 
 type Ref = ExploreView["refs"][number];
@@ -484,9 +478,8 @@ export function featureSkillName(f: Feature): string {
   return `Use ${f.name}`;
 }
 
-const key = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
 /** The same control by its words; a switch that carries its state in its name is the same control in either state. */
-export const sameControl = (a: string, b: string): boolean => key(a) === key(b) || (switchBase(a) !== null && switchBase(b) !== null && key(switchBase(a)!) === key(switchBase(b)!));
+export const sameControl = (a: string, b: string): boolean => normSpace(a) === normSpace(b) || (switchBase(a) !== null && switchBase(b) !== null && normSpace(switchBase(a)!) === normSpace(switchBase(b)!));
 const findOn = (view: ExploreView, f: Feature): boolean => view.refs.some((r) => sameControl(r.name, f.name) && (r.role === "link") === (f.role === "link"));
 
 /**

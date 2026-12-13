@@ -1,4 +1,5 @@
 // Per-node counters from the ledger (specs/013-fleet-safety-tail/spec.md scenario 3, tasks.md HTTP shapes).
+import { optNum } from "../util/coerce.ts";
 import type { Spans } from "./spans.ts";
 
 export interface NodeMetrics {
@@ -29,9 +30,7 @@ function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
 
-function num(v: unknown): number | undefined {
-  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
-}
+const num = optNum;
 
 function p50(values: number[]): number {
   if (values.length === 0) return 0;
