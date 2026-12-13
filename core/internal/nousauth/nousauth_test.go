@@ -429,3 +429,29 @@ func TestManagerExpiredAndDenied(t *testing.T) {
 		})
 	}
 }
+
+// v1.2.0 N2b: the first [nous] entry that counts wins, across repeated tables, and CRLF files read the same.
+func TestNousConfigFirstEntryWins(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "core.toml")
+	body := "[nous]\r\nclient_id = \"\"\r\nauth = \"subscription\"\r\n[other]\r\nk = 1\r\n[nous]\r\nclient_id = 'second'\r\nauth = \"api_key\"\r\n"
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if id, mode := ClientIDFromConfig(p), ModeFromConfig(p); id != "second" || mode != ModeSubscription {
+		t.Fatalf("got %q %q", id, mode)
+	}
+}
+
+// Old core.toml files wrote [nous] values without quotes; a junk line elsewhere in the file changes nothing.
+func TestNousConfigBareValues(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "core.toml")
+	const nous = "[nous]\nauth = api_key\nclient_id = kheira-abc\n"
+	for _, body := range []string{nous, "not toml at all\n[other]\nk = bare\n" + nous + "[fleet]\ngarbage\n"} {
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if id, mode := ClientIDFromConfig(p), ModeFromConfig(p); id != "kheira-abc" || mode != ModeAPIKey {
+			t.Errorf("%q: got %q %q", body, id, mode)
+		}
+	}
+}

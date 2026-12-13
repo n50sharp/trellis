@@ -123,7 +123,7 @@ func TestServePaneOnAndOff(t *testing.T) {
 			defer func() { newFleetNode = nil }()
 
 			srv := &api.Server{Ledger: w, NodeID: "n-ov", Role: "overlord", Principal: func(api.Peer) (string, error) { return "aux", nil }}
-			rt, err := serveFleet(context.Background(), srv, nil, w, cfgPath, dir, "", "n-ov", "overlord", false)
+			rt, err := serveFleet(context.Background(), srv, nil, w, fleetCfg(t, cfgPath), dir, "", "n-ov", "overlord", false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -144,7 +144,15 @@ func TestServePaneOnAndOff(t *testing.T) {
 			procSvc := &proc.Service{Launcher: supervisor.NewLauncher(supervisor.WithLedger(w)), Ledger: w}
 			procSvc.Register(srv)
 
-			lv, pc, err := servePane(srv, procSvc, &egress.Handler{Ledger: w}, rt, (*broker.Service)(nil), lcfg, cfgPath, filepath.Join(dir, "canvas.sock"))
+			// servePane takes the tables loaded once; with the file gone it must not read it again.
+			core, err := loadCoreConfig(cfgPath, t.Logf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(cfgPath); err != nil {
+				t.Fatal(err)
+			}
+			lv, pc, err := servePane(srv, procSvc, &egress.Handler{Ledger: w}, rt, (*broker.Service)(nil), lcfg, core, cfgPath, filepath.Join(dir, "canvas.sock"))
 			if err != nil {
 				t.Fatal(err)
 			}

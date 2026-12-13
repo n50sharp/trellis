@@ -11,6 +11,8 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+
+	"trellis.dev/core/internal/budget"
 )
 
 // defaultMemLimitBytes is the limit when neither GOMEMLIMIT nor memory_limit_mb is set.
@@ -31,62 +33,25 @@ func applyMemoryLimit(envValue string, cfgMB int, set func(int64) int64) (limit 
 	return limit, true
 }
 
-// parseMemoryLimitMB reads memory_limit_mb from the [core] table of the core config. Other tables
-// are ignored (each reader of that file takes its own). A negative value reads as 0 (use the default).
-func parseMemoryLimitMB(data []byte) (int, error) {
-	sec := ""
-	for i, raw := range strings.Split(string(data), "\n") {
-		if idx := strings.IndexByte(raw, '#'); idx >= 0 && !strings.Contains(raw[:idx], `"`) {
-			raw = raw[:idx]
-		}
-		line := strings.TrimSpace(raw)
-		if line == "" {
+// memoryLimitMB reads memory_limit_mb from the [core] table of the core config. Other keys are ignored.
+// A negative value reads as 0 (use the default).
+func memoryLimitMB(doc budget.CoreDoc) (int, error) {
+	for _, e := range doc.Table("core") {
+		if e.Key != "memory_limit_mb" {
 			continue
 		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			sec = strings.TrimSpace(line[1 : len(line)-1])
-			continue
-		}
-		if sec != "core" {
-			continue
-		}
-		k, v, _ := strings.Cut(line, "=")
-		if strings.TrimSpace(k) != "memory_limit_mb" {
-			continue
-		}
-		n, err := strconv.Atoi(strings.TrimSpace(v))
+		n, err := strconv.Atoi(e.Raw)
 		if err != nil {
-			return 0, fmt.Errorf("core config line %d: memory_limit_mb wants a whole number of MiB, got %q", i+1, strings.TrimSpace(v))
+			return 0, fmt.Errorf("core config line %d: memory_limit_mb wants a whole number of MiB, got %q", e.Line, e.Raw)
 		}
-		if n < 0 {
-			n = 0
-		}
-		return n, nil
+		return max(n, 0), nil
 	}
 	return 0, nil
 }
 
-// loadMemoryLimitMB reads the core config file; a missing file means no override (0).
-func loadMemoryLimitMB(path string) (int, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, fmt.Errorf("read core config %q: %w", path, err)
-	}
-	return parseMemoryLimitMB(data)
-}
-
-// setServeMemoryLimit is what runServe calls once at start. A bad config value is reported and the
-// default is used: a typo in an optional tuning key must not stop the core.
-func setServeMemoryLimit(configPath string, logf func(format string, a ...any)) {
-	mb, err := loadMemoryLimitMB(configPath)
-	if err != nil {
-		logf("memory limit: %v; using the default", err)
-		mb = 0
-	}
-	if limit, applied := applyMemoryLimit(os.Getenv("GOMEMLIMIT"), mb, debug.SetMemoryLimit); applied {
+// setServeMemoryLimit is what runServe calls once at start.
+func setServeMemoryLimit(cfgMB int, logf func(format string, a ...any)) {
+	if limit, applied := applyMemoryLimit(os.Getenv("GOMEMLIMIT"), cfgMB, debug.SetMemoryLimit); applied {
 		logf("memory limit: soft limit %d MiB (GOGC unchanged)", limit>>20)
 	}
 }

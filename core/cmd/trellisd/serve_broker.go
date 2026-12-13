@@ -54,12 +54,8 @@ func serveBroker(ctx context.Context, srv *api.Server, w *ledger.Writer, cfg bro
 	return b, nil
 }
 
-// serveBudget opens the budget from the core config file and gates model egress with it.
-func serveBudget(srv *api.Server, w *ledger.Writer, configPath, stateDir string) (*budget.Budget, error) {
-	cfg, err := budget.LoadConfig(configPath)
-	if err != nil {
-		return nil, err
-	}
+// serveBudget opens the budget from the [budget] table and gates model egress with it.
+func serveBudget(srv *api.Server, w *ledger.Writer, cfg budget.Config, stateDir string) (*budget.Budget, error) {
 	b, err := budget.Open(w, budget.Options{Config: cfg, OverridesPath: filepath.Join(stateDir, "budget.json")})
 	if err != nil {
 		return nil, err

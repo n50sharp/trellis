@@ -16,12 +16,8 @@
 package nousauth
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -61,33 +57,15 @@ const (
 
 // ModeFromConfig reads core.toml [nous] auth: "api_key" picks the API key; anything else, or no file, the subscription.
 func ModeFromConfig(path string) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ModeSubscription
-	}
-	section := ""
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for sc.Scan() {
-		line := strings.TrimSpace(stripComment(sc.Text()))
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section = strings.TrimSpace(line[1 : len(line)-1])
+	for _, e := range nousTable(path) {
+		if e.Key != "auth" {
 			continue
 		}
-		k, val, ok := strings.Cut(line, "=")
-		if section != "nous" || !ok || strings.TrimSpace(k) != "auth" {
-			continue
-		}
-		val = strings.TrimSpace(val)
-		if s, err := strconv.Unquote(val); err == nil {
-			val = s
-		} else {
-			val = strings.Trim(val, "'")
-		}
-		switch strings.ToLower(strings.TrimSpace(val)) {
+		switch strings.ToLower(strings.TrimSpace(text(e))) {
 		case "api_key", "api-key", "apikey", "key":
 			return ModeAPIKey
 		}
-		return ModeSubscription
+		break
 	}
 	return ModeSubscription
 }

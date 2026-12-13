@@ -13,6 +13,7 @@
 package budget
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/tomlsub"
 )
 
 // Config is the [budget] table of the core config file:
@@ -67,97 +69,144 @@ func DefaultConfigPath() string {
 	return "/etc/trellis/core.toml"
 }
 
+// ReadCore reads the core config file. A missing file reads as empty, which every table parses to its defaults.
+func ReadCore(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("read core config %q: %w", path, err)
+	}
+	return data, nil
+}
+
+// CoreEntry is one line of a core.toml table: the tomlsub entry plus the value as written. A line tomlsub
+// refuses is still listed, for the table that owns it to judge: its Value is then no TOML type (so Str and Int
+// refuse it), and its Key is empty when the line has no "=".
+type CoreEntry struct {
+	tomlsub.Entry
+	Raw string
+}
+
+type notTOML string
+
+// Bool accepts the spellings core.toml has always taken: true/false, TRUE/FALSE, 1/0 (strconv.ParseBool).
+func (e CoreEntry) Bool() (bool, error) {
+	b, err := strconv.ParseBool(e.Raw)
+	if err != nil {
+		return false, fmt.Errorf("expected true or false, got %v", e.Raw)
+	}
+	return b, nil
+}
+
+// CoreDoc is a parsed core.toml.
+type CoreDoc struct {
+	tables map[string][]CoreEntry
+	Bad    []string // one message per line that is not valid TOML
+}
+
+// ParseCore is the one reader of core.toml text. It takes each line through internal/tomlsub and never fails:
+// a line that is not valid TOML only matters to the table it sits in, so it cannot stop an unrelated one.
+func ParseCore(data []byte) CoreDoc {
+	d := CoreDoc{tables: map[string][]CoreEntry{}}
+	table := ""
+	for i, text := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(tomlsub.StripComment(text))
+		if line == "" {
+			continue
+		}
+		doc, err := tomlsub.Parse([]byte(line), "")
+		if err != nil { // the line number only: the text may be a pasted key, and this goes to the log
+			d.Bad = append(d.Bad, fmt.Sprintf("core config line %d: not valid TOML", i+1))
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			table = strings.TrimSpace(line[1 : len(line)-1])
+			continue
+		}
+		var e CoreEntry
+		key, val, ok := strings.Cut(line, "=")
+		e.Raw = strings.TrimSpace(val)
+		switch {
+		case err == nil && len(doc.Tables[0].Entries) == 1:
+			e.Entry = doc.Tables[0].Entries[0]
+		case ok:
+			e.Key, e.Value = strings.Trim(strings.TrimSpace(key), `"`), notTOML(e.Raw)
+			// Only the key is bad (e.g. an agent id with a dot): keep the typed value.
+			if v, err := tomlsub.Parse([]byte("v="+e.Raw), ""); err == nil {
+				e.Value = v.Tables[0].Entries[0].Value
+			}
+		}
+		e.Line = i + 1
+		d.tables[table] = append(d.tables[table], e)
+	}
+	return d
+}
+
+// Table is the lines of every [name] header, in file order.
+func (d CoreDoc) Table(name string) []CoreEntry { return d.tables[name] }
+
+// Each calls set for every line of [table]; an error gets the line number and prefix.
+func (d CoreDoc) Each(table, prefix string, set func(CoreEntry) error) error {
+	for _, e := range d.tables[table] {
+		err := errors.New("expected key = value")
+		if e.Key != "" {
+			err = set(e)
+		}
+		if err != nil {
+			return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("core config line %d: %s%v", e.Line, prefix, err))
+		}
+	}
+	return nil
+}
+
 // LoadConfig reads the [budget] keys from path. A missing file is the default config (UTC, no limits).
 func LoadConfig(path string) (Config, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return withHelperDefaults(Config{Location: time.UTC, Agents: map[string]float64{}}), nil
-	}
+	data, err := ReadCore(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("read core config %q: %w", path, err)
+		return Config{}, err
 	}
 	return ParseConfig(data)
 }
 
-// ParseConfig parses the [budget] and [budget.agents] tables (TOML subset: string and number values,
-// # comments).
-func ParseConfig(data []byte) (Config, error) {
+// ParseConfig parses the [budget] and [budget.agents] tables; other tables are ignored.
+func ParseConfig(data []byte) (Config, error) { return ConfigTable(ParseCore(data)) }
+
+// ConfigTable reads [budget] and [budget.agents] from an already parsed core config.
+func ConfigTable(doc CoreDoc) (Config, error) {
 	c := Config{Location: time.UTC, Agents: map[string]float64{}}
-	section := ""
-	bad := func(n int, f string, a ...any) error {
-		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("core config line %d: ", n)+fmt.Sprintf(f, a...))
-	}
-	for i, raw := range strings.Split(string(data), "\n") {
-		n := i + 1
-		line := strings.TrimSpace(stripComment(raw))
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section = strings.TrimSpace(line[1 : len(line)-1])
-			continue
-		}
-		if section != "budget" && section != "budget.agents" {
-			continue
-		}
-		key, val, ok := strings.Cut(line, "=")
-		if !ok {
-			return Config{}, bad(n, "expected key = value")
-		}
-		key, val = strings.TrimSpace(key), strings.TrimSpace(val)
-		if section == "budget.agents" {
-			f, err := parseUSD(val)
-			if err != nil {
-				return Config{}, bad(n, "agent %q: %v", key, err)
-			}
-			c.Agents[strings.Trim(key, `"`)] = f
-			continue
-		}
-		var err error
-		switch key {
+	err := doc.Each("budget", "", func(e CoreEntry) (err error) {
+		switch e.Key {
 		case "timezone":
 			var name string
-			if name, err = unquote(val); err == nil {
+			if name, err = e.Str(); err == nil {
 				c.Location, err = time.LoadLocation(name)
 			}
 		case "agent_daily_usd":
-			c.AgentDailyUSD, err = parseUSD(val)
+			c.AgentDailyUSD, err = usd(e)
 		case "node_monthly_usd":
-			c.NodeMonthlyUSD, err = parseUSD(val)
+			c.NodeMonthlyUSD, err = usd(e)
 		default:
-			err = fmt.Errorf("unknown key %q", key)
+			err = fmt.Errorf("unknown key %q", e.Key)
 		}
-		if err != nil {
-			return Config{}, bad(n, "%v", err)
+		return err
+	})
+	if err != nil {
+		return Config{}, err
+	}
+	err = doc.Each("budget.agents", "", func(e CoreEntry) (err error) {
+		if c.Agents[e.Key], err = usd(e); err != nil {
+			return fmt.Errorf("agent %q: %v", e.Key, err)
 		}
+		return nil
+	})
+	if err != nil {
+		return Config{}, err
 	}
 	return withHelperDefaults(c), nil
 }
 
-func parseUSD(s string) (float64, error) {
-	f, err := strconv.ParseFloat(s, 64)
-	if err != nil || f < 0 || f != f {
-		return 0, fmt.Errorf("want a non-negative number, got %q", s)
+func usd(e CoreEntry) (float64, error) {
+	f, ok := e.Value.(float64)
+	if !ok || f < 0 {
+		return 0, fmt.Errorf("want a non-negative number, got %v", e.Value)
 	}
 	return f, nil
-}
-
-func stripComment(s string) string {
-	inQ := false
-	for i := 0; i < len(s); i++ {
-		switch {
-		case s[i] == '"':
-			inQ = !inQ
-		case s[i] == '#' && !inQ:
-			return s[:i]
-		}
-	}
-	return s
-}
-
-func unquote(s string) (string, error) {
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		return strconv.Unquote(s)
-	}
-	return "", fmt.Errorf("expected quoted string, got %q", s)
 }

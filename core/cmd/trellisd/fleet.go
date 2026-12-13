@@ -44,10 +44,9 @@ var newFleetNode func(tailnet.Config) (tailnet.Node, error)
 // serveFleet starts the fleet runtime when the core config enables it. It returns nil, nil when
 // the fleet is off, so no fleet code runs.
 func serveFleet(ctx context.Context, srv *api.Server, launcher *supervisor.Launcher, w *ledger.Writer,
-	configPath, stateDir, releaseRoot, nodeID, roleFlag string, forceRealm bool) (*fleetd.Runtime, error) {
-	fc, err := budget.LoadFleetConfig(configPath)
-	if err != nil || !fc.Enabled {
-		return nil, err
+	fc budget.FleetConfig, stateDir, releaseRoot, nodeID, roleFlag string, forceRealm bool) (*fleetd.Runtime, error) {
+	if !fc.Enabled {
+		return nil, nil
 	}
 	role, err := realm.LoadRole(stateDir)
 	var e *errs.Error

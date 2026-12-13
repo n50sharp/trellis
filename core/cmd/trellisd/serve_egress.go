@@ -27,16 +27,12 @@ func egressFlag(fs *flag.FlagSet) *string {
 	return fs.String("egress", egress.DefaultPath(), "path to egress.toml (missing file = no egress profiles)")
 }
 
-// serveEgress loads the egress profiles and installs the proxy and the redaction filter on srv;
+// wireEgress loads the egress profiles and installs the proxy and the redaction filter on srv;
 // the handler is returned so pane tunnels share its policy and audit path.
-func serveEgress(srv *api.Server, path, coreConfig string, rec *telemetry.Recorder, v *vault.Vault) (*egress.Handler, error) {
+func wireEgress(srv *api.Server, path string, proto egress.Prototype, rec *telemetry.Recorder, v *vault.Vault) (*egress.Handler, error) {
 	profiles, err := egress.Load(path)
 	if err != nil {
 		return nil, fmt.Errorf("load egress profiles: %w", err)
-	}
-	proto, err := loadPrototype(coreConfig)
-	if err != nil {
-		return nil, err
 	}
 	if proto.Open {
 		fmt.Fprintln(os.Stderr, "trellisd: PROTOTYPE OPEN MODE: every egress host is permitted (recorded as prototype_open); demos only")

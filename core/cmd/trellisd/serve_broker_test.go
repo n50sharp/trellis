@@ -15,6 +15,7 @@ import (
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/blob"
 	"trellis.dev/core/internal/broker"
+	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/egress"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/ledger"
@@ -175,7 +176,11 @@ func TestServeBudget(t *testing.T) {
 	srv := &api.Server{Ledger: w, HTTP: h}
 	cfg := filepath.Join(dir, "core.toml")
 	os.WriteFile(cfg, []byte("[budget]\nagent_daily_usd = 5.0\nnode_monthly_usd = 100.0\n"), 0o600)
-	b, err := serveBudget(srv, w, cfg, dir)
+	bc, err := budget.LoadConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := serveBudget(srv, w, bc, dir)
 	if err != nil || b == nil || srv.Budget != b || h.Budget == nil {
 		t.Fatalf("budget wiring: %v", err)
 	}
@@ -183,11 +188,14 @@ func TestServeBudget(t *testing.T) {
 		t.Fatalf("day limit %v", b.DayLimit("coder"))
 	}
 	// missing file = defaults; a broken file is an error
-	if _, err := serveBudget(&api.Server{Ledger: w}, w, filepath.Join(dir, "absent.toml"), dir); err != nil {
+	if bc, err = budget.LoadConfig(filepath.Join(dir, "absent.toml")); err != nil {
+		t.Fatalf("missing config: %v", err)
+	}
+	if _, err := serveBudget(&api.Server{Ledger: w}, w, bc, dir); err != nil {
 		t.Fatalf("missing config: %v", err)
 	}
 	os.WriteFile(cfg, []byte("[budget]\nagent_daily_usd = lots\n"), 0o600)
-	if _, err := serveBudget(&api.Server{Ledger: w}, w, cfg, dir); err == nil {
+	if _, err := budget.LoadConfig(cfg); err == nil {
 		t.Fatal("broken config accepted")
 	}
 }

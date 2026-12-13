@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"trellis.dev/core/internal/api"
@@ -35,72 +34,47 @@ const defaultCanvasAuxSocket = "/run/trellis/aux/canvas.sock"
 const defaultCanvasAuxPipe = `\\.\pipe\trellis-canvas`
 
 func loadPaneConfig(path string) (paneConfig, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return paneConfig{}, nil
-	}
+	data, err := budget.ReadCore(path)
 	if err != nil {
-		return paneConfig{}, fmt.Errorf("read core config %q: %w", path, err)
+		return paneConfig{}, err
 	}
 	return parsePaneConfig(data)
 }
 
 func parsePaneConfig(data []byte) (paneConfig, error) {
+	return paneTable(budget.ParseCore(data))
+}
+
+func paneTable(doc budget.CoreDoc) (paneConfig, error) {
 	var c paneConfig
-	sec := ""
-	unq := func(s string) (string, error) {
-		if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-			return strconv.Unquote(s)
-		}
-		return "", fmt.Errorf("expected quoted string, got %q", s)
-	}
-	nonNeg := func(s string) (int, error) {
-		n, err := strconv.Atoi(s)
+	nonNeg := func(e budget.CoreEntry) (int, error) {
+		n, err := e.Int()
 		if err != nil || n < 0 {
-			return 0, fmt.Errorf("want non-negative int, got %q", s)
+			return 0, fmt.Errorf("want non-negative int, got %v", e.Value)
 		}
 		return n, nil
 	}
-	for i, raw := range strings.Split(string(data), "\n") {
-		if idx := strings.IndexByte(raw, '#'); idx >= 0 && !strings.Contains(raw[:idx], `"`) {
-			raw = raw[:idx]
-		}
-		line := strings.TrimSpace(raw)
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			sec = strings.TrimSpace(line[1 : len(line)-1])
-			continue
-		}
-		if sec != "pane" {
-			continue
-		}
-		k, v, ok := strings.Cut(line, "=")
-		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
-		var err error
-		switch k {
+	err := doc.Each("pane", "[pane] ", func(e budget.CoreEntry) (err error) {
+		switch e.Key {
 		case "enabled":
-			c.Enabled, err = strconv.ParseBool(v)
+			c.Enabled, err = e.Bool()
 		case "chromium_path":
-			c.Browser, err = unq(v)
+			c.Browser, err = e.Str()
 		case "chromium_sha256":
-			c.BrowserSHA256, err = unq(v)
+			c.BrowserSHA256, err = e.Str()
 		case "replay_days":
-			c.ReplayDays, err = nonNeg(v)
+			c.ReplayDays, err = nonNeg(e)
 		case "replay_irreversible_days":
-			c.ReplayIrreversibleDays, err = nonNeg(v)
+			c.ReplayIrreversibleDays, err = nonNeg(e)
 		case "replay_max_gb":
-			c.ReplayMaxGB, err = nonNeg(v)
+			c.ReplayMaxGB, err = nonNeg(e)
 		default:
-			err = fmt.Errorf("unknown key %q", k)
-			if !ok {
-				err = fmt.Errorf("expected key = value")
-			}
+			err = fmt.Errorf("unknown key %q", e.Key)
 		}
-		if err != nil {
-			return paneConfig{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("core config line %d: [pane] %v", i+1, err))
-		}
+		return err
+	})
+	if err != nil {
+		return paneConfig{}, err
 	}
 	if c.Enabled {
 		if strings.TrimSpace(c.Browser) == "" {
@@ -182,16 +156,13 @@ func paneLiveConfig(rt *fleetd.Runtime, role, nodeID, stateDir string) *live.Con
 }
 
 func servePane(srv *api.Server, procSvc *proc.Service, eg *egress.Handler, fleetRT *fleetd.Runtime, brokerSvc *broker.Service,
-	liveCfg *live.Config, configPath, auxSocket string) (*live.Service, paneConfig, error) {
-	pc, err := loadPaneConfig(configPath)
-	if err != nil {
-		return nil, paneConfig{}, err
+	liveCfg *live.Config, core coreConfig, configPath, auxSocket string) (*live.Service, paneConfig, error) {
+	if core.PaneErr != nil { // a bad [pane] table leaves the whole app-control slice off
+		return nil, paneConfig{}, core.PaneErr
 	}
-	fc, err := budget.LoadFleetConfig(configPath)
-	if err != nil {
-		return nil, paneConfig{}, err
-	}
+	pc, fc := core.Pane, core.Fleet
 	pc.OwnerLogin = fc.OwnerLogin
+	var err error
 	if procSvc != nil {
 		procSvc.SetPaneConfig(pane.Config{Enabled: pc.Enabled, ChromiumPath: pc.Browser, ChromiumSHA256: pc.BrowserSHA256})
 		if pc.Enabled && srv != nil {

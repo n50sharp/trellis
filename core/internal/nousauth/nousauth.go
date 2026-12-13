@@ -18,8 +18,6 @@
 package nousauth
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,11 +26,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/errs"
 )
 
@@ -71,52 +69,32 @@ func Configured(id string) bool {
 	return id != "" && id != PlaceholderClientID
 }
 
-// ClientIDFromConfig reads [nous] client_id from the core config at path (TOML subset: a quoted string,
-// # comments). A missing file, section, key or an empty value gives DefaultClientID (hermes-cli).
+// ClientIDFromConfig reads [nous] client_id from the core config at path. A missing or unreadable file,
+// section, key or an empty value gives DefaultClientID (hermes-cli).
 func ClientIDFromConfig(path string) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return DefaultClientID
-	}
-	section := ""
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for sc.Scan() {
-		line := strings.TrimSpace(stripComment(sc.Text()))
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section = strings.TrimSpace(line[1 : len(line)-1])
-			continue
-		}
-		k, val, ok := strings.Cut(line, "=")
-		if section != "nous" || !ok || strings.TrimSpace(k) != "client_id" {
-			continue
-		}
-		val = strings.TrimSpace(val)
-		if len(val) >= 2 && val[0] == '\'' && val[len(val)-1] == '\'' {
-			val = val[1 : len(val)-1]
-		} else if s, err := strconv.Unquote(val); err == nil {
-			val = s
-		}
-		if val = strings.TrimSpace(val); val != "" {
-			return val
+	for _, e := range nousTable(path) {
+		if s := strings.TrimSpace(text(e)); e.Key == "client_id" && s != "" {
+			return s
 		}
 	}
 	return DefaultClientID
 }
 
-// stripComment drops a # comment that is not inside a quoted string.
-func stripComment(s string) string {
-	var q byte
-	for i := 0; i < len(s); i++ {
-		switch c := s[i]; {
-		case q != 0 && c == q:
-			q = 0
-		case q == 0 && (c == '"' || c == '\''):
-			q = c
-		case q == 0 && c == '#':
-			return s[:i]
-		}
+// nousTable is read at every call: sign-in and the fallback follow edits to core.toml without a restart.
+func nousTable(path string) []budget.CoreEntry {
+	data, err := budget.ReadCore(path)
+	if err != nil {
+		return nil
 	}
-	return s
+	return budget.ParseCore(data).Table("nous")
+}
+
+// text is the value of a [nous] line: a quoted string, or else the bare text as written.
+func text(e budget.CoreEntry) string {
+	if s, err := e.Str(); err == nil {
+		return s
+	}
+	return e.Raw
 }
 
 // Client talks to the Nous portal. Zero fields get defaults: DefaultPortalURL, a direct (no proxy) HTTP client,

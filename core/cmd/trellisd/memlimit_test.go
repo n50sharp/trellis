@@ -1,10 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"testing"
+
+	"trellis.dev/core/internal/budget"
 )
 
 // The soft memory limit set at serve start.
@@ -66,7 +70,7 @@ func TestParseMemoryLimitMB(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := parseMemoryLimitMB([]byte(c.in))
+			got, err := memoryLimitMB(budget.ParseCore([]byte(c.in)))
 			if (err != nil) != c.wantErr || got != c.want {
 				t.Fatalf("got %d, err %v; want %d, err=%v", got, err, c.want, c.wantErr)
 			}
@@ -76,14 +80,33 @@ func TestParseMemoryLimitMB(t *testing.T) {
 
 func TestLoadMemoryLimitMB(t *testing.T) {
 	dir := t.TempDir()
-	if mb, err := loadMemoryLimitMB(filepath.Join(dir, "none.toml")); mb != 0 || err != nil {
+	load := func(p string) (int, error) {
+		c, err := loadCoreConfig(p, t.Logf)
+		return c.MemoryMB, err
+	}
+	if mb, err := load(filepath.Join(dir, "none.toml")); mb != 0 || err != nil {
 		t.Fatalf("missing file: %d, %v", mb, err)
 	}
 	p := filepath.Join(dir, "core.toml")
 	if err := os.WriteFile(p, []byte("[core]\nmemory_limit_mb = 2048\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if mb, err := loadMemoryLimitMB(p); mb != 2048 || err != nil {
+	if mb, err := load(p); mb != 2048 || err != nil {
 		t.Fatalf("file: %d, %v", mb, err)
 	}
+}
+
+func TestLoadCoreConfigBadMemoryLimitOnlyLogged(t *testing.T) {
+	p := writeCoreTOML(t, "[core]\nmemory_limit_mb = lots\n")
+	var logs []string
+	c, err := loadCoreConfig(p, func(format string, a ...any) { logs = append(logs, fmt.Sprintf(format, a...)) })
+	if err != nil || c.MemoryMB != 0 {
+		t.Fatalf("got %d, %v; want 0, nil", c.MemoryMB, err)
+	}
+	for _, l := range logs {
+		if strings.HasPrefix(l, "memory limit:") {
+			return
+		}
+	}
+	t.Fatalf("not logged: %q", logs)
 }

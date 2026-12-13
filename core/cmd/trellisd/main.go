@@ -25,6 +25,7 @@ import (
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/live"
 	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/release"
 	"trellis.dev/core/internal/stop"
@@ -456,8 +457,15 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 2
 	}
 
-	// Soft memory limit before any heavy work (memlimit.go); GOMEMLIMIT wins when set.
-	setServeMemoryLimit(*coreConfig, func(f string, a ...any) { fmt.Fprintf(stderr, "trellisd serve: "+f+"\n", a...) })
+	// v1.2.0 M2 (R206): soft memory limit before any heavy work (memlimit.go); GOMEMLIMIT wins when set.
+	// core.toml is read here, once; the start steps below get their own tables.
+	logf := func(f string, a ...any) { fmt.Fprintf(stderr, "trellisd serve: "+f+"\n", a...) }
+	core, err := loadCoreConfig(*coreConfig, logf)
+	if err != nil {
+		logf("%v", err)
+		return 1
+	}
+	setServeMemoryLimit(core.MemoryMB, logf)
 
 	var (
 		eng          *policy.Engine
@@ -599,7 +607,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}()
 
 	v := serveVault(ctx, srv, stateDir, w)
-	egressH, err := serveEgress(srv, *egressPath, *coreConfig, rec, v)
+	egressH, err := wireEgress(srv, *egressPath, core.Prototype, rec, v)
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: %v\n", err)
 		return 1
@@ -618,13 +626,13 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		f := procSvc.StopAllPanes
 		stopPanes.Store(&f)
 	}
-	if _, err := serveBudget(srv, w, *coreConfig, stateDir); err != nil {
+	if _, err := serveBudget(srv, w, core.Budget, stateDir); err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: budget: %v\n", err)
 		return 1
 	}
 	releaseRoot := resolveReleaseRoot(fs, procOpts, stateDir)
-	serveRestart(srv, stateDir, w, nil) // node.restart with probation guard and ledger audit
-	fleetRT, err := serveFleet(ctx, srv, launcher, w, *coreConfig, stateDir, releaseRoot, nodeID, role, *forceRealm)
+	serveRestart(srv, stateDir, w, nil) // R34: node.restart with probation guard and ledger audit
+	fleetRT, err := serveFleet(ctx, srv, launcher, w, core.Fleet, stateDir, releaseRoot, nodeID, role, *forceRealm)
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: fleet: %v\n", err)
 		return 1
@@ -663,11 +671,12 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		srv.Logf("broker unavailable: %v", err)
 	}
-	// App-control slice (design 10): pane.cdp, pane config, live service, canvas.
-	lv, _, err := servePane(srv, procSvc, egressH, fleetRT, brokerSvc, paneLiveConfig(fleetRT, role, nodeID, stateDir), *coreConfig, "")
+	// App-control slice (spec 008, design 10): pane.cdp, pane config, live service, canvas.
+	var lv *live.Service
+	lv, _, err = servePane(srv, procSvc, egressH, fleetRT, brokerSvc, paneLiveConfig(fleetRT, role, nodeID, stateDir), core, *coreConfig, "")
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: pane: %v\n", err)
-		if pc, _ := loadPaneConfig(*coreConfig); pc.Enabled {
+		if core.Pane.Enabled {
 			return 1
 		}
 	}

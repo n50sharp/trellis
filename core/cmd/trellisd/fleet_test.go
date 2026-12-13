@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/ledger"
@@ -40,6 +41,15 @@ func fleetLedger(t *testing.T, dir string) *ledger.Writer {
 	return w
 }
 
+func fleetCfg(t *testing.T, path string) budget.FleetConfig {
+	t.Helper()
+	c, err := budget.LoadFleetConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
 func TestServeFleetDisabledRunsNothing(t *testing.T) {
 	dir := t.TempDir()
 	w := fleetLedger(t, dir)
@@ -52,7 +62,7 @@ func TestServeFleetDisabledRunsNothing(t *testing.T) {
 	newFleetNode = func(tailnet.Config) (tailnet.Node, error) { called = true; return nil, nil }
 	defer func() { newFleetNode = nil }()
 	for _, c := range []string{cfg, filepath.Join(dir, "missing.toml")} {
-		rt, err := serveFleet(context.Background(), srv, nil, w, c, dir, "", "n-local", "minion", false)
+		rt, err := serveFleet(context.Background(), srv, nil, w, fleetCfg(t, c), dir, "", "n-local", "minion", false)
 		if err != nil || rt != nil || srv.Fleet != nil || called {
 			t.Fatalf("fleet ran: %v %v %v", rt, err, called)
 		}
@@ -78,7 +88,7 @@ func TestServeFleetOverlordOnFakeNet(t *testing.T) {
 	}
 	defer func() { newFleetNode = nil }()
 	srv := &api.Server{}
-	rt, err := serveFleet(context.Background(), srv, nil, w, cfg, dir, "", "n-local", "overlord", false)
+	rt, err := serveFleet(context.Background(), srv, nil, w, fleetCfg(t, cfg), dir, "", "n-local", "overlord", false)
 	if err != nil || rt == nil {
 		t.Fatal(err)
 	}
@@ -338,7 +348,7 @@ func TestServeFleetReleaseRootAndHeartbeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	ovSrv := &api.Server{}
-	ovRT, err := serveFleet(context.Background(), ovSrv, nil, ovW, ovCfg, ovDir, "", "n-ov", "overlord", false)
+	ovRT, err := serveFleet(context.Background(), ovSrv, nil, ovW, fleetCfg(t, ovCfg), ovDir, "", "n-ov", "overlord", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +392,7 @@ func TestServeFleetReleaseRootAndHeartbeat(t *testing.T) {
 	close2 := connectAuxPing(t, mnSrv)
 	defer close2()
 
-	mnRT, err := serveFleet(context.Background(), mnSrv, nil, mnW, mnCfg, mnDir, customReleaseRoot, "n-m1", "minion", false)
+	mnRT, err := serveFleet(context.Background(), mnSrv, nil, mnW, fleetCfg(t, mnCfg), mnDir, customReleaseRoot, "n-m1", "minion", false)
 	if err != nil {
 		t.Fatal(err)
 	}

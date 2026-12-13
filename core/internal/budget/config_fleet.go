@@ -1,16 +1,9 @@
 package budget
 
-// [fleet] table of the core config file.
-// It lives beside the [budget] parser because both read the same file with the same TOML subset.
+// [fleet] table of the core config file (specs/006-m2-the-fleet/spec.md design decisions 1 and 7; T067).
+// It lives beside the [budget] parser because both read the same file.
 
-import (
-	"fmt"
-	"os"
-	"strconv"
-	"strings"
-
-	"trellis.dev/core/internal/errs"
-)
+import "fmt"
 
 // FleetConfig is the [fleet] table of the core config file:
 //
@@ -43,76 +36,58 @@ func defaultFleetConfig() FleetConfig {
 
 // LoadFleetConfig reads the [fleet] keys from path. A missing file is the default (fleet off).
 func LoadFleetConfig(path string) (FleetConfig, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return defaultFleetConfig(), nil
-	}
+	data, err := ReadCore(path)
 	if err != nil {
-		return FleetConfig{}, fmt.Errorf("read core config %q: %w", path, err)
+		return FleetConfig{}, err
 	}
 	return ParseFleetConfig(data)
 }
 
 // ParseFleetConfig parses the [fleet] table; other tables are ignored.
-func ParseFleetConfig(data []byte) (FleetConfig, error) {
+func ParseFleetConfig(data []byte) (FleetConfig, error) { return FleetTable(ParseCore(data)) }
+
+// FleetTable reads [fleet] from an already parsed core config.
+func FleetTable(doc CoreDoc) (FleetConfig, error) {
 	c := defaultFleetConfig()
-	section := ""
-	for i, raw := range strings.Split(string(data), "\n") {
-		line := strings.TrimSpace(stripComment(raw))
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section = strings.TrimSpace(line[1 : len(line)-1])
-			continue
-		}
-		if section != "fleet" {
-			continue
-		}
-		key, val, ok := strings.Cut(line, "=")
-		key, val = strings.TrimSpace(key), strings.TrimSpace(val)
-		var err error
-		switch key {
+	err := doc.Each("fleet", "[fleet] ", func(e CoreEntry) (err error) {
+		switch e.Key {
 		case "enabled":
-			c.Enabled, err = strconv.ParseBool(val)
+			c.Enabled, err = e.Bool()
 		case "heartbeat_s":
-			c.HeartbeatS, err = parseIntRange(val, 1, 3600)
+			c.HeartbeatS, err = intRange(e, 1, 3600)
 		case "hostname":
-			c.Hostname, err = unquote(val)
+			c.Hostname, err = e.Str()
 		case "authkey_file":
-			c.AuthKeyFile, err = unquote(val)
+			c.AuthKeyFile, err = e.Str()
 		case "control_url":
-			c.ControlURL, err = unquote(val)
+			c.ControlURL, err = e.Str()
 		case "get_dir":
-			c.GetDir, err = unquote(val)
+			c.GetDir, err = e.Str()
 		case "lease_s":
-			c.LeaseS, err = parseIntRange(val, 1, 86400)
+			c.LeaseS, err = intRange(e, 1, 86400)
 		case "cred_ttl_s":
-			c.CredTTLS, err = parseIntRange(val, 1, 86400)
+			c.CredTTLS, err = intRange(e, 1, 86400)
 		case "key_rotate_days":
-			c.KeyRotateDays, err = parseIntRange(val, 1, 3650)
+			c.KeyRotateDays, err = intRange(e, 1, 3650)
 		case "max_object_mb":
-			c.MaxObjectMB, err = parseIntRange(val, 1, 1024)
+			c.MaxObjectMB, err = intRange(e, 1, 1024)
 		case "require_cred":
-			c.RequireCred, err = strconv.ParseBool(val)
+			c.RequireCred, err = e.Bool()
 		case "owner_login":
-			c.OwnerLogin, err = unquote(val)
+			c.OwnerLogin, err = e.Str()
 		default:
-			if !ok {
-				err = fmt.Errorf("expected key = value")
-			} else {
-				err = fmt.Errorf("unknown key %q", key)
-			}
+			err = fmt.Errorf("unknown key %q", e.Key)
 		}
-		if err != nil {
-			return FleetConfig{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("core config line %d: [fleet] %v", i+1, err))
-		}
+		return err
+	})
+	if err != nil {
+		return FleetConfig{}, err
 	}
 	return c, nil
 }
 
-func parseIntRange(val string, minV, maxV int) (int, error) {
-	n, err := strconv.Atoi(val)
+func intRange(e CoreEntry, minV, maxV int) (int, error) {
+	n, err := e.Int()
 	if err == nil && (n < minV || n > maxV) {
 		return 0, fmt.Errorf("%d out of range %d..%d", n, minV, maxV)
 	}
