@@ -112,6 +112,53 @@ func (s *Server) toRedactedEventRecord(ev ledger.Event) EventRecord {
 	return rec
 }
 
+func buildQueryFilter(afterSeq int64, limit int, actor string, types []string, agentID, sessionID, sinceRaw, untilRaw string) (ledger.QueryFilter, *errs.Error) {
+	if afterSeq < 0 {
+		return ledger.QueryFilter{}, errs.New(errs.E_BAD_REQUEST, "after_seq must not be negative")
+	}
+	if limit < 0 {
+		return ledger.QueryFilter{}, errs.New(errs.E_BAD_REQUEST, "limit must not be negative")
+	}
+	since, errObj := parseRFC3339Param("since", sinceRaw)
+	if errObj != nil {
+		return ledger.QueryFilter{}, errObj
+	}
+	until, errObj := parseRFC3339Param("until", untilRaw)
+	if errObj != nil {
+		return ledger.QueryFilter{}, errObj
+	}
+	if since != nil && until != nil && since.After(*until) {
+		return ledger.QueryFilter{}, errs.New(errs.E_BAD_REQUEST, "since must not be after until")
+	}
+	return ledger.QueryFilter{
+		Actor:     actor,
+		Types:     types,
+		AgentIDs:  agentVariants(strings.TrimPrefix(agentID, "agent:")),
+		SessionID: sessionID,
+		Since:     since,
+		Until:     until,
+		AfterSeq:  afterSeq,
+	}, nil
+}
+
+func applyAgentPrincipal(qf *ledger.QueryFilter, principal, agentFilter, verb string) *errs.Error {
+	callerClass, _ := ClassifyPrincipal(principal)
+	if callerClass == PermAgent {
+		callerAgentID := strings.TrimPrefix(principal, "agent:")
+		if agentFilter != "" {
+			if strings.TrimPrefix(agentFilter, "agent:") != callerAgentID {
+				return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("agent principal %q cannot %s events for agent %q", principal, verb, agentFilter))
+			}
+			qf.AgentIDs = agentVariants(callerAgentID)
+		} else {
+			qf.PrincipalOrAgent = agentVariants(callerAgentID)
+		}
+	} else if agentFilter != "" {
+		qf.AgentIDs = agentVariants(strings.TrimPrefix(agentFilter, "agent:"))
+	}
+	return nil
+}
+
 func (s *Server) handleLedgerQuery(ctx context.Context, principal, method string, rawParams json.RawMessage) (any, int, *errs.Error) {
 	if s.Ledger == nil {
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "ledger writer is not configured")
@@ -121,54 +168,18 @@ func (s *Server) handleLedgerQuery(ctx context.Context, principal, method string
 	if e := decodeParams(method, rawParams, &params, paramsOptional); e != nil {
 		return nil, rpcCodeInvalidParams, e
 	}
-	if params.AfterSeq < 0 {
-		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "after_seq must not be negative")
-	}
-	if params.Limit < 0 {
-		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "limit must not be negative")
+	qf, errObj := buildQueryFilter(params.AfterSeq, params.Limit, params.Actor, params.Types, params.AgentID, params.SessionID, params.Since, params.Until)
+	if errObj != nil {
+		return nil, rpcCodeInvalidParams, errObj
 	}
 	limit := params.Limit
 	if limit == 0 || limit > MaxReadLimit {
 		limit = MaxReadLimit
 	}
-
-	since, errObj := parseRFC3339Param("since", params.Since)
-	if errObj != nil {
-		return nil, rpcCodeInvalidParams, errObj
-	}
-	until, errObj := parseRFC3339Param("until", params.Until)
-	if errObj != nil {
-		return nil, rpcCodeInvalidParams, errObj
-	}
-	if since != nil && until != nil && since.After(*until) {
-		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "since must not be after until")
-	}
-
-	qf := ledger.QueryFilter{
-		Actor:     params.Actor,
-		Types:     params.Types,
-		SessionID: params.SessionID,
-		Since:     since,
-		Until:     until,
-		AfterSeq:  params.AfterSeq,
-		Limit:     limit,
-		EventIDs:  params.EventIDs,
-	}
-
-	callerClass, _ := ClassifyPrincipal(principal)
-	if callerClass == PermAgent {
-		callerAgentID := strings.TrimPrefix(principal, "agent:")
-		if params.AgentID != "" {
-			filterAgent := strings.TrimPrefix(params.AgentID, "agent:")
-			if filterAgent != callerAgentID {
-				return nil, rpcCodeServerError, errs.New(errs.E_FORBIDDEN, fmt.Sprintf("agent principal %q cannot query events for agent %q", principal, params.AgentID))
-			}
-			qf.AgentIDs = agentVariants(callerAgentID)
-		} else {
-			qf.PrincipalOrAgent = agentVariants(callerAgentID)
-		}
-	} else if params.AgentID != "" {
-		qf.AgentIDs = agentVariants(strings.TrimPrefix(params.AgentID, "agent:"))
+	qf.Limit = limit
+	qf.EventIDs = params.EventIDs
+	if errObj := applyAgentPrincipal(&qf, principal, params.AgentID, "query"); errObj != nil {
+		return nil, rpcCodeServerError, errObj
 	}
 
 	res, err := s.Ledger.Query(ctx, qf)
@@ -203,11 +214,9 @@ func (s *Server) handleAuditExport(ctx context.Context, _, method string, rawPar
 	if e := decodeParams(method, rawParams, &params, paramsOptional); e != nil {
 		return nil, rpcCodeInvalidParams, e
 	}
-	if params.AfterSeq < 0 {
-		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "after_seq must not be negative")
-	}
-	if params.Limit < 0 {
-		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "limit must not be negative")
+	qf, errObj := buildQueryFilter(params.AfterSeq, params.Limit, params.Actor, params.Types, params.AgentID, params.SessionID, params.Since, params.Until)
+	if errObj != nil {
+		return nil, rpcCodeInvalidParams, errObj
 	}
 
 	format := strings.ToLower(strings.TrimSpace(params.Format))
@@ -217,30 +226,6 @@ func (s *Server) handleAuditExport(ctx context.Context, _, method string, rawPar
 	case "csv":
 	default:
 		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("unsupported audit.export format %q (expected csv or json)", params.Format))
-	}
-
-	since, errObj := parseRFC3339Param("since", params.Since)
-	if errObj != nil {
-		return nil, rpcCodeInvalidParams, errObj
-	}
-	until, errObj := parseRFC3339Param("until", params.Until)
-	if errObj != nil {
-		return nil, rpcCodeInvalidParams, errObj
-	}
-	if since != nil && until != nil && since.After(*until) {
-		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "since must not be after until")
-	}
-
-	qf := ledger.QueryFilter{
-		Actor:     params.Actor,
-		Types:     params.Types,
-		SessionID: params.SessionID,
-		Since:     since,
-		Until:     until,
-		AfterSeq:  params.AfterSeq,
-	}
-	if params.AgentID != "" {
-		qf.AgentIDs = agentVariants(strings.TrimPrefix(params.AgentID, "agent:"))
 	}
 
 	var buf bytes.Buffer
@@ -256,6 +241,7 @@ func (s *Server) handleAuditExport(ctx context.Context, _, method string, rawPar
 		enc.SetEscapeHTML(false)
 	}
 
+	cursor := params.AfterSeq + 1
 	count := 0
 	for {
 		pageLimit := MaxReadLimit
@@ -268,13 +254,12 @@ func (s *Server) handleAuditExport(ctx context.Context, _, method string, rawPar
 				pageLimit = remaining
 			}
 		}
-		qf.Limit = pageLimit
 
-		res, err := s.Ledger.Query(ctx, qf)
+		evs, next, err := s.Ledger.Page(ctx, qf, cursor, pageLimit)
 		if err != nil {
 			return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
 		}
-		for _, ev := range res.Events {
+		for _, ev := range evs {
 			row := s.buildAuditExportRow(ev)
 			if format == "csv" {
 				rec := []string{
@@ -298,10 +283,10 @@ func (s *Server) handleAuditExport(ctx context.Context, _, method string, rawPar
 			}
 			count++
 		}
-		if !res.HasMore || len(res.Events) == 0 {
+		if next == 0 {
 			break
 		}
-		qf.AfterSeq = res.NextAfterSeq
+		cursor = next
 	}
 	if cw != nil {
 		cw.Flush()

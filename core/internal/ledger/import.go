@@ -16,9 +16,6 @@ import (
 	"strings"
 )
 
-const importedCols = `node_id, seq, event_id, ts, agent_id, session_id, turn_id, kind, principal, sensitivity,
-  key_id, payload_ct, blob_ref, payload_hash, prev_hash, hash`
-
 // importedMigrate adds ledger_node_id to an imported_events table made before it existed.
 const importedMigrate = `ALTER TABLE imported_events ADD COLUMN ledger_node_id TEXT NOT NULL DEFAULT ''`
 
@@ -29,11 +26,10 @@ func migrateImported(db *sql.DB) error {
 	return nil
 }
 
-// ImportedEvent is an imported event with its arrival position on this node (import_seq, increasing in
+// ImportedEvent is an imported event with its arrival position on this node (ImportSeq, increasing in
 // the order events were stored, across all origins).
 type ImportedEvent struct {
 	Event
-	ImportSeq int64
 }
 
 // Import stores events replicated from origin (the sender's fleet node id) as imported (imported = 1),
@@ -58,8 +54,8 @@ func (w *Writer) Import(ctx context.Context, origin string, events []Event) erro
 		if e.Payload != nil {
 			ct = e.Payload
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO imported_events (`+importedCols+`, ledger_node_id)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, origin, e.Seq, e.EventID, e.TS, toNullString(e.AgentID),
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO imported_events (`+eventBaseCols+`, ledger_node_id)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.Seq, e.EventID, origin, e.TS, toNullString(e.AgentID),
 			toNullString(e.SessionID), toNullString(e.TurnID), e.Kind, e.Principal, e.Sensitivity,
 			toNullString(e.KeyID), ct, toNullString(e.BlobRef), e.PayloadHash, e.PrevHash, e.Hash, e.NodeID); err != nil {
 			return fmt.Errorf("ledger: import seq %d: %w", e.Seq, err)
@@ -68,24 +64,17 @@ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, origin, e.Seq, e.EventID, e.TS, toN
 	return tx.Commit()
 }
 
-func scanImported(rows *sql.Rows) ([]ImportedEvent, error) {
+func scanImportedEvents(rows *sql.Rows) ([]Event, error) {
 	defer rows.Close()
-	var out []ImportedEvent
+	var out []Event
 	for rows.Next() {
-		var ie ImportedEvent
-		e := &ie.Event
-		var ag, se, tu, ky, br *string
-		if err := rows.Scan(&ie.ImportSeq, &e.NodeID, &e.Seq, &e.EventID, &e.TS, &ag, &se, &tu, &e.Kind, &e.Principal,
-			&e.Sensitivity, &ky, &e.Payload, &br, &e.PayloadHash, &e.PrevHash, &e.Hash); err != nil {
+		var importSeq int64
+		ev, err := scanEvent(rows, &importSeq)
+		if err != nil {
 			return nil, fmt.Errorf("ledger: imported scan: %w", err)
 		}
-		for p, v := range map[*string]*string{&e.AgentID: ag, &e.SessionID: se, &e.TurnID: tu, &e.KeyID: ky, &e.BlobRef: br} {
-			if v != nil {
-				*p = *v
-			}
-		}
-		e.Imported = 1
-		out = append(out, ie)
+		ev.ImportSeq = importSeq
+		out = append(out, ev)
 	}
 	return out, rows.Err()
 }
@@ -98,33 +87,41 @@ func (w *Writer) ImportedEvents(node string, fromSeq int64, limit int) ([]Event,
 	if w.db == nil {
 		return nil, errors.New("ledger: writer is closed")
 	}
-	rows, err := w.db.Query(`SELECT rowid, `+importedCols+` FROM imported_events
+	rows, err := w.db.Query(`SELECT `+eventBaseCols+`, 1 FROM imported_events
 WHERE seq >= ? AND (? = '' OR node_id = ?) ORDER BY node_id, seq LIMIT ?`, fromSeq, node, node, limit)
 	if err != nil {
 		return nil, fmt.Errorf("ledger: imported read: %w", err)
 	}
-	ies, err := scanImported(rows)
-	out := make([]Event, 0, len(ies))
-	for _, ie := range ies {
-		out = append(out, ie.Event)
-	}
-	return out, err
+	defer rows.Close()
+	return scanEventRows(rows)
 }
 
-// ImportedSince returns up to limit imported events with import_seq >= fromImportSeq in arrival order,
-// of one origin (node) or all (""). A reader that keeps the last import_seq it saw misses none.
-func (w *Writer) ImportedSince(node string, fromImportSeq int64, limit int) ([]ImportedEvent, error) {
+func (w *Writer) importedSinceEvents(node string, fromImportSeq int64, limit int) ([]Event, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.db == nil {
 		return nil, errors.New("ledger: writer is closed")
 	}
-	rows, err := w.db.Query(`SELECT rowid, `+importedCols+` FROM imported_events
+	rows, err := w.db.Query(`SELECT `+eventBaseCols+`, 1, rowid FROM imported_events
 WHERE rowid >= ? AND (? = '' OR node_id = ?) ORDER BY rowid LIMIT ?`, fromImportSeq, node, node, limit)
 	if err != nil {
 		return nil, fmt.Errorf("ledger: imported read: %w", err)
 	}
-	return scanImported(rows)
+	return scanImportedEvents(rows)
+}
+
+// ImportedSince returns up to limit imported events with import_seq >= fromImportSeq in arrival order,
+// of one origin (node) or all (""). A reader that keeps the last import_seq it saw misses none.
+func (w *Writer) ImportedSince(node string, fromImportSeq int64, limit int) ([]ImportedEvent, error) {
+	evs, err := w.importedSinceEvents(node, fromImportSeq, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ImportedEvent, len(evs))
+	for i, ev := range evs {
+		out[i] = ImportedEvent{Event: ev}
+	}
+	return out, nil
 }
 
 // ImportedHead returns the newest imported event of origin node (seq 0: none), to reseed the overlord's

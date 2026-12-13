@@ -39,6 +39,11 @@ type QueryFilter struct {
 	// in API handlers while keeping index-backed queries.
 	AgentIDs         []string
 	PrincipalOrAgent []string
+
+	// NodeID and Imported select imported events for Page: NodeID != "" && != Writer.NodeID()
+	// pages that origin's seq space; Imported == true pages all imported events in arrival order.
+	NodeID   string
+	Imported bool
 }
 
 // QueryResult holds one page of events ordered ascending by seq.
@@ -593,14 +598,7 @@ func (w *Writer) fetchEventsBySeqLocked(ctx context.Context, seqs []int64) ([]Ev
 	for i, s := range seqs {
 		args[i] = s
 	}
-	query := fmt.Sprintf(`
-		SELECT seq, event_id, node_id, ts, agent_id, session_id, turn_id,
-		       kind, principal, sensitivity, key_id, payload_ct, blob_ref,
-		       payload_hash, prev_hash, hash, imported
-		FROM events
-		WHERE seq IN (%s)
-		ORDER BY seq ASC
-	`, placeholders(len(seqs)))
+	query := fmt.Sprintf(`SELECT `+eventCols+` FROM events WHERE seq IN (%s) ORDER BY seq ASC`, placeholders(len(seqs)))
 	rows, err := w.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("ledger: fetch events by seq: %w", err)
@@ -614,14 +612,7 @@ func (w *Writer) queryByEventIDsLocked(ctx context.Context, f QueryFilter) (Quer
 	for _, id := range f.EventIDs {
 		args = append(args, id)
 	}
-	query := fmt.Sprintf(`
-		SELECT seq, event_id, node_id, ts, agent_id, session_id, turn_id,
-		       kind, principal, sensitivity, key_id, payload_ct, blob_ref,
-		       payload_hash, prev_hash, hash, imported
-		FROM events
-		WHERE event_id IN (%s)
-		ORDER BY seq ASC
-	`, placeholders(len(f.EventIDs)))
+	query := fmt.Sprintf(`SELECT `+eventCols+` FROM events WHERE event_id IN (%s) ORDER BY seq ASC`, placeholders(len(f.EventIDs)))
 	rows, err := w.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return QueryResult{}, fmt.Errorf("ledger: query event_ids: %w", err)
@@ -660,6 +651,9 @@ func eventMatchesFilter(ev Event, f QueryFilter) bool {
 	if f.AfterSeq > 0 && ev.Seq <= f.AfterSeq {
 		return false
 	}
+	if len(f.EventIDs) > 0 && !slices.Contains(f.EventIDs, ev.EventID) {
+		return false
+	}
 	if f.Actor != "" && ev.Principal != f.Actor {
 		return false
 	}
@@ -696,44 +690,9 @@ func eventMatchesFilter(ev Event, f QueryFilter) bool {
 func scanEventRows(rows *sql.Rows) ([]Event, error) {
 	var out []Event
 	for rows.Next() {
-		var (
-			ev        Event
-			agentID   sql.NullString
-			sessionID sql.NullString
-			turnID    sql.NullString
-			keyID     sql.NullString
-			payloadCT []byte
-			blobRef   sql.NullString
-		)
-		if err := rows.Scan(
-			&ev.Seq,
-			&ev.EventID,
-			&ev.NodeID,
-			&ev.TS,
-			&agentID,
-			&sessionID,
-			&turnID,
-			&ev.Kind,
-			&ev.Principal,
-			&ev.Sensitivity,
-			&keyID,
-			&payloadCT,
-			&blobRef,
-			&ev.PayloadHash,
-			&ev.PrevHash,
-			&ev.Hash,
-			&ev.Imported,
-		); err != nil {
-			return nil, fmt.Errorf("ledger: scan event: %w", err)
-		}
-		ev.AgentID = agentID.String
-		ev.SessionID = sessionID.String
-		ev.TurnID = turnID.String
-		ev.KeyID = keyID.String
-		if !blobRef.Valid {
-			ev.Payload = payloadCT
-		} else {
-			ev.BlobRef = blobRef.String
+		ev, err := scanEvent(rows)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, ev)
 	}
@@ -762,7 +721,8 @@ func (w *Writer) ReadIndexed(ctx context.Context, f QueryFilter, fromSeq int64, 
 	if err != nil {
 		return IndexedRead{}, false, err
 	}
-	if len(nf.Types) == 0 && nf.AgentID == "" && len(nf.AgentIDs) == 0 && nf.SessionID == "" {
+	if nf.Actor == "" && len(nf.Types) == 0 && nf.AgentID == "" && len(nf.AgentIDs) == 0 &&
+		len(nf.PrincipalOrAgent) == 0 && nf.SessionID == "" && nf.Since == nil && nf.Until == nil {
 		return IndexedRead{}, false, nil
 	}
 	if limit <= 0 || limit > DefaultMaxQueryLimit {

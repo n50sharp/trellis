@@ -28,7 +28,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"trellis.dev/core/internal/blob"
@@ -1208,23 +1207,12 @@ type LedgerReadResult struct {
 	Events []EventRecord `json:"events"`
 }
 
-// ledgerReadObserver, when set, is told about each ledger fetch made by ledger.read ("index" or
-// "scan" and the row count). It is a test seam for the R82-C2 page counts; nil in production.
-var ledgerReadObserver atomic.Pointer[func(source string, rows int)]
-
 // SetLedgerReadObserver installs the ledger.read fetch observer and returns a function that removes it.
 func SetLedgerReadObserver(fn func(source string, rows int)) (restore func()) {
-	ledgerReadObserver.Store(&fn)
-	return func() { ledgerReadObserver.Store(nil) }
+	return ledger.SetReadObserver(fn)
 }
 
-func observeLedgerRead(source string, rows int) {
-	if fn := ledgerReadObserver.Load(); fn != nil {
-		(*fn)(source, rows)
-	}
-}
-
-func (s *Server) handleLedgerRead(_ context.Context, principal, method string, rawParams json.RawMessage) (any, int, *errs.Error) {
+func (s *Server) handleLedgerRead(ctx context.Context, principal, method string, rawParams json.RawMessage) (any, int, *errs.Error) {
 	if s.Ledger == nil {
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "ledger writer is not configured")
 	}
@@ -1236,147 +1224,26 @@ func (s *Server) handleLedgerRead(_ context.Context, principal, method string, r
 	if params.Limit < 0 {
 		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "limit must not be negative")
 	}
-	limit := params.Limit
-	if limit == 0 || limit > MaxReadLimit {
-		limit = MaxReadLimit
+
+	qf := ledger.QueryFilter{
+		Types:     params.Filter.Kinds,
+		SessionID: params.Filter.SessionID,
+		NodeID:    params.Filter.NodeID,
+		Imported:  params.Filter.Imported,
 	}
-	fromSeq := params.FromSeq
-	if fromSeq < 1 {
-		fromSeq = 1
+	if errObj := applyAgentPrincipal(&qf, principal, params.Filter.AgentID, "read"); errObj != nil {
+		return nil, rpcCodeServerError, errObj
 	}
 
-	callerClass, _ := ClassifyPrincipal(principal)
-	callerAgentID := strings.TrimPrefix(principal, "agent:")
-	if callerClass == PermAgent && params.Filter.AgentID != "" {
-		filterAgent := strings.TrimPrefix(params.Filter.AgentID, "agent:")
-		if filterAgent != callerAgentID {
-			return nil, rpcCodeServerError, errs.New(errs.E_FORBIDDEN, fmt.Sprintf("agent principal %q cannot read events for agent %q", principal, params.Filter.AgentID))
-		}
+	evs, _, err := s.Ledger.Page(ctx, qf, params.FromSeq, params.Limit)
+	if err != nil {
+		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
 	}
 
-	matches := func(ev ledger.Event) bool {
-		if callerClass == PermAgent {
-			evAgent := strings.TrimPrefix(ev.AgentID, "agent:")
-			evPrinc := strings.TrimPrefix(ev.Principal, "agent:")
-			if evAgent != callerAgentID && evPrinc != callerAgentID {
-				return false
-			}
-		}
-		if len(params.Filter.Kinds) > 0 && !slices.Contains(params.Filter.Kinds, ev.Kind) {
-			return false
-		}
-		if params.Filter.SessionID != "" && ev.SessionID != params.Filter.SessionID {
-			return false
-		}
-		if params.Filter.AgentID != "" {
-			wantAgent := strings.TrimPrefix(params.Filter.AgentID, "agent:")
-			gotAgent := strings.TrimPrefix(ev.AgentID, "agent:")
-			if gotAgent != wantAgent {
-				return false
-			}
-		}
-		return true
+	out := make([]EventRecord, 0, len(evs))
+	for _, ev := range evs {
+		out = append(out, toEventRecord(ev))
 	}
-
-	// Read in bounded pages of MaxReadLimit events and filter each page, so at most
-	// one page is held in memory however large the ledger is (docs/spec/05-design.md
-	// section 1, "limit at most 500"). Never call s.Ledger.Read with limit 0 here:
-	// that loads every event from fromSeq to head.
-	out := make([]EventRecord, 0, limit)
-	cursor := fromSeq
-	// This node's own events by default. Events replicated from minions are only read on request, so a
-	// reader's from_seq cursor never mixes another node's seq space into the local one: filter.node_id reads
-	// one origin by its own seq, filter.imported reads every origin in arrival order (from_seq = import_seq).
-	local := !params.Filter.Imported && (params.Filter.NodeID == "" || params.Filter.NodeID == s.Ledger.NodeID())
-	// R82-C2: when kinds, agent_id or session_id is set, look the matching rows up in the event index
-	// (ledger.ReadIndexed) instead of paging through every event. The index is used only while its head
-	// is the ledger head; otherwise, or with no indexed field, this is the page scan below. matches()
-	// still runs on every row, so the agent-principal rule and the results are the same either way.
-	qf := ledger.QueryFilter{Types: params.Filter.Kinds, SessionID: params.Filter.SessionID}
-	if a := strings.TrimPrefix(params.Filter.AgentID, "agent:"); a != "" {
-		qf.AgentIDs = []string{a, "agent:" + a}
-	}
-	useIndex := local
-	for local && len(out) < limit {
-		if useIndex {
-			chunk := limit - len(out)
-			if callerClass == PermAgent {
-				chunk = MaxReadLimit // the agent rule may drop rows, so fetch a full chunk
-			}
-			res, ok, err := s.Ledger.ReadIndexed(context.Background(), qf, cursor, chunk)
-			if err != nil {
-				return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
-			}
-			if ok {
-				observeLedgerRead("index", len(res.Events))
-				for _, ev := range res.Events {
-					if len(out) < limit && matches(ev) {
-						out = append(out, toEventRecord(ev))
-					}
-				}
-				if !res.HasMore || len(res.Events) == 0 {
-					break
-				}
-				cursor = res.Events[len(res.Events)-1].Seq + 1
-				continue
-			}
-			useIndex = false // index missing, behind, or no indexed field: scan from the cursor
-		}
-		page, err := s.Ledger.Read(cursor, MaxReadLimit)
-		if err != nil {
-			return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
-		}
-		observeLedgerRead("scan", len(page))
-		for _, ev := range page {
-			if len(out) >= limit {
-				break
-			}
-			if matches(ev) {
-				out = append(out, toEventRecord(ev))
-			}
-		}
-		if len(page) < MaxReadLimit {
-			break
-		}
-		cursor = page[len(page)-1].Seq + 1
-	}
-	switch {
-	case params.Filter.Imported:
-		for ic := fromSeq; len(out) < limit; {
-			page, err := s.Ledger.ImportedSince(params.Filter.NodeID, ic, MaxReadLimit)
-			if err != nil {
-				return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
-			}
-			for _, ie := range page {
-				if len(out) < limit && matches(ie.Event) {
-					rec := toEventRecord(ie.Event)
-					rec.ImportSeq = ie.ImportSeq
-					out = append(out, rec)
-				}
-			}
-			if len(page) < MaxReadLimit {
-				break
-			}
-			ic = page[len(page)-1].ImportSeq + 1
-		}
-	case params.Filter.NodeID != "" && params.Filter.NodeID != s.Ledger.NodeID():
-		for ic := fromSeq; len(out) < limit; {
-			page, err := s.Ledger.ImportedEvents(params.Filter.NodeID, ic, MaxReadLimit)
-			if err != nil {
-				return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
-			}
-			for _, ev := range page {
-				if len(out) < limit && matches(ev) {
-					out = append(out, toEventRecord(ev))
-				}
-			}
-			if len(page) < MaxReadLimit {
-				break
-			}
-			ic = page[len(page)-1].Seq + 1
-		}
-	}
-
 	return LedgerReadResult{Events: out}, 0, nil
 }
 
@@ -1399,6 +1266,7 @@ func toEventRecord(ev ledger.Event) EventRecord {
 		PrevHash:    ev.PrevHash,
 		Hash:        ev.Hash,
 		Imported:    ev.Imported,
+		ImportSeq:   ev.ImportSeq,
 	}
 	if len(ev.Payload) > 0 {
 		rec.PayloadCT = ev.Payload

@@ -69,6 +69,11 @@ CREATE TABLE IF NOT EXISTS imported_events (
 );
 `
 
+const (
+	eventBaseCols = `seq, event_id, node_id, ts, agent_id, session_id, turn_id, kind, principal, sensitivity, key_id, payload_ct, blob_ref, payload_hash, prev_hash, hash`
+	eventCols     = eventBaseCols + `, imported`
+)
+
 const insertEventSQL = `
 INSERT INTO events (
   seq, event_id, node_id, ts, agent_id, session_id, turn_id,
@@ -96,6 +101,7 @@ type Event struct {
 	PrevHash    string `json:"prev_hash"`
 	Hash        string `json:"hash"`
 	Imported    int    `json:"imported"`
+	ImportSeq   int64  `json:"import_seq,omitempty"` // arrival order of an imported event (0 for seq-ordered reads)
 }
 
 // Receipt is returned for each event appended by Writer.Append (docs/spec/05-design.md section 2.2).
@@ -447,6 +453,38 @@ func (w *Writer) Append(ctx context.Context, events []Event) ([]Receipt, error) 
 }
 
 // Read returns up to limit events starting at sequence number fromSeq (ordered by seq ASC).
+// scanEvent reads one 17-column eventCols row (plus any trailing extra columns) into Event.
+func scanEvent(rows *sql.Rows, extra ...any) (Event, error) {
+	var (
+		ev        Event
+		agentID   sql.NullString
+		sessionID sql.NullString
+		turnID    sql.NullString
+		keyID     sql.NullString
+		payloadCT []byte
+		blobRef   sql.NullString
+	)
+	dest := []any{
+		&ev.Seq, &ev.EventID, &ev.NodeID, &ev.TS,
+		&agentID, &sessionID, &turnID,
+		&ev.Kind, &ev.Principal, &ev.Sensitivity,
+		&keyID, &payloadCT, &blobRef,
+		&ev.PayloadHash, &ev.PrevHash, &ev.Hash, &ev.Imported,
+	}
+	dest = append(dest, extra...)
+	if err := rows.Scan(dest...); err != nil {
+		return Event{}, fmt.Errorf("ledger: scan event: %w", err)
+	}
+	ev.AgentID = agentID.String
+	ev.SessionID = sessionID.String
+	ev.TurnID = turnID.String
+	ev.KeyID = keyID.String
+	ev.BlobRef = blobRef.String
+	ev.Payload = payloadCT
+	return ev, nil
+}
+
+// Read returns up to limit events starting at fromSeq in ascending seq order.
 // If fromSeq <= 0, reading begins at seq 1. If limit <= 0, all matching events are returned.
 func (w *Writer) Read(fromSeq int64, limit int) ([]Event, error) {
 	w.mu.Lock()
@@ -459,82 +497,18 @@ func (w *Writer) Read(fromSeq int64, limit int) ([]Event, error) {
 		fromSeq = 1
 	}
 
-	var (
-		rows *sql.Rows
-		err  error
-	)
+	q := `SELECT ` + eventCols + ` FROM events WHERE seq >= ? ORDER BY seq ASC`
+	args := []any{fromSeq}
 	if limit > 0 {
-		rows, err = w.db.Query(`
-			SELECT seq, event_id, node_id, ts, agent_id, session_id, turn_id,
-			       kind, principal, sensitivity, key_id, payload_ct, blob_ref,
-			       payload_hash, prev_hash, hash, imported
-			FROM events
-			WHERE seq >= ?
-			ORDER BY seq ASC
-			LIMIT ?
-		`, fromSeq, limit)
-	} else {
-		rows, err = w.db.Query(`
-			SELECT seq, event_id, node_id, ts, agent_id, session_id, turn_id,
-			       kind, principal, sensitivity, key_id, payload_ct, blob_ref,
-			       payload_hash, prev_hash, hash, imported
-			FROM events
-			WHERE seq >= ?
-			ORDER BY seq ASC
-		`, fromSeq)
+		q += ` LIMIT ?`
+		args = append(args, limit)
 	}
+	rows, err := w.db.Query(q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("ledger: read query: %w", err)
 	}
 	defer rows.Close()
-
-	var out []Event
-	for rows.Next() {
-		var (
-			ev        Event
-			agentID   sql.NullString
-			sessionID sql.NullString
-			turnID    sql.NullString
-			keyID     sql.NullString
-			payloadCT []byte
-			blobRef   sql.NullString
-		)
-		if err := rows.Scan(
-			&ev.Seq,
-			&ev.EventID,
-			&ev.NodeID,
-			&ev.TS,
-			&agentID,
-			&sessionID,
-			&turnID,
-			&ev.Kind,
-			&ev.Principal,
-			&ev.Sensitivity,
-			&keyID,
-			&payloadCT,
-			&blobRef,
-			&ev.PayloadHash,
-			&ev.PrevHash,
-			&ev.Hash,
-			&ev.Imported,
-		); err != nil {
-			return nil, fmt.Errorf("ledger: scan event: %w", err)
-		}
-		ev.AgentID = agentID.String
-		ev.SessionID = sessionID.String
-		ev.TurnID = turnID.String
-		ev.KeyID = keyID.String
-		if !blobRef.Valid {
-			ev.Payload = payloadCT
-		} else {
-			ev.BlobRef = blobRef.String
-		}
-		out = append(out, ev)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("ledger: read rows: %w", err)
-	}
-	return out, nil
+	return scanEventRows(rows)
 }
 
 // Verify checks the integrity of the hash chain starting at fromSeq (or seq 1 if fromSeq <= 1).
@@ -577,14 +551,7 @@ func (w *Writer) Verify(fromSeq int64) error {
 		}
 	}
 
-	rows, err := w.db.Query(`
-		SELECT seq, event_id, node_id, ts, agent_id, session_id, turn_id,
-		       kind, principal, sensitivity, key_id, payload_ct, blob_ref,
-		       payload_hash, prev_hash, hash, imported
-		FROM events
-		WHERE seq >= ?
-		ORDER BY seq ASC
-	`, startSeq)
+	rows, err := w.db.Query(`SELECT `+eventCols+` FROM events WHERE seq >= ? ORDER BY seq ASC`, startSeq)
 	if err != nil {
 		return fmt.Errorf("ledger: verify query: %w", err)
 	}
@@ -594,124 +561,88 @@ func (w *Writer) Verify(fromSeq int64) error {
 	lastVerifiedSeq := startSeq - 1
 
 	for rows.Next() {
-		var (
-			seq         int64
-			eventID     string
-			nodeID      string
-			ts          string
-			agentID     sql.NullString
-			sessionID   sql.NullString
-			turnID      sql.NullString
-			kind        string
-			principal   string
-			sensitivity string
-			keyID       sql.NullString
-			payloadCT   []byte
-			blobRef     sql.NullString
-			payloadHash string
-			prevHash    string
-			hash        string
-			imported    int
-		)
-		if err := rows.Scan(
-			&seq,
-			&eventID,
-			&nodeID,
-			&ts,
-			&agentID,
-			&sessionID,
-			&turnID,
-			&kind,
-			&principal,
-			&sensitivity,
-			&keyID,
-			&payloadCT,
-			&blobRef,
-			&payloadHash,
-			&prevHash,
-			&hash,
-			&imported,
-		); err != nil {
+		ev, err := scanEvent(rows)
+		if err != nil {
 			return fmt.Errorf("ledger: verify scan: %w", err)
 		}
 
-		if seq != expectedSeq {
+		if ev.Seq != expectedSeq {
 			return &VerifyError{
 				Seq:    expectedSeq,
-				Reason: fmt.Sprintf("sequence gap or tampered seq: expected %d, got %d", expectedSeq, seq),
+				Reason: fmt.Sprintf("sequence gap or tampered seq: expected %d, got %d", expectedSeq, ev.Seq),
 			}
 		}
 
-		if prevHash != expectedPrevHash {
+		if ev.PrevHash != expectedPrevHash {
 			return &VerifyError{
-				Seq:    seq,
-				Reason: fmt.Sprintf("prev_hash mismatch: expected %s, got %s", expectedPrevHash, prevHash),
+				Seq:    ev.Seq,
+				Reason: fmt.Sprintf("prev_hash mismatch: expected %s, got %s", expectedPrevHash, ev.PrevHash),
 			}
 		}
 
-		if blobRef.Valid {
-			if payloadCT != nil {
+		if ev.BlobRef != "" {
+			if ev.Payload != nil {
 				return &VerifyError{
-					Seq:    seq,
+					Seq:    ev.Seq,
 					Reason: "both blob_ref and payload_ct are non-null",
 				}
 			}
-			if !validHashFormat(blobRef.String) || !validHashFormat(payloadHash) {
+			if !validHashFormat(ev.BlobRef) || !validHashFormat(ev.PayloadHash) {
 				return &VerifyError{
-					Seq:    seq,
+					Seq:    ev.Seq,
 					Reason: "invalid blob_ref or payload_hash format",
 				}
 			}
 		} else {
-			if payloadCT == nil {
+			if ev.Payload == nil {
 				return &VerifyError{
-					Seq:    seq,
+					Seq:    ev.Seq,
 					Reason: "both payload_ct and blob_ref are null",
 				}
 			}
-			actualPayloadHash := sha256Prefixed(payloadCT)
-			if actualPayloadHash != payloadHash {
+			actualPayloadHash := sha256Prefixed(ev.Payload)
+			if actualPayloadHash != ev.PayloadHash {
 				return &VerifyError{
-					Seq:    seq,
-					Reason: fmt.Sprintf("payload_hash mismatch for payload_ct: expected %s, got %s", payloadHash, actualPayloadHash),
+					Seq:    ev.Seq,
+					Reason: fmt.Sprintf("payload_hash mismatch for payload_ct: expected %s, got %s", ev.PayloadHash, actualPayloadHash),
 				}
 			}
 		}
 
 		hdr := headerJSON{
-			Seq:         seq,
-			EventID:     eventID,
-			NodeID:      nodeID,
-			TS:          ts,
-			AgentID:     nullStringPtr(agentID),
-			SessionID:   nullStringPtr(sessionID),
-			TurnID:      nullStringPtr(turnID),
-			Kind:        kind,
-			Principal:   principal,
-			Sensitivity: sensitivity,
-			KeyID:       nullStringPtr(keyID),
-			BlobRef:     nullStringPtr(blobRef),
-			PayloadHash: payloadHash,
-			PrevHash:    prevHash,
-			Imported:    imported,
+			Seq:         ev.Seq,
+			EventID:     ev.EventID,
+			NodeID:      ev.NodeID,
+			TS:          ev.TS,
+			AgentID:     nullStringPtr(toNullString(ev.AgentID)),
+			SessionID:   nullStringPtr(toNullString(ev.SessionID)),
+			TurnID:      nullStringPtr(toNullString(ev.TurnID)),
+			Kind:        ev.Kind,
+			Principal:   ev.Principal,
+			Sensitivity: ev.Sensitivity,
+			KeyID:       nullStringPtr(toNullString(ev.KeyID)),
+			BlobRef:     nullStringPtr(toNullString(ev.BlobRef)),
+			PayloadHash: ev.PayloadHash,
+			PrevHash:    ev.PrevHash,
+			Imported:    ev.Imported,
 		}
 
-		computedHash, err := computeEventHash(prevHash, hdr, payloadHash)
+		computedHash, err := computeEventHash(ev.PrevHash, hdr, ev.PayloadHash)
 		if err != nil {
 			return &VerifyError{
-				Seq:    seq,
+				Seq:    ev.Seq,
 				Reason: fmt.Sprintf("canonicalize header: %v", err),
 			}
 		}
-		if hash != computedHash {
+		if ev.Hash != computedHash {
 			return &VerifyError{
-				Seq:    seq,
-				Reason: fmt.Sprintf("hash mismatch: stored %s, computed %s", hash, computedHash),
+				Seq:    ev.Seq,
+				Reason: fmt.Sprintf("hash mismatch: stored %s, computed %s", ev.Hash, computedHash),
 			}
 		}
 
-		expectedPrevHash = hash
-		lastVerifiedSeq = seq
+		expectedPrevHash = ev.Hash
+		lastVerifiedSeq = ev.Seq
 		expectedSeq++
 	}
 	if err := rows.Err(); err != nil {
