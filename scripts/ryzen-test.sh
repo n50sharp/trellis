@@ -13,12 +13,19 @@
 # force-push). pnpm install is skipped when aux/pnpm-lock.yaml and aux/vendor did not change. The warm tree is never removed
 # at the end; before the tests it is compared with the commit (size of every tracked file, no extra file) and a difference
 # makes the run send the whole tree again. A second run of the same branch at the same time gets a private folder (flock -n).
+# T9 (R209 load cap): the whole remote command runs under `nice -n 10`; node --test runs 4 test files at once (a `node` wrapper,
+# because node 26 refuses --test-concurrency in NODE_OPTIONS) and go vet / go test use -p 4; ONE RUN AT A TIME on Ryzen: the guard
+# (ryzen_test_lib.py guard) holds ~/kheira-ci/.testrun.lock from before the unpack to after the teardown, a second caller waits
+# and says so on the live log; and before it starts the guard waits (30 s steps, 5 min at most, then runs anyway) until the
+# host is under 25 % CPU for two samples. The host sampler starts only when the run itself starts, so the waiting is not
+# counted in peak_cpu; the testrun line gets waited_s when the run waited.
 # Default packages: mission aux-node tools browser-ext pane fleet. "go" = core gofmt + vet (linux, windows) + tests.
 set -u
 LIB=$(dirname "$(readlink -f "$0")")/ryzen_test_lib.py
 # Cheng 5 Dec: copies to Ryzen cost CPU on this box; the whole run (pack, copy, wait) runs capped in heavy.slice
 if ! grep -q heavy.slice /proc/self/cgroup && [ -z "${RT_CAPPED:-}" ] && systemd-run --user --scope -q --slice=heavy.slice true 2>/dev/null; then  # no user systemd (tests, ssh): run uncapped
   RT_CAPPED=1 exec systemd-run --user --scope -q --slice=heavy.slice -E RT_CAPPED=1 -- bash "$0" "$@"; fi
+eval "$(python3 -I "$LIB" cap)"   # NODE_CAP, GO_CAP, NICE (T9)
 ARGS=$(python3 -I "$LIB" args "$@") || exit 2; eval "$ARGS"   # sets W and PKGS (default package list lives in the library)
 PKGS=$(python3 -I "$LIB" plan $PKGS | awk '$1=="pkg"{printf "%s ", $2}')   # the plan: prep, one step per package, teardown
 SHA=$(git -C "$W" rev-parse --short=10 HEAD) || exit 2
@@ -75,6 +82,11 @@ write_run_script() {   # $1 = warm|full|cold: the script that runs on Ryzen insi
 cat > /tmp/ryzen-run-$RID.sh <<EOF
 export PATH=\$HOME/.local/node/bin:\$HOME/.local/go/bin:\$PATH
 set -u
+CAPBIN=\$HOME/kheira-ci/cap-bin-$RID   # T9: 'node --test' gets $NODE_CAP (node 26 refuses it in NODE_OPTIONS)
+mkdir -p \$CAPBIN && cat > \$CAPBIN/node <<'SHIMEOF'
+$(python3 -I "$LIB" node-shim /home/ngomc/.local/node/bin/node)
+SHIMEOF
+chmod +x \$CAPBIN/node; export PATH=\$CAPBIN:\$PATH
 MODE=$1
 R=\$HOME/kheira-ci/runs/$RID
 TARF=/mnt/d/kheira-ci/$RID.tar.gz
@@ -117,15 +129,16 @@ for p in $PKGS; do
   if [ "\$p" = go ]; then   # core: gofmt, vet (linux + windows), tests; summary lines in the same form as node's
     (cd \$R/core && T="\$(bash ../scripts/go-tags.sh)" && f=0 &&
       { [ -z "\$(gofmt -l .)" ] || { echo "gofmt: \$(gofmt -l . | head -3)"; f=1; }; } &&
-      { go vet -tags "\$T" ./... >/tmp/gv1-$RID 2>&1 || { tail -3 /tmp/gv1-$RID; f=1; }; } &&
-      { GOOS=windows go vet -tags "\$T" ./... >/tmp/gv2-$RID 2>&1 || { tail -3 /tmp/gv2-$RID; f=1; }; } &&
-      { go test -count=1 -tags "\$T" ./internal/... ./cmd/... >/tmp/gt-$RID 2>&1 || { grep -E "^(FAIL|---|panic)" /tmp/gt-$RID | head -10 | sed "s/^/✖ /"; f=1; }; } ;
+      { go vet $GO_CAP -tags "\$T" ./... >/tmp/gv1-$RID 2>&1 || { tail -3 /tmp/gv1-$RID; f=1; }; } &&
+      { GOOS=windows go vet $GO_CAP -tags "\$T" ./... >/tmp/gv2-$RID 2>&1 || { tail -3 /tmp/gv2-$RID; f=1; }; } &&
+      { go test -count=1 $GO_CAP -tags "\$T" ./internal/... ./cmd/... >/tmp/gt-$RID 2>&1 || { grep -E "^(FAIL|---|panic)" /tmp/gt-$RID | head -10 | sed "s/^/✖ /"; f=1; }; } ;
       n=\$(grep -c "^ok" /tmp/gt-$RID); echo "ℹ pass \$n"; echo "ℹ fail \$f")
     continue
   fi
   (cd \$R/aux/packages/\$p && bash /mnt/d/kheira-ci/stallguard.sh ${RT_STALL:-420} pnpm test)   # a test silent for 7 min = hung: named, stopped, counted as a failure
 done
 echo "=== TEARDOWN"
+rm -rf \$CAPBIN; find \$HOME/kheira-ci -maxdepth 1 -name 'cap-bin-*' -mmin +90 -exec rm -rf {} + 2>/dev/null
 [ \$MODE = cold ] && rm -rf \$R   # a private tree goes; a warm tree stays (T10)
 find \$HOME/kheira-ci/runs -mindepth 1 -maxdepth 1 -mmin +90 -exec rm -rf {} +   # others only when old (runs can overlap)
 find \$HOME/kheira-ci/warm -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null   # a branch not tested for two weeks
@@ -133,10 +146,18 @@ true
 EOF
 }
 scp -q -o BatchMode=yes /home/ngom/trellis-demo/stallguard.sh ryzen:D:/kheira-ci/stallguard.sh 2>/dev/null
-# host sampler (1 s) on Ryzen for the length of this run only: started here, stopped by a stop file below, MaxSeconds as net
-scp -q -o BatchMode=yes "$(dirname "$LIB")/test_load_sampler.ps1" ryzen:D:/kheira-ci/test_load_sampler.ps1 2>/dev/null &&
-  { ssh -o BatchMode=yes ryzen "powershell -NoProfile -ExecutionPolicy Bypass -File D:\\kheira-ci\\test_load_sampler.ps1 -Id $RID" >/dev/null 2>&1 </dev/null & SAMP_PID=$!; }
+# the guard (lock + idle wait) runs on Ryzen from the library copy shipped with every run
+LOCKF=/home/ngomc/kheira-ci/.testrun.lock; SAMP_PIDF=/tmp/ryzen-samppid-$RID; rm -f $SAMP_PIDF
+scp -q -o BatchMode=yes "$LIB" ryzen:D:/kheira-ci/ryzen_test_lib.py 2>/dev/null
+# host sampler (1 s) on Ryzen for the length of this run only. T9: it starts when the guard prints '=== RUNNING' (after the
+# lock and the idle wait), so another run's load is not counted as ours; stopped by a stop file below, MaxSeconds as net
+start_sampler() {
+  [ -e $SAMP_PIDF ] && return 0
+  scp -q -o BatchMode=yes "$(dirname "$LIB")/test_load_sampler.ps1" ryzen:D:/kheira-ci/test_load_sampler.ps1 2>/dev/null &&
+    { ssh -o BatchMode=yes ryzen "powershell -NoProfile -ExecutionPolicy Bypass -File D:\\kheira-ci\\test_load_sampler.ps1 -Id $RID" >/dev/null 2>&1 </dev/null & echo $! > $SAMP_PIDF; }
+}
 stop_sampler() {   # idempotent: stop file, wait for the sampler to leave, fetch its file, clean Ryzen up
+  SAMP_PID=$(cat $SAMP_PIDF 2>/dev/null); rm -f $SAMP_PIDF
   [ -n "$SAMP_PID" ] || return 0
   ssh -o BatchMode=yes ryzen "wsl -e touch /mnt/d/kheira-ci/sampler-$RID.stop" >/dev/null 2>&1 </dev/null
   for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 $SAMP_PID 2>/dev/null || break; sleep 1; done
@@ -154,11 +175,12 @@ run_on_ryzen() {   # $1 = warm|full|cold: copy, then run the script on Ryzen; th
   send_tree $1 || { rm -f $CH $DL $IC; stop_sampler; echo "RYZEN_TEST_END rc=2 copy failed"; exit 2; }
   write_run_script $1
   scp -q -o BatchMode=yes /tmp/ryzen-run-$RID.sh ryzen:D:/kheira-ci/run-$RID.sh 2>/dev/null; rm -f /tmp/ryzen-run-$RID.sh
-  ssh -o BatchMode=yes ryzen "wsl -e bash /mnt/d/kheira-ci/run-$RID.sh" 2>/dev/null </dev/null | tr -d '\r' |
+  ssh -o BatchMode=yes ryzen "wsl -e $NICE python3 -I /mnt/d/kheira-ci/ryzen_test_lib.py guard $LOCKF -- bash /mnt/d/kheira-ci/run-$RID.sh" 2>/dev/null </dev/null | tr -d '\r' |
     while IFS= read -r l; do   # host time of each package start / summary line, for the testrun line (does not change what is passed on)
-      case $l in "=== PKG "*|"=== TEARDOWN"*|"ℹ pass "*|"ℹ fail "*) printf '%(%H:%M:%S)T [%s] %s\n' -1 "$SHA" "$l" >> $ST;; esac
+      case $l in "=== PKG "*|"=== TEARDOWN"*|"=== WAITING"*|"=== RUNNING"*|"ℹ pass "*|"ℹ fail "*) printf '%(%H:%M:%S)T [%s] %s\n' -1 "$SHA" "$l" >> $ST;; esac
+      case $l in "=== RUNNING"*) start_sampler;; esac
       printf '%s\n' "$l"
-    done | tee $LOG | grep --line-buffered -E "^=== PKG|^ℹ (pass|fail)|^✖ |INSTALL_FAILED|^RESEND|^WARM_|^install:" | sed -u "s/^/[$SHA] /" >> $LIVE
+    done | tee $LOG | grep --line-buffered -E "^=== (PKG|WAITING|RUNNING)|^RYZEN_BUSY|^ℹ (pass|fail)|^✖ |INSTALL_FAILED|^RESEND|^WARM_|^install:" | sed -u "s/^/[$SHA] /" >> $LIVE
 }
 # live view for Cheng: every run streams into one log that the herdr pane "ryzen-tests" (session trellis-e2e) follows
 echo "===== $(date +%H:%M:%S) Ryzen test run $SHA ($(basename "$(cd "$W" && pwd)")): $PKGS" >> $LIVE
@@ -175,6 +197,7 @@ rm -f $CH $DL $IC
 grep -E '^(WARM_|install:)' $LOG   # the copy and install facts of this run, printed (the warm tree's own check shows 'differences=0')
 ssh -o BatchMode=yes ryzen "del D:\\kheira-ci\\run-$RID.sh" >/dev/null 2>&1 </dev/null
 stop_sampler
+grep -q '^RYZEN_BUSY' $LOG && { tail -3 $LOG; testrun_line 5; echo "RYZEN_TEST_END rc=5 Ryzen busy sha=$SHA"; exit 5; }
 grep -q INSTALL_FAILED $LOG && { tail -22 $LOG; testrun_line 3; echo "RYZEN_TEST_END rc=3 install failed sha=$SHA"; exit 3; }
 rc=0
 for p in $PKGS; do

@@ -5,9 +5,13 @@ Run:  python3 -I scripts/test_ryzen_test_lib.py   (-I: the script folder is not 
 loaded by file path below).  No network, no Ryzen: the fixtures are the captured output of run c1d2e4cd88
 (12 Dec 2026, 09:43:15-09:50:41, 11 packages, 446 s) and the host sampler file of the run before it.
 """
+import fcntl
 import importlib.util
+import os
+import stat
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -366,6 +370,208 @@ class Scripts(unittest.TestCase):
         self.assertIn("sampler-$Id.stop", ps)
         self.assertIn("MaxSeconds", ps)
         self.assertIn("freemb=", ps)
+
+
+class LoadCap(unittest.TestCase):
+    """v1.2.0 T9 (R209): 4-way concurrency, one run at a time, wait for an idle host."""
+
+    def test_cap_args_has_four_way_node_and_go(self):
+        c = lib.cap_args()
+        self.assertEqual(c.node_flag, "--test-concurrency=4")
+        self.assertEqual(c.go_flag, "-p 4")
+        self.assertEqual(c.nice, "nice -n 10")
+
+    def test_cap_args_follows_the_number(self):
+        c = lib.cap_args(2)
+        self.assertEqual((c.node_flag, c.go_flag), ("--test-concurrency=2", "-p 2"))
+
+    def test_cap_command_prints_shell_assignments(self):
+        r = cli("cap")
+        self.assertEqual(r.returncode, 0)
+        out = subprocess.run(["bash", "-c", 'eval "$1"; echo "$NODE_CAP|$GO_CAP|$NICE"', "x", r.stdout],
+                             capture_output=True, text=True).stdout.strip()
+        self.assertEqual(out, "--test-concurrency=4|-p 4|nice -n 10")
+
+    def test_node_shim_adds_the_flag_to_node_test_only(self):
+        # NODE_OPTIONS cannot carry --test-concurrency (node 26 exits 9), so a shim in front of node adds it
+        with tempfile.TemporaryDirectory() as d:
+            real = Path(d, "realnode")
+            real.write_text('#!/bin/bash\nprintf "%s|" "$@"\n')
+            real.chmod(real.stat().st_mode | stat.S_IXUSR)
+            shim = Path(d, "node")
+            shim.write_text(lib.node_shim(str(real), "--test-concurrency=4"))
+            shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+            run = lambda *a: subprocess.run([str(shim), *a], capture_output=True, text=True).stdout
+            self.assertEqual(run("--test", "src/a.test.ts"), "--test|--test-concurrency=4|src/a.test.ts|")
+            self.assertEqual(run("--import", "x.mjs", "--test", "a.ts"), "--import|x.mjs|--test|--test-concurrency=4|a.ts|")
+            self.assertEqual(run("-e", "1"), "-e|1|")
+            self.assertEqual(run("script.js", "--test"), "script.js|--test|")   # an argument of a script is not the test runner
+
+    def test_go_commands_in_the_script_use_the_cap(self):
+        sh = (SCRIPTS / "ryzen-test.sh").read_text(encoding="utf-8")
+        self.assertIn("go test -count=1 $GO_CAP", sh)
+        self.assertIn("nice -n", (SCRIPTS / "ryzen_test_lib.py").read_text(encoding="utf-8"))
+        self.assertEqual(subprocess.run(["bash", "-n", str(SCRIPTS / "ryzen-test.sh")]).returncode, 0)
+
+    def test_remote_command_runs_niced_and_guarded(self):
+        sh = (SCRIPTS / "ryzen-test.sh").read_text(encoding="utf-8")
+        self.assertIn("guard", sh)
+        self.assertIn(".testrun.lock", sh)
+        self.assertIn("$NICE", sh)
+
+    # ---- the lock (a real file, taken with flock) ----
+    def lock_free(self, path):
+        fd = os.open(path, os.O_RDWR | os.O_CREAT)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
+        finally:
+            os.close(fd)
+
+    def test_lock_is_held_while_the_command_runs_and_free_after(self):
+        with tempfile.TemporaryDirectory() as d:
+            lock = os.path.join(d, ".testrun.lock")
+            seen = []
+            ok, rc = lib.run_locked(lock, lambda: seen.append(self.lock_free(lock)) or 7, say=lambda m: None,
+                                    sleep=lambda s: None, clock=lambda: 0.0)
+            self.assertEqual((ok, rc), (True, 7))
+            self.assertEqual(seen, [False])          # held during the run (the first package ran inside it)
+            self.assertTrue(self.lock_free(lock))    # released after the teardown
+
+    def test_lock_is_released_when_the_command_raises(self):
+        with tempfile.TemporaryDirectory() as d:
+            lock = os.path.join(d, "l")
+            def boom():
+                raise RuntimeError("x")
+            with self.assertRaises(RuntimeError):
+                lib.run_locked(lock, boom, say=lambda m: None, sleep=lambda s: None, clock=lambda: 0.0)
+            self.assertTrue(self.lock_free(lock))
+
+    def test_second_caller_waits_and_says_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            lock = os.path.join(d, "l")
+            first = os.open(lock, os.O_RDWR | os.O_CREAT)
+            fcntl.flock(first, fcntl.LOCK_EX)
+            said, ran, naps = [], [], []
+            def nap(s):
+                naps.append(s)
+                if len(naps) == 2:
+                    fcntl.flock(first, fcntl.LOCK_UN)   # the other run ends
+            ok, rc = lib.run_locked(lock, lambda: ran.append(1) or 0, say=said.append, sleep=nap, clock=lambda: float(len(naps)))
+            os.close(first)
+            self.assertTrue(ok)
+            self.assertEqual(len(naps), 2)
+            self.assertEqual(len(ran), 1)
+            self.assertEqual(len([m for m in said if "waiting" in m.lower()]), 1)   # says it once, not every poll
+            self.assertIn("another test run", said[0])
+
+    def test_second_caller_gives_up_after_max_wait_without_running(self):
+        with tempfile.TemporaryDirectory() as d:
+            lock = os.path.join(d, "l")
+            first = os.open(lock, os.O_RDWR | os.O_CREAT)
+            fcntl.flock(first, fcntl.LOCK_EX)
+            t, ran = [0.0], []
+            def nap(s):
+                t[0] += s
+            ok, rc = lib.run_locked(lock, lambda: ran.append(1) or 0, say=lambda m: None, sleep=nap, clock=lambda: t[0],
+                                    max_wait=100, poll=10)
+            os.close(first)
+            self.assertFalse(ok)
+            self.assertEqual(ran, [])
+            self.assertGreaterEqual(t[0], 100)
+
+    # ---- wait for idle ----
+    def idle(self, samples, **kw):
+        it = iter(samples)
+        t, said = [0.0], []
+        r = lib.idle_wait(lambda: next(it), sleep=lambda s: t.__setitem__(0, t[0] + s), clock=lambda: t[0],
+                          say=said.append, **kw)
+        return r, t[0], said, it
+
+    def test_idle_returns_after_the_first_two_samples_under_25(self):
+        r, t, said, rest = self.idle([10, 20, 99, 99])
+        self.assertTrue(r.idle)
+        self.assertEqual(r.samples, 2)
+        self.assertEqual(list(rest), [99, 99])   # no third sample was taken
+        self.assertEqual(said, [])         # nothing to say when it never waited
+        self.assertEqual(t, 30)            # one 30 s step between the two samples
+
+    def test_idle_needs_two_in_a_row(self):
+        r, t, said, rest = self.idle([80, 10, 60, 10, 10])
+        self.assertTrue(r.idle)
+        self.assertEqual(r.samples, 5)
+        self.assertEqual(t, 4 * 30)
+        self.assertEqual(len(said), 1)
+        self.assertIn("busy", said[0])
+
+    def test_idle_gives_up_after_the_deadline_and_runs_anyway(self):
+        r, t, said, _ = self.idle(iter(lambda: 90, None))
+        self.assertFalse(r.idle)
+        self.assertGreaterEqual(t, 300)
+        self.assertLess(t, 300 + 31)
+        self.assertTrue(any("running anyway" in m for m in said))
+
+    def test_idle_wait_leaves_room_for_the_run_inside_a_600_s_check(self):
+        # the factory gate kills the whole accept command after 600 s; a busy host must not use all of it
+        self.assertLessEqual(lib.IDLE_MAX, 300)
+
+    def test_idle_does_not_block_when_the_load_cannot_be_read(self):
+        r, t, said, _ = self.idle([None])
+        self.assertTrue(r.idle)
+        self.assertEqual(t, 0)
+        self.assertTrue(any("cannot read" in m for m in said))
+
+    # ---- the guard end to end (real lock file, fake load command) ----
+    def guard(self, d, load_cmd, *cmd, extra_env=None):
+        env = dict(os.environ, RT_LOAD_CMD=load_cmd, RT_IDLE_STEP="0", **(extra_env or {}))
+        return subprocess.run([sys.executable, "-I", str(SCRIPTS / "ryzen_test_lib.py"), "guard",
+                               os.path.join(d, "l"), "--", *cmd], capture_output=True, text=True, env=env)
+
+    def test_guard_prints_running_then_the_command_output_and_passes_its_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.guard(d, "echo 5", "bash", "-c", "echo === PKG go; exit 3")
+            self.assertEqual(r.returncode, 3)
+            self.assertLess(r.stdout.index("=== RUNNING"), r.stdout.index("=== PKG go"))
+            self.assertTrue(self.lock_free(os.path.join(d, "l")))
+
+    def test_guard_waits_for_a_busy_host_then_gives_up_and_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.guard(d, "echo 99", "echo", "ran", extra_env={"RT_IDLE_MAX": "0"})
+            self.assertEqual(r.returncode, 0)
+            self.assertIn("=== WAITING", r.stdout)
+            self.assertIn("running anyway", r.stdout)
+            self.assertIn("ran", r.stdout)
+
+    def test_guard_exit_5_when_the_lock_stays_taken(self):
+        with tempfile.TemporaryDirectory() as d:
+            first = os.open(os.path.join(d, "l"), os.O_RDWR | os.O_CREAT)
+            fcntl.flock(first, fcntl.LOCK_EX)
+            r = self.guard(d, "echo 5", "echo", "ran", extra_env={"RT_LOCK_WAIT": "0"})
+            os.close(first)
+            self.assertEqual(r.returncode, 5)
+            self.assertNotIn("ran\n", r.stdout)
+            self.assertIn("=== WAITING", r.stdout)
+
+    # ---- the waiting is told on the testrun line and taken out of the overhead ----
+    def test_wait_is_reported_and_not_counted_as_overhead(self):
+        lines = ["10:00:00 ===== 10:00:00 Ryzen test run abc1234567 (w): go",
+                 "10:00:10 [abc1234567] === WAITING another test run is using Ryzen",
+                 "10:02:10 [abc1234567] === RUNNING after waiting 120 s",
+                 "10:02:40 [abc1234567] === PKG go", "10:03:40 [abc1234567] ℹ pass 4", "10:03:40 [abc1234567] ℹ fail 0",
+                 "10:03:41 [abc1234567] === TEARDOWN", "10:03:42 ===== 10:03:42 abc1234567 done: rc=0"]
+        run = lib.parse_live(lines)
+        self.assertEqual(run.wait_seconds, 120)
+        self.assertEqual(lib.overhead_seconds(run), 40)   # 160 s before the first package, 120 of them waiting
+        line = lib.format_testrun("abc1234567", run, 40, 9000)
+        self.assertIn("waited_s=120", line)
+        self.assertEqual(lib.parse_testrun(line)["waited_s"], 120)
+
+    def test_no_wait_markers_leave_the_old_line_unchanged(self):
+        run = lib.parse_live(LIVE)
+        self.assertEqual(run.wait_seconds, 0)
+        self.assertNotIn("waited_s", lib.format_testrun("c1d2e4cd88", run, 100, 1000))
 
 
 if __name__ == "__main__":

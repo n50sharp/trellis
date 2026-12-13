@@ -6,6 +6,7 @@ scp and the package loop, and calls this for the argument check, the ordered pla
 Library (no I/O):  parse_args, plan, parse_live, overhead_seconds, parse_sampler, format_testrun,
                    format_testrun_error, parse_testrun,
                    warm_plan, install_needed, warm_name, valid_sha, manifest        (v1.2.0 T10, warm tree)
+                   cap_args, node_shim, idle_wait, run_locked                       (v1.2.0 T9, load cap)
 Command line (the only I/O, for the shell script):
   args <worktree> [package ...]      prints  W='...'  and  PKGS='...'  for the shell to eval (exit 2 on a bad call)
   plan [package ...]                 prints one step per line: prep, pkg <name> ..., teardown
@@ -17,6 +18,16 @@ Command line (the only I/O, for the shell script):
   warm-name <branch>                 prints the folder name of the branch's warm tree under ~/kheira-ci/warm/
   valid-sha <text>                   exit 0 when the text is a full 40-character commit hash
   manifest                           reads 'git ls-tree -r -l HEAD' on stdin, prints 'size<TAB>path' per file (no docs/)
+  cap                                prints NODE_CAP, GO_CAP and NICE for the shell to eval (T9)
+  node-shim <real-node>              prints the 'node' wrapper that adds --test-concurrency to 'node --test' (T9)
+  guard <lock-file> -- <command ...> runs on Ryzen inside WSL: waits for the one-run-at-a-time lock, waits for an idle
+                                     host, prints '=== RUNNING', runs the command, frees the lock (exit 5: lock never came)
+
+Load cap (T9, R209: one run took all 24 cores and 6.3 GB): node --test runs 4 test files at once (a 'node' shim, because
+node 26 refuses --test-concurrency in NODE_OPTIONS), go test / vet use -p 4, the whole remote command runs under nice -n 10,
+one run at a time holds ~/kheira-ci/.testrun.lock (a second caller waits and says so on the live log), and before it
+starts the run waits (30 s steps, at most 10 min, then runs anyway and says so) until the host is under 25 % CPU for
+two samples in a row.
 
 Warm tree (T10, R209): Ryzen keeps ~/kheira-ci/warm/<branch>/ with a .sent-commit file. When that commit is an ancestor
 of the commit under test, only `git diff --name-only <sent>..HEAD` (and the deleted paths) travel; the lockfile and
@@ -27,11 +38,14 @@ Stamped live lines are the runner's live-log lines with the host's HH:MM:SS in f
 The first line starts the run, the first '=== PKG' line ends the overhead, a package ends where the next one starts
 (or at '=== TEARDOWN', or at the done line), the 'done: rc=' line ends the run.
 """
+import fcntl
 import hashlib
 import os
 import re
 import shlex
+import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 
 DEFAULT_PACKAGES = ["mission", "aux-node", "tools", "browser-ext", "pane", "fleet"]
@@ -43,6 +57,8 @@ _COUNT = re.compile(r"^(?:\[[^\]]*\] )?ℹ (pass|fail) (\d+)\s*$")
 _HEAD = re.compile(r"^=+ .*Ryzen test run (\S+)")
 _SENT = re.compile(r"^(?:\[[^\]]*\] )?=== SENT (\d+) (full|warm|cold)\s*$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
+_WAITING = re.compile(r"^(?:\[[^\]]*\] )?=== WAITING\b")
+_RUNNING = re.compile(r"^(?:\[[^\]]*\] )?=== RUNNING\b")
 _DONE = re.compile(r"^=+ (?:.* )?(\S+) done: rc=(-?\d+)")
 
 
@@ -87,6 +103,7 @@ class LiveRun:
     teardown_start: int = None
     sent_kb: int = None   # kilobytes copied to Ryzen in this run (all tries added up); None = the run did not say
     mode: str = None      # how the last copy was made: full (whole tree), warm (changed files only), cold (own folder)
+    wait_seconds: int = 0  # T9: seconds spent waiting for the lock or for an idle host (first WAITING to RUNNING)
 
     @property
     def total_seconds(self):
@@ -132,6 +149,7 @@ def parse_live(lines):
     start = end = rc = sha = None
     teardown = None
     sent_kb, mode = None, None
+    wait_from, waited = None, 0
     blocks = []  # [name, start, pass, fail, seen_summary]
     for raw in lines:
         m = _STAMP.match(raw.rstrip("\r\n"))
@@ -150,6 +168,14 @@ def parse_live(lines):
             continue
         if _TEARDOWN.match(text):
             teardown = t
+            continue
+        if _WAITING.match(text):
+            wait_from = t if wait_from is None else wait_from
+            continue
+        if _RUNNING.match(text):
+            if wait_from is not None:
+                waited += t - wait_from
+            wait_from = None
             continue
         sm = _SENT.match(text)
         if sm:
@@ -178,14 +204,14 @@ def parse_live(lines):
         else:
             stop = teardown if teardown is not None else end
         rows.append(PackageRow(b["name"], b["start"], stop, b["pass"], b["fail"]))
-    return LiveRun(start, end, rc, sha or "", rows, teardown, sent_kb, mode)
+    return LiveRun(start, end, rc, sha or "", rows, teardown, sent_kb, mode, waited)
 
 
 def overhead_seconds(run):
     """Seconds from the start of the run (pack, copy, unpack, install) to the first package."""
     if not run.packages:
         raise RunIncomplete("no package, so no overhead")
-    return run.packages[0].start - run.start
+    return run.packages[0].start - run.start - run.wait_seconds   # waiting for the lock / an idle host is not overhead
 
 
 def parse_sampler(lines):
@@ -210,6 +236,8 @@ def format_testrun(sha, run, peak_cpu, min_free_mb):
         sha, run.total_seconds, overhead_seconds(run), tests, run.teardown_seconds, na(peak_cpu), na(min_free_mb))
     if run.sent_kb is not None:
         head += " sent_kb=%d mode=%s" % (run.sent_kb, run.mode)
+    if run.wait_seconds:
+        head += " waited_s=%d" % run.wait_seconds
     return head + " " + " ".join("%s:%d" % (p.name, p.seconds) for p in run.packages)
 
 
@@ -304,6 +332,160 @@ def manifest(ls_tree_lines):
     return out
 
 
+# ---- T9: load cap (R209). Nothing here is read from the host except through the injected functions ----
+CONCURRENCY = 4          # test files at once (node) and packages at once (go)
+NICE_LEVEL = 10
+LOCK_FILE = "~/kheira-ci/.testrun.lock"   # on Ryzen, inside WSL; one run at a time
+IDLE_BELOW = 25          # host CPU %: a sample under this is quiet
+IDLE_SAMPLES = 2         # quiet samples in a row before a run starts
+IDLE_STEP = 30           # seconds between samples
+IDLE_MAX = 300           # seconds to wait for quiet at most, then run anyway (card: 10 min at most; the factory gate
+                         # kills a card's accept command after 600 s, so the wait must leave room for the run itself)
+LOCK_WAIT_MAX = 3600     # seconds to wait for the lock at most (about six runs ahead); then the run fails with a plain message
+LOCK_POLL = 5
+
+
+@dataclass
+class Caps:
+    node_flag: str   # added to every 'node --test'
+    go_flag: str     # added to go test and go vet
+    nice: str        # in front of the whole remote command
+
+
+def cap_args(concurrency=CONCURRENCY, nice=NICE_LEVEL):
+    return Caps("--test-concurrency=%d" % concurrency, "-p %d" % concurrency, "nice -n %d" % nice)
+
+
+def node_shim(real_node, flag):
+    """Text of a 'node' wrapper for the front of PATH on Ryzen. The package scripts say 'node --test src/*.test.ts' and
+    may not be edited, and NODE_OPTIONS cannot carry --test-concurrency (node 26 exits 9), so the wrapper puts the flag
+    after --test. A '--test' after the script name belongs to that script and is left alone."""
+    return """#!/bin/bash
+# written by ryzen-test.sh (T9): node --test runs a few test files at a time, not all 24 cores
+real=%s
+flag=%s
+out=()
+done=0
+prev=
+for a in "$@"; do
+  out+=("$a")
+  if [ $done = 0 ]; then
+    case $prev in   # options that take the next word as their value (--import x.mjs): that word is not the script
+      --import|-r|--require|--loader|--experimental-loader|--env-file|--conditions|-C) prev=; continue;;
+    esac
+    case $a in
+      --test) out+=("$flag"); done=1;;
+      -*) prev=$a;;
+      *) done=1;;
+    esac
+  fi
+done
+exec "$real" "${out[@]}"
+""" % (shlex.quote(real_node), shlex.quote(flag))
+
+
+@dataclass
+class IdleResult:
+    idle: bool       # False: gave up at the deadline (the run goes ahead anyway)
+    samples: int
+    waited: float
+    last: object = None
+
+
+def idle_wait(sample, sleep=time.sleep, clock=time.monotonic, say=print, below=IDLE_BELOW, need=IDLE_SAMPLES,
+              step=IDLE_STEP, deadline=IDLE_MAX):
+    """Sample the host load until `need` samples in a row are under `below` %, one sample every `step` seconds, for at
+    most `deadline` seconds. `sample()` returns the host CPU % or None when it cannot be read (then it does not wait:
+    a broken meter must not hold a card). Says one line when it has to wait and one when it gives up."""
+    t0 = clock()
+    quiet = n = 0
+    told = False
+    while True:
+        load = sample()
+        n += 1
+        if load is None:
+            say("=== WAITING cannot read the host load: not waiting for an idle host")
+            return IdleResult(True, n, clock() - t0, None)
+        quiet = quiet + 1 if load < below else 0
+        if quiet >= need:
+            return IdleResult(True, n, clock() - t0, load)
+        busy = load >= below
+        waited = clock() - t0
+        if waited >= deadline:
+            say("=== WAITING Ryzen is still busy (%s%% CPU) after %d s: running anyway" % (load, round(waited)))
+            return IdleResult(False, n, waited, load)
+        if busy and not told:
+            say("=== WAITING Ryzen is busy (%s%% CPU): waiting until it is under %d%% for %d samples (at most %d s)"
+                % (load, below, need, deadline))
+            told = True
+        sleep(step)
+
+
+def run_locked(lock_path, command, say=print, sleep=time.sleep, clock=time.monotonic, max_wait=LOCK_WAIT_MAX,
+               poll=LOCK_POLL):
+    """Hold an flock on `lock_path` while `command()` runs; a second caller waits (and says so once) instead of running.
+    Returns (True, command's result) or (False, None) when the lock did not come within `max_wait` seconds. The lock
+    goes with the file descriptor, so it is also free when the process dies."""
+    parent = os.path.dirname(lock_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        t0, told = clock(), False
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                pass
+            if not told:
+                say("=== WAITING another test run is using Ryzen: waiting for it to finish (at most %d s)" % max_wait)
+                told = True
+            if clock() - t0 >= max_wait:
+                return False, None
+            sleep(poll)
+        return True, command()
+    finally:
+        os.close(fd)
+
+
+def host_load_percent(cmd=None):
+    """Host CPU % (the whole Windows machine, all cores) from inside WSL via powershell.exe; None when unreadable.
+    RT_LOAD_CMD (a shell command that prints the number) replaces it in tests."""
+    cmd = cmd or os.environ.get("RT_LOAD_CMD") or (
+        "powershell.exe -NoProfile -Command \"(Get-CimInstance Win32_Processor | Measure-Object -Property "
+        "LoadPercentage -Average).Average\"")
+    try:
+        out = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30).stdout.strip().splitlines()
+        return int(float(out[-1].strip())) if out else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _env_int(name, default):
+    try:
+        return int(os.environ[name])
+    except (KeyError, ValueError):
+        return default
+
+
+def guard(lock_path, argv):
+    """The remote entry point: lock, then idle, then the command. Prints the '=== WAITING' / '=== RUNNING' lines that
+    ryzen-test.sh stamps (so the waiting is on the live log and not counted as overhead)."""
+    def say(m):
+        print(m, flush=True)
+
+    def go():
+        r = idle_wait(host_load_percent, say=say, step=_env_int("RT_IDLE_STEP", IDLE_STEP), deadline=_env_int("RT_IDLE_MAX", IDLE_MAX))
+        print("=== RUNNING host %s" % ("idle" if r.idle else "still busy, running anyway"), flush=True)
+        return subprocess.call(argv)
+    ok, rc = run_locked(os.path.expanduser(lock_path), go, say=say, max_wait=_env_int("RT_LOCK_WAIT", LOCK_WAIT_MAX))
+    if not ok:
+        say("RYZEN_BUSY another test run kept Ryzen for more than %d s: not started" % _env_int("RT_LOCK_WAIT", LOCK_WAIT_MAX))
+        return 5
+    return rc
+
+
 def _lines(path):
     with open(path, encoding="utf-8", errors="replace") as fh:
         return [l for l in fh.read().splitlines() if l]
@@ -363,10 +545,19 @@ def main(argv):
         return 0
     if cmd == "valid-sha" and len(rest) == 1:
         return 0 if valid_sha(rest[0]) else 1
+    if cmd == "cap" and not rest:
+        c = cap_args()
+        print("NODE_CAP=%s\nGO_CAP=%s\nNICE=%s" % (shlex.quote(c.node_flag), shlex.quote(c.go_flag), shlex.quote(c.nice)))
+        return 0
+    if cmd == "node-shim" and len(rest) == 1:
+        sys.stdout.write(node_shim(rest[0], cap_args().node_flag))
+        return 0
+    if cmd == "guard" and len(rest) >= 3 and rest[1] == "--":
+        return guard(rest[0], rest[2:])
     if cmd == "manifest" and not rest:
         print("\n".join(manifest(sys.stdin.read().splitlines())))
         return 0
-    print(__doc__.split("Library")[0].strip() + "\nusage: ryzen_test_lib.py args|plan|testrun|warm-plan|install-needed|warm-name|valid-sha|manifest ...", file=sys.stderr)
+    print(__doc__.split("Library")[0].strip() + "\nusage: ryzen_test_lib.py args|plan|testrun|warm-plan|install-needed|warm-name|valid-sha|manifest|cap|node-shim|guard ...", file=sys.stderr)
     return 2
 
 
