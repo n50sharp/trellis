@@ -749,7 +749,7 @@ CARDS += [
         MI + "assist/chat_files.ts", MI + "assist/partial_json.test.ts", MI + "plan/turn.ts", AN + "wire_turns.ts",
         # 13 Dec: step 2 (the 3 maps) needs these too (builder stopped rather than edit outside owns)
         AN + "wire_ui_overlord.ts", AN + "agent_chat_route.ts", MI + "assist/assist.test.ts", MI + "assist/api.test.ts",
-        AN + "wire_turns_r200.test.ts", AN + "wire_turns.test.ts", LEARN],
+        AN + "wire_turns_r200.test.ts", AN + "wire_turns.test.ts", MI + "assist/assist_stream_r200.test.ts", LEARN],
   accept=ACC("mission", "aux-node"),
   steps=["Why: item N23. assist.ts ~982-1045 keeps recentTurnTimings, recallTexts and replySinks as module-global maps (with "
          "withRecallText, withReplySink, recordTurnTiming, recallTextFor) because AssistRunTurn (~55) passes only the prompt and "
