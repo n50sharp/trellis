@@ -637,7 +637,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "trellisd serve: fleet: %v\n", err)
 		return 1
 	}
-	var termAccounts any
+	var termAccounts term.AgentLister
 	if procSvc != nil {
 		termAccounts = procSvc.Accounts
 	}
@@ -652,18 +652,12 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			srv.FleetStop = fleetRT.StopFleet // stop.set / stop.clear scope "fleet"
 			srv.RemoteRestart = func(ctx context.Context, node, target, principal, reason string) (api.RestartResult, error) {
 				res, err := fleetRT.RestartNode(ctx, node, target, principal, reason)
-				if err != nil {
-					return api.RestartResult{}, err
-				}
-				return api.RestartResult{OK: res.OK, Target: res.Target, Node: res.Node, Message: res.Message}, nil
+				return api.RestartResult(res), err
 			}
 		}
 		fleetd.RegisterRestart(fleetRT, func(ctx context.Context, target, principal, reason string) (fleetd.RestartResponse, error) {
 			res, err := srv.Restart(ctx, principal, api.RestartParams{Target: target, Reason: reason})
-			if err != nil {
-				return fleetd.RestartResponse{}, err
-			}
-			return fleetd.RestartResponse{OK: res.OK, Target: res.Target, Node: res.Node, Message: res.Message}, nil
+			return fleetd.RestartResponse(res), err
 		})
 	}
 	brokerSvc, err := serveBroker(ctx, srv, w, brokerSetup{StateDir: stateDir, NodeID: nodeID, Policy: eng,

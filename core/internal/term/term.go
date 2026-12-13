@@ -51,9 +51,8 @@ type Result struct {
 	Error      string `json:"error,omitempty"`
 }
 
-// agentLister is what Run needs of the accounts manager (proc.Accounts satisfies it); Config.Accounts
-// is `any` because proc imports api and api imports term.
-type agentLister interface {
+// AgentLister is what Run needs of the accounts manager (proc.Accounts satisfies it).
+type AgentLister interface {
 	List(ctx context.Context) ([]accounts.Agent, error)
 }
 
@@ -61,7 +60,7 @@ type agentLister interface {
 type Config struct {
 	Policy   *policy.Engine
 	Launcher supervisor.ProcessLauncher
-	Accounts any // an agentLister
+	Accounts AgentLister
 	Stop     *stop.Store
 	Ledger   *ledger.Writer
 	Redact   func([]byte) []byte
@@ -176,11 +175,10 @@ func (r *Runner) Run(ctx context.Context, p Params) (Result, error) {
 }
 
 func (r *Runner) agent(ctx context.Context, name string) (accounts.Agent, error) {
-	al, ok := r.cfg.Accounts.(agentLister)
-	if !ok {
+	if r.cfg.Accounts == nil {
 		return accounts.Agent{}, errs.New(errs.E_UNAVAILABLE, "term.run has no accounts on this node")
 	}
-	list, err := al.List(ctx)
+	list, err := r.cfg.Accounts.List(ctx)
 	if err != nil {
 		return accounts.Agent{}, err
 	}

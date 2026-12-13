@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/fleetd"
 )
 
 // RestartParams are the parameters of node.restart.
@@ -19,12 +20,7 @@ type RestartParams struct {
 }
 
 // RestartResult is returned by node.restart.
-type RestartResult struct {
-	OK      bool   `json:"ok"`
-	Target  string `json:"target"`
-	Node    string `json:"node,omitempty"`
-	Message string `json:"message"`
-}
+type RestartResult fleetd.RestartResponse
 
 // RestartFunc executes a validated node.restart call on behalf of principal.
 type RestartFunc func(ctx context.Context, principal string, p RestartParams) (RestartResult, error)

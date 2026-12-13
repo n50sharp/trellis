@@ -24,6 +24,8 @@ func (accts) List(context.Context) ([]accounts.Agent, error) {
 	return []accounts.Agent{{Name: "coder", OSUser: "agent-coder", Home: "/h", Workspace: "/w"}}, nil
 }
 
+var _ term.AgentLister = (*accts)(nil)
+
 // fakeLauncher "runs" a command by writing out to the spec's stdout and exiting with code.
 type fakeLauncher struct {
 	out  string
