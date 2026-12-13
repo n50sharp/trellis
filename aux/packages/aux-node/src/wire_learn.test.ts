@@ -29,6 +29,9 @@ import { Registry } from "../../tools/src/registry.ts";
 import { appLearnTools, type AppLearnHost } from "../../tools/src/app_learn.ts";
 import { makeCtx, rmrf, tempDir, text } from "../../tools/src/testutil.ts";
 import { fakeExt as createFakeExt } from "./testutil.ts";
+import { createExplorePort } from "./learn_explore_port.ts";
+import { createRepairHooks } from "./learn_repair.ts";
+import { createStepLearning } from "./learn_step.ts";
 import fsp from "node:fs/promises";
 import { buildSkillText, deriveGoal, skillId, type LearnedSkillData, type LearnStep } from "../../mission/src/learn/index.ts";
 
@@ -3413,4 +3416,109 @@ test("learnPanePort maps space key to code Space and preserves other keys", asyn
   assert.deepEqual(await port.exec("p1", { kind: "key", key: "Enter" }, "owner"), { ok: true });
   const codes = sent.filter((c) => c.method === "Input.dispatchKeyEvent" && c.params["type"] === "keyDown").map((c) => c.params["code"]);
   assert.deepEqual(codes, ["Space", "Enter"]);
+});
+
+// N16a: close() runs one disposer list. Every module it holds (the exploring open guard, the add-on Learn handler, a mission step still
+// followed, the repair hooks) is let go exactly once, and a second close() changes nothing.
+test("N16a: close() disposes every module exactly once (spy), a second close() does nothing", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "learn-n16a-"));
+  const ext = createFakeExt();
+  const setHandler = ext.service.setLearnHandler;
+  const handlerCalls: Array<"set" | "clear"> = [];
+  ext.service.setLearnHandler = (h: unknown) => {
+    handlerCalls.push(h ? "set" : "clear");
+    setHandler(h);
+  };
+  const actor = {
+    driver: { snapshot: async () => ({ url: `${APP}/shop`, title: "Shop", viewport: { w: 1280, h: 720 }, refs: ELS }) },
+    act: async () => ({ ok: true, result: "ok", summary: "done" }),
+  };
+  const ownAct = actor.act;
+  const ownSnap = actor.driver.snapshot;
+  const rawOpen = async (): Promise<unknown> => ({});
+  const ctl: LearnPaneController = {
+    list: () => [{ pane_id: "p1", app: "Shop", url: `${APP}/shop` }],
+    get: (id) => (id === "p1" ? { app: APP, actor, page: { send: async () => ({}) } } : undefined),
+    open: rawOpen,
+  };
+  const w = createLearnWiring({ controller: ctl, browserExt: ext.service as never, stateDir: dir, append: async () => {}, settleMs: 0, approvals: createRunApprovals(), mode: () => "operator", machine: () => "test" })!;
+  try {
+    assert.notEqual(ctl.open, rawOpen, "while the wiring lives, exploring guards the pane open");
+    assert.deepEqual(handlerCalls, ["set"]);
+    const token = await w.stepLearn.begin("p1", "Find a shoe");
+    assert.ok(token, "the step is followed");
+    assert.notEqual(actor.act, ownAct);
+    w.close();
+    w.close();
+    assert.equal(ctl.open, rawOpen, "the open guard is gone");
+    assert.deepEqual(handlerCalls, ["set", "clear"], "the add-on Learn handler is cleared exactly once");
+    assert.equal(actor.act, ownAct, "a step still followed at close is let go: the pane's own act is back");
+    assert.equal(actor.driver.snapshot, ownSnap);
+  } finally {
+    w.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("N16a: the repair hooks let a followed pane go once: its own act is back and the repair is stopped once", async () => {
+  const stopped: string[] = [];
+  const actor = { driver: { snapshot: async () => ({ url: APP, title: "Shop", refs: [] }) }, act: async () => ({ ok: true, summary: "done" }) };
+  const ownAct = actor.act;
+  const ctl = { get: (id: string) => (id === "p1" ? { app: APP, actor } : undefined) } as unknown as LearnPaneController;
+  const repair = createRepairHooks({ ctl, ext: null, service: { repairing: () => "s1", stopRepair: (id: string) => void stopped.push(id), repairAct: async () => undefined } as never });
+  repair.api.hook("p1");
+  repair.api.hook("p1"); // already followed: no second wrap
+  assert.notEqual(actor.act, ownAct);
+  repair.dispose();
+  repair.dispose();
+  assert.equal(actor.act, ownAct);
+  assert.deepEqual(stopped, ["p1"]);
+});
+
+test("N16a: step learning is busy only while it follows a step, and lets a followed pane go once at dispose", async () => {
+  let restored = 0;
+  const step = createStepLearning({
+    ctl: { get: () => ({}) } as never,
+    ext: null,
+    service: { recordingOn: () => false, repairing: () => undefined, start: async () => ({ id: "s1" }) } as never,
+    api: { status: () => ({ learning: false }) } as never,
+    panes: { app: () => ({ name: "Shop", origin: APP }) } as never,
+    watches: new Map(),
+    hookActor: () => () => void restored++,
+    nameTaken: async () => false,
+    hookRepair: () => {},
+    now: () => 0,
+  });
+  assert.equal(step.busy(), false);
+  assert.ok(await step.api.begin("p1", "Find a shoe"));
+  assert.equal(await step.api.begin("p1", "Find a shoe"), undefined, "a pane already followed is not followed twice");
+  assert.equal(step.busy(), true);
+  step.dispose();
+  step.dispose();
+  assert.equal(restored, 1);
+  assert.equal(step.busy(), false);
+});
+
+test("N16a: the explore port refuses an exploring agent a second pane, lets the owner's Open app through, and puts an inherited open back", async () => {
+  class Ctl {
+    list() {
+      return [];
+    }
+    get() {
+      return undefined;
+    }
+    async open(params: Record<string, unknown>) {
+      return { opened: params["agentId"] };
+    }
+  }
+  const ctl = new Ctl() as unknown as LearnPaneController;
+  const watches = new Map([["p1", { paneId: "p1", explore: true, agents: new Set(["coder"]), app: { name: "Shop", origin: APP } }]]);
+  const port = createExplorePort({ ctl, watches } as unknown as Parameters<typeof createExplorePort>[0]);
+  assert.ok(Object.prototype.hasOwnProperty.call(ctl, "open"), "the guard sits on the controller while the port lives");
+  await assert.rejects(ctl.open!({ agentId: "coder" }), (e: Error & { code?: string }) => e.code === "E_FORBIDDEN" && /exploring Shop/.test(e.message));
+  assert.deepEqual(await ctl.open!({ agentId: "coder", stamp: { source: "owner_open_app" } }), { opened: "coder" });
+  assert.deepEqual(await ctl.open!({ agentId: "writer" }), { opened: "writer" });
+  port.dispose();
+  assert.equal(Object.prototype.hasOwnProperty.call(ctl, "open"), false, "the prototype's own open is back");
+  assert.deepEqual(await ctl.open!({ agentId: "coder" }), { opened: "coder" });
 });
